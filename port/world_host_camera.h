@@ -128,3 +128,11 @@ class RetailWorldCamera final : public RetailPlayerCameraWorld {
     RetailObjectViews<RetailCameraObject> ids;
     std::vector<std::weak_ptr<RetailLevelObject>> objects;
 };
+
+// The Player's yaw step, one implementation for both original callers: LevelObject vt+0x48 SetRotation
+// (LevelObject::SetRotation 0x316881) of vt+0x34 GetRotation (0x316899: sceneNode vt+0xa8, no NULL test)
+// * quaternion().set(0, 0, angle) (retailCameraFpsRotatePlayer). FPSCamera::scroll 0x333e84..0x333ef2
+// (RetailWorldCamera::rotatePlayer) and SniperControlHandler::onKeyboardEvent 0x32f2f4..0x32f328 'A' / 'D'
+// (K25 RetailWorldControlsFoot::rotatePlayer) run the same statements. A Player without a scene node is
+// the original NULL dereference (throws, naming `caller`).
+void retailWorldRotatePlayer(RetailPlayerObject &player, float angleRadians, const char *caller);

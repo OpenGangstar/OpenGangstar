@@ -387,24 +387,19 @@ RetailWeaponNode RetailWorldWeaponManagerHost::characterSceneNode(const void *ch
 }
 
 // ---------------------------------------------------------------- RetailPlayerWeaponHost
-namespace {
-// The Player as Character::switchWeapon reaches it: its native Character fields and calls; ready is
-// the Player's combat view (K05).
-struct PlayerWeaponSwitch final : RetailCharacterWeaponSwitch {
-    RetailPlayerObject &player;
-    RetailPlayerCombatSource &combat;
-    PlayerWeaponSwitch(RetailPlayerObject &p, RetailPlayerCombatSource &c) : player(p), combat(c) {}
-    std::int32_t currentAnimation() override { return player.movementState().animation.animation; }
-    std::uint32_t &flags240() override { return player.movementState().movementFlags; }
-    void setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) override {
-        player.setAnimation(id, speed, loop, rootMotion, directional);
-    }
-    std::int32_t specificAnimation(std::int32_t request) override { return player.getSpecificAnimation(request); }
-    RetailWeapon *weapon() override { return player.getWeapon(); }
-    void ready(float speed) override { retailCharacterReady(combat.playerCombat(player), speed); }
-    void goToIdle() override { player.goToIdle(); }
-};
-} // namespace
+// The Player as Character::switchWeapon / goFromCombatToIdle reach it (world_host_weapon.h).
+std::int32_t RetailPlayerWeaponSwitch::currentAnimation() { return player.movementState().animation.animation; }
+std::uint32_t &RetailPlayerWeaponSwitch::flags240() { return player.movementState().movementFlags; }
+void RetailPlayerWeaponSwitch::setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion,
+                                            bool directional) {
+    player.setAnimation(id, speed, loop, rootMotion, directional);
+}
+std::int32_t RetailPlayerWeaponSwitch::specificAnimation(std::int32_t request) {
+    return player.getSpecificAnimation(request);
+}
+RetailWeapon *RetailPlayerWeaponSwitch::weapon() { return player.getWeapon(); }
+void RetailPlayerWeaponSwitch::ready(float speed) { retailCharacterReady(combat.playerCombat(player), speed); }
+void RetailPlayerWeaponSwitch::goToIdle() { player.goToIdle(); }
 
 RetailWorldPlayerWeaponHost::RetailWorldPlayerWeaponHost(const RetailWorldWeaponOwners &owners) : o(owners) {}
 
@@ -420,7 +415,7 @@ void RetailWorldPlayerWeaponHost::hudSwitchWeapon() { o.hud().switchWeapon(); }
 void RetailWorldPlayerWeaponHost::hudSwitchWeapon(std::int32_t id) { o.hud().switchWeapon(id); }
 
 void RetailWorldPlayerWeaponHost::characterSwitchWeapon() {
-    PlayerWeaponSwitch self(player("Character::switchWeapon 0x2f28ed"), o.playerCombat);
+    RetailPlayerWeaponSwitch self(player("Character::switchWeapon 0x2f28ed"), o.playerCombat);
     retailCharacterSwitchWeapon(self);
 }
 

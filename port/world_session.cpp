@@ -4,6 +4,7 @@
 #include "retail_actor_resource.h"
 #include "retail_collada_animator.h"
 #include "retail_level_object_kinds.h"
+#include "retail_vehicle.h"
 #include "retail_weapon_manager.h"
 
 #include <cstdlib>
@@ -133,6 +134,32 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::owner(const RetailA
     const auto found = built.find(&scene);
     return found == built.end() ? nullptr : found->second.lock();
 }
+
+// OG-250: the Player host's K06 part. GS3DStuff::s_vehicle is the session's (GS3DStuff::update reads it);
+// every other row is the borrowed part's.
+struct RetailWorldSession::DoorVehiclePart final : RetailPlayerVehiclePart {
+    RetailWorldSession &s;
+    RetailPlayerVehiclePart &part;
+    DoorVehiclePart(RetailWorldSession &session, RetailPlayerVehiclePart &borrowed) : s(session), part(borrowed) {}
+    void setDoorVehicle(const std::string &vehicle) override { s.doorVehicleName = vehicle; } // s_vehicle = vehicle
+    void clearDoorVehicle() override { s.doorVehicleName.reset(); }                         // s_vehicle = 0
+    void moveToDoor(const std::string &vehicle, RetailPlayerDoor door) override { part.moveToDoor(vehicle, door); }
+    void syncBodyToPosition() override { part.syncBodyToPosition(); }
+    void faceAwayFromVehicleRight(const std::string &vehicle) override { part.faceAwayFromVehicleRight(vehicle); }
+    void rotateSceneToVehicle(const std::string &vehicle) override { part.rotateSceneToVehicle(vehicle); }
+    void copyVehiclePhysicInfo(const std::string &vehicle) override { part.copyVehiclePhysicInfo(vehicle); }
+    std::int32_t metatype(const std::string &object) override { return part.metatype(object); }
+    void immobilize(const std::string &vehicle) override { part.immobilize(vehicle); }
+    void mobilize(const std::string &vehicle) override { part.mobilize(vehicle); }
+    void openDoor(const std::string &vehicle, bool left) override { part.openDoor(vehicle, left); }
+    void openDoorFromInside(const std::string &vehicle, bool left) override { part.openDoorFromInside(vehicle, left); }
+    void closeDoor(const std::string &vehicle, bool left) override { part.closeDoor(vehicle, left); }
+    RetailPlayerDoor nearestDoor(const std::string &vehicle) override { return part.nearestDoor(vehicle); }
+    void setDriverToPlayer(const std::string &vehicle) override { part.setDriverToPlayer(vehicle); }
+    void vehicleStartDriving(const std::string &vehicle) override { part.vehicleStartDriving(vehicle); }
+    void vehicleStopDriving(const std::string &vehicle) override { part.vehicleStopDriving(vehicle); }
+    float vehicleSpeed(const std::string &vehicle) override { return part.vehicleSpeed(vehicle); }
+};
 
 // ---------------------------------------------------------------- the frontier host
 // The RetailWorldLoadHost RetailSessionHost forwards steps 0..6, 9 and 10 to (retail_session.h).
@@ -295,7 +322,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
         s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
             *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,
-            RetailWorldPlayerParts{s.o.playerFrame, s.o.playerVehicle, s.o.playerScript, *s.playerHudPart, *s.soundPart});
+            RetailWorldPlayerParts{s.o.playerFrame, *s.doorVehiclePart, s.o.playerScript, *s.playerHudPart, *s.soundPart});
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
@@ -427,6 +454,119 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
     void renderLock() override {
         s.lockInstance->getInstance(); // Lock::getInstance 0x2fd1cd (creates s_lock when NULL)
         throw std::logic_error("Lock::render 0x2fd291 (GS3DStuff::draw 0x2db999) has no native owner.");
+    }
+
+    // ---- OG-250: GS3DStuff::update 0x2e078d
+    bool doorVehicleSet() override { return s.doorVehicleName.has_value(); }
+    void initializeDoorVehicleDriver() override {
+        throw std::logic_error("Vehicle::initializeDriver 0x30a8bd (GS3DStuff::update 0x2e07ba, GS3DStuff::s_vehicle \"" +
+                               *s.doorVehicleName + "\") has no native owner.");
+    }
+    void clearDoorVehicle() override { s.doorVehicleName.reset(); }
+    void updateScenePools(std::int32_t timestamp) override { s.scenePools->update(timestamp); } // 0x321421
+    std::uint32_t lastTime() override { return s.worldLoader->lastTime(); }
+    // CameraManager::getCamera 0x331dd5 is `return +8` (the cameraNode, RetailCameraManager::node of the
+    // application CameraManager, which always exists natively); GS3DStuff::update discards it.
+    void getCamera() override { static_cast<void>(s.o.camera.node); }
+    void updateSpawnCenters() override {
+        if (!s.spawnSystem)
+            throw std::logic_error("SpawnPoint::UpdateSpawnCenters 0x307101 before GameObjectManager::Setup (step 2).");
+        s.spawnSystem->updateSpawnCenters();
+    }
+    RetailGameObjectManager &manager() {
+        if (!s.worldLoader->manager())
+            throw std::logic_error("GS3DStuff::update 0x2e078d: GS3DStuff::gom is NULL (before GameObjectManager::Setup).");
+        return *s.worldLoader->manager();
+    }
+    RetailGameObjectListEntity *firstObject(std::int32_t list) override { return manager().lists().first(list); }
+    RetailGameObjectListEntity *checkForDespawn(RetailGameObjectListEntity &object) override {
+        throw std::logic_error(std::string("GS3DStuff::checkForDespawn(LevelObject*) 0x2dd0c1 (GS3DStuff::update 0x2e0880, "
+                                           "the GameObjectManager list-0 pass) has no native owner (object \"") +
+                               (object.name() ? object.name() : "NULL") + "\").");
+    }
+    static RetailLevelObject &levelObject(RetailGameObjectListEntity &object) {
+        auto *level = dynamic_cast<RetailLevelObject *>(&object);
+        if (!level)
+            throw std::logic_error("GS3DStuff::update: a GameObjectManager entry that is not a LevelObject.");
+        return *level;
+    }
+    bool sceneNodeVisible(RetailGameObjectListEntity &object) override {
+        // +0x10 && vt+0x48 ISceneNode::isVisible 0x272881 (the hierarchical +0x12c word).
+        auto *scene = levelObject(object).sceneNode();
+        return scene && scene->root().visible();
+    }
+    std::int32_t objectType(RetailGameObjectListEntity &object) override {
+        return s.levelTables.category[levelObject(object).cachedMetatype()]; // s_type[byte +0x24]
+    }
+    std::uint32_t objectFlags(RetailGameObjectListEntity &object) override { return levelObject(object).flags(); }
+    void clearVehicles() override { s.eligibleVehiclesPart.clear(); }
+    void clearPickables() override { s.pickableObjects.clear(); }
+    void appendVehicle(RetailGameObjectListEntity &object) override {
+        auto *vehicle = dynamic_cast<RetailVehicle *>(&levelObject(object));
+        if (!vehicle)
+            throw std::logic_error("GS3DStuff::update 0x2e0b5c: an s_type 3 object that is not a Vehicle.");
+        s.eligibleVehiclesPart.append(*vehicle);
+    }
+    void appendPickable(RetailGameObjectListEntity &object) override {
+        s.pickableObjects.push_back(levelObject(object).weak_from_this());
+    }
+    RetailPlayerObject &player() {
+        if (!s.playerTest)
+            throw std::logic_error("GS3DStuff::update 0x2e078d: GS3DStuff::playerTest is NULL (before step 9).");
+        return *s.playerTest;
+    }
+    void updatePlayer() override { player().update(); } // PlayerTest::Update 0x304ec9
+    void stepWorld(std::uint32_t elapsed) override {
+        // PhysicAttributes::s_world (read at 0x2e07aa), the K45 vector, Application +0x60 / +0x64.
+        RetailWorldUpdate(s.physicsWorld.world(), s.worldStepState).advance(elapsed, s.eligibleVehiclesPart);
+    }
+    void stopPlayerBody() override {
+        auto *physics = player().characterPhysics();
+        if (!physics || !physics->actor().body())
+            throw std::logic_error("GS3DStuff::update 0x2e09c4: the Player's collisionBody (+180) is NULL.");
+        physics->actor().body()->SetLinearVelocity(b2Vec2(0.f, 0.f)); // +0x44 = +0x40 = 0 (no wake)
+    }
+    std::uint32_t playerMovementFlags() override { return player().flags240(); }
+    bool playerHasVehicle() override { return player().getVehicle() != nullptr; } // vt+0xbc 0x301231
+    void updatePlayerSceneNode() override { player().updateSceneNode(); }        // 0x302685
+    std::size_t vehicleCount() override { return s.eligibleVehiclesPart.size(); }
+    void stepVehicle(std::size_t index) override { s.eligibleVehiclesPart.at(index).step(); } // 0x30c035
+    std::int32_t playerCarState() override { return player().carState().carState; }        // +372
+    void checkVehicleProximity() override {
+        throw std::logic_error("GS3DStuff::checkVehicleProximity(std::vector<Vehicle*>&) 0x2dc715 (GS3DStuff::update "
+                               "0x2e0c00) has no native owner.");
+    }
+    void checkPickableProximity() override {
+        throw std::logic_error("GS3DStuff::checkPickableProximity(std::vector<Item*>&) 0x2deba1 (GS3DStuff::update "
+                               "0x2e0a3c) has no native owner.");
+    }
+    void updateScripts(std::int32_t) override {
+        throw std::logic_error("ScriptManager::update(int) 0x33f511 (GS3DStuff::update 0x2e0a46) has no composed native "
+                               "owner (its Mission / intro / Revive statements are RetailMissionManager::update, its "
+                               "script loop RetailScriptExecution / RetailScriptVm::tick; SCRIPT_VM.md).");
+    }
+    void updateCamera(float elapsed) override { s.o.camera.update(s.sessionHost->playerCameraHost(), elapsed); }
+    void updateWantedLevel(double) override {
+        throw std::logic_error("WantedLevelManager::update(double) 0x342fc9 (GS3DStuff::update 0x2e0a76): the session "
+                               "host's WantedLevelManager (RetailSessionHost::wantedInstance) has no update entry over "
+                               "its own RetailWantedHost (retail_session.h).");
+    }
+    void updateTrails() override {
+        auto *trails = s.sessionHost->trailManager();
+        if (!trails)
+            throw std::logic_error("TrailMgr::Update 0x3490f9: GS3DStuff::s_TrailMgr is NULL (before GS3DStuff::load).");
+        trails->update();
+    }
+    // Reviewer note (OG-250): OG-200 (in review) adds the session's RetailWorldVisibilityHost
+    // (visibilityHost()); once it lands this row routes to RetailVisibilityPass::update over it.
+    void updateVisibility(std::uint32_t) override {
+        throw std::logic_error("GS3DStuff::updateVisibility(unsigned) 0x2dd7e1 (GS3DStuff::update 0x2e0a8e): "
+                               "RetailVisibilityPass::update needs a RetailVisibilityHost over the session's scene "
+                               "graph and the camera's view-frustum box; the session has none (city_view.cpp's "
+                               "CityVisibilityHost is the vulkan.cpp duplicate).");
+    }
+    void attachEvent(std::int32_t id, RetailEventReceiver &receiver) override {
+        s.sessionHost->events().attach(id, &receiver); // Application +0x38 EventManager::attach 0x354861
     }
 };
 
@@ -626,6 +766,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     loadingHostObject = std::make_unique<Loading>(*this);
     loadingCallees = std::make_unique<LoadingCallees>(*this);
     gameStateHost = std::make_unique<GameStateHost>(*this);
+    doorVehiclePart = std::make_unique<DoorVehiclePart>(*this, o.playerVehicle);
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
     scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{

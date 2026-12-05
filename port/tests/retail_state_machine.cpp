@@ -262,7 +262,7 @@ struct LoadingCallees final : RetailGSLoadingHost {
 struct GameHost final : RetailGS3DStuffHost {
     Trace &t;
     RetailEventManager manager;
-    std::uint32_t lastTime = 0;
+    std::uint32_t lastTimeWord = 0; // GS3DStuff::lastTime
     explicit GameHost(Trace &trace) : t(trace) {}
     RetailEventManager &events() override { return manager; }
     std::int32_t playerAmbientSound() override {
@@ -281,8 +281,46 @@ struct GameHost final : RetailGS3DStuffHost {
         t("timer getRealTime");
         return 0x12345678u;
     }
-    void setLastTime(std::uint32_t value) override { lastTime = value; }
+    void setLastTime(std::uint32_t value) override { lastTimeWord = value; }
     void renderLock() override { t("Lock::render"); }
+    // OG-250: GS3DStuff::update's callees are retail_gs3dstuff_update_test's (against its own oracle); this
+    // host refuses at the first one.
+#define OG250_NOT_HERE(signature)                                                                               \
+    signature override { throw std::logic_error("GS3DStuff::update callee " #signature " (retail_gs3dstuff_update_test)"); }
+    OG250_NOT_HERE(bool doorVehicleSet())
+    OG250_NOT_HERE(void initializeDoorVehicleDriver())
+    OG250_NOT_HERE(void clearDoorVehicle())
+    OG250_NOT_HERE(void updateScenePools(std::int32_t))
+    OG250_NOT_HERE(std::uint32_t lastTime())
+    OG250_NOT_HERE(void getCamera())
+    OG250_NOT_HERE(void updateSpawnCenters())
+    OG250_NOT_HERE(RetailGameObjectListEntity *firstObject(std::int32_t))
+    OG250_NOT_HERE(RetailGameObjectListEntity *checkForDespawn(RetailGameObjectListEntity &))
+    OG250_NOT_HERE(bool sceneNodeVisible(RetailGameObjectListEntity &))
+    OG250_NOT_HERE(std::int32_t objectType(RetailGameObjectListEntity &))
+    OG250_NOT_HERE(std::uint32_t objectFlags(RetailGameObjectListEntity &))
+    OG250_NOT_HERE(void clearVehicles())
+    OG250_NOT_HERE(void clearPickables())
+    OG250_NOT_HERE(void appendVehicle(RetailGameObjectListEntity &))
+    OG250_NOT_HERE(void appendPickable(RetailGameObjectListEntity &))
+    OG250_NOT_HERE(void updatePlayer())
+    OG250_NOT_HERE(void stepWorld(std::uint32_t))
+    OG250_NOT_HERE(void stopPlayerBody())
+    OG250_NOT_HERE(std::uint32_t playerMovementFlags())
+    OG250_NOT_HERE(bool playerHasVehicle())
+    OG250_NOT_HERE(void updatePlayerSceneNode())
+    OG250_NOT_HERE(std::size_t vehicleCount())
+    OG250_NOT_HERE(void stepVehicle(std::size_t))
+    OG250_NOT_HERE(std::int32_t playerCarState())
+    OG250_NOT_HERE(void checkVehicleProximity())
+    OG250_NOT_HERE(void checkPickableProximity())
+    OG250_NOT_HERE(void updateScripts(std::int32_t))
+    OG250_NOT_HERE(void updateCamera(float))
+    OG250_NOT_HERE(void updateWantedLevel(double))
+    OG250_NOT_HERE(void updateTrails())
+    OG250_NOT_HERE(void updateVisibility(std::uint32_t))
+    OG250_NOT_HERE(void attachEvent(std::int32_t, RetailEventReceiver &))
+#undef OG250_NOT_HERE
 };
 
 std::string hex(std::uint32_t value) { return format("0x%08llx", value); }
@@ -373,19 +411,21 @@ void transition(bool background) {
         compare("GS3DStuff::isKindOf", kinds);
     }
     for (const char *name : {"resume", "wakeup"}) {
-        game.lastTime = 0;
+        game.lastTimeWord = 0;
         if (std::string(name) == "resume")
             g->resume(&sm);
         else
             g->wakeup(&sm);
         auto lines = t.take();
-        lines.push_back("= lastTime " + hex(game.lastTime));
+        lines.push_back("= lastTime " + hex(game.lastTimeWord));
         compare(std::string("GS3DStuff::") + name, lines);
     }
-    // The per-frame update and the draw are the next stop.
+    // The per-frame update (OG-250: retail_gs3dstuff_update_test) reaches its first callee; the draw is
+    // the next stop.
     {
         const auto error = rejection([&] { sm.update(16.0); });
-        require(error.find("GS3DStuff::update 0x2e078d") != std::string::npos, "GS3DStuff::update refuses: " + error);
+        require(error.find("GS3DStuff::update callee bool doorVehicleSet()") != std::string::npos,
+                "GS3DStuff::update starts with GS3DStuff::s_vehicle: " + error);
         sm.draw();
         require(t.take() == std::vector<std::string>{"Lock::render"}, "GS3DStuff::draw is Lock::render");
     }
@@ -414,11 +454,11 @@ void transition(bool background) {
         lines.push_back(t.stack());
         compare("push M over GS3DStuff", lines);
     }
-    game.lastTime = 0;
+    game.lastTimeWord = 0;
     sm.popState();
     {
         auto lines = t.take();
-        lines.push_back(t.stack() + " lastTime " + hex(game.lastTime));
+        lines.push_back(t.stack() + " lastTime " + hex(game.lastTimeWord));
         compare("pop M (GS3DStuff resumes)", lines);
     }
     // ~GS3DStuff: EventManager::detach(4, this +4) (the IEventReceiver base).

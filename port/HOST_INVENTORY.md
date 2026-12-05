@@ -305,7 +305,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | C (actors) | K05 | Player object frame host (PlayerTest update callees, observer, shop, direct controller) | 33 | 0 | 0 | 6 | K04 | port/world_host_player_frame.cpp |
 | C (actors) | K06 | Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) | 18 | 0 | 0 | 4 | K04, K09 | port/world_host_player_vehicle.cpp |
 | C (actors) | K07 | Player host: script / camera / animation / collision side (RetailPlayerHost rest) | 30 | 0 | 0 | 3 | K04 | port/world_host_player_script.cpp |
-| C (actors) | K18 | Character combat host (RetailCharacterCombatHost) | 32 | 0 | 0 | 1 | K17 | port/world_host_npc_combat.cpp |
+| C (actors) | K18 | Character combat host (RetailCharacterCombatHost) | 32 | 0 | 0 | 1 | K17 (OG-206: done) | port/world_host_npc_combat.h, port/world_host_npc_combat.cpp |
 | C (actors) | K19 | NPC combat bindings (RetailNpcCombatHost, RetailNpcCombatBindingHost) | 22 | 0 | 0 | 11 | K18 | port/world_host_npc_combat_binding.cpp |
 | C (actors) | K20 | NPC / combat vehicle seats (RetailNpcVehicle, RetailCharacterVehicle, RetailCombatSeatVehicle) | 31 | 0 | 0 | 2 | K17, K09 | port/world_host_npc_vehicle.cpp |
 | C (actors) | K21 | AI hosts (AiWorld, AiDetectHost, AiCombatSfxHost, AI binding hosts) | 38 | 0 | 0 | 8 | K17; K04, K10, K12, K20, K45 (OG-209: done, dependencies) | port/world_host_ai.h, port/world_host_ai.cpp |
@@ -638,7 +638,7 @@ the tables, the anim_ingame globals, `RetailPhysicAttributesWorld` with its list
 class statics, CGameFactory / CCarFactory, the canonical creators, the step-3/4/6 city, build and
 terrain objects, the step-9 Player world, `RetailSessionHost` with this frontier, the loader and the
 GSLoading state (WORLD_LOAD.md "Production world session (OG-186)"). 24 of the 27 methods run on a
-native owner (`constructNode` since OG-247, with a CCarFactory blocker); `enterGame` runs `switchState<GS3DStuff>` on the application StateMachine since OG-249 (STATE_MACHINE.md; the retail load now stops at the next update's `GS3DStuff::update` 0x2e078d); `createSkyBox` is
+native owner (`constructNode` since OG-247, with a CCarFactory blocker); `enterGame` runs `switchState<GS3DStuff>` on the application StateMachine since OG-249 (STATE_MACHINE.md); the next update runs `GS3DStuff::update` 0x2e078d since OG-250 and the retail load stops in SpawnPoint::UpdateSpawnCenters 0x307101 at `K07 RetailPlayerScriptPart::isInCinematic`; `createSkyBox` is
 RetailSessionHost's own (its frontier call is `setDriverOption`).
 
 | Method | Production owner (RetailWorldSession) |
@@ -1408,38 +1408,38 @@ Files: `port/world_host_npc_combat.cpp`. Depends on: K17.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailCharacterCombatHost::combatRand48` (retail_character.h:440) | frame | lrand48 | ? | no callee named | - | mixed 1 |
-| `RetailCharacterCombatHost::combatRealTime` (retail_character.h:443) | frame | device->getTimer()->getRealTime() | ? | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::objectCategory` (retail_character.h:445) | frame | ---- Other objects (each a LevelObject identity). s_type[obj | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | real 1 |
-| `RetailCharacterCombatHost::objectPosition` (retail_character.h:446) | frame | vt+0x30 | (virtual vt+0x30) | no callee named | - | real 1 |
-| `RetailCharacterCombatHost::objectAnimation` (retail_character.h:447) | frame | Character+124 | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | - | real 1 |
-| `RetailCharacterCombatHost::objectIsDead` (retail_character.h:448) | frame | vt+0x54 | (virtual vt+0x54) | no callee named | - | real 1 |
-| `RetailCharacterCombatHost::objectFlags4` (retail_character.h:449) | frame | LevelObject+4 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | real 1 |
-| `RetailCharacterCombatHost::objectFaction` (retail_character.h:450) | frame | NPC+424 | NPC | no callee named (class port: retail_npc.h RetailNpc) | - | real 1 |
-| `RetailCharacterCombatHost::objectPunched` (retail_character.h:451) | frame | `Character::punched` 0x2f6c45; `Character::punched0x2f6c45` | Character | cited: retail_character.h:170 RetailCharacter::punched | - | recorded 1 |
-| `RetailCharacterCombatHost::objectApplyDamage` (retail_character.h:453) | frame | vt+0x84 | (virtual vt+0x84) | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::objectShooted` (retail_character.h:455) | frame | vt+0x9c | (virtual vt+0x9c) | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::castRay` (retail_character.h:457) | frame | `LevelObject::CastRay` 0x3179d5; `LevelObject::CastRay0x3179d5` | LevelObject | callee not cited natively (class port: retail_level_object.h RetailLevelObject) | - | recorded 1 |
-| `RetailCharacterCombatHost::playerObject` (retail_character.h:460) | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::GetPlayer0x300dc9` | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | - | real 1 |
-| `RetailCharacterCombatHost::playerVehicle` (retail_character.h:461) | frame | GetPlayer()->getVehicle() (vt+0xbc) | (virtual vt+0xbc) | no callee named | - | mixed 1 |
-| `RetailCharacterCombatHost::playerUnknown372` (retail_character.h:462) | frame | PlayerTest+372 | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | real 1 |
-| `RetailCharacterCombatHost::playerFlags240` (retail_character.h:463) | frame | PlayerTest+240 | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | real 1 |
-| `RetailCharacterCombatHost::playerClearHitByCar` (retail_character.h:464) | frame | lastHitVehicle = 0; unknown384[0] = 0 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | recorded 1 |
-| `RetailCharacterCombatHost::isFactionFriendly` (retail_character.h:465) | frame | `Factions::isFactionFriendly` 0x2fc009; `Factions::isFactionFriendly0x2fc009` | PlayerTest | cited: retail_factions.h:8 ?; retail_factions.h:26 RetailFactions::isFactionFriendly | - | real 1 |
-| `RetailCharacterCombatHost::cameraPosition` (retail_character.h:466) | frame | `CameraManager::getPosition` 0x331ff1; `CameraManager::getPosition0x331ff1` | CameraManager | cited: retail_camera.h:323 RetailCameraManager::position | - | real 1 |
-| `RetailCharacterCombatHost::cameraLookAt` (retail_character.h:467) | frame | `CameraManager::getLookAt` 0x332001; `CameraManager::getLookAt0x332001` | CameraManager | cited: retail_camera.h:324 RetailCameraManager::lookAt | - | real 1 |
-| `RetailCharacterCombatHost::controlUnlock` (retail_character.h:469) | frame | `ControlManager::unlock` | CControlManager | cited: retail_controls.cpp:994 RetailControlManager::unlock | - | recorded 1 |
-| `RetailCharacterCombatHost::addNpcAi` (retail_character.h:470) | frame | `AIManager::addAI` 0x340455 | AIManager | cited: retail_ai.h:343 RetailAiManager::addAI | - | recorded 1 |
-| `RetailCharacterCombatHost::addVehicleAi` (retail_character.h:471) | frame | `AIManager::addAI` 0x340305 | AIManager | cited: retail_ai.h:344 RetailAiManager::addAI | - | recorded 1 |
-| `RetailCharacterCombatHost::raiseNpcEvent` (retail_character.h:472) | frame | EvNPC (16) | EventManager | no callee named (class port: retail_events.h RetailEventManager) | - | recorded 1 |
-| `RetailCharacterCombatHost::raiseNpcDespawn` (retail_character.h:473) | frame | EvNPCDespawn (18) | EventManager | no callee named (class port: retail_events.h RetailEventManager) | - | recorded 1 |
-| `RetailCharacterCombatHost::grabBloodSplash` (retail_character.h:475) | frame | `SceneNodeManager::grab` 0x322389 | ISceneNode | cited: retail_level_object_kinds.cpp:284 world; retail_scene_pool.cpp:203 RetailScenePoolManager::grab | - | recorded 1 |
-| `RetailCharacterCombatHost::setMaterialFlag` (retail_character.h:476) | frame | `GS3DStuff::SetMaterialFlag` 0x2dc0ed | GS3DStuff | cited: retail_player_object.cpp:616 setRetailActorMaterialFlag | - | recorded 1 |
-| `RetailCharacterCombatHost::addToRoot` (retail_character.h:477) | frame | root scene node addChild | ? | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::setNodeVisible` (retail_character.h:478) | frame | (no comment) | ? | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::setNodePosition` (retail_character.h:479) | frame | (no comment) | ? | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::updateNodeAbsolutePosition` (retail_character.h:480) | frame | (no comment) | ? | no callee named | - | recorded 1 |
-| `RetailCharacterCombatHost::restartBloodSplashTimeline` (retail_character.h:484) | frame | The first animator's getTimelineCtrl(); when present: setLoo | ? | no callee named | - | recorded 1 |
+| `RetailCharacterCombatHost::combatRand48` (retail_character.h:440) | frame | lrand48 | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | mixed 1 |
+| `RetailCharacterCombatHost::combatRealTime` (retail_character.h:443) | frame | device->getTimer()->getRealTime() | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::objectCategory` (retail_character.h:445) | frame | ---- Other objects (each a LevelObject identity). s_type[obj | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::objectPosition` (retail_character.h:446) | frame | vt+0x30 | (virtual vt+0x30) | no callee named | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::objectAnimation` (retail_character.h:447) | frame | Character+124 | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::objectIsDead` (retail_character.h:448) | frame | vt+0x54 | (virtual vt+0x54) | no callee named | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::objectFlags4` (retail_character.h:449) | frame | LevelObject+4 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::objectFaction` (retail_character.h:450) | frame | NPC+424 | NPC | no callee named (class port: retail_npc.h RetailNpc) | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::objectPunched` (retail_character.h:451) | frame | `Character::punched` 0x2f6c45; `Character::punched0x2f6c45` | Character | cited: retail_character.h:170 RetailCharacter::punched | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::objectApplyDamage` (retail_character.h:453) | frame | vt+0x84 | (virtual vt+0x84) | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::objectShooted` (retail_character.h:455) | frame | vt+0x9c | (virtual vt+0x9c) | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::castRay` (retail_character.h:457) | frame | `LevelObject::CastRay` 0x3179d5; `LevelObject::CastRay0x3179d5` | LevelObject | callee not cited natively (class port: retail_level_object.h RetailLevelObject) | RetailWorldCharacterCombat:throws (OG-206: LevelObject::CastRay 0x3179d5 unowned; IntersectSegmentWithHeightMap 0x31da29) | recorded 1 |
+| `RetailCharacterCombatHost::playerObject` (retail_character.h:460) | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::GetPlayer0x300dc9` | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::playerVehicle` (retail_character.h:461) | frame | GetPlayer()->getVehicle() (vt+0xbc) | (virtual vt+0xbc) | no callee named | RetailWorldCharacterCombat:real (OG-206) | mixed 1 |
+| `RetailCharacterCombatHost::playerUnknown372` (retail_character.h:462) | frame | PlayerTest+372 | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::playerFlags240` (retail_character.h:463) | frame | PlayerTest+240 | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::playerClearHitByCar` (retail_character.h:464) | frame | lastHitVehicle = 0; unknown384[0] = 0 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | RetailWorldCharacterCombat:throws (OG-206: the Player Character +196 store has no owner, OG-197 / K04) | recorded 1 |
+| `RetailCharacterCombatHost::isFactionFriendly` (retail_character.h:465) | frame | `Factions::isFactionFriendly` 0x2fc009; `Factions::isFactionFriendly0x2fc009` | PlayerTest | cited: retail_factions.h:8 ?; retail_factions.h:26 RetailFactions::isFactionFriendly | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::cameraPosition` (retail_character.h:466) | frame | `CameraManager::getPosition` 0x331ff1; `CameraManager::getPosition0x331ff1` | CameraManager | cited: retail_camera.h:323 RetailCameraManager::position | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::cameraLookAt` (retail_character.h:467) | frame | `CameraManager::getLookAt` 0x332001; `CameraManager::getLookAt0x332001` | CameraManager | cited: retail_camera.h:324 RetailCameraManager::lookAt | RetailWorldCharacterCombat:real (OG-206) | real 1 |
+| `RetailCharacterCombatHost::controlUnlock` (retail_character.h:469) | frame | `ControlManager::unlock` | CControlManager | cited: retail_controls.cpp:994 RetailControlManager::unlock | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::addNpcAi` (retail_character.h:470) | frame | `AIManager::addAI` 0x340455 | AIManager | cited: retail_ai.h:343 RetailAiManager::addAI | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::addVehicleAi` (retail_character.h:471) | frame | `AIManager::addAI` 0x340305 | AIManager | cited: retail_ai.h:344 RetailAiManager::addAI | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::raiseNpcEvent` (retail_character.h:472) | frame | EvNPC (16) | EventManager | no callee named (class port: retail_events.h RetailEventManager) | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::raiseNpcDespawn` (retail_character.h:473) | frame | EvNPCDespawn (18) | EventManager | no callee named (class port: retail_events.h RetailEventManager) | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::grabBloodSplash` (retail_character.h:475) | frame | `SceneNodeManager::grab` 0x322389 | ISceneNode | cited: retail_level_object_kinds.cpp:284 world; retail_scene_pool.cpp:203 RetailScenePoolManager::grab | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::setMaterialFlag` (retail_character.h:476) | frame | `GS3DStuff::SetMaterialFlag` 0x2dc0ed | GS3DStuff | cited: retail_player_object.cpp:616 setRetailActorMaterialFlag | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::addToRoot` (retail_character.h:477) | frame | root scene node addChild | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::setNodeVisible` (retail_character.h:478) | frame | (no comment) | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::setNodePosition` (retail_character.h:479) | frame | (no comment) | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::updateNodeAbsolutePosition` (retail_character.h:480) | frame | (no comment) | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
+| `RetailCharacterCombatHost::restartBloodSplashTimeline` (retail_character.h:484) | frame | The first animator's getTimelineCtrl(); when present: setLoo | ? | no callee named | RetailWorldCharacterCombat:real (OG-206) | recorded 1 |
 
 ### K19 NPC combat bindings (RetailNpcCombatHost, RetailNpcCombatBindingHost) (22 methods; load 0, teardown 0)
 
@@ -1693,34 +1693,47 @@ RadioStation catalogue). city_view's CityCameraHost remains an approximate dupli
 ### K25 Control host A: on-foot / combat / weapon callees (25 methods; load 0, teardown 0)
 
 Files: `port/world_host_controls.h`, `port/world_host_controls_foot.cpp`. Depends on: K04, K14.
+OG-213 status: all 25 K25 rows have a production body in `RetailWorldControlsFoot` (world_host_controls.h /
+world_host_controls_foot.cpp) over the native Player (`RetailPlayerObject`, GS3DStuff::playerTest), the
+WeaponManager, the K03 targets (Character::goToCombatIdle, CameraManager +0x10) and the K14 PlayerTest::switchWeapon
+part; 23 are real (initDriving through `RetailPlayerObject::initDriving`, the OG-140 RetailPlayer::initDriving
+0x301911; goFromCombatToIdle over the K14 `RetailPlayerWeaponSwitch` view; rotatePlayer through
+`retailWorldRotatePlayer`, shared with RetailWorldCamera) and 2 throw naming unported callees: attack
+(PlayerTest::acquireTarget 0x3035d1 / snipe 0x30577d / photo 0x303079; the statements before them run) and
+exitVehicleToSidewalk (PhysicAttributes::Init 0x3200f9 unported, GetRandomDestination 0x31aa5d only
+RetailRandomPosition's private leaf; it throws before its first statement). The facade `RetailWorldControlHost final : RetailControlHost`
+forwards the K26 rows to `RetailControlDrivePart` and the K44 rows to `RetailControlUiPart` (interfaces K26 / K44
+implement in their own files). A RetailControlObject is a K25 identity of the Player's vehicle name
+(`RetailWorldControlsFoot::vehicleName`). Oracle: tests/world_host_controls_foot_original.inc
+(port/build/reviews/OG-213/og213_oracle.py; resumeAttacking, toggleLock, attack); test world_host_controls_foot.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailControlHost::playerExists` (retail_controls.h:213) | frame | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | - | notReached 1; real 2 |
-| `RetailControlHost::playerFlags240` (retail_controls.h:214) | frame | +240 | ? | no callee named | - | notReached 1; real 2 |
-| `RetailControlHost::playerHealth` (retail_controls.h:215) | frame | Character vt+0x50 getHealth | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | - | notReached 1; real 2 |
-| `RetailControlHost::playerIsDown` (retail_controls.h:216) | frame | `Character::isDown` 0x2f1581 | Character | cited: retail_character.cpp:680 objectIsDown; retail_character.h:173 RetailCharacter::isDown | - | notReached 1; real 2 |
-| `RetailControlHost::playerTargetLocked` (retail_controls.h:217) | frame | +0x162 | ? | no callee named | - | notReached 1; real 2 |
-| `RetailControlHost::playerCombatMode` (retail_controls.h:218) | frame | +0x164 | ? | no callee named | - | notReached 1; real 2 |
-| `RetailControlHost::playerWeaponType` (retail_controls.h:220) | frame | `Weapon::getWeaponType` 0x330355 | Weapon | cited: retail_rocket_object.cpp:74 weaponNodeFromUID; retail_weapon_manager.h:136 Nodes::weaponType | - | notReached 1; real 2 |
-| `RetailControlHost::currentWeaponType` (retail_controls.h:221) | frame | `WeaponManager::getCurrentWeapon` 0x3314b9 | WeaponManager | cited: retail_weapon_manager.h:330 RetailWeaponManager::getCurrentWeapon | - | notReached 1; real 2 |
-| `RetailControlHost::playerVehicle` (retail_controls.h:222) | frame | `SavePrimaryInterface::getVehicle` | SaveGame | callee not cited natively (class port: retail_save.h RetailSaveGame) | - | notReached 1; real 2 |
-| `RetailControlHost::goFromCombatToIdle` (retail_controls.h:223) | frame | `Character::goFromCombatToIdle` 0x2f27c9 | Character | callee not cited natively (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::goToCombatIdle` (retail_controls.h:224) | frame | `Character::goToCombatIdle` 0x2f2581 | Character | cited: retail_ai.h:539 RetailAiBoundNpcHost::goToCombatIdle; retail_character.h:280 RetailCharacter::? | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::startDriving` (retail_controls.h:225) | frame | `PlayerTest::startDriving` 0x303ab9 | PlayerTest | cited: retail_player.cpp:363 stopSound; retail_player.h:204 Owned::startDriving | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::setMovementKey` (retail_controls.h:226) | frame | movementKeys[index] (0 W, 1 A, 2 S, 3 D) | ? | no callee named | - | notReached 1; real 1; recorded 1 |
-| `RetailControlHost::stopMoving` (retail_controls.h:227) | frame | `PlayerTest::stopMoving` 0x3019c9 | PlayerTest | cited: retail_player_object.h:181 RetailPlayerObject::stopMoving | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::resumeAttacking` (retail_controls.h:228) | frame | `PlayerTest::resumeAttacking` 0x3015b9 | PlayerTest | callee not cited natively (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::move` (retail_controls.h:229) | frame | `PlayerTest::move` 0x3026b9 | PlayerTest | cited: retail_player_object.cpp:425 RetailPlayerObject::move; retail_player_object.h:175 RetailPlayerObject::move | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::attack` (retail_controls.h:230) | frame | `PlayerTest::attack` 0x305a1d | PlayerTest | callee not cited natively (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::toggleLock` (retail_controls.h:231) | frame | `PlayerTest::toggleLock` 0x301359 | PlayerTest | callee not cited natively (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::initDriving` (retail_controls.h:232) | frame | `PlayerTest::initDriving` 0x301911 | PlayerTest | cited: city_view.h:686 CityCameraScene::cityCameraGoBehind; retail_player.cpp:342 setTarget | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::switchWeapon` (retail_controls.h:233) | frame | `PlayerTest::switchWeapon` 0x3016b5 | PlayerTest | cited: retail_weapon_manager.h:7 ?; retail_weapon_manager.h:414 RetailPlayerWeaponHost::retailPlayerSwitchWeapon | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::hasClosestShop` (retail_controls.h:234) | frame | PlayerTest closestShop != NULL | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | notReached 1; real 2 |
-| `RetailControlHost::triggerClosestShop` (retail_controls.h:235) | frame | closestShop->trigger(true) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::stopDriving` (retail_controls.h:236) | frame | `PlayerTest::stopDriving` 0x304701 | PlayerTest | cited: retail_player.cpp:299 playSound; retail_player.h:201 Owned::stopDriving | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::exitVehicleToSidewalk` (retail_controls.h:240) | frame | The no-door exit, in order: stopDriving(MovingOut, true), Ge | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::rotatePlayer` (retail_controls.h:241) | frame | SetRotation(GetRotation() * quaternion(0, 0, angle)) | ? | no callee named | - | empty 1; notReached 1; real 1 |
+| `RetailControlHost::playerExists` (retail_controls.h:213) | frame | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | RetailWorldControlsFoot:real (GS3DStuff::playerTest != NULL) | notReached 1; real 2 |
+| `RetailControlHost::playerFlags240` (retail_controls.h:214) | frame | +240 | ? | no callee named | RetailWorldControlsFoot:real (Character +236 movementFlags) | notReached 1; real 2 |
+| `RetailControlHost::playerHealth` (retail_controls.h:215) | frame | Character vt+0x50 getHealth | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | RetailWorldControlsFoot:real (RetailCharacter::getHealth) | notReached 1; real 2 |
+| `RetailControlHost::playerIsDown` (retail_controls.h:216) | frame | `Character::isDown` 0x2f1581 | Character | cited: retail_character.cpp:680 objectIsDown; retail_character.h:173 RetailCharacter::isDown | RetailWorldControlsFoot:real (RetailCharacter::isDown) | notReached 1; real 2 |
+| `RetailControlHost::playerTargetLocked` (retail_controls.h:217) | frame | +0x162 | ? | no callee named | RetailWorldControlsFoot:real (RetailPlayerObject::targetLocked) | notReached 1; real 2 |
+| `RetailControlHost::playerCombatMode` (retail_controls.h:218) | frame | +0x164 | ? | no callee named | RetailWorldControlsFoot:real (RetailPlayer::combatMode) | notReached 1; real 2 |
+| `RetailControlHost::playerWeaponType` (retail_controls.h:220) | frame | `Weapon::getWeaponType` 0x330355 | Weapon | cited: retail_rocket_object.cpp:74 weaponNodeFromUID; retail_weapon_manager.h:136 Nodes::weaponType | RetailWorldControlsFoot:real (RetailPlayerObject::getWeapon ->weaponType) | notReached 1; real 2 |
+| `RetailControlHost::currentWeaponType` (retail_controls.h:221) | frame | `WeaponManager::getCurrentWeapon` 0x3314b9 | WeaponManager | cited: retail_weapon_manager.h:330 RetailWeaponManager::getCurrentWeapon | RetailWorldControlsFoot:real (RetailWeaponManager::getCurrentWeapon ->weaponType) | notReached 1; real 2 |
+| `RetailControlHost::playerVehicle` (retail_controls.h:222) | frame | `SavePrimaryInterface::getVehicle` | SaveGame | callee not cited natively (class port: retail_save.h RetailSaveGame) | RetailWorldControlsFoot:real (RetailPlayerObject::getVehicle; identity of the vehicle name) | notReached 1; real 2 |
+| `RetailControlHost::goFromCombatToIdle` (retail_controls.h:223) | frame | `Character::goFromCombatToIdle` 0x2f27c9 | Character | callee not cited natively (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | RetailWorldControlsFoot:real (retailCharacterGoFromCombatToIdle over the Player) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::goToCombatIdle` (retail_controls.h:224) | frame | `Character::goToCombatIdle` 0x2f2581 | Character | cited: retail_ai.h:539 RetailAiBoundNpcHost::goToCombatIdle; retail_character.h:280 RetailCharacter::? | RetailWorldControlsFoot:real (K03 RetailPlayerTargetHost::combatIdle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::startDriving` (retail_controls.h:225) | frame | `PlayerTest::startDriving` 0x303ab9 | PlayerTest | cited: retail_player.cpp:363 stopSound; retail_player.h:204 Owned::startDriving | RetailWorldControlsFoot:real (RetailPlayerObject::startDriving) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::setMovementKey` (retail_controls.h:226) | frame | movementKeys[index] (0 W, 1 A, 2 S, 3 D) | ? | no callee named | RetailWorldControlsFoot:real (RetailPlayerObject::movementKeys) | notReached 1; real 1; recorded 1 |
+| `RetailControlHost::stopMoving` (retail_controls.h:227) | frame | `PlayerTest::stopMoving` 0x3019c9 | PlayerTest | cited: retail_player_object.h:181 RetailPlayerObject::stopMoving | RetailWorldControlsFoot:real (RetailPlayerObject::stopMoving) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::resumeAttacking` (retail_controls.h:228) | frame | `PlayerTest::resumeAttacking` 0x3015b9 | PlayerTest | callee not cited natively (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldControlsFoot:real (+328 = 1, flags &= ~0x200; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::move` (retail_controls.h:229) | frame | `PlayerTest::move` 0x3026b9 | PlayerTest | cited: retail_player_object.cpp:425 RetailPlayerObject::move; retail_player_object.h:175 RetailPlayerObject::move | RetailWorldControlsFoot:real (RetailPlayerObject::move) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::attack` (retail_controls.h:230) | frame | `PlayerTest::attack` 0x305a1d | PlayerTest | callee not cited natively (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldControlsFoot:throw (acquireTarget 0x3035d1 / snipe 0x30577d / photo 0x303079 unported; the statements before them real; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::toggleLock` (retail_controls.h:231) | frame | `PlayerTest::toggleLock` 0x301359 | PlayerTest | callee not cited natively (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldControlsFoot:real (lock bytes / RetailPlayerObject::setPlayerTarget; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::initDriving` (retail_controls.h:232) | frame | `PlayerTest::initDriving` 0x301911 | PlayerTest | cited: city_view.h:686 CityCameraScene::cityCameraGoBehind; retail_player.cpp:342 setTarget | RetailWorldControlsFoot:real (RetailPlayerObject::initDriving, RetailPlayer::initDriving) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::switchWeapon` (retail_controls.h:233) | frame | `PlayerTest::switchWeapon` 0x3016b5 | PlayerTest | cited: retail_weapon_manager.h:7 ?; retail_weapon_manager.h:414 RetailPlayerWeaponHost::retailPlayerSwitchWeapon | RetailWorldControlsFoot:real (retailPlayerSwitchWeapon over the K14 part) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::hasClosestShop` (retail_controls.h:234) | frame | PlayerTest closestShop != NULL | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldControlsFoot:real (RetailPlayerObject::closestShop) | notReached 1; real 2 |
+| `RetailControlHost::triggerClosestShop` (retail_controls.h:235) | frame | closestShop->trigger(true) | ? | no callee named | RetailWorldControlsFoot:real (RetailPlayerShop::trigger(true)) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::stopDriving` (retail_controls.h:236) | frame | `PlayerTest::stopDriving` 0x304701 | PlayerTest | cited: retail_player.cpp:299 playSound; retail_player.h:201 Owned::stopDriving | RetailWorldControlsFoot:real (RetailPlayerObject::stopDriving) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::exitVehicleToSidewalk` (retail_controls.h:240) | frame | The no-door exit, in order: stopDriving(MovingOut, true), Ge | ? | no callee named | RetailWorldControlsFoot:throw (GetRandomDestination 0x31aa5d / PhysicAttributes::Init 0x3200f9 unported) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::rotatePlayer` (retail_controls.h:241) | frame | SetRotation(GetRotation() * quaternion(0, 0, angle)) | ? | no callee named | RetailWorldControlsFoot:real (retailWorldRotatePlayer, shared with RetailWorldCamera::rotatePlayer) | empty 1; notReached 1; real 1 |
 
 ### K26 Control host B: driving / vehicle / radio callees (14 methods; load 0, teardown 0)
 
@@ -2409,6 +2422,17 @@ edges (OG-248), CreateBody, the K09 enableSkinning / backface culling / interior
 
 Files: `port/menu_runtime.cpp (RetailMenuHost methods)`. Depends on: none.
 Front-end: not reached by GS3DStuff::load or GS3DStuff::update.
+OG-229 status: `MenuRuntime::menuHost()` is the K42 RetailMenuHost. Real: the touch endpoints over the
+original TouchScreenBase (Application +0x2c, bound with `MenuRuntime::bindManagerOwners`: getTouchIDList /
+getTouchPoint + getFirstTouchPoint / isRegionPressed / clear), timeStamp (the bound StateMachine's
+getTimeStamp), updateCursor (RetailRenderFX::updateCursor), playSound (RetailAudio::play inside the
+SoundManager +0x8c bracket), depth 0 in game, and the Texts / StringManager / screen endpoints. Explicit
+throws naming the original symbol: the MenuFX state stack (depth on a menu page, updateMenuFX
+MenuFX::Update 0x3f0139, PushMenu / SwitchMenu / PopMenu, GetCurrentState, MenuState::UpdateLocalization),
+the MenuManager widgets (+0x1a4 / +0x1a8, MenuWidget::IsVisible 0x2ebe35, Widgets::Tutorial::IsCursorPressed
+0x2ebe71) and the OptionGameSettings state (getState / GetDepth, Refresh 0x2e7989): none has a native owner.
+Oracle: tests/world_host_menu_original.inc (port/build/reviews/OG-229/og229_oracle.py); tests world_host_menu,
+world_host_menu_assets.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |

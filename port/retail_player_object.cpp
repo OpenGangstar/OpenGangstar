@@ -322,6 +322,7 @@ void RetailPlayerObject::stopMoving(bool fast) {
 }
 void RetailPlayerObject::startDriving() { car.startDriving(*carHost); }
 void RetailPlayerObject::stopDriving(std::int32_t state, bool left) { car.stopDriving(*carHost, state, left); }
+void RetailPlayerObject::initDriving(bool value) { car.initDriving(*carHost, value); }
 void RetailPlayerObject::teleportTo(const RetailPlayerTeleportTarget &destination) {
     car.teleportTo(*carHost, destination);
 }

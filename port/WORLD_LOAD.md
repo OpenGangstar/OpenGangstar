@@ -2053,9 +2053,9 @@ other-cluster method is now GSLoading::ctor's `MenuManager::setText(7, 0x5000)` 
 (returns true): `s_bGameLoaded` = 1, GSLoading is deleted, GS3DStuff::ctor plays the Player's ambient
 sound (looping, the K12 part's bracketed playEx down to the rig media backend's `playBig`), shows the
 HUD and clears the touch screen; the application machine's top is GS3DStuff (not drawable: +0x15 = 0).
-The next update stops at `GS3DStuff::update 0x2e078d: the per-frame world update has no native owner
-(its first statements: Vehicle::initializeDriver 0x30a8bd of GS3DStuff::s_vehicle,
-SceneNodeManager::update 0x321421 (StateMachine timestamp), CameraManager::getCamera 0x331dd5,
-SpawnPoint::UpdateSpawnCenters 0x307101, the GameObjectManager list pass with
-GS3DStuff::checkForDespawn 0x2dd0c1, PlayerTest::Update 0x304ec9).` GS3DStuff::draw (Lock::render
-0x2fd291) is also unported.
+The next update runs `GS3DStuff::update 0x2e078d` (OG-250, STATE_MACHINE.md): s_vehicle NULL,
+SceneNodeManager::update, the clock and CameraManager::getCamera run; SpawnPoint::UpdateSpawnCenters
+0x307101 asks the K22 spawn host's `playerVehicle`, PlayerTest::getVehicle 0x301231 asks
+ScriptManager::isInCinematic 0x33d04d, and the stop is the borrowed (strict)
+`K07 RetailPlayerScriptPart::isInCinematic`. GS3DStuff::draw (Lock::render 0x2fd291) is also
+unported.

@@ -42,8 +42,19 @@
 // 0x2e2be9 (RetailGS3DStuff over the session's parts); the K27 shop menus' pushState<GS*Menu> go
 // through the same machine (RetailApplicationStates; the menu states are unported and throw).
 //
+// OG-250 (STATE_MACHINE.md "GS3DStuff::update"): GS3DStuff::update 0x2e078d is RetailGS3DStuff::update over
+// the session's GameStateHost: GS3DStuff::s_vehicle (held here, doorVehicle()), the scene pools, the device
+// clock and the loader's lastTime, the application CameraManager, the spawn system, the loader's
+// GameObjectManager lists and LevelObject::s_type, the K45 vehicle vector and the session's pickables vector,
+// the Player, the physics leaf (RetailWorldUpdate over s_world, the K45 vector and worldStep()), the
+// TrailMgr and the session host's EventManager.
+//
 // Precise blockers (they throw, naming the unported original; WORLD_LOAD.md "OG-186"):
-//   * GS3DStuff::update 0x2e078d (the per-frame world update, OG-151 stage 2) and Lock::render 0x2fd291
+//   * GS3DStuff::update's unported callees (OG-250): Vehicle::initializeDriver 0x30a8bd (s_vehicle set),
+//     GS3DStuff::checkForDespawn 0x2dd0c1 (a non-empty list 0), checkVehicleProximity 0x2dc715,
+//     checkPickableProximity 0x2deba1, ScriptManager::update 0x33f511 (no composed owner),
+//     WantedLevelManager::update 0x342fc9 (RetailSessionHost has no update entry over its WantedHost) and
+//     GS3DStuff::updateVisibility 0x2dd7e1 (no session RetailVisibilityHost); Lock::render 0x2fd291
 //     (GS3DStuff::draw).
 //   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
 //     subtree (no caller). The CGameFactory construction is ported (OG-247, RetailActorScene::constructNode).
@@ -111,6 +122,7 @@
 #include "retail_session.h"
 #include "retail_state_machine.h"
 #include "retail_visibility.h"
+#include "retail_world.h"
 #include "retail_world_load.h"
 #include "world_host_achievements.h"
 #include "world_host_ai.h"
@@ -414,6 +426,18 @@ class RetailWorldSession {
     RetailWorldVehicleAttributes &vehicleAttributes() { return *vehicleAttributesPart; }
     // K45 (OG-196): GS3DStuff::update's eligible vehicle vector (RetailWorldUpdate's RetailWorldVehicles).
     RetailWorldEligibleVehicles &eligibleVehicles() { return eligibleVehiclesPart; }
+    // OG-250: GS3DStuff::update's other function-local static, std::vector<Item*> pickables (.bss 0x4b6a74):
+    // the list-0 objects with a visible scene node and LevelObject +4 bit 3, in list order (weak: the
+    // GameObjectManager owns them; the original's Item* would dangle).
+    const std::vector<std::weak_ptr<RetailLevelObject>> &pickables() const { return pickableObjects; }
+    // OG-250: GS3DStuff::s_vehicle (.bss 0x4b69dc), the GS3DStuff static PlayerTest's door code writes
+    // (RetailPlayerHost::setDoorVehicle / clearDoorVehicle) and GS3DStuff::update reads. The session owns
+    // it: the Player host's K06 rows for the two stores are answered here, the rest go to the borrowed part.
+    const std::optional<std::string> &doorVehicle() const { return doorVehicleName; }
+    // OG-250: Application +0x60 accumulator / +0x64 counter (Application() 0x2d5220..0x2d5260 zeroes them),
+    // the RetailWorldStepState of GS3DStuff::update's physics leaf. Documented deviation: held by the
+    // session (vulkan.cpp does not drive the session yet, OG-151); GS3DStuff::wakeup / resume do not reset it.
+    RetailWorldStepState &worldStep() { return worldStepState; }
     // K08 (OG-193): the K08 rows of the RetailVehicleHost facade (scene, material, sound teardown).
     RetailWorldVehicleScene &vehicleScene() { return *vehicleScenePart; }
     // K10 (OG-198): the K10 rows of the RetailVehicleHost facade (Player statistics, ScriptManager,
@@ -454,6 +478,7 @@ class RetailWorldSession {
     struct LoadingCallees;
     struct GameStateHost;
     struct ShopMenus;
+    struct DoorVehiclePart;
     void bindManagerOwners();
 
     RetailWorldSessionOwners o;
@@ -504,6 +529,11 @@ class RetailWorldSession {
     // terrain and s_world below them in this list).
     std::unique_ptr<RetailWorldVehicleAttributes> vehicleAttributesPart;
     RetailWorldEligibleVehicles eligibleVehiclesPart;
+    // OG-250: GS3DStuff::update's pickables vector, GS3DStuff::s_vehicle and the Application physics words.
+    std::vector<std::weak_ptr<RetailLevelObject>> pickableObjects;
+    std::optional<std::string> doorVehicleName;
+    RetailWorldStepState worldStepState;
+    std::unique_ptr<DoorVehiclePart> doorVehiclePart; // the Player host's K06 part (s_vehicle stores here)
     // OG-239: K09 (the K22 host borrows it; it reads the session host, the Player and the clock per call).
     std::unique_ptr<RetailWorldVehiclePhysics> vehiclePhysicsPart;
     // OG-199 (K12): the SoundManager view; built before, and released after, every part that borrows it

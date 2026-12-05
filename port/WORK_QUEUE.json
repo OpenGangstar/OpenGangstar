@@ -4814,7 +4814,7 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -7096,7 +7096,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K05"
     },
     {
@@ -7113,7 +7113,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K06"
     },
     {
@@ -7145,8 +7145,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K18"
+      "status": "DONE",
+      "cluster": "K18",
+      "integration": "Integrated in BATCH1 on 9c56363 (CMakeLists OG-213/OG-206 block conflict resolved): Release+Debug 0 warnings, ctest 183/183 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-207",
@@ -7178,8 +7179,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K20"
+      "status": "DONE",
+      "cluster": "K20",
+      "integration": "Integrated in BATCH1 on 9c56363 (CMakeLists OG-213/OG-206 block conflict resolved): Release+Debug 0 warnings, ctest 183/183 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-209",
@@ -7233,7 +7235,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K15"
     },
     {
@@ -7250,8 +7252,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K16"
+      "status": "VERIFIED",
+      "cluster": "K16",
+      "review": "Reviewer ACCEPT with edits: setRelativeTransformation 0x274185, real reparentToRootKeepingTransform, releaseConstructedScene uses graph.remove (same API as OG-251), generator drops StrictRocketObjectHost. 178/178 both configs on 935d4c6. Follow-ups: K16 HOST_INVENTORY rows, stale RetailLevelObjectHighlightHost comment."
     },
     {
       "id": "OG-213",
@@ -7268,8 +7271,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K25"
+      "status": "DONE",
+      "cluster": "K25",
+      "integration": "Integrated in BATCH1 on 9c56363 (CMakeLists OG-213/OG-206 block conflict resolved): Release+Debug 0 warnings, ctest 183/183 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-214",
@@ -7355,7 +7359,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K31"
     },
     {
@@ -7390,8 +7394,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K33"
+      "status": "VERIFIED",
+      "cluster": "K33",
+      "integration_note_pending": "Reviewer added RetailLevelObject::storeFlags(uint32) while OG-211 added storeFlags4 (same semantics); at integration keep only storeFlags4 and rename OG-220 callers."
     },
     {
       "id": "OG-221",
@@ -7530,7 +7535,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K41"
     },
     {
@@ -7544,8 +7549,9 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K42"
+      "status": "DONE",
+      "cluster": "K42",
+      "integration": "Integrated in BATCH1 on 9c56363 (CMakeLists OG-213/OG-206 block conflict resolved): Release+Debug 0 warnings, ctest 183/183 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-230",
@@ -7666,7 +7672,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-237",
@@ -7700,7 +7706,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-239",
@@ -7772,7 +7778,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-243",
@@ -7916,7 +7922,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "integration": "Integrated in BATCH1 on 9c56363 (CMakeLists OG-213/OG-206 block conflict resolved): Release+Debug 0 warnings, ctest 183/183 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-251",
@@ -7972,7 +7979,7 @@
     },
     {
       "id": "OG-254",
-      "description": "Session routing for GS3DStuff::update callees (from OG-250 review): add RetailSessionHost::updateWantedLevel(double) in retail_session.h forwarding to RetailWantedLevelManager::update over its private WantedHost (WantedLevelManager::update 0x342fc9); route updateVisibility 0x2dd7e1 to OG-200's session visibilityHost(); compose ScriptManager::update 0x33f511 via the K29 host (OG-216) once landed; wire K41 RetailWorldSave (OG-228) and K31 hosts (OG-218) into RetailWorldSession. Fix stale comment in world_host_vehicle_attributes.h ~116-123 (vehicles clear is 0x2e084e..0x2e085a; GS3DStuff::update now ported).",
+      "description": "Session routing for GS3DStuff::update callees (from OG-250 review): add RetailSessionHost::updateWantedLevel(double) in retail_session.h forwarding to RetailWantedLevelManager::update over its private WantedHost (WantedLevelManager::update 0x342fc9); route updateVisibility 0x2dd7e1 to OG-200's session visibilityHost(); compose ScriptManager::update 0x33f511 via the K29 host (OG-216) once landed; wire K41 RetailWorldSave (OG-228) and K31 hosts (OG-218) into RetailWorldSession. Fix stale comment in world_host_vehicle_attributes.h ~116-123 (vehicles clear is 0x2e084e..0x2e085a; GS3DStuff::update now ported). Also (OG-228 review F1): ScriptManager +0x4e is written by Preferences::LoadAndApply block 3 (0x343c16 store 1 / 0x343c5c store 0), so RetailSessionHost::scriptTutorialsArmed() constant true (retail_session.cpp:60, vulkan.cpp:3098) is wrong after applying prefs with block 3 = 0; make the K29 host's +0x4e byte (OG-216 setTutorialsEnabled) the single owner shared by K32/K27/K41, and fix the HOST_INVENTORY row claiming nothing writes it.",
       "resources": [
         "port/world_session.*",
         "port/retail_session.*",
@@ -7986,6 +7993,74 @@
         "OG-216",
         "OG-228",
         "OG-218"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-255",
+      "description": "Player vehicle identity (from OG-203 review): RetailPlayerObject / RetailPlayerFramePart (K05) / RetailPlayerVehiclePart (K06) key the Player's vehicle by name, but SpawnGameObject 0x315a15 deletes spawned objects' names, so entering a spawned traffic car throws in vehicleName. Replace the name store and the K05/K06 part signatures with object identity (original stores the Vehicle* at PlayerTest +312 etc.), reuse RetailWorldPlayerFrame::vehicle lookup, keep all oracle tests passing.",
+      "resources": [
+        "port/retail_player_object.*",
+        "port/world_host_player_frame.*",
+        "port/world_host_player_vehicle.*",
+        "port/world_host_player.h"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-203",
+        "OG-204"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-256",
+      "description": "Port the GSFailure and GSBustedMenu application states: GSFailure::GSFailure 0x2e233d, ctor/update/dtor 0x2e1fd5 / 0x2e20dd / 0x2e1f65; GSBustedMenu::GSBustedMenu 0x2e1031, 0x2e0fb5 / 0x2e11a5 / 0x2e0f91, plus draw/isKindOf etc. as StateMachine states over the OG-249 RetailApplicationStates; K31 RetailWorldMissionFlowStateMachine (OG-218) then constructs them instead of throwing.",
+      "resources": [
+        "port/retail_gs_failure.* (new)",
+        "port/retail_gs_busted_menu.* (new)",
+        "port/tests/retail_gs_failure*.cpp (new)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-249",
+        "OG-218"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-257",
+      "description": "Character +0xf4 duplicate state (OG-220 review): RetailCharacter::nextAnimationId / nextAnimationWord and movementState().animation.nextAnimation model the same original word but are written by different code (retail_animation.cpp clears only the clock copy; retail_character.cpp:1073-1076 NPC combat reads/clears only nextAnimationWord). Merge into one field faithful to setNextAnimationIndex 0x2f1f35 and every original +0xf4 reader/writer; keep all tests passing.",
+      "resources": [
+        "port/retail_character.*",
+        "port/retail_animation.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-258",
+      "description": "Item::s_placedItems (OG-220 review): move from the K33 part into RetailLevelObjectKindsGlobals and fix dangling raw pointers when an Item is destroyed via Item::lock +0x100 path (use-after-free in removeAllPlacedItems); users Script::rewind, Script::executeCommand, debug keyboard. Also add RetailWorldSession::random() and drop the RetailRandom48 ctor argument of the K33 session binding.",
+      "resources": [
+        "port/world_host_script_objects.*",
+        "port/retail_level_object_kinds*",
+        "port/world_session.h"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-220"
       ],
       "blockers": [],
       "baseline": "pending",

@@ -33,9 +33,11 @@
 
 #include "StateMachine.h"
 #include "retail_events.h"
+#include "retail_game_object_list.h"
 #include "retail_sprite.h"
 #include "retail_world_load.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -143,7 +145,62 @@ class RetailGS3DStuffHost {
     virtual std::uint32_t realTime() = 0;           // Application +0x24 device->getTimer()->getRealTime()
     virtual void setLastTime(std::uint32_t) = 0;    // GS3DStuff::lastTime
     virtual void renderLock() = 0;                  // Lock::getInstance 0x2fd1cd ->render 0x2fd291
+
+    // ---- OG-250: the callees of GS3DStuff::update 0x2e078d (RetailGS3DStuff::update runs its control
+    // flow: the branches, the GameObjectManager walks and the loops; each callee is one row here).
+    virtual bool doorVehicleSet() = 0;              // GS3DStuff::s_vehicle (.bss 0x4b69dc) != NULL
+    virtual void initializeDoorVehicleDriver() = 0; // s_vehicle->Vehicle::initializeDriver() 0x30a8bd
+    virtual void clearDoorVehicle() = 0;            // GS3DStuff::s_vehicle = 0 (0x2e07c0)
+    // SceneNodeManager::getInstance 0x321b21 ->update(int) 0x321421 (the d2iz StateMachine timestamp).
+    virtual void updateScenePools(std::int32_t timestamp) = 0;
+    virtual std::uint32_t lastTime() = 0;           // GS3DStuff::lastTime 0x4b698c (read at 0x2e07ec)
+    // CameraManager::getInstance 0x332539 ->getCamera() 0x331dd5 (the +8 cameraNode; the result is unused).
+    virtual void getCamera() = 0;
+    virtual void updateSpawnCenters() = 0;          // SpawnPoint::UpdateSpawnCenters 0x307101
+    // GameObjectManager::GetFirst(GS3DStuff::gom, list) 0x314ff5; the walk follows LevelObject +0xc
+    // (RetailGameObjectListEntity::next) and calls vt+0x6c Update (RetailGameObjectListEntity::update).
+    virtual RetailGameObjectListEntity *firstObject(std::int32_t list) = 0;
+    // GS3DStuff::checkForDespawn(LevelObject*) 0x2dd0c1: the object to go on with (itself when kept).
+    virtual RetailGameObjectListEntity *checkForDespawn(RetailGameObjectListEntity &) = 0;
+    // LevelObject +0x10 scene node != NULL && its vt+0x48 ISceneNode::isVisible 0x272881.
+    virtual bool sceneNodeVisible(RetailGameObjectListEntity &) = 0;
+    virtual std::int32_t objectType(RetailGameObjectListEntity &) = 0;  // LevelObject::s_type[byte +0x24]
+    virtual std::uint32_t objectFlags(RetailGameObjectListEntity &) = 0; // LevelObject +4 (bit 3: a pickable)
+    // The function-local static std::vector<Vehicle*> vehicles (.bss 0x4b6a80, guard 0x4b6a6c) and
+    // std::vector<Item*> pickables (.bss 0x4b6a74, guard 0x4b6a70): `end = begin` (0x2e085a / 0x2e0868)
+    // and push_back (0x2e0b6a / 0x2e0b86, _M_insert_overflow 0x2e05ed / 0x2e06bd).
+    virtual void clearVehicles() = 0;
+    virtual void clearPickables() = 0;
+    virtual void appendVehicle(RetailGameObjectListEntity &) = 0;
+    virtual void appendPickable(RetailGameObjectListEntity &) = 0;
+    virtual void updatePlayer() = 0; // GS3DStuff::playerTest PlayerTest::Update() 0x304ec9
+    // 0x2e08a8..0x2e09b6, the physics leaf (WORLD_UPDATE.md, RetailWorldUpdate::advance): the
+    // Application +0x60 accumulator / +0x64 counter, the vehicles' Update(elapsed), UpdatePhysic /
+    // PhysicAttributes::s_world b2World::Step(1/60, 10) / stepPhysic over the vehicles vector.
+    virtual void stepWorld(std::uint32_t elapsed) = 0;
+    // playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 = +0x40 = 0 (m_linearVelocity).
+    virtual void stopPlayerBody() = 0;
+    virtual std::uint32_t playerMovementFlags() = 0; // playerTest +0xf0 (Character +0xec movementFlags)
+    virtual bool playerHasVehicle() = 0;             // (playerTest + 4)->vt+0xbc PlayerTest::getVehicle 0x301231
+    virtual void updatePlayerSceneNode() = 0;        // PlayerTest::UpdateSceneNode() 0x302685
+    virtual std::size_t vehicleCount() = 0;          // vehicles.size() (re-read after every call)
+    virtual void stepVehicle(std::size_t index) = 0; // vehicles[index]->Vehicle::step() 0x30c035
+    virtual std::int32_t playerCarState() = 0;       // playerTest +0x174 (+372)
+    virtual void checkVehicleProximity() = 0;        // GS3DStuff::checkVehicleProximity(vehicles) 0x2dc715
+    virtual void checkPickableProximity() = 0;       // GS3DStuff::checkPickableProximity(pickables) 0x2deba1
+    virtual void updateScripts(std::int32_t elapsed) = 0; // ScriptManager::getInstance 0x33d361 ->update(int) 0x33f511
+    virtual void updateCamera(float elapsed) = 0;    // CameraManager::getInstance ->update(float) 0x332771
+    // WantedLevelManager::getInstance 0x2dba05 (GOT) ->vt+0xc WantedLevelManager::update(double) 0x342fc9.
+    virtual void updateWantedLevel(double elapsed) = 0;
+    virtual void updateTrails() = 0;                 // GS3DStuff::s_TrailMgr TrailMgr::Update() 0x3490f9
+    virtual void updateVisibility(std::uint32_t elapsed) = 0; // GS3DStuff::updateVisibility(unsigned) 0x2dd7e1
+    // Application +0x38 EventManager::attach(id, receiver) 0x354861.
+    virtual void attachEvent(std::int32_t id, RetailEventReceiver &receiver) = 0;
 };
+
+// __aeabi_d2iz (libgcc fixdfsi): truncation toward zero; a value outside int32 saturates to
+// INT32_MAX / INT32_MIN, NaN converts to 0.
+std::int32_t retailD2iz(double value);
 
 // GS3DStuff (28 bytes: StateBase vtable +0, IEventReceiver vtable +4, +8..+0x13 not written by the
 // constructor, +0x14 unknownFlag20, +0x15 drawable, +0x18 unknown24).
@@ -161,10 +218,18 @@ class RetailGS3DStuff final : public StateBase, public RetailEventReceiver {
     // 0x2dc361 / 0x2dc32d: GS3DStuff::lastTime = device->getTimer()->getRealTime(); TouchScreenBase::clear.
     void resume(const StateMachine *) override;
     void wakeup(const StateMachine *) override;
-    // 0x2e078d: the per-frame world update. It has no native owner yet: it throws at entry, naming its
-    // first statements (Vehicle::initializeDriver of s_vehicle, SceneNodeManager::update(timestamp),
-    // CameraManager camera, SpawnPoint::UpdateSpawnCenters, the GameObjectManager pass, PlayerTest::Update,
-    // the WORLD_UPDATE.md physics leaf ...). See STATE_MACHINE.md "Next stop".
+    // 0x2e078d (OG-250): the per-frame world update, in its order (STATE_MACHINE.md "GS3DStuff::update"):
+    //   s_vehicle: initializeDriver, s_vehicle = 0; SceneNodeManager::update(d2iz(timestamp));
+    //   elapsed = getRealTime() - lastTime (u32); CameraManager::getCamera; SpawnPoint::UpdateSpawnCenters;
+    //   list 1: Update(elapsed) in list order (next read after the call); vehicles / pickables cleared;
+    //   list 0: checkForDespawn until it answers the object itself (NULL ends the walk), next read, then
+    //     for a visible scene node: s_type 3 -> vehicles, else Update(elapsed); flags bit 3 -> pickables;
+    //   PlayerTest::Update; the physics leaf; the player body's velocity = 0; UpdateSceneNode unless
+    //   (flags 0x400 && getVehicle()); Vehicle::step over vehicles; checkVehicleProximity unless
+    //   (flags 0x400 && getVehicle()) or +0x174 != 0; checkPickableProximity; ScriptManager::update(elapsed);
+    //   CameraManager::update((float)elapsed); WantedLevelManager::update((double)elapsed); TrailMgr::Update;
+    //   lastTime = now; updateVisibility(elapsed); then while not drawable: +0x18 > 0 -> drawable = 1 and
+    //   EventManager::attach(4, this + 4); +0x18 += 1.
     void update(StateMachine *) override;
     void draw(const StateMachine *) override;      // 0x2db999: Lock::getInstance()->render()
     void draw2d(const StateMachine *) override {}  // 0x2dad59 (bx lr)

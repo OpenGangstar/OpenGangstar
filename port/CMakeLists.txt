@@ -1132,6 +1132,20 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-229 (K42): RetailMenuHost over menu_runtime (MenuManager's callees: the original TouchScreenBase,
+# the StateMachine, RenderFX, SoundManager, the Texts fields); oracle tests/world_host_menu_original.inc.
+if(BUILD_TESTING)
+    add_executable(world_host_menu_test tests/world_host_menu.cpp menu_runtime.cpp menu_font.cpp menu_raster.cpp
+        menu_swf.cpp "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
+    target_include_directories(world_host_menu_test PRIVATE "${WIN32_GAME_SOURCE}/ai" "${WCH_SOURCE}/persistence")
+    target_link_libraries(world_host_menu_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+        opengangstar_session opengangstar_assets opengangstar_physics)
+    add_test(NAME world_host_menu COMMAND world_host_menu_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_menu_assets COMMAND world_host_menu_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-172 RetailActorScene draw list for the Vulkan city pipelines (ACTOR_RENDERING.md).
 target_sources(opengangstar_physics PRIVATE retail_actor_scene_draw.cpp)
 if(MSVC)
@@ -1321,6 +1335,14 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_state_machine_assets COMMAND retail_state_machine_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-250: GS3DStuff::update 0x2e078d (RetailGS3DStuff::update) against original execution
+    # (tests/retail_gs3dstuff_update_original.inc, port/build/reviews/OG-250/og250_update.py).
+    add_executable(retail_gs3dstuff_update_test tests/retail_gs3dstuff_update.cpp)
+    target_link_libraries(retail_gs3dstuff_update_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_gs3dstuff_update_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_gs3dstuff_update COMMAND retail_gs3dstuff_update_test)
 endif()
 target_sources(opengangstar_session PRIVATE world_session.cpp)
 if(MSVC)
@@ -1389,6 +1411,23 @@ if(BUILD_TESTING)
         target_compile_options(world_host_ai_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_ai COMMAND world_host_ai_test)
+endif()
+
+# OG-208 (HOST_INVENTORY.md K20): RetailWorldNpcVehicles, the production NPC / Character / combat seat
+# views of a Vehicle (world_host_npc_vehicle.h), with the ported Vehicle::getCollisionRect /
+# getNearestDoorDummy, against original execution (tests/world_host_npc_vehicle_original.inc,
+# port/build/reviews/OG-208/og208_oracle.py).
+target_sources(opengangstar_physics PRIVATE world_host_npc_vehicle.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_npc_vehicle.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_npc_vehicle_test tests/world_host_npc_vehicle.cpp)
+    target_link_libraries(world_host_npc_vehicle_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_npc_vehicle_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_npc_vehicle COMMAND world_host_npc_vehicle_test)
 endif()
 
 # OG-188 (HOST_INVENTORY.md K13): RetailWorldAchievements, the AchievementManager callees of the
@@ -1689,4 +1728,36 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_npc_assets COMMAND world_host_npc_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+# OG-213 (HOST_INVENTORY.md K25): the RetailControlHost facade (RetailWorldControlHost) and its K25 part
+# RetailWorldControlsFoot, the on-foot / combat / weapon callees of the control code over the native Player,
+# WeaponManager and K03 / K14 parts (world_host_controls.h); K26 / K44 add world_host_controls_drive.cpp /
+# world_host_controls_ui.cpp. world_host_controls_foot_test replays original execution
+# (tests/world_host_controls_foot_original.inc, port/build/reviews/OG-213/og213_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_controls_foot.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_controls_foot.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_controls_foot_test tests/world_host_controls_foot.cpp)
+    target_link_libraries(world_host_controls_foot_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_controls_foot_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_controls_foot COMMAND world_host_controls_foot_test)
+endif()
+# OG-206 (HOST_INVENTORY.md K18): RetailWorldCharacterCombat, the production RetailCharacterCombatHost
+# (world_host_npc_combat.h), against original execution (tests/world_host_npc_combat_original.inc,
+# port/build/reviews/OG-206/og206_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_npc_combat.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_npc_combat.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_npc_combat_test tests/world_host_npc_combat.cpp)
+    target_link_libraries(world_host_npc_combat_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_npc_combat_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_npc_combat COMMAND world_host_npc_combat_test)
 endif()

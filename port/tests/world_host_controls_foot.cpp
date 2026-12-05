@@ -1,0 +1,752 @@
+// OG-213 (K25): RetailWorldControlsFoot, the on-foot / combat / weapon callees of the control code
+// (world_host_controls.h), and the RetailWorldControlHost facade. world_host_controls_foot_original.inc is
+// the original ARM code run under unicorn (port/build/reviews/OG-213/og213_oracle.py):
+// PlayerTest::resumeAttacking 0x3015b9, PlayerTest::toggleLock 0x301359 and PlayerTest::attack 0x305a1d.
+// The test drives the part over a native Player (RetailPlayerObject), a native RetailWeaponManager with
+// the ten WeaponManager::init weapons, and recording K03 / K14 hosts, and requires the original rows: the
+// attack rows up to the first unported callee (acquireTarget / snipe / photo), which the part throws
+// naming. It also checks the Character reads, the RetailControlObject identities, the explicit-throw
+// boundaries (the no-door exit, the NULL Player), initDriving over PlayerTest::initDriving 0x301911 and
+// the facade's forwarding to the K26 /
+// K44 parts.
+#include "world_host_controls.h"
+
+#include "city_assets.h"
+#include "retail_actor_graph.h"
+#include "retail_character.h"
+#include "retail_character_target.h"
+#include "retail_height.h"
+#include "retail_player_object.h"
+#include "retail_random48.h"
+#include "retail_weapon_effects.h"
+#include "retail_weapon_manager.h"
+#include "world_host_targets.h"
+#include "world_session_strict_hosts.h"
+
+#include <array>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+struct OracleLine {
+    const char *section, *line;
+};
+const OracleLine oracle[] = {
+#include "world_host_controls_foot_original.inc"
+};
+
+std::size_t checks = 0;
+void require(bool value, const std::string &message) {
+    if (!value)
+        throw std::runtime_error(message);
+    ++checks;
+}
+template <class F> std::string rejection(F f) {
+    try {
+        f();
+    } catch (const std::exception &e) {
+        return e.what();
+    }
+    return {};
+}
+bool contains(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
+std::vector<std::string> section(const std::string &name) {
+    std::vector<std::string> out;
+    for (const auto &l : oracle)
+        if (name == l.section)
+            out.emplace_back(l.line);
+    require(!out.empty(), "no oracle rows for " + name);
+    return out;
+}
+std::string join(const std::vector<std::string> &lines) {
+    std::string out;
+    for (const auto &l : lines)
+        out += "    " + l + "\n";
+    return out;
+}
+void compare(const std::string &name, const std::vector<std::string> &expected, const std::vector<std::string> &port) {
+    if (expected != port)
+        throw std::runtime_error("K25 mismatch: " + name + "\n  original:\n" + join(expected) + "  port:\n" + join(port));
+    checks += port.size();
+}
+std::string fmt(const char *format, ...) {
+    char buffer[512];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(buffer, sizeof buffer, format, args);
+    va_end(args);
+    return buffer;
+}
+
+// ---- LevelObject world (genuine owners, test-owned lock / highlight), as tests/world_host_camera.cpp.
+struct NoLock final : RetailLevelObjectLock {
+    void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
+    bool targets(const RetailTargetEntity &) override { return false; }
+};
+struct Targets final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
+    NoLock lockOwner;
+    RetailCharacterTarget &player() override { throw std::logic_error("No Player target in the K25 fixtures."); }
+    RetailLevelObjectLock &lock() override { return lockOwner; }
+    void removeChild(RetailActorScene &, RetailActorScene &) override {}
+};
+struct Lifetime final : RetailGameObjectLifetime {
+    void preflightDestroy(RetailGameObjectListEntity &) override {}
+    void destroy(RetailGameObjectListEntity &) noexcept override {}
+    RetailGameObjectListEntity *createFromMetatype(std::int32_t) override {
+        throw std::logic_error("no metatype factory in the K25 fixtures");
+    }
+};
+struct Timer final : RetailScenePoolTimer {
+    std::uint32_t getRealTime() override { return 0; }
+};
+struct CharacterHost final : StrictCharacterHost {
+    RetailCharacter *who = nullptr;
+    RetailCharacter *player() override { return who; }
+    bool inCinematic() override { return false; } // ScriptManager::isInCinematic (Character::setAnimation's guard)
+};
+struct TestPhysics final : RetailCharacterPhysics {
+    using RetailCharacterPhysics::RetailCharacterPhysics;
+    void resetPhysicInfo() override { throw std::logic_error("PhysicInfo::Reset is not part of the K25 fixtures"); }
+};
+// A Vehicle object of the Player's vehicle name (PlayerTest::getVehicle's non-NULL answer).
+struct CarObject final : RetailCharacterVehicle {
+    void setDriver(RetailCharacter *) override { throw std::logic_error("CarObject::setDriver"); }
+    bool isLowVehicle() override { throw std::logic_error("CarObject::isLowVehicle"); }
+    std::int32_t seatedAnimation() override { throw std::logic_error("CarObject::seatedAnimation"); }
+    RetailActorHeadingPoint getPosition() override { throw std::logic_error("CarObject::getPosition"); }
+    RetailActorHeadingPoint getRight() override { throw std::logic_error("CarObject::getRight"); }
+    RetailActorHeadingPoint getFront() override { throw std::logic_error("CarObject::getFront"); }
+    RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("CarObject::absoluteTransformation"); }
+    RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("CarObject::leftDoor"); }
+};
+struct Rig;
+// The Player's host and its K03 targeting world: CameraManager +0x10 (mode), enterMode, combatIdle and the
+// Lock::setTarget of _SetTarget are recorded.
+struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, RetailPlayerTargetCamera, RetailPlayerTargetLock {
+    Rig *rig = nullptr;
+    std::vector<std::string> *log = nullptr;
+    std::int32_t cameraMode = 0;
+    bool vehicleExists = true;
+    bool cinematic = false;
+    void note(const std::string &line) {
+        if (log)
+            log->push_back(line);
+    }
+    std::int32_t realTime() override { return 0; }
+    bool isInCinematic() override { return cinematic; }
+    // PlayerTest::initDriving 0x301911's CameraManager / justStoleCar callees (recorded).
+    void cameraGoBehind(const std::string &vehicle) override { note("CameraManager::goBehind " + vehicle); }
+    void setTouchScreenInputs(bool on) override { note(fmt("CameraManager::setTouchScreenInputs %d", on ? 1 : 0)); }
+    void justStoleCar(const std::optional<std::string> &vehicle) override {
+        note("PlayerTest::justStoleCar " + vehicle.value_or("NULL"));
+    }
+    std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override;
+    RetailPlayerTargetHost &targetWorld() override { return *this; }
+    void notifyNpcTargeted(RetailTargetEntity &, bool, RetailTargetEntity &) override {
+        throw std::logic_error("notifyNpcTargeted (not reached)");
+    }
+    RetailPlayerTargetCamera &camera() override { return *this; }
+    void combatIdle(RetailTargetEntity &) override { note("combatIdle"); }
+    RetailPlayerTargetLock &lock() override { return *this; }
+    std::int32_t mode() override {
+        note("CameraManager mode");
+        return cameraMode;
+    }
+    void enterMode(std::int32_t mode, RetailTargetEntity &, float, bool) override { note(fmt("enterMode %d", mode)); }
+    void setTarget(const std::shared_ptr<RetailTargetEntity> &target) override {
+        note(target ? "Lock::setTarget object" : "Lock::setTarget NULL");
+    }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override {
+        return vehicleExists ? std::make_shared<CarObject>() : nullptr;
+    }
+};
+// Weapon.cpp's callees: the device clock (Weapon::isReady 0x330a49 reads it once; recorded) and the
+// WeaponManager::init unlock rows.
+struct WeaponHost final : StrictWeaponHost {
+    std::vector<std::string> *log = nullptr;
+    std::uint32_t now = 0;
+    std::uint32_t realTime() override {
+        if (log)
+            log->push_back("isReady 0");
+        return now;
+    }
+    void recordWeapon(std::int32_t, bool) override {}
+    void toggleWeaponSelector(bool) override {}
+};
+struct WeaponManagerHost final : StrictWeaponManagerHost {
+    void toggleWeaponSelector(bool) override {}
+};
+struct WeaponSelf final : RetailWeaponSelf {
+    RetailWeaponNode sceneNode() override { return nullptr; }
+    std::uint32_t flags4() override { return 0; }
+    RetailLevelObject *levelObject() override { return nullptr; }
+};
+// GameObjectManager::CreateGameObjectFromMetatype of the ten WeaponManager metatypes: the Weapon whose
+// type is the list index (WeaponManager::init 0x3312cd's order), clip 12, shoot frequency 1 (isReady:
+// 1000 ms after the last shot), as tests/world_host_script_game.cpp.
+struct WeaponObjects final : RetailWeaponObjects {
+    RetailWeaponHost &host;
+    std::vector<std::unique_ptr<WeaponSelf>> selves;
+    std::vector<std::unique_ptr<RetailWeaponState>> weapons;
+    explicit WeaponObjects(RetailWeaponHost &h) : host(h) {}
+    RetailWeaponState *createWeapon(std::int32_t metatype) override {
+        static constexpr std::array<std::int32_t, 10> metatypes{50, 8, 41, 0, 128, 155, 42, 123, 130, 11};
+        std::int32_t type = -1;
+        for (std::size_t i = 0; i < metatypes.size(); ++i)
+            if (metatypes[i] == metatype)
+                type = static_cast<std::int32_t>(i);
+        if (type < 0)
+            throw std::logic_error("Not a WeaponManager metatype.");
+        selves.push_back(std::make_unique<WeaponSelf>());
+        weapons.push_back(std::make_unique<RetailWeaponState>(*selves.back(), host, *this));
+        weapons.back()->loadScalars(CityWeaponMetatype{"w", type % 7, 12, 0, 1, 1, "", false, false, 100, 1, type});
+        return weapons.back().get();
+    }
+    RetailLevelObject *createRocket() override { throw std::logic_error("createRocket"); }
+    void addGameObjectOfType(RetailLevelObject *) override { throw std::logic_error("addGameObjectOfType"); }
+    void destroyWeapon(RetailWeaponState &w) override { w.release(); }
+};
+// K14 PlayerTest::switchWeapon callees (recorded).
+struct PlayerWeapons final : StrictPlayerWeaponHost {
+    std::vector<std::string> trace;
+    void hudSwitchWeapon() override { trace.push_back("CHudManager::switchWeapon"); }
+    void hudSwitchWeapon(std::int32_t id) override { trace.push_back(fmt("CHudManager::switchWeapon %d", id)); }
+    void characterSwitchWeapon() override { trace.push_back("Character::switchWeapon"); }
+    RetailLevelObject *target() override {
+        trace.push_back("target");
+        return nullptr;
+    }
+};
+// K05 has no production combat view yet: Character::ready is reported.
+struct Combat final : RetailPlayerCombatSource {
+    RetailCharacterCombatContext playerCombat(RetailTargetEntity &) override {
+        throw std::logic_error("K05 Character::ready 0x2f26ad (the Player's combat view)");
+    }
+};
+b2AABB worldBounds() {
+    b2AABB value;
+    value.lowerBound.Set(-2000.0f, -2000.0f);
+    value.upperBound.Set(2000.0f, 2000.0f);
+    return value;
+}
+
+struct Rig {
+    // ---- LevelObject world
+    RetailActorGraph graph;
+    Timer timer;
+    RetailScenePoolManager pools{graph, timer};
+    RetailLevelObjectTables tables;
+    CityMetatypeCatalog metatypes;
+    Targets targets;
+    Lifetime lifetime;
+    RetailGameObjectManagerLists gom{lifetime};
+    RetailLevelObjectWorld level{tables, metatypes, gom, pools, graph, targets, targets};
+    b2World *world = new b2World(worldBounds(), b2Vec2(0.0f, 0.0f), true); // outlives the leaked Player
+    // ---- the Player (GS3DStuff::playerTest), leaked as in tests/world_host_camera.cpp
+    std::vector<std::string> log;
+    PlayerHost playerHost;
+    RetailPlayerObject *playerObject = nullptr;
+    std::shared_ptr<RetailPlayerObject> &playerSlot = *new std::shared_ptr<RetailPlayerObject>();
+    RetailPlayerGlobals playerGlobals;
+    RetailFactions factions;
+    RetailPhysicsOwnerState playerOwner{8, 0, 0, 0};
+    WeaponHost weaponHost;
+    WeaponObjects weaponObjects{weaponHost};
+    WeaponManagerHost weaponManagerHost;
+    RetailCharacterGlobals characterGlobals;
+    CharacterHost characterHost;
+    std::int32_t playerContext = 0;
+    RetailWeaponAmmo ammo{playerContext};
+    StrictWeaponReloadSound reloadSound;
+    RetailRandom48 characterRandom;
+    RetailCharacterWorld character{level, characterGlobals, characterHost, characterRandom, ammo, reloadSound};
+    RetailWeaponManager *weapons = new RetailWeaponManager(ammo, weaponObjects, weaponHost, weaponManagerHost);
+    CityMesh mesh;
+    CityNavigation navigation;
+    std::unique_ptr<RetailHeightTerrain> terrain;
+    // ---- the K25 part's owners
+    PlayerWeapons playerWeapons;
+    Combat combat;
+    bool bound = true;
+    RetailWorldControlsFoot foot{RetailWorldControlsFootOwners{
+        [this]() { return bound ? &player() : nullptr; }, [this]() { return weapons; },
+        [this]() -> RetailPlayerTargetHost * { return &playerHost; },
+        [this]() -> RetailPlayerWeaponHost & { return playerWeapons; }, combat}};
+
+    Rig() {
+        tables.setup();
+        mesh.positions = {{0, 0, 10}, {100, 0, 10}, {0, 100, 10}};
+        mesh.buffers.push_back({"", {0, 1, 2}});
+        navigation.buffers.resize(1);
+        for (std::size_t i = 0; i < 8; ++i)
+            navigation.buffers[0].neighbors[i] = {std::uint16_t(i < 6 ? UINT16_MAX : 0)};
+        navigation.buffers[0].roadFlags = {0};
+        navigation.buffers[0].overlaps.resize(1);
+        navigation.cliffVertexKeys.resize(6);
+        navigation.materialBuffers.fill(0);
+        terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation);
+        weapons->init();
+        playerHost.log = &log;
+        weaponHost.log = &log;
+    }
+    // GS3DStuff::load step 9's PlayerTest (never destroyed).
+    RetailPlayerObject &player() {
+        if (!playerObject) {
+            playerHost.rig = this;
+            auto *world9 = new RetailPlayerWorld{character, playerGlobals, playerHost, *weapons, playerContext,
+                                                 playerOwner, factions};
+            playerSlot = std::make_shared<RetailPlayerObject>(*world9, *world);
+            playerObject = playerSlot.get();
+            characterHost.who = playerObject;
+            log.clear(); // the PlayerTest ctor's own _SetTarget(0, false)
+            // The ctor stores context -1; step 9's switchContext(0, false) stores 0 (+0x1ac, the word the
+            // WeaponManager reads). Its scene work is the K04 part's, outside these fixtures.
+            playerContext = 0;
+        }
+        return *playerObject;
+    }
+};
+
+std::unique_ptr<RetailCharacterPhysics> PlayerHost::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
+    return std::make_unique<TestPhysics>(*rig->terrain, *rig->world, owner);
+}
+
+std::unique_ptr<Rig> rig() { return std::make_unique<Rig>(); } // the rig is too large for the Debug stack
+
+// ------------------------------------------------------------------ PlayerTest::resumeAttacking
+void resumeRows() {
+    for (std::int32_t attack : {0, 1, 7})
+        for (std::uint32_t flags : {0u, 0x200u, 0xffffffffu, 0x10000200u, 0x1ffu}) {
+            auto r = rig();
+            auto &p = r->player();
+            p.attackState = attack;
+            p.movementState().movementFlags = flags;
+            r->foot.resumeAttacking();
+            const auto name = fmt("resumeAttacking attack=%d flags=0x%x", attack, flags);
+            compare(name, section(name),
+                    {fmt("= +328 %d flags 0x%x", p.attackState, p.movementState().movementFlags)});
+        }
+}
+
+// ------------------------------------------------------------------ PlayerTest::toggleLock
+// The locked rows reach PlayerTest::_SetTarget(NULL, true), the OG-170 native setPlayerTarget (its own
+// stores of +353 / +354 are that port's; toggleLock itself leaves +355): its last statement is the Lock's
+// setTarget(NULL).
+void toggleRows() {
+    for (int locked : {0, 1})
+        for (int requested : {0, 1})
+            for (int pending : {0, 1}) {
+                auto r = rig();
+                auto &p = r->player();
+                p.targetLocked = locked != 0;
+                p.lockRequested = requested != 0;
+                p.lockUpdatePending = pending != 0;
+                r->log.clear();
+                r->foot.toggleLock();
+                const auto name = fmt("toggleLock locked=%d requested=%d pending=%d", locked, requested, pending);
+                auto expected = section(name);
+                std::vector<std::string> port;
+                if (!r->log.empty() && r->log.back() == "Lock::setTarget NULL")
+                    port.push_back("_SetTarget NULL 1");
+                if (locked) {
+                    require(expected.size() == 2, name + ": two original rows");
+                    expected.pop_back();
+                    require(r->log == std::vector<std::string>{"CameraManager mode", "enterMode 0", "Lock::setTarget NULL"},
+                            name + ": _SetTarget(NULL, true) of the native Player");
+                    require(p.lockUpdatePending == (pending != 0), name + ": +355 kept");
+                    require(!p.targetLocked && !p.lockRequested, name + ": _SetTarget(NULL) clears +353 / +354");
+                } else {
+                    port.push_back(fmt("= +353 %d +354 %d +355 %d", int(p.lockRequested), int(p.targetLocked),
+                                       int(p.lockUpdatePending)));
+                }
+                compare(name, expected, port);
+            }
+}
+
+// ------------------------------------------------------------------ PlayerTest::attack
+// The native trace is Weapon::isReady's clock read and the CameraManager +0x10 read, then the unported
+// callee the part throws naming; the original rows are compared up to (and including) that callee.
+void attackRows() {
+    std::size_t rows = 0;
+    for (int first : {0, 1})
+        for (int type : {0, 1, 7, 8, 9})
+            for (int ready : {0, 1})
+                for (int mode : {0, 4}) {
+                    if (type < 8 && (ready != 1 || mode != 4))
+                        continue;
+                    auto r = rig();
+                    r->player();
+                    r->weapons->setCurrent(0, type);
+                    r->weaponHost.now = ready ? 5000u : 0u;
+                    r->playerHost.cameraMode = mode;
+                    r->log.clear();
+                    const auto error = rejection([&] { r->foot.attack(first != 0); });
+                    std::vector<std::string> port = r->log;
+                    for (const char *callee : {"acquireTarget", "snipe", "photo"})
+                        if (contains(error, std::string("PlayerTest::") + callee))
+                            port.push_back(callee);
+                    std::vector<std::string> expected;
+                    bool unported = false;
+                    for (const auto &line : section(fmt("attack first=%d type=%d ready=%d mode=%d", first, type, ready, mode))) {
+                        if (line == "getCurrentWeapon")
+                            continue;
+                        if (line == "= return")
+                            break;
+                        expected.push_back(line);
+                        if (line == "acquireTarget" || line == "snipe" || line == "photo") {
+                            unported = true;
+                            break;
+                        }
+                    }
+                    const auto name = fmt("attack first=%d type=%d ready=%d mode=%d", first, type, ready, mode);
+                    require(unported == !error.empty(), name + ": the throw must be the original's unported callee (" + error + ")");
+                    compare(name + " (" + error + ")", expected, port);
+                    ++rows;
+                }
+    std::cout << rows << " PlayerTest::attack rows matched the original\n";
+}
+
+// ------------------------------------------------------------------ the Character reads and calls
+void playerRows() {
+    auto r = rig();
+    auto &foot = r->foot;
+    auto &p = r->player();
+    require(foot.playerExists(), "playerExists with the step-9 Player");
+    p.movementState().movementFlags = 0x10004000u;
+    require(foot.playerFlags240() == 0x10004000u, "playerFlags240 is Character +236");
+    require(foot.playerHealth() == p.getHealth(), "playerHealth is Character::getHealth");
+    require(foot.playerIsDown() == p.isDown(), "playerIsDown is Character::isDown");
+    p.targetLocked = true;
+    require(foot.playerTargetLocked(), "playerTargetLocked is +0x162");
+    p.targetLocked = false;
+    require(!foot.playerTargetLocked(), "playerTargetLocked is +0x162 (clear)");
+    p.carState().combatMode = true;
+    require(foot.playerCombatMode(), "playerCombatMode is +0x164");
+    p.carState().combatMode = false;
+    require(!foot.playerCombatMode(), "playerCombatMode is +0x164 (clear)");
+    for (std::int32_t type = 0; type < 10; ++type) {
+        r->weapons->setCurrent(0, type);
+        require(foot.playerWeaponType() == type, fmt("playerWeaponType %d (PlayerTest::getWeapon)", type));
+        require(foot.currentWeaponType() == type, fmt("currentWeaponType %d (WeaponManager::getCurrentWeapon)", type));
+    }
+    r->weapons->setCurrent(0, 0);
+    // movement keys (+378..+381)
+    for (std::int32_t key = 0; key < 4; ++key) {
+        foot.setMovementKey(key, true);
+        require(p.movementKeys[static_cast<std::size_t>(key)], fmt("movement key %d set", key));
+        foot.setMovementKey(key, false);
+        require(!p.movementKeys[static_cast<std::size_t>(key)], fmt("movement key %d cleared", key));
+    }
+    require(contains(rejection([&] { foot.setMovementKey(4, true); }), "PlayerTest +378 + 4"), "movement key 4 refused");
+    // closest shop
+    struct Shop final : RetailPlayerShop {
+        std::vector<int> triggers;
+        std::int32_t radius() override { return 0; }
+        RetailActorHeadingPoint position() override { return {}; }
+        void trigger(bool on) override { triggers.push_back(on ? 1 : 0); }
+    } shop;
+    require(!foot.hasClosestShop(), "no closest shop");
+    require(contains(rejection([&] { foot.triggerClosestShop(); }), "NULL PlayerTest +320"), "NULL shop refused");
+    p.closestShop = &shop;
+    require(foot.hasClosestShop(), "closest shop");
+    foot.triggerClosestShop();
+    require(shop.triggers == std::vector<int>{1}, "Shop::trigger(true)");
+    p.closestShop = nullptr;
+    // stopMoving: the native PlayerTest::stopMoving 0x3019c9 (no walk / run flag: mode 1, no animation).
+    p.movementState().movementFlags = 0;
+    require(rejection([&] { foot.stopMoving(false); }).empty(), "stopMoving on foot");
+    // goToCombatIdle: the K03 targets' Character::goToCombatIdle on the Player.
+    r->log.clear();
+    foot.goToCombatIdle();
+    require(r->log == std::vector<std::string>{"combatIdle"}, "goToCombatIdle is the K03 combatIdle");
+    // goFromCombatToIdle: Character::goFromCombatToIdle 0x2f27c9 on the Player (retailCharacterGoFromCombatToIdle,
+    // replayed against the original by world_host_weapon): flags240 &= 0xf3ffffff, then the Player's
+    // Character::setAnimation, which needs the animation timeline these fixtures do not build.
+    p.movementState().movementFlags = 0x0c400001u;
+    p.movementState().animation.animation = 0x32;
+    require(contains(rejection([&] { foot.goFromCombatToIdle(); }), "Character::setAnimation"),
+            "goFromCombatToIdle reaches the Player's Character::setAnimation");
+    require(p.movementState().movementFlags == 0x00400001u, "goFromCombatToIdle clears flags240 bits 26 / 27");
+    // switchWeapon: PlayerTest::switchWeapon 0x3016b5 (locked: nothing; unlocked: the K14 callees).
+    p.weaponState().weaponSwitchLocked = true;
+    foot.switchWeapon(false);
+    require(r->playerWeapons.trace.empty(), "switchWeapon with +0x1f8 set does nothing");
+    p.weaponState().weaponSwitchLocked = false;
+    foot.switchWeapon(true);
+    foot.switchWeapon(false);
+    require(r->playerWeapons.trace == std::vector<std::string>{"CHudManager::switchWeapon 0", "Character::switchWeapon",
+                                                               "target", "CHudManager::switchWeapon",
+                                                               "Character::switchWeapon", "target"},
+            "switchWeapon's K14 callees");
+    // startDriving / stopDriving reach the native PlayerTest functions (their first host callees).
+    require(contains(rejection([&] { foot.startDriving(); }), "stopSound"), "startDriving is PlayerTest::startDriving");
+    p.carState().vehicleVisibleInCinematic = true;
+    require(contains(rejection([&] { foot.stopDriving(RetailPlayerCarState::exitDoor, true); }), "playSound"),
+            "stopDriving is PlayerTest::stopDriving");
+    require(!p.carState().vehicleVisibleInCinematic, "PlayerTest::stopDriving's first store");
+    // rotatePlayer: GetRotation without a scene node is the original NULL dereference.
+    require(contains(rejection([&] { foot.rotatePlayer(0.0174532925199433f); }), "without a scene node"),
+            "rotatePlayer without a scene node refused");
+}
+
+// ------------------------------------------------------------------ RetailControlObject identities
+void vehicleRows() {
+    auto r = rig();
+    auto &foot = r->foot;
+    auto &p = r->player();
+    require(foot.playerVehicle() == 0, "no vehicle: NULL");
+    p.carState().vehicle = "carA";
+    const auto a = foot.playerVehicle();
+    require(a == 1 && foot.playerVehicle() == a, "carA identity 1, stable");
+    p.carState().vehicle = "carB";
+    const auto b = foot.playerVehicle();
+    require(b == 2, "carB identity 2");
+    p.carState().vehicle = "carA";
+    require(foot.playerVehicle() == a, "carA keeps its identity");
+    require(foot.vehicleName(a) == "carA" && foot.vehicleName(b) == "carB", "identities resolve to names");
+    require(foot.identities() == 2, "two identities");
+    require(contains(rejection([&] { foot.vehicleName(0); }), "NULL Vehicle"), "identity 0 refused");
+    require(contains(rejection([&] { foot.vehicleName(3); }), "not a PlayerTest::getVehicle identity"),
+            "unknown identity refused");
+    r->playerHost.vehicleExists = false;
+    require(foot.playerVehicle() == 0, "a name without a Vehicle object: getVehicle NULL");
+    // The no-door exit throws before its first statement (stopDriving's +376 store).
+    p.carState().vehicleVisibleInCinematic = true;
+    const auto exit = rejection([&] { foot.exitVehicleToSidewalk(a); });
+    require(contains(exit, "GetRandomDestination 0x31aa5d") && contains(exit, "PhysicAttributes::Init 0x3200f9"),
+            "exitVehicleToSidewalk names its unported callees");
+    require(p.carState().vehicleVisibleInCinematic, "exitVehicleToSidewalk leaves no partial exit");
+}
+
+// ------------------------------------------------------------------ PlayerTest::initDriving 0x301911
+// The disassembly: strb value, +377; ScriptManager::isInCinematic && value return; _SetTarget(NULL, true);
+// +368 NULL: +368 = +312, then (not in a cinematic) CameraManager::goBehind(+368), setTouchScreenInputs(false);
+// +368 set: (not in a cinematic) setTouchScreenInputs(true), setAnim(getSpecificAnimation(0xa5), true, false,
+// false, 1.0f), justStoleCar(+312), +368 = +312 = 0, flags240 &= 0xffffefff.
+void initDrivingRows() {
+    auto r = rig();
+    auto &foot = r->foot;
+    auto &p = r->player();
+    auto &script = p.scriptState();
+    // What the native PlayerTest::_SetTarget(NULL, true) 0x301261 records on these hosts.
+    r->log.clear();
+    p.setPlayerTarget(nullptr, true);
+    const auto setTarget = r->log;
+    require(!setTarget.empty() && setTarget.back() == "Lock::setTarget NULL", "_SetTarget(NULL, true) recorded");
+    const auto then = [&](std::vector<std::string> rest) {
+        auto rows = setTarget;
+        rows.insert(rows.end(), rest.begin(), rest.end());
+        return rows;
+    };
+    // In a cinematic with value true: only the +377 store.
+    r->playerHost.cinematic = true;
+    r->log.clear();
+    foot.initDriving(true);
+    require(p.carState().unknown377 && r->log.empty(), "initDriving(true) in a cinematic stores +377 and returns");
+    // In a cinematic with value false: _SetTarget(NULL, true), +368 = +312, no camera.
+    script.nearVehicle = "car";
+    script.moveToTarget.reset();
+    foot.initDriving(false);
+    require(!p.carState().unknown377, "initDriving(false) stores +377");
+    require(r->log == setTarget, "initDriving in a cinematic: _SetTarget(NULL, true) only");
+    require(script.moveToTarget == std::optional<std::string>("car"), "initDriving: +368 = +312");
+    // Not in a cinematic, +368 NULL: goBehind(+368), setTouchScreenInputs(false).
+    r->playerHost.cinematic = false;
+    script.moveToTarget.reset();
+    r->log.clear();
+    foot.initDriving(true);
+    require(r->log == then({"CameraManager::goBehind car", "CameraManager::setTouchScreenInputs 0"}),
+            "initDriving with +368 NULL: _SetTarget, goBehind, setTouchScreenInputs(false)");
+    require(script.moveToTarget == std::optional<std::string>("car") &&
+                script.nearVehicle == std::optional<std::string>("car"),
+            "initDriving with +368 NULL keeps +312");
+    // +368 set: setTouchScreenInputs(true), then the Player's setAnim (Character::setAnimation needs the
+    // animation timeline these fixtures do not build).
+    r->log.clear();
+    require(contains(rejection([&] { foot.initDriving(true); }), "Character::setAnimation"),
+            "initDriving with +368 set reaches PlayerTest::setAnim");
+    require(r->log == then({"CameraManager::setTouchScreenInputs 1"}),
+            "initDriving with +368 set: _SetTarget, setTouchScreenInputs(true) before setAnim");
+}
+
+// ------------------------------------------------------------------ explicit-throw boundaries
+void boundaryRows() {
+    auto r = rig();
+    // The WeaponManager before WeaponManager::init: its refusal (no weapon list).
+    auto empty = rig();
+    empty->player();
+    RetailWeaponManager bare(empty->ammo, empty->weaponObjects, empty->weaponHost, empty->weaponManagerHost);
+    RetailWorldControlsFoot noWeapon{RetailWorldControlsFootOwners{
+        [&]() { return &empty->player(); }, [&]() { return &bare; },
+        [&]() -> RetailPlayerTargetHost * { return &empty->playerHost; },
+        [&]() -> RetailPlayerWeaponHost & { return empty->playerWeapons; }, empty->combat}};
+    require(!rejection([&] { noWeapon.currentWeaponType(); }).empty(), "currentWeaponType before WeaponManager::init");
+    // Before world-load step 9 every Player callee is the original NULL dereference.
+    r->bound = false;
+    auto &foot = r->foot;
+    require(!foot.playerExists(), "playerExists before step 9");
+    const std::vector<std::pair<const char *, std::function<void()>>> calls{
+        {"playerFlags240", [&] { foot.playerFlags240(); }},
+        {"playerHealth", [&] { foot.playerHealth(); }},
+        {"playerIsDown", [&] { foot.playerIsDown(); }},
+        {"playerTargetLocked", [&] { foot.playerTargetLocked(); }},
+        {"playerCombatMode", [&] { foot.playerCombatMode(); }},
+        {"playerWeaponType", [&] { foot.playerWeaponType(); }},
+        {"playerVehicle", [&] { foot.playerVehicle(); }},
+        {"goFromCombatToIdle", [&] { foot.goFromCombatToIdle(); }},
+        {"goToCombatIdle", [&] { foot.goToCombatIdle(); }},
+        {"startDriving", [&] { foot.startDriving(); }},
+        {"setMovementKey", [&] { foot.setMovementKey(0, true); }},
+        {"stopMoving", [&] { foot.stopMoving(false); }},
+        {"resumeAttacking", [&] { foot.resumeAttacking(); }},
+        {"move", [&] { foot.move(0.f, 1.f); }},
+        {"attack", [&] { foot.attack(true); }},
+        {"toggleLock", [&] { foot.toggleLock(); }},
+        {"initDriving", [&] { foot.initDriving(true); }},
+        {"switchWeapon", [&] { foot.switchWeapon(false); }},
+        {"hasClosestShop", [&] { foot.hasClosestShop(); }},
+        {"triggerClosestShop", [&] { foot.triggerClosestShop(); }},
+        {"stopDriving", [&] { foot.stopDriving(6, true); }},
+        {"exitVehicleToSidewalk", [&] { foot.exitVehicleToSidewalk(1); }},
+        {"rotatePlayer", [&] { foot.rotatePlayer(0.f); }}};
+    for (const auto &[name, call] : calls)
+        require(contains(rejection(call), "PlayerTest::GetPlayer() is NULL"), std::string(name) + " before step 9");
+    // currentWeaponType reads only the WeaponManager.
+    require(rejection([&] { foot.currentWeaponType(); }).empty(), "currentWeaponType needs no Player");
+}
+
+// ------------------------------------------------------------------ the facade
+struct Drive final : RetailControlDrivePart {
+    std::vector<std::string> &calls;
+    explicit Drive(std::vector<std::string> &c) : calls(c) {}
+    void setRadioToggle(bool t) override { calls.push_back(fmt("setRadioToggle %d", t)); }
+    bool radioToggleToggled() override { calls.push_back("radioToggleToggled"); return true; }
+    bool vehicleRadioOn(RetailControlObject v) override { calls.push_back(fmt("vehicleRadioOn %u", unsigned(v))); return true; }
+    void setVehicleRadioOn(RetailControlObject v, bool on) override { calls.push_back(fmt("setVehicleRadioOn %u %d", unsigned(v), on)); }
+    void vehicleAccelerate(RetailControlObject v, float f) override { calls.push_back(fmt("vehicleAccelerate %u %g", unsigned(v), f)); }
+    void vehicleBrake(RetailControlObject v, float f) override { calls.push_back(fmt("vehicleBrake %u %g", unsigned(v), f)); }
+    void vehicleTurn(RetailControlObject v, bool p, float a) override { calls.push_back(fmt("vehicleTurn %u %d %g", unsigned(v), p, a)); }
+    void vehicleShoot(RetailControlObject v) override { calls.push_back(fmt("vehicleShoot %u", unsigned(v))); }
+    void setVehicleControl(RetailControlObject v, std::int32_t i, float f) override {
+        calls.push_back(fmt("setVehicleControl %u %d %g", unsigned(v), i, f));
+    }
+    bool vehicleExitBlocked(RetailControlObject v) override { calls.push_back(fmt("vehicleExitBlocked %u", unsigned(v))); return true; }
+    bool vehicleCanExit(RetailControlObject v, bool l) override { calls.push_back(fmt("vehicleCanExit %u %d", unsigned(v), l)); return true; }
+    void playRadio(std::int32_t s) override { calls.push_back(fmt("playRadio %d", s)); }
+    void stopRadio() override { calls.push_back("stopRadio"); }
+    void nextRadioStation() override { calls.push_back("nextRadioStation"); }
+};
+struct Ui final : RetailControlUiPart {
+    std::vector<std::string> &calls;
+    explicit Ui(std::vector<std::string> &c) : calls(c) {}
+    bool inCinematic() override { calls.push_back("inCinematic"); return true; }
+    bool raceStarting() override { calls.push_back("raceStarting"); return true; }
+    bool tutorialsEnabled() override { calls.push_back("tutorialsEnabled"); return true; }
+    void skipCutscene() override { calls.push_back("skipCutscene"); }
+    std::uint32_t realTime() override { calls.push_back("realTime"); return 77; }
+    void setPlayerCombatMode(bool v) override { calls.push_back(fmt("setPlayerCombatMode %d", v)); }
+    void hudWalking() override { calls.push_back("hudWalking"); }
+    void hudDriving() override { calls.push_back("hudDriving"); }
+    void hudSniping() override { calls.push_back("hudSniping"); }
+    void minimapFollow(RetailControlCameraTarget t) override { calls.push_back(fmt("minimapFollow %d", int(t))); }
+    void cameraEnterMode(std::int32_t m, RetailControlCameraTarget t, float tr, std::int32_t f) override {
+        calls.push_back(fmt("cameraEnterMode %d %d %g %d", m, int(t), tr, f));
+    }
+    void cameraUpdateUpVector(float a) override { calls.push_back(fmt("cameraUpdateUpVector %g", a)); }
+    void fpsZoom(std::int32_t f) override { calls.push_back(fmt("fpsZoom %d", f)); }
+    void fpsIncVerticalAngle(float a) override { calls.push_back(fmt("fpsIncVerticalAngle %g", a)); }
+    std::int32_t orientation() override { calls.push_back("orientation"); return 3; }
+    void pauseAllSounds() override { calls.push_back("pauseAllSounds"); }
+    void pushInGameMenu() override { calls.push_back("pushInGameMenu"); }
+    void setTutorialIds(std::int32_t a, std::int32_t b) override { calls.push_back(fmt("setTutorialIds %d %d", a, b)); }
+    std::int32_t menuDepth() override { calls.push_back("menuDepth"); return 2; }
+    void popAllMenus(bool v) override { calls.push_back(fmt("popAllMenus %d", v)); }
+    void pushMenu(const char *n, bool v) override { calls.push_back(fmt("pushMenu %s %d", n, v)); }
+    void debugKey(RetailControlHandlerKind h, std::int32_t k, bool p) override {
+        calls.push_back(fmt("debugKey %d %d %d", int(h), k, p));
+    }
+};
+
+void facadeRows() {
+    auto r = rig();
+    std::vector<std::string> calls;
+    Drive drive(calls);
+    Ui ui(calls);
+    RetailWorldControlHost host(r->foot, drive, ui);
+    RetailControlHost &h = host;
+    require(h.inCinematic() && h.raceStarting() && h.tutorialsEnabled(), "K44 reads");
+    h.skipCutscene();
+    require(h.realTime() == 77u && h.orientation() == 3 && h.menuDepth() == 2, "K44 values");
+    h.setPlayerCombatMode(true);
+    h.hudWalking();
+    h.hudDriving();
+    h.hudSniping();
+    h.minimapFollow(RetailControlCameraTarget::vehicle);
+    h.cameraEnterMode(4, RetailControlCameraTarget::player, 0.3f, 0);
+    h.cameraUpdateUpVector(0.5f);
+    h.fpsZoom(50);
+    h.fpsIncVerticalAngle(-1.f);
+    h.pauseAllSounds();
+    h.pushInGameMenu();
+    h.setTutorialIds(12422, 12423);
+    h.popAllMenus(false);
+    h.pushMenu("Tutorial", true);
+    h.debugKey(RetailControlHandlerKind::driving, 'E', true);
+    h.setRadioToggle(true);
+    require(h.radioToggleToggled() && h.vehicleRadioOn(5) && h.vehicleExitBlocked(5) && h.vehicleCanExit(5, false),
+            "K26 reads");
+    h.setVehicleRadioOn(5, false);
+    h.vehicleAccelerate(5, 1.f);
+    h.vehicleBrake(5, 0.5f);
+    h.vehicleTurn(5, true, 0.25f);
+    h.vehicleShoot(5);
+    h.setVehicleControl(5, 2, 0.75f);
+    h.playRadio(3);
+    h.stopRadio();
+    h.nextRadioStation();
+    compare("facade forwarding", {
+        "inCinematic", "raceStarting", "tutorialsEnabled", "skipCutscene", "realTime", "orientation", "menuDepth",
+        "setPlayerCombatMode 1", "hudWalking", "hudDriving", "hudSniping", "minimapFollow 2", "cameraEnterMode 4 1 0.3 0",
+        "cameraUpdateUpVector 0.5", "fpsZoom 50", "fpsIncVerticalAngle -1", "pauseAllSounds", "pushInGameMenu",
+        "setTutorialIds 12422 12423", "popAllMenus 0", "pushMenu Tutorial 1", "debugKey 1 69 1", "setRadioToggle 1",
+        "radioToggleToggled", "vehicleRadioOn 5", "vehicleExitBlocked 5", "vehicleCanExit 5 0", "setVehicleRadioOn 5 0",
+        "vehicleAccelerate 5 1", "vehicleBrake 5 0.5", "vehicleTurn 5 1 0.25", "vehicleShoot 5",
+        "setVehicleControl 5 2 0.75", "playRadio 3", "stopRadio", "nextRadioStation"}, calls);
+    // The K25 rows reach the part.
+    auto &p = r->player();
+    p.movementState().movementFlags = 0x2000u;
+    require(h.playerExists() && h.playerFlags240() == 0x2000u, "K25 rows reach the part");
+    h.setMovementKey(2, true);
+    require(p.movementKeys[2], "setMovementKey through the facade");
+    p.attackState = 0;
+    h.resumeAttacking();
+    require(p.attackState == 1, "resumeAttacking through the facade");
+    require(calls.size() == 36, "no K25 row reaches the K26 / K44 parts");
+}
+} // namespace
+
+int main() {
+    try {
+        resumeRows();
+        toggleRows();
+        attackRows();
+        playerRows();
+        vehicleRows();
+        initDrivingRows();
+        boundaryRows();
+        facadeRows();
+        std::cout << "world_host_controls_foot: " << checks << " checks, " << std::size(oracle) << " original rows\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << "world_host_controls_foot: " << e.what() << '\n';
+        return 1;
+    }
+}

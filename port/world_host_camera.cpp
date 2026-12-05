@@ -150,18 +150,21 @@ std::vector<RetailCameraTouchPoint> RetailWorldCamera::touchPoints() {
     return points;
 }
 
+void retailWorldRotatePlayer(RetailPlayerObject &player, float angle, const char *caller) {
+    auto *scene = player.sceneNode();
+    if (!scene)
+        throw std::runtime_error(std::string(caller) +
+                                 ": LevelObject::GetRotation without a scene node (original NULL dereference)");
+    player.setRotation(retailCameraFpsRotatePlayer(scene->root().rotation(), angle));
+}
+
 void RetailWorldCamera::rotatePlayer(float angle) {
-    // FPSCamera::scroll 0x333e84..0x333ef2: GetPlayer() (+4 LevelObject) vt+0x48 SetRotation
-    // (LevelObject::SetRotation 0x316881) of GetRotation (vt+0x34 0x316899: sceneNode vt+0xa8, no NULL
-    // test) * quaternion().set(0, 0, angle).
+    // FPSCamera::scroll 0x333e84..0x333ef2: GetPlayer() (+4 LevelObject) vt+0x48 SetRotation of
+    // GetRotation * quaternion().set(0, 0, angle) (retailWorldRotatePlayer).
     RetailPlayerObject *player = o.player();
     if (!player)
         throw std::logic_error("FPSCamera::scroll: PlayerTest::GetPlayer() is NULL (original NULL dereference)");
-    auto *scene = player->sceneNode();
-    if (!scene)
-        throw std::runtime_error("FPSCamera::scroll: LevelObject::GetRotation without a scene node (original NULL "
-                                 "dereference)");
-    player->setRotation(retailCameraFpsRotatePlayer(scene->root().rotation(), angle));
+    retailWorldRotatePlayer(*player, angle, "FPSCamera::scroll");
 }
 
 // ---- CameraManager::update

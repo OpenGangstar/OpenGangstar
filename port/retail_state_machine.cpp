@@ -4,6 +4,7 @@
 #include "IFileStream.h"
 
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -98,12 +99,83 @@ void RetailGS3DStuff::wakeup(const StateMachine *) {
     host.clearTouchScreen();
 }
 
-void RetailGS3DStuff::update(StateMachine *) {
-    throw std::logic_error(
-        "GS3DStuff::update 0x2e078d: the per-frame world update has no native owner (its first statements: "
-        "Vehicle::initializeDriver 0x30a8bd of GS3DStuff::s_vehicle, SceneNodeManager::update 0x321421 "
-        "(StateMachine timestamp), CameraManager::getCamera 0x331dd5, SpawnPoint::UpdateSpawnCenters 0x307101, "
-        "the GameObjectManager list pass with GS3DStuff::checkForDespawn 0x2dd0c1, PlayerTest::Update 0x304ec9).");
+std::int32_t retailD2iz(double value) {
+    if (value != value)
+        return 0;
+    if (value >= 2147483648.0)
+        return std::numeric_limits<std::int32_t>::max();
+    if (value <= -2147483649.0)
+        return std::numeric_limits<std::int32_t>::min();
+    return static_cast<std::int32_t>(value); // truncation toward zero
+}
+
+void RetailGS3DStuff::update(StateMachine *sm) {
+    // 0x2e079e Application::GetInstance (its +0x24 device, +0x38 EventManager, +0x60 / +0x64 physics
+    // words are the host's); 0x2e07aa PhysicAttributes::s_world is read once here, used by the leaf.
+    if (!sm)
+        throw std::logic_error("GS3DStuff::update 0x2e078d: StateMachine::getTimeStamp 0x2d6195 on a NULL machine.");
+    if (host.doorVehicleSet()) { // 0x2e07b4
+        host.initializeDoorVehicleDriver();
+        host.clearDoorVehicle();
+    }
+    host.updateScenePools(retailD2iz(sm->getTimeStamp())); // 0x2e07ce __aeabi_d2iz
+    const std::uint32_t now = host.realTime();               // 0x2e07da..0x2e07e6, kept in [sp+0x1c]
+    const std::uint32_t elapsed = now - host.lastTime();     // 0x2e07f2 subs: r10
+    const auto elapsedInt = static_cast<std::int32_t>(elapsed);
+    host.getCamera();          // 0x2e07fa (the result is unused)
+    host.updateSpawnCenters(); // 0x2e07fe
+    // 0x2e080c..0x2e0824: GetFirst(1); vt+0x6c Update(elapsed); +0xc next read after the call.
+    for (auto *object = host.firstObject(1); object; object = object->next())
+        object->update(elapsedInt);
+    host.clearVehicles();  // 0x2e084e..0x2e085a
+    host.clearPickables(); // 0x2e085c..0x2e0868
+    // 0x2e0872..0x2e089a, 0x2e0b18..0x2e0b8e: the list-0 pass.
+    auto *object = host.firstObject(0);
+    while (object) {
+        auto *kept = host.checkForDespawn(*object);
+        while (kept && kept != object) { // 0x2e0888: a despawned object hands over the one to go on with
+            object = kept;
+            kept = host.checkForDespawn(*object);
+        }
+        if (!kept)
+            break; // 0x2e0884 / 0x2e0898: NULL ends the walk
+        auto *next = object->next(); // 0x2e0b18: +0xc read before the object's calls
+        if (host.sceneNodeVisible(*object)) {
+            if (host.objectType(*object) == 3) // 0x2e0b38: s_type[+0x24] == 3
+                host.appendVehicle(*object);
+            else
+                object->update(elapsedInt); // 0x2e0b44 vt+0x6c
+            if (host.objectFlags(*object) & 8u) // 0x2e0b48 / 0x2e0b74: lsls #0x1c
+                host.appendPickable(*object);
+        }
+        object = next;
+    }
+    host.updatePlayer();    // 0x2e08a4
+    host.stepWorld(elapsed); // 0x2e08a8..0x2e09b6
+    host.stopPlayerBody();  // 0x2e09b8..0x2e09c6
+    // (flags 0x400) && (playerTest + 4)->getVehicle(): the flags word and getVehicle are read again at
+    // each of the two tests (0x2e09c8..0x2e09e2, 0x2e0a14..0x2e0a22 / 0x2e0b90..0x2e0b9c).
+    const auto inVehicle = [this] { return (host.playerMovementFlags() & 0x400u) && host.playerHasVehicle(); };
+    if (!inVehicle())
+        host.updatePlayerSceneNode(); // 0x2e0ad2
+    for (std::size_t index = 0; index < host.vehicleCount(); ++index) // 0x2e09e4..0x2e0a12
+        host.stepVehicle(index);
+    if (!inVehicle() && host.playerCarState() == 0) // 0x2e0a24..0x2e0a34
+        host.checkVehicleProximity();                // 0x2e0c00
+    host.checkPickableProximity();                   // 0x2e0a3c
+    host.updateScripts(elapsedInt);                  // 0x2e0a46
+    host.updateCamera(static_cast<float>(elapsed));  // 0x2e0a52 __aeabi_ui2f, 0x2e0a5a
+    host.updateWantedLevel(static_cast<double>(elapsed)); // 0x2e0a6a __aeabi_ui2d, vt+0xc 0x2e0a76
+    host.updateTrails();                             // 0x2e0a7e
+    host.setLastTime(now);                           // 0x2e0a8c
+    host.updateVisibility(elapsed);                  // 0x2e0a8e
+    if (!drawable) {                                 // 0x2e0a94: byte +0x15
+        if (word24 > 0) {                            // 0x2e0a9e: signed +0x18
+            drawable = true;                         // 0x2e0aa2
+            host.attachEvent(4, *this);              // 0x2e0ab0: EventManager::attach(4, this + 4)
+        }
+        word24 = static_cast<std::int32_t>(static_cast<std::uint32_t>(word24) + 1u); // 0x2e0ab8 adds #1
+    }
 }
 
 void RetailGS3DStuff::draw(const StateMachine *) { host.renderLock(); }

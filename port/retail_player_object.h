@@ -204,6 +204,9 @@ class RetailPlayerObject : public RetailCharacter {
     void startDriving();
     // PlayerTest::stopDriving 0x304701 (CDrivingControlHandler's exit press calls it).
     void stopDriving(std::int32_t state, bool left);
+    // PlayerTest::initDriving 0x301911 (OG-140 RetailPlayer::initDriving over this Player): what
+    // COnFootControlHandler::handleEnterCarPressed calls (OG-213 K25 RetailWorldControlsFoot).
+    void initDriving(bool value);
     // PlayerTest::teleportTo 0x304895 (OG-179: RetailPlayer::teleportTo over this Player).
     void teleportTo(const RetailPlayerTeleportTarget &destination);
 

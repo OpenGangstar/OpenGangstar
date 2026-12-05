@@ -12,6 +12,9 @@
 class ResourceFileSystem;
 struct MenuNavigation;
 struct RetailHudText;
+class RetailMenuHost;
+class StateMachine;
+class TouchScreenBase;
 
 // The GameSWF menu runtime over newmenu.swf (MENUS.md). Input goes through the original RenderFX
 // (retail_menu.h: UpdateCursor, UpdateInput, Update) over the patched fork (gameswf_ext.h); the
@@ -55,6 +58,13 @@ public:
     int textGlyphs(int32_t slot) const;  // glyphs the original layout produced in the slot's field
     // The in-game texts over a transparent 480 x 320 layer.
     Image drawTexts();
+
+    // MenuManager's host (K42, OG-229): RetailMenuHost over this runtime and the owners
+    // MenuManager::update 0x2e4e7d reads outside the menu. Without bindManagerOwners, the touch
+    // endpoints (Application::GetInstance()->touchScreen +0x2c, the original TouchScreenBase) and
+    // timeStamp (the StateMachine argument, StateMachine::getTimeStamp 0x2d6195) throw.
+    void bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine);
+    RetailMenuHost& menuHost();
 
 private:
     struct Runtime;

@@ -115,6 +115,25 @@ void retailCharacterGoFromCombatToIdle(RetailCharacterWeaponSwitch &);
 // 0x91, 0x8a, tested in that order): flags240 |= 0x400000, goFromCombatToIdle; otherwise goToIdle
 // when (flags240 & 0xfe) == 0.
 void retailCharacterSwitchWeapon(RetailCharacterWeaponSwitch &);
+// The native Player as Character::switchWeapon / goFromCombatToIdle reach it: its Character fields
+// and calls; ready is the Player's combat view (K05). Shared by K14 (PlayerTest::switchWeapon) and
+// K25 (CControlManager's goFromCombatToIdle, world_host_controls_foot.cpp).
+class RetailPlayerWeaponSwitch final : public RetailCharacterWeaponSwitch {
+  public:
+    RetailPlayerWeaponSwitch(RetailPlayerObject &player, RetailPlayerCombatSource &combat)
+        : player(player), combat(combat) {}
+    std::int32_t currentAnimation() override;
+    std::uint32_t &flags240() override;
+    void setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) override;
+    std::int32_t specificAnimation(std::int32_t request) override;
+    RetailWeapon *weapon() override;
+    void ready(float speed) override;
+    void goToIdle() override;
+
+  private:
+    RetailPlayerObject &player;
+    RetailPlayerCombatSource &combat;
+};
 
 // ---------------------------------------------------------------- dependencies
 // SoundManager as Weapon.cpp reaches it (K12, unported): SoundManager +0x8c = true;

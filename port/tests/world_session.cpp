@@ -1359,14 +1359,21 @@ void retail(const std::filesystem::path &directory) {
     // StateMachine::switchState<GS3DStuff> 0x2e2be9 on the application StateMachine (OG-249): GS3DStuff()
     // 0x2dc6d9, GSLoading::dtor 0x2e2c99 (setText 7 / 8, s_bGameLoaded = 1, TouchScreenBase clear / enable),
     // ~GSLoading, GS3DStuff::ctor 0x2dbef9 (the Player's looping ambient sound through the session's K12
-    // part, CHudManager::show, TouchScreenBase::clear). The next StateMachine::update reaches
-    // GS3DStuff::update 0x2e078d, the per-frame world update, which has no native owner. Update these
-    // expectations when it falls.
+    // part, CHudManager::show, TouchScreenBase::clear). The next StateMachine::update runs GS3DStuff::update
+    // 0x2e078d (OG-250, RetailGS3DStuff::update over the session's GameStateHost): GS3DStuff::s_vehicle is
+    // NULL, SceneNodeManager::update(33), the device clock, CameraManager::getCamera, then
+    // SpawnPoint::UpdateSpawnCenters 0x307101, whose K22 playerVehicle reads PlayerTest::getVehicle 0x301231:
+    // its ScriptManager::isInCinematic 0x33d04d is the borrowed K07 RetailPlayerScriptPart's (strict in this
+    // rig, no production owner). Update these expectations when it falls.
     require(lastCompleted == 13 && loading.step() == 17 && switched && switchedAt == updates &&
-                stop.find("GS3DStuff::update 0x2e078d: the per-frame world update has no native owner") !=
-                    std::string::npos,
-            "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops at the next "
-            "StateMachine::update's GS3DStuff::update 0x2e078d: " + stop);
+                stop == "K07 RetailPlayerScriptPart::isInCinematic" && !log.entries.empty() &&
+                log.entries.back().method == "RetailPlayerScriptPart::isInCinematic" && !log.entries.back().answered,
+            "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops in the next "
+            "StateMachine::update's GS3DStuff::update 0x2e078d at SpawnPoint::UpdateSpawnCenters' "
+            "PlayerTest::getVehicle (K07 ScriptManager::isInCinematic): " + stop);
+    require(!session->doorVehicle() && session->eligibleVehicles().size() == 0 && session->pickables().empty() &&
+                session->worldStep().completedSteps == 0 && session->worldStep().accumulatorSeconds == 0.f,
+            "OG-250: GS3DStuff::update stopped before the GameObjectManager pass and the physics leaf");
     require(session->gameState() && session->gameState()->entered() && !session->loadingStateObject() &&
                 !app->stateMachine.isDrawable(),
             "OG-249: GS3DStuff (+0x15 drawable 0) replaced GSLoading on the application StateMachine");

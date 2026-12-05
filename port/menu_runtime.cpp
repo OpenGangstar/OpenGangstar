@@ -12,6 +12,9 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "StateMachine.h"
+#include "TouchScreenBase.h"
+#include "../core/Rect.h"
 
 #include "base/tu_file.h"
 #include "gameswf/gameswf_action.h"
@@ -240,31 +243,145 @@ struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
     // retail state overrides it.
     bool canHandleEvent(RetailFxEvent&) override { return true; }
 
-    // ---- RetailMenuHost (the text endpoints; MenuManager::update is not driven here)
-    [[noreturn]] static void notDriven() { throw std::logic_error("MenuManager::update is not driven by menu_runtime."); }
-    int32_t depth() override { return page == Page::game ? 0 : 1; }
-    double timeStamp() override { notDriven(); }
-    std::vector<int32_t> touches() override { notDriven(); }
-    RetailMenuTouch touch(int32_t) override { notDriven(); }
-    bool touchInZone(const RetailMenuZone&) override { notDriven(); }
-    void clearTouches() override { notDriven(); }
-    void updateCursor(const RetailFxCursor&, int32_t) override { notDriven(); }
-    void updateMenuFX(int32_t) override { notDriven(); }
-    int32_t widgetCount() override { notDriven(); }
-    bool widgetPresent(int32_t) override { notDriven(); }
-    bool widgetVisible(int32_t) override { notDriven(); }
-    bool widgetCharacterVisible(int32_t) override { notDriven(); }
-    int32_t widgetCharacterPlayState(int32_t) override { notDriven(); }
-    void hideWidgetCharacter(int32_t) override { notDriven(); }
-    bool tutorialCursorPressed(int32_t) override { notDriven(); }
-    int32_t optionSettingsDepth() override { notDriven(); }
-    void refreshOptionSettings() override { notDriven(); }
-    void playSound(int32_t) override { notDriven(); }
-    void pushState(const char*) override { notDriven(); }
-    void switchState(const char*) override { notDriven(); }
-    void popState() override { notDriven(); }
-    std::string currentStateName() override { notDriven(); }
-    void refreshCurrentState() override { notDriven(); }
+    // ---- RetailMenuHost (K42, OG-229): MenuManager's callees. The touch screen and the state
+    // machine are the application's (bindManagerOwners); RenderFX, SoundManager, the Texts fields
+    // and StringManager are this runtime's. The MenuFX state stack (MenuFX +0xd0..+0xe4) and the
+    // MenuManager widgets (+0x1a4 / +0x1a8, built by MenuManager::setup 0x2e574d) have no native
+    // owner: the pages above stand in for them, so those endpoints throw.
+    TouchScreenBase* touchScreen = nullptr;     // Application::GetInstance()->touchScreen (+0x2c)
+    const StateMachine* stateMachine = nullptr; // MenuManager::update(StateMachine*) argument
+
+    [[noreturn]] static void unowned(const char* method, const char* original)
+    {
+        throw std::logic_error(std::string("RetailMenuHost::") + method + ": " + original +
+                               " has no native owner (the MenuFX states and MenuManager widgets are not ported; "
+                               "menu_runtime's pages stand in for them).");
+    }
+    TouchScreenBase& screen(const char* method, const char* original)
+    {
+        if (!touchScreen)
+            throw std::logic_error(std::string("RetailMenuHost::") + method + ": " + original +
+                                   " needs Application::GetInstance()->touchScreen (+0x2c); bind it with "
+                                   "MenuRuntime::bindManagerOwners.");
+        return *touchScreen;
+    }
+
+    // MenuManager::getDepth 0x2e465d: MenuFX +0xe4, the state stack depth. In game the stack is
+    // empty (GSMainMenu::dtor popAll(true)); on a menu page the depth is the MenuFX stack's, which
+    // the page stand-in does not have.
+    int32_t depth() override
+    {
+        if (page == Page::game) return 0;
+        unowned("depth", "MenuFX +0xe4 (the MenuFX state stack: PushMenu 0x3ed501 / PopMenu 0x3ef375)");
+    }
+    // MenuManager::update 0x2e4eb4 / 0x2e5010: StateMachine::getTimeStamp 0x2d6195 of the argument.
+    double timeStamp() override
+    {
+        if (!stateMachine)
+            throw std::logic_error("RetailMenuHost::timeStamp: StateMachine::getTimeStamp 0x2d6195 needs the "
+                                   "MenuManager::update StateMachine; bind it with MenuRuntime::bindManagerOwners.");
+        return stateMachine->getTimeStamp();
+    }
+    // TouchScreenBase vt+0x54 getTouchIDList 0x34cbc1 (0x2e4efa / 0x2e5146).
+    std::vector<int32_t> touches() override
+    {
+        const TouchIDList list = screen("touches", "TouchScreenBase::getTouchIDList 0x34cbc1").getTouchIDList();
+        std::vector<int32_t> ids;
+        for (unsigned i = 0; i < list.count; ++i) ids.push_back(static_cast<int32_t>(list.ids[i]));
+        return ids;
+    }
+    // TouchScreenBase vt+0x40 getTouchPoint 0x34c44d (0x2e508e: the Point2D x / y halfwords at +4 / +6)
+    // and vt+0x44 getFirstTouchPoint 0x34c479 (the origin).
+    RetailMenuTouch touch(int32_t id) override
+    {
+        auto& points = screen("touch", "TouchScreenBase::getTouchPoint 0x34c44d");
+        if (id < 0 || id >= 8)
+            throw std::logic_error("RetailMenuHost::touch: TouchScreenBase::getTouchPoint 0x34c44d of touch id " +
+                                   std::to_string(id) + " outside the eight touch slots.");
+        const Point2D<short>* current = points.getTouchPoint(id);
+        const Point2D<short>* first = points.getFirstTouchPoint(id);
+        if (!current || !first)
+            throw std::logic_error("RetailMenuHost::touch: TouchScreenBase::getTouchPoint 0x34c44d of touch id " +
+                                   std::to_string(id) + " is NULL (the original dereferences it at 0x2e509e).");
+        return {id, current->x, current->y, first->x, first->y};
+    }
+    // TouchScreenBase vt+0x34 isRegionPressed 0x34c969 of a s_cheatActivationZones rect (0x2e5062).
+    bool touchInZone(const RetailMenuZone& zone) override
+    {
+        const irr::core::rect<float> region(zone.left, zone.top, zone.right, zone.bottom);
+        return screen("touchInZone", "TouchScreenBase::isRegionPressed 0x34c969").isRegionPressed(region);
+    }
+    // TouchScreenBase::clear 0x34c399 (0x2e513a).
+    void clearTouches() override { screen("clearTouches", "TouchScreenBase::clear 0x34c399").clear(); }
+    // RenderFX::UpdateCursor 0x3ef511 on MenuFX +0xbc's RenderFX (0x2e4f6e).
+    void updateCursor(const RetailFxCursor& cursor, int32_t index) override { renderFX.updateCursor(cursor, index); }
+    // MenuFX vt+0x10 MenuFX::Update 0x3f0139 (0x2e501e): RenderFX::Update, then the top state's
+    // Update(int) (State vt+0x20) and the hide of every registered state whose animation stopped.
+    void updateMenuFX(int32_t) override
+    {
+        unowned("updateMenuFX", "MenuFX::Update 0x3f0139 (MenuFX vt+0x10: the state stack +0xe0 / +0xe4 and the "
+                                "registered states +0xd0 / +0xd4)");
+    }
+    int32_t widgetCount() override
+    {
+        unowned("widgetCount", "MenuManager +0x1a8 (the widget count of MenuManager::setup 0x2e574d)");
+    }
+    bool widgetPresent(int32_t) override
+    {
+        unowned("widgetPresent", "MenuManager +0x1a4 (the widgets of MenuManager::setup 0x2e574d)");
+    }
+    bool widgetVisible(int32_t) override { unowned("widgetVisible", "MenuWidget::IsVisible 0x2ebe35 (+0x10)"); }
+    bool widgetCharacterVisible(int32_t) override
+    {
+        unowned("widgetCharacterVisible", "MenuWidget +0x4 character vt+0x148 (MenuManager::updateWidgetVisibility 0x2e49e4)");
+    }
+    int32_t widgetCharacterPlayState(int32_t) override
+    {
+        unowned("widgetCharacterPlayState", "MenuWidget +0x4 character vt+0x8c (MenuManager::updateWidgetVisibility 0x2e49f2)");
+    }
+    void hideWidgetCharacter(int32_t) override
+    {
+        unowned("hideWidgetCharacter", "MenuWidget +0x4 character vt+0x144 (MenuManager::updateWidgetVisibility 0x2e4a04)");
+    }
+    bool tutorialCursorPressed(int32_t) override
+    {
+        unowned("tutorialCursorPressed", "Widgets::Tutorial::IsCursorPressed 0x2ebe71 (+0x20)");
+    }
+    int32_t optionSettingsDepth() override
+    {
+        unowned("optionSettingsDepth", "MenuManager::getState 0x2e4229 (MenuFX::GetState 0x3ecd89 \"OptionGameSettings\") "
+                                       "-> MenuState::GetDepth 0x2e7351");
+    }
+    void refreshOptionSettings() override
+    {
+        unowned("refreshOptionSettings", "Menus::OptionGameSettings::Refresh 0x2e7989");
+    }
+    // SoundManager::playEx 0x352b69 (id, NULL, false, 1.0f, 0, true, 1.0f, NULL) inside the
+    // SoundManager +0x8c bracket (0x2e5198 / 0x2e51b0, push 0x2e652c / 0x2e654a, pop 0x2e63e6 / 0x2e63fe).
+    void playSound(int32_t id) override
+    {
+        if (id < 0) throw std::out_of_range("RetailMenuHost::playSound: negative retail sound id.");
+        preview.setUnknown140(true);
+        try {
+            preview.play(static_cast<unsigned>(id), false, 1.0f, 1.0f);
+        } catch (...) {
+            preview.setUnknown140(false);
+            throw;
+        }
+        preview.setUnknown140(false);
+    }
+    void pushState(const char*) override { unowned("pushState", "MenuFX::PushMenu 0x3ed501 (MenuFX vt+0x24)"); }
+    void switchState(const char*) override { unowned("switchState", "MenuFX::SwitchMenu 0x3ed4f1 (MenuFX vt+0x28)"); }
+    void popState() override { unowned("popState", "MenuFX::PopMenu 0x3ef375 (MenuFX vt+0x2c)"); }
+    std::string currentStateName() override
+    {
+        unowned("currentStateName", "MenuFX::GetCurrentState 0x3ecaa9 (+0x8 name)");
+    }
+    void refreshCurrentState() override
+    {
+        unowned("refreshCurrentState", "MenuFX::GetCurrentState 0x3ecaa9 -> MenuState::UpdateLocalization 0x2e7cfd "
+                                       "(State vt+0x30)");
+    }
     // RenderFX::Find 0x3edf1d resolves each dotted component through the search index
     // (FindCharacters, then an exact name); here a component is the named member of the previous
     // one, or else the first character of that exact name in display-list pre-order.
@@ -848,4 +965,15 @@ int MenuRuntime::textGlyphs(int32_t slot) const
 Image MenuRuntime::drawTexts()
 {
     return runtime->renderer.drawOverlay(*runtime->root.get_ptr(), screenWidth, screenHeight);
+}
+
+void MenuRuntime::bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine)
+{
+    runtime->touchScreen = &touchScreen;
+    runtime->stateMachine = &machine;
+}
+
+RetailMenuHost& MenuRuntime::menuHost()
+{
+    return *runtime;
 }

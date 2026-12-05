@@ -85,7 +85,7 @@ rather than inside the 12-byte state, so the final step stays observable after `
 | ctor | 0x2dbef9 | `SoundManager::getInstance`, `PlayerTest::GetPlayer()->getAmbientSound()`, SoundManager +0x8c = 1, `playEx(id, NULL, true, 1.0f, 0, true, 1.0f, NULL)`, +0x8c = 0; Application +0x4c `CHudManager::show`; Application +0x2c `TouchScreenBase::clear` |
 | dtor | 0x2dad05 | empty |
 | resume / wakeup | 0x2dc361 / 0x2dc32d | `GS3DStuff::lastTime` = device `getTimer()->getRealTime()`; `TouchScreenBase::clear` |
-| update | 0x2e078d | the per-frame world update: **no native owner** (throws, next stop) |
+| update | 0x2e078d | the per-frame world update: `RetailGS3DStuff::update` (OG-250, see below) |
 | draw / draw2d | 0x2db999 / 0x2dad59 | `Lock::getInstance()->render()` / empty |
 | isDrawable / isKindOf | 0x2dacc5 / | +0x15 / 1 |
 | `~GS3DStuff` | 0x2e0539 / 0x2e05a1 | Application +0x38 `EventManager::detach(4, this + 4)` |
@@ -96,6 +96,42 @@ copy): the session host's EventManager, the Player's `getAmbientSound`, the K12 
 `playBracketed(id, true)`, the K11 HUD's `show`, the application TouchScreenBase, the device timer and
 `RetailWorldLoader::setLastTime`, and `Lock::getInstance` followed by a throw for `Lock::render`
 0x2fd291 (unported).
+
+## GS3DStuff::update (OG-250)
+
+`RetailGS3DStuff::update(StateMachine*)` 0x2e078d, statement for statement (a NULL machine throws
+before any callee):
+
+1. `GS3DStuff::s_vehicle` set: `Vehicle::initializeDriver` 0x30a8bd, then `s_vehicle = 0`.
+2. `SceneNodeManager::update(d2iz(sm->getTimeStamp()))` 0x321421 (`retailD2iz`: `__aeabi_d2iz`,
+   truncate, saturate, NaN 0).
+3. `now = device getTimer()->getRealTime()`; `elapsed = now - GS3DStuff::lastTime` (u32).
+4. `CameraManager::getCamera` 0x331dd5 (result unused).
+5. `SpawnPoint::UpdateSpawnCenters` 0x307101.
+6. GameObjectManager list 1: `Update(elapsed)` (vt), next read after the call.
+7. `s_vehicles.clear()`, then `s_pickables.clear()`.
+8. List 0: `GS3DStuff::checkForDespawn` 0x2dd0c1 until it returns the object (NULL ends the walk);
+   next read before processing; scene node visible: `s_type == 3` appends to s_vehicles, otherwise
+   `Update(elapsed)`; flags bit 3 also appends to s_pickables.
+9. `PlayerTest::Update` 0x304ec9; the physics leaf (`RetailWorldUpdate::advance`); the player body
+   `SetLinearVelocity(0, 0)`; `UpdateSceneNode` unless (flags +0xf0 & 0x400 and `getVehicle()`).
+10. `Vehicle::step` over s_vehicles (size re-read each pass).
+11. `checkVehicleProximity` 0x2dc715 unless in a vehicle or carState (+0x174) != 0;
+    `checkPickableProximity` 0x2deba1.
+12. `ScriptManager::update(elapsed)` 0x33f511, `CameraManager::update((float)elapsed)`,
+    WantedLevelManager vt+0xc `update((double)elapsed)` 0x342fc9, `TrailMgr::Update`.
+13. `lastTime = now`; `updateVisibility(elapsed)` 0x2dd7e1.
+14. Not drawable: word24 > 0 sets drawable and `EventManager::attach(4, this + 4)`; word24 += 1.
+
+The session answers `RetailGS3DStuffHost` over its existing owners: scene pools, the world loader's
+lastTime, the camera, the K22 spawn system, the GameObjectManager lists, the level tables, the K45
+eligible vehicles, the session's pickables, PlayerTest, the physics world with the session's
+`RetailWorldStepState`, the trail manager and the session EventManager. `GS3DStuff::s_vehicle` is the
+session's `doorVehicle()` (the Player's K06 part forwards to it). Unported callees throw naming symbol
+and address: `Vehicle::initializeDriver` 0x30a8bd, `GS3DStuff::checkForDespawn` 0x2dd0c1,
+`checkVehicleProximity` 0x2dc715, `checkPickableProximity` 0x2deba1, `ScriptManager::update` 0x33f511,
+`WantedLevelManager::update` 0x342fc9 (no session entry over the private WantedHost), and
+`GS3DStuff::updateVisibility` 0x2dd7e1 (no session RetailVisibilityHost).
 
 ## pushState<GS*Menu>
 
@@ -136,14 +172,12 @@ Steps 0..13 complete; GSLoading counts 14..16; at 17 `enterGame` runs `switchSta
 GS3DStuff(), GSLoading::dtor (setText 7 / 8, s_bGameLoaded = 1, TouchScreenBase clear / enable),
 ~GSLoading, GS3DStuff::ctor (the Player's looping ambient sound through the K12 part to the media
 backend's `playBig`, CHudManager::show, TouchScreenBase::clear). The update returns true. The next
-`StateMachine::update` reaches `GS3DStuff::update 0x2e078d`, which throws:
-
-```
-GS3DStuff::update 0x2e078d: the per-frame world update has no native owner (its first statements:
-Vehicle::initializeDriver 0x30a8bd of GS3DStuff::s_vehicle, SceneNodeManager::update 0x321421
-(StateMachine timestamp), CameraManager::getCamera 0x331dd5, SpawnPoint::UpdateSpawnCenters 0x307101,
-the GameObjectManager list pass with GS3DStuff::checkForDespawn 0x2dd0c1, PlayerTest::Update 0x304ec9).
-```
+`StateMachine::update` runs `GS3DStuff::update 0x2e078d` (OG-250): s_vehicle is NULL,
+SceneNodeManager::update, the clock and getCamera run; `SpawnPoint::UpdateSpawnCenters` 0x307101 asks
+the K22 spawn host's `playerVehicle`, which calls `PlayerTest::getVehicle` 0x301231, which asks
+`ScriptManager::isInCinematic` 0x33d04d through the borrowed K07 part. The stop is strict:
+`K07 RetailPlayerScriptPart::isInCinematic`. Door vehicle, s_vehicles, s_pickables and the world
+step state are still empty / zero.
 
 `GS3DStuff::draw` also throws (`Lock::render 0x2fd291` has no native owner).
 
@@ -183,6 +217,13 @@ constructor fields, isDrawable / isKindOf, resume / wakeup, a push and pop over 
 `./splash.bsprite` (23 frames; the last progress frame is 22). `retail_world_session_assets`,
 `world_host_player_assets` and `world_host_npc_assets` run the session through `enterLoading` and
 `update(ms)`.
+
+`retail_gs3dstuff_update` compares `RetailGS3DStuff::update` against
+`retail_gs3dstuff_update_original.inc` (186 rows, unicorn over the original ELF,
+`build/reviews/OG-250/og250_update.py`): five frames over real GameObjectManager lists, a real b2World
+and the session's step state (door vehicle set / clear, despawn replacement and NULL, visible /
+hidden, type 3, pickable flag, in-vehicle and carState gates, the drawable / word24 transition),
+section by section and every row; plus `retailD2iz` edge cases and the NULL machine.
 
 The oracle filters the std::vector buffer allocations (STLport growth 4 / 8 / 16 bytes); the native
 comparison skips the allocator lines, the entry markers of functions whose first callee is logged,
