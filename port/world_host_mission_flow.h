@@ -1,0 +1,373 @@
+#pragma once
+
+// OG-218 (cluster K31, HOST_INVENTORY.md): the production hosts of the mission flow objects outside
+// Mission.cpp: the CHudManager +0xb4 Reward (Reward.cpp: RetailRewardHost), the ScriptManager +0x40
+// Revive (Revive.cpp: RetailReviveHost) and the ScriptManager::update 0x33f511 callees of the ported
+// RetailMissionManager (RetailMissionManagerHost). Each method and its native owner (MISSIONS.md "OG-218"):
+//
+// RetailWorldRewardHost (Reward::Reward(huds.bsprite, 13) 0x32ae69, application lifetime):
+//   inCinematic            ScriptManager::isInCinematic 0x33d04d (the session's ScriptManager +0x10)
+//   setAnimation / updateAnimation / animationOver
+//                          Reward +0x38 AnimObject: SetAnim 0x3493d9 / Update 0x349639 (vt+0, elapsed
+//                          unread) / IsAnimOver 0x349445 over huds.bsprite (RetailAnimObject)
+//   setCash / showCash / hideCash
+//                          Reward +0x4c Cash: SetCash 0x3279f1 / HudElement::show 0x325e0d (vt+0x10) /
+//                          HudElement::hide 0x325dfd (vt+0xc) (RetailHudCash below)
+// RetailWorldReviveHost (Revive::Revive(bool) 0x338e79's AnimObjects +4 / +8 and Cash +0x18):
+//   wantedLevel            WantedLevelManager::getInstance 0x2dba05 +8 (the session's manager)
+//   playerCash / setPlayerCash / subCash / richAsCroesus / lockSwitchWeapon / unlockSwitchWeapon
+//                          PlayerTest +0x1a4 read, setCash 0x300ded, subCash 0x30189d (its
+//                          AchievementManager::recordCashSpent 0x345b0d is the session's K13 state),
+//                          isRichAsCroesus 0x300de5, lockSwitchWeapon 0x300e6d, unlockSwitchWeapon 0x300e79
+//                          over the session Player's RetailPlayerWeaponState
+//   clearContextArmor      PlayerTest +0x1fc[+0x1ac] = 0 (RetailPlayerObject::contextArmor[context])
+//   setCash / placeCash / cash / showCash
+//                          Revive +0x18 Cash: SetCash 0x3279f1, AlignLeft 0x327a4d + SetPosition(8, 152)
+//                          0x3279e9, GetCash 0x3279f5, HudElement::show (vt+0x10)
+//   animation / setAnimation / animationOver / updateAnimation
+//                          Revive +4 cashLost / +8 cashRemaining AnimObjects (+0x10, SetAnim, IsAnimOver,
+//                          Update) over CHudManager +0x20 (huds.bsprite)
+//   lockAllWeapons / keepWeaponsCost
+//                          Application +0x50 WeaponManager::lockAllWeapons 0x3319a1 /
+//                          getKeepWeaponsWhenBustedCost 0x331a09 (the session's RetailWeaponManager)
+//   switchHudWeapon        CHudManager::switchWeapon 0x3238ad (the session's K11 RetailWorldHud)
+//   skipButtonVisible / hideSkipButton
+//                          ScriptManager::isSkipButtonVisible 0x33d071 / hideSkipButton 0x33d195 over the
+//                          ScriptManager +0x48 VirtualButton (RetailWorldScriptManagerObjects) and
+//                          MenuManager::setText(3, -1, NULL) 0x2e564d
+//   scriptState            ScriptManager::findScript 0x33d021 -> Script::getState 0x3390e1 (the session's
+//                          RetailScriptVm; a NULL findScript throws: the original dereferences it)
+//   clearTextString        MenuManager::setText(eText, (const char*)NULL, NULL) 0x2e51fd
+//   pushBustedMenu         StateMachine::pushState<GSBustedMenu> 0x338bc9 (RetailWorldMissionFlowStates)
+// RetailWorldMissionManagerHost (ScriptManager::update 0x33f511 / respawnFromBustedOrDie 0x33e7ed):
+//   playerFlags / playerUnknown424   PlayerTest +0xf0 (flags240) / +424 (the session Player)
+//   enterFailure           ScriptManager::setState(0) 0x33f1ed (a no-op while +0x10 is 0; any other state
+//                          throws: setState has no native owner), MenuManager::popAll(false) 0x2e6461,
+//                          Mission::idle 0x3365a5 (the session's Mission over its K30 host),
+//                          Explosion::s_cameraShakeTimer = 0, MenuManager::setText(2, -1, NULL),
+//                          MenuManager::hideDialogArrow 0x2e41a9, ScriptManager +0x38 AnimObject::SetAnim(-1),
+//                          StateMachine::getInstance 0x2d44c5 ->pushState<GSFailure> 0x33e775, in that order
+//   rewindRunningScripts   ScriptManager::rewindRunningScripts 0x33ec05 (RetailScriptVm; no script table
+//                          is ScriptManager +8 == 0, the empty loop)
+//   introAnimation / introAnimationOver / updateIntroAnimation
+//                          ScriptManager +0x28 AnimObject over its +0x1c ASprite (ScriptManager::setup
+//                          0x33ea89; RetailWorldScriptManagerObjects)
+//   updateRevive           ScriptManager +0x40: Revive::update 0x338c41, SafeDelete<Revive> 0x33e795 when
+//                          it returns true. respawnFromBustedOrDie (0x33e7ed) is the slot's constructor.
+//                          This host is the single owner of the +0x40 slot (OG-259); the K29
+//                          RetailWorldScriptManagerHost::updateRevive forwards here (RetailScriptManagerReviveSlot).
+//
+// The ScriptManager::setup 0x33ea89 objects (+0x1c / +0x20 / +0x24 sprites, +0x28..+0x38 AnimObjects, +0x48
+// skip VirtualButton) are owned by the K29 RetailWorldScriptManagerHost (world_host_script_manager.h, OG-259);
+// the production RetailWorldScriptManagerObjects is RetailWorldScriptManagerSetupObjects, an adapter over it.
+//
+// RetailWorldMissionManagerHost implements RetailMissionManagerHost (retail_mission_production.h,
+// RetailMissionManager::update, the vulkan city partial port of ScriptManager::update). Its playerFlags /
+// playerUnknown424 / enterFailure / intro methods / updateRevive duplicate rows of the K29
+// RetailWorldScriptManagerHost: a consolidation target (production should run only RetailScriptManager::update
+// with K29; this host then keeps the +0x40 slot, respawnFromBustedOrDie and the s_failure block body).
+//
+// Precise blockers (they throw, naming the unported original):
+//   * StateMachine::pushState<GSFailure> 0x33e775 and <GSBustedMenu> 0x338bc9 over the application state
+//     machine (OG-249): the GSFailure() 0x2e233d / GSBustedMenu() 0x2e1031 states are unported
+//     (RetailWorldMissionFlowStateMachine throws at T(); the stack is unchanged).
+//   * ScriptManager::setState 0x33f1ed to a different state (enterFailure while +0x10 != 0).
+//
+// vulkan.cpp CityRewardHost / CityReviveHost / CityMissionHost implement the same interfaces over the
+// city playback; they are consolidation targets (MISSIONS.md "OG-218").
+
+#include "retail_hud.h"
+#include "retail_mission.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_mission_production.h"
+#include "retail_sprite.h"
+#include "world_host_script_manager.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <utility>
+
+class RetailApplicationStates;
+class RetailMenuManager;
+class RetailWorldSession;
+struct RetailPlayerWeaponState;
+
+// ---------------------------------------------------------------- Cash (Cash.cpp)
+// Cash (0x88 bytes): HudElement (0x38) and the stores of Cash::Cash(ASprite*, a, b, c, d, e) 0x327db1:
+// HudElement(sprite, a, hand false); +0x40 = a, +0x44..+0x60 = a + 1 .. a + 8, +0x3c = a + 9, +0x64 = a,
+// +0x68 = b, +0x6c = c, +0x70 = d, +0x74 = e, +0x7c = 6, +0x80 = 97, +0x84 = 1. Cash::update 0x327bbd and
+// draw2d 0x327be9 are not ported (the renderer reads these fields).
+class RetailHudCash : public RetailHudElement {
+  public:
+    RetailHudCash(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::int32_t e);
+    void setCash(std::int32_t value) { amount = value; }                 // SetCash 0x3279f1: +0x38
+    std::int32_t getCash() const { return amount; }                      // GetCash 0x3279f5
+    void setPosition(std::int32_t px, std::int32_t py) { x = px; y = py; } // SetPosition 0x3279e9
+    // AlignLeft 0x327a4d: +0x84 = 1; Application::GetScreenDimensions(w, h); +0x7c = w - +0x7c.
+    void alignLeft(std::int32_t screenWidth);
+
+    // +0x38: not stored by the constructor (operator new memory in the original); natively 0.
+    std::int32_t amount = 0;
+    std::array<std::int32_t, 10> characterFrames{}; // +0x3c..+0x60
+    std::int32_t firstFrame;                        // +0x64
+    std::int32_t unknown68, unknown6c, unknown70, unknown74;
+    std::int32_t x = 6, y = 97;                     // +0x7c / +0x80
+    bool leftAligned = true;                        // +0x84
+};
+
+// ---------------------------------------------------------------- the owners
+// The session rows the K31 callees read (K01 / K02 / K11 / K13 / K14 / K30). The Player rows are
+// PlayerTest::GetPlayer 0x300dc9 reads: implementations throw while GetPlayer is NULL.
+class RetailWorldMissionFlowSession {
+  public:
+    virtual ~RetailWorldMissionFlowSession() = default;
+    virtual bool inCinematic() = 0;                // ScriptManager::isInCinematic 0x33d04d
+    virtual std::int32_t cinematicState() = 0;     // ScriptManager +0x10 (setState's compare)
+    // findScript(id) 0x33d021 -> Script::getState 0x3390e1 (+0x34); nullopt: findScript returned NULL.
+    virtual std::optional<std::int32_t> scriptState(std::int32_t id) = 0;
+    virtual void rewindRunningScripts() = 0;       // ScriptManager::rewindRunningScripts 0x33ec05
+    virtual std::int32_t wantedLevel() = 0;        // WantedLevelManager::getInstance 0x2dba05 +8
+    virtual RetailPlayerWeaponState &playerWeaponWords(const char *read) = 0; // PlayerTest +0x1a0 / +0x1a4 / +0x1f8
+    virtual std::uint32_t playerFlags240() = 0;    // PlayerTest +0xf0
+    virtual bool playerUnknown424() = 0;           // PlayerTest +424
+    virtual std::int32_t &playerContextArmor() = 0; // PlayerTest +0x1fc[+0x1ac]
+    virtual void lockAllWeapons() = 0;             // Application +0x50 WeaponManager::lockAllWeapons 0x3319a1
+    virtual std::int32_t keepWeaponsWhenBustedCost() = 0; // WeaponManager::getKeepWeaponsWhenBustedCost 0x331a09
+    virtual void hudSwitchWeapon() = 0;            // CHudManager::switchWeapon 0x3238ad (K11)
+    virtual void recordCashSpent(std::int32_t amount) = 0; // AchievementManager::recordCashSpent 0x345b0d (K13)
+    virtual RetailMission &mission() = 0;          // ScriptManager +0x3c
+    virtual RetailMissionHost &missionHost() = 0;  // Mission.cpp's callees (K30)
+    // CHudManager +0xac message172 requests (RetailMissionTextState, the Mission's and Script VM's record).
+    virtual RetailMissionTextState &messageText() = 0;
+    virtual float &cameraShakeTimer() = 0;         // Explosion::s_cameraShakeTimer
+};
+
+// RetailWorldMissionFlowSession over the production RetailWorldSession, resolved per call (the Reward
+// host is application state built before the session).
+class RetailWorldMissionFlowSessionBinding final : public RetailWorldMissionFlowSession {
+  public:
+    explicit RetailWorldMissionFlowSessionBinding(std::function<RetailWorldSession &()> session)
+        : session(std::move(session)) {}
+    bool inCinematic() override;
+    std::int32_t cinematicState() override;
+    std::optional<std::int32_t> scriptState(std::int32_t id) override;
+    void rewindRunningScripts() override;
+    std::int32_t wantedLevel() override;
+    RetailPlayerWeaponState &playerWeaponWords(const char *read) override;
+    std::uint32_t playerFlags240() override;
+    bool playerUnknown424() override;
+    std::int32_t &playerContextArmor() override;
+    void lockAllWeapons() override;
+    std::int32_t keepWeaponsWhenBustedCost() override;
+    void hudSwitchWeapon() override;
+    void recordCashSpent(std::int32_t amount) override;
+    RetailMission &mission() override;
+    RetailMissionHost &missionHost() override;
+    RetailMissionTextState &messageText() override;
+    float &cameraShakeTimer() override;
+
+  private:
+    std::function<RetailWorldSession &()> session;
+};
+
+// MenuManager::getInstance 0x2e4895: the four MenuManager calls of the K31 callees.
+class RetailWorldMissionFlowMenu {
+  public:
+    virtual ~RetailWorldMissionFlowMenu() = default;
+    virtual void popAll(bool silent) = 0;                          // popAll 0x2e6461
+    virtual void setText(std::int32_t slot, std::int32_t id) = 0;  // setText(eText, int, NULL) 0x2e564d
+    virtual void clearText(std::int32_t slot) = 0;                 // setText(eText, (const char*)NULL, NULL) 0x2e51fd
+    virtual void hideDialogArrow() = 0;                            // hideDialogArrow 0x2e41a9
+};
+
+// The application's MenuManager: RetailMenuManager (texts, state stack) and, for hideDialogArrow's
+// RenderFX::SetVisible("dialogArrow", false) on MenuManager +0xbc, MenuRuntime::setDialogArrow (menu_runtime.cpp
+// is built into the gangstar-wch executable, not opengangstar_session, so the application passes it here;
+// an empty function throws).
+class RetailWorldMissionFlowMenuBinding final : public RetailWorldMissionFlowMenu {
+  public:
+    RetailWorldMissionFlowMenuBinding(RetailMenuManager &menu, std::function<void(bool)> setDialogArrow)
+        : menu(menu), setDialogArrow(std::move(setDialogArrow)) {}
+    void popAll(bool silent) override;
+    void setText(std::int32_t slot, std::int32_t id) override;
+    void clearText(std::int32_t slot) override;
+    void hideDialogArrow() override;
+
+  private:
+    RetailMenuManager &menu;
+    std::function<void(bool)> setDialogArrow; // MenuRuntime::setDialogArrow
+};
+
+// The objects ScriptManager::setup 0x33ea89 builds at Application::Init 0x2d56b9 and the K31 callees reach.
+class RetailWorldScriptManagerObjects {
+  public:
+    virtual ~RetailWorldScriptManagerObjects() = default;
+    // +0x48 VirtualButton(+0x20 sprite, frame 1, EvVButton type 0x12, hand false) (setup 0x33ebb2..0x33ebbe,
+    // then vt+0xc hide); NULL before setup.
+    virtual RetailHudElement *skipButton() = 0;
+    virtual RetailAnimObject &introAnimation() = 0;     // +0x28 (its +0x28 sprite is +0x1c)
+    virtual const RetailSprite *introSprite() = 0;      // +0x1c ASprite
+    virtual RetailAnimObject &characterAnimation() = 0; // +0x38 cinematicCharacterAnimation (sprite +0x24)
+};
+
+// The production RetailWorldScriptManagerObjects: the setup objects of the K29 RetailWorldScriptManagerHost
+// (their owner; it builds them in ScriptManager::setup's order). The K29 host is resolved per call: it is
+// built after the K31 hosts, since its +0x40 updateRevive reaches RetailWorldMissionManagerHost. An empty
+// resolver throws.
+class RetailWorldScriptManagerSetupObjects final : public RetailWorldScriptManagerObjects {
+  public:
+    explicit RetailWorldScriptManagerSetupObjects(std::function<RetailWorldScriptManagerHost &()> host)
+        : host(std::move(host)) {}
+    RetailHudElement *skipButton() override;            // &K29 skipButton()
+    RetailAnimObject &introAnimation() override;        // K29 introAnimationObject()
+    const RetailSprite *introSprite() override;         // &K29 sprites().intro
+    RetailAnimObject &characterAnimation() override;    // K29 characterAnimation()
+
+  private:
+    RetailWorldScriptManagerHost &k29(const char *object);
+    std::function<RetailWorldScriptManagerHost &()> host;
+};
+
+// StateMachine::getInstance 0x2d44c5 ->pushState<T>: the application state machine.
+class RetailWorldMissionFlowStates {
+  public:
+    virtual ~RetailWorldMissionFlowStates() = default;
+    virtual void pushFailure() = 0;    // pushState<GSFailure> 0x33e775
+    virtual void pushBustedMenu() = 0; // pushState<GSBustedMenu> 0x338bc9
+};
+
+// The production RetailWorldMissionFlowStates: StateMachine::getInstance 0x2d44c5 is the application's
+// StateMachine (OG-249, retail_state_machine.h; the session lends it as RetailWorldSession::applicationStates).
+// pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 are operator new(0xc), T(), _pushState 0x2d65dd:
+// both states are unported, so each push throws std::logic_error at T(), naming the push and the
+// constructor; nothing is allocated or pushed and the machine's stack is unchanged.
+class RetailWorldMissionFlowStateMachine final : public RetailWorldMissionFlowStates {
+  public:
+    explicit RetailWorldMissionFlowStateMachine(RetailApplicationStates &states) : app(states) {}
+    RetailApplicationStates &applicationStates() { return app; }
+    [[noreturn]] void pushFailure() override;    // GSFailure::GSFailure 0x2e233d
+    [[noreturn]] void pushBustedMenu() override; // GSBustedMenu::GSBustedMenu 0x2e1031
+
+  private:
+    RetailApplicationStates &app;
+};
+
+struct RetailWorldMissionFlowOwners {
+    RetailWorldMissionFlowSession &session;   // K01 / K02 / K11 / K13 / K14 / K30
+    RetailWorldMissionFlowMenu &menu;         // MenuManager (application)
+    RetailWorldScriptManagerObjects &scriptObjects; // ScriptManager::setup's objects (application)
+    RetailWorldMissionFlowStates &states;     // StateMachine (application)
+    const RetailSprite &hudSprite;            // CHudManager +0x20 "./huds.bsprite" (Application +0x4c)
+    // Application::GetScreenDimensions 0x2d483d: the video driver's screen size {width, height}.
+    std::function<std::array<std::int32_t, 2>()> screenDimensions;
+};
+
+// ---------------------------------------------------------------- Reward (CHudManager +0xb4)
+class RetailWorldRewardHost final : public RetailRewardHost {
+  public:
+    // Reward::Reward(huds.bsprite, 13) 0x32ae69: HudElement(sprite, -1, hand true); +0x40 = +0x44 = -1;
+    // +0x3c = 13; +0x48 = +0x50 = 0; +0x38 = new AnimObject (sprite) SetAnim(-1); +0x4c = new
+    // Cash(sprite, 75, 74, 85, 85, 72), AlignLeft, SetPosition(8, 152).
+    explicit RetailWorldRewardHost(RetailWorldMissionFlowOwners owners);
+
+    bool inCinematic() override;
+    void setAnimation(std::int32_t id) override;
+    void updateAnimation(std::int32_t elapsed) override;
+    bool animationOver() override;
+    void setCash(std::int32_t amount) override;
+    void showCash() override;
+    void hideCash() override;
+
+    // ---- state views (Reward::draw2d 0x32adb1 draws the AnimObject and the Cash)
+    RetailReward &reward() { return rewardObject; }
+    const RetailAnimObject &animationObject() const { return animation; }
+    const RetailHudCash &cashObject() const { return cash; }
+
+  private:
+    RetailWorldMissionFlowOwners o;
+    RetailReward rewardObject{13};
+    RetailAnimObject animation;                 // +0x38
+    RetailHudCash cash{75, 74, 85, 85, 72};     // +0x4c
+};
+
+// ---------------------------------------------------------------- Revive (ScriptManager +0x40)
+class RetailWorldReviveHost final : public RetailReviveHost {
+  public:
+    explicit RetailWorldReviveHost(RetailWorldMissionFlowOwners owners);
+
+    // Revive::Revive(bool) 0x338e79's allocations before its reads: new AnimObject (+4 cashLost, +8
+    // cashRemaining) over CHudManager +0x20, +0xc = 0, new Cash(sprite, 75, 74, 85, 85, 73) (+0x18).
+    void construct();
+    // ~Revive 0x338be9: delete cashLost, cashRemaining and cash.
+    void release() { parts.reset(); }
+    bool constructed() const { return parts.has_value(); }
+
+    std::int32_t wantedLevel() override;
+    std::int32_t playerCash() override;
+    void setCash(std::int32_t amount) override;
+    void placeCash() override;
+    void subCash(std::int32_t amount) override;
+    void setPlayerCash(std::int32_t amount) override;
+    void lockAllWeapons() override;
+    void clearContextArmor() override;
+    bool skipButtonVisible() override;
+    void hideSkipButton() override;
+    std::int32_t scriptState(std::int32_t script) override;
+    void lockSwitchWeapon() override;
+    void unlockSwitchWeapon() override;
+    void switchHudWeapon() override;
+    std::int32_t cash() override;
+    void showCash() override;
+    std::int32_t animation(Animation which) override;
+    void setAnimation(Animation which, std::int32_t id) override;
+    bool animationOver(Animation which) override;
+    void updateAnimation(Animation which, std::int32_t elapsed) override;
+    void clearTextString(std::int32_t slot) override;
+    std::int32_t keepWeaponsCost() override;
+    bool richAsCroesus() override;
+    void pushBustedMenu() override;
+
+    // ---- state views (Revive::draw2d 0x338b8d draws both AnimObjects and the Cash)
+    const RetailAnimObject &animationObject(Animation which) const;
+    const RetailHudCash &cashObject() const;
+
+  private:
+    struct Parts {
+        RetailAnimObject cashLost, cashRemaining; // +4 / +8
+        RetailHudCash cash{75, 74, 85, 85, 73};   // +0x18
+    };
+    Parts &revive(const char *callee);
+    RetailAnimObject &anim(Animation which, const char *callee);
+    RetailWorldMissionFlowOwners o;
+    std::optional<Parts> parts;
+};
+
+// ---------------------------------------------------------------- ScriptManager::update callees
+// Also the ScriptManager +0x40 slot owner the K29 host's updateRevive reaches (RetailScriptManagerReviveSlot;
+// the one updateRevive below overrides both bases).
+class RetailWorldMissionManagerHost final : public RetailMissionManagerHost, public RetailScriptManagerReviveSlot {
+  public:
+    RetailWorldMissionManagerHost(RetailWorldMissionFlowOwners owners, RetailWorldReviveHost &reviveHost);
+
+    std::uint32_t playerFlags() override;
+    bool playerUnknown424() override;
+    void enterFailure() override;
+    void rewindRunningScripts() override;
+    std::int32_t introAnimation() override;
+    bool introAnimationOver() override;
+    void updateIntroAnimation(std::int32_t elapsed) override;
+    bool updateRevive(std::int32_t elapsed) override;
+
+    // ScriptManager::respawnFromBustedOrDie(bool) 0x33e7ed (GSFailure::update 0x2e2249): SafeDelete
+    // the +0x40 Revive, then +0x40 = new Revive(busted).
+    void respawnFromBustedOrDie(bool busted);
+    const RetailRevive *revive() const { return reviveSlot ? &*reviveSlot : nullptr; } // ScriptManager +0x40
+
+  private:
+    void deleteRevive(); // SafeDelete<Revive> 0x33e795
+    RetailWorldMissionFlowOwners o;
+    RetailWorldReviveHost &reviveHost;
+    std::optional<RetailRevive> reviveSlot;
+};

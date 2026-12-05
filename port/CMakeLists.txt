@@ -1642,6 +1642,45 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_script_flow COMMAND world_host_script_flow_test)
 endif()
+# OG-216 (cluster K29, HOST_INVENTORY.md): the production RetailScriptManagerHost (RetailWorldScriptManagerHost,
+# the ScriptManager::update / pause / playerDrives callees over the ScriptManager::setup objects it owns, the
+# application MenuManager / TouchScreen / bIsInCutscene, the session's K11 HUD, Mission, Player and K13 state,
+# and the K30 / K31 hosts; world_host_script_manager.h). world_host_script_manager_assets replays the original
+# ScriptManager::update traces (tests/world_host_script_manager_original.inc,
+# port/build/reviews/OG-216/og216_oracle.py) through it.
+target_sources(opengangstar_session PRIVATE world_host_script_manager.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_manager.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_manager_test tests/world_host_script_manager.cpp)
+    target_link_libraries(world_host_script_manager_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_script_manager_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_script_manager_assets COMMAND world_host_script_manager_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+# OG-218 (cluster K31, HOST_INVENTORY.md): the production RetailRewardHost / RetailReviveHost /
+# RetailMissionManagerHost (RetailWorldRewardHost, RetailWorldReviveHost, RetailWorldMissionManagerHost: the
+# CHudManager Reward, the ScriptManager +0x40 Revive and the ScriptManager::update callees over the session's
+# Player / WeaponManager / ScriptManager / Mission rows, the application MenuManager, the K29 host's
+# ScriptManager::setup objects (OG-259) and the StateMachine; world_host_mission_flow.h). world_host_mission_flow replays
+# the original Reward / Revive / ScriptManager::update traces (tests/world_host_mission_flow_original.inc,
+# port/build/reviews/OG-218/og218_oracle.py) through them (MISSIONS.md "OG-218").
+target_sources(opengangstar_session PRIVATE world_host_mission_flow.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_mission_flow.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_mission_flow_test tests/world_host_mission_flow.cpp)
+    target_link_libraries(world_host_mission_flow_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_mission_flow_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_mission_flow COMMAND world_host_mission_flow_test)
+endif()
 
 # OG-195 (cluster K27, HOST_INVENTORY.md): the production RetailLevelObjectKindsHost (RetailWorldKindsHost, the
 # Item / Checkpoint / Shop / Path callees over the application CameraManager / CHudManager MiniMap /
@@ -2051,4 +2090,20 @@ if(BUILD_TESTING)
         add_test(NAME world_host_script_ui_assets COMMAND world_host_script_ui_test
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+# OG-226 (HOST_INVENTORY.md K39): the world part of the production RetailSideMissionHost
+# (world_host_side_mission.h; K40 adds world_host_side_mission_ui.cpp), with the ported
+# GameObjectManager::spawnNPC(int, int, vector3d, u16, u16) 0x316385, against original execution
+# (tests/world_host_side_mission_world_original.inc, port/build/reviews/OG-226/og226_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_side_mission_world.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_side_mission_world.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_side_mission_world_test tests/world_host_side_mission_world.cpp)
+    target_link_libraries(world_host_side_mission_world_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_side_mission_world_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_side_mission_world COMMAND world_host_side_mission_world_test)
 endif()

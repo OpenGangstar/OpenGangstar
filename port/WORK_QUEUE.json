@@ -7334,9 +7334,11 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K29",
-      "review": "Reviewer ACCEPT (3 edits: setManagerState unchanged-state early return 0x33f204, enterFailure throw names setState 0x33f1ed + pushState<GSFailure> 0x33e775, setup comment order). 178/178 both configs on 4001fd3; oracle 673 rows byte-identical. Ownership: K29 owns setup objects (+0x1c..+0x38, +0x48) and +0x4e; K31 (OG-218) owns +0x40 Revive slot. Integrated together with OG-218 by OG-259."
+      "review": "Reviewer ACCEPT (3 edits: setManagerState unchanged-state early return 0x33f204, enterFailure throw names setState 0x33f1ed + pushState<GSFailure> 0x33e775, setup comment order). 178/178 both configs on 4001fd3; oracle 673 rows byte-identical. Ownership: K29 owns setup objects (+0x1c..+0x38, +0x48) and +0x4e; K31 (OG-218) owns +0x40 Revive slot. Integrated together with OG-218 by OG-259.",
+      "landed": "BATCH7",
+      "resolution": "Landed reconciled through OG-259 (K29 owns setup objects and +0x4e; K31 owns the +0x40 Revive slot)."
     },
     {
       "id": "OG-217",
@@ -7369,9 +7371,11 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K31",
-      "integration_note_pending": "Integrate via OG-259 reconciliation with OG-216."
+      "integration_note_pending": "Integrate via OG-259 reconciliation with OG-216.",
+      "landed": "BATCH7",
+      "resolution": "Landed reconciled through OG-259 (K29 owns setup objects and +0x4e; K31 owns the +0x40 Revive slot)."
     },
     {
       "id": "OG-219",
@@ -7522,8 +7526,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K39"
+      "status": "DONE",
+      "cluster": "K39",
+      "landed": "BATCH7"
     },
     {
       "id": "OG-227",
@@ -8009,7 +8014,7 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-254",
@@ -8121,7 +8126,8 @@
       ],
       "blockers": [],
       "baseline": "c0f2ddd",
-      "status": "IN_REVIEW"
+      "status": "DONE",
+      "landed": "BATCH7"
     },
     {
       "id": "OG-260",
@@ -8157,7 +8163,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-262",
@@ -8175,7 +8181,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-263",
@@ -8191,7 +8197,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-264",
@@ -8209,7 +8215,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-265",
@@ -8241,6 +8247,57 @@
       "dependencies": [
         "OG-256",
         "OG-259"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-267",
+      "description": "OG-151 blocker survey after host clusters K01..K45: enumerate every host method reachable by RetailWorldSession construction / GSLoading steps 0..13 / GS3DStuff::update that still throws (unbound host, no native owner, strict stop), group by owner and by what blocks production world load in vulkan.cpp/city_view, list remaining vulkan.cpp duplicates of native owners (CityWantedHost, CityPlayerCarHost, CityReviveHost, spy gauge, etc.), and propose ordered queue items. Analysis + WORLD_LOAD.md blocker table update (shared doc in shared.patch); no behaviour change.",
+      "resources": [
+        "port/WORLD_LOAD.md (shared)",
+        "read-only: port/*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-230"
+      ],
+      "blockers": [],
+      "baseline": "5e260dd",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-268",
+      "description": "OG-122 audit gap: BulletTraceManager::OnRegisterSceneNode 0x2f035d has no oracle row; add unicorn oracle coverage (og143_effects.py extension) and fix RetailBulletTraceManager if it diverges.",
+      "resources": [
+        "port/retail_weapon_effects.*",
+        "port/tests/retail_combat.cpp",
+        "port/tests/retail_weapon_effects_original.inc"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "dependencies": [
+        "OG-122"
+      ],
+      "blockers": [],
+      "baseline": "5e260dd",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-269",
+      "description": "vulkan.cpp CityPlayerHost (~3926..3934) has empty overrides that silently do nothing (alignRotationToSceneUp, positionInVehicle, rotateSceneToVehicle, ...) and CityPlayerCarHost re-implements immobilize/mobilize/doors with a name set (OG-252/OG-253 reviews): retire onto RetailPlayerObject::alignRotationToSceneUp / RetailWorldPlayerHost / RetailVehicle (immobilize 0x30a231, mobilize 0x30a3e5, doors) or replace each no-op with the native owner or an explicit strict throw. Also: tilted-scene exitRows test for K25 exitVehicleToSidewalk; single MATERIAL_TYPE_SIDEWALK owner; one RetailRandomPosition instance (world_host_ai vs world_host_npc); wire K25 owners (vehicleObject, randomDestinations=RetailWorldAi::randomPosition, physics, materialTypes) when K25 composes into the session.",
+      "resources": [
+        "port/vulkan.cpp (CityPlayerHost, CityPlayerCarHost)",
+        "port/world_host_controls_foot.*",
+        "port/retail_random_position.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-252",
+        "OG-253"
       ],
       "blockers": [],
       "baseline": "pending",
