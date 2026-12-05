@@ -202,7 +202,11 @@ their visibility. `draw()` walks `retailHudDrawables`. Every component whose own
 ported becomes an `external` command in its slot: RetroEffect, Background, AnalogStick,
 Wheel, SlideControl, the radio-button AnimatedButton, ToggleButton, Radio, Cash, SpyGauge and Reward. The original calls those components every frame and they test their own visibility. The
 composite oracle covers a walking -> message -> driving (vehicle 300/1000, radio-button metatype 39)
--> walking session, and the port reproduced all 631 commands. Since OG-189 the weapon-selector
+-> walking session, and the port reproduced all 631 commands. OG-328: `RetailHud::bindControls(RetailHudControls*)`
+binds +0x24 AnalogStick, +0x28 Wheel and +0x50 / +0x54 SlideControl, which retail_controls owns. The binding
+must happen before any IHud show; a later bind throws. Once bound, the IHud show / hide, `component()` and
+`componentVisible` reach those HudElements, and `draw()` paints each slot with its own draw2d (CONTROLS.md).
+Unbound, the four slots stay `external`. Today no production session binds them. Since OG-189 the weapon-selector
 AnimatedButtons and the HitWarning are ported (below), and the regenerated composite has 610 commands.
 
 OG-124 ports the MiniMap (MINIMAP.md). `RetailHud` owns it together with the TargetMarker and Map

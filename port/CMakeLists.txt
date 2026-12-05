@@ -1484,6 +1484,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_sprite_paint COMMAND retail_sprite_paint_test)
 endif()
+# OG-328: the startup logo's screen regions over retailSpritePaintFrameImages (startup_logo.h); the asset run
+# compares the retail gameloft_logo_01.bsprite regions with those of the pre-consolidation clipping.
+if(BUILD_TESTING)
+    add_executable(startup_logo_test tests/startup_logo.cpp startup_logo.cpp)
+    target_link_libraries(startup_logo_test PRIVATE opengangstar_assets)
+    target_include_directories(startup_logo_test PRIVATE "${WCH_SOURCE}/persistence")
+    if(MSVC)
+        target_compile_options(startup_logo_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME startup_logo COMMAND startup_logo_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME startup_logo_assets COMMAND startup_logo_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
 # OG-256: the GSFailure and GSBustedMenu application states (retail_gs_failure.h, retail_gs_busted_menu.h);
 # retail_gs_failure compares both with original execution (tests/retail_gs_failure_original.inc).
 target_sources(opengangstar_session PRIVATE retail_gs_failure.cpp retail_gs_busted_menu.cpp)

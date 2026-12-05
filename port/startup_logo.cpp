@@ -7,6 +7,37 @@
 #include <algorithm>
 #include <memory>
 #include <stdexcept>
+#include <string>
+
+std::vector<SpriteRegion> startupLogoRegions(const RetailSprite& sprite, uint32_t width, uint32_t height)
+{
+    // ASprite uses absolute table offsets and paints frame zero for the logo.
+    if (sprite.frames.empty() || !sprite.frames.front().count)
+        throw std::runtime_error("The startup sprite frame has invalid parts.");
+    std::vector<SpriteRegion> regions;
+    // ASprite::PaintFrame(0, width / 3, 165, 0) 0x34a0f1: one PaintModule 0x349e15 draw2DImage per module.
+    for (const auto& image : retailSpritePaintFrameImages(sprite, 0, int32_t(width / 3), 165, 0, false)) {
+        // A negative (sign-extended) module width / height leaves the clip rectangle short of the destination;
+        // what the video driver then draws is not reproduced here.
+        if (image.clip != image.dest)
+            throw std::runtime_error("ASprite::PaintModule 0x349e15: startup sprite module " +
+                                     std::to_string(image.module) +
+                                     " has a negative width or height; its clipped draw2DImage is not ported.");
+        const int x = image.dest[0], y = image.dest[1];
+        const int left = std::max(0, x), top = std::max(0, y);
+        const int right = std::min(int(width), image.dest[2]);
+        const int bottom = std::min(int(height), image.dest[3]);
+        // The source rectangle's flips swap its edges; its top-left corner is the smaller edge of each pair.
+        const int sourceX = std::min(image.source[0], image.source[2]);
+        const int sourceY = std::min(image.source[1], image.source[3]);
+        if (left < right && top < bottom)
+            regions.push_back({uint32_t(sourceX + (image.flipX ? image.dest[2] - right : left - x)),
+                               uint32_t(sourceY + (image.flipY ? image.dest[3] - bottom : top - y)),
+                               uint32_t(left), uint32_t(top), uint32_t(right - left), uint32_t(bottom - top),
+                               image.flipX, image.flipY});
+    }
+    return regions;
+}
 
 StartupLogo readStartupLogo(FileSystemBase& assets, uint32_t width, uint32_t height)
 {
@@ -16,21 +47,6 @@ StartupLogo readStartupLogo(FileSystemBase& assets, uint32_t width, uint32_t hei
 
     const auto sprite = readRetailSprite(*spriteFile);
     StartupLogo logo{loadRetailSpriteAtlas(assets, path, sprite), {}};
-    // ASprite uses absolute table offsets and paints frame zero for the logo.
-    if (sprite.frames.empty() || !sprite.frames.front().count)
-        throw std::runtime_error("The startup sprite frame has invalid parts.");
-    for (const auto& draw : composeRetailSpriteFrame(sprite, 0, int(width / 3), 165)) {
-        const auto [module, x, y, flipX, flipY] = draw;
-        const auto [image, sourceX, sourceY, partWidth, partHeight] = sprite.modules[module];
-        (void)image;
-        const int left = std::max(0, x), top = std::max(0, y);
-        const int right = std::min(int(width), x + int(partWidth));
-        const int bottom = std::min(int(height), y + int(partHeight));
-        if (left < right && top < bottom)
-            logo.regions.push_back({sourceX + uint32_t(flipX ? x + partWidth - right : left - x),
-                                    sourceY + uint32_t(flipY ? y + partHeight - bottom : top - y),
-                                    uint32_t(left), uint32_t(top), uint32_t(right - left), uint32_t(bottom - top),
-                                    flipX, flipY});
-    }
+    logo.regions = startupLogoRegions(sprite, width, height);
     return logo;
 }

@@ -1493,7 +1493,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // its world-row owners (ScriptManager::s_playerTest, GetPlayer, s_gom, s_type, SoundManager, WantedLevelManager,
     // the Mission, the application CameraManager and the session's tutorial owner), then K37 over the facade
     // (RetailScriptFlowFacadeWorld) and the K29 host, bound into the facade.
-    scriptObjectsOwners = std::make_unique<RetailWorldSessionScriptObjectsOwners>(*this);
+    // OG-308: Vehicle::disable 0x310fa9 runs over the session, the K21 AI owner and the K20 seats.
+    scriptObjectsOwners = std::make_unique<RetailWorldSessionScriptObjectsOwners>(*this, o.ai, npcVehiclesPart);
     scriptObjectsPart = std::make_unique<RetailWorldScriptObjects>(*scriptObjectsOwners);
     // K34: s_gom and the K09 RetailWorldVehiclePhysics (Vehicle::setSpeed 0x30bccd, PhysicAttributes::Init
     // 0x3200f9).

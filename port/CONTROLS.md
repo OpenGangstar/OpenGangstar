@@ -321,9 +321,22 @@ world-load integration (GS3DStuff::load steps 11-13).
   tuning, and the sniper mesh show/hide are reported through `debugKey` and not
   run. The driving handler's F20/F21 camera-setting index (+20) is still kept.
 - **Not ported.** AnimatedButton's own animation (`setWeaponAnim`, `draw2d`) and
-  the draw2d of the stick, wheel, slide and toggle are not ported; HUD.md lists
-  them as `external`. The CHudManager::walking/driving stick mode switch is the
-  host's job (contract 3).
+  the draw2d of the toggle are not ported; HUD.md lists them as `external`. The
+  CHudManager::walking/driving stick mode switch is the host's job (contract 3).
+- **draw2d (OG-328).** `RetailAnalogStick::draw2d` (AnalogStick::draw2d 0x326495),
+  `RetailWheel::draw2d` (Wheel::draw2d 0x32ccf5) and `RetailSlideControl::draw2d`
+  (SlideControl::draw2d 0x32b42d) produce RetailHudCommands. The stick and slide
+  paint base and knob frames under one s_global_color: 0xbf33ffff while blinking
+  with timer bit 8, else 0x80ffffff while not used (the hand flag is not read).
+  The knob offset is truncated (`__aeabi_f2iz`). An unused wheel is
+  HudElement::draw2d. A used wheel paints its frame under
+  `setRotationRadians(0, 0, ±displacement)` about the centre of its first module.
+  `tests/retail_controls_draw_original.inc` holds 104 original-execution rows
+  (`port/build/reviews/OG-328/og328_oracle.py`). `RetailControlHudDrawables`
+  binds the four objects to `RetailHud::bindControls` (HUD.md).
+- **Module reads.** The control constructors read module width and height
+  through `retailSpriteModuleRect` (ldrsh), and the first part through the
+  ldrsh frame +0x14. A negative first part throws.
 - **libm in the oracle.** `sqrtf` and `atan2f` in the oracle are correctly
   rounded from double (Python), not bionic's libm. The fixtures match MSVC's
   `std::sqrt`/`std::atan2` bit for bit on every case here, but no bionic

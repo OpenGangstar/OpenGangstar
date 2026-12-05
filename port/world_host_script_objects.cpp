@@ -12,7 +12,13 @@
 #include "retail_random48.h"
 #include "retail_timeline.h"
 #include "retail_vehicle.h"
+#include "retail_ai.h"
+#include "retail_character_target.h"
+#include "world_host_ai.h"
+#include "world_host_contacts.h"
 #include "world_host_kinds.h"
+#include "world_host_player.h"
+#include "world_host_spawn.h"
 #include "world_host_script_game.h"
 #include "world_host_vehicle_attributes.h"
 #include "world_session.h"
@@ -31,6 +37,90 @@ RetailMiniMap *RetailWorldSessionScriptObjectsOwners::minimap() { return s.kinds
 RetailLock &RetailWorldSessionScriptObjectsOwners::lock() { return s.lock().getInstance(); }
 std::int32_t RetailWorldSessionScriptObjectsOwners::lrand48() { return s.random().lrand48(); }
 RetailLevelObjectKindsGlobals &RetailWorldSessionScriptObjectsOwners::kindGlobals() { return s.kindGlobals(); }
+
+RetailVehicleDisableHost &RetailScriptObjectsOwners::vehicleDisable() {
+    throw std::logic_error("Vehicle::disable 0x310fa9: these K33 owners bind no RetailVehicleDisableHost (its "
+                           "PlayerTest / CHudManager / CControlManager / CameraManager / AIManager callees).");
+}
+
+// ---------------------------------------------------------------- OG-308: Vehicle::disable's callees
+namespace {
+// Over the session: PlayerTest::GetPlayer is GS3DStuff::playerTest (RetailWorldSession::player, NULL before step
+// 9: every Player row throws, as the original dereferences it), the Player host (K04, step 9) answers
+// CHudManager::walking / CControlManager::exitCar / CameraManager::enterMode (its RetailPlayerTargetHost camera),
+// the MiniMap is the K27 kinds host's and its +0x44 the session's followed object, Character +196 the K23
+// RetailWorldContactCharacters record, Character vt+0xbc the K20 seats and AIManager the K21 RetailWorldAi.
+class RetailWorldSessionVehicleDisable final : public RetailVehicleDisableHost {
+  public:
+    RetailWorldSessionVehicleDisable(RetailWorldSession &session, RetailWorldAi &owner, RetailSpawnSeatVehicles &seat)
+        : s(session), ai(owner), seats(seat) {}
+    void minimapFollowPlayer() override {
+        auto &p = player("Application +0x4c +0x88 +0x44 = GetPlayer() + 4");
+        if (s.kindsHost().minimap())
+            s.setMinimapFollowed(&p);
+    }
+    std::uint32_t playerFlags240() override { return player("PlayerTest +0xf0").movementState().movementFlags; }
+    bool playerHasVehicle() override {
+        return player("PlayerTest +4 vt+0xbc getVehicle 0x301231").getVehicle() != nullptr;
+    }
+    void playerStopDriving(std::int32_t state, bool left) override {
+        player("PlayerTest::stopDriving 0x304701").stopDriving(state, left);
+    }
+    void playerSetAnimation(std::int32_t id, float speed, bool a, bool b, bool c) override {
+        player("Character::setAnimation 0x2f1d91").setAnimation(id, speed, a, b, c);
+    }
+    void hudWalking() override { playerHost("CHudManager::walking 0x323b01").hudWalking(); }
+    void exitCar(bool restore) override { playerHost("CControlManager::exitCar 0x32d501").exitCar(restore); }
+    void cameraEnterMode(std::int32_t mode, float transition, std::int32_t flag) override {
+        auto &p = player("CameraManager::enterMode 0x3322bd");
+        playerHost("CameraManager::enterMode 0x3322bd").targetWorld().camera().enterMode(mode, p, transition, flag != 0);
+    }
+    void playerClearVehicle() override { player("PlayerTest::setVehicle 0x301f01").setVehicle(nullptr); }
+    void playerSetTarget(bool changeCamera) override {
+        player("PlayerTest::_SetTarget 0x301261").setPlayerTarget(nullptr, changeCamera);
+    }
+    void playerClearMoveTarget() override { player("PlayerTest +0x170").scriptState().moveToTarget.reset(); }
+    void playerClearNearVehicle() override { player("PlayerTest +0x138").scriptState().nearVehicle.reset(); }
+    void removeAI(RetailVehicle &vehicle) override { ai.manager().removeAI(ai.vehicleView(vehicle)); }
+    RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &character) override {
+        return s.contactCharacters().character(character).lastHitVehicle;
+    }
+    void clearCharacterLastHitVehicle(RetailCharacter &character) override {
+        s.contactCharacters().storeLastHitVehicle(character, nullptr);
+    }
+    RetailVehicle *characterVehicle(RetailCharacter &character) override {
+        const auto seat = character.getVehicle(); // vt+0xbc
+        return seat ? &seats.vehicle(*seat) : nullptr;
+    }
+
+  private:
+    RetailPlayerObject &player(const char *callee) {
+        auto *p = s.player().get();
+        if (!p)
+            throw std::logic_error(std::string("Vehicle::disable 0x310fa9: ") + callee +
+                                   " on a NULL PlayerTest::GetPlayer() (before GS3DStuff::load step 9; the original "
+                                   "dereferences it).");
+        return *p;
+    }
+    RetailWorldPlayerHost &playerHost(const char *callee) {
+        auto *h = s.playerHost();
+        if (!h)
+            throw std::logic_error(std::string("Vehicle::disable 0x310fa9: ") + callee +
+                                   " before the step-9 Player host exists.");
+        return *h;
+    }
+    RetailWorldSession &s;
+    RetailWorldAi &ai;
+    RetailSpawnSeatVehicles &seats;
+};
+} // namespace
+
+RetailWorldSessionScriptObjectsOwners::RetailWorldSessionScriptObjectsOwners(RetailWorldSession &session,
+                                                                             RetailWorldAi &ai,
+                                                                             RetailSpawnSeatVehicles &seats)
+    : s(session), disableHost(std::make_unique<RetailWorldSessionVehicleDisable>(session, ai, seats)) {}
+RetailWorldSessionScriptObjectsOwners::~RetailWorldSessionScriptObjectsOwners() = default;
+RetailVehicleDisableHost &RetailWorldSessionScriptObjectsOwners::vehicleDisable() { return *disableHost; }
 
 // ---------------------------------------------------------------- helpers
 namespace {
@@ -111,17 +201,15 @@ bool RetailWorldScriptObjects::isEnabled(RetailScriptObject value) {
 
 void RetailWorldScriptObjects::enable(RetailScriptObject value) {
     auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x74 enable");
-    if (dynamic_cast<RetailVehicle *>(&level))
-        throw std::logic_error("Vehicle::enable 0x30bb65 (vt+0x74) is not ported: RetailVehicle has no enable "
-                               "override.");
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&level))
+        return vehicle->enableVehicle(); // Vehicle::enable 0x30bb65 (OG-329)
     level.enable();
 }
 
 void RetailWorldScriptObjects::disable(RetailScriptObject value) {
     auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x78 disable");
-    if (dynamic_cast<RetailVehicle *>(&level))
-        throw std::logic_error("Vehicle::disable 0x310fa9 (vt+0x78) is not ported: RetailVehicle has no disable "
-                               "override.");
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&level))
+        return vehicle->disableVehicle(o.vehicleDisable()); // Vehicle::disable 0x310fa9 (OG-308)
     level.disable();
 }
 

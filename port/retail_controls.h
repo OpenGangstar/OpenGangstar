@@ -98,10 +98,15 @@ public:
     RetailAnalogStick(const RetailSprite& sprite, int32_t baseFrame, int32_t handleFrame, TouchScreenBase& screen,
                       RetailEventManager& events);
     void switchMode(Mode value) { mode = value; }  // 0x326341
-    void reset();                                  // 0x326431
+    void reset() override;                         // 0x326431
     void update(double elapsed);                   // 0x326449
     void processTouch(int32_t id) override;        // 0x3268e1
     void processTouchRelease() override;           // 0x326d3d
+    // AnalogStick::draw2d 0x326495: only while visible (flag 1). s_global_color is 0xbf33ffff while blinking
+    // (flag 16) with blink timer bit 8, else 0x80ffffff while not used (flag 2; the hand flag is not read), else
+    // unset; under it PaintFrame(frame, 0, 0, 0) then PaintFrame(stickFrame +0x68, (int)handleX, (int)handleY, 0)
+    // (__aeabi_f2iz of +0x4c / +0x50); then s_global_color = NULL.
+    void draw2d(RetailHudDrawList& out) const;
 
     int32_t stickRadius = 0;          // +60
     float angle = 0;                  // +64 EvStickMove direction
@@ -125,6 +130,12 @@ public:
     void update(double elapsed);              // 0x32cba9
     void processTouch(int32_t id) override;   // 0x32cfcd
     void processTouchRelease() override;      // 0x32d131
+    // Wheel::draw2d 0x32ccf5: only while visible (flag 1). Not used (flag 2): HudElement::draw2d 0x3288a1. Used:
+    // Application +0x24 device vt+0x18 (getVideoDriver; the result is not read), then s_global_transform =
+    // CMatrix4::setRotationRadians(0, 0, positiveDirection ? displacement : -displacement) 0x22f259 about the
+    // centre of the frame's first module (its ldrsh width / height >> 1 plus the ldrsh part x / y), then
+    // PaintFrame(frame, 0, 0, 0), then s_global_transform = identity.
+    void draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const;
 
     bool positiveDirection = false;   // +56
     float displacement = 0;           // +60
@@ -188,10 +199,13 @@ public:
     enum Mode : int32_t { horizontal = 0, vertical = 1 };
     RetailSlideControl(const RetailSprite& sprite, int32_t trackFrame, int32_t handleFrame, Mode mode,
                        TouchScreenBase& screen, RetailEventManager& events);  // 0x32b1f5
-    void reset();                             // 0x32b1dd
+    void reset() override;                    // 0x32b1dd
     void update(double elapsed);              // 0x32b3e1
     void processTouch(int32_t id) override;   // 0x32b665
     void processTouchRelease() override;      // 0x32b5ad
+    // SlideControl::draw2d 0x32b42d: AnalogStick::draw2d's body with the knob, PaintFrame(handleFrame +0x64,
+    // (int)knobX +0x50, (int)knobY +0x54, 0).
+    void draw2d(RetailHudDrawList& out) const;
 
     int32_t minimumX = 0, maximumX = 0, minimumY = 0, maximumY = 0;  // +56..+68
     Mode mode;                        // +72
@@ -206,6 +220,23 @@ public:
 private:
     TouchScreenBase& screen;
     RetailEventManager& events;
+};
+
+// OG-328: CHudManager's control components as RetailHud::bindControls sees them: +0x24 the AnalogStick, +0x28 the
+// Wheel, +0x50 / +0x54 the SlideControls. draw2d is the component's own (AnalogStick 0x326495, Wheel 0x32ccf5,
+// SlideControl 0x32b42d) over the HUD sprite.
+class RetailControlHudDrawables final : public RetailHudControls {
+public:
+    RetailControlHudDrawables(RetailAnalogStick& stick, RetailWheel& wheel, RetailSlideControl& slide80,
+                              RetailSlideControl& slide84)
+        : stick(stick), wheel(wheel), slide80(slide80), slide84(slide84) {}
+    RetailHudElement* controlElement(uint16_t slot) const override;
+    void draw2d(uint16_t slot, const RetailSprite& sprite, RetailHudDrawList& out) const override;
+
+private:
+    RetailAnalogStick& stick;
+    RetailWheel& wheel;
+    RetailSlideControl &slide80, &slide84;
 };
 
 // ---------------------------------------------------------------- host

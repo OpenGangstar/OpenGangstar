@@ -104,6 +104,33 @@ const RetailSpriteModule& retailSpriteFirstModule(const RetailSprite& sprite, in
     return sprite.modules.at(sprite.parts.at(entry.first).index);
 }
 
+std::array<float, 16> retailHudRotationAbout(float angle, float cx, float cy)
+{
+    // irr::core::CMatrix4<float>::setRotationRadians((0, 0, angle)) 0x22f259 in double, stored as float.
+    const double cr = std::cos(0.0), sr = std::sin(0.0), cp = std::cos(0.0), sp = std::sin(0.0);
+    const double cyaw = std::cos(double(angle)), syaw = std::sin(double(angle));
+    std::array<float, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    m[0] = float(cp * cyaw);
+    m[1] = float(cp * syaw);
+    m[2] = float(-sp);
+    const double srsp = sr * sp, crsp = cr * sp;
+    m[4] = float(srsp * cyaw - cr * syaw);
+    m[5] = float(srsp * syaw + cr * cyaw);
+    m[6] = float(sr * cp);
+    m[8] = float(crsp * cyaw + sr * syaw);
+    m[9] = float(crsp * syaw - sr * cyaw);
+    m[10] = float(cr * cp);
+    // Rotate (-cx, -cy, 0) by the matrix and add (cx, cy, 0).
+    const float vx = -cx, vy = -cy, vz = 0.0f;
+    const float tx = vx * m[0] + vy * m[4] + vz * m[8];
+    const float ty = vx * m[1] + vy * m[5] + vz * m[9];
+    const float tz = vx * m[2] + vy * m[6] + vz * m[10];
+    m[12] = cx + tx;
+    m[13] = cy + ty;
+    m[14] = tz + 0.0f;
+    return m;
+}
+
 // ---------------------------------------------------------------- HudElement
 RetailHudElement::RetailHudElement(int32_t frameIndex, bool hand) : flags(hand ? 4u : 8u), frame(frameIndex) {}
 
@@ -404,28 +431,8 @@ void RetailHudAmmo::draw2d(const RetailSprite& sprite, const std::optional<Retai
 void RetailTargetMarker::draw(const RetailSprite& sprite, RetailHudDrawList& out) const
 {
     if (!enabled) return;
-    // irr::core::CMatrix4<float>::setRotationRadians(0, 0, angle) in double, stored as float.
-    const double cr = std::cos(0.0), sr = std::sin(0.0), cp = std::cos(0.0), sp = std::sin(0.0);
-    const double cy = std::cos(double(angle)), sy = std::sin(double(angle));
-    std::array<float, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    m[0] = float(cp * cy);
-    m[1] = float(cp * sy);
-    m[2] = float(-sp);
-    const double srsp = sr * sp, crsp = cr * sp;
-    m[4] = float(srsp * cy - cr * sy);
-    m[5] = float(srsp * sy + cr * cy);
-    m[6] = float(sr * cp);
-    m[8] = float(crsp * cy + sr * sy);
-    m[9] = float(crsp * sy - sr * cy);
-    m[10] = float(cr * cp);
-    // Rotate (-x, -y, 0) by the matrix and add (x, y, 0): rotation about the marker position.
-    const float vx = float(-x), vy = float(-y), vz = 0.0f;
-    const float tx = vx * m[0] + vy * m[4] + vz * m[8];
-    const float ty = vx * m[1] + vy * m[5] + vz * m[9];
-    const float tz = vx * m[2] + vy * m[6] + vz * m[10];
-    m[12] = tx + float(x);
-    m[13] = ty + float(y);
-    m[14] = tz + 0.0f;
+    // Rotation about the marker position.
+    const auto m = retailHudRotationAbout(angle, float(x), float(y));
     const bool identity = m == std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const auto place = [&](int32_t frame, int32_t offset) {
         const auto& module = retailSpriteFirstModule(sprite, frame);
@@ -1162,7 +1169,16 @@ const RetailHudElement* RetailHud::element(uint16_t slot) const
     if (slot == hudSniperSight) return &sniperSight;
     if (slot == hudCash) return &cash;
     if (slot / 4 < buttons.size() && buttons[slot / 4]) return &*buttons[slot / 4];
+    if (controls) return controls->controlElement(slot); // OG-328
     return nullptr;
+}
+
+void RetailHud::bindControls(RetailHudControls* value)
+{
+    if (walkingHud.visible || drivingHud.visible || sniperHud.visible || cameraHud.visible)
+        throw std::logic_error("RetailHud::bindControls: CHudManager::CHudManager 0x324c85 builds AnalogStick, Wheel "
+                               "and SlideControl before any IHud show; this HUD is already visible.");
+    controls = value;
 }
 
 void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
@@ -1241,8 +1257,8 @@ void RetailHud::show(std::optional<int32_t> vehicleMetatype) { showActive(vehicl
 
 void RetailHud::hide()
 {
-    // HudElement::reset 0x325e29 on every resetElement this port owns (AnalogStick, Wheel and
-    // SlideControl override it and stay unported).
+    // CHudManager::hide 0x323d68: the vt+0x20 reset (HudElement::reset 0x325e29) on every resetElement this port
+    // owns; bound (bindControls), AnalogStick::reset 0x326431 / SlideControl::reset 0x32b1dd override it.
     for (const auto slot : retailHudResetElements)
         if (auto* owned = element(slot)) owned->reset();
     hideActive();
@@ -1401,6 +1417,7 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudMessage) message172.draw2d(*sprite, out);
         else if (slot == hudMessage176) message176.draw2d(*sprite, out);
         else if (buttons[slot / 4]) buttons[slot / 4]->draw2d(out);
+        else if (controls && controls->controlElement(slot)) controls->draw2d(slot, *sprite, out); // OG-328
         else {
             RetailHudCommand external;
             external.op = RetailHudCommand::Op::external;

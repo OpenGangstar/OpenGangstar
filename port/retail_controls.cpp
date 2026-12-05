@@ -7,17 +7,52 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 
 // Float operations keep the original single-precision operand order (CONTROLS.md).
 
 namespace {
+// GetFModule(GetFrame(frame) ldrsh +0x14 first part): the frame's first part.
 const RetailSpritePart& firstPart(const RetailSprite& sprite, int32_t frame)
 {
     if (frame < 0 || size_t(frame) >= sprite.frames.size()) throw RetailControlError("sprite frame out of range");
-    return sprite.parts.at(sprite.frames[size_t(frame)].first);
+    const int32_t first = int16_t(sprite.frames[size_t(frame)].first);
+    if (first < 0)
+        throw RetailControlError("ASprite::GetFrame +0x14 (ldrsh) of frame " + std::to_string(frame) +
+                                 " is negative: the original reads before the part table.");
+    return sprite.parts.at(size_t(first));
 }
-int32_t moduleWidth(const RetailSprite& sprite, const RetailSpritePart& part) { return int16_t(sprite.modules.at(part.index).width); }
-int32_t moduleHeight(const RetailSprite& sprite, const RetailSpritePart& part) { return int16_t(sprite.modules.at(part.index).height); }
+// GetModule(part module) as the controls read it: ldrsh width (+6) / height (+8), retailSpriteModuleRect.
+RetailSpriteModuleRect moduleRect(const RetailSprite& sprite, const RetailSpritePart& part)
+{
+    return retailSpriteModuleRect(sprite.modules.at(part.index));
+}
+
+// ASprite::s_global_color as AnalogStick / SlideControl::draw2d store it: four equal SColor corners.
+std::array<uint32_t, 4> controlColor(uint32_t argb) { return {argb, argb, argb, argb}; }
+
+// AnalogStick::draw2d 0x326495 and SlideControl::draw2d 0x32b42d (the same instructions over different knob
+// fields): visible only; blink (flag 16, timer bit 8) 0xbf33ffff, else not used (flag 2 clear) 0x80ffffff; the
+// base frame at (0, 0), then the knob frame at the truncated (__aeabi_f2iz) offset, both under that colour.
+void drawWithKnob(const RetailHudElement& element, int32_t knobFrame, float knobX, float knobY, RetailHudDrawList& out)
+{
+    if (!(element.flags & 1u)) return;
+    RetailHudCommand base;
+    base.frame = element.frame;
+    if ((element.flags & 16u) && (element.blinkTimer & 256)) {
+        base.tinted = true;
+        base.color = controlColor(0xbf33ffffu);
+    } else if (!(element.flags & 2u)) {
+        base.tinted = true;
+        base.color = controlColor(0x80ffffffu);
+    }
+    RetailHudCommand knob = base;
+    knob.frame = knobFrame;
+    knob.x = int32_t(knobX);
+    knob.y = int32_t(knobY);
+    out.push_back(base);
+    out.push_back(knob);
+}
 
 irr::core::rect<float> touchRect(const std::array<float, 4>& region)
 {
@@ -41,13 +76,15 @@ RetailAnalogStick::RetailAnalogStick(const RetailSprite& sprite, int32_t baseFra
     : RetailHudElement(baseFrame, true), stickFrame(handleFrame), screen(screen), events(events)
 {
     const auto& base = firstPart(sprite, baseFrame);
-    const int32_t baseWidth = moduleWidth(sprite, base), baseHeight = moduleHeight(sprite, base);
+    const auto baseRect = moduleRect(sprite, base);
+    const int32_t baseWidth = baseRect.width, baseHeight = baseRect.height;
     const float left = float(base.x - 70 + baseWidth / 2);
     const float top = float(base.y - 70 + baseHeight / 2);
     const float right = float(base.x - 70 + baseWidth / 2) + 140.0f;
     touchRegion = {left, top, right, top + 140.0f};
     const auto& handle = firstPart(sprite, handleFrame);
-    const int32_t handleWidth = moduleWidth(sprite, handle), handleHeight = moduleHeight(sprite, handle);
+    const auto handleRect = moduleRect(sprite, handle);
+    const int32_t handleWidth = handleRect.width, handleHeight = handleRect.height;
     drawOriginX = float((handleWidth >> 1) + handle.x);
     drawOriginY = float((handleHeight >> 1) + handle.y);
     stickRadius = int32_t(float((baseWidth >> 1) - (handleWidth >> 1)) + 30.0f);
@@ -179,12 +216,18 @@ void RetailAnalogStick::processTouchRelease()
     flags &= ~2u;
 }
 
+void RetailAnalogStick::draw2d(RetailHudDrawList& out) const
+{
+    drawWithKnob(*this, stickFrame, handleX, handleY, out);
+}
+
 // ================================================================ Wheel
 RetailWheel::RetailWheel(const RetailSprite& sprite, int32_t frameIndex, TouchScreenBase& screen, RetailEventManager& events)
     : RetailHudElement(frameIndex, true), screen(screen), events(events)
 {
     const auto& part = firstPart(sprite, frameIndex);
-    const int32_t width = moduleWidth(sprite, part), height = moduleHeight(sprite, part);
+    const auto rect = moduleRect(sprite, part);
+    const int32_t width = rect.width, height = rect.height;
     const float left = float(part.x - 30);
     const float top = float(part.y - 30);
     const float right = left + float(width + 30);
@@ -240,6 +283,34 @@ void RetailWheel::processTouch(int32_t id)
     flags |= 2u;
 }
 
+void RetailWheel::draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    if (!(flags & 1u)) return;
+    if (!(flags & 2u)) {
+        RetailHudElement::draw2d(out); // HudElement::draw2d 0x3288a1
+        return;
+    }
+    // Application::GetInstance()->+0x24 vt+0x18 (0x32cd1a..0x32cd24): the video driver is fetched and not read.
+    // 0x32cd26..0x32cd34: the angle is +0x3c with its sign bit flipped when +0x38 is clear.
+    const float angle = positiveDirection ? displacement : -displacement;
+    // The rotation centre: ldrsh module width / height (asrs #1) plus the ldrsh part x / y (0x32cd56..0x32cd76).
+    const auto& part = firstPart(sprite, frame);
+    const auto rect = moduleRect(sprite, part);
+    const float centerX = float((rect.width >> 1) + part.x);
+    const float centerY = float((rect.height >> 1) + part.y);
+    // irr::core::CMatrix4<float>::setRotationRadians((0, 0, angle)) 0x22f259 on an identity matrix, then
+    // (0x32cdb6..0x32ce66) (-cx, -cy, 0) rotated by the matrix plus (cx, cy, 0) is the translation.
+    const auto m = retailHudRotationAbout(angle, centerX, centerY);
+    // Stored in s_global_transform (definitelyIdentityMatrix false), PaintFrame(frame, 0, 0, 0) 0x34a0f1, then the
+    // identity is stored back. As for TargetMarker::draw, a matrix equal to the identity draws untransformed.
+    const bool identity = m == std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    RetailHudCommand command;
+    command.frame = frame;
+    command.transformed = !identity;
+    if (!identity) command.transform = m;
+    out.push_back(command);
+}
+
 // ================================================================ VirtualButton / ToggleButton input (OG-309)
 // The button bodies are retail_hud.cpp RetailHudVirtualButton / RetailHudToggleButton; this is their input.
 int32_t RetailControlHudInput::touchInitiatedIn(const std::array<float, 4>& region) { return initiatedIn(screen, region); }
@@ -287,9 +358,11 @@ RetailSlideControl::RetailSlideControl(const RetailSprite& sprite, int32_t track
     : RetailHudElement(trackFrame, true), mode(slideMode), handleFrame(handle), screen(screen), events(events)
 {
     const auto& track = firstPart(sprite, trackFrame);
-    const int32_t trackWidth = moduleWidth(sprite, track), trackHeight = moduleHeight(sprite, track);
+    const auto trackRect = moduleRect(sprite, track);
+    const int32_t trackWidth = trackRect.width, trackHeight = trackRect.height;
     const auto& knob = firstPart(sprite, handleFrame);
-    const int32_t knobWidth = moduleWidth(sprite, knob), knobHeight = moduleHeight(sprite, knob);
+    const auto knobRect = moduleRect(sprite, knob);
+    const int32_t knobWidth = knobRect.width, knobHeight = knobRect.height;
     knobCenterY = float((knobHeight >> 1) + knob.y);
     knobCenterX = float((knobWidth >> 1) + knob.x);
     if (mode == horizontal) {
@@ -319,6 +392,36 @@ void RetailSlideControl::reset()
     amount = 0.0f;
     knobX = 0.0f;
     knobY = 0.0f;
+}
+
+void RetailSlideControl::draw2d(RetailHudDrawList& out) const
+{
+    drawWithKnob(*this, handleFrame, knobX, knobY, out);
+}
+
+// ================================================================ CHudManager control slots (OG-328)
+RetailHudElement* RetailControlHudDrawables::controlElement(uint16_t slot) const
+{
+    switch (slot) {
+    case hudAnalogStick: return &stick;
+    case hudWheel: return &wheel;
+    case hudSlide80: return &slide80;
+    case hudSlide84: return &slide84;
+    default: return nullptr;
+    }
+}
+
+void RetailControlHudDrawables::draw2d(uint16_t slot, const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    switch (slot) {
+    case hudAnalogStick: stick.draw2d(out); return;
+    case hudWheel: wheel.draw2d(sprite, out); return;
+    case hudSlide80: slide80.draw2d(out); return;
+    case hudSlide84: slide84.draw2d(out); return;
+    default:
+        throw RetailControlError("CHudManager +" + std::to_string(slot) +
+                                 " is not an AnalogStick, Wheel or SlideControl slot.");
+    }
 }
 
 void RetailSlideControl::update(double)

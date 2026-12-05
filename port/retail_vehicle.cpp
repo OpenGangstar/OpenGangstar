@@ -4,8 +4,10 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_character.h"
+#include "retail_character_target.h"
 #include "retail_collada_animator.h"
 #include "retail_deformation.h"
+#include "retail_game_object_manager.h"
 #include "retail_player.h"
 #include "retail_height.h"
 #include "retail_scene.h"
@@ -1444,6 +1446,113 @@ void RetailVehicle::tagForKill(bool tagged) {
         flags344 &= ~(1u << 25);
         host.displayOnMinimap(*this, false, true);
         showHighlight(-1);
+    }
+}
+
+// Vehicle::disable 0x310fa9 (OG-308).
+void RetailVehicle::disableVehicle(RetailVehicleDisableHost &d) {
+    if (!enabled()) // LevelObject::isEnabled 0x31683d
+        return;
+    if (flags344 & (1u << 25)) // 0x310fbe: +344 lsl 6 (bit 25)
+        tagForKill(false);
+    // PlayerTest::GetPlayer 0x300dc9: the original dereferences it (vt+0x1c) without a NULL test.
+    if (!host.player())
+        throw std::logic_error("Vehicle::disable 0x310fc8: PlayerTest::GetPlayer() is NULL (the original calls its "
+                               "vt+0x1c getVehicle).");
+    if (host.playerVehicle() == this) { // vt+0x1c PlayerTest::getVehicle 0x301231
+        d.minimapFollowPlayer();         // Application +0x4c +0x88: when non-NULL, +0x44 = GetPlayer() + 4
+        if ((d.playerFlags240() & 0x400u) && d.playerHasVehicle()) { // +0xf0 lsl 21 (bit 10), +4 vt+0xbc
+            d.playerStopDriving(7, true);
+            d.playerSetAnimation(0xa5, 1.0f, false, false, false); // +4 vt+0xa0
+            d.hudWalking();
+            d.exitCar(true);
+        } else {
+            d.cameraEnterMode(0, 0.3f, 0); // 0x3e99999a
+        }
+        d.playerClearVehicle(); // vt+0x10 setVehicle(NULL)
+    }
+    RetailCharacterLastHitVehicle &lastHit = host.playerLastHitVehicle(); // PlayerTest +0xc8 (Character +196)
+    if (lastHit.lastHitVehicleIdentity() == &ownerState)
+        lastHit.clearLastHitVehicle();
+    auto &playerTarget = world().targets.player(); // PlayerTest +0x108 (Character +260)
+    if (playerTarget.refersTo(*this)) {
+        playerTarget.setRaw(nullptr); // +4 vt+0xdc: Character::SetTarget 0x2f147d (the raw store)
+        d.playerSetTarget(true);      // PlayerTest::_SetTarget(NULL, true) 0x301261
+    }
+    if (host.playerMoveTarget() == this) // PlayerTest +0x170
+        d.playerClearMoveTarget();
+    if (host.playerUnknown312() == this) // PlayerTest +0x138
+        d.playerClearNearVehicle();
+    stopSiren(); // through the GOT (Vehicle::stopSiren 0x308171 is weak)
+    cleanupSounds();
+    cleanupTargetDetection();
+    repair();
+    stop();            // vt+0x70 Vehicle::Stop 0x309ead
+    d.removeAI(*this); // vt+0x80 Vehicle::clean 0x310dcd: AIManager::removeAI(this) first
+    clean();
+    cleanTargets(d);   // vt+0xa0
+    target140 = nullptr; // +0x8c
+    host.vehicleDeactivated(*this); // EventManager::raise(EvVehicleDeactivated(this)) 0x311054
+    flags344 = 0x800000u;           // 0x311058: the whole +344 word
+    RetailLevelObject::disable();   // LevelObject::disable 0x316e81
+}
+
+// Vehicle::enable 0x30bb65 (OG-329).
+void RetailVehicle::enableVehicle() {
+    const bool wasEnabled = enabled(); // 0x30bb6a LevelObject::isEnabled 0x31683d
+    RetailLevelObject::enable();       // 0x30bb72 LevelObject::enable 0x316f55
+    flags344 &= 0xefffffffu;           // 0x30bb7a..0x30bb80: +344 &= ~(1 << 28)
+    if (!wasEnabled) {
+        init();                                                  // 0x30bb8c vt+0x7c Vehicle::init 0x30fedd
+        host.setVisible(*this, RetailVehicleNode::shadow, true); // 0x30bb9a +672 vt+0x50 (no NULL test)
+        setFlags(flags() | 4u);                                  // 0x30bb9c..0x30bba2: +4 |= 4
+    }
+    repair();           // 0x30bba6 Vehicle::repair 0x30b9a5
+    beenStolen = false; // 0x30bbb2: strb 0, +504
+}
+
+// Vehicle::init 0x30fedd (OG-329; vt+0x7c, reached only from Vehicle::enable).
+void RetailVehicle::init() {
+    if (!collisionBody) // 0x30fee2: +632 == NULL
+        createBody();   // 0x30ff2a CreateBody 0x30fac9
+    contact = {};       // 0x30fef0..0x30fefe: +506 / +507 / +508 / +509
+    unknown511 = 0;     // 0x30ff02
+    contactRecord.sensorContactCount = 0;      // 0x30ff08 +784
+    contactRecord.turnSoundPlaying = false;    // 0x30ff0e +792
+    vehicleState.skidSoundPlaying = false;     // 0x30ff12 +793
+    deathTimer = 0;                            // 0x30ff18 +924
+    speed = 0.0f;                              // 0x30ff20 +976
+    unknown776 = 0.0f;                         // 0x30ff26 +776
+}
+
+// Vehicle::cleanTargets 0x30a491 (OG-308).
+void RetailVehicle::cleanTargets(RetailVehicleDisableHost &d) {
+    auto &tables = world().tables; // LevelObject::s_type
+    for (auto *entry = world().gom.first(0); entry; entry = entry->next()) { // s_gom GetFirst(0), +0xc
+        auto *object = dynamic_cast<RetailLevelObject *>(entry);
+        if (!object)
+            throw std::logic_error("Vehicle::cleanTargets 0x30a491: GameObjectManager list 0 holds an object that is "
+                                   "not a LevelObject.");
+        const std::int32_t category = tables.category[object->cachedMetatype()]; // s_type[+0x24 byte]
+        if (category == 5) {
+            auto *character = dynamic_cast<RetailCharacter *>(object);
+            if (!character)
+                throw std::logic_error("Vehicle::cleanTargets 0x30a491: a category-5 object is not a native "
+                                       "Character (+0x104 / +0xc4 / vt+0xbc have no owner).");
+            if (character->target().refersTo(*this)) // +0x104
+                character->setTarget(nullptr);       // vt+0xdc SetTarget(NULL)
+            if (d.characterLastHitVehicle(*character) == &ownerState) // +0xc4
+                d.clearCharacterLastHitVehicle(*character);
+            if (d.characterVehicle(*character) == this) // vt+0xbc getVehicle
+                character->setVehicle(nullptr);          // vt+0xb8 setVehicle(NULL)
+        } else if (category == 3) {
+            auto *vehicle = dynamic_cast<RetailVehicle *>(object);
+            if (!vehicle)
+                throw std::logic_error("Vehicle::cleanTargets 0x30a491: a category-3 object is not a native Vehicle "
+                                       "(+0x8c has no owner).");
+            if (vehicle->target140 == this) // +0x8c
+                vehicle->target140 = nullptr;
+        }
     }
 }
 

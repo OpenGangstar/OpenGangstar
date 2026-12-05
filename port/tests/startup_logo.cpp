@@ -1,0 +1,132 @@
+// OG-328: startupLogoRegions (startup_logo.h) over retailSpritePaintFrameImages (retail_sprite.h).
+//
+//   startup_logo_test            a hand-built sprite: unflipped, flipX and flipY parts clipped at each screen
+//                                edge, a part entirely off screen, and the refusal of a module whose sign-extended
+//                                width is negative (PaintModule 0x349e15's clip rectangle then excludes the
+//                                destination).
+//   startup_logo_test --assets   the retail gameloft_logo_01.bsprite regions at eight screen sizes, equal to the
+//                                regions of the clipping readStartupLogo did before OG-328 (its own unsigned module
+//                                reads over composeRetailSpriteFrame), captured from that code.
+#include "startup_logo.h"
+#include "filesystem.h"
+#include "retail_sprite.h"
+
+#include "IFileStream.h"
+
+#include <array>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+int checks = 0;
+
+void require(bool condition, const std::string& message)
+{
+    if (!condition) throw std::runtime_error(message);
+    ++checks;
+}
+
+using Region = std::array<uint32_t, 8>;  // sourceX, sourceY, targetX, targetY, width, height, flipX, flipY
+
+std::vector<Region> regions(const RetailSprite& sprite, uint32_t width, uint32_t height)
+{
+    std::vector<Region> out;
+    for (const auto& r : startupLogoRegions(sprite, width, height))
+        out.push_back({r.sourceX, r.sourceY, r.targetX, r.targetY, r.width, r.height, uint32_t(r.flipX), uint32_t(r.flipY)});
+    return out;
+}
+
+void handSprite()
+{
+    RetailSprite sprite;
+    sprite.images = {{256, 256}};
+    // module 0 (10, 20) 30 x 40; module 1 (50, 60) 8 x 6; module 2 has a width of 0xfff0 (-16 sign-extended).
+    sprite.modules = {{0, 10, 20, 30, 40}, {0, 50, 60, 8, 6}, {0, 0, 0, 0xfff0, 4}};
+    // Frame 0 at (width / 3, 165) = (68, 165) on a 204 x 220 screen.
+    sprite.parts = {{0, -5, 3, 0, 0},   // (63, 168) 30 x 40: whole
+                    {1, 132, 0, 0, 1},  // flipX at (200, 165): 4 of 8 columns on screen, the source's right 4
+                    {1, -72, 50, 0, 2}, // flipY at (-4, 215): 4 columns, 5 rows; the source's top 5 rows
+                    {0, -200, 0, 0, 0}, // (-132, 165): entirely off screen
+                    {2, 0, 0, 0, 0}};
+    sprite.frames = {{0, 4, "logo", {}}, {4, 1, "negative", {}}};
+    const auto got = regions(sprite, 204, 220);
+    const std::vector<Region> expected = {
+        {10, 20, 63, 168, 30, 40, 0, 0},
+        {54, 60, 200, 165, 4, 6, 1, 0},
+        {54, 61, 0, 215, 4, 5, 0, 1},
+    };
+    require(got == expected, "hand sprite regions");
+    require(regions(sprite, 2, 2).empty(), "a 2 x 2 screen shows no part");
+    RetailSprite negative = sprite;
+    negative.frames = {{4, 1, "negative", {}}};
+    bool refused = false;
+    try {
+        (void)regions(negative, 480, 320);
+    } catch (const std::runtime_error& error) {
+        refused = std::string(error.what()).find("0x349e15") != std::string::npos;
+    }
+    require(refused, "a negative module width is refused naming PaintModule 0x349e15");
+    RetailSprite empty = sprite;
+    empty.frames = {{0, 0, "empty", {}}};
+    refused = false;
+    try {
+        (void)regions(empty, 480, 320);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    require(refused, "an empty frame 0 is refused");
+}
+
+// readStartupLogo before OG-328 (composeRetailSpriteFrame with its own unsigned module clipping), run over the
+// retail gameloft_logo_01.bsprite: screen width, height, then the region.
+const std::vector<std::array<uint32_t, 10>> retailRegions = {
+    {480, 320, 86, 1, 0, 108, 161, 134, 0, 0},     {480, 320, 7, 144, 159, 108, 240, 94, 0, 0},
+    {800, 480, 1, 1, 21, 108, 246, 134, 0, 0},     {800, 480, 7, 144, 265, 108, 240, 94, 0, 0},
+    {1024, 768, 1, 1, 96, 108, 246, 134, 0, 0},    {1024, 768, 7, 144, 340, 108, 240, 94, 0, 0},
+    {1920, 1080, 1, 1, 395, 108, 246, 134, 0, 0},  {1920, 1080, 7, 144, 639, 108, 240, 94, 0, 0},
+    {320, 200, 140, 1, 0, 108, 107, 92, 0, 0},     {320, 200, 7, 144, 105, 108, 215, 92, 0, 0},
+    {200, 180, 180, 1, 0, 108, 67, 72, 0, 0},      {200, 180, 7, 144, 65, 108, 135, 72, 0, 0},
+    {100, 170, 213, 1, 0, 108, 34, 62, 0, 0},      {100, 170, 7, 144, 32, 108, 68, 62, 0, 0},
+};
+
+void retailLogo(const std::filesystem::path& root)
+{
+    ResourceFileSystem files(root);
+    const std::unique_ptr<IFileStream> file(files.openResource("gameloft_logo_01.bsprite"));
+    if (!file) throw std::runtime_error("Missing gameloft_logo_01.bsprite");
+    const auto sprite = readRetailSprite(*file);
+    const uint32_t sizes[][2] = {{480, 320}, {800, 480}, {1024, 768}, {1920, 1080},
+                                 {320, 200}, {200, 180}, {100, 170}, {3, 1}};
+    for (const auto& size : sizes) {
+        std::vector<Region> expected;
+        for (const auto& row : retailRegions)
+            if (row[0] == size[0] && row[1] == size[1])
+                expected.push_back({row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9]});
+        require(regions(sprite, size[0], size[1]) == expected,
+                "retail logo regions at " + std::to_string(size[0]) + " x " + std::to_string(size[1]));
+    }
+}
+} // namespace
+
+int wmain(int argc, wchar_t** argv)
+{
+    try {
+        handSprite();
+        std::cout << "Startup logo hand-sprite checks passed (" << checks << ").\n";
+        std::filesystem::path assets;
+        for (int i = 1; i + 1 < argc; ++i)
+            if (std::wstring(argv[i]) == L"--assets") assets = argv[i + 1];
+        if (!assets.empty()) {
+            retailLogo(assets);
+            std::cout << "Retail startup logo regions match the pre-OG-328 clipping (" << checks << " total).\n";
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

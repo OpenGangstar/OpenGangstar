@@ -20,6 +20,7 @@
 
 class RetailActorSceneAnimator;
 class RetailActorSceneNode;
+class RetailCharacter;
 class RetailCharacterLastHitVehicle;
 class RetailColladaAnimator;
 class RetailDeformationMesh;
@@ -335,6 +336,43 @@ class RetailVehicleHost {
     virtual void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child) = 0;
 };
 
+// OG-308 (K33, the Script VM disable row): the callees of Vehicle::disable 0x310fa9 (vt+0x78) and
+// Vehicle::cleanTargets 0x30a491 (vt+0xa0) that are neither this Vehicle's own state nor the RetailVehicleHost rows ~Vehicle 0x311499 already reads
+// (player / playerVehicle / playerLastHitVehicle / playerMoveTarget / playerUnknown312 / vehicleDeactivated).
+// Every Player row is on PlayerTest::GetPlayer 0x300dc9, which the original never NULL-tests (disable
+// dereferences it): a host without a Player throws. Each row is the named original; none has a default.
+class RetailVehicleDisableHost {
+  public:
+    virtual ~RetailVehicleDisableHost() = default;
+    // ---- Vehicle::disable, GetPlayer()->getVehicle() == this (0x311094..0x3110ce)
+    // Application +0x4c CHudManager +0x88 MiniMap: when non-NULL, its +0x44 (followed object) = GetPlayer() + 4.
+    virtual void minimapFollowPlayer() = 0;
+    virtual std::uint32_t playerFlags240() = 0; // PlayerTest +0xf0 (the Character's movementFlags)
+    // GetPlayer() + 4 vt+0xbc (the thunk to PlayerTest::getVehicle 0x301231) != NULL.
+    virtual bool playerHasVehicle() = 0;
+    virtual void playerStopDriving(std::int32_t state, bool left) = 0; // PlayerTest::stopDriving 0x304701
+    // GetPlayer() + 4 vt+0xa0: Character::setAnimation(int, float, bool, bool, bool) 0x2f1d91.
+    virtual void playerSetAnimation(std::int32_t id, float speed, bool a, bool b, bool c) = 0;
+    virtual void hudWalking() = 0;            // Application +0x4c: CHudManager::walking 0x323b01
+    virtual void exitCar(bool restore) = 0;   // Application +0x48: CControlManager::exitCar 0x32d501
+    // CameraManager::getInstance 0x332539 ->enterMode(mode, GetPlayer() + 4, transition, flag) 0x3322bd.
+    virtual void cameraEnterMode(std::int32_t mode, float transition, std::int32_t flag) = 0;
+    virtual void playerClearVehicle() = 0;    // GetPlayer() vt+0x10: PlayerTest::setVehicle(NULL) 0x301f01
+    // ---- Vehicle::disable, the PlayerTest words that name this Vehicle (0x310fd8..0x310ffe)
+    virtual void playerSetTarget(bool changeCamera) = 0; // PlayerTest::_SetTarget(NULL, changeCamera) 0x301261
+    virtual void playerClearMoveTarget() = 0;  // PlayerTest +0x170 (+368) = NULL
+    virtual void playerClearNearVehicle() = 0; // PlayerTest +0x138 (+312) = NULL
+    // ---- Vehicle::clean 0x310dcd (vt+0x80), its first statement
+    virtual void removeAI(RetailVehicle &) = 0; // AIManager::getInstance 0x2dbae9 ->removeAI(Vehicle*) 0x340671
+    // ---- Vehicle::cleanTargets 0x30a491, on a category-5 GameObjectManager list-0 object
+    // Character +0xc4 (+196 lastHitVehicle) as the Box2D owner identity of its Vehicle, and its NULL store.
+    virtual RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &) = 0;
+    virtual void clearCharacterLastHitVehicle(RetailCharacter &) = 0;
+    // Character vt+0xbc getVehicle (Character::getVehicle 0x2f1459 / PlayerTest::getVehicle 0x301231) as the
+    // Vehicle it names (NULL: none).
+    virtual RetailVehicle *characterVehicle(RetailCharacter &) = 0;
+};
+
 // Vehicle::grabSceneNode0x310499 copies of the 19 pool parameter words that
 // Vehicle::setupSceneNode0x309a4d stored, and the light / smoke / siren nodes
 // it grabs from their own pools. Every identity is the actual pool-owned
@@ -601,9 +639,9 @@ class RetailVehicle : public RetailLevelObject {
     // savedStation is +196 (Vehicle(int) 0x30a9dc stores 0): RetailVehicleRadio::saveAndStopRadio, the
     // 0x309124 statements of _cleanupSounds (host saveAndStopRadio), stores SoundManager +0x34 into it and
     // RetailVehicleRadio::onCameraEnter 0x30a379 replays it. defaultStation is +0x128 (Load stores the
-    // record +96 word). Not yet bound: enabled / started are flags344 bits 23 / 24 (OnSpawn / enable are
-    // unported), and carSoundMode / sound119Playing are this vehicle's soundFeed().mode (+448) and
-    // state().skidSoundPlaying (+793), which RetailVehicle's own _cleanupSounds port writes.
+    // record +96 word). Not yet bound: enabled / started are flags344 bits 23 / 24 (OnSpawn is
+    // unported; Vehicle::enable 0x30bb65, OG-329, clears only bit 28), and carSoundMode / sound119Playing
+    // are this vehicle's soundFeed().mode (+448) and state().skidSoundPlaying (+793), which RetailVehicle's own _cleanupSounds port writes.
     RetailVehicleRadio &radio() { return radioWords; }
     const RetailVehicleRadio &radio() const { return radioWords; }
     // OG-193 (K08): ~Vehicle 0x311566 `delete carSounds` and 0x3115e6 `explosionAnimator->drop()` run in
@@ -713,6 +751,42 @@ class RetailVehicle : public RetailLevelObject {
     // (this, true, true) 0x33e975, LevelObject::showHighlight(0) 0x316d09 (whose icon path RetailLevelObject
     // rejects). false: +344 &= ~(1 << 25), displayOnMinimap(this, false, true), showHighlight(-1).
     void tagForKill(bool tagged);
+    // OG-308: Vehicle::disable 0x310fa9 (vt+0x78), verified against the original ARM execution
+    // (port/build/reviews/OG-308/og308_oracle.py, tests/world_host_vehicle_disable_original.inc). Not enabled
+    // (+4 bit 0): returns. +344 bit 25 (tagged): tagForKill(false). With p = GetPlayer() (host.player(), no
+    // NULL test: throws): p->getVehicle() == this (host.playerVehicle()): minimapFollowPlayer; then when
+    // p +0xf0 & 0x400 and p+4 vt+0xbc getVehicle: stopDriving(7, true), setAnimation(165, 1.0f, 0, 0, 0),
+    // CHudManager::walking, CControlManager::exitCar(true), else CameraManager::enterMode(0, p+4, 0.3f, 0);
+    // then setVehicle(NULL). p +0xc8 (Character +196, host.playerLastHitVehicle()) == this: = NULL. p +0x108
+    // (the Player's Character target, RetailLevelObjectWorld::targets.player()) == this: the raw
+    // Character::SetTarget(0) (vt+0xdc) and _SetTarget(0, true). p +0x170 (host.playerMoveTarget()) == this:
+    // = NULL; p +0x138 (host.playerUnknown312()) == this: = NULL. Then stopSiren, _cleanupSounds,
+    // cleanupTargetDetection, repair, Stop (vt+0x70), clean (vt+0x80: removeAI(this), then clean()),
+    // cleanTargets (vt+0xa0), +0x8c (aiTarget) = NULL, EventManager::raise(EvVehicleDeactivated(this))
+    // (host.vehicleDeactivated), +344 = 0x800000 (the whole word) and LevelObject::disable 0x316e81.
+    // RetailLevelObject::disable stays the vt+0x78 slot of a RetailVehicle reached without this host (the
+    // K33 facade routes Vehicles here).
+    void disableVehicle(RetailVehicleDisableHost &);
+    // OG-329: Vehicle::enable 0x30bb65 (vt+0x74 of a Vehicle), verified against the original ARM execution
+    // (port/build/reviews/OG-329/og329_oracle.py, tests/world_host_vehicle_enable_original.inc).
+    // wasEnabled = LevelObject::isEnabled 0x31683d (+4 bit 0); LevelObject::enable 0x316f55; +344 &= ~(1 << 28)
+    // (0xefffffff); when it was not enabled: vt+0x7c Vehicle::init 0x30fedd (init() below), the shadow node
+    // (+672) vt+0x50 setVisible(true) (host setVisible(shadow); no NULL test) and +4 |= 4; then repair
+    // 0x30b9a5 and the +504 byte (hasBeenStolen) = 0. Every callee is Vehicle state or an existing
+    // RetailVehicleHost row (no further host). Named `enableVehicle`, not the vt+0x74 override: the virtual
+    // enable() of a RetailVehicle stays RetailLevelObject::enable for callers that do not route it (the K33
+    // facade routes Vehicles here; port/build/reviews/OG-329/notes.md records what the override needs).
+    void enableVehicle();
+    // Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1: the +504 byte (Vehicle(int) 0x30ab1e
+    // stores 0; setHasBeenStolen stores 1; Vehicle::enable 0x30bbb2 stores 0).
+    bool hasBeenStolen() const { return beenStolen; }
+    void setHasBeenStolen() { beenStolen = true; }
+    // OG-308: Vehicle::cleanTargets 0x30a491 (vt+0xa0): GameObjectManager::GetFirst(s_gom, 0) 0x314ff5 and the
+    // LevelObject +0xc chain; per object LevelObject::s_type[+0x24 byte] (RetailLevelObjectTables::category of
+    // cachedMetatype): 5 (a Character): +0x104 (its Character target) == this: vt+0xdc SetTarget(NULL); +0xc4
+    // == this: = NULL; vt+0xbc getVehicle == this: vt+0xb8 setVehicle(NULL). 3 (a Vehicle): +0x8c (aiTarget)
+    // == this: = NULL. Other categories are skipped.
+    void cleanTargets(RetailVehicleDisableHost &);
 
   private:
     // doorTransitionCallback 0x313955 (timeline callback, data = the Vehicle): without both door
@@ -723,6 +797,11 @@ class RetailVehicle : public RetailLevelObject {
     RetailColladaAnimator &doorAnimator(bool left, const char *caller) const;
     RetailTimeline &doorTimeline(bool left, const char *caller) const;
     void openDoorWithClip(const char *clip, bool left);
+    // OG-329: Vehicle::init 0x30fedd (vt+0x7c; LevelObject's slot is 0x3168ad): +632 (body) NULL: CreateBody
+    // 0x30fac9; then the bytes +506..+509 (wheel contacts), +511 (stop flags), +792 (turnSoundPlaying), +793
+    // (skidSoundPlaying) = 0 and the words +784 (sensorContactCount), +924 (the rocket / death word), +976
+    // (speed, 0.0f), +776 (AI speed, 0.0f) = 0. Only Vehicle::enable reaches it.
+    void init();
     const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
     void loadExplosion(const char *name);       // loadExplosion0x309045
     void initSounds(std::int32_t type);         // Init4CylNa/V6na/V6Turbo/V8Z06Sounds
@@ -811,6 +890,7 @@ class RetailVehicle : public RetailLevelObject {
     std::array<bool, 2> doorTransition{false, false}; // +1004 left / +1005 right
     std::int32_t doorSoundSuppressionWord = 0;       // +904
     std::int32_t clipIndex964 = 999999;              // +964 animationClipIndex
+    bool beenStolen = false;                         // +504 (OG-329; Vehicle(int) 0x30ab1e stores 0)
 };
 
 class RetailColladaAnimator;

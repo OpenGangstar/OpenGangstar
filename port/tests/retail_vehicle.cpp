@@ -9,6 +9,7 @@
 
 #include "retail_ai.h"
 #include "retail_character.h"
+#include "retail_character_target.h"
 #include "retail_contacts.h"
 #include "retail_npc_path.h"
 
@@ -177,6 +178,10 @@ struct Host : RetailVehicleHost {
     };
     std::vector<Word> characterWords;
     Word playerWord;
+    // OG-308: PlayerTest +0x170 / +0x138 and an observer of the EvVehicleDeactivated raise.
+    const RetailVehicle *moveTarget = nullptr;
+    const RetailLevelObject *nearVehicle = nullptr;
+    std::function<void(RetailVehicle &)> onDeactivated;
     // OG-142 configuration (og109_vehicle.py setup142 / Run endpoints).
     RetailAiEvents *aiEvents = nullptr;
     Attributes *attributes = nullptr; // the vehicle-owned PhysicAttributes (CreateBody)
@@ -404,7 +409,7 @@ struct Host : RetailVehicleHost {
         playerWord.word = &playerHit;
         return playerWord;
     }
-    const RetailVehicle *playerMoveTarget() override { return nullptr; }
+    const RetailVehicle *playerMoveTarget() override { return moveTarget; }
     void playerLeaveDestroyedVehicle() override { log.push_back(70); }
     void playerStopMovingTo() override { log.push_back(71); }
     void destroyCarSounds(RetailVehicle &) override { log.push_back(72); }
@@ -412,6 +417,8 @@ struct Host : RetailVehicleHost {
     void removeShadow(RetailVehicle &) override { log.push_back(74); }
     void vehicleDeactivated(RetailVehicle &v) override {
         log.push_back(79);
+        if (onDeactivated)
+            onDeactivated(v);
         if (aiEvents)
             aiEvents->raise(RetailAiEvent(21, 0, &v)); // EvVehicleDeactivated{vehicle +8}
     }
@@ -446,7 +453,7 @@ struct Host : RetailVehicleHost {
         put({88u, irand});
         return static_cast<std::int32_t>(irand);
     }
-    const RetailLevelObject *playerUnknown312() override { return nullptr; }
+    const RetailLevelObject *playerUnknown312() override { return nearVehicle; }
     bool playerUnknown372() override { return false; }
     // ---- OG-161 callees.
     RetailTrailManager &trailManager() override { return trailMgr; }
@@ -544,7 +551,12 @@ struct NoLock final : RetailLevelObjectLock {
 };
 struct Targets final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
     NoLock lockOwner;
-    RetailCharacterTarget &player() override { throw std::logic_error("No Player target in OG-108 fixtures."); }
+    RetailCharacterTarget *playerTarget = nullptr; // OG-308: Player +264 (Character target)
+    RetailCharacterTarget &player() override {
+        if (!playerTarget)
+            throw std::logic_error("No Player target in OG-108 fixtures.");
+        return *playerTarget;
+    }
     RetailLevelObjectLock &lock() override { return lockOwner; }
     void removeChild(RetailActorScene &, RetailActorScene &) override {}
 };
@@ -1837,6 +1849,369 @@ std::shared_ptr<CityAnimationLibrary> doorLibrary() {
     return library;
 }
 
+// ---- OG-308: Vehicle::disable 0x310fa9 against the original execution (og308_oracle.py, every callee an
+// endpoint). The RetailVehicleDisableHost rows are recorded in the oracle's words; the Vehicle's own callees
+// (stopSiren, _cleanupSounds, cleanupTargetDetection, repair, Stop, clean, cleanTargets, LevelObject::disable)
+// run natively and are checked by their effects and by the order of the EvVehicleDeactivated raise.
+namespace og308 {
+struct OracleRow {
+    const char *section;
+    const char *line;
+};
+const OracleRow disableOracle[] = {
+#include "world_host_vehicle_disable_original.inc"
+};
+std::vector<std::string> rows(const std::string &section) {
+    std::vector<std::string> out;
+    for (const auto &row : disableOracle)
+        if (section == row.section)
+            out.emplace_back(row.line);
+    if (out.empty())
+        throw std::runtime_error("no OG-308 oracle section " + section);
+    return out;
+}
+// Python repr of a float widened to double (the oracle's %r).
+std::string repr(float value) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof buffer, "%.17g", static_cast<double>(value));
+    std::string text = buffer;
+    if (text.find_first_of(".e") == std::string::npos)
+        text += ".0";
+    while (text.size() > 3 && text.find('.') != std::string::npos && text.back() == '0' &&
+           text[text.size() - 2] != '.')
+        text.pop_back();
+    return text;
+}
+
+struct Recorder final : RetailVehicleDisableHost {
+    std::vector<std::string> log;
+    Targets *targets = nullptr;
+    bool minimap = true, followed = false;
+    std::uint32_t flags240 = 0;
+    bool seat = true;
+    bool moveTargetCleared = false, nearVehicleCleared = false;
+    RetailVehicle *self = nullptr;
+    void minimapFollowPlayer() override {
+        if (minimap)
+            followed = true;
+    }
+    std::uint32_t playerFlags240() override { return flags240; }
+    bool playerHasVehicle() override {
+        log.push_back("PlayerTest+4 vt+0xbc getVehicle");
+        return seat;
+    }
+    void playerStopDriving(std::int32_t state, bool left) override {
+        log.push_back("PlayerTest::stopDriving " + std::to_string(state) + " " + std::to_string(int(left)));
+    }
+    void playerSetAnimation(std::int32_t id, float speed, bool a, bool b, bool c) override {
+        log.push_back("PlayerTest+4 vt+0xa0 setAnimation " + std::to_string(id) + " " + repr(speed) + " " +
+                      std::to_string(int(a)) + " " + std::to_string(int(b)) + " " + std::to_string(int(c)));
+    }
+    void hudWalking() override { log.push_back("CHudManager::walking hud"); }
+    void exitCar(bool restore) override {
+        log.push_back("CControlManager::exitCar " + std::to_string(int(restore)) + " controls");
+    }
+    void cameraEnterMode(std::int32_t mode, float transition, std::int32_t flag) override {
+        log.push_back("CameraManager::getInstance");
+        log.push_back("CameraManager::enterMode " + std::to_string(mode) + " player+4 " + repr(transition) + " " +
+                      std::to_string(flag));
+    }
+    void playerClearVehicle() override { log.push_back("PlayerTest vt+0x10 setVehicle NULL"); }
+    void playerSetTarget(bool changeCamera) override {
+        // The raw Character::SetTarget(0) (vt+0xdc) the Vehicle stored on the Player's target just before.
+        require(targets && targets->playerTarget && targets->playerTarget->knownNull(),
+                "OG-308: Character::SetTarget(0) precedes PlayerTest::_SetTarget");
+        log.push_back("PlayerTest+4 vt+0xdc SetTarget NULL");
+        log.push_back("PlayerTest::_SetTarget NULL " + std::to_string(int(changeCamera)));
+    }
+    void playerClearMoveTarget() override { moveTargetCleared = true; }
+    void playerClearNearVehicle() override { nearVehicleCleared = true; }
+    void removeAI(RetailVehicle &vehicle) override {
+        require(&vehicle == self, "OG-308: AIManager::removeAI(this)");
+        log.push_back("Vehicle vt+0x80 clean");
+    }
+    RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &) override {
+        throw std::logic_error("OG-308: no category-5 Character in the vehicle rig");
+    }
+    void clearCharacterLastHitVehicle(RetailCharacter &) override {
+        throw std::logic_error("OG-308: no category-5 Character in the vehicle rig");
+    }
+    RetailVehicle *characterVehicle(RetailCharacter &) override {
+        throw std::logic_error("OG-308: no category-5 Character in the vehicle rig");
+    }
+};
+
+struct Case {
+    const char *section;
+    bool enabled, tagged, drives, riding, seat, minimap, words;
+};
+const Case cases[] = {
+    {"disable disabled", false, true, true, true, true, true, true},
+    {"disable enabled", true, false, false, false, true, true, false},
+    {"disable tagged", true, true, false, false, true, true, false},
+    {"disable driving riding seat", true, false, true, true, true, true, false},
+    {"disable driving riding noseat nominimap", true, false, true, true, false, false, false},
+    {"disable driving onfoot", true, false, true, false, true, true, false},
+    {"disable words", true, false, false, false, true, true, true},
+    {"disable all", true, true, true, true, true, true, true},
+};
+
+// The oracle rows the native RetailVehicleDisableHost records (the rest are this Vehicle's own callees, its
+// RetailVehicleHost Player reads and the EvVehicleDeactivated raise).
+bool hostRow(const std::string &line) {
+    for (const char *prefix : {"PlayerTest+4 ", "PlayerTest::stopDriving", "PlayerTest::_SetTarget", "CHudManager::",
+                               "CControlManager::", "CameraManager::", "PlayerTest vt+0x10", "Vehicle vt+0x80"})
+        if (line.rfind(prefix, 0) == 0)
+            return true;
+    return false;
+}
+
+std::size_t run() {
+    std::size_t compared = 0;
+    const OriginalScenario &s = originalScenarios[0];
+    for (const auto &c : cases) {
+        Rig rig;
+        rig.host.loadBoundaries = false;
+        rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+        auto &record = rig.metatypes.records[s.metatype];
+        record.type = 3;
+        record.name = s.name;
+        record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+        rig.factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                       {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+        rig.host.nodes = ~0u; // every host node present (repair / clean reach the repair, shadow and scene nodes)
+        rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+        RetailVehicle &v = *rig.vehicle;
+        auto playerObject = std::make_shared<RetailLevelObject>(rig.level); // the Player's Character identity
+        auto other = std::make_shared<RetailLevelObject>(rig.level);
+        rig.host.playerIdentity = playerObject.get();
+        RetailCharacterTarget playerTarget(*playerObject);
+        rig.targets.playerTarget = &playerTarget;
+        v.load(definitionOf(s), 3, rig.factory);
+        DamageMorph morph;
+        v.bindDamageMorph(morph.morph);
+        require(v.enabled() && v.body(), "OG-308: the loaded Vehicle is enabled with its bodies");
+        if (!c.enabled)
+            v.storeFlags4(v.flags() & ~1u);
+        v.aiFlags() = (c.tagged ? 0x02000000u : 0u) | 0x00010010u;
+        v.setAiTarget(other.get());
+        auto otherCarOwner = std::make_unique<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+        RetailVehicle &otherCar = *otherCarOwner;
+        rig.host.playerCar = c.drives ? &v : &otherCar;
+        RetailPhysicsOwnerState otherHit{3, 0, 0, 0};
+        rig.host.playerHit = c.words ? &v.ownerIdentity() : &otherHit;
+        playerTarget.setRaw(c.words ? std::shared_ptr<RetailTargetEntity>(rig.vehicle)
+                                    : std::shared_ptr<RetailTargetEntity>(other));
+        rig.host.moveTarget = c.words ? &v : &otherCar;
+        rig.host.nearVehicle = c.words ? static_cast<const RetailLevelObject *>(&v) : &otherCar;
+        Recorder d;
+        d.targets = &rig.targets;
+        d.self = &v;
+        d.minimap = c.minimap;
+        d.flags240 = c.riding ? 0x400u : 0x200u;
+        d.seat = c.seat;
+        bool raised = false;
+        rig.host.onDeactivated = [&](RetailVehicle &vehicle) {
+            // EventManager::raise(EvVehicleDeactivated(this)) 0x311054: after clean / cleanTargets and the +0x8c
+            // store, before the +344 store and LevelObject::disable (Vehicle::clean raises it first, with a body).
+            require(&vehicle == &v && v.enabled() && v.aiFlags() != 0x800000u,
+                    "OG-308: EvVehicleDeactivated precedes +344 = 0x800000 and LevelObject::disable");
+            raised = !v.body() && !v.aiTarget();
+        };
+        const auto before344 = v.aiFlags();
+        rig.log.clear();
+        v.disableVehicle(d);
+        // The host rows, in order.
+        std::vector<std::string> expected;
+        std::string result;
+        bool tagCall = false;
+        for (const auto &line : rows(c.section)) {
+            if (line.rfind("= ", 0) == 0)
+                result = line.substr(2);
+            else if (line == "Vehicle::tagForKill 0")
+                tagCall = true;
+            else if (hostRow(line))
+                expected.push_back(line);
+        }
+        require(d.log == expected, std::string("OG-308 host rows: ") + c.section);
+        compared += expected.size();
+        // Vehicle::tagForKill(false): its ScriptManager::displayOnMinimap(this, false, true) (host code 56).
+        const std::uint32_t displayCall[] = {56u, 0u, 1u};
+        const bool displayed =
+            std::search(rig.log.begin(), rig.log.end(), std::begin(displayCall), std::end(displayCall)) != rig.log.end();
+        require(displayed == tagCall, std::string("OG-308 tagForKill(false): ") + c.section);
+        // The "= ..." row: +0x8c, +344, MiniMap +0x44 and the four PlayerTest words.
+        auto word = [&](bool cleared, bool named) { return cleared ? "NULL" : named ? "this" : "other"; };
+        const bool ran = c.enabled;
+        const std::string target = !playerTarget.knownNull() ? (playerTarget.refersTo(v) ? "this" : "other") : "NULL";
+        char native[256];
+        std::snprintf(native, sizeof native,
+                      "+0x8c %s +344 %#x minimap+0x44 %s player +0xc8 %s +0x108 %s +0x170 %s +0x138 %s",
+                      v.aiTarget() ? "0xabc0" : "0x0", v.aiFlags(),
+                      !c.minimap ? "none" : d.followed ? "player+4" : "0xdead",
+                      word(rig.host.playerHit == nullptr, rig.host.playerHit == &v.ownerIdentity()), target.c_str(),
+                      word(d.moveTargetCleared, c.words), word(d.nearVehicleCleared, c.words));
+        require(native == result, std::string("OG-308 result: ") + c.section + ": " + native + " / " + result);
+        require(ran == raised && !v.enabled() && (ran || v.aiFlags() == before344),
+                std::string("OG-308 clean / EvVehicleDeactivated / LevelObject::disable: ") + c.section);
+        compared += 8;
+        // LevelObject::disable moved the Vehicle to list 2: unlink it before it dies (the rig's lists outlive it).
+        if (v.linked())
+            rig.gom.remove(v);
+        rig.vehicle.reset();
+        otherCarOwner.reset();
+        rig.targets.playerTarget = nullptr;
+    }
+    return compared;
+}
+} // namespace og308
+
+// ---- OG-329: Vehicle::enable 0x30bb65 (with the real Vehicle::init 0x30fedd) against the original execution
+// (og329_oracle.py: LevelObject::enable, CreateBody, repair and the shadow vt+0x50 are endpoints there). Natively
+// every callee runs: the call rows are checked by their effects (LevelObject::enable's +4 bits, CreateBody's
+// PhysicAttributes / body, the host setVisible(shadow, true) row before repair's first row setAlpha(shadow)),
+// the "= ..." rows word for word.
+namespace og329 {
+struct OracleRow {
+    const char *section;
+    const char *line;
+};
+const OracleRow enableOracle[] = {
+#include "world_host_vehicle_enable_original.inc"
+};
+std::vector<std::string> rows(const std::string &section) {
+    std::vector<std::string> out;
+    for (const auto &row : enableOracle)
+        if (section == row.section)
+            out.emplace_back(row.line);
+    if (out.empty())
+        throw std::runtime_error("no OG-329 oracle section " + section);
+    return out;
+}
+
+struct Case {
+    const char *section;
+    bool enabled, body, chase;
+    std::uint32_t flags4;
+    bool dirty;
+};
+// The oracle's run_enable scenarios with dirty 0 / 1 (the "allwords" ones pre-set bytes RetailVehicle has no
+// setter for; they are checked separately below).
+const Case cases[] = {
+    {"enable enabled", true, true, true, 0x1000u, true},
+    {"enable disabled body", false, true, false, 0x1000u, true},
+    {"enable disabled chase", false, true, true, 0x1000u, true},
+    {"enable disabled nobody", false, false, true, 0x1000u, true},
+    {"enable disabled flags", false, true, false, 0x404u, true},
+    {"enable enabled flags", true, true, false, 0x400u, false},
+};
+
+std::string repr(float value) { return og308::repr(value); }
+
+std::size_t run() {
+    std::size_t compared = 0;
+    const OriginalScenario &s = originalScenarios[0];
+    constexpr std::uint32_t shadow = 1; // nodeId(RetailVehicleNode::shadow)
+    for (const auto &c : cases) {
+        Rig rig;
+        rig.host.loadBoundaries = false;
+        rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+        auto &record = rig.metatypes.records[s.metatype];
+        record.type = 3;
+        record.name = s.name;
+        record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+        rig.factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                       {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+        rig.host.nodes = ~0u; // every host node present (repair reaches the shadow, scene and repair nodes)
+        rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+        RetailVehicle &v = *rig.vehicle;
+        auto definition = definitionOf(s);
+        if (!c.body) // Vehicle::Load's CreateBody runs only for a +4 bit 0 record
+            definition.objectFields[0] &= ~1u;
+        v.load(definition, 3, rig.factory);
+        DamageMorph morph;
+        v.bindDamageMorph(morph.morph);
+        require((v.body() != nullptr) == c.body, "OG-329: the loaded Vehicle's body");
+        v.storeFlags4(c.flags4 | (c.enabled ? 1u : 0u));
+        if (c.dirty) {
+            // The oracle's dirty=1 words: +504, +511 (stopDrag bit 0), +976, +776, +784, +792, +924.
+            v.setHasBeenStolen();
+            RetailVehicleControls controls;
+            controls.speed = 12.5f;
+            controls.aiSpeed = 30.0f;
+            controls.stopDrag = true;
+            v.applyControls(controls);
+            v.contactState().sensorContactCount = 3;
+            v.contactState().turnSoundPlaying = true;
+            v.contactState().rocketContactWord924 = 77;
+        }
+        v.aiFlags() = (c.chase ? 0x10000000u : 0u) | 0x00810010u;
+        rig.log.clear();
+        v.enableVehicle();
+        std::string result[2];
+        std::vector<std::string> calls;
+        for (const auto &line : rows(c.section)) {
+            if (line.rfind("= +4 ", 0) == 0)
+                result[0] = line.substr(2);
+            else if (line.rfind("= ", 0) == 0)
+                result[1] = line.substr(2);
+            else
+                calls.push_back(line);
+        }
+        // Call rows: LevelObject::enable (+4 on entry), [CreateBody], [shadow setVisible 1], repair (+4 / +344).
+        char entry[64];
+        std::snprintf(entry, sizeof entry, "LevelObject::enable +4=%#x", c.flags4 | (c.enabled ? 1u : 0u));
+        std::vector<std::string> expected{entry};
+        if (!c.enabled && !c.body)
+            expected.push_back("Vehicle::CreateBody");
+        if (!c.enabled)
+            expected.push_back("shadow vt+0x50 setVisible 1");
+        char repairRow[64];
+        std::snprintf(repairRow, sizeof repairRow, "Vehicle::repair +4=%#x +344=%#x", v.flags(), v.aiFlags());
+        expected.push_back(repairRow); // repair writes neither +4 nor +344: the words on entry are the final ones
+        require(calls == expected, std::string("OG-329 call rows: ") + c.section);
+        // setVisible(shadow, true) only when the Vehicle was disabled, before repair's first host row
+        // (Vehicle::repair 0x30b9a5: +672 present, setAlpha(shadow, 255, 0)).
+        const std::uint32_t visible[] = {21u, shadow, 1u}, alpha[] = {24u, shadow, 255u, 0u};
+        const auto shown = std::search(rig.log.begin(), rig.log.end(), std::begin(visible), std::end(visible));
+        const auto repaired = std::search(rig.log.begin(), rig.log.end(), std::begin(alpha), std::end(alpha));
+        require(repaired != rig.log.end() && (c.enabled ? shown == rig.log.end() : shown < repaired),
+                std::string("OG-329 setVisible(shadow) / repair order: ") + c.section);
+        const auto contacts = v.wheelContacts();
+        const auto st = v.state();
+        char native0[200], native1[200];
+        std::snprintf(native0, sizeof native0,
+                      "+4 %#x +344 %#x +504 %d +505 %d +506 %d %d %d %d +510 %d +511 %d +632 %s", v.flags(),
+                      v.aiFlags(), int(v.hasBeenStolen()), int(v.airborne()), int(contacts[0]), int(contacts[1]),
+                      int(contacts[2]), int(contacts[3]), int(st.airborneSound), int(v.stopFlags()),
+                      !v.body() ? "none" : c.body ? "body" : "created");
+        std::snprintf(native1, sizeof native1, "+784 %d +792 %d +793 %d +924 %d +976 %s +776 %s +780 %s",
+                      v.contactState().sensorContactCount, int(v.contactState().turnSoundPlaying),
+                      int(st.skidSoundPlaying), v.contactState().rocketContactWord924, repr(st.speed).c_str(),
+                      repr(v.aiSpeed()).c_str(), repr(v.unknown780()).c_str());
+        require(native0 == result[0], std::string("OG-329 result: ") + c.section + ": " + native0 + " / " + result[0]);
+        require(native1 == result[1], std::string("OG-329 result: ") + c.section + ": " + native1 + " / " + result[1]);
+        require(c.body || rig.host.attributes == v.physicAttributesObject(),
+                "OG-329: Vehicle::init's CreateBody made the PhysicAttributes");
+        compared += calls.size() + 2;
+        // LevelObject::enable linked the Vehicle into list 0: unlink it before it dies (the rig's lists outlive it).
+        if (v.linked())
+            rig.gom.remove(v);
+        rig.vehicle.reset();
+    }
+    // The "allwords" scenarios: Vehicle::init clears +506..+509 and +793 (no native setter pre-sets them) and
+    // leaves +505 / +510 / +780; an enabled Vehicle keeps all of them.
+    require(rows("enable disabled allwords")[3] ==
+                "= +4 0x1007 +344 0x810010 +504 0 +505 1 +506 0 0 0 0 +510 1 +511 0 +632 body" &&
+                rows("enable disabled allwords")[4] ==
+                    "= +784 0 +792 0 +793 0 +924 0 +976 0.0 +776 0.0 +780 7.0" &&
+                rows("enable enabled allwords")[2] ==
+                    "= +4 0x1001 +344 0x810010 +504 0 +505 1 +506 1 1 1 1 +510 1 +511 1 +632 body",
+            "OG-329: Vehicle::init's clear set (oracle allwords rows)");
+    return compared;
+}
+} // namespace og329
+
 void og252() {
     const OriginalScenario &s = originalScenarios[0];
     // The door animators outlive the Vehicle (its scene root / pool retains them), also on a failing row.
@@ -2034,6 +2409,8 @@ int main(int argc, char **argv) {
         }
         contracts();
         og252();
+        const std::size_t disableRows = og308::run();
+        const std::size_t enableRows = og329::run();
         const std::size_t math = mathRows();
         std::size_t loads = 0;
         if (argc == 3 && std::string(argv[1]) == "--assets")
@@ -2090,6 +2467,10 @@ int main(int argc, char **argv) {
                      "execution: "
                   << scenarios142 << " of those scenarios, " << frames142 << " frames, " << words142
                   << " compared words.\n";
+        std::cout << "Vehicle::disable matched original execution: " << std::size(og308::cases) << " scenarios, "
+                  << disableRows << " compared rows.\n";
+        std::cout << "Vehicle::enable matched original execution: " << std::size(og329::cases) << " scenarios, "
+                  << enableRows << " compared rows.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

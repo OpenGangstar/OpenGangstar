@@ -64,6 +64,10 @@ int32_t retailSpriteAnimationDuration(const RetailSprite& sprite, int32_t animat
 int32_t retailSpriteAnimationFrameAt(const RetailSprite& sprite, int32_t animation, int32_t time);
 // GetModule(GetFModule(GetFrame(frame)->firstModule)->module): the first part's module.
 const RetailSpriteModule& retailSpriteFirstModule(const RetailSprite& sprite, int32_t frame);
+// The ASprite::s_global_transform TargetMarker::draw and Wheel::draw2d 0x32ccf5 build: an identity matrix,
+// irr::core::CMatrix4<float>::setRotationRadians((0, 0, angle)) 0x22f259 (in double, stored as float), then the
+// translation (-cx, -cy, 0) rotated by it plus (cx, cy, 0), single-precision: a rotation about (cx, cy).
+std::array<float, 16> retailHudRotationAbout(float angle, float cx, float cy);
 
 // HudElement (HudElement.cpp, 56 bytes). flags: 1 visible, 2 used, 4 hand, 8 default, 16 blinking.
 class RetailHudElement {
@@ -75,7 +79,7 @@ public:
     void show() { flags |= 1; }                                 // 0x325e0d
     bool isVisible() const { return flags & 1; }
     bool isBlinking() const { return (flags >> 4) & 1; }
-    void reset() { flags &= ~2u; blinkTimer = 0; }              // 0x325e29
+    virtual void reset() { flags &= ~2u; blinkTimer = 0; }      // 0x325e29 (vt+0x20; AnalogStick / SlideControl override)
     void setHand(bool value) { flags = value ? flags | 8 : flags & ~8u; }
     bool isUsed() const { return (flags >> 1) & 1; }
     void setUsed(bool value) { flags = value ? flags | 2 : flags & ~2u; }
@@ -571,6 +575,17 @@ struct RetailHudTouchReceiver {
 void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, RetailHudTouchScreen& screen,
                            RetailHudTouchReceiver* defaultReceiver, double elapsedMs);
 
+// OG-328: CHudManager +0x24 AnalogStick, +0x28 Wheel, +0x50 / +0x54 SlideControl live in retail_controls.h
+// (RetailControlHudDrawables). Bound (RetailHud::bindControls), the IHud show / hide, component() and
+// componentVisible reach their HudElement and RetailHud::draw paints each with its own draw2d; unbound, the four
+// slots stay external commands.
+class RetailHudControls {
+public:
+    virtual ~RetailHudControls() = default;
+    virtual RetailHudElement* controlElement(uint16_t slot) const = 0; // nullptr: not one of the four slots
+    virtual void draw2d(uint16_t slot, const RetailSprite& sprite, RetailHudDrawList& out) const = 0;
+};
+
 class RetailMiniMap;          // retail_minimap.h (OG-124)
 struct RetailMapState;        // the Map singleton MiniMap drives
 struct RetailMinimapScene;    // what MiniMap::update/draw2d read outside the MiniMap object
@@ -674,8 +689,11 @@ public:
         defaultReceiver = nullptr;
         active = &walkingHud;
     }
+    // OG-328: the four control components (RetailHudControls). CHudManager::CHudManager builds them before any
+    // IHud show, so binding while an IHud is visible throws std::logic_error; nullptr unbinds.
+    void bindControls(RetailHudControls* value);
     // The HudElement of a CHudManager component slot this HUD owns (nullptr: AnalogStick, Wheel,
-    // SlideControl, Reward and the Messages, whose HudElement part is not here).
+    // SlideControl unless bound (bindControls), Reward and the Messages, whose HudElement part is not here).
     RetailHudElement* component(uint16_t slot) { return element(slot); }
     const RetailHudElement* component(uint16_t slot) const { return element(slot); }
     // CHudManager::isNearShop 0x323a44 / nearShop 0x323a74 / notNearShop 0x323a5c, nearCar 0x323aa4 /
@@ -767,6 +785,7 @@ private:
     const RetailSprite* sprite;
     std::array<std::optional<RetailHudVirtualButton>, 192 / 4> buttons; // the VirtualButton table entries
     std::array<bool, 192 / 4> externalVisible{};
+    RetailHudControls* controls = nullptr; // OG-328 bindControls
     HudState walkingHud{retailWalkingHudInitialFlags}, drivingHud{retailDrivingHudInitialFlags};
     HudState sniperHud{retailSniperHudInitialFlags}, cameraHud{retailCameraHudInitialFlags};
     HudState* active = &walkingHud;

@@ -6737,7 +6737,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "AVAILABLE",
+      "notes": " No-op resetGame/findScript replaced by OG-315."
     },
     {
       "id": "OG-185",
@@ -8572,7 +8573,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "notes": " Dispatched on aa720e2 (BATCH26 window)."
     },
     {
       "id": "OG-285",
@@ -8681,7 +8683,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "notes": " Dispatched on aa720e2 (BATCH26 window)."
     },
     {
       "id": "OG-286",
@@ -8980,8 +8983,8 @@
       "blockers": [],
       "source": "OG-298 review",
       "baseline": "origin/main b157a61 (review/OG-308-final.patch); conflicts with BATCH19 in retail_vehicle.cpp/.h and tests/retail_vehicle.cpp (keep both; test Host playerMoveTarget/playerUnknown312)",
-      "status": "VERIFIED",
-      "notes": "Follow-ups: disable row removeAI+clean could route through RetailWorldVehiclePhysics::clean; minimap-follow rows disagree (shared session helper); RetailWorldSessionScriptObjectsOwners not constructed in production; Vehicle::enable 0x30bb65 throws. OG-329 review ACCEPT. Combined OG-308+OG-329 final: port/build/reviews/OG-329/review/OG-329-final.patch (379ce72). BATCH25."
+      "status": "DONE",
+      "notes": "Follow-ups: disable row removeAI+clean could route through RetailWorldVehiclePhysics::clean; minimap-follow rows disagree (shared session helper); RetailWorldSessionScriptObjectsOwners not constructed in production; Vehicle::enable 0x30bb65 throws. OG-329 review ACCEPT. Combined OG-308+OG-329 final: port/build/reviews/OG-329/review/OG-329-final.patch (379ce72). BATCH25. In BATCH25."
     },
     {
       "id": "OG-286b",
@@ -9093,8 +9096,8 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "notes": " Worker dispatched on 499ea14."
+      "status": "IN_REVIEW",
+      "notes": " Worker dispatched on 499ea14. Worker done: RetailSpriteGlobals owner (Application::Init sets s_global_transform to -0.375 x/y translation, not identity), RetailApplication owns loadingScreen, drawState presents GSLoading. Limit: no production session yet; loading frame lacks scene/HUD/ScriptManager/MenuManager layers."
     },
     {
       "id": "OG-311",
@@ -9182,8 +9185,8 @@
       "blockers": [],
       "source": "OG-307",
       "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "notes": " Worker dispatched on 499ea14."
+      "status": "IN_REVIEW",
+      "notes": " Worker dispatched on 499ea14. Worker done: RetailSavedStateTarget no-ops replaced (resetGame, lockAllWeapons, findScript 0x33d021); checkpoint handoff mapping; cp>37 explicit stop (scripts 37+ need production session ScriptManager, OG-151/OG-280). Also covers OG-183 no-ops."
     },
     {
       "id": "OG-316",
@@ -9319,7 +9322,7 @@
       "blockers": [],
       "source": "OG-276 review",
       "baseline": "origin/main + OG-276-final",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": " Worker dispatched on 90b7fda."
     },
     {
@@ -9398,8 +9401,8 @@
       "blockers": [],
       "source": "OG-318 hand-back",
       "baseline": "after OG-318 + OG-276 land",
-      "status": "IN_PROGRESS",
-      "notes": " Merged scope of the duplicate OG-333 (removed): K07 Player vehicle phase 2: justStoleCar 0x301759 (+0x1f8, resetPreviousPos 0x309d2d, getUniqueId 0x307fb5), hijacked 0x2f64b9, exitVehicle 0x2f6001, getInVehicle 0x2f390d, closeVehicleDoorFromInside 0x2f1921, throwOutDriver 0x2f4cf9; bind playerDrives owners in world_session (lazy scriptManagerHostPart); consolidate vulkan.cpp CityPlayerCarHost vehicleFields/justStoleCar, combatPositionInVehicle, K19 NPC positionInVehicle (SetXForm tail 0x2f4b8a), seat rotation duplicates Worker dispatched on 90b7fda."
+      "status": "IN_REVIEW",
+      "notes": " Merged scope of the duplicate OG-333 (removed): K07 Player vehicle phase 2: justStoleCar 0x301759 (+0x1f8, resetPreviousPos 0x309d2d, getUniqueId 0x307fb5), hijacked 0x2f64b9, exitVehicle 0x2f6001, getInVehicle 0x2f390d, closeVehicleDoorFromInside 0x2f1921, throwOutDriver 0x2f4cf9; bind playerDrives owners in world_session (lazy scriptManagerHostPart); consolidate vulkan.cpp CityPlayerCarHost vehicleFields/justStoleCar, combatPositionInVehicle, K19 NPC positionInVehicle (SetXForm tail 0x2f4b8a), seat rotation duplicates Worker dispatched on 90b7fda. Worker done: justStoleCar 0x301759 ported, positionInVehicle routed, playerDrives bound in production, seat helpers consolidated to retail_character; conflicts with OG-329 beenStolen accessors (drop duplicate at integration). Remaining: K19 NPC transitions, vulkan.cpp duplicates."
     },
     {
       "id": "OG-327",
@@ -9438,8 +9441,8 @@
       "blockers": [],
       "source": "OG-311 / OG-141b follow-ups",
       "baseline": "origin/main 0b92a63 + BATCH20/batch20-tree.patch",
-      "status": "VERIFIED",
-      "notes": " Worker done (AnalogStick/Wheel/SlideControl draw2d 104 oracle rows; RetailHudControls bindControls; startup_logo via retailSpritePaintFrameImages). Remaining: production session does not build/bind controls (K25); Wheel rotation duplicates TargetMarker::draw; retail_hud int16 GetModule reads. Review ACCEPT-WITH-FIXES (virtual RetailHudElement::reset for stick/slide; shared retailHudRotationAbout with TargetMarker). Final: port/build/reviews/OG-328/review/OG-328-final.patch (499ea14 content). BATCH25."
+      "status": "DONE",
+      "notes": " Worker done (AnalogStick/Wheel/SlideControl draw2d 104 oracle rows; RetailHudControls bindControls; startup_logo via retailSpritePaintFrameImages). Remaining: production session does not build/bind controls (K25); Wheel rotation duplicates TargetMarker::draw; retail_hud int16 GetModule reads. Review ACCEPT-WITH-FIXES (virtual RetailHudElement::reset for stick/slide; shared retailHudRotationAbout with TargetMarker). Final: port/build/reviews/OG-328/review/OG-328-final.patch (499ea14 content). BATCH25. In BATCH25."
     },
     {
       "id": "OG-329",
@@ -9458,8 +9461,8 @@
       "blockers": [],
       "source": "OG-308 hand-back/review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-308-final",
-      "status": "VERIFIED",
-      "notes": " Worker done: enableVehicle() = Vehicle::enable 0x30bb65 (oracle 29 rows), K33 enable routes Vehicle; carries OG-308-rebased. Remaining: vt+0x74 override blocked by world_session test K04 filtering; vt+0x78 disable binding needs retail_world_load createVehicle + session disable host; dup characterLastHitVehicle rows. OG-329 review ACCEPT. Combined OG-308+OG-329 final: port/build/reviews/OG-329/review/OG-329-final.patch (379ce72). BATCH25."
+      "status": "DONE",
+      "notes": " Worker done: enableVehicle() = Vehicle::enable 0x30bb65 (oracle 29 rows), K33 enable routes Vehicle; carries OG-308-rebased. Remaining: vt+0x74 override blocked by world_session test K04 filtering; vt+0x78 disable binding needs retail_world_load createVehicle + session disable host; dup characterLastHitVehicle rows. OG-329 review ACCEPT. Combined OG-308+OG-329 final: port/build/reviews/OG-329/review/OG-329-final.patch (379ce72). BATCH25. In BATCH25."
     },
     {
       "id": "OG-330",
@@ -9539,12 +9542,12 @@
       "blockers": [],
       "source": "OG-307 review",
       "baseline": "origin/main 0b92a63 + OG-307-final",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "depends_on": [
         "OG-323"
       ],
       "description": "After OG-323 lands: route explode tail showHighlight(-1) to OG-306 cityMissionCarMarks (forward-declare, owns(hideHighlight), retailMissionCarShowHighlight(..., -1, true)); update test production sets; record cp36 new strict stop (0x3130ce +344 highlight check, applyExplosionDamage, EventManager::raise, stopSiren, cleanupTargetDetection) as expected. Hunk in port/build/reviews/OG-323/review/review.md.",
-      "notes": "From OG-323 review."
+      "notes": "From OG-323 review. Worker dispatched on aa720e2."
     },
     {
       "id": "OG-335",
@@ -9563,9 +9566,9 @@
       "blockers": [],
       "source": "OG-279b review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-279b-final",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Intermittent Debug failure of retail_world_session_assets under parallel ctest (BATCH23 integ: Failed after 11.49 s; passed alone in 3.3 s and in a full -j 8 rerun). Find the shared resource or timing dependence (temp/save dir, asset file locking, wall-clock) and make the test deterministic without weakening it.",
-      "notes": "Output of the failing run was lost (LastTest.log overwritten). Worker dispatched on 90b7fda. Lead from OG-327: SpawnPoint::spawn 0x3067d5 pooled reuse under wall-clock load -> getPosition throws without scene."
+      "notes": "Output of the failing run was lost (LastTest.log overwritten). Worker dispatched on 90b7fda. Lead from OG-327: SpawnPoint::spawn 0x3067d5 pooled reuse under wall-clock load -> getPosition throws without scene. Worker done: root cause wall-clock load elapsed into SpawnPoint timers (>=8 s); fix RetailWorldSessionOwners::deviceClock + test SteppedClock 33 ms; terminate handler removeSaves. Follow-up: npc/player/side-mission session tests could pass deviceClock."
     },
     {
       "id": "OG-336",
@@ -9583,12 +9586,34 @@
       "blockers": [],
       "source": "OG-308 hand-back/review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-308-final",
-      "status": "BLOCKED",
+      "status": "AVAILABLE",
       "depends_on": [
         "OG-329"
       ],
       "description": "Vehicle virtual enable/disable: make RetailVehicle::enable override vt+0x74 (world_session.cpp:594/691 must expect the K04 SetMaterialFiltering stop from repair or bind K04; current check tests the LevelObject fallback); bind RetailVehicleDisableHost at creation (RetailCanonicalGameObjectFactory::createVehicle retail_world_load.cpp:135, RetailCanonicalCreatorOwners, world_session.cpp disable host over session/o.ai/K20 seats) and override disable vt+0x78 (currently runs RetailLevelObject::disable silently for retailGameObjectDespawn world_host_npc.cpp:101 and side-mission world disable); fold duplicate characterLastHitVehicle host rows into RetailCharacterLastHitVehicle (tests/world_host_script_objects.cpp needs RetailNpcVehicle views); test-only setter for +506..509 contacts / +793.",
       "notes": "From OG-329 review F1-F4."
+    },
+    {
+      "id": "OG-337",
+      "resources": [
+        "port/vulkan.cpp (present path)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-284a",
+        "OG-286b"
+      ],
+      "blockers": [],
+      "source": "OG-284a",
+      "baseline": "pending",
+      "status": "BLOCKED",
+      "depends_on": [
+        "OG-284b"
+      ],
+      "description": "Sprite global transform after Application::Init is a -0.375 x/y translation (0x2d55c2..0x2d55f6, literal 0x2d57dc), reset to identity only by TargetMarker::draw / Wheel::draw2d. RetailHudCommand defaults (retail_hud) and the startup logo assume identity: route them through RetailSpriteGlobals and model the real transform state; correct HUD.md.",
+      "notes": "From OG-284b worker."
     }
   ],
   "orchestrator_resources": [

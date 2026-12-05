@@ -4,14 +4,21 @@
 // original TouchScreenBase and EventManager) under unicorn; the port replays the same
 // operations and must raise the same events, make the same external calls and reach the same
 // state. CONTROLS.md has the evidence.
+//
+// OG-328: AnalogStick::draw2d 0x326495, Wheel::draw2d 0x32ccf5 and SlideControl::draw2d 0x32b42d against the
+// original execution in retail_controls_draw_original.inc (port/build/reviews/OG-328/og328_oracle.py), and the
+// CHudManager slots of RetailHud::bindControls over RetailControlHudDrawables.
 #include "retail_controls.h"
 
 #include "TouchScreenBase.h"
 #include "filesystem.h"
 #include "retail_camera.h"
+#include "retail_hud_test_input.h"
 #include "retail_sprite.h"
 #include "win32_touch.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -24,6 +31,7 @@
 
 namespace {
 #include "retail_controls_original.inc"
+#include "retail_controls_draw_original.inc"
 
 int checks = 0;
 
@@ -717,6 +725,147 @@ void controlHudInput()
     requireThrows([&] { input.nextRadioStation(); }, "nextRadioStation");
 }
 
+// OG-328: each draw2d against the original-execution rows (CHudManager's constructor arguments).
+void originalDraws(const RetailSprite& sprite)
+{
+    TestScreen screen;
+    RetailEventManager events;
+    RetailAnalogStick stick(sprite, 0, 1, screen, events);
+    RetailWheel wheel(sprite, 115, screen, events);
+    RetailSlideControl slide80(sprite, 100, 101, RetailSlideControl::vertical, screen, events);
+    RetailSlideControl slide84(sprite, 102, 103, RetailSlideControl::horizontal, screen, events);
+    int32_t paints = 0;
+    for (const auto& row : controlDraws) {
+        const uint32_t kind = row.at(0);
+        RetailHudElement* element = kind == 0 ? static_cast<RetailHudElement*>(&stick)
+                                    : kind == 1 ? static_cast<RetailHudElement*>(&wheel)
+                                    : kind == 2 ? static_cast<RetailHudElement*>(&slide80)
+                                                : static_cast<RetailHudElement*>(&slide84);
+        element->flags = row.at(1);
+        element->blinkTimer = int32_t(row.at(2));
+        RetailHudDrawList got;
+        if (kind == 0) {
+            stick.handleX = real(row.at(3));
+            stick.handleY = real(row.at(4));
+            stick.draw2d(got);
+        } else if (kind == 1) {
+            wheel.positiveDirection = row.at(3) != 0;
+            wheel.displacement = real(row.at(4));
+            wheel.draw2d(sprite, got);
+        } else {
+            auto& slide = kind == 2 ? slide80 : slide84;
+            slide.knobX = real(row.at(3));
+            slide.knobY = real(row.at(4));
+            slide.draw2d(got);
+        }
+        // Wheel::draw2d's video driver read (Application +0x24 vt+0x18) happens on its used path only.
+        const bool wheelUsed = kind == 1 && (row.at(1) & 3u) == 3u;
+        require(row.at(5) == (wheelUsed ? 1u : 0u), "the original's video driver read is Wheel's used path");
+        RetailHudDrawList expected;
+        size_t at = 7;
+        for (uint32_t i = 0; i < row.at(6); ++i) {
+            RetailHudCommand command;
+            command.frame = int32_t(row.at(at));
+            command.x = int32_t(row.at(at + 1));
+            command.y = int32_t(row.at(at + 2));
+            command.flags = int32_t(row.at(at + 3));
+            command.tinted = row.at(at + 4) != 0;
+            for (size_t c = 0; c < 4; ++c) command.color[c] = row.at(at + 5 + c);
+            command.transformed = row.at(at + 9) != 0;
+            for (size_t m = 0; m < 16; ++m) command.transform[m] = real(row.at(at + 10 + m));
+            expected.push_back(command);
+            at += 26;
+        }
+        require(at == row.size(), "draw row length");
+        std::ostringstream name;
+        name << "draw2d row: kind " << kind << " flags " << row.at(1) << " timer " << row.at(2) << " a " << row.at(3)
+             << " b " << row.at(4);
+        require(got == expected, name.str());
+        paints += int32_t(expected.size());
+    }
+    std::cout << "Original control draws matched: " << controlDraws.size() << " rows, " << paints << " paints.\n";
+}
+
+// OG-328: RetailHud's AnalogStick / Wheel / SlideControl slots bound to the control objects.
+void hudControlSlots(const RetailSprite& sprite)
+{
+    TestScreen screen;
+    RetailEventManager events;
+    RetailAnalogStick stick(sprite, 0, 1, screen, events);
+    RetailWheel wheel(sprite, 115, screen, events);
+    RetailSlideControl slide80(sprite, 100, 101, RetailSlideControl::vertical, screen, events);
+    RetailSlideControl slide84(sprite, 102, 103, RetailSlideControl::horizontal, screen, events);
+    RetailControlHudDrawables drawables(stick, wheel, slide80, slide84);
+    const std::array<uint16_t, 4> slots{hudAnalogStick, hudWheel, hudSlide80, hudSlide84};
+    require(drawables.controlElement(hudCash) == nullptr, "RetailControlHudDrawables holds only the four slots");
+    bool threw = false;
+    try {
+        RetailHudDrawList ignored;
+        drawables.draw2d(hudCash, sprite, ignored);
+    } catch (const RetailControlError&) {
+        threw = true;
+    }
+    require(threw, "RetailControlHudDrawables::draw2d refuses another slot");
+
+    // Radio::show 0x32a661 (the driving HUD) reads the SoundManager and Cash::draw2d the StringManager: the
+    // OG-141b oracle input, the same for both HUDs.
+    RetailHudOracleInput sound;
+    RetailHud unbound(sprite), bound(sprite);
+    unbound.bindInput(&sound);
+    bound.bindInput(&sound);
+    bound.bindControls(&drawables);
+    for (const auto slot : slots) require(bound.component(slot) == drawables.controlElement(slot), "bound component");
+    require(unbound.component(hudAnalogStick) == nullptr, "unbound AnalogStick component");
+    const auto compare = [&](const char* step) {
+        const RetailHud::Frame frame;
+        const auto external = unbound.draw(frame);
+        RetailHudDrawList expected;
+        for (const auto& command : external) {
+            if (command.op == RetailHudCommand::Op::external &&
+                std::find(slots.begin(), slots.end(), command.component) != slots.end())
+                drawables.draw2d(command.component, sprite, expected);
+            else
+                expected.push_back(command);
+        }
+        require(bound.draw(frame) == expected, std::string("bound HUD draw list: ") + step);
+        for (const auto slot : slots)
+            require(bound.componentVisible(slot) == unbound.componentVisible(slot) &&
+                        bound.componentVisible(slot) == drawables.controlElement(slot)->isVisible(),
+                    std::string("bound control visibility: ") + step);
+    };
+    compare("constructed");
+    unbound.show();
+    bound.show();
+    require(stick.isVisible(), "CWalkingHud::show shows the bound AnalogStick");
+    compare("walking shown");
+    unbound.driving();
+    bound.driving();
+    wheel.flags |= 2u;  // a turned wheel draws rotated while visible
+    wheel.displacement = 0.5f;
+    compare("driving shown");
+    threw = false;
+    try {
+        bound.bindControls(&drawables);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "binding a visible HUD throws");
+    // CHudManager::hide 0x323d68 resets every resetElement through vt+0x20: AnalogStick::reset 0x326431 and
+    // SlideControl::reset 0x32b1dd keep the blink timer (+0x34) and clear their own state; the Wheel has no
+    // override (HudElement::reset 0x325e29 clears the timer).
+    stick.blinkTimer = slide80.blinkTimer = wheel.blinkTimer = 0x123;
+    stick.amount = 0.5f;
+    stick.handleX = 3.0f;
+    slide80.knobY = -2.0f;
+    unbound.hide();
+    bound.hide();
+    require(stick.blinkTimer == 0x123 && stick.amount == 0.0f && stick.handleX == 0.0f && !stick.isUsed(),
+            "CHudManager::hide runs AnalogStick::reset");
+    require(slide80.blinkTimer == 0x123 && slide80.knobY == 0.0f, "CHudManager::hide runs SlideControl::reset");
+    require(wheel.blinkTimer == 0 && !wheel.isUsed(), "CHudManager::hide runs HudElement::reset on the Wheel");
+    compare("hidden");
+}
+
 RetailSprite loadSprite(const std::filesystem::path& root)
 {
     ResourceFileSystem files(root);
@@ -741,6 +890,8 @@ int wmain(int argc, wchar_t** argv)
             const auto sprite = loadSprite(assets);
             originalScenarios(sprite);
             cameraReleasePoint(&sprite);
+            originalDraws(sprite);
+            hudControlSlots(sprite);
             std::cout << "Original control checks passed (" << checks << " total).\n";
         }
         return 0;
