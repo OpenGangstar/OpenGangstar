@@ -1,12 +1,50 @@
 // OG-354: ScriptManager::draw 0x33fe71 and ScriptManager::getAvailableMissionScripts 0x33fc01 against the original
 // bodies executed under Unicorn (retail_script_manager_draw_original.inc, port/build/reviews/OG-354/og354_oracle.py),
 // plus the paint rasteriser's refusals.
+//
+// OG-365: with `--assets <dir>`, the production RetailWorldScriptManagerDraw (vulkan.cpp ApplicationWorld::
+// drawOverlays) over a RetailWorldSession (the rig of tests/world_session.cpp: GSLoading until GS3DStuff), each
+// expectation taken from the original (llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so):
+//   * ScriptManager::draw 0x33fe71: ldrb +0x4c != 0 returns before any read (0x33fe82); s_fadeIntensity != -999
+//     (literal 0x33ffbc = 0xfffffc19) clamps > 0xff to 0xff (0x33ff96) and < 0 to 0 (0x33ffa6) in the static, then
+//     drawFade 0x33d2f5; the fade precedes +0x34 / Mission::draw (+0x3c) / the skip button / Revive (+0x40).
+//   * s_fadeIntensity 0x4b5978 is .data 0xfffffc19 (-999): before loadScript builds the Script VM draw skips the fade.
+//   * drawFade 0x33d2f5: ldrb s_fadeIntensity (its low byte) as the SColor alpha (strb [sp+0x17]).
+//   * isInCinematic 0x33d04d: +0x10 in {1, 2, 3, 4, 5, 6}.
+//   * SetAnim(int, int) 0x349401: SetAnim(int) then +0x18 = the second argument (0x34940e); draw's is (3, 1).
+//   * Revive::draw2d 0x338b8d: state (+0) == 3 only (cmp r3, #3; bne return); then +4 / +8 Draw and the +0x18 Cash
+//     vt+0x3c (Cash::draw2d 0x327be9: GetPlayer() != NULL and +0xc & 1, else return).
+//   * ASprite::ASprite 0x349ac1: the clip words +0x24 / +0x28 = 0, +0x2c / +0x30 = -1 (0x349b0a..0x349b10).
 #include "retail_script_manager_draw.h"
 #include "retail_script_vm.h"
 
+#include "IFileStream.h"
+#include "filesystem.h"
+#include "retail_gs3d_orientation.h"
+#include "retail_hud.h"
+#include "retail_loading_screen.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_save.h"
+#include "retail_sprite.h"
+#include "retail_sprite_globals.h"
+#include "retail_text.h"
+#include "win32_touch.h"
+#include "world_host_ai.h"
+#include "world_host_mission.h"
+#include "world_host_mission_flow.h"
+#include "world_host_player_parts.h"
+#include "world_host_script_manager.h"
+#include "world_host_wanted.h"
+#include "world_session.h"
+#include "world_session_strict_hosts.h"
+#include "session_test_support.h"
+
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -238,16 +276,490 @@ void testPaintRefusals()
         threw = std::string(e.what()).find("s_global_color") != std::string::npos;
     }
     require(threw, "a tinted paint is refused");
+    // OG-365: ASprite::ASprite 0x349ac1 stores the clip words +0x24 / +0x28 = 0 and +0x2c / +0x30 = -1; a paint under
+    // any other clip is refused (each word on its own), naming ASprite::PaintModule 0x349e15.
+    command.tinted = false;
+    for (std::size_t word = 0; word < 4; ++word) {
+        command.clip = {0, 0, -1, -1};
+        command.clip[word] = word < 2 ? 1 : 0;
+        threw = false;
+        try {
+            retailPaintSpriteCommand(sprite, atlas, command, ortho, frame, "test caller");
+        } catch (const std::logic_error &e) {
+            const std::string what = e.what();
+            threw = what.find("ASprite::PaintModule 0x349e15") != std::string::npos &&
+                    what.find("clip rectangle") != std::string::npos;
+        }
+        require(threw, "a paint under a clip other than ASprite::ASprite's {0, 0, -1, -1} is refused (word " +
+                           std::to_string(word) + ")");
+    }
+}
+
+// ------------------------------------------------------------------ OG-365: the production draw (--assets)
+// The session rig of tests/world_session.cpp (other-cluster methods answered as that rig answers them; nothing
+// here is production code).
+#define RIG(cluster, name) retailWorldSessionRigAnswer(cluster, name)
+
+struct RigMedia final : StrictMediaBackend {
+    bool mediaPlaying(int) const override {
+        RIG("native", "RetailMediaBackend::mediaPlaying");
+        return false;
+    }
+    bool playing(unsigned) const override {
+        RIG("native", "RetailMediaBackend::playing");
+        return false;
+    }
+    float volume(unsigned) const override {
+        RIG("native", "RetailMediaBackend::volume");
+        return 0;
+    }
+    void pump() override { RIG("native", "RetailMediaBackend::pump"); }
+    void stopAll() override { RIG("native", "RetailMediaBackend::stopAll"); }
+    void playBig(unsigned, float, bool) override { RIG("native", "RetailMediaBackend::playBig"); }
+};
+struct RigMenuHost final : StrictMenuHost {
+    RetailFxRef findText(const char *) override {
+        RIG("K42", "RetailMenuHost::findText");
+        return nullptr;
+    }
+    const char *string(std::int32_t) override {
+        RIG("K42", "RetailMenuHost::string");
+        return "";
+    }
+    std::int32_t depth() override {
+        RIG("K42", "RetailMenuHost::depth");
+        return 0;
+    }
+    void playSound(std::int32_t) override { RIG("K42", "RetailMenuHost::playSound"); }
+};
+RetailWorldSession &bound(RetailWorldSession *session, const char *facade) {
+    if (!session)
+        throw std::logic_error(std::string(facade) + " used before the session is bound");
+    return *session;
+}
+struct SessionVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
+    RetailWorldSession *session = nullptr;
+    void setMaterialFiltering(RetailActorSceneNode &node, bool bilinear, bool trilinear) override {
+        auto *k04 = session ? session->playerContextHost() : nullptr;
+        if (!k04)
+            retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
+        k04->setMaterialFiltering(node, bilinear, trilinear);
+    }
+};
+struct RigExplosionHost final : RetailExplosionHost {
+    RetailWorldSession *session = nullptr;
+    RetailWorldExplosion &k15() { return bound(session, "RetailExplosionHost").explosionHost(); }
+    std::vector<RetailEffectObject> queryOwners(float lx, float ly, float ux, float uy) override { return k15().queryOwners(lx, ly, ux, uy); }
+    RetailEffectPoint objectPosition(RetailEffectObject o) override { return k15().objectPosition(o); }
+    void objectApplyDamage(RetailEffectObject o, std::int32_t a, RetailEffectObject s, bool f) override { k15().objectApplyDamage(o, a, s, f); }
+    std::int32_t objectCategory(RetailEffectObject o) override { return k15().objectCategory(o); }
+    std::uint32_t objectFlags240(RetailEffectObject o) override { return k15().objectFlags240(o); }
+    std::int32_t objectHealth(RetailEffectObject o) override { return k15().objectHealth(o); }
+    std::uint32_t objectFlags4(RetailEffectObject o) override { return k15().objectFlags4(o); }
+    void storeObjectFlags4(RetailEffectObject o, std::uint32_t v) override { k15().storeObjectFlags4(o, v); }
+    void *objectSceneNode(RetailEffectObject o) override { return k15().objectSceneNode(o); }
+    void *objectShadowNode(RetailEffectObject o) override { return k15().objectShadowNode(o); }
+    bool objectIsPlayer(RetailEffectObject o) override { return k15().objectIsPlayer(o); }
+    RetailEffectObject lockTarget() override { return k15().lockTarget(); }
+    void lockClearTarget() override { k15().lockClearTarget(); }
+    void setNodeVisible(void *n, bool v) override { k15().setNodeVisible(n, v); }
+    void loadExplosion(RetailExplosionGlobals &g) override { k15().loadExplosion(g); }
+    void setNodePosition(void *n, const RetailEffectPoint &p) override { k15().setNodePosition(n, p); }
+    void updateNodeAbsolutePosition(void *n, bool r) override { k15().updateNodeAbsolutePosition(n, r); }
+    void setMaterialFlag(void *n, std::uint32_t f, bool v) override { k15().setMaterialFlag(n, f, v); }
+    bool restartExplosionTimeline(void *n) override { return k15().restartExplosionTimeline(n); }
+};
+struct StrictPlayerRespawn final : RetailPlayerRespawn {
+    void respawn() override { retailWorldSessionReach("K04", "PlayerTest::Respawn 0x3049e5 (K28 LoadAndApply)"); }
+};
+struct StrictHudControls final : RetailWorldHudControls {
+    void analogStickMode(std::int32_t) override { retailWorldSessionReach("K25", "AnalogStick::switchMode 0x326341 (K11)"); }
+    void enableAccelerometer() override { retailWorldSessionReach("K25", "CDrivingHud::show drivingHandler +16 (K11)"); }
+    void disableAccelerometer() override {
+        retailWorldSessionReach("K25", "CDrivingControlHandler::disableAccelerometer 0x32d945 (K11)");
+    }
+};
+struct Hosts {
+    StrictWeaponReloadSound reloadSound;
+    RigExplosionHost explosion;
+    SessionVehicleSceneFiltering vehicleSceneFiltering;
+    StrictHudControls hudControls;
+    StrictPlayerCombatSource combat;
+    StrictPlayerRespawn respawn;
+    RigMenuHost menuHost;
+    void bind(RetailWorldSession &session) {
+        explosion.session = &session;
+        vehicleSceneFiltering.session = &session;
+    }
+};
+RetailSprite hudSprite(ResourceFileSystem &files) {
+    const std::unique_ptr<IFileStream> file(files.openResource("huds.bsprite"));
+    require(file != nullptr, "huds.bsprite");
+    return readRetailSprite(*file);
+}
+// A fresh %TEMP% save directory, removed on every exit path (tests/session_test_support.h).
+std::filesystem::path freshSaves() { return session_test::freshTestDirectory("og365_retail_script_manager_draw"); }
+
+struct Application {
+    session_test::SteppedClock clock;
+    ResourceFileSystem files;
+    Hosts hosts;
+    StateMachine stateMachine;
+    RetailSpriteGlobals spriteGlobals;
+    RetailApplicationLoadingScreen loadingScreen{files, spriteGlobals};
+    RetailAudio audio;
+    RetailCameraManager camera;
+    RetailMainMenuState mainMenu;
+    RetailMaterialRendererRegistry materialRenderers;
+    std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
+    std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
+    RetailMenuManager menu{hosts.menuHost};
+    Win32TouchInput touch{480, 320};
+    RetailSprite hudSprites = hudSprite(files);
+    RetailHud hud{hudSprites};
+    bool inCutscene = false;
+    RetailIrrlichtRandomizer randomizer;
+    RetailRandom48 random;
+    RetailFailureCutsceneStatics failure;
+    RetailWorldSession *session = nullptr;
+    RetailWorldSession &requireSession() {
+        if (!session)
+            throw std::logic_error("RetailWorldAi reached before the session exists");
+        return *session;
+    }
+    RetailWorldSessionAiParts aiParts{[this]() { return session; }};
+    RetailWorldAi ai{RetailWorldAiOwners{
+        [this]() -> RetailEventManager & { return requireSession().host().events(); },
+        [this]() { return requireSession().player().get(); },
+        [this]() -> RetailWantedLevelManager & { return requireSession().host().wantedInstance(); },
+        [this]() { requireSession().host().processWantedLevel(); },
+        [this]() { return requireSession().host().inCinematic(); },
+        [this]() { return requireSession().loader().manager(); },
+        [this]() -> RetailLevelObjectTables & { return requireSession().tables(); },
+        [this]() { return requireSession().terrain(); },
+        [this]() -> RetailScenePoolTimer & { return requireSession().timer(); }, random,
+        aiParts.dependencies()}};
+    RetailVideoDriverOptions driverOptions;
+    RetailVideoDriverState driver{files};
+    RetailGS3DOrientation orientation{driver.orientation};
+    std::int32_t targetFrameRate = -1;
+    bool drawAll = false; // Application +0x68 (OG-358: the session host's SetDrawAll target)
+    explicit Application(const std::filesystem::path &directory)
+        : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
+        retailCreateMaterialRenderers(materialRenderers);
+        require(retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) == 27,
+                "The GameSWF renderer is not id 27");
+    }
+    RetailWorldSessionOwners owners() {
+        return RetailWorldSessionOwners{files,
+                                        480,
+                                        driverOptions,
+                                        targetFrameRate,
+                                        audio,
+                                        camera,
+                                        mainMenu,
+                                        materialRenderers,
+                                        applicationMaterialRenderer,
+                                        menu,
+                                        touch,
+                                        hud,
+                                        inCutscene,
+                                        hosts.hudControls,
+                                        randomizer,
+                                        random,
+                                        failure,
+                                        hosts.reloadSound,
+                                        hosts.explosion,
+                                        ai,
+                                        hosts.vehicleSceneFiltering,
+                                        hosts.combat,
+                                        hosts.respawn,
+                                        driver,
+                                        orientation,
+                                        RetailWorldSessionMissionOwners{hudSprites,
+                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; },
+                                                                       [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
+                                        stateMachine,
+                                        loadingScreen,
+                                        &clock,
+                                        &drawAll};
+    }
+};
+
+// One ScriptManager::draw into a cleared 480x320 frame: the exception text ("" when none) and the frame.
+struct DrawResult {
+    std::string thrown;
+    Image frame;
+    bool painted() const {
+        return std::any_of(frame.bgra.begin(), frame.bgra.end(), [](std::uint32_t p) { return p != 0; });
+    }
+};
+DrawResult drawOnce(RetailWorldScriptManagerDraw &draw) {
+    DrawResult r;
+    r.frame.width = 480;
+    r.frame.height = 320;
+    r.frame.bgra.assign(480u * 320u, 0u);
+    try {
+        draw.draw(r.frame);
+    } catch (const std::exception &e) {
+        r.thrown = e.what();
+        if (r.thrown.empty())
+            r.thrown = "(empty exception text)";
+    }
+    return r;
+}
+bool mentions(const std::string &text, const std::string &needle) { return text.find(needle) != std::string::npos; }
+
+// The ScriptManager state every case starts from: not paused, +0x10 = 0 (not cinematic), every K29 AnimObject at
+// animation -1, the skip button hidden, s_fadeIntensity -999 (when the Script VM exists), Mission state 0 (when it
+// exists) and no Revive.
+struct Baseline {
+    RetailWorldSession &session;
+    void apply() {
+        auto &host = session.host();
+        auto &manager = host.scriptManagerInstance();
+        if (manager.isPaused())
+            manager.resume();
+        host.setCinematicState(0);
+        auto &k29 = session.scriptManagerHost();
+        for (auto *anim : {&k29.introAnimationObject(), &k29.cinematicBars(), &k29.unknown48Animation(),
+                           &k29.vehicleNameAnimationObject(), &k29.characterAnimation()})
+            anim->animation = -1;
+        if (k29.skipButton().isVisible())
+            k29.skipButton().hide();
+        if (auto *scripts = host.scripts())
+            scripts->vm().setFadeIntensity(-999);
+        if (auto *mission = host.mission()) {
+            auto fields = mission->fields();
+            fields.state = 0;
+            mission->setFields(fields);
+        }
+        require(session.missionManagerHost().revive() == nullptr, "the baseline has no ScriptManager +0x40 Revive");
+    }
+};
+
+std::int32_t vmFade(RetailWorldSession &session) { return session.host().scripts()->vm().manager().fadeIntensity; }
+
+void retail(const std::filesystem::path &directory) {
+    auto &log = RetailWorldSessionReachLog::get();
+    log.entries.clear();
+    // Leaked on purpose (as tests/world_session.cpp): the loaded world's teardown reaches the rig's strict hosts.
+    auto *app = new Application(directory);
+    auto *session = new RetailWorldSession(app->owners());
+    app->hosts.bind(*session);
+    app->session = session;
+    const Image hudAtlas = loadRetailSpriteAtlas(app->files, "./huds.bsprite", app->hudSprites, true);
+    RetailWorldScriptManagerDraw draw(RetailWorldScriptManagerDraw::Owners{
+        *session, app->files, 480, app->hudSprites, hudAtlas, [] { return std::array<std::int32_t, 2>{480, 320}; },
+        app->driver.orientation.ortho});
+    Baseline baseline{*session};
+    // The driver's +0x4bc ortho orientation: Application::InitWin32 0x2d588c / 0x2d5890 SetOrientation(GetOrientation())
+    // (SetCurrentOrientation(0): setOrthoOrientation 0x2c460d stores 0), which the application runs at start-up and
+    // this fixture runs through the same owner; GS3DStuff::load step 12 stores 0 again.
+    app->orientation.initWin32();
+    require(app->driver.orientation.ortho == 0, "Application::InitWin32 leaves the driver's ortho orientation 0");
+
+    // ---- before GS3DStuff::load step 11: no Script VM (s_fadeIntensity is its .data -999), no Mission, no Revive
+    require(!session->host().scripts() && !session->host().mission(), "a fresh session has no Script VM / Mission");
+    baseline.apply();
+    {
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && !r.painted(),
+                "ScriptManager::draw before loadScript: s_fadeIntensity is the .data -999 (0x4b5978), so no fade "
+                "(no drawFade refusal), no Mission, no Revive; nothing drawn: " + r.thrown);
+    }
+    // isInCinematic 0x33d04d: +0x10 in {1..6} runs drawCinematicBars (+0x2c AnimObject::Draw); +0x2c's animation is
+    // set so the bars paint.
+    {
+        auto &bars = session->scriptManagerHost().cinematicBars();
+        for (std::int32_t state = -1; state <= 8; ++state) {
+            baseline.apply();
+            bars.setAnim(0);
+            session->host().setCinematicState(state);
+            const auto r = drawOnce(draw);
+            const bool cinematic = state >= 1 && state <= 6;
+            require(r.thrown.empty() && r.painted() == cinematic,
+                    "ScriptManager::draw: +0x10 = " + std::to_string(state) +
+                        (cinematic ? " is cinematic (drawCinematicBars paints)" : " is not cinematic (no bars)") +
+                        (r.thrown.empty() ? std::string() : ": " + r.thrown));
+        }
+    }
+
+    // ---- the world load: GSLoading until GS3DStuff (tests/world_session.cpp), one GS3DStuff::update after the switch
+    std::int32_t updates = 0, switchedAt = -1;
+    std::string stop;
+    try {
+        session->enterLoading();
+        while (updates < 40 && !(switchedAt >= 0 && updates > switchedAt)) {
+            log.step = session->loading().step();
+            const bool now = session->update(33.0);
+            app->clock.now += 33;
+            ++updates;
+            if (now)
+                switchedAt = updates;
+        }
+    } catch (const std::exception &e) {
+        stop = e.what();
+    }
+    require(stop.empty() && switchedAt >= 0 && session->gameState() && session->host().scripts() &&
+                session->host().mission() && session->player(),
+            "the world load reaches GS3DStuff with the Script VM, the Mission and the Player: " + stop);
+    std::cout << "OG-365: world loaded in " << updates << " updates\n";
+
+    baseline.apply();
+    {
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && !r.painted() && vmFade(*session) == -999,
+                "ScriptManager::draw on the loaded baseline draws nothing: " + r.thrown);
+    }
+
+    // ---- ldrb +0x4c (0x33fe7a): a paused ScriptManager returns before any read; no clamp store, no fade, no bars,
+    // no Mission::draw.
+    {
+        baseline.apply();
+        session->host().scriptManagerInstance().pause(session->scriptManagerHost());
+        require(session->host().scriptManagerInstance().isPaused(), "ScriptManager::pause sets +0x4c");
+        session->host().setCinematicState(1);
+        session->scriptManagerHost().cinematicBars().setAnim(0);
+        session->host().scripts()->vm().setFadeIntensity(300);
+        auto fields = session->host().mission()->fields();
+        fields.state = 1;
+        session->host().mission()->setFields(fields);
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && !r.painted() && vmFade(*session) == 300,
+                "ScriptManager::draw while paused (+0x4c != 0) returns at once (0x33fe82): " + r.thrown);
+        baseline.apply();
+        session->host().setCinematicState(1);
+        session->scriptManagerHost().cinematicBars().setAnim(0);
+        const auto resumed = drawOnce(draw);
+        require(resumed.thrown.empty() && resumed.painted(), "after resume the same state draws the bars");
+    }
+
+    // ---- s_fadeIntensity (0x33ff1c): != -999 clamps into the static (0x33ff96 / 0x33ffa6), then drawFade 0x33d2f5
+    // with SColor(low byte, 0, 0, 0); the native drawFade refuses (no draw2DRectangle path).
+    struct FadeCase {
+        std::int32_t value, stored;
+    };
+    for (const auto &c : {FadeCase{300, 255}, FadeCase{256, 255}, FadeCase{255, 255}, FadeCase{128, 128},
+                          FadeCase{1, 1}, FadeCase{0, 0}, FadeCase{-1, 0}, FadeCase{-5, 0}, FadeCase{-998, 0},
+                          FadeCase{-1000, 0}, FadeCase{0x7fffffff, 255}}) {
+        baseline.apply();
+        session->host().scripts()->vm().setFadeIntensity(c.value);
+        const auto r = drawOnce(draw);
+        const std::string name = "s_fadeIntensity " + std::to_string(c.value);
+        require(mentions(r.thrown, "ScriptManager::drawFade 0x33d2f5") &&
+                    mentions(r.thrown, "SColor(" + std::to_string(c.stored) + ", 0, 0, 0)"),
+                name + ": drawFade with alpha " + std::to_string(c.stored) + " (refused): " + r.thrown);
+        require(vmFade(*session) == c.stored, name + ": the clamp stores " + std::to_string(c.stored) +
+                                                  " into s_fadeIntensity, found " + std::to_string(vmFade(*session)));
+    }
+    {
+        baseline.apply();
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && vmFade(*session) == -999, "s_fadeIntensity -999: no store, no drawFade");
+    }
+    // The fade precedes Mission::draw (0x33ff32 before 0x33ff48): with both, drawFade's refusal comes first.
+    {
+        baseline.apply();
+        session->host().scripts()->vm().setFadeIntensity(64);
+        auto fields = session->host().mission()->fields();
+        fields.state = 1;
+        session->host().mission()->setFields(fields);
+        const auto r = drawOnce(draw);
+        require(mentions(r.thrown, "ScriptManager::drawFade 0x33d2f5") && !mentions(r.thrown, "Mission::draw"),
+                "drawFade runs before Mission::draw: " + r.thrown);
+    }
+
+    // ---- +0x3c (0x33ff42): Mission::draw 0x33620d over the session's Mission. State 1 draws a fade rectangle
+    // (draw2DRectangle, refused naming Mission::draw over the screen 480x320); state 0 draws only the conditions.
+    {
+        baseline.apply();
+        auto fields = session->host().mission()->fields();
+        fields.state = 1;
+        session->host().mission()->setFields(fields);
+        const auto r = drawOnce(draw);
+        require(mentions(r.thrown, "Mission::draw 0x33620d") && mentions(r.thrown, "rect(0, 0, 480, 320)"),
+                "ScriptManager +0x3c Mission state 1: Mission::draw's rectangle is refused: " + r.thrown);
+        baseline.apply();
+        const auto idle = drawOnce(draw);
+        require(idle.thrown.empty() && !idle.painted(), "Mission state 0 draws nothing: " + idle.thrown);
+    }
+
+    // ---- +0x38 (0x33fefe): != -1 runs +0x30 SetAnim(3, 1) (SetAnim(int) then +0x18 = 1), +0x30 Draw, +0x38 Draw.
+    {
+        baseline.apply();
+        auto &k29 = session->scriptManagerHost();
+        k29.characterAnimation().setAnim(0);
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && k29.unknown48Animation().animation == 3 && k29.unknown48Animation().frameLimit == 1,
+                "+0x38 animation != -1: +0x30 SetAnim(3, 1) (animation 3, +0x18 frameLimit 1): " + r.thrown);
+        baseline.apply();
+        k29.unknown48Animation().frameLimit = 7;
+        const auto idle = drawOnce(draw);
+        require(idle.thrown.empty() && k29.unknown48Animation().animation == -1 &&
+                    k29.unknown48Animation().frameLimit == 7,
+                "+0x38 animation -1: no SetAnim");
+    }
+
+    // ---- +0x48 (0x33ff4c): vt+0x14 isVisible, then vt+0x3c HudElement::draw2d 0x3288a1 over +0x20 cinematics_hud.
+    {
+        baseline.apply();
+        session->scriptManagerHost().skipButton().show();
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && r.painted(), "a visible +0x48 skip button is drawn: " + r.thrown);
+    }
+
+    // ---- +0x40 (0x33ff58): Revive::draw2d 0x338b8d draws only in state 3; its +0x18 Cash::draw2d 0x327be9 draws only
+    // with a Player and the Cash visible (+0xc & 1), which the native draw refuses naming Revive::draw2d.
+    {
+        baseline.apply();
+        auto &k31 = session->missionManagerHost();
+        k31.respawnFromBustedOrDie(false);
+        require(k31.revive() && k31.revive()->state == 2, "Revive::Revive(false) leaves state 2");
+        session->reviveHost().showCash();
+        require(session->reviveHost().cashObject().isVisible() && session->player(),
+                "the Revive Cash is visible and the Player exists");
+        // The +0x40 Revive is the K31 host's own (std::optional storage); the test sets its state word.
+        auto &revive = const_cast<RetailRevive &>(*k31.revive());
+        for (std::int32_t state = -1; state <= 6; ++state) {
+            revive.state = state;
+            const auto r = drawOnce(draw);
+            if (state == 3)
+                require(mentions(r.thrown, "Revive::draw2d 0x338b8d") && mentions(r.thrown, "Cash::draw2d 0x327be9"),
+                        "Revive state 3 reaches Cash::draw2d (Player set, Cash visible): " + r.thrown);
+            else
+                require(r.thrown.empty() && !r.painted(),
+                        "Revive state " + std::to_string(state) + " draws nothing (state != 3): " + r.thrown);
+        }
+        // State 3 with the Cash hidden: Cash::draw2d returns at its +0xc & 1 test; the +4 / +8 AnimObjects are drawn.
+        // A fresh Revive (its new Cash's +0xc is 0: hidden) and Revive::update 0x338c41's own 2 -> 3 step
+        // (SetAnim(12) / SetAnim(13) on +4 / +8).
+        k31.respawnFromBustedOrDie(false);
+        require(!session->reviveHost().cashObject().isVisible(), "Revive::Revive's Cash starts hidden");
+        k31.updateRevive(0);
+        require(k31.revive() && k31.revive()->state == 3, "Revive::update moves state 2 to 3");
+        const auto r = drawOnce(draw);
+        require(r.thrown.empty() && r.painted(),
+                "Revive state 3 with the Cash hidden: +4 Draw paints, Cash::draw2d draws nothing: " + r.thrown);
+        const_cast<RetailRevive &>(*k31.revive()).state = 2;
+        const auto gated = drawOnce(draw);
+        require(gated.thrown.empty() && !gated.painted(), "Revive state 2: +4 Draw is not reached");
+    }
+    std::cout << "OG-365: production RetailWorldScriptManagerDraw gates match the original\n";
 }
 
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    // OG-341: the uncaught-exception report and the save-directory removal on every exit path.
+    session_test::installTestCleanup();
     try {
         testDraw();
         testAvailable();
         testPaintRefusals();
+        if (argc >= 3 && std::string(argv[1]) == "--assets")
+            retail(argv[2]);
     } catch (const std::exception &e) {
         std::cerr << "FAIL: " << e.what() << "\n";
         return 1;

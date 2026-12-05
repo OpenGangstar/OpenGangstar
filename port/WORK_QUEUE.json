@@ -9764,8 +9764,8 @@
     {
       "id": "OG-362",
       "title": "Character::openVehicleDoorFromInside and Character::goToVehicle (after OG-349/OG-350)",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-350. Worker done: openVehicleDoorFromInside 0x2f4fa1 (no caller in original) + goToVehicle 0x2f2ed9 (Player only; NPC uses 0x2fe169) on RetailCharacterVehicleApproach (K35); OG-276 duplicate in world_host_script_npcs removed. 96-case oracle."
+      "status": "REVIEWED",
+      "notes": "From OG-350. Worker done: openVehicleDoorFromInside 0x2f4fa1 (no caller in original) + goToVehicle 0x2f2ed9 (Player only; NPC uses 0x2fe169) on RetailCharacterVehicleApproach (K35); OG-276 duplicate in world_host_script_npcs removed. 96-case oracle. Review ACCEPT (418255a base; patch unchanged). openVehicleDoorFromInside confirmed callerless; NPC::goToVehicle 0x2fe169 already ported at retail_npc.cpp:628."
     },
     {
       "id": "OG-363",
@@ -9782,8 +9782,8 @@
     {
       "id": "OG-365",
       "title": "Tests for production RetailWorldScriptManagerDraw (retail_script_manager_draw.cpp:100-284): Revive state gate, Mission routing, -999 fade fallback, setFadeIntensity, clip refusal",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-354 review. Worker done: tests only (no prod bug), new ctest retail_script_manager_draw_assets in CMakeLists (shared.patch), 20/20 mutations caught."
+      "status": "DONE",
+      "notes": "From OG-354 review. Worker done: tests only (no prod bug), new ctest retail_script_manager_draw_assets in CMakeLists (shared.patch), 20/20 mutations caught. Review ACCEPT-WITH-FIXES (drawAll rig owner after OG-358, real initWin32 ortho, real Revive/Cash owners). F4 open: Cash::draw2d GetPlayer()==NULL gate untested (mutation R8)."
     },
     {
       "id": "OG-366",
@@ -9800,7 +9800,7 @@
     {
       "id": "OG-368",
       "title": "Player Character vehicle transitions: a Player RetailCharacterVehicleTransition (~60 rows) so world_host_player_context.cpp:334-342 and the Player getOutOfVehicle in world_host_script_npcs.cpp run the OG-350 bodies",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-350 review and OG-362. After OG-362 lands."
     },
     {

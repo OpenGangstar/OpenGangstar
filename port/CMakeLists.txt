@@ -2585,4 +2585,9 @@ if(BUILD_TESTING)
         target_compile_options(retail_script_manager_draw_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_script_manager_draw COMMAND retail_script_manager_draw_test)
+    # OG-365: the production RetailWorldScriptManagerDraw over the retail world session.
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_script_manager_draw_assets
+                 COMMAND retail_script_manager_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()

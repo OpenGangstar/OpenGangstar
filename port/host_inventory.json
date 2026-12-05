@@ -110251,6 +110251,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -110312,6 +110313,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -110370,6 +110372,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -110452,6 +110455,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -110506,6 +110510,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -110563,6 +110568,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -110624,6 +110630,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -110678,6 +110685,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -110732,6 +110740,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -110786,6 +110795,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -110870,6 +110880,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -110947,6 +110958,7 @@
     ],
     "real": [
      "tests/retail_combat.cpp:EffectsFake",
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -111018,6 +111030,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -111074,6 +111087,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
      "tests/world_session.cpp:RigExplosionHost",
@@ -111130,6 +111144,7 @@
    ],
    "test_implementations": {
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/retail_world_load.cpp:ExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
@@ -111199,6 +111214,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -111255,6 +111271,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -111332,6 +111349,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -111388,6 +111406,7 @@
      "tests/retail_world_load.cpp:ExplosionHost"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:RigExplosionHost",
      "tests/world_host_explosion.cpp:Recorder",
      "tests/world_host_npc.cpp:RigExplosionHost",
      "tests/world_host_rocket.cpp:Explosion",
@@ -126446,6 +126465,7 @@
      "tests/retail_world_load.cpp:HudControls"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:StrictHudControls",
      "tests/world_host_npc.cpp:StrictHudControls",
      "tests/world_host_player.cpp:StrictHudControls",
      "tests/world_host_side_mission_session.cpp:StrictHudControls",
@@ -126517,6 +126537,7 @@
      "tests/retail_world_load.cpp:HudControls"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:StrictHudControls",
      "tests/world_host_npc.cpp:StrictHudControls",
      "tests/world_host_player.cpp:StrictHudControls",
      "tests/world_host_side_mission_session.cpp:StrictHudControls",
@@ -126587,6 +126608,7 @@
      "tests/retail_world_load.cpp:HudControls"
     ],
     "real": [
+     "tests/retail_script_manager_draw.cpp:StrictHudControls",
      "tests/world_host_npc.cpp:StrictHudControls",
      "tests/world_host_player.cpp:StrictHudControls",
      "tests/world_host_side_mission_session.cpp:StrictHudControls",
@@ -140902,6 +140924,7 @@
    ],
    "test_implementations": {
     "real": [
+     "tests/retail_script_manager_draw.cpp:StrictPlayerRespawn",
      "tests/world_host_npc.cpp:StrictPlayerRespawn",
      "tests/world_host_player.cpp:StrictPlayerRespawn",
      "tests/world_host_save.cpp:Respawn",
@@ -145462,6 +145485,7 @@
    ],
    "test_implementations": {
     "real": [
+     "tests/retail_script_manager_draw.cpp:SessionVehicleSceneFiltering",
      "tests/world_host_npc.cpp:StrictVehicleSceneFiltering",
      "tests/world_host_player.cpp:StrictVehicleSceneFiltering",
      "tests/world_host_side_mission_session.cpp:StrictVehicleSceneFiltering",
