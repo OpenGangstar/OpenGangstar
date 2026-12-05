@@ -1,0 +1,90 @@
+#pragma once
+
+// OG-361: IVideoDriver::draw2DRectangle(SColor color, const rect<s32> &pos, const rect<s32> *clip) (vt+0xc8) and the
+// driver's 2D state the overlays of Application::_Draw 0x2d4fe1 draw under, on the native paint path.
+//
+// The game's video driver is irr::video::COpenGLESDriver (vtable 0x4a5268); its vt+0xc8 is
+// CCommonGLDriver::draw2DRectangle(SColor, rect, clip) 0x2c47c9, which overrides CNullDriver's 0x2bf6f1 (that one
+// forwards to the four-colour vt+0xcc overload and is not reached on this driver). Evidence:
+// llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so (SHA256 b322b642...4386ea8a) and the Unicorn oracle
+// port/build/reviews/OG-361/og361_oracle.py (tests/retail_video_rect_original.inc). The body, in order:
+//   set2DTexture(NULL, false)                 vt+0x4c (0x2c47f8): the 2D material's texture is NULL, its alpha-channel
+//                                             flag (+0x28 bit 12) clear
+//   set2DUseVertexAlpha(alpha != 0xff)        vt+0x50 (0x2c47fe..0x2c480c: (alpha ^ 0xff) != 0); with the alpha
+//                                             channel off, material type 0x1a (2D_ALPHA) when set, 0 (SOLID) when not
+//   colors[4] = the SColor's four bytes       0x2c480e..0x2c4840, each corner the same byte for byte
+//   draw2DRectangle(pos, rect(0, 0, 0, 0), colors, clip)  vt+0xd8 = 0x2c77c5, whose NULL-texture branch
+//                                             (0x2c78c0..0x2c790e) intersects pos with a non-NULL clip
+//                                             (rect::clipAgainst: LR = min, UL = max, then UL.y = min(UL.y, LR.y) and
+//                                             UL.x = min(UL.x, LR.x)) and always calls drawQuads 0x2c5b3c with uv 0
+// drawQuads' vertices (retailDriver2DQuad's order) are rasterised by retailDriver2DDrawQuad (retail_sprite_globals.h),
+// the one 2D quad rasteriser, under the driver's current world matrix (setTransform(ETS_WORLD) persists: beginScene2D
+// 0x2c9400 resets it to the identity and every ASprite::PaintModule 0x349e15 sets it to s_global_transform).
+
+#include "retail_hud.h"
+#include "retail_sprite.h"
+#include "retail_sprite_globals.h"
+#include "texture.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+
+// The drawQuads 0x2c5b3c call of draw2DRectangle(SColor, rect, clip) 0x2c47c9: the destination after the clip and
+// the 2D material it is drawn with.
+struct RetailDriverColorRectangle {
+    std::array<std::int32_t, 4> dest{}; // rect<s32> (UL.x, UL.y, LR.x, LR.y)
+    std::uint32_t color = 0;            // the SColor, copied byte for byte into the four corners
+    bool vertexAlpha = false;           // set2DUseVertexAlpha's argument: material 0x1a (blend) else 0 (SOLID)
+};
+bool operator==(const RetailDriverColorRectangle &, const RetailDriverColorRectangle &);
+
+// 0x2c47c9 -> 0x2c77c5's NULL-texture branch over pos and clip (nullptr is NULL).
+RetailDriverColorRectangle retailDriverColorRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
+                                                      const std::array<std::int32_t, 4> *clip);
+// drawQuads 0x2c5b3c's four vertices for it: 0 (x2, y2), 1 (x2, y1), 2 (x1, y2), 3 (x1, y1), uv 0, the colour.
+std::array<RetailDriver2DVertex, 4> retailDriverColorRectangleQuad(const RetailDriverColorRectangle &);
+
+// The IVideoDriver 2D state between Application::_Draw's beginScene2D (vt+0x28) and endScene2D (vt+0x2c): the screen
+// it draws into, the world matrix (setTransform(ETS_WORLD) vt+0x3c) and the ortho orientation (+0x4bc). Every 2D draw
+// of the native overlays goes through one instance (vulkan.cpp ApplicationWorld): the HUD drawables, the GS* states'
+// draw2d (RetailApplicationGSMenus) and ScriptManager::draw (RetailWorldScriptManagerDraw). A draw outside
+// beginScene2D / endScene2D throws std::logic_error naming its caller.
+class RetailVideoDriver2D {
+  public:
+    explicit RetailVideoDriver2D(const std::optional<std::int32_t> &orthoOrientation) : ortho(orthoOrientation) {}
+    RetailVideoDriver2D(const RetailVideoDriver2D &) = delete;
+    RetailVideoDriver2D &operator=(const RetailVideoDriver2D &) = delete;
+
+    // beginScene2D 0x2c9400: the view, world and texture matrices are the identity; the draws go into `frame`.
+    void beginScene2D(Image &frame);
+    // endScene2D: no further 2D draw until the next beginScene2D.
+    void endScene2D() { target = nullptr; }
+    bool inScene2D() const { return target != nullptr; }
+
+    // setTransform(ETS_WORLD, matrix) (vt+0x3c).
+    void setWorldTransform(const std::array<float, 16> &matrix) { world = matrix; }
+    const std::array<float, 16> &worldTransform() const { return world; }
+
+    // draw2DImage(texture, dest, source, clip, colors, true) 0x2c5a91 (vt+0xc4) under the current world matrix.
+    void draw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
+                     const std::optional<std::array<std::uint32_t, 4>> &colors, const char *caller);
+    // draw2DRectangle(SColor color, pos, clip) 0x2c47c9 (vt+0xc8) under the current world matrix. Throws for a pos
+    // that is inverted after the clip (the 2D material's face culling over a reversed quad is not ported).
+    void draw2DRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
+                         const std::array<std::int32_t, 4> *clip, const char *caller);
+
+    // One RetailHudCommand over `sprite` and its texture `atlas`, as the original issues it:
+    //   paintFrame           ASprite::PaintFrame 0x34a0f1: per PaintModule 0x349e15, setTransform(ETS_WORLD,
+    //                        s_global_transform) then draw2DImage(..., s_global_color, true)
+    //   resetWorldTransform  setTransform(ETS_WORLD, identity) (Ammo::draw2d, Cash::draw2d 0x327be9)
+    //   drawRectangle        draw2DRectangle(color[0], rectangle, NULL) (Background::draw2d 0x327568)
+    // Any other command, or an ASprite clip rectangle other than the constructor's, throws naming `caller`.
+    void execute(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command, const char *caller);
+
+  private:
+    Image &screen(const char *caller);
+    const std::optional<std::int32_t> &ortho;
+    Image *target = nullptr;
+    std::array<float, 16> world = RetailSpriteGlobals::identity;
+};

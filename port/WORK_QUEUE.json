@@ -9758,7 +9758,7 @@
     {
       "id": "OG-361",
       "title": "IVideoDriver draw2DRectangle (vt+0xc8) rasteriser: unblocks ScriptManager::drawFade 0x33d2f5, Mission::draw rectangles, GS* menus; plus tinted PaintFrame and Cash::draw2d 0x327be9",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path). Worker done: CCommonGLDriver::draw2DRectangle 0x2c47c9 -> textured 0x2c77c5 via RetailVideoDriver2D (retail_video_rect.*); OG-337 rasteriser generalised to shared quad core; drawFade 0x33d2f5, Mission rects, GS* fades, tinted PaintFrame, Cash::draw2d no longer throw. retailPaintSpriteCommand refusals kept until OG-365 lands. Review ACCEPT on 418255a+OG-358. Needs rebase onto bf51771: OG-365 test (landed a294ab7) uses old Owners{...,ortho}/draw(frame) and asserts drawFade/Mission rect refusals that now draw. Follow-up: inverted rect (culling/winding) unported, unreachable. Rebased onto bf51771 (OG-361-rebased.patch): folds OG-364 routing-final (retail_hud Gauge::setPercentage), removes retailPaintSpriteCommand, OG-365 assets test now checks drawn fade/Mission pixels. 263/263."
     },
     {
@@ -9777,7 +9777,7 @@
       "id": "OG-364",
       "title": "Consolidate libgcc __aeabi_f2iz model (saturating, NaN->0) copied in ~5 port sources into one shared helper",
       "status": "DONE",
-      "notes": "From OG-347 review. Worker done: retail_libgcc.h (retailF2iz PLT 0x1c44cc / retailF2uiz 0x401034), 6 copies removed, plain-cast bugs fixed (controls, npc_combat_binding distance, hud Gauge), 34-row oracle. 3 throwing sites kept separate pending review. Review ACCEPT-WITH-FIXES: 3 throwing sites now saturate (original total); OG-358 retailFixunssfsi folded; constexpr + static_assert rows. routing-final.patch (retail_hud Gauge::setPercentage) waits for OG-361. routing-final.patch (retail_hud Gauge::setPercentage) still pending OG-361."
+      "notes": "From OG-347 review. Worker done: retail_libgcc.h (retailF2iz PLT 0x1c44cc / retailF2uiz 0x401034), 6 copies removed, plain-cast bugs fixed (controls, npc_combat_binding distance, hud Gauge), 34-row oracle. 3 throwing sites kept separate pending review. Review ACCEPT-WITH-FIXES: 3 throwing sites now saturate (original total); OG-358 retailFixunssfsi folded; constexpr + static_assert rows. routing-final.patch (retail_hud Gauge::setPercentage) waits for OG-361. routing-final.patch (retail_hud Gauge::setPercentage) still pending OG-361. routing-final landed with OG-361."
     },
     {
       "id": "OG-365",
@@ -9818,8 +9818,8 @@
     {
       "id": "OG-371",
       "title": "libgcc follow-ups: retail_gs_failure.cpp d2iz duplicate of retailD2iz; CityParticleKey times converted unsigned but original signed (f2iz)",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-364 review. retail_animation integerCursor throw is documented deliberate (ROOT_MOTION.md) - leave."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-364 review. retail_animation integerCursor throw is documented deliberate (ROOT_MOTION.md) - leave. Worker done: retailD2iz (__aeabi_d2iz PLT 0x1c4844, __fixdfsi) moved to retail_libgcc.h; gs_failure/gs_menus copies removed; menu/Reward/SoundManager raw casts or throws now d2iz. CityParticleKey: original compares signed + i2f (not f2iz); timeMs int32, loader accepts >INT32_MAX words."
     },
     {
       "id": "OG-372",
@@ -9832,6 +9832,12 @@
       "title": "Port city subtree scene node kinds (CEmptySceneNode children, light OnAnimate/OnRegister, camera node OnAnimate/OnRegister incl. frustum recalc, sky box, sun glow) so the root walk passes GS3DStuff::load step 3",
       "status": "AVAILABLE",
       "notes": "From OG-366. After OG-366 lands. Pairs with OG-369 (stored frustum at camera OnRegisterSceneNode)."
+    },
+    {
+      "id": "OG-374",
+      "title": "libgcc sweep: audit the remaining __aeabi_d2iz call sites (117 in original) for port divergence; CityDiffuseColorKey signed key times; particle loader rejects equal adjacent key times (original accepts)",
+      "status": "AVAILABLE",
+      "notes": "From OG-371. After OG-371 lands."
     }
   ],
   "orchestrator_resources": [

@@ -1,5 +1,6 @@
 #include "retail_hud.h"
 #include "retail_minimap.h"
+#include "retail_libgcc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -363,7 +364,7 @@ void RetailHudBar::setPercentage(float percentage)
     const float width = static_cast<float>(fillWidth);
     const float filled = width * percentage;
     const float remaining = width - filled;
-    fillRight = static_cast<int32_t>(remaining);
+    fillRight = retailF2iz(remaining); // __aeabi_f2iz 0x327fac: NaN -> 0, out of range saturates
 }
 
 // ---------------------------------------------------------------- OG-242 SpyGauge

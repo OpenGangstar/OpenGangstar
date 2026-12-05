@@ -62,6 +62,7 @@ class RetailCameraManager; // retail_camera.h
 class RetailMenuHost;
 class RetailMenuManager;
 class RetailWorldHud; // world_host_hud.h
+class RetailVideoDriver2D; // retail_video_rect.h
 class RetailWorldScriptManagerInstance;
 class TouchScreenBase;
 struct RetailVideoDriverState; // world_host_boundary.h
@@ -120,6 +121,11 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     // The three are bound together; three nullptr unbind. Unbound, those rows throw std::logic_error naming the
     // callee; a partial binding throws std::invalid_argument.
     void bindWorldOwners(RetailWorldHud *hud, RetailAudio *audio, RetailCameraManager *camera);
+    // OG-361: Application +0x24's video driver as the GS* states' draw2d reaches it (device vt+0x18 getVideoDriver,
+    // then draw2DRectangle vt+0xc8): the 2D state of Application::_Draw's overlays, which vulkan.cpp's ApplicationWorld
+    // owns while the OG-284 switch exists; nullptr unbinds. Unbound, bindVideoDriver / drawRectangle throw
+    // std::logic_error; drawRectangle outside the driver's beginScene2D / endScene2D throws too.
+    void bindVideoDriver2D(RetailVideoDriver2D *driver) { videoDriver2D = driver; }
 
     RetailGSMenuStatics &statics() override;
     void clearTouchScreen() override;
@@ -170,6 +176,7 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     RetailWorldHud *hudManager = nullptr;         // CHudManager (Application +0x4c)
     RetailAudio *soundManager = nullptr;          // SoundManager::getInstance
     RetailCameraManager *cameraManager = nullptr; // CameraManager::getInstance 0x332539
+    RetailVideoDriver2D *videoDriver2D = nullptr; // Application +0x24 device vt+0x18 (bindVideoDriver2D)
 };
 
 class RetailApplication {

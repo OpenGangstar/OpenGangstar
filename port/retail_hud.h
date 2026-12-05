@@ -664,6 +664,9 @@ public:
     // OG-141: the TouchScreenBase / EventManager / SoundManager the touch components call (every VirtualButton,
     // ToggleButton +0x68 and Radio +0x6c). nullptr unbinds; a call reaching an unbound input throws.
     void bindInput(RetailHudInput* input);
+    // OG-361: the bound input (nullptr when unbound): StringManager::formatAmount for a Cash drawn outside CHudManager
+    // (Revive +0x18's Cash::draw2d 0x327be9 in ScriptManager::draw).
+    RetailHudInput* inputBinding() const { return input; }
     // OG-141b: the CHudManager +0xb4 Reward object (RetailWorldRewardHost in production). nullptr unbinds: the
     // Reward slot then stays an `external` draw command and RetailHud::update does not run Reward::update (the
     // Reward state lives outside RetailHud).

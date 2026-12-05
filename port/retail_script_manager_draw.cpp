@@ -77,26 +77,6 @@ std::int32_t retailGetAvailableMissionScripts(const RetailScriptVm &vm, const Re
     return retailAvailableMissionScriptLoop(scripts, output);
 }
 
-// ---------------------------------------------------------------- PaintFrame rasterisation
-void retailPaintSpriteCommand(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command,
-                              const std::optional<std::int32_t> &orthoOrientation, Image &frame, const char *caller)
-{
-    if (command.op != RetailHudCommand::Op::paintFrame)
-        throw std::logic_error(std::string(caller) + ": a draw other than ASprite::PaintFrame 0x34a0f1 (Map::draw "
-                                                     "0x328c49 / Background::draw2d 0x327568 / setTransform) is not "
-                                                     "rasterised.");
-    if (command.tinted)
-        throw std::logic_error("ASprite::PaintModule 0x349e15: draw2DImage with ASprite::s_global_color set is "
-                               "not rasterised.");
-    if (command.clip != std::array<std::int32_t, 4>{0, 0, -1, -1})
-        throw std::logic_error("ASprite::PaintModule 0x349e15: an ASprite clip rectangle other than the "
-                               "constructor's is not rasterised.");
-    for (const auto &image :
-         retailSpritePaintFrameImages(sprite, command.frame, command.x, command.y, command.flags, false))
-        retailDriverDraw2DImage(atlas, image, command.transformed ? command.transform : RetailSpriteGlobals::identity,
-                                orthoOrientation, frame);
-}
-
 // ---------------------------------------------------------------- RetailWorldScriptManagerDraw
 RetailWorldScriptManagerDraw::RetailWorldScriptManagerDraw(Owners owners) : o(std::move(owners))
 {
@@ -111,23 +91,18 @@ RetailWorldScriptManagerDraw::RetailWorldScriptManagerDraw(Owners owners) : o(st
 
 RetailWorldScriptManagerDraw::~RetailWorldScriptManagerDraw() = default;
 
-void RetailWorldScriptManagerDraw::draw(Image &frame)
+void RetailWorldScriptManagerDraw::draw()
 {
-    struct Target {
-        Image *&slot;
-        ~Target() { slot = nullptr; }
-    } scope{target};
-    target = &frame;
+    if (!o.driver2D.inScene2D())
+        throw std::logic_error("ScriptManager::draw 0x33fe71 outside Application::_Draw 0x2d4fe1's beginScene2D.");
     retailScriptManagerDraw(*this);
 }
 
 void RetailWorldScriptManagerDraw::paint(const RetailSprite &sprite, const Image &atlas,
                                          const RetailHudDrawList &commands, const char *caller)
 {
-    if (!target)
-        throw std::logic_error(std::string(caller) + " outside RetailWorldScriptManagerDraw::draw.");
     for (const auto &command : commands)
-        retailPaintSpriteCommand(sprite, atlas, command, o.orthoOrientation, *target, caller);
+        o.driver2D.execute(sprite, atlas, command, caller);
 }
 
 bool RetailWorldScriptManagerDraw::paused() { return o.session.host().scriptManagerInstance().isPaused(); }
@@ -203,9 +178,11 @@ void RetailWorldScriptManagerDraw::setFadeIntensity(std::int32_t value)
 
 void RetailWorldScriptManagerDraw::drawFade()
 {
-    throw std::logic_error("ScriptManager::drawFade 0x33d2f5: IVideoDriver vt+0xc8 draw2DRectangle(SColor(" +
-                           std::to_string(fadeIntensity() & 0xff) +
-                           ", 0, 0, 0), rect(0, 0, w, h), NULL) has no Vulkan renderer path.");
+    // ScriptManager::drawFade 0x33d2f5: GetScreenDimensions(w, h) (0x33d312), SColor bytes {0, 0, 0, ldrb
+    // s_fadeIntensity} (0x33d322..0x33d330), rect(0, 0, w, h), clip NULL (r3 = 0), driver vt+0xc8 (0x33d340).
+    const auto size = o.screenDimensions();
+    const auto alpha = static_cast<std::uint32_t>(fadeIntensity()) & 0xffu;
+    o.driver2D.draw2DRectangle(alpha << 24, {0, 0, size[0], size[1]}, nullptr, "ScriptManager::drawFade 0x33d2f5");
 }
 
 std::int32_t RetailWorldScriptManagerDraw::vehicleNameAnimation()
@@ -228,11 +205,12 @@ void RetailWorldScriptManagerDraw::drawMission()
     k30.beginConditionDraw();
     o.session.host().mission()->draw(k30);
     for (const auto &draw : k30.takeDraws()) {
-        if (draw.op == RetailMissionOverlayDraw::Op::rectangle)
-            throw std::logic_error("Mission::draw 0x33620d: IVideoDriver vt+0xc8 draw2DRectangle(SColor(" +
-                                   std::to_string(draw.alpha) + ", 0, 0, 0), rect(0, 0, " +
-                                   std::to_string(draw.width) + ", " + std::to_string(draw.height) +
-                                   "), NULL) has no Vulkan renderer path.");
+        if (draw.op == RetailMissionOverlayDraw::Op::rectangle) {
+            // IVideoDriver::draw2DRectangle(SColor(alpha, 0, 0, 0), rect(0, 0, width, height), 0) (vt+0xc8).
+            o.driver2D.draw2DRectangle(static_cast<std::uint32_t>(draw.alpha) << 24, {0, 0, draw.width, draw.height},
+                                       nullptr, "Mission::draw 0x33620d");
+            continue;
+        }
         if (draw.commands.empty())
             continue;
         const auto *sprite = k30.introSprite();
@@ -276,9 +254,9 @@ void RetailWorldScriptManagerDraw::drawRevive()
     commands.clear();
     revive.animationObject(RetailReviveHost::cashRemaining).draw(o.hudSprite, commands); // +8 Draw
     paint(o.hudSprite, o.hudAtlas, commands, "AnimObject::Draw 0x34950d (Revive +8)");
-    // +0x18 vt+0x3c Cash::draw2d 0x327be9: nothing without a Player or while hidden.
-    const auto &cash = revive.cashObject();
-    if (o.session.player() && cash.isVisible())
-        throw std::logic_error("Revive::draw2d 0x338b8d: Cash::draw2d 0x327be9 (setTransform(ETS_WORLD, identity) and "
-                               "the StringManager::formatAmount digits) is not rasterised.");
+    // +0x18 vt+0x3c Cash::draw2d 0x327be9: nothing without a Player or while hidden; else setTransform(ETS_WORLD,
+    // identity) and the symbol / StringManager::formatAmount digit paints over huds.bsprite.
+    commands.clear();
+    revive.cashObject().draw2d(o.hudSprite, o.session.player() != nullptr, o.hud.inputBinding(), commands);
+    paint(o.hudSprite, o.hudAtlas, commands, "Cash::draw2d 0x327be9 (Revive +0x18)");
 }

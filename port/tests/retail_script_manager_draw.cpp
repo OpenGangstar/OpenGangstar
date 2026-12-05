@@ -28,6 +28,7 @@
 #include "retail_sprite.h"
 #include "retail_sprite_globals.h"
 #include "retail_text.h"
+#include "retail_video_rect.h"
 #include "win32_touch.h"
 #include "world_host_ai.h"
 #include "world_host_mission.h"
@@ -40,6 +41,7 @@
 #include "session_test_support.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -255,44 +257,56 @@ void testAvailable()
 
 void testPaintRefusals()
 {
+    // OG-361: every HUD / ScriptManager command goes through RetailVideoDriver2D::execute (retail_video_rect.h);
+    // tinted paints (s_global_color), setTransform(ETS_WORLD, identity) and draw2DRectangle are drawn there
+    // (tests/retail_video_rect.cpp). Its remaining refusals name the caller.
     RetailSprite sprite;
     Image atlas, frame;
+    frame.width = 4;
+    frame.height = 4;
+    frame.bgra.assign(16, 0u);
     const std::optional<std::int32_t> ortho = 0;
+    RetailVideoDriver2D driver(ortho);
     RetailHudCommand command;
-    command.op = RetailHudCommand::Op::resetWorldTransform;
-    bool threw = false;
-    try {
-        retailPaintSpriteCommand(sprite, atlas, command, ortho, frame, "test caller");
-    } catch (const std::logic_error &e) {
-        threw = std::string(e.what()).find("test caller") != std::string::npos;
-    }
-    require(threw, "a setTransform command is refused naming the caller");
-    command.op = RetailHudCommand::Op::paintFrame;
-    command.tinted = true;
-    threw = false;
-    try {
-        retailPaintSpriteCommand(sprite, atlas, command, ortho, frame, "test caller");
-    } catch (const std::logic_error &e) {
-        threw = std::string(e.what()).find("s_global_color") != std::string::npos;
-    }
-    require(threw, "a tinted paint is refused");
-    // OG-365: ASprite::ASprite 0x349ac1 stores the clip words +0x24 / +0x28 = 0 and +0x2c / +0x30 = -1; a paint under
-    // any other clip is refused (each word on its own), naming ASprite::PaintModule 0x349e15.
-    command.tinted = false;
-    for (std::size_t word = 0; word < 4; ++word) {
-        command.clip = {0, 0, -1, -1};
-        command.clip[word] = word < 2 ? 1 : 0;
-        threw = false;
+    const auto refusal = [&](const RetailHudCommand &c) {
         try {
-            retailPaintSpriteCommand(sprite, atlas, command, ortho, frame, "test caller");
+            driver.execute(sprite, atlas, c, "test caller");
         } catch (const std::logic_error &e) {
-            const std::string what = e.what();
-            threw = what.find("ASprite::PaintModule 0x349e15") != std::string::npos &&
-                    what.find("clip rectangle") != std::string::npos;
+            return std::string(e.what());
         }
-        require(threw, "a paint under a clip other than ASprite::ASprite's {0, 0, -1, -1} is refused (word " +
-                           std::to_string(word) + ")");
+        return std::string();
+    };
+    // Outside Application::_Draw's beginScene2D / endScene2D every draw refuses, naming the caller.
+    command.op = RetailHudCommand::Op::resetWorldTransform;
+    require(refusal(command).find("test caller") != std::string::npos &&
+                refusal(command).find("beginScene2D") != std::string::npos,
+            "a draw outside beginScene2D is refused naming the caller");
+    driver.beginScene2D(frame);
+    require(refusal(command).empty(), "setTransform(ETS_WORLD, identity) is executed inside beginScene2D");
+    // Map::draw 0x328c49's ops and external drawables are not rasterised.
+    for (const auto op : {RetailHudCommand::Op::external, RetailHudCommand::Op::setTextureTransform,
+                          RetailHudCommand::Op::drawMapImage}) {
+        command.op = op;
+        require(refusal(command).find("test caller") != std::string::npos, "a Map::draw / external op is refused");
     }
+    // OG-365: ASprite::ASprite 0x349ac1 stores the clip words +0x24 / +0x28 = 0 and +0x2c / +0x30 = -1; a paint under
+    // any other clip is refused (each word on its own, tinted or not), naming ASprite::PaintModule 0x349e15.
+    command.op = RetailHudCommand::Op::paintFrame;
+    for (const bool tinted : {false, true}) {
+        command.tinted = tinted;
+        for (std::size_t word = 0; word < 4; ++word) {
+            command.clip = {0, 0, -1, -1};
+            command.clip[word] = word < 2 ? 1 : 0;
+            const auto what = refusal(command);
+            require(what.find("ASprite::PaintModule 0x349e15") != std::string::npos &&
+                        what.find("clip rectangle") != std::string::npos &&
+                        what.find("test caller") != std::string::npos,
+                    "a paint under a clip other than ASprite::ASprite's {0, 0, -1, -1} is refused (word " +
+                        std::to_string(word) + (tinted ? ", tinted)" : ")"));
+        }
+    }
+    driver.endScene2D();
+    require(frame.bgra == std::vector<std::uint32_t>(16, 0u), "the refused commands drew nothing");
 }
 
 // ------------------------------------------------------------------ OG-365: the production draw (--assets)
@@ -490,23 +504,45 @@ struct Application {
 struct DrawResult {
     std::string thrown;
     Image frame;
-    bool painted() const {
-        return std::any_of(frame.bgra.begin(), frame.bgra.end(), [](std::uint32_t p) { return p != 0; });
+    bool painted(std::uint32_t fill = 0u) const {
+        return std::any_of(frame.bgra.begin(), frame.bgra.end(), [fill](std::uint32_t p) { return p != fill; });
+    }
+    bool uniform(std::uint32_t pixel) const {
+        return std::all_of(frame.bgra.begin(), frame.bgra.end(), [pixel](std::uint32_t p) { return p == pixel; });
     }
 };
-DrawResult drawOnce(RetailWorldScriptManagerDraw &draw) {
+DrawResult drawOnce(RetailWorldScriptManagerDraw &draw, RetailVideoDriver2D &driver2D, std::uint32_t fill = 0u) {
     DrawResult r;
     r.frame.width = 480;
     r.frame.height = 320;
-    r.frame.bgra.assign(480u * 320u, 0u);
+    r.frame.bgra.assign(480u * 320u, fill);
+    // OG-361: ScriptManager::draw runs inside Application::_Draw's beginScene2D (vt+0x28) / endScene2D (vt+0x2c).
+    driver2D.beginScene2D(r.frame);
     try {
-        draw.draw(r.frame);
+        draw.draw();
     } catch (const std::exception &e) {
         r.thrown = e.what();
         if (r.thrown.empty())
             r.thrown = "(empty exception text)";
     }
+    driver2D.endScene2D();
     return r;
+}
+// The pixel CCommonGLDriver::draw2DRectangle 0x2c47c9 leaves for SColor(alpha, 0, 0, 0) over `pixel`: material 0x1a
+// (SRC_ALPHA / ONE_MINUS_SRC_ALPHA on all four channels) unless alpha is 0xff (SOLID: the black replaces the pixel).
+std::uint32_t blackOver(std::uint32_t pixel, std::uint32_t alpha) {
+    if (alpha == 0xffu)
+        return 0xff000000u;
+    const double a = double(alpha) / 255.0;
+    std::uint32_t out = 0;
+    for (unsigned channel = 0; channel < 4; ++channel) {
+        const double destination = double((pixel >> (8 * channel)) & 255u) / 255.0;
+        const double fragment = channel == 3 ? a : 0.0;
+        const auto byte = static_cast<std::uint32_t>(
+            std::clamp(std::lround((fragment * a + destination * (1.0 - a)) * 255.0), 0L, 255L));
+        out |= byte << (8 * channel);
+    }
+    return out;
 }
 bool mentions(const std::string &text, const std::string &needle) { return text.find(needle) != std::string::npos; }
 
@@ -549,9 +585,12 @@ void retail(const std::filesystem::path &directory) {
     app->hosts.bind(*session);
     app->session = session;
     const Image hudAtlas = loadRetailSpriteAtlas(app->files, "./huds.bsprite", app->hudSprites, true);
+    // OG-361: the IVideoDriver 2D state of Application::_Draw's overlays (vulkan.cpp ApplicationWorld's) over the
+    // driver's +0x4bc, and CHudManager (Cash::draw2d's bound RetailHudInput).
+    RetailVideoDriver2D driver2D{app->driver.orientation.ortho};
     RetailWorldScriptManagerDraw draw(RetailWorldScriptManagerDraw::Owners{
         *session, app->files, 480, app->hudSprites, hudAtlas, [] { return std::array<std::int32_t, 2>{480, 320}; },
-        app->driver.orientation.ortho});
+        driver2D, app->hud});
     Baseline baseline{*session};
     // The driver's +0x4bc ortho orientation: Application::InitWin32 0x2d588c / 0x2d5890 SetOrientation(GetOrientation())
     // (SetCurrentOrientation(0): setOrthoOrientation 0x2c460d stores 0), which the application runs at start-up and
@@ -563,7 +602,7 @@ void retail(const std::filesystem::path &directory) {
     require(!session->host().scripts() && !session->host().mission(), "a fresh session has no Script VM / Mission");
     baseline.apply();
     {
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D);
         require(r.thrown.empty() && !r.painted(),
                 "ScriptManager::draw before loadScript: s_fadeIntensity is the .data -999 (0x4b5978), so no fade "
                 "(no drawFade refusal), no Mission, no Revive; nothing drawn: " + r.thrown);
@@ -576,7 +615,7 @@ void retail(const std::filesystem::path &directory) {
             baseline.apply();
             bars.setAnim(0);
             session->host().setCinematicState(state);
-            const auto r = drawOnce(draw);
+            const auto r = drawOnce(draw, driver2D);
             const bool cinematic = state >= 1 && state <= 6;
             require(r.thrown.empty() && r.painted() == cinematic,
                     "ScriptManager::draw: +0x10 = " + std::to_string(state) +
@@ -608,7 +647,7 @@ void retail(const std::filesystem::path &directory) {
 
     baseline.apply();
     {
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D);
         require(r.thrown.empty() && !r.painted() && vmFade(*session) == -999,
                 "ScriptManager::draw on the loaded baseline draws nothing: " + r.thrown);
     }
@@ -625,18 +664,20 @@ void retail(const std::filesystem::path &directory) {
         auto fields = session->host().mission()->fields();
         fields.state = 1;
         session->host().mission()->setFields(fields);
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D);
         require(r.thrown.empty() && !r.painted() && vmFade(*session) == 300,
                 "ScriptManager::draw while paused (+0x4c != 0) returns at once (0x33fe82): " + r.thrown);
         baseline.apply();
         session->host().setCinematicState(1);
         session->scriptManagerHost().cinematicBars().setAnim(0);
-        const auto resumed = drawOnce(draw);
+        const auto resumed = drawOnce(draw, driver2D);
         require(resumed.thrown.empty() && resumed.painted(), "after resume the same state draws the bars");
     }
 
     // ---- s_fadeIntensity (0x33ff1c): != -999 clamps into the static (0x33ff96 / 0x33ffa6), then drawFade 0x33d2f5
-    // with SColor(low byte, 0, 0, 0); the native drawFade refuses (no draw2DRectangle path).
+    // with SColor(low byte, 0, 0, 0) over rect(0, 0, w, h), clip NULL (OG-361: CCommonGLDriver::draw2DRectangle 0x2c47c9
+    // on the driver's 2D state). Drawn over a non-black screen so the blend shows in every channel.
+    const std::uint32_t screen = 0xff204060u;
     struct FadeCase {
         std::int32_t value, stored;
     };
@@ -645,44 +686,57 @@ void retail(const std::filesystem::path &directory) {
                           FadeCase{-1000, 0}, FadeCase{0x7fffffff, 255}}) {
         baseline.apply();
         session->host().scripts()->vm().setFadeIntensity(c.value);
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D, screen);
         const std::string name = "s_fadeIntensity " + std::to_string(c.value);
-        require(mentions(r.thrown, "ScriptManager::drawFade 0x33d2f5") &&
-                    mentions(r.thrown, "SColor(" + std::to_string(c.stored) + ", 0, 0, 0)"),
-                name + ": drawFade with alpha " + std::to_string(c.stored) + " (refused): " + r.thrown);
+        const auto expected = blackOver(screen, static_cast<std::uint32_t>(c.stored));
+        require(r.thrown.empty() && r.uniform(expected),
+                name + ": drawFade blends SColor(" + std::to_string(c.stored) + ", 0, 0, 0) over every pixel of rect(0, "
+                       "0, 480, 320) (first pixel " + std::to_string(r.frame.bgra[0]) + ", expected " +
+                       std::to_string(expected) + ")" + (r.thrown.empty() ? std::string() : ": " + r.thrown));
         require(vmFade(*session) == c.stored, name + ": the clamp stores " + std::to_string(c.stored) +
                                                   " into s_fadeIntensity, found " + std::to_string(vmFade(*session)));
     }
     {
         baseline.apply();
-        const auto r = drawOnce(draw);
-        require(r.thrown.empty() && vmFade(*session) == -999, "s_fadeIntensity -999: no store, no drawFade");
+        const auto r = drawOnce(draw, driver2D, screen);
+        require(r.thrown.empty() && !r.painted(screen) && vmFade(*session) == -999,
+                "s_fadeIntensity -999: no store, no drawFade");
     }
-    // The fade precedes Mission::draw (0x33ff32 before 0x33ff48): with both, drawFade's refusal comes first.
+    // ---- +0x3c (0x33ff42): Mission::draw 0x33620d over the session's Mission. State 1 draws a fade rectangle:
+    // draw2DRectangle(SColor(alpha, 0, 0, 0), rect(0, 0, 480, 320), NULL) (the K30 host's recorded rectangle, OG-361 on
+    // the driver's 2D state); state 0 draws only the conditions (nothing).
+    const auto missionRectangle = [&] {
+        auto fields = session->host().mission()->fields();
+        fields.state = 1;
+        session->host().mission()->setFields(fields);
+    };
+    std::uint32_t missionAlpha = 0;
+    {
+        baseline.apply();
+        missionRectangle();
+        const auto r = drawOnce(draw, driver2D, screen);
+        bool matched = false;
+        for (std::uint32_t alpha = 0; alpha < 256 && !matched; ++alpha)
+            if (r.uniform(blackOver(screen, alpha))) {
+                matched = true;
+                missionAlpha = alpha;
+            }
+        require(r.thrown.empty() && matched,
+                "ScriptManager +0x3c Mission state 1: Mission::draw's rectangle is one SColor(alpha, 0, 0, 0) over "
+                "every pixel of rect(0, 0, 480, 320)" + (r.thrown.empty() ? std::string() : ": " + r.thrown));
+        baseline.apply();
+        const auto idle = drawOnce(draw, driver2D, screen);
+        require(idle.thrown.empty() && !idle.painted(screen), "Mission state 0 draws nothing: " + idle.thrown);
+    }
+    // The fade precedes Mission::draw (0x33ff32 before 0x33ff48): with both, the Mission rectangle blends over the fade.
     {
         baseline.apply();
         session->host().scripts()->vm().setFadeIntensity(64);
-        auto fields = session->host().mission()->fields();
-        fields.state = 1;
-        session->host().mission()->setFields(fields);
-        const auto r = drawOnce(draw);
-        require(mentions(r.thrown, "ScriptManager::drawFade 0x33d2f5") && !mentions(r.thrown, "Mission::draw"),
-                "drawFade runs before Mission::draw: " + r.thrown);
-    }
-
-    // ---- +0x3c (0x33ff42): Mission::draw 0x33620d over the session's Mission. State 1 draws a fade rectangle
-    // (draw2DRectangle, refused naming Mission::draw over the screen 480x320); state 0 draws only the conditions.
-    {
-        baseline.apply();
-        auto fields = session->host().mission()->fields();
-        fields.state = 1;
-        session->host().mission()->setFields(fields);
-        const auto r = drawOnce(draw);
-        require(mentions(r.thrown, "Mission::draw 0x33620d") && mentions(r.thrown, "rect(0, 0, 480, 320)"),
-                "ScriptManager +0x3c Mission state 1: Mission::draw's rectangle is refused: " + r.thrown);
-        baseline.apply();
-        const auto idle = drawOnce(draw);
-        require(idle.thrown.empty() && !idle.painted(), "Mission state 0 draws nothing: " + idle.thrown);
+        missionRectangle();
+        const auto r = drawOnce(draw, driver2D, screen);
+        require(r.thrown.empty() && r.uniform(blackOver(blackOver(screen, 64), missionAlpha)),
+                "drawFade (SColor(64, 0, 0, 0)) runs before Mission::draw's rectangle (SColor(" +
+                    std::to_string(missionAlpha) + ", 0, 0, 0))" + (r.thrown.empty() ? std::string() : ": " + r.thrown));
     }
 
     // ---- +0x38 (0x33fefe): != -1 runs +0x30 SetAnim(3, 1) (SetAnim(int) then +0x18 = 1), +0x30 Draw, +0x38 Draw.
@@ -690,12 +744,12 @@ void retail(const std::filesystem::path &directory) {
         baseline.apply();
         auto &k29 = session->scriptManagerHost();
         k29.characterAnimation().setAnim(0);
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D);
         require(r.thrown.empty() && k29.unknown48Animation().animation == 3 && k29.unknown48Animation().frameLimit == 1,
                 "+0x38 animation != -1: +0x30 SetAnim(3, 1) (animation 3, +0x18 frameLimit 1): " + r.thrown);
         baseline.apply();
         k29.unknown48Animation().frameLimit = 7;
-        const auto idle = drawOnce(draw);
+        const auto idle = drawOnce(draw, driver2D);
         require(idle.thrown.empty() && k29.unknown48Animation().animation == -1 &&
                     k29.unknown48Animation().frameLimit == 7,
                 "+0x38 animation -1: no SetAnim");
@@ -705,7 +759,7 @@ void retail(const std::filesystem::path &directory) {
     {
         baseline.apply();
         session->scriptManagerHost().skipButton().show();
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D);
         require(r.thrown.empty() && r.painted(), "a visible +0x48 skip button is drawn: " + r.thrown);
     }
 
@@ -723,10 +777,14 @@ void retail(const std::filesystem::path &directory) {
         auto &revive = const_cast<RetailRevive &>(*k31.revive());
         for (std::int32_t state = -1; state <= 6; ++state) {
             revive.state = state;
-            const auto r = drawOnce(draw);
+            const auto r = drawOnce(draw, driver2D);
             if (state == 3)
-                require(mentions(r.thrown, "Revive::draw2d 0x338b8d") && mentions(r.thrown, "Cash::draw2d 0x327be9"),
-                        "Revive state 3 reaches Cash::draw2d (Player set, Cash visible): " + r.thrown);
+                // OG-361: Cash::draw2d runs (setTransform(ETS_WORLD, identity)) up to its
+                // digits: StringManager::formatAmount, whose Application +0x44 StringManager this rig does not bind.
+                require(mentions(r.thrown, "StringManager::formatAmount 0x34b3c5") &&
+                            mentions(r.thrown, "Cash::drawCash 0x327a71"),
+                        "Revive state 3 reaches Cash::draw2d's formatAmount (Player set, Cash "
+                        "visible): " + r.thrown);
             else
                 require(r.thrown.empty() && !r.painted(),
                         "Revive state " + std::to_string(state) + " draws nothing (state != 3): " + r.thrown);
@@ -738,11 +796,11 @@ void retail(const std::filesystem::path &directory) {
         require(!session->reviveHost().cashObject().isVisible(), "Revive::Revive's Cash starts hidden");
         k31.updateRevive(0);
         require(k31.revive() && k31.revive()->state == 3, "Revive::update moves state 2 to 3");
-        const auto r = drawOnce(draw);
+        const auto r = drawOnce(draw, driver2D);
         require(r.thrown.empty() && r.painted(),
                 "Revive state 3 with the Cash hidden: +4 Draw paints, Cash::draw2d draws nothing: " + r.thrown);
         const_cast<RetailRevive &>(*k31.revive()).state = 2;
-        const auto gated = drawOnce(draw);
+        const auto gated = drawOnce(draw, driver2D);
         require(gated.thrown.empty() && !gated.painted(), "Revive state 2: +4 Draw is not reached");
     }
     std::cout << "OG-365: production RetailWorldScriptManagerDraw gates match the original\n";

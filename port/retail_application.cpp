@@ -6,6 +6,7 @@
 #include "retail_camera.h"
 #include "retail_menu.h"
 #include "retail_state_machine.h"
+#include "retail_video_rect.h"
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
 #include "world_host_mission_flow.h"
@@ -44,8 +45,8 @@ constexpr const char *noCamera = "CameraManager::getInstance 0x332539 is vulkan.
                                  "RetailCameraManager, and none is bound (RetailApplicationGSMenus::bindWorldOwners)";
 constexpr const char *noAchievements = "AchievementManager::s_achievementManager is the world session's, and none is "
                                        "bound (RetailApplicationGSMenus::bindWorldRows)";
-constexpr const char *noDriver2D = "the Vulkan renderer has no IVideoDriver draw2DRectangle (vt+0xc8) path for "
-                                   "application states";
+constexpr const char *noDriver2D = "the IVideoDriver 2D state is vulkan.cpp ApplicationWorld's, and none is bound "
+                                   "(RetailApplicationGSMenus::bindVideoDriver2D)";
 
 } // namespace
 
@@ -242,11 +243,18 @@ void RetailApplicationGSMenus::recordRepair(std::int32_t amount) {
 
 // Application::GetScreenDimensions 0x2d483d.
 std::array<std::int32_t, 2> RetailApplicationGSMenus::screenDimensions() { return app.screenDimensions(); }
+// Application +0x24 IrrlichtDevice vt+0x18 getVideoDriver: the read of the driver the next draw is issued on.
 void RetailApplicationGSMenus::bindVideoDriver() {
-    unowned("Application +0x24 IrrlichtDevice vt+0x18 getVideoDriver", noDriver2D);
+    if (!videoDriver2D)
+        unowned("Application +0x24 IrrlichtDevice vt+0x18 getVideoDriver", noDriver2D);
 }
-void RetailApplicationGSMenus::drawRectangle(std::uint32_t, std::int32_t, std::int32_t) {
-    unowned("IVideoDriver vt+0xc8 draw2DRectangle", noDriver2D);
+// OG-361: IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect(0, 0, width, height), NULL) (CCommonGLDriver
+// 0x2c47c9, retail_video_rect.h).
+void RetailApplicationGSMenus::drawRectangle(std::uint32_t color, std::int32_t width, std::int32_t height) {
+    if (!videoDriver2D)
+        unowned("IVideoDriver vt+0xc8 draw2DRectangle", noDriver2D);
+    videoDriver2D->draw2DRectangle(color, {0, 0, width, height}, nullptr,
+                                   "GS* menu draw2d (IVideoDriver vt+0xc8 draw2DRectangle)");
 }
 // StateMachine::getInstance 0x2d44c5 ->popState 0x2d63f9: Application +0x40.
 void RetailApplicationGSMenus::popApplicationState() { app.stateMachine().popState(); }

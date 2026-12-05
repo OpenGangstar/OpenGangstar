@@ -35,6 +35,7 @@
 
 #include "retail_hud.h"
 #include "retail_sprite.h"
+#include "retail_video_rect.h"
 #include "texture.h"
 
 #include <array>
@@ -111,14 +112,6 @@ template <class Scripts> std::int32_t retailAvailableMissionScriptLoop(Scripts &
 std::int32_t retailGetAvailableMissionScripts(const RetailScriptVm &vm, const RetailMission *mission,
                                               std::vector<std::uint32_t> &output);
 
-// ASprite::PaintFrame 0x34a0f1's draw2DImage calls of one RetailHudDrawList command over `sprite` and its texture,
-// rasterised into `frame` through the driver's 2D quad path (retailDriverDraw2DImage) under the command's
-// s_global_transform. The one rasteriser of an AnimObject / HudElement PaintFrame on the retail-session path
-// (vulkan.cpp ApplicationWorld::paintHud and RetailWorldScriptManagerDraw). Throws std::logic_error naming `caller`
-// for any other command, a tinted paint (s_global_color) or an ASprite clip other than the constructor's.
-void retailPaintSpriteCommand(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command,
-                              const std::optional<std::int32_t> &orthoOrientation, Image &frame, const char *caller);
-
 // The production RetailScriptManagerDrawHost over the world session (vulkan.cpp ApplicationWorld::drawOverlays):
 //   paused               RetailSessionHost::scriptManagerInstance (RetailScriptManager::isPaused, +0x4c)
 //   screenDimensions     the application screen (Application::GetScreenDimensions)
@@ -130,14 +123,18 @@ void retailPaintSpriteCommand(const RetailSprite &sprite, const Image &atlas, co
 //   s_fadeIntensity      the Script VM's ManagerState (RetailScriptVm::setFadeIntensity). Before loadScript builds the
 //                        VM it is the static's initial .data value -999 (0x4b5978 = 0xfffffc19; unload 0x33fcb0 stores
 //                        -999 again), so draw skips the fade there
-//   drawFade             throws: the Vulkan renderer has no IVideoDriver draw2DRectangle (vt+0xc8) path
+//   drawFade             OG-361: draw2DRectangle(SColor(s_fadeIntensity low byte, 0, 0, 0), rect(0, 0, w, h), NULL)
+//                        on the driver (RetailVideoDriver2D, retail_video_rect.h)
 //   Mission::draw        RetailMission::draw over the K30 RetailWorldMissionHost (beginConditionDraw first: every
-//                        IMissionCondition::draw is empty, 0x336a8d etc.); its rectangle draws throw (draw2DRectangle),
-//                        its intro frames paint over Mission +0x78 introSprite's texture (loaded on first use per name)
+//                        IMissionCondition::draw is empty, 0x336a8d etc.); its rectangles go to draw2DRectangle(
+//                        SColor(alpha, 0, 0, 0), rect(0, 0, w, h), NULL), its intro frames paint over Mission +0x78
+//                        introSprite's texture (loaded on first use per name)
 //   Revive::draw2d       the K31 RetailWorldMissionManagerHost +0x40 slot: state 3 paints the K31 RetailWorldReviveHost
-//                        +4 / +8 AnimObjects over huds.bsprite; its +0x18 Cash::draw2d 0x327be9 throws when it would
-//                        draw (setTransform(ETS_WORLD) and StringManager::formatAmount are not rasterised)
-// Every AnimObject::Draw / HudElement::draw2d paint is rasterised at once into the frame passed to draw().
+//                        +4 / +8 AnimObjects over huds.bsprite, then its +0x18 Cash::draw2d 0x327be9 (RetailHudCash::
+//                        draw2d: setTransform(ETS_WORLD, identity) and the StringManager::formatAmount digits through
+//                        CHudManager's bound RetailHudInput)
+// Every draw goes at once through the driver's 2D state (Owners::driver2D), which draw() requires inside
+// Application::_Draw's beginScene2D / endScene2D.
 class RetailWorldScriptManagerDraw final : private RetailScriptManagerDrawHost {
   public:
     struct Owners {
@@ -147,15 +144,16 @@ class RetailWorldScriptManagerDraw final : private RetailScriptManagerDrawHost {
         const RetailSprite &hudSprite;        // CHudManager +0x20
         const Image &hudAtlas;                // its texture
         std::function<std::array<std::int32_t, 2>()> screenDimensions;
-        const std::optional<std::int32_t> &orthoOrientation; // the driver's +0x4bc
+        RetailVideoDriver2D &driver2D;        // OG-361: the IVideoDriver 2D state (screen, world matrix, +0x4bc)
+        RetailHud &hud;                       // CHudManager (Cash::draw2d's bound RetailHudInput)
     };
     explicit RetailWorldScriptManagerDraw(Owners owners);
     ~RetailWorldScriptManagerDraw() override;
     RetailWorldScriptManagerDraw(const RetailWorldScriptManagerDraw &) = delete;
     RetailWorldScriptManagerDraw &operator=(const RetailWorldScriptManagerDraw &) = delete;
 
-    // ScriptManager::draw 0x33fe71 into `frame` (the screen).
-    void draw(Image &frame);
+    // ScriptManager::draw 0x33fe71 on Owners::driver2D (inside its beginScene2D / endScene2D).
+    void draw();
 
   private:
     bool paused() override;
@@ -184,5 +182,4 @@ class RetailWorldScriptManagerDraw final : private RetailScriptManagerDrawHost {
     Owners o;
     Image introAtlas, cinematicsHudAtlas, cinematicsCharAtlas; // +0x1c / +0x20 / +0x24 textures
     std::map<std::string, Image> missionIntroAtlases;          // Mission +0x78 textures by sprite name
-    Image *target = nullptr;                                   // the frame of the running draw()
 };

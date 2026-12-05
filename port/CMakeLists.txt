@@ -2606,3 +2606,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_libgcc_strict COMMAND retail_libgcc_strict_test)
 endif()
+
+# OG-361: IVideoDriver::draw2DRectangle(SColor, rect, clip) (vt+0xc8, CCommonGLDriver 0x2c47c9) and the driver's 2D
+# state of Application::_Draw's overlays (retail_video_rect.h). retail_video_rect_test compares the corner colours,
+# material and clip with original execution (tests/retail_video_rect_original.inc, port/build/reviews/OG-361/
+# og361_oracle.py) and rasterises the rectangle and tinted quads.
+target_sources(opengangstar_session PRIVATE retail_video_rect.cpp)
+if(MSVC)
+    set_source_files_properties(retail_video_rect.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_video_rect_test tests/retail_video_rect.cpp)
+    target_link_libraries(retail_video_rect_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_video_rect_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_video_rect COMMAND retail_video_rect_test)
+endif()

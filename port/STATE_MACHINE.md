@@ -419,7 +419,7 @@ StateMachine IDrawable registered by Init: `StateMachine::draw`; GSLoading's lis
 drawables (`RetailHud::draw(frame, spriteGlobals)`; PaintFrame through `retailSpritePaintFrameImages` and
 `retailDriverDraw2DImage` over `./huds.bmp`; tinted / clipped / Map / rectangle paints throw; the RetroEffect +132
 external runs RetroEffect::draw2d 0x32abe8's hidden path, MenuManager +0x1a4 widget 29 Hide(true) when visible (a NULL
-widget 29, count +0x1a8 at most 29, throws: the original reads NULL +0x10), and its visible path throws), `StateMachine::draw2d`, ScriptManager::draw 0x33fe71 (OG-354, `RetailWorldScriptManagerDraw`, retail_script_manager_draw.h: the original dispatch; AnimObject / skip button paints rasterised, drawFade and Mission rectangles and the Revive Cash throw),
+widget 29, count +0x1a8 at most 29, throws: the original reads NULL +0x10), and its visible path throws), `StateMachine::draw2d`, ScriptManager::draw 0x33fe71 (OG-354, `RetailWorldScriptManagerDraw`, retail_script_manager_draw.h: the original dispatch; AnimObject / skip button paints rasterised; OG-361: drawFade, the Mission rectangles and the Revive Cash draw through `RetailVideoDriver2D`, retail_video_rect.h, the IVideoDriver 2D state the HUD drawables and the GS* states' draw2DRectangle share),
 endScene2D, MenuManager::draw 0x2e4695 (nothing while +0xc4 all hidden and +0x194 no text; the Map view +0x44 throws;
 else `MenuRuntime::draw` over the frame), present.
 

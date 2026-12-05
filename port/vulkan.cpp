@@ -48,6 +48,7 @@
 #include "retail_controls.h"          // OG-288: RetailControlHudDrawables
 #include "retail_level_object_kinds.h" // OG-288: MiniMap object identity, Item
 #include "retail_sprite_globals.h"    // OG-288: retailDriverDraw2DImage
+#include "retail_video_rect.h"        // OG-361: RetailVideoDriver2D (draw2DImage / draw2DRectangle)
 #include "retail_script_manager_draw.h" // OG-354: ScriptManager::draw 0x33fe71
 #include "world_host_mission_flow.h"  // OG-288: PlayerTest::subCash
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
@@ -7489,7 +7490,7 @@ class ApplicationWorld {
     // the session's owners; the MiniMap scene lives in hudMinimap* until the next call.
     RetailHud::Frame hudFrame(double elapsedMs);
     // PaintFrame's draw2DImage calls over ./huds.bmp (ASprite::ASprite("./huds.bsprite")'s texture).
-    void paintHud(const RetailHudDrawList& commands, Image& frame);
+    void paintHud(const RetailHudDrawList& commands);
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
     struct Explosion final : RetailExplosionHost {
@@ -7652,6 +7653,10 @@ class ApplicationWorld {
     // ScriptManager::getInstance 0x33d361: the session host's ScriptManager with its K29 / K31 hosts, bound into
     // the application (GS* menus) and the session (GSFailure / GSBustedMenu).
     std::unique_ptr<RetailWorldScriptManagerInstanceBinding> scriptManager;
+    // OG-361: the IVideoDriver 2D state of Application::_Draw's overlays (beginScene2D .. endScene2D): the screen, the
+    // world matrix the draws share and the driver's +0x4bc. The HUD drawables, the GS* states' draw2d and
+    // ScriptManager::draw all draw through it.
+    RetailVideoDriver2D driver2D{app.driver().orientation.ortho};
     // OG-354: ScriptManager::draw 0x33fe71 over the session (and the setup sprites' textures).
     std::unique_ptr<RetailWorldScriptManagerDraw> scriptManagerDraw;
 };
@@ -7716,8 +7721,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     world->bindScriptManager(scriptManager.get());
     app.bindScriptManager(scriptManager.get());
     scriptManagerDraw = std::make_unique<RetailWorldScriptManagerDraw>(RetailWorldScriptManagerDraw::Owners{
-        *world, files, screenSize[0], hudSprite, hudAtlas, [this] { return app.screenDimensions(); },
-        app.driver().orientation.ortho});
+        *world, files, screenSize[0], hudSprite, hudAtlas, [this] { return app.screenDimensions(); }, driver2D, hud});
     // MenuManager::update 0x2e4e7d's owners: the application TouchScreenBase and StateMachine::getTimeStamp 0x2d6195.
     menu.bindManagerOwners(touch, app.stateMachine());
     // OG-288: CHudManager's four control slots draw and route through their own HudElement (bound before any IHud
@@ -7728,6 +7732,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     menu.bindGameLoaded(world->loader().gameLoadedWord());
     app.gsMenus().bindWorldRows(&gsMenuRows);
     app.gsMenus().bindWorldOwners(&world->hud(), &audio, &camera); // OG-353
+    app.gsMenus().bindVideoDriver2D(&driver2D);                    // OG-361: the GS* states' draw2DRectangle
 }
 
 ApplicationWorld::~ApplicationWorld()
@@ -7739,6 +7744,7 @@ ApplicationWorld::~ApplicationWorld()
     // binding is left: unbinding throws while an IHud is visible, and hud and hudControls die together.
     app.gsMenus().bindWorldRows(nullptr);
     app.gsMenus().bindWorldOwners(nullptr, nullptr, nullptr); // OG-353
+    app.gsMenus().bindVideoDriver2D(nullptr);                 // OG-361
     menu.bindSoundManager(nullptr);
     menu.unbindGameLoaded();
     scriptManagerDraw.reset();
@@ -7855,11 +7861,12 @@ RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
     return frame;
 }
 
-void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
+void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
 {
     // OG-337: each PaintFrame's PaintModule draw2DImage through the driver's 2D quad path, under the
-    // s_global_transform RetailHud::draw recorded.
-    const auto& ortho = app.driver().orientation.ortho;
+    // s_global_transform RetailHud::draw recorded. OG-361: through the driver's 2D state, with tinted paints
+    // (s_global_color), setTransform(ETS_WORLD, identity) (Ammo / Cash::draw2d) and Background::draw2d's
+    // draw2DRectangle.
     for (const auto& command : commands) {
         using Op = RetailHudCommand::Op;
         if (command.op == Op::external) {
@@ -7884,7 +7891,7 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
             if (widget->isVisible()) widget->hide(true);
             continue;
         }
-        retailPaintSpriteCommand(hudSprite, hudAtlas, command, ortho, frame, "Application::_Draw 0x2d4fe1 (HUD)");
+        driver2D.execute(hudSprite, hudAtlas, command, "Application::_Draw 0x2d4fe1 (HUD)");
     }
 }
 
@@ -7892,11 +7899,17 @@ void ApplicationWorld::drawOverlays(Image& frame)
 {
     // Application::_Draw 0x2d4fe1, after the scene drawables: beginScene2D (vt+0x28), then the HUD drawables list
     // (+0x14, draw2d vt+0xc: CHudManager's components in regDrawableComponents 0x323be8 order).
-    paintHud(hud.draw(hudFrame(0), app.spriteGlobals()), frame);
-    // StateMachine::draw2d (vt+0x10): the top states' draw2d.
+    struct Scene2D {
+        RetailVideoDriver2D& driver;
+        ~Scene2D() { driver.endScene2D(); }
+    } scene2D{driver2D};
+    driver2D.beginScene2D(frame);
+    paintHud(hud.draw(hudFrame(0), app.spriteGlobals()));
+    // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
     app.stateMachine().draw2d();
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
-    scriptManagerDraw->draw(frame);
+    scriptManagerDraw->draw();
+    driver2D.endScene2D();
     // endScene2D (vt+0x2c), then MenuManager::draw 0x2e4695: nothing while every widget is hidden (+0xc4) and no
     // text is visible (+0x194); the Map state (+0x44) draws _drawMap 0x2e6ab1; else RenderFX SetOrientation(0),
     // SetViewport(0, 0, w, h), Render.
