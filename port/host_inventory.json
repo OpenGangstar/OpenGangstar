@@ -4181,7 +4181,7 @@
       "world_host_ai.h:256 RetailWorldAiNpcHost::canSeeLevelObject",
       "world_host_vehicle_world.h:34 ?",
       "world_host_vehicle_world.h:104 RetailWorldVehicleWorld::canSeeLevelObject",
-      "world_session.h:670 RetailWorldSession::levelObjectSight"
+      "world_session.h:674 RetailWorldSession::levelObjectSight"
      ]
     }
    ],
@@ -8733,7 +8733,7 @@
       "world_host_ai.h:256 RetailWorldAiNpcHost::canSeeLevelObject",
       "world_host_vehicle_world.h:34 ?",
       "world_host_vehicle_world.h:104 RetailWorldVehicleWorld::canSeeLevelObject",
-      "world_session.h:670 RetailWorldSession::levelObjectSight"
+      "world_session.h:674 RetailWorldSession::levelObjectSight"
      ]
     }
    ],
@@ -23490,7 +23490,7 @@
       "world_host_controls_ui.h:26 ?",
       "world_host_controls_ui.h:53 ?",
       "world_host_hud.h:246 RetailWorldHud::sniping",
-      "world_session.cpp:1526 get"
+      "world_session.cpp:1536 get"
      ]
     }
    ],
@@ -24451,7 +24451,7 @@
       "world_host_controls_ui.cpp:219 RetailWorldControlsUi::orientation",
       "world_host_controls_ui.h:41 ?",
       "world_host_save.h:145 RetailWorldPreferencesOwners::RetailWorldPreferences",
-      "world_session.h:366 RetailWorldSessionOwners::?"
+      "world_session.h:367 RetailWorldSessionOwners::?"
      ]
     }
    ],
@@ -26952,7 +26952,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -26962,7 +26962,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1057",
+     "at": "world_session.cpp:1067",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27042,7 +27042,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1058",
+     "at": "world_session.cpp:1068",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27124,7 +27124,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1059",
+     "at": "world_session.cpp:1069",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27186,7 +27186,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1060",
+     "at": "world_session.cpp:1070",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27248,7 +27248,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1061",
+     "at": "world_session.cpp:1071",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27297,7 +27297,7 @@
       "retail_application.h:147 RetailApplication::bindMenu",
       "world_host_camera.h:72 RetailWorldCameraOwners::?",
       "world_host_mission_flow.h:166 RetailWorldMissionFlowSessionBinding::~RetailWorldMissionFlowMenu",
-      "world_session.cpp:662 setLoadingText"
+      "world_session.cpp:672 setLoadingText"
      ]
     },
     {
@@ -27325,7 +27325,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1062",
+     "at": "world_session.cpp:1072",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27385,7 +27385,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1063",
+     "at": "world_session.cpp:1073",
      "cls": "BustedMenuStateHost",
      "kind": "throw"
     }
@@ -27407,13 +27407,13 @@
     "0x2e0fb5"
    ],
    "strict_message": "unbound host: MenuManager::hideTexts 0x2e4185 (GSBustedMenu::ctor 0x2e0fb5) has no ",
-   "strict_at": "world_session.cpp:1063",
+   "strict_at": "world_session.cpp:1073",
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-218"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailGSBustedMenuHost::showMenuTexts@38",
@@ -27455,7 +27455,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1067",
+     "at": "world_session.cpp:1077",
      "cls": "BustedMenuStateHost",
      "kind": "throw"
     }
@@ -27477,13 +27477,13 @@
     "0x2e0f91"
    ],
    "strict_message": "unbound host: MenuManager::showTexts 0x2e4161 (GSBustedMenu::dtor 0x2e0f91) has no ",
-   "strict_at": "world_session.cpp:1067",
+   "strict_at": "world_session.cpp:1077",
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-218"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailGSBustedMenuHost::setBribeDialog@41",
@@ -27554,7 +27554,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1071",
+     "at": "world_session.cpp:1081",
      "cls": "BustedMenuStateHost",
      "kind": "throw"
     }
@@ -27577,13 +27577,13 @@
     "0x2e8529"
    ],
    "strict_message": "unbound host: MenuManager::getState(\\\"CopBribe\\\") 0x2e4229, Menus::Dialog::SetMessage ",
-   "strict_at": "world_session.cpp:1071",
+   "strict_at": "world_session.cpp:1081",
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-218"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailGSBustedMenuHost::pushMenu@42",
@@ -27625,7 +27625,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1075",
+     "at": "world_session.cpp:1085",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27703,7 +27703,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1076",
+     "at": "world_session.cpp:1086",
      "cls": "BustedMenuStateHost",
      "kind": "throw"
     }
@@ -27723,13 +27723,13 @@
     "0x2e7385"
    ],
    "strict_message": "unbound host: MenuManager::getState(\\\"CopBribe\\\") 0x2e4229 ->Menus::Confirm::Confirmed ",
-   "strict_at": "world_session.cpp:1076",
+   "strict_at": "world_session.cpp:1086",
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-218"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailGSBustedMenuHost::keepWeaponsWhenBustedCost@45",
@@ -27766,7 +27766,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1080",
+     "at": "world_session.cpp:1090",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27822,7 +27822,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1081",
+     "at": "world_session.cpp:1091",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27900,7 +27900,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1082",
+     "at": "world_session.cpp:1092",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -27977,7 +27977,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1083",
+     "at": "world_session.cpp:1093",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -28041,7 +28041,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1084",
+     "at": "world_session.cpp:1094",
      "cls": "BustedMenuStateHost",
      "kind": "mixed",
      "forwards_to": [
@@ -28065,7 +28065,7 @@
     "0x300dc9"
    ],
    "strict_message": "PlayerTest +0x1fc[+0x1ac] (Revive::update)",
-   "strict_at": "world_session.cpp:1084 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:1094 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -28116,8 +28116,8 @@
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
       "world_host_side_mission_ui.h:54 ?",
-      "world_session.cpp:1567 ?",
-      "world_session.cpp:1580 retailTeardownAbort"
+      "world_session.cpp:1577 ?",
+      "world_session.cpp:1590 retailTeardownAbort"
      ]
     },
     {
@@ -28141,7 +28141,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1085",
+     "at": "world_session.cpp:1095",
      "cls": "BustedMenuStateHost",
      "kind": "real"
     }
@@ -28192,7 +28192,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -28202,7 +28202,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:913",
+     "at": "world_session.cpp:923",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28263,7 +28263,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:914",
+     "at": "world_session.cpp:924",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28322,7 +28322,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:915",
+     "at": "world_session.cpp:925",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28399,7 +28399,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:916",
+     "at": "world_session.cpp:926",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28478,7 +28478,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:917",
+     "at": "world_session.cpp:927",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28523,7 +28523,7 @@
       "world_host_mission.h:242 RetailWorldMissionHost::?",
       "world_host_mission_flow.cpp:203 setAnim",
       "world_host_script_manager.h:260 RetailWorldScriptManagerHost::?",
-      "world_session.cpp:857 FailureStateHost"
+      "world_session.cpp:867 FailureStateHost"
      ]
     }
    ],
@@ -28533,7 +28533,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:918",
+     "at": "world_session.cpp:928",
      "cls": "FailureStateHost",
      "kind": "mixed"
     }
@@ -28551,7 +28551,7 @@
     "0x2e1ff4"
    ],
    "strict_message": "GSFailure::ctor 0x2e1ff4: a second AnimObject while this host's is live.",
-   "strict_at": "world_session.cpp:918",
+   "strict_at": "world_session.cpp:928",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -28578,7 +28578,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_session.cpp:926 scriptManager"
+      "world_session.cpp:936 scriptManager"
      ]
     }
    ],
@@ -28588,7 +28588,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:924",
+     "at": "world_session.cpp:934",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28632,8 +28632,8 @@
      "native_citations": [
       "world_host_mission.cpp:142 RetailWorldMissionHost::setIntroAnimation",
       "world_host_mission.h:18 ?",
-      "world_session.cpp:928 setAnimationPosition",
-      "world_session.cpp:930 anim"
+      "world_session.cpp:938 setAnimationPosition",
+      "world_session.cpp:940 anim"
      ]
     }
    ],
@@ -28643,7 +28643,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:929",
+     "at": "world_session.cpp:939",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28687,8 +28687,8 @@
      "native_citations": [
       "world_host_script_manager.cpp:171 RetailWorldScriptManagerHost::setBarsAnimation",
       "world_host_script_manager.h:43 ?",
-      "world_session.cpp:935 setAnimation",
-      "world_session.cpp:937 anim"
+      "world_session.cpp:945 setAnimation",
+      "world_session.cpp:947 anim"
      ]
     }
    ],
@@ -28698,7 +28698,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:936",
+     "at": "world_session.cpp:946",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28759,7 +28759,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:941",
+     "at": "world_session.cpp:951",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28818,7 +28818,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:946",
+     "at": "world_session.cpp:956",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28877,7 +28877,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:949",
+     "at": "world_session.cpp:959",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -28919,8 +28919,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_session.cpp:955 deleteAnimation",
-      "world_session.cpp:957 anim"
+      "world_session.cpp:965 deleteAnimation",
+      "world_session.cpp:967 anim"
      ]
     }
    ],
@@ -28930,7 +28930,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:956",
+     "at": "world_session.cpp:966",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29005,7 +29005,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:961",
+     "at": "world_session.cpp:971",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29122,7 +29122,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:963",
+     "at": "world_session.cpp:973",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29201,7 +29201,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:970",
+     "at": "world_session.cpp:980",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29264,7 +29264,7 @@
       "world_host_script_manager.h:47 ?",
       "world_host_side_mission_ui.cpp:84 RetailWorldSideMissionHost::missionState",
       "world_host_side_mission_ui.h:15 ?",
-      "world_session.cpp:974 missionState"
+      "world_session.cpp:984 missionState"
      ]
     }
    ],
@@ -29274,7 +29274,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:974",
+     "at": "world_session.cpp:984",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29321,7 +29321,7 @@
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
-      "world_session.cpp:975 missionIdle"
+      "world_session.cpp:985 missionIdle"
      ]
     }
    ],
@@ -29331,7 +29331,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:976",
+     "at": "world_session.cpp:986",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29375,7 +29375,7 @@
      "native_citations": [
       "world_host_script_flow.cpp:369 fail",
       "world_host_script_flow.h:26 ?",
-      "world_session.cpp:975 missionIdle"
+      "world_session.cpp:985 missionIdle"
      ]
     }
    ],
@@ -29385,7 +29385,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:980",
+     "at": "world_session.cpp:990",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29428,7 +29428,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_mission_lifecycle.h:107 RetailMission::failureCause",
-      "world_session.cpp:985 mission"
+      "world_session.cpp:995 mission"
      ]
     },
     {
@@ -29455,7 +29455,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:984",
+     "at": "world_session.cpp:994",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29505,7 +29505,7 @@
    "callee_native_status": "uncited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:987",
+     "at": "world_session.cpp:997",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29582,7 +29582,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:990",
+     "at": "world_session.cpp:1000",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29627,7 +29627,7 @@
       "world_host_mission_flow.h:38 ?",
       "world_host_save.cpp:91 RetailWorldSave::savedScript",
       "world_host_save.h:16 ?",
-      "world_session.cpp:992 script"
+      "world_session.cpp:1002 script"
      ]
     },
     {
@@ -29655,7 +29655,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:991",
+     "at": "world_session.cpp:1001",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29699,7 +29699,7 @@
      "native_citations": [
       "retail_script_vm.h:349 RetailScriptVm::setState",
       "retail_script_vm.h:440 retailResetGameScriptLoop",
-      "world_session.cpp:995 script"
+      "world_session.cpp:1005 script"
      ]
     }
    ],
@@ -29709,7 +29709,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:994",
+     "at": "world_session.cpp:1004",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29765,7 +29765,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:998",
+     "at": "world_session.cpp:1008",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29818,7 +29818,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1001",
+     "at": "world_session.cpp:1011",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29883,7 +29883,7 @@
       "retail_audio.h:77 RetailSoundSlots::muteForCutscene",
       "retail_audio.h:345 RetailAudio::beginCutscene",
       "world_host_sound.cpp:62 playPriority",
-      "world_session.cpp:1002 beginCutsceneSound"
+      "world_session.cpp:1012 beginCutsceneSound"
      ]
     }
    ],
@@ -29893,7 +29893,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1002",
+     "at": "world_session.cpp:1012",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -29939,7 +29939,7 @@
       "retail_audio.cpp:1143 restoreAfterCutscene",
       "retail_audio.h:79 RetailSoundSlots::playing",
       "retail_audio.h:346 RetailAudio::endCutscene",
-      "world_session.cpp:1003 endCutsceneSound"
+      "world_session.cpp:1013 endCutsceneSound"
      ]
     }
    ],
@@ -29949,7 +29949,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1003",
+     "at": "world_session.cpp:1013",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30008,7 +30008,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1004",
+     "at": "world_session.cpp:1014",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30067,7 +30067,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1008",
+     "at": "world_session.cpp:1018",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30117,7 +30117,7 @@
       "world_host_npc_combat.h:16 ?",
       "world_host_player.h:381 RetailWorldPlayerRespawn::?",
       "world_host_script_objects.h:27 ?",
-      "world_session.cpp:1009 playerDead"
+      "world_session.cpp:1019 playerDead"
      ]
     }
    ],
@@ -30127,7 +30127,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1009",
+     "at": "world_session.cpp:1019",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30167,7 +30167,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1010",
+     "at": "world_session.cpp:1020",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30207,7 +30207,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1011",
+     "at": "world_session.cpp:1021",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30266,7 +30266,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1012",
+     "at": "world_session.cpp:1022",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30313,8 +30313,8 @@
       "world_host_player.h:350 RetailWorldPlayerRespawn::respawn",
       "world_host_script_game.h:37 ?",
       "world_host_script_game.h:115 RetailWorldSessionScriptGameOwners::~RetailPlayerRespawn",
-      "world_session.cpp:1015 respawnPlayer",
-      "world_session.h:363 RetailWorldSessionOwners::?"
+      "world_session.cpp:1025 respawnPlayer",
+      "world_session.h:364 RetailWorldSessionOwners::?"
      ]
     }
    ],
@@ -30324,7 +30324,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1015",
+     "at": "world_session.cpp:1025",
      "cls": "FailureStateHost",
      "kind": "real",
      "forwards_to": [
@@ -30390,7 +30390,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1016",
+     "at": "world_session.cpp:1026",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30430,7 +30430,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1019",
+     "at": "world_session.cpp:1029",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30489,7 +30489,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1020",
+     "at": "world_session.cpp:1030",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30541,7 +30541,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1021",
+     "at": "world_session.cpp:1031",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30583,7 +30583,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_session.cpp:1023 completed"
+      "world_session.cpp:1033 completed"
      ]
     }
    ],
@@ -30593,7 +30593,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1022",
+     "at": "world_session.cpp:1032",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30652,7 +30652,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1025",
+     "at": "world_session.cpp:1035",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30692,7 +30692,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1026",
+     "at": "world_session.cpp:1036",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30732,7 +30732,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1027",
+     "at": "world_session.cpp:1037",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30780,7 +30780,7 @@
       "world_host_gs3d.cpp:340 levelObject",
       "world_host_npc.h:33 ?",
       "world_host_npc.h:105 ?",
-      "world_session.cpp:1028 despawn"
+      "world_session.cpp:1038 despawn"
      ]
     }
    ],
@@ -30790,7 +30790,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1030",
+     "at": "world_session.cpp:1040",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30849,7 +30849,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1034",
+     "at": "world_session.cpp:1044",
      "cls": "FailureStateHost",
      "kind": "mixed"
     }
@@ -30867,7 +30867,7 @@
     "0x2d483d"
    ],
    "strict_message": "Application::GetScreenDimensions 0x2d483d without the application's screen size.",
-   "strict_at": "world_session.cpp:1034",
+   "strict_at": "world_session.cpp:1044",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -30892,7 +30892,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1041",
+     "at": "world_session.cpp:1051",
      "cls": "FailureStateHost",
      "kind": "empty"
     }
@@ -30929,7 +30929,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1042",
+     "at": "world_session.cpp:1052",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -30988,7 +30988,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1050",
+     "at": "world_session.cpp:1060",
      "cls": "FailureStateHost",
      "kind": "mixed",
      "forwards_to": [
@@ -31011,7 +31011,7 @@
     "0x2e564d"
    ],
    "strict_message": "MenuManager::setText reads a missing txtCutsceneDialog.",
-   "strict_at": "world_session.cpp:1050 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:1060 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -31062,8 +31062,8 @@
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
       "world_host_side_mission_ui.h:54 ?",
-      "world_session.cpp:1567 ?",
-      "world_session.cpp:1580 retailTeardownAbort"
+      "world_session.cpp:1577 ?",
+      "world_session.cpp:1590 retailTeardownAbort"
      ]
     },
     {
@@ -31087,7 +31087,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1051",
+     "at": "world_session.cpp:1061",
      "cls": "FailureStateHost",
      "kind": "real"
     }
@@ -31174,7 +31174,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -32612,7 +32612,7 @@
       "world_host_script_player.cpp:102 RetailWorldScriptPlayer::playerAmbientSound",
       "world_host_script_player.cpp:104 player",
       "world_host_script_player.h:33 ?",
-      "world_session.cpp:699 playerAmbientSound"
+      "world_session.cpp:709 playerAmbientSound"
      ]
     }
    ],
@@ -33257,8 +33257,8 @@
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
       "world_host_side_mission_ui.h:54 ?",
-      "world_session.cpp:1567 ?",
-      "world_session.cpp:1580 retailTeardownAbort"
+      "world_session.cpp:1577 ?",
+      "world_session.cpp:1590 retailTeardownAbort"
      ]
     }
    ],
@@ -34840,7 +34840,7 @@
      "native_citations": [
       "world_session.cpp:112 ?",
       "world_session.cpp:114 RetailActorLoadedResource::load",
-      "world_session.h:280 RetailColladaSceneFactory::constructNode"
+      "world_session.h:281 RetailColladaSceneFactory::constructNode"
      ]
     }
    ],
@@ -35439,7 +35439,7 @@
       "world_host_npc_combat_binding.cpp:436 getViewFrustum",
       "world_host_spawn.h:134 RetailWorldSpawnHost::cameraPosition",
       "world_session.cpp:471 setCameraFarValue",
-      "world_session.cpp:724 getCamera"
+      "world_session.cpp:734 getCamera"
      ]
     },
     {
@@ -38847,7 +38847,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -42425,7 +42425,7 @@
       "world_host_script_flow.h:35 ?",
       "world_host_script_manager.cpp:168 RetailWorldScriptManagerHost::checkScreenPress",
       "world_host_script_manager.h:40 ?",
-      "world_session.cpp:990 screenPressed"
+      "world_session.cpp:1000 screenPressed"
      ]
     }
    ],
@@ -42822,7 +42822,7 @@
       "world_host_script_manager.h:47 ?",
       "world_host_side_mission_ui.cpp:84 RetailWorldSideMissionHost::missionState",
       "world_host_side_mission_ui.h:15 ?",
-      "world_session.cpp:974 missionState"
+      "world_session.cpp:984 missionState"
      ]
     }
    ],
@@ -43080,9 +43080,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-327"
+    "OG-216"
    ],
-   "gate_owner_rule": "interface"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailScriptManagerHost::hideAchievement@391",
@@ -43132,9 +43132,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-327"
+    "OG-216"
    ],
-   "gate_owner_rule": "interface"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailScriptManagerHost::tutorialsEnabled@392",
@@ -43471,9 +43471,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-327"
+    "OG-216"
    ],
-   "gate_owner_rule": "interface"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailScriptManagerHost::introAnimation@399",
@@ -46470,7 +46470,7 @@
       "world_host_script_player.cpp:102 RetailWorldScriptPlayer::playerAmbientSound",
       "world_host_script_player.cpp:104 player",
       "world_host_script_player.h:33 ?",
-      "world_session.cpp:699 playerAmbientSound"
+      "world_session.cpp:709 playerAmbientSound"
      ]
     }
    ],
@@ -47072,7 +47072,7 @@
       "world_host_npc_combat_binding.cpp:436 getViewFrustum",
       "world_host_spawn.h:134 RetailWorldSpawnHost::cameraPosition",
       "world_session.cpp:471 setCameraFarValue",
-      "world_session.cpp:724 getCamera"
+      "world_session.cpp:734 getCamera"
      ]
     }
    ],
@@ -49079,7 +49079,7 @@
       "world_host_mission_flow.h:38 ?",
       "world_host_save.cpp:91 RetailWorldSave::savedScript",
       "world_host_save.h:16 ?",
-      "world_session.cpp:992 script"
+      "world_session.cpp:1002 script"
      ]
     }
    ],
@@ -55427,7 +55427,7 @@
       "retail_rocket_object.h:52 RetailRocketObjectWorld::?",
       "world_host_vehicle_scene.h:85 RetailWorldVehicleSceneOwners::?",
       "world_host_weapon.h:154 RetailWorldWeaponOwners::?",
-      "world_session.h:256 RetailVideoDriverOptions::?"
+      "world_session.h:257 RetailVideoDriverOptions::?"
      ]
     }
    ],
@@ -58636,7 +58636,7 @@
       "world_host_script_player.cpp:102 RetailWorldScriptPlayer::playerAmbientSound",
       "world_host_script_player.cpp:104 player",
       "world_host_script_player.h:33 ?",
-      "world_session.cpp:699 playerAmbientSound"
+      "world_session.cpp:709 playerAmbientSound"
      ]
     }
    ],
@@ -63628,7 +63628,7 @@
       "retail_player_object.h:228 RetailPlayerObject::RetailPlayerObject",
       "world_host_player.h:10 ?",
       "world_host_player.h:222 RetailWorldPlayerContext::realTime",
-      "world_session.cpp:516 createPlayer"
+      "world_session.cpp:526 createPlayer"
      ]
     },
     {
@@ -64924,7 +64924,7 @@
       "retail_mission.h:671 Hud::RetailDriveWellSlot",
       "world_host_sound.h:112 RetailWorldSound::radioHudHide",
       "world_host_sound.h:146 RetailWorldVehicleRadioHost::hudHide",
-      "world_session.cpp:1472 conditions"
+      "world_session.cpp:1482 conditions"
      ]
     }
    ],
@@ -68013,7 +68013,7 @@
      "native_citations": [
       "retail_script_vm.h:349 RetailScriptVm::setState",
       "retail_script_vm.h:440 retailResetGameScriptLoop",
-      "world_session.cpp:995 script"
+      "world_session.cpp:1005 script"
      ]
     }
    ],
@@ -68387,8 +68387,8 @@
       "world_host_player.h:350 RetailWorldPlayerRespawn::respawn",
       "world_host_script_game.h:37 ?",
       "world_host_script_game.h:115 RetailWorldSessionScriptGameOwners::~RetailPlayerRespawn",
-      "world_session.cpp:1015 respawnPlayer",
-      "world_session.h:363 RetailWorldSessionOwners::?"
+      "world_session.cpp:1025 respawnPlayer",
+      "world_session.h:364 RetailWorldSessionOwners::?"
      ]
     }
    ],
@@ -70332,7 +70332,7 @@
       "retail_session.h:327 RetailSessionHost::scriptPlayer",
       "retail_session.h:362 RetailSessionHost::?",
       "world_host_script_facade.cpp:47 GetSpeed",
-      "world_session.cpp:1493 ?"
+      "world_session.cpp:1503 ?"
      ]
     }
    ],
@@ -70397,8 +70397,8 @@
      "native_citations": [
       "world_host_script_facade.cpp:48 GetSpeed",
       "world_host_script_facade.cpp:128 RetailScriptHostWorldRows::gameObjectByName",
-      "world_session.cpp:1650 s_gom",
-      "world_session.h:448 RetailWorldSessionTutorial::?"
+      "world_session.cpp:1660 s_gom",
+      "world_session.h:449 RetailWorldSessionTutorial::?"
      ]
     },
     {
@@ -71808,7 +71808,7 @@
       "world_host_ai.cpp:339 sceneNode",
       "world_host_script_player.cpp:50 RetailWorldScriptPlayer::sceneNodeVisible",
       "world_host_script_player.h:18 ?",
-      "world_session.cpp:748 levelObject"
+      "world_session.cpp:758 levelObject"
      ]
     },
     {
@@ -76412,7 +76412,7 @@
       "world_host_script_player.cpp:102 RetailWorldScriptPlayer::playerAmbientSound",
       "world_host_script_player.cpp:104 player",
       "world_host_script_player.h:33 ?",
-      "world_session.cpp:699 playerAmbientSound"
+      "world_session.cpp:709 playerAmbientSound"
      ]
     }
    ],
@@ -77212,7 +77212,7 @@
       "world_host_mission_flow.h:48 ?",
       "world_host_script_ui.cpp:74 RetailWorldScriptUi::hideDialogArrow",
       "world_host_script_ui.h:20 ?",
-      "world_session.h:308 RetailWorldSessionMissionOwners::void"
+      "world_session.h:309 RetailWorldSessionMissionOwners::void"
      ]
     }
    ],
@@ -77746,7 +77746,7 @@
       "world_host_script_ui.h:30 ?",
       "world_host_wanted.h:22 ?",
       "world_host_wanted.h:54 ~RetailWorldWantedTutorial",
-      "world_session.h:431 RetailWorldSessionTutorial"
+      "world_session.h:432 RetailWorldSessionTutorial"
      ]
     },
     {
@@ -80367,7 +80367,7 @@
       "world_host_script_manager.h:47 ?",
       "world_host_side_mission_ui.cpp:84 RetailWorldSideMissionHost::missionState",
       "world_host_side_mission_ui.h:15 ?",
-      "world_session.cpp:974 missionState"
+      "world_session.cpp:984 missionState"
      ]
     }
    ],
@@ -80562,7 +80562,7 @@
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
-      "world_session.cpp:975 missionIdle"
+      "world_session.cpp:985 missionIdle"
      ]
     },
     {
@@ -80899,7 +80899,7 @@
      "native_citations": [
       "world_host_script_flow.cpp:369 fail",
       "world_host_script_flow.h:26 ?",
-      "world_session.cpp:975 missionIdle"
+      "world_session.cpp:985 missionIdle"
      ]
     }
    ],
@@ -81636,7 +81636,7 @@
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
-      "world_session.cpp:975 missionIdle"
+      "world_session.cpp:985 missionIdle"
      ]
     },
     {
@@ -81941,7 +81941,7 @@
      "native_citations": [
       "retail_script_vm.h:349 RetailScriptVm::setState",
       "retail_script_vm.h:440 retailResetGameScriptLoop",
-      "world_session.cpp:995 script"
+      "world_session.cpp:1005 script"
      ]
     }
    ],
@@ -83337,7 +83337,7 @@
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
-      "world_session.cpp:975 missionIdle"
+      "world_session.cpp:985 missionIdle"
      ]
     },
     {
@@ -84080,7 +84080,7 @@
       "world_host_script_manager.h:47 ?",
       "world_host_side_mission_ui.cpp:84 RetailWorldSideMissionHost::missionState",
       "world_host_side_mission_ui.h:15 ?",
-      "world_session.cpp:974 missionState"
+      "world_session.cpp:984 missionState"
      ]
     }
    ],
@@ -84739,7 +84739,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -85497,8 +85497,8 @@
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
       "world_host_side_mission_ui.h:54 ?",
-      "world_session.cpp:1567 ?",
-      "world_session.cpp:1580 retailTeardownAbort"
+      "world_session.cpp:1577 ?",
+      "world_session.cpp:1590 retailTeardownAbort"
      ]
     }
    ],
@@ -90454,7 +90454,7 @@
    "callee_native_status": "uncited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:683",
+     "at": "world_session.cpp:693",
      "cls": "LoadingCallees",
      "kind": "real"
     }
@@ -90506,7 +90506,7 @@
    "callee_native_status": "uncited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:684",
+     "at": "world_session.cpp:694",
      "cls": "LoadingCallees",
      "kind": "real"
     }
@@ -90556,7 +90556,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -90566,7 +90566,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:685",
+     "at": "world_session.cpp:695",
      "cls": "LoadingCallees",
      "kind": "real"
     }
@@ -90627,7 +90627,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:686",
+     "at": "world_session.cpp:696",
      "cls": "LoadingCallees",
      "kind": "mixed",
      "forwards_to": [
@@ -90648,7 +90648,7 @@
     "0x2e564d"
    ],
    "strict_message": "MenuManager::setText reads a missing txtCutsceneDialog.",
-   "strict_at": "world_session.cpp:686 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:696 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -90692,7 +90692,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:686",
+     "at": "world_session.cpp:696",
      "cls": "LoadingCallees",
      "kind": "mixed",
      "forwards_to": [
@@ -90713,7 +90713,7 @@
     "0x2e51fd"
    ],
    "strict_message": "MenuManager::setText reads a missing txtCutsceneDialog.",
-   "strict_at": "world_session.cpp:686 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:696 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -90738,7 +90738,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:688",
+     "at": "world_session.cpp:698",
      "cls": "LoadingCallees",
      "kind": "real"
     }
@@ -90788,7 +90788,7 @@
    "callee_native_status": "uncited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:689",
+     "at": "world_session.cpp:699",
      "cls": "LoadingCallees",
      "kind": "real"
     }
@@ -90837,7 +90837,7 @@
       "retail_world_load.h:3 ?",
       "retail_world_load.h:349 RetailLoadingState::update",
       "world_session.h:4 ?",
-      "world_session.h:478 RetailWorldSession::update"
+      "world_session.h:479 RetailWorldSession::update"
      ]
     },
     {
@@ -90873,7 +90873,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -90883,7 +90883,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:690",
+     "at": "world_session.cpp:700",
      "cls": "LoadingCallees",
      "kind": "real"
     }
@@ -90925,7 +90925,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:698",
+     "at": "world_session.cpp:708",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -90992,7 +90992,7 @@
       "world_host_script_player.cpp:102 RetailWorldScriptPlayer::playerAmbientSound",
       "world_host_script_player.cpp:104 player",
       "world_host_script_player.h:33 ?",
-      "world_session.cpp:699 playerAmbientSound"
+      "world_session.cpp:709 playerAmbientSound"
      ]
     }
    ],
@@ -91002,7 +91002,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:700",
+     "at": "world_session.cpp:710",
      "cls": "GameStateHost",
      "kind": "mixed"
     }
@@ -91022,7 +91022,7 @@
     "0x2dbef9"
    ],
    "strict_message": "GS3DStuff::ctor 0x2dbef9: PlayerTest::GetPlayer() before step 9 (original NULL).",
-   "strict_at": "world_session.cpp:700",
+   "strict_at": "world_session.cpp:710",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -91082,7 +91082,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:706",
+     "at": "world_session.cpp:716",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91143,7 +91143,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:707",
+     "at": "world_session.cpp:717",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91193,7 +91193,7 @@
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
       "world_host_side_mission_ui.h:36 ?",
-      "world_session.cpp:669 clearTouchScreen"
+      "world_session.cpp:679 clearTouchScreen"
      ]
     }
    ],
@@ -91203,7 +91203,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:708",
+     "at": "world_session.cpp:718",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91245,7 +91245,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:709",
+     "at": "world_session.cpp:719",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91298,7 +91298,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:710",
+     "at": "world_session.cpp:720",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91368,7 +91368,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:711",
+     "at": "world_session.cpp:721",
      "cls": "GameStateHost",
      "kind": "mixed"
     }
@@ -91390,7 +91390,7 @@
     "0x2db999"
    ],
    "strict_message": "Lock::render 0x2fd291 (GS3DStuff::draw 0x2db999) has no native owner.",
-   "strict_at": "world_session.cpp:711",
+   "strict_at": "world_session.cpp:721",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -91434,7 +91434,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:717",
+     "at": "world_session.cpp:727",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91478,7 +91478,7 @@
       "world_host_gs3d.cpp:446 x30a8bd",
       "world_host_gs3d.h:10 ?",
       "world_host_gs3d.h:270 RetailWorldGs3d::initializeDriver",
-      "world_session.cpp:718 initializeDoorVehicleDriver"
+      "world_session.cpp:728 initializeDoorVehicleDriver"
      ]
     }
    ],
@@ -91488,7 +91488,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:719",
+     "at": "world_session.cpp:729",
      "cls": "GameStateHost",
      "kind": "mixed",
      "forwards_to": [
@@ -91508,7 +91508,7 @@
     "0x30a8bd"
    ],
    "strict_message": "Vehicle::initializeDriver 0x30a8bd (GS3DStuff::s_vehicle)",
-   "strict_at": "world_session.cpp:719",
+   "strict_at": "world_session.cpp:729",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -91561,7 +91561,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:720",
+     "at": "world_session.cpp:730",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91616,7 +91616,7 @@
      "source": "above",
      "native_citations": [
       "retail_scene_pool.cpp:104 RetailScenePoolManager::update",
-      "world_session.cpp:721 updateScenePools"
+      "world_session.cpp:731 updateScenePools"
      ]
     }
    ],
@@ -91626,7 +91626,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:721",
+     "at": "world_session.cpp:731",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91675,7 +91675,7 @@
    "callee_native_status": "uncited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:722",
+     "at": "world_session.cpp:732",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91740,8 +91740,8 @@
       "world_host_kinds.h:9 ?",
       "world_host_npc_combat_binding.cpp:436 getViewFrustum",
       "world_session.cpp:471 setCameraFarValue",
-      "world_session.cpp:724 getCamera",
-      "world_session.cpp:1670 std::logic_error"
+      "world_session.cpp:734 getCamera",
+      "world_session.cpp:1680 std::logic_error"
      ]
     },
     {
@@ -91770,9 +91770,9 @@
       "retail_trail.h:77 RetailTrailManager::retailLoadGs3dTrailManager",
       "world_host_gs3d.h:3 ?",
       "world_host_vehicle_attributes.h:118 RetailWorldVehicleAttributes::?",
-      "world_session.cpp:716 doorVehicleSet",
+      "world_session.cpp:726 doorVehicleSet",
       "world_session.h:46 ?",
-      "world_session.h:479 RetailWorldSession::update"
+      "world_session.h:480 RetailWorldSession::update"
      ]
     }
    ],
@@ -91782,7 +91782,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:725",
+     "at": "world_session.cpp:735",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91836,7 +91836,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:726",
+     "at": "world_session.cpp:736",
      "cls": "GameStateHost",
      "kind": "mixed"
     }
@@ -91853,7 +91853,7 @@
     "0x307101"
    ],
    "strict_message": "SpawnPoint::UpdateSpawnCenters 0x307101 before GameObjectManager::Setup (step 2).",
-   "strict_at": "world_session.cpp:726",
+   "strict_at": "world_session.cpp:736",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -91909,7 +91909,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:736",
+     "at": "world_session.cpp:746",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -91954,7 +91954,7 @@
       "world_host_gs3d.cpp:72 retailGs3dCheckForDespawn",
       "world_host_gs3d.h:6 ?",
       "world_host_vehicle_attributes.h:120 RetailWorldVehicleAttributes::?",
-      "world_session.cpp:737 checkForDespawn",
+      "world_session.cpp:747 checkForDespawn",
       "world_session.h:55 ?"
      ]
     }
@@ -91965,7 +91965,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:738",
+     "at": "world_session.cpp:748",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92009,7 +92009,7 @@
       "world_host_ai.cpp:339 sceneNode",
       "world_host_script_player.cpp:50 RetailWorldScriptPlayer::sceneNodeVisible",
       "world_host_script_player.h:18 ?",
-      "world_session.cpp:748 levelObject"
+      "world_session.cpp:758 levelObject"
      ]
     }
    ],
@@ -92019,7 +92019,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:747",
+     "at": "world_session.cpp:757",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92077,7 +92077,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:752",
+     "at": "world_session.cpp:762",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92116,7 +92116,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:755",
+     "at": "world_session.cpp:765",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92214,7 +92214,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:756",
+     "at": "world_session.cpp:766",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92253,7 +92253,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:757",
+     "at": "world_session.cpp:767",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92292,7 +92292,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:758",
+     "at": "world_session.cpp:768",
      "cls": "GameStateHost",
      "kind": "mixed"
     }
@@ -92309,7 +92309,7 @@
     "0x2e0b5c"
    ],
    "strict_message": "GS3DStuff::update 0x2e0b5c: an s_type 3 object that is not a Vehicle.",
-   "strict_at": "world_session.cpp:758",
+   "strict_at": "world_session.cpp:768",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -92334,7 +92334,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:764",
+     "at": "world_session.cpp:774",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92410,7 +92410,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:772",
+     "at": "world_session.cpp:782",
      "cls": "GameStateHost",
      "kind": "mixed",
      "forwards_to": [
@@ -92431,7 +92431,7 @@
     "0x3055c8"
    ],
    "strict_message": "Character::CheckDestination",
-   "strict_at": "world_session.cpp:772",
+   "strict_at": "world_session.cpp:782",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -92493,7 +92493,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:773",
+     "at": "world_session.cpp:783",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92532,7 +92532,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:777",
+     "at": "world_session.cpp:787",
      "cls": "GameStateHost",
      "kind": "mixed"
     }
@@ -92549,7 +92549,7 @@
     "0x2e09c4"
    ],
    "strict_message": "GS3DStuff::update 0x2e09c4: the Player's collisionBody (+180) is NULL.",
-   "strict_at": "world_session.cpp:777",
+   "strict_at": "world_session.cpp:787",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -92574,7 +92574,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:783",
+     "at": "world_session.cpp:793",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92632,7 +92632,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:784",
+     "at": "world_session.cpp:794",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92676,7 +92676,7 @@
       "retail_actor_target.h:32 RetailActorTargetLookup::updateRetailPlayerSceneNode",
       "retail_player_object.cpp:679 RetailPlayerObject::updateSceneNode",
       "retail_player_object.h:236 RetailPlayerObject::updateSceneNode",
-      "world_session.cpp:785 updatePlayerSceneNode"
+      "world_session.cpp:795 updatePlayerSceneNode"
      ]
     }
    ],
@@ -92686,7 +92686,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:785",
+     "at": "world_session.cpp:795",
      "cls": "GameStateHost",
      "kind": "mixed",
      "forwards_to": [
@@ -92706,7 +92706,7 @@
     "0x2f42cd"
    ],
    "strict_message": "getPhysicAttributes()->info",
-   "strict_at": "world_session.cpp:785",
+   "strict_at": "world_session.cpp:795",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -92731,7 +92731,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:786",
+     "at": "world_session.cpp:796",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92774,7 +92774,7 @@
      "native_citations": [
       "retail_vehicle.h:64 RetailVehicleControls::?",
       "retail_vehicle.h:509 RetailVehicle::step",
-      "world_session.cpp:787 stepVehicle"
+      "world_session.cpp:797 stepVehicle"
      ]
     }
    ],
@@ -92784,7 +92784,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:787",
+     "at": "world_session.cpp:797",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92823,7 +92823,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:788",
+     "at": "world_session.cpp:798",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92869,7 +92869,7 @@
       "world_host_gs3d.cpp:137 retailGs3dCheckVehicleProximity",
       "world_host_gs3d.h:7 ?",
       "world_host_gs3d.h:113 RetailGs3dWorld::retailGs3dCheckVehicleProximity",
-      "world_session.cpp:789 checkVehicleProximity",
+      "world_session.cpp:799 checkVehicleProximity",
       "world_session.h:55 ?"
      ]
     }
@@ -92880,7 +92880,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:791",
+     "at": "world_session.cpp:801",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -92924,7 +92924,7 @@
       "world_host_gs3d.cpp:176 retailGs3dCheckPickableProximity",
       "world_host_gs3d.h:8 ?",
       "world_host_gs3d.h:115 RetailGs3dWorld::retailGs3dCheckPickableProximity",
-      "world_session.cpp:789 checkVehicleProximity",
+      "world_session.cpp:799 checkVehicleProximity",
       "world_session.h:56 ?"
      ]
     }
@@ -92935,7 +92935,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:792",
+     "at": "world_session.cpp:802",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -93011,7 +93011,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:794",
+     "at": "world_session.cpp:804",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -93083,7 +93083,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:795",
+     "at": "world_session.cpp:805",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -93146,7 +93146,7 @@
       "retail_wanted.h:61 RetailWantedLevelManager::update",
       "world_host_wanted.cpp:30 RetailWorldWantedHost::raise",
       "world_host_wanted.h:16 ?",
-      "world_session.cpp:796 updateWantedLevel",
+      "world_session.cpp:806 updateWantedLevel",
       "world_session.h:57 ?"
      ]
     }
@@ -93157,7 +93157,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:798",
+     "at": "world_session.cpp:808",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -93212,7 +93212,7 @@
       "retail_session.cpp:245 retailLoadGs3dTrailManager",
       "retail_session.h:340 RetailSessionHost::trailManager",
       "world_host_vehicle_physics.h:67 RetailWorldVehiclePhysicsOwners::?",
-      "world_session.cpp:1327 get"
+      "world_session.cpp:1337 get"
      ]
     }
    ],
@@ -93222,7 +93222,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:799",
+     "at": "world_session.cpp:809",
      "cls": "GameStateHost",
      "kind": "mixed"
     }
@@ -93239,7 +93239,7 @@
     "0x3490f9"
    ],
    "strict_message": "TrailMgr::Update 0x3490f9: GS3DStuff::s_TrailMgr is NULL (before GS3DStuff::load).",
-   "strict_at": "world_session.cpp:799",
+   "strict_at": "world_session.cpp:809",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -93283,7 +93283,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:806",
+     "at": "world_session.cpp:816",
      "cls": "GameStateHost",
      "kind": "real"
     }
@@ -93326,7 +93326,7 @@
      "native_citations": [
       "retail_events.h:57 RetailEventManager::attach",
       "retail_mission.h:763 RetailMissionConditions::bindSpyGauge",
-      "world_session.cpp:808 events"
+      "world_session.cpp:818 events"
      ]
     }
    ],
@@ -93336,7 +93336,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:807",
+     "at": "world_session.cpp:817",
      "cls": "GameStateHost",
      "kind": "mixed",
      "forwards_to": [
@@ -93356,7 +93356,7 @@
     "0x354861"
    ],
    "strict_message": "attach",
-   "strict_at": "world_session.cpp:807",
+   "strict_at": "world_session.cpp:817",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -95371,7 +95371,7 @@
       "retail_rocket_object.h:52 RetailRocketObjectWorld::?",
       "world_host_vehicle_scene.h:85 RetailWorldVehicleSceneOwners::?",
       "world_host_weapon.h:154 RetailWorldWeaponOwners::?",
-      "world_session.h:256 RetailVideoDriverOptions::?"
+      "world_session.h:257 RetailVideoDriverOptions::?"
      ]
     }
    ],
@@ -99016,7 +99016,7 @@
       "world_host_ai.h:256 RetailWorldAiNpcHost::canSeeLevelObject",
       "world_host_vehicle_world.h:34 ?",
       "world_host_vehicle_world.h:104 RetailWorldVehicleWorld::canSeeLevelObject",
-      "world_session.h:670 RetailWorldSession::levelObjectSight"
+      "world_session.h:674 RetailWorldSession::levelObjectSight"
      ]
     }
    ],
@@ -99363,9 +99363,9 @@
       "retail_trail.h:77 RetailTrailManager::retailLoadGs3dTrailManager",
       "world_host_gs3d.h:3 ?",
       "world_host_vehicle_attributes.h:118 RetailWorldVehicleAttributes::?",
-      "world_session.cpp:716 doorVehicleSet",
+      "world_session.cpp:726 doorVehicleSet",
       "world_session.h:46 ?",
-      "world_session.h:479 RetailWorldSession::update"
+      "world_session.h:480 RetailWorldSession::update"
      ]
     }
    ],
@@ -99587,7 +99587,7 @@
       "retail_vehicle.h:754 Tuning::?",
       "world_host_script_objects.cpp:212 disableVehicle",
       "world_host_script_objects.h:24 ?",
-      "world_session.cpp:1496 retailWorldSessionScriptVehicleOwners"
+      "world_session.cpp:1506 retailWorldSessionScriptVehicleOwners"
      ]
     }
    ],
@@ -101099,7 +101099,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:644",
+     "at": "world_session.cpp:654",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101173,7 +101173,7 @@
      ]
     },
     {
-     "at": "world_session.cpp:645",
+     "at": "world_session.cpp:655",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101234,7 +101234,7 @@
      ]
     },
     {
-     "at": "world_session.cpp:646",
+     "at": "world_session.cpp:656",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101292,7 +101292,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:647",
+     "at": "world_session.cpp:657",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101348,7 +101348,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:648",
+     "at": "world_session.cpp:658",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101404,7 +101404,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:649",
+     "at": "world_session.cpp:659",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101479,7 +101479,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:650",
+     "at": "world_session.cpp:660",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101535,7 +101535,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:651",
+     "at": "world_session.cpp:661",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101630,7 +101630,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:652",
+     "at": "world_session.cpp:662",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101711,7 +101711,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:653",
+     "at": "world_session.cpp:663",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101794,7 +101794,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:654",
+     "at": "world_session.cpp:664",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101852,7 +101852,7 @@
      "kind": "real"
     },
     {
-     "at": "world_session.cpp:655",
+     "at": "world_session.cpp:665",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -101910,7 +101910,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_session.cpp:656",
+     "at": "world_session.cpp:666",
      "cls": "WantedWorld",
      "kind": "real",
      "forwards_to": [
@@ -105950,7 +105950,7 @@
       "world_host_player.h:233 RetailWorldPlayerContext::constructContextScene",
       "world_host_weapon.h:28 ?",
       "world_session.cpp:116 RetailActorLoadedResource::load",
-      "world_session.h:254 RetailVideoDriverOptions::?"
+      "world_session.h:255 RetailVideoDriverOptions::?"
      ]
     },
     {
@@ -105993,7 +105993,7 @@
       "retail_rocket_object.h:52 RetailRocketObjectWorld::?",
       "world_host_vehicle_scene.h:85 RetailWorldVehicleSceneOwners::?",
       "world_host_weapon.h:154 RetailWorldWeaponOwners::?",
-      "world_session.h:256 RetailVideoDriverOptions::?"
+      "world_session.h:257 RetailVideoDriverOptions::?"
      ]
     }
    ],
@@ -106973,7 +106973,7 @@
      "source": "above",
      "native_citations": [
       "retail_weapon_manager.h:326 RetailWeaponManager::setPlayer",
-      "world_session.cpp:591 setWeaponManagerPlayer"
+      "world_session.cpp:601 setWeaponManagerPlayer"
      ]
     }
    ],
@@ -107832,7 +107832,7 @@
      "source": "trailing",
      "native_citations": [
       "world_session.h:10 ?",
-      "world_session.h:234 RetailDeviceTimer::?"
+      "world_session.h:235 RetailDeviceTimer::?"
      ]
     }
    ],
@@ -108230,7 +108230,7 @@
       "world_host_npc_combat_binding.cpp:436 getViewFrustum",
       "world_host_spawn.h:134 RetailWorldSpawnHost::cameraPosition",
       "world_session.cpp:471 setCameraFarValue",
-      "world_session.cpp:724 getCamera"
+      "world_session.cpp:734 getCamera"
      ]
     },
     {
@@ -108305,7 +108305,8 @@
       "city_view.cpp:1489 std::runtime_error",
       "city_view.cpp:2687 ?",
       "city_view.h:105 VehicleFootprint::bindHeightmap",
-      "world_session.cpp:475 createNeighborTris"
+      "world_session.cpp:475 ?",
+      "world_session.h:537 RetailWorldSession::heightmapBinding"
      ]
     },
     {
@@ -108329,7 +108330,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:477",
+     "at": "world_session.cpp:485",
      "cls": "Frontier",
      "kind": "mixed"
     }
@@ -108347,7 +108348,7 @@
     "0x31cc69"
    ],
    "strict_message": "PhysicAttributes::CreateNeighborTris ran twice.",
-   "strict_at": "world_session.cpp:477 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:485 (address from the declaration comment)",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -108380,7 +108381,7 @@
       "city_view.cpp:2687 ?",
       "city_view.h:105 VehicleFootprint::bindHeightmap",
       "retail_physic_material_types.h:4 ?",
-      "world_session.cpp:485 loadArrays"
+      "world_session.cpp:493 loadArrays"
      ]
     },
     {
@@ -108404,7 +108405,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:487",
+     "at": "world_session.cpp:495",
      "cls": "Frontier",
      "kind": "mixed"
     }
@@ -108422,7 +108423,7 @@
     "0x319ed5"
    ],
    "strict_message": "PhysicAttributes::LoadArrays before CreateNeighborTris (no heightmap).",
-   "strict_at": "world_session.cpp:487 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:495 (address from the declaration comment)",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -108455,7 +108456,7 @@
       "retail_world_load.cpp:26 initWorldBounds",
       "retail_world_load.h:7 ?",
       "retail_world_load.h:56 RetailWorld::?",
-      "world_session.cpp:502 contactListener"
+      "world_session.cpp:512 contactListener"
      ]
     }
    ],
@@ -108470,7 +108471,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:503",
+     "at": "world_session.cpp:513",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -108518,7 +108519,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:504",
+     "at": "world_session.cpp:514",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -108567,7 +108568,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:507",
+     "at": "world_session.cpp:517",
      "cls": "Frontier",
      "kind": "mixed"
     }
@@ -108585,7 +108586,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "GS3DStuff::load step 6 visibility arrays before the step-4 OctTreeAABB.",
-   "strict_at": "world_session.cpp:507",
+   "strict_at": "world_session.cpp:517",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -108729,7 +108730,7 @@
       "retail_player_object.h:228 RetailPlayerObject::RetailPlayerObject",
       "world_host_player.h:10 ?",
       "world_host_player.h:222 RetailWorldPlayerContext::realTime",
-      "world_session.cpp:516 createPlayer"
+      "world_session.cpp:526 createPlayer"
      ]
     },
     {
@@ -108753,7 +108754,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:519",
+     "at": "world_session.cpp:529",
      "cls": "Frontier",
      "kind": "mixed"
     }
@@ -108771,7 +108772,7 @@
     "0x33d03d"
    ],
    "strict_message": "PlayerTest(b2World*) with a world other than PhysicAttributes::s_world.",
-   "strict_at": "world_session.cpp:519",
+   "strict_at": "world_session.cpp:529",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -108801,7 +108802,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_weapon_manager.h:315 RetailWeaponManager::init",
-      "world_session.cpp:590 initWeaponManager"
+      "world_session.cpp:600 initWeaponManager"
      ]
     },
     {
@@ -108825,7 +108826,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:590",
+     "at": "world_session.cpp:600",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -108871,7 +108872,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_weapon_manager.h:326 RetailWeaponManager::setPlayer",
-      "world_session.cpp:591 setWeaponManagerPlayer"
+      "world_session.cpp:601 setWeaponManagerPlayer"
      ]
     },
     {
@@ -108895,7 +108896,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:591",
+     "at": "world_session.cpp:601",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -108943,7 +108944,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:596",
+     "at": "world_session.cpp:606",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -108992,7 +108993,7 @@
       "retail_controls.cpp:1128 playerVehicle",
       "world_host_controls_ui.cpp:199 setMinimapFollowed",
       "world_host_controls_ui.h:188 RetailWorldControlsUi::target",
-      "world_session.h:553 RetailWorldSession::setMinimapFollowed"
+      "world_session.h:557 RetailWorldSession::setMinimapFollowed"
      ]
     }
    ],
@@ -109007,7 +109008,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:598",
+     "at": "world_session.cpp:608",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -109085,7 +109086,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:599",
+     "at": "world_session.cpp:609",
      "cls": "Frontier",
      "kind": "mixed",
      "forwards_to": [
@@ -109106,7 +109107,7 @@
     "0x301a75"
    ],
    "strict_message": "./char_pthug_jail.bdae",
-   "strict_at": "world_session.cpp:599 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:609 (address from the declaration comment)",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -109139,7 +109140,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:602",
+     "at": "world_session.cpp:612",
      "cls": "Frontier",
      "kind": "mixed"
     }
@@ -109157,7 +109158,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "Category 15 object that is not an Item (Item +88).",
-   "strict_at": "world_session.cpp:602",
+   "strict_at": "world_session.cpp:612",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -109193,7 +109194,7 @@
       "vulkan.cpp:6418 at",
       "world_host_script_objects.cpp:394 registerForMapTracking",
       "world_host_script_objects.h:60 ?",
-      "world_session.cpp:608 registerForMapTracking"
+      "world_session.cpp:618 registerForMapTracking"
      ]
     },
     {
@@ -109217,7 +109218,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:609",
+     "at": "world_session.cpp:619",
      "cls": "Frontier",
      "kind": "real"
     }
@@ -109263,7 +109264,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_weapon_manager.h:316 RetailWeaponManager::addWeapon",
-      "world_session.cpp:612 addWeapon"
+      "world_session.cpp:622 addWeapon"
      ]
     },
     {
@@ -109287,7 +109288,7 @@
      "kind": "frontier"
     },
     {
-     "at": "world_session.cpp:613",
+     "at": "world_session.cpp:623",
      "cls": "Frontier",
      "kind": "mixed"
     }
@@ -109305,7 +109306,7 @@
     "0x3315c5"
    ],
    "strict_message": "Category 4 object that is not a Weapon (WeaponManager::addWeapon).",
-   "strict_at": "world_session.cpp:613 (address from the declaration comment)",
+   "strict_at": "world_session.cpp:623 (address from the declaration comment)",
    "consolidation_target": "vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)",
    "session_reachable": true
   },
@@ -109839,7 +109840,7 @@
       "retail_session.h:327 RetailSessionHost::scriptPlayer",
       "retail_session.h:362 RetailSessionHost::?",
       "world_host_script_facade.cpp:47 GetSpeed",
-      "world_session.cpp:1493 ?"
+      "world_session.cpp:1503 ?"
      ]
     }
    ],
@@ -111090,7 +111091,7 @@
       "retail_application.h:147 RetailApplication::bindMenu",
       "world_host_camera.h:72 RetailWorldCameraOwners::?",
       "world_host_mission_flow.h:166 RetailWorldMissionFlowSessionBinding::~RetailWorldMissionFlowMenu",
-      "world_session.cpp:662 setLoadingText"
+      "world_session.cpp:672 setLoadingText"
      ]
     }
    ],
@@ -111100,7 +111101,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:665",
+     "at": "world_session.cpp:675",
      "cls": "Loading",
      "kind": "real"
     }
@@ -111145,7 +111146,7 @@
      "native_citations": [
       "menu_runtime_map.h:53 RetailMenuMapOwners::?",
       "world_host_camera.h:73 RetailWorldCameraOwners::?",
-      "world_session.h:332 RetailWorldSessionOwners::?"
+      "world_session.h:333 RetailWorldSessionOwners::?"
      ]
     }
    ],
@@ -111155,7 +111156,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:670",
+     "at": "world_session.cpp:680",
      "cls": "Loading",
      "kind": "real"
     }
@@ -111199,7 +111200,7 @@
      "source": "above",
      "native_citations": [
       "retail_state_machine.h:16 ?",
-      "world_session.cpp:671 enterGame",
+      "world_session.cpp:681 enterGame",
       "world_session.h:43 ?"
      ]
     },
@@ -111211,8 +111212,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "world_session.cpp:671 enterGame",
-      "world_session.h:472 RetailWorldSession::enterLoading"
+      "world_session.cpp:681 enterGame",
+      "world_session.h:473 RetailWorldSession::enterLoading"
      ]
     },
     {
@@ -111230,7 +111231,7 @@
       "retail_world_load.h:3 ?",
       "retail_world_load.h:349 RetailLoadingState::update",
       "world_session.h:4 ?",
-      "world_session.h:478 RetailWorldSession::update"
+      "world_session.h:479 RetailWorldSession::update"
      ]
     }
    ],
@@ -111240,7 +111241,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:812",
+     "at": "world_session.cpp:822",
      "cls": "Loading",
      "kind": "mixed"
     }
@@ -111257,7 +111258,7 @@
     "0x2e2be9"
    ],
    "strict_message": "StateMachine::switchState<GS3DStuff> 0x2e2be9 without this session's GSLoading ",
-   "strict_at": "world_session.cpp:812",
+   "strict_at": "world_session.cpp:822",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -111500,9 +111501,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-194"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailWorldAiCharacterCallees::getOutOfVehicle@76",
@@ -113010,7 +113011,7 @@
       "world_host_controls_ui.h:26 ?",
       "world_host_controls_ui.h:53 ?",
       "world_host_hud.h:246 RetailWorldHud::sniping",
-      "world_session.cpp:1526 get"
+      "world_session.cpp:1536 get"
      ]
     }
    ],
@@ -113072,7 +113073,7 @@
       "retail_controls.cpp:1128 playerVehicle",
       "world_host_controls_ui.cpp:199 setMinimapFollowed",
       "world_host_controls_ui.h:188 RetailWorldControlsUi::target",
-      "world_session.h:553 RetailWorldSession::setMinimapFollowed"
+      "world_session.h:557 RetailWorldSession::setMinimapFollowed"
      ]
     }
    ],
@@ -113345,7 +113346,7 @@
       "world_host_controls_ui.cpp:219 RetailWorldControlsUi::orientation",
       "world_host_controls_ui.h:41 ?",
       "world_host_save.h:145 RetailWorldPreferencesOwners::RetailWorldPreferences",
-      "world_session.h:366 RetailWorldSessionOwners::?"
+      "world_session.h:367 RetailWorldSessionOwners::?"
      ]
     }
    ],
@@ -114368,7 +114369,7 @@
       "retail_application.h:147 RetailApplication::bindMenu",
       "world_host_camera.h:72 RetailWorldCameraOwners::?",
       "world_host_mission_flow.h:166 RetailWorldMissionFlowSessionBinding::~RetailWorldMissionFlowMenu",
-      "world_session.cpp:662 setLoadingText"
+      "world_session.cpp:672 setLoadingText"
      ]
     }
    ],
@@ -115463,7 +115464,7 @@
       "world_host_gs3d.cpp:340 levelObject",
       "world_host_npc.h:33 ?",
       "world_host_npc.h:105 ?",
-      "world_session.cpp:1028 despawn"
+      "world_session.cpp:1038 despawn"
      ]
     },
     {
@@ -115537,9 +115538,9 @@
       "retail_trail.h:77 RetailTrailManager::retailLoadGs3dTrailManager",
       "world_host_gs3d.h:3 ?",
       "world_host_vehicle_attributes.h:118 RetailWorldVehicleAttributes::?",
-      "world_session.cpp:716 doorVehicleSet",
+      "world_session.cpp:726 doorVehicleSet",
       "world_session.h:46 ?",
-      "world_session.h:479 RetailWorldSession::update"
+      "world_session.h:480 RetailWorldSession::update"
      ]
     }
    ],
@@ -118406,7 +118407,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:837",
+     "at": "world_session.cpp:847",
      "cls": "ShopMenus",
      "kind": "real"
     }
@@ -118460,7 +118461,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:838",
+     "at": "world_session.cpp:848",
      "cls": "ShopMenus",
      "kind": "real"
     }
@@ -118514,7 +118515,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_session.cpp:839",
+     "at": "world_session.cpp:849",
      "cls": "ShopMenus",
      "kind": "real"
     }
@@ -119123,7 +119124,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1646",
+     "at": "world_session.cpp:1656",
      "cls": "RetailWorldSessionMissionTargets",
      "kind": "mixed"
     }
@@ -119140,7 +119141,7 @@
     "0x315069"
    ],
    "strict_message": "Mission condition target \\\"",
-   "strict_at": "world_session.cpp:1646",
+   "strict_at": "world_session.cpp:1656",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -119443,7 +119444,7 @@
       "world_host_script_player.cpp:102 RetailWorldScriptPlayer::playerAmbientSound",
       "world_host_script_player.cpp:104 player",
       "world_host_script_player.h:33 ?",
-      "world_session.cpp:699 playerAmbientSound"
+      "world_session.cpp:709 playerAmbientSound"
      ]
     }
    ],
@@ -119672,7 +119673,7 @@
       "world_host_mission_flow.h:38 ?",
       "world_host_save.cpp:91 RetailWorldSave::savedScript",
       "world_host_save.h:16 ?",
-      "world_session.cpp:992 script"
+      "world_session.cpp:1002 script"
      ]
     },
     {
@@ -120586,7 +120587,7 @@
       "world_host_mission_flow.h:48 ?",
       "world_host_script_ui.cpp:74 RetailWorldScriptUi::hideDialogArrow",
       "world_host_script_ui.h:20 ?",
-      "world_session.h:308 RetailWorldSessionMissionOwners::void"
+      "world_session.h:309 RetailWorldSessionMissionOwners::void"
      ]
     }
    ],
@@ -120824,7 +120825,7 @@
       "world_host_mission_flow.h:234 RetailWorldMissionFlowStates::?",
       "world_host_mission_flow.h:249 RetailWorldMissionFlowStateMachine::pushFailure",
       "world_host_script_manager.h:167 RetailWorldScriptManagerSessionBinding::~RetailScriptManagerMissionFlow",
-      "world_session.h:697 RetailWorldSession::missionFlowStates"
+      "world_session.h:701 RetailWorldSession::missionFlowStates"
      ]
     }
    ],
@@ -120885,7 +120886,7 @@
       "world_host_mission_flow.h:74 ?",
       "world_host_mission_flow.h:234 RetailWorldMissionFlowStates::?",
       "world_host_mission_flow.h:250 RetailWorldMissionFlowStateMachine::pushBustedMenu",
-      "world_session.h:697 RetailWorldSession::missionFlowStates"
+      "world_session.h:701 RetailWorldSession::missionFlowStates"
      ]
     }
    ],
@@ -121920,8 +121921,8 @@
       "world_host_player_attack.h:164 RetailWorldPlayerAttackOwners::?",
       "world_host_targets.h:71 RetailWorldPlayerTargets::RetailWorldPlayerTargets",
       "world_host_targets.h:95 RetailWorldLevelObjectTargets::RetailWorldLevelObjectTargets",
-      "world_session.cpp:535 playerCameraHost",
-      "world_session.cpp:1211 get"
+      "world_session.cpp:545 playerCameraHost",
+      "world_session.cpp:1221 get"
      ]
     }
    ],
@@ -122079,9 +122080,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-208"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailNpcSeatPart::getOutOfVehicle@193",
@@ -122142,9 +122143,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-208"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailNpcSeatPart::copyVehiclePhysicInfo@196",
@@ -126830,7 +126831,7 @@
       "world_host_ai.h:256 RetailWorldAiNpcHost::canSeeLevelObject",
       "world_host_vehicle_world.h:34 ?",
       "world_host_vehicle_world.h:104 RetailWorldVehicleWorld::canSeeLevelObject",
-      "world_session.h:670 RetailWorldSession::levelObjectSight"
+      "world_session.h:674 RetailWorldSession::levelObjectSight"
      ]
     }
    ],
@@ -131576,7 +131577,7 @@
       "retail_mission.h:671 Hud::RetailDriveWellSlot",
       "world_host_sound.h:112 RetailWorldSound::radioHudHide",
       "world_host_sound.h:146 RetailWorldVehicleRadioHost::hudHide",
-      "world_session.cpp:1472 conditions"
+      "world_session.cpp:1482 conditions"
      ]
     }
    ],
@@ -133129,7 +133130,7 @@
       "world_host_npc_combat_binding.cpp:436 getViewFrustum",
       "world_host_spawn.h:134 RetailWorldSpawnHost::cameraPosition",
       "world_session.cpp:471 setCameraFarValue",
-      "world_session.cpp:724 getCamera"
+      "world_session.cpp:734 getCamera"
      ]
     },
     {
@@ -133882,7 +133883,7 @@
       "retail_application.h:147 RetailApplication::bindMenu",
       "world_host_camera.h:72 RetailWorldCameraOwners::?",
       "world_host_mission_flow.h:166 RetailWorldMissionFlowSessionBinding::~RetailWorldMissionFlowMenu",
-      "world_session.cpp:662 setLoadingText"
+      "world_session.cpp:672 setLoadingText"
      ]
     }
    ],
@@ -135618,7 +135619,7 @@
       "world_host_visibility.cpp:299 RetailWorldVisibilityNodes::bloodSplashNode",
       "world_host_visibility.cpp:305 bloodSplashScene",
       "world_host_visibility.h:90 RetailWorldVisibilityOwners::?",
-      "world_session.h:350 RetailWorldSessionOwners::?"
+      "world_session.h:351 RetailWorldSessionOwners::?"
      ]
     }
    ],
@@ -135674,7 +135675,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1637",
+     "at": "world_session.cpp:1647",
      "cls": "RetailWorldSessionTutorial",
      "kind": "real"
     }
@@ -135726,7 +135727,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_session.cpp:1640",
+     "at": "world_session.cpp:1650",
      "cls": "RetailWorldSessionTutorial",
      "kind": "throw"
     }
@@ -135757,13 +135758,13 @@
     "0x2e0cd1"
    ],
    "strict_message": "StateMachine::pushState<GSBlockingTutorial> 0x3391f1: the GSBlockingTutorial state ",
-   "strict_at": "world_session.cpp:1640",
+   "strict_at": "world_session.cpp:1650",
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-325"
+    "OG-225"
    ],
-   "gate_owner_rule": "file"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailWorldWantedSession::events@67",

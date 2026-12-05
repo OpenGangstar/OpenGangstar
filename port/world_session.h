@@ -16,7 +16,7 @@
 //                                          RetailVisibilityOctTree(roots, 20)
 //   step 5   SpawnPoint::CreateAllSpawnInstances  RetailSpawnPointSystem (bound after step 2)
 //            CameraManager camera setFarValue    RetailCameraNode::farValue of the application camera
-//   step 6   CreateNeighborTris / LoadArrays  loadCityScene + loadCityNavigation + RetailHeightTerrain,
+//   step 6   CreateNeighborTris / LoadArrays  RetailHeightSceneBinding + loadCityNavigation + RetailHeightTerrain,
 //                                          the session's PhysicAttributes MATERIAL_TYPE_* table
 //            InitWorld's ContactListener / ContactFilter  RetailContactListener / RetailContactFilter
 //            the visibility arrays            RetailVisibilityPass (its five arrays)
@@ -160,6 +160,7 @@
 #include "retail_player_object.h"
 #include "retail_random48.h"
 #include "retail_randomizer.h"
+#include "retail_scene.h"
 #include "retail_session.h"
 #include "retail_state_machine.h"
 #include "retail_visibility.h"
@@ -532,7 +533,10 @@ class RetailWorldSession {
     RetailVisibilityPass *visibilityPass() { return pass.get(); }
     // OG-279: GS3DStuff::CreateStaticBodies 0x2ddf79's CollisionBodyDefs (step 4; NULL before).
     RetailGs3dCollisionBodies *collisionBodies() { return collisionBodiesPart.get(); }
-    const CityScene *heightmapScene() const { return heightmap.get(); }
+    const CityScene *heightmapScene() const { return heightmap ? &heightmap->source() : nullptr; }
+    // OG-325: the scene constructScene built for CreateNeighborTris 0x31cc69; its globalHeightmap()
+    // is the node retained as s_heightmap (ground_height01-mesh, with its loaded absolute translation).
+    const RetailHeightSceneBinding *heightmapBinding() const { return heightmap.get(); }
     const CityNavigation &navigation() const { return worldNavigation; }
     RetailHeightTerrain *terrain() { return heightTerrain.get(); }
     RetailContactListener &contactListener() { return *listener; }
@@ -862,7 +866,8 @@ class RetailWorldSession {
     // OG-279: borrows PhysicAttributes::s_world (physicsWorld, declared before it: it outlives the bodies).
     std::unique_ptr<RetailGs3dCollisionBodies> collisionBodiesPart;
     std::unique_ptr<RetailWorldVisibilityHost> visibilityHostPart; // K23 (OG-200): resolves the session per call
-    std::unique_ptr<CityScene> heightmap;
+    // Declared before heightTerrain: the terrain borrows the binding's s_heightmap node and mesh.
+    std::unique_ptr<RetailHeightSceneBinding> heightmap;
     CityNavigation worldNavigation; // PhysicAttributes' arrays (the spawn system borrows it from step 2)
     std::unique_ptr<RetailHeightTerrain> heightTerrain;
     // ---- the session host and its frontier, the loader (7)

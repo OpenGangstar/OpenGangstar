@@ -1405,6 +1405,58 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     std::cout << "OG-286: K02 fog, sky box and sun glow equal the renderer's own constructions\n";
 }
 
+// OG-325: the session's step-6 terrain is the s_heightmap node CreateNeighborTris 0x31cc69 retained
+// (0x31ccdc), with its loaded absolute translation, which the height queries add to every vertex
+// (getAbsolutePosition vt+0xb8 at 0x31b502). Its GetHeight equals the city view's walking terrain
+// (prepareCityView's heightmap triangles, placed by the full scene transform) at retail points.
+void retailSessionTerrainMatchesCityView(RetailWorldSession &session, Application &app) {
+    const auto *binding = session.heightmapBinding();
+    auto *terrain = session.terrain();
+    require(binding && terrain && &terrain->heightmapNode() == &binding->globalHeightmap(),
+            "OG-325: the session terrain is built over the CreateNeighborTris s_heightmap node");
+    const auto &node = terrain->heightmapNode();
+    const auto &absolute = binding->absoluteTransform(binding->globalHeightmap());
+    const RetailHeightPoint expected{-34649.3984375f, -40383.80078125f, 745.8629760742188f};
+    require(node.absoluteTranslationCm == expected &&
+                std::equal(node.absoluteTranslationCm.begin(), node.absoluteTranslationCm.end(), absolute.begin() + 12),
+            "OG-325: s_heightmap (ground_height01-mesh) carries its loaded absolute translation, not a zero placement");
+    const auto *city = session.city();
+    require(city != nullptr, "OG-325: the step-3 city assets");
+    const auto opening = loadCityOpening(app.files, *city);
+    require(opening.followCameraMs.has_value(), "OG-325: the retail opening builds the city view's walking terrain");
+    const auto view = prepareCityView(*city, opening);
+    const auto &ground = view.terrain.ground;
+    const auto &refs = view.terrain.groundNavigation;
+    require(!ground.empty() && ground.size() == refs.size(),
+            "OG-325: every city-view heightmap triangle has its navigation (buffer, offset)");
+    RetailHeightController controller(*terrain, session.physics().world(), 1);
+    std::size_t compared = 0;
+    float worst = 0;
+    for (std::size_t i = 0; i < ground.size(); i += 61) {
+        const auto &[a, b, c] = ground[i];
+        const float area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if (!(area > 0))
+            continue; // The interior-height query domain of the retail height tests.
+        RetailHeightPoint p{};
+        for (std::size_t k = 0; k < 3; ++k)
+            p[k] = (a[k] + b[k] + c[k]) * (1.0f / 3.0f);
+        const auto hit = view.terrain.groundContact(p, i, 1, 1);
+        require(hit.has_value(), "OG-325: the city view has ground under its own triangle centroid");
+        controller.initializeSelected(0, refs[i], p);
+        const float h = controller.height(p, 0, false);
+        const float difference = std::abs(h - hit->height);
+        worst = std::max(worst, difference);
+        require(h != RetailHeightController::noHeight && difference <= 0.05f,
+                "OG-325: session GetHeight " + std::to_string(h) + " equals the city view's " +
+                    std::to_string(hit->height) + " at (" + std::to_string(p[0]) + ", " + std::to_string(p[1]) +
+                    ") (triangle " + std::to_string(i) + ")");
+        ++compared;
+    }
+    require(compared >= 100, "OG-325: enough sampled retail heightmap triangles");
+    std::cout << "OG-325: session terrain heights equal the city view's at " << compared
+              << " retail points (max |difference| " << worst << " cm)\n";
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -1617,6 +1669,7 @@ void retail(const std::filesystem::path &directory) {
     require(once(6, "loadArrays", [&] { f.loadArrays("./nav_mesh_arrays.bin"); }) && session->terrain() &&
                 session->navigation().buffers.size() == session->heightmapScene()->meshes.front().buffers.size(),
             "Step 6: LoadArrays builds the navigation and the terrain context");
+    retailSessionTerrainMatchesCityView(*session, *app);
     // LoadArrays 0x319ed5: the eight MATERIAL_TYPE_* words from the retail file, read by every consumer.
     const auto &types = session->materialTypes();
     std::cout << "  MATERIAL_TYPE road..deathWater =";

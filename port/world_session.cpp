@@ -473,14 +473,22 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
 
     // ---- K01: step 6
     // constructScene(path, DefaultFactory), PhysicAttributes::CreateNeighborTris 0x31cc69(node, 0):
-    // the first recognized mesh node is the global heightmap (HEIGHT_INITIALIZATION.md); drop.
+    // the first recognized mesh node (0x6d656164 / 0x73656164) is the global heightmap, stored
+    // into s_heightmap at 0x31ccdc (HEIGHT_INITIALIZATION.md). OG-325: the native binding is that
+    // constructed scene: the retained node carries its loaded absolute translation, which the
+    // height queries add to every triangle vertex (getAbsolutePosition vt+0xb8, e.g. 0x31b502).
+    // Before the type test (0x31cc78) each visited node, pre-order, runs vt+0xd0
+    // ISceneNode::updateAbsolutePosition(false) 0x273140: AbsoluteTransformation = parent's absolute
+    // * relative (flags 0x200 / 0x40 set, 0x80 cleared). RetailHeightSceneBinding composes every
+    // node's absolute the same way (parent absolute * relative) when it is built, so that state is
+    // present; the flag words are not modelled because no height query reads them.
     void createNeighborTris(const char *path) override {
         if (s.heightmap)
             throw std::logic_error("PhysicAttributes::CreateNeighborTris ran twice.");
-        auto scene = std::make_unique<CityScene>(loadCityScene(s.o.files, withoutDot(path)));
-        if (scene->meshes.size() != 1)
-            throw std::runtime_error("The world heightmap " + scene->path + " must hold exactly one mesh.");
-        s.heightmap = std::move(scene);
+        auto scene = loadCityScene(s.o.files, withoutDot(path));
+        if (scene.meshes.size() != 1)
+            throw std::runtime_error("The world heightmap " + scene.path + " must hold exactly one mesh.");
+        s.heightmap = std::make_unique<RetailHeightSceneBinding>(std::move(scene));
     }
     // PhysicAttributes::LoadArrays 0x319ed5: the eight neighbor lanes, the triangle flags, the
     // MATERIAL_TYPE_* buffer ids, the cliff maps and the overlaps; then the shared terrain context.
@@ -491,13 +499,15 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             throw std::logic_error("PhysicAttributes::LoadArrays ran twice.");
         if (withoutDot(path) != "nav_mesh_arrays.bin")
             throw std::invalid_argument("PhysicAttributes::LoadArrays: the native reader opens nav_mesh_arrays.bin.");
-        const auto &mesh = s.heightmap->meshes.front();
-        s.worldNavigation = loadCityNavigation(s.o.files, mesh);
+        const auto &node = s.heightmap->globalHeightmap();
+        s.worldNavigation = loadCityNavigation(s.o.files, *node.mesh);
         // The eight freads into MATERIAL_TYPE_ROAD .. DEATH_WATER (retail_physic_material_types.h).
         const auto &material = s.worldNavigation.materialBuffers;
         for (std::size_t i = 0; i < material.size(); ++i)
             s.materialTypeTable.value[i] = static_cast<std::int32_t>(material[i]);
-        s.heightTerrain = std::make_unique<RetailHeightTerrain>(mesh, s.worldNavigation);
+        // The terrain over the s_heightmap node itself (raw box, absolute translation, children),
+        // not the bare mesh at a zero placement.
+        s.heightTerrain = std::make_unique<RetailHeightTerrain>(node, s.worldNavigation);
     }
     // InitWorld 0x31a951's `new ContactListener` / `new ContactFilter`.
     b2ContactListener &contactListener() override { return *s.listener; }

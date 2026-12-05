@@ -9096,8 +9096,8 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "notes": " Worker dispatched on 499ea14. Worker done: RetailSpriteGlobals owner (Application::Init sets s_global_transform to -0.375 x/y translation, not identity), RetailApplication owns loadingScreen, drawState presents GSLoading. Limit: no production session yet; loading frame lacks scene/HUD/ScriptManager/MenuManager layers."
+      "status": "VERIFIED",
+      "notes": " Worker dispatched on 499ea14. Worker done: RetailSpriteGlobals owner (Application::Init sets s_global_transform to -0.375 x/y translation, not identity), RetailApplication owns loadingScreen, drawState presents GSLoading. Limit: no production session yet; loading frame lacks scene/HUD/ScriptManager/MenuManager layers. Review ACCEPT-WITH-FIXES: splash sampled GL_LINEAR (CCommonGLTexture 0x2cf66e, table 0x412f6c), so rasterize now throws on non-identity transform."
     },
     {
       "id": "OG-311",
@@ -9380,8 +9380,8 @@
       ],
       "source": "OG-313 review F2/F3",
       "baseline": "after OG-280b",
-      "status": "IN_REVIEW",
-      "notes": " Worker dispatched on 499ea14. Worker done: session terrain via RetailHeightSceneBinding globalHeightmap (207 points match city view, max 0.0139 cm). F3 = CityTerrain in city_view.cpp prepareCityView. Unmodelled vt+0xd0(0) call at 0x31cc78."
+      "status": "DONE",
+      "notes": " Worker dispatched on 499ea14. Worker done: session terrain via RetailHeightSceneBinding globalHeightmap (207 points match city view, max 0.0139 cm). F3 = CityTerrain in city_view.cpp prepareCityView. Unmodelled vt+0xd0(0) call at 0x31cc78. Review ACCEPT-WITH-FIXES (F1 comment on updateAbsolutePosition 0x273140 in final patch). Follow-up: retire city-view CityHeightmapContext duplicate terrain (OG-290)."
     },
     {
       "id": "OG-326",
@@ -9420,8 +9420,8 @@
       "blockers": [],
       "source": "OG-280b hand-back",
       "baseline": "origin/main + OG-280b-final",
-      "status": "IN_REVIEW",
-      "notes": " Worker dispatched on 8e67a76+OG-280b-final. Worker done: setManagerState full switch (jump table 0x42f270), forceDespawn 0x2dc395, K31 enterFailure via K29 owner; +0x13c relocation block strict. Next gap: pooled NPC/vehicle OnSpawn leaves no scene (load-dependent stop). Review on 90b7fda."
+      "status": "VERIFIED",
+      "notes": " Worker dispatched on 8e67a76+OG-280b-final. Worker done: setManagerState full switch (jump table 0x42f270), forceDespawn 0x2dc395, K31 enterFailure via K29 owner; +0x13c relocation block strict. Next gap: pooled NPC/vehicle OnSpawn leaves no scene (load-dependent stop). Review on 90b7fda. Review ACCEPT-WITH-FIXES: apply after OG-335 (OG-327-final.patch targets 90b7fda+OG-335 test hunk; standalone fallback exists). Row-16 now requires \"LevelObject position requires its current scene.\" deterministically."
     },
     {
       "id": "OG-328",
@@ -9586,7 +9586,7 @@
       "blockers": [],
       "source": "OG-308 hand-back/review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-308-final",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "depends_on": [
         "OG-329"
       ],
@@ -9612,8 +9612,20 @@
       "depends_on": [
         "OG-284b"
       ],
-      "description": "Sprite global transform after Application::Init is a -0.375 x/y translation (0x2d55c2..0x2d55f6, literal 0x2d57dc), reset to identity only by TargetMarker::draw / Wheel::draw2d. RetailHudCommand defaults (retail_hud) and the startup logo assume identity: route them through RetailSpriteGlobals and model the real transform state; correct HUD.md.",
+      "description": "Sprite global transform after Application::Init is a -0.375 x/y translation (0x2d55c2..0x2d55f6, literal 0x2d57dc), reset to identity only by TargetMarker::draw / Wheel::draw2d. RetailHudCommand defaults (retail_hud) and the startup logo assume identity: route them through RetailSpriteGlobals and model the real transform state; correct HUD.md. Also (OG-284b review): port the bilinear GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5, no half-texel offset) so -0.375 translated sprites blend texels; Wheel::draw2d / TargetMarker::draw write identity back into RetailApplication::spriteGlobals(); retail_hud.cpp:410/429 use RetailSpriteGlobals::identity.",
       "notes": "From OG-284b worker."
+    },
+    {
+      "id": "OG-338",
+      "status": "IN_PROGRESS",
+      "description": "Resolve the unbound host inventory rows RetailBulletTraceSceneNode::automaticCulling / setAutomaticCulling / registerNodeForRendering and RetailPlayerObserver::call: port or bind to the original owners (verify addresses), or make them explicit strict stops naming the original function; no silent no-ops.",
+      "notes": "Dispatched on ad42570."
+    },
+    {
+      "id": "OG-339",
+      "status": "AVAILABLE",
+      "description": "Pooled NPC/Vehicle OnSpawn must restore the LevelObject current scene (K17/K09): retail_world_session_assets row 16 stops deterministically with \"LevelObject position requires its current scene.\" after the first post-switch GS3DStuff::update (found by OG-327 review with the OG-335 stepped clock). Port the original OnSpawn scene restore with disassembly evidence. Blocked until OG-335 + OG-327 land.",
+      "notes": "From OG-327 review."
     }
   ],
   "orchestrator_resources": [

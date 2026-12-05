@@ -210,7 +210,7 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailWorldAiCharacterCallees::show` | strict | 0x2f4659 at world_session.cpp:352 | OG-325 (file) |
+| `RetailWorldAiCharacterCallees::show` | strict | 0x2f4659 at world_session.cpp:352 | OG-194 (cluster task (DONE)) |
 
 ### Gate K27: Level-object kinds host (Item / Checkpoint / Shop / Path callees) (3)
 
@@ -235,8 +235,8 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailNpcSeatPart::enterVehicle` | strict | 0x2f50c9 at world_session.cpp:294 | OG-325 (file) |
-| `RetailNpcSeatPart::getOutOfVehicle` | strict | 0x2f4ead at world_session.cpp:298 | OG-325 (file) |
+| `RetailNpcSeatPart::enterVehicle` | strict | 0x2f50c9 at world_session.cpp:294 | OG-208 (cluster task (DONE)) |
+| `RetailNpcSeatPart::getOutOfVehicle` | strict | 0x2f4ead at world_session.cpp:298 | OG-208 (cluster task (DONE)) |
 
 ### Gate K44: Control host C: camera / HUD / menu / tutorial / sound callees (2)
 
@@ -249,24 +249,24 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailScriptManagerHost::showNextAchievement` | strict | 0x33f848 at world_host_script_manager.cpp:220 | OG-327 (interface) |
-| `RetailScriptManagerHost::hideAchievement` | strict | no address at world_host_script_manager.cpp:230 | OG-327 (interface) |
-| `RetailScriptManagerHost::showWeaponTutorial` | strict | 0x33f758 at world_host_script_manager.cpp:248 | OG-327 (interface) |
+| `RetailScriptManagerHost::showNextAchievement` | strict | 0x33f848 at world_host_script_manager.cpp:220 | OG-216 (cluster task (DONE)) |
+| `RetailScriptManagerHost::hideAchievement` | strict | no address at world_host_script_manager.cpp:230 | OG-216 (cluster task (DONE)) |
+| `RetailScriptManagerHost::showWeaponTutorial` | strict | 0x33f758 at world_host_script_manager.cpp:248 | OG-216 (cluster task (DONE)) |
 
 ### Gate K31: Revive / reward / mission manager hosts (4)
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailGSBustedMenuHost::hideMenuTexts` | strict | 0x2e4185 at world_session.cpp:1063 | OG-325 (file) |
-| `RetailGSBustedMenuHost::showMenuTexts` | strict | 0x2e4161 at world_session.cpp:1067 | OG-325 (file) |
-| `RetailGSBustedMenuHost::setBribeDialog` | strict | 0x2e4229 at world_session.cpp:1071 | OG-325 (file) |
-| `RetailGSBustedMenuHost::bribeConfirmed` | strict | 0x2e4229 at world_session.cpp:1076 | OG-325 (file) |
+| `RetailGSBustedMenuHost::hideMenuTexts` | strict | 0x2e4185 at world_session.cpp:1073 | OG-218 (cluster task (DONE)) |
+| `RetailGSBustedMenuHost::showMenuTexts` | strict | 0x2e4161 at world_session.cpp:1077 | OG-218 (cluster task (DONE)) |
+| `RetailGSBustedMenuHost::setBribeDialog` | strict | 0x2e4229 at world_session.cpp:1081 | OG-218 (cluster task (DONE)) |
+| `RetailGSBustedMenuHost::bribeConfirmed` | strict | 0x2e4229 at world_session.cpp:1086 | OG-218 (cluster task (DONE)) |
 
 ### Gate K38: Script VM host S6: menus, HUD, sound, tutorials (1)
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailWorldWantedTutorial::pushBlockingTutorial` | strict | 0x3391f1 at world_session.cpp:1640 | OG-325 (file) |
+| `RetailWorldWantedTutorial::pushBlockingTutorial` | strict | 0x3391f1 at world_session.cpp:1650 | OG-225 (cluster task (DONE)) |
 <!-- END GENERATED: gate -->
 
 ## Minimum set for vulkan.cpp to construct RetailSessionHost and run the load
@@ -789,26 +789,26 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGSLoadingHost::disableTouchScreen` (retail_state_machine.h:81) | routed | frame | `TouchScreenBase::disable` 0x34c5e9 | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::enableTouchScreen` (retail_state_machine.h:82) | routed | frame | `TouchScreenBase::enable` 0x34c5dd | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::clearTouchScreen` (retail_state_machine.h:83) | routed | frame | `TouchScreenBase::clear` 0x34c399 | LoadingCallees | empty 1; real 1 |  |
-| `RetailGSLoadingHost::setText` (retail_state_machine.h:84) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:686 | real 2 |  |
-| `RetailGSLoadingHost::setText` (retail_state_machine.h:85) | partial | frame | `MenuManager::setText` 0x2e51fd | 0x2e51fd at world_session.cpp:686 | real 2 |  |
+| `RetailGSLoadingHost::setText` (retail_state_machine.h:84) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:696 | real 2 |  |
+| `RetailGSLoadingHost::setText` (retail_state_machine.h:85) | partial | frame | `MenuManager::setText` 0x2e51fd | 0x2e51fd at world_session.cpp:696 | real 2 |  |
 | `RetailGSLoadingHost::screen` (retail_state_machine.h:86) | routed | frame | (no comment) | LoadingCallees | real 2 |  |
 | `RetailGSLoadingHost::setGameLoaded` (retail_state_machine.h:88) | routed | frame | `?` 0x2e2cc2 | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::loadingUpdate` (retail_state_machine.h:92) | routed | frame | `GSLoading::update` 0x2e2c09; `GS3DStuff::load` 0x2dfb15 | LoadingCallees | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::events` (retail_state_machine.h:140) | routed | frame | Application +0x38 EventManager (~GS3DStuff detach) | GameStateHost | real 2 |  |
-| `RetailGS3DStuffHost::playerAmbientSound` (retail_state_machine.h:141) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::getAmbientSound` 0x300e0d | 0x2dbef9 at world_session.cpp:700 | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::playerAmbientSound` (retail_state_machine.h:141) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::getAmbientSound` 0x300e0d | 0x2dbef9 at world_session.cpp:710 | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::playAmbientSound` (retail_state_machine.h:144) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::playEx` 0x352b69 | GameStateHost | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::showHud` (retail_state_machine.h:145) | routed | frame | `CHudManager::show` 0x3235b1 | GameStateHost | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::clearTouchScreen` (retail_state_machine.h:146) | routed | frame | `TouchScreenBase::clear` 0x34c399 | GameStateHost | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::realTime` (retail_state_machine.h:147) | routed | frame | Application +0x24 device->getTimer()->getRealTime() | GameStateHost | real 2 |  |
 | `RetailGS3DStuffHost::setLastTime` (retail_state_machine.h:148) | routed | frame | `GS3DStuff::lastTime` | GameStateHost | real 2 |  |
-| `RetailGS3DStuffHost::renderLock` (retail_state_machine.h:149) | partial | frame | `Lock::getInstance` 0x2fd1cd; `Lock::render` 0x2fd291 | 0x2fd1cd at world_session.cpp:711 | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::renderLock` (retail_state_machine.h:149) | partial | frame | `Lock::getInstance` 0x2fd1cd; `Lock::render` 0x2fd291 | 0x2fd1cd at world_session.cpp:721 | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::doorVehicleSet` (retail_state_machine.h:153) | routed | frame | `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::initializeDoorVehicleDriver` (retail_state_machine.h:154) | partial | frame | `Vehicle::initializeDriver` 0x30a8bd | 0x30a8bd at world_session.cpp:719 | real 1 |  |
+| `RetailGS3DStuffHost::initializeDoorVehicleDriver` (retail_state_machine.h:154) | partial | frame | `Vehicle::initializeDriver` 0x30a8bd | 0x30a8bd at world_session.cpp:729 | real 1 |  |
 | `RetailGS3DStuffHost::clearDoorVehicle` (retail_state_machine.h:155) | routed | frame | `?` 0x2e07c0; `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::updateScenePools` (retail_state_machine.h:157) | routed | frame | `SceneNodeManager::getInstance` 0x321b21; `SceneNodeManager::update` 0x321421 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::lastTime` (retail_state_machine.h:158) | routed | frame | `?` 0x2e07ec | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::getCamera` (retail_state_machine.h:161) | routed | frame | `CameraManager::getInstance` 0x332539; `CameraManager::getCamera` 0x331dd5 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateSpawnCenters` (retail_state_machine.h:162) | partial | frame | `SpawnPoint::UpdateSpawnCenters` 0x307101 | 0x307101 at world_session.cpp:726 | real 1 |  |
+| `RetailGS3DStuffHost::updateSpawnCenters` (retail_state_machine.h:162) | partial | frame | `SpawnPoint::UpdateSpawnCenters` 0x307101 | 0x307101 at world_session.cpp:736 | real 1 |  |
 | `RetailGS3DStuffHost::firstObject` (retail_state_machine.h:165) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5; `GS3DStuff::gom` | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::checkForDespawn` (retail_state_machine.h:167) | routed | frame | `GS3DStuff::checkForDespawn` 0x2dd0c1 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::sceneNodeVisible` (retail_state_machine.h:169) | routed | frame | `ISceneNode::isVisible` 0x272881 | GameStateHost | real 1 |  |
@@ -816,14 +816,14 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGS3DStuffHost::objectFlags` (retail_state_machine.h:171) | routed | frame | LevelObject +4 (bit 3: a pickable) | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::clearVehicles` (retail_state_machine.h:175) | routed | frame | `?` 0x2e085a; `?` 0x2e0868 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::clearPickables` (retail_state_machine.h:176) | routed | frame | (no comment) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::appendVehicle` (retail_state_machine.h:177) | partial | frame | (no comment) | 0x2e0b5c at world_session.cpp:758 | real 1 |  |
+| `RetailGS3DStuffHost::appendVehicle` (retail_state_machine.h:177) | partial | frame | (no comment) | 0x2e0b5c at world_session.cpp:768 | real 1 |  |
 | `RetailGS3DStuffHost::appendPickable` (retail_state_machine.h:178) | routed | frame | (no comment) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updatePlayer` (retail_state_machine.h:179) | partial | frame | `PlayerTest::Update` 0x304ec9; `GS3DStuff::playerTest` | 0x305390 at world_session.cpp:772 | real 1 |  |
+| `RetailGS3DStuffHost::updatePlayer` (retail_state_machine.h:179) | partial | frame | `PlayerTest::Update` 0x304ec9; `GS3DStuff::playerTest` | 0x305390 at world_session.cpp:782 | real 1 |  |
 | `RetailGS3DStuffHost::stepWorld` (retail_state_machine.h:183) | routed | frame | `?` 0x2e08a8; `?` 0x2e09b6 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::stopPlayerBody` (retail_state_machine.h:185) | partial | frame | playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 | 0x2e09c4 at world_session.cpp:777 | real 1 |  |
+| `RetailGS3DStuffHost::stopPlayerBody` (retail_state_machine.h:185) | partial | frame | playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 | 0x2e09c4 at world_session.cpp:787 | real 1 |  |
 | `RetailGS3DStuffHost::playerMovementFlags` (retail_state_machine.h:186) | routed | frame | playerTest +0xf0 (Character +0xec movementFlags) | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::playerHasVehicle` (retail_state_machine.h:187) | routed | frame | `PlayerTest::getVehicle` 0x301231 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updatePlayerSceneNode` (retail_state_machine.h:188) | partial | frame | `PlayerTest::UpdateSceneNode` 0x302685 | 0x2f42cd at world_session.cpp:785 | real 1 |  |
+| `RetailGS3DStuffHost::updatePlayerSceneNode` (retail_state_machine.h:188) | partial | frame | `PlayerTest::UpdateSceneNode` 0x302685 | 0x2f42cd at world_session.cpp:795 | real 1 |  |
 | `RetailGS3DStuffHost::vehicleCount` (retail_state_machine.h:189) | routed | frame | vehicles.size() (re-read after every call) | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::stepVehicle` (retail_state_machine.h:190) | routed | frame | `Vehicle::step` 0x30c035 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::playerCarState` (retail_state_machine.h:191) | routed | frame | playerTest +0x174 (+372) | GameStateHost | real 1 |  |
@@ -832,9 +832,9 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGS3DStuffHost::updateScripts` (retail_state_machine.h:194) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::update` 0x33f511 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::updateCamera` (retail_state_machine.h:195) | routed | frame | `CameraManager::update` 0x332771; `CameraManager::getInstance` 0x332539 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::updateWantedLevel` (retail_state_machine.h:197) | routed | frame | `WantedLevelManager::getInstance` 0x2dba05; `WantedLevelManager::update` 0x342fc9 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateTrails` (retail_state_machine.h:198) | partial | frame | `TrailMgr::Update` 0x3490f9; `GS3DStuff::s_TrailMgr` | 0x3490f9 at world_session.cpp:799 | real 1 |  |
+| `RetailGS3DStuffHost::updateTrails` (retail_state_machine.h:198) | partial | frame | `TrailMgr::Update` 0x3490f9; `GS3DStuff::s_TrailMgr` | 0x3490f9 at world_session.cpp:809 | real 1 |  |
 | `RetailGS3DStuffHost::updateVisibility` (retail_state_machine.h:199) | routed | frame | `GS3DStuff::updateVisibility` 0x2dd7e1 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::attachEvent` (retail_state_machine.h:201) | partial | frame | `EventManager::attach` 0x354861 | 0x354861 at world_session.cpp:807 | real 1 |  |
+| `RetailGS3DStuffHost::attachEvent` (retail_state_machine.h:201) | partial | frame | `EventManager::attach` 0x354861 | 0x354861 at world_session.cpp:817 | real 1 |  |
 | `RetailWorldLoadHost::loadPerformanceProfile` (retail_world_load.h:184) | routed | load | `GS3DStuff::loadPerformanceProfile` 0x2db549; `GS3DStuff::loadPerformanceProfile0x2db549` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::addMaterialRenderer` (retail_world_load.h:186) | routed | load | `Application::GetMaterialRenderer` 0x2d3c49; `Application::GetMaterialRenderer0x2d3c49` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setDriverOption` (retail_world_load.h:188) | partial | load | `IVideoDriver::setOption` | 0x2bf775 at world_session.cpp:423 | real 2 |  |
@@ -844,22 +844,22 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailWorldLoadHost::buildCity` (retail_world_load.h:196) | partial | load | ---- step 4: the city build (VISIBILITY.md: sun node, lights | 0x2ddf79 at world_session.cpp:450 | real 2 |  |
 | `RetailWorldLoadHost::createAllSpawnInstances` (retail_world_load.h:198) | partial | load | `SpawnPoint::CreateAllSpawnInstances` 0x3065e5; `SpawnPoint::CreateAllSpawnInstances0x3065e5` | 0x3065e5 at world_session.cpp:466 | real 2 |  |
 | `RetailWorldLoadHost::setCameraFarValue` (retail_world_load.h:200) | routed | load | `CameraManager::getInstance` 0x332539; `CameraManager::getCamera` 0x331dd5 | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::createNeighborTris` (retail_world_load.h:203) | partial | load | `PhysicAttributes::CreateNeighborTris` 0x31cc69; `PhysicAttributes::CreateNeighborTris0x31cc69` | 0x31cc69 at world_session.cpp:477 | real 2 |  |
-| `RetailWorldLoadHost::loadArrays` (retail_world_load.h:204) | partial | load | `PhysicAttributes::LoadArrays` 0x319ed5; `PhysicAttributes::LoadArrays0x319ed5` | 0x319ed5 at world_session.cpp:487 | real 2 |  |
+| `RetailWorldLoadHost::createNeighborTris` (retail_world_load.h:203) | partial | load | `PhysicAttributes::CreateNeighborTris` 0x31cc69; `PhysicAttributes::CreateNeighborTris0x31cc69` | 0x31cc69 at world_session.cpp:485 | real 2 |  |
+| `RetailWorldLoadHost::loadArrays` (retail_world_load.h:204) | partial | load | `PhysicAttributes::LoadArrays` 0x319ed5; `PhysicAttributes::LoadArrays0x319ed5` | 0x319ed5 at world_session.cpp:495 | real 2 |  |
 | `RetailWorldLoadHost::contactListener` (retail_world_load.h:206) | routed | load | `PhysicAttributes::InitWorld` 0x31a951 | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::contactFilter` (retail_world_load.h:207) | routed | load | (no comment) | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::allocateVisibilityArrays` (retail_world_load.h:209) | partial | load | Last/Visible collision, scene-node and spawn-point arrays (n | no address at world_session.cpp:507 | empty 1; real 1 |  |
+| `RetailWorldLoadHost::allocateVisibilityArrays` (retail_world_load.h:209) | partial | load | Last/Visible collision, scene-node and spawn-point arrays (n | no address at world_session.cpp:517 | empty 1; real 1 |  |
 | `RetailWorldLoadHost::createSkyBox` (retail_world_load.h:212) | routed | load | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode` 0x2f96e9 | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::createSunGlow` (retail_world_load.h:215) | routed | load | ---- step 8: addBillboardSceneNode, glow texture/material/fl | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::createPlayer` (retail_world_load.h:219) | partial | load | `PlayerTest::PlayerTest` 0x303701; `GOM::AddGameObjectOfType` | 0x33d03d at world_session.cpp:519 | real 2 |  |
+| `RetailWorldLoadHost::createPlayer` (retail_world_load.h:219) | partial | load | `PlayerTest::PlayerTest` 0x303701; `GOM::AddGameObjectOfType` | 0x33d03d at world_session.cpp:529 | real 2 |  |
 | `RetailWorldLoadHost::initWeaponManager` (retail_world_load.h:220) | routed | load | `WeaponManager::init` 0x3312cd; `WeaponManager::init0x3312cd` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setWeaponManagerPlayer` (retail_world_load.h:221) | routed | load | `WeaponManager::setPlayer` 0x331141; `WeaponManager::setPlayer0x331141` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::hasMinimap` (retail_world_load.h:222) | routed | load | HudManager->minimap != NULL | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::followPlayerOnMinimap` (retail_world_load.h:223) | routed | load | `MiniMap::setFollowedObject` | Frontier, RetailSessionHost | empty 1; real 1 |  |
-| `RetailWorldLoadHost::switchPlayerContext0` (retail_world_load.h:224) | partial | load | `PlayerTest::switchContext` 0x301a75; `PlayerTest::switchContext0x301a75` | 0x301a75 at world_session.cpp:599 | real 2 |  |
-| `RetailWorldLoadHost::itemValue88` (retail_world_load.h:226) | partial | load | ---- step 10 (per object of lists 0, 1, 2 in order) category | no address at world_session.cpp:602 | mixed 1; real 1 |  |
+| `RetailWorldLoadHost::switchPlayerContext0` (retail_world_load.h:224) | partial | load | `PlayerTest::switchContext` 0x301a75; `PlayerTest::switchContext0x301a75` | 0x301a75 at world_session.cpp:609 | real 2 |  |
+| `RetailWorldLoadHost::itemValue88` (retail_world_load.h:226) | partial | load | ---- step 10 (per object of lists 0, 1, 2 in order) category | no address at world_session.cpp:612 | mixed 1; real 1 |  |
 | `RetailWorldLoadHost::registerForMapTracking` (retail_world_load.h:227) | routed | load | `MiniMap::registerForMapTracking` 0x329679; `MiniMap::registerForMapTracking0x329679` | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::addWeapon` (retail_world_load.h:228) | partial | load | `WeaponManager::addWeapon` 0x3315c5; `WeaponManager::addWeapon0x3315c5` | 0x3315c5 at world_session.cpp:613 | real 2 |  |
+| `RetailWorldLoadHost::addWeapon` (retail_world_load.h:228) | partial | load | `WeaponManager::addWeapon` 0x3315c5; `WeaponManager::addWeapon0x3315c5` | 0x3315c5 at world_session.cpp:623 | real 2 |  |
 | `RetailWorldLoadHost::cleanNode` (retail_world_load.h:229) | routed | load | `GS3DStuff::CleanNode` 0x2dc2cd; `GS3DStuff::CleanNode0x2dc2cd` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setScriptDebug` (retail_world_load.h:231) | routed | load | `ScriptManager::debugOn` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::loadMissions` (retail_world_load.h:232) | routed | load | `ScriptManager::loadMissions` 0x33e91d; `ScriptManager::loadMissions0x33e91d` | Frontier, RetailSessionHost | real 2 |  |
@@ -887,7 +887,7 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailWorldLoadHost::setPlaylist` (retail_world_load.h:257) | routed | load | `SoundManager::setPlaylist` 0x35283d; `SoundManager::setPlaylist0x35283d` | Frontier, RetailSessionHost -> RetailAudio::setPlaylist | real 2 |  |
 | `RetailLoadingHost::setLoadingText` (retail_world_load.h:339) | routed | load | `MenuManager::getInstance` 0x2e4895 | Loading | real 1 |  |
 | `RetailLoadingHost::clearTouchScreen` (retail_world_load.h:340) | routed | load | `Application::GetTouchScreen` | Loading | real 1 |  |
-| `RetailLoadingHost::enterGame` (retail_world_load.h:343) | partial | load | `GS3DStuff* StateMachine::switchState<GS3DStuff>` 0x2e2be9; `StateMachine::switchState` | 0x2e2be9 at world_session.cpp:812 | recorded 1 |  |
+| `RetailLoadingHost::enterGame` (retail_world_load.h:343) | partial | load | `GS3DStuff* StateMachine::switchState<GS3DStuff>` 0x2e2be9; `StateMachine::switchState` | 0x2e2be9 at world_session.cpp:822 | recorded 1 |  |
 | `RetailGs3dWorld::flags4` (world_host_gs3d.h:71) | routed | frame | ---- LevelObject reads and slots LevelObject +4 | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::category` (world_host_gs3d.h:72) | routed | frame | `LevelObject::s_type` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::isDead` (world_host_gs3d.h:73) | routed | frame | vt+0x54 | RetailWorldGs3d | recorded 1 |  |
@@ -2695,23 +2695,23 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailGSBustedMenuHost::hideHud` (retail_gs_busted_menu.h:34) | routed | frame | `CHudManager::hide` 0x323d69 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::showHud` (retail_gs_busted_menu.h:35) | routed | frame | `CHudManager::show` 0x3235b1 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::menuDepth` (retail_gs_busted_menu.h:36) | routed | frame | `MenuManager::getInstance` 0x2e4895; `MenuManager::getDepth` 0x2e465d | BustedMenuStateHost | real 3 |  |
-| `RetailGSBustedMenuHost::hideMenuTexts` (retail_gs_busted_menu.h:37) | strict | frame | `MenuManager::hideTexts` 0x2e4185 | 0x2e4185 at world_session.cpp:1063 | real 2; throw 1 |  |
-| `RetailGSBustedMenuHost::showMenuTexts` (retail_gs_busted_menu.h:38) | strict | frame | `MenuManager::showTexts` 0x2e4161 | 0x2e4161 at world_session.cpp:1067 | empty 1; real 2 |  |
-| `RetailGSBustedMenuHost::setBribeDialog` (retail_gs_busted_menu.h:41) | strict | frame | `MenuManager::getState` 0x2e4229; `Menus::Dialog::SetMessage` 0x2e75dd | 0x2e4229 at world_session.cpp:1071 | empty 1; real 2 |  |
+| `RetailGSBustedMenuHost::hideMenuTexts` (retail_gs_busted_menu.h:37) | strict | frame | `MenuManager::hideTexts` 0x2e4185 | 0x2e4185 at world_session.cpp:1073 | real 2; throw 1 |  |
+| `RetailGSBustedMenuHost::showMenuTexts` (retail_gs_busted_menu.h:38) | strict | frame | `MenuManager::showTexts` 0x2e4161 | 0x2e4161 at world_session.cpp:1077 | empty 1; real 2 |  |
+| `RetailGSBustedMenuHost::setBribeDialog` (retail_gs_busted_menu.h:41) | strict | frame | `MenuManager::getState` 0x2e4229; `Menus::Dialog::SetMessage` 0x2e75dd | 0x2e4229 at world_session.cpp:1081 | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::pushMenu` (retail_gs_busted_menu.h:42) | routed | frame | `MenuManager::push` 0x2e64bd | BustedMenuStateHost | empty 1; real 1; recorded 1 |  |
-| `RetailGSBustedMenuHost::bribeConfirmed` (retail_gs_busted_menu.h:44) | strict | frame | `MenuManager::getState` 0x2e4229; `Menus::Confirm::Confirmed` 0x2e7385 | 0x2e4229 at world_session.cpp:1076 | real 3 |  |
+| `RetailGSBustedMenuHost::bribeConfirmed` (retail_gs_busted_menu.h:44) | strict | frame | `MenuManager::getState` 0x2e4229; `Menus::Confirm::Confirmed` 0x2e7385 | 0x2e4229 at world_session.cpp:1086 | real 3 |  |
 | `RetailGSBustedMenuHost::keepWeaponsWhenBustedCost` (retail_gs_busted_menu.h:45) | routed | frame | `WeaponManager::getKeepWeaponsWhenBustedCost` 0x331a09 | BustedMenuStateHost | real 3 |  |
 | `RetailGSBustedMenuHost::lockAllWeapons` (retail_gs_busted_menu.h:46) | routed | frame | `WeaponManager::lockAllWeapons` 0x3319a1 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::playSound` (retail_gs_busted_menu.h:49) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::playEx` 0x352b69 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::subPlayerCash` (retail_gs_busted_menu.h:50) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::subCash` 0x30189d | BustedMenuStateHost | empty 1; real 2 |  |
-| `RetailGSBustedMenuHost::clearPlayerContextArmor` (retail_gs_busted_menu.h:51) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_session.cpp:1084 | empty 1; real 2 |  |
+| `RetailGSBustedMenuHost::clearPlayerContextArmor` (retail_gs_busted_menu.h:51) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_session.cpp:1094 | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::popApplicationState` (retail_gs_busted_menu.h:54) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSFailureHost::clearTouchScreen` (retail_gs_failure.h:52) | routed | frame | `TouchScreenBase::clear` 0x34c399 | FailureStateHost | mixed 1; real 1 |  |
 | `RetailGSFailureHost::hideHud` (retail_gs_failure.h:53) | routed | frame | `CHudManager::hide` 0x323d69 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::showHud` (retail_gs_failure.h:54) | routed | frame | `CHudManager::show` 0x3235b1 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::pauseScripts` (retail_gs_failure.h:55) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::pause` 0x33d105 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::resumeScripts` (retail_gs_failure.h:56) | routed | frame | `ScriptManager::resume` 0x33cffd; `ScriptManager::getInstance` 0x33d361 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::createAnimation` (retail_gs_failure.h:58) | partial | frame | `AnimObject::AnimObject` 0x349375 | 0x2e1ff4 at world_session.cpp:918 | real 2 |  |
+| `RetailGSFailureHost::createAnimation` (retail_gs_failure.h:58) | partial | frame | `AnimObject::AnimObject` 0x349375 | 0x2e1ff4 at world_session.cpp:928 | real 2 |  |
 | `RetailGSFailureHost::setAnimationSprite` (retail_gs_failure.h:59) | routed | frame | `ScriptManager::getCinematicsHudSprite` 0x33d0a5 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::setAnimationPosition` (retail_gs_failure.h:60) | routed | frame | `AnimObject::SetPosition` 0x3493c1 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::setAnimation` (retail_gs_failure.h:61) | routed | frame | `AnimObject::SetAnim` 0x349401 | FailureStateHost | real 1; recorded 1 |  |
@@ -2750,10 +2750,10 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailGSFailureHost::nextGameObject` (retail_gs_failure.h:105) | routed | frame | the entry's +0xc | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::gameObjectFlags` (retail_gs_failure.h:106) | routed | frame | the entry's +4 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::despawn` (retail_gs_failure.h:107) | routed | frame | `GameObjectManager::despawn` 0x316579 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::screenDimensions` (retail_gs_failure.h:110) | partial | frame | `Application::GetScreenDimensions` 0x2d483d | 0x2d483d at world_session.cpp:1034 | real 2 |  |
+| `RetailGSFailureHost::screenDimensions` (retail_gs_failure.h:110) | partial | frame | `Application::GetScreenDimensions` 0x2d483d | 0x2d483d at world_session.cpp:1044 | real 2 |  |
 | `RetailGSFailureHost::bindVideoDriver` (retail_gs_failure.h:111) | documented-noop | frame | Application +0x24 device vt+0x18 (getVideoDriver) | FailureStateHost: empty body (commented) | real 2 |  |
 | `RetailGSFailureHost::drawRectangle` (retail_gs_failure.h:113) | routed | frame | IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect<s32> | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::setText` (retail_gs_failure.h:114) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:1050 | real 1; recorded 1 |  |
+| `RetailGSFailureHost::setText` (retail_gs_failure.h:114) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:1060 | real 1; recorded 1 |  |
 | `RetailGSFailureHost::popApplicationState` (retail_gs_failure.h:117) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | FailureStateHost | real 2 |  |
 | `RetailRewardHost::inCinematic` (retail_mission_lifecycle.h:221) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldRewardHost | real 3; throw 1 |  |
 | `RetailRewardHost::setAnimation` (retail_mission_lifecycle.h:222) | routed | frame | `AnimObject::SetAnim` 0x3493d9 | RetailWorldRewardHost | real 4 |  |
@@ -2921,7 +2921,7 @@ RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound i
 | `RetailVehicleDisableHost::characterLastHitVehicle` (retail_vehicle.h:369) | partial | frame | `Vehicle::cleanTargets` 0x30a491 | 0x320764 at world_host_script_objects.cpp:85 | real 1; throw 1 |  |
 | `RetailVehicleDisableHost::clearCharacterLastHitVehicle` (retail_vehicle.h:370) | partial | frame | (no comment) | 0x320baa at world_host_script_objects.cpp:88 | real 1; throw 1 |  |
 | `RetailVehicleDisableHost::characterVehicle` (retail_vehicle.h:373) | routed | frame | `Character::getVehicle` 0x2f1459; `PlayerTest::getVehicle` 0x301231 | RetailWorldSessionVehicleDisable | recorded 1; throw 1 |  |
-| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1646 | throw 1 |  |
+| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1656 | throw 1 |  |
 | `RetailScriptHostOwners::scriptPlayer` (world_host_script_facade.h:83) | routed | frame | `ScriptManager::findObject` 0x33ed19; `GS3DStuff::load` 0x2dfb15 | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::player` (world_host_script_facade.h:86) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `GS3DStuff::playerTest` | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::gameObjectLists` (world_host_script_facade.h:88) | routed | frame | `GameObjectManager::Setup` 0x315edd | RetailWorldSessionScriptHostOwners | real 2 |  |
@@ -3214,7 +3214,7 @@ Files: `port/world_host_script_ui.cpp`. Depends on: K33, K11, K12.
 | `RetailScriptUiOwners::introAnimation` (world_host_script_ui.h:90) | partial | frame | `ScriptManager::setup` 0x33ea88 | 0x33ea88 at world_host_script_ui.cpp:27 | real 2 |  |
 | `RetailScriptUiOwners::characterAnimation` (world_host_script_ui.h:91) | partial | frame | (no comment) | no address at world_host_script_ui.cpp:33 | real 2 |  |
 | `RetailWorldWantedTutorial::setTutorialIds` (world_host_wanted.h:59) | routed | frame | (no comment) | RetailWorldSessionTutorial | notReached 1; real 3; recorded 1; throw 1 |  |
-| `RetailWorldWantedTutorial::pushBlockingTutorial` (world_host_wanted.h:60) | strict | frame | (no comment) | 0x3391f1 at world_session.cpp:1640 | notReached 1; real 1; recorded 1; throw 3 |  |
+| `RetailWorldWantedTutorial::pushBlockingTutorial` (world_host_wanted.h:60) | strict | frame | (no comment) | 0x3391f1 at world_session.cpp:1650 | notReached 1; real 1; recorded 1; throw 3 |  |
 <!-- END GENERATED: table K38 -->
 
 ### K39 Side missions A: world callees (characters, NPCs, GOM, vehicles, checkpoints) (35 host methods: routed 33, partial 2; open load 0, teardown 0)
@@ -5269,7 +5269,7 @@ states why the original does nothing there, but listed so that no no-op hides un
 
 | Interface::method | Status | Production body | Cluster |
 | --- | --- | --- | --- |
-| `RetailGSFailureHost::bindVideoDriver` | documented-noop | world_session.cpp:1041 | K31 |
+| `RetailGSFailureHost::bindVideoDriver` | documented-noop | world_session.cpp:1051 | K31 |
 <!-- END GENERATED: noops -->
 
 <!-- BEGIN GENERATED: orphans -->
