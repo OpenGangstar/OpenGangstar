@@ -295,8 +295,8 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | A (world load) | K08 | Vehicle scene, material and timeline operations (load + teardown) | 29 | 7 | 10 | 8 | K01 | port/world_host_vehicle_scene.h, port/world_host_vehicle_scene.cpp |
 | A (world load) | K17 | NPC / Character host (NpcHost, AiBoundNpcHost, CharacterHost, NPC path) | 40 | 4 | 4 | 10 | K01 | port/world_host_npc.h, port/world_host_npc.cpp |
 | A (world load) | K27 | Level-object kinds host (Item / Checkpoint / Shop / Path callees) | 32 | 3 | 0 | 7 | K01, K11 (OG-195: done; K13, K20 / K38 / K42 dependencies) | port/world_host_kinds.h, port/world_host_kinds.cpp |
-| B (frame services) | K45 | Vehicle PhysicAttributes and the GS3DStuff vehicle step (RetailVehiclePhysicAttributes, RetailWorldVehicles) | 16 | 0 | 0 | 1 | K01 | port/world_host_vehicle_attributes.cpp |
-| B (frame services) | K09 | Vehicle physics, lights, damage, doors (Vehicle-owned callees + PhysicAttributes) | 37 | 0 | 0 | 6 | K08; K20, K21, K45 (OG-197: 13 of 37 + the 4 K22 spawn callees, dependencies) | port/world_host_vehicle_physics.h, port/world_host_vehicle_physics.cpp, port/world_host_world_vehicles.cpp (RetailWorldVehicles over the GOM list) |
+| B (frame services) | K45 | Vehicle PhysicAttributes and the GS3DStuff vehicle step (RetailVehiclePhysicAttributes, RetailWorldVehicles) | 16 | 0 | 0 | 1 | K01 (OG-196: done, 16 of 16) | port/world_host_vehicle_attributes.h, port/world_host_vehicle_attributes.cpp (OG-196: production, composed by RetailWorldSession) |
+| B (frame services) | K09 | Vehicle physics, lights, damage, doors (Vehicle-owned callees + PhysicAttributes) | 37 | 0 | 0 | 6 | K08; K20, K21, K45 (OG-197: 13 of 37 + the 4 K22 spawn callees, dependencies) | port/world_host_vehicle_physics.h, port/world_host_vehicle_physics.cpp, port/world_host_world_vehicles.cpp (RetailWorldVehicles over the GOM list; OG-196: answered by K45's RetailWorldEligibleVehicles) |
 | B (frame services) | K10 | Vehicle player / mission / event callees (PlayerTest stats, ScriptManager, EventManager, Explosion) | 16 | 0 | 0 | 7 | K08, K13 | port/world_host_vehicle_world.cpp |
 | B (frame services) | K12 | SoundManager / CSound / CarSounds / radio callees across world hosts | 30 | 0 | 1 | 5 | K01 (OG-199: done) | port/world_host_sound.h, port/world_host_sound.cpp |
 | B (frame services) | K23 | Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) | 33 | 0 | 0 | 0 | K01 | port/world_host_contacts.cpp, port/world_host_visibility.cpp |
@@ -936,7 +936,7 @@ Oracle `port/build/og193/og193_oracle.py` -> `tests/world_host_vehicle_scene_ori
 Files: `port/world_host_vehicle_physics.h`, `port/world_host_vehicle_physics.cpp`, `port/world_host_world_vehicles.cpp (RetailWorldVehicles over the GOM list)`. Depends on: K08 (facade); K20, K21, K45 (constructor dependencies).
 OG-239 status: `RetailWorldSession` owns the `RetailWorldVehiclePhysics` (`vehiclePhysics()`, built before
 the K22 host) over `RetailWorldSessionOwners::spawnAi` (K21), `spawnSeats` (K20) and `vehicleAttributes`
-(K45); `spawnDependencies` is gone. The K08 facade forwards the 13 answered rows to `vehiclePhysics()`.
+(K45; OG-196: the session's own `vehicleAttributes()`); `spawnDependencies` is gone. The K08 facade forwards the 13 answered rows to `vehiclePhysics()`.
 OG-197 status: `RetailWorldVehiclePhysics` (VEHICLE.md "OG-197") answers 13 of the 37 methods on native owners
 (the K08 facade forwards them) and is the production K22 `RetailSpawnVehicleCallees` /
 `RetailSpawnPhysicCallees`: `Vehicle::clean` 0x310dcd (removeAI over K21, then the ported
@@ -2324,27 +2324,38 @@ Files: `port/world_host_controls_ui.cpp`. Depends on: K25, K11, K12, K24.
 
 ### K45 Vehicle PhysicAttributes and the GS3DStuff vehicle step (RetailVehiclePhysicAttributes, RetailWorldVehicles) (16 methods; load 0, teardown 0)
 
-Files: `port/world_host_vehicle_attributes.cpp`. Depends on: K01.
+Files: `port/world_host_vehicle_attributes.h`, `port/world_host_vehicle_attributes.cpp`. Depends on: K01.
 Heights / jump surfaces come from the native RetailHeightController (retail_height.h) and the jump tables.
+OG-196 status: all 16 real (VEHICLE.md "OG-196"). `RetailWorldSession` composes `RetailWorldVehicleAttributes`
+(`vehicleAttributes()`: `createPhysicAttributes`, the K09 / K21 height-owner lookup, the ContactFilter's
+SetCurrentJumpShape of a Vehicle owner) and `RetailWorldEligibleVehicles` (`eligibleVehicles()`);
+`RetailWorldSessionOwners::vehicleAttributes` is gone. A Vehicle's PhysicAttributes is
+`RetailWorldVehiclePhysicAttributes`: a `RetailJumpController` over the Vehicle's Box2DUserInfo owner and a
+`RetailHeightController(terrain, s_world, count, &body, &jump)`, no other state. Oracle
+`port/build/reviews/OG-196/og196_oracle.py` -> `tests/world_host_vehicle_attributes_original.inc`
+(IsPositionOnJump 21, SetIsOnGround 12, PhysicAttributes(count, body) 4). It found that the constructor
+leaves every slot onGround = wasOnGround = 1 (PhysicInfo::Reset 0x319cd5); `RetailHeightController` no
+longer clears slots >= 1 at construction. The retail load still does not reach CreateBody (step 9,
+OG-246; a retail Vehicle's grabSceneNode stops at the K08 SetMaterialType blocker first).
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailVehiclePhysicAttributes::materialType` (retail_vehicle.h:143) | frame | info[slot].unknown0 | ? | no callee named | - | real 1 |
-| `RetailVehiclePhysicAttributes::hasHeightmap` (retail_vehicle.h:144) | frame | info[slot].heightmap != NULL | ? | no callee named | - | real 1 |
-| `RetailVehiclePhysicAttributes::normal` (retail_vehicle.h:145) | frame | info[slot].vector48 | ? | no callee named | - | real 1 |
-| `RetailVehiclePhysicAttributes::height` (retail_vehicle.h:147) | frame | `PhysicAttributes::GetHeight` 0x31ff49; `PhysicAttributes::GetHeightFrom` 0x320041 | PhysicAttributes | cited: retail_camera.h:143 RetailFollowCameraPhysics::ownerHeight; retail_height.h:128 RetailHeightController::heightFrom | - | recorded 1 |
-| `RetailVehiclePhysicAttributes::heightFrom` (retail_vehicle.h:148) | frame | (no comment) | ? | no callee named | - | recorded 1 |
-| `RetailVehiclePhysicAttributes::isPositionOnJump` (retail_vehicle.h:149) | frame | `PhysicAttributes::IsPositionOnJump` 0x31a67d | PhysicAttributes | callee not cited natively (class port: retail_actor_physics.h / retail_height.h (RetailPhysicAttributes paths)) | - | recorded 1 |
-| `RetailVehiclePhysicAttributes::jumpFlags` (retail_vehicle.h:150) | frame | (no comment) | ? | no callee named | - | real 1 |
-| `RetailVehiclePhysicAttributes::setIsOnGround` (retail_vehicle.h:151) | frame | `PhysicAttributes::SetIsOnGround` 0x319889 | PhysicAttributes | cited: retail_camera.h:145 RetailFollowCameraPhysics::setIsOnGround | - | recorded 1 |
-| `RetailVehiclePhysicAttributes::index` (retail_vehicle.h:152) | frame | getIndex (collision group - 1) | ? | no callee named | - | real 1 |
-| `RetailVehiclePhysicAttributes::infoFlag84` (retail_vehicle.h:154) | frame | PhysicInfo +84 byte of a slot (_processAIFlags reads and cle | ? | no callee named | - | real 1 |
-| `RetailVehiclePhysicAttributes::setInfoFlag84` (retail_vehicle.h:155) | frame | (no comment) | ? | no callee named | - | real 1 |
-| `RetailVehicleHost::createPhysicAttributes` (retail_vehicle.h:165) | frame | CreateBody's `new PhysicAttributes(5, body)` (owned by the L | PhysicAttributes | no callee named (class port: retail_actor_physics.h / retail_height.h (RetailPhysicAttributes paths)) | - | notReached 1; real 1 |
-| `RetailWorldVehicles::size` (retail_world.h:25) | frame | (no comment) | ? | no callee named | - | real 3 |
-| `RetailWorldVehicles::updateFrame` (retail_world.h:26) | frame | (no comment) | ? | no callee named | - | empty 1; real 1; recorded 1; throw 1 |
-| `RetailWorldVehicles::updatePhysics` (retail_world.h:27) | frame | (no comment) | ? | no callee named | - | real 1; recorded 1; throw 1 |
-| `RetailWorldVehicles::synchronizePhysics` (retail_world.h:28) | frame | (no comment) | ? | no callee named | - | real 1; recorded 1; throw 1 |
+| `RetailVehiclePhysicAttributes::materialType` (retail_vehicle.h:143) | frame | info[slot].unknown0 | ? | native: world_host_vehicle_attributes.h (OG-196) | RetailWorldVehiclePhysicAttributes:real (PhysicInfo +0x00 ldrh = `RetailHeightController::state(slot).triangle.buffer`) | real 1 |
+| `RetailVehiclePhysicAttributes::hasHeightmap` (retail_vehicle.h:144) | frame | info[slot].heightmap != NULL | ? | native: world_host_vehicle_attributes.h (OG-196) | RetailWorldVehiclePhysicAttributes:real (+0x04 node != NULL = `state(slot).hasHeightmap`) | real 1 |
+| `RetailVehiclePhysicAttributes::normal` (retail_vehicle.h:145) | frame | info[slot].vector48 | ? | native: world_host_vehicle_attributes.h (OG-196) | RetailWorldVehiclePhysicAttributes:real (+0x30..+0x38 = `state(slot).normal`) | real 1 |
+| `RetailVehiclePhysicAttributes::height` (retail_vehicle.h:147) | frame | `PhysicAttributes::GetHeight` 0x31ff49; `PhysicAttributes::GetHeightFrom` 0x320041 | PhysicAttributes | cited: retail_camera.h:143 RetailFollowCameraPhysics::ownerHeight; retail_height.h:128 RetailHeightController::heightFrom | RetailWorldVehiclePhysicAttributes:real (`RetailHeightController::height`: GetHeight 0x31ff49 with the jump composition) | recorded 1 |
+| `RetailVehiclePhysicAttributes::heightFrom` (retail_vehicle.h:148) | frame | (no comment) | ? | native: retail_height.h RetailHeightController::heightFrom (OG-196) | RetailWorldVehiclePhysicAttributes:real (`RetailHeightController::heightFrom`: GetHeightFrom 0x320041) | recorded 1 |
+| `RetailVehiclePhysicAttributes::isPositionOnJump` (retail_vehicle.h:149) | frame | `PhysicAttributes::IsPositionOnJump` 0x31a67d | PhysicAttributes | ported: retail_jump.h RetailJumpController::isPositionOnJump (OG-196) | RetailWorldVehiclePhysicAttributes:real (byte +0x70, then ((dx*dx+dy*dy)+dz*dz) < 90000 from the +0x64 centre; oracle 21 cases) | recorded 1 |
+| `RetailVehiclePhysicAttributes::jumpFlags` (retail_vehicle.h:150) | frame | (no comment) | ? | native: retail_jump.h RetailJumpState::opaqueJumpFlag (OG-196) | RetailWorldVehiclePhysicAttributes:real (ldrb +0x71, UpdatePhysic 0x30f588: SetCurrentJumpShape's metadata +25) | real 1 |
+| `RetailVehiclePhysicAttributes::setIsOnGround` (retail_vehicle.h:151) | frame | `PhysicAttributes::SetIsOnGround` 0x319889 | PhysicAttributes | cited: retail_camera.h:145 RetailFollowCameraPhysics::setIsOnGround | RetailWorldVehiclePhysicAttributes:real (`RetailHeightController::setGroundState`: +0x89 = +0x88, +0x88 = v; oracle 12 calls) | recorded 1 |
+| `RetailVehiclePhysicAttributes::index` (retail_vehicle.h:152) | frame | getIndex (collision group - 1) | ? | native: world_host_vehicle_attributes.h (OG-196) | RetailWorldVehiclePhysicAttributes:real (+0 s_PoolID entry = `groupIndex() - 1`; oracle 4 constructor cases) | real 1 |
+| `RetailVehiclePhysicAttributes::infoFlag84` (retail_vehicle.h:154) | frame | PhysicInfo +84 byte of a slot (_processAIFlags reads and cle | ? | native: world_host_vehicle_attributes.h (OG-196) | RetailWorldVehiclePhysicAttributes:real (+0x54 ldrb, _processAIFlags 0x3126f4 = `state(slot).randomEdge.intersectionSeen`) | real 1 |
+| `RetailVehiclePhysicAttributes::setInfoFlag84` (retail_vehicle.h:155) | frame | (no comment) | ? | native: world_host_vehicle_attributes.h (OG-196) | RetailWorldVehiclePhysicAttributes:real (+0x54 strb, _processAIFlags 0x312bf2 = `RetailHeightController::setIntersectionSeen`) | real 1 |
+| `RetailVehicleHost::createPhysicAttributes` (retail_vehicle.h:167) | frame | CreateBody's `new PhysicAttributes(5, body)` (owned by the L | PhysicAttributes | native: world_host_vehicle_attributes.h RetailWorldVehicleAttributes (OG-196) | RetailWorldVehicleAttributes:real (PhysicAttributes(count, body) 0x31b29d: `RetailJumpController` over the Vehicle's owner, then `RetailHeightController(terrain, s_world, count, &body, &jump)`; before the step-6 terrain throws; the facades forward it; signature now takes the Vehicle) | notReached 1; real 1 |
+| `RetailWorldVehicles::size` (retail_world.h:25) | frame | (no comment) | ? | native: world_host_vehicle_attributes.h RetailWorldEligibleVehicles (OG-196) | RetailWorldEligibleVehicles:real (GS3DStuff::update's vector<Vehicle*> .bss 0x4b6a80; `clear` 0x2e085c / `append` 0x2e0b5c) | real 3 |
+| `RetailWorldVehicles::updateFrame` (retail_world.h:26) | frame | (no comment) | ? | native: world_host_vehicle_attributes.h RetailWorldEligibleVehicles (OG-196) | RetailWorldEligibleVehicles:real (vt+0x6c Update(int) 0x313b01, 0x2e08f0; a destroyed entry throws) | empty 1; real 1; recorded 1; throw 1 |
+| `RetailWorldVehicles::updatePhysics` (retail_world.h:27) | frame | (no comment) | ? | native: world_host_vehicle_attributes.h RetailWorldEligibleVehicles (OG-196) | RetailWorldEligibleVehicles:real (Vehicle::UpdatePhysic 0x30d6c9, 0x2e093c) | real 1; recorded 1; throw 1 |
+| `RetailWorldVehicles::synchronizePhysics` (retail_world.h:28) | frame | (no comment) | ? | native: world_host_vehicle_attributes.h RetailWorldEligibleVehicles (OG-196) | RetailWorldEligibleVehicles:real (Vehicle::stepPhysic 0x3116dd, 0x2e0976) | real 1; recorded 1; throw 1 |
 
 ### K42 Menu host (MenuManager over menu_runtime) (32 methods; load 0, teardown 0)
 

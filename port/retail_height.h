@@ -138,6 +138,9 @@ class RetailHeightController {
     // random-edge cursor and the bodies are not copied.
     void setPhysicInfo(const RetailHeightState& info, std::size_t slot);
     void setGroundState(std::size_t slot, bool value);
+    // OG-196: the PhysicInfo +84 byte (RandomEdge::intersectionSeen) of a slot as Vehicle::
+    // _processAIFlags stores it (strb; the reader is state(slot).randomEdge.intersectionSeen).
+    void setIntersectionSeen(std::size_t slot, bool value) { states.at(slot).randomEdge.intersectionSeen = value; }
     void updateEdges(std::size_t slot);
     // OG-197: original PhysicAttributes::Init0x3200f9(material, triangle, position) on PhysicInfo[0]:
     // node (+0x04) = s_heightmap (the global heightmap node), buffer (+0x00) = material, index

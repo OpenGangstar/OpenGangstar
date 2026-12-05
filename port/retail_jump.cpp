@@ -77,6 +77,19 @@ float RetailJumpController::height(const std::array<float, 3>& point, std::size_
     return base - (a[2] - c[2]) * ((1.f - wb) - wa);
 }
 
+bool RetailJumpController::isPositionOnJump(const std::array<float, 3>& point) const {
+    return isPositionOnJump(snapshot, point);
+}
+
+bool RetailJumpController::isPositionOnJump(const RetailJumpState& state, const std::array<float, 3>& point) {
+    if (!state.enabled) // ldrb +0x70
+        return false;
+    const float dx = point[0] - state.centreCm[0]; // fsub(p.x, +0x64)
+    const float dy = point[1] - state.centreCm[1]; // fsub(p.y, +0x68)
+    const float dz = point[2] - state.centreCm[2]; // fsub(p.z, +0x6c)
+    return (dx * dx + dy * dy) + dz * dz < 90000.f; // fcmplt against 0x47afc800
+}
+
 float RetailJumpController::selectSuccessfulTerrainHeight(const std::array<float, 3>& point, float ordinary,
                                                           std::size_t slot) {
     if (!snapshot.enabled)

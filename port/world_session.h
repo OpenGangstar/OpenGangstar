@@ -52,6 +52,10 @@
 //        both over the session's Lock::s_lock
 //   K08  RetailWorldVehicleScene (OG-193): the K08 rows of the RetailVehicleHost facade
 //   K09  RetailWorldVehiclePhysics: the K22 spawn host's vehicle / physic callees
+// OG-196: K45  RetailWorldVehicleAttributes (a Vehicle's PhysicAttributes over the step-6 terrain: the
+//        RetailVehicleHost::createPhysicAttributes row, the K09 height-owner lookup and the
+//        ContactFilter's SetCurrentJumpShape of a Vehicle) and RetailWorldEligibleVehicles
+//        (GS3DStuff::update's vehicle vector, the RetailWorldVehicles of the physics step)
 //   K11  RetailWorldHud over the application's CHudManager (RetailHud), and its K04 adapter
 //        RetailWorldPlayerHud (the Player host's HUD part)
 //   K13  RetailAchievementState (bound to the loader's GSLoading::s_bGameLoaded word) and
@@ -72,7 +76,7 @@
 //        Player host, the K30 mission host (and, per call, the application's K21 AI and K17 NPC hosts)
 // The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K05 / K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41 / K45, K04 Respawn) and the application
+// (K05 / K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
@@ -105,6 +109,7 @@
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
+#include "world_host_vehicle_attributes.h"
 #include "world_host_vehicle_physics.h"
 #include "world_host_vehicle_scene.h"
 #include "world_host_wanted.h"
@@ -252,10 +257,10 @@ struct RetailWorldSessionOwners {
     // EventManager); the session runs its GS3DStuff::unload clean.
     RetailWorldAi &ai;
     RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
-    RetailVehicleAttributeControllers &vehicleAttributes; // K45: a Vehicle's PhysicAttributes height owner (K09)
     RetailVehicleSceneTextureFiltering &vehicleTextureFiltering; // K04 texture filters: SetMaterialFiltering (K08)
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
-    // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
+    // jump-surface branch, JUMP_PHYSICS.md) for an owner that is not a Vehicle: a Vehicle's is the
+    // session's K45 vehicleAttributes() (OG-196). No other production actor owns a RetailJumpController.
     RetailContactFilter::JumpShapeHandler jumpShape;
     // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter).
     RetailPlayerFramePart &playerFrame;         // K05
@@ -364,6 +369,11 @@ class RetailWorldSession {
     RetailLockExplosionTargets &lockExplosionTargets() { return *lockExplosionHost; }
     // K09: the K22 spawn callees and the K09 rows of the K08 RetailVehicleHost facade.
     RetailWorldVehiclePhysics &vehiclePhysics() { return *vehiclePhysicsPart; }
+    // K45 (OG-196): RetailVehicleHost::createPhysicAttributes (the K08 facade forwards it) over the
+    // step-6 terrain and s_world, the K09 height owner and the Vehicle jump shapes of the filter.
+    RetailWorldVehicleAttributes &vehicleAttributes() { return *vehicleAttributesPart; }
+    // K45 (OG-196): GS3DStuff::update's eligible vehicle vector (RetailWorldUpdate's RetailWorldVehicles).
+    RetailWorldEligibleVehicles &eligibleVehicles() { return eligibleVehiclesPart; }
     // K08 (OG-193): the K08 rows of the RetailVehicleHost facade (scene, material, sound teardown).
     RetailWorldVehicleScene &vehicleScene() { return *vehicleScenePart; }
     // K11: CHudManager over the application's RetailHud. Its WeaponManager (Application +0x50) is
@@ -437,6 +447,11 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldHudSessionPlayer> hudPlayer;
     std::unique_ptr<RetailWorldHud> worldHud;
     std::unique_ptr<RetailWorldPlayerHud> playerHudPart;
+    // OG-196: K45, built before the K09 part that borrows it (it reads the terrain per call). The
+    // attributes it builds live in the Vehicles (released with the loader's manager, before the
+    // terrain and s_world below them in this list).
+    std::unique_ptr<RetailWorldVehicleAttributes> vehicleAttributesPart;
+    RetailWorldEligibleVehicles eligibleVehiclesPart;
     // OG-239: K09 (the K22 host borrows it; it reads the session host, the Player and the clock per call).
     std::unique_ptr<RetailWorldVehiclePhysics> vehiclePhysicsPart;
     // OG-199 (K12): the SoundManager view; built before, and released after, every part that borrows it

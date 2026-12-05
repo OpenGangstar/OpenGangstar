@@ -193,7 +193,7 @@ struct Host final : RetailVehicleHost {
     b2World *world = nullptr;
     Log *log = nullptr;
     bool explosion = true; // loadExplosion's constructAnimator finds anim_car_explode.bdae
-    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int, b2Body &body) override {
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &, int, b2Body &body) override {
         return std::make_unique<Attributes>(*terrain, *world, body);
     }
     const RetailLevelObject *player() override { return k08->player(); }

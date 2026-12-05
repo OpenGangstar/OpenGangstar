@@ -443,6 +443,10 @@ struct RigVehicleHost final : StrictVehicleHost {
     RetailWorldSession *session = nullptr;
     RetailWorldVehiclePhysics &k09() { return bound(session, "RetailVehicleHost").vehiclePhysics(); }
     RetailWorldAchievements &k13() { return bound(session, "RetailVehicleHost").achievements(); }
+    // ---- K45 (RetailWorldVehicleAttributes, OG-196)
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &v, int count, b2Body &body) override {
+        return bound(session, "RetailVehicleHost").vehicleAttributes().createPhysicAttributes(v, count, body);
+    }
     // ---- K09 (RetailWorldVehiclePhysics)
     RetailVehicle *playerVehicle() override { return k09().playerVehicle(); }
     bool hasLightMounts(RetailVehicle &v) override { return k09().hasLightMounts(v); }
@@ -495,13 +499,9 @@ struct StrictKindsMenus final : RetailWorldKindsMenus {
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
-// OG-197 / OG-239: its K09 callees are the session's production RetailWorldVehiclePhysics; the K45
-// controller behind a Vehicle's PhysicAttributes, the K21 AI bindings and the K20 seats are strict.
-struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
-    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
-        retailWorldSessionReach("K45", "Vehicle PhysicAttributes height owner (K09 spawn)");
-    }
-};
+// OG-197 / OG-239: its K09 callees are the session's production RetailWorldVehiclePhysics; the K21 AI
+// bindings and the K20 seats are strict. OG-196: the K45 controller behind a Vehicle's
+// PhysicAttributes is the session's production RetailWorldVehicleAttributes.
 // OG-210: the K14 hosts are the session's production RetailWorldWeaponHost / RetailWorldWeaponManagerHost /
 // RetailWorldPlayerWeaponHost; their K12 SoundManager is the session's RetailWorldSound (OG-199). OG-239: the
 // K15 facade row with a production body in the session.
@@ -626,7 +626,6 @@ struct Application {
     StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
-    StrictVehicleAttributes vehicleAttributes;
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
     StrictAiCharacters aiCharacters;
     StrictAiSeats aiSeats;
@@ -705,7 +704,7 @@ struct Application {
                                         materialRenderers, applicationMaterialRenderer, menu, touch, hud, inCutscene,
                                         hudControls, randomizer, random, failure, vehicle, *npcHost, *npcHost,
                                         reloadSound, explosion, rocket, contact, control,
-                                        ai, spawnSeats, vehicleAttributes, vehicleSceneFiltering,
+                                        ai, spawnSeats, vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },

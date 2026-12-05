@@ -819,3 +819,93 @@ callees are `RetailWorldSessionOwners::vehicleSceneSound` / `vehicleTextureFilte
 of `tests/world_session.cpp` / `tests/world_host_player.cpp` forward the K08 rows to it; the retail step-5
 setupSceneNode / Load reaches (constructAnimator, animatorTimeline, texture, rootRecord,
 sceneOperations, gameFactory, carSoundCallbacks) are production.
+
+# Vehicle PhysicAttributes and the GS3DStuff vehicle step (OG-196, HOST_INVENTORY.md K45)
+
+`world_host_vehicle_attributes.h` / `.cpp`. `RetailWorldSession` composes `RetailWorldVehicleAttributes`
+(`vehicleAttributes()`, built before the K09 part, which takes it as its `RetailVehicleAttributeControllers`)
+and `RetailWorldEligibleVehicles` (`eligibleVehicles()`). `RetailWorldSessionOwners::vehicleAttributes`
+is gone.
+
+## A Vehicle's PhysicAttributes
+
+`RetailVehicleHost::createPhysicAttributes(RetailVehicle &, int count, b2Body &)` (the Vehicle argument is
+new: it is CreateBody's `this`) is `RetailWorldVehicleAttributes::createPhysicAttributes`; the K08 facades
+forward it. It builds `RetailWorldVehiclePhysicAttributes` over the session's step-6
+`RetailHeightTerrain` and `s_world`. Before the terrain exists it throws (native adaptation: `s_PoolID`
+is the shared terrain context's pool; the original allocates it lazily in the constructor). The object
+is two existing native owners and nothing else:
+
+* `RetailJumpController` over the Vehicle's Box2DUserInfo owner (`RetailVehicle::ownerIdentity`): the
+  original's jump state at +52..+116. Its live counter is the owner's `currentJumpState`.
+* `RetailHeightController(terrain, world, count, &body, &jump)`: +0 index (the first free `s_PoolID`
+  entry), +4 body, +8 / +12 the PhysicInfo slots, with the jump composition of GetHeight.
+
+| RetailVehiclePhysicAttributes | Original | Native |
+| --- | --- | --- |
+| `materialType(slot)` | PhysicInfo +0x00 (ldrh; UpdatePhysic 0x30df28..) | `state(slot).triangle.buffer` |
+| `hasHeightmap(slot)` | +0x04 node != NULL | `state(slot).hasHeightmap` |
+| `normal(slot)` | +0x30..+0x38 | `state(slot).normal` |
+| `height(p, slot, detailed)` | `GetHeight` 0x31ff49 | `RetailHeightController::height` (jump composed) |
+| `heightFrom(source, p, target)` | `GetHeightFrom` 0x320041 | `RetailHeightController::heightFrom` |
+| `isPositionOnJump(p)` | `IsPositionOnJump` 0x31a67d | `RetailJumpController::isPositionOnJump`: false when byte +0x70 is 0, else `((dx*dx+dy*dy)+dz*dz) < 90000` from the +0x64 centre (ported here) |
+| `jumpFlags()` | ldrb +0x71 (UpdatePhysic 0x30f588, `recordOnJump`'s bit) | `RetailJumpState::opaqueJumpFlag` |
+| `setIsOnGround(slot, v)` | `SetIsOnGround` 0x319889: +0x89 = +0x88, +0x88 = v | `RetailHeightController::setGroundState` |
+| `index()` | `getIndex` (+0) | `groupIndex() - 1` |
+| `infoFlag84(slot)` / `setInfoFlag84` | +0x54 ldrb / strb (`_processAIFlags` 0x3126f4 / 0x312bf2) | `state(slot).randomEdge.intersectionSeen` / `RetailHeightController::setIntersectionSeen` (new) |
+
+`heightController(attributes)` (K09 `RetailVehicleAttributeControllers`, K21 `RetailWorldAiVehicleAttributes`)
+answers the controller of attributes this host built and throws for any other.
+
+Fix found by the oracle: `PhysicAttributes(int, b2Body*)` 0x31b29d runs `PhysicInfo()` -> `Reset(0)`
+0x319cd5 on every slot, which stores onGround = wasOnGround = 1. The native constructor used to clear both
+flags on slots >= 1 (that is `ResetPhysicInfo`, `reset()`), so a Vehicle's wheel slots had
+wasOnGround = 0 after CreateBody's `SetIsOnGround(1..4, true)` and their first GetHeight would rebuild
+their cliff bodies (`UpdateEdgesCollisions`), which the original does not. `RetailHeightController` now
+leaves every slot 1 / 1. No production controller had more than one slot before.
+
+## Jump surfaces
+
+ContactFilter::ShouldCollide's jump branch calls `owner->+24->SetCurrentJumpShape(shape)` 0x31ccf1. The
+session's filter handler first asks `RetailWorldVehicleAttributes::setCurrentJumpShape(owner, shape)`:
+the live Vehicle PhysicAttributes are registered by their owner identity (unregistered by their
+destructor), so a Vehicle's surface lands in its own `RetailJumpController` and `isPositionOnJump`,
+`jumpFlags` and GetHeight read it. Any other owner goes to the borrowed
+`RetailWorldSessionOwners::jumpShape` (no other production actor owns a jump controller).
+
+## GS3DStuff::update's vehicle vector
+
+`RetailWorldEligibleVehicles` is the function-local `std::vector<Vehicle*>` of GS3DStuff::update (.bss
+0x4b6a80): `clear()` (0x2e085c), `append(vehicle)` (the s_type == 3 push_back at 0x2e0b5c of the
+GameObjectManager pass), and the `RetailWorldVehicles` of `RetailWorldUpdate::advance`:
+`updateFrame` = vt+0x6c `Update(int)` (0x2e08f0), `updatePhysics` = `UpdatePhysic(float)` 0x30d6c9
+(0x2e093c), `synchronizePhysics` = `stepPhysic()` 0x3116dd (0x2e0976). Entries are the GameObjectManager's
+shared identities; a Vehicle no shared owner holds is rejected, and a destroyed entry throws at its next use
+(the original pointer would dangle). The pass that fills it (GetFirst(0), checkForDespawn 0x2dd0c1, the
+scene node and vt+0x48 tests) belongs to the unported rest of GS3DStuff::update.
+
+## Evidence
+
+`port/build/reviews/OG-196/og196_oracle.py` (the OG-108 framework) runs the original
+`IsPositionOnJump` (21 cases: disabled, centre, both sides of the 300cm radius in binary32, z, offset
+centres, NaN, infinity, an overflowing square, enabled byte 0xa5; the routine writes nothing),
+`SetIsOnGround` (12 calls over five slots) and `PhysicAttributes(count, body)` (4 cases: NULL `s_PoolID`,
+taken entries, the last entry, one slot: +0 / +4 / +0xc, the zero jump state, every slot's ground bytes,
+random-edge cursor, +0x54 and cached Z) into `tests/world_host_vehicle_attributes_original.inc`.
+`world_host_vehicle_attributes_test` compares them with the native objects, checks every K45 method's
+live read against an independent controller of the same terrain, the jump surface through the host
+(a real Box2D polygon: flag, centre, GetHeight's jump selection and the Vehicle owner's counter), the
+registry lifetime and the vehicle vector. `retail_vehicle_test`'s OG-142 scenario frames (original
+Vehicle execution, hashed) now step through `RetailWorldEligibleVehicles`. `retail_world_session_assets`
+builds the PhysicAttributes of the 21 retail Vehicles (19 metatypes) over the retail terrain, places each
+with PhysicAttributes::Init on a MATERIAL_TYPE_ROAD triangle and compares GetHeight and the four wheel
+GetHeightFrom reads bit for bit with an independent controller.
+
+## Remaining
+
+The retail load does not reach CreateBody: GSLoading still stops at step 9 (since OG-246: WeaponManager::init's\r
+CColladaDatabase::constructNode("./gun_rpg.bdae", ...) 0x2971c9), and
+a retail Vehicle's `enable` -> `grabSceneNode` 0x310499 stops before CreateBody at the K08
+GS3DStuff::SetMaterialType 0x2dc0a5 blocker. The rest of GS3DStuff::update (the GameObjectManager pass,
+the shared `RetailWorldStepState`, the timestamp commit) has no production caller yet. Character
+PhysicAttributes still have no jump controller (the borrowed `jumpShape`).

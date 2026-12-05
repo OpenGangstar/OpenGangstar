@@ -375,9 +375,17 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     character.animation = animationGlobals.get(); // s_timelineController stays NULL until step 9
     character.materialTypes = npc.materialTypes = playerStatics.materialTypes = &materialTypeTable;
     listener = std::make_unique<RetailContactListener>(o.contactHost);
+    // OG-196: the jump-surface branch's owner->+24->SetCurrentJumpShape: a Vehicle's PhysicAttributes
+    // are the K45 part's (resolved per call), any other owner's the borrowed handler's.
     filter = std::make_unique<RetailContactFilter>(
         [this]() -> const RetailPhysicsOwnerState * { return playerTest ? &playerPhysicsOwner : nullptr; },
-        o.jumpShape);
+        [this](RetailPhysicsOwnerState &owner, b2Shape &surface) {
+            if (vehicleAttributesPart && vehicleAttributesPart->setCurrentJumpShape(owner, surface))
+                return;
+            if (!o.jumpShape)
+                throw std::logic_error("Retail jump-surface filtering requires a SetCurrentJumpShape binding.");
+            o.jumpShape(owner, surface);
+        });
     animators = std::make_unique<RetailColladaAnimatorDatabase>(o.files);
     vehicleBindings = std::make_unique<RetailVehicleSceneBindings>(*animators);
     cGameFactory = std::make_unique<RetailColladaSceneFactory>(o.files, *animators,
@@ -457,8 +465,11 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     playerHudPart = std::make_unique<RetailWorldPlayerHud>(*worldHud);
     // OG-239 (K09): Application +0x38 EventManager and GS3DStuff::s_TrailMgr are the session host's,
     // GetPlayer the step-9 slot, the device clock this session's.
+    // OG-196 (K45): PhysicAttributes::s_world and the step-6 terrain context (s_heightmap / s_PoolID).
+    vehicleAttributesPart = std::make_unique<RetailWorldVehicleAttributes>(
+        RetailWorldVehicleAttributesOwners{[this]() { return heightTerrain.get(); }, physicsWorld.world()});
     vehiclePhysicsPart = std::make_unique<RetailWorldVehiclePhysics>(RetailWorldVehiclePhysicsOwners{
-        o.ai, o.spawnSeats, o.vehicleAttributes, [this]() -> RetailEventManager & { return sessionHost->events(); },
+        o.ai, o.spawnSeats, *vehicleAttributesPart, [this]() -> RetailEventManager & { return sessionHost->events(); },
         [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
         [this]() -> RetailScenePoolTimer & { return deviceTimer; }});
     // OG-193 (K08): the OG-169 bindings, the CCarFactory constructions, CGameFactory, the root, the

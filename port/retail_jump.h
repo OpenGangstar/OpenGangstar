@@ -31,6 +31,12 @@ class RetailJumpController {
     // The original constructor's zero quad can therefore yield NaN and increment.
     // slot is retained for source correspondence; the original does not use it.
     float height(const std::array<float, 3>& pointCm, std::size_t slot = 0);
+    // OG-196: original PhysicAttributes::IsPositionOnJump0x31a67d. Disabled (byte112 zero) returns
+    // false; otherwise ((dx*dx+dy*dy)+dz*dz) relative to the stored centre (+100..+108) must be
+    // strictly below 90000, the squared 300cm radius (fcmplt: NaN is false). No quad, counter or
+    // enabled state is read or written. The state overload is the same body over a snapshot.
+    bool isPositionOnJump(const std::array<float, 3>& pointCm) const;
+    static bool isPositionOnJump(const RetailJumpState&, const std::array<float, 3>& pointCm);
     const RetailJumpState& state() const { return snapshot; }
     const RetailPhysicsOwnerState& ownerState() const { return owner; }
 

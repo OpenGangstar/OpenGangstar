@@ -466,7 +466,7 @@ struct VehicleHost final : RetailVehicleHost {
     }
     RetailScenePoolFactory &gameFactory() override { return *game; }
     CarSoundCallbacks &carSoundCallbacks() override { return sounds; }
-    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override { unreached("RetailVehicleHost::createPhysicAttributes"); }
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &, int count, b2Body &) override { unreached("RetailVehicleHost::createPhysicAttributes"); }
     const RetailLevelObject *player() override {
         TEARDOWN("RetailVehicleHost::player");
         return nullptr;

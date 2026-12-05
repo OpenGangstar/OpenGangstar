@@ -5,6 +5,7 @@
 // retail ARM Vehicle/AI/EventManager functions plus the retail Box2D 2.0.1
 // compiled into libsanangeles.so).
 #include "retail_vehicle.h"
+#include "world_host_vehicle_attributes.h"
 
 #include "retail_ai.h"
 #include "retail_contacts.h"
@@ -175,7 +176,7 @@ struct Host : RetailVehicleHost {
     float targetSpeed = 0;
     Host(const Terrain &t, Log &l) : terrain(t), log(l) { retailLoadGs3dTrailManager(trailMgr); }
     void put(std::initializer_list<std::uint32_t> words) { log.insert(log.end(), words); }
-    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override {
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &, int count, b2Body &) override {
         require(count == 5, "Vehicle PhysicAttributes has five slots");
         auto created = std::make_unique<Attributes>(terrain, log, index);
         attributes = created.get();
@@ -1214,14 +1215,10 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
     }
     b2Body *obstacle = nullptr;
     RetailPhysicsBodyData obstacleData{};
-    struct Vehicles final : RetailWorldVehicles {
-        RetailVehicle &v;
-        explicit Vehicles(RetailVehicle &x) : v(x) {}
-        std::size_t size() const override { return 1; }
-        void updateFrame(std::size_t, std::int32_t elapsed) override { v.update(elapsed); }
-        void updatePhysics(std::size_t, float seconds) override { v.updatePhysic(seconds); }
-        void synchronizePhysics(std::size_t) override { v.stepPhysic(); }
-    } vehicles{v};
+    // OG-196: the production K45 GS3DStuff::update vehicle vector (Update(int), UpdatePhysic,
+    // stepPhysic of the one eligible Vehicle each frame, as the original's GameObjectManager pass
+    // rebuilds it).
+    RetailWorldEligibleVehicles vehicles;
     RetailWorldStepState state;
     RetailWorldUpdate update(rig->physics.world, state);
     std::size_t next = 0;
@@ -1290,6 +1287,8 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
             }
         }
         state.accumulatorSeconds = 0;
+        vehicles.clear(); // 0x2e085c, then the s_type == 3 push_back of the GameObjectManager pass
+        vehicles.append(v);
         update.advance(17, vehicles);
         require(state.completedSteps == 1, "one fixed physics step per scripted frame");
         v.step(); // OG-142: GS3DStuff::update calls step after the fixed physics loop

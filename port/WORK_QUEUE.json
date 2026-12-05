@@ -6968,8 +6968,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K45"
+      "status": "DONE",
+      "cluster": "K45",
+      "integration_note": "Integrated: 168/168 Release+Debug, smoke 0, digest unchanged. PhysicInfo::Reset 0x319cd5 1/1 ground fix. Follow-ups: K21 AI test stubs StrictAiVehicleAttributes should forward to session.vehicleAttributes() (production composer needs the forwarder); borrowed jumpShape fallback for non-vehicle owners (Character PhysicAttributes) documented; retail vehicle enable stops at SetMaterialType 0x2dc0a5 (OG-234); GS3DStuff::update GOM pass / checkForDespawn unported."
     },
     {
       "id": "OG-197",

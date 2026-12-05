@@ -32,6 +32,7 @@
 #include <functional>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -39,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <process.h>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -185,6 +187,10 @@ struct RigVehicleHost final : StrictVehicleHost {
     RetailWorldSession *session = nullptr;
     RetailWorldVehiclePhysics &k09() { return bound(session, "RetailVehicleHost").vehiclePhysics(); }
     RetailWorldAchievements &k13() { return bound(session, "RetailVehicleHost").achievements(); }
+    // ---- K45 (RetailWorldVehicleAttributes, OG-196)
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &v, int count, b2Body &body) override {
+        return bound(session, "RetailVehicleHost").vehicleAttributes().createPhysicAttributes(v, count, body);
+    }
     // ---- K09 (RetailWorldVehiclePhysics)
     RetailVehicle *playerVehicle() override { return k09().playerVehicle(); }
     bool hasLightMounts(RetailVehicle &v) override { return k09().hasLightMounts(v); }
@@ -352,13 +358,9 @@ struct StrictKindsMenus final : RetailWorldKindsMenus {
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
-// OG-197 / OG-239: its K09 callees are the session's production RetailWorldVehiclePhysics; the K45
-// controller behind a Vehicle's PhysicAttributes, the K21 AI bindings and the K20 seats are strict.
-struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
-    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
-        retailWorldSessionReach("K45", "Vehicle PhysicAttributes height owner (K09 spawn)");
-    }
-};
+// OG-197 / OG-239: its K09 callees are the session's production RetailWorldVehiclePhysics; the K21 AI
+// bindings and the K20 seats are strict. OG-196: the K45 controller behind a Vehicle's
+// PhysicAttributes is the session's production RetailWorldVehicleAttributes.
 // OG-209: the K21 AIManager owner and AI views are the production RetailWorldAi (Application
 // below); its other-cluster callees are strict.
 struct StrictAiCharacters final : RetailWorldAiCharacterCallees {
@@ -519,7 +521,6 @@ struct Hosts {
     StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
-    StrictVehicleAttributes vehicleAttributes; // K45
     StrictAiCharacters aiCharacters;           // K17
     StrictAiSeats aiSeats;                     // K20
     StrictAiVehicleAttributes aiAttributes;    // K45
@@ -651,7 +652,6 @@ struct Application {
                                         hosts.control,
                                         ai,
                                         hosts.spawnSeats,
-                                        hosts.vehicleAttributes,
                                         hosts.vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none",
@@ -671,6 +671,116 @@ struct Application {
                                         hosts.kindsMenus};
     }
 };
+
+// OG-196 (K45): the session's Vehicle PhysicAttributes over the retail world. Every loaded Vehicle
+// (its retail Structs::Car tuning, metatype and pool) first goes through LevelObject::enable's
+// grabSceneNode (Vehicle 0x310499), which reaches CreateBody only after the K08 SetMaterialType
+// blocker; then each gets Vehicle::CreateBody 0x30fac9's `new PhysicAttributes(5, body)` from the
+// session's K45 host over the step-6 retail terrain and s_world. Each is placed by the K22 spawn
+// callee PhysicAttributes::Init 0x3200f9 (over the K45 height owner the session's K09 part uses) on a
+// retail MATERIAL_TYPE_ROAD triangle at its GetTriCenter, and its UpdatePhysic height reads
+// (GetHeight(position, 0, false), the wheel slots' GetHeightFrom(0, wheel, slot)) are compared bit for
+// bit with an independent controller of the same terrain context.
+template <class Direct>
+void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManager &manager, const Direct &direct) {
+    std::vector<std::shared_ptr<RetailVehicle>> vehicles;
+    for (std::int32_t list = 0; list < 3; ++list)
+        for (auto *entry = manager.lists().first(list); entry; entry = entry->next())
+            if (auto *vehicle = dynamic_cast<RetailVehicle *>(entry))
+                vehicles.push_back(std::static_pointer_cast<RetailVehicle>(vehicle->shared_from_this()));
+    require(!vehicles.empty(), "OG-196: the retail world loaded Vehicles");
+    auto &k45 = session.vehicleAttributes();
+    auto *terrain = session.terrain();
+    require(terrain != nullptr, "OG-196: the step-6 terrain context exists");
+    // The production body path stops before CreateBody (reported, not required to fall).
+    (void)direct("OG-196 Vehicle enable / grabSceneNode", [&] { vehicles.front()->enable(); });
+    require(!vehicles.front()->physicAttributesObject() && k45.liveAttributes() == 0,
+            "OG-196: grabSceneNode stops before CreateBody (K08 SetMaterialType)");
+    auto &world = session.physics().world();
+    const auto &types = session.materialTypes();
+    const auto &node = terrain->heightmapNode();
+    require(node.mesh != nullptr, "OG-196: s_heightmap is a mesh node");
+    const auto road = static_cast<std::size_t>(types.road());
+    require(road < node.mesh->buffers.size() && node.mesh->buffers[road].indices.size() >= 3,
+            "OG-196: the retail heightmap has a MATERIAL_TYPE_ROAD buffer");
+    const auto &roadIndices = node.mesh->buffers[road].indices;
+    const std::size_t roadTriangles = roadIndices.size() / 3;
+    std::size_t placed = 0, heights = 0, wheels = 0, index = 0;
+    std::map<std::int32_t, std::size_t> materials;
+    std::set<std::int32_t> metatypes;
+    for (auto &v : vehicles) {
+        metatypes.insert(v->cachedMetatype());
+        b2BodyDef definition; // CreateBody's VehicleBodyDefView: both dampings zero
+        definition.linearDamping = 0.0f;
+        definition.angularDamping = 0.0f;
+        b2Body *body = world.CreateBody(&definition);
+        require(body != nullptr, "OG-196: s_world takes the Vehicle body");
+        auto created = k45.createPhysicAttributes(*v, 5, *body);
+        auto &a = dynamic_cast<RetailWorldVehiclePhysicAttributes &>(*created);
+        RetailHeightController twin(*terrain, world, 5);
+        require(a.index() >= 0 && a.index() < twin.groupIndex() - 1 && k45.liveAttributes() == 1 &&
+                    &k45.heightController(a) == &a.heightController() && &a.owner() == &v->ownerIdentity(),
+                "OG-196: a Vehicle's PhysicAttributes take the first free s_PoolID entry of the retail terrain");
+        for (std::size_t slot = 0; slot < 5; ++slot)
+            require(a.heightController().state(slot).onGround && a.heightController().state(slot).wasOnGround &&
+                        !a.hasHeightmap(slot) && a.materialType(slot) == UINT16_MAX && !a.infoFlag84(slot),
+                    "OG-196: PhysicInfo::Reset state of every slot");
+        // GetTriCenter 0x31a4cd of a spread road triangle: (a + b + c) * (1 / 3) + s_heightmap translation.
+        const auto triangle = static_cast<std::uint16_t>((index++ * 7919u % roadTriangles) * 3u);
+        RetailHeightPoint position{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto &a0 = node.mesh->positions.at(roadIndices[triangle]);
+            const auto &b0 = node.mesh->positions.at(roadIndices[triangle + 1u]);
+            const auto &c0 = node.mesh->positions.at(roadIndices[triangle + 2u]);
+            position[k] = (a0[k] + b0[k] + c0[k]) * (1.0f / 3.0f) + node.absoluteTranslationCm[k];
+        }
+        require(!a.isPositionOnJump(position) && a.jumpFlags() == 0 && v->ownerIdentity().currentJumpState == 0,
+                "OG-196: no jump surface on a fresh PhysicAttributes");
+        k45.heightController(a).init(static_cast<std::uint16_t>(road), triangle, position); // the K09 Init callee's owner
+        twin.init(static_cast<std::uint16_t>(road), triangle, position);
+        ++placed;
+        require(a.materialType(0) == road && a.hasHeightmap(0) && a.normal(0) == twin.state(0).normal,
+                "OG-196: PhysicAttributes::Init on the road triangle (+0x00 material, +0x04 s_heightmap, +0x30 normal)");
+        const float h = a.height(position, 0, false), t = twin.height(position, 0, false);
+        require(std::memcmp(&h, &t, sizeof h) == 0,
+                "OG-196: GetHeight(position, 0, false) over the retail terrain");
+        if (h != RetailHeightController::noHeight)
+            ++heights;
+        ++materials[a.materialType(0)];
+        // The four wheels, +-90cm / +-130cm around the centre (UpdatePhysic's no-contact GetHeightFrom).
+        const float offsets[4][2] = {{90, 130}, {-90, 130}, {90, -130}, {-90, -130}};
+        for (std::size_t slot = 1; slot < 5; ++slot) {
+            const RetailHeightPoint wheel{position[0] + offsets[slot - 1][0], position[1] + offsets[slot - 1][1],
+                                          position[2]};
+            const float w = a.heightFrom(0, wheel, slot), u = twin.heightFrom(0, wheel, slot);
+            require(std::memcmp(&w, &u, sizeof w) == 0 && a.materialType(slot) == twin.state(slot).triangle.buffer &&
+                        a.normal(slot) == twin.state(slot).normal && a.hasHeightmap(slot),
+                    "OG-196: the wheel slots' GetHeightFrom(0, wheel, slot) over the retail terrain");
+            wheels += w != RetailHeightController::noHeight;
+        }
+        created.reset();
+        world.DestroyBody(body);
+        require(k45.liveAttributes() == 0, "OG-196: ~PhysicAttributes leaves the K45 registry");
+    }
+    std::cout << "OG-196 K45: " << vehicles.size() << " retail Vehicles (" << metatypes.size()
+              << " metatypes): PhysicAttributes(5, body) on each; " << placed << " placed by PhysicAttributes::Init on retail road triangles, "
+              << heights << " GetHeight hits, " << wheels << " wheel GetHeightFrom hits; slot-0 material types";
+    for (const auto &[type, count] : materials)
+        std::cout << ' ' << type << (type == types.road() ? "(road)" : type == types.water() ? "(water)" : "") << 'x'
+                  << count;
+    std::cout << '\n';
+    require(placed == vehicles.size() && heights == placed, "OG-196: every retail Vehicle stands on a retail road");
+    // GS3DStuff::update's vector over the retail Vehicles (order kept), then the first entry's UpdatePhysic
+    // 0x30d6c9 through it (reported).
+    auto &eligible = session.eligibleVehicles();
+    eligible.clear();
+    for (auto &v : vehicles)
+        eligible.append(*v);
+    require(eligible.size() == vehicles.size() && &eligible.at(0) == vehicles.front().get(),
+            "OG-196: the eligible vehicle vector keeps the GameObjectManager order");
+    (void)direct("OG-196 eligible vehicle 0 UpdatePhysic", [&] { eligible.updatePhysics(0, 1.f / 60.f); });
+    eligible.clear();
+}
 
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
@@ -1309,6 +1419,7 @@ void retail(const std::filesystem::path &directory) {
         require(original == order && npcCategory == 5,
                 "OG-209: the original spawnNPCInVehicle order, s_type[48] = 5 as the oracle's NPC");
     }
+    retailVehicleAttributes(*session, manager, direct);
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }), "GSLoading: enterGame is the blocker");
     (void)app;
 }

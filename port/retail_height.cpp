@@ -291,8 +291,9 @@ RetailHeightController::RetailHeightController(RetailHeightTerrain& terrain, b2W
         }
     if (poolIndex < 0)
         throw std::runtime_error("Retail height pool exhausted.");
-    for (size_t i = 1; i < slots; ++i)
-        states[i].onGround = states[i].wasOnGround = false;
+    // OG-196: PhysicAttributes(int, b2Body*) 0x31b29d runs PhysicInfo() -> Reset(0) 0x319cd5 on every
+    // slot, which stores onGround (+0x88) = wasOnGround (+0x89) = 1; the constructor writes neither
+    // again (og196_oracle.py: every slot 1 / 1). Only ResetPhysicInfo (reset()) clears slots >= 1.
 }
 RetailHeightController::~RetailHeightController() {
     for (size_t i = 0; i < owned.size(); ++i)

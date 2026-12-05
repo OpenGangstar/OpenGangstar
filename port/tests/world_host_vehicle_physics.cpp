@@ -197,7 +197,7 @@ struct Host final : RetailVehicleHost {
         void setPitch(int, int, float) override { unused("CarSounds"); }
         void setVolume(int, int, float) override { unused("CarSounds"); }
     } soundCallbacks;
-    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &body) override {
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &, int count, b2Body &body) override {
         require(count == 5, "Vehicle PhysicAttributes has five slots");
         return std::make_unique<Attributes>(*terrain, *world, body, log);
     }

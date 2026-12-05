@@ -114,6 +114,12 @@ struct RigVehicleHost final : StrictVehicleHost {
             throw std::logic_error("RetailVehicleHost used before the session is bound");
         return session->vehicleScene();
     }
+    // ---- K45 (RetailWorldVehicleAttributes, OG-196)
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &v, int count, b2Body &body) override {
+        if (!session)
+            throw std::logic_error("RetailVehicleHost used before the session is bound");
+        return session->vehicleAttributes().createPhysicAttributes(v, count, body);
+    }
     std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
         return k08().constructAnimator(resource);
     }
@@ -217,11 +223,7 @@ struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
 };
 
 // OG-201 / OG-239: the K22 host and its K09 callees are the session's; their other-cluster callees are strict.
-struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
-    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
-        retailWorldSessionReach("K45", "Vehicle PhysicAttributes height owner (K09 spawn)");
-    }
-};
+// OG-196: the K45 controller behind a Vehicle's PhysicAttributes is the session's RetailWorldVehicleAttributes.
 // K21 (OG-209): the session's RetailWorldAi with every owner strict: its first getInstance (the
 // EventManager read) is the K21 reach this test stops at, as before OG-209's composition.
 [[noreturn]] void strictAi(const char *what) { retailWorldSessionReach("K21", what); }
@@ -283,7 +285,6 @@ struct Hosts {
     StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
-    StrictVehicleAttributes vehicleAttributes;
     StrictAiCharacters aiCharacters;           // K17
     StrictAiSeats aiSeats;                     // K20
     StrictAiVehicleAttributes aiAttributes;    // K45
@@ -394,7 +395,6 @@ struct Application {
                                         hosts.control,
                                         ai,
                                         hosts.spawnSeats,
-                                        hosts.vehicleAttributes,
                                         hosts.vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");

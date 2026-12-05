@@ -33,7 +33,7 @@ struct StrictLevelObjectHighlightHost : RetailLevelObjectHighlightHost {
 };
 
 struct StrictVehicleHost : RetailVehicleHost {
-    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override { retailWorldSessionReach("K45", "RetailVehicleHost::createPhysicAttributes"); }
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &, int count, b2Body &) override { retailWorldSessionReach("K45", "RetailVehicleHost::createPhysicAttributes"); }
     const RetailLevelObject *player() override { retailWorldSessionReach("K08", "RetailVehicleHost::player"); }
     RetailVehicle *playerVehicle() override { retailWorldSessionReach("K09", "RetailVehicleHost::playerVehicle"); }
     void driftFinished() override { retailWorldSessionReach("K10", "RetailVehicleHost::driftFinished"); }

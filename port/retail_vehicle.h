@@ -162,8 +162,11 @@ class RetailVehiclePhysicAttributes : public RetailLevelObjectPhysics {
 class RetailVehicleHost {
   public:
     virtual ~RetailVehicleHost() = default;
-    // CreateBody's `new PhysicAttributes(5, body)` (owned by the LevelObject).
-    virtual std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) = 0;
+    // CreateBody's `new PhysicAttributes(5, body)` (owned by the LevelObject). OG-196: the Vehicle
+    // (`this` of CreateBody) names the Box2DUserInfo owner whose live jump counter the
+    // PhysicAttributes jump state uses (JUMP_PHYSICS.md).
+    virtual std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &, int count,
+                                                                                  b2Body &) = 0;
     // PlayerTest::GetPlayer0x300dc9 identity (the player's Character) and its
     // current vehicle. Both resolved at every original call site.
     virtual const RetailLevelObject *player() = 0;

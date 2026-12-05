@@ -703,7 +703,7 @@ void RetailVehicle::createBody() {
     collisionBody = physicsWorld.CreateBody(&definition);
     if (!collisionBody)
         throw std::runtime_error("Box2D refused the vehicle body.");
-    auto created = host.createPhysicAttributes(5, *collisionBody);
+    auto created = host.createPhysicAttributes(*this, 5, *collisionBody);
     if (!created)
         throw std::logic_error("Vehicle CreateBody requires its PhysicAttributes.");
     if (physicAttributes)

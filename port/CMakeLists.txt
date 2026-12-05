@@ -1534,6 +1534,22 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_vehicle_physics COMMAND world_host_vehicle_physics_test)
 endif()
+# OG-196 (HOST_INVENTORY.md K45): RetailWorldVehicleAttributes / RetailWorldVehiclePhysicAttributes (a
+# Vehicle's PhysicAttributes) and RetailWorldEligibleVehicles (GS3DStuff::update's vehicle vector)
+# (world_host_vehicle_attributes.h), against original execution
+# (tests/world_host_vehicle_attributes_original.inc, port/build/reviews/OG-196/og196_oracle.py).
+target_sources(opengangstar_physics PRIVATE world_host_vehicle_attributes.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_vehicle_attributes.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_vehicle_attributes_test tests/world_host_vehicle_attributes.cpp)
+    target_link_libraries(world_host_vehicle_attributes_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_vehicle_attributes_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_vehicle_attributes COMMAND world_host_vehicle_attributes_test)
+endif()
 # OG-193 (HOST_INVENTORY.md K08): RetailWorldVehicleScene, the K08 RetailVehicleHost part
 # (world_host_vehicle_scene.h), against original execution (tests/world_host_vehicle_scene_original.inc,
 # port/build/og193/og193_oracle.py).
