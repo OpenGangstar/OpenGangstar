@@ -238,14 +238,40 @@ lives as long as the application); a world session borrows it as `RetailWorldSes
 first GSLoading::draw paints under that translation, not the identity: the screen records it on each PaintFrame
 command (`RetailHudCommand::transformed`), and `retail_loading_screen_assets` compares four draws and the Init
 matrix with original execution (`retail_loading_screen_init_original.inc`,
-port/build/reviews/OG-284b/og284b_oracle.py). `rasterize` refuses every transform other than the identity, Init's
-translation included, and tints: the splash file texture's magnification filter is GL_LINEAR
-(CCommonGLTexture(IReadFile*) 0x2cf66e..0x2cf682, updateParameters 0x2cea30), so the original's -0.375 move
-blends neighbouring texels, which the unfiltered texel copy does not reproduce. vulkan.cpp presents a completed
-draw list on the frame whose `StateMachine::draw` produced it (`drawState`: _Draw's black clear at the screen
-dimensions, then the list), which happens once a world session runs `enterLoading` on
-`application->stateMachine()`; until the bilinear 2D quad path (draw2DRectangle 0x2c77c5) is ported, that frame
-throws.
+port/build/reviews/OG-284b/og284b_oracle.py). vulkan.cpp presents a completed draw list on the frame whose
+`StateMachine::draw` produced it (`drawState`: _Draw's black clear at the screen dimensions, then the list), which
+happens once a world session runs `enterLoading` on `application->stateMachine()`.
+
+### OG-337: the 2D quad path
+
+`rasterize(target, orthoOrientation)` no longer refuses Init's translation. Each module goes through
+`retailDriverDraw2DImage` (retail_sprite_globals.h), which ports the driver chain:
+
+- **draw2DImage 0x2c5a91.** `set2DTexture` (vt+0x4c) and material 0x1a, which is 2D_ALPHA: SRC_ALPHA /
+  ONE_MINUS_SRC_ALPHA with MODULATE by white vertex colours (NULL colours become four 0xff SColors).
+- **draw2DRectangle 0x2c77c5.** `u = src / texW` with no half-texel offset. Texture +0x38 bit 9 flips v.
+  `CNullDriver::clip` 0x2c0a85 leaves dest alone when clip == dest; any other clip throws.
+- **drawQuads 0x2c5b3c.** Vertex order V0..V3 and indices {0,1,2,2,1,3} (0x410b18).
+- **beginScene2D 0x2c9400.** The projection is `buildProjectionMatrixOrtho` 0x2c4641 over (0.5, w-0.5, h-0.5,
+  0.5, -1, 1). That stretches by w/(w-1), so even an identity paint is not a texel copy. Ortho orientation
+  0 (the Win32 `InitWin32` value, `RetailVideoDriverOrientation::ortho`) is required. Orientations 1..3
+  (applyMatricesChanges 0x2c8556) and an unknown orientation throw.
+- **Sampling.** GL_LINEAR with GL_REPEAT, sampled at the pixel centre after the inverse projection and
+  world transform. A BMP texture is created through `loadTextureFromFile` 0x2b7d30 and
+  `CCommonGLTexture(IImage*)` 0x2cfcf4. `ITexture::ITexture` 0x2b81ce..0x2b81de sets min/mag filter 1 and
+  wrap 0, which map through 0x412f6c / 0x412f84 to GL_LINEAR / GL_REPEAT. The OG-284b note above named the
+  IReadFile constructor, which serves ATC/PVR only. A non-power-of-two texture throws, because getImageData
+  0x2cee04 would rescale it (splash.bmp, gameloft_logo_01.bmp and huds.bmp are all powers of two).
+
+Tinted paints still throw. `port/build/reviews/OG-337/og337_oracle.py` runs the original draw2DImage,
+draw2DRectangle, clip and drawQuads chain and `buildProjectionMatrixOrtho` under unicorn.
+`tests/retail_sprite_quad_original.inc` holds the result: 7 quads and 5 projections, compared bit for bit by
+`retail_loading_screen`. The startup logo (`rasterStartupLogo`, Application::LogoDraw 0x2d4a6c: white clear,
+PaintFrame(0, w/3, 165, 0) after Init) uses the same path with `application->spriteGlobals()`.
+
+The rasterizer runs on the CPU in double precision. Vulkan presents its frame 1:1 (NEAREST blit), so the
+GL_LINEAR result is not filtered a second time. The GL colour format (getBestColorFormat 0x2ce030) and the GPU's
+interpolation precision are device dependent and are not modelled.
 
 ### OG-319: the application owner
 

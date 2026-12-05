@@ -5,6 +5,7 @@
 #include "IFileStream.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -46,7 +47,22 @@ StartupLogo readStartupLogo(FileSystemBase& assets, uint32_t width, uint32_t hei
     if (!spriteFile) throw std::runtime_error("Could not open the Gameloft startup sprite.");
 
     const auto sprite = readRetailSprite(*spriteFile);
-    StartupLogo logo{loadRetailSpriteAtlas(assets, path, sprite), {}};
+    StartupLogo logo{loadRetailSpriteAtlas(assets, path, sprite), {}, {}};
     logo.regions = startupLogoRegions(sprite, width, height);
+    logo.images = retailSpritePaintFrameImages(sprite, 0, int32_t(width / 3), 165, 0, false);
     return logo;
+}
+
+Image rasterStartupLogo(const StartupLogo& logo, uint32_t width, uint32_t height,
+                        const RetailSpriteGlobals& spriteGlobals, const std::optional<int32_t>& orthoOrientation)
+{
+    // PaintModule 0x349e15 reads s_global_color (literal 0x34a00c) for each module; nothing in LogoDraw sets it.
+    if (spriteGlobals.color)
+        throw std::logic_error("Application::LogoDraw 0x2d4a6c: ASprite::PaintModule 0x349e15's draw2DImage with "
+                               "ASprite::s_global_color set is not rasterised.");
+    // beginSpriteFrame(device, 255): setClearColor(SColor(255, 255, 255, 255)), clearBuffers(3).
+    Image frame{width, height, std::vector<uint32_t>(size_t(width) * height, 0xffffffffu)};
+    for (const auto& image : logo.images)
+        retailDriverDraw2DImage(logo.atlas, image, spriteGlobals.transform, orthoOrientation, frame);
+    return frame;
 }

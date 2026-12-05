@@ -525,8 +525,43 @@ void composite(const RetailSprite& sprite)
             else if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
                                                                           c.component == hudSpyGauge)))
                 want.push_back(c);
-        expectDraws("composite " + label, hud.draw(frame), want);
+        const auto plain = hud.draw(frame);
+        expectDraws("composite " + label, plain, want);
         ++checks;
+        // OG-337: the same pass against the application's ASprite statics. Under the static initialiser's identity
+        // the commands are draw(frame)'s. Under Application::Init's (-0.375, -0.375, 0) translation every paintFrame
+        // carries it (no enabled TargetMarker: the session's MiniMap draws nothing), and the statics keep it. The
+        // +0x28 Wheel stays unbound in this session; were its slot visible, its s_global_transform store would be
+        // unknown and the pass would throw naming Wheel::draw2d (the session's driving HUD leaves it hidden).
+        RetailSpriteGlobals identity;
+        if (hud.draw(frame, identity) != plain || !identity.isIdentity() || !identity.definitelyIdentity)
+            throw std::runtime_error("composite " + label + ": draw(frame, identity statics) differs from draw(frame)");
+        RetailSpriteGlobals init;
+        init.applicationInit();
+        const auto initTransform = init.transform;
+        try {
+            const auto moved = hud.draw(frame, init);
+            if (moved.size() != plain.size())
+                throw std::runtime_error("composite " + label + ": draw(frame, Init statics) command count");
+            for (size_t c = 0; c < moved.size(); ++c) {
+                auto expected = plain[c];
+                if (expected.op == RetailHudCommand::Op::paintFrame) {
+                    expected.transformed = true;
+                    expected.transform = initTransform;
+                }
+                if (!(moved[c] == expected))
+                    throw std::runtime_error("composite " + label + ": command " + std::to_string(c) +
+                                             " does not carry Init's s_global_transform");
+            }
+            if (hud.componentVisible(hudWheel))
+                throw std::runtime_error("composite " + label + ": a visible unbound Wheel was not refused");
+            if (init.transform != initTransform || init.definitelyIdentity)
+                throw std::runtime_error("composite " + label + ": Init's s_global_transform was not kept");
+            ++checks;
+        } catch (const std::logic_error& error) {
+            if (!hud.componentVisible(hudWheel) || std::string(error.what()).find("0x32ccf5") == std::string::npos)
+                throw;
+        }
     }
 }
 

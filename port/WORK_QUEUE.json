@@ -9609,12 +9609,12 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "depends_on": [
         "OG-284b"
       ],
       "description": "Sprite global transform after Application::Init is a -0.375 x/y translation (0x2d55c2..0x2d55f6, literal 0x2d57dc), reset to identity only by TargetMarker::draw / Wheel::draw2d. RetailHudCommand defaults (retail_hud) and the startup logo assume identity: route them through RetailSpriteGlobals and model the real transform state; correct HUD.md. Also (OG-284b review): port the bilinear GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5, no half-texel offset) so -0.375 translated sprites blend texels; Wheel::draw2d / TargetMarker::draw write identity back into RetailApplication::spriteGlobals(); retail_hud.cpp:410/429 use RetailSpriteGlobals::identity.",
-      "notes": "From OG-284b worker. Dispatched on f94bd04. Worker done (vs f94bd04): GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5/drawQuads/ortho 0x2c4641/draw2DImage 0x2c5a91) with oracle; loading screen and startup logo (LogoDraw 0x2d4a6c) rasterized under Init transform; HUD identity writeback. Corrects OG-284b: BMP via CCommonGLTexture(IImage*) 0x2cfcf4. Review ACCEPT (final on f68280b; recheck vs OG-284 vulkan.cpp at integration). Nits: N1 tests/retail_controls.cpp:847 \"inherits before Wheel\" vacuous; N2 startup_logo_assets coarse under nearest; N3 1:1 presentation unasserted; N4 invalid-render-target throw cites 0x2c5a91 but is a host invariant."
+      "notes": "From OG-284b worker. Dispatched on f94bd04. Worker done (vs f94bd04): GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5/drawQuads/ortho 0x2c4641/draw2DImage 0x2c5a91) with oracle; loading screen and startup logo (LogoDraw 0x2d4a6c) rasterized under Init transform; HUD identity writeback. Corrects OG-284b: BMP via CCommonGLTexture(IImage*) 0x2cfcf4. Review ACCEPT (final on f68280b; recheck vs OG-284 vulkan.cpp at integration). Nits: N1 tests/retail_controls.cpp:847 \"inherits before Wheel\" vacuous; N2 startup_logo_assets coarse under nearest; N3 1:1 presentation unasserted; N4 invalid-render-target throw cites 0x2c5a91 but is a host invariant. Landed BATCH35."
     },
     {
       "id": "OG-338",
@@ -9624,15 +9624,15 @@
     },
     {
       "id": "OG-339",
-      "status": "IN_PROGRESS",
+      "status": "IMPLEMENTED",
       "description": "Pooled NPC/Vehicle OnSpawn must restore the LevelObject current scene (K17/K09): retail_world_session_assets row 16 stops deterministically with \"LevelObject position requires its current scene.\" after the first post-switch GS3DStuff::update (found by OG-327 review with the OG-335 stepped clock). Port the original OnSpawn scene restore with disassembly evidence. Blocked until OG-335 + OG-327 land.",
-      "notes": "From OG-327 review. Dispatched on b758238."
+      "notes": "From OG-327 review. Dispatched on b758238. Worker done: Vehicle::OnSpawn 0x30bbbd / OnDespawn 0x310e75 overrides, removed RetailVehicle physicAttributes shadow of LevelObject +24, oracle og339_oracle.py 85 rows. Patch + shared.patch in port/build/reviews/OG-339 on b758238; conflicts vs main in retail_vehicle.h / tests/retail_vehicle.cpp (OG-336) -> reviewer rebases onto main f28a5f6 + OG-344."
     },
     {
       "id": "OG-340",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "description": "Checkpoint regression found by OG-315 review: on aa720e2, cp20 / cp29 / cp31 crash with an access violation (cp20 right after \"Entered aPimpCarF_00\") and cp30 exits rc 1 \"Script 30 did not release its destination marker\"; all passed at 499ea14. Bisect 499ea14..main, root-cause and fix faithfully (or convert to a named strict stop if the new behaviour is a legitimate unported path). cp36 \"unbound host: Vehicle::explode 0x003130a1\" is the known OG-323/OG-334 strict stop, not part of this task.",
-      "notes": "From OG-315 review. Worker done (vs f68280b): root cause OG-313 CityPlayerPhysicAttributes unspecified arg order (null b2World); CityHeightmapContext::create() single builder; regression test in city_collision. cp20/29/31 fixed. cp30 + cp25/26 are a separate OG-324 harness issue (OG-346)."
+      "notes": "From OG-315 review. Worker done (vs f68280b): root cause OG-313 CityPlayerPhysicAttributes unspecified arg order (null b2World); CityHeightmapContext::create() single builder; regression test in city_collision. cp20/29/31 fixed. cp30 + cp25/26 are a separate OG-324 harness issue (OG-346). Review ACCEPT: single create() builds world+terrain; InitWorld 0x31a950 GOT 0x3aa0 confirmed; crash repro 0xC0000005 without fix. Final port/build/reviews/OG-340/review/OG-340-final.patch. cp25/26/30 rc1 belong to OG-346."
     },
     {
       "id": "OG-342",
@@ -9654,9 +9654,9 @@
     },
     {
       "id": "OG-344",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "description": "CSceneNode::resetTransform 0x2aed95 on a CustomBillboardSceneNode: establish the +0x16c SNode word (CRootSceneNode layout) natively so Vehicle::repair (retail_vehicle.cpp ~2263, host world_host_vehicle_scene.cpp:30) completes for production Vehicle::enable under --retail-session; optionally bind K04 in the world_session test like production (ApplicationWorld::TextureFiltering).",
-      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final. Worker done (vs b758238+OG-336): resetTransform 0x2aed95 ported for container/daer nodes (+0x16c SNode word = sourceIndex); pooled-root SNode lookup fixed; billboard oracle; Vehicle::enable completes with production K04 in world_session test."
+      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final. Worker done (vs b758238+OG-336): resetTransform 0x2aed95 ported for container/daer nodes (+0x16c SNode word = sourceIndex); pooled-root SNode lookup fixed; billboard oracle; Vehicle::enable completes with production K04 in world_session test. Review ACCEPT-WITH-FIXES (comment nits fixed in final). Final port/build/reviews/OG-344/review/OG-344-final.patch on bc0f12f. Follow-up (low): tests/world_session.cpp +16 walk cannot detect resetTransform; oracle test covers recursion. OG-339 must rebase over OG-344 (enable result K04 stop -> ok)."
     },
     {
       "id": "OG-345",
@@ -9666,9 +9666,9 @@
     },
     {
       "id": "OG-346",
-      "status": "IN_PROGRESS",
+      "status": "IMPLEMENTED",
       "description": "Checkpoint smoke harness placement: the smokes write player->position directly while the PhysicAttributes height state stays from the last real Init, so OG-324's per-frame updatePlayerFloor floors to the wrong triangle (cp30 destination marker Z -51 -> 751: \"Script 30 did not release its destination marker.\"; cp25/26 Z -864 -> -498: \"Script 26 did not wait for the live Cooper escape distance.\"). Add one placement helper doing what teleportTo does (SetPosition then PhysicAttributes::Init on the ground triangle under the position), use it for every direct smoke placement, and compute the Cooper escape boundary from the floored 3D position. Keep the original floor behaviour. vulkan.cpp smoke code.",
-      "notes": "From OG-340. Dispatched on bc0f12f + OG-340."
+      "notes": "From OG-340. Dispatched on bc0f12f + OG-340. Worker done: placeSmokePlayer (groundContact + setPosition + initPhysicAttributes as teleportTo 0x304902..0x304944); cp25/26/30 rc 0; base bc0f12f+OG-340; patch port/build/reviews/OG-346/OG-346.patch (vulkan.cpp only). OG-332 parked-car placement should use placeSmokePlayer when it lands."
     }
   ],
   "orchestrator_resources": [

@@ -433,7 +433,9 @@ void RetailTargetMarker::draw(const RetailSprite& sprite, RetailHudDrawList& out
     if (!enabled) return;
     // Rotation about the marker position.
     const auto m = retailHudRotationAbout(angle, float(x), float(y));
-    const bool identity = m == std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    // A rotation equal to the identity paints untransformed. The identity stored back after both paints
+    // (0x32c16e..0x32c18e) is the application's (RetailHud::draw(frame, spriteGlobals)).
+    const bool identity = m == RetailSpriteGlobals::identity;
     const auto place = [&](int32_t frame, int32_t offset) {
         const auto& module = retailSpriteFirstModule(sprite, frame);
         auto command = paint(frame, x + offset - (int16_t(module.width) >> 1), y + offset - (int16_t(module.height) >> 1));
@@ -1391,7 +1393,55 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
 RetailHudDrawList RetailHud::draw(const Frame& frame) const
 {
     RetailHudDrawList out;
+    for (const auto slot : retailHudDrawables) drawSlot(slot, frame, out);
+    return out;
+}
+
+RetailHudDrawList RetailHud::draw(const Frame& frame, RetailSpriteGlobals& spriteGlobals) const
+{
+    RetailHudDrawList out;
+    // A paint under the application's s_global_transform (PaintModule 0x349e15 reads it per module, literal
+    // 0x34a008). s_global_color is NULL outside the five widgets' own draw2d (retail_sprite_globals.h), which set
+    // their own tint on their commands.
+    const auto inherit = [&](RetailHudCommand& command) {
+        if (command.op != RetailHudCommand::Op::paintFrame) return;
+        if (spriteGlobals.color)
+            throw std::logic_error("ASprite::s_global_color set outside HudElement / HitWarning / AnalogStick / "
+                                   "AnimatedButton / SlideControl::draw2d is not modelled.");
+        if (command.transformed)
+            throw std::logic_error("RetailHud::draw: a paint other than TargetMarker::draw / Wheel::draw2d set its "
+                                   "own s_global_transform.");
+        if (!spriteGlobals.isIdentity()) {
+            command.transformed = true;
+            command.transform = spriteGlobals.transform;
+        }
+    };
     for (const auto slot : retailHudDrawables) {
+        const auto first = out.size();
+        drawSlot(slot, frame, out);
+        // The paints that store their own s_global_transform and then the identity: MiniMap::draw2d 0x32a0f9 ends
+        // with TargetMarker::draw 0x32be75 (two paints when enabled; MiniMap paints nothing when it returns early),
+        // and a used Wheel::draw2d 0x32ccf5 (flags 1 and 2) is one paint. Everything before them inherits.
+        std::size_t owned = 0;
+        if (slot == hudMinimap && out.size() > first && targetMarkerState->enabled) owned = 2;
+        if (slot == hudWheel) {
+            const RetailHudElement* wheel = controls ? controls->controlElement(slot) : nullptr;
+            if (!wheel && componentVisible(slot))
+                throw std::logic_error("Wheel::draw2d 0x32ccf5 is not bound (RetailHud::bindControls): its "
+                                       "s_global_transform store (0x32ceb6) is unknown.");
+            if (wheel && (wheel->flags & 3u) == 3u) owned = 1;
+        }
+        if (out.size() - first < owned)
+            throw std::logic_error("RetailHud::draw: fewer TargetMarker::draw / Wheel::draw2d paints than expected.");
+        for (auto i = first; i < out.size() - owned; ++i) inherit(out[i]);
+        if (owned) spriteGlobals.restoreIdentity(); // 0x32c18e / 0x32ceb6
+    }
+    return out;
+}
+
+void RetailHud::drawSlot(uint16_t slot, const Frame& frame, RetailHudDrawList& out) const
+{
+    {
         if (slot == hudHealth) health.drawBar(out);
         else if (slot == hudArmor) armor.drawBar(out);
         else if (slot == hudCarBar) carBar.drawCarBar(frame.playerPresent, frame.inVehicle, out);
@@ -1425,5 +1475,4 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
             out.push_back(external);
         }
     }
-    return out;
 }

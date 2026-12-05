@@ -843,6 +843,56 @@ void hudControlSlots(const RetailSprite& sprite)
     wheel.flags |= 2u;  // a turned wheel draws rotated while visible
     wheel.displacement = 0.5f;
     compare("driving shown");
+    {
+        // OG-337: against the application's ASprite statics. Every paint before the used Wheel runs under
+        // Application::Init's (-0.375, -0.375, 0) translation; Wheel::draw2d paints under its own rotation and
+        // stores the identity (0x32ce92..0x32ceb6), so the paints after it and the statics are the identity. The
+        // driving HUD of this session leaves the Wheel hidden: it is shown here (flags 1) for the pass, then restored.
+        const auto savedWheelFlags = wheel.flags;
+        wheel.flags |= 3u;
+        const RetailHud::Frame frame;
+        const auto plain = bound.draw(frame);
+        RetailHudDrawList own;
+        drawables.draw2d(hudWheel, sprite, own);
+        require(own.size() == 1 && own[0].transformed && (wheel.flags & 3u) == 3u, "the used Wheel paints rotated");
+        const auto at = std::find(plain.begin(), plain.end(), own[0]);
+        require(at != plain.end() && std::find(at + 1, plain.end(), own[0]) == plain.end(), "one Wheel paint");
+        const auto wheelIndex = static_cast<std::size_t>(at - plain.begin());
+        RetailSpriteGlobals globals;
+        globals.applicationInit();
+        const auto initTransform = globals.transform;
+        const auto moved = bound.draw(frame, globals);
+        require(moved.size() == plain.size(), "draw(frame, statics) command count");
+        std::size_t inherited = 0;
+        for (std::size_t i = 0; i < plain.size(); ++i) {
+            auto expected = plain[i];
+            if (i < wheelIndex && expected.op == RetailHudCommand::Op::paintFrame) {
+                expected.transformed = true;
+                expected.transform = initTransform;
+                ++inherited;
+            }
+            require(moved[i] == expected, "draw(frame, statics) command " + std::to_string(i));
+        }
+        std::size_t after = 0;
+        for (std::size_t i = wheelIndex + 1; i < plain.size(); ++i)
+            after += plain[i].op == RetailHudCommand::Op::paintFrame && !plain[i].transformed;
+        require(inherited + after > 0, "paints around the Wheel");
+        std::cout << "Wheel::draw2d under the application's statics: " << inherited
+                  << " paints before it carry Init's translation, " << after << " after it the identity.\n";
+        require(globals.isIdentity() && globals.definitelyIdentity, "Wheel::draw2d stores the identity");
+        // The next frame starts from the identity: draw(frame, statics) is draw(frame).
+        require(bound.draw(frame, globals) == plain, "after Wheel::draw2d the statics are the identity");
+        RetailSpriteGlobals tinted;
+        tinted.color = std::array<uint32_t, 4>{1, 2, 3, 4};
+        threw = false;
+        try {
+            (void)bound.draw(frame, tinted);
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw, "a set s_global_color is refused");
+        wheel.flags = savedWheelFlags;
+    }
     threw = false;
     try {
         bound.bindControls(&drawables);

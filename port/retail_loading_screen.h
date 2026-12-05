@@ -88,16 +88,15 @@ class RetailApplicationLoadingScreen final : public RetailLoadingScreen {
     const RetailLoadingDrawList &lastDraw() const;
     // ./splash.bmp (throws before createBackground).
     const Image &atlas() const;
-    // Paints lastDraw()'s draw2DImage calls into target (screen pixels, alpha blended in issue order;
-    // paintRetailSpriteDraws). A clip rectangle other than the destination throws (not ported: the
-    // background's clip is the constructor's). So do a tinted paint (s_global_color set), a destination of
-    // another size than its source, and any s_global_transform other than the identity, Application::Init's
-    // (-0.375, -0.375, 0) translation included: the splash texture is a file texture, whose magnification filter
-    // is GL_LINEAR (CCommonGLTexture(IReadFile*) 0x2cf66e..0x2cf682, updateParameters 0x2cea30, table
-    // 0x412f6c), so the original's sub-pixel move blends neighbouring texels; paintRetailSpriteDraws copies texels
-    // unfiltered. The bilinear quad path (CCommonGLDriver::draw2DImage 0x2c5a91 -> draw2DRectangle 0x2c77c5,
-    // drawQuads 0x2c5b3c) and its 2D projection are not ported.
-    void rasterize(Image &target) const;
+    // OG-337: paints lastDraw()'s draw2DImage calls, in issue order, into target (the screen: the render target
+    // of beginScene2D's projection) through the driver's 2D quad path (retailDriverDraw2DImage,
+    // retail_sprite_globals.h): each module under the s_global_transform its PaintFrame ran under (the identity,
+    // or Application::Init's (-0.375, -0.375, 0) translation), sampled GL_LINEAR / GL_REPEAT from the splash file
+    // texture and blended SRC_ALPHA / ONE_MINUS_SRC_ALPHA. orthoOrientation is the application's driver +0x4bc
+    // (RetailVideoDriverOrientation::ortho; InitWin32 leaves 0). Throws (not ported) for a tinted paint
+    // (s_global_color set: the colour array's per-corner MODULATE), a clip rectangle other than the destination
+    // (the background's clip is the constructor's), and whatever retailDriverDraw2DImage refuses.
+    void rasterize(Image &target, const std::optional<std::int32_t> &orthoOrientation) const;
 
   private:
     FileSystemBase &files;

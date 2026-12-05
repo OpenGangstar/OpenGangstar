@@ -27,9 +27,17 @@
 // (flags & 2) restores the identity. RetailApplication owns the instance (Application::Init's write); a
 // component that paints an ASprite reads it from there (retail_loading_screen's GSLoading::draw).
 
+#include "retail_sprite.h"
+#include "texture.h"
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
+#include <string>
 
 struct RetailSpriteGlobals {
     static constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -51,6 +59,208 @@ struct RetailSpriteGlobals {
         definitelyIdentity = false;
     }
 
+    // OG-337: TargetMarker::draw 0x32be75 (enabled: 0x32c16e..0x32c18e) and Wheel::draw2d 0x32ccf5 (flags & 2:
+    // 0x32ce92..0x32ceb6) end with s_global_transform = matrix4(): memset 0x40 of zero, the four diagonal 1.0f, the
+    // +0x40 byte 1, memcpy 0x41 bytes (literals 0x32c1b0 / 0x32cee4 = GOT +0x2334). They are the only writers after
+    // Application::Init, so once either has run, every later ASprite paint is untransformed.
+    void restoreIdentity() {
+        transform = identity;
+        definitelyIdentity = true;
+    }
+
     // The matrix's values are the identity (definitelyIdentityMatrix aside: Init's flag is 0 for any matrix).
     bool isIdentity() const { return transform == identity; }
 };
+
+// ---------------------------------------------------------------- OG-337: the driver's 2D quad path
+//
+// PaintModule 0x349e15's draw2DImage (driver vt+0xc4) is CCommonGLDriver::draw2DImage(texture, dest, source, clip,
+// colors, useAlphaChannel) 0x2c5a91: set2DTexture(texture, true) (vt+0x4c: the 2D material is type 0x1a, 2D_ALPHA:
+// glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), texture env MODULATE; MATERIAL_RENDERERS.md), vt+0x50(1)
+// (set2DUseVertexAlpha 0x2c6ac4, the same type 0x1a), then draw2DRectangle(dest, source, colors, or four 0xff SColor
+// bytes when colors is NULL (0x2c5ad0..0x2c5af4), clip) 0x2c77c5 (vt+0xd8). draw2DRectangle reads the 2D material's
+// texture (+0x4d8 vt+0x10, +8), its getSize (vt+8) and its +0x38 flags; u = i2f(source.x) * (1.0f / i2f(width)) and
+// v likewise over the height, with no half-texel offset; +0x38 bit 9 (a render-target texture) takes v = 1 - v. A
+// non-NULL clip goes through CNullDriver::clip 0x2c0a85 (it only moves an edge of dest that lies beyond the clip
+// rectangle), then drawQuads 0x2c5b3c stores four 24-byte vertices (x, y, 0, u, v, SColor) at driver +0x744 and
+// draws the indices 0x410b18 {0, 1, 2, 2, 1, 3}. Verified by original execution
+// (tests/retail_sprite_quad_original.inc, port/build/reviews/OG-337/og337_oracle.py).
+//
+// The 2D transforms: beginScene2D 0x2c9400 sets the view, world and texture matrices to the identity, then the
+// projection buildProjectionMatrixOrtho(0.5, w - 0.5, h - 0.5, 0.5, -1, 1) 0x2c4641 over getCurrentRenderTargetSize
+// 0x2c45f5 (the screen size). Screen pixel edges 0 and w therefore map to 0.5 and w - 0.5, a w / (w - 1) stretch.
+// PaintModule's setTransform(1, s_global_transform) is the world matrix. applyMatricesChanges 0x2c81d4 loads that
+// projection unrotated while CCommonGLDriver +0x4bc (setOrthoOrientation 0x2c460d) is 0; 1, 2 and 3 rotate it
+// (0x2c8556..). The viewport is the render target (OnResize 0x2c51a4: glViewport(0, 0, w, h)).
+//
+// Texture sampling: a file texture (CTextureManager::loadTextureFromFile 0x2b7d30 -> createImageFromFile ->
+// CCommonGLTexture(IImage*) 0x2cfcf4 for a BMP / PNG / TGA) keeps ITexture::ITexture 0x2b81ce..0x2b81de's
+// parameters: min / mag filter index 1 and wrap S / T index 0, all dirty (+0x38 = 0xff). updateParameters 0x2ce9dc
+// maps them through 0x412f6c {GL_NEAREST, GL_LINEAR, ...} and 0x412f84 {GL_REPEAT, GL_CLAMP_TO_EDGE, ...}, giving
+// GL_LINEAR with GL_REPEAT. getImageData 0x2cee04 rescales a non-power-of-two image (copyToScaling) when the driver
+// lacks feature 0x15; only power-of-two textures are rasterised here.
+//
+// The CPU model below follows the OpenGL ES 1.x rules for those states: a fragment for each pixel whose centre lies
+// in the quad (half-open on its edges), attributes interpolated linearly (w = 1 under the orthographic projection),
+// the GL_LINEAR 2 x 2 texel filter at (s * w - 0.5, t * h - 0.5) wrapped GL_REPEAT, MODULATE by the vertex colour,
+// and SRC_ALPHA / ONE_MINUS_SRC_ALPHA blending of all four channels. The GPU's own sub-texel and blend precision is
+// implementation-defined (OpenGL ES 1.1 sections 3.8.8 and 4.1.7). Here both are exact (double), rounded once per
+// channel to the nearest 8-bit value. The device's texture colour format (getBestColorFormat 0x2ce030) and
+// framebuffer depth are not modelled.
+
+// One drawQuads 0x2c5b3c vertex (driver +0x744 + 24 * i).
+struct RetailDriver2DVertex {
+    float x, y, z, u, v;
+    std::uint32_t color; // SColor: the four bytes memcpy'd from the colour array
+};
+
+// draw2DRectangle 0x2c77c5 -> drawQuads 0x2c5b3c over a texture of textureWidth x textureHeight (getSize) whose
+// +0x38 bit 9 is renderTargetFlip. For dest (x1, y1, x2, y2) and source in texels, the vertices are 0 (x2, y2, u2, v2,
+// colors[2]), 1 (x2, y1, u2, v1, colors[3]), 2 (x1, y2, u1, v2, colors[1]) and 3 (x1, y1, u1, v1, colors[0]).
+inline std::array<RetailDriver2DVertex, 4> retailDriver2DQuad(const std::array<std::int32_t, 4> &dest,
+                                                             const std::array<std::int32_t, 4> &source,
+                                                             std::int32_t textureWidth, std::int32_t textureHeight,
+                                                             bool renderTargetFlip,
+                                                             const std::array<std::uint32_t, 4> &colors) {
+    const float inverseWidth = 1.0f / static_cast<float>(textureWidth);   // 0x2c77fe..0x2c7806
+    const float inverseHeight = 1.0f / static_cast<float>(textureHeight); // 0x2c780e..0x2c7816
+    const float u1 = static_cast<float>(source[0]) * inverseWidth, u2 = static_cast<float>(source[2]) * inverseWidth;
+    float v1 = static_cast<float>(source[1]) * inverseHeight, v2 = static_cast<float>(source[3]) * inverseHeight;
+    if (renderTargetFlip) { // 0x2c78aa..0x2c78bc
+        v1 = 1.0f - v1;
+        v2 = 1.0f - v2;
+    }
+    const float x1 = static_cast<float>(dest[0]), y1 = static_cast<float>(dest[1]);
+    const float x2 = static_cast<float>(dest[2]), y2 = static_cast<float>(dest[3]);
+    return {{{x2, y2, 0.0f, u2, v2, colors[2]},
+             {x2, y1, 0.0f, u2, v1, colors[3]},
+             {x1, y2, 0.0f, u1, v2, colors[1]},
+             {x1, y1, 0.0f, u1, v1, colors[0]}}};
+}
+
+// beginScene2D 0x2c951a..0x2c9558: buildProjectionMatrixOrtho 0x2c4641(left 0.5, right i2f(width) - 0.5, bottom
+// i2f(height) - 0.5, top 0.5, zNear -1, zFar 1) in single precision; definitelyIdentityMatrix 0.
+inline std::array<float, 16> retailDriver2DProjection(std::int32_t width, std::int32_t height) {
+    const float left = 0.5f, right = static_cast<float>(width) - 0.5f;
+    const float bottom = static_cast<float>(height) - 0.5f, top = 0.5f, zNear = -1.0f, zFar = 1.0f;
+    const float dx = right - left, dy = top - bottom;
+    std::array<float, 16> m{};
+    m[0] = 2.0f / dx;
+    m[5] = 2.0f / dy;
+    m[10] = 1.0f / (zFar - zNear);
+    m[12] = -(left + right) / dx;
+    m[13] = -(bottom + top) / dy;
+    m[14] = zNear / (zNear - zFar);
+    m[15] = 1.0f;
+    return m;
+}
+
+// PaintModule's draw2DImage(texture, image.dest, image.source, image.clip, s_global_color NULL, true) under the
+// world matrix (s_global_transform), rasterised into target (the screen: the render target and the projection's
+// size). orthoOrientation is the driver's +0x4bc (RetailVideoDriverOrientation::ortho); only 0 is ported.
+// Throws (not ported) for an unset or rotated orientation, a texture whose sides are not powers of two, a clip other
+// than the destination, and a world matrix with a perspective row (M3 / M7 / M15) or a depth that varies over the
+// quad (M2 / M6). A quad that the world matrix collapses (zero determinant) or moves out of the depth range covers
+// no pixel.
+inline void retailDriverDraw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
+                                    const std::array<float, 16> &world,
+                                    const std::optional<std::int32_t> &orthoOrientation, Image &target) {
+    if (!orthoOrientation)
+        throw std::logic_error("CCommonGLDriver::applyMatricesChanges 0x2c81d4: the driver's ortho orientation "
+                               "(+0x4bc) before setOrthoOrientation 0x2c460d is not ported.");
+    if (*orthoOrientation != 0)
+        throw std::logic_error("CCommonGLDriver::applyMatricesChanges 0x2c8556: the rotated 2D projection of ortho "
+                               "orientation " +
+                               std::to_string(*orthoOrientation) + " is not ported.");
+    const auto powerOfTwo = [](std::uint32_t n) { return n && !(n & (n - 1)); };
+    if (!powerOfTwo(texture.width) || !powerOfTwo(texture.height) ||
+        std::uint64_t(texture.width) * texture.height != texture.bgra.size())
+        throw std::logic_error("CCommonGLTexture::getImageData 0x2cee04: a texture whose sides are not powers of two "
+                               "(rescaled by copyToScaling without driver feature 0x15) is not ported.");
+    if (!target.width || !target.height || std::uint64_t(target.width) * target.height != target.bgra.size())
+        throw std::logic_error("CCommonGLDriver::draw2DImage 0x2c5a91: invalid render target.");
+    if (image.clip != image.dest)
+        throw std::logic_error("CNullDriver::clip 0x2c0a85: a clip rectangle other than the destination is not "
+                               "ported.");
+    if (world[3] != 0.0f || world[7] != 0.0f || world[15] != 1.0f || world[2] != 0.0f || world[6] != 0.0f)
+        throw std::logic_error("CCommonGLDriver::draw2DImage 0x2c5a91: a world matrix (s_global_transform) with a "
+                               "perspective row or a depth varying over the quad is not ported.");
+    const auto projection =
+        retailDriver2DProjection(static_cast<std::int32_t>(target.width), static_cast<std::int32_t>(target.height));
+    // z' = M14 (the vertices' z is 0); a projected depth M10 * z' + M14 outside [-1, 1] is clipped away.
+    const double depth = double(projection[10]) * world[14] + projection[14];
+    if (depth < -1.0 || depth > 1.0)
+        return;
+    const double a = world[0], b = world[4], c = world[1], d = world[5];
+    const double determinant = a * d - b * c;
+    if (determinant == 0.0)
+        return;
+    const auto quad = retailDriver2DQuad(image.dest, image.source, static_cast<std::int32_t>(texture.width),
+                                         static_cast<std::int32_t>(texture.height), false,
+                                         {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu});
+    const double x1 = quad[3].x, y1 = quad[3].y, x2 = quad[0].x, y2 = quad[0].y;
+    if (!(x2 > x1) || !(y2 > y1))
+        return;
+    const double u1 = quad[3].u, v1 = quad[3].v, u2 = quad[0].u, v2 = quad[0].v;
+    const double width = target.width, height = target.height;
+    // Window coordinates of a quad corner (OpenGL's y points up: image row j's centre is height - (j + 0.5)).
+    const auto window = [&](double x, double y) {
+        const double wx = a * x + b * y + world[12], wy = c * x + d * y + world[13];
+        return std::array<double, 2>{(double(projection[0]) * wx + projection[12] + 1.0) * width / 2.0,
+                                     (double(projection[5]) * wy + projection[13] + 1.0) * height / 2.0};
+    };
+    double minX = width, maxX = 0, minY = height, maxY = 0;
+    for (const auto &corner : {window(x1, y1), window(x2, y1), window(x1, y2), window(x2, y2)}) {
+        minX = std::min(minX, corner[0]);
+        maxX = std::max(maxX, corner[0]);
+        minY = std::min(minY, corner[1]);
+        maxY = std::max(maxY, corner[1]);
+    }
+    const auto columnFrom = static_cast<std::int64_t>(std::max(0.0, std::floor(minX - 0.5)));
+    const auto columnTo = static_cast<std::int64_t>(std::min(width - 1.0, std::ceil(maxX)));
+    const auto glRowFrom = static_cast<std::int64_t>(std::max(0.0, std::floor(minY - 0.5)));
+    const auto glRowTo = static_cast<std::int64_t>(std::min(height - 1.0, std::ceil(maxY)));
+    const auto textureWidth = static_cast<std::int64_t>(texture.width);
+    const auto textureHeight = static_cast<std::int64_t>(texture.height);
+    const auto texel = [&](std::int64_t s, std::int64_t t) {
+        s = ((s % textureWidth) + textureWidth) % textureWidth; // GL_REPEAT
+        t = ((t % textureHeight) + textureHeight) % textureHeight;
+        return texture.bgra[static_cast<std::size_t>(t * textureWidth + s)];
+    };
+    for (auto glRow = glRowFrom; glRow <= glRowTo; ++glRow) {
+        const double windowY = double(glRow) + 0.5;
+        const double sy = ((2.0 * windowY / height - 1.0) - projection[13]) / projection[5] - world[13];
+        for (auto column = columnFrom; column <= columnTo; ++column) {
+            const double windowX = double(column) + 0.5;
+            const double sx = ((2.0 * windowX / width - 1.0) - projection[12]) / projection[0] - world[12];
+            // The world matrix's inverse: the fragment centre in the quad's (dest) coordinates.
+            const double x = (d * sx - b * sy) / determinant, y = (a * sy - c * sx) / determinant;
+            if (!(x >= x1 && x < x2 && y >= y1 && y < y2))
+                continue;
+            const double u = u1 + (x - x1) * (u2 - u1) / (x2 - x1);
+            const double v = v1 + (y - y1) * (v2 - v1) / (y2 - y1);
+            const double fs = u * double(textureWidth) - 0.5, ft = v * double(textureHeight) - 0.5;
+            const double s0 = std::floor(fs), t0 = std::floor(ft);
+            const double alpha = fs - s0, beta = ft - t0;
+            const auto is = static_cast<std::int64_t>(s0), it = static_cast<std::int64_t>(t0);
+            const std::uint32_t t00 = texel(is, it), t10 = texel(is + 1, it), t01 = texel(is, it + 1),
+                                t11 = texel(is + 1, it + 1);
+            std::array<double, 4> sample{}; // B, G, R, A in [0, 1]; MODULATE by the white vertex colour
+            for (unsigned channel = 0; channel < 4; ++channel) {
+                const auto at = [&](std::uint32_t p) { return double((p >> (8 * channel)) & 255u) / 255.0; };
+                sample[channel] = (1 - alpha) * (1 - beta) * at(t00) + alpha * (1 - beta) * at(t10) +
+                                  (1 - alpha) * beta * at(t01) + alpha * beta * at(t11);
+            }
+            const auto row = static_cast<std::size_t>(std::int64_t(target.height) - 1 - glRow);
+            auto &pixel = target.bgra[row * target.width + static_cast<std::size_t>(column)];
+            std::uint32_t blended = 0;
+            for (unsigned channel = 0; channel < 4; ++channel) {
+                const double destination = double((pixel >> (8 * channel)) & 255u) / 255.0;
+                const double value = sample[channel] * sample[3] + destination * (1.0 - sample[3]);
+                const auto byte = static_cast<std::uint32_t>(std::clamp(std::lround(value * 255.0), 0L, 255L));
+                blended |= byte << (8 * channel);
+            }
+            pixel = blended;
+        }
+    }
+}

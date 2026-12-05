@@ -8,6 +8,7 @@
 // retail_sprite (readRetailSprite). HUD.md records the original-execution evidence.
 
 #include "retail_sprite.h"
+#include "retail_sprite_globals.h"
 
 #include <array>
 #include <cstdint>
@@ -733,7 +734,19 @@ public:
     // radioButton (OG-141b AnimatedButton::update 0x327035), message172, message176 and the bound Reward
     // (OG-141b), in regUpdatableComponents order. Ammo::update 0x325ed9 (+0x9c) is `bx lr`.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
-    RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
+    // Application's HUD pass over regDrawableComponents, each component's own calls in issue order. A paintFrame
+    // command records only what its widget sets itself: s_global_color around its paints (tinted), and the
+    // rotation TargetMarker::draw / Wheel::draw2d store in s_global_transform (transformed). Every other paint
+    // runs under whatever s_global_transform the application holds (OG-337: Application::Init's (-0.375, -0.375, 0)
+    // translation until the first TargetMarker::draw / Wheel::draw2d); draw(frame, spriteGlobals) resolves that.
+    RetailHudDrawList draw(const Frame& frame) const;
+    // OG-337: the same pass against the application's ASprite statics (RetailApplication::spriteGlobals): every
+    // paintFrame that sets no transform of its own carries spriteGlobals' s_global_transform when it is not the
+    // identity, and the enabled TargetMarker::draw (the last two MiniMap paints) and a used Wheel::draw2d (bound
+    // controls, flags 1 and 2) store the identity back into spriteGlobals after their paints. Throws for a set
+    // s_global_color (no widget leaves it set: not modelled) and for a visible Wheel slot without bound controls
+    // (its s_global_transform write is unknown).
+    RetailHudDrawList draw(const Frame& frame, RetailSpriteGlobals& spriteGlobals) const;
     RetailHudMessage& message() { return message172; }
     const RetailHudMessage& message() const { return message172; }
     bool componentVisible(uint16_t slot) const;
@@ -777,6 +790,7 @@ private:
     };
     RetailHudElement* element(uint16_t slot);
     const RetailHudElement* element(uint16_t slot) const;
+    void drawSlot(uint16_t slot, const Frame& frame, RetailHudDrawList& out) const; // one regDrawableComponents entry
     void setVisible(const std::vector<uint16_t>& slots, bool visible);
     void showHud(HudState& hud, std::optional<int32_t> vehicleMetatype);
     void hideHud(HudState& hud);

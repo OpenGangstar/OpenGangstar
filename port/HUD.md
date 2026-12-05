@@ -146,6 +146,42 @@ Both paints apply the same `s_global_transform`. It is `setRotationRadians(0, 0,
 double and stored as float, with the translation `rotate(-x, -y, 0) + (x, y, 0)` in float. Afterwards
 the transform is reset to the identity. The test compares the matrices bit for bit.
 
+## OG-337: the s_global_transform every other paint inherits
+
+Before OG-337 this file and the command defaults assumed that a paint which sets no transform of its own
+draws under the identity. That is wrong after `Application::Init`. `ASprite::s_global_transform` (.bss
+0x4bb734, GOT +0x2334) starts as the static initialiser's identity. Init 0x2d55c2..0x2d55f6 then stores the
+translation (-0.375, -0.375, 0) into it (M12 = M13 = -0.375, literal 0x2d57dc) and clears
+definitelyIdentityMatrix (+0x40). `PaintModule` 0x349e15 hands the matrix to the driver for every module.
+Only two functions write it afterwards, and both end by storing the identity with +0x40 = 1:
+
+- `TargetMarker::draw` 0x32be75, only when enabled (+0x18), at 0x32c16e..0x32c18e.
+- `Wheel::draw2d` 0x32ccf5, on its flags-2 path, at 0x32ce92..0x32ceb6.
+
+So every HUD, menu, logo and loading-screen paint before the first enabled TargetMarker or used Wheel runs
+under Init's translation. Every paint after one runs under the identity.
+
+`RetailSpriteGlobals` (retail_sprite_globals.h, owned by `RetailApplication::spriteGlobals()`) holds this
+state. `restoreIdentity()` is the identity store. `RetailHud::draw(frame)` still records only what each
+widget sets itself. `RetailHud::draw(frame, spriteGlobals)` resolves the rest against the application's
+statics:
+
+- Every paintFrame that sets no transform of its own gets `spriteGlobals.transform` when that is not the
+  identity.
+- The owned paints are the last two MiniMap paints when the TargetMarker is enabled, and the one Wheel paint
+  when the bound Wheel has flags 1 and 2. After them, the identity is written back into `spriteGlobals`.
+- The overload throws when `s_global_color` is set (no widget leaves it set, so that case is not modelled).
+  It also throws when a non-owned paint already carries a transform, and when the Wheel slot is visible but
+  unbound (the store at 0x32ceb6 would then be unknown).
+
+`TargetMarker::draw` and `Wheel::draw2d` compare their rotation against `RetailSpriteGlobals::identity`.
+
+The 2D driver path that consumes the matrix (draw2DImage 0x2c5a91, draw2DRectangle 0x2c77c5, the
+beginScene2D ortho 0x2c4641, GL_LINEAR sampling) is described in STATE_MACHINE.md (OG-337) and
+retail_sprite_globals.h. The Vulkan HUD (`presentCity`, `city_*` textures and `city.sampler`) does not take
+its placement from these commands, so it does not apply the translation. That boundary is listed under
+Limitations.
+
 ## Message (setMessage 0x329189, update 0x328f15, draw2d 0x328ef9)
 
 The fields are `timer`, `animationId`, `textId` (unknown80: -1 none, -2 string), the 32-byte text,
@@ -508,5 +544,10 @@ approximation whose comparison is not exact:
     (`RetailHudCash::draw2d`), so only the Revive draw itself remains. Production draws no Revive.
 - **Clip rectangle in the renderer.** The clip rectangle is the one `PaintModule` applies. The
   renderer's meaning of it (module-local in the existing gauge code) is not part of this proof.
+- **Vulkan HUD ignores s_global_transform (OG-337).** `presentCity` draws the HUD from its own `city_*`
+  textures with `city.sampler` (LINEAR / REPEAT) at its own placements. It does not apply Init's
+  (-0.375, -0.375) translation, and it does not use `RetailHud::draw(frame, spriteGlobals)`. Only the startup
+  logo and the loading screen go through the CPU 2D quad path (`retailDriverDraw2DImage`), which reproduces
+  the translation and the GL_LINEAR filtering.
 - **Fixed update rate.** The update cadence of `1000 / retailFrameRate` ms is the port's existing
   convention for AnimObject. It is not a measured Application update rate.

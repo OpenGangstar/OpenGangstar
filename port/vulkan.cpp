@@ -7622,9 +7622,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // 0, 0)), clearBuffers(3), 0x2d501e..0x2d5046) at GetScreenDimensions 0x2d483d, then the list's draw2DImage
     // calls (rasterize; ./splash.bsprite is authored for 568 x 320). _Draw's other layers (scene / HUD drawables,
     // ScriptManager::draw 0x2d509e, MenuManager::draw 0x2d50bc) are not composed with it. vulkan.cpp builds no
-    // world session yet, so no StateMachine::draw here runs GSLoading until one calls enterLoading. rasterize
-    // refuses Application::Init's s_global_transform (GL_LINEAR sampling under a sub-pixel move is not ported),
-    // so that first loading frame throws rather than present pixels the original does not draw.
+    // world session yet, so no StateMachine::draw here runs GSLoading until one calls enterLoading. OG-337:
+    // rasterize paints through the driver's 2D quad path (GL_LINEAR under Application::Init's s_global_transform);
+    // the frame is presented 1:1 (no second filter).
     const auto drawState = [&] {
         if (!application) {
             machine.draw();
@@ -7637,7 +7637,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         const auto [width, height] = application->screenDimensions();
         Image frame{uint32_t(width), uint32_t(height),
                     std::vector<uint32_t>(size_t(uint32_t(width)) * uint32_t(height), 0xff000000u)};
-        loading.rasterize(frame);
+        loading.rasterize(frame, application->driver().orientation.ortho);
         draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
     };
     StartupFrame* logoFrame = nullptr;
@@ -7669,9 +7669,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             std::cout << "Presented first intro.mp4 frame through Vulkan.\n" << std::flush;
     };
     if (logo) {
+        if (!application)
+            throw std::logic_error("Application::LogoDraw 0x2d4a6c runs after Application::Init: no application.");
         logoFrame = new StartupFrame([&] {
-            const VkClearColorValue white{{1.f, 1.f, 1.f, 1.f}};
-            draw(logo->atlas, canvas, viewport, logo->regions, &white);
+            // OG-337: LogoDraw's white clear and PaintFrame through the driver's 2D quad path under the
+            // application's s_global_transform, presented 1:1.
+            const auto frame = rasterStartupLogo(*logo, canvas.width, canvas.height, application->spriteGlobals(),
+                                                 application->driver().orientation.ortho);
+            draw(frame, canvas, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
             std::cout << "Presented Gameloft startup sprite.\n" << std::flush;
         }, logoDuration);
         machine._switchState(logoFrame);

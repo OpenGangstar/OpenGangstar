@@ -302,8 +302,9 @@ void RetailWheel::draw2d(const RetailSprite& sprite, RetailHudDrawList& out) con
     // (0x32cdb6..0x32ce66) (-cx, -cy, 0) rotated by the matrix plus (cx, cy, 0) is the translation.
     const auto m = retailHudRotationAbout(angle, centerX, centerY);
     // Stored in s_global_transform (definitelyIdentityMatrix false), PaintFrame(frame, 0, 0, 0) 0x34a0f1, then the
-    // identity is stored back. As for TargetMarker::draw, a matrix equal to the identity draws untransformed.
-    const bool identity = m == std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    // identity is stored back (0x32ce92..0x32ceb6; into the application's statics by RetailHud::draw(frame,
+    // spriteGlobals), OG-337). As for TargetMarker::draw, a matrix equal to the identity draws untransformed.
+    const bool identity = m == RetailSpriteGlobals::identity;
     RetailHudCommand command;
     command.frame = frame;
     command.transformed = !identity;

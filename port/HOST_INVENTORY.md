@@ -1559,21 +1559,21 @@ binds its WeaponManager at step 9, and feeds its `RetailWorldPlayerHud` adapter 
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailCharacterCombatHost::hitWarning` (retail_character.h:507) | routed | frame | CHudManager component168 timers[index] = 255 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 1 |  |
-| `RetailHudInput::touchInitiatedIn` (retail_hud.h:110) | routed | frame | vt+0x38 getTouchIDInitiatedInRegion | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::touchIn` (retail_hud.h:111) | routed | frame | vt+0x3c getTouchIDInRegion | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::swipeDirection` (retail_hud.h:112) | routed | frame | vt+0x50 getSwipeDirection | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::clearTouchPoint` (retail_hud.h:113) | routed | frame | `TouchScreenBase::clearTouchPoint` 0x34c3b9 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::raiseVirtualButton` (retail_hud.h:115) | routed | frame | `EventManager::raise` 0x35494d; `EvVButton::ButtonType` | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::soundFlags` (retail_hud.h:116) | routed | frame | SoundManager +0x38 | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::radioStation` (retail_hud.h:117) | routed | frame | SoundManager +0x34 | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::lastRadioStation` (retail_hud.h:118) | routed | frame | `SoundManager::lastRadioStation` 0x353a35 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::nextRadioStation` (retail_hud.h:119) | routed | frame | `SoundManager::nextRadioStation` 0x353a55 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::formatAmount` (retail_hud.h:122) | partial | frame | `StringManager::formatAmount` 0x34b3c5; `Cash::drawCash` 0x327a71 | 0x34b3c5 at retail_controls.cpp:347 | mixed 1; notReached 1 |  |
-| `RetailHudInput::touchIds` (retail_hud.h:125) | routed | frame | `CHudManager::update` 0x32451e | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudRewardSource::rewardActive` (retail_hud.h:343) | routed | frame | Reward +0x50 | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::rewardAnimation` (retail_hud.h:344) | routed | frame | Reward +0x38 | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::rewardCash` (retail_hud.h:345) | routed | frame | Reward +0x4c | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::updateReward` (retail_hud.h:346) | routed | frame | `Reward::update` 0x32addd | RetailWorldRewardHost | real 1 |  |
+| `RetailHudInput::touchInitiatedIn` (retail_hud.h:111) | routed | frame | vt+0x38 getTouchIDInitiatedInRegion | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
+| `RetailHudInput::touchIn` (retail_hud.h:112) | routed | frame | vt+0x3c getTouchIDInRegion | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
+| `RetailHudInput::swipeDirection` (retail_hud.h:113) | routed | frame | vt+0x50 getSwipeDirection | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
+| `RetailHudInput::clearTouchPoint` (retail_hud.h:114) | routed | frame | `TouchScreenBase::clearTouchPoint` 0x34c3b9 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
+| `RetailHudInput::raiseVirtualButton` (retail_hud.h:116) | routed | frame | `EventManager::raise` 0x35494d; `EvVButton::ButtonType` | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
+| `RetailHudInput::soundFlags` (retail_hud.h:117) | routed | frame | SoundManager +0x38 | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
+| `RetailHudInput::radioStation` (retail_hud.h:118) | routed | frame | SoundManager +0x34 | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
+| `RetailHudInput::lastRadioStation` (retail_hud.h:119) | routed | frame | `SoundManager::lastRadioStation` 0x353a35 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
+| `RetailHudInput::nextRadioStation` (retail_hud.h:120) | routed | frame | `SoundManager::nextRadioStation` 0x353a55 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
+| `RetailHudInput::formatAmount` (retail_hud.h:123) | partial | frame | `StringManager::formatAmount` 0x34b3c5; `Cash::drawCash` 0x327a71 | 0x34b3c5 at retail_controls.cpp:348 | mixed 1; notReached 1 |  |
+| `RetailHudInput::touchIds` (retail_hud.h:126) | routed | frame | `CHudManager::update` 0x32451e | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
+| `RetailHudRewardSource::rewardActive` (retail_hud.h:344) | routed | frame | Reward +0x50 | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::rewardAnimation` (retail_hud.h:345) | routed | frame | Reward +0x38 | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::rewardCash` (retail_hud.h:346) | routed | frame | Reward +0x4c | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::updateReward` (retail_hud.h:347) | routed | frame | `Reward::update` 0x32addd | RetailWorldRewardHost | real 1 |  |
 | `RetailPlayerHost::switchHudWeapon` (retail_player.h:101) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | CarHost, RetailWorldPlayerHost | notReached 1; real 2; recorded 1; throw 1 |  |
 | `RetailPlayerHost::hudWalking` (retail_player.h:168) | routed | frame | `CHudManager::walking` 0x323b01 | CarHost -> RetailPlayerObjectHost::hudWalking, RetailWorldPlayerHost | notReached 1; real 2; recorded 1; throw 1 |  |
 | `RetailPlayerObjectHost::hudIsNearShop` (retail_player_object.h:79) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldPlayerHost | notReached 1; real 1 |  |
@@ -5262,12 +5262,12 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailCharacterCombat::combatTarget` | partial | RetailNpcCombatBinding:mixed; Self:mixed | no address at retail_npc.cpp:1328 |
 | `RetailCharacterCombat::combatShadowSetVisible` | partial | RetailNpcCombatBinding:mixed; Self:mixed | no address at retail_npc.cpp:1373 |
 | `RetailCharacterCombat::combatPositionInVehicle` | partial | RetailNpcCombatBinding:real; Self:real | 0x2f4a79 at world_host_npc_combat_binding.cpp:480 |
-| `RetailControlHandler::deactivate` | partial | RetailDrivingControlHandler:mixed; RetailOnFootControlHandler:mixed; RetailSniperControlHandler:mixed | no address at retail_controls.cpp:555 |
+| `RetailControlHandler::deactivate` | partial | RetailDrivingControlHandler:mixed; RetailOnFootControlHandler:mixed; RetailSniperControlHandler:mixed | no address at retail_controls.cpp:556 |
 | `RetailGameObjectListEntity::metatype` | partial | CityReleasedCarObject:throw; RetailLevelObject:mixed | 0x315a41 at retail_level_object.cpp:274 |
 | `RetailGameObjectLifetime::preflightDestroy` | partial | RetailGameObjectManager:mixed | no address at retail_game_object_manager.cpp:307 |
 | `RetailGameObjectFactory::createWeapon` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | 0x330665 at retail_events.cpp:21 |
 | `RetailGameObjectFactory::createSpawnPoint` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | 0x306b11 at retail_events.cpp:36 |
-| `RetailHudControls::draw2d` | partial | RetailControlHudDrawables:mixed | no address at retail_controls.cpp:414 |
+| `RetailHudControls::draw2d` | partial | RetailControlHudDrawables:mixed | no address at retail_controls.cpp:415 |
 | `RetailScenePoolFactory::constructScene` | partial | IndexCreators:throw; RetailColladaSceneFactory:mixed; RetailGameBillboardFactory:mixed | no address at retail_events.cpp:37 |
 | `RetailLoadingScreen::createBackground` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2ce5 at retail_loading_screen.cpp:10 |
 | `RetailLoadingScreen::beginDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:36 |

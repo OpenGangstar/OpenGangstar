@@ -6,7 +6,10 @@
 //                                destination).
 //   startup_logo_test --assets   the retail gameloft_logo_01.bsprite regions at eight screen sizes, equal to the
 //                                regions of the clipping readStartupLogo did before OG-328 (its own unsigned module
-//                                reads over composeRetailSpriteFrame), captured from that code.
+//                                reads over composeRetailSpriteFrame), captured from that code. OG-337: the logo
+//                                rasterised by rasterStartupLogo under the identity and under Application::Init's
+//                                (-0.375, -0.375, 0) translation (the 2D quad path is checked bit for bit against
+//                                original execution by retail_loading_screen), and its refusals.
 #include "startup_logo.h"
 #include "filesystem.h"
 #include "retail_sprite.h"
@@ -17,6 +20,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -110,6 +114,46 @@ void retailLogo(const std::filesystem::path& root)
                 "retail logo regions at " + std::to_string(size[0]) + " x " + std::to_string(size[1]));
     }
 }
+
+// OG-337: Application::LogoDraw 0x2d4a6c's frame through the 2D quad path.
+void retailRaster(const std::filesystem::path& root)
+{
+    ResourceFileSystem files(root);
+    const auto logo = readStartupLogo(files, 480, 320);
+    require(!logo.images.empty(), "the logo frame issues draw2DImage calls");
+    RetailSpriteGlobals identity;
+    RetailSpriteGlobals init;
+    init.applicationInit();
+    const std::optional<int32_t> orthoZero{0};
+    const auto plain = rasterStartupLogo(logo, 480, 320, identity, orthoZero);
+    const auto moved = rasterStartupLogo(logo, 480, 320, init, orthoZero);
+    require(plain.width == 480 && plain.height == 320 && moved.width == 480 && moved.height == 320, "logo frame size");
+    size_t painted = 0, differing = 0;
+    for (size_t i = 0; i < plain.bgra.size(); ++i) {
+        if (plain.bgra[i] != 0xffffffffu) ++painted;
+        if (plain.bgra[i] != moved.bgra[i]) ++differing;
+    }
+    // Outside every module the white clear (beginSpriteFrame(device, 255)) stays.
+    require(plain.bgra.front() == 0xffffffffu && plain.bgra.back() == 0xffffffffu, "white clear outside the logo");
+    require(painted > 0, "the logo paints over the white clear");
+    require(differing > 0, "Init's -0.375 translation filters differently from the identity");
+    std::cout << "Retail logo 480 x 320: " << painted << " painted pixels, " << differing
+              << " differ under Init's translation.\n";
+    const auto refuses = [&](const RetailSpriteGlobals& globals, const std::optional<int32_t>& orientation,
+                             const char* address) {
+        try {
+            (void)rasterStartupLogo(logo, 480, 320, globals, orientation);
+        } catch (const std::logic_error& error) {
+            return std::string(error.what()).find(address) != std::string::npos;
+        }
+        return false;
+    };
+    RetailSpriteGlobals tinted = init;
+    tinted.color = std::array<uint32_t, 4>{0x80ffffffu, 0x80ffffffu, 0x80ffffffu, 0x80ffffffu};
+    require(refuses(tinted, orthoZero, "0x2d4a6c"), "a set s_global_color is refused");
+    require(refuses(init, std::nullopt, "0x2c460d"), "an unknown ortho orientation is refused");
+    require(refuses(init, std::optional<int32_t>{1}, "0x2c8556"), "a rotated ortho orientation is refused");
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -122,6 +166,7 @@ int wmain(int argc, wchar_t** argv)
             if (std::wstring(argv[i]) == L"--assets") assets = argv[i + 1];
         if (!assets.empty()) {
             retailLogo(assets);
+            retailRaster(assets);
             std::cout << "Retail startup logo regions match the pre-OG-328 clipping (" << checks << " total).\n";
         }
         return 0;
