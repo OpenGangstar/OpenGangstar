@@ -134,6 +134,8 @@ std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createVehic
     const auto car = readCityVehicleDefinition(image);
     auto vehicle = std::make_shared<RetailVehicle>(world, owners.physics, owners.vehicleHost);
     vehicle->bindMaterialTypes(*owners.materialTypes);
+    if (owners.vehicleDisable) // OG-336: vt+0x78 Vehicle::disable 0x310fa9's callees
+        vehicle->bindDisableHost(*owners.vehicleDisable);
     vehicle->load(car, record.basic.objectType, owners.carFactory);
     return vehicle;
 }

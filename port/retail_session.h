@@ -294,7 +294,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // ScriptManager::update's own state (pause flag, vehicle-name timer, achievement timer, s_failure).
     const RetailScriptManager &scriptManagerState() const { return scriptManager; }
     // OG-326: ScriptManager::getInstance 0x33d361 for the world hosts that call into it (K07 ScriptManager::
-    // playerDrives 0x33d141): the same instance updateScripts runs.
+    // playerDrives 0x33d141): the same instance updateScripts runs. OG-284: also the application's
+    // RetailWorldScriptManagerInstanceBinding (ScriptManager::pause 0x33d105 / resume 0x33cffd / s_failure).
     RetailScriptManager &scriptManagerInstance() { return scriptManager; }
     // OG-192: WantedLevelManager::s_bTutoWantedLevel 0x4baa6c, a class static (stored without
     // getInstance), held by the manager state as RetailWantedLevelManager::tutorialShown.

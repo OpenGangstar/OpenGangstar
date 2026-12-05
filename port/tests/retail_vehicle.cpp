@@ -1930,12 +1930,6 @@ struct Recorder final : RetailVehicleDisableHost {
         require(&vehicle == self, "OG-308: AIManager::removeAI(this)");
         log.push_back("Vehicle vt+0x80 clean");
     }
-    RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &) override {
-        throw std::logic_error("OG-308: no category-5 Character in the vehicle rig");
-    }
-    void clearCharacterLastHitVehicle(RetailCharacter &) override {
-        throw std::logic_error("OG-308: no category-5 Character in the vehicle rig");
-    }
     RetailVehicle *characterVehicle(RetailCharacter &) override {
         throw std::logic_error("OG-308: no category-5 Character in the vehicle rig");
     }
@@ -2020,7 +2014,9 @@ std::size_t run() {
         };
         const auto before344 = v.aiFlags();
         rig.log.clear();
-        v.disableVehicle(d);
+        // OG-336: the vt+0x78 slot (RetailVehicle::disable over the host bound at creation).
+        v.bindDisableHost(d);
+        static_cast<RetailLevelObject &>(v).disable();
         // The host rows, in order.
         std::vector<std::string> expected;
         std::string result;
@@ -2094,9 +2090,9 @@ struct Case {
     bool enabled, body, chase;
     std::uint32_t flags4;
     bool dirty;
+    bool allwords = false; // the oracle's dirty=2 (OG-336: RetailVehicle::presetInitWordsForTest)
 };
-// The oracle's run_enable scenarios with dirty 0 / 1 (the "allwords" ones pre-set bytes RetailVehicle has no
-// setter for; they are checked separately below).
+// The oracle's run_enable scenarios (dirty 0 / 1 / 2).
 const Case cases[] = {
     {"enable enabled", true, true, true, 0x1000u, true},
     {"enable disabled body", false, true, false, 0x1000u, true},
@@ -2104,6 +2100,8 @@ const Case cases[] = {
     {"enable disabled nobody", false, false, true, 0x1000u, true},
     {"enable disabled flags", false, true, false, 0x404u, true},
     {"enable enabled flags", true, true, false, 0x400u, false},
+    {"enable enabled allwords", true, true, false, 0x1000u, true, true},
+    {"enable disabled allwords", false, true, false, 0x1000u, true, true},
 };
 
 std::string repr(float value) { return og308::repr(value); }
@@ -2145,9 +2143,11 @@ std::size_t run() {
             v.contactState().turnSoundPlaying = true;
             v.contactState().rocketContactWord924 = 77;
         }
+        if (c.allwords) // dirty=2: +505, +506..+509, +510, +793 = 1 and +780 = 7.0f
+            v.presetInitWordsForTest(true, {true, true, true, true}, 1, true, 7.0f);
         v.aiFlags() = (c.chase ? 0x10000000u : 0u) | 0x00810010u;
         rig.log.clear();
-        v.enableVehicle();
+        static_cast<RetailLevelObject &>(v).enable(); // OG-336: the vt+0x74 slot
         std::string result[2];
         std::vector<std::string> calls;
         for (const auto &line : rows(c.section)) {
@@ -2199,8 +2199,8 @@ std::size_t run() {
             rig.gom.remove(v);
         rig.vehicle.reset();
     }
-    // The "allwords" scenarios: Vehicle::init clears +506..+509 and +793 (no native setter pre-sets them) and
-    // leaves +505 / +510 / +780; an enabled Vehicle keeps all of them.
+    // The "allwords" scenarios (compared natively above): Vehicle::init clears +506..+509 and +793 and leaves
+    // +505 / +510 / +780; an enabled Vehicle keeps all of them.
     require(rows("enable disabled allwords")[3] ==
                 "= +4 0x1007 +344 0x810010 +504 0 +505 1 +506 0 0 0 0 +510 1 +511 0 +632 body" &&
                 rows("enable disabled allwords")[4] ==
@@ -2211,6 +2211,22 @@ std::size_t run() {
     return compared;
 }
 } // namespace og329
+
+// OG-336: the vt+0x78 slot of a Vehicle created without a RetailVehicleDisableHost (no
+// RetailCanonicalCreatorOwners::vehicleDisable) throws, enabled or not: no RetailLevelObject::disable fallback.
+void og336UnboundDisable() {
+    for (const std::uint32_t flags4 : {0u, 1u}) {
+        Rig rig;
+        rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+        rig.vehicle->storeFlags4(flags4);
+        rig.vehicle->aiFlags() = 0x02010010u;
+        rejects([&] { static_cast<RetailLevelObject &>(*rig.vehicle).disable(); },
+                "OG-336: Vehicle vt+0x78 without a bound RetailVehicleDisableHost");
+        require(rig.vehicle->flags() == flags4 && rig.vehicle->aiFlags() == 0x02010010u && !rig.vehicle->linked(),
+                "OG-336: the unbound vt+0x78 stops before any Vehicle::disable / LevelObject::disable store");
+        rig.vehicle.reset();
+    }
+}
 
 void og252() {
     const OriginalScenario &s = originalScenarios[0];
@@ -2410,6 +2426,7 @@ int main(int argc, char **argv) {
         contracts();
         og252();
         const std::size_t disableRows = og308::run();
+        og336UnboundDisable();
         const std::size_t enableRows = og329::run();
         const std::size_t math = mathRows();
         std::size_t loads = 0;

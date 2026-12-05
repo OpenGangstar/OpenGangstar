@@ -21,9 +21,9 @@
 //   isEnabled              LevelObject::isEnabled 0x31683d (+4 & 1): RetailLevelObject::enabled
 //   enable / disable       vt+0x74 / vt+0x78: the native overrides (Character 0x2f19d9 / 0x2f19b9, NPC
 //                          0x2fda85 / 0x2fec29, Checkpoint::enable 0x2f7569, LevelObject 0x316f55 / 0x316e81).
-//                          Vehicle::disable 0x310fa9 (OG-308) is RetailVehicle::disableVehicle over the owners'
-//                          RetailVehicleDisableHost (vehicleDisable). Vehicle::enable 0x30bb65 (OG-329) is
-//                          RetailVehicle::enableVehicle (Vehicle state and RetailVehicleHost rows only).
+//                          Vehicle::disable 0x310fa9 (OG-308) / Vehicle::enable 0x30bb65 (OG-329) are the
+//                          RetailVehicle overrides (OG-336): disable over the RetailVehicleDisableHost bound at
+//                          creation (RetailWorldSessionVehicleDisable below in the session).
 //   isDead                 vt+0x54: RetailLevelObject::isDead (LevelObject 0x2f74f5, Character 0x2f1f1d,
 //                          Vehicle 0x307b71)
 //   showHighlight          LevelObject::showHighlight 0x316d09: RetailLevelObject::showHighlight, both paths
@@ -111,23 +111,24 @@ class RetailScriptObjectsOwners {
     virtual std::int32_t lrand48() = 0;
     // The Item class statics (Item::s_placedItems).
     virtual RetailLevelObjectKindsGlobals &kindGlobals() = 0;
-    // OG-308: the callees of Vehicle::disable 0x310fa9 / Vehicle::cleanTargets 0x30a491 outside the Vehicle
-    // (retail_vehicle.h). The base answers with an explicit throw naming them: owners that bind no
-    // RetailVehicleDisableHost cannot disable a Vehicle.
-    virtual RetailVehicleDisableHost &vehicleDisable();
 };
+
+// OG-308 / OG-336: the production RetailVehicleDisableHost (the callees of Vehicle::disable 0x310fa9 /
+// Vehicle::cleanTargets 0x30a491 outside the Vehicle) over the world session, its K21 RetailWorldAi and K20
+// seats. The session owns one and binds it into every Vehicle its canonical creators make
+// (RetailCanonicalCreatorOwners::vehicleDisable), so every vt+0x78 caller reaches Vehicle::disable.
+std::unique_ptr<RetailVehicleDisableHost> makeRetailWorldSessionVehicleDisable(RetailWorldSession &session,
+                                                                               RetailWorldAi &ai,
+                                                                               RetailSpawnSeatVehicles &seats);
 
 // The production owners over the world session (K01): s_gom is the loader's manager, the timeline the
 // session's RetailActorAnimationGlobals, the camera position and MiniMap the K27 RetailWorldKindsHost's
 // (the same CameraManager / CHudManager reads), the Lock the session's RetailLockInstance, lrand48 the
 // application's RetailRandom48 (RetailWorldSession::random) and Item::s_placedItems the session's
-// RetailLevelObjectKindsGlobals (RetailWorldSession::kindGlobals). OG-308: Vehicle::disable's callees are
-// RetailWorldSessionVehicleDisable over the session, its K21 RetailWorldAi and K20 seats.
+// RetailLevelObjectKindsGlobals (RetailWorldSession::kindGlobals).
 class RetailWorldSessionScriptObjectsOwners final : public RetailScriptObjectsOwners {
   public:
-    RetailWorldSessionScriptObjectsOwners(RetailWorldSession &session, RetailWorldAi &ai,
-                                          RetailSpawnSeatVehicles &seats);
-    ~RetailWorldSessionScriptObjectsOwners() override;
+    explicit RetailWorldSessionScriptObjectsOwners(RetailWorldSession &session) : s(session) {}
     RetailGameObjectManagerLists *gameObjectLists() override;
     RetailActorAnimationGlobals &animation() override;
     std::array<float, 3> cameraPosition() override;
@@ -135,11 +136,9 @@ class RetailWorldSessionScriptObjectsOwners final : public RetailScriptObjectsOw
     RetailLock &lock() override;
     std::int32_t lrand48() override;
     RetailLevelObjectKindsGlobals &kindGlobals() override;
-    RetailVehicleDisableHost &vehicleDisable() override;
 
   private:
     RetailWorldSession &s;
-    std::unique_ptr<RetailVehicleDisableHost> disableHost;
 };
 
 class RetailWorldScriptObjects {

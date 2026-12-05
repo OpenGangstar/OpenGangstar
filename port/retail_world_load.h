@@ -107,6 +107,9 @@ struct RetailCanonicalCreatorOwners {
     // OG-186: PhysicAttributes::MATERIAL_TYPE_* the vehicles read (the world session's table, which
     // LoadArrays fills at step 6). Defaults to the .data image.
     const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
+    // OG-336: the callees of Vehicle::disable 0x310fa9 (vt+0x78) outside the Vehicle, bound into every created
+    // Vehicle (RetailVehicle::bindDisableHost). NULL: the created Vehicles' disable() throws.
+    RetailVehicleDisableHost *vehicleDisable = nullptr;
 };
 
 // Every RetailGameObjectFactory creator, each over its canonical class (OG-156:

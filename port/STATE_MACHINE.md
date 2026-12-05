@@ -283,3 +283,52 @@ section by section and every row; plus `retailD2iz` edge cases and the NULL mach
 The oracle filters the std::vector buffer allocations (STLport growth 4 / 8 / 16 bytes); the native
 comparison skips the allocator lines, the entry markers of functions whose first callee is logged,
 and the SoundManager / PlayerTest getters.
+
+## OG-284: the production world session behind a run-time switch
+
+vulkan.cpp constructs the application's `RetailWorldSession` at the MainMenu Continue / New Game load start when the
+switch is on. **Switch:** `gangstar-wch.exe <data> --retail-session` or the environment variable
+`OPENGANGSTAR_RETAIL_SESSION=1` (`retailSessionRequested`, vulkan.h). Off (the default), the old CityRender start
+runs unchanged; OG-288 / OG-289 / OG-290 retire it and OG-290 removes the switch.
+
+`ApplicationWorld` (vulkan.cpp, before `presentImages`) holds, in Application::Init 0x2d5591 order, the owners
+`RetailApplication` does not hold yet: the CNullDriver option word, Application +0x58 (Init 0x2d56f0 stores 60), the
+MaterialRenderer registry with the GameSWF handler (id 27) and `s_materialRenderer`, the SoundManager
+(`RetailAudio` with Preferences::LoadAndApply's bus volumes), the CameraManager, the MainMenu +0x68 byte
+(Menus::MainMenu::Notify 0x2ea478: 1 for Continue only), CHudManager (`RetailHud` over `./huds.bsprite`) and
+bIsInCutscene, irr::os::Randomizer, the lrand48 stream, GSFailure's cutscene statics and the K21 `RetailWorldAi`.
+They are not RetailApplication members while the switch exists: with it off CityRender keeps its own audio / HUD /
+camera (the OG-151 duplicates), and a second SoundManager would open a second output. The application's
+StateMachine, StringManager, video driver state, orientation, sprite globals and `RetailApplicationLoadingScreen`
+(OG-284b) are RetailApplication's and are lent as they are; the MenuManager is MenuRuntime's.
+
+The owner rows whose original object is the world's are facades that resolve the session per call (it is built
+after them): K15 `RetailExplosionHost` (every row to `explosionHost()`), K04 `SetMaterialFiltering` 0x2dc4a9 (the
+step-9 `RetailWorldPlayerContext`), Weapon::playReloadSound 0x330acd (`npcHost().weaponState`), K05
+`RetailWorldPlayerCombat` (built at the first call over the K18 combat, Character statics, K05
+`playerFrame()` and K17 host), K04 `RetailWorldPlayerRespawn` (over a `RetailWorldSessionScriptGameOwners` view,
+the K33 objects and the K14 host), and the CHudManager +0x24 / +0x28 / +0x50 / +0x54 controls with CControlManager
++8 (`RetailWorldHudControlBinding`, built with the session because their EventManager / CControlManager are the
+session host's). A row reached before its object exists throws `std::logic_error` naming the original function.
+After construction the session's `applicationStates()` are bound to `application.gsMenus()`, and the session
+host's ScriptManager (`RetailWorldScriptManagerInstanceBinding` over the K29 / K31 hosts) is bound into both the
+session and the application (`bindScriptManager`). MenuRuntime gets `bindManagerOwners(touch, stateMachine)`.
+
+Load start: `ApplicationWorld`, `MenuRuntime::enterGame`, `enterLoading()` (switchState<GSLoading> 0x2e7479).
+Construction also seeds the lrand48 stream as Init 0x2d56ea does (`srand48` of the real-time clock).
+Per frame (`updateWorld`): Application::_Update 0x2d4a00 with the int milliseconds (fraction carried), i.e.
+the IUpdatables Init registered (EventManager::update 0x3549e1; CHudManager::update 0x324399 is a documented gap until
+`RetailHud::bindInput` is bound, OG-288; later IUpdatables such as SoundManager are not composed), then
+`RetailWorldSession::update`, then MenuManager::update (`MenuRuntime::advance`); then `drawState` (Application::_Draw's
+StateMachine::draw, OG-284b) unless the top state changed. Application::Update 0x2d5168 compares the top state pointer;
+the decompiled StateMachine keeps its stack private, so only the session's GSLoading -> GS3DStuff switch skips the
+draw (a GS* menu push / pop still draws on its change frame: documented gap). Shutdown: the session is destroyed
+(popping its states, while the application's ScriptManager binding is still bound for the GS* menu dtors), then the
+application binding is cleared, before the menu runtime and the application.
+
+Switch-on opening smoke (`--opening-smoke-test --retail-session`, fresh save directory: New Game): GSLoading steps
+0..13 complete over the retail data, steps 14..16 count, update 34 switches to GS3DStuff. Stops, recorded strictly:
+* `_Draw`, update 1: `ASprite::PaintModule 0x349e15` setTransform(1, s_global_transform) under Init's (-0.375,
+  -0.375) translation is not rasterised (GL_LINEAR draw2DImage 0x2c5a91; OG-337).
+* `_Update`, update 35 (the first GS3DStuff::update; the smoke runs _Update only after the draw stop):
+  `ScriptManager::setState 0x33f1ed` has no native owner (OG-327).

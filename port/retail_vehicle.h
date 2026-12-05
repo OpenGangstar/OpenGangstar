@@ -365,9 +365,7 @@ class RetailVehicleDisableHost {
     // ---- Vehicle::clean 0x310dcd (vt+0x80), its first statement
     virtual void removeAI(RetailVehicle &) = 0; // AIManager::getInstance 0x2dbae9 ->removeAI(Vehicle*) 0x340671
     // ---- Vehicle::cleanTargets 0x30a491, on a category-5 GameObjectManager list-0 object
-    // Character +0xc4 (+196 lastHitVehicle) as the Box2D owner identity of its Vehicle, and its NULL store.
-    virtual RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &) = 0;
-    virtual void clearCharacterLastHitVehicle(RetailCharacter &) = 0;
+    // (Character +0xc4, +196 lastHitVehicle, is the Character's own RetailCharacterLastHitVehicle word, OG-336.)
     // Character vt+0xbc getVehicle (Character::getVehicle 0x2f1459 / PlayerTest::getVehicle 0x301231) as the
     // Vehicle it names (NULL: none).
     virtual RetailVehicle *characterVehicle(RetailCharacter &) = 0;
@@ -773,23 +771,37 @@ class RetailVehicle : public RetailLevelObject {
     // cleanupTargetDetection, repair, Stop (vt+0x70), clean (vt+0x80: removeAI(this), then clean()),
     // cleanTargets (vt+0xa0), +0x8c (aiTarget) = NULL, EventManager::raise(EvVehicleDeactivated(this))
     // (host.vehicleDeactivated), +344 = 0x800000 (the whole word) and LevelObject::disable 0x316e81.
-    // RetailLevelObject::disable stays the vt+0x78 slot of a RetailVehicle reached without this host (the
-    // K33 facade routes Vehicles here).
+    // OG-336: disable() below (the vt+0x78 override) runs this over the host bound at creation.
     void disableVehicle(RetailVehicleDisableHost &);
-    // OG-329: Vehicle::enable 0x30bb65 (vt+0x74 of a Vehicle), verified against the original ARM execution
+    // OG-336: vt+0x78 of a Vehicle is Vehicle::disable 0x310fa9 (_ZTV7Vehicle 0x4ab1f8 slot +0x78; LevelObject's
+    // 0x316e81 is reached only as its tail): disableVehicle over the RetailVehicleDisableHost bound at creation
+    // (RetailCanonicalGameObjectFactory::createVehicle). Unbound, it throws (no LevelObject::disable fallback).
+    void disable() override;
+    void bindDisableHost(RetailVehicleDisableHost &value) { disableHost = &value; }
+    // OG-329: Vehicle::enable 0x30bb65 (vt+0x74 of a Vehicle; OG-336: the override, _ZTV7Vehicle 0x4ab1f8 slot
+    // +0x74), verified against the original ARM execution
     // (port/build/reviews/OG-329/og329_oracle.py, tests/world_host_vehicle_enable_original.inc).
     // wasEnabled = LevelObject::isEnabled 0x31683d (+4 bit 0); LevelObject::enable 0x316f55; +344 &= ~(1 << 28)
     // (0xefffffff); when it was not enabled: vt+0x7c Vehicle::init 0x30fedd (init() below), the shadow node
     // (+672) vt+0x50 setVisible(true) (host setVisible(shadow); no NULL test) and +4 |= 4; then repair
     // 0x30b9a5 and the +504 byte (hasBeenStolen) = 0. Every callee is Vehicle state or an existing
-    // RetailVehicleHost row (no further host). Named `enableVehicle`, not the vt+0x74 override: the virtual
-    // enable() of a RetailVehicle stays RetailLevelObject::enable for callers that do not route it (the K33
-    // facade routes Vehicles here; port/build/reviews/OG-329/notes.md records what the override needs).
-    void enableVehicle();
+    // RetailVehicleHost row (no further host).
+    void enable() override;
     // Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1: the +504 byte (Vehicle(int) 0x30ab1e
     // stores 0; setHasBeenStolen stores 1; Vehicle::enable 0x30bbb2 stores 0).
     bool hasBeenStolen() const { return beenStolen; }
     void setHasBeenStolen() { beenStolen = true; }
+    // Test-only (OG-336): pre-sets the bytes / word around Vehicle::init 0x30fedd that a unit rig has no
+    // production writer for (+505 airborne, +506..+509 wheel contacts, +510 airborne sound, +793
+    // skidSoundPlaying, +780), so the OG-329 oracle's "allwords" scenarios run natively.
+    void presetInitWordsForTest(bool airborne505, const std::array<bool, 4> &contacts506, std::uint8_t sound510,
+                                bool skid793, float word780) {
+        unknown505 = airborne505;
+        contact = contacts506;
+        vehicleState.airborneSound = sound510;
+        vehicleState.skidSoundPlaying = skid793;
+        value780 = word780;
+    }
     // OG-308: Vehicle::cleanTargets 0x30a491 (vt+0xa0): GameObjectManager::GetFirst(s_gom, 0) 0x314ff5 and the
     // LevelObject +0xc chain; per object LevelObject::s_type[+0x24 byte] (RetailLevelObjectTables::category of
     // cachedMetatype): 5 (a Character): +0x104 (its Character target) == this: vt+0xdc SetTarget(NULL); +0xc4
@@ -899,6 +911,7 @@ class RetailVehicle : public RetailLevelObject {
     std::int32_t doorSoundSuppressionWord = 0;       // +904
     std::int32_t clipIndex964 = 999999;              // +964 animationClipIndex
     bool beenStolen = false;                         // +504 (OG-329; Vehicle(int) 0x30ab1e stores 0)
+    RetailVehicleDisableHost *disableHost = nullptr; // OG-336: vt+0x78's callees, bound at creation
 };
 
 class RetailColladaAnimator;

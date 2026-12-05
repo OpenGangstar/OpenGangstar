@@ -575,6 +575,12 @@ class RetailWorldSession {
     RetailWorldPlayerContext *playerContextHost() { return playerContextPart.get(); }
     RetailWorldPlayerHost *playerHost() { return playerHostFacade.get(); }
     RetailWorldPlayerTargets *playerTargets() { return playerTargetHost.get(); }
+    // OG-284: the K05 RetailWorldPlayerFrame (null before step 9), the frame part of the application's
+    // RetailWorldPlayerCombat (RetailWorldSessionOwners::playerCombat, built over this session's parts).
+    RetailWorldPlayerFrame *playerFrame() { return playerFramePart.get(); }
+    // OG-326 + OG-284: the K07 player script part (Character::positionInVehicle 0x2f4a79) the application's
+    // RetailWorldPlayerCombat routes to; null before GS3DStuff::load builds the player parts.
+    RetailWorldPlayerScript *playerScript() { return playerScriptPart.get(); }
     const std::string &loadingText() const { return loadingTextBuffer; }
     // ---- OG-239: the session's production parts (built by the constructor)
     // K03 over lock(): the RetailLevelObjectWorld targets / highlights of the world loader, and the
@@ -859,6 +865,9 @@ class RetailWorldSession {
     // (~Shop reaches its MiniMap). Its session rows resolve the session per call.
     std::unique_ptr<RetailWorldKindsSessionBinding> kindsSessionPart;
     std::unique_ptr<RetailWorldKindsHost> kindsHostPart;
+    // OG-336: Vehicle::disable 0x310fa9's callees (world_host_script_objects.h), bound into every Vehicle the
+    // creators make; released after the loader's manager (its Vehicles keep the binding).
+    std::unique_ptr<RetailVehicleDisableHost> vehicleDisablePart;
     std::unique_ptr<RetailCanonicalGameObjectFactory> canonicalCreators; // (6)
     // ---- step 1
     // ---- steps 3, 4, 6: the city, its build and the terrain

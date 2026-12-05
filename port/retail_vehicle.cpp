@@ -1500,8 +1500,17 @@ void RetailVehicle::disableVehicle(RetailVehicleDisableHost &d) {
     RetailLevelObject::disable();   // LevelObject::disable 0x316e81
 }
 
-// Vehicle::enable 0x30bb65 (OG-329).
-void RetailVehicle::enableVehicle() {
+// Vehicle::disable 0x310fa9 as the vt+0x78 slot (OG-336): over the host bound at creation.
+void RetailVehicle::disable() {
+    if (!disableHost)
+        throw std::logic_error("Vehicle::disable 0x310fa9 (vt+0x78): this Vehicle was created without a bound "
+                               "RetailVehicleDisableHost (its PlayerTest / CHudManager / CControlManager / "
+                               "CameraManager / AIManager callees).");
+    disableVehicle(*disableHost);
+}
+
+// Vehicle::enable 0x30bb65 (OG-329; the vt+0x74 override, OG-336).
+void RetailVehicle::enable() {
     const bool wasEnabled = enabled(); // 0x30bb6a LevelObject::isEnabled 0x31683d
     RetailLevelObject::enable();       // 0x30bb72 LevelObject::enable 0x316f55
     flags344 &= 0xefffffffu;           // 0x30bb7a..0x30bb80: +344 &= ~(1 << 28)
@@ -1544,8 +1553,8 @@ void RetailVehicle::cleanTargets(RetailVehicleDisableHost &d) {
                                        "Character (+0x104 / +0xc4 / vt+0xbc have no owner).");
             if (character->target().refersTo(*this)) // +0x104
                 character->setTarget(nullptr);       // vt+0xdc SetTarget(NULL)
-            if (d.characterLastHitVehicle(*character) == &ownerState) // +0xc4
-                d.clearCharacterLastHitVehicle(*character);
+            if (character->lastHitVehicleIdentity() == &ownerState) // +0xc4 (RetailCharacterLastHitVehicle)
+                character->clearLastHitVehicle();                   // str 0 to +0xc4
             if (d.characterVehicle(*character) == this) // vt+0xbc getVehicle
                 character->setVehicle(nullptr);          // vt+0xb8 setVehicle(NULL)
         } else if (category == 3) {

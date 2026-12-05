@@ -13,7 +13,8 @@
 // (showHighlight(icon >= 0) without s_highlights tables, the NULL reads; OG-329: the K33 enable of a Vehicle
 // dispatches to Vehicle::enable 0x30bb65).
 // OG-308: the K33 disable row of a Vehicle (RetailVehicle::disableVehicle over the owners'
-// RetailVehicleDisableHost) and Vehicle::cleanTargets 0x30a491 over native NPCs / Vehicles in GameObjectManager
+// RetailVehicleDisableHost; OG-336: the vt+0x78 override over the host bound into the Vehicle) and
+// Vehicle::cleanTargets 0x30a491 over native NPCs / Vehicles in GameObjectManager
 // list 0 against tests/world_host_vehicle_disable_original.inc (port/build/reviews/OG-308/og308_oracle.py); the
 // enabled Vehicle::disable paths are checked in tests/retail_vehicle.cpp (a loaded Vehicle with its bodies).
 // --assets: Lock::getInstance ->target over the real Lock (./sfx_lock.bdae).
@@ -122,7 +123,6 @@ struct Owners final : RetailScriptObjectsOwners {
     RetailMiniMap *map = nullptr;
     RetailLockInstance *locks = nullptr;
     RetailLevelObjectKindsGlobals *kinds = nullptr;
-    RetailVehicleDisableHost *disable = nullptr; // OG-308 (unbound: the base's explicit throw)
     RetailRandom48 random;
     RetailGameObjectManagerLists *gameObjectLists() override { return gom; }
     RetailActorAnimationGlobals &animation() override { return *timeline; }
@@ -135,9 +135,6 @@ struct Owners final : RetailScriptObjectsOwners {
     }
     std::int32_t lrand48() override { return random.lrand48(); }
     RetailLevelObjectKindsGlobals &kindGlobals() override { return *kinds; }
-    RetailVehicleDisableHost &vehicleDisable() override {
-        return disable ? *disable : RetailScriptObjectsOwners::vehicleDisable();
-    }
 };
 
 struct Rig : ScriptRigBase {
@@ -582,10 +579,15 @@ void dispatch(Rig &rig) {
 
 
 // ---------------------------------------------------------------- OG-308
-// The RetailVehicleDisableHost of the cases: the cleanTargets rows over the rig's NPCs (Character +196 and the
-// vt+0xbc seat as maps); the Player rows are not reached here (tests/retail_vehicle.cpp records them).
-struct Seat final : RetailCharacterVehicle {
-    [[noreturn]] static void unreached() { throw std::logic_error("OG-308: the seat fixture is an identity only"); }
+// The RetailVehicleDisableHost of the cases: the cleanTargets vt+0xbc row over the rig's NPCs (the seat as a
+// map); the Player rows are not reached here (tests/retail_vehicle.cpp records them). OG-336: Character +196 is
+// the NPC's own K20 view (RetailNpc::setLastHitVehicle / lastHitVehicleIdentity / clearLastHitVehicle).
+// The K20 RetailNpcVehicle view of a Vehicle (Character +188 seat and NPC +196): an identity whose LevelObject
+// is the Vehicle (RetailNpc::lastHitVehicleIdentity reads its ownerIdentity); no other read is reached.
+struct View final : RetailNpcVehicle {
+    RetailVehicle &vehicle;
+    explicit View(RetailVehicle &value) : vehicle(value) {}
+    [[noreturn]] static void unreached() { throw std::logic_error("OG-308: the K20 view fixture is an identity only"); }
     void setDriver(RetailCharacter *) override { unreached(); }
     bool isLowVehicle() override { unreached(); }
     std::int32_t seatedAnimation() override { unreached(); }
@@ -594,11 +596,22 @@ struct Seat final : RetailCharacterVehicle {
     RetailActorHeadingPoint getFront() override { unreached(); }
     RetailSceneMatrix absoluteTransformation() override { unreached(); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { unreached(); }
+    bool isEnabled() override { unreached(); }
+    bool explosionFlag() override { unreached(); }
+    bool explosionFinished() override { unreached(); }
+    float getSpeed() override { unreached(); }
+    const void *leftDoor() override { unreached(); }
+    const void *rightDoor() override { unreached(); }
+    Point doorAbsolutePosition(const void *) override { unreached(); }
+    const void *nearestDoorDummy(const Point &) override { unreached(); }
+    std::array<Point, 4> collisionRect(float) override { unreached(); }
+    Point wheelPosition(std::size_t) override { unreached(); }
+    void setWheelGroundHeight(std::size_t, float) override { unreached(); }
+    RetailLevelObject &levelObject() override { return vehicle; }
 };
 struct DisableRecorder final : RetailVehicleDisableHost {
     std::vector<std::string> log;
     std::map<const RetailCharacter *, std::string> names;
-    std::map<const RetailCharacter *, RetailPhysicsOwnerState *> lastHit;
     std::map<const RetailCharacterVehicle *, RetailVehicle *> seats;
     [[noreturn]] static void unreached(const char *row) {
         throw std::logic_error(std::string("OG-308: ") + row + " is not reached by the K33 disable cases");
@@ -616,8 +629,6 @@ struct DisableRecorder final : RetailVehicleDisableHost {
     void playerClearMoveTarget() override { unreached("playerClearMoveTarget"); }
     void playerClearNearVehicle() override { unreached("playerClearNearVehicle"); }
     void removeAI(RetailVehicle &) override { unreached("removeAI"); }
-    RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &c) override { return lastHit.at(&c); }
-    void clearCharacterLastHitVehicle(RetailCharacter &c) override { lastHit.at(&c) = nullptr; }
     RetailVehicle *characterVehicle(RetailCharacter &c) override {
         log.push_back(names.at(&c) + " vt+0xbc getVehicle");
         const auto seat = c.getVehicle();
@@ -635,11 +646,11 @@ std::shared_ptr<RetailLevelObject> shared(Rig &rig, const RetailLevelObject &obj
 void vehicleDisable(Rig &rig) {
     auto &k = rig.objects;
     DisableRecorder d;
-    rig.owners.disable = &d;
     // "disable disabled": a Vehicle that is not enabled (+4 bit 0 clear) returns before any callee, even tagged.
     {
         auto &vehicle = rig.make<RetailVehicle>(rig.level, rig.box2d, rig.vehicleHost);
         vehicle.aiFlags() = 0x02010010u;
+        vehicle.bindDisableHost(d); // OG-336: as RetailCanonicalGameObjectFactory::createVehicle binds it
         require(!vehicle.enabled(), "OG-308: an unloaded Vehicle is not enabled");
         k.disable(handle(vehicle));
         const auto r = disableRows("disable disabled");
@@ -658,8 +669,8 @@ void vehicleDisable(Rig &rig) {
                           {-1, "ai"}};
     auto &v = rig.make<RetailVehicle>(rig.level, rig.box2d, rig.vehicleHost);
     auto &otherCar = rig.make<RetailVehicle>(rig.level, rig.box2d, rig.vehicleHost);
-    RetailPhysicsOwnerState otherHit{3, 0, 0, 0};
-    static std::vector<std::shared_ptr<Seat>> seatOwners; // outlives the rig's NPCs (their weak +188)
+    // Outlive the rig's NPCs (their weak +188 seat and +196 view).
+    static std::vector<std::shared_ptr<View>> viewOwners;
     std::vector<RetailLevelObject *> objects;
     for (std::size_t i = 0; i < std::size(specs); ++i) {
         const auto meta = static_cast<std::int32_t>(60 + i);
@@ -676,11 +687,14 @@ void vehicleDisable(Rig &rig) {
             auto &npc = rig.make<RetailNpc>(rig.npcWorld);
             npc.target().setRaw(has("target") ? shared(rig, v) : shared(rig, otherCar));
             d.names[&npc] = "object" + std::to_string(i);
-            d.lastHit[&npc] = has("hit") ? &v.ownerIdentity() : &otherHit;
-            auto seat = std::make_shared<Seat>();
-            d.seats[seat.get()] = has("vehicle") ? &v : &otherCar;
+            // Character +196: the K20 view of v ("hit") or of the other Vehicle.
+            auto hitView = std::make_shared<View>(has("hit") ? v : otherCar);
+            npc.setLastHitVehicle(hitView);
+            viewOwners.push_back(hitView);
+            auto seat = std::make_shared<View>(has("vehicle") ? v : otherCar);
+            d.seats[seat.get()] = &seat->vehicle;
             npc.setVehicle(seat);
-            seatOwners.push_back(seat);
+            viewOwners.push_back(seat);
             object = &npc;
         }
         object->setName(name);
@@ -741,11 +755,12 @@ void vehicleDisable(Rig &rig) {
             require(word(targetNull, !targetNull && npc->target().refersTo(v)) ==
                         (targetCall ? std::string("NULL") : column("+0x104")),
                     "OG-308 cleanTargets +0x104 (vt+0xdc SetTarget): " + label);
-            const auto *hitWord = d.lastHit.at(npc);
+            const auto *hitWord = npc->lastHitVehicleIdentity(); // RetailCharacterLastHitVehicle (+0xc4)
             require(word(!hitWord, hitWord == &v.ownerIdentity()) == column("+0xc4"),
                     "OG-308 cleanTargets +0xc4: " + label);
             require(cleared == !npc->getVehicle(), "OG-308 cleanTargets vt+0xb8 setVehicle(NULL): " + label);
-            npc->setVehicle(nullptr); // before the seat fixtures die
+            npc->setVehicle(nullptr); // before the view fixtures die
+            npc->clearLastHitVehicle();
         } else {
             auto *car = dynamic_cast<RetailVehicle *>(object);
             require(car && word(!car->aiTarget(), car->aiTarget() == &v) == column("+0x8c"),
@@ -758,7 +773,6 @@ void vehicleDisable(Rig &rig) {
     rig.gom.add(t, 0);
     objects.push_back(&t);
     require(rejects([&] { v.cleanTargets(d); }), "OG-308 cleanTargets: a category-5 LevelObject that is no Character");
-    rig.owners.disable = nullptr;
 }
 
 void boundaries(Rig &rig) {
@@ -767,7 +781,7 @@ void boundaries(Rig &rig) {
                 rejects([&] { k.pathSize(0); }) && rejects([&] { k.shopUnlock(0); }),
             "NULL LevelObject reads throw");
     auto &vehicle = rig.make<RetailVehicle>(rig.level, rig.box2d, rig.vehicleHost);
-    // OG-329: the K33 vt+0x74 of a Vehicle is Vehicle::enable 0x30bb65 (RetailVehicle::enableVehicle; its oracle
+    // OG-329: the K33 vt+0x74 of a Vehicle is Vehicle::enable 0x30bb65 (the RetailVehicle override; its oracle
     // comparison is in tests/retail_vehicle.cpp). An enabled, never-loaded Vehicle: LevelObject::enable returns
     // at once, +344 bit 28 is cleared, then Vehicle::repair 0x30b9a5 dereferences the NULL repairVisualState (+908): it throws.
     // LevelObject::enable 0x316f55 alone would neither clear +344 bit 28 nor throw.
@@ -776,8 +790,8 @@ void boundaries(Rig &rig) {
     require(rejects([&] { k.enable(handle(vehicle)); }) && vehicle.aiFlags() == 0x00810010u && vehicle.flags() == 1,
             "OG-329: K33 enable of a Vehicle reaches Vehicle::enable (+344 bit 28, then repair's NULL +908)");
     vehicle.storeFlags4(0);
-    require(rig.owners.disable == nullptr && rejects([&] { k.disable(handle(vehicle)); }),
-            "Vehicle::disable 0x310fa9 without a RetailVehicleDisableHost (the owners' explicit throw)");
+    require(rejects([&] { k.disable(handle(vehicle)); }) && vehicle.flags() == 0 && vehicle.aiFlags() == 0x00810010u,
+            "OG-336: K33 vt+0x78 of a Vehicle created without a RetailVehicleDisableHost (the explicit throw)");
     require(rejects([&] { k.materialId(handle(vehicle)); }) && rejects([&] { k.triangleId(handle(vehicle)); }),
             "Vehicle GetMatID / GetTriID before CreateBody (NULL PhysicAttributes)");
     auto &t = rig.transformation(55);

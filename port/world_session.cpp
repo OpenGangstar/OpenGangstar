@@ -1293,10 +1293,13 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     kindsHostPart = std::make_unique<RetailWorldKindsHost>(RetailWorldKindsOwners{
         *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, *tutorialPart, npcVehiclesPart,
         *shopMenus});
+    // OG-336: every created Vehicle's vt+0x78 Vehicle::disable 0x310fa9 callees (the session, K21, K20 seats).
+    vehicleDisablePart = makeRetailWorldSessionVehicleDisable(*this, o.ai, npcVehiclesPart);
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
         physicsWorld.world(), *vehicleHostPart, *cCarFactory, *cGameFactory,
         RetailNpcCreatorOwners{character, *npcHostPart, o.random, weaponAmmo, o.reloadSound, npc, *npcHostPart}, kinds,
-        *kindsHostPart, *weaponHostPart, explosion, o.explosionHost, *rocketHostPart, &materialTypeTable});
+        *kindsHostPart, *weaponHostPart, explosion, o.explosionHost, *rocketHostPart, &materialTypeTable,
+        vehicleDisablePart.get()});
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
@@ -1514,7 +1517,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // the Mission, the application CameraManager and the session's tutorial owner), then K37 over the facade
     // (RetailScriptFlowFacadeWorld) and the K29 host, bound into the facade.
     // OG-308: Vehicle::disable 0x310fa9 runs over the session, the K21 AI owner and the K20 seats.
-    scriptObjectsOwners = std::make_unique<RetailWorldSessionScriptObjectsOwners>(*this, o.ai, npcVehiclesPart);
+    scriptObjectsOwners = std::make_unique<RetailWorldSessionScriptObjectsOwners>(*this);
     scriptObjectsPart = std::make_unique<RetailWorldScriptObjects>(*scriptObjectsOwners);
     // K34: s_gom and the K09 RetailWorldVehiclePhysics (Vehicle::setSpeed 0x30bccd, PhysicAttributes::Init
     // 0x3200f9).

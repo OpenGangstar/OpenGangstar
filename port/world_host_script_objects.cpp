@@ -38,18 +38,13 @@ RetailLock &RetailWorldSessionScriptObjectsOwners::lock() { return s.lock().getI
 std::int32_t RetailWorldSessionScriptObjectsOwners::lrand48() { return s.random().lrand48(); }
 RetailLevelObjectKindsGlobals &RetailWorldSessionScriptObjectsOwners::kindGlobals() { return s.kindGlobals(); }
 
-RetailVehicleDisableHost &RetailScriptObjectsOwners::vehicleDisable() {
-    throw std::logic_error("Vehicle::disable 0x310fa9: these K33 owners bind no RetailVehicleDisableHost (its "
-                           "PlayerTest / CHudManager / CControlManager / CameraManager / AIManager callees).");
-}
-
 // ---------------------------------------------------------------- OG-308: Vehicle::disable's callees
 namespace {
 // Over the session: PlayerTest::GetPlayer is GS3DStuff::playerTest (RetailWorldSession::player, NULL before step
 // 9: every Player row throws, as the original dereferences it), the Player host (K04, step 9) answers
 // CHudManager::walking / CControlManager::exitCar / CameraManager::enterMode (its RetailPlayerTargetHost camera),
-// the MiniMap is the K27 kinds host's and its +0x44 the session's followed object, Character +196 the K23
-// RetailWorldContactCharacters record, Character vt+0xbc the K20 seats and AIManager the K21 RetailWorldAi.
+// the MiniMap is the K27 kinds host's and its +0x44 the session's followed object, Character vt+0xbc the K20
+// seats and AIManager the K21 RetailWorldAi (Character +196 is the Character's own RetailCharacterLastHitVehicle).
 class RetailWorldSessionVehicleDisable final : public RetailVehicleDisableHost {
   public:
     RetailWorldSessionVehicleDisable(RetailWorldSession &session, RetailWorldAi &owner, RetailSpawnSeatVehicles &seat)
@@ -82,12 +77,6 @@ class RetailWorldSessionVehicleDisable final : public RetailVehicleDisableHost {
     void playerClearMoveTarget() override { player("PlayerTest +0x170").scriptState().moveToTarget.reset(); }
     void playerClearNearVehicle() override { player("PlayerTest +0x138").scriptState().nearVehicle.reset(); }
     void removeAI(RetailVehicle &vehicle) override { ai.manager().removeAI(ai.vehicleView(vehicle)); }
-    RetailPhysicsOwnerState *characterLastHitVehicle(RetailCharacter &character) override {
-        return s.contactCharacters().character(character).lastHitVehicle;
-    }
-    void clearCharacterLastHitVehicle(RetailCharacter &character) override {
-        s.contactCharacters().storeLastHitVehicle(character, nullptr);
-    }
     RetailVehicle *characterVehicle(RetailCharacter &character) override {
         const auto seat = character.getVehicle(); // vt+0xbc
         return seat ? &seats.vehicle(*seat) : nullptr;
@@ -115,12 +104,11 @@ class RetailWorldSessionVehicleDisable final : public RetailVehicleDisableHost {
 };
 } // namespace
 
-RetailWorldSessionScriptObjectsOwners::RetailWorldSessionScriptObjectsOwners(RetailWorldSession &session,
-                                                                             RetailWorldAi &ai,
-                                                                             RetailSpawnSeatVehicles &seats)
-    : s(session), disableHost(std::make_unique<RetailWorldSessionVehicleDisable>(session, ai, seats)) {}
-RetailWorldSessionScriptObjectsOwners::~RetailWorldSessionScriptObjectsOwners() = default;
-RetailVehicleDisableHost &RetailWorldSessionScriptObjectsOwners::vehicleDisable() { return *disableHost; }
+std::unique_ptr<RetailVehicleDisableHost> makeRetailWorldSessionVehicleDisable(RetailWorldSession &session,
+                                                                               RetailWorldAi &ai,
+                                                                               RetailSpawnSeatVehicles &seats) {
+    return std::make_unique<RetailWorldSessionVehicleDisable>(session, ai, seats);
+}
 
 // ---------------------------------------------------------------- helpers
 namespace {
@@ -200,17 +188,13 @@ bool RetailWorldScriptObjects::isEnabled(RetailScriptObject value) {
 }
 
 void RetailWorldScriptObjects::enable(RetailScriptObject value) {
-    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x74 enable");
-    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&level))
-        return vehicle->enableVehicle(); // Vehicle::enable 0x30bb65 (OG-329)
-    level.enable();
+    // vt+0x74: Vehicle::enable 0x30bb65 (OG-329) is RetailVehicle's override (OG-336).
+    RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x74 enable").enable();
 }
 
 void RetailWorldScriptObjects::disable(RetailScriptObject value) {
-    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x78 disable");
-    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&level))
-        return vehicle->disableVehicle(o.vehicleDisable()); // Vehicle::disable 0x310fa9 (OG-308)
-    level.disable();
+    // vt+0x78: Vehicle::disable 0x310fa9 (OG-308) is RetailVehicle's override over its creation-bound host (OG-336).
+    RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x78 disable").disable();
 }
 
 bool RetailWorldScriptObjects::isDead(RetailScriptObject value) {

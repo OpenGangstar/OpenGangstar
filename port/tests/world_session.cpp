@@ -716,7 +716,10 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
     // visibility and timeline calls and the dummy_light / cop_lights findUid, the K08 mount->addChild
     // (pooled scene) edges (OG-248), Vehicle::CreateBody 0x30fac9 (flags & 1: the K45 PhysicAttributes),
     // the K09 enableSkinning(false) over the retail skin, enableBackfaceCulling and toggleInterior: the
-    // retail Vehicle enable completes.
+    // retail LevelObject::enable completes. OG-336: vt+0x74 is Vehicle::enable 0x30bb65, which then runs
+    // Vehicle::init (the body exists), the shadow setVisible(true) and Vehicle::repair 0x30b9a5, whose
+    // GS3DStuff::SetMaterialFiltering is this fixture's strict K04 texture-filter owner: the stop.
+    const std::string k04Stop = "K04 GS3DStuff::SetMaterialFiltering texture filters (K08)";
     std::string enableStop = "ok";
     try {
         vehicles.front()->enable();
@@ -724,8 +727,23 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
         enableStop = e.what();
     }
     std::cout << "OG-196 Vehicle enable / grabSceneNode: " << enableStop << '\n';
-    require(enableStop == "ok", "OG-197: the retail Vehicle enable completes (CreateBody and the K09 tail): " +
-                                    enableStop);
+    require(enableStop == k04Stop, "OG-197 / OG-336: the retail Vehicle enable passes LevelObject::enable (CreateBody "
+                                   "and the K09 tail) and stops at repair's K04 SetMaterialFiltering: " + enableStop);
+    // OG-336: the session's canonical creators bound its RetailVehicleDisableHost into every loaded Vehicle, so
+    // the vt+0x78 slot of one that is not enabled is Vehicle::disable 0x310fa9's not-enabled return (no callee,
+    // no store) instead of the unbound throw.
+    bool disabledChecked = false;
+    for (auto &v : vehicles)
+        if (!v->enabled()) {
+            const auto flags = v->flags();
+            const auto ai = v->aiFlags();
+            static_cast<RetailLevelObject &>(*v).disable();
+            require(v->flags() == flags && v->aiFlags() == ai,
+                    "OG-336: a loaded, not enabled Vehicle's vt+0x78 returns over the session's bound disable host");
+            disabledChecked = true;
+            break;
+        }
+    require(disabledChecked, "OG-336: the retail world loaded a Vehicle that is not enabled");
     require(vehicles.front()->physicAttributesObject() && k45.liveAttributes() == 1,
             "OG-196: grabSceneNode's CreateBody made the K45 PhysicAttributes");
     retailVehicleLights(session, vehicles, enableStop);

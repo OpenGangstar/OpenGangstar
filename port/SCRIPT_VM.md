@@ -855,7 +855,7 @@ Every original reader (from the matched sources and functions.tsv):
 | GS3DStuff::forceDespawn | 0x002db721 | +312, +368 | not ported (OG-118 ports visibility only) |
 | GS3DStuff::checkForDespawn | 0x002dd0c1 | +312, +368 | not ported |
 | GS3DStuff::checkVehicleProximity (inline refreshNearCar) | 0x002dc715 | +312, +368 | not ported |
-| Vehicle::disable | 0x00310fa9 | +312, +368 | OG-308: RetailVehicle::disableVehicle over RetailVehicleDisableHost (K33 disable row; cleanTargets 0x30a491 native) |
+| Vehicle::disable | 0x00310fa9 | +312, +368 | OG-308: RetailVehicle::disableVehicle over RetailVehicleDisableHost (cleanTargets 0x30a491 native); OG-336: the vt+0x78 override over the host bound at creation (every vt+0x78 caller, K33 included) |
 | Vehicle::OnDespawn | 0x00310e75 | +312, +368 | not ported |
 | Vehicle::~Vehicle | 0x00311251 / 0x00311499 | +368 | `~RetailVehicle` (`RetailVehicleHost::playerMoveTarget`; updated in OG-317) |
 | Vehicle::_processAIFlags (inline isDrivenByPlayer) | see Vehicle.cpp:4725 | +312, +368 | not ported |
