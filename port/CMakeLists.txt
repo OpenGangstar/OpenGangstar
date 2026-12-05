@@ -1904,6 +1904,21 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_player_vehicle COMMAND world_host_player_vehicle_test)
 endif()
+# OG-205 (HOST_INVENTORY.md K07): RetailWorldPlayerScript, the script / control / camera / event side of the
+# Player host (world_host_player_script.h), against original execution
+# (tests/world_host_player_script_original.inc, port/build/reviews/OG-205/og205_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_player_script.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_player_script.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_player_script_test tests/world_host_player_script.cpp)
+    target_link_libraries(world_host_player_script_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_player_script_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_player_script COMMAND world_host_player_script_test)
+endif()
 # OG-192 (HOST_INVENTORY.md K28): the production RetailScriptGameWorld (world_host_script_game.h), the
 # ScriptManager::resetGame / loadGame callees over the native owners, replayed against the OG-171
 # original-execution digests (tests/retail_script_game_original.inc) through the production world.
@@ -2008,6 +2023,26 @@ if(BUILD_TESTING)
         target_compile_options(world_host_controls_drive_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_controls_drive COMMAND world_host_controls_drive_test)
+endif()
+# OG-215 (HOST_INVENTORY.md K44): RetailWorldControlsUi, the K44 RetailControlUiPart of the RetailControlHost
+# facade (world_host_controls_ui.h): the ScriptManager / CHudManager / CameraManager / SoundManager /
+# MenuManager / tutorial / development-key callees of the control code over the native owners.
+# world_host_controls_ui_test replays original execution (tests/world_host_controls_ui_original.inc,
+# port/build/reviews/OG-215/og215_oracle.py); its HUD rows need the retail huds.bsprite (--assets).
+target_sources(opengangstar_session PRIVATE world_host_controls_ui.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_controls_ui.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_controls_ui_test tests/world_host_controls_ui.cpp)
+    target_link_libraries(world_host_controls_ui_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_controls_ui_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_controls_ui COMMAND world_host_controls_ui_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_controls_ui_assets COMMAND world_host_controls_ui_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 # OG-206 (HOST_INVENTORY.md K18): RetailWorldCharacterCombat, the production RetailCharacterCombatHost
 # (world_host_npc_combat.h), against original execution (tests/world_host_npc_combat_original.inc,

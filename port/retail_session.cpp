@@ -240,3 +240,7 @@ bool RetailSessionHost::inCinematic() {
     // ScriptManager::isInCinematic 0x33d04d over +0x10.
     return cinematic == 1 || cinematic == 3 || cinematic == 2 || cinematic == 4 || cinematic == 6 || cinematic == 5;
 }
+
+bool RetailSessionHost::areBlockingCommandsSkipped() const {
+    return scriptExecution ? scriptExecution->vm().areBlockingCommandsSkipped() : false;
+}

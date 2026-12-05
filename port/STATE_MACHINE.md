@@ -175,9 +175,10 @@ backend's `playBig`, CHudManager::show, TouchScreenBase::clear). The update retu
 `StateMachine::update` runs `GS3DStuff::update 0x2e078d` (OG-250): s_vehicle is NULL,
 SceneNodeManager::update, the clock and getCamera run; `SpawnPoint::UpdateSpawnCenters` 0x307101 asks
 the K22 spawn host's `playerVehicle`, which calls `PlayerTest::getVehicle` 0x301231, which asks
-`ScriptManager::isInCinematic` 0x33d04d through the borrowed K07 part. The stop is strict:
-`K07 RetailPlayerScriptPart::isInCinematic`. Door vehicle, s_vehicles, s_pickables and the world
-step state are still empty / zero.
+`ScriptManager::isInCinematic` 0x33d04d through the session's K07 part (OG-205:
+RetailWorldPlayerScript, the session host's +0x10). The Player has no vehicle, UpdateSpawnCenters completes and
+the stop is the GameObjectManager list-0 pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1 (no native
+owner). Door vehicle, s_vehicles, s_pickables and the world step state are still empty / zero.
 
 `GS3DStuff::draw` also throws (`Lock::render 0x2fd291` has no native owner).
 

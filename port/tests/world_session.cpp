@@ -614,7 +614,6 @@ struct Hosts {
     // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
     // parts are strict (its K11 HUD part is the session's RetailWorldPlayerHud, OG-239).
     StrictPlayerVehiclePart vehiclePart;
-    StrictPlayerScriptPart script;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
@@ -742,7 +741,6 @@ struct Application {
                                                                     "jump controller)");
                                         },
                                         hosts.vehiclePart,
-                                        hosts.script,
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,
@@ -1377,17 +1375,18 @@ void retail(const std::filesystem::path &directory) {
     // 0x2e078d (OG-250, RetailGS3DStuff::update over the session's GameStateHost): GS3DStuff::s_vehicle is
     // NULL, SceneNodeManager::update(33), the device clock, CameraManager::getCamera, then
     // SpawnPoint::UpdateSpawnCenters 0x307101, whose K22 playerVehicle reads PlayerTest::getVehicle 0x301231:
-    // its ScriptManager::isInCinematic 0x33d04d is the borrowed K07 RetailPlayerScriptPart's (strict in this
-    // rig, no production owner). Update these expectations when it falls.
+    // its ScriptManager::isInCinematic 0x33d04d is the session's K07 RetailWorldPlayerScript (OG-205: the
+    // session host's +0x10), so UpdateSpawnCenters completes and GS3DStuff::update stops in its
+    // GameObjectManager list-0 pass at GS3DStuff::checkForDespawn 0x2dd0c1 (no native owner). Update these
+    // expectations when it falls.
     require(lastCompleted == 13 && loading.step() == 17 && switched && switchedAt == updates &&
-                stop == "K07 RetailPlayerScriptPart::isInCinematic" && !log.entries.empty() &&
-                log.entries.back().method == "RetailPlayerScriptPart::isInCinematic" && !log.entries.back().answered,
+                stop.rfind("GS3DStuff::checkForDespawn(LevelObject*) 0x2dd0c1", 0) == 0,
             "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops in the next "
-            "StateMachine::update's GS3DStuff::update 0x2e078d at SpawnPoint::UpdateSpawnCenters' "
-            "PlayerTest::getVehicle (K07 ScriptManager::isInCinematic): " + stop);
+            "StateMachine::update's GS3DStuff::update 0x2e078d at the GameObjectManager pass's "
+            "GS3DStuff::checkForDespawn 0x2dd0c1: " + stop);
     require(!session->doorVehicle() && session->eligibleVehicles().size() == 0 && session->pickables().empty() &&
                 session->worldStep().completedSteps == 0 && session->worldStep().accumulatorSeconds == 0.f,
-            "OG-250: GS3DStuff::update stopped before the GameObjectManager pass and the physics leaf");
+            "OG-250: GS3DStuff::update stopped in the GameObjectManager pass, before the physics leaf");
     require(session->gameState() && session->gameState()->entered() && !session->loadingStateObject() &&
                 !app->stateMachine.isDrawable(),
             "OG-249: GS3DStuff (+0x15 drawable 0) replaced GSLoading on the application StateMachine");
@@ -1541,10 +1540,17 @@ void retail(const std::filesystem::path &directory) {
                 session->achievementState().gameLoaded() == (lastCompleted >= 11) && session->loader().gameLoaded() == (lastCompleted >= 11) &&
                 &session->scriptGame() == &session->boundary().scriptGameWorld(),
             "OG-239: the K04 HUD part is the session's CHudManager, K13 reads s_bGameLoaded, K28 is the boundary's");
-    // K09 playerVehicle: PlayerTest::getVehicle 0x301231 on the step-9 Player reads the K07 cinematic word first.
-    require(rejection([&] { session->vehiclePhysics().playerVehicle(); }) == "K07 RetailPlayerScriptPart::isInCinematic" &&
-                !session->lockExplosionTargets().lockTarget(),
-            "OG-239: K09 GetPlayer()->getVehicle() reaches the Player's K07 part; K03 Lock target NULL after _SetTarget(0)");
+    // K09 playerVehicle: PlayerTest::getVehicle 0x301231 on the step-9 Player reads the K07 cinematic word first
+    // (OG-205: the session's RetailWorldPlayerScript); the Player has no vehicle.
+    require(rejection([&] { session->vehiclePhysics().playerVehicle(); }).empty() &&
+                !session->vehiclePhysics().playerVehicle() && !session->lockExplosionTargets().lockTarget(),
+            "OG-239: K09 GetPlayer()->getVehicle() is NULL through the Player's K07 part; K03 Lock target NULL after "
+            "_SetTarget(0)");
+    // OG-205: the K04 facade's K07 ScriptManager words are the session host's (+0x10 / +0x14).
+    require(session->playerHost() && !session->host().inCinematic() && !session->host().areBlockingCommandsSkipped() &&
+                session->playerHost()->isInCinematic() == session->host().inCinematic() &&
+                session->playerHost()->areBlockingCommandsSkipped() == session->host().areBlockingCommandsSkipped(),
+            "OG-205: K07 isInCinematic / areBlockingCommandsSkipped are the session host's ScriptManager words");
     // K02 (OG-191) over the Player: PlayerTest::GetPlayer() +428, then step 12 on the production boundary.
     std::cout << "K02: PlayerTest::GetPlayer() +428 = " << boundary.playerContext() << '\n';
     require(boundary.playerContext() == session->playerContext(),
@@ -1906,23 +1912,18 @@ void retail(const std::filesystem::path &directory) {
                 "K27: PlayerTest +0x1a4, +0xf0 and GetPosition of the session's Player");
         // playerDriving / playerHasVehicle and the vehicle rows are PlayerTest::getVehicle 0x301231 on the session's
         // Player (RetailPlayerObject::getVehicle): its first statement, ScriptManager::isInCinematic, is the K04 Player
-        // host's K07 script part, strict here, so each of these rows stops there (a dependency, not a K27 body).
+        // host's K07 script part (OG-205: the session's RetailWorldPlayerScript). Not in a cinematic and with no vehicle
+        // name, getVehicle is NULL: the two tests answer false and the vehicle reads are the original NULL dereference.
         require(kindsRow("getVehicle", "cinematic=0 visible=0 skipped=0 vehicle=0 -> ") == "null" && !player.hasVehicleName(),
                 "K27: the session's Player has no vehicle");
-        std::size_t k07 = 0;
-        for (const auto &read : {std::function<void()>([&] { k27.playerDriving(); }),
-                                 std::function<void()>([&] { k27.playerHasVehicle(); }),
-                                 std::function<void()>([&] { k27.vehiclePosition(); }),
+        require(!k27.playerDriving() && !k27.playerHasVehicle(), "K27 PlayerTest::getVehicle rows: NULL vehicle");
+        std::size_t nullVehicle = 0;
+        for (const auto &read : {std::function<void()>([&] { k27.vehiclePosition(); }),
                                  std::function<void()>([&] { k27.vehicleHealth(); }),
                                  std::function<void()>([&] { k27.vehicleMaxHealth(); }),
-                                 std::function<void()>([&] { k27.vehicleRepairPrice(); })}) {
-            try {
-                read();
-            } catch (const RetailOtherClusterReached &reached) {
-                k07 += reached.clusterId == "K07" && reached.method == "RetailPlayerScriptPart::isInCinematic";
-            }
-        }
-        require(k07 == 6, "K27 PlayerTest::getVehicle rows: the K04 Player host's K07 isInCinematic dependency");
+                                 std::function<void()>([&] { k27.vehicleRepairPrice(); })})
+            nullVehicle += rejection(read).find("PlayerTest::getVehicle 0x301231 is NULL") != std::string::npos;
+        require(nullVehicle == 4, "K27 vehicle reads: PlayerTest::getVehicle 0x301231 NULL dereference");
         // The retail Shops: PlayerTest::setClosestShop 0x301091 / +0x140 (rows "setClosestShop ...").
         std::vector<RetailShopObject *> shops;
         std::map<std::int32_t, std::size_t> shopKinds;

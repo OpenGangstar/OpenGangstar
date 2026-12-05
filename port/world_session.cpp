@@ -342,10 +342,30 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             s.o.spawnSeats,
             s.o.files,
             s.o.mission.saveSource});
+        // OG-205 (K07): the car interaction's ScriptManager / CControlManager / CameraManager / EventManager
+        // callees over the session host, the application CameraManager with the OG-173 Player camera host, the
+        // application lrand48 stream and the GameObjectManager's names (GetGameObjectByName 0x315069, no respawn).
+        s.playerScriptPart = std::make_unique<RetailWorldPlayerScript>(RetailWorldPlayerScriptOwners{
+            [&s = s]() { return s.playerTest.get(); },
+            [&s = s](const std::string &name) -> RetailLevelObject * {
+                auto *manager = s.worldLoader->manager();
+                if (!manager)
+                    throw std::logic_error("The Player's car-interaction word \"" + name +
+                                           "\" before GameObjectManager::Setup (no s_gom to resolve the name).");
+                return dynamic_cast<RetailLevelObject *>(manager->lists().getGameObjectByName(name, false));
+            },
+            [&s = s]() { return s.sessionHost->inCinematic(); },
+            [&s = s]() { return s.sessionHost->areBlockingCommandsSkipped(); }, // 0x33d03d (as K10)
+            [&s = s]() -> RetailControlManager & { return s.sessionHost->controlManager(); },
+            [&s = s]() -> RetailEventManager & { return s.sessionHost->events(); },
+            s.o.camera,
+            [&s = s]() -> RetailPlayerCameraHost & { return s.sessionHost->playerCameraHost(); },
+            s.o.random});
         // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
         s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
             *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,
-            RetailWorldPlayerParts{*s.playerFramePart, *s.doorVehiclePart, s.o.playerScript, *s.playerHudPart, *s.soundPart});
+            RetailWorldPlayerParts{*s.playerFramePart, *s.doorVehiclePart, *s.playerScriptPart, *s.playerHudPart,
+                                   *s.soundPart});
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);

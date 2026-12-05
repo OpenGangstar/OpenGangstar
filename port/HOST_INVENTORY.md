@@ -638,7 +638,7 @@ the tables, the anim_ingame globals, `RetailPhysicAttributesWorld` with its list
 class statics, CGameFactory / CCarFactory, the canonical creators, the step-3/4/6 city, build and
 terrain objects, the step-9 Player world, `RetailSessionHost` with this frontier, the loader and the
 GSLoading state (WORLD_LOAD.md "Production world session (OG-186)"). 24 of the 27 methods run on a
-native owner (`constructNode` since OG-247, with a CCarFactory blocker); `enterGame` runs `switchState<GS3DStuff>` on the application StateMachine since OG-249 (STATE_MACHINE.md); the next update runs `GS3DStuff::update` 0x2e078d since OG-250 and the retail load stops in SpawnPoint::UpdateSpawnCenters 0x307101 at `K07 RetailPlayerScriptPart::isInCinematic`; `createSkyBox` is
+native owner (`constructNode` since OG-247, with a CCarFactory blocker); `enterGame` runs `switchState<GS3DStuff>` on the application StateMachine since OG-249 (STATE_MACHINE.md); the next update runs `GS3DStuff::update` 0x2e078d since OG-250 and the retail load passes SpawnPoint::UpdateSpawnCenters 0x307101 (K07 isInCinematic, OG-205) and stops at `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1; `createSkyBox` is
 RetailSessionHost's own (its frontier call is `setDriverOption`).
 
 | Method | Production owner (RetailWorldSession) |
@@ -868,6 +868,15 @@ vulkan.cpp CityPlayerCarHost implements RetailPlayerHost over city_view playback
 ### K07 Player host: script / camera / animation / collision side (RetailPlayerHost rest) (30 methods; load 0, teardown 0)
 
 Files: `port/world_host_player_script.cpp`. Depends on: K04.
+OG-205 status: `RetailWorldPlayerScript` (`port/world_host_player_script.h`) is the K04 facade's 18-method
+`RetailPlayerScriptPart`, composed by RetailWorldSession (the borrowed `RetailWorldSessionOwners::playerScript`
+is gone). 14 answer on native owners (ScriptManager words, CControlManager, CameraManager, EventManager,
+Character::setAnimation, lrand48, PhysicAttributes::Init); vehicleFields, playerDrives, positionInVehicle and
+justStoleCar(vehicle) are strict stops (port/build/reviews/OG-205/notes.md). The rows isCurrentAnimation,
+specificAnimation, setAnim, removeCollisions, resetCollisions, setTarget, ambientSound, showWeapon,
+weaponUsableFromVehicle, hideMesh, showMesh and setVehicle are answered by RetailPlayerObject::CarHost itself
+(never reach a host); switchCombatAnimation is the K05 part's; initPhysicAttributes is a K07 part method this
+table does not list.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1794,7 +1803,7 @@ composed by the world session (RetailWorldSession::kindsHost, the canonical crea
 `RetailWorldSessionOwners::kindHost` is gone; since OG-249 its K42 menus are the session's, over the application StateMachine). Other-cluster callees are
 dependencies: K20 (RetailSpawnSeatVehicles: the Vehicle of the Player's seat), K38 / K42
 (RetailWorldWantedTutorial::setTutorialIds, shared with K32) and K42 (RetailWorldKindsMenus: the StateMachine
-shop menus; OG-249: the session's ShopMenus over RetailApplicationStates, each push throws naming the unported GS*Menu constructor). The Player rows reach PlayerTest::getVehicle's K04 Player host (its K07 isInCinematic part).
+shop menus; OG-249: the session's ShopMenus over RetailApplicationStates, each push throws naming the unported GS*Menu constructor). The Player rows reach PlayerTest::getVehicle's K04 Player host (its K07 isInCinematic part, the session's RetailWorldPlayerScript since OG-205: no vehicle).
 OG-246: every CGameFactory construction carries constructScene(true)'s animator, so loopCheckpointAnimation /
 animateItem read the original's list (an empty list takes the original's empty-list branch).
 Oracle: tests/world_host_kinds_original.inc (port/build/reviews/OG-195/og195_oracle.py); tests
@@ -2394,6 +2403,14 @@ Files: `port/world_host_save.cpp`. Depends on: K13, K14.
 ### K44 Control host C: camera / HUD / menu / tutorial / sound callees (22 methods; load 0, teardown 0)
 
 Files: `port/world_host_controls_ui.cpp`. Depends on: K25, K11, K12, K24.
+OG-215 status: all 22 implemented by `RetailWorldControlsUi` (`RetailControlUiPart`, world_host_controls_ui.h) over
+`RetailControlsUiOwners` (production: `RetailWorldSessionControlsUiOwners`; the session's MiniMap followed object
+is stored through `RetailWorldSession::setMinimapFollowed`). Strict stops (std::logic_error naming the original):
+`hudSniping` (CHudManager::sniping 0x323abd, the sniper / camera IHud not modelled by RetailHud), `skipCutscene`
+(after the SoundManager bracket: ScriptManager::skipCutscene 0x33d3f1 has no public native owner), `orientation`
+(GS3DStuff::s_orientation 0x4b539c), `pushInGameMenu` (RetailApplicationStates: GSInGameMenu unported) and the
+`debugKey` branches other than on-foot F22 / F23 (health) and sniper '3' (hideMesh / hide; '4' stops at
+Character::show 0x2f4659). Oracle: port/tests/world_host_controls_ui_original.inc (port/build/reviews/OG-215).
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |

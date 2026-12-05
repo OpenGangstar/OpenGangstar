@@ -1,0 +1,7 @@
+{"setTouchScreenInputs before=0 value=0", "= +0x98 0"},
+{"setTouchScreenInputs before=0 value=1", "= +0x98 1"},
+{"setTouchScreenInputs before=1 value=0", "= +0x98 0"},
+{"setTouchScreenInputs before=1 value=1", "= +0x98 1"},
+{"cameraFollowPlayer", "getInstance"},
+{"cameraFollowPlayer", "enterMode this=cm mode=0 target=this+4 transition=00000000 flag=1"},
+{"raisePlayerEvent stopDriving", "raise manager=app+0x38 vtable=EvPlayer id=22 state=10"},

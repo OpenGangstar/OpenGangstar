@@ -142,6 +142,7 @@
 #include "world_host_player.h"
 #include "world_host_rocket.h"
 #include "world_host_player_frame.h"
+#include "world_host_player_script.h"
 #include "world_host_script_game.h"
 #include "world_host_camera.h"
 #include "world_host_explosion.h"
@@ -309,7 +310,6 @@ struct RetailWorldSessionOwners {
     RetailContactFilter::JumpShapeHandler jumpShape;
     // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter).
     RetailPlayerVehiclePart &playerVehicle;     // K06
-    RetailPlayerScriptPart &playerScript;       // K07
     RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (K03 targets, K14 Character::ready)
     // K28 (OG-192): ScriptManager::loadGame / resetGame's other-cluster callee. Its K14 PlayerTest::switchWeapon
     // callees are the session's playerWeaponHost() (OG-210).
@@ -414,6 +414,8 @@ class RetailWorldSession {
     // MiniMap +0x44 (followedObject). RetailMiniMap takes it as an update() argument, so the
     // session holds it for the minimap's owner.
     const RetailLevelObject *minimapFollowed() const { return followed; }
+    // OG-215 (K44): MiniMap::setFollowedObject's store by CControlManager::exitCar 0x32d532 / enterCar 0x32d3f4.
+    void setMinimapFollowed(const RetailLevelObject *object) { followed = object; }
     // OG-190: Lock::s_lock, the world's one K03 RetailLockInstance (built by the constructor over the
     // session's owners). Every Lock consumer shares it: the Player's RetailWorldPlayerTargets, and the
     // K03 RetailWorldLevelObjectTargets / RetailLockExplosionTargets the session composes (OG-239).
@@ -641,6 +643,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldPlayerTargets> playerTargetHost;
     std::unique_ptr<RetailWorldPlayerContext> playerContextPart;
     std::unique_ptr<RetailWorldPlayerFrame> playerFramePart; // K05 (OG-203)
+    std::unique_ptr<RetailWorldPlayerScript> playerScriptPart; // K07 (OG-205)
     std::unique_ptr<RetailWorldPlayerHost> playerHostFacade;
     std::unique_ptr<RetailCharacterWorld> playerCharacterWorld;
     std::unique_ptr<RetailPlayerWorld> playerWorld;

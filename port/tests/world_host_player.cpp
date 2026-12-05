@@ -306,7 +306,6 @@ struct Hosts {
     StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
     StrictWorldVisibilityParts visibilityParts;
     StrictPlayerVehiclePart vehiclePart;
-    StrictPlayerScriptPart script;
     StrictHudControls hudControls;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
@@ -414,7 +413,6 @@ struct Application {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
                                         hosts.vehiclePart,
-                                        hosts.script,
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,

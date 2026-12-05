@@ -182,11 +182,52 @@ weight is `1 - (28000 - 9000) / 23000 = 0.174`, and geometry within 5000 is unch
   `CParticleSystemSceneNode::prepareMaterial`) never passes 16. Virtual `IMesh::setMaterialFlag`
   calls were not resolved.
 
+### LevelObject material flags and pool history (OG-263)
+
+- **The whole flag sequence.** `appendScene` now applies every `SMaterial::setFlag` the original
+  makes on a LevelObject preview surface (`cityLevelObjectSurfaceFlags`), not only flag 16:
+  - LevelObject::Load step 5 (0x3170d2 / 0x3170dc / 0x3170ea), LevelObject::grabSceneNode
+    (0x316c8e / 0x316c98 / 0x316ca2) and LevelObject::showHighlight (0x316d54 / 0x316d5e /
+    0x316d68): flags 2, 4 and 16 true (`cityLevelObjectMaterialFlags`).
+  - A vehicle's shadow-node subtree: flags 0x400 false, 0x200 false, 4 true
+    (`cityVehicleShadowMaterialFlags`), from `Vehicle::setupSceneNode` (0x309c06 / 0x309c12 /
+    0x309c1c) for a pooled scene or the non-pooled `Vehicle::Load` block (0x3102ca / 0x3102d6 /
+    0x3102e0).
+  - A vehicle's car_body-node (+692) subtree: flag 0x200 true from
+    `Vehicle::enableBackfaceCulling(true)` 0x308045 (0x308054), called by `Vehicle::grabSceneNode`
+    at 0x310864 and by the non-pooled `Vehicle::Load` at 0x3103a2.
+- **Non-pooled vehicle shadow.** `LevelObject::Load` step 3 takes the scene from a pool only when
+  the record names a model, no node, and flags4 has 0x200 (`cityVehicleScenePooled`, which reads the
+  district vehicle record that loadCityOpening places). A non-pooled `Vehicle::Load` runs
+  `LevelObject::Load` (0x30ff66) over the whole scene first and moves the shadow to the device root
+  only at 0x3103c6, so its shadow gets 2 / 4 / 16 and then the shadow flags: it is fogged. A pooled
+  shadow gets only the shadow flags and is not fogged. The retail opening's 8 vehicles are all
+  pooled.
+- **Pool history.** `Vehicle::grabSceneNode` grabs its children after its `LevelObject::grabSceneNode`
+  call (0x3104b6): the p_smoke_00 glass (+0x330, flag 2 false at 0x310676), the p_fire_00 light
+  (+0x380, no flag), four car_light children (`_resetLights` 0x30805d: 0x200 and 2 false) and the
+  cop_lights siren (+0x374, flag 2 false at 0x31069a), and addChilds them under the scene's mounts.
+  `SceneNodeManager::drop` never detaches them, so when the pool hands the same vehicle scene out
+  again, the next 0x316c8e..0x316ca2 recursion sets 2 / 4 / 16 on them, and no producer clears 16
+  again. `cityVehicleEffectChildFlags(state, child, laterGrabs)` models that history; each entry is
+  one later recursion that reaches the child, true when the same grab grabs the child again and
+  re-applies its flags. The preview's opening vehicle is the first grab of its pooled scene, so the
+  smoke / fire effects (`prepareVehicleEffects`) and the car_light surfaces get only the first
+  grab's flags and stay unfogged.
+- On the retail opening, these flags change no placed-actor material word beyond flag 16 (the
+  decoded materials already carry them). They make the material words exact for the transparent
+  tie-break (`cityTransparentSortMaterial`) and the colour-stream choice. The car_light surfaces
+  now carry `_resetLights`' 0x200 / 2 false.
+
 ## Open
 
-- **Pool history.** `SceneNodeManager::drop` never detaches (SCENE_POOL.md). A re-grabbed pooled
-  vehicle scene can still carry an earlier grab's smoke/fire/light children, which the next
-  0x316ca2 recursion fogs. The port models only the first grab (the opening).
-- **Flags 2 and 4.** LevelObject also sets flags 2 and 4 on the preview surfaces, and the Vehicle
-  Load / setupSceneNode flags (0x400, 0x200, 4) are not applied there. They change lighting and
-  vertex-color selection, not fog, and they are part of the transparent tie-break words.
+- **Colours.** The non-pooled `LevelObject::Load` step 5 and `Vehicle::setupSceneNode` also call
+  `GS3DStuff::SetColor` (emissive, diffuse, ambient, specular) on these scenes. The preview
+  surfaces do not apply those colours yet.
+- **Material types.** `Vehicle::grabSceneNode` also sets material types (glass 25, light 13,
+  `_resetLights` 13) on its children. The preview keeps the decoded material modes.
+- **Pool test granularity.** `Vehicle::Load` chooses its shadow block at 0x3100f2 from the
+  metatype's pool-id table byte (`!= 0xff`), which any earlier `LevelObject::Load` of the same
+  metatype with flags4 & 0x200 sets. `cityVehicleScenePooled` reads the placed record only, which
+  agrees whenever the records of a metatype agree on step 3 (true for the retail opening's 8
+  vehicles, all pooled).

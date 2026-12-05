@@ -7135,8 +7135,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K07"
+      "status": "DONE",
+      "cluster": "K07",
+      "landed": "BATCH12"
     },
     {
       "id": "OG-206",
@@ -7320,8 +7321,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K44"
+      "status": "DONE",
+      "cluster": "K44",
+      "landed": "BATCH12"
     },
     {
       "id": "OG-216",
@@ -8040,7 +8042,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-255",
@@ -8188,7 +8190,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH12"
     },
     {
       "id": "OG-263",
@@ -8204,7 +8207,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH12"
     },
     {
       "id": "OG-264",
@@ -8222,7 +8226,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-265",
@@ -8348,7 +8352,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-272",
@@ -8366,7 +8370,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-273",
@@ -8471,7 +8475,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-278",
@@ -8751,7 +8755,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-292",

@@ -117,8 +117,7 @@ class RetailPlayerScriptPart {
     virtual void positionInVehicle(bool left) = 0;             // Character::positionInVehicle
     virtual void justStoleCar(const std::optional<std::string> &vehicle) = 0; // 0x301759
     virtual std::uint32_t lrand48() = 0;
-    // PhysicAttributes::Init 0x3200f9 (OG-179, unported: its PhysicInfo triangle state and
-    // UpdateEdgesCollisions are not RetailCharacterPhysics state).
+    // PhysicAttributes::Init 0x3200f9 (teleportTo 0x304918..0x304944): RetailHeightController::init (OG-197 / OG-205).
     virtual void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
                                       const std::array<float, 3> &position) = 0;
 };

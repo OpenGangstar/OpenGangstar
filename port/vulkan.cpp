@@ -1315,9 +1315,13 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
         }
         if (scene.materials.size() != 1)
             throw std::runtime_error(std::string("Vehicle particle scene requires exactly one resolved material: ") + paths[i]);
-        // OG-238: s_explosion's Explosion::loadExplosion flags (cityLoadExplosionMaterialFlags);
-        // the p_smoke_00 / p_fire_00 pool scenes keep their decoded material (no flag 16).
-        if (i == 2) cityLoadExplosionMaterialFlags(scene.materials.begin()->second.state);
+        // OG-238: s_explosion's Explosion::loadExplosion flags (cityLoadExplosionMaterialFlags).
+        // OG-263: the p_smoke_00 / p_fire_00 pool scenes get Vehicle::grabSceneNode's child flags for
+        // the opening vehicle's first grab of its pooled scene (cityVehicleEffectChildFlags with no
+        // later grab): no flag 16.
+        auto& effectState = scene.materials.begin()->second.state;
+        if (i == 2) cityLoadExplosionMaterialFlags(effectState);
+        else cityVehicleEffectChildFlags(effectState, i == 0 ? CityVehicleEffectChild::smoke : CityVehicleEffectChild::fire, {});
         auto& emitter = scene.particleEmitters.front();
         const auto node = std::find_if(scene.nodes.begin(), scene.nodes.end(), [&](const CityNode& entry) {
             return std::find(entry.particleEmitters.begin(), entry.particleEmitters.end(), emitter.name) !=

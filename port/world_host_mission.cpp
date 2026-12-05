@@ -36,8 +36,7 @@ bool RetailWorldMissionSessionBinding::inCinematic() { return session().host().i
 // 0x33d035 (a Script command) is the only writer of.
 bool RetailWorldMissionSessionBinding::blockingCommandsSkipped()
 {
-    const auto *scripts = session().host().scripts();
-    return scripts ? scripts->vm().areBlockingCommandsSkipped() : false;
+    return session().host().areBlockingCommandsSkipped();
 }
 
 void RetailWorldMissionSessionBinding::resetWantedLevel() { session().host().resetWantedLevel(); }

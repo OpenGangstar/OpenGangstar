@@ -170,7 +170,62 @@ CityMaterialMode citySurfaceMaterialMode(const CityMaterial& material, bool plac
 // to the device root (flags 0x400/0x200 off, 4 on, no 16) before the grab's recursion. The
 // vehicle light effects (car_light pools) are grabbed and attached by Vehicle::grabSceneNode
 // after its LevelObject::grabSceneNode call, and no later producer sets 16 on them.
-bool cityLevelObjectFogged(bool vehicle, bool vehicleShadowSubtree);
+//
+// OG-263: every SMaterial::setFlag call those producers make on a LevelObject surface, in the
+// original order (FOG.md "LevelObject material flags"):
+// - LevelObject::Load 0x316fed step 5 (0x3170d2 / 0x3170dc / 0x3170ea), LevelObject::grabSceneNode
+//   0x316c29 (0x316c8e / 0x316c98 / 0x316ca2) and LevelObject::showHighlight 0x316d09
+//   (0x316d54 / 0x316d5e / 0x316d68): GS3DStuff::SetMaterialFlag(root, 2 / 4 / 16, true), each
+//   recursive over the subtree (cityLevelObjectMaterialFlags).
+// - A Vehicle's shadow-node subtree: Vehicle::setupSceneNode 0x309a4d (0x309c06 / 0x309c12 /
+//   0x309c1c, pooled) or the non-pooled Vehicle::Load 0x30ff41 block (0x3102ca / 0x3102d6 /
+//   0x3102e0): SetMaterialFlag(shadow, 0x400, false), (0x200, false), (4, true)
+//   (cityVehicleShadowMaterialFlags).
+// - A Vehicle's car_body-node (+692) subtree: Vehicle::enableBackfaceCulling(true) 0x308045
+//   (SetMaterialFlag(+692, 0x200, true) at 0x308054), called by Vehicle::grabSceneNode at 0x310864
+//   (pooled) and by Vehicle::Load at 0x3103a2 (non-pooled).
+// The order differs only for the shadow. A pooled vehicle scene (LevelObject::Load step 3,
+// flags4 & 0x200 and no node name) gets the shadow flags in setupSceneNode, which also moves the
+// shadow to the device root, so the grab's 2 / 4 / 16 never reach it. A non-pooled Vehicle::Load
+// runs LevelObject::Load (0x30ff66) on the whole scene first, so its shadow also gets 2 / 4 / 16
+// before the shadow flags, and is fogged; Vehicle::Load moves it to the root only at 0x3103c6.
+struct CityLevelObjectSurface {
+    bool vehicle = false;          // a Vehicle LevelObject (Vehicle::Load / setupSceneNode / grabSceneNode)
+    bool pooledScene = true;       // the scene comes from SceneNodeManager::grab (LevelObject::Load step 3)
+    bool shadowSubtree = false;    // under the vehicle's shadow-node
+    bool carBodySubtree = false;   // under the vehicle's car_body-node (+692)
+};
+void cityLevelObjectMaterialFlags(RetailMaterialState& state);
+void cityVehicleShadowMaterialFlags(RetailMaterialState& state);
+void cityLevelObjectSurfaceFlags(RetailMaterialState& state, const CityLevelObjectSurface& surface);
+bool cityLevelObjectFogged(const CityLevelObjectSurface& surface);
+// LevelObject::Load 0x316fed step 3 for a placed vehicle: the record named `name` (the first
+// district vehicle record of that name, the record loadCityOpening places) takes its scene from a
+// pool when it names a model, no node, and flags4 (objectFields[0]) has 0x200. Throws when no
+// record has the name.
+bool cityVehicleScenePooled(const CityAssets& city, const std::string& name);
+
+// OG-263: pooled-vehicle re-grab history. Vehicle::grabSceneNode 0x310499 grabs its effect
+// children from their pools after its LevelObject::grabSceneNode call (0x3104b6) and addChilds
+// them under the vehicle scene's mounts (0x3107c0..0x310828). Vehicle::dropSceneNode 0x309f0d
+// drops them back, but SceneNodeManager::drop 0x3219cd never detaches (SCENE_POOL.md), so they
+// stay under the mounts. When the pool hands the same vehicle scene out again, the next
+// LevelObject::grabSceneNode recursion (0x316c8e / 0x316c98 / 0x316ca2) reaches them: flags 2, 4
+// and 16 true, so they are fogged from then on.
+enum class CityVehicleEffectChild {
+    smoke,    // +0x330 glass: grab(p_smoke_00 pool) 0x3105ca, SetMaterialFlag(2, false) 0x310676, type 25
+    fire,     // +0x380 light: grab(p_fire_00 pool) 0x3105e4, type 13, no flag
+    carLight, // +0x340..+0x34c: car_light_00 / 01; _resetLights 0x30805d: 0x200 false, 2 false
+    siren,    // +0x374: cop_lights; SetMaterialFlag(2, false) 0x31069a
+};
+// The flags Vehicle::grabSceneNode applies to a child it has just grabbed.
+void cityVehicleGrabChildFlags(RetailMaterialState& state, CityVehicleEffectChild child);
+// The state of a child after its attaching grab and then one entry per later LevelObject::grabSceneNode
+// recursion that reaches it (its vehicle scene re-grabbed while it is still under a mount); an
+// entry is true when that same Vehicle::grabSceneNode grabs this child again and re-applies its
+// flags after the recursion.
+void cityVehicleEffectChildFlags(RetailMaterialState& state, CityVehicleEffectChild child,
+                                 const std::vector<bool>& laterGrabs);
 // Explosion::loadExplosion 0x32f668 on s_explosion (p_explosion_00.bdae), which Vehicle::explode
 // 0x313240 reaches through Explosion::drawExplosion: SetMaterialFlag(2, false) at 0x32f68e and
 // SetMaterialFlag(16, true) at 0x32f698 (then SetMaterialType 13). The p_smoke_00 / p_fire_00

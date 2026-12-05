@@ -2133,6 +2133,6 @@ HUD and clears the touch screen; the application machine's top is GS3DStuff (not
 The next update runs `GS3DStuff::update 0x2e078d` (OG-250, STATE_MACHINE.md): s_vehicle NULL,
 SceneNodeManager::update, the clock and CameraManager::getCamera run; SpawnPoint::UpdateSpawnCenters
 0x307101 asks the K22 spawn host's `playerVehicle`, PlayerTest::getVehicle 0x301231 asks
-ScriptManager::isInCinematic 0x33d04d, and the stop is the borrowed (strict)
-`K07 RetailPlayerScriptPart::isInCinematic`. GS3DStuff::draw (Lock::render 0x2fd291) is also
+ScriptManager::isInCinematic 0x33d04d (OG-205: the session's K07 RetailWorldPlayerScript), and the stop
+is the GameObjectManager pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1. GS3DStuff::draw (Lock::render 0x2fd291) is also
 unported.

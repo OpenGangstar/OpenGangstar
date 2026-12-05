@@ -710,7 +710,6 @@ struct Application {
     StrictWorldVisibilityParts visibilityParts;
     StrictHudControls hudControls;
     StrictPlayerVehiclePart vehiclePart;
-    StrictPlayerScriptPart script;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
     StrictPlayerRespawn respawn;
@@ -781,7 +780,7 @@ struct Application {
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
-                                        vehiclePart, script, combat, respawn, driver,
+                                        vehiclePart, combat, respawn, driver,
                                         RetailWorldSessionMissionOwners{missionSave, reward,
                                                                        missionReward, missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},

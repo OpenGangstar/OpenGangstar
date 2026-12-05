@@ -229,6 +229,9 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // ---- owned: step 13
     void allocSoundBuffers() override;                     // SoundManager::allocBuffers 0x353051
     bool inCinematic() override;                           // ScriptManager::isInCinematic 0x33d04d
+    // ScriptManager::areBlockingCommandsSkipped 0x33d03d (+0x14 > 0): the Script VM's command cursor once loadScript
+    // built the Script table; before it the ScriptManager ctor's 0 (0x33cfd6) answers false (K07 / K10).
+    bool areBlockingCommandsSkipped() const;
     void setCameraTouchScreenInputs(bool value) override { o.camera.setTouchScreenInputs(value); }
     void setDrawAll(bool value) override { drawAll = value; } // Application::SetDrawAll 0x2d3c95 (+0x68)
     void initControls() override { controls->init(); }          // CControlManager::init 0x32d201

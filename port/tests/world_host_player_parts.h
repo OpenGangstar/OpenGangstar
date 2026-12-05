@@ -1,6 +1,6 @@
 #pragma once
 // OG-190 test only: strict implementations of the K04 facade's other-cluster parts
-// (world_host_player.h; the K05 part is the session's RetailWorldPlayerFrame, OG-203). Every method records its reach (cluster and name) and throws
+// (world_host_player.h; the K05 / K07 parts are the session's RetailWorldPlayerFrame / RetailWorldPlayerScript, OG-203 / OG-205). Every method records its reach (cluster and name) and throws
 // RetailOtherClusterReached, as tests/world_session_strict_hosts.h does for the host interfaces.
 
 #include "world_host_player.h"
@@ -38,35 +38,6 @@ struct StrictPlayerVehiclePart : RetailPlayerVehiclePart {
         retailWorldSessionReach("K06", "RetailPlayerVehiclePart::vehicleStopDriving");
     }
     float vehicleSpeed(const std::string &) override { retailWorldSessionReach("K06", "RetailPlayerVehiclePart::vehicleSpeed"); }
-};
-
-struct StrictPlayerScriptPart : RetailPlayerScriptPart {
-    RetailPlayerVehicleFields vehicleFields(const std::string &) override {
-        retailWorldSessionReach("K07", "RetailPlayerScriptPart::vehicleFields");
-    }
-    bool isInCinematic() override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::isInCinematic"); }
-    bool areBlockingCommandsSkipped() override {
-        retailWorldSessionReach("K07", "RetailPlayerScriptPart::areBlockingCommandsSkipped");
-    }
-    void playerDrives(const std::optional<std::string> &) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::playerDrives"); }
-    void lockControls() override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::lockControls"); }
-    void unlockControls() override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::unlockControls"); }
-    void enterCar(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::enterCar"); }
-    void exitCar(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::exitCar"); }
-    void cameraFollowPlayer() override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraFollowPlayer"); }
-    void cameraGoBehind(const std::optional<std::string> &) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraGoBehind"); }
-    void cameraGoToSide(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraGoToSide"); }
-    void setTouchScreenInputs(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::setTouchScreenInputs"); }
-    void raisePlayerEvent(std::int32_t) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::raisePlayerEvent"); }
-    void setAnimation(const std::optional<std::string> &, std::int32_t, float, bool, bool, bool) override {
-        retailWorldSessionReach("K07", "RetailPlayerScriptPart::setAnimation");
-    }
-    void positionInVehicle(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::positionInVehicle"); }
-    void justStoleCar(const std::optional<std::string> &) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::justStoleCar"); }
-    std::uint32_t lrand48() override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::lrand48"); }
-    void initPhysicAttributes(std::uint16_t, std::uint16_t, const std::array<float, 3> &) override {
-        retailWorldSessionReach("K07", "RetailPlayerScriptPart::initPhysicAttributes");
-    }
 };
 
 struct StrictPlayerHudPart : RetailPlayerHudPart {

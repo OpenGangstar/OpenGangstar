@@ -2,6 +2,7 @@
 #include "city_assets.h"
 #include "retail_batch_grid.h"
 #include "retail_billboard.h"
+#include "retail_fog.h"
 #include "retail_material.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
@@ -523,9 +524,94 @@ void appendModelCollision(CityTerrain& terrain, const CityScene& model, const Tr
 
 } // namespace
 
-bool cityLevelObjectFogged(bool vehicle, bool vehicleShadowSubtree)
+void cityLevelObjectMaterialFlags(RetailMaterialState& state)
 {
-    return !(vehicle && vehicleShadowSubtree);
+    // LevelObject::Load 0x3170d2 / 0x3170dc / 0x3170ea, grabSceneNode 0x316c8e / 0x316c98 / 0x316ca2,
+    // showHighlight 0x316d54 / 0x316d5e / 0x316d68.
+    state.setFlag(2, true);
+    state.setFlag(4, true);
+    state.setFlag(16, true);
+}
+
+void cityVehicleShadowMaterialFlags(RetailMaterialState& state)
+{
+    // Vehicle::setupSceneNode 0x309c06 / 0x309c12 / 0x309c1c; Vehicle::Load 0x3102ca / 0x3102d6 / 0x3102e0.
+    state.setFlag(0x400, false);
+    state.setFlag(0x200, false);
+    state.setFlag(4, true);
+}
+
+void cityLevelObjectSurfaceFlags(RetailMaterialState& state, const CityLevelObjectSurface& surface)
+{
+    if (!surface.vehicle) {
+        cityLevelObjectMaterialFlags(state);
+        return;
+    }
+    if (surface.shadowSubtree && surface.carBodySubtree)
+        throw std::logic_error("A vehicle surface is under both shadow-node and car_body-node.");
+    if (surface.pooledScene) {
+        // SceneNodeManager::grab 0x322389 runs Vehicle::setupSceneNode (shadow flags, shadow moved
+        // to the device root) before LevelObject::grabSceneNode's recursion over the scene root.
+        if (surface.shadowSubtree) cityVehicleShadowMaterialFlags(state);
+        else cityLevelObjectMaterialFlags(state);
+    } else {
+        // Vehicle::Load 0x30ff66: LevelObject::Load over the whole scene, then the shadow block.
+        cityLevelObjectMaterialFlags(state);
+        if (surface.shadowSubtree) cityVehicleShadowMaterialFlags(state);
+    }
+    // Vehicle::enableBackfaceCulling(true) 0x308054 on +692 (car_body-node): grabSceneNode 0x310864
+    // or Vehicle::Load 0x3103a2.
+    if (surface.carBodySubtree) state.setFlag(0x200, true);
+}
+
+bool cityLevelObjectFogged(const CityLevelObjectSurface& surface)
+{
+    RetailMaterialState state;
+    cityLevelObjectSurfaceFlags(state, surface);
+    return retailMaterialFogEnabled(state);
+}
+
+bool cityVehicleScenePooled(const CityAssets& city, const std::string& name)
+{
+    for (const auto& district : city.districts)
+        for (const auto& vehicle : district.vehicles)
+            if (vehicle.name == name) {
+                if (vehicle.model.empty())
+                    throw std::runtime_error("Vehicle record without a scene model: " + name);
+                // LevelObject::Load step 3: node name -> constructNode; flags4 & 0x200 -> pool;
+                // otherwise constructScene.
+                return vehicle.node.empty() && (static_cast<uint32_t>(vehicle.objectFields[0]) & 0x200u);
+            }
+    throw std::runtime_error("No district vehicle record for the placed vehicle " + name);
+}
+
+void cityVehicleGrabChildFlags(RetailMaterialState& state, CityVehicleEffectChild child)
+{
+    switch (child) {
+    case CityVehicleEffectChild::smoke:
+        state.setFlag(2, false); // 0x310676
+        return;
+    case CityVehicleEffectChild::fire:
+        return; // only SetMaterialType(13) at 0x31068a
+    case CityVehicleEffectChild::carLight:
+        state.setFlag(0x200, false); // _resetLights 0x30807a / 0x308086 / 0x3080dc / 0x3080e8
+        state.setFlag(2, false);     // _resetLights 0x308090 / 0x30809a / 0x3080f2 / 0x3080fc
+        return;
+    case CityVehicleEffectChild::siren:
+        state.setFlag(2, false); // 0x31069a
+        return;
+    }
+    throw std::logic_error("Unknown vehicle effect child.");
+}
+
+void cityVehicleEffectChildFlags(RetailMaterialState& state, CityVehicleEffectChild child,
+                                 const std::vector<bool>& laterGrabs)
+{
+    cityVehicleGrabChildFlags(state, child);
+    for (const bool grabbedAgain : laterGrabs) {
+        cityLevelObjectMaterialFlags(state); // the re-grab's 0x316c8e / 0x316c98 / 0x316ca2 recursion
+        if (grabbedAgain) cityVehicleGrabChildFlags(state, child);
+    }
 }
 
 void cityLoadExplosionMaterialFlags(RetailMaterialState& state)
@@ -549,9 +635,13 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
     if (vehicle) vehicleParts.reserve(scene.nodes.size());
     // OG-238: a Vehicle's shadow-node subtree, which Vehicle::setupSceneNode moved to the device
     // root before the grab's SetMaterialFlag(root, 16, true) recursion (cityLevelObjectFogged).
+    // OG-263: the full LevelObject / Vehicle flag sequence (cityLevelObjectSurfaceFlags), which
+    // also needs the car_body-node (+692) subtree and whether the vehicle scene is pooled.
     const bool vehicleObject = actor && actor->vehicleHealth.has_value();
-    std::vector<bool> vehicleShadow;
+    const bool pooledScene = levelObject && vehicleObject ? cityVehicleScenePooled(city, actor->name) : true;
+    std::vector<bool> vehicleShadow, vehicleCarBody;
     vehicleShadow.reserve(scene.nodes.size());
+    vehicleCarBody.reserve(scene.nodes.size());
     for (size_t nodeIndex = 0; nodeIndex < scene.nodes.size(); ++nodeIndex) {
         const auto& node = scene.nodes[nodeIndex];
         const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : root;
@@ -559,6 +649,8 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
         transforms.push_back(transform);
         vehicleShadow.push_back(vehicleObject &&
             (node.name == "shadow-node" || (node.parent >= 0 && vehicleShadow.at(node.parent))));
+        vehicleCarBody.push_back(vehicleObject &&
+            (node.name == "car_body-node" || (node.parent >= 0 && vehicleCarBody.at(node.parent))));
         const auto normals = normalTransform(transform);
         const auto firstNodeVertex = draw.vertices.size();
         auto part = VehiclePart::other;
@@ -684,8 +776,9 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                     part == VehiclePart::interior, part == VehiclePart::exterior, vehicle != nullptr, {}});
                 draw.surfaces.back().materialMode = mode;
                 draw.surfaces.back().material = material.state;
-                if (levelObject && cityLevelObjectFogged(vehicleObject, vehicleShadow.back()))
-                    draw.surfaces.back().material->setFlag(16, true);
+                if (levelObject)
+                    cityLevelObjectSurfaceFlags(*draw.surfaces.back().material,
+                        {vehicleObject, pooledScene, vehicleShadow.back(), vehicleCarBody.back()});
                 draw.surfaces.back().primaryStreamPresent = !mesh->colors.empty();
                 draw.surfaces.back().node = renderNode;
                 draw.surfaces.back().additionalTextures = material.additionalTextures;
@@ -1338,6 +1431,10 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
                 const auto vertex = draw.vertices.size();
                 const auto surface = draw.surfaces.size();
                 appendScene(draw, city, effect, identity, 0);
+                // OG-263: the car_light children of the opening vehicle's first grab of its pooled
+                // scene (no earlier grab left children under its mounts): _resetLights' flags only.
+                for (size_t i = surface; i < draw.surfaces.size(); ++i)
+                    cityVehicleEffectChildFlags(*draw.surfaces[i].material, CityVehicleEffectChild::carLight, {});
                 draw.vehicleLights.push_back({vertex, surface, draw.surfaces.size() - surface,
                     {draw.vertices.begin() + vertex, draw.vertices.end()}});
                 auto& light = draw.vehicleLights.back();

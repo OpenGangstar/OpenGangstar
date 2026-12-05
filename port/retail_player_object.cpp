@@ -822,7 +822,9 @@ void RetailPlayerObject::update() {
             scene().root().setVisible(true);
         if (!requireShadowNode().locallyVisible())
             requireShadowNode().setVisible(true);
-        updateAnim(static_cast<float>(now - previous));
+        // 0x305390 subs + __aeabi_i2f: the int32 difference wraps.
+        updateAnim(static_cast<float>(
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(now) - static_cast<std::uint32_t>(previous))));
         // position = GetPosition(); shadowBaseHeight = GetHeight(GetPosition(), 0, false);
         // setPosition(x, y, shadowBaseHeight + unknown156); updateAbsolutePosition(false).
         auto *physics = characterPhysics();
@@ -859,7 +861,9 @@ void RetailPlayerObject::update() {
     }
     if (closestShop && !script.nearVehicle) {
         const auto radius = closestShop->radius();
-        const float radiusSquared = static_cast<float>(radius * radius);
+        // 0x3055c8 muls + __aeabi_i2f: the int32 square wraps.
+        const float radiusSquared = static_cast<float>(
+            static_cast<std::int32_t>(static_cast<std::uint32_t>(radius) * static_cast<std::uint32_t>(radius)));
         const auto d = sub(closestShop->position(), getPosition());
         const float distance = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
         if (radiusSquared > distance) {
