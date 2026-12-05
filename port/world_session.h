@@ -78,6 +78,9 @@
 // OG-199: K12  RetailWorldSound (world_host_sound.h) over the application's RetailAudio (owners.audio): the
 //        one SoundManager view of the world, fed to the K14 weapon hosts, the K08 vehicle scene, the K04
 //        Player host, the K30 mission host (and, per call, the application's K21 AI and K17 NPC hosts)
+// OG-202: K24  RetailWorldCamera (world_host_camera.h): the camera callees' world owners (Vehicle,
+//        FPSCamera / PlayerTest, CControlManager, MenuManager, TouchScreenBase, lrand48, the Explosion
+//        shake timer, the K12 listener), bound into the session host's OG-173 RetailPlayerCameraHost
 // The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
 // (K05 / K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41, K04 Respawn) and the application
@@ -110,6 +113,7 @@
 #include "world_host_mission.h"
 #include "world_host_player.h"
 #include "world_host_script_game.h"
+#include "world_host_camera.h"
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
@@ -410,6 +414,8 @@ class RetailWorldSession {
     // K12 (OG-199): the SoundManager part over owners.audio (the facade owners' K12 rows forward to it;
     // the application's K21 AI and K17 NPC hosts reach it per call).
     RetailWorldSound &sound() { return *soundPart; }
+    // K24 (OG-202): the camera callees' world part, bound into host().playerCameraHost().
+    RetailWorldCamera &camera() { return *cameraPart; }
 
   private:
     struct Frontier;
@@ -508,6 +514,9 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldMissionHost> missionHostObject;
     std::unique_ptr<RetailWorldSessionBoundary> boundaryHost; // K02 (OG-191): outlives the session host
     std::unique_ptr<RetailSessionHost> sessionHost;
+    // OG-202 (K24): bound into sessionHost's RetailPlayerCameraHost after both exist; the destructor
+    // unbinds it, and it is released before the session host.
+    std::unique_ptr<RetailWorldCamera> cameraPart;
     std::unique_ptr<RetailWorldLoader> worldLoader;
     // OG-239: K13 AchievementManager. The state reads GSLoading::s_bGameLoaded at each completion
     // (RetailWorldLoader::gameLoadedWord), so it is built after, and released before, the loader.

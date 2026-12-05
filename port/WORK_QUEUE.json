@@ -7077,8 +7077,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K24"
+      "status": "DONE",
+      "cluster": "K24",
+      "integration_note": "Integrated after independent review (ACCEPT with reviewer edits: RetailWorldCamera identities on RetailObjectViews; world_session test asserts boundWorld()==&session->camera()). Release/Debug 174/174, 0 warnings, smoke 0, digest 0x51cf5fe1673f877f unchanged. Remaining strict stop: fpsEnter reaches K11 CHudManager::sniping 0x323abd (explicit throw). CityCameraHost in city_view duplicates the K24 camera host; retire it under OG-151."
     },
     {
       "id": "OG-203",
@@ -7877,7 +7878,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-249",

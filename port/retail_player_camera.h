@@ -15,15 +15,49 @@
 // The scene node is the Player's current context scene (PlayerTest::switchContext stores it at
 // +0x10); no position is cached or substituted here. The other LevelObject / Character reads the
 // cameras make on the Player are answered from the same owner. Vehicle, FPS, touch, sound
-// listener, lrand48 and explosion-shake callees are world owners this host does not have: they
-// throw std::logic_error naming the original callee (CAMERA.md "OG-173").
+// listener, lrand48 and explosion-shake callees are world owners this host does not have: until a
+// world binds its RetailPlayerCameraWorld (OG-202, K24: the world session's RetailWorldCamera,
+// world_host_camera.h) they throw std::logic_error naming the original callee (CAMERA.md "OG-173").
+// With a world bound, the camera LevelObject arguments other than the Player (a Vehicle of
+// VehicleCamera, a LockCamera target) have identities too, resolved by that world (CAMERA.md
+// "OG-202").
 
 #include "retail_camera.h"
 
 #include <memory>
 
+class RetailLevelObject;
 class RetailPlayerObject;
 class RetailTargetEntity;
+
+// OG-202 (HOST_INVENTORY.md K24): the world-owned half of the camera callees, bound into
+// RetailPlayerCameraHost by the world that owns their owners (RetailWorldSession binds its
+// RetailWorldCamera). Object identities other than the Player's are the world's: identity() gives a
+// LevelObject its camera identity (> retailPlayerCameraObject) and object() resolves it again (the
+// original holds the LevelObject pointer itself). The rest are the RetailCameraHost rows of the same
+// name (retail_camera.h); setListener is the K12 row (SoundManager::setListenerPos 0x352841).
+class RetailPlayerCameraWorld {
+  public:
+    virtual ~RetailPlayerCameraWorld() = default;
+    virtual RetailCameraObject identity(RetailLevelObject &) = 0;
+    virtual std::shared_ptr<RetailLevelObject> object(RetailCameraObject) = 0;
+    virtual std::int32_t velocityDirection(RetailCameraObject) = 0;
+    virtual float speed(RetailCameraObject) = 0;
+    virtual RetailCameraVector basisX(RetailCameraObject) = 0;
+    virtual RetailCameraVector basisY(RetailCameraObject) = 0;
+    virtual RetailCameraVehicleSettings vehicleSettings(RetailCameraObject) = 0;
+    virtual void vehicleCameraEnter(RetailCameraObject) = 0;
+    virtual void fpsEnter(RetailPlayerObject &owner) = 0;
+    virtual void fpsExit(RetailPlayerObject &owner) = 0;
+    virtual bool menuConsumedCursors() = 0;
+    virtual std::vector<RetailCameraTouchPoint> touchPoints() = 0;
+    virtual void rotatePlayer(float angleRadians) = 0;
+    virtual void setListener(const RetailCameraVector &position, const RetailCameraVector &lookAt,
+                             const RetailCameraVector &up) = 0;
+    virtual std::int32_t lrand48() = 0;
+    virtual float cameraShakeTimer() = 0;
+    virtual void setCameraShakeTimer(float) = 0;
+};
 
 // The RetailCameraObject identity of GS3DStuff::playerTest in RetailPlayerCameraHost.
 inline constexpr RetailCameraObject retailPlayerCameraObject = 0;
@@ -35,8 +69,15 @@ class RetailPlayerCameraHost final : public RetailCameraHost {
     RetailPlayerCameraHost(RetailCameraManager &camera, const std::shared_ptr<RetailPlayerObject> &playerTest);
 
     // The camera identity of a camera call's LevelObject argument: the Player is
-    // retailPlayerCameraObject; any other object has no identity here and throws.
+    // retailPlayerCameraObject; any other LevelObject has the bound world's identity (without a
+    // bound world, or for a target that is no LevelObject, it throws).
     RetailCameraObject identity(RetailTargetEntity &object) const;
+
+    // OG-202: binds (or, with nullptr, unbinds) the world half of the callees. The world outlives
+    // its binding; RetailWorldSession binds its RetailWorldCamera at construction and unbinds it in
+    // its destructor.
+    void bindWorld(RetailPlayerCameraWorld *world) { worldPart = world; }
+    RetailPlayerCameraWorld *boundWorld() const { return worldPart; }
 
     // GS3DStuff::load step 11: CameraManager::getInstance0x332539, then
     // enterMode0x3322bd(0, playerTest, 0, 0) on the manager with this host; with playerTest
@@ -58,7 +99,7 @@ class RetailPlayerCameraHost final : public RetailCameraHost {
     void setCameraOffset(RetailCameraObject, const RetailCameraVector &) override; // 0x2f1771
     float followPhysicsHeight(RetailCameraObject owner, const RetailCameraVector &position) override;
     RetailCameraObject playerTarget(RetailCameraObject player) override; // _GetTarget0x300db9 (+264)
-    // ---- not owned here (throw)
+    // ---- the bound world's (OG-202, K24 / K12; without a bound world they throw)
     std::int32_t velocityDirection(RetailCameraObject) override;
     float speed(RetailCameraObject) override;
     RetailCameraVector basisX(RetailCameraObject) override;
@@ -77,8 +118,12 @@ class RetailPlayerCameraHost final : public RetailCameraHost {
 
   private:
     RetailPlayerObject &player(RetailCameraObject) const;
+    RetailPlayerCameraWorld &world(const char *callee) const;
+    // A LevelObject argument that is not the Player (the bound world's object; throws without one).
+    std::shared_ptr<RetailLevelObject> other(RetailCameraObject, const char *callee) const;
     RetailCameraManager &camera;
     const std::shared_ptr<RetailPlayerObject> &playerTest;
+    RetailPlayerCameraWorld *worldPart = nullptr;
 };
 
 // The FollowCamera +0x24 PhysicAttributes(1, NULL) in the terrain context and world of the

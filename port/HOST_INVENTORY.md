@@ -301,7 +301,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | B (frame services) | K12 | SoundManager / CSound / CarSounds / radio callees across world hosts | 30 | 0 | 1 | 5 | K01 (OG-199: done) | port/world_host_sound.h, port/world_host_sound.cpp |
 | B (frame services) | K23 | Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) | 33 | 0 | 0 | 0 | K01 | port/world_host_contacts.cpp, port/world_host_visibility.cpp |
 | B (frame services) | K22 | Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) | 18 | 2 | 0 | 0 | K09, K20, K21 (OG-201: done, dependencies) | port/world_host_spawn.h, port/world_host_spawn.cpp |
-| B (frame services) | K24 | Camera host: vehicle / FPS / touch / listener / shake callees | 16 | 0 | 0 | 1 | K09, K12 | port/world_host_camera.cpp |
+| B (frame services) | K24 | Camera host: vehicle / FPS / touch / listener / shake callees | 16 | 0 | 0 | 1 | K09, K12 (OG-202: done; K11 CHudManager::sniping dependency) | port/world_host_camera.h, port/world_host_camera.cpp (OG-202: production, composed by RetailWorldSession into RetailPlayerCameraHost) |
 | C (actors) | K05 | Player object frame host (PlayerTest update callees, observer, shop, direct controller) | 33 | 0 | 0 | 6 | K04 | port/world_host_player_frame.cpp |
 | C (actors) | K06 | Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) | 18 | 0 | 0 | 4 | K04, K09 | port/world_host_player_vehicle.cpp |
 | C (actors) | K07 | Player host: script / camera / animation / collision side (RetailPlayerHost rest) | 30 | 0 | 0 | 3 | K04 | port/world_host_player_script.cpp |
@@ -1633,27 +1633,37 @@ city_view CityVisibilityHost is the duplicate implementation.
 
 ### K24 Camera host: vehicle / FPS / touch / listener / shake callees (16 methods; load 0, teardown 0)
 
-Files: `port/world_host_camera.cpp`. Depends on: K09, K12.
-RetailPlayerCameraHost throws these; city_view CityCameraHost answers them over the approximate playback.
+Files: `port/world_host_camera.h`, `port/world_host_camera.cpp`. Depends on: K09, K12; K11 (`CHudManager::sniping` dependency).
+OG-202 status: `RetailWorldCamera` (`port/world_host_camera.h`, CAMERA.md "OG-202") answers all 16 methods (and the
+K12 `setListener` row, the `bx lr` `RetailWorldSound::setListener`). It holds no camera state: `RetailWorldSession`
+owns it (`camera()`) and binds it into the session host's OG-173 `RetailPlayerCameraHost`
+(`RetailPlayerCameraHost::bindWorld`), which drives the application's one `RetailCameraManager`; the Player rows stay
+the OG-173 host's, non-Player LevelObjects get world identities (address + shared-owner identity, never reused,
+dead objects throw). `RetailWorldSessionOwners` is unchanged. Strict dependency: `CHudManager::sniping` 0x323abd
+(FPSCamera::enter's first callee) swaps CHudManager IHuds RetailHud does not model (K11); the session's owner
+throws naming it. `followPhysicsHeight` on a non-Character owner throws naming FollowCamera::init 0x333789. Oracle
+`port/build/reviews/OG-202/og202_oracle.py` -> `tests/world_host_camera_original.inc` (177 rows; world_host_camera,
+world_host_camera_assets: every retail Car record's +0x128 radio station through onCameraEnter over the retail
+RadioStation catalogue). city_view's CityCameraHost remains an approximate duplicate (OG-151; CAMERA.md "OG-202").
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailCameraHost::sceneNodeZAxis` (retail_camera.h:80) | frame | sceneNode(+0x10)->getAbsoluteTransformation() (vt+0x38) word | (virtual vt+0x38) | no callee named | CityCameraHost:real; RetailPlayerCameraHost:mixed | real 1 |
-| `RetailCameraHost::followPhysicsHeight` (retail_camera.h:87) | frame | FollowCamera's own PhysicAttributes: SetPhysicInfo(*owner->g | PhysicAttributes | no callee named (class port: retail_actor_physics.h / retail_height.h (RetailPhysicAttributes paths)) | CityCameraHost:real; RetailPlayerCameraHost:mixed | real 1 |
-| `RetailCameraHost::velocityDirection` (retail_camera.h:90) | frame | `Vehicle::getVelDirec` 0x311cdd; `Vehicle::getVelDirec0x311cdd` | Vehicle | cited: city_view.cpp:3612 velocityDirection; retail_vehicle.h:439 RetailVehicle::getVelDirec | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::speed` (retail_camera.h:91) | frame | vt+0x58 GetSpeed | (virtual vt+0x58) | no callee named | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::basisX` (retail_camera.h:92) | frame | +0x50 | ? | no callee named | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::basisY` (retail_camera.h:93) | frame | +0x44 | ? | no callee named | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::vehicleSettings` (retail_camera.h:94) | frame | (no comment) | ? | no callee named | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::vehicleCameraEnter` (retail_camera.h:95) | frame | `Vehicle::onCameraEnter` 0x30a379; `Vehicle::onCameraEnter0x30a379` | Vehicle | cited: retail_radio.cpp:194 playRadio; retail_radio.h:8 ? | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::fpsEnter` (retail_camera.h:99) | frame | `FPSCamera::enter` 0x333f71; `FPSCamera::enter0x333f71`; `CHudManager::sniping` 0x323abd | CameraManager | cited: retail_camera.h:215 RetailFpsCamera::enter; retail_player_object.cpp:600 RetailPlayerObject::setPlayerTarget | CityCameraHost:throw; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::fpsExit` (retail_camera.h:102) | frame | `FPSCamera::exit` 0x3340c1; `FPSCamera::exit0x3340c1`; `CControlManager::exitSniping` 0x32d45d | CameraManager | cited: retail_camera.h:216 RetailFpsCamera::exit; retail_controls.h:378 RetailControlManager::exitSniping | CityCameraHost:throw; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::menuConsumedCursors` (retail_camera.h:103) | frame | `MenuManager::consumedCursors` 0x2e3f19 | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | CityCameraHost:throw; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::touchPoints` (retail_camera.h:105) | frame | `FPSCamera::updateTouchInputs` 0x334389 | CameraManager | cited: retail_camera.h:221 RetailFpsCamera::updateTouchInputs | CityCameraHost:throw; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::rotatePlayer` (retail_camera.h:108) | frame | `FPSCamera::scroll` 0x333e41 | CameraManager | cited: retail_camera.h:220 RetailFpsCamera::scroll | CityCameraHost:throw; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::lrand48` (retail_camera.h:112) | frame | (no comment) | ? | no callee named | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::cameraShakeTimer` (retail_camera.h:113) | frame | `Explosion::s_cameraShakeTimer` | Explosion | cited: city_view.cpp:2156 ?; city_view.h:400 CityPlayback::? | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
-| `RetailCameraHost::setCameraShakeTimer` (retail_camera.h:114) | frame | (no comment) | ? | no callee named | CityCameraHost:real; RetailPlayerCameraHost:throw | real 1 |
+| `RetailCameraHost::sceneNodeZAxis` (retail_camera.h:80) | frame | sceneNode(+0x10)->getAbsoluteTransformation() (vt+0x38) word | (virtual vt+0x38) | no callee named | CityCameraHost:real (OG-151 duplicate); RetailPlayerCameraHost:real (the Player's or a world LevelObject's scene root absolute [8..10], OG-202) | real 1 |
+| `RetailCameraHost::followPhysicsHeight` (retail_camera.h:87) | frame | FollowCamera's own PhysicAttributes: SetPhysicInfo(*owner->g | PhysicAttributes | no callee named (class port: retail_actor_physics.h / retail_height.h (RetailPhysicAttributes paths)) | CityCameraHost:real (OG-151 duplicate); RetailPlayerCameraHost:real (the Player or a world RetailCharacter; other owners throw FollowCamera::init 0x333789, OG-202) | real 1 |
+| `RetailCameraHost::velocityDirection` (retail_camera.h:90) | frame | `Vehicle::getVelDirec` 0x311cdd; `Vehicle::getVelDirec0x311cdd` | Vehicle | cited: city_view.cpp:3612 velocityDirection; retail_vehicle.h:439 RetailVehicle::getVelDirec | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailVehicle::getVelDirec`) | real 1 |
+| `RetailCameraHost::speed` (retail_camera.h:91) | frame | vt+0x58 GetSpeed | (virtual vt+0x58) | no callee named | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (K10 `RetailWorldVehicleWorld::objectSpeed`) | real 1 |
+| `RetailCameraHost::basisX` (retail_camera.h:92) | frame | +0x50 | ? | no callee named | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailVehicle::motionState().basisX`) | real 1 |
+| `RetailCameraHost::basisY` (retail_camera.h:93) | frame | +0x44 | ? | no callee named | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailVehicle::motionState().basisY`) | real 1 |
+| `RetailCameraHost::vehicleSettings` (retail_camera.h:94) | frame | (no comment) | ? | no callee named | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailVehicle::tuning().camera`, Load words 164 / 152 / 100 / 144 / 140) | real 1 |
+| `RetailCameraHost::vehicleCameraEnter` (retail_camera.h:95) | frame | `Vehicle::onCameraEnter` 0x30a379; `Vehicle::onCameraEnter0x30a379` | Vehicle | cited: retail_radio.cpp:194 playRadio; retail_radio.h:8 ? | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailVehicleRadio::onCameraEnter` over flags344 bits 23 / 24, K12 RetailAudio, RetailWorldVehicleRadioHost; oracle) | real 1 |
+| `RetailCameraHost::fpsEnter` (retail_camera.h:99) | frame | `FPSCamera::enter` 0x333f71; `FPSCamera::enter0x333f71`; `CHudManager::sniping` 0x323abd | CameraManager | cited: retail_camera.h:215 RetailFpsCamera::enter; retail_player_object.cpp:600 RetailPlayerObject::setPlayerTarget | CityCameraHost:throw (OG-151 duplicate); RetailWorldCamera:real (sniping, _SetTarget(NULL, false), hideMesh, setVisible(false), unlock; oracle) + strict K11 `CHudManager::sniping` 0x323abd | real 1 |
+| `RetailCameraHost::fpsExit` (retail_camera.h:102) | frame | `FPSCamera::exit` 0x3340c1; `FPSCamera::exit0x3340c1`; `CControlManager::exitSniping` 0x32d45d | CameraManager | cited: retail_camera.h:216 RetailFpsCamera::exit; retail_controls.h:378 RetailControlManager::exitSniping | CityCameraHost:throw (OG-151 duplicate); RetailWorldCamera:real (exitSniping(false), showMesh, setVisible(true); oracle) | real 1 |
+| `RetailCameraHost::menuConsumedCursors` (retail_camera.h:103) | frame | `MenuManager::consumedCursors` 0x2e3f19 | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | CityCameraHost:throw (OG-151 duplicate); RetailWorldCamera:real (`RetailMenuManager::consumedCursorCount` +0x19c; oracle) | real 1 |
+| `RetailCameraHost::touchPoints` (retail_camera.h:105) | frame | `FPSCamera::updateTouchInputs` 0x334389 | CameraManager | cited: retail_camera.h:221 RetailFpsCamera::updateTouchInputs | CityCameraHost:throw (OG-151 duplicate); RetailWorldCamera:real (TouchScreenBase vt+0x54 / vt+0x44 / vt+0x40; oracle) | real 1 |
+| `RetailCameraHost::rotatePlayer` (retail_camera.h:108) | frame | `FPSCamera::scroll` 0x333e41 | CameraManager | cited: retail_camera.h:220 RetailFpsCamera::scroll | CityCameraHost:throw (OG-151 duplicate); RetailWorldCamera:real (`RetailPlayerObject::setRotation` of the scene rotation * set(0, 0, angle)) | real 1 |
+| `RetailCameraHost::lrand48` (retail_camera.h:112) | frame | (no comment) | ? | no callee named | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (the application `RetailRandom48`; oracle) | real 1 |
+| `RetailCameraHost::cameraShakeTimer` (retail_camera.h:113) | frame | `Explosion::s_cameraShakeTimer` | Explosion | cited: city_view.cpp:2156 ?; city_view.h:400 CityPlayback::? | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailExplosionGlobals::cameraShakeTimer`; oracle) | real 1 |
+| `RetailCameraHost::setCameraShakeTimer` (retail_camera.h:114) | frame | (no comment) | ? | no callee named | CityCameraHost:real (OG-151 duplicate); RetailWorldCamera:real (`RetailExplosionGlobals::cameraShakeTimer`; oracle) | real 1 |
 
 ### K25 Control host A: on-foot / combat / weapon callees (25 methods; load 0, teardown 0)
 

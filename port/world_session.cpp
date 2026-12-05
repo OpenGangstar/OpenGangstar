@@ -545,6 +545,23 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
+    // OG-202 (K24): the camera callees over GetPlayer, the application's MenuManager / TouchScreen /
+    // lrand48 stream, the Explosion statics, the K12 SoundManager view, the session host's
+    // CControlManager, the K12 vehicle radio host and the K10 GetSpeed; bound into the session host's
+    // RetailPlayerCameraHost. CHudManager::sniping is K11's (its sniper / camera IHud are not modelled).
+    cameraPart = std::make_unique<RetailWorldCamera>(RetailWorldCameraOwners{
+        [this]() { return playerTest.get(); }, o.menu, o.touchScreen, o.random, explosion, *soundPart,
+        [this]() -> RetailControlManager & { return sessionHost->controlManager(); },
+        []() {
+            throw std::logic_error("CHudManager::sniping 0x323abd (FPSCamera::enter 0x333f86): the CHudManager "
+                                   "sniper / camera IHud (+0x10 / +0x14) are not modelled by RetailHud (K11; "
+                                   "CAMERA.md \"OG-202\")");
+        },
+        [this](RetailVehicle &vehicle) -> std::unique_ptr<RetailVehicleRadioHost> {
+            return std::make_unique<RetailWorldVehicleRadioHost>(*soundPart, vehicle);
+        },
+        [this](RetailLevelObject &object) { return vehicleWorldPart->objectSpeed(object); }});
+    sessionHost->playerCameraHost().bindWorld(cameraPart.get());
     spawnHostObject = std::make_unique<RetailWorldSpawnHost>(RetailWorldSpawnOwners{
         o.camera, playerTest, contextWord, [this]() -> RetailWantedLevelManager & { return sessionHost->wantedInstance(); },
         RetailWorldSpawnDependencies{*vehiclePhysicsPart, *vehiclePhysicsPart, o.ai, o.spawnSeats}});
@@ -589,6 +606,8 @@ RetailWorldSession::~RetailWorldSession() {
     // reverse order: the manager owners, the loader (its manager), the session host (whose
     // destructor releases the FollowCamera attributes in this world's terrain), the terrain.
     playerTest.reset();
+    // OG-202: the K24 part is released before the session host whose camera host it is bound into.
+    sessionHost->playerCameraHost().bindWorld(nullptr);
 }
 
 RetailWorldLoadHost &RetailWorldSession::frontier() { return *frontierHost; }

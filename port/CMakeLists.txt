@@ -1600,6 +1600,25 @@ if(BUILD_TESTING)
         add_test(NAME world_host_vehicle_world_assets COMMAND world_host_vehicle_world_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-202 (HOST_INVENTORY.md K24): RetailWorldCamera, the camera callees' world part bound into the OG-173
+# RetailPlayerCameraHost (world_host_camera.h), against original execution
+# (tests/world_host_camera_original.inc, port/build/reviews/OG-202/og202_oracle.py); world_host_camera_assets
+# replays the Vehicle rows over every retail Car record and the radio over the retail RadioStation catalogue.
+target_sources(opengangstar_session PRIVATE world_host_camera.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_camera.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_camera_test tests/world_host_camera.cpp)
+    target_link_libraries(world_host_camera_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_camera_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_camera COMMAND world_host_camera_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_camera_assets COMMAND world_host_camera_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
 # OG-192 (HOST_INVENTORY.md K28): the production RetailScriptGameWorld (world_host_script_game.h), the
 # ScriptManager::resetGame / loadGame callees over the native owners, replayed against the OG-171
 # original-execution digests (tests/retail_script_game_original.inc) through the production world.

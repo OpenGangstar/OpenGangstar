@@ -839,6 +839,10 @@ void retail(const std::filesystem::path &directory) {
     require(&session->sound().audio() == &app->audio, "K12: RetailWorldSound views the application's RetailAudio");
     require(&session->vehicleScene().carSoundCallbacks() == &app->audio.carSoundCallbacks(),
             "K12: the K08 part's CarSounds callbacks are the one SoundManager's");
+    // OG-202 (K24): the session's camera part is the world half of the session host's one
+    // RetailPlayerCameraHost.
+    require(session->host().playerCameraHost().boundWorld() == &session->camera(),
+            "K24: RetailWorldCamera is bound into the session host's RetailPlayerCameraHost");
     app->session = session;
     h.npc.ai = &app->ai;
     std::int32_t updates = 0, lastCompleted = -1;

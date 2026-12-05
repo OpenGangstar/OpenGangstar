@@ -661,6 +661,113 @@ oracle's PhysicInfo has no selected node; the native core is the
 HEIGHT_SEARCH.md one). The pool index words are not compared (see binding
 time).
 
+## World camera host part (OG-202)
+
+HOST_INVENTORY.md cluster K24: the 16 `RetailCameraHost` callees whose
+owners are world objects. Before OG-202 `RetailPlayerCameraHost` threw them.
+They now run in production through `RetailWorldCamera`
+(port/world_host_camera.h/.cpp).
+
+- **No second camera.** `RetailWorldCamera` holds no camera state. It is a
+  `RetailPlayerCameraWorld` (retail_player_camera.h). `RetailWorldSession`
+  owns it (`camera()`, created right after the session host). The session
+  binds it into the session host's OG-173 `RetailPlayerCameraHost` with
+  `bindWorld`, and unbinds it in its destructor after the Player is
+  released. The application's one `RetailCameraManager` and its
+  Follow / Vehicle / FPS cameras stay the only camera state.
+- **Owners.** `RetailWorldSessionOwners` is unchanged. The part borrows:
+  - the step-9 `playerTest`, the menu manager, the touch screen and the
+    application `RetailRandom48`;
+  - the session's `RetailExplosionGlobals` (`Explosion::s_cameraShakeTimer`)
+    and its K12 `RetailWorldSound`;
+  - the session host's `RetailControlManager`;
+  - a `RetailWorldVehicleRadioHost` per Vehicle (CHudManager::hide / show,
+    ScriptManager::isInCinematic);
+  - the K10 `RetailWorldVehicleWorld::objectSpeed` (LevelObject vt+0x58
+    GetSpeed).
+- **Identities.** The original passes LevelObject pointers. The Player stays
+  `retailPlayerCameraObject` (0), with the OG-173 rows. Any other
+  `RetailLevelObject` gets an identity i + 1, held in an OG-245
+  `RetailObjectViews` (retail_object_views.h) keyed by its address and
+  shared-owner identity. Identities are never reused. An
+  object no shared owner holds is rejected. Resolving a destroyed object
+  throws where the original reads a dangling pointer.
+- **Rows.**
+  - `position` / `front` / `right` / `hasSceneNode` / `sceneNodeZAxis` read
+    the owner's context scene (`sceneNodeZAxis`: the root's absolute matrix
+    [8], [9], [10]).
+  - `followPhysicsHeight` runs on the Player or any `RetailCharacter`
+    (`characterPhysics()->actor()`). Any other owner throws, naming
+    FollowCamera::init 0x333789.
+  - The Vehicle rows: `getVelDirec` 0x311cdd; the motion state's yaw basis
+    +0x50 / +0x44; `tuning().camera`, Load's record words
+    164 / 152 / 100 / 144 / 140.
+  - `Vehicle::onCameraEnter` 0x30a379: `RetailVehicleRadio::onCameraEnter`
+    over flags344 bits 23 (radio enabled) and 24 (started; set after the
+    first `playRadio`).
+  - FPSCamera::enter 0x333f71 and exit 0x3340c1 (the callees between their
+    RetailFpsCamera word stores); scroll 0x333e41's
+    SetRotation(GetRotation * set(0, 0, angle)).
+  - updateTouchInputs 0x334389's TouchScreenBase calls vt+0x54, vt+0x44
+    (result unused) and vt+0x40. A NULL point throws.
+  - `MenuManager::consumedCursors` 0x2e3f19 (+0x19c).
+  - CameraManager::update 0x332771's lrand48 and the shake timer.
+  - K12's `SoundManager::setListenerPos` 0x352841 (`bx lr`, OG-199) is
+    reused as the listener row.
+- **Strict dependency.** `CHudManager::sniping` 0x323abd is FPSCamera::enter's
+  first callee. It swaps the active IHud to the CHudManager sniper (+0x10) or
+  camera (+0x14) IHud by weapon type, and RetailHud does not model those
+  (K11). The session's owner throws naming it, so a production FPS enter
+  stops before any other side effect.
+
+### Evidence (OG-202)
+
+`port/build/reviews/OG-202/og202_oracle.py` (unicorn, og108_oracle) runs
+these on libsanangeles.so: `MenuManager::consumedCursors`,
+`Vehicle::onCameraEnter` (7 flag words x cinematic 0 / 1),
+`Vehicle::getVelDirec` (disabled vehicles), `FPSCamera::enter` / `exit`
+(entered 0 / 1), `FPSCamera::updateTouchInputs` (10 touch lists) and
+`CameraManager::update`'s shake (8 timer / dt cases, a seeded lrand48
+stream). Their callee sequences and words are
+`tests/world_host_camera_original.inc` (177 rows).
+
+`world_host_camera_test` replays them through `RetailPlayerCameraHost` bound
+to the part. Native-only checks cover:
+
+- identity lifetime;
+- the Vehicle words;
+- the strict sniping stop;
+- rotatePlayer;
+- binding and unbinding.
+
+`--assets` runs every retail Car record's +0x128 default radio station
+(record word 96) through onCameraEnter over the retail RadioStation
+catalogue: 44 records, 5 stations. Vehicle::Load itself reaches the K08
+animator host. Its camera-word stores are covered by
+tests/retail_vehicle.cpp's original Load hashes.
+
+Not executed on the original:
+
+- `getVelDirec` with an enabled vehicle (Box2D state);
+- `followPhysicsHeight` for a non-Player Character;
+- `setListener` (no body to observe).
+
+### CityCameraHost duplicate (OG-151)
+
+city_view.cpp's `CityCameraHost` (city_view.cpp:3714) still answers the
+same rows over the approximate playback. It is a duplicate for OG-151 to
+retire. It differs from the production part in these ways:
+
+- It clamps and converts the vehicle camera words (city_assets.cpp's
+  minimumSetback clamp).
+- It derives the velocity direction from the car speed, and the basis
+  vectors from the yaw.
+- It keeps its own listener, lrand48 and playback shake timer.
+- It counts `vehicleCameraEnters` instead of running the radio.
+- Its FPS rows throw "Unbound camera host".
+
+OG-202 does not edit city_view.cpp or vulkan.cpp.
+
 ## Limitations
 
 - The oracle's libm results (`sinf`, `cosf`, `acosf`, `sin`, `cos`) are
