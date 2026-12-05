@@ -1203,6 +1203,8 @@ IFACE_CLUSTER = {
     # owns the session's RetailSceneManager and the BulletTraceManager node beside RetailBulletTraceSceneNode)
     'RetailSceneRenderNode': 'K02', 'RetailSceneActiveCamera': 'K02', 'RetailSceneDrawAllHost': 'K02',
     'RetailCharacterVehicleTransition': 'K19', # Character vehicle transition callees (OG-350, retail_character_vehicle.h)
+    # CCustomSceneManager::update 0x2d7179 callees (OG-358): the virtual timer and the root walk (K02 updateScene)
+    'RetailSceneUpdateHost': 'K02',
 }
 
 

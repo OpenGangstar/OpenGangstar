@@ -13,8 +13,10 @@ production meets it, and what remains unbound.
 `CameraManager::getInstance` 0x332539 builds the singleton with
 `CameraManager(50.f, 8000.f, 0x3f5f66f3, NULL)`. The constructor sets up:
 
-- one parentless Irrlicht camera node at (0,0,0), with target (0,0,100) and
-  up vector (0,0,1);
+- one Irrlicht camera node at (0,0,0), with target (0,0,100) and
+  up vector (0,0,1). `addCameraSceneNode(NULL, ...)` (CSceneManager 0x218a45)
+  replaces the NULL parent by the scene manager's root (0x218aa8), so the
+  camera is a root child (OG-358);
 - one instance of each of FollowCamera, LockCamera, VehicleCamera and
   FPSCamera, each `init`'d with NULL;
 - the SceneCamera pointer, which `setSceneCamera` sets;

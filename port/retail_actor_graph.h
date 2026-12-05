@@ -113,6 +113,10 @@ class RetailActorGraph {
     const std::vector<RetailActorSceneNode *> &ordinaryAnimatedNodes() const { return animated; }
     // Genuine late false-pass operation after the original caller's time conversion.
     void lateFrame(std::uint32_t timeMs);
+    // OG-358: the root's OnAnimate as CCustomSceneManager::update 0x2d7179 runs it (the game's manager): the root
+    // node's ISceneNode::OnAnimate 0x273335 alone, without lateFrame's collectAllNodes rebuild (that is the base
+    // CSceneManager::update 0x219b09, which the game's manager overrides). Mutation is refused during the walk.
+    void animateRoot(std::uint32_t timeMs);
 
   private:
     friend class RetailActorSceneNode;

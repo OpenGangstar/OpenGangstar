@@ -9740,7 +9740,7 @@
     {
       "id": "OG-358",
       "title": "CCustomSceneManager::update 0x2d7179 (Application::_Draw layer at 0x2d5054, args -123456.0f,false) on RetailSceneManager",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288. Dispatched on 0a12102. Worker done (vs 0a12102): CCustomSceneManager::update 0x2d7179 on RetailSceneManager; RetailVirtualTimer (os::Timer 0x1e088c) owned by session, ticked in ApplicationWorld::update; +0x68 single owner RetailApplication::drawAllFlag; walk strict-stops at step-3 city node (ISceneNode::OnAnimate 0x273335 / loadCityPart 0x2df1f5). Oracle 42 rows. Camera is root child (0x218aa8), docs corrected. Review ACCEPT (f19463b base). Retail-session draw then stops at ScriptManager::draw on that base."
     },
     {
@@ -9758,37 +9758,37 @@
     {
       "id": "OG-361",
       "title": "IVideoDriver draw2DRectangle (vt+0xc8) rasteriser: unblocks ScriptManager::drawFade 0x33d2f5, Mission::draw rectangles, GS* menus; plus tinted PaintFrame and Cash::draw2d 0x327be9",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path)."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path). Worker done: CCommonGLDriver::draw2DRectangle 0x2c47c9 -> textured 0x2c77c5 via RetailVideoDriver2D (retail_video_rect.*); OG-337 rasteriser generalised to shared quad core; drawFade 0x33d2f5, Mission rects, GS* fades, tinted PaintFrame, Cash::draw2d no longer throw. retailPaintSpriteCommand refusals kept until OG-365 lands."
     },
     {
       "id": "OG-362",
       "title": "Character::openVehicleDoorFromInside and Character::goToVehicle (after OG-349/OG-350)",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-350."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-350. Worker done: openVehicleDoorFromInside 0x2f4fa1 (no caller in original) + goToVehicle 0x2f2ed9 (Player only; NPC uses 0x2fe169) on RetailCharacterVehicleApproach (K35); OG-276 duplicate in world_host_script_npcs removed. 96-case oracle."
     },
     {
       "id": "OG-363",
       "title": "LevelObject::isVisibleOnScreen scene-node path: CameraManager::getCamera 0x331dd5 getViewFrustum (vt+0x150) session owner; Player/Vehicle getSceneNode (vt+0x5c)",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-350. Dispatched on 4f9c526 (+OG-350 patch for isVisibleOnScreen routing). Worker done: isVisibleOnScreen 0x31696d routed via RetailWorldSession::viewFrustum + retailWorldSkinMesh (vt+0x5c NPC +172 / Player / Vehicle +324). Oracle 240 cases. Base 4f9c526+OG-349+OG-350."
+      "status": "REVIEWED",
+      "notes": "From OG-350. Dispatched on 4f9c526 (+OG-350 patch for isVisibleOnScreen routing). Worker done: isVisibleOnScreen 0x31696d routed via RetailWorldSession::viewFrustum + retailWorldSkinMesh (vt+0x5c NPC +172 / Player / Vehicle +324). Oracle 240 cases. Base 4f9c526+OG-349+OG-350. Review ACCEPT-WITH-FIXES (fixes in final patch; base a4015df+OG-350). At commit: HOST_INVENTORY attackableTarget hand note -> \"isVisibleOnScreen 0x31696d routed by OG-363: getSkinMesh owners and the session view frustum\". getClickedTarget candidates must reuse retailWorldSkinMesh/retailLevelObjectIsVisibleOnScreen."
     },
     {
       "id": "OG-364",
       "title": "Consolidate libgcc __aeabi_f2iz model (saturating, NaN->0) copied in ~5 port sources into one shared helper",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-347 review."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-347 review. Worker done: retail_libgcc.h (retailF2iz PLT 0x1c44cc / retailF2uiz 0x401034), 6 copies removed, plain-cast bugs fixed (controls, npc_combat_binding distance, hud Gauge), 34-row oracle. 3 throwing sites kept separate pending review."
     },
     {
       "id": "OG-365",
       "title": "Tests for production RetailWorldScriptManagerDraw (retail_script_manager_draw.cpp:100-284): Revive state gate, Mission routing, -999 fade fallback, setFadeIntensity, clip refusal",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-354 review."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-354 review. Worker done: tests only (no prod bug), new ctest retail_script_manager_draw_assets in CMakeLists (shared.patch), 20/20 mutations caught."
     },
     {
       "id": "OG-366",
       "title": "Single ordered scene root-child list (city node 0x2df2c8, camera 0x218aa8, RetailActorGraph children, boundary children) for ISceneNode::OnAnimate 0x273335 walk and CCustomSceneManager::OnRegisterSceneNode collectAllNodes",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session."
     },
     {
@@ -9796,6 +9796,24 @@
       "title": "Move RetailVirtualTimer (os::Timer virtual timer) to application/device scope on the OG-345 device clock; started once at CIrrDeviceStub ctor, not per session",
       "status": "AVAILABLE",
       "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land."
+    },
+    {
+      "id": "OG-368",
+      "title": "Player Character vehicle transitions: a Player RetailCharacterVehicleTransition (~60 rows) so world_host_player_context.cpp:334-342 and the Player getOutOfVehicle in world_host_script_npcs.cpp run the OG-350 bodies",
+      "status": "AVAILABLE",
+      "notes": "From OG-350 review and OG-362. After OG-362 lands."
+    },
+    {
+      "id": "OG-369",
+      "title": "Store SViewFrustum at native camera OnRegisterSceneNode in RetailSceneManager::drawAll; viewFrustum/visibilityBox read the stored value (original lags one draw)",
+      "status": "AVAILABLE",
+      "notes": "From OG-363 review. Observable when camera changes after last draw (CameraManager::updateUpVector, FPSCamera setFOV, no draw yet). See world_session.h deviation doc. After OG-366 (camera OnRegister currently strict)."
+    },
+    {
+      "id": "OG-370",
+      "title": "Fold RetailVehicle skinnedMesh into pooled.skin (+324 stored twice)",
+      "status": "AVAILABLE",
+      "notes": "From OG-363 review. retail_vehicle.* reserved until OG-339 lands."
     }
   ],
   "orchestrator_resources": [

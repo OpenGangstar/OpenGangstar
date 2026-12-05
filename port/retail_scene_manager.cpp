@@ -1,6 +1,7 @@
 #include "retail_scene_manager.h"
 
 #include "retail_material_renderer.h"
+#include "retail_virtual_timer.h"
 
 #include <stdexcept>
 #include <string>
@@ -172,4 +173,15 @@ void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
     // 0x2d8a9c CSceneManager::clearDeletionList 0x21967c: the deletion queue holds the nodes
     // addToDeletionQueue received; no ported code queues one, so it is always empty here.
     pass = RetailSceneRenderPass::none; // 0x2d8aa4
+}
+
+void RetailSceneManager::update(float timeMs, bool dontAnimate, RetailSceneUpdateHost &host) {
+    // CCustomSceneManager::update 0x2d7179.
+    if (timeMs == -123456.0f)                               // 0x2d7186 __aeabi_fcmpeq (literal 0xc7f12000)
+        sceneTime = static_cast<float>(host.virtualTime()); // 0x2d71ba os::Timer::getTime, __aeabi_ui2f
+    else
+        sceneTime = sceneTime + timeMs;                     // 0x2d7196 __aeabi_fadd, str +0x380
+    if (dontAnimate)                                        // 0x2d71a2 cmp r7, #0
+        return;
+    host.animateRoot(retailFixunssfsi(sceneTime));          // 0x2d71a6 __fixunssfsi, root vt+0x14
 }

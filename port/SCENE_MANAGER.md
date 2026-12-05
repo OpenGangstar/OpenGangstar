@@ -93,24 +93,91 @@ The production camera's `CCameraSceneNode::OnRegisterSceneNode` 0x256fbd **throw
 view recalculation, its pass-0 registration and its render (the driver's PROJECTION / VIEW
 `setTransform`) have no native driver-transform owner.
 
+## update 0x2d7179 (OG-358)
+
+`Application::_Draw` 0x2d4fe1 calls the scene manager's vt+0xc8 at 0x2d5054 with (-123456.0f, false) on every drawn
+frame. vt+0xc8 of the game's manager (vtable 0x4a71d0 + 0x10 + 0xc8 = 0x4a72a8) is
+`CCustomSceneManager::update` 0x2d7179, which overrides `CSceneManager::update` 0x219b09. Unlike the base, it neither
+rebuilds the collectAllNodes lists nor runs an OnUpdateTime pass (`RetailActorGraph::lateFrame` keeps the base's
+order; `RetailActorGraph::animateRoot` is the override's walk). `RetailSceneManager::update`:
+
+1. `timeMs == -123456.0f` (`__aeabi_fcmpeq`, literal 0xc7f12000; a NaN is not equal): Time (+0x380) =
+   `ui2f(irr::os::Timer::getTime())` (0x1e088c). Otherwise Time = Time + timeMs (`__aeabi_fadd`). The CSceneManager
+   ctor stores Time = 0.0f (0x21b87c).
+2. `dontAnimate` (a byte test, `cmp r7, #0`) set: return.
+3. The root's OnAnimate (the manager's ISceneNode subobject at +4: secondary vtable 0x4a73a0, slot +0x14 =
+   `ISceneNode::OnAnimate` 0x273335, not overridden) with `__fixunssfsi(Time)` (0x401034: NaN, negative and below-one
+   give 0; 2^32 and above saturate).
+
+### The virtual timer
+
+`os::Timer::getTime` reads irr::os::Timer's virtual timer, a set of class statics (LastVirtualTime 0x4b6148,
+StartRealTime 0x4b614c, StaticTime 0x4b6150, TickCount 0x4b6154, VirtualTimerStopCounter 0x4b6144, all .bss 0, and
+VirtualTimerSpeed 0x4b4de0, .data 1.0f). `RetailVirtualTimer` (retail_virtual_timer.h) owns them:
+
+| Original | Behaviour |
+| --- | --- |
+| initVirtualTimer 0x1e0938 (initTimer 0x1e095c, CIrrDeviceStub ctor) | StaticTime = StartRealTime = getRealTime() |
+| tick 0x1e0a00 (appRun 0x2d26cc, before Application::Update) | StaticTime = getRealTime(), ++TickCount |
+| isStopped 0x1e0870 | VirtualTimerStopCounter != 0 |
+| getTime 0x1e088c | stopped: LastVirtualTime; else LastVirtualTime + `__fixunssfsi(ui2f(StaticTime - StartRealTime) * speed)` |
+| setTime 0x1e0968 | StaticTime = StartRealTime = getRealTime(), LastVirtualTime = time |
+| setSpeed 0x1e099c | setTime(getTime()), speed = value, then 0 when value < 0 |
+| stopTimer 0x1e08e0 | when running LastVirtualTime = getTime(); --counter |
+| startTimer 0x1e09d0 | ++counter; when that leaves it running, setTime(LastVirtualTime) |
+
+A start at counter 0 makes the counter 1, which also stops the timer (isStopped is `!= 0`). The real clock is
+os::Timer::getRealTime 0x1e0910 (gettimeofday milliseconds); the native one is the session's `RetailDeviceTimer`, so
+the session owns the virtual timer (`RetailWorldSession::virtualTimer()`) and initialises it at its construction
+(the native device clock's epoch). `ApplicationWorld::update` ticks it first: nothing reads the virtual timer between
+appRun's tick and Application::_Update. No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
+virtuals that reach them have no ported caller); they are ported for the timer's state and the oracle.
+
+### The root walk
+
+`RetailWorldSessionBoundary::updateScene(time, dontAnimate, timer)` runs update on the session's manager. Its root
+OnAnimate is `RetailActorGraph::animateRoot`: RetailActorGraph's root node is the manager's root, and its
+`onAnimate` is ISceneNode::OnAnimate 0x273335 (visibility, option 1, animators, `updateAbsolutePosition(false)`,
+children in order, then flags &= ~0x40; SCENE_GRAPH.md). Graph mutation during the walk is refused.
+
+The graph's children are the root children it owns (scene-pool actors, the Player, weapons, explosions, impacts).
+Three other kinds of root child are held elsewhere:
+* `GS3DStuff::loadCityPart` 0x2df1f5's city node: at the first part, `addEmptySceneNode(NULL, -1)` (0x2df2c8), then
+  `city->addChild(part scene)` (0x2df2a0) for each part; load step 4 adds the lights. The session decodes the city
+  into `RetailVisibilityWorld`; there are no live city scene nodes.
+* The CameraManager camera. `CSceneManager::addCameraSceneNode` 0x218a45 replaces a NULL parent by the root
+  (0x218aa8), so it is a root child from `CameraManager::getInstance` 0x332539's first call (GS3DStuff::load step
+  5, 0x2dfee6). `RetailCameraManager`'s node has no ISceneNode side.
+* The boundary's root children (`rootChildren()`: sky box, sun glow billboard, trail meshes, BulletTraceManager).
+
+Nothing records their order among the graph's children. The walk therefore throws a `std::logic_error` naming
+ISceneNode::OnAnimate 0x273335 and `GS3DStuff::loadCityPart 0x2df1f5` once the city exists (GS3DStuff::city is
+built at the first loadCityVisual). It throws naming the boundary's first root child if one exists without the city.
+The city comes first in the load (steps 3, then 5 and 7 on), so until step 3 every root child is a graph child and
+the walk is complete.
+
+Evidence: `og358_scene_update.py` (port/build/reviews/OG-358) runs the original 0x2d7179 and the os::Timer functions
+listed above unmodified under unicorn, over the real statics. gettimeofday and the root's vt+0x14 are captured.
+`tests/retail_scene_manager.cpp` replays its 42 rows: the sentinel and additive paths, dontAnimate, a negative and a
+NaN time, the 2^24 + 1 ui2f rounding, saturation, speeds 2.5 and -3, nested stop / start, the counter-1 stop,
+LastVirtualTime and real-clock wraps. `tests/world_session.cpp` drives the production `updateScene` over the
+retail load: 3 complete updates (steps 0 to 2), then the strict city stop at step 3.
+
 ## Switch-on path: what is drawn
 
-Nothing new. On `--retail-session`, `drawState` remains Application::_Draw's StateMachine draw (OG-284b).
-`_Draw`'s `scene->update(-123456)` (CSceneManager::update 0x219b08, the root OnAnimate) and `drawAll`
-(when Application +0x68 is set) are not called. Blockers:
-* The switch-on smoke already stops at `_Draw` update 1 in the sprite path (OG-337). Preceding it with
-  update / drawAll would move that stop.
-* The root walk (the collectAllNodes list +0x3ac, the root's OnAnimate) needs one native root-child list.
-  The RetailActorGraph children (impacts, actors) and the boundary's root children (sky box, sun glow,
-  trail meshes, the BulletTraceManager) are held separately, and their interleaved addChild order is
-  not recorded.
+On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above) before the drawAll test and
+the StateMachine draw (OG-284b). drawAll (when Application +0x68 is set) still throws. Blockers:
+* The switch-on smoke stops at `_Draw` update 1 at ScriptManager::draw 0x33fe71 (STATE_MACHINE.md). Behind it,
+  the update's root walk stops from load step 3 on (above).
+* CCustomSceneManager::OnRegisterSceneNode's collectAllNodes list needs the same single root-child list.
 * The camera's OnRegisterSceneNode 0x256fbd (above).
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.
 
-Application +0x68 (the "draw the scene" flag) has two native owners: `RetailSessionHost::drawAll`
-(world_load step 13, world_session.cpp) and `RetailApplication::drawAllFlag` (the GS* menus). They should
-merge when `_Draw` is wired.
+Application +0x68 (the "draw the scene" flag) has one native owner, `RetailApplication::drawAllFlag`. The GS* menus
+write it through `RetailApplicationGSMenus::setDrawAll`. The world load's step 13 `Application::SetDrawAll(true)`
+writes it through `RetailSessionHost::setDrawAll`, over `RetailWorldSessionOwners::applicationDrawAll`
+(`RetailApplication::drawAllWord()`). A session host built without an application throws on that row.
 
 With the switch off (the default), CityRender is unchanged: `flushTransparent` keeps its gate and sort,
 now through the shared helpers.

@@ -49,6 +49,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 // OG-278: what WantedLevelManager::onEvent 0x343141 reads of the IEvent the EventManager delivers.
@@ -175,6 +177,9 @@ struct RetailSessionOwners {
     // GameSWF render handler have run) and Application::s_materialRenderer (Application::Init).
     RetailMaterialRendererRegistry &materialRenderers;
     const std::shared_ptr<RetailMaterialRenderer> &applicationMaterialRenderer;
+    // OG-358: Application +0x68 (the application's one "draw the scene" byte, RetailApplication::drawAllWord).
+    // NULL: setDrawAll / drawAllNodes throw (no application bound).
+    bool *applicationDrawAll = nullptr;
 };
 
 class RetailSessionHost final : public RetailWorldLoadHost {
@@ -259,7 +264,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // built the Script table; before it the ScriptManager ctor's 0 (0x33cfd6) answers false (K07 / K10).
     bool areBlockingCommandsSkipped() const;
     void setCameraTouchScreenInputs(bool value) override { o.camera.setTouchScreenInputs(value); }
-    void setDrawAll(bool value) override { drawAll = value; } // Application::SetDrawAll 0x2d3c95 (+0x68)
+    // Application::SetDrawAll 0x2d3c95: strb Application +0x68 (the application's byte, applicationDrawAll).
+    void setDrawAll(bool value) override { applicationDrawAll("Application::SetDrawAll 0x2d3c95") = value; }
     void initControls() override { controls->init(); }          // CControlManager::init 0x32d201
     bool controlsLocked() override { return controls->isLocked(); } // 0x32d1e9
     void unlockControls() override { controls->unlock(); }      // 0x32d445
@@ -356,11 +362,17 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // wantedWorld()).
     RetailWantedHost &wantedHost() { return wantedState.host(); }
     bool wantedConstructed() const { return wantedBuilt; }
-    bool drawAllNodes() const { return drawAll; }
+    bool drawAllNodes() const { return applicationDrawAll("Application +0x68"); }
     std::int32_t volumes() const { return volumesPlaylist; }
 
   private:
     struct ScriptGame; // OG-171: the RetailScriptGameManager over the fields below
+    bool &applicationDrawAll(const char *callee) const {
+        if (!o.applicationDrawAll)
+            throw std::logic_error(std::string(callee) + ": no Application (+0x68 draw-the-scene byte) is bound to "
+                                                         "this session host.");
+        return *o.applicationDrawAll;
+    }
     RetailSessionOwners o;
     RetailEventManager eventManager;              // Application+0x38
     std::unique_ptr<RetailControlManager> controls; // Application+0x48
@@ -385,7 +397,6 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::unique_ptr<RetailTrailManager> trails;
     std::unique_ptr<RetailBulletTraceManager> bullets;
     std::optional<RetailSessionFog> fogValue;
-    bool drawAll = false;                         // Application +0x68
     std::int32_t volumesPlaylist = -2;            // Widgets::Volumes::s_playlist (.data -2)
     RetailWantedState wantedState;
     bool wantedBuilt = false;

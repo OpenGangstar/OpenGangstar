@@ -503,6 +503,7 @@ struct Application {
     RetailVideoDriverState driver{files};   // the video driver's textures, fog, orientation (K02)
     RetailGS3DOrientation orientation{driver.orientation}; // GS3DStuff's orientation statics (OG-283a)
     std::int32_t targetFrameRate = -1;      // Application +0x58 (unset until step 1)
+    bool drawAll = false;                   // Application +0x68 (OG-358: the session host's SetDrawAll target)
     explicit Application(const std::filesystem::path &directory)
         : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
         // Application::Init: createMaterialRenderers and the GameSWF render handler (OG-168).
@@ -541,7 +542,8 @@ struct Application {
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         stateMachine,
                                         loadingScreen,
-                                        &clock};
+                                        &clock,
+                                        &drawAll};
     }
 };
 
@@ -1660,6 +1662,9 @@ void retail(const std::filesystem::path &directory) {
     // OG-335: the first GS3DStuff::update's elapsed time (`getRealTime() - lastTime`), read just before that update
     // (the one after the switch), and the frames since GS3DStuff::load step 1; -1 while not reached.
     std::int64_t firstElapsed = -1, firstElapsedFrames = -1;
+    std::string sceneStop;
+    std::int32_t sceneUpdates = 0, sceneStopStep = -1;
+    float sceneStopTime = -1.0f;
     try {
         session->enterLoading();
         require(app->stateMachine.isDrawable() && session->loadingStateObject() && !session->gameState(),
@@ -1673,7 +1678,21 @@ void retail(const std::filesystem::path &directory) {
                 firstElapsed = app->clock.now - session->loader().lastTime();
                 firstElapsedFrames = updates - step1Frame;
             }
+            session->virtualTimer().tick(); // OG-358: appRun's os::Timer::tick before Application::Update
             const bool now = session->update(33.0);
+            // OG-358: Application::_Draw's CCustomSceneManager::update(-123456.0f, false) on the session's scene
+            // manager until its root walk stops (the city node, GS3DStuff::loadCityPart).
+            if (sceneStop.empty() && !now) {
+                try {
+                    session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+                    ++sceneUpdates;
+                } catch (const std::logic_error &e) {
+                    sceneStop = e.what();
+                    sceneStopStep = session->loading().step();
+                    // Time (+0x380) was stored before the root walk stopped.
+                    sceneStopTime = static_cast<float>(session->virtualTimer().getTime());
+                }
+            }
             app->clock.now += 33; // OG-335: one 33 ms frame per StateMachine::update
             ++updates;
             if (now) {
@@ -1694,6 +1713,15 @@ void retail(const std::filesystem::path &directory) {
     // OG-335: the first GS3DStuff::update's elapsed time is the stepped clock's, from GS3DStuff::load step 1
     // (lastTime) to that update: one 33 ms frame per update in between, whatever the load's wall-clock time.
     std::cout << "first GS3DStuff::update elapsed: " << firstElapsed << " ms\n";
+    // OG-358: the scene update composes on the session (virtual time from the stepped device clock, the root walk over
+    // RetailActorGraph) until the city node exists, then stops strictly.
+    std::cout << "scene manager updates: " << sceneUpdates << ", stop at step " << sceneStopStep << ": " << sceneStop
+              << '\n';
+    require(sceneUpdates >= 1 && sceneStopStep >= 3 &&
+                sceneStop.find("GS3DStuff::loadCityPart 0x2df1f5") != std::string::npos &&
+                session->boundary().sceneManager().time() == sceneStopTime &&
+                session->virtualTimer().tickCount() == static_cast<std::uint32_t>(updates),
+            "OG-358: CCustomSceneManager::update runs until GS3DStuff::loadCityPart's city node: " + sceneStop);
     require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,
             "OG-335: the first GS3DStuff::update's elapsed time comes from the stepped device clock");
     if (!log.entries.empty()) {
@@ -1826,6 +1854,8 @@ void retail(const std::filesystem::path &directory) {
     // Step 1.
     require(session->driverOptions().options() == 0x92, "Step 1: IVideoDriver::setOption(128, true)");
     require(session->targetFrameRate() == 100 && app->targetFrameRate == 100, "Step 1: Application +0x58 = 100");
+    // OG-358: step 13's Application::SetDrawAll(true) writes the application's one +0x68 byte.
+    require(app->drawAll && session->host().drawAllNodes(), "Step 13: Application +0x68 = 1 (the application's byte)");
     // Step 2: the manager and its owners.
     require(session->loader().manager() && session->spawnPoints() && session->weaponObjects() &&
                 session->creators().spawnPoints() == session->spawnPoints(),

@@ -7698,7 +7698,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         app.orientation(),
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
-        app.stateMachine(), app.loadingScreen()});
+        app.stateMachine(), app.loadingScreen(), nullptr, app.drawAllWord()});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -7766,6 +7766,9 @@ bool ApplicationWorld::update(int32_t milliseconds)
     // SoundManager registered by startSoundThread (GS3DStuff::load 0x2deb18) is not composed (OG-290). Then
     // stateMachine->update((double)ms) (vt+8, 0x2d4a38), then MenuManager::update 0x2e4e7d (0x2d4a42, its only
     // caller; GS3DStuff::update 0x2e078d does not call it).
+    // OG-358: appRun 0x2d26cc's os::Timer::tick 0x1e0a00 precedes Application::Update (nothing reads the virtual
+    // timer between them).
+    world->virtualTimer().tick();
     const auto elapsed = static_cast<double>(milliseconds);
     std::vector<RetailHudText> texts;
     hud.update(hudFrame(elapsed), texts);
@@ -8064,10 +8067,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // rasterize paints through the driver's 2D quad path (GL_LINEAR under Application::Init's s_global_transform);
     // the frame is presented 1:1 (no second filter).
     // OG-288 (switch on): with the application's world session the whole Application::_Draw 0x2d4fe1 is composed
-    // and presented every drawn frame: isDrawable, the black clear, ISceneManager update (0x2d5054; not composed,
-    // throws), ISceneManager drawAll (Application +0x68; not
-    // composed, throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised), then
-    // ApplicationWorld::drawOverlays (HUD drawables, StateMachine::draw2d, ScriptManager::draw, MenuManager::draw).
+    // and presented every drawn frame: isDrawable, the black clear, ISceneManager update (0x2d5054; OG-358:
+    // RetailWorldSessionBoundary::updateScene, whose root walk stops strictly), ISceneManager drawAll (Application
+    // +0x68; not composed, throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised),
+    // then ApplicationWorld::drawOverlays (HUD drawables, StateMachine::draw2d, ScriptManager::draw, MenuManager::draw).
     std::unique_ptr<ApplicationWorld> applicationWorld;
     const auto drawState = [&] {
         if (!application) {
@@ -8080,10 +8083,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             Image frame{uint32_t(width), uint32_t(height),
                         std::vector<uint32_t>(size_t(uint32_t(width)) * uint32_t(height), 0xff000000u)};
             // 0x2d5048..0x2d5054: after the clear, the scene manager vt+0xc8 update(-123456.0f, false)
-            // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test.
-            throw std::logic_error("Application::_Draw 0x2d4fe1: ISceneManager::update (scene manager vt+0xc8, "
-                                   "CCustomSceneManager::update 0x2d7179 with -123456.0f, false; 0x2d5054) is not "
-                                   "composed on the application path.");
+            // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test (OG-358).
+            auto& session = applicationWorld->session();
+            session.boundary().updateScene(-123456.0f, false, session.virtualTimer());
             if (application->drawAll())
                 throw std::logic_error("Application::_Draw 0x2d4fe1: ISceneManager::drawAll (scene manager vt+0xc4, "
                                        "Application +0x68 set) is not composed on the application path (OG-343).");

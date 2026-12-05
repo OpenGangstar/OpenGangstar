@@ -14,6 +14,7 @@
 #include "retail_scene_manager.h"
 
 #include "retail_material_renderer.h"
+#include "retail_virtual_timer.h"
 #include "retail_weapon_effects.h"
 
 #include <array>
@@ -24,6 +25,8 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -36,6 +39,11 @@ struct Row {
 };
 const Row originalRows[] = {
 #include "retail_scene_manager_original.inc"
+};
+// OG-358: {op, state} rows of og358_scene_update.py (port/build/reviews/OG-358): the original
+// CCustomSceneManager::update 0x2d7179 and irr::os::Timer virtual timer under unicorn.
+const Row updateRows[] = {
+#include "retail_scene_manager_update_original.inc"
 };
 
 void require(bool value, const std::string &message) {
@@ -352,6 +360,89 @@ std::size_t compare() {
     return expected.size();
 }
 
+// OG-358: each original op replayed on RetailVirtualTimer / RetailSceneManager::update over a scripted real clock;
+// the state after it (Time +0x380, the timer statics, the root OnAnimate argument) compared word for word.
+struct ScriptedClock final : RetailScenePoolTimer {
+    std::uint32_t now = 0;
+    std::uint32_t getRealTime() override { return now; }
+};
+struct UpdateHost final : RetailSceneUpdateHost {
+    RetailVirtualTimer &timer;
+    std::vector<std::uint32_t> animated;
+    explicit UpdateHost(RetailVirtualTimer &t) : timer(t) {}
+    std::uint32_t virtualTime() override { return timer.getTime(); }
+    void animateRoot(std::uint32_t time) override { animated.push_back(time); }
+};
+
+std::size_t updateReplay() {
+    ScriptedClock clock;
+    std::optional<RetailVirtualTimer> timer;
+    std::optional<UpdateHost> host;
+    RetailSceneManager manager;
+    require(bits(manager.time()) == 0, "CSceneManager ctor: Time (+0x380) = 0.0f");
+    std::size_t count = 0;
+    for (const auto &row : updateRows) {
+        const std::string op = row.section;
+        // "<name> [<value>] [now=<u32> | dontAnimate=<int>]"
+        std::istringstream tokens(op);
+        std::string name, token;
+        tokens >> name;
+        std::uint32_t value = 0, now = 0;
+        int dontAnimate = 0;
+        while (tokens >> token) {
+            if (token.rfind("now=", 0) == 0)
+                now = static_cast<std::uint32_t>(std::stoul(token.substr(4)));
+            else if (token.rfind("dontAnimate=", 0) == 0)
+                dontAnimate = std::stoi(token.substr(12));
+            else
+                value = static_cast<std::uint32_t>(std::stoul(token, nullptr, 0));
+        }
+        clock.now = now;
+        float word;
+        std::memcpy(&word, &value, 4);
+        if (name == "init") {
+            if (!timer) {
+                timer.emplace(clock); // CIrrDeviceStub's initTimer
+                host.emplace(*timer);
+            } else {
+                timer->initVirtualTimer();
+            }
+        } else if (!timer) {
+            throw std::runtime_error("the first original op is not init: " + op);
+        } else if (name == "tick") {
+            timer->tick();
+        } else if (name == "setTime") {
+            timer->setTime(value);
+        } else if (name == "setSpeed") {
+            timer->setSpeed(word);
+        } else if (name == "stopTimer") {
+            timer->stopTimer();
+        } else if (name == "startTimer") {
+            timer->startTimer();
+        } else if (name == "update") {
+            manager.update(word, dontAnimate != 0, *host);
+        } else {
+            throw std::runtime_error("unknown original op: " + op);
+        }
+        std::string seen = "none";
+        if (!host->animated.empty()) {
+            require(host->animated.size() == 1, op + ": one root OnAnimate per update");
+            seen = std::to_string(host->animated.front());
+        }
+        host->animated.clear();
+        char state[256];
+        std::snprintf(state, sizeof state,
+                      "Time 0x%08x Last %u Start %u Static %u Tick %u Stop %d Speed 0x%08x OnAnimate %s", bits(manager.time()), timer->lastVirtualTimeWord(), timer->startRealTimeWord(),
+                      timer->staticTimeWord(), timer->tickCount(), timer->stopCounterWord(), bits(timer->speedWord()),
+                      seen.c_str());
+        require(row.line == std::string(state),
+                "update row " + std::to_string(count) + " [" + op + "]\n  original " + row.line +
+                    "\n  native   " + state);
+        ++count;
+    }
+    return count;
+}
+
 std::string rejection(const std::function<void()> &f) {
     try {
         f();
@@ -403,6 +494,7 @@ int main() {
         noDriver();
         const auto matched = compare();
         std::cout << matched << " original CSceneManager registration / drawAll rows matched\n";
+        std::cout << updateReplay() << " original CCustomSceneManager::update / os::Timer rows matched\n";
         contracts();
         std::cout << "Scene manager contracts passed.\n";
         return 0;

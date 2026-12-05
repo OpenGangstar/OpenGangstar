@@ -378,6 +378,10 @@ void RetailActorGraph::collectAllNodes() {
 void RetailActorGraph::lateFrame(std::uint32_t time) {
     checkMutation();
     collectAllNodes();
+    animateRoot(time);
+}
+void RetailActorGraph::animateRoot(std::uint32_t time) {
+    checkMutation();
     framing = true;
     try {
         rootNode->onAnimate(time);

@@ -62,6 +62,7 @@
 #include "retail_session.h"
 #include "retail_sky.h"
 #include "retail_trail.h"
+#include "retail_virtual_timer.h"
 #include "retail_wanted.h"
 #include "retail_weapon_effects.h"
 #include "texture.h"
@@ -257,6 +258,13 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     const RetailSceneManager &sceneManager() const { return scene; }
     // drawAll's driver / OnRegisterSceneNode / sWindowWidth calls: strict stops (_Draw is not wired).
     RetailSceneDrawAllHost &sceneDrawAllHost();
+    // OG-358: CCustomSceneManager::update 0x2d7179 on sceneManager() (Application::_Draw 0x2d4fe1's vt+0xc8 call at
+    // 0x2d5054). `timer` is the device's virtual timer (os::Timer::getTime 0x1e088c). The root's OnAnimate
+    // (ISceneNode::OnAnimate 0x273335) is RetailActorGraph::animateRoot while every root child is a graph child;
+    // once GS3DStuff::loadCityPart 0x2df1f5 has added the city node (or a root child of this boundary exists) it
+    // throws: those root children have no native OnAnimate and their order among the graph's is not recorded
+    // (SCENE_MANAGER.md "update").
+    void updateScene(float timeMs, bool dontAnimate, RetailVirtualTimer &timer);
 
     // ---- state views (OG-151's renderer)
     struct SkyBoxNode {
@@ -291,6 +299,7 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     struct ActiveCamera;
     struct SceneDrawAllHost;
     RetailActorScene &impact(std::size_t i);
+    void animateSceneRoot(std::uint32_t timeMs); // the root's ISceneNode::OnAnimate 0x273335 (updateScene)
     RetailBulletTraceManager &attachedBulletManager(const char *callee);
     RetailWorldSessionBoundaryOwners o;
     RetailSceneManager scene;

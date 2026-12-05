@@ -413,7 +413,8 @@ LevelObjects (id = the object, `retailMinimapObjectId`; category = getSpawnType,
 
 Application::_Draw 0x2d4fe1 (verified) is composed in `drawState`: `StateMachine::isDrawable`, the black clear, the
 scene manager's update(-123456.0f, false) (vt+0xc8 at 0x2d5054, CCustomSceneManager::update 0x2d7179; unconditional;
-throws: not composed), the scene manager's drawAll when Application +0x68 is set (throws: not composed, OG-343), the scene drawables (the
+OG-358: `RetailWorldSessionBoundary::updateScene` over the session's virtual timer, SCENE_MANAGER.md "update"), the
+scene manager's drawAll when Application +0x68 is set (throws: not composed, OG-343), the scene drawables (the
 StateMachine IDrawable registered by Init: `StateMachine::draw`; GSLoading's list is rasterised), beginScene2D, the HUD
 drawables (`RetailHud::draw(frame, spriteGlobals)`; PaintFrame through `retailSpritePaintFrameImages` and
 `retailDriverDraw2DImage` over `./huds.bmp`; tinted / clipped / Map / rectangle paints throw; the RetroEffect +132
@@ -448,6 +449,12 @@ application path.`; GSLoading draws completed 0). Behind it, with that layer com
 layer and StateMachine::draw2d, was `ScriptManager::draw 0x33fe71`, which OG-354 ports (the ScriptManager is not paused during the load). _Update's tail after
 MenuManager::update (0x2d4a46..0x2d4a62: getVideoDriver, getSceneManager, then scene manager vt+0x120
 CSceneManager::getParameters with the result unused) has no effect and is not composed.
+
+OG-358: the scene manager update is composed (SCENE_MANAGER.md "update"). The switch-on smoke's `_Draw` now passes it at
+update 1 (GSLoading step 1: the root walk is RetailActorGraph's root), completes the GSLoading draw (draws completed 1)
+and stops at `ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, Mission::draw, skip button, Revive) is
+not ported.` `_Update` still runs 400 updates without a stop (GS3DStuff at update 34). Behind ScriptManager::draw, the
+scene update itself stops strictly from GS3DStuff::load step 3 on (the city node; tests/world_session.cpp).
 
 CityRender keeps its own HUD fields and `updateCityHud` / `selectCityCaptions` / `syncCityMenuTexts`: the default
 (switch-off) path still uses them, so none is retired until OG-290 removes the switch.

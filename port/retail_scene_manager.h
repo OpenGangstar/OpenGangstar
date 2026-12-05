@@ -87,6 +87,17 @@ class RetailSceneDrawAllHost {
     virtual std::int32_t windowWidth() = 0;              // sWindowWidth (drawAll sorts when > 800)
 };
 
+// OG-358: CCustomSceneManager::update 0x2d7179's calls outside the manager: the device's virtual timer and the
+// root's OnAnimate.
+class RetailSceneUpdateHost {
+  public:
+    virtual ~RetailSceneUpdateHost() = default;
+    virtual std::uint32_t virtualTime() = 0; // irr::os::Timer::getTime 0x1e088c (0x2d71ba; RetailVirtualTimer)
+    // The root (the manager's ISceneNode subobject at +4) secondary vtable slot +0x14 (vtable 0x4a73a0 + 0x14 =
+    // ISceneNode::OnAnimate 0x273335, not overridden) with the converted time (0x2d71aa..0x2d71b4).
+    virtual void animateRoot(std::uint32_t timeMs) = 0;
+};
+
 struct RetailSceneUnsortedEntry {    // SUnsortedNodeEntry {node, data}
     RetailSceneRenderNode *node = nullptr;
     void *data = nullptr;
@@ -172,8 +183,16 @@ class RetailSceneManager {
     // The compile branch (isCompiling: the grab drop loop, CleanParents after each render, no sky box pass)
     // is RetailBatchGrid's load-step-4 compile (BATCH_GRID.md) and is not run here.
     void drawAll(RetailSceneDrawAllHost &host);
+    // OG-358: CCustomSceneManager::update(float timeMs, bool dontAnimate) 0x2d7179 (vt+0xc8; Application::_Draw
+    // 0x2d4fe1 calls it at 0x2d5054 with -123456.0f, false). It overrides CSceneManager::update 0x219b09 and, unlike
+    // it, neither rebuilds the collectAllNodes lists nor runs an OnUpdateTime pass:
+    //   timeMs == -123456.0f (__aeabi_fcmpeq; a NaN is not equal): Time (+0x380) = ui2f(os::Timer::getTime())
+    //   otherwise: Time = Time + timeMs (__aeabi_fadd)
+    //   !dontAnimate: the root's OnAnimate(__fixunssfsi(Time))
+    void update(float timeMs, bool dontAnimate, RetailSceneUpdateHost &host);
 
     // ---- state (the original's fields)
+    float time() const { return sceneTime; } // +0x380 (the CSceneManager ctor stores 0.0f at 0x21b87c)
     RetailSceneRenderPass currentRenderPass() const { return pass; }      // +0x27c
     const RetailBatchVector &cameraWorldPosition() const { return cameraPosition; } // +0x230
     // +0x230 outside drawAll (the registration entries read it). drawAll writes it itself.
@@ -206,4 +225,5 @@ class RetailSceneManager {
     std::vector<RetailSceneTransparentEntry> transparents;
     bool solidIsSorted = true, transparentIsSorted = true; // irr::core::array ctor: is_sorted = true
     std::uint32_t stats[2]{0, 0};
+    float sceneTime = 0.0f;                    // +0x380
 };

@@ -1523,7 +1523,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         *scriptGamePart, *missionHostObject, *wantedWorld});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, *controlHostPart, *frontierHost,
-        *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
+        *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer,
+        o.applicationDrawAll});
     // OG-254 (K29): ScriptManager::setup 0x33ea88 over the setup sprites (intro, cinematics_hud by sWindowWidth,
     // cinematics_char), the application's MenuManager / TouchScreen / bIsInCutscene / CHudManager sprite, the
     // session host's EventManager, the K11 HUD, the K30 Mission host and the K31 Revive slot owner.

@@ -2002,6 +2002,7 @@ struct SessionParts {
     RetailMaterialRendererRegistry materialRenderers;
     std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
+    bool applicationDrawAll = false; // Application +0x68 (Application() 0x2d522a stores 0)
     RetailSessionHost session;
     Tracing tracing;
     static RetailMaterialRendererRegistry &started(RetailMaterialRendererRegistry &driver,
@@ -2019,7 +2020,8 @@ struct SessionParts {
           wantedBound((boundary.wanted = &wantedHost, true)),
           session(RetailSessionOwners{files, pools, gameFactory, character, combat, audio, camera, controlHost,
                                       frontier, boundary, mainMenu, frontier.player,
-                                      started(materialRenderers, gameSwfRenderer), applicationMaterialRenderer}),
+                                      started(materialRenderers, gameSwfRenderer), applicationMaterialRenderer,
+                                      &applicationDrawAll}),
           tracing(trace, session) {
         wantedSession.session = &session;
         const auto scene = loadCityScene(disk, "santa_monica.bdae");

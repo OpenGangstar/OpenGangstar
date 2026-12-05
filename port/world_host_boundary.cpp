@@ -6,6 +6,7 @@
 #include "retail_player_object.h"
 
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -212,8 +213,10 @@ struct RetailWorldSessionBoundary::BulletSceneNode final : RetailBulletTraceScen
     }
 };
 
-// The CameraManager's camera (CameraManager +0x8, addCameraSceneNode(NULL, ...) 0x332539: a parentless
-// irr::scene::CCameraSceneNode made the active camera) as the scene manager's active camera.
+// The CameraManager's camera (CameraManager +0x8, addCameraSceneNode(NULL, ...) 0x332539: an
+// irr::scene::CCameraSceneNode made the active camera) as the scene manager's active camera. OG-358:
+// CSceneManager::addCameraSceneNode 0x218a45 replaces the NULL parent by the root (0x218aa8), so the camera is a
+// root child; the root's absolute transformation is the identity, so its absolute translation is its position.
 struct RetailWorldSessionBoundary::ActiveCamera final : RetailSceneActiveCamera {
     RetailWorldSessionBoundary &b;
     explicit ActiveCamera(RetailWorldSessionBoundary &boundary) : b(boundary) {}
@@ -223,7 +226,7 @@ struct RetailWorldSessionBoundary::ActiveCamera final : RetailSceneActiveCamera 
                                "its render (the driver's PROJECTION / VIEW setTransform) have no native driver "
                                "transform owner.");
     }
-    // getAbsolutePosition: a parentless node's absolute translation is its position.
+    // getAbsolutePosition: under the identity root, the absolute translation is the position.
     RetailBatchVector absolutePosition() override { return b.o.camera.node.position; }
 };
 
@@ -409,6 +412,67 @@ RetailBulletTraceManager &RetailWorldSessionBoundary::attachedBulletManager(cons
 
 void RetailWorldSessionBoundary::bulletManagerOnAnimate() {
     attachedBulletManager("BulletTraceManager::OnAnimate 0x2f064d").onAnimate(); // vt+0x14 (the time is unused)
+}
+
+namespace {
+// CCustomSceneManager::update 0x2d7179's calls outside the manager on the session's scene graph.
+struct SceneUpdateHost final : RetailSceneUpdateHost {
+    RetailVirtualTimer &timer;
+    std::function<void(std::uint32_t)> root;
+    SceneUpdateHost(RetailVirtualTimer &t, std::function<void(std::uint32_t)> r) : timer(t), root(std::move(r)) {}
+    std::uint32_t virtualTime() override { return timer.getTime(); } // 0x2d71ba irr::os::Timer::getTime 0x1e088c
+    void animateRoot(std::uint32_t time) override { root(time); }    // 0x2d71b4 root vt+0x14
+};
+
+const char *rootChildName(RetailSessionRootChild child) {
+    switch (child) {
+    case RetailSessionRootChild::skyBox:
+        return "load step 7's CustomSkyBoxSceneNode (ctor 0x2f96e9)";
+    case RetailSessionRootChild::sunGlowBillboard:
+        return "load step 8's sun glow CBillboardSceneNode (addBillboardSceneNode)";
+    case RetailSessionRootChild::trailMesh:
+        return "Trail::CreateMeshSceneNode 0x348cfd's CMeshSceneNode";
+    case RetailSessionRootChild::bulletManager:
+        return "load step 12's BulletTraceManager (OnAnimate 0x2f064d)";
+    }
+    return "an unknown root child";
+}
+} // namespace
+
+void RetailWorldSessionBoundary::updateScene(float timeMs, bool dontAnimate, RetailVirtualTimer &timer) {
+    SceneUpdateHost host(timer, [this](std::uint32_t time) { animateSceneRoot(time); });
+    scene.update(timeMs, dontAnimate, host);
+}
+
+void RetailWorldSessionBoundary::animateSceneRoot(std::uint32_t time) {
+    // ISceneNode::OnAnimate 0x273335 on the root (the manager's ISceneNode subobject, secondary vtable 0x4a73a0
+    // slot +0x14): its visibility (+0x12c) and option 1, its animators (+0xfc), updateAbsolutePosition(false)
+    // (vt+0xd0), every child's OnAnimate (vt+0x14) in Children (+0xf0) order, then flags (+0x128) &= ~0x40.
+    // RetailActorGraph's root is that node; its children are the root children the graph owns (scene-pool
+    // actors, the Player, weapons, explosions, impacts). The root's other children are held elsewhere:
+    // * GS3DStuff::loadCityPart 0x2df1f5's city node (addEmptySceneNode(NULL, -1) 0x2df2c8 at the first part,
+    //   the city parts' scenes below it; load step 4 adds the lights), decoded into RetailVisibilityWorld
+    //   rather than live scene nodes;
+    // * the CameraManager camera (addCameraSceneNode 0x218a45: a root child from CameraManager::getInstance
+    //   0x332539's first call, load step 5 0x2dfee6), RetailCameraManager's node;
+    // * this boundary's root children (rootChildren()).
+    // No native list records their order among the graph's children, so the walk stops strictly once any exists.
+    // The city node precedes the camera and this boundary's children (load steps 3, 5 and 7 onward).
+    if (o.city)
+        throw std::logic_error("ISceneNode::OnAnimate 0x273335 on the scene-manager root (CCustomSceneManager::update "
+                               "0x2d7179): GS3DStuff::loadCityPart 0x2df1f5 added the city node (addEmptySceneNode "
+                               "0x2df2c8, a root child holding the city parts' scenes); the session keeps the city as "
+                               "RetailVisibilityWorld's decoded graph, not live scene nodes, so its OnAnimate "
+                               "(animators, updateAbsolutePosition, children) and its order among the root's children "
+                               "(RetailActorGraph, the CameraManager camera, the boundary's root children) are not "
+                               "composed.");
+    if (!root.empty())
+        throw std::logic_error(std::string("ISceneNode::OnAnimate 0x273335 on the scene-manager root "
+                                           "(CCustomSceneManager::update 0x2d7179): the root child ") +
+                               rootChildName(root.front().first) +
+                               " is held by RetailWorldSessionBoundary, outside RetailActorGraph's root children; "
+                               "their order is not recorded.");
+    o.graph.animateRoot(time);
 }
 
 void RetailWorldSessionBoundary::bulletManagerOnRegisterSceneNode() {

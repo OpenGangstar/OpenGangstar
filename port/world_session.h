@@ -388,6 +388,10 @@ struct RetailWorldSessionOwners {
     // steady_clock; a test passes a clock it advances itself, so the elapsed time GS3DStuff::update hands to the
     // list-1 objects (SpawnPoint timers), scripts and physics does not depend on how long the load took.
     RetailScenePoolTimer *deviceClock = nullptr;
+    // OG-358: Application +0x68, the "draw the scene" byte (RetailApplication::drawAllWord): Application::SetDrawAll
+    // 0x2d3c95 (load step 13) writes it through the session host and Application::_Draw 0x2d4fe1 reads it. NULL (no
+    // application): the session host's setDrawAll throws.
+    bool *applicationDrawAll = nullptr;
 };
 
 class RetailWorldSession;
@@ -520,6 +524,9 @@ class RetailWorldSession {
     RetailLevelObjectTables &tables() { return levelTables; }
     RetailPhysicAttributesWorld &physics() { return physicsWorld; }
     RetailDeviceTimer &timer() { return deviceTimer; }
+    // OG-358: irr::os::Timer (RetailVirtualTimer): appRun 0x2d26cc ticks it before Application::Update, and
+    // CCustomSceneManager::update 0x2d7179 reads getTime 0x1e088c.
+    RetailVirtualTimer &virtualTimer() { return virtualClock; }
     RetailColladaSceneFactory &gameFactory() { return *cGameFactory; }
     RetailColladaSceneFactory &carFactory() { return *cCarFactory; }
     RetailVehicleSceneBindings &vehicleSceneBindings() { return *vehicleBindings; }
@@ -776,6 +783,9 @@ class RetailWorldSession {
     // ---- scene graph, pools, tables (WORLD_LOAD.md "Ownership" 1)
     RetailActorGraph actorGraph;
     RetailDeviceTimer deviceTimer{o.deviceClock};
+    // OG-358: irr::os::Timer's virtual timer over the device clock (CIrrDeviceStub's initTimer at the device's
+    // creation; the native device clock starts with the session, so its init is the session's).
+    RetailVirtualTimer virtualClock{deviceTimer};
     std::unique_ptr<RetailScenePoolManager> scenePools;
     RetailLevelObjectTables levelTables;
     // ---- the anim_ingame catalogue (2): outlives every Character and binding

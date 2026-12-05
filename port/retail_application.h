@@ -195,8 +195,11 @@ class RetailApplication {
     // GSLoading::m_background 0x4b6ee8 and its GSLoading::draw 0x2e2d45 paint (RetailWorldSessionOwners::loadingScreen).
     RetailApplicationLoadingScreen &loadingScreen() { return loadingScreenObject; }
     // Application +0x68 (Application() 0x2d522a stores 0; SetDrawAll 0x2d3c95 writes it).
+    // OG-358: the one owner of the byte; the GS* menus write it here and a world session's host (load step 13)
+    // through drawAllWord() (RetailWorldSessionOwners::applicationDrawAll).
     bool drawAll() const { return drawAllFlag; }
     void setDrawAll(bool value) { drawAllFlag = value; }
+    bool *drawAllWord() { return &drawAllFlag; }
     // iAdditionMenuDepth .bss 0x4b67ac / GSInGameMenu::s_skipFadeIn .bss 0x4b6e68.
     RetailGSMenuStatics &menuStatics() { return gsMenuStatics; }
     // pushState<GS*Menu> on stateMachine(), bound to gsMenus().

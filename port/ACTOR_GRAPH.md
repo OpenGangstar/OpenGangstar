@@ -74,6 +74,10 @@ The original Application::_Draw0x2d4fe1 dispatches manager update at0x2d5054
 with sentinel -123456 and false. update0x219b09 rebuilds dirty collections before
 the false-pass global OnAnimate. This API takes the time after that caller
 conversion; it does not schedule another actor sampler.
+OG-358: the game's manager is a CCustomSceneManager, whose vt+0xc8 (the call at
+0x2d5054) is CCustomSceneManager::update 0x2d7179, not 0x219b09: it runs the
+root OnAnimate without the collection rebuild. `animateRoot` is that walk
+(SCENE_MANAGER.md "update"); lateFrame keeps the base's order.
 The caller's float timer/sentinel conversion and the separate OnUpdateTime true
 pass are not substituted. The existing manually sampled bound pose is not added
 to ordinary animator dispatch merely to update global shadow caches.
