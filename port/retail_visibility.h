@@ -179,6 +179,12 @@ inline constexpr std::uint32_t retailVisibilitySkinType = 0x73656164;     // 'da
 inline constexpr std::uint32_t retailVisibilityLodType = 0x6e646f6c;      // 'lodn'
 inline constexpr std::uint32_t retailVisibilitySkyBoxType = 0x5f796b73;   // 'sky_'
 inline constexpr std::uint32_t retailVisibilityUnknownType = 0x6e6b6e75;  // 'unkn'
+// RetailVisibilityWorld::graph's other node tags (the city graph's node classes).
+inline constexpr std::uint32_t retailVisibilityRootType = 0x72656164;      // 'daer' collada::CRootSceneNode
+inline constexpr std::uint32_t retailVisibilityContainerType = 0x6e656164; // 'daen' collada::CSceneNode
+inline constexpr std::uint32_t retailVisibilityLightType = 0x7468676c;     // 'lght' collada::CLightSceneNode
+inline constexpr std::uint32_t retailVisibilityEmptyType = 0x79746d65;     // 'emty' CEmptySceneNode (city)
+inline constexpr std::uint32_t retailVisibilityBillboardType = 0x6c6c6962; // native tag: CustomBillboardSceneNode
 
 // Renderable list entry. A null entry is retained: the original pushes
 // (sunGlow ? sunGlow+4 : NULL) unconditionally.

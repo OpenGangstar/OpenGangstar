@@ -649,11 +649,11 @@ std::optional<std::string> retailVisibilityProperty(const std::string& text, con
 
 namespace {
 
-constexpr std::uint32_t rootType = 0x72656164;      // 'daer' CRootSceneNode
-constexpr std::uint32_t containerType = 0x6e656164; // 'daen' CSceneNode (colladaSceneNode)
-constexpr std::uint32_t lightType = 0x7468676c;     // 'lght'
-constexpr std::uint32_t emptyType = 0x79746d65;     // 'emty' CEmptySceneNode (city)
-constexpr std::uint32_t billboardType = 0x6c6c6962; // native tag: CGameFactory CustomBillboardSceneNode
+constexpr std::uint32_t rootType = retailVisibilityRootType;           // 'daer' CRootSceneNode
+constexpr std::uint32_t containerType = retailVisibilityContainerType; // 'daen' CSceneNode (colladaSceneNode)
+constexpr std::uint32_t lightType = retailVisibilityLightType;         // 'lght'
+constexpr std::uint32_t emptyType = retailVisibilityEmptyType;         // 'emty' CEmptySceneNode (city)
+constexpr std::uint32_t billboardType = retailVisibilityBillboardType; // native tag: CGameFactory CustomBillboardSceneNode
 
 
 class CityGraph {

@@ -460,6 +460,31 @@ void synthetic() {
                 b.rootChildren().size() == 1 && b.rootChildren()[0].first == RetailSessionRootChild::skyBox,
             "attachSkyBox: root addChild, setRotation(-pi/2, 0, 0)");
     require(!rejection([&] { b.attachSkyBox(sky); }).empty(), "A second sky box is refused");
+    {
+        // OG-387 (review): CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 (vtable 0x4aa988 vt+0x10) on its own
+        // boundary (its entry stays listed: no drawAll follows here): registerNodeForRendering(this, NULL, NULL,
+        // ESNRP_SKY_BOX) (0x2f84ba), pass 2's +0x19c push (0x2197bc, no isCulled); render 0x2f9591 is the stop.
+        MemoryFiles skyFiles;
+        Owners sw(skyFiles);
+        RetailWorldSessionBoundary sb(sw.owners());
+        RetailSkyTextureState skyBoxState;
+        RetailSkyBox skyBox(1, skyBoxState, 2, RetailBillboardPoint{4, 5, 6});
+        sb.attachSkyBox(skyBox);
+        RetailSceneRootChild *skyChild = nullptr;
+        for (auto *entry : sw.graph.root().children())
+            if (!skyChild && entry->rootChild())
+                skyChild = entry->rootChild();
+        require(skyChild && sb.rootChildren().size() == 1, "OG-387: the sky box is the rig's one root child");
+        skyChild->onRegisterSceneNode();
+        const auto &manager = sb.sceneManager();
+        require(manager.skyBoxList().size() == 1 && manager.skyBoxList()[0].node == &sb.skyBoxRenderNode() &&
+                    !manager.skyBoxList()[0].data && manager.solidList().empty() && manager.transparentList().empty() &&
+                    manager.cameraList().empty(),
+                "OG-387: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 registers (this, NULL, NULL, 2)");
+        require(rejection([&] { sb.skyBoxRenderNode().render(nullptr); }).find("CustomSkyBoxSceneNode::render 0x2f9591") !=
+                    std::string::npos,
+                "OG-387: the sky box's render 0x2f9591 is the stop");
+    }
     // Step 8.
     const auto glow = retailCreateSunGlow(3, b.sunPosition());
     require(!rejection([&] { b.attachSunGlow(glow); }).empty(), "Sun glow statements need addBillboardSceneNode");

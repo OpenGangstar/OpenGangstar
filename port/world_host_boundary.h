@@ -85,6 +85,7 @@
 
 class FileSystemBase;
 class RetailPlayerObject;
+class RetailWorldVisibilityHost;
 
 // ---------------------------------------------------------------- the video driver's textures
 // CTextureManager (CNullDriver +8). getTexture(name) 0x2b8665: fileSystem->getAbsolutePath(name)
@@ -309,6 +310,13 @@ struct RetailWorldSessionBoundaryOwners {
     std::function<bool(std::uint32_t)> driverOption;
     // irr::os::Timer::TickCount 0x4b6154 (the device's RetailVirtualTimer::tickCount).
     std::function<std::uint32_t()> tickCount;
+    // ---- OG-387: CCustomSceneManager +0x3ac (getRenderableNodeList 0x2d6de9) after load step 4's clear
+    // GS3DStuff::updateVisibility 0x2dd7e1's renderable list (RetailVisibilityPass::frame().renderables: the pass
+    // stores used = 0 at 0x2dd818, then AddRenderables 0x2dc20d pushes); NULL before load step 6's pass exists (the
+    // list is then the empty one load step 4 left).
+    std::function<const std::vector<RetailVisibilityEntry> *()> renderableNodes;
+    // The K23 host that numbered those entries (its NodeClass / actorNode / trailNode resolve an identity).
+    std::function<const RetailWorldVisibilityHost *()> visibilityNodes;
 };
 
 class RetailWorldSessionBoundary final : public RetailSessionBoundary {
@@ -440,6 +448,31 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     RetailSceneRenderNode &batchGridRenderNode();
     // The batch draws recorded since the last take (driver().batchDraws).
     std::vector<RetailVideoDriverBatchDraw> takeBatchDraws();
+    // OG-387: GS3DStuff::load step 4 after compileBatch: toggleCullBatch 0x2dfe0a (+0x3e9 ^= 1; nothing reads the byte)
+    // and getRenderableNodeList()->used = 0 (0x2dfe10..0x2dfe18): the collectAllNodes snapshot (+0x3ac) the compile
+    // drawAll walked is emptied. From then on +0x3ac is GS3DStuff::updateVisibility's renderable list (the owners'
+    // renderableNodes), the only list CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 walks: neither the manager nor
+    // GS3DStuff collects again (collectAllNodes() has no caller after 0x2dfdf4 on the game's manager).
+    void clearRenderableList();
+    bool renderableListCleared() const { return renderableCleared; }
+    bool cullBatchToggled() const { return cullBatch; } // +0x3e9 (the CCustomSceneManager ctor's 0, toggled once)
+    // OG-387: one registerNodeForRendering 0x2d7b99 call made inside CCustomSceneManager::OnRegisterSceneNode 0x2d7a59
+    // (the batch grid, then each renderable entry's vt+0x10), in call order: the registering node, its identity (the
+    // renderable entry's K23 identity; 0 for the grid and the bullet manager), pass, data, the SMaterial (a copy;
+    // unset for NULL) and the result (1 listed, 0 rejected).
+    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox };
+    struct Registration {
+        RenderNode node = RenderNode::batchGrid;
+        std::uint32_t identity = 0;
+        std::int32_t pass = 0;
+        std::uintptr_t data = 0;
+        std::optional<RetailBatchMaterial> material;
+        std::uint32_t accepted = 0;
+    };
+    // The last registerSceneNodes' registrations (cleared when it starts).
+    const std::vector<Registration> &registrations() const { return registered; }
+    // OG-387: the step-7 CustomSkyBoxSceneNode as the scene manager's ESNRP_SKY_BOX node (render 0x2f9591).
+    RetailSceneRenderNode &skyBoxRenderNode();
 
     // ---- state views (OG-151's renderer)
     struct SkyBoxNode {
@@ -536,4 +569,18 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::optional<RetailVisibilityFrustum> cameraFrustum; // the camera's ViewArea (cameraViewFrustum)
     std::optional<BatchGridNode> gridNode;                 // CCustomSceneManager +0x3d8 (OG-381)
     std::unique_ptr<BatchGridSceneNode> gridRender;
+    // ---- OG-387
+    struct SkyBoxRenderNode;
+    // One renderable entry's vt+0x10 (CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a), entry `i` of `count`.
+    void registerRenderable(const RetailVisibilityEntry &entry, std::size_t i, std::size_t count);
+    // CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 (`identity`: its renderable entry's).
+    void skyBoxOnRegisterSceneNode(std::uint32_t identity);
+    // registerNodeForRendering 0x2d7b99 on the session's manager, recorded in `registered`.
+    std::uint32_t registerNode(RenderNode kind, std::uint32_t identity, RetailSceneRenderNode &node,
+                               RetailBatchMaterial *material, void *data, std::int32_t pass);
+    bool renderableCleared = false; // getRenderableNodeList()->used = 0 ran (load step 4, 0x2dfe18)
+    bool cullBatch = false;         // +0x3e9 (toggleCullBatch 0x2d6dc9)
+    bool registering = false;       // inside registerSceneNodes (the registrations it records)
+    std::vector<Registration> registered;
+    std::unique_ptr<SkyBoxRenderNode> skyRender;
 };

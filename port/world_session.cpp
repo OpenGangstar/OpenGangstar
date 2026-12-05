@@ -492,6 +492,9 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // setAutomaticCulling(2). Its root addChild precedes the compile's CleanParents in the original; the city
         // node's removal above does not move it in the root's list.
         s.boundaryHost->attachBatchGrid(*s.grid);
+        // OG-387: toggleCullBatch 0x2dfe0a, then getRenderableNodeList()->used = 0 (0x2dfe18): the collectAllNodes
+        // snapshot is emptied; +0x3ac is updateVisibility's list from then on.
+        s.boundaryHost->clearRenderableList();
         s.tree = std::make_unique<RetailVisibilityOctTree>(s.visibility->roots.roots, 20);
         // OG-279: the CollisionBodyDefs step 3's CreateStaticBodies 0x2ddf79 calls built (AddXRef).
         s.collisionBodiesPart = std::make_unique<RetailGs3dCollisionBodies>(
@@ -1574,7 +1577,11 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         [this](std::uint32_t option, bool value) { o.driverOptions.setNullDriverOption(option, value); }, o.windowWidth,
         o.mission.screenDimensions, &o.materialRenderers,
         [this](std::uint32_t option) { return o.driverOptions.getOption(option); },
-        [this] { return virtualTimer().tickCount(); }});
+        [this] { return virtualTimer().tickCount(); },
+        // OG-387: CCustomSceneManager +0x3ac after load step 4's clear: GS3DStuff::updateVisibility's renderable list
+        // (the step-6 pass's), numbered by the K23 visibility host.
+        [this]() -> const std::vector<RetailVisibilityEntry> * { return pass ? &pass->frame().renderables : nullptr; },
+        [this]() -> const RetailWorldVisibilityHost * { return visibilityHostPart.get(); }});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, *controlHostPart, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer,

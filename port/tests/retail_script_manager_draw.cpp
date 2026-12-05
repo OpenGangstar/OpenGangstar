@@ -640,7 +640,7 @@ void retail(const std::filesystem::path &directory) {
             // Application::_Draw after the update (tests/world_session.cpp): CCustomSceneManager::update's root walk
             // (the camera's +0x24), then with +0x68 set (load step 13) drawAll 0x2d87a9, whose active camera stores
             // the ViewArea GS3DStuff::updateVisibility reads (OG-369 / OG-377). The drawAll registers the batch grid
-            // (OG-381) and stops at the collectAllNodes snapshot's city node, after that store.
+            // (OG-381); OG-387: load step 4 emptied +0x3ac and no updateVisibility has run, so it completes.
             if (!now) {
                 session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
                 if (app->drawAll) {
@@ -650,8 +650,12 @@ void retail(const std::filesystem::path &directory) {
                     } catch (const std::logic_error &e) {
                         drawStop = e.what();
                     }
-                    require(drawStop.find("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the city parts' collected nodes") != std::string::npos,
-                            "OG-381: the session's drawAll stops at the city node: " + drawStop);
+                    // After the switch, the first GS3DStuff::update's updateVisibility filled +0x3ac: the walk stops at
+                    // its first actor scene node.
+                    require(switchedAt < 0 ? drawStop.empty() : drawStop.find("RetailActorSceneDraw") != std::string::npos,
+                            "OG-387: the session's load drawAll completes; after the switch it stops at an actor node: " +
+                                drawStop);
+                    (void)session->boundary().takeBatchDraws();
                 }
             }
             app->clock.now += 33;

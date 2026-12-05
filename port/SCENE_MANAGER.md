@@ -315,12 +315,40 @@ CustomBillboardSceneNode before load step 5 would construct the CameraManager in
 
 Load step 4 runs CSceneManager::collectAllNodes() 0x2dfdf4 over the list (`buildCityRoot`: the lights first, then
 OG-373: BuildRootNodes' billboard roots, then setBatchRoot 0x2dfde4, then the collect). The game's manager never collects again (its update 0x2d7179 and
-OnRegisterSceneNode 0x2d7a59 do not call it), so the +0x3ac list is that snapshot. `registerSceneNodes` (drawAll's
-vt+0x188) runs CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over it: OG-381: the batch grid node (+0x3d8,
-compileBatch's) registers (below), then setVisible(true), then each listed entry's own OnRegisterSceneNode in order,
-then setVisible(true) again. The first listed entry is the step-3 city node: it **throws** (the city parts' collected
-nodes are not live scene nodes natively), so the lights and the later entries are not reached. An actor node
-**throws** (RetailActorSceneDraw registers actor nodes into its own lists).
+OnRegisterSceneNode 0x2d7a59 do not call it). OG-387: the snapshot does not survive the step. After the collect,
+step 4 runs enableCulling, compileBatch 0x2dfe04 (which frees the 969 collected city nodes, OG-144; collectAllNodes
+0x219535 pushes raw pointers without grab), toggleCullBatch 0x2dfe0a (+0x3e9 ^= 1), then getRenderableNodeList
+0x2d6de8 (this + 0x3ac) and sets its used count to 0 (0x2dfe18). From then on GS3DStuff::updateVisibility 0x2dd7e0
+clears +0x3ac (0x2dd818) and refills it each pass through AddRenderables 0x2dc20c: natively
+`RetailVisibilityPass::frame().renderables`. The city node's subtree is never registered after the load.
+`RetailWorldSessionBoundary::clearRenderableList` (world_session's load step 4, after attachBatchGrid) is that
+toggle and clear; the boundary owners lend `renderableNodes` (the pass's list) and `visibilityNodes` (the visibility
+host, which classifies each entry: `RetailWorldVisibilityHost::nodeClass`).
+
+`registerSceneNodes` (drawAll's vt+0x188) runs CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: OG-381: the batch
+grid node (+0x3d8, compileBatch's) registers (below), then setVisible(!compiling), then each +0x3ac entry's own
+OnRegisterSceneNode (vt+0x10) in order, the count re-read each iteration, then setVisible(true). Every registration
+goes through `registerNode` (registerNodeForRendering 0x2d7b99) and is recorded in `registrations()` (node,
+identity, pass, data, material, accepted) for the drawAll in progress. Per entry (the list's push order: visible
+billboard subtrees, explosion / bloodSplash, objects, sunGlow, skyBox, bulletManager, player nodes, the lock
+billboard, impacts, then the lights):
+* a city root ('daer'), billboard root, container ('daen') and CEmptySceneNode ('emty'): CRootSceneNode::
+  OnRegisterSceneNode 0x29c495 returns (+0x1d8 is 1 on every city root); collada::CSceneNode's and CEmptySceneNode's
+  vt+0x10 is ISceneNode's 0x272871 (no child recursion);
+* a city mesh ('daem'): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 **throws** (CMaterial::get, the
+  mesh's vt+0x2c pass query and the +0x174 pass bytes have no owner); skin, LOD and light entries **throw**;
+* the lights (the pass's last `city->lightCount()` entries): CLightSceneNode::OnRegisterSceneNode 0x259335
+  **throws** (doLightRecalc 0x259150 and the +0x174 light list have no owner);
+* the sky box: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 registers (this, NULL, NULL, 2) when visible; its
+  render 0x2f9591 **throws** (no driver records);
+* the sun glow: hidden, CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 returns (0x2521fe); visible, it **throws** (no RetailBatchMaterial for the glow's
+  SMaterial, no getTransformedBoundingBox 0x272b05);
+* the bullet manager: BulletTraceManager's (below); a hidden trail returns (0x259c31), a visible one **throws**;
+* an actor node **throws** (RetailActorSceneDraw registers actor nodes into its own lists).
+
+Stale entries: a drawAll that stops inside the walk leaves the entries registered before the stop in the scene
+manager's lists until a drawAll completes. The load's drawAlls now complete (+0x3ac is empty until the first
+GS3DStuff::update), so none are left at the switch; the stopped post-switch draws keep theirs.
 
 OG-381, the batch grid node. Load step 4's compileBatch 0x2d94c5 adds a CBatchGridSceneNode to the root (addChild
 0x2d957e, after the billboard roots and after the collectAllNodes snapshot, which does not list it), then
@@ -336,7 +364,7 @@ Pass 3 asks the driver's material renderers: the boundary's scene manager is bui
 `materialRenderers` registry. The node's render (IBatchSceneNode::render 0x2b7975) records setTransform(WORLD,
 +0x24), getOption(0x80), setOption(0x80, false) (the flush), one `RetailVideoDriverBatchDraw` per drawn batch
 (setMaterial + drawMeshBuffer) and setOption(0x80, true) in `RetailVideoDriverState`; `takeBatchDraws()` hands
-them over. No drawAll reaches it yet (the city-node stop is first).
+them over. OG-387: the load's drawAlls (updates 31 to 33) reach it; the first records 6 batch draws.
 
 The driver's dynamic CBatchBuffer (+0x4d8) has one owner, `RetailVideoDriverState::dynamicBatch`.
 CCommonGLDriver::flush 0x2c5fa1 runs from setDepthRange 0x2c50d9 and from setOption(0x80, false). It counts each
@@ -351,7 +379,8 @@ LastVirtualTime and real-clock wraps. `tests/world_session.cpp` drives the produ
 retail load: OG-373: every update's root walk completes (34 updates to the GS3DStuff switch, then one after the first
 GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which stores the camera's ViewArea, (OG-381)
 registers the batch grid (the first drawAll's selection is `RetailBatchGrid::frame`'s at that TickCount, one solid
-grid entry) and stops at the city node; the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
+grid entry) and, OG-387, completes over the empty +0x3ac; after the first GS3DStuff::update the list holds 18 entries
+(13 actor, the bullet manager, 2 lights, the sky box, the sun glow) and the drawAll stops at entry 0; the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
 moved it (no billboard root shown), and the row-16 pass after it shows billboard roots the next scene update walks. It also checks the boundary's root children after
 step 7 (city node, the step-4 lights, the 801 billboard roots, OG-381: the grid node, the camera, the sky box).
 `og366_root_children.py` (port/build/reviews/OG-366) runs the original addChild / removeChild / remove /
@@ -363,17 +392,19 @@ OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode ove
 On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above), then (OG-377) the scene
 manager's drawAll on the session's `RetailSceneManager` when Application +0x68 is set, then the StateMachine draw
 (OG-284b). drawAll runs setDepthRange, setOption, the camera's registration and (OG-381) the batch grid's
-registration (above), then stops at the collectAllNodes snapshot's city node: the `--retail-session` smoke's draw
-stop is at update 31 (the first draw after load step 13's SetDrawAll), `CCustomSceneManager::OnRegisterSceneNode
-0x2d7a59 over the city parts' collected nodes (GS3DStuff::loadCityPart 0x2df1f5; CColladaMeshSceneNode::
-OnRegisterSceneNode 0x2a2a09, collada::CParticleSystemSceneNode 0x2a6261, CustomBillboardSceneNode)`. Blockers:
+registration (above), then (OG-387) walks +0x3ac. The load's draws (updates 31 to 33) complete: grid only, one
+solid entry, its render's batch draws. The `--retail-session` smoke's draw stop is at update 36 (the second draw after
+the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac): `OnRegisterSceneNode (vt+0x10,
+CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) of an actor scene node ('daem' collectible_glow-mesh, renderable
+entry 0 of 18; CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, collada::CParticleSystemSceneNode
+0x2a6261): RetailActorSceneDraw registers actor nodes into its own lists, not onto the session's
+RetailSceneManager.` Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the city node above (update 31).
-* CCustomSceneManager::OnRegisterSceneNode walks the step-4 collectAllNodes snapshot of the one list; it stops at the
-  city node (its first entry) and at actor entries (above). The lights (0x259335), billboard roots, sky box
-  (0x2f8495), sun glow (0x2521f1), trails (0x259c31) and actor nodes come after it.
-* The batch grid's render (IBatchSceneNode::render 0x2b7975) is ported into driver records but not reached (the
-  solid pass follows the registrations).
+  update's root walk completes on each (OG-373, above). Its draw stop is the actor node above (update 36).
+* The 13 actor entries come first in the list; the sun glow (0x2521f1), the sky box (0x2f8495, ported), the bullet
+  manager and the lights (0x259335) follow them.
+* The batch grid's render (IBatchSceneNode::render 0x2b7975) runs into driver records in the load's draws; no Vulkan
+  consumer reads them.
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.
 

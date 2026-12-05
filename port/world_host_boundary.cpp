@@ -6,6 +6,7 @@
 #include "retail_player_object.h"
 #include "retail_visibility.h"
 #include "retail_billboard.h"
+#include "world_host_visibility.h"
 
 #include <cstring>
 #include <functional>
@@ -198,7 +199,7 @@ struct RetailWorldSessionBoundary::BulletSceneNode final : RetailBulletTraceScen
     void registerNodeForRendering(const void *material, const void *data, std::int32_t pass) override {
         if (material)
             throw std::logic_error("BulletTraceManager::OnRegisterSceneNode 0x2f035d passes a NULL material.");
-        b.scene.registerNodeForRendering(*this, nullptr, const_cast<void *>(data), pass);
+        b.registerNode(RenderNode::bulletManager, 0, *this, nullptr, const_cast<void *>(data), pass);
     }
     // getAbsoluteTransformation (+0x24) row 3: the ISceneNode ctor's updateAbsolutePosition (0x274376, no
     // parent) over BulletTraceManager()'s position (0, 0, 0) (0x2f0fc4, literal 0x2f11a4). OnAnimate 0x2f064d
@@ -346,8 +347,27 @@ struct RetailWorldSessionBoundary::BatchGridSceneNode final : RetailSceneRenderN
         return b.o.tickCount();
     }
     void registerNodeForRendering(RetailBatchMaterial *material, std::uint32_t data, std::int32_t pass) override {
-        b.scene.registerNodeForRendering(*this, material, reinterpret_cast<void *>(static_cast<std::uintptr_t>(data)),
-                                         pass);
+        b.registerNode(RenderNode::batchGrid, 0, *this, material,
+                       reinterpret_cast<void *>(static_cast<std::uintptr_t>(data)), pass);
+    }
+};
+
+// OG-387: load step 7's CustomSkyBoxSceneNode (vtable 0x4aa988) as the scene manager's ESNRP_SKY_BOX node. Pass 2
+// (0x2197bc) calls neither isCulled nor the transparent entry's getters, and drawAll's sky pass only renders it.
+struct RetailWorldSessionBoundary::SkyBoxRenderNode final : RetailSceneRenderNode {
+    [[noreturn]] static void notCalled(const char *what) {
+        throw std::logic_error(std::string(what) + " of the sky box: it registers only ESNRP_SKY_BOX "
+                                                   "(CSceneManager::registerNodeForRendering 0x2197bc), which reads none.");
+    }
+    std::int32_t automaticCulling() override { notCalled("isCulled 0x219d2d"); }
+    RetailBatchVector absoluteTranslation() override { notCalled("STransparentNodeEntry 0x217331"); }
+    float cameraOffset() override { notCalled("getCameraOffset"); }
+    std::int32_t renderingLayer() override { notCalled("getRenderingLayer"); }
+    std::int32_t renderVertexCount(void *) override { notCalled("SDefaultNodeEntry::operator< 0x29f205"); }
+    [[noreturn]] void render(void *) override {
+        throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591 (CCustomSceneManager::drawAll 0x2d8b7e, the "
+                               "ESNRP_SKY_BOX pass): the sky box's draw has no native driver records (no Vulkan "
+                               "consumer, OG-286 / OG-290).");
     }
 };
 
@@ -539,8 +559,8 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
             b.cameraOnRegisterSceneNode();
             return;
         case RetailSessionRootChild::skyBox:
-            throw std::logic_error("CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495: the sky box's pass-2 "
-                                   "registration has no native RetailSceneRenderNode.");
+            b.skyBoxOnRegisterSceneNode(0); // OG-387: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495
+            return;
         case RetailSessionRootChild::sunGlowBillboard:
             throw std::logic_error("irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow "
                                    "billboard: no native RetailSceneRenderNode.");
@@ -607,7 +627,7 @@ RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionB
     : o(owners), scene(owners.materialRenderers), bulletHost(std::make_unique<BulletHost>(*this)),
       bulletNode(std::make_unique<BulletSceneNode>(*this)), camera(std::make_unique<ActiveCamera>(*this)),
       drawAllHost(std::make_unique<SceneDrawAllHost>(*this)), cameraRender(std::make_unique<CameraRenderNode>(*this)),
-      gridRender(std::make_unique<BatchGridSceneNode>(*this)) {
+      gridRender(std::make_unique<BatchGridSceneNode>(*this)), skyRender(std::make_unique<SkyBoxRenderNode>()) {
     // OG-381: the scene manager's video driver (getVideoDriver vt+0x1c) is the application's; the owners lend its
     // material renderers (getMaterialRenderer vt+0x154) to the manager's pass-3 registrations.
     // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
@@ -738,25 +758,178 @@ void RetailWorldSessionBoundary::registerSceneNodes() {
     // not compiling (+0x3ea; compileBatch is RetailBatchGrid's ctor, never under a drawAll here): its vt+0x10
     // (0x2d7ab6), then setVisible(!isCompiling) (vt+0x50, 0x2d7ad6: true); then every node of the collectAllNodes list
     // (+0x3ac, read by index against its count each iteration), vt+0x10; then, the node still set and not compiling,
-    // setVisible(true) (0x2d7aaa). The list is the last collectAllNodes snapshot (load step 4's, taken before
-    // compileBatch: it does not list the grid node): the game's manager never recollects it (its update 0x2d7179
-    // does not).
+    // setVisible(true) (0x2d7aaa). Until load step 4's clear (clearRenderableList) the list is the collectAllNodes
+    // snapshot (taken before compileBatch: it does not list the grid node), which only the compile drawAll walks in the
+    // original (RetailBatchGrid's); OG-387: from the clear on it is GS3DStuff::updateVisibility's renderable list.
+    registered.clear();
+    registering = true;
+    struct Done {
+        bool &flag;
+        ~Done() { flag = false; }
+    } done{registering};
     if (gridNode) {
         batchGridOnRegisterSceneNode();
         gridNode->visible = true; // ISceneNode::setVisible 0x27305d: the node has no children to notify
     }
-    const auto &nodes = o.graph.collectedNodes();
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-        auto *child = nodes[i]->rootChild();
-        if (!child)
-            throw std::logic_error("OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) "
-                                   "of an actor scene node (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, "
-                                   "collada::CParticleSystemSceneNode 0x2a6261): RetailActorSceneDraw registers actor "
-                                   "nodes into its own lists, not onto the session's RetailSceneManager.");
-        child->onRegisterSceneNode();
+    if (!renderableCleared) {
+        const auto &nodes = o.graph.collectedNodes();
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            auto *child = nodes[i]->rootChild();
+            if (!child)
+                throw std::logic_error("OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) "
+                                       "of an actor scene node (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, "
+                                       "collada::CParticleSystemSceneNode 0x2a6261): RetailActorSceneDraw registers actor "
+                                       "nodes into its own lists, not onto the session's RetailSceneManager.");
+            child->onRegisterSceneNode();
+        }
+    } else {
+        // OG-387: +0x3ac is updateVisibility's list: empty until load step 6's pass first runs (GS3DStuff::update),
+        // then that pass's entries in push order. The loop rereads the count each iteration; no registration here
+        // changes the list.
+        if (!o.renderableNodes)
+            throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: no GS3DStuff::updateVisibility "
+                                   "renderable list (+0x3ac) was lent to the session boundary.");
+        if (const auto *list = o.renderableNodes())
+            for (std::size_t i = 0; i < list->size(); ++i)
+                registerRenderable((*list)[i], i, list->size());
     }
     if (gridNode)
         gridNode->visible = true; // 0x2d7aaa setVisible(true)
+}
+
+void RetailWorldSessionBoundary::clearRenderableList() {
+    if (!gridNode)
+        throw std::logic_error("GS3DStuff::load 0x2dfe0a toggleCullBatch / 0x2dfe18 renderable clear before "
+                               "compileBatch 0x2d94c5.");
+    if (renderableCleared)
+        throw std::logic_error("GS3DStuff::load step 4's renderable clear ran twice.");
+    cullBatch = !cullBatch; // toggleCullBatch 0x2d6dc9: +0x3e9 ^= 1
+    renderableCleared = true; // getRenderableNodeList 0x2d6de9 ->used (+8) = 0
+}
+
+RetailSceneRenderNode &RetailWorldSessionBoundary::skyBoxRenderNode() { return *skyRender; }
+
+std::uint32_t RetailWorldSessionBoundary::registerNode(RenderNode kind, std::uint32_t identity,
+                                                       RetailSceneRenderNode &node, RetailBatchMaterial *material,
+                                                       void *data, std::int32_t pass) {
+    // The node's SceneManager (+0x118) vt+0xbc: CCustomSceneManager::registerNodeForRendering 0x2d7b99 (not compiling:
+    // CSceneManager::registerNodeForRendering 0x2196fd).
+    const auto accepted = scene.registerNodeForRendering(node, material, data, pass);
+    if (registering) {
+        Registration record;
+        record.node = kind;
+        record.identity = identity;
+        record.pass = pass;
+        record.data = reinterpret_cast<std::uintptr_t>(data);
+        if (material)
+            record.material = *material;
+        record.accepted = accepted;
+        registered.push_back(std::move(record));
+    }
+    return accepted;
+}
+
+void RetailWorldSessionBoundary::skyBoxOnRegisterSceneNode(std::uint32_t identity) {
+    // CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495: +0x12c (nothing hides the step-7 sky box) ->
+    // registerNodeForRendering(this, NULL, NULL, ESNRP_SKY_BOX) (vt+0xbc, 0x2f84ba); then ISceneNode::
+    // OnRegisterSceneNode 0x272871 (`bx lr`).
+    if (!sky)
+        throw std::logic_error("CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 before load step 7's sky box.");
+    registerNode(RenderNode::skyBox, identity, *skyRender, nullptr, nullptr, 2);
+}
+
+void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry &entry, std::size_t i,
+                                                    std::size_t count) {
+    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a84..0x2d7a8a: list[i]->vt+0x10.
+    if (!entry)
+        throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a through renderable entry " +
+                               std::to_string(i) + ", a NULL node (updateVisibility pushes s_sunGlow ? s_sunGlow + 4 "
+                               ": NULL): the original calls through it.");
+    const auto id = *entry;
+    // updateVisibility pushes GS3DStuff::lightsNodes last (after the impacts; RetailVisibilityPass::update), as-is:
+    // the last lightCount() entries are the step-4 lights (their identities are RetailVisibilityWorld::lights', not
+    // graph indices).
+    const std::size_t lights = city ? city->lightCount() : 0;
+    if (i + lights >= count)
+        throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 (collada::CLightSceneNode "
+                               "vtable 0x49c0b0 vt+0x10) on load step 4's city light " +
+                               std::to_string(i + lights - count) +
+                               " (renderable entry " + std::to_string(i) + "): doLightRecalc 0x259150 and its "
+                               "ESNRP_LIGHT registration (the +0x174 SDistanceNodeEntry 0x2173d1 list, which drawAll "
+                               "never clears) have no native light owner.");
+    const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;
+    if (!nodes)
+        throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: no K23 visibility host resolves "
+                               "the renderable entries' identities.");
+    using NodeClass = RetailWorldVisibilityHost::NodeClass;
+    switch (nodes->nodeClass(id)) {
+    case NodeClass::city: {
+        const auto type = nodes->type(id);
+        // collada::CRootSceneNode::OnRegisterSceneNode 0x29c495 (also CustomBillboardSceneNode's, vtable 0x4aa228):
+        // +0x1d8 is 1 on every city root (the ctor's, 0x29d1ba; nothing clears it), so it runs ISceneNode::
+        // OnRegisterSceneNode 0x272871 (`bx lr`) alone. collada::CSceneNode (vtable 0x4a06a8) and CEmptySceneNode
+        // (vtable 0x48aa80, vt+0x10 at 0x48aaac) keep 0x272871.
+        if (type == retailVisibilityRootType || type == retailVisibilityBillboardType ||
+            type == retailVisibilityContainerType || type == retailVisibilityEmptyType)
+            return;
+        if (type == retailVisibilityMeshType)
+            throw std::logic_error("irr::scene::CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on billboard mesh "
+                                   "node " + std::to_string(id) + " (renderable entry " + std::to_string(i) +
+                                   "): its per-buffer registration (CMaterial::get 0x2a2625 SMaterials, the mesh's "
+                                   "vt+0x2c buffer kind, the +0x174 pass bytes) has no native RetailSceneRenderNode "
+                                   "on the session's scene manager.");
+        if (type == retailVisibilitySkinType)
+            throw std::logic_error("collada::CSkinnedMeshSceneNode OnRegisterSceneNode (vt+0x10) on city node " +
+                                   std::to_string(id) + ": no skinned city mesh is reconstructed.");
+        if (type == retailVisibilityLodType)
+            throw std::logic_error("LODSceneNode::OnRegisterSceneNode 0x2d2e95 on city node " + std::to_string(id) +
+                                   ": no LOD node stays in the retail city (AddXRef drops them).");
+        if (type == retailVisibilityLightType)
+            throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 on city light node " +
+                                   std::to_string(id) + " below a billboard root: no native light owner.");
+        throw std::logic_error("OnRegisterSceneNode (vt+0x10) of a city node of unknown class (getType " +
+                               std::to_string(type) + ").");
+    }
+    case NodeClass::bulletManager:
+        bulletManagerOnRegisterSceneNode(); // BulletTraceManager::OnRegisterSceneNode 0x2f035d
+        return;
+    case NodeClass::skyBox:
+        skyBoxOnRegisterSceneNode(id);
+        return;
+    case NodeClass::sunGlow:
+        // 0x2521f6..0x2521fe: +0x12c of the ISceneNode at +4 clear: ISceneNode::OnRegisterSceneNode 0x272871 alone.
+        if (!glow.glow)
+            throw std::logic_error("CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on a sun glow renderable entry "
+                                   "before load step 8's createSunGlow.");
+        if (!glow.glow->visible)
+            return;
+        throw std::logic_error("irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow "
+                               "billboard (renderable entry " + std::to_string(i) + "): its pass-3 registration "
+                               "(registerNodeForRendering(this, +0x168 SMaterial, 1, ESNRP_AUTOMATIC)) needs the glow's "
+                               "SMaterial as the scene manager's RetailBatchMaterial and its getTransformedBoundingBox "
+                               "0x272b05 for isCulled; neither is native.");
+    case NodeClass::trail: {
+        // irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31: 0x259c3c..0x259c46 return while +0x12c is clear.
+        const auto *trail = nodes->trailNode(id);
+        if (!trail->trail->visible())
+            return;
+        throw std::logic_error("irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31 on a visible Trail mesh "
+                               "node: its per-material registration has no native RetailSceneRenderNode.");
+    }
+    case NodeClass::actor: {
+        const auto *actor = nodes->actorNode(id);
+        std::string tag;
+        for (int k = 0; k < 4; ++k)
+            tag += static_cast<char>((actor->type() >> (8 * k)) & 0xffu);
+        throw std::logic_error("OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) of "
+                               "an actor scene node ('" + tag + "' " + actor->uid() + ", renderable entry " +
+                               std::to_string(i) + " of " + std::to_string(count) +
+                               "; CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, "
+                               "collada::CParticleSystemSceneNode 0x2a6261): RetailActorSceneDraw registers actor "
+                               "nodes into its own lists, not onto the session's RetailSceneManager.");
+    }
+    }
+    throw std::logic_error("Unknown RetailWorldVisibilityHost node class.");
 }
 
 void RetailWorldSessionBoundary::attachBatchGrid(RetailBatchGrid &grid) {

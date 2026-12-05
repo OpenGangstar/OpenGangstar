@@ -10013,8 +10013,8 @@
         "OG-381"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
-      "notes": "From OG-381 worker."
+      "status": "DONE",
+      "notes": "From OG-381 worker. Landed BATCH74: load step 4 empties the renderable list (toggleCullBatch, used=0 at 0x2dfe18); OnRegisterSceneNode 0x2d7a59 walks the per-pass renderables; sky box pass-2 registration ported; retail-session draw stop moves to update 36 (actor node). Review fixed emty (CEmptySceneNode returns) and hidden sun glow return."
     },
     {
       "id": "OG-388",
@@ -10036,6 +10036,18 @@
       "id": "OG-389",
       "status": "IN_PROGRESS",
       "description": "Decode the global actor animation library (anim_ingame.bdae) once per session and share it: today city_assets.cpp (~1981, ~3081, ~5818), RetailActorAnimationGlobals and retail_collada_animator.cpp (~308) each decode it (~1.5 MB each). Also readClip(const CityScene&) (city_assets.cpp ~1624) decodes the whole scene library per call. One immutable owner, original load order preserved (OG-386 review open items).",
+      "notes": ""
+    },
+    {
+      "id": "OG-390",
+      "status": "IN_PROGRESS",
+      "description": "Retail-session drawAll next stop after OG-387 (update 36): actor scene nodes in GS3DStuff's renderable list (+0x3ac, AddRenderables 0x2dc20c) must register onto the session's scene manager via their vt+0x10 OnRegisterSceneNode (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, collada::CParticleSystemSceneNode 0x2a6261) instead of RetailActorSceneDraw's private lists; decide the single owner. Add coverage for city roots returning and the light-index check (OG-387 review: mutations uncaught because the list starts with an actor).",
+      "notes": ""
+    },
+    {
+      "id": "OG-391",
+      "status": "AVAILABLE",
+      "description": "OnRegisterSceneNode for the remaining renderable classes OG-387 leaves strict: CLightSceneNode 0x259335 (doLightRecalc, +0x174 light list), the visible sun glow 0x2521f1 (SMaterial owner, getTransformedBoundingBox 0x272b05), and the sky box render 0x2f9591 through a Vulkan consumer. After OG-390.",
       "notes": ""
     }
   ],

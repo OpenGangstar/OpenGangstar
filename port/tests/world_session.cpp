@@ -1408,15 +1408,17 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     // (getViewFrustum 0x256369; before the first ISceneManager::drawAll 0x2d87a9 a strict stop, checked in the load
     // loop). One more Application::_Draw drawAll: its active camera registers first (0x2d8832). OG-381: then the
     // +0x3d8 batch grid's CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 registers its visible batches (pass 3)
-    // and the stop is the collectAllNodes snapshot's first entry, the city node.
+    // and (OG-387) the walk of the last updateVisibility's renderable list stops at its first actor scene node.
     // A stopped drawAll never reaches its list clears: the earlier draws' entries stay listed.
     const auto gridTick = session.virtualTimer().tickCount();
     const auto solidBefore = session.boundary().sceneManager().solidList().size();
     const auto transparentBefore = session.boundary().sceneManager().transparentList().size();
     const auto firstDraw =
         rejection([&] { session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost()); });
-    require(firstDraw.find("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the city parts' collected nodes") != std::string::npos,
-            "OG-381: the session's drawAll registers the batch grid and stops at the city node: " + firstDraw);
+    require(firstDraw.find("RetailActorSceneDraw") != std::string::npos &&
+                firstDraw.find("CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a") != std::string::npos,
+            "OG-381 / OG-387: the session's drawAll registers the batch grid and stops at the renderable list's first "
+            "actor scene node: " + firstDraw);
     {
         // OG-381: the grid registered against this draw's ViewArea: the opaque group as one solid (NULL, NULL) entry
         // when any opaque segment is visible, each visible transparent batch (buffer material, b + 1) by its
@@ -1920,14 +1922,18 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
         // OG-377 (review): Application::_Draw after the update, as retail() below composes it: the scene update, then
         // with +0x68 set drawAll 0x2d87a9, whose camera registration stores the ViewArea the first GS3DStuff::update's
         // updateVisibility reads (OG-369; without it that read is the SViewFrustum ctor 0x25662c strict stop). The
-        // drawAll registers the +0x3d8 batch grid, then stops at the city node (OG-381), after that store.
+        // drawAll registers the +0x3d8 batch grid; OG-387: +0x3ac is empty during the load, so it completes. After the
+        // switch GS3DStuff::update refills +0x3ac and the drawAll stops at its first actor node (retail() below).
         if (!switched) {
             session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
             if (app->drawAll) {
                 const auto drawStop =
                     rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
-                require(drawStop.find("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the city parts' collected nodes") != std::string::npos,
-                        "OG-372 / OG-381: the loaded-teardown session's drawAll stops at the city node: " + drawStop);
+                require(switchedAt >= 0 ? drawStop.find("RetailActorSceneDraw") != std::string::npos
+                                        : drawStop.empty(),
+                        "OG-372 / OG-387: the loaded-teardown session's load drawAll completes (after the switch, it "
+                        "stops at an actor node): " + drawStop);
+                (void)session->boundary().takeBatchDraws();
             }
         }
         app->clock.now += 33;
@@ -2056,8 +2062,9 @@ void retail(const std::filesystem::path &directory) {
     float sceneStopTime = -1.0f;
     std::string drawStop, preDrawRead;
     std::int32_t drawStopUpdate = -1, drawAlls = 0;
-    std::size_t firstGridSolids = 0, firstGridRegistrations = 0;
-    bool firstGridMatches = false;
+    std::size_t firstGridSolids = 0, firstGridRegistrations = 0, firstBatchDraws = 0;
+    std::int32_t firstDrawn = -1;
+    bool firstGridMatches = false, firstOnlyGrid = false, loadDrawsComplete = true;
     try {
         session->enterLoading();
         require(app->stateMachine.isDrawable() && session->loadingStateObject() && !session->gameState(),
@@ -2087,25 +2094,40 @@ void retail(const std::filesystem::path &directory) {
                 }
                 // OG-377: then, with Application +0x68 set (load step 13), the scene manager's drawAll 0x2d87a9. Its
                 // active camera registers first (the ViewArea the next GS3DStuff::updateVisibility reads, OG-369);
-                // the manager's OnRegisterSceneNode then registers the +0x3d8 batch grid and (OG-381) stops at the
-                // collectAllNodes snapshot's city node.
+                // the manager's OnRegisterSceneNode then registers the +0x3d8 batch grid and (OG-387) walks +0x3ac,
+                // which load step 4 emptied after the compile (no updateVisibility has run yet): the passes run and
+                // clear every list.
                 if (app->drawAll) {
                     // Before the first drawAll the ViewArea is the SViewFrustum ctor's (cameraPosition.Y never
                     // written): reading it is a strict stop.
                     if (drawStopUpdate < 0)
                         preDrawRead = rejection([&] { (void)session->visibilityBox(); });
-                    const auto solidBefore = session->boundary().sceneManager().solidList().size();
                     const auto stopped = rejection(
                         [&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
+                    const auto &manager = session->boundary().sceneManager();
+                    // After the switch the first GS3DStuff::update filled +0x3ac (checked after the loop).
+                    if (!switched)
+                        loadDrawsComplete = loadDrawsComplete && stopped.empty() && manager.cameraList().empty() &&
+                                        manager.solidList().empty() && manager.skyBoxList().empty() &&
+                                        manager.shadowList().empty() && manager.transparentList().empty() &&
+                                        manager.currentRenderPass() == RetailSceneRenderPass::none;
+                    const auto batchDraws = session->boundary().takeBatchDraws();
                     if (drawStopUpdate < 0) {
                         drawStop = stopped;
                         drawStopUpdate = updates;
-                        // OG-381: the first drawAll's grid registration (a fresh TickCount): the opaque group's one
-                        // (grid, NULL, NULL) solid entry, against RetailBatchGrid::frame over a fresh grid at that tick.
-                        const auto &solids = session->boundary().sceneManager().solidList();
-                        for (std::size_t i = solidBefore; i < solids.size(); ++i)
-                            firstGridSolids += solids[i].node == &session->boundary().batchGridRenderNode() &&
-                                               !solids[i].data && !solids[i].material;
+                        firstBatchDraws = batchDraws.size();
+                        firstDrawn = manager.drawnAttribute();
+                        // OG-381 / OG-387: the first drawAll's grid registration (a fresh TickCount), recorded by the
+                        // boundary: the opaque group's one (grid, NULL, NULL, pass 3) solid registration, against
+                        // RetailBatchGrid::frame over a fresh grid at that tick; nothing else registers (+0x3ac empty).
+                        const auto &registered = session->boundary().registrations();
+                        firstOnlyGrid = !registered.empty();
+                        for (const auto &r : registered) {
+                            firstOnlyGrid = firstOnlyGrid &&
+                                            r.node == RetailWorldSessionBoundary::RenderNode::batchGrid && r.pass == 3;
+                            firstGridSolids += r.node == RetailWorldSessionBoundary::RenderNode::batchGrid &&
+                                               r.accepted && !r.data && !r.material;
+                        }
                         RetailBatchGrid reference(session->batchStream()->draws);
                         const auto &expected =
                             reference.frame(*session->boundary().cameraViewFrustum(), session->virtualTimer().tickCount());
@@ -2150,23 +2172,28 @@ void retail(const std::filesystem::path &directory) {
                     static_cast<float>(session->virtualTimer().getTime()) &&
                 session->virtualTimer().tickCount() == firstSessionTicks + 1 + static_cast<std::uint32_t>(updates),
             "OG-373: CCustomSceneManager::update's root walk completes on every load update: " + sceneStop);
-    // OG-377: the first drawAll is the one after load step 13's SetDrawAll(true) (update 31, loop index 30); every
-    // one stops (OG-381) at the city node, after the camera stored its ViewArea and the batch grid registered.
-    std::cout << "drawAll calls: " << drawAlls << ", first at update " << drawStopUpdate << ", stop: " << drawStop
-              << '\n';
+    // OG-377: the first drawAll is the one after load step 13's SetDrawAll(true) (update 31, loop index 30). OG-387:
+    // load step 4 emptied +0x3ac after the compile (0x2dfe18) and no GS3DStuff::updateVisibility has refilled it, so
+    // every load drawAll registers the camera and the batch grid only, then runs its passes (the camera's render, the
+    // grid's IBatchSceneNode::render 0x2b7975 into driver records) and clears every list.
+    std::cout << "drawAll calls: " << drawAlls << ", first at update " << drawStopUpdate
+              << ", stop: " << (drawStop.empty() ? std::string("none") : drawStop) << '\n';
     require(preDrawRead.find("SViewFrustum ctor 0x25662c") != std::string::npos,
             "OG-369: the view frustum before the first drawAll is the SViewFrustum ctor's (a strict stop): " +
                 preDrawRead);
-    require(drawAlls > 0 && drawStopUpdate == 30 &&
-                drawStop.find("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the city parts' collected nodes") != std::string::npos &&
+    require(drawAlls > 0 && drawStopUpdate == 30 && drawStop.empty() && loadDrawsComplete &&
+                session->boundary().renderableListCleared() && session->boundary().cullBatchToggled() &&
                 session->boundary().cameraViewFrustum().has_value(),
-            "OG-377 / OG-381: the load's drawAll stores the camera ViewArea, registers the batch grid and stops at the "
-            "city node: " + drawStop);
+            "OG-387: every drawAll before the GS3DStuff switch stores the camera ViewArea, registers the batch grid, walks "
+            "the empty +0x3ac and "
+            "completes its passes with every list cleared: " + drawStop);
     std::cout << "OG-381 first drawAll batch grid: " << firstGridRegistrations << " registrations, " << firstGridSolids
-              << " solid grid entry\n";
-    require(firstGridMatches && firstGridSolids == 1 && session->boundary().sceneManager().isCullingEnabled(),
-            "OG-381: the first drawAll's CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 selects RetailBatchGrid::frame's "
-            "segments and registers the opaque group as one solid entry");
+              << " solid grid entry, drawn " << firstDrawn << ", " << firstBatchDraws << " batch draws\n";
+    require(firstGridMatches && firstOnlyGrid && firstGridSolids == 1 && firstDrawn == 1 && firstBatchDraws > 0 &&
+                session->boundary().sceneManager().isCullingEnabled(),
+            "OG-381 / OG-387: the first drawAll's CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 selects "
+            "RetailBatchGrid::frame's segments and registers the opaque group as the one solid entry; its render records "
+            "the grid's batch draws");
     {
         // OG-373: one more Application::_Draw scene update after the first GS3DStuff::update. OG-369 / OG-377: that
         // update's row 16 read the ViewArea of the drawAll before it, the camera still at its (0, 0, 0) ctor position
@@ -2192,6 +2219,65 @@ void retail(const std::filesystem::path &directory) {
                 "OG-373: the camera's +0x24 follows its position; the glow and sky box store theirs; no billboard "
                 "root is shown by the first row-16 pass (OG-369: the ViewArea of the camera before CameraManager "
                 "moved it)");
+        // OG-387: the drawAll after the first GS3DStuff::update walks that pass's renderable list (+0x3ac) after the
+        // grid: each entry's own vt+0x10 in push order. The CRootSceneNode / collada::CSceneNode entries (0x29c495 with
+        // +0x1d8 == 1, 0x272871) register nothing; the first entry whose OnRegisterSceneNode has no native owner stops.
+        const auto *pass = session->visibilityPass();
+        require(pass && !pass->frame().renderables.empty(), "OG-387: the first GS3DStuff::update filled +0x3ac");
+        const auto &list = pass->frame().renderables;
+        const auto &host = session->visibilityHost();
+        std::map<std::string, std::size_t> classes;
+        std::size_t firstUnported = list.size();
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            std::string name = "NULL";
+            if (i + scene->lightCount() >= list.size())
+                name = "light";
+            else if (list[i])
+                switch (host.nodeClass(*list[i])) {
+                case RetailWorldVisibilityHost::NodeClass::city: name = "city"; break;
+                case RetailWorldVisibilityHost::NodeClass::bulletManager: name = "bulletManager"; break;
+                case RetailWorldVisibilityHost::NodeClass::skyBox: name = "skyBox"; break;
+                case RetailWorldVisibilityHost::NodeClass::sunGlow: name = "sunGlow"; break;
+                case RetailWorldVisibilityHost::NodeClass::trail: name = "trail"; break;
+                case RetailWorldVisibilityHost::NodeClass::actor: name = "actor"; break;
+                }
+            ++classes[name];
+            if (firstUnported == list.size() && name != "city" && name != "bulletManager" && name != "skyBox" &&
+                name != "trail")
+                firstUnported = i;
+        }
+        std::cout << "OG-387 renderable list after the first GS3DStuff::update: " << list.size() << " entries";
+        for (const auto &[name, count] : classes)
+            std::cout << ", " << name << ' ' << count;
+        std::cout << '\n';
+        // OG-387 review: the classification (nodeClass, the trailing lights) over the retail list: updateVisibility's
+        // single pushes (sunGlow, skyBox, bulletManager) once each, the step-4 lights last, an actor first.
+        require(classes["sunGlow"] == 1 && classes["skyBox"] == 1 && classes["bulletManager"] == 1 &&
+                    classes["light"] == scene->lightCount() && classes["actor"] > 0 && classes.count("NULL") == 0 &&
+                    host.nodeClass(*list.front()) == RetailWorldVisibilityHost::NodeClass::actor,
+                "OG-387: the renderable list's entries classify as updateVisibility pushes them");
+        const auto walkStop =
+            rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
+        const auto &registered = session->boundary().registrations();
+        std::cout << "OG-387 drawAll over it: " << registered.size() << " registrations, stop: " << walkStop << '\n';
+        bool gridOnly = true; // entry 0 stops: only the grid's registrations (none when its node is culled) precede it
+        for (const auto &r : registered)
+            gridOnly = gridOnly && r.node == RetailWorldSessionBoundary::RenderNode::batchGrid;
+        require(firstUnported == 0 && gridOnly &&
+                    walkStop.find("renderable entry " + std::to_string(firstUnported) + " ") != std::string::npos &&
+                    walkStop.find("RetailActorSceneDraw") != std::string::npos,
+                "OG-387: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 registers the grid, then walks the "
+                "renderable list to its first actor scene node: " + walkStop);
+        // The stopped drawAll leaves this draw's registrations listed (the clears follow the passes); the next
+        // complete drawAll renders and clears them.
+        std::size_t listed = 0;
+        for (const auto &r : registered)
+            listed += r.accepted;
+        const auto &manager = session->boundary().sceneManager();
+        require(manager.solidList().size() + manager.transparentList().size() >= listed &&
+                    manager.currentRenderPass() == RetailSceneRenderPass::none,
+                "OG-387: a drawAll stopped in its registrations keeps them listed until a drawAll completes");
+        (void)session->boundary().takeBatchDraws();
     }
     require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,
             "OG-335: the first GS3DStuff::update's elapsed time comes from the stepped device clock");

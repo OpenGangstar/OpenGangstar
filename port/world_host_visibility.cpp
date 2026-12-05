@@ -89,6 +89,33 @@ RetailActorSceneNode *RetailWorldVisibilityHost::actorNode(std::uint32_t node) c
     return entry.kind == Kind::actor ? static_cast<RetailActorSceneNode *>(const_cast<void *>(entry.object)) : nullptr;
 }
 
+RetailWorldVisibilityHost::NodeClass RetailWorldVisibilityHost::nodeClass(std::uint32_t node) const {
+    const auto n = cityNodes();
+    if (node < n)
+        return NodeClass::city;
+    if (node == n)
+        return NodeClass::bulletManager;
+    switch (dynamic(node).kind) {
+    case Kind::skyBox:
+        return NodeClass::skyBox;
+    case Kind::sunGlow:
+        return NodeClass::sunGlow;
+    case Kind::trail:
+        return NodeClass::trail;
+    case Kind::actor:
+        return NodeClass::actor;
+    }
+    throw std::logic_error("Unknown RetailWorldVisibilityHost dynamic kind.");
+}
+
+const RetailTrailMeshNode *RetailWorldVisibilityHost::trailNode(std::uint32_t node) const {
+    const auto n = cityNodes();
+    if (node <= n || node - n - 1 >= dynamics.size())
+        return nullptr;
+    const auto &entry = dynamics[node - n - 1];
+    return entry.kind == Kind::trail ? static_cast<const RetailTrailMeshNode *>(entry.object) : nullptr;
+}
+
 std::optional<std::uint32_t> RetailWorldVisibilityHost::actor(RetailActorSceneNode *node) const {
     if (!node)
         return std::nullopt;

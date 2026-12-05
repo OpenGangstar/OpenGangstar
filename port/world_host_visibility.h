@@ -43,6 +43,7 @@ class RetailSpawnPointSystem;
 class RetailWorldCharacterCombat;
 class RetailWorldExplosion;
 class RetailWorldSessionBoundary;
+struct RetailTrailMeshNode;
 struct RetailBatchCityStream;
 struct RetailCharacterCombatGlobals;
 struct RetailExplosionGlobals;
@@ -113,6 +114,13 @@ class RetailWorldVisibilityHost final : public RetailVisibilityHost {
     std::uint32_t bulletManagerNode() const { return cityNodes(); }
     // The RetailActorSceneNode of a dynamic identity (NULL for any other identity).
     RetailActorSceneNode *actorNode(std::uint32_t node) const;
+    // OG-387: the scene node class behind an identity of the last pass (CCustomSceneManager::OnRegisterSceneNode
+    // 0x2d7a59 calls each renderable entry's own vt+0x10): a step-4 city graph node, s_bulletManager, or one of the
+    // current dynamicScene's nodes. An identity outside them throws.
+    enum class NodeClass { city, bulletManager, skyBox, sunGlow, trail, actor };
+    NodeClass nodeClass(std::uint32_t node) const;
+    // The boundary's RetailTrailMeshNode of a trail identity (NULL for any other identity).
+    const RetailTrailMeshNode *trailNode(std::uint32_t node) const;
 
   private:
     enum class Kind { skyBox, sunGlow, trail, actor };
