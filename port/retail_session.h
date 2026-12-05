@@ -100,8 +100,10 @@ class RetailSessionBoundary {
     virtual void createTrailMesh(const RetailTrail &) = 0;             // Trail::CreateMeshSceneNode 0x348cfd
     virtual void applyFog(const RetailSessionFog &) = 0;         // driver->setFog (vt+0xe8)
     virtual void applyOrientation(std::int32_t orientation3D, std::int32_t ortho) = 0; // vt+0x1a4, vt+0x19c
-    // ---- WantedLevelManager callees outside WantedLevelManager.cpp and the EventManager /
-    // ScriptManager the session owns (meter, tutorial menu, PlayerTest, achievements, printf).
+    // ---- WantedLevelManager callees outside WantedLevelManager.cpp: the session binds its
+    // RetailWantedState to this host for all of them (OG-240), including the EventManager raise /
+    // attach / detach (over the session's events() and wantedReceiver()) and ScriptManager::
+    // isInCinematic / +0x4e. Production: the K32 RetailWorldWantedHost (world_host_wanted.h).
     virtual RetailWantedHost &wantedWorld() = 0;
     // ---- step 13
     virtual void decodePreloadSound(int id) = 0;                 // SoundManager::_getSoundData 0x352f4d
@@ -241,8 +243,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // EvPlayer 22, EvNPC 16, EvNPCVehicle 19 on the session's EventManager). Item::Load (step 5)
     // reaches it first in the retail world load.
     RetailWantedLevelManager &wantedInstance();
-    // WantedLevelManager::_processWantedLevel 0x342e05 on the session's manager and WantedHost
-    // (OG-209: RetailWorldAiOwners::processWantedLevel).
+    // WantedLevelManager::_processWantedLevel 0x342e05 on the session's manager and the boundary's
+    // wanted world (OG-209: RetailWorldAiOwners::processWantedLevel).
     void processWantedLevel();
     // OG-192: WantedLevelManager::s_bTutoWantedLevel 0x4baa6c, a class static (stored without
     // getInstance), held by the manager state as RetailWantedLevelManager::tutorialShown.
@@ -296,12 +298,14 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // GS3DStuff::s_perfConfig / s_phonePerformanceProfile (OG-167).
     const RetailPerformanceProfileState &performanceProfile() const { return performance; }
     const RetailWantedState &wanted() const { return wantedState; }
+    // OG-240: the RetailWantedHost the session's WantedLevelManager is bound to (the boundary's
+    // wantedWorld()).
+    RetailWantedHost &wantedHost() { return wantedState.host(); }
     bool wantedConstructed() const { return wantedBuilt; }
     bool drawAllNodes() const { return drawAll; }
     std::int32_t volumes() const { return volumesPlaylist; }
 
   private:
-    struct WantedHost;
     struct WantedReceiver;
     struct ScriptGame; // OG-171: the RetailScriptGameManager over the fields below
     RetailSessionOwners o;
@@ -330,7 +334,6 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::int32_t volumesPlaylist = -2;            // Widgets::Volumes::s_playlist (.data -2)
     RetailWantedState wantedState;
     bool wantedBuilt = false;
-    std::unique_ptr<WantedHost> wantedHost;
     std::unique_ptr<WantedReceiver> receiver;
     std::unique_ptr<RetailPlayerCameraHost> playerCamera; // OG-173, over o.camera / o.playerTest
     std::unique_ptr<ScriptGame> scriptGame;

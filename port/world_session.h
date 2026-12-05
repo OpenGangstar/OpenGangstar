@@ -54,7 +54,7 @@
 //   * GS3DStuff::update's unported callees (OG-250): Vehicle::initializeDriver 0x30a8bd (s_vehicle set),
 //     GS3DStuff::checkForDespawn 0x2dd0c1 (a non-empty list 0), checkVehicleProximity 0x2dc715,
 //     checkPickableProximity 0x2deba1, ScriptManager::update 0x33f511 (no composed owner),
-//     WantedLevelManager::update 0x342fc9 (RetailSessionHost has no update entry over its WantedHost) and
+//     WantedLevelManager::update 0x342fc9 (RetailSessionHost has no update entry over its wanted host) and
 //     GS3DStuff::updateVisibility 0x2dd7e1 (no session RetailVisibilityHost); Lock::render 0x2fd291
 //     (GS3DStuff::draw).
 //   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
@@ -376,6 +376,8 @@ class RetailWorldSession {
     RetailCharacterCombatGlobals &combatGlobals() { return combat; }
     RetailNpcGlobals &npcGlobals() { return npc; }
     RetailLevelObjectKindsGlobals &kindGlobals() { return kinds; }
+    // OG-258: libc lrand48's one stream, the application's RetailRandom48 (RetailWorldSessionOwners::random).
+    RetailRandom48 &random() { return o.random; }
     RetailExplosionGlobals &explosionGlobals() { return explosion; }
     RetailPlayerGlobals &playerGlobals() { return playerStatics; }
     RetailFactions &factions() { return factionTable; }

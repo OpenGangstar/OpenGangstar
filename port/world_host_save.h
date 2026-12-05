@@ -48,7 +48,7 @@
 //                                      setThrottleMode 0x2ebc9d
 //   scriptFlag4e / setScriptFlag4e     ScriptManager +0x4e byte: the session's ScriptManager keeps no
 //                                      such byte (its readers take the ctor 0x33cfb9 value 1 as a
-//                                      constant, RetailSessionHost's WantedHost::scriptTutorialsArmed)
+//                                      constant, K32 RetailWorldWantedHost::scriptTutorialsArmed)
 //   orientation                        Menus::OptionGameSettings::GetOrientation 0x2e7355:
 //                                      GS3DStuff::b_isAutoOri 0x4b53a0 ? 2 : (GS3DStuff::s_orientation
 //                                      0x4b539c == 3 ? 0 : 1); neither static has a native owner

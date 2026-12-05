@@ -20,7 +20,13 @@
 #include "retail_scene.h"
 #include "retail_world_resources.h"
 #ifdef RETAIL_WORLD_LOAD_SESSION
+#include "retail_achievements.h"
+#include "retail_hud.h"
 #include "retail_session.h"
+#include "retail_sprite.h"
+#include "world_host_achievements.h"
+#include "world_host_hud.h"
+#include "world_host_wanted.h"
 #endif
 
 #include <algorithm>
@@ -1499,21 +1505,41 @@ struct NullMedia final : RetailMediaBackend {
     float volume(unsigned) const override { return 0; }
     void pump() override {}
 };
-struct WantedWorld final : RetailWantedHost {
-    void raise(std::int32_t) override { unreached("RetailWantedHost::raise (the session's EventManager)"); }
-    void attach(std::int32_t) override { unreached("RetailWantedHost::attach (the session's EventManager)"); }
-    void detach(std::int32_t) override { unreached("RetailWantedHost::detach (the session's EventManager)"); }
-    void meterSetWantedLevel(std::uint32_t) override { unreached("WantedMeter::setWantedLevel"); }
-    void meterResetTimer() override { unreached("WantedMeter::resetTimer"); }
-    void meterSetTimer(std::uint32_t) override { unreached("WantedMeter +80"); }
-    bool inCinematic() override { unreached("RetailWantedHost::inCinematic (the session's ScriptManager)"); }
-    bool scriptTutorialsArmed() override { unreached("RetailWantedHost::scriptTutorialsArmed"); }
-    void showWantedTutorial(std::int32_t, std::int32_t) override { unreached("MenuManager::setTutorialIds"); }
-    std::int32_t playerContextWord() override { unreached("PlayerTest +428 (wanted)"); }
-    void recordWantedLevel(std::int32_t) override { unreached("AchievementManager::recordWantedLevel"); }
-    void recordBadgesEscaped(std::int32_t) override { unreached("AchievementManager::recordBadgesEscaped"); }
-    void copCountMessage(std::int32_t, std::int32_t) override { unreached("WantedLevelManager printf"); }
+// OG-240: the session's WantedLevelManager is bound to the boundary's wanted world for every
+// callee; as in RetailWorldSession that is the production K32 RetailWorldWantedHost (SessionParts
+// below) over this session's EventManager, wanted receiver and ScriptManager::isInCinematic. The
+// owners no world-load step reaches (the tutorial menu, CDrivingHud, AnalogStick) stay unreached.
+struct WantedSession final : RetailWorldWantedSession {
+    RetailSessionHost *session = nullptr;
+    RetailSessionBoundary &boundary;
+    explicit WantedSession(RetailSessionBoundary &b) : boundary(b) {}
+    RetailSessionHost &host() {
+        if (!session)
+            unreached("RetailWorldWantedSession before the session host");
+        return *session;
+    }
+    RetailEventManager &events() override { return host().events(); }
+    RetailEventReceiver &wantedReceiver() override { return host().wantedReceiver(); }
+    bool inCinematic() override { return host().inCinematic(); }
+    std::int32_t playerContext() override { return boundary.playerContext(); }
 };
+struct WantedTutorial final : RetailWorldWantedTutorial {
+    void setTutorialIds(std::int32_t, std::int32_t) override { unreached("MenuManager::setTutorialIds"); }
+    void pushBlockingTutorial() override { unreached("StateMachine::pushState<GSBlockingTutorial>"); }
+};
+struct HudPlayer final : RetailWorldHudPlayer {
+    std::optional<std::int32_t> vehicleMetatype() override { unreached("CDrivingHud::show (PlayerTest vehicle)"); }
+};
+struct HudControls final : RetailWorldHudControls {
+    void analogStickMode(std::int32_t) override { unreached("AnalogStick mode"); }
+    void enableAccelerometer() override { unreached("accelerometer"); }
+    void disableAccelerometer() override { unreached("accelerometer"); }
+};
+RetailSprite hudSprite(FileSystemBase &disk) {
+    const std::unique_ptr<IFileStream> file(disk.openResource("huds.bsprite"));
+    require(file != nullptr, "Missing huds.bsprite");
+    return readRetailSprite(*file);
+}
 struct ControlHost final : RetailControlHost {
     bool inCinematic() override { unreached("RetailControlHost::inCinematic"); }
     bool raceStarting() override { unreached("RetailControlHost::raceStarting"); }
@@ -1747,8 +1773,12 @@ struct Boundary final : RetailSessionBoundary {
         c("driver.vt+0x19c");
         x("orthoOrientation " + std::to_string(ortho));
     }
-    WantedWorld wanted;
-    RetailWantedHost &wantedWorld() override { return wanted; }
+    RetailWantedHost *wanted = nullptr; // SessionParts::wantedHost (K32, OG-240)
+    RetailWantedHost &wantedWorld() override {
+        if (!wanted)
+            unreached("RetailSessionBoundary::wantedWorld before the K32 host");
+        return *wanted;
+    }
     void decodePreloadSound(int id) override { x("getSoundData " + std::to_string(id)); }
     void createBulletImpacts() override {
         for (int i = 0; i < 8; ++i)
@@ -1943,6 +1973,21 @@ struct SessionParts {
     RetailCameraManager camera;
     ControlHost controlHost;
     Boundary boundary;
+    // OG-240: the K32 wanted host over the application's CHudManager (a RetailHud over huds.bsprite),
+    // the retail AchievementManager and this session (WantedSession::session, set below). The
+    // boundary's wantedWorld() is that host before the session binds its WantedLevelManager.
+    RetailSprite hudSprites;
+    RetailHud hud;
+    bool hudInCutscene = false;
+    HudPlayer hudPlayer;
+    HudControls hudControls;
+    RetailWorldHud worldHud;
+    RetailAchievementState achievementState;
+    RetailWorldAchievements achievements;
+    WantedSession wantedSession;
+    WantedTutorial wantedTutorial;
+    RetailWorldWantedHost wantedHost;
+    bool wantedBound;
     // og159_world.py: MenuManager::getState("MainMenu") returns a MainMenu whose GameContinue byte
     // is 0 (a New Game load), the ctor's value.
     RetailMainMenuState mainMenu;
@@ -1962,10 +2007,15 @@ struct SessionParts {
     SessionParts(Trace &trace, FileSystemBase &files, FileSystemBase &disk, RetailScenePoolManager &pools,
                  RetailScenePoolFactory &gameFactory, RetailCharacterGlobals &character, LoadHost &frontier)
         : audio(readRetailSoundIndex(disk), std::make_unique<NullMedia>()), boundary(trace, frontier),
+          hudSprites(hudSprite(disk)), hud(hudSprites), worldHud(hud, hudInCutscene, hudPlayer, hudControls),
+          achievementState(readRetailAchievements(disk)), achievements(achievementState), wantedSession(boundary),
+          wantedHost(RetailWorldWantedOwners{wantedSession, worldHud, achievements, wantedTutorial, {}}),
+          wantedBound((boundary.wanted = &wantedHost, true)),
           session(RetailSessionOwners{files, pools, gameFactory, character, combat, audio, camera, controlHost,
                                       frontier, boundary, mainMenu, frontier.player,
                                       started(materialRenderers, gameSwfRenderer), applicationMaterialRenderer}),
           tracing(trace, session) {
+        wantedSession.session = &session;
         const auto scene = loadCityScene(disk, "santa_monica.bdae");
         const auto node = std::find_if(scene.nodes.begin(), scene.nodes.end(),
                                        [](const CityNode &n) { return n.name == retailSunNodeUid; });
@@ -2945,6 +2995,62 @@ void synthetic() {
 }
 
 // ------------------------------------------------------------------ retail comparison
+#ifdef RETAIL_WORLD_LOAD_SESSION
+// OG-240: the session's WantedLevelManager host is the K32 RetailWorldWantedHost (the boundary's
+// wanted world), not a second implementation: a call through either one changes the one state
+// (the session's EventManager and wanted receiver, the CHudManager WantedMeter, the
+// AchievementManager) and is seen through the other.
+void sessionWantedIsK32(SessionParts &p) {
+    RetailWantedHost &viaSession = p.session.wantedHost();
+    RetailWantedHost &k32 = p.wantedHost;
+    require(&viaSession == &k32 && &p.boundary.wantedWorld() == &k32,
+            "OG-240: the session's WantedLevelManager host is not the boundary's K32 host");
+    struct Listener final : RetailEventReceiver {
+        std::vector<std::int32_t> ids;
+        void onEvent(const RetailEvent &event, RetailEventManager &) override { ids.push_back(event.eventId()); }
+    } listener;
+    auto &events = p.session.events();
+    const auto attached = [&](std::int32_t id, RetailEventReceiver *r) {
+        events.refresh();
+        for (std::int32_t g = 0; g < events.groupCount(); ++g)
+            if (events.groupEventId(g) == id)
+                for (auto *x : events.receivers(g))
+                    if (x == r)
+                        return true;
+        return false;
+    };
+    // EvWantedLevelChanged (23) raised through the session reaches a listener the K32 host's
+    // EventManager delivers to, and EvWantedEscaped (24) raised through K32 reaches the same one.
+    events.attach(23, &listener);
+    events.attach(24, &listener);
+    viaSession.raise(23);
+    k32.raise(24);
+    require(listener.ids == std::vector<std::int32_t>{23, 24},
+            "OG-240: a raise through the session or K32 host is not delivered by the session's EventManager");
+    // attach through one host, detach through the other: the session's wanted receiver.
+    require(!attached(25, &p.session.wantedReceiver()), "OG-240: event 25 already attached");
+    viaSession.attach(25);
+    require(attached(25, &p.session.wantedReceiver()), "OG-240: the session's attach is not on its EventManager");
+    k32.detach(25);
+    require(!attached(25, &p.session.wantedReceiver()), "OG-240: K32's detach did not undo the session's attach");
+    events.detach(23, &listener);
+    events.detach(24, &listener);
+    events.refresh();
+    // The WantedMeter (+76 / +80) and the cinematic / +0x4e answers are one state.
+    const auto level = p.hud.wanted.wantedLevel;
+    viaSession.meterSetWantedLevel(4);
+    require(p.hud.wanted.wantedLevel == 4, "OG-240: the session's meterSetWantedLevel is not K32's WantedMeter");
+    k32.meterSetTimer(7);
+    viaSession.meterResetTimer();
+    require(p.hud.wanted.timer == 0, "OG-240: the session's meterResetTimer is not K32's WantedMeter");
+    k32.meterSetWantedLevel(level);
+    require(viaSession.inCinematic() == p.session.inCinematic() && k32.inCinematic() == p.session.inCinematic() &&
+                viaSession.scriptTutorialsArmed() && k32.scriptTutorialsArmed(),
+            "OG-240: isInCinematic / ScriptManager +0x4e differ between the session and K32");
+    std::cout << "OG-240: the session's WantedLevelManager host is the K32 host (one state)\n";
+}
+#endif
+
 Lines nativeTrace(const std::filesystem::path &directory, std::string &stop) {
     ResourceFileSystem disk(directory);
 #ifdef RETAIL_WORLD_LOAD_SESSION
@@ -2960,6 +3066,7 @@ Lines nativeTrace(const std::filesystem::path &directory, std::string &stop) {
                 rig.parts->materialRenderers.getMaterialRenderer(retailSkyBoxMaterialType) ==
                     rig.parts->applicationMaterialRenderer.get(),
             "GS3DStuff::load stage 0 did not register the custom renderer as material type 28");
+    sessionWantedIsK32(*rig.parts);
 #endif
     return rig.trace.lines;
 }

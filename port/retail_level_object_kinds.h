@@ -26,11 +26,57 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class RetailItem;
 class RetailMiniMap;
 class RetailCheckpointObject;
 class RetailShopObject;
+
+// Item::s_placedItems (irr::core::array<Item*>; static init in Item.cpp's
+// global constructor, freed by its __tcf). Only Item::place 0x2fc5d1 fills it
+// (push_back at 0x2fc638) and only Item::removeAllPlacedItems 0x2fc425 empties
+// it (OG-258).
+//
+// The original holds raw Item*. Neither ~Item (D2 0x2fc3c5: only
+// ~Transformation) nor Item::lock 0x2fc67d (flags 0x100: s_gom vt+0xc
+// RemoveAndDestroy 0x315f05, reached from Item::pickup 0x2fcff9) nor any
+// other destruction (GameObjectManager list clears) removes the Item from the
+// array, so a placed Item destroyed that way stays as a dangling pointer and
+// the next removeAllPlacedItems passes freed memory to RemoveAndDestroy (it
+// reads +0x24 / +0x20 and deletes the object again: use-after-free, double
+// delete). Natively each entry keeps the Item pointer plus the Item's
+// shared-ownership identity (weak_from_this of its one manager owner, as
+// RetailObjectViews and the Lock lease hold it), so a destroyed entry is
+// detected without touching the freed object; no address can alias a
+// destroyed entry. The order, the count and the push_back semantics are the
+// original array's. The retail metatypes Item::place creates (16, 6, 69, 114,
+// 9, 1, 129, 156, 124, 131) all carry catalogue flags 0x209 (no 0x100), so in
+// retail data only a script flag store (+4 |= 0x100) or a list clear reaches it.
+class RetailPlacedItems {
+  public:
+    // irr::core::array::push_back (Item::place 0x2fc638). An Item without a
+    // manager owner (expired weak_from_this) throws.
+    void pushBack(RetailItem &);
+    std::size_t size() const { return entries.size(); } // array.used
+    bool empty() const { return entries.empty(); }
+    // data[i]: the Item, or NULL when it was destroyed after placement (the
+    // original's dangling pointer). Throws out of range.
+    RetailItem *at(std::size_t index) const;
+    RetailItem *back() const { return at(size() - 1); }
+    // True when data[i] was destroyed after placement (it dangles in the original).
+    bool destroyed(std::size_t index) const;
+    // Item::removeAllPlacedItems 0x2fc42e..0x2fc47c: operator delete(data);
+    // data = 0; used = allocated = 0; is_sorted = true.
+    void reset();
+
+  private:
+    struct Entry {
+        RetailItem *item;
+        std::weak_ptr<const RetailLevelObject> alive;
+    };
+    std::vector<Entry> entries;
+};
 
 // Class statics of the four kinds. One instance per application, borrowed by
 // every object (the original .bss words); resetAchievementCounters is not ported.
@@ -40,6 +86,7 @@ struct RetailLevelObjectKindsGlobals {
     std::int32_t numShopWeapon = 0;  // Shop::s_numShopWeapon 0x4b8194
     std::int32_t numShopRental = 0;  // Shop::s_numShopRental 0x4b8198
     bool tutoCallContact = false;    // Checkpoint::s_bTutoCallContact
+    RetailPlacedItems placedItems;   // Item::s_placedItems (OG-258; was the K33 part's)
 };
 
 // Unported callees of the four kinds, in the order their callers reach them.

@@ -60,8 +60,14 @@
 //   placeItem              Item::place 0x2fc5d1: a type outside 0..9 returns; else CreateGameObjectFromMetatype,
 //                          AddGameObjectOfType(s_type), vt+0x40 SetPosition, +4 |= 1, Add(1), Item::unlock and
 //                          s_placedItems.push_back
-//   removeAllPlacedItems   Item::removeAllPlacedItems 0x2fc425 over Item::s_placedItems (this part's list;
-//                          only Item::place fills it)
+//   removeAllPlacedItems   Item::removeAllPlacedItems 0x2fc425 over Item::s_placedItems
+//                          (RetailLevelObjectKindsGlobals::placedItems; only Item::place fills it). An entry
+//                          whose Item was destroyed after placement (Item::lock 0x2fc67d with flags 0x100 from
+//                          Item::pickup 0x2fcff9, or a list clear) dangles in the original, whose RemoveAndDestroy
+//                          0x315f05 then reads the freed +0x24 / +0x20 and deletes it again: the native loop
+//                          RemoveAndDestroys the live entries before it in order, then throws at it (the
+//                          original's use-after-free fault), leaving the array unreset as the original never
+//                          reaches the reset (OG-258)
 //   lrand48                libc lrand48: the application's RetailRandom48 stream
 
 #include "retail_script_vm.h"
@@ -77,8 +83,9 @@ class RetailItem;
 class RetailLevelObject;
 class RetailLock;
 class RetailMiniMap;
-class RetailRandom48;
+class RetailPlacedItems;
 class RetailWorldSession;
+struct RetailLevelObjectKindsGlobals;
 
 // The world owners of the K33 callees, read at every call (the originals are globals).
 class RetailScriptObjectsOwners {
@@ -96,26 +103,28 @@ class RetailScriptObjectsOwners {
     virtual RetailLock &lock() = 0;
     // libc lrand48: the application's one stream.
     virtual std::int32_t lrand48() = 0;
+    // The Item class statics (Item::s_placedItems).
+    virtual RetailLevelObjectKindsGlobals &kindGlobals() = 0;
 };
 
 // The production owners over the world session (K01): s_gom is the loader's manager, the timeline the
 // session's RetailActorAnimationGlobals, the camera position and MiniMap the K27 RetailWorldKindsHost's
-// (the same CameraManager / CHudManager reads), the Lock the session's RetailLockInstance and lrand48 the
-// application's RetailRandom48 (RetailWorldSessionOwners::random, not exposed by the session).
+// (the same CameraManager / CHudManager reads), the Lock the session's RetailLockInstance, lrand48 the
+// application's RetailRandom48 (RetailWorldSession::random) and Item::s_placedItems the session's
+// RetailLevelObjectKindsGlobals (RetailWorldSession::kindGlobals).
 class RetailWorldSessionScriptObjectsOwners final : public RetailScriptObjectsOwners {
   public:
-    RetailWorldSessionScriptObjectsOwners(RetailWorldSession &session, RetailRandom48 &random)
-        : s(session), stream(random) {}
+    explicit RetailWorldSessionScriptObjectsOwners(RetailWorldSession &session) : s(session) {}
     RetailGameObjectManagerLists *gameObjectLists() override;
     RetailActorAnimationGlobals &animation() override;
     std::array<float, 3> cameraPosition() override;
     RetailMiniMap *minimap() override;
     RetailLock &lock() override;
     std::int32_t lrand48() override;
+    RetailLevelObjectKindsGlobals &kindGlobals() override;
 
   private:
     RetailWorldSession &s;
-    RetailRandom48 &stream;
 };
 
 class RetailWorldScriptObjects {
@@ -163,12 +172,12 @@ class RetailWorldScriptObjects {
 
     // The RetailLevelObject a RetailScriptObject names (NULL throws: the original NULL dereference).
     static RetailLevelObject &object(RetailScriptObject value, const char *callee);
-    // Item::s_placedItems (filled by placeItem, emptied by removeAllPlacedItems).
-    const std::vector<RetailItem *> &placedItems() const { return placed; }
+    // Item::s_placedItems (filled by placeItem, emptied by removeAllPlacedItems): the owners'
+    // RetailLevelObjectKindsGlobals::placedItems.
+    RetailPlacedItems &placedItems();
 
   private:
     RetailGameObjectManagerLists &lists(const char *callee);
 
     RetailScriptObjectsOwners &o;
-    std::vector<RetailItem *> placed; // Item::s_placedItems (irr::core::array<Item*>)
 };

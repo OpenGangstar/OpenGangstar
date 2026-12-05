@@ -204,6 +204,27 @@ void RetailShopObject::load(RetailCheckpointRecord record) {
     }
 }
 
+// ================================================================ Item::s_placedItems
+void RetailPlacedItems::pushBack(RetailItem &item) {
+    std::weak_ptr<const RetailLevelObject> alive = item.weak_from_this();
+    if (alive.expired())
+        throw std::logic_error("Item::s_placedItems push_back (Item::place 0x2fc638): the Item has no manager owner.");
+    entries.push_back({&item, std::move(alive)});
+}
+
+RetailItem *RetailPlacedItems::at(std::size_t index) const {
+    if (index >= entries.size())
+        throw std::out_of_range("Item::s_placedItems index out of range.");
+    return entries[index].alive.expired() ? nullptr : entries[index].item;
+}
+
+bool RetailPlacedItems::destroyed(std::size_t index) const { return at(index) == nullptr; }
+
+void RetailPlacedItems::reset() {
+    entries.clear();
+    entries.shrink_to_fit();
+}
+
 // ================================================================ Item
 RetailItem::RetailItem(RetailLevelObjectKindsWorld &world) : RetailTransformation(world) {}
 
@@ -237,6 +258,8 @@ void RetailItem::lock() {
     if (flags() & 0x100) {
         dropSceneNode();
         // s_gom vt+0xc RemoveAndDestroy0x315f05: this object is destroyed; nothing after it.
+        // Item::s_placedItems is not touched (the original entry dangles; RetailPlacedItems
+        // sees it as destroyed through the expired weak_from_this, OG-258).
         world().gom.removeAndDestroy(this);
         return;
     }

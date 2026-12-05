@@ -42,7 +42,9 @@ void RetailWorldWantedHost::meterSetTimer(std::uint32_t timer) { meter().timer =
 
 bool RetailWorldWantedHost::inCinematic() { return o.session.inCinematic(); }
 
-// ScriptManager +0x4e: ScriptManager::ScriptManager 0x33cfb9 stores 1; nothing else writes it.
+// ScriptManager +0x4e: ScriptManager::ScriptManager 0x33cfb9 stores 1 (`movs r3, #0x4e; strb r1, [r0, r3]`
+// with r1 = 1 at 0x33cfc4); nothing else writes it. OG-240 follow-up: read the K29 ScriptManager
+// (OG-216) +0x4e once it is on main.
 bool RetailWorldWantedHost::scriptTutorialsArmed() { return true; }
 
 // _processWantedLevel 0x342e05: MenuManager::getInstance()->setTutorialIds(0x3080, 0x3081), then

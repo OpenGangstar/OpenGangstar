@@ -280,7 +280,7 @@ Vehicle's PhysicAttributes; `LevelObject::canSeeLevelObject` 0x317381 (shared
 with K10's `RetailVehicleHost::canSeeLevelObject`; its
 `PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 / 0x31b9a9 has no
 native owner); K12 the combat SFX `playEx`. `WantedLevelManager::
-_processWantedLevel` 0x342e05 needs the session's private WantedHost, so it is
+_processWantedLevel` 0x342e05 needs the session's WantedLevelManager (bound to K32 since OG-240), so it is
 an owner accessor (`RetailWorldAiOwners::processWantedLevel`).
 
 Evidence: `port/build/og209/og209_oracle.py` runs the original getInstance,

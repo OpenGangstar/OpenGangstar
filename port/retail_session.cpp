@@ -33,9 +33,11 @@ RetailSessionFog retailSessionFog(std::int32_t word4) {
 }
 
 // ---------------------------------------------------------------- WantedLevelManager callees
-// The EventManager calls go to the session's EventManager with the manager's receiver;
-// ScriptManager::isInCinematic and ScriptManager +78 are the session's ScriptManager; the rest
-// are the boundary's wanted world.
+// OG-240: every RetailWantedHost callee (the EventManager raise / attach / detach with this
+// session's EventManager and receiver, ScriptManager::isInCinematic and +0x4e, the meter, tutorial,
+// PlayerTest, achievement and printf calls) goes to the boundary's wanted world, in production the
+// session's K32 RetailWorldWantedHost (world_host_wanted.h) over this session's EventManager,
+// wantedReceiver() and inCinematic(). The session holds no RetailWantedHost of its own.
 struct RetailSessionHost::WantedReceiver final : RetailEventReceiver {
     // WantedLevelManager::onEvent 0x343141 reads the EvNPC / EvNPCVehicle / EvPlayer fields; their
     // producers (NPC, cop vehicles, PlayerTest) are not ported, so no event that carries them
@@ -44,27 +46,6 @@ struct RetailSessionHost::WantedReceiver final : RetailEventReceiver {
         throw std::logic_error("WantedLevelManager::onEvent: event " + std::to_string(event.eventId()) +
                                " has no native producer carrying its EvPlayer/EvNPC fields.");
     }
-};
-
-struct RetailSessionHost::WantedHost final : RetailWantedHost {
-    RetailSessionHost &s;
-    explicit WantedHost(RetailSessionHost &session) : s(session) {}
-    RetailWantedHost &world() { return s.o.boundary.wantedWorld(); }
-    void raise(std::int32_t id) override { s.eventManager.raise(RetailEvent(id)); }
-    void attach(std::int32_t id) override { s.eventManager.attach(id, s.receiver.get()); }
-    void detach(std::int32_t id) override { s.eventManager.detach(id, s.receiver.get()); }
-    void meterSetWantedLevel(std::uint32_t level) override { world().meterSetWantedLevel(level); }
-    void meterResetTimer() override { world().meterResetTimer(); }
-    void meterSetTimer(std::uint32_t timer) override { world().meterSetTimer(timer); }
-    bool inCinematic() override { return s.inCinematic(); }
-    bool scriptTutorialsArmed() override { return true; } // ScriptManager ctor: +0x4e (+78) = 1
-    void showWantedTutorial(std::int32_t title, std::int32_t textId) override {
-        world().showWantedTutorial(title, textId);
-    }
-    std::int32_t playerContextWord() override { return world().playerContextWord(); }
-    void recordWantedLevel(std::int32_t level) override { world().recordWantedLevel(level); }
-    void recordBadgesEscaped(std::int32_t count) override { world().recordBadgesEscaped(count); }
-    void copCountMessage(std::int32_t kind, std::int32_t count) override { world().copCountMessage(kind, count); }
 };
 
 // ---------------------------------------------------------------- OG-171: ScriptManager game reset
@@ -84,7 +65,7 @@ struct RetailSessionHost::ScriptGame final : RetailScriptGameManager {
             s.missionObject->idle(s.o.boundary.missionHost());
     }
     void setWantedLevel(std::int32_t level) override { s.wantedInstance().level = level; }
-    void processWantedLevel() override { s.wantedInstance().processWantedLevel(*s.wantedHost); }
+    void processWantedLevel() override { s.wantedInstance().processWantedLevel(s.wantedState.host()); }
     std::int32_t resetScripts(bool skipAutomaticScripts, std::int32_t scriptId) override {
         // RetailScriptExecution::reset runs RetailScriptVm::resetScripts (retailResetGameScriptLoop)
         // with Script::setState reading PlayerTest::GetPlayer() +428, and returns the loop's +0x5c
@@ -117,12 +98,12 @@ void RetailSessionHost::resetGame(bool skipAutomaticScripts, std::int32_t script
 }
 
 RetailSessionHost::RetailSessionHost(const RetailSessionOwners &owners)
-    : o(owners), wantedHost(std::make_unique<WantedHost>(*this)), receiver(std::make_unique<WantedReceiver>()),
+    : o(owners), receiver(std::make_unique<WantedReceiver>()),
       playerCamera(std::make_unique<RetailPlayerCameraHost>(o.camera, o.playerTest)),
       scriptGame(std::make_unique<ScriptGame>(*this)) {
     // Application start: CControlManager::CControlManager 0x32d235 (handlers, init).
     controls = std::make_unique<RetailControlManager>(o.controlHost, eventManager);
-    wantedState.bindHost(wantedHost.get());
+    wantedState.bindHost(&o.boundary.wantedWorld());
 }
 
 RetailSessionHost::~RetailSessionHost() {
@@ -134,12 +115,12 @@ RetailSessionHost::~RetailSessionHost() {
 
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 
-void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(*wantedHost); }
+void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(wantedState.host()); }
 
 RetailWantedLevelManager &RetailSessionHost::wantedInstance() {
     if (!wantedBuilt) {
         wantedBuilt = true; // the guard is released after the ctor; the ctor does not re-enter
-        wantedState.manager().construct(*wantedHost);
+        wantedState.manager().construct(wantedState.host());
     }
     return wantedState.manager();
 }
@@ -155,7 +136,7 @@ void RetailSessionHost::unlockFrozenScripts(std::int32_t playerContext) {
         scriptExecution->unlockFrozenScripts(playerContext);
 }
 
-void RetailSessionHost::resetWantedLevel() { wantedInstance().resetWantedLevel(*wantedHost); }
+void RetailSessionHost::resetWantedLevel() { wantedInstance().resetWantedLevel(wantedState.host()); }
 
 // ---------------------------------------------------------------- step 7: the sky box
 void RetailSessionHost::createSkyBox(const char *texturePath) {

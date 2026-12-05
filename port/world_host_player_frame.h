@@ -7,7 +7,7 @@
 // forwards to RetailPlayerObjectHost, each over its native owner:
 //
 //   processWantedLevel     WantedLevelManager::getInstance 0x2dba05 +8 = 0 (0x30502a), then
-//                          _processWantedLevel 0x342e05 (the session's manager and WantedHost)
+//                          _processWantedLevel 0x342e05 (the session's manager and K32 wanted host)
 //   controlsUpdate         CControlManager::update 0x32d72d (RetailControlManager::update)
 //   cameraPosition         CameraManager::getPosition 0x331ff1 (RetailCameraManager::position)
 //   updateAnimation        Character::updateAnimation 0x2f3489 (retailCharacterUpdateAnimation,

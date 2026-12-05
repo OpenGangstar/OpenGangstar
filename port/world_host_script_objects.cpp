@@ -29,7 +29,8 @@ RetailActorAnimationGlobals &RetailWorldSessionScriptObjectsOwners::animation() 
 std::array<float, 3> RetailWorldSessionScriptObjectsOwners::cameraPosition() { return s.kindsHost().cameraPosition(); }
 RetailMiniMap *RetailWorldSessionScriptObjectsOwners::minimap() { return s.kindsHost().minimap(); }
 RetailLock &RetailWorldSessionScriptObjectsOwners::lock() { return s.lock().getInstance(); }
-std::int32_t RetailWorldSessionScriptObjectsOwners::lrand48() { return stream.lrand48(); }
+std::int32_t RetailWorldSessionScriptObjectsOwners::lrand48() { return s.random().lrand48(); }
+RetailLevelObjectKindsGlobals &RetailWorldSessionScriptObjectsOwners::kindGlobals() { return s.kindGlobals(); }
 
 // ---------------------------------------------------------------- helpers
 namespace {
@@ -347,19 +348,27 @@ void RetailWorldScriptObjects::placeItem(std::int32_t item, const RetailScriptVe
     placedItem->storeFlags4(placedItem->flags() | 1u);   // 0x2fc61a..0x2fc61e: +4 |= 1
     gom.add(*placedItem, 1);                            // 0x2fc624: GameObjectManager::Add 0x31502d(item, 1)
     placedItem->unlock();                               // 0x2fc62a: Item::unlock 0x2fc125
-    placed.push_back(placedItem);                       // 0x2fc638: s_placedItems.push_back(item)
+    placedItems().pushBack(*placedItem);                // 0x2fc638: s_placedItems.push_back(item)
 }
 
+RetailPlacedItems &RetailWorldScriptObjects::placedItems() { return o.kindGlobals().placedItems; }
+
 void RetailWorldScriptObjects::removeAllPlacedItems() {
-    // Item::removeAllPlacedItems 0x2fc425: for i < used: s_gom vt+0xc RemoveAndDestroy(data[i]); then
-    // operator delete(data), data = 0, used = allocated = 0, sorted = true.
-    if (!placed.empty()) {
+    // Item::removeAllPlacedItems 0x2fc425: for i < used: s_gom vt+0xc RemoveAndDestroy(data[i]) (s_gom and
+    // used reread every pass); then operator delete(data), data = 0, used = allocated = 0, sorted = true.
+    auto &placed = placedItems();
+    for (std::size_t i = 0; i < placed.size(); ++i) {
         auto &gom = lists("Item::removeAllPlacedItems 0x2fc425");
-        for (auto *item : placed)
-            gom.removeAndDestroy(item);
+        auto *item = placed.at(i);
+        if (!item)
+            throw std::runtime_error(
+                "Item::removeAllPlacedItems 0x2fc425: Item::s_placedItems[" + std::to_string(i) +
+                "] was destroyed after Item::place (Item::lock 0x2fc67d flags 0x100, or a GameObjectManager list "
+                "clear) and still dangles; the original GameObjectManager::RemoveAndDestroy 0x315f05 reads its freed "
+                "+0x24 / +0x20 and deletes it again (use-after-free, double delete).");
+        gom.removeAndDestroy(item);
     }
-    placed.clear();
-    placed.shrink_to_fit();
+    placed.reset();
 }
 
 std::uint32_t RetailWorldScriptObjects::lrand48() { return static_cast<std::uint32_t>(o.lrand48()); }

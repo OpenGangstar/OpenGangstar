@@ -446,6 +446,7 @@ struct Owners final : RetailScriptObjectsOwners {
     std::array<float, 3> camera{};
     RetailMiniMap *map = nullptr;
     RetailLockInstance *locks = nullptr;
+    RetailLevelObjectKindsGlobals *kinds = nullptr;
     RetailRandom48 random;
     RetailGameObjectManagerLists *gameObjectLists() override { return gom; }
     RetailActorAnimationGlobals &animation() override { return *timeline; }
@@ -457,6 +458,7 @@ struct Owners final : RetailScriptObjectsOwners {
         return locks->getInstance();
     }
     std::int32_t lrand48() override { return random.lrand48(); }
+    RetailLevelObjectKindsGlobals &kindGlobals() override { return *kinds; }
 };
 
 struct Rig {
@@ -526,6 +528,7 @@ struct Rig {
         owners.gom = &gom;
         owners.timeline = &animation;
         owners.map = &kindHost.map;
+        owners.kinds = &kindGlobals;
         vehicleHost.playerObject = player.get();
     }
     ~Rig() {
@@ -831,6 +834,74 @@ void oracleItems(Rig &rig) {
     require(k.placedItems().empty(), "removeAllPlacedItems leaves s_placedItems empty");
 }
 
+// ---------------------------------------------------------------- OG-258: Item::s_placedItems ownership and lifetime
+void placedItems(Rig &rig) {
+    auto &k = rig.objects;
+    auto &statics = rig.kindGlobals.placedItems;
+    // Item::s_placedItems is the Item class static: RetailLevelObjectKindsGlobals owns it, and every K33 part over
+    // the same globals shares it (the original's one .bss array).
+    require(&k.placedItems() == &statics && statics.empty(), "s_placedItems is RetailLevelObjectKindsGlobals'");
+    RetailWorldScriptObjects other{rig.owners};
+    k.placeItem(1, {1, 2, 3});
+    require(other.placedItems().size() == 1 && statics.size() == 1 &&
+                statics.at(0) == dynamic_cast<RetailItem *>(rig.lifetime.owned.back().get()),
+            "Item::place pushes into the shared Item::s_placedItems");
+    other.removeAllPlacedItems();
+    require(k.placedItems().empty(), "removeAllPlacedItems through another K33 part empties the shared array");
+
+    // Item::pickup 0x2fcff9 -> Item::lock 0x2fc67d with +4 & 0x100: dropSceneNode (vt+4), then s_gom vt+0xc
+    // RemoveAndDestroy 0x315f05(this). Neither lock nor ~Item (D2 0x2fc3c5) touches s_placedItems: the entry stays
+    // (the original's dangling pointer), natively seen as destroyed without reading the freed Item.
+    for (std::int32_t type : {0, 2, 5})
+        k.placeItem(type, {0, 0, 0});
+    require(statics.size() == 3, "three placed Items");
+    auto *first = statics.at(0);
+    auto *picked = statics.at(1);
+    auto *last = statics.at(2);
+    const auto owned = rig.lifetime.owned.size();
+    const auto typeCount = rig.gom.typeCount(15);
+    picked->storeFlags4(picked->flags() | 0x100u);
+    picked->lock();
+    require(rig.lifetime.owned.size() == owned - 1 && rig.gom.typeCount(15) == typeCount - 1,
+            "Item::lock flags 0x100: s_gom RemoveAndDestroy destroys the Item");
+    require(statics.size() == 3 && statics.destroyed(1) && statics.at(1) == nullptr && !statics.destroyed(0) &&
+                statics.at(0) == first && statics.at(2) == last,
+            "the lock-destroyed Item keeps its s_placedItems slot (used 3) and is seen as destroyed");
+    // A lock without 0x100 (+4 bit 1 clear: no hide) only stores +96 = 0; the entry stays live.
+    first->lock();
+    require(!statics.destroyed(0) && first->unlockTimer() == 0 && rig.lifetime.owned.size() == owned - 1,
+            "Item::lock without 0x100 keeps the Item and its entry");
+    // A new Item reusing storage can never alias the destroyed slot (the identity is per Item, not per address).
+    k.placeItem(3, {0, 0, 0});
+    require(statics.size() == 4 && statics.destroyed(1) && statics.at(3) != nullptr,
+            "a later placement does not revive the destroyed slot");
+
+    // Item::removeAllPlacedItems 0x2fc425 over [live, destroyed, live, live]: RemoveAndDestroy(data[0]) as the
+    // original, then data[1] is the original's use-after-free (RemoveAndDestroy reads the freed +0x24 / +0x20 and
+    // deletes it again): the native throws there, before any read of it; the array is not reset (the original never
+    // reaches 0x2fc466) and data[2], data[3] are untouched.
+    const auto before = rig.lifetime.owned.size();
+    require(rejects([&] { k.removeAllPlacedItems(); }), "removeAllPlacedItems throws at the destroyed entry");
+    require(rig.lifetime.owned.size() == before - 1 && statics.size() == 4 && statics.destroyed(0) &&
+                statics.destroyed(1) && !statics.destroyed(2) && !statics.destroyed(3) && last->linked(),
+            "RemoveAndDestroy(data[0]) ran, data[2..3] untouched, the array not reset");
+    // Another call is still not UB: data[0] (now destroyed by RemoveAndDestroy) refuses first.
+    require(rejects([&] { k.removeAllPlacedItems(); }) && rig.lifetime.owned.size() == before - 1,
+            "a repeated removeAllPlacedItems refuses at data[0] without touching any Item");
+    // Clean up: the remaining live Items through s_gom, then the array reset (Rig owns the rest).
+    auto *third = statics.at(3);
+    rig.gom.removeAndDestroy(last);
+    rig.gom.removeAndDestroy(third);
+    statics.reset();
+    require(statics.empty() && rig.lifetime.owned.size() == before - 3, "cleanup");
+    // The liveness identity is the Item's manager ownership (weak_from_this): an Item no manager owns refuses.
+    {
+        RetailItem unowned{rig.kinds};
+        require(rejects([&] { statics.pushBack(unowned); }) && statics.empty(),
+                "s_placedItems push_back of an Item without a manager owner throws");
+    }
+}
+
 // ---------------------------------------------------------------- dispatch and the throw boundaries
 void dispatch(Rig &rig) {
     auto &k = rig.objects;
@@ -985,6 +1056,7 @@ int wmain(int argc, wchar_t **argv) {
             oracleCharacter(rig);
             oracleShopUnlock(rig);
             oracleItems(rig);
+            placedItems(rig);
             dispatch(rig);
             boundaries(rig);
         }

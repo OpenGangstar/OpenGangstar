@@ -158,8 +158,8 @@ binds `CityWantedHost` to `CityRender::wanted` and calls `construct`. `~CityRend
 ### OG-219: the production K32 hosts (world_host_wanted.h)
 
 `RetailWorldWantedHost` is the world's `RetailWantedHost`: the K02 boundary returns it as
-`wantedWorld()`, and `RetailSessionHost::WantedHost` (retail_session.cpp) forwards the meter,
-tutorial, PlayerTest, achievement and printf callees to it. Its owners are dependencies
+`wantedWorld()`, and `RetailSessionHost` (retail_session.cpp) binds its `RetailWantedState` to it
+for all thirteen callees (OG-240). Its owners are dependencies
 (`RetailWorldWantedOwners`); none is a default.
 
 | Callee | Native owner |
@@ -175,9 +175,11 @@ tutorial, PlayerTest, achievement and printf callees to it. Its owners are depen
 | `copCountMessage` | `printf` of the four .rodata formats (0x4329e0..0x432a28, `retailWantedCopCountFormats`), or the owners' `print` sink |
 
 `RetailWorldWantedSessionBinding` is the `RetailWorldWantedSession` over a `RetailWorldSession`
-resolved per call. In production `RetailSessionHost::WantedHost` answers raise / attach / detach /
-inCinematic / scriptTutorialsArmed itself over the same owners, so the K32 bodies of those five are
-reached only by a caller that holds the K32 host directly.
+resolved per call. OG-240 removed `RetailSessionHost::WantedHost`, which answered raise / attach /
+detach / inCinematic / scriptTutorialsArmed itself: the K32 bodies are the only implementation, and
+the session's WantedLevelManager reaches them through the boundary. `scriptTutorialsArmed` stays the
+ScriptManager ctor's constant (0x33cfc4 `strb r1, [r0, r3]`, r1 = 1, r3 = 0x4e) until the K29
+ScriptManager (OG-216) is on main; then it reads that owner's +0x4e.
 
 `RetailWorldDriveWellVehicles<RetailVehicle>` is the production `RetailTravelHooks::driveWellVehicle`:
 one `RetailDriveWellVehicleOf<RetailVehicle>` per genuine Vehicle, from a script-vehicle lookup that
@@ -192,7 +194,7 @@ Gauge::setPercentage 0x327f91) stay the slot's `Hud` state, which the renderer r
 
 **Removed fallback.** `RetailWantedState::NativeHost` is gone. `host()` throws
 `unbound host: ...` before `bindHost`. Production always binds a host: the session binds
-`RetailSessionHost::WantedHost` in its constructor, and vulkan.cpp binds `CityWantedHost` in
+the boundary's `wantedWorld()` (K32) in its constructor, and vulkan.cpp binds `CityWantedHost` in
 `bindCityWanted` and again at the retry reset. Tests that drive a state without a world bind
 `tests/retail_wanted_test_host.h` (`RetailWantedTestHost`, the former NativeHost answers).
 

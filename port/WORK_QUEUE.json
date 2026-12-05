@@ -6681,7 +6681,7 @@
       ],
       "blockers": [],
       "baseline": "2eaf46f",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-181",
@@ -7134,7 +7134,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K07"
     },
     {
@@ -7318,7 +7318,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K44"
     },
     {
@@ -7778,7 +7778,8 @@
       ],
       "blockers": [],
       "baseline": "2eaf46f",
-      "status": "IN_REVIEW"
+      "status": "DONE",
+      "landed": "BATCH9"
     },
     {
       "id": "OG-241",
@@ -7997,7 +7998,7 @@
       ],
       "blockers": [],
       "baseline": "dbacb78",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-253",
@@ -8108,7 +8109,8 @@
       ],
       "blockers": [],
       "baseline": "dbacb78",
-      "status": "IN_REVIEW"
+      "status": "DONE",
+      "landed": "BATCH9"
     },
     {
       "id": "OG-259",
@@ -8183,7 +8185,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-263",
@@ -8199,7 +8201,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-264",
@@ -8217,7 +8219,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-265",
@@ -8287,7 +8289,7 @@
       ],
       "blockers": [],
       "baseline": "5e260dd",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-269",
@@ -8305,7 +8307,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-270",
@@ -8360,7 +8362,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-273",
@@ -8381,7 +8383,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-274",
@@ -8728,6 +8730,22 @@
       ],
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-291",
+      "description": "OG-180 review follow-ups (port/build/reviews/OG-180/review.md): (1) locoCooperIntro: script 26 entrance (cmds 33-38) has StopObject(Player) at 34; vulkan.cpp ~7080 issues no stop and waits on a hand-written out-of-car gate; use stopSeatedPlayerBefore when the guard script locks and drop the gate. (2) script19Closing: vulkan.cpp ~7990 zeroes playback.vehicle->speed without a StopObject in script 19 cmds 106-112; remove or justify with evidence. (3) per-site Player stops in scripts 28/29/30/31/33 read the derived entrance flag. (4) opcode 39 entrance throw routes to the native playerStopDriving.",
+      "resources": [
+        "port/vulkan.cpp (mission cinematic sites)",
+        "port/city_assets.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-180"
+      ],
+      "blockers": [],
       "baseline": "pending",
       "status": "AVAILABLE"
     }

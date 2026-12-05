@@ -5,8 +5,8 @@
 // RetailWorldWantedHost is the world's RetailWantedHost (retail_wanted.h): the callees of the ported
 // WantedLevelManager (WantedLevelManager.cpp, OG-121) outside WantedLevelManager.cpp. The session
 // boundary (K02, world_host_boundary.h) returns it as RetailSessionBoundary::wantedWorld(), and
-// RetailSessionHost::WantedHost (retail_session.cpp) forwards the meter, tutorial, PlayerTest,
-// achievement and printf calls to it. Each method and its native owner (WANTED.md "OG-219"):
+// RetailSessionHost (retail_session.cpp) binds its WantedLevelManager state (RetailWantedState) to
+// that for all thirteen callees (OG-240). Each method and its native owner (WANTED.md "OG-219"):
 //
 //   raise                EventManager::raise 0x35494d (Application +0x38): the session's RetailEventManager
 //   attach / detach      EventManager::attach 0x354a01 / detach with the WantedLevelManager receiver
@@ -26,9 +26,9 @@
 //   copCountMessage      printf("%i cops: +1 foot cop\n") .. ("%i cops: -1 cop car\n") (.rodata
 //                        0x4329e0 .. 0x432a28), to stdout or to the owners' sink
 //
-// In production RetailSessionHost::WantedHost answers raise / attach / detach / inCinematic /
-// scriptTutorialsArmed itself over the same owners (it never forwards them here); these methods are
-// the same bodies for a caller holding this host directly.
+// OG-240: this host is the single implementation; the session has no RetailWantedHost of its own.
+// scriptTutorialsArmed answers the ScriptManager ctor's constant until the K29 ScriptManager
+// (OG-216) owns +0x4e; then it reads that owner.
 //
 // RetailWorldDriveWellVehicles is the production RetailTravelHooks::driveWellVehicle: the
 // RetailDriveWellVehicle (retail_mission.h) over the genuine Vehicle behind a script vehicle name. The

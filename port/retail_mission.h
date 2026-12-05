@@ -130,8 +130,8 @@ enum class RetailCinematicPhase {
 // OG-121: the one wanted-level owner. It holds the ported WantedLevelManager (retail_wanted.h) and
 // drives it with the original calls; its blink phases are the manager's +76 (start), +77 (no-contact
 // timer) and +78 (blinking) flags. Every callee goes to the bound RetailWantedHost (WANTED.md); before
-// bindHost a call throws (OG-219 removed the NativeHost fallback: the session binds
-// RetailSessionHost::WantedHost over the K32 RetailWorldWantedHost, vulkan.cpp binds CityWantedHost).
+// bindHost a call throws (OG-219 removed the NativeHost fallback; OG-240: the session binds the
+// boundary's wantedWorld(), the K32 RetailWorldWantedHost, vulkan.cpp binds CityWantedHost).
 class RetailWantedState {
 public:
     // Script opcode 96 SetWantedLevel: clamp 0..5, store +8, _processWantedLevel.

@@ -572,7 +572,7 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
     void updateWantedLevel(double) override {
         throw std::logic_error("WantedLevelManager::update(double) 0x342fc9 (GS3DStuff::update 0x2e0a76): the session "
                                "host's WantedLevelManager (RetailSessionHost::wantedInstance) has no update entry over "
-                               "its own RetailWantedHost (retail_session.h).");
+                               "the boundary's K32 RetailWorldWantedHost (retail_session.h).");
     }
     void updateTrails() override {
         auto *trails = s.sessionHost->trailManager();

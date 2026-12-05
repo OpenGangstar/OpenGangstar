@@ -1655,6 +1655,35 @@ void retail(const std::filesystem::path &directory) {
     require(app->hud.wanted.timer == 0 && app->hud.wanted.wantedLevel == 0 &&
                 session->host().wanted().level() == 0,
             "K32: resetWantedLevel's WantedMeter::resetTimer / setWantedLevel(0) on the application WantedMeter");
+    // OG-240: the session host's WantedLevelManager is bound to the boundary's wanted world, which resolves the
+    // session's K32 RetailWorldWantedHost: a raise through the session's host reaches what K32 delivers to, and
+    // a K32 meter store is what the session's host reads.
+    {
+        RetailWantedHost &viaSession = session->host().wantedHost();
+        require(&viaSession == &session->boundary().wantedWorld(),
+                "OG-240: the session host's WantedLevelManager is not bound to the boundary's wanted world");
+        struct Listener final : RetailEventReceiver {
+            std::vector<std::int32_t> ids;
+            void onEvent(const RetailEvent &event, RetailEventManager &) override { ids.push_back(event.eventId()); }
+        } listener;
+        auto &events = session->host().events();
+        events.attach(23, &listener);
+        events.attach(24, &listener);
+        viaSession.raise(23);
+        session->wantedHost().raise(24);
+        events.detach(23, &listener);
+        events.detach(24, &listener);
+        events.refresh();
+        require(listener.ids == std::vector<std::int32_t>{23, 24},
+                "OG-240: a raise through the session host or K32 is not one EventManager");
+        session->wantedHost().meterSetWantedLevel(3);
+        require(app->hud.wanted.wantedLevel == 3, "OG-240: K32's WantedMeter is not the session's");
+        viaSession.meterSetWantedLevel(0);
+        require(app->hud.wanted.wantedLevel == 0, "OG-240: the session host's WantedMeter is not K32's");
+        require(viaSession.scriptTutorialsArmed() && session->wantedHost().scriptTutorialsArmed() &&
+                    viaSession.inCinematic() == session->host().inCinematic(),
+                "OG-240: ScriptManager +0x4e / isInCinematic differ between the session host and K32");
+    }
     // Step 10 over the loaded objects (category 15 Items; no retail level object is a Weapon). GSLoading
     // ran it (OG-247): its itemType-3 registrations are on the MiniMap.
     std::size_t items = 0, tracked = 0, weaponsSeen = 0;
