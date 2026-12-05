@@ -7857,7 +7857,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-248",
@@ -7870,6 +7870,23 @@
       "dependencies": [
         "OG-244",
         "OG-193"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-249",
+      "description": "Application state machine owner: StateMachine::switchState<GS3DStuff> 0x2e2be9 / _switchState 0x2d6649 (GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, GS3DStuff::ctor 0x2dbef9) and the GS* state stack (pushState used by shop menus 0x305d35/0x305cd9/0x305cf9, GSInGameMenu). After OG-247 the production world load completes GSLoading steps 0..13 and stops at enterGame here. Native owner in the session/application layer, no fabricated states; first slice of OG-151.",
+      "resources": [
+        "port/retail_state_machine.* (new)",
+        "port/world_session.*",
+        "port/retail_loading*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-247"
       ],
       "blockers": [],
       "baseline": "pending",
