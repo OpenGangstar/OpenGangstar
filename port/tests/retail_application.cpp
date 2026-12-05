@@ -13,6 +13,7 @@
 #include "win32_touch.h"
 #include "world_host_boundary.h"
 #include "world_host_mission_flow.h"
+#include "session_test_support.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -107,12 +108,8 @@ struct Below final : StateBase {
     void dtor(const StateMachine *) override { calls.push_back("dtor"); }
 };
 
-std::filesystem::path freshDirectory(const char *name) {
-    auto path = std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(_getpid()));
-    std::filesystem::remove_all(path);
-    std::filesystem::create_directories(path);
-    return path;
-}
+// OG-341: removed on every exit path the process can act on (tests/session_test_support.h).
+std::filesystem::path freshDirectory(const char *name) { return session_test::freshTestDirectory(name); }
 
 // Application::InitWin32's state after construction, common to both data sets.
 void checkInitWin32(RetailApplication &app, Win32TouchInput &touch, const char *label) {

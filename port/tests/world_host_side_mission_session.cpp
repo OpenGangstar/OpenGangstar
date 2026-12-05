@@ -41,6 +41,7 @@
 #include "world_host_wanted.h"
 #include "world_session.h"
 #include "world_session_strict_hosts.h"
+#include "session_test_support.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -318,14 +319,13 @@ RetailSprite hudSprite(ResourceFileSystem &files) {
     return readRetailSprite(*file);
 }
 // A fresh save directory: nothing of the user's is read.
-std::filesystem::path freshSaves() {
-    auto path = std::filesystem::temp_directory_path() / ("og281_world_host_side_mission_session_" + std::to_string(_getpid()));
-    std::filesystem::remove_all(path);
-    std::filesystem::create_directories(path);
-    return path;
-}
+// OG-341: removed on every exit path the process can act on (tests/session_test_support.h).
+std::filesystem::path freshSaves() { return session_test::freshTestDirectory("og281_world_host_side_mission_session"); }
 
 struct Application {
+    // OG-341: the session's device clock (RetailWorldSessionOwners::deviceClock, OG-335), stepped 33 ms per
+    // StateMachine::update as tests/world_session.cpp's; before every owner that reads the device timer.
+    session_test::SteppedClock clock;
     ResourceFileSystem files;
     Hosts hosts;
     StateMachine stateMachine;
@@ -399,7 +399,8 @@ struct Application {
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         stateMachine,
-                                        loadingScreen};
+                                        loadingScreen,
+                                        &clock};
     }
 };
 
@@ -514,7 +515,8 @@ void retail(const std::filesystem::path &directory) {
     std::string stop;
     try {
         session->enterLoading();
-        for (std::int32_t updates = 0; updates < 40 && !session->update(33.0); ++updates)
+        // OG-341: one 33 ms frame of the stepped device clock per StateMachine::update.
+        for (std::int32_t updates = 0; updates < 40 && !session->update(33.0); ++updates, app->clock.now += 33)
             log.step = session->loading().step();
     } catch (const std::exception &e) {
         stop = e.what();
@@ -566,16 +568,8 @@ void retail(const std::filesystem::path &directory) {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::set_terminate([] {
-        try {
-            if (auto e = std::current_exception())
-                std::rethrow_exception(e);
-            std::cerr << "terminate without exception\n";
-        } catch (const std::exception &error) {
-            std::cerr << "terminate: " << error.what() << '\n';
-        }
-        std::_Exit(3);
-    });
+    // OG-341: the uncaught-exception report and the save-directory removal on every exit path.
+    session_test::installTestCleanup();
     try {
         oracleFacts();
         if (argc >= 3 && std::string(argv[1]) == "--assets")

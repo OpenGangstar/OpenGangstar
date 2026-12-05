@@ -9609,12 +9609,12 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "depends_on": [
         "OG-284b"
       ],
       "description": "Sprite global transform after Application::Init is a -0.375 x/y translation (0x2d55c2..0x2d55f6, literal 0x2d57dc), reset to identity only by TargetMarker::draw / Wheel::draw2d. RetailHudCommand defaults (retail_hud) and the startup logo assume identity: route them through RetailSpriteGlobals and model the real transform state; correct HUD.md. Also (OG-284b review): port the bilinear GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5, no half-texel offset) so -0.375 translated sprites blend texels; Wheel::draw2d / TargetMarker::draw write identity back into RetailApplication::spriteGlobals(); retail_hud.cpp:410/429 use RetailSpriteGlobals::identity.",
-      "notes": "From OG-284b worker. Dispatched on f94bd04. Worker done (vs f94bd04): GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5/drawQuads/ortho 0x2c4641/draw2DImage 0x2c5a91) with oracle; loading screen and startup logo (LogoDraw 0x2d4a6c) rasterized under Init transform; HUD identity writeback. Corrects OG-284b: BMP via CCommonGLTexture(IImage*) 0x2cfcf4."
+      "notes": "From OG-284b worker. Dispatched on f94bd04. Worker done (vs f94bd04): GL_LINEAR 2D quad path (draw2DRectangle 0x2c77c5/drawQuads/ortho 0x2c4641/draw2DImage 0x2c5a91) with oracle; loading screen and startup logo (LogoDraw 0x2d4a6c) rasterized under Init transform; HUD identity writeback. Corrects OG-284b: BMP via CCommonGLTexture(IImage*) 0x2cfcf4. Review ACCEPT (final on f68280b; recheck vs OG-284 vulkan.cpp at integration). Nits: N1 tests/retail_controls.cpp:847 \"inherits before Wheel\" vacuous; N2 startup_logo_assets coarse under nearest; N3 1:1 presentation unasserted; N4 invalid-render-target throw cites 0x2c5a91 but is a host invariant."
     },
     {
       "id": "OG-338",
@@ -9642,9 +9642,9 @@
     },
     {
       "id": "OG-341",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Session tests: pass a stepped deviceClock in world_host_npc / world_host_player / world_host_side_mission_session (OG-335 follow-up), and find the og239_world_session_* %TEMP% save-dir leak (~1075 stale dirs) and make every test remove its save dir on all exit paths. Blocked until OG-335 lands.",
-      "notes": "From OG-335 review. Dispatched on b758238. Worker done (vs b758238): tests/session_test_support.h (SteppedClock, freshTestDirectory, installTestCleanup incl. abort/SEH/CRT dialogs); 8 tests switched; 0 new dirs over 4 ctest runs. ~3750 stale og* dirs left for user; 611 OpenGangstar-jump-child-* from retail_jump_surface (separate). Review ACCEPT-WITH-FIXES: CRT report hook aborts (Debug asserts no longer exit 0), signal named on stderr, header comment scope corrected (div-by-zero / stack overflow / fail-fast still leak)."
+      "notes": "From OG-335 review. Dispatched on b758238. Worker done (vs b758238): tests/session_test_support.h (SteppedClock, freshTestDirectory, installTestCleanup incl. abort/SEH/CRT dialogs); 8 tests switched; 0 new dirs over 4 ctest runs. ~3750 stale og* dirs left for user; 611 OpenGangstar-jump-child-* from retail_jump_surface (separate). Review ACCEPT-WITH-FIXES: CRT report hook aborts (Debug asserts no longer exit 0), signal named on stderr, header comment scope corrected (div-by-zero / stack overflow / fail-fast still leak). Landed BATCH34."
     },
     {
       "id": "OG-343",

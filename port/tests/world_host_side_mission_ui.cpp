@@ -34,6 +34,7 @@
 #include "world_host_mission.h"
 #include "world_host_spawn.h"
 #include "world_session_strict_hosts.h"
+#include "session_test_support.h"
 
 #include <cstdio>
 #include <cstring>
@@ -344,20 +345,8 @@ struct Timer final : RetailScenePoolTimer {
     std::uint32_t getRealTime() override { return 0; }
 };
 
-std::filesystem::path freshSaves() {
-    auto path = std::filesystem::temp_directory_path() / ("og227_world_host_side_mission_ui_" + std::to_string(_getpid()));
-    std::filesystem::remove_all(path);
-    std::filesystem::create_directories(path);
-    // Removed when the process exits: the directory is per process and reused by every call.
-    static const struct Cleanup {
-        std::filesystem::path path;
-        ~Cleanup() {
-            std::error_code ignored;
-            std::filesystem::remove_all(path, ignored);
-        }
-    } cleanup{path};
-    return path;
-}
+// OG-341: removed on every exit path the process can act on (tests/session_test_support.h).
+std::filesystem::path freshSaves() { return session_test::freshTestDirectory("og227_world_host_side_mission_ui"); }
 RetailSprite readSprite(ResourceFileSystem &files, const char *name) {
     const std::unique_ptr<IFileStream> file(files.openResource(name));
     require(file != nullptr, name);

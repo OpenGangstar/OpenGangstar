@@ -70195,6 +70195,7 @@
      "tests/retail_wanted_events.cpp:Timer",
      "tests/retail_weapon_manager.cpp:PoolTimer",
      "tests/retail_world_load.cpp:Timer",
+     "tests/session_test_support.h:SteppedClock",
      "tests/world_host_ai.cpp:Timer",
      "tests/world_host_camera.cpp:Timer",
      "tests/world_host_contacts.cpp:Timer",
@@ -70222,8 +70223,7 @@
      "tests/world_host_vehicle_physics.cpp:Timer",
      "tests/world_host_vehicle_scene.cpp:Timer",
      "tests/world_host_vehicle_world.cpp:Timer",
-     "tests/world_session.cpp:Fixed",
-     "tests/world_session.cpp:SteppedClock"
+     "tests/world_session.cpp:Fixed"
     ],
     "recorded": [
      "tests/world_host_controls_ui.cpp:DeviceTimer"

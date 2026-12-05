@@ -32,6 +32,7 @@
 #include "world_host_targets.h"
 #include "world_host_vehicle_attributes.h"
 #include "world_session_strict_hosts.h"
+#include "session_test_support.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -298,20 +299,11 @@ b2AABB worldBounds() {
     return value;
 }
 
+// OG-341: removed on every exit path the process can act on (tests/session_test_support.h).
 std::filesystem::path scratchDirectory() {
-    const auto path = std::filesystem::temp_directory_path() /
-                      ("og203_player_frame_" + std::to_string(_getpid()));
-    std::filesystem::remove_all(path);
+    const auto path = session_test::freshTestDirectory("og203_player_frame");
     std::filesystem::create_directories(path / "data");
     std::filesystem::create_directories(path / "saves");
-    // Removed when the process exits: the directory is per process and reused by every call.
-    static const struct Cleanup {
-        std::filesystem::path path;
-        ~Cleanup() {
-            std::error_code ignored;
-            std::filesystem::remove_all(path, ignored);
-        }
-    } cleanup{path};
     return path;
 }
 

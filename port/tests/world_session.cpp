@@ -41,6 +41,7 @@
 #include "retail_text.h"
 #include "world_host_wanted.h"
 #include "world_session_strict_hosts.h"
+#include "session_test_support.h"
 
 #include <algorithm>
 #include <functional>
@@ -380,35 +381,17 @@ RetailSprite hudSprite(ResourceFileSystem &files) {
 }
 
 // A fresh save directory: SaveGame::GetDefaultFilename (K28 LoadAndApply) reads nothing of the user's.
-// OG-335: also removed by the terminate handler (main), whose std::_Exit skips the static destructor.
-std::filesystem::path savesDirectory;
-void removeSaves() {
-    std::error_code ignored;
-    if (!savesDirectory.empty())
-        std::filesystem::remove_all(savesDirectory, ignored);
-}
-std::filesystem::path freshSaves() {
-    auto path = std::filesystem::temp_directory_path() / ("og239_world_session_" + std::to_string(_getpid()));
-    std::filesystem::remove_all(path);
-    std::filesystem::create_directories(path);
-    savesDirectory = path;
-    // Removed when the process exits: the directory is per process and reused by every call.
-    static const struct Cleanup {
-        ~Cleanup() { removeSaves(); }
-    } cleanup;
-    return path;
-}
+// OG-341: removed on every exit path the process can act on (tests/session_test_support.h).
+std::filesystem::path freshSaves() { return session_test::freshTestDirectory("og239_world_session"); }
 
 // ------------------------------------------------------------------ retail run
 // OG-335: the session's device clock in the retail run. GS3DStuff::update hands `getRealTime() - lastTime`
 // (lastTime: GS3DStuff::load step 1) to every list-1 object, so with the steady_clock the first update's
 // elapsed time was the wall-clock duration of the load: under a parallel ctest the SpawnPoint timers (int16,
 // SpawnPoint::update) could expire inside it and spawn, and the run stopped elsewhere. This clock advances only
-// by what the test steps (33 ms per StateMachine::update, the timestamp it passes).
-struct SteppedClock final : RetailScenePoolTimer {
-    std::uint32_t now = 0;
-    std::uint32_t getRealTime() override { return now; }
-};
+// by what the test steps (33 ms per StateMachine::update, the timestamp it passes). OG-341: shared with the
+// world_host_* session tests (tests/session_test_support.h).
+using session_test::SteppedClock;
 
 struct Application {
     SteppedClock clock; // OG-335: before every owner that reads the session's device timer
@@ -2328,17 +2311,8 @@ void retail(const std::filesystem::path &directory) {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::set_terminate([] {
-        try {
-            if (auto e = std::current_exception())
-                std::rethrow_exception(e);
-            std::cerr << "terminate without exception\n";
-        } catch (const std::exception &error) {
-            std::cerr << "terminate: " << error.what() << '\n';
-        }
-        removeSaves();
-        std::_Exit(3);
-    });
+    // OG-341: the uncaught-exception report and the save-directory removal on every exit path.
+    session_test::installTestCleanup();
     try {
         synthetic();
         if (argc >= 3 && std::string(argv[1]) == "--assets")
