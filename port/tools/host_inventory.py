@@ -1165,6 +1165,8 @@ IFACE_CLUSTER = {
     'RetailPlayerRespawnHost': 'K05',          # PlayerTest::Respawn 0x3049e5 callees (OG-275)
     'RetailGSMenusHost': 'K42',                # GSInGameMenu / GSCarRepairMenu / GSFade callees (OG-285b)
     'RetailRaycastHost': 'K21',                # canSeeLevelObject / CastRay owners (retail_raycast.h; AI sight)
+    'RetailPlayerAttackWorld': 'K05',          # PlayerTest attack / snipe / photo / acquireTarget, Vehicle::shoot (OG-276)
+    'RetailPlayerAttackSelf': 'K05',           # the PlayerTest view those rows run over (OG-276)
 }
 
 

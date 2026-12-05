@@ -7,8 +7,10 @@
 // Character::getVehicle / setTurnDirection / startTurn / SetTarget, NPC::setPathToFollow / loopPathToFollow /
 // getPathToFollow / getCurrentWaypoint and AIManager::removeAI(NPC*) / removeAI(Vehicle*) (identity match only).
 // Then every other K35 method's route to its native owner or its other-cluster dependency (K17 / K20 / K21) and
-// the explicit-throw boundaries (NPC +424 store, Character::goToVehicle 0x2f2ed9, getOutOfVehicle of a non-NPC,
-// NULL dereferences, objects of the wrong class).
+// the explicit-throw boundaries (NPC +424 store, getOutOfVehicle of the Player in a Vehicle (OG-276: its
+// Character::positionInVehicle 0x2f4a79), NULL dereferences, objects of the wrong class).
+// OG-276: Character::goToVehicle 0x2f2ed9 on the Player against the original execution
+// (tests/world_host_player_attack_original.inc "goToVehicle" sections, port/build/reviews/OG-276/og276_oracle.py).
 #include "world_host_script_npcs.h"
 
 #include "city_assets.h"
@@ -20,6 +22,7 @@
 #include "retail_level_object_kinds.h"
 #include "retail_npc.h"
 #include "retail_player_object.h"
+#include "retail_player_test_words.h"
 #include "retail_random48.h"
 #include "retail_vehicle.h"
 #include "retail_wanted.h"
@@ -45,6 +48,10 @@ struct OracleLine {
 };
 const OracleLine oracle[] = {
 #include "world_host_script_npcs_original.inc"
+};
+// OG-276: Character::goToVehicle 0x2f2ed9 (the "goToVehicle" sections; port/build/reviews/OG-276/og276_oracle.py).
+const OracleLine oracle276[] = {
+#include "world_host_player_attack_original.inc"
 };
 
 int checks = 0;
@@ -163,7 +170,13 @@ struct Seat final : RetailNpcVehicle {
     bool isLowVehicle() override { no("isLowVehicle"); }
     std::int32_t seatedAnimation() override { no("seatedAnimation"); }
     RetailActorHeadingPoint getPosition() override { return {10, 20, 30}; }
-    RetailActorHeadingPoint getRight() override { no("getRight"); }
+    // OG-276 Character::goToVehicle 0x2f2ed9 rows: Vehicle vt+0x38 GetRight and the door (+316 / +320) vt+0xb8.
+    RetailActorHeadingPoint right{}, leftDoorPosition{}, rightDoorPosition{};
+    char leftTag = 0, rightTag = 0;
+    RetailActorHeadingPoint getRight() override {
+        calls.push_back("GetRight V");
+        return right;
+    }
     RetailActorHeadingPoint getFront() override { no("getFront"); }
     RetailSceneMatrix absoluteTransformation() override { no("absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { no("leftDoorAbsolutePosition"); }
@@ -171,9 +184,14 @@ struct Seat final : RetailNpcVehicle {
     bool explosionFlag() override { no("explosionFlag"); }
     bool explosionFinished() override { no("explosionFinished"); }
     float getSpeed() override { no("getSpeed"); }
-    const void *leftDoor() override { no("leftDoor"); }
-    const void *rightDoor() override { no("rightDoor"); }
-    Point doorAbsolutePosition(const void *) override { no("doorAbsolutePosition"); }
+    const void *leftDoor() override { return &leftTag; }
+    const void *rightDoor() override { return &rightTag; }
+    Point doorAbsolutePosition(const void *door) override {
+        if (door != &leftTag && door != &rightTag)
+            no("doorAbsolutePosition of another door");
+        calls.push_back(door == &leftTag ? "door left" : "door right");
+        return door == &leftTag ? leftDoorPosition : rightDoorPosition;
+    }
     const void *nearestDoorDummy(const Point &) override { no("nearestDoorDummy"); }
     std::array<Point, 4> collisionRect(float) override { no("collisionRect"); }
     Point wheelPosition(std::size_t) override { no("wheelPosition"); }
@@ -327,7 +345,23 @@ struct PlayerHost final : StrictPlayerObjectHost,
     std::int32_t mode() override { return 0; }
     void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
+    // OG-276: the Player's +188 word over the rig's one Vehicle (its K20 seat), the fixture word "car".
+    std::shared_ptr<RetailCharacterVehicle> namedSeat;
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord word) override {
+        if (word != testWord("car") || !namedSeat)
+            throw std::logic_error("vehicleObject of an unknown Vehicle word");
+        return namedSeat;
+    }
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *seat) override {
+        if (!seat)
+            return RetailPlayerObjectWord();
+        if (seat != namedSeat.get())
+            throw std::logic_error("vehicleWord of another seat");
+        calls.push_back("setVehicle V");
+        return testWord("car");
+    }
+    void retypeUsedVehicle(RetailPlayerObjectWord) override {}
+    void releaseRentedVehicle(RetailPlayerObjectWord) override {}
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }
@@ -500,6 +534,65 @@ std::unique_ptr<RetailCharacterPhysics> PlayerHost::createPhysicAttributes(Retai
 RetailScriptObject handle(const RetailLevelObject &o) { return RetailWorldScriptGame::handle(&o); }
 
 // ------------------------------------------------------------------ vtable dispatch (vt+0xbc / 0xdc / 0xe0)
+// Character::goToVehicle 0x2f2ed9 on the Player: setVehicle (vt+0xb8), the +188 door (vt+0xb8) and GetRight
+// (vt+0x38), then walk / runToLocation (vt+0xd0 / 0xd4) of right * 75 + door (right negated for the right door).
+void goToVehicleRows(Rig &rig, RetailPlayerObject &player, RetailVehicle &car) {
+    auto seat = std::dynamic_pointer_cast<Seat>(rig.npcVehicles.npcVehicle(car));
+    rig.playerHost.namedSeat = seat;
+    auto &k = *rig.k35;
+    std::size_t count = 0;
+    for (std::size_t i = 0;; ++i) {
+        const std::string section = "goToVehicle " + std::to_string(i);
+        std::vector<std::string> lines;
+        for (const auto &l : oracle276)
+            if (section == l.section)
+                lines.emplace_back(l.line);
+        if (lines.empty())
+            break;
+        unsigned rx, ry, rz, lx, ly, lz, qx, qy, qz;
+        int left, run, c, d;
+        require(std::sscanf(lines[0].c_str(), "vehicle right %x,%x,%x left %x,%x,%x right %x,%x,%x", &rx, &ry, &rz,
+                            &lx, &ly, &lz, &qx, &qy, &qz) == 9 &&
+                    std::sscanf(lines[1].c_str(), "args left %d run %d c %d d %d", &left, &run, &c, &d) == 4,
+                section + " rows");
+        auto f = [](unsigned bits) {
+            float v;
+            std::memcpy(&v, &bits, sizeof v);
+            return v;
+        };
+        seat->right = {f(rx), f(ry), f(rz)};
+        seat->leftDoorPosition = {f(lx), f(ly), f(lz)};
+        seat->rightDoorPosition = {f(qx), f(qy), f(qz)};
+        player.setVehicleWord(RetailPlayerObjectWord());
+        calls.clear();
+        // The scene-less fixture Player stops at Character::turnToward's GetPosition (after the destination and
+        // the walk / run mode are stored).
+        const auto stop = thrown([&] { k.goToVehicle(handle(player), handle(car), left != 0, run != 0, c != 0, d != 0); });
+        require(contains(stop, "current scene"), section + ": the fixture's scene-less turnToward: " + stop);
+        // The original's last row is vt+0xd0 / 0xd4 with the target; the native Player walks / runs there.
+        std::vector<std::string> expected(lines.begin() + 2, lines.end() - 1);
+        for (auto &l : expected)
+            l = l.substr(5);
+        require(calls == expected, section + ": setVehicle, door and GetRight rows");
+        unsigned tx, ty, tz;
+        char what[32];
+        require(std::sscanf(lines.back().c_str(), "call %31s %x,%x,%x", what, &tx, &ty, &tz) == 4, section + " target");
+        const auto &m = player.movementState();
+        const auto expectedMode = std::string(what) == "runToLocation" ? 4u : 2u;
+        require((std::string(what) == "runToLocation") == (run != 0), section + ": run selects vt+0xd4");
+        require(m.destinationCm[0] == f(tx) && m.destinationCm[1] == f(ty) && m.destinationCm[2] == f(tz) &&
+                    (m.movementFlags & 0xffu) == expectedMode,
+                section + ": PlayerTest::" + what + " to the original target");
+        require(k.vehicle(handle(player)) == handle(car), section + ": +188 names the Vehicle");
+        ++count;
+    }
+    require(count == 16, "16 original Character::goToVehicle cases");
+    player.setVehicleWord(RetailPlayerObjectWord());
+    // A NULL Vehicle: setVehicle(NULL), then the original NULL dereference of the +188 door.
+    const auto e = thrown([&] { k.goToVehicle(handle(player), 0, true, true, false, false); });
+    require(contains(e, "Character::goToVehicle 0x2f2ed9") && contains(e, "NULL"), "goToVehicle(NULL) throws: " + e);
+}
+
 void dispatch() {
     const auto slot = [](const char *cls, const char *s) {
         for (const auto &l : rows(std::string("vtable ") + cls))
@@ -530,10 +623,9 @@ void dispatch() {
     require(result("getVehicle seat=0x1234560") == "0x1234560" && k.vehicle(handle(npc)) == handle(car),
             "getVehicle returns +188: the Vehicle behind the NPC's seat");
     require(k.vehicle(handle(player)) == 0, "PlayerTest::getVehicle 0x301231 of the Player on foot is NULL");
-    // vt+0xe0 goToVehicle.
-    const auto e = thrown([&] { k.goToVehicle(handle(player), handle(car), true, true, false, false); });
-    require(contains(e, "Character::goToVehicle 0x2f2ed9") && contains(e, "not ported"),
-            "the Player's slot 0xe0 (Character::goToVehicle 0x2f2ed9) throws: " + e);
+    // vt+0xe0 goToVehicle on the Player: Character::goToVehicle 0x2f2ed9 (OG-276), against the original
+    // execution (tests/world_host_player_attack_original.inc "goToVehicle" rows, og276_oracle.py).
+    goToVehicleRows(rig, player, car);
     auto &walker = rig.npc();
     walker.flags356Word() = 0xffffffffu;
     k.goToVehicle(handle(walker), 0, true, true, false, false);
@@ -600,8 +692,18 @@ void character() {
     k.getOutOfVehicle(handle(npc), true, false);
     require(calls == std::vector<std::string>{"K17 Character::getOutOfVehicle 1 0"},
             "getOutOfVehicle of an NPC reaches the K17 Character::getOutOfVehicle");
+    // On the Player (OG-276): a NULL +188 returns (the original's first test); with a Vehicle it throws naming
+    // Character::positionInVehicle 0x2f4a79.
+    calls.clear();
+    k.getOutOfVehicle(handle(rig.player()), true, false);
+    require(calls.empty(), "getOutOfVehicle of the Player on foot returns");
+    auto &seated = rig.vehicle();
+    rig.playerHost.namedSeat = rig.npcVehicles.npcVehicle(seated);
+    rig.player().setVehicleWord(testWord("car"));
     const auto e = thrown([&] { k.getOutOfVehicle(handle(rig.player()), true, false); });
-    require(contains(e, "0x2f4ead") && contains(e, "not an NPC"), "getOutOfVehicle on the Player throws: " + e);
+    require(contains(e, "0x2f4ead") && contains(e, "positionInVehicle 0x2f4a79"),
+            "getOutOfVehicle on the Player in a Vehicle throws: " + e);
+    rig.player().setVehicleWord(RetailPlayerObjectWord());
     // Character::initInVehicle 0x2f48b1: NULL Vehicle and a non-Vehicle throw before any write.
     auto &rider = rig.npc();
     require(contains(thrown([&] { k.initInVehicle(handle(rider), 0); }), "NULL Vehicle"), "initInVehicle(NULL)");

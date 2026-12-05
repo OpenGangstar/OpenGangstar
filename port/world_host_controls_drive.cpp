@@ -13,10 +13,6 @@
 // OG-214 (K26): see world_host_controls_drive.h. Each body is the original statement sequence over the native
 // owner of its words; a callee without a native owner throws naming it.
 
-namespace {
-[[noreturn]] void unported(const std::string &what) { throw std::logic_error(what); }
-} // namespace
-
 // ---------------------------------------------------------------- the Vehicle of an identity
 RetailVehicle &RetailWorldControlsDrive::vehicle(RetailControlObject id, const char *callee) {
     const auto word = o.vehicleWord(id); // 0 (the original NULL) and unknown identities throw
@@ -79,11 +75,14 @@ void RetailWorldControlsDrive::vehicleTurn(RetailControlObject id, bool positive
     vehicle(id, "Vehicle::turn 0x307d61").turn(positive, amount);
 }
 
-// CDrivingControlHandler::handleAttackPressed 0x32d935 / handleAttackHeld 0x32d925: Vehicle::shoot(+8).
+// CDrivingControlHandler::handleAttackPressed 0x32d935 / handleAttackHeld 0x32d925: Vehicle::shoot(+8) 0x310909
+// (OG-276: retailVehicleShoot, the K05 RetailWorldPlayerAttack::vehicleShoot owner) on the resolved Vehicle.
 void RetailWorldControlsDrive::vehicleShoot(RetailControlObject id) {
-    vehicle(id, "Vehicle::shoot 0x310909");
-    unported("Vehicle::shoot 0x310909 is unported (its driver Weapon, Lock::getInstance 0x2fd1cd and the bullet / "
-             "rocket paths have no native Vehicle owner).");
+    auto &v = vehicle(id, "Vehicle::shoot 0x310909");
+    if (!o.vehicleShoot)
+        throw std::logic_error("Vehicle::shoot 0x310909: its owner (K05 RetailWorldPlayerAttack::vehicleShoot) is not "
+                               "bound.");
+    o.vehicleShoot(v);
 }
 
 // `str value, [vehicle, #984 + 4 * index]` (releaseKeyboardKeys 0x32d8c6 / 0x32d8ce, the keyboard cases of

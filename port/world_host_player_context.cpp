@@ -293,8 +293,15 @@ class RetailWorldPlayerCombat::Self final : public RetailCharacterCombat {
     bool combatSetAnimation(std::int32_t id, float speed, bool loop, bool root, bool directional) override {
         return player.setAnimation(id, speed, loop, root, directional); // vt+0xa0 0x2f1d91
     }
-    bool combatShoot(float, bool) override {
-        playerCombatRefuse("vt+0xa4 PlayerTest::shoot 0x303b6d (thunk 0x303b59) is unported.");
+    // OG-276: vt+0xa4 PlayerTest::shoot 0x303b6d (thunk 0x303b59): Character::shoot 0x2f55d1 on this + 4
+    // (the OG-143 retailCharacterShoot over this view); when it shot, EventManager::raise(EvPlayer(22, 2))
+    // on Application +0x38 (the Character host's EvPlayer row, constructed and destroyed on the stack);
+    // returns 1. Otherwise returns 0.
+    bool combatShoot(float speed, bool pressed) override {
+        if (!retailCharacterShoot({*this, o.host, o.character, o.globals}, speed, pressed))
+            return false;
+        o.events.raisePlayerEvent(2);
+        return true;
     }
     RetailCombatWeapon *combatWeaponOrNull() override {
         auto *state = player.currentWeapon(); // PlayerTest::getWeapon 0x301745

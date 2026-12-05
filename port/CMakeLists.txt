@@ -137,6 +137,10 @@ add_executable(gangstar-wch
     ${city_shaders}
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
+# vulkan.cpp exceeds the COFF section limit in Debug builds (C1128).
+if(MSVC)
+    set_source_files_properties(vulkan.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
 target_compile_definitions(gangstar-wch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
 target_include_directories(gangstar-wch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${VULKAN_HEADERS}" "${WIN32_GAME_SOURCE}/ai"
     "${WIN32_GAME_SOURCE}/input" "${WCH_SOURCE}/persistence")
@@ -2479,4 +2483,21 @@ if(BUILD_TESTING)
         add_test(NAME retail_mission_car_marks_assets
                  COMMAND retail_mission_car_marks_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+
+# OG-276 (HOST_INVENTORY.md K05 / K25 / K26 / K35): the Player's attack functions (PlayerTest::attack 0x305a1d,
+# acquireTarget 0x3035d1, getAttackableTarget 0x303315, snipe 0x30577d, photo 0x303079) and Vehicle::shoot
+# 0x310909 over the native owners (world_host_player_attack.h). world_host_player_attack_test replays original
+# execution (tests/world_host_player_attack_original.inc, port/build/reviews/OG-276/og276_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_player_attack.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_player_attack.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_player_attack_test tests/world_host_player_attack.cpp)
+    target_link_libraries(world_host_player_attack_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_player_attack_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_player_attack COMMAND world_host_player_attack_test)
 endif()

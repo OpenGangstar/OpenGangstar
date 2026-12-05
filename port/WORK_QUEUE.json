@@ -8467,9 +8467,9 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "origin/main 0b92a63 (rebase/OG-276-final-0b92a63.patch)",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "RetailWorldPlayerAttack (getAttackableTarget/acquireTarget/photo/snipe/attack/Vehicle::shoot); retail_actor_controller requireOnFoot guard removal pending reviewer check; production composition -> OG-280b",
-      "notes": "Pulled from BATCH20: OG-276-final (b157a61) predates OG-255 RetailPlayerObjectWord (setLastUsedVehicle/vehicleField/vehicleObject names); needs rebase onto 0b92a63 words. Rebase review ACCEPT. Final: port/build/reviews/OG-276/rebase/OG-276-final-0b92a63.patch (regenerate inventory at integration). BATCH23."
+      "notes": "Pulled from BATCH20: OG-276-final (b157a61) predates OG-255 RetailPlayerObjectWord (setLastUsedVehicle/vehicleField/vehicleObject names); needs rebase onto 0b92a63 words. Rebase review ACCEPT. Final: port/build/reviews/OG-276/rebase/OG-276-final-0b92a63.patch (regenerate inventory at integration). BATCH23. In BATCH23. Landed BATCH23."
     },
     {
       "id": "OG-277",
@@ -9093,7 +9093,8 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "notes": " Worker dispatched on 499ea14."
     },
     {
       "id": "OG-311",
@@ -9147,8 +9148,8 @@
       "blockers": [],
       "source": "OG-283b",
       "baseline": "origin/main b157a61 (review/OG-313-final.patch); land together with OG-324",
-      "status": "VERIFIED",
-      "notes": "Follow-up: standing-player height pass (Character update GetHeight) not ported; world_session.cpp height terrain built with zero translation vs ground_height01-node translation."
+      "status": "DONE",
+      "notes": "Follow-up: standing-player height pass (Character update GetHeight) not ported; world_session.cpp height terrain built with zero translation vs ground_height01-node translation. OG-324 review ACCEPT; combined OG-313+OG-324 final: port/build/reviews/OG-324/review/OG-324-final.patch (8e67a76). Notes N1 occupied set at entry press vs startDriving; N2 floor off after rebuild until Init. In BATCH23. Landed BATCH23."
     },
     {
       "id": "OG-314",
@@ -9181,7 +9182,8 @@
       "blockers": [],
       "source": "OG-307",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "notes": " Worker dispatched on 499ea14."
     },
     {
       "id": "OG-316",
@@ -9278,8 +9280,8 @@
       "blockers": [],
       "source": "OG-316 hand-back",
       "baseline": "origin/main 0b92a63",
-      "status": "VERIFIED",
-      "notes": "Worker done: released car kept via checkForDespawn 0x2dd0c1 (last-used +316); cp25-27 now stop at script 28 cmd 45 ShowTutorial menuDepth (OG-331); cp28 needs traffic/parked car entry (OG-332). Review port/build/reviews/OG-320/review/. Review ACCEPT-WITH-FIXES (bindMissionVehicle clears released state; Cooper seat sets +316; setVehicle count). Final: port/build/reviews/OG-320/review/OG-320-final.patch (8e67a76). Follow-ups: Respawn +316 clear/exitCar; cache s_outterCenterCar (dup of spawnCenters); van seat +316."
+      "status": "DONE",
+      "notes": "Worker done: released car kept via checkForDespawn 0x2dd0c1 (last-used +316); cp25-27 now stop at script 28 cmd 45 ShowTutorial menuDepth (OG-331); cp28 needs traffic/parked car entry (OG-332). Review port/build/reviews/OG-320/review/. Review ACCEPT-WITH-FIXES (bindMissionVehicle clears released state; Cooper seat sets +316; setVehicle count). Final: port/build/reviews/OG-320/review/OG-320-final.patch (8e67a76). Follow-ups: Respawn +316 clear/exitCar; cache s_outterCenterCar (dup of spawnCenters); van seat +316. In BATCH23. Landed BATCH23."
     },
     {
       "id": "OG-321",
@@ -9296,8 +9298,8 @@
       "blockers": [],
       "source": "OG-310 hand-back",
       "baseline": "origin/main 0b92a63 + BATCH20/batch20-tree.patch",
-      "status": "IN_REVIEW",
-      "notes": " Worker done (timer format throw before subtraction; StayWithin bit10/getVehicle position via RetailMissionPlayer). Remaining: CityPlayback not bound; StayBetween 0x337db8 own position gap."
+      "status": "VERIFIED",
+      "notes": " Worker done (timer format throw before subtraction; StayWithin bit10/getVehicle position via RetailMissionPlayer). Remaining: CityPlayback not bound; StayBetween 0x337db8 own position gap. Review ACCEPT. Final: port/build/reviews/OG-321/review/OG-321-final.patch (379ce72; regenerate inventory). Nits: format string comments %01d; flags240() accessor; no unit test for production binding. BATCH24."
     },
     {
       "id": "OG-322",
@@ -9317,7 +9319,7 @@
       "blockers": [],
       "source": "OG-276 review",
       "baseline": "origin/main + OG-276-final",
-      "status": "BLOCKED"
+      "status": "AVAILABLE"
     },
     {
       "id": "OG-323",
@@ -9335,8 +9337,8 @@
       "blockers": [],
       "source": "OG-307 review",
       "baseline": "origin/main 0b92a63 + OG-307-final",
-      "status": "IN_REVIEW",
-      "notes": "Unowned explode-tail callees (throw): +344 highlight/minimap 0x3130ce, applyExplosionDamage 0x32f769, EventManager::raise 0x35494d, stopSiren 0x3132a4, cleanupTargetDetection 0x310881, showHighlight(-1) 0x3132b6 (route to OG-306 missionCarMarks). With OG-306, cp36 rc 0 -> rc 1 at timer explode."
+      "status": "VERIFIED",
+      "notes": "Unowned explode-tail callees (throw): +344 highlight/minimap 0x3130ce, applyExplosionDamage 0x32f769, EventManager::raise 0x35494d, stopSiren 0x3132a4, cleanupTargetDetection 0x310881, showHighlight(-1) 0x3132b6 (route to OG-306 missionCarMarks). With OG-306, cp36 rc 0 -> rc 1 at timer explode. Review ACCEPT-WITH-FIXES (added body step 0x3130d4 for script-path explode). Final: port/build/reviews/OG-323/review/OG-323-final.patch (0b92a63+batch20; regenerate inventory). cp36 becomes rc1 strict stop after OG-306 (expected). BATCH24."
     },
     {
       "id": "OG-324",
@@ -9354,8 +9356,8 @@
       "blockers": [],
       "source": "OG-313 review F1",
       "baseline": "origin/main 0b92a63 + OG-313-final",
-      "status": "IN_REVIEW",
-      "notes": " Worker done (updatePlayerFloor, 48/48 retail targets on ground). Reviewer producing combined OG-313+OG-324 final on 8e67a76. Remaining: non-Init placements (checkpoint load, cinematic-end restore, payphone, script 25, car exit) keep old snap; bit 0x800 stand-in = occupied car."
+      "status": "DONE",
+      "notes": " Worker done (updatePlayerFloor, 48/48 retail targets on ground). Reviewer producing combined OG-313+OG-324 final on 8e67a76. Remaining: non-Init placements (checkpoint load, cinematic-end restore, payphone, script 25, car exit) keep old snap; bit 0x800 stand-in = occupied car. OG-324 review ACCEPT; combined OG-313+OG-324 final: port/build/reviews/OG-324/review/OG-324-final.patch (8e67a76). Notes N1 occupied set at entry press vs startDriving; N2 floor off after rebuild until Init. In BATCH23. Landed BATCH23."
     },
     {
       "id": "OG-325",
@@ -9374,7 +9376,8 @@
       ],
       "source": "OG-313 review F2/F3",
       "baseline": "after OG-280b",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "notes": " Worker dispatched on 499ea14."
     },
     {
       "id": "OG-326",
@@ -9394,7 +9397,7 @@
       "blockers": [],
       "source": "OG-318 hand-back",
       "baseline": "after OG-318 + OG-276 land",
-      "status": "BLOCKED",
+      "status": "AVAILABLE",
       "notes": " Merged scope of the duplicate OG-333 (removed): K07 Player vehicle phase 2: justStoleCar 0x301759 (+0x1f8, resetPreviousPos 0x309d2d, getUniqueId 0x307fb5), hijacked 0x2f64b9, exitVehicle 0x2f6001, getInVehicle 0x2f390d, closeVehicleDoorFromInside 0x2f1921, throwOutDriver 0x2f4cf9; bind playerDrives owners in world_session (lazy scriptManagerHostPart); consolidate vulkan.cpp CityPlayerCarHost vehicleFields/justStoleCar, combatPositionInVehicle, K19 NPC positionInVehicle (SetXForm tail 0x2f4b8a), seat rotation duplicates"
     },
     {
@@ -9475,8 +9478,8 @@
       "blockers": [],
       "source": "OG-279b review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-279b-final",
-      "status": "IN_REVIEW",
-      "notes": " Worker done: b2_maxProxies(1024) strict stop in RetailGs3dCollisionBodies::create, planeBoxCachesChangedByFinalGraph 16/risk 0, +0x128 bit 0x40 clear scan. Review on 379ce72."
+      "status": "VERIFIED",
+      "notes": " Worker done: b2_maxProxies(1024) strict stop in RetailGs3dCollisionBodies::create, planeBoxCachesChangedByFinalGraph 16/risk 0, +0x128 bit 0x40 clear scan. Review on 379ce72. Review ACCEPT. Final: port/build/reviews/OG-330/review/OG-330-final.patch (379ce72; regenerate inventory). BATCH24."
     },
     {
       "id": "OG-331",
@@ -9493,11 +9496,11 @@
       "blockers": [],
       "source": "OG-316 hand-back",
       "baseline": "origin/main 0b92a63",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "depends_on": [
         "OG-320"
       ],
-      "notes": "From OG-320 worker findings. Worker dispatched on 8e67a76+OG-320.patch."
+      "notes": "From OG-320 worker findings. Worker dispatched on 8e67a76+OG-320.patch. Worker done: cp25-27 rc0 (cityScriptMenuDepth, bindCityScriptTutorialMenu; caption flags stand in for unported Menus::Tutorial::Show 0x2ea435). Review on 499ea14+batch23."
     },
     {
       "id": "OG-332",
@@ -9514,11 +9517,54 @@
       "blockers": [],
       "source": "OG-316 hand-back",
       "baseline": "origin/main 0b92a63",
-      "status": "QUEUED",
+      "status": "AVAILABLE",
       "depends_on": [
         "OG-320"
       ],
       "notes": "From OG-320 worker findings."
+    },
+    {
+      "id": "OG-334",
+      "resources": [
+        "port/vulkan.cpp (CityMissionCarExplosion / updateCityMissionCarExplosion / explodeCityMissionVehicle)",
+        "port/retail_vehicle_explosion*.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-307"
+      ],
+      "blockers": [],
+      "source": "OG-307 review",
+      "baseline": "origin/main 0b92a63 + OG-307-final",
+      "status": "BLOCKED",
+      "depends_on": [
+        "OG-323"
+      ],
+      "description": "After OG-323 lands: route explode tail showHighlight(-1) to OG-306 cityMissionCarMarks (forward-declare, owns(hideHighlight), retailMissionCarShowHighlight(..., -1, true)); update test production sets; record cp36 new strict stop (0x3130ce +344 highlight check, applyExplosionDamage, EventManager::raise, stopSiren, cleanupTargetDetection) as expected. Hunk in port/build/reviews/OG-323/review/review.md.",
+      "notes": "From OG-323 review."
+    },
+    {
+      "id": "OG-335",
+      "resources": [
+        "port/world_host_gs3d.* (CollisionBodyDef section)",
+        "port/retail_visibility.*",
+        "port/tests/retail_visibility*.cpp",
+        "port/tests/world_host_gs3d_static_bodies.cpp"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-279b"
+      ],
+      "blockers": [],
+      "source": "OG-279b review",
+      "baseline": "origin/main 0b92a63 + BATCH20 + OG-279b-final",
+      "status": "AVAILABLE",
+      "description": "Intermittent Debug failure of retail_world_session_assets under parallel ctest (BATCH23 integ: Failed after 11.49 s; passed alone in 3.3 s and in a full -j 8 rerun). Find the shared resource or timing dependence (temp/save dir, asset file locking, wall-clock) and make the test deterministic without weakening it.",
+      "notes": "Output of the failing run was lost (LastTest.log overwritten)."
     }
   ],
   "orchestrator_resources": [

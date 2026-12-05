@@ -25,10 +25,12 @@
 //                       Vehicle's K20 seat (RetailWorldAiSeats::npcVehicle); a NULL Vehicle throws (the original
 //                       dereferences +188 after setVehicle(NULL))
 //   goToVehicle         vt+0xe0: NPC::goToVehicle 0x2fe169 (RetailNpc::goToVehicle over the K20 seat); the
-//                       Character / PlayerTest slot, Character::goToVehicle 0x2f2ed9, is unported: it throws
+//                       Character / PlayerTest slot, Character::goToVehicle 0x2f2ed9, on the Player (OG-276):
+//                       retailPlayerGoToVehicle below; any other Character throws
 //   getOutOfVehicle     Character::getOutOfVehicle 0x2f4ead: the K17 / K20 owner of an NPC's
-//                       (RetailWorldAiCharacterCallees::getOutOfVehicle); on the Player it throws (no native
-//                       owner for a non-NPC Character)
+//                       (RetailWorldAiCharacterCallees::getOutOfVehicle); on the Player (OG-276) a NULL +188
+//                       returns (the original's first test), else it throws naming Character::positionInVehicle
+//                       0x2f4a79 (no native Player owner of the exit sequence); any other Character throws
 //   setFollowTarget     Character +264 store (opcodes 32 / 33): RetailCharacter::setFollowTarget
 //   setHealth           Character +220 store: RetailCharacter::setHealth
 //   setTarget           vt+0xdc: NPC::SetTarget 0x3009d1 (RetailNpc::setTarget), else Character::SetTarget
@@ -70,8 +72,17 @@ class RetailGameObjectManagerLists;
 class RetailLevelObject;
 class RetailNpc;
 class RetailNpcVehicle;
+class RetailPlayerObject;
 class RetailVehicle;
 class RetailWorldAi;
+
+// Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 over the Player (OG-276): vt+0xb8
+// setVehicle(seat) (PlayerTest::setVehicle 0x301f01), the direct +188 re-read (NULL throws: the original NULL
+// dereference), door = (left ? +316 : +320) vt+0xb8 absolute position, right = Vehicle vt+0x38 GetRight (negated
+// when !left), target = right * 75 + door per axis, then vt+0xd4 runToLocation when run, else vt+0xd0
+// walkToLocation. The fourth and fifth bools are unread.
+void retailPlayerGoToVehicle(RetailPlayerObject &, const std::shared_ptr<RetailNpcVehicle> &seat, bool left,
+                             bool run);
 
 // The world owners of the K35 callees, read at every call (the originals are singletons and globals).
 class RetailScriptNpcsOwners {

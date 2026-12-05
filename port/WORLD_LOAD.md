@@ -1242,11 +1242,11 @@ class (the test passes strict or rig hosts):
 | `Vehicle::isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, `mobilize`, wheel ground height (`NPC::UpdateCarPosIfUnderWheel` 0x2fe785), LevelObject +4 bit 0x80 | world_host_npc_vehicle.cpp:91-198 | OG-252 |
 | Vehicle +904, `isDoorOpened` 0x307e59, +1004/+1005, `closeDoor` 0x30a58d, repair texture layer, non-pooled `Vehicle::Load` 0x30ff41 block / tail / shadow, `notifyHitNPCofDespawn` 0x30a311 | world_host_vehicle_physics.cpp:330-376 | OG-252 (doors), new (texture layer, non-pooled load, hit records) |
 | `LevelObject::CastRay` 0x3179d5; `switchCombatAnimation` 0x2f5542 Player clear | world_host_npc_combat.cpp:167, 196 | new |
-| `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1 (the no-door exit is native: OG-253 GetRandomDestination, `PhysicAttributes::Init` 0x3200f9 over the K09 RetailWorldVehiclePhysics / RetailHeightController::init, OG-197; oracle-checked on the exit fixture, OG-283b) | world_host_controls_foot.cpp:173-178 | new |
-| CHudManager ToggleButton +0x68 / Radio +0x6c; `Vehicle::shoot` 0x310909 | world_host_controls_drive.cpp:37, 44, 80 | new |
+| `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1 (the no-door exit is native: OG-253 GetRandomDestination, `PhysicAttributes::Init` 0x3200f9 over the K09 RetailWorldVehiclePhysics / RetailHeightController::init, OG-197; oracle-checked on the exit fixture, OG-283b) | world_host_controls_foot.cpp:149-154 | OG-276 (snipe / photo / acquireTarget, world_host_player_attack.cpp) |
+| CHudManager ToggleButton +0x68 / Radio +0x6c; `Vehicle::shoot` 0x310909 | world_host_controls_drive.cpp:37, 44, 80 | OG-276 (Vehicle::shoot); new |
 | `CHudManager::sniping` 0x323abd; `Weapon::photo` 0x330ecd Background byte | world_session.cpp:838; world_host_weapon.cpp:200 | new |
 | `Vehicle::enable` 0x30bb65 / `disable` 0x310fa9; `LevelObject::showHighlight` 0x316d09 (icon >= 0) | world_host_script_objects.cpp:120, 128, 140; retail_level_object.cpp:74; world_host_targets.cpp:91 | new |
-| `Character::goToVehicle` 0x2f2ed9 / `getOutOfVehicle` 0x2f4ead on the Player | world_host_script_npcs.cpp:118, 126 | new |
+| `Character::goToVehicle` 0x2f2ed9 / `getOutOfVehicle` 0x2f4ead on the Player | world_host_script_npcs.cpp:118, 126 | OG-276 (goToVehicle; getOutOfVehicle on foot); new (positionInVehicle 0x2f4a79) |
 | `MissionConditionSetUsUpTheBomb` 0x337bc9 | world_host_script_flow.cpp:419 | OG-265 |
 | `MenuManager::getState` 0x2e4229, `CHudManager::showSpyGauge` 0x323841 / SpyGauge `setPercentage` 0x327f91, `CHudManager::blink` 0x323705 | world_host_script_ui.cpp:88-146 | OG-264 (SpyGauge); new |
 | HUD steering / throttle words, ScriptManager +0x4e, orientation statics, `MenuManager::preloadGlyphs` 0x2e5e4d | world_host_save.cpp:161-234 | OG-254 (+0x4e); new |

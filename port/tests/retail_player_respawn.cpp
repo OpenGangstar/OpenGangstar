@@ -366,7 +366,7 @@ void combatView() {
     CombatHost host;
     RetailCharacterCombatGlobals globals;
     Frame frame;
-    RetailWorldPlayerCombat combat({host, w.globals, globals, frame});
+    RetailWorldPlayerCombat combat({host, w.globals, globals, frame, w.charHost});
     RetailPlayerCombatSource &source = combat;
     auto c = source.playerCombat(*player);
     require(&c.host == &host && &c.character == &w.globals && &c.globals == &globals, "the context's world and statics");
@@ -391,7 +391,12 @@ void combatView() {
     require(thrownBy([&] { self.combatWeaponOrNull(); }).find("canonical Weapon") != std::string::npos,
             "getWeapon without a Weapon object refuses");
     // Explicit stops.
-    require(thrownBy([&] { self.combatShoot(1.f, true); }).find("0x303b6d") != std::string::npos, "PlayerTest::shoot");
+    // OG-276: PlayerTest::shoot 0x303b6d is Character::shoot 0x2f55d1 over this view (then EvPlayer(22, 2) when it
+    // shot): its first statement is the device timer read (the K18 host's combatRealTime), which this host
+    // refuses, so nothing is raised.
+    const auto shot = thrownBy([&] { self.combatShoot(1.f, true); });
+    require(shot.find("not reached: time") != std::string::npos,
+            "PlayerTest::shoot runs Character::shoot over the Player view: " + shot);
     require(thrownBy([&] { self.combatHijacked(); }).find("0x2f64b9") != std::string::npos, "Character::hijacked");
     require(thrownBy([&] { self.combatThrowOutDriver(true); }).find("0x2f4cf9") != std::string::npos,
             "Character::throwOutDriver");

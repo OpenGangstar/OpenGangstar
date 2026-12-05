@@ -5,6 +5,7 @@
 #include "retail_animation.h"
 #include "retail_events.h"
 #include "retail_factions.h"
+#include "retail_height.h"
 #include "retail_hud.h"
 #include "retail_material.h"
 #include "retail_mission.h"
@@ -3806,18 +3807,140 @@ void verifyDoorSounds()
     require(std::abs(playback.playerFacing[0] + 1) < 1e-6f && std::abs(playback.playerFacing[1]) < 1e-6f,
             "GetFront of a player rotated 90 degrees is (-1, 0, 0).");
     playback.setTeleportedPlayerPosition(target.position);
+    // OG-313: without a retail heightmap there is no PhysicAttributes::s_heightmap to Init on.
+    threw = false;
+    try {
+        playback.initTeleportedPlayerPhysics(navigated, target.material, target.triangle, target.position);
+    } catch (const std::runtime_error& error) {
+        threw = std::string(error.what()).find("PhysicAttributes::Init 0x3200f9") != std::string::npos;
+    }
+    require(threw && !playback.playerPhysicInfo(), "PhysicAttributes::Init without a heightmap must be unbound.");
+    // The heightmap of the flat ground: buffer 2 holds its two triangles (ground 0 and 1), its vertices
+    // relative to the node's absolute translation.
+    const std::array<float, 3> translation{100, -50, 0};
+    CityMesh heightmap;
+    for (const auto& corner : std::vector<std::array<float, 3>>{{-2000, -2000, 0}, {2000, -2000, 0}, {2000, 2000, 0}, {-2000, 2000, 0}})
+        heightmap.positions.push_back({corner[0] - translation[0], corner[1] - translation[1], corner[2] - translation[2]});
+    heightmap.buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
+    CityNavigation arrays;
+    arrays.buffers.resize(3);
+    for (auto& buffer : arrays.buffers) {
+        const auto count = &buffer == &arrays.buffers[2] ? 2u : 0u;
+        buffer.roadFlags.assign(count, 0);
+        for (size_t lane = 0; lane < buffer.neighbors.size(); ++lane)
+            buffer.neighbors[lane].assign(count, lane < 6 ? UINT16_MAX : 0);
+        buffer.overlaps.resize(count);
+    }
+    arrays.cliffVertexKeys.assign(heightmap.positions.size() * 2, 0);
+    navigated.bindHeightmap(heightmap, arrays, translation);
     playback.initTeleportedPlayerPhysics(navigated, target.material, target.triangle, target.position);
     require(std::abs(playback.player->yaw - 90) < 1e-3f && playback.player->position[0] == 40 &&
             playback.player->position[1] == 300 && playback.player->position[2] == 0 &&
             playback.player->groundTriangle == size_t{1} && !playback.player->walking,
             "teleportTo did not place the playback pose on the marker.");
+    // RetailHeightController::init (PhysicAttributes::Init 0x3200f9): PhysicInfo[0] selects s_heightmap
+    // triangle 2/3 with its translated vertices (ground 1, word for word), the normalized
+    // (v2 - v1) x (v0 - v1) normal and the cached position; changed (+0x3c) is not written.
+    const auto* info = playback.playerPhysicInfo();
+    require(info && info->triangle.buffer == 2 && info->triangle.indexOffset == 3 && info->hasHeightmap &&
+            std::memcmp(info->vertices.data(), navigated.ground[1].data(), sizeof info->vertices) == 0 &&
+            info->normal == std::array<float, 3>{0, 0, 1} && info->cached == target.position && !info->changed,
+            "PhysicAttributes::Init did not select the heightmap triangle of the target.");
+    // Init writes no position: a pose above the ground keeps its height (the next GetHeight would
+    // move it, not Init).
+    playback.setTeleportedPlayerPosition({40, 300, 25});
+    playback.initTeleportedPlayerPhysics(navigated, target.material, target.triangle, {40, 300, 25});
+    require(playback.player->position == std::array<float, 3>{40, 300, 25} &&
+            playback.player->groundTriangle == size_t{1} && playback.playerPhysicInfo()->cached[2] == 25,
+            "PhysicAttributes::Init moved the pose.");
     threw = false;
     try {
         playback.initTeleportedPlayerPhysics(navigated, 9, 9, target.position);
-    } catch (const std::runtime_error&) {
+    } catch (const std::invalid_argument&) {
         threw = true;
     }
-    require(threw, "PhysicAttributes::Init on a triangle the heightmap does not have must throw.");
+    require(threw && playback.playerPhysicInfo()->triangle.indexOffset == 3,
+            "PhysicAttributes::Init on a triangle the heightmap does not have must throw.");
+
+    // OG-324: PlayerTest::Update 0x304ec9's floor (GetHeight 0x3053bc, then setPosition(x, y, floor))
+    // puts the teleported standing player on the ground in the next frame. A sloped heightmap
+    // (z = x / 10 + 3, the same plane under both triangles, node translation (100, -50, 0)) in buffer 0
+    // whose triangles are edge neighbours (0/0 edge 2 is 0/3 edge 0), so GetHeight can follow a walked
+    // pose. The expected floors, selected pairs and cached words are the ORIGINAL's: Init 0x3200f9 then
+    // GetHeight 0x31ff49(position, 0, false) on this fixture under unicorn (OG-324 oracle over the OG-015
+    // heightmap oracle): 7.0 (0/3), -57.0 (0/3), -57.0 (0/3), 53.0 (0/0).
+    const auto slope = [](float x, float y) { return std::array<float, 3>{x, y, x * 0.1f + 3}; };
+    auto sloped = navigated;
+    const std::array<std::array<float, 3>, 4> corners{slope(-2000, -2000), slope(2000, -2000), slope(2000, 2000),
+                                                       slope(-2000, 2000)};
+    sloped.ground = {{corners[0], corners[1], corners[2]}, {corners[0], corners[2], corners[3]}};
+    sloped.groundNavigation = {{0, 0}, {0, 3}};
+    CityMesh slopedMesh;
+    for (const auto& corner : corners)
+        slopedMesh.positions.push_back({corner[0] - translation[0], corner[1] - translation[1], corner[2] - translation[2]});
+    slopedMesh.buffers = {{"", {0, 1, 2, 0, 2, 3}}};
+    CityNavigation slopedArrays;
+    slopedArrays.buffers.resize(1);
+    auto& slopedBuffer = slopedArrays.buffers[0];
+    slopedBuffer.roadFlags.assign(2, 0);
+    for (size_t lane = 0; lane < slopedBuffer.neighbors.size(); ++lane)
+        slopedBuffer.neighbors[lane].assign(2, lane < 6 ? UINT16_MAX : 0);
+    slopedBuffer.overlaps.resize(2);
+    slopedBuffer.neighbors[2][0] = 3; // triangle 0/0 edge 2 (vertices 2-0) -> offset 3
+    slopedBuffer.neighbors[5][0] = 0; //                                    -> buffer 0
+    slopedBuffer.neighbors[0][1] = 0; // triangle 0/3 edge 0 (vertices 0-2) -> offset 0
+    slopedBuffer.neighbors[3][1] = 0; //                                    -> buffer 0
+    slopedArrays.cliffVertexKeys.assign(slopedMesh.positions.size() * 2, 0);
+    sloped.bindHeightmap(slopedMesh, slopedArrays, translation);
+    CityPlayback standing = playback;
+    standing.vehicle->occupied = false; // teleportTo's stopDriving left the seat (CityPlayerCarHost)
+    standing.playerPhysicAttributes.reset();
+    // A pose no Init seeded (a vulkan-era placement) is not floored.
+    standing.player = CityPlayerPose{{40, 300, 90}, 0};
+    standing.updatePlayerFloor(sloped);
+    require(standing.player->position[2] == 90 && !standing.playerPhysicInfo(),
+            "The floor queried a PhysicInfo no Init seeded for the pose.");
+    // The teleport: SetPosition at the marker (20 cm above the ground, 7 cm there), then Init.
+    standing.setTeleportedPlayerPosition({40, 300, 27});
+    standing.initTeleportedPlayerPhysics(sloped, 0, 3, {40, 300, 27});
+    require(standing.player->position[2] == 27 && standing.player->physicInfoInit,
+            "PhysicAttributes::Init moved the sloped pose.");
+    // Seated (movementFlags 0x800, the playback's occupied car): Update takes the hidden-mesh branch.
+    standing.vehicle->occupied = true;
+    standing.updatePlayerFloor(sloped);
+    require(standing.player->position[2] == 27, "The floor ran with the mesh hidden in the car.");
+    standing.vehicle->occupied = false;
+    // The next frame: x, y kept, Z = GetHeight(position, 0, false) = the ground under (40, 300).
+    standing.updatePlayerFloor(sloped);
+    const auto* floorInfo = standing.playerPhysicInfo();
+    require(standing.player->position[0] == 40 && standing.player->position[1] == 300 &&
+            standing.player->position[2] == 7.f && floorInfo->cached == standing.player->position &&
+            floorInfo->triangle.indexOffset == 3 && standing.player->groundTriangle == size_t{1},
+            "The standing player's floor is not the heightmap height under the teleport.");
+    // A marker below the ground rises to it.
+    standing.setTeleportedPlayerPosition({-600, 100, -90});
+    standing.initTeleportedPlayerPhysics(sloped, 0, 3, {-600, 100, -90});
+    standing.updatePlayerFloor(sloped);
+    require(standing.player->position[2] == -57.f && standing.player->groundTriangle == size_t{1},
+            "A teleport below the ground did not rise to the floor.");
+    // Standing still keeps the floor; a walked pose (kept Init-seeded) crosses into the neighbour
+    // triangle and the pose's ground index follows GetHeight's selection.
+    const auto still = standing.player->position;
+    standing.updatePlayerFloor(sloped);
+    require(standing.player->position == still, "A standing player's floor moved.");
+    standing.player->position = {500, -200, 0};
+    standing.updatePlayerFloor(sloped);
+    require(standing.player->position[2] == 53.f && standing.playerPhysicInfo()->cached == standing.player->position && standing.playerPhysicInfo()->triangle.indexOffset == 0 &&
+            standing.player->groundTriangle == size_t{0},
+            "GetHeight did not follow the walked pose into the neighbour triangle.");
+    // The PhysicAttributes belongs to one heightmap: another terrain's floor is an error.
+    threw = false;
+    try {
+        standing.updatePlayerFloor(navigated);
+    } catch (const std::logic_error& error) {
+        threw = std::string(error.what()).find("PlayerTest::Update 0x3053bc") != std::string::npos;
+    }
+    require(threw, "The floor on a terrain the player's PhysicAttributes is not bound to must throw.");
 }
 
 // OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md). These

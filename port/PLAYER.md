@@ -224,8 +224,13 @@ binding is checked natively (`og179Checks`, tests/retail_player_object.cpp).
 
 ## Not ported (remaining boundaries)
 
-The host methods above, and: shoot / attack / photo / snipe / acquireTarget /
-getAttackableTarget / _SetTarget / toggleLock / orientTowards / moveTo / onObjectKilled /
+OG-276 ports `PlayerTest::attack` 0x305a1d, `snipe` 0x30577d, `photo` 0x303079, `acquireTarget`
+0x3035d1, `getAttackableTarget` 0x303315, `shoot` 0x303b6d (Character::shoot, then EvPlayer 2),
+`Vehicle::shoot` 0x310909 and `Character::goToVehicle` 0x2f2ed9 on the Player
+(world_host_player_attack.cpp, world_host_script_npcs.cpp; oracle replay in
+tests/world_host_player_attack.cpp).
+
+The host methods above, and: _SetTarget / toggleLock / orientTowards / moveTo / onObjectKilled /
 Respawn / debug / the destructor's context-node removal, Character::updateAnimation,
 and the self operations OG-140 left to its host (positionInVehicle, moveToDoor,
 syncBodyToPosition, faceAwayFromVehicleRight, rotateSceneToVehicle, copyVehiclePhysicInfo).

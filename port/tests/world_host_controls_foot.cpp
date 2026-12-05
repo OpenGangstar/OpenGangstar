@@ -3,9 +3,9 @@
 // the original ARM code run under unicorn (port/build/reviews/OG-213/og213_oracle.py):
 // PlayerTest::resumeAttacking 0x3015b9, PlayerTest::toggleLock 0x301359 and PlayerTest::attack 0x305a1d.
 // The test drives the part over a native Player (RetailPlayerObject), a native RetailWeaponManager with
-// the ten WeaponManager::init weapons, and recording K03 / K14 hosts, and requires the original rows: the
-// attack rows up to the first unported callee (acquireTarget / snipe / photo), which the part throws
-// naming. It also checks the Character reads, the RetailControlObject identities, the explicit-throw
+// the ten WeaponManager::init weapons, and recording K03 / K14 hosts, and requires the original rows (OG-276:
+// attack is routed to its K05 owner, RetailWorldPlayerAttack, whose original rows are
+// world_host_player_attack_test's). It also checks the Character reads, the RetailControlObject identities, the explicit-throw
 // boundaries (the NULL Player), initDriving over PlayerTest::initDriving 0x301911 (OG-253: its NULL +368
 // CameraManager::goBehind), the no-door exit CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee (OG-253:
 // over RetailRandomPosition::randomDestination and the K09 PhysicAttributes callees) and the facade's
@@ -586,46 +586,34 @@ void toggleRows() {
 }
 
 // ------------------------------------------------------------------ PlayerTest::attack
-// The native trace is Weapon::isReady's clock read and the CameraManager +0x10 read, then the unported
-// callee the part throws naming; the original rows are compared up to (and including) that callee.
+// OG-276: PlayerTest::attack 0x305a1d is the K05 owner RetailWorldPlayerAttack::attack (world_host_player_attack.h,
+// replayed against the original in world_host_player_attack_test); the part resolves the Player, then calls the
+// owner with `first`. An unbound owner throws naming it.
 void attackRows() {
-    std::size_t rows = 0;
-    for (int first : {0, 1})
-        for (int type : {0, 1, 7, 8, 9})
-            for (int ready : {0, 1})
-                for (int mode : {0, 4}) {
-                    if (type < 8 && (ready != 1 || mode != 4))
-                        continue;
-                    auto r = rig();
-                    r->player();
-                    r->weapons->setCurrent(0, type);
-                    r->weaponHost.now = ready ? 5000u : 0u;
-                    r->playerHost.cameraMode = mode;
-                    r->log.clear();
-                    const auto error = rejection([&] { r->foot.attack(first != 0); });
-                    std::vector<std::string> port = r->log;
-                    for (const char *callee : {"acquireTarget", "snipe", "photo"})
-                        if (contains(error, std::string("PlayerTest::") + callee))
-                            port.push_back(callee);
-                    std::vector<std::string> expected;
-                    bool unported = false;
-                    for (const auto &line : section(fmt("attack first=%d type=%d ready=%d mode=%d", first, type, ready, mode))) {
-                        if (line == "getCurrentWeapon")
-                            continue;
-                        if (line == "= return")
-                            break;
-                        expected.push_back(line);
-                        if (line == "acquireTarget" || line == "snipe" || line == "photo") {
-                            unported = true;
-                            break;
-                        }
-                    }
-                    const auto name = fmt("attack first=%d type=%d ready=%d mode=%d", first, type, ready, mode);
-                    require(unported == !error.empty(), name + ": the throw must be the original's unported callee (" + error + ")");
-                    compare(name + " (" + error + ")", expected, port);
-                    ++rows;
-                }
-    std::cout << rows << " PlayerTest::attack rows matched the original\n";
+    auto r = rig();
+    r->player();
+    const auto unbound = rejection([&] { r->foot.attack(true); });
+    require(contains(unbound, "PlayerTest::attack 0x305a1d") && contains(unbound, "RetailWorldPlayerAttack"),
+            "an unbound attack owner throws naming it: " + unbound);
+    std::vector<int> seen;
+    RetailWorldControlsFootOwners owners{
+        [&]() { return r->bound ? &r->player() : nullptr; }, [&]() { return r->weapons; },
+        [&]() -> RetailPlayerTargetHost * { return &r->playerHost; },
+        [&]() -> RetailPlayerWeaponHost & { return r->playerWeapons; }, r->combat,
+        [&](RetailPlayerObjectWord word) { return r->playerHost.vehicleObject(word); },
+        [&]() -> RetailRandomPosition & { return *r->randomPosition; }, r->physics};
+    owners.playerAttack = [&](bool first) {
+        seen.push_back(first ? 1 : 0);
+        return first;
+    };
+    RetailWorldControlsFoot bound{owners};
+    bound.attack(true);
+    bound.attack(false);
+    require(seen == std::vector<int>{1, 0}, "attack(first) reaches the owner with `first`");
+    r->bound = false;
+    const auto noPlayer = rejection([&] { bound.attack(true); });
+    require(contains(noPlayer, "0x305a1d") && seen.size() == 2, "attack before step 9 throws before the owner: " + noPlayer);
+    std::cout << "PlayerTest::attack routes to its K05 owner\n";
 }
 
 // ------------------------------------------------------------------ the Character reads and calls

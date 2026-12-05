@@ -192,8 +192,9 @@ Mutation checks failed the replay: changing attackTarget's `weaponType != 0` re-
   identity, a NULL GetPlayer, the s_type category, both +424 words and two s_factions tables. A
   NULL target past the identity checks throws (an original NULL objectType read). Its callers
   (GameObjectManager::getDistanceFromAttackableTarget 0x315fa8 / 0x316056, which also reads
-  isFactionFriendly 0x316098 and isFactionEnemy 0x3160c4 directly, PlayerTest::getAttackableTarget
-  0x3033a2 and Vehicle::shoot 0x310a18 / 0x310d28) are unported. `attackableTarget` stays a
+  isFactionFriendly 0x316098 and isFactionEnemy 0x3160c4 directly) are unported.
+  PlayerTest::getAttackableTarget 0x3033a2 and Vehicle::shoot 0x310a18 / 0x310d28 are ported by
+  OG-276 (world_host_player_attack.cpp, `retailNpcIsTargetable`). `attackableTarget` stays a
   `RetailNpcCombatHost` method.
 
 ## Not ported (remaining boundaries)

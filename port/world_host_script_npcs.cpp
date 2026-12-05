@@ -7,6 +7,7 @@
 #include "retail_level_object.h"
 #include "retail_level_object_kinds.h"
 #include "retail_npc.h"
+#include "retail_player_object.h"
 #include "retail_vehicle.h"
 #include "world_host_ai.h"
 #include "world_host_script_game.h"
@@ -105,20 +106,63 @@ void RetailWorldScriptNpcs::initInVehicle(RetailScriptObject value, RetailScript
 void RetailWorldScriptNpcs::goToVehicle(RetailScriptObject value, RetailScriptObject vehicleValue, bool a, bool b,
                                         bool c, bool d) {
     auto &actor = character(value, "Character vt+0xe0 goToVehicle");
-    auto *npcObject = dynamic_cast<RetailNpc *>(&actor);
-    if (!npcObject)
-        // The Character and PlayerTest +4 vtables hold Character::goToVehicle 0x2f2ed9 in slot 0xe0.
-        throw std::logic_error("Character::goToVehicle 0x2f2ed9 (vt+0xe0 of a non-NPC Character) is not ported.");
-    npcObject->goToVehicle(seat(vehicleValue, "NPC::goToVehicle 0x2fe169"), a, b, c, d); // NPC 0x2fe169
+    if (auto *npcObject = dynamic_cast<RetailNpc *>(&actor)) {
+        npcObject->goToVehicle(seat(vehicleValue, "NPC::goToVehicle 0x2fe169"), a, b, c, d); // NPC 0x2fe169
+        return;
+    }
+    // The Character and PlayerTest +4 vtables hold Character::goToVehicle 0x2f2ed9 in slot 0xe0 (OG-276).
+    auto *playerObject = dynamic_cast<RetailPlayerObject *>(&actor);
+    if (!playerObject)
+        throw std::logic_error("Character::goToVehicle 0x2f2ed9 on a Character that is neither an NPC nor the "
+                               "Player has no native owner.");
+    retailPlayerGoToVehicle(*playerObject, seat(vehicleValue, "Character::goToVehicle 0x2f2ed9"), a, b);
 }
 
 void RetailWorldScriptNpcs::getOutOfVehicle(RetailScriptObject value, bool a, bool b) {
     auto &actor = character(value, "Character::getOutOfVehicle 0x2f4ead");
-    auto *npcObject = dynamic_cast<RetailNpc *>(&actor);
-    if (!npcObject)
-        throw std::logic_error("Character::getOutOfVehicle 0x2f4ead on a Character that is not an NPC has no native "
-                               "owner (the K17 / K20 owner takes an NPC).");
-    o.getOutOfVehicle(*npcObject, a, b);
+    if (auto *npcObject = dynamic_cast<RetailNpc *>(&actor)) {
+        o.getOutOfVehicle(*npcObject, a, b);
+        return;
+    }
+    auto *playerObject = dynamic_cast<RetailPlayerObject *>(&actor);
+    if (!playerObject)
+        throw std::logic_error("Character::getOutOfVehicle 0x2f4ead on a Character that is neither an NPC nor the "
+                               "Player has no native owner.");
+    // OG-276: the original's first statement, `if (+188 == NULL) return;`.
+    if (!playerObject->vehicleField())
+        return;
+    // Its body (showHighlight(-1), flags240 |= 0x10000, Vehicle::immobilize, SetPhysicInfo, Character::show,
+    // Character::positionInVehicle 0x2f4a79, the exit animation over vt+0xa0, Vehicle::openDoorFromInside) needs
+    // Character::positionInVehicle on the Player, which throws there (K07); nothing is run before it.
+    throw std::logic_error("Character::getOutOfVehicle 0x2f4ead on the Player with a Vehicle: its callee "
+                           "Character::positionInVehicle 0x2f4a79 (and the vehicle exit sequence after it) has no "
+                           "native Player owner.");
+}
+
+// Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 on the Player (OG-276).
+void retailPlayerGoToVehicle(RetailPlayerObject &player, const std::shared_ptr<RetailNpcVehicle> &seat, bool left,
+                             bool run) {
+    player.setVehicle(seat); // vt+0xb8: PlayerTest::setVehicle 0x301f01
+    // The direct +188 re-read (not getVehicle); a NULL Vehicle is the original NULL dereference.
+    auto field = player.vehicleField();
+    if (!field)
+        throw std::logic_error("Character::goToVehicle 0x2f2ed9: the +188 Vehicle is NULL after setVehicle (original "
+                               "NULL dereference of its door).");
+    auto vehicle = std::dynamic_pointer_cast<RetailNpcVehicle>(field);
+    if (!vehicle)
+        throw std::logic_error("Character::goToVehicle 0x2f2ed9: the +188 Vehicle has no K20 door view.");
+    // Door (+316 left / +320 right) vt+0xb8 absolute position, then Vehicle vt+0x38 GetRight.
+    const auto door = vehicle->doorAbsolutePosition(left ? vehicle->leftDoor() : vehicle->rightDoor());
+    auto right = vehicle->getRight();
+    if (!left)
+        for (auto &c : right)
+            c = -c; // the 0x80000000 sign flip of each component
+    const RetailActorHeadingPoint target{75.0f * right[0] + door[0], 75.0f * right[1] + door[1],
+                                         75.0f * right[2] + door[2]};
+    if (run)
+        player.runToLocation(target); // vt+0xd4: PlayerTest::runToLocation 0x3014ed
+    else
+        player.walkToLocation(target); // vt+0xd0: PlayerTest::walkToLocation 0x301535
 }
 
 void RetailWorldScriptNpcs::setFollowTarget(RetailScriptObject value, RetailScriptObject target) {

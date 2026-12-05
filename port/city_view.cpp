@@ -3,6 +3,7 @@
 #include "retail_batch_grid.h"
 #include "retail_billboard.h"
 #include "retail_fog.h"
+#include "retail_height.h"
 #include "retail_material.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
@@ -10,6 +11,7 @@
 #include "retail_skinning.h"
 #include "retail_vehicle.h"
 #include "retail_visibility.h"
+#include "retail_world_load.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1483,6 +1485,23 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
         }
         draw.terrain.indexGround(&opening.navigation);
         draw.terrain.indexWalls();
+        if (!opening.navigation.buffers.empty()) {
+            // OG-313: s_heightmap is the heightmap scene's mesh node (CreateNeighborTris 0x31cc69); PhysicAttributes
+            // reads its vertices plus the node's absolute translation.
+            if (opening.heightMap.meshes.size() != 1)
+                throw std::runtime_error("PhysicAttributes::CreateNeighborTris 0x31cc69: the retail heightmap must hold exactly one mesh.");
+            const auto& mesh = opening.heightMap.meshes.front();
+            const auto node = std::find_if(opening.heightMap.nodes.begin(), opening.heightMap.nodes.end(),
+                [&](const CityNode& candidate) {
+                    return std::any_of(candidate.geometry.begin(), candidate.geometry.end(),
+                                       [&](const CityGeometryRef& geometry) { return geometry.meshName == mesh.name; });
+                });
+            if (node == opening.heightMap.nodes.end())
+                throw std::runtime_error("PhysicAttributes::CreateNeighborTris 0x31cc69: the retail heightmap mesh has no scene node.");
+            if (node->parent != -1)
+                throw std::runtime_error("unbound: PhysicAttributes::CreateNeighborTris 0x31cc69 (the retail heightmap node's absolute translation under a parent node)");
+            draw.terrain.bindHeightmap(mesh, opening.navigation, node->translation);
+        }
     }
     return draw;
 }
@@ -2664,28 +2683,122 @@ void CityPlayback::setTeleportedPlayerPosition(const std::array<float, 3>& posit
     *player = CityPlayerPose{position, player->yaw};
 }
 
+// OG-313: the heightmap context of a CityTerrain. PhysicAttributes::s_heightmap is the heightmap mesh
+// node (CreateNeighborTris 0x31cc69); its arrays are LoadArrays 0x319ed5's; the world is
+// PhysicAttributes::s_world (the InitWorld 0x31a951 bounds). The terrain context and the world are
+// created at the first PhysicAttributes built on them.
+struct CityHeightmapContext {
+    CityMesh mesh;
+    CityNavigation navigation;
+    std::array<float, 3> absoluteTranslationCm{};
+    std::unique_ptr<RetailPhysicAttributesWorld> world;
+    std::unique_ptr<RetailHeightTerrain> terrain;
+
+    RetailHeightTerrain& heightTerrain()
+    {
+        if (!terrain) {
+            world = std::make_unique<RetailPhysicAttributesWorld>();
+            terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation, absoluteTranslationCm);
+        }
+        return *terrain;
+    }
+};
+
+// The player's PhysicAttributes: one PhysicInfo, no supplied body and no jump composition (the
+// RetailActorPhysics owned controller's construction). It keeps its heightmap context alive.
+struct CityPlayerPhysicAttributes {
+    std::shared_ptr<CityHeightmapContext> context;
+    RetailHeightController info;
+
+    explicit CityPlayerPhysicAttributes(std::shared_ptr<CityHeightmapContext> heightmap)
+        : context(std::move(heightmap)), info(context->heightTerrain(), context->world->world(), 1, nullptr)
+    {
+    }
+};
+
+void CityTerrain::bindHeightmap(const CityMesh& mesh, const CityNavigation& navigation,
+                                const std::array<float, 3>& absoluteTranslationCm)
+{
+    auto context = std::make_shared<CityHeightmapContext>();
+    context->mesh.name = mesh.name;
+    context->mesh.positions = mesh.positions;
+    context->mesh.buffers = mesh.buffers;
+    context->navigation = navigation;
+    context->absoluteTranslationCm = absoluteTranslationCm;
+    heightmap = std::move(context);
+}
+
+// The ground index (CityTerrain::groundNavigation) of the heightmap triangle a PhysicInfo selected.
+static size_t cityGroundIndexOf(const CityTerrain& terrain, const CityNavigation::TriangleRef& selected,
+                                const char* callee)
+{
+    const auto& index = terrain.groundNavigation;
+    for (size_t i = 0; i < index.size(); ++i)
+        if (index[i].buffer == selected.buffer && index[i].indexOffset == selected.indexOffset)
+            return i;
+    throw std::logic_error(std::string(callee) + " selected a heightmap triangle " + std::to_string(selected.buffer) +
+                           "/" + std::to_string(selected.indexOffset) + " outside the terrain's ground index");
+}
+
 void CityPlayback::initTeleportedPlayerPhysics(const CityTerrain& terrain, uint16_t material, uint16_t triangle,
                                                const std::array<float, 3>& position)
 {
-    // PhysicAttributes::Init(material, triangle, position): the player's height triangle becomes the
-    // target's. Init keeps the position; the pose height is the one the next
-    // PhysicAttributes::GetHeight gives on that triangle (CityPlayback has no separate height pass
-    // for a standing player).
+    // PhysicAttributes::Init 0x3200f9(material, triangle, position) on the player's PhysicAttributes:
+    // RetailHeightController::init (OG-197), which selects that s_heightmap triangle (a triangle the
+    // heightmap does not have is rejected), its vertices, normal and the cached position, then
+    // UpdateEdgesCollisions(0). Init writes no position: the pose keeps the one Character::SetPosition
+    // gave it (OG-313: the vulkan-era duplicate also moved the pose onto the ground height).
     if (!player) throw std::logic_error("PhysicAttributes::Init before Character::SetPosition");
-    std::optional<size_t> index;
-    for (size_t i = 0; i < terrain.groundNavigation.size(); ++i)
-        if (terrain.groundNavigation[i].buffer == material && terrain.groundNavigation[i].indexOffset == triangle) {
-            index = i;
-            break;
-        }
-    if (!index)
-        throw std::runtime_error("unbound: PhysicAttributes::Init (no heightmap triangle " + std::to_string(material) +
-                                 "/" + std::to_string(triangle) + ")");
-    player->groundTriangle = index;
-    if (const auto ground = terrain.groundContact(position, index)) {
-        player->position[2] = ground->height;
-        player->groundTriangle = ground->triangle;
-    }
+    if (!terrain.heightmap)
+        throw std::runtime_error("unbound: PhysicAttributes::Init 0x3200f9 (the terrain has no retail heightmap)");
+    if (!playerPhysicAttributes || playerPhysicAttributes->context != terrain.heightmap)
+        playerPhysicAttributes = std::make_shared<CityPlayerPhysicAttributes>(terrain.heightmap);
+    auto& info = playerPhysicAttributes->info;
+    info.init(material, triangle, position);
+    // The pose's ground index is that of the selected heightmap triangle.
+    player->groundTriangle = cityGroundIndexOf(terrain, info.state(0).triangle, "PhysicAttributes::Init");
+    player->physicInfoInit = true;
+}
+
+void CityPlayback::updatePlayerFloor(const CityTerrain& terrain)
+{
+    // OG-324: PlayerTest::Update 0x304ec9 runs every game frame before ScriptManager::update (GSGameplay,
+    // STATE_MACHINE.md). At 0x304f92 it tests movementFlags bit 0x800 (PlayerTest::hideMesh 0x300d85,
+    // set by startDriving 0x303ab9, cleared by showMesh 0x301595 in stopDriving 0x304701): set, the
+    // hidden-mesh branch skips the floor; clear, the on-foot branch (0x305104) always reaches it after
+    // updateAnim (0x30539a), dead or alive, in a cinematic or not. The playback's mirror of bit 0x800
+    // is its occupied car (drive() occupies it at the entry press, CityPlayerCarHost::vehicleStopDriving
+    // and the exit leave it), and the seated player has no pose of his own there.
+    // The floor continuation 0x30539e..0x3053ee (ACTOR_FLOOR.md, updateRetailActorFloor):
+    //   0x30539e / 0x3053a8: GetPosition() twice (the cached absolute position: the pose);
+    //   0x3053bc: floor = PhysicAttributes::GetHeight 0x31ff49(position, 0, false);
+    //   0x3053c4: Character +0xa4 = floor (the retained floor; no playback reader);
+    //   0x3053d0..0x3053e2: setPosition(x, y, floor + the animation root height), then
+    //   updateAbsolutePosition(false) (0x3053ee).
+    // The playback places the pose on the floor and keeps Bip01 inside the skeleton above it
+    // (cameraClipRootHeight), which is the original's floor + root height with the root's local
+    // translation zeroed (RetailAnimation advance), so the pose's Z is the floor itself.
+    // Before the first Init (no PhysicAttributes) and on a pose a vulkan-era placement rebuilt without
+    // Init (physicInfoInit false) the PhysicInfo does not describe the pose: the floor is not queried and
+    // those placements' own ground snap (CityTerrain::groundContact) stands. walk() moves a pose Init
+    // seeded without rebuilding it, so the next frame's GetHeight follows the walked position.
+    if (!player || !player->physicInfoInit || (vehicle && vehicle->occupied)) return;
+    if (!playerPhysicAttributes || playerPhysicAttributes->context != terrain.heightmap)
+        throw std::logic_error("PlayerTest::Update 0x3053bc: the pose PhysicAttributes::Init seeded has no PhysicAttributes "
+                               "on this terrain's heightmap");
+    auto& info = playerPhysicAttributes->info;
+    const auto saved = player->position;
+    const RetailHeightPoint query{player->position[0], player->position[1], player->position[2]};
+    const float floor = info.height(query, 0, false);
+    player->position = {saved[0], saved[1], floor};
+    // GetHeight may select a neighbour triangle (PhysicInfo +0x4/+0x0/+0x8); the pose's ground index
+    // follows the selection as Init's does.
+    player->groundTriangle = cityGroundIndexOf(terrain, info.state(0).triangle, "PhysicAttributes::GetHeight 0x31ff49");
+}
+
+const RetailHeightState* CityPlayback::playerPhysicInfo() const
+{
+    return playerPhysicAttributes ? &playerPhysicAttributes->info.state(0) : nullptr;
 }
 
 static void pursueMeleeTarget(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,

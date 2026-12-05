@@ -52,9 +52,10 @@ void RetailDirectPlayerController::selectSpecific(std::int32_t request, bool loo
 }
 
 void RetailDirectPlayerController::walkTo(const RetailHeightPoint& destination) {
+    // PlayerTest::walkToLocation 0x301535 reads no vehicle: Character::goToVehicle 0x2f2ed9 walks the Player
+    // to the door after storing +188 (OG-276), so there is no on-foot refusal here.
     if (host.isDead())
         return;
-    requireOnFoot();
     state.movementFlags |= 0x8000;
     state.destinationCm = destination;
     state.destinationLimitSquared = 100 * 100;
@@ -67,9 +68,9 @@ void RetailDirectPlayerController::walkTo(const RetailHeightPoint& destination) 
 }
 
 void RetailDirectPlayerController::runTo(const RetailHeightPoint& destination) {
+    // PlayerTest::runToLocation 0x3014ed reads no vehicle (see walkTo).
     if (host.isDead())
         return;
-    requireOnFoot();
     state.movementFlags |= 0x8000;
     state.destinationCm = destination;
     state.destinationLimitSquared = 100 * 100;

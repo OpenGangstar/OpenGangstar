@@ -8,7 +8,8 @@
 // K04 RetailPlayerObjectHost::vehicleObject, the K20 seat), a native RetailAudio and PhysicAttributes::s_world,
 // and replays the onEvent rows through the native RetailDrivingControlHandler (retail_controls.h) whose
 // RetailControlHost forwards its K26 rows to the part. It also checks the explicit-throw boundaries
-// (the CHudManager radio toggle, Vehicle::shoot, NULL doors, NULL / unknown identities, an unbound Player host).
+// (the CHudManager radio toggle, an unbound Vehicle::shoot owner (OG-276), NULL doors, NULL / unknown identities, an
+// unbound Player host).
 #include "world_host_controls_drive.h"
 
 #include "city_assets.h"
@@ -214,7 +215,8 @@ struct Rig {
     Sound sound;
     bool hostBound = true;
     std::vector<RetailPlayerObjectWord> objectWords{testWord("car01"), testWord("gone")}; // identity i + 1 (K25)
-    RetailWorldControlsDrive drive{RetailWorldControlsDriveOwners{
+    RetailWorldControlsDriveOwners owners() {
+        return RetailWorldControlsDriveOwners{
         [this](RetailControlObject id) -> RetailPlayerObjectWord {
             if (id == 0)
                 throw std::logic_error("RetailWorldControlsFoot: the NULL Vehicle (original NULL dereference).");
@@ -223,7 +225,9 @@ struct Rig {
                                        " is not a PlayerTest::getVehicle identity of this world.");
             return objectWords[static_cast<std::size_t>(id - 1)];
         },
-        [this]() -> RetailPlayerObjectHost * { return hostBound ? &playerHost : nullptr; }, seats, sound.audio}};
+        [this]() -> RetailPlayerObjectHost * { return hostBound ? &playerHost : nullptr; }, seats, sound.audio};
+    }
+    RetailWorldControlsDrive drive{owners()};
 
     Rig() {
         tables.setup();
@@ -404,7 +408,8 @@ void handlerRows() {
                 const auto sec = fmt("event %d positive=%d amount=%08x", id, positive, bits(amount));
                 compare(sec, section(sec), c.rows);
             }
-    // Virtual buttons: attack (Vehicle::shoot throws natively), accelerate, brake, next station.
+    // Virtual buttons: attack (Vehicle::shoot: this rig binds no K05 owner, which throws naming it), accelerate,
+    // brake, next station.
     for (std::int32_t button : {0, 4, 5, 9})
         for (std::int32_t action : {0, 1, 2}) {
             const auto c = runHandler(*r, 0x800003u, RetailVirtualButtonEvent(action, button));
@@ -527,9 +532,20 @@ void boundaries() {
     // vehicleCanExit: NULL doors (the original calls vt+0xb8 on them unconditionally).
     rejects([&] { r->drive.vehicleCanExit(1, true); }, "+316 leftDoor vt+0xb8", "NULL left door");
     rejects([&] { r->drive.vehicleCanExit(1, false); }, "+320 rightDoor vt+0xb8", "NULL right door");
-    // vehicleShoot: Vehicle::shoot is unported; the Vehicle is resolved first.
-    rejects([&] { r->drive.vehicleShoot(1); }, "Vehicle::shoot 0x310909 is unported", "Vehicle::shoot");
+    // vehicleShoot (OG-276): the Vehicle is resolved first, then Vehicle::shoot 0x310909's K05 owner
+    // (RetailWorldPlayerAttack::vehicleShoot, replayed against the original in world_host_player_attack_test).
+    rejects([&] { r->drive.vehicleShoot(1); }, "Vehicle::shoot 0x310909: its owner", "Vehicle::shoot unbound");
     rejects([&] { r->drive.vehicleShoot(0); }, "NULL Vehicle", "Vehicle::shoot of the NULL vehicle");
+    {
+        std::vector<RetailVehicle *> shot;
+        auto owners = r->owners();
+        owners.vehicleShoot = [&](RetailVehicle &v) { shot.push_back(&v); };
+        RetailWorldControlsDrive bound{owners};
+        bound.vehicleShoot(1);
+        require(shot == std::vector<RetailVehicle *>{r->car}, "Vehicle::shoot runs on the resolved Vehicle");
+        rejects([&] { bound.vehicleShoot(0); }, "NULL Vehicle", "bound Vehicle::shoot of the NULL vehicle");
+        require(shot.size() == 1, "the NULL Vehicle never reaches the owner");
+    }
     // radio toggle rows.
     rejects([&] { r->drive.radioToggleToggled(); }, "0x32dd5a: Application +0x4c CHudManager", "radioToggleToggled");
     rejects([&] { r->drive.setRadioToggle(true); }, "0x32d3ca: Application +0x4c CHudManager", "setRadioToggle");

@@ -18,10 +18,6 @@
 // over the native owner of its words (PlayerTest offsets: the Character base is PlayerTest +4, so
 // Character +236 is PlayerTest +0xf0). A callee without a native owner throws naming it.
 
-namespace {
-[[noreturn]] void unported(const std::string &what) { throw std::logic_error(what); }
-} // namespace
-
 // ---------------------------------------------------------------- owners
 RetailPlayerObject &RetailWorldControlsFoot::player(const char *callee) {
     auto *p = o.player();
@@ -149,34 +145,15 @@ void RetailWorldControlsFoot::move(float direction, float magnitude) {
     player("PlayerTest::move 0x3026b9").move(direction, magnitude);
 }
 
-// PlayerTest::attack(bool first) 0x305a1d. The speed argument of its shoot (vt+0x14, PlayerTest::shoot
-// 0x303b6d) and Character::ready 0x2f26ad calls is first ? 2.0f : 1.0f; both lie past acquireTarget.
-//   weapon = Application +0x50 ->getCurrentWeapon(); type = weapon->getWeaponType()
-//   type 8 (sniper) / 9 (camera): !weapon->isReady(false) or CameraManager +0x10 != 4 return;
-//     type 8: snipe(weapon) 0x30577d; type 9: photo(weapon) 0x303079
-//   otherwise: acquireTarget() 0x3035d1, then the gun / projectile / melee branches (shoot, ready,
-//     isFacingTarget, Character::kick 0x2f6fb9 / punch 0x2f710d, goToIdle).
-void RetailWorldControlsFoot::attack(bool /*first*/) {
+// PlayerTest::attack(bool first) 0x305a1d (OG-276): the whole body is the K05 RetailWorldPlayerAttack::attack
+// (world_host_player_attack.h: snipe 0x30577d / photo 0x303079, acquireTarget 0x3035d1 and the gun / projectile
+// / melee branches) on GetPlayer(). An unbound owner throws naming the call.
+void RetailWorldControlsFoot::attack(bool first) {
     player("PlayerTest::attack 0x305a1d");
-    auto *weapon = weapons("PlayerTest::attack 0x305a1d").getCurrentWeapon();
-    if (!weapon)
-        throw std::logic_error(
-            "PlayerTest::attack 0x305a1d: Weapon::getWeaponType 0x330355 of a NULL WeaponManager::getCurrentWeapon "
-            "(original NULL dereference).");
-    const auto type = weapon->weaponType();
-    if (type == 8 || type == 9) {
-        if (!weapon->isReady(false))
-            return;
-        if (targets("CameraManager::getInstance 0x332539").camera().mode() != 4)
-            return;
-        if (weapon->weaponType() == 8)
-            unported("PlayerTest::attack 0x305a1d: PlayerTest::snipe 0x30577d is unported.");
-        if (weapon->weaponType() == 9)
-            unported("PlayerTest::attack 0x305a1d: PlayerTest::photo 0x303079 is unported.");
-        return;
-    }
-    unported("PlayerTest::attack 0x305a1d: PlayerTest::acquireTarget 0x3035d1 (PlayerTest::getAttackableTarget "
-             "0x303315) is unported.");
+    if (!o.playerAttack)
+        throw std::logic_error("PlayerTest::attack 0x305a1d: the K05 Player attack owner (RetailWorldPlayerAttack) is "
+                               "not bound.");
+    o.playerAttack(first);
 }
 
 // PlayerTest::toggleLock 0x301359: targetLocked (+0x162) set: _SetTarget(NULL, true) 0x301261;

@@ -371,7 +371,8 @@ class RetailWorldPlayerRespawn final : public RetailPlayerRespawn, private Retai
 //   combatCategory428 / combatFaction / combatFlags356   NPC words (read for category 5 only; the
 //                        Player is category 8): throw
 //   combatSetAnimation   vt+0xa0 Character::setAnimation 0x2f1d91
-//   combatShoot          vt+0xa4 PlayerTest::shoot 0x303b6d: unported, throws
+//   combatShoot          vt+0xa4 PlayerTest::shoot 0x303b6d (OG-276): Character::shoot 0x2f55d1 over this view,
+//                        then EventManager::raise(EvPlayer(22, 2)) (the Character host) when it shot
 //   combatWeaponOrNull   vt+0xd8 PlayerTest::getWeapon 0x301745 (WeaponManager::getCurrentWeapon):
 //                        the RetailWeaponObject's combat view (NULL stays NULL)
 //   combatPosition / Front / Right   vt+0x30 / 0x3c / 0x38 (LevelObject 0x31684d / 0x31782d / 0x317855)
@@ -393,6 +394,7 @@ struct RetailWorldPlayerCombatOwners {
     RetailCharacterGlobals &character;            // Character statics (RetailCharacterWorld::globals)
     RetailCharacterCombatGlobals &globals;        // Character::s_bloodsplash / m_bloodSplash / fists sequence
     RetailPlayerFramePart &frame;                 // K05: Character +188 -> the K20 seat view
+    RetailCharacterHost &events;                  // K17: EventManager::raise(EvPlayer) (PlayerTest::shoot)
 };
 
 class RetailWorldPlayerCombat final : public RetailPlayerCombatSource {

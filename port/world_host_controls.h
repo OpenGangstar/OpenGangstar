@@ -28,9 +28,8 @@
 //
 // Precise blockers (each throws std::logic_error naming the original symbol and address; see
 // port/build/reviews/OG-213/notes.md):
-//   * attack: PlayerTest::acquireTarget 0x3035d1 (and its getAttackableTarget 0x303315),
-//     PlayerTest::snipe 0x30577d and PlayerTest::photo 0x303079 are unported; attack runs its original
-//     statements up to the first of them.
+//   * attack (OG-276): PlayerTest::attack 0x305a1d is the K05 RetailWorldPlayerAttack::attack
+//     (world_host_player_attack.h, the playerAttack owner); an unbound owner throws.
 //
 // OG-253: exitVehicleToSidewalk (the no-door exit) runs its original statements over the native owners:
 // PhysicAttributes::GetRandomDestination 0x31aa5d is RetailRandomPosition::randomDestination, and
@@ -130,6 +129,8 @@ struct RetailWorldControlsFootOwners {
     // PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970), read at each call: the world session's
     // runtime table (LoadArrays); unbound, the .data image.
     const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
+    // OG-276: PlayerTest::attack 0x305a1d on GetPlayer() (K05 RetailWorldPlayerAttack::attack); unbound throws.
+    std::function<bool(bool first)> playerAttack;
 };
 
 class RetailWorldControlsFoot {

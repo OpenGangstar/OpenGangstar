@@ -27,6 +27,8 @@ struct CityVehicleCamera;
 struct CityCheckpoint;
 struct CityOpening;
 struct CityAnimationClip;
+struct CityHeightmapContext;
+struct CityPlayerPhysicAttributes;
 using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
 using CityTriangle = std::array<std::array<float, 3>, 3>;
 
@@ -99,6 +101,15 @@ struct CityTerrain {
     };
     std::vector<CityTriangle> ground;
     std::vector<CityNavigation::TriangleRef> groundNavigation;
+    // OG-313: PhysicAttributes' heightmap context of this ground: s_heightmap (the heightmap mesh
+    // and its node's absolute translation, CreateNeighborTris 0x31cc69), the LoadArrays 0x319ed5
+    // navigation arrays and PhysicAttributes::s_world, which RetailHeightController (the ported
+    // PhysicInfo) queries. Shared by copies of this terrain; null without a retail heightmap.
+    std::shared_ptr<CityHeightmapContext> heightmap;
+    // Binds `heightmap` to a copy of the heightmap mesh (positions and index buffers, the only words
+    // PhysicAttributes reads) and of the navigation arrays, at the node's absolute translation.
+    void bindHeightmap(const CityMesh& mesh, const CityNavigation& navigation,
+                       const std::array<float, 3>& absoluteTranslationCm);
     std::vector<CityTriangle> walls;
     std::vector<std::array<CityTriangle, 2>> jumpRamps;
     VehicleFootprint vehicleFootprint;
@@ -346,6 +357,11 @@ struct CityPlayerPose {
     double clipTimeMs = 0;
     bool walking = false;
     std::optional<size_t> groundTriangle;
+    // OG-324: PhysicAttributes::Init 0x3200f9 seeded the player's PhysicInfo[0] for this pose
+    // (CityPlayback::initTeleportedPlayerPhysics). A pose built by a vulkan-era placement (which runs no
+    // Init) leaves it false, and CityPlayback::updatePlayerFloor does not query a PhysicInfo that
+    // describes another pose.
+    bool physicInfoInit = false;
 };
 
 struct CityPedestrianWalk {
@@ -550,8 +566,22 @@ struct CityPlayback {
     // absolute transformation, here the pose yaw rotation.
     void storeTeleportedPlayerFacing();
     void setTeleportedPlayerPosition(const std::array<float, 3>& position);
+    // OG-313: PhysicAttributes::Init 0x3200f9 is RetailHeightController::init (OG-197) on the
+    // player's PhysicAttributes over terrain.heightmap; the pose's groundTriangle becomes the ground
+    // index of the selected triangle. Init leaves the position as it is (see the definition).
     void initTeleportedPlayerPhysics(const CityTerrain& terrain, uint16_t material, uint16_t triangle,
                                      const std::array<float, 3>& position);
+    // OG-324: PlayerTest::Update 0x304ec9's floor (0x30539e..0x3053ee, ACTOR_FLOOR.md), on frames where
+    // Update takes its 0x304f92 branch (movementFlags 0x800 clear: the mesh is not hidden in a car):
+    // floor = PhysicAttributes::GetHeight 0x31ff49(GetPosition(), 0, false) on the player's
+    // PhysicAttributes (RetailHeightController::height), then the pose = (x, y, floor). Runs only on a
+    // pose Init seeded (CityPlayerPose::physicInfoInit); see the definition.
+    void updatePlayerFloor(const CityTerrain& terrain);
+    // PhysicInfo[0] of the player's PhysicAttributes; null before the first Init.
+    const RetailHeightState* playerPhysicInfo() const;
+    // The player's PhysicAttributes (a one-slot RetailHeightController over a terrain's heightmap
+    // context), created at its first Init; copies of this playback share it.
+    std::shared_ptr<CityPlayerPhysicAttributes> playerPhysicAttributes;
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
     // OG-181: NPC +424 of a named NPC: a spawned fight opponent's live word (AttackAsGood/Bad

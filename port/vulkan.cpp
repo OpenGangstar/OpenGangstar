@@ -39,6 +39,8 @@
 #include "retail_scene_pool.h"       // OG-306
 #include "retail_world_resources.h"  // OG-306
 #include "world_session.h"           // OG-306: RetailColladaSceneFactory (CGameFactory), RetailDeviceTimer
+#include "retail_game_object_list.h" // OG-320
+#include "world_host_gs3d.h"         // OG-320
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -756,8 +758,14 @@ struct CityRender {
     std::optional<CityVehiclePose> locoCooper;
     std::optional<RetailScriptExecution> locoCooperScript;
     bool cooperRemovalPending = false;
+    // OG-320: hummerRemovalPending is the mission car's LevelObject +4 bit 0x400 (Release, Script case 23);
+    // GS3DStuff::checkForDespawn (cityReleasedCarCheck) decides its despawn, which hummerRemovalReady applies
+    // at the next update. LevelObject::enable clears the bit (the script Enable sites reset both).
     bool hummerRemovalPending = false;
     bool hummerRemovalReady = false;
+    // OG-320: Vehicle +240 of each named level car (Vehicle::Load 0x310078: Structs::Vehicle +72 of its level
+    // record), read by GS3DStuff::checkForDespawn 0x2dd290.
+    std::map<std::string, int32_t, std::less<>> levelVehicleKind240;
     std::optional<CityVehicleGeometry> cooperGeometry;
     std::optional<CityTerrain::VehicleFootprint> cooperFootprint;
     std::optional<size_t> cooperActor;
@@ -991,6 +999,9 @@ struct CityRender {
     RetailPlayer scriptPlayerCar;
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
+    // OG-320: PlayerTest +316 (unknown316, setLastUsedVehicle 0x301ebd): the last car the player drove. Only
+    // the PlayerTest constructor and Respawn (with a vehicle) clear it; leaving a car keeps it.
+    RetailPlayerObjectWord scriptPlayerLastUsedVehicle;
     // OG-294: CColladaDatabase over the retail resources (Vehicle::loadExplosion's constructAnimator)
     // and the current mission car's explosion stage.
     std::optional<RetailColladaAnimatorDatabase> animatorDatabase;
@@ -4158,13 +4169,20 @@ public:
     }
     // PlayerTest::setVehicle 0x301f01: Character::setVehicle (RetailPlayer::vehicle); NULL returns. For a car
     // other than PlayerTest +316 the GameObjectManager spawn-type bookkeeping (RemoveGameObjectOfType /
-    // AddGameObjectOfType(11) 0x314f01 / 0x314eed), then setLastUsedVehicle 0x301ebd (+316, Vehicle::rent(false)
-    // of a rented previous car): production has no GOM or +316, counted per call in missionUnboundCalls.
+    // AddGameObjectOfType(11) 0x314f01 / 0x314eed): production has no GOM, counted per call in
+    // missionUnboundCalls. OG-320: then setLastUsedVehicle 0x301ebd: Vehicle::rent(false) of a previous car
+    // whose flags344 has 0x10000 (0x301ec8), then +316 = vehicle (0x301ed4). Vehicle::rent(true) is called only
+    // by Menus::ServiceCarRental::Update (0x2eb31e); production has no rental service, so no production car
+    // carries the rented bit and the rent(false) branch is never taken. +316 is
+    // CityRender::scriptPlayerLastUsedVehicle, which GS3DStuff::checkForDespawn reads (cityReleasedCarCheck).
     void setVehicle(RetailPlayerObjectWord vehicle) override
     {
         if (!vehicle) return; // 0x301f16
         playbackCar(vehicle, "PlayerTest::setVehicle 0x00301f01");
-        unbound("PlayerTest::setVehicle 0x301f01 (GameObjectManager spawn type, setLastUsedVehicle 0x301ebd)");
+        // 0x301f1e: the bookkeeping is skipped for the car that is already +316.
+        if (city.scriptPlayerLastUsedVehicle != vehicle)
+            unbound("PlayerTest::setVehicle 0x301f01 (GameObjectManager spawn type 11)");
+        city.scriptPlayerLastUsedVehicle = vehicle; // setLastUsedVehicle 0x301ebd: +316
     }
     uint32_t lrand48() override { throw RetailScriptError("unbound host: lrand48 (PlayerTest car interaction with a driver)"); }
     int32_t metatype(RetailPlayerObjectWord object) override
@@ -4369,6 +4387,32 @@ void feedCityPlayerDoorAnimation(CityRender& city, bool cinematic)
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
     city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
+}
+
+// OG-320: the enter press of a player on foot. GS3DStuff::checkVehicleProximity 0x2dc715 stores into PlayerTest +312
+// the nearest GS3DStuff vehicle in range with a clear door, any GameObjectManager car (SpawnPoint traffic, group 3,
+// or parked, group 11, as well as the script cars); CControlManager's enter press then runs PlayerTest::initDriving
+// 0x301911 on +312, and updateCarInteraction 0x30406d pulls a traffic car's driver out (+372 12/13, lrand48 for the
+// eject side) before the door sequence. The one production car is CityPlayback::vehicle, which CityPlayback::drive
+// enters within 350 cm horizontally / 180 cm vertically. A SpawnPoint car is a CityRender::SpawnPose with no
+// CityVehiclePose, Car record, door clips or driver Character, so it cannot become the CityPlayback car: the press
+// that would enter one (no enterable production car in range, a spawn car in range) is a strict stop.
+void requireCityPlaybackCarEntry(const CityRender& city)
+{
+    const auto& playback = city.playback;
+    if (!playback.player || (playback.vehicle && playback.vehicle->occupied)) return;
+    const auto& p = playback.player->position;
+    const auto inRange = [&](const std::array<float, 3>& car) {
+        return std::hypot(p[0] - car[0], p[1] - car[1]) <= 350 && std::abs(p[2] - car[2]) <= 180;
+    };
+    if (playback.vehicle && !playback.vehicle->exploded && inRange(playback.vehicle->position)) return;
+    for (const auto& pose : city.spawnPoses)
+        if (pose && pose->objectType == 3 && inRange(pose->motion.position))
+            throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 / updateCarInteraction 0x0030406d on a "
+                                    "SpawnPoint " + std::string(pose->groupType == 11 ? "parked" : "traffic") +
+                                    " car (group " + std::to_string(pose->groupType) +
+                                    "): no production owner makes a GameObjectManager car the CityPlayback car "
+                                    "(driver eject: lrand48, OG-320)");
 }
 
 // OG-179: a MoveTo(Player) to a target that is not a vehicle (CityCinematicPlacement::playerTeleport):
@@ -4915,6 +4959,9 @@ const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
         city.vehicleMorphs = geometry.vehicleMorphs;
         city.vehicleNodes = geometry.nodes;
         city.terrain.vehicleFootprint = *footprint;
+        // OG-320: the released bit (LevelObject +4 0x400, hummerRemovalPending) belongs to the car this one
+        // replaces; the newly enabled mission car's +4 has no 0x400 (LevelObject::enable clears it).
+        city.hummerRemovalPending = city.hummerRemovalReady = false;
         opening.vehicleActor = actor - opening.actors.begin();
         opening.vehicleSeated = seated;
         opening.vehicleCharacterClips = clips;
@@ -5596,6 +5643,152 @@ void stepCityCamera(CityRender& city)
     cityCameraUpdate(world, scene, elapsed);
 }
 
+// OG-320: the release model of the production mission car. Script::executeCommand case 23 Release
+// (0x33b340) sets LevelObject +4 |= 0x400 and leaves the object enabled; Script::rewind (0x339abe) does the
+// same for a driven script car instead of disabling it. The only reader is GS3DStuff::checkForDespawn
+// 0x2dd0c1 (mask 0x490 at 0x2dd0ce), which GS3DStuff::update calls for every GameObjectManager list-0 object
+// (0x2e0880 / 0x2e0894): a living Vehicle that is PlayerTest +368, +312 or +316 is kept (0x2dd29c..0x2dd2c2);
+// otherwise it is despawned once its squared distance from SpawnPoint::s_outterCenterCar reaches 32397042
+// (0x2dd334) or +4 has 0x800. A named object's GameObjectManager::despawn 0x316579 is LevelObject::disable.
+// The body is the native retailGs3dCheckForDespawn (world_host_gs3d.cpp); this world answers its reads for
+// the one production car (CityRender::playback.vehicle, the opening vehicle actor) while it is released
+// (CityRender::hummerRemovalPending is its +4 bit 0x400).
+class CityReleasedCarObject final : public RetailGameObjectListEntity {
+public:
+    explicit CityReleasedCarObject(std::string name) : actorName(std::move(name)) {}
+    // The walk reads the object only through the RetailGs3dWorld below; a list or update call has no
+    // production GameObjectManager behind it.
+    void update(int32_t) override { throw RetailScriptError("unbound host: LevelObject::update of " + actorName + " (no production GameObjectManager)"); }
+    const char* name() const override { return actorName.c_str(); }
+    int32_t levelCategory() override { return 3; }
+    bool isDead() override { throw RetailScriptError("unbound host: LevelObject vt+0x54 of " + actorName + " (read through CityReleasedCarWorld)"); }
+    int32_t metatype() override { throw RetailScriptError("unbound host: LevelObject::GetMetatype 0x00316a51 (" + actorName + ")"); }
+    void setName(std::string_view) override { throw RetailScriptError("unbound host: LevelObject::setName (" + actorName + ")"); }
+
+private:
+    std::string actorName;
+};
+
+class CityReleasedCarWorld final : public RetailGs3dWorld {
+public:
+    CityReleasedCarWorld(CityRender& owner, const CityCameraPose& cameraPose, CityReleasedCarObject& released)
+        : city(owner), camera(cameraPose), object(released) {}
+    bool despawned = false;
+
+    std::uint32_t flags4(RetailGs3dObject o) override
+    {
+        car(o, "LevelObject +4");
+        // LevelObject::enable 0x316849 sets +4 |= 3; Release adds 0x400. No production path sets 0x800,
+        // 0x80 or 0x10 on the named mission car.
+        return 3u | 0x400u;
+    }
+    std::int32_t category(RetailGs3dObject o) override { car(o, "LevelObject::s_type"); return 3; }
+    bool isDead(RetailGs3dObject o) override { return car(o, "Vehicle vt+0x54 isDead").exploded; }
+    RetailGs3dPoint position(RetailGs3dObject o) override { return car(o, "LevelObject::GetPosition").position; }
+    std::int32_t npcState428(RetailGs3dObject) override { notNpc("NPC +428"); }
+    std::uint32_t npcFlags356(RetailGs3dObject) override { notNpc("NPC +356"); }
+    std::int32_t vehicleKind240(RetailGs3dObject o) override
+    {
+        car(o, "Vehicle +240");
+        // Vehicle::Load 0x310078: +240 = the level record's Structs::Vehicle +72 (CityRender::levelVehicleKind240).
+        const auto found = city.levelVehicleKind240.find(std::string_view(object.name()));
+        if (found == city.levelVehicleKind240.end())
+            throw RetailScriptError("unbound host: Vehicle +240 of " + std::string(object.name()) + " (no level Structs::Vehicle record)");
+        return found->second;
+    }
+    std::uint32_t vehicleFlags344(RetailGs3dObject o) override
+    {
+        car(o, "Vehicle +344");
+        throw RetailScriptError("unbound host: GS3DStuff::checkForDespawn 0x2dd2ca Vehicle +344 of " + std::string(object.name()) +
+                                " (a +240 == 3 mission car: no production Vehicle flags344 word)");
+    }
+    std::int32_t vehicleRadius928(RetailGs3dObject) override { proximityOnly("Vehicle +928"); }
+    bool getPlayer() override { return city.playback.player.has_value(); }
+    RetailGs3dPoint playerPosition() override
+    {
+        // (player + 4) vt+0x30: the seated player's Character follows the car (vehicleCharacterTransform).
+        const auto& car = *city.playback.vehicle;
+        return car.occupied ? car.position : city.playback.player->position;
+    }
+    bool playerFieldIs(PlayerField field, RetailGs3dObject o) override
+    {
+        car(o, "PlayerTest +368 / +312 / +316");
+        const auto word = cityPlayerObjectWord(city, object.name());
+        switch (field) {
+        case PlayerField::moveToTarget368: return city.scriptPlayer.moveToTarget == word;
+        case PlayerField::nearVehicle312: return city.scriptPlayer.nearVehicle == word;
+        case PlayerField::lastUsedVehicle316: return city.scriptPlayerLastUsedVehicle == word;
+        }
+        throw std::logic_error("Unknown PlayerTest field.");
+    }
+    void setPlayerNearVehicle(RetailGs3dObject) override { proximityOnly("PlayerTest +312 store"); }
+    RetailGs3dObject playerMoveToTarget() override { proximityOnly("PlayerTest +368"); }
+    std::uint32_t playerFlags240() override { proximityOnly("PlayerTest +240"); }
+    bool playerHasVehicle() override { proximityOnly("Character::getVehicle"); }
+    RetailGs3dPoint playerVehiclePosition() override { proximityOnly("PlayerTest::getVehicle 0x301231"); }
+    RetailGs3dPoint outerCenterCivilian() override
+    {
+        throw std::logic_error("GS3DStuff::checkForDespawn read s_outterCenterCiv for the production car (s_type 3).");
+    }
+    RetailGs3dPoint outerCenterCar() override
+    {
+        // SpawnPoint::UpdateSpawnCenters 0x307101 over the camera, as updateCitySpawns computes it.
+        const auto& car = *city.playback.vehicle;
+        const auto& position = car.occupied ? car.position : city.playback.player->position;
+        const auto speed = car.occupied ? std::optional{std::abs(car.speed)} : std::nullopt;
+        return CitySpawnGroup{3, {}}.spawnCenters(camera.eye, camera.target, position[2], speed)[1];
+    }
+    RetailGs3dObject despawn(RetailGs3dObject o) override
+    {
+        // GameObjectManager::despawn 0x316579: a named object is LevelObject::disable (0x3165b0) and the
+        // walk goes on with its list successor (the production car has none).
+        car(o, "GameObjectManager::despawn 0x316579");
+        despawned = true;
+        return nullptr;
+    }
+    std::size_t vehicleCount() override { proximityOnly("GS3DStuff vehicle vector"); }
+    RetailGs3dObject vehicle(std::size_t) override { proximityOnly("GS3DStuff vehicle vector"); }
+    std::size_t pickableCount() override { proximityOnly("GS3DStuff pickable vector"); }
+    RetailGs3dObject pickable(std::size_t) override { proximityOnly("GS3DStuff pickable vector"); }
+    bool isDoorClear(RetailGs3dObject, bool) override { proximityOnly("Vehicle::isDoorClear 0x30a731"); }
+    bool hudIsNearShop() override { proximityOnly("CHudManager::isNearShop 0x323a45"); }
+    void hudNearCar() override { proximityOnly("CHudManager::nearCar 0x323aa5"); }
+    void hudNotNearCar() override { proximityOnly("CHudManager::notNearCar 0x323a8d"); }
+    bool isInCinematic() override { proximityOnly("ScriptManager::isInCinematic 0x33d04d"); }
+    void pickup(RetailGs3dObject) override { proximityOnly("Item::pickup 0x2fcff9"); }
+
+private:
+    CityRender& city;
+    const CityCameraPose& camera;
+    CityReleasedCarObject& object;
+
+    CityVehiclePose& car(RetailGs3dObject o, const char* callee)
+    {
+        if (o != &object || !city.playback.vehicle)
+            throw std::logic_error(std::string("GS3DStuff::checkForDespawn read ") + callee + " of an object other than the released production car.");
+        return *city.playback.vehicle;
+    }
+    [[noreturn]] void notNpc(const char* callee)
+    {
+        throw std::logic_error(std::string("GS3DStuff::checkForDespawn read ") + callee + " of the production car (s_type 3).");
+    }
+    [[noreturn]] void proximityOnly(const char* callee)
+    {
+        throw std::logic_error(std::string(callee) + " is a checkVehicleProximity / checkPickableProximity read, not a checkForDespawn one.");
+    }
+};
+
+// One GS3DStuff::update list-0 visit of the released production car. A despawn is LevelObject::disable of
+// the car: the playback leaves it at the start of the next update (hummerRemovalReady).
+void cityReleasedCarCheck(CityRender& city, const CityCameraPose& camera)
+{
+    if (!city.hummerRemovalPending || !city.playback.vehicle || !city.playback.player || !city.opening.vehicleActor) return;
+    CityReleasedCarObject object(city.opening.actors.at(*city.opening.vehicleActor).name);
+    CityReleasedCarWorld world(city, camera, object);
+    retailGs3dCheckForDespawn(world, &object);
+    if (world.despawned) city.hummerRemovalReady = true;
+}
+
 bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
 {
     auto& vk = city.context;
@@ -5638,6 +5831,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const auto aspect = float(size.width) / size.height;
     const auto camera = cityCameraMatrix(cameraNode, aspect, updateSpawns ? &spawnQuery : nullptr);
     if (updateSpawns) updateCitySpawns(city, cameraPose, spawnQuery, *player, vehicle, spawnElapsedMs);
+    // OG-320: GS3DStuff::update's checkForDespawn walk (0x2e0880) over the released production car.
+    cityReleasedCarCheck(city, cameraPose);
     // OG-138: the original frame. updateVisibility and the batch grid see the CameraManager
     // camera node: position, target, up, FOV, near and far (OG-148) and the device aspect.
     const CityStaticBatches::Frame* staticFrame = nullptr;
@@ -6463,8 +6658,6 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         city.locoCooper.reset();
         city.cooperRemovalPending = false;
     }
-    if (city.hummerRemovalPending && vehicle && !vehicle->occupied && !vehicle->doorAction && outsideCamera(*vehicle))
-        city.hummerRemovalReady = true;
     if (city.playback.payphoneDisablePending && city.playback.payphonePursuer && city.playback.payphoneAttack) {
         const auto& position = city.playback.payphonePursuer->position;
         const auto actor = std::find_if(city.opening.actors.begin(), city.opening.actors.end(), [&](const auto& entry) {
@@ -7128,6 +7321,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 presentCity(*cityRender, info.imageExtent);
                 return false;
             }
+            // OG-324: PlayerTest::Update 0x304ec9's floor (GetHeight 0x3053bc) precedes ScriptManager::update,
+            // so a MoveTo(Player) teleport reaches the ground in the next game frame.
+            playback.updatePlayerFloor(cityRender->terrain);
             // OG-147: ScriptManager::update's Mission, intro animation and Revive statements, one
             // call per retail game update; the title card is Mission states 1-3.
             const bool titleEnded = stepCityMission(*cityRender, delta, pressed);
@@ -8140,12 +8336,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         completeOpeningMission(*cityRender, 7, *route.elToroTitle);
                         // OG-178: script 30 188 Release(aCooper_00) (LevelObject flags |= 0x400) leaves
                         // the car in the world. A player still seated (no Player MoveTo in 158-189)
-                        // keeps driving it; an empty Cooper leaves the single production vehicle.
-                        if (!playback.vehicle || !playback.vehicle->occupied) {
-                            playback.vehicle.reset();
-                            playback.postLcVehicleActive = false;
-                        }
-                        cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
+                        // keeps driving it. OG-320: an empty Cooper stays too: GS3DStuff::checkForDespawn
+                        // keeps a released car that is PlayerTest +316 and otherwise despawns it by its
+                        // distance from s_outterCenterCar (cityReleasedCarCheck).
+                        cityRender->hummerRemovalPending = playback.vehicle.has_value();
+                        cityRender->hummerRemovalReady = false;
                         if (route.elToroUnlockedScript == windowsPostCooperDeliveryCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
                             if (!smokeTest)
@@ -8159,6 +8354,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
                             throw std::runtime_error("Missing playable Cooper at script 30 departure.");
                         playback.vehicle->occupied = true;
+                        // OG-320: this seat stands in for the player's entry, whose PlayerTest::setVehicle
+                        // 0x301f01 -> setLastUsedVehicle 0x301ebd makes the Cooper +316 (read by
+                        // GS3DStuff::checkForDespawn after 30 188 Release(aCooper_00)).
+                        cityRender->scriptPlayerLastUsedVehicle = cityPlayerObjectWord(*cityRender, actor.name);
                         playback.nextMissionVehicleActive = true;
                         playback.postLcVehicleActive = true;
                         playback.nextMissionVehicleAcquired = true;
@@ -8288,6 +8487,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto previousRamps = playback.visitedJumpRamps;
                 const auto previousSpeed = playback.highestVehicleSpeedKmh;
                 const auto previousDistance = playback.drivenKilometers;
+                // OG-320: an enter press that would take a SpawnPoint car stops strictly.
+                if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs && !cityRender->hummerTutorialVisible &&
+                    interact && !enterShop && !scriptedArrival)
+                    requireCityPlaybackCarEntry(*cityRender);
                 const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !cityRender->hummerTutorialVisible
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
@@ -9658,6 +9861,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->checkpointMeshes = std::move(geometry.checkpointMeshes);
                     render->vertices = std::move(geometry.vertices);
                     render->terrain = std::move(geometry.terrain);
+                    // OG-320: Vehicle::Load 0x310078 stores the level record's Structs::Vehicle +72 into +240.
+                    for (const auto& district : city.districts)
+                        for (const auto& record : district.vehicles)
+                            render->levelVehicleKind240.emplace(record.name, record.vehicleWords[0]);
                     if (checkpoint) {
                         restoreOpeningCheckpoint(*render, *checkpoint);
                         // SaveGame::LoadAndApply's PlayerTest::Respawn (0x3447ee): Factions::init (0x304ba0).
@@ -10193,13 +10400,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.scriptMissionText.hud.textId != 0x3023)
                             throw std::runtime_error("Script 28 admitted the player on foot to its drive checkpoint.");
                         // Script 27 70 Release(aHummer_00) and script 28 enables no vehicle: the original player
-                        // takes a world car. Production has one CityPlayback car and no path to enter a world
-                        // (traffic or parked) vehicle, so the chain cannot reach the release by input.
+                        // takes a world car. OG-320: GS3DStuff::checkForDespawn keeps the released Hummer while it
+                        // is PlayerTest +316 (the player drove it in script 27), so a chain through script 27 still
+                        // has it. A Continue (PlayerTest::Respawn clears +316, the level reload leaves aHummer_00
+                        // disabled) has only SpawnPoint cars, which no production owner can enter.
                         if (!playback.vehicle)
                             throw std::runtime_error("Script 28 drive checkpoint needs a world vehicle: no production owner "
-                                                     "for entering a world car (PlayerTest car interaction, OG-320).");
-                        // Seated path: not exercised by any current chain (playback.vehicle is absent after
-                        // the postLc restore). OG-320 must validate it once a world-car entry exists.
+                                                     "for entering a SpawnPoint (traffic or parked) car (PlayerTest car interaction, OG-320).");
                         auto& car = *playback.vehicle;
                         playback.player->position = car.position;
                         touch->message(window, WM_KEYDOWN, 'E', 0);
@@ -10208,6 +10415,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied) throw std::runtime_error("Could not enter a car for the basketball checkpoint.");
                         car.position = route.basketballCheckpoint->position;
+                        const auto bballGround = render.terrain.groundContact(car.position, std::nullopt, 300, 300);
+                        if (!bballGround) throw std::runtime_error("Script 28 checkpoint ground is missing.");
+                        car.position[2] = bballGround->height;
+                        car.groundTriangle = bballGround->triangle;
+                        car.airborne = false;
                         update(0);
                         // 21 WaitCheckpoint, 22 StopObject(Player): PlayerTest::Stop stops the seated player's car.
                         if (render.basketballMarker || render.basketballRouteScript || !car.occupied || car.speed != 0 ||

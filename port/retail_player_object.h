@@ -312,6 +312,12 @@ class RetailPlayerObject : public RetailCharacter {
     bool hasVehicleWord() const { return static_cast<bool>(car.vehicle); }
     // OG-255: the issuer of this Player's object words (one per GameObjectManager object identity).
     RetailPlayerObjectWords &objectWords() { return words; }
+    // OG-276: the +188 field as Character code reads it directly (`ldr [this, #0xbc]`, e.g. Character::goToVehicle
+    // 0x2f2ed9): the stored word's Vehicle through RetailPlayerObjectHost::vehicleObject, without
+    // PlayerTest::getVehicle 0x301231's cinematic gate. NULL for the empty word (vehicleObject is not asked).
+    std::shared_ptr<RetailCharacterVehicle> vehicleField() {
+        return car.vehicle ? host.vehicleObject(car.vehicle) : nullptr;
+    }
 
     // ---- composed state
     RetailPlayer &carState() { return car; }

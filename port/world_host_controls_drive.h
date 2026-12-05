@@ -27,10 +27,9 @@
 //                                       onEvent 0x32dd5a): the K11 RetailWorldHud over RetailHud::radioToggle /
 //                                       radio
 //
-// Precise blocker (throws std::logic_error naming the original symbol and address; see
-// port/build/reviews/OG-214/notes.md):
-//   * vehicleShoot: Vehicle::shoot 0x310909 is unported (the driver's weapon, Lock and bullet / rocket
-//     paths); it throws after resolving the Vehicle (the handler's +8 dereference).
+//   vehicleShoot                        (OG-276) Vehicle::shoot 0x310909 on the resolved Vehicle: retailVehicleShoot
+//                                       (world_host_player_attack.h), the K05 RetailWorldPlayerAttack::vehicleShoot
+//                                       owner; an unbound owner throws after resolving the Vehicle
 
 #include "world_host_controls.h"
 
@@ -55,6 +54,8 @@ struct RetailWorldControlsDriveOwners {
     RetailAudio &audio;                     // SoundManager::getInstance 0x2d40cd (the application's)
     // OG-277: Application +0x4c CHudManager (K11 RetailWorldHud; the session's, resolved per call).
     std::function<RetailWorldHud &()> hud;
+    // OG-276: Vehicle::shoot 0x310909 (K05 RetailWorldPlayerAttack::vehicleShoot); unbound throws.
+    std::function<void(RetailVehicle &)> vehicleShoot;
 };
 
 class RetailWorldControlsDrive final : public RetailControlDrivePart {
@@ -70,7 +71,7 @@ class RetailWorldControlsDrive final : public RetailControlDrivePart {
     void vehicleAccelerate(RetailControlObject, float) override;   // Vehicle::accelerate 0x307d31
     void vehicleBrake(RetailControlObject, float) override;        // Vehicle::brake 0x307d49
     void vehicleTurn(RetailControlObject, bool positive, float amount) override; // Vehicle::turn 0x307d61
-    void vehicleShoot(RetailControlObject) override;               // Vehicle::shoot 0x310909 (throws)
+    void vehicleShoot(RetailControlObject) override;               // Vehicle::shoot 0x310909
     void setVehicleControl(RetailControlObject, std::int32_t index, float value) override; // +984 + 4 * index
     bool vehicleExitBlocked(RetailControlObject) override;         // Vehicle +510
     bool vehicleCanExit(RetailControlObject, bool left) override;  // LevelObject::canGoToPoint 0x318be5
