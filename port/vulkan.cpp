@@ -11475,12 +11475,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     std::array<float, 3> stand{
                                         point.position[0] - std::sin(yaw * radiansPerDegree) * 4800.f,
                                         point.position[1] + std::cos(yaw * radiansPerDegree) * 4800.f, point.position[2]};
-                                    const auto ground = render.terrain.groundContact(stand, std::nullopt, 300, 300);
-                                    if (!ground) continue;
-                                    stand[2] = ground->height;
-                                    playback.player->position = stand;
+                                    // A heading with no ground under the stand is skipped (placeSmokePlayer throws).
+                                    if (!render.terrain.groundContact(stand, std::nullopt, 300, 300)) continue;
+                                    // OG-357: placed on foot (no playback car yet) by placeSmokePlayer, so its Init seeds
+                                    // the PhysicInfo on the stand's triangle and PlayerTest::Update's floor (OG-324) runs
+                                    // from there through the spawn wait. SetPosition keeps the yaw; the facing is the
+                                    // harness's own.
+                                    placeSmokePlayer(render, stand);
                                     playback.player->yaw = yaw;
-                                    playback.player->groundTriangle = ground->triangle;
                                     for (int step = 0; step < 300 && !(parked = findParked()); ++step) update(16);
                                 }
                             }
@@ -11494,9 +11496,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Script 28 drive checkpoint: no parked SpawnPoint car spawned to enter (OG-332). Live object/group:" +
                                     (seen.empty() ? std::string(" none") : seen) + (render.payphoneGameplayMs ? " (gameplay)" : " (no gameplay)"));
                             }
-                            playback.player->position = render.spawnPoses[*parked]->motion.position;
+                            // OG-357: on foot at the parked car's pose for the enter press, as the other car
+                            // entries (script 27 Hummer, etc.) place the player.
+                            placeSmokePlayer(render, render.spawnPoses[*parked]->motion.position);
                         } else {
-                            playback.player->position = playback.vehicle->position;
+                            // OG-357: the kept Hummer (OG-320). The on-foot 0x3023 check above has the player out of
+                            // it; placeSmokePlayer's SetPosition resets the walking pose, so it must not run seated.
+                            if (playback.vehicle->occupied)
+                                throw std::runtime_error("Script 28 drive checkpoint: the player is still seated in the kept car.");
+                            placeSmokePlayer(render, playback.vehicle->position);
                         }
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);

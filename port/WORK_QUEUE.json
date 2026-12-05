@@ -9733,7 +9733,7 @@
     {
       "id": "OG-357",
       "title": "Smoke harness: script-28 parked-car placements (vulkan.cpp ~11230/11246/11248 direct player->position writes) via placeSmokePlayer; rerun cp matrix",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun. Dispatched on da3b9d9. Worker done (vs da3b9d9): 3 script-28 placements via placeSmokePlayer (seated guard throws); cp matrix rc 0 before/after. Note worker ctest 180/180 (custom WCH_SOURCE config) - review must run full 255. Review ACCEPT (patch reduced to minimal vulkan.cpp diff). Continue matrix all rc 0."
     },
     {
