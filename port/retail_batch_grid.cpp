@@ -263,36 +263,9 @@ bool retailSolidEntryLess(const RetailSolidEntry& a, const RetailSolidEntry& b) 
     return a.renderVertexCount < b.renderVertexCount;
 }
 
-namespace {
-template <class T, class Less> void heapsink(T* array, int element, int max, Less less) {
-    // irr::core::heapsink: 1-based virtual array.
-    while ((element << 1) < max) {
-        int j = element << 1;
-        if (j + 1 < max && less(array[j], array[j + 1])) j = j + 1;
-        if (less(array[element], array[j])) {
-            std::swap(array[j], array[element]);
-            element = j;
-        } else {
-            return;
-        }
-    }
-}
-template <class T, class Less> void heapsortAll(std::vector<T>& v, Less less) {
-    // irr::core::heapsort 0x29f149 / 0x29f32d.
-    const int size = static_cast<int>(v.size());
-    if (size - 1 < 0) return;
-    T* virtualArray = v.data() - 1;
-    const int virtualSize = size + 2;
-    for (int i = (size - 1) / 2; i >= 0; --i) heapsink(virtualArray, i + 1, virtualSize - 1, less);
-    for (int i = size - 1; i >= 0; --i) {
-        std::swap(v[0], v[i]);
-        heapsink(virtualArray, 1, i + 1, less);
-    }
-}
-} // namespace
-
-void retailHeapsort(std::vector<RetailTransparentEntry>& v) { heapsortAll(v, retailTransparentEntryLess); }
-void retailHeapsort(std::vector<RetailSolidEntry>& v) { heapsortAll(v, retailSolidEntryLess); }
+// irr::core::heapsort 0x29f149 / 0x29f32d (retailIrrHeapsort, retail_batch_grid.h).
+void retailHeapsort(std::vector<RetailTransparentEntry>& v) { retailIrrHeapsort(v, retailTransparentEntryLess); }
+void retailHeapsort(std::vector<RetailSolidEntry>& v) { retailIrrHeapsort(v, retailSolidEntryLess); }
 
 bool retailBatchFrustumPlanes(const std::array<std::array<float, 4>, 6>& planes, const RetailBatchBox& box) {
     for (const auto& p : planes) {

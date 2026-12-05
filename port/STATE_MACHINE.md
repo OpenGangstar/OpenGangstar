@@ -406,3 +406,8 @@ CSceneManager::getParameters with the result unused) has no effect and is not co
 
 CityRender keeps its own HUD fields and `updateCityHud` / `selectCityCaptions` / `syncCityMenuTexts`: the default
 (switch-off) path still uses them, so none is retired until OG-290 removes the switch.
+
+OG-343: `_Draw`'s `scene->update` / `drawAll` are not called on the switch-on path. The scene manager's
+render lists have a native owner (`RetailSceneManager`, SCENE_MANAGER.md) and the BulletTraceManager
+routes through it, but the root walk, the camera's OnRegisterSceneNode 0x256fbd and the 3D frame are
+not yet owned (SCENE_MANAGER.md "Switch-on path: what is drawn").

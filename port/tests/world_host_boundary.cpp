@@ -371,28 +371,79 @@ void retail(const std::filesystem::path &directory) {
                 draws[0].material.type == 13 && draws[0].world == retailSceneIdentity &&
                 draws[0].vertices[0].position == manager.vertices()[0].position && b.bulletTraceDraws().empty(),
             "render: setMaterial, identity world transform, one triangle");
-    // OG-338: OnRegisterSceneNode 0x2f035d over the manager's ISceneNode side. The ISceneNode ctor's
-    // EAC_BOX word; an active trace reaches the scene manager's pass-6 registration (a strict stop).
+    // OG-338 / OG-343: OnRegisterSceneNode 0x2f035d over the manager's ISceneNode side. The ISceneNode
+    // ctor's EAC_BOX word; an active trace saves it, sets EAC_OFF (isCulled: not culled), registers pass 6
+    // (CCustomSceneManager 0x2d7b99 -> CSceneManager 0x2196fd: the transparent list) and restores it.
     auto &node = b.bulletManagerSceneNode();
+    auto &scene = b.sceneManager();
     require(node.automaticCulling() == 1, "The manager's +0x120 word is the ISceneNode ctor's EAC_BOX");
-    bool registered = false;
+    b.bulletManagerOnRegisterSceneNode();
+    require(node.automaticCulling() == 1 && scene.registrationCalls() == 1 && scene.rejectedRegistrations() == 0 &&
+                scene.transparentList().size() == 1 && scene.transparentList()[0].node == &b.bulletManagerRenderNode() &&
+                !scene.transparentList()[0].data && !scene.transparentList()[0].material &&
+                scene.transparentList()[0].distance == 0.f && scene.transparentList()[0].layer == 0 &&
+                scene.solidList().empty() && !scene.transparentSorted(),
+            "OnRegisterSceneNode: one pass-6 transparent entry (distance from the (0, 0, 0) +0x230), culling restored");
+    // drawAll 0x2d87a9 reaches the active camera's OnRegisterSceneNode first: the production camera
+    // (the CameraManager node) has no native driver-transform owner.
+    struct Host final : RetailSceneDrawAllHost {
+        RetailWorldSessionBoundary &b;
+        std::vector<std::string> calls;
+        explicit Host(RetailWorldSessionBoundary &boundary) : b(boundary) {}
+        bool hasVideoDriver() override { return true; }
+        void setDepthRange(float n, float f) override { calls.push_back("depth " + std::to_string(n) + " " + std::to_string(f)); }
+        void setOption(std::uint32_t option, bool value) override {
+            calls.push_back("option " + std::to_string(option) + " " + std::to_string(value));
+        }
+        void drawStencilShadow(bool, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override {
+            calls.push_back("stencil");
+        }
+        void registerSceneNodes(RetailSceneManager &) override { b.bulletManagerOnRegisterSceneNode(); }
+        std::int32_t windowWidth() override { return 1280; }
+    } host(b);
+    bool cameraStop = false;
     try {
-        manager.onRegisterSceneNode(node);
+        scene.drawAll(host);
     } catch (const std::logic_error &e) {
-        registered = std::string(e.what()).find("CSceneManager::registerNodeForRendering 0x2196fd") != std::string::npos &&
-                     std::string(e.what()).find("pass 6") != std::string::npos;
+        cameraStop = std::string(e.what()).find("CCameraSceneNode::OnRegisterSceneNode 0x256fbd") != std::string::npos;
     }
-    require(registered && node.automaticCulling() == 0,
-            "OnRegisterSceneNode sets EAC_OFF, then the unported pass-6 registration throws");
-    node.setAutomaticCulling(1);
+    require(cameraStop && scene.transparentList().size() == 1, "drawAll stops at the production camera's OnRegisterSceneNode");
+    bool driverStop = false;
+    try {
+        scene.drawAll(b.sceneDrawAllHost());
+    } catch (const std::logic_error &e) {
+        driverStop = std::string(e.what()).find("CCommonGLDriver::setDepthRange 0x2c50d9") != std::string::npos;
+    }
+    require(driverStop && scene.transparentList().size() == 1, "The production drawAll host stops at setDepthRange");
+    struct TestCamera final : RetailSceneActiveCamera {
+        RetailBatchVector position;
+        void onRegisterSceneNode(RetailSceneManager &) override {}
+        RetailBatchVector absolutePosition() override { return position; }
+    } testCamera;
+    testCamera.position = w.camera.node.position;
+    auto *productionCamera = scene.activeCamera();
+    scene.setActiveCamera(&testCamera);
+    scene.drawAll(host);
+    scene.setActiveCamera(productionCamera);
+    draws = b.takeBulletTraceDraws();
+    require(draws.size() == 2 && draws[0].vertexCount == 3 && draws[1].vertexCount == 3 &&
+                scene.transparentList().empty() && scene.transparentSorted() &&
+                scene.currentRenderPass() == RetailSceneRenderPass::none && scene.drawnAttribute() == 0 &&
+                scene.cameraWorldPosition() == RetailBatchVector{500.f, 0.f, 100.f} && node.automaticCulling() == 1,
+            "drawAll: the drawAll-time registration (distance 260000) sorts before the earlier one; both render "
+            "through BulletTraceManager::render");
+    require(host.calls.size() == 6 && host.calls[2] == "depth 0.000000 0.800000" && host.calls[3] == "option 64 0" &&
+                host.calls[4] == "depth 1.000000 1.000000" && host.calls[5] == "depth 0.000000 0.800000",
+            "drawAll's driver calls: setDepthRange(0, 0.8), setOption(0x40, false), the sky-box depth range");
     bool restarted = false;
     for (int frame = 0; frame < 16 && manager.active(); ++frame)
-        manager.onAnimate();
+        b.bulletManagerOnAnimate();
     auto &impact = *b.bulletImpacts()[0];
     require(manager.active() == 0 && impact.root().visible() && impact.root().position() == RetailEffectPoint{0, 1000, 0},
             "OnAnimate at the trace's end shows impact 0 at its target");
-    manager.onRegisterSceneNode(node); // activeTraces 0: 0x2f036a ble, nothing registers
-    require(node.automaticCulling() == 1, "OnRegisterSceneNode with no trace leaves the culling word");
+    b.bulletManagerOnRegisterSceneNode(); // activeTraces 0: 0x2f036a ble, nothing registers
+    require(node.automaticCulling() == 1 && scene.transparentList().empty() && scene.registrationCalls() == 2,
+            "OnRegisterSceneNode with no trace leaves the culling word and registers nothing");
     restarted = impact.root().animatorCount() > 0;
     if (restarted) {
         // The restarted timeline runs once (setLoop(false)); its end calls WepaonAnimCallback.

@@ -1,0 +1,175 @@
+#include "retail_scene_manager.h"
+
+#include "retail_material_renderer.h"
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+bool RetailSceneManager::isCulled(RetailSceneRenderNode &node) {
+    // CSceneManager::isCulled(const ISceneNode*) 0x219d2d.
+    if (!culling) // 0x219d3e ldrb [this, #0x37c]
+        return false;
+    if (!active) // vt+0xac getActiveCamera
+        return false;
+    const std::int32_t type = node.automaticCulling(); // 0x219d6a bl getAutomaticCulling
+    if (type == 2 || type == 8 || type == 1)
+        throw std::logic_error("CSceneManager::isCulled 0x219d2d: automatic culling " + std::to_string(type) +
+                               " tests the node's transformed bounding box against the active camera (EAC_BOX "
+                               "0x219d7a, EAC_FRUSTUM_BOX 0x219e28, EAC_FRUSTUM_SPHERE 0x219df2); the scene "
+                               "manager's node / camera bounds are not ported.");
+    return false;
+}
+
+std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode &node, RetailBatchMaterial *material,
+                                                           void *data, std::int32_t renderPass) {
+    // CCustomSceneManager::registerNodeForRendering 0x2d7b99: isCompiling (+0x3ea) is the load-step-4
+    // compile's (RetailBatchGrid); outside it the call is the base CSceneManager::registerNodeForRendering
+    // 0x2196fd.
+    const auto reject = [this] { // 0x219734
+        ++stats[0];
+        ++stats[1];
+        return 0u;
+    };
+    const auto accept = [this] { // 0x2197ae
+        ++stats[0];
+        return 1u;
+    };
+    const auto transparent = [&] { // 0x21980e: STransparentNodeEntry 0x217331, push_back +0x1c4
+        RetailSceneTransparentEntry entry;
+        entry.node = &node;
+        entry.data = data;
+        entry.material = material;
+        const auto translation = node.absoluteTranslation();
+        entry.distance = retailTransparentDistance(translation, cameraPosition, node.cameraOffset());
+        entry.layer = node.renderingLayer();
+        transparents.push_back(entry);
+        transparentIsSorted = false;
+    };
+    const auto solid = [&] { // SDefaultNodeEntry push_back +0x1b0
+        solids.push_back({&node, data, material});
+        solidIsSorted = false;
+    };
+    switch (renderPass) { // 0x219714 cmp r2, #6; bhi: any other pass is rejected
+    case 0: // 0x219750 ESNRP_CAMERA
+        for (const auto &entry : cameras)
+            if (entry.node == &node)
+                return reject();
+        cameras.push_back({&node, data});
+        return accept();
+    case 1: // 0x21978c ESNRP_LIGHT
+        throw std::logic_error("CSceneManager::registerNodeForRendering 0x2196fd pass 1 (0x21978c): the light list "
+                               "+0x174 (SDistanceNodeEntry 0x2173d1) is not ported; no ported node registers a light "
+                               "and CCustomSceneManager::drawAll 0x2d87a9 never renders that list.");
+    case 2: // 0x2197bc ESNRP_SKY_BOX: no isCulled
+        skyBoxes.push_back({&node, data});
+        return accept();
+    case 3: { // 0x2197d0 ESNRP_AUTOMATIC
+        if (isCulled(node))
+            return reject();
+        if (!material) { // 0x21987e
+            solid();
+            return accept();
+        }
+        if (!renderers)
+            throw std::logic_error("CSceneManager::registerNodeForRendering 0x2196fd pass 3 (0x2197e4): the video "
+                                   "driver's getMaterialRenderer (vt+0x154) has no registry bound to this scene "
+                                   "manager.");
+        const auto *renderer = renderers->getMaterialRenderer(material->type);
+        if (renderer && renderer->record().transparent) // renderer vt+0xc isTransparent
+            transparent();
+        else
+            solid();
+        return accept();
+    }
+    case 4: // 0x219832 ESNRP_SOLID
+        if (isCulled(node))
+            return reject();
+        solid();
+        return accept();
+    case 5: // 0x21985a ESNRP_SHADOW
+        if (isCulled(node))
+            return reject();
+        shadows.push_back({&node, data});
+        return accept();
+    case 6: // 0x219724 ESNRP_TRANSPARENT: isCulled, then a transparent entry whatever the material
+        if (isCulled(node))
+            return reject();
+        transparent();
+        return accept();
+    default:
+        return reject();
+    }
+}
+
+template <class Entry> void RetailSceneManager::renderList(std::vector<Entry> &list) {
+    // Each loop rereads the array's data and used count (0x2d88ac..0x2d88ca and the others): an entry
+    // pushed by a render call is rendered in the same pass.
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const auto entry = list[i];
+        entry.node->render(entry.data); // vt+0x1c
+    }
+}
+
+void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
+    if (!host.hasVideoDriver()) // 0x2d87c6
+        return;
+    host.setDepthRange(0.f, 0.8f); // 0x2d87da vt+0x1c8 (0, 0x3f4ccccd)
+    drawn = 0;                     // 0x2d87f0 setAttribute("drawn", 0)
+    // 0x2d87fc getAttributeAsBool("Allow_ZWrite_On_Transparent"): the string's only reference is this
+    // function (literal 0x2d8b20), so no code sets the attribute and CAttributes answers false.
+    host.setOption(0x40, false); // 0x2d8810 vt+0x1d4
+    cameraPosition = {0, 0, 0};  // 0x2d881c..0x2d8820
+    if (active) {                // +0x22c
+        active->onRegisterSceneNode(*this);       // 0x2d8832 vt+0x10
+        cameraPosition = active->absolutePosition(); // 0x2d883e vt+0xb8
+    }
+    host.registerSceneNodes(*this); // 0x2d8858 vt+0x188
+
+    pass = RetailSceneRenderPass::camera; // 0x2d889e
+    renderList(cameras);
+    cameras.clear();
+
+    pass = RetailSceneRenderPass::solid; // 0x2d88da
+    retailDrawAllSortGate(host.windowWidth(), solidIsSorted, solids.size(), [this] {
+        // irr::core::heapsort<SDefaultNodeEntry> 0x29f32d with SDefaultNodeEntry::operator< 0x29f205:
+        // unequal materials by SMaterial::operator<, else getRenderVertexCount (vt+0x20) of a then b.
+        retailIrrHeapsort(solids, [](const RetailSceneDefaultEntry &a, const RetailSceneDefaultEntry &b) {
+            if (!a.material || !b.material)
+                return false;
+            if (retailBatchMaterialNotEqual(*b.material, *a.material))
+                return retailBatchMaterialLess(*a.material, *b.material);
+            const std::int32_t left = a.node->renderVertexCount(a.data);
+            return left < b.node->renderVertexCount(b.data);
+        });
+    });
+    renderList(solids);
+    drawn = static_cast<std::int32_t>(solids.size()); // 0x2d8980 setAttribute("drawn", used)
+    solids.clear();
+
+    host.setDepthRange(1.f, 1.f);        // 0x2d8b76 (0x3f800000, 0x3f800000)
+    pass = RetailSceneRenderPass::skyBox; // 0x2d8b7e
+    renderList(skyBoxes);
+    skyBoxes.clear();
+    host.setDepthRange(0.f, 0.8f); // 0x2d8bc4
+
+    pass = RetailSceneRenderPass::shadow; // 0x2d8998
+    renderList(shadows);
+    if (!shadows.empty()) // 0x2d89c6
+        host.drawStencilShadow(true, shadow, shadow, shadow, shadow); // vt+0xe0 (+0x23c four times)
+    shadows.clear();
+
+    pass = RetailSceneRenderPass::transparent; // 0x2d89f4
+    retailDrawAllSortGate(host.windowWidth(), transparentIsSorted, transparents.size(), [this] {
+        // irr::core::heapsort<STransparentNodeEntry> 0x29f149 with operator< 0x29f005 (retailHeapsort).
+        retailSortTransparentList(transparents, [](const RetailSceneTransparentEntry &e, std::size_t) {
+            return RetailTransparentEntry{0, e.distance, e.layer, e.material};
+        });
+    });
+    renderList(transparents);
+    transparents.clear();
+
+    // 0x2d8a9c CSceneManager::clearDeletionList 0x21967c: the deletion queue holds the nodes
+    // addToDeletionQueue received; no ported code queues one, so it is always empty here.
+    pass = RetailSceneRenderPass::none; // 0x2d8aa4
+}

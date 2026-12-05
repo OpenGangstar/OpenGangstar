@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct CityAssets;
@@ -261,6 +262,31 @@ struct RetailSolidEntry {
 };
 bool retailSolidEntryLess(const RetailSolidEntry& a, const RetailSolidEntry& b);
 // irr::core::heapsort / heapsink (0x29f149 / 0x29f085 and 0x29f32d / 0x29f26d): not stable.
+// The template is the one algorithm both instantiations share (heapsink over a 1-based virtual
+// array); `less` is the element's operator<. OG-343's scene manager sorts its lists with it.
+template <class T, class Less> void retailIrrHeapsort(std::vector<T>& v, Less less) {
+    const auto heapsink = [&less](T* array, int element, int max) {
+        while ((element << 1) < max) {
+            int j = element << 1;
+            if (j + 1 < max && less(array[j], array[j + 1])) j = j + 1;
+            if (less(array[element], array[j])) {
+                std::swap(array[j], array[element]);
+                element = j;
+            } else {
+                return;
+            }
+        }
+    };
+    const int size = static_cast<int>(v.size());
+    if (size - 1 < 0) return;
+    T* virtualArray = v.data() - 1;
+    const int virtualSize = size + 2;
+    for (int i = (size - 1) / 2; i >= 0; --i) heapsink(virtualArray, i + 1, virtualSize - 1);
+    for (int i = size - 1; i >= 0; --i) {
+        std::swap(v[0], v[i]);
+        heapsink(virtualArray, 1, i + 1);
+    }
+}
 void retailHeapsort(std::vector<RetailTransparentEntry>&);
 void retailHeapsort(std::vector<RetailSolidEntry>&);
 

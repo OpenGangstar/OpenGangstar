@@ -1170,6 +1170,9 @@ IFACE_CLUSTER = {
     'RetailPlayerAttackWorld': 'K05',          # PlayerTest attack / snipe / photo / acquireTarget, Vehicle::shoot (OG-276)
     'RetailPlayerAttackSelf': 'K05',           # the PlayerTest view those rows run over (OG-276)
     'RetailStageExplodeHost': 'K08',           # Vehicle::explode 0x3130a1 callees of a stage-owned Vehicle (OG-323)
+    # CSceneManager registration / drawAll callees (OG-343, retail_scene_manager.h; the K02 boundary
+    # owns the session's RetailSceneManager and the BulletTraceManager node beside RetailBulletTraceSceneNode)
+    'RetailSceneRenderNode': 'K02', 'RetailSceneActiveCamera': 'K02', 'RetailSceneDrawAllHost': 'K02',
 }
 
 

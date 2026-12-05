@@ -173,28 +173,97 @@ struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceHost {
 
 // ---------------------------------------------------------------- the manager's ISceneNode side
 // BulletTraceManager::OnRegisterSceneNode 0x2f035d reaches its own ISceneNode words and the scene
-// manager (+0x118) through this node (OG-338).
-struct RetailWorldSessionBoundary::BulletSceneNode final : RetailBulletTraceSceneNode {
+// manager (+0x118) through this node (OG-338); the scene manager's registration and drawAll reach it
+// as a registered node (OG-343). BulletTraceManager vtable 0x4a9d48 (address point +0x1c): vt+0x10
+// OnRegisterSceneNode 0x2f035d, vt+0x14 OnAnimate 0x2f064d, vt+0x1c render 0x2f09c5, and ISceneNode's
+// getAbsoluteTransformation 0x272875 (vt+0x38), getCameraOffset 0x272ac5 (vt+0xe8) and
+// getRenderingLayer 0x272ad5 (vt+0xf0).
+struct RetailWorldSessionBoundary::BulletSceneNode final : RetailBulletTraceSceneNode, RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    explicit BulletSceneNode(RetailWorldSessionBoundary &boundary) : b(boundary) {}
     // ISceneNode ctor 0x274215 (0x27424a movs r0, #1; 0x274338 str at +0x120): EAC_BOX. Neither
     // BulletTraceManager() 0x2f0f89 nor GS3DStuff::load calls setAutomaticCulling on the manager.
     std::int32_t culling = 1;
     std::int32_t automaticCulling() override { return culling; }             // 0x272a39: ldr [this, #0x120]
     void setAutomaticCulling(std::int32_t type) override { culling = type; } // 0x272a31: str [this, #0x120]
-    // CSceneManager::registerNodeForRendering 0x2196fd, pass 6 (0x219724): isCulled (vt+0x174), then
-    // the transparent list entry (0x219896, +0x1c4) that CCustomSceneManager::drawAll 0x2d87a9 sorts
-    // and renders. The scene manager's render lists have no native owner: the transparent pass is
-    // vulkan.cpp's flushTransparent, and no native drawAll reaches BulletTraceManager::render 0x2f09c5.
-    [[noreturn]] void registerNodeForRendering(const void *, const void *, std::int32_t pass) override {
-        throw std::logic_error("CSceneManager::registerNodeForRendering 0x2196fd (BulletTraceManager::OnRegisterSceneNode "
-                               "0x2f035d, pass " + std::to_string(pass) +
-                               "): the scene manager's transparent render list (+0x1c4, drawAll 0x2d87a9) is not "
-                               "ported natively.");
+    // sceneManager (+0x118) vt+0xbc: the game's CCustomSceneManager::registerNodeForRendering 0x2d7b99
+    // (CCustomSceneManager vtable 0x4a71d0, slot +0xbc), which outside the load-step-4 compile is
+    // CSceneManager::registerNodeForRendering 0x2196fd: pass 6 is isCulled (EAC_OFF: not culled), then the
+    // transparent entry (0x219896, +0x1c4) the scene manager's drawAll renders.
+    void registerNodeForRendering(const void *material, const void *data, std::int32_t pass) override {
+        if (material)
+            throw std::logic_error("BulletTraceManager::OnRegisterSceneNode 0x2f035d passes a NULL material.");
+        b.scene.registerNodeForRendering(*this, nullptr, const_cast<void *>(data), pass);
+    }
+    // getAbsoluteTransformation (+0x24) row 3: the ISceneNode ctor's updateAbsolutePosition (0x274376, no
+    // parent) over BulletTraceManager()'s position (0, 0, 0) (0x2f0fc4, literal 0x2f11a4). OnAnimate 0x2f064d
+    // never calls ISceneNode::OnAnimate / updateAbsolutePosition, and nothing moves the manager.
+    RetailBatchVector absoluteTranslation() override { return {0.f, 0.f, 0.f}; }
+    float cameraOffset() override { return 0.f; }      // +0x140: the ctor's 0.0 (0x27436c, literal 0x274394)
+    std::int32_t renderingLayer() override { return 0; } // +0x144: the ctor's 0 (0x274372)
+    void render(void *) override { // vt+0x1c BulletTraceManager::render 0x2f09c5 (the data is unused)
+        if (!b.bullets)
+            throw std::logic_error("BulletTraceManager::render 0x2f09c5 registered before root addChild(manager).");
+        b.bullets->render();
+    }
+    [[noreturn]] std::int32_t renderVertexCount(void *) override {
+        throw std::logic_error("SDefaultNodeEntry::operator< 0x29f205 on the BulletTraceManager: it registers only "
+                               "pass 6, never the solid list.");
+    }
+};
+
+// The CameraManager's camera (CameraManager +0x8, addCameraSceneNode(NULL, ...) 0x332539: a parentless
+// irr::scene::CCameraSceneNode made the active camera) as the scene manager's active camera.
+struct RetailWorldSessionBoundary::ActiveCamera final : RetailSceneActiveCamera {
+    RetailWorldSessionBoundary &b;
+    explicit ActiveCamera(RetailWorldSessionBoundary &boundary) : b(boundary) {}
+    [[noreturn]] void onRegisterSceneNode(RetailSceneManager &) override {
+        throw std::logic_error("irr::scene::CCameraSceneNode::OnRegisterSceneNode 0x256fbd (CCustomSceneManager::drawAll "
+                               "0x2d8832): the camera's projection / view recalculation, its pass-0 registration and "
+                               "its render (the driver's PROJECTION / VIEW setTransform) have no native driver "
+                               "transform owner.");
+    }
+    // getAbsolutePosition: a parentless node's absolute translation is its position.
+    RetailBatchVector absolutePosition() override { return b.o.camera.node.position; }
+};
+
+// CCustomSceneManager::drawAll 0x2d87a9's calls outside the render lists, for the session's scene manager.
+// Application::_Draw 0x2d4b6d is not wired on the switch-on path (SCENE_MANAGER.md): every row but the
+// driver test is a strict stop naming the original.
+struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHost {
+    bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
+    [[noreturn]] void setDepthRange(float, float) override {
+        throw std::logic_error("CCommonGLDriver::setDepthRange 0x2c50d9 (CCustomSceneManager::drawAll 0x2d87da): the "
+                               "GL depth range has no native driver owner on the switch-on path.");
+    }
+    [[noreturn]] void setOption(std::uint32_t, bool) override {
+        throw std::logic_error("CCommonGLDriver::setOption 0x2c5a51 (CCustomSceneManager::drawAll 0x2d8810): the option "
+                               "word (RetailVideoDriverOptions) is the application's, not lent to the session boundary.");
+    }
+    [[noreturn]] void drawStencilShadow(bool, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override {
+        throw std::logic_error("COpenGLESDriver::drawStencilShadow 0x2d0885 (CCustomSceneManager::drawAll 0x2d89da): no "
+                               "native stencil shadow owner.");
+    }
+    [[noreturn]] void registerSceneNodes(RetailSceneManager &) override {
+        throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: the batch grid node (+0x3d8) and the "
+                               "collectAllNodes list (+0x3ac) need one native root-child list (RetailActorGraph and the "
+                               "boundary's root children keep separate lists; bulletManagerOnRegisterSceneNode is the "
+                               "BulletTraceManager's entry).");
+    }
+    [[noreturn]] std::int32_t windowWidth() override {
+        throw std::logic_error("sWindowWidth 0x4b538c (CCustomSceneManager::drawAll 0x2d88dc): the surface width is the "
+                               "world session's (load step 4), not lent to the session boundary.");
     }
 };
 
 // ---------------------------------------------------------------- the boundary
 RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &owners)
-    : o(owners), bulletHost(std::make_unique<BulletHost>(*this)), bulletNode(std::make_unique<BulletSceneNode>()) {}
+    : o(owners), bulletHost(std::make_unique<BulletHost>(*this)), bulletNode(std::make_unique<BulletSceneNode>(*this)),
+      camera(std::make_unique<ActiveCamera>(*this)), drawAllHost(std::make_unique<SceneDrawAllHost>()) {
+    // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
+    // before the world session exists (Application::Init).
+    scene.setActiveCamera(camera.get());
+}
 
 RetailWorldSessionBoundary::~RetailWorldSessionBoundary() = default;
 
@@ -327,6 +396,24 @@ void RetailWorldSessionBoundary::createBulletImpacts() {
 RetailBulletTraceHost &RetailWorldSessionBoundary::bulletTraceHost() { return *bulletHost; }
 
 RetailBulletTraceSceneNode &RetailWorldSessionBoundary::bulletManagerSceneNode() { return *bulletNode; }
+
+RetailSceneRenderNode &RetailWorldSessionBoundary::bulletManagerRenderNode() { return *bulletNode; }
+
+RetailSceneDrawAllHost &RetailWorldSessionBoundary::sceneDrawAllHost() { return *drawAllHost; }
+
+RetailBulletTraceManager &RetailWorldSessionBoundary::attachedBulletManager(const char *callee) {
+    if (!bullets)
+        throw std::logic_error(std::string(callee) + " before GS3DStuff::load step 12's root addChild(BulletTraceManager).");
+    return *bullets;
+}
+
+void RetailWorldSessionBoundary::bulletManagerOnAnimate() {
+    attachedBulletManager("BulletTraceManager::OnAnimate 0x2f064d").onAnimate(); // vt+0x14 (the time is unused)
+}
+
+void RetailWorldSessionBoundary::bulletManagerOnRegisterSceneNode() {
+    attachedBulletManager("BulletTraceManager::OnRegisterSceneNode 0x2f035d").onRegisterSceneNode(*bulletNode); // vt+0x10
+}
 
 void RetailWorldSessionBoundary::attachBulletManager(RetailBulletTraceManager &manager) {
     if (bullets)

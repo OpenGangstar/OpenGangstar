@@ -13,6 +13,7 @@
 #include "retail_batch_grid.h"
 #include "retail_factions.h"
 #include "retail_fog.h"
+#include "retail_scene_manager.h"
 #include "retail_material_renderer.h"
 #include "retail_visibility.h"
 #include "retail_sprite.h"
@@ -6868,26 +6869,22 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     };
     // OG-144: CCustomSceneManager::drawAll keeps the transparent list in registration order
     // unless sWindowWidth (the surface width) is above 800; then it runs the original
-    // heapsort<STransparentNodeEntry> (retail_batch_grid.h, BATCH_GRID.md).
+    // heapsort<STransparentNodeEntry> (retail_batch_grid.h, BATCH_GRID.md). OG-343: the gate and the
+    // sort are RetailSceneManager's (retailDrawAllSortGate / retailSortTransparentList,
+    // retail_scene_manager.h, SCENE_MANAGER.md); the list is refilled each frame, so its is_sorted
+    // (cleared by every push_back) is clear here.
     const auto flushTransparent = [&] {
-        if (retailDrawAllSorts(static_cast<int32_t>(size.width)) && transparentSurfaces.size() > 1) {
+        bool transparentSorted = false;
+        retailDrawAllSortGate(static_cast<int32_t>(size.width), transparentSorted, transparentSurfaces.size(), [&] {
             std::vector<RetailBatchMaterial> materials(transparentSurfaces.size());
-            std::vector<RetailTransparentEntry> entries;
-            entries.reserve(transparentSurfaces.size());
-            for (size_t k = 0; k < transparentSurfaces.size(); ++k) {
-                const auto& surface = *transparentSurfaces[k].surface;
+            retailSortTransparentList(transparentSurfaces, [&](const SurfaceDraw& draw, size_t k) {
+                const auto& surface = *draw.surface;
                 if (!surface.node) throw std::runtime_error("Missing transparent scene-node sorting metadata.");
                 materials[k] = cityTransparentSortMaterial(surface, city.textures);
-                entries.push_back({static_cast<uint32_t>(k),
-                                   retailTransparentDistance(surface.node->origin, cameraEye, surface.node->cameraOffset),
-                                   surface.node->renderingLayer, &materials[k]});
-            }
-            retailHeapsort(entries);
-            std::vector<SurfaceDraw> sorted;
-            sorted.reserve(entries.size());
-            for (const auto& entry : entries) sorted.push_back(transparentSurfaces[entry.id]);
-            transparentSurfaces = std::move(sorted);
-        }
+                return RetailTransparentEntry{0, retailTransparentDistance(surface.node->origin, cameraEye, surface.node->cameraOffset),
+                                              surface.node->renderingLayer, &materials[k]};
+            });
+        });
         for (const auto& draw : transparentSurfaces) emitSurface(draw);
         transparentSurfaces.clear();
     };

@@ -28,8 +28,13 @@
 //   bulletManagerSceneNode the manager's own ISceneNode side (RetailBulletTraceSceneNode, OG-338):
 //                          the +0x120 AutomaticCulling word the ISceneNode ctor 0x274215 stores (1,
 //                          EAC_BOX; BulletTraceManager() 0x2f0f89 keeps it), and the scene manager's
-//                          registerNodeForRendering, a strict stop: CSceneManager's render lists
-//                          have no native owner (drawAll is vulkan.cpp's)
+//                          registerNodeForRendering (OG-343): CCustomSceneManager 0x2d7b99 ->
+//                          CSceneManager 0x2196fd on sceneManager(), the native RetailSceneManager
+//                          (retail_scene_manager.h), whose drawAll 0x2d87a9 renders the entry
+//                          through BulletTraceManager::render 0x2f09c5 (bulletManagerRenderNode)
+//   sceneManager           the scene manager's render lists, isCulled and drawAll; its active camera
+//                          is the CameraManager node (addCameraSceneNode makes it active), whose
+//                          OnRegisterSceneNode 0x256fbd throws (no native driver transform owner)
 //
 // The other clusters' callees are constructor dependencies (RetailWorldSessionOwners):
 //   scriptGameWorld  K28 RetailScriptGameWorld (ScriptManager::loadGame / resetGame callees)
@@ -52,6 +57,7 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
+#include "retail_scene_manager.h"
 #include "retail_script_vm.h"
 #include "retail_session.h"
 #include "retail_sky.h"
@@ -238,6 +244,19 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     void attachBulletManager(RetailBulletTraceManager &) override;
     // The ISceneNode side BulletTraceManager::OnRegisterSceneNode 0x2f035d reaches (OG-338).
     RetailBulletTraceSceneNode &bulletManagerSceneNode();
+    // OG-343: the manager as the scene manager's registered node (render 0x2f09c5 through drawAll).
+    RetailSceneRenderNode &bulletManagerRenderNode();
+    // The scene-manager root walk's calls on the manager root child: OnAnimate 0x2f064d (vt+0x14,
+    // CSceneManager::update 0x219b08's root OnAnimate) and OnRegisterSceneNode 0x2f035d (vt+0x10,
+    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59). Before attachBulletManager they throw.
+    void bulletManagerOnAnimate();
+    void bulletManagerOnRegisterSceneNode();
+    // OG-343: the scene manager's render lists (CCustomSceneManager registerNodeForRendering / isCulled /
+    // drawAll), the active camera set to the CameraManager node.
+    RetailSceneManager &sceneManager() { return scene; }
+    const RetailSceneManager &sceneManager() const { return scene; }
+    // drawAll's driver / OnRegisterSceneNode / sWindowWidth calls: strict stops (_Draw is not wired).
+    RetailSceneDrawAllHost &sceneDrawAllHost();
 
     // ---- state views (OG-151's renderer)
     struct SkyBoxNode {
@@ -269,8 +288,12 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
   private:
     struct BulletHost;
     struct BulletSceneNode;
+    struct ActiveCamera;
+    struct SceneDrawAllHost;
     RetailActorScene &impact(std::size_t i);
+    RetailBulletTraceManager &attachedBulletManager(const char *callee);
     RetailWorldSessionBoundaryOwners o;
+    RetailSceneManager scene;
     std::optional<SkyBoxNode> sky;
     SunGlowNode glow;
     const CityNode *sun = nullptr;
@@ -284,4 +307,6 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
     std::unique_ptr<BulletHost> bulletHost;
     std::unique_ptr<BulletSceneNode> bulletNode;
+    std::unique_ptr<ActiveCamera> camera;
+    std::unique_ptr<SceneDrawAllHost> drawAllHost;
 };

@@ -838,6 +838,17 @@ if(BUILD_TESTING)
         add_test(NAME retail_batch_grid_assets COMMAND retail_batch_grid_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-343 CSceneManager::registerNodeForRendering 0x2196fd / CCustomSceneManager::drawAll 0x2d87a9 render
+# lists (SCENE_MANAGER.md), against original execution (tests/retail_scene_manager_original.inc).
+target_sources(opengangstar_physics PRIVATE retail_scene_manager.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_scene_manager_test tests/retail_scene_manager.cpp)
+    target_link_libraries(retail_scene_manager_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_scene_manager_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_scene_manager COMMAND retail_scene_manager_test)
+endif()
 
 # OG-113 AI controllers (AIManager, NPC/Vehicle controllers) over the canonical NPC/Vehicle.
 target_sources(opengangstar_physics PRIVATE retail_ai.cpp)

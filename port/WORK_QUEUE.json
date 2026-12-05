@@ -9648,9 +9648,9 @@
     },
     {
       "id": "OG-343",
-      "status": "IMPLEMENTED",
+      "status": "DONE",
       "description": "Native CSceneManager registration / drawAll owner (registerNodeForRendering 0x2196fd pass lists, drawAll 0x2d87a9) consumed by the Vulkan transparent pass (vulkan.cpp flushTransparent); route BulletTraceManager::OnRegisterSceneNode 0x2f035d / onAnimate / render and takeBulletTraceDraws() in production. Replaces the OG-338 strict stop. Needs OG-284 (vulkan.cpp) landed.",
-      "notes": "From OG-338. Note: flip tests/world_host_boundary.cpp:385 expectation to 1 (restore runs). Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-338): RetailSceneManager (registration 7 passes, isCulled 0x219d2d, drawAll 0x2d87a9), vt+0xbc is CCustomSceneManager::registerNodeForRendering 0x2d7b99 (corrects OG-338), shared heapsort/sort gate, bullet manager pass-6 routing. strict 53->58 gate 23->27. Switch-on _Draw not wired (needs OG-286/290 3D frame). Follow-up: Application +0x68 dual owner (RetailSessionHost::drawAll vs RetailApplication::drawAllFlag)."
+      "notes": "From OG-338. Note: flip tests/world_host_boundary.cpp:385 expectation to 1 (restore runs). Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-338): RetailSceneManager (registration 7 passes, isCulled 0x219d2d, drawAll 0x2d87a9), vt+0xbc is CCustomSceneManager::registerNodeForRendering 0x2d7b99 (corrects OG-338), shared heapsort/sort gate, bullet manager pass-6 routing. strict 53->58 gate 23->27. Switch-on _Draw not wired (needs OG-286/290 3D frame). Follow-up: Application +0x68 dual owner (RetailSessionHost::drawAll vs RetailApplication::drawAllFlag). Review ACCEPT (vt+0xbc 0x2d7b99 confirmed; oracle byte-identical; 3 mutations caught). Optional wording: SCENE_MANAGER.md:76 12 excluded rows = 8 drawn + 4 Allow_ZWrite_On_Transparent; world_host_boundary.cpp:191 comment. Landed BATCH40."
     },
     {
       "id": "OG-344",
@@ -9673,20 +9673,20 @@
     {
       "id": "OG-347",
       "title": "Lock::render 0x2fd291 native owner (retail_lock, GS3DStuff draw renderLock)",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailLock::render 0x2fd291, oracle 68 rows, retail_lock_assets; renderLock routed. f2iz modelled with libgcc semantics. Switch-on smoke on 03a9070 had no stop (pre-OG-288 base)."
     },
     {
       "id": "OG-348",
       "title": "Item pickup callees: Item::isUsable 0x2fc495, add 0x2fca3d, addWeapon 0x2fc941, playPickupSound 0x2fcef9 (K27); routing after OG-339",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailItem isUsable/add/addWeapon/addAmmo 0x2fc909/playPickupSound; RetailItemPickupHost (24 methods) on RetailWorldKindsHost; oracle 3642 rows. routing.patch (world_host_gs3d ItemPickup) after OG-339, unbuilt."
     },
     {
       "id": "OG-349",
       "title": "Character::show 0x2f4659 (K17, RetailVehicleDriverCallees::show); gs3d routing after OG-339",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailCharacter::show 0x2f4659, oracle 211 cases; RetailCharacterVehicle gains rightDoorAbsolutePosition (vt+0xb8) and driver() (+696); K17 gate row routed (gate 23->22); sniper key 4 0x32f296 routed. routing.patch (world_host_gs3d) after OG-339. Coordinate with OG-350 (same two members)."
     },
     {
       "id": "OG-350",
@@ -9697,26 +9697,26 @@
     {
       "id": "OG-351",
       "title": "Busted menu CopBribe rows (K31) + GSBlockingTutorial 0x2e0cf5/0x2e0c89/0x2e0cd1, pushState 0x3391f1 (K38)",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): busted rows routed to menu_runtime_fx helpers; GSBlockingTutorial ported (pushState 0x3391f1, vtable 0x4a8ba0); RetailWorldSessionTutorial really pushes. gate 23->18. Assets test busted/K38 now stop at MenuManager::hideTexts 0x2e4185 (rig has no MenuFX)."
     },
     {
       "id": "OG-352",
       "title": "MeshCollision 0x318eed/0x318f01/0x319119 + LevelObject::CastRay detailed path",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): MeshCollision 0x318eed/0x318f01/0x319119 + CMatrix4::getInverse 0x1c8fcd; CastRay detailed path via castRayDetailedMesh; oracle 194 rows bit-exact."
     },
     {
       "id": "OG-353",
       "title": "RetailApplicationGSMenus application owners: CHudManager hide/show/lock/unlock, sounds pause/resume/playEx, setTouchScreenInputs (K42)",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070+OG-288-final): bindWorldOwners(RetailWorldHud*, RetailAudio*, RetailCameraManager*); 8 rows removed from RetailApplicationWorldRows (10 OG-285 rows left); playEx +0x8c byte per 0x2e27b8..0x2e27d6. Unbound 23->15. Patches OG-353.patch + vulkan.patch."
     },
     {
       "id": "OG-354",
       "title": "ScriptManager::draw 0x33fe71, tearDown 0x33fda9, getAvailableMissionScripts 0x33fc01 (after OG-288 _Draw)",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 4600103+OG-288-final): ScriptManager::draw 0x33fe71 ported (oracle 115 rows); getAvailableMissionScripts 0x33fc01; tearDown 0x33fda9 documented mapping. Fade/Mission rects/Cash::draw2d/tinted paints still throw. Patches OG-354.patch + vulkan.patch."
     },
     {
       "id": "OG-355",
@@ -9733,14 +9733,32 @@
     {
       "id": "OG-357",
       "title": "Smoke harness: script-28 parked-car placements (vulkan.cpp ~11230/11246/11248 direct player->position writes) via placeSmokePlayer; rerun cp matrix",
-      "status": "AVAILABLE",
-      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun."
+      "status": "IN_PROGRESS",
+      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun. Dispatched on da3b9d9."
     },
     {
       "id": "OG-358",
       "title": "CCustomSceneManager::update 0x2d7179 (Application::_Draw layer at 0x2d5054, args -123456.0f,false) on RetailSceneManager",
       "status": "AVAILABLE",
       "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288."
+    },
+    {
+      "id": "OG-359",
+      "title": "host_inventory.py: classify vulkan.cpp-implemented interface rows (RetailApplicationWorldRows 18 rows, RetailStageExplodeHost) instead of reporting them unbound",
+      "status": "IMPLEMENTED",
+      "notes": "After BATCH39 inventory reads unbound 23 / strict 33 (was 5 / 53); gate unchanged 23. Records must separate implemented vs unbound accurately. Dispatched on da3b9d9. Worker done (vs da3b9d9): app-backed rows classified by body (status_entries/app_backing); unbound 23->0 (19 routed, 4 partial), gate 23 unchanged. Review must check CityRender-only implementations (K08 explode host) are not hiding missing session bindings (OG-356)."
+    },
+    {
+      "id": "OG-360",
+      "title": "Vehicle body castRayDetailedMesh override (retailActorNodeCastRayMesh) in retail_vehicle.cpp",
+      "status": "AVAILABLE",
+      "notes": "From OG-352. After OG-339 (retail_vehicle.* reserved). Detailed CastRay on a vehicle body throws until then."
+    },
+    {
+      "id": "OG-361",
+      "title": "IVideoDriver draw2DRectangle (vt+0xc8) rasteriser: unblocks ScriptManager::drawFade 0x33d2f5, Mission::draw rectangles, GS* menus; plus tinted PaintFrame and Cash::draw2d 0x327be9",
+      "status": "AVAILABLE",
+      "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path)."
     }
   ],
   "orchestrator_resources": [
