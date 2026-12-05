@@ -35,6 +35,7 @@
 #include "retail_sprite.h"
 #include "win32_touch.h"
 #include "menu_runtime.h"
+#include "menu_runtime_fx.h"
 #include "menu_swf.h"
 #include "world_host_ai.h"
 #include "world_host_mission.h"
@@ -1225,29 +1226,63 @@ std::unique_ptr<FailureScriptManager> retailFailureStates(Application &app, Reta
 
     // pushState<GSBustedMenu>: GSBustedMenu::ctor 0x2e0fb5 on the production MenuFX (OG-385): TouchScreenBase::clear,
     // ScriptManager::pause, CHudManager::hide, getDepth (0), the keep-weapons cost, MenuManager::hideTexts 0x2e4185
-    // (RenderFX::SetVisible("Texts", false)), the "CopBribe" Dialog::SetMessage / ConfirmPayment::SetPrice, then its
-    // last statement MenuManager::push("CopBribe", false), whose MenuFX::PushMenu stops at the state's vt+0x14
-    // GotFocus (Menus::Confirm::GotFocus 0x2e8899: the Menus:: overrides are not ported, menu_runtime_fx.cpp). The
-    // state stays pushed, owned by the machine and recorded.
+    // (RenderFX::SetVisible("Texts", false)), the "CopBribe" Dialog::SetMessage(0x305f) / ConfirmPayment::SetPrice(cost),
+    // then its last statement MenuManager::push("CopBribe", false). OG-388: the push completes: MenuFX::PushMenu
+    // (MenuState::Show, Menus::Confirm::GotFocus 0x2e8899: MenuState::GotFocus shows widget 0x1c, Widgets::Dialog::Show
+    // +0x18 = -1; Menus::ConfirmPayment::GetWidget's SetListener(CopBribe); MenuManager::clearFocus; +0x6c = 0), then
+    // MenuManager::push's UpdateLocalization (Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd: the Confirm texts and
+    // the priced "widgetConfirm.txtMessage").
+    auto &menuFX = menuHost.menuFXStack();
+    auto *bribe = menuFX.getState("CopBribe");
+    auto *payment = menuFX.widget(0x1c);
+    require(bribe && payment && menuFX.depth() == 0 && !payment->isVisible() && payment->listener == nullptr,
+            "OG-388: the newmenu.swf CopBribe state and its widget 0x1c, idle");
     const auto busted = rejection([&] { session.missionFlowStates().pushBustedMenu(); });
     auto *bustedMenu = session.bustedMenuState();
-    require(busted.find("Menus::Confirm::GotFocus 0x2e8899") != std::string::npos && bustedMenu &&
-                bustedMenu->entered() && scriptManager.isPaused() && !session.hud().isVisible() &&
-                !menuHost.textVisible(texts),
-            "OG-266 / OG-385: GSBustedMenu::ctor hides the Texts and stops at CopBribe's GotFocus: " + busted);
+    // The cost is WeaponManager::getKeepWeaponsWhenBustedCost 0x331a09 of the retail run's new-game WeaponManager,
+    // where no MenuManager::s_WeaponShopData entry it sums is unlocked: 0.
+    require(busted.empty() && bustedMenu && bustedMenu->entered() && bustedMenu->depth() == 0 &&
+                bustedMenu->cost() == 0 &&
+                scriptManager.isPaused() && !session.hud().isVisible() && !menuHost.textVisible(texts),
+            "OG-266 / OG-388: GSBustedMenu::ctor runs to the end (hideTexts, the CopBribe push): " + busted);
+    require(menuFX.depth() == 1 && app.menu.getDepth() == 1 && menuFX.getCurrentState() == bribe &&
+                bribe->getDepth() == 1 && bribe->animState == 1 && bribe->byte(0x6c) == 0 &&
+                !retailMenuConfirmConfirmed(bribe) && menuFX.host.visible(bribe->character),
+            "OG-388: CopBribe is the one pushed state (depth 1, shown, focused, not confirmed)");
+    require(payment->isVisible() && payment->isEnabled() && payment->listener == bribe && payment->word(0x14) == 0x305f &&
+                payment->word(0x1c) == bustedMenu->cost() && payment->word(0x18) == -1 &&
+                menuFX.host.visible(payment->character) && menuFX.renderFX.controllers[0].focus == nullptr &&
+                !app.menu.isClearingFocus(),
+            "OG-388: widget 0x1c (widgetConfirm) shown and enabled, listened to by CopBribe, message 0x305f, price = "
+            "the keep-weapons cost, no pressed button; MenuManager::clearFocus left controller 0 unfocused");
     // OG-351: the K38 pushBlockingTutorial row (Script::execute's blocking ShowTutorial) pushes the session
     // tutorial owner's GSBlockingTutorial on the application StateMachine. GSBlockingTutorial::ctor 0x2e0cf5:
-    // TouchScreenBase::clear, ScriptManager::pause, CHudManager::lock, then MenuManager::popAll(false), which pops the
-    // CopBribe state GSBustedMenu's push left on the MenuFX stack and stops at its vt+0x18 LostFocus
-    // (Menus::Dialog::LostFocus 0x2e92b1, not ported), before getDepth / hideTexts / push("BlockingTutorial"). It
-    // stays pushed above GSBustedMenu, owned and recorded.
+    // TouchScreenBase::clear, ScriptManager::pause, CHudManager::lock, MenuManager::popAll(false) (pops CopBribe:
+    // Menus::Dialog::LostFocus 0x2e92b1 SetListener(NULL), whose Menus::Confirm::Notify(widget, 0) returns 0; MenuState::Hide
+    // at depth 1 hides widget 0x1c), getDepth (0), hideTexts, then MenuManager::push("BlockingTutorial", false)
+    // (OG-388: Menus::Tutorial::Show, Menus::BlockingTutorial::GotFocus 0x2e9229 shows widget 0x18 and listens to it,
+    // Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5). It stays pushed above GSBustedMenu, owned and recorded.
     require(!session.blockingTutorialState() && !session.hud().isLocked(), "OG-351: no GSBlockingTutorial yet");
+    auto *tutorial = menuFX.getState("BlockingTutorial");
+    auto *tutoBlock = menuFX.widget(0x18);
+    // Every original GSBlockingTutorial push sets the MenuManager tutorial ids first (Script::execute's blocking
+    // ShowTutorial 0x339dbc: setTutorialIds, then pushState; _processWantedLevel 0x342e05: (0x3080, 0x3081)): the
+    // push's Widgets::Tutorial::UpdateLocalization 0x2ef6f5 reads getString of both (the ctor's -1 pair would index
+    // past the StringManager sheets).
+    session.scriptHost().setTutorialIds(0x3080, 0x3081);
     const auto blocking = rejection([&] { session.scriptHost().pushBlockingTutorial(); });
-    require(blocking.find("Menus::Dialog::LostFocus 0x2e92b1") != std::string::npos &&
-                session.blockingTutorialState() && session.blockingTutorialState()->entered() &&
-                scriptManager.isPaused() && session.hud().isLocked() && !menuHost.textVisible(texts),
-            "OG-351 / OG-385: GSBlockingTutorial::ctor locks the HUD and stops at popAll's CopBribe LostFocus: " +
+    require(blocking.empty() && session.blockingTutorialState() && session.blockingTutorialState()->entered() &&
+                session.blockingTutorialState()->depth() == 0 && scriptManager.isPaused() && session.hud().isLocked() &&
+                !menuHost.textVisible(texts),
+            "OG-351 / OG-388: GSBlockingTutorial::ctor runs to the end (lock, popAll, getDepth, hideTexts, push): " +
                 blocking);
+    require(menuFX.depth() == 1 && menuFX.getCurrentState() == tutorial && tutorial->getDepth() == 1 &&
+                tutorial->animState == 1 && bribe->getDepth() == 0 && bribe->animState == 2 &&
+                payment->listener == nullptr && !payment->isVisible(),
+            "OG-388: popAll popped CopBribe (hidden, widget 0x1c released and hidden); BlockingTutorial is pushed");
+    require(tutoBlock->isVisible() && tutoBlock->isEnabled() && tutoBlock->listener == tutorial &&
+                menuFX.host.visible(tutoBlock->character) && menuFX.host.visible(tutorial->character),
+            "OG-388: widget 0x18 (widgetTutoBlock) shown, enabled and listened to by BlockingTutorial");
     // Unbound application ScriptManager (a native condition: the original's getInstance never returns NULL):
     // pushState<GSFailure>'s ctor stops at ScriptManager::pause, naming the callee. The state is pushed, owned by
     // the machine and recorded (entered()); the binding is restored, as the application owns it.
@@ -1256,9 +1291,10 @@ std::unique_ptr<FailureScriptManager> retailFailureStates(Application &app, Reta
     require(unbound.find("unbound host: ScriptManager::pause 0x33d105") != std::string::npos && session.failureState(),
             "OG-266: GSFailure without the application ScriptManager: " + unbound);
     session.bindScriptManager(&rig->instance);
-    std::cout << "OG-266 / OG-385: the s_failure block pushes GSFailure (updated, drawn and popped); on the production "
-                 "MenuFX GSBustedMenu hides the Texts and stops at CopBribe's GotFocus, GSBlockingTutorial at its "
-                 "LostFocus\n";
+    std::cout << "OG-266 / OG-388: the s_failure block pushes GSFailure (updated, drawn and popped); on the production "
+                 "MenuFX GSBustedMenu pushes CopBribe (price "
+              << payment->word(0x1c) << "), GSBlockingTutorial pops it and pushes BlockingTutorial (MenuFX depth "
+              << menuFX.depth() << ")\n";
     return rig;
 }
 

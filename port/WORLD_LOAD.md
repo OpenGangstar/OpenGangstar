@@ -2205,8 +2205,27 @@ does). The K42 `RigMenuHost` rig answers are gone, and the expectations follow w
 | first other-cluster reach of the load | GSLoading::ctor's setText(7, 0x5000) StringManager::getString (K42 rig) | none before GS3DStuff::ctor's playBig (step 16), the only reach of the load |
 | step 11 loadScript | 2 K42 findText (Mission::idle's setText(10 / 9, -1)) | no other-cluster reach; slots 10 / 9 hidden |
 | s_failure block (K31 enterFailure) | stops at setText(2, -1) (no txtCutsceneDialog); the test pushes GSFailure | runs to its last statement, pushState<GSFailure>; hideDialogArrow on the MenuRuntime |
-| GSBustedMenu::ctor | stops at hideTexts 0x2e4185 | hideTexts ("Texts" hidden), the CopBribe dialog, then push("CopBribe") stops at Menus::Confirm::GotFocus 0x2e8899 (Menus:: overrides not ported) |
-| GSBlockingTutorial::ctor | stops at hideTexts | clear, pause, CHudManager::lock, then popAll(false) pops CopBribe and stops at Menus::Dialog::LostFocus 0x2e92b1 |
+| GSBustedMenu::ctor | stops at hideTexts 0x2e4185 | hideTexts ("Texts" hidden), the CopBribe dialog, then push("CopBribe") stops at Menus::Confirm::GotFocus 0x2e8899 (Menus:: overrides not ported); OG-388: completes (below) |
+| GSBlockingTutorial::ctor | stops at hideTexts | clear, pause, CHudManager::lock, then popAll(false) pops CopBribe and stops at Menus::Dialog::LostFocus 0x2e92b1; OG-388: completes (below) |
+
+OG-388 ports the overrides those two stops named, and every MenuFX callee the two ctors then reach, in
+menu_runtime_fx.cpp over the existing RetailMenuFX / RetailRenderFX owners: Menus::Confirm::GotFocus 0x2e8899
+(Menus::Dialog::GotFocus 0x2e8879, MenuManager::clearFocus 0x2e44ed), Menus::Dialog::LostFocus 0x2e92b1,
+Menus::Confirm::Notify 0x2e7591 (reached from LostFocus' SetListener(NULL) with message 0),
+Widgets::Confirm / Widgets::ConfirmPayment::UpdateLocalization 0x2edec1 / 0x2edfbd (MenuManager::push's
+UpdateLocalization), and Menus::BlockingTutorial::GotFocus 0x2e9229 / LostFocus 0x2e94b9 / Notify 0x2ea3b9 with
+Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5. retailFailureStates now pins both ctors without a stop:
+
+| After | MenuFX stack | Fields |
+| --- | --- | --- |
+| GSBustedMenu::ctor | depth 1, CopBribe (+0x64 = 1, shown, +0x50 = 1) | GSBustedMenu +8 = 0, +4 cost = 0; widget 0x1c shown, enabled, listener CopBribe, +0x14 = 0x305f, +0x1c = 0, +0x18 = -1; CopBribe +0x6c = 0 (not confirmed); controller 0 unfocused; "Texts" hidden |
+| GSBlockingTutorial::ctor | depth 1, BlockingTutorial (+0x64 = 1, +0x50 = 1); CopBribe popped (+0x64 = 0, +0x50 = 2) | GSBlockingTutorial +4 = 0; widget 0x1c hidden, no listener; widget 0x18 shown, enabled, listener BlockingTutorial; HUD locked; "Texts" hidden |
+
+The edit-text contents SetText writes (the CopBribe message with its formatAmount price, the tutorial texts) are
+not read back by the test: MenuRuntime has no text-value reader. tests/menu_runtime_fx.cpp checks those writes
+over its fake RenderFX.
+
+The GSBlockingTutorial push runs Widgets::Tutorial::UpdateLocalization 0x2ef6f5 over the MenuManager tutorial ids, so retailFailureStates sets them first as every original push does (Script::execute's blocking ShowTutorial 0x339dbc, _processWantedLevel 0x342e05's (0x3080, 0x3081)); with the ctor's -1 pair the original StringManager::getString 0x34bb5d indexes past its sheets. A NULL getString stops only where the original reads it: RenderFX::SetText 0x3eebd0 on a found edit text (tu_string 0x2e41f1 strlen()s it); a missing field skips it, and Widgets::ConfirmPayment's sprintf formats it as bionic's "(null)". Widgets::Confirm's "%s.<part>" paths past its 0x80-byte buffer and Widgets::ConfirmPayment's message past its 0x400-byte buffer stop (the original overruns the stack guard).
 
 The K29 / K31 ScriptManager binding (`FailureScriptManager`) is the application's singleton: retailFailureStates
 returns it and it stays bound (also after the unbound-ScriptManager check, which restores it) until the session is

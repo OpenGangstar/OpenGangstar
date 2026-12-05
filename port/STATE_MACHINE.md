@@ -189,6 +189,13 @@ Menus::ConfirmPayment::SetPrice) and `bribeConfirmed` (`retailGSBustedMenuBribeC
 getState("CopBribe") ->Menus::Confirm::Confirmed). The helpers are in `retail_gs_busted_menu.h`; the
 menu-layer calls are OG-285b's (menu_runtime_fx.h), not duplicated.
 
+OG-388: the MenuFX states both ctors push now run their own overrides (menu_runtime_fx.cpp): the CopBribe push
+runs Menus::Confirm::GotFocus 0x2e8899 and Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd, the
+GSBlockingTutorial ctor's popAll runs Menus::Dialog::LostFocus 0x2e92b1 / Menus::Confirm::Notify 0x2e7591 and its
+push runs Menus::BlockingTutorial::GotFocus 0x2e9229 and Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5. A
+Widgets::Dialog::OnEvent 0x2ee061 / Widgets::BlockingTutorial::OnEvent 0x2eebc5 (the dialog buttons) is still a
+strict stop, so GSBustedMenu::update's confirmed / refused branch is only reached by a test that sets the state.
+
 ## World session use
 
 | Session call | Original |

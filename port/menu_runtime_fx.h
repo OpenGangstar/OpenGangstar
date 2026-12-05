@@ -31,6 +31,16 @@
 // 0x33abb8 / HideTutorial 0x33ab78 reach it through MenuManager push / popAll / popTo, and its depth through
 // MenuManager::getDepth 0x2e465d (MenuFX +0xe4) and retailMenuStateDepth(menu, "Tutorial") (MenuState::GetDepth
 // 0x2e7351, +0x64 = the stack depth at its Show).
+//
+// OG-388: the Menus::Dialog states (Confirm 0x4a9050, ConfirmPayment 0x4a9008, CarRepair 0x4a97e8, CopBribe 0x4a97a0)
+// run Menus::Confirm::GotFocus 0x2e8899 (Menus::Dialog::GotFocus 0x2e8879: MenuState::GotFocus, the vt+0x3c
+// GetWidget's SetListener(this), MenuManager::clearFocus 0x2e44ed; then +0x6c = 0), Menus::Dialog::LostFocus 0x2e92b1
+// (GetWidget SetListener(NULL)) and Menus::Confirm::Notify 0x2e7591 (message 1 from GetWidget: +0x6c = pressed button
+// == 0xb, MenuManager::pop(true)); Menus::BlockingTutorial runs GotFocus 0x2e9229 / LostFocus 0x2e94b9 (widget 0x18
+// SetListener) and Notify 0x2ea3b9 (Menus::Tutorial::Notify, then widget 0x18's message 1: pop(true), sound 0xd2). The
+// widgets run Widgets::Confirm::UpdateLocalization 0x2edec1, Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd
+// (StringManager::formatAmount 0x34b3c5 through RetailMenuHost::formatAmount) and
+// Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5.
 
 #include "retail_menu.h"
 
@@ -106,6 +116,15 @@ private:
     void tutorialOnEvent(RetailFxEvent& event);
     void tutorialUpdateLocalization();
     std::string tutorialPart(const char* site, const char* suffix) const;
+    // OG-388: Widgets::Confirm::UpdateLocalization 0x2edec1, Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd,
+    // Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5 and their RenderFX::SetText(const char*, ...) 0x3eec4c /
+    // StringManager::getString 0x34bb5d callees.
+    void confirmUpdateLocalization();
+    void confirmPaymentUpdateLocalization();
+    void blockingTutorialUpdateLocalization();
+    void setText(RetailFxRef field, const char* text, int32_t id, const char* site);
+    void setStringText(const std::string& path, int32_t id, const char* site);
+    std::string confirmPath(const char* site, const char* suffix) const;
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };
@@ -224,6 +243,9 @@ void retailMenuArrowsSetPageCount(RetailMenuFX& menu, RetailMenuWidget& arrows, 
 bool retailMenuTutorialCursorPressed(const RetailMenuWidget& tutorial);
 // MenuManager::preloadGlyphs 0x2e5e4d.
 void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all);
+// OG-388: MenuManager::clearFocus 0x2e44ed: MenuManager +0xc5 (RetailMenuManager::clearingFocus) set around
+// MyMenuFX::ClearFocus 0x2e44dd (RenderFX::SetFocus(NULL, 0) 0x3ef201).
+void retailMenuClearFocus(RetailMenuFX& menu);
 
 // MenuManager::setup's tables, in slot / registration order.
 const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds();

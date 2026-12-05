@@ -10029,12 +10029,12 @@
         "OG-385"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
-      "notes": "From OG-385 worker."
+      "status": "DONE",
+      "notes": "From OG-385 worker. Landed BATCH75: Confirm/Dialog/BlockingTutorial focus and Notify, widget UpdateLocalization; GSBustedMenu and GSBlockingTutorial ctors complete. Review: NULL string stops only on a found edit text; tutorial ids set before the push; 0x80 path buffer enforced; widget helpers consolidated."
     },
     {
       "id": "OG-389",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Decode the global actor animation library (anim_ingame.bdae) once per session and share it: today city_assets.cpp (~1981, ~3081, ~5818), RetailActorAnimationGlobals and retail_collada_animator.cpp (~308) each decode it (~1.5 MB each). Also readClip(const CityScene&) (city_assets.cpp ~1624) decodes the whole scene library per call. One immutable owner, original load order preserved (OG-386 review open items).",
       "notes": ""
     },
@@ -10048,6 +10048,24 @@
       "id": "OG-391",
       "status": "AVAILABLE",
       "description": "OnRegisterSceneNode for the remaining renderable classes OG-387 leaves strict: CLightSceneNode 0x259335 (doLightRecalc, +0x174 light list), the visible sun glow 0x2521f1 (SMaterial owner, getTransformedBoundingBox 0x272b05), and the sky box render 0x2f9591 through a Vulkan consumer. After OG-390.",
+      "notes": ""
+    },
+    {
+      "id": "OG-392",
+      "status": "AVAILABLE",
+      "description": "Port the dialog button presses: Widgets::Dialog::OnEvent 0x2ee061 and Widgets::BlockingTutorial::OnEvent 0x2eebc5 (so GSBustedMenu::update's confirm/refuse branches are reachable without a test writing the widget field), plus Widgets::Volumes::OnEvent 0x2eff19 (only reader of MenuManager +0xc5). After OG-388 (menu_runtime_fx).",
+      "notes": ""
+    },
+    {
+      "id": "OG-393",
+      "status": "AVAILABLE",
+      "description": "Remaining duplicate decodes after OG-389: readCityParticleClip (vulkan.cpp, 3 effect scenes) decodes its post-processed scene per call; loadCityDoorClips decodes car door libraries once per vehicle record. Route both through CityAnimationLibraries / the resource-manager-once-per-name model (CResFileManager::load 0x2aec78).",
+      "notes": ""
+    },
+    {
+      "id": "OG-394",
+      "status": "AVAILABLE",
+      "description": "StringManager::getString(-1): the port returns NULL while the original indexes past its sheet table; the main-menu push reaches it via OG-342's Tutorial UpdateLocalization (world_host_menu_assets stops if made strict). Establish what the original actually reads for id -1 at that call (disassembly/oracle) and make the path faithful or a documented strict stop; check every getString caller that can pass -1.",
       "notes": ""
     }
   ],

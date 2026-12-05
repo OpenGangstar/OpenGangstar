@@ -132,7 +132,13 @@ public:
         w.log.push_back("play " + std::to_string(w.index(c)) + " " + std::to_string(state));
     }
     int32_t playState(RetailFxRef) override { return 1; }
-    bool spriteEnabled(RetailFxRef) override { unexpected("spriteEnabled"); }
+    bool spriteEnabled(RetailFxRef c) override
+    {
+        if (!enabledOf) unexpected("spriteEnabled");
+        return enabledOf(c);
+    }
+    // OG-388: RenderFX::SetFocus's focus-out test of the previous focus (MenuManager::clearFocus probe).
+    std::function<bool(RetailFxRef)> enabledOf;
     void setSpriteEnabled(RetailFxRef, bool) override { unexpected("setSpriteEnabled"); }
     bool characterMouseFlag(RetailFxRef) override { unexpected("characterMouseFlag"); }
     // The +0x88 name of a character RenderFX::Find interned (OG-342: Widgets::Tutorial's "%s%s" parts).
@@ -259,6 +265,11 @@ public:
         if (!stringOf) unexpected("string");
         return stringOf(id);
     }
+    std::string formatAmount(int32_t amount, bool html, bool currency) override
+    {
+        if (!amountOf) unexpected("formatAmount");
+        return amountOf(amount, html, currency);
+    }
 
     // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
     std::function<void(int32_t)> onSound;
@@ -267,6 +278,8 @@ public:
     std::function<void(RetailFxRef, const char*, bool)> onText;
     std::function<std::optional<int32_t>(RetailFxRef)> heightOf;
     std::function<const char*(int32_t)> stringOf;
+    // OG-388: Widgets::ConfirmPayment::UpdateLocalization's StringManager::formatAmount.
+    std::function<std::string(int32_t, bool, bool)> amountOf;
 };
 
 struct Rig {
@@ -350,6 +363,12 @@ const std::set<uint32_t> portedStateOverrides{
     0x2e9255, // Menus::Tutorial::GotFocus (OG-342)
     0x2e94e5, // Menus::Tutorial::LostFocus (OG-342)
     0x2ea33d, // Menus::Tutorial::Notify (OG-342)
+    0x2e8899, // Menus::Confirm::GotFocus (OG-388; Confirm / CarRepair / CopBribe)
+    0x2e92b1, // Menus::Dialog::LostFocus (OG-388)
+    0x2e7591, // Menus::Confirm::Notify (OG-388)
+    0x2e9229, // Menus::BlockingTutorial::GotFocus (OG-388)
+    0x2e94b9, // Menus::BlockingTutorial::LostFocus (OG-388)
+    0x2ea3b9, // Menus::BlockingTutorial::Notify (OG-388)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -359,6 +378,9 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ebe7d, // Widgets::Achievement::AutoHide
     0x2ee979, // Widgets::Tutorial::OnEvent (OG-342)
     0x2ef6f5, // Widgets::Tutorial::UpdateLocalization (OG-342)
+    0x2edec1, // Widgets::Confirm::UpdateLocalization (OG-388)
+    0x2edfbd, // Widgets::ConfirmPayment::UpdateLocalization (OG-388)
+    0x2ef8c5, // Widgets::BlockingTutorial::UpdateLocalization (OG-388)
 };
 
 void staticRows()
@@ -577,13 +599,25 @@ void setupAndCallees()
     require(ok.menu.widget(0x19)->isVisible(), "Splash shows its widget 0x19");
     ok.menu.popMenu();
     require(ok.menu.depth() == 0 && retailMenuStateDepth(ok.menu, "Splash") == 0, "Splash pops to depth 0");
-    // An unported override throws naming the original (BlockingTutorial runs the shared, ported
-    // Menus::Tutorial::Show 0x2ea435, then its own GotFocus).
+    // OG-388: BlockingTutorial runs the shared, ported Menus::Tutorial::Show 0x2ea435, then its own GotFocus 0x2e9229
+    // (MenuState::GotFocus shows widget 0x18; SetListener(this)); its PopMenu runs LostFocus 0x2e94b9 (SetListener(NULL):
+    // Notify 0x2ea3b9 of message 0 returns 0) and MenuState::Hide.
     std::vector<int32_t> sounds;
     ok.menuHost.onSound = [&](int32_t id) { sounds.push_back(id); };
-    rejects([&] { ok.menu.pushMenu("BlockingTutorial"); }, "Menus::BlockingTutorial::GotFocus 0x2e9229");
+    auto* blockingState = ok.menu.getState("BlockingTutorial");
+    auto* blockingWidget = ok.menu.widget(0x18);
+    ok.menu.pushMenu("BlockingTutorial");
     require(sounds == std::vector<int32_t>{0xd5}, "BlockingTutorial's vt+0xc is Menus::Tutorial::Show (sound 0xd5)");
-    ok.menu.stack.clear();
+    require(ok.menu.depth() == 1 && blockingState->getDepth() == 1 && blockingWidget->isVisible() &&
+                blockingWidget->listener == blockingState && ok.menu.widget(0x17)->listener == nullptr,
+            "Menus::BlockingTutorial::GotFocus shows widget 0x18 and listens to it (not widget 0x17)");
+    require(blockingState->notify(blockingWidget, 0) == 0 && blockingState->notify(ok.menu.widget(0x17), 2) == 0,
+            "Menus::BlockingTutorial::Notify returns 0 for a message other than 1");
+    ok.menu.popMenu();
+    require(ok.menu.depth() == 0 && blockingState->getDepth() == 0 && !blockingWidget->isVisible() &&
+                blockingWidget->listener == nullptr,
+            "the BlockingTutorial pop clears widget 0x18's listener and hides it");
+    require(sounds == std::vector<int32_t>{0xd5}, "the message-0 Notify of the pop plays nothing");
     sounds.clear();
     // OG-342: Menus::Tutorial end to end. MenuFX::PushMenu: MenuState::Show (+0x64 = depth 1, sound 0xd5),
     // GotFocus (widget 0x17 shown, listener = the state); a "btnClose" release (type 6) reaches
@@ -908,6 +942,170 @@ void tutorialRows()
 }
 } // namespace
 
+// ---------------------------------------------------------------- OG-388: the Confirm dialogs, BlockingTutorial
+
+// The interned path of a character the fake RenderFX::Find returned.
+std::string pathOf(World& w, RetailFxRef field)
+{
+    const int i = w.index(field);
+    for (const auto& [path, at] : w.named)
+        if (at == i) return path;
+    throw std::runtime_error("unnamed character");
+}
+
+void confirmRows()
+{
+    Rig rig;
+    rig.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+    rig.menu.setup();
+    rig.menuHost.stateName = [&] { return rig.menu.getCurrentState()->name; };
+    rig.menuHost.onPop = [&] { rig.menu.popMenu(); };
+    auto* bribe = rig.menu.getState("CopBribe");
+    auto* repair = rig.menu.getState("CarRepair");
+    auto* confirm = rig.menu.getState("Confirm");
+    auto* payment = rig.menu.widget(0x1c); // Widgets::ConfirmPayment (Menus::ConfirmPayment::GetWidget 0x2e7415)
+    auto* dialog = rig.menu.widget(0x15);  // Widgets::Confirm (Menus::Confirm::GetWidget 0x2e7439)
+
+    // Menus::Confirm::GotFocus 0x2e8899: Menus::Dialog::GotFocus 0x2e8879 (MenuState::GotFocus shows widget 0x1c,
+    // GetWidget SetListener(this), MenuManager::clearFocus: RenderFX::SetFocus(NULL, 0) with +0xc5 set around it),
+    // then +0x6c = 0.
+    bribe->setByte(0x6c, 1);
+    // MenuManager::clearFocus 0x2e44ed: +0xc5 is 1 exactly while RenderFX::SetFocus(NULL, 0) runs (its focus-out test of
+    // controller 0's previous focus reads it here), 0 before and after.
+    std::vector<bool> clearing;
+    rig.renderFX.controllers[0].focus = rig.world.ref(5);
+    rig.renderHost.enabledOf = [&](RetailFxRef c) {
+        require(c == rig.world.ref(5), "SetFocus(NULL, 0) tests controller 0's previous focus");
+        clearing.push_back(rig.manager.isClearingFocus());
+        return false;
+    };
+    require(!rig.manager.isClearingFocus(), "MenuManager +0xc5 starts at 0 (ctor 0x2e47f6)");
+    rig.menu.pushMenu("CopBribe");
+    rig.renderHost.enabledOf = nullptr;
+    require(clearing == std::vector<bool>{true}, "Menus::Dialog::GotFocus runs MenuManager::clearFocus with +0xc5 set");
+    require(rig.menu.depth() == 1 && bribe->getDepth() == 1 && payment->isVisible() && payment->listener == bribe &&
+                payment->word(0x18) == -1 && bribe->byte(0x6c) == 0 && !dialog->isVisible() &&
+                dialog->listener == nullptr,
+            "CopBribe GotFocus: widget 0x1c shown (Widgets::Dialog::Show +0x18 = -1) and listened to, +0x6c cleared");
+    require(rig.renderFX.controllers[0].focus == nullptr && !rig.manager.isClearingFocus(),
+            "MenuManager::clearFocus leaves controller 0 unfocused and +0xc5 back at 0");
+    // Menus::Confirm::Notify 0x2e7591: only message 1 from the GetWidget widget acts.
+    require(bribe->notify(payment, 0) == 0 && bribe->notify(dialog, 1) == 0 && bribe->notify(nullptr, 1) == 0 &&
+                rig.menu.depth() == 1 && bribe->byte(0x6c) == 0,
+            "Menus::Confirm::Notify ignores message 0 and other widgets");
+    // Message 1 with Widgets::Dialog::GetPressedButton (+0x18) == 0xb: +0x6c = 1, MenuManager::pop(true) (PopMenu:
+    // Menus::Dialog::LostFocus 0x2e92b1 SetListener(NULL), whose Notify(widget, 0) returns 0), returns 1.
+    payment->setWord(0x18, 0xb);
+    require(bribe->notify(payment, 1) == 1, "Menus::Confirm::Notify returns 1 for message 1 from its widget");
+    require(rig.menu.depth() == 0 && bribe->getDepth() == 0 && bribe->byte(0x6c) == 1 && payment->listener == nullptr &&
+                retailMenuConfirmConfirmed(bribe),
+            "button 0xb confirms (+0x6c = 1) and pops CopBribe (LostFocus clears the listener)");
+    // Another pressed button refuses (+0x6c = 0).
+    rig.menu.pushMenu("CarRepair");
+    require(payment->listener == repair && repair->byte(0x6c) == 0, "CarRepair listens to widget 0x1c too");
+    payment->setWord(0x18, 1);
+    require(repair->notify(payment, 1) == 1 && repair->byte(0x6c) == 0 && rig.menu.depth() == 0 &&
+                !retailMenuConfirmConfirmed(repair),
+            "another button refuses (+0x6c = 0) and pops");
+    // Menus::Confirm's GetWidget is widget 0x15.
+    rig.menu.pushMenu("Confirm");
+    require(dialog->isVisible() && dialog->listener == confirm && payment->listener == nullptr,
+            "Menus::Confirm listens to widget 0x15");
+    rig.menu.popMenu();
+    require(dialog->listener == nullptr && rig.menu.depth() == 0, "Menus::Dialog::LostFocus clears widget 0x15");
+
+    // Widgets::Confirm::UpdateLocalization 0x2edec1 / Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd.
+    std::vector<std::string> texts;
+    rig.fxHost.editTexts = true;
+    rig.menuHost.onText = [&](RetailFxRef field, const char* text, bool html) {
+        texts.push_back(pathOf(rig.world, field) + "=" + text + (html ? " html" : ""));
+    };
+    std::map<int32_t, std::string> strings{{0x305f, "Keep?"}, {0x1029, "Yes"}, {0x102a, "No"}, {0x102b, "OK"}};
+    rig.menuHost.stringOf = [&](int32_t id) -> const char* {
+        const auto it = strings.find(id);
+        return it == strings.end() ? nullptr : it->second.c_str();
+    };
+    std::vector<std::string> amounts;
+    rig.menuHost.amountOf = [&](int32_t amount, bool html, bool currency) {
+        amounts.push_back(std::to_string(amount) + (html ? " html" : "") + (currency ? " currency" : ""));
+        return std::string("$1,500");
+    };
+    dialog->setWord(0x14, -1);
+    dialog->updateLocalization();
+    require(texts == std::vector<std::string>{"widgetConfirm.btnYes.text=Yes html", "widgetConfirm.btnNo.text=No html"},
+            "Widgets::Confirm::UpdateLocalization without a message: the two buttons");
+    texts.clear();
+    payment->setWord(0x14, 0x305f);
+    payment->setWord(0x1c, 1500);
+    payment->updateLocalization();
+    require(texts == std::vector<std::string>{"widgetConfirm.txtMessage=Keep? html", "widgetConfirm.btnYes.text=Yes html",
+                                              "widgetConfirm.btnNo.text=No html",
+                                              "widgetConfirm.txtMessage=Keep? <font color=\"#00CC66\">$1,500</font> html"},
+            "Widgets::ConfirmPayment::UpdateLocalization: the Confirm texts, then the priced message");
+    require(amounts == std::vector<std::string>{"1500 html currency"}, "formatAmount(+0x1c, true, true)");
+    texts.clear();
+    payment->setWord(0x14, -1);
+    payment->updateLocalization();
+    require(texts.size() == 3 && texts.back() == "widgetConfirm.txtMessage= <font color=\"#00CC66\">$1,500</font> html",
+            "no message (+0x14 = -1): the empty string before the price");
+    payment->setWord(0x14, 0x3000);
+    rejects([&] { payment->updateLocalization(); }, "StringManager::getString 0x34bb5d(0x3000) is NULL");
+    texts.clear();
+    // A NULL getString is read through only by set_text_value on a found edit text: without edit texts nothing is
+    // set and nothing stops (the original's sprintf formats the NULL message as "(null)" into a discarded buffer).
+    rig.fxHost.editTexts = false;
+    payment->updateLocalization();
+    require(texts.empty(), "a NULL getString with no edit-text field sets nothing and does not stop");
+    rig.fxHost.editTexts = true;
+    // The priced message past the 0x400-byte sprintf buffer (with its NUL) stops; 0x3ff bytes fit.
+    const size_t frame = std::string("Keep? <font color=\"#00CC66\"></font>").size();
+    rig.menuHost.amountOf = [&](int32_t, bool, bool) { return std::string(0x3ff - frame, '9'); };
+    payment->setWord(0x14, 0x305f);
+    payment->updateLocalization();
+    require(texts.size() == 4 && texts.back().size() == std::string("widgetConfirm.txtMessage=").size() + 0x3ff + 5,
+            "a 0x3ff-byte priced message fits the 0x400-byte buffer");
+    rig.menuHost.amountOf = [&](int32_t, bool, bool) { return std::string(0x400 - frame, '9'); };
+    rejects([&] { payment->updateLocalization(); }, "-byte message overruns the original's 0x400-byte sprintf buffer");
+    texts.clear();
+
+    // Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5: Widgets::Tutorial::UpdateLocalization, then
+    // "widgetTutoBlock.group.btnOk.text" = getString(0x102b).
+    strings[0x2000] = "Title";
+    strings[0x2001] = "Body";
+    rig.manager.setTutorialIds(0x2000, 0x2001);
+    rig.menuHost.heightOf = [](RetailFxRef) { return std::optional<int32_t>(80); };
+    rig.menu.widget(0x18)->updateLocalization();
+    require(texts == std::vector<std::string>{"widgetTutoBlock.group.txtTitle=Title html",
+                                              "widgetTutoBlock.group.btnScroll.txtContent=Body html",
+                                              "widgetTutoBlock.group.btnOk.text=OK html"},
+            "Widgets::BlockingTutorial::UpdateLocalization: the Tutorial texts, then btnOk");
+    require(rig.menu.widget(0x18)->word(0x24) == 80, "the Tutorial part stores the content textHeight");
+
+    // Menus::BlockingTutorial::Notify 0x2ea3b9: Menus::Tutorial::Notify (widget 0x17) first, then a message 1 from
+    // widget 0x18: MenuManager::pop(true), sound 0xd2, returns 1.
+    std::vector<int32_t> sounds;
+    rig.menuHost.onSound = [&](int32_t id) { sounds.push_back(id); };
+    auto* blocking = rig.menu.getState("BlockingTutorial");
+    rig.menu.pushMenu("BlockingTutorial");
+    require(rig.menu.depth() == 1 && sounds == std::vector<int32_t>{0xd5}, "BlockingTutorial pushed (Show sound 0xd5)");
+    require(blocking->notify(rig.menu.widget(0x18), 0) == 0 && blocking->notify(rig.menu.widget(0x15), 1) == 0 &&
+                rig.menu.depth() == 1,
+            "Menus::BlockingTutorial::Notify ignores message 0 and other widgets");
+    require(blocking->notify(rig.menu.widget(0x18), 1) == 1 && rig.menu.depth() == 0 &&
+                sounds == std::vector<int32_t>{0xd5, 0xd2} && rig.menu.widget(0x18)->listener == nullptr,
+            "message 1 from widget 0x18 pops BlockingTutorial (LostFocus clears the listener) and plays 0xd2");
+    rig.menu.pushMenu("BlockingTutorial");
+    require(blocking->notify(rig.menu.widget(0x17), 1) == 1 && rig.menu.depth() == 0 &&
+                sounds == std::vector<int32_t>{0xd5, 0xd2, 0xd5, 0xd2},
+            "message 1 from widget 0x17 is handled by Menus::Tutorial::Notify (pop, sound 0xd2) and returns 1");
+
+    // NULL GetWidget / widget 0x18 (MenuManager +0x1a8 too short): SetListener reads +0xc of NULL.
+    rig.menu.widgets.resize(0x18);
+    rejects([&] { bribe->lostFocus(); }, "Menus::Dialog::LostFocus 0x2e92b1 of Menus::CopBribe: the vt+0x3c GetWidget is NULL");
+    rejects([&] { rig.menu.getState("BlockingTutorial")->lostFocus(); },
+            "Menus::BlockingTutorial::LostFocus 0x2e94b9: MenuManager +0x1a8 has no widget 0x18");
+}
+
 int main()
 {
     try {
@@ -916,6 +1114,7 @@ int main()
         fxRows();
         setupAndCallees();
         tutorialRows();
+        confirmRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

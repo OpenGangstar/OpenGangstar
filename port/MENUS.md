@@ -208,7 +208,12 @@ missing for a genuine production flow:
   implements `InvokeASCallback`, `RenderFX::Find` (dotted members, else the first exact name in
   pre-order; the original goes through its search index) and `RenderFX::SetText`.
 - The pause, busted, failure and map menus exist here only through the stack, texts and map code
-  above. Their widget `OnEvent` handlers and `GS*Menu` states are not ported.
+  above. Their widget `OnEvent` handlers and `GS*Menu` states are not ported. OG-388 (menu_runtime_fx.cpp): the
+  Confirm / CarRepair / CopBribe dialog states (Menus::Confirm::GotFocus 0x2e8899, Menus::Dialog::LostFocus
+  0x2e92b1, Menus::Confirm::Notify 0x2e7591), Menus::BlockingTutorial (GotFocus 0x2e9229, LostFocus 0x2e94b9,
+  Notify 0x2ea3b9), MenuManager::clearFocus 0x2e44ed (+0xc5) and the Widgets::Confirm / ConfirmPayment /
+  BlockingTutorial UpdateLocalization (0x2edec1 / 0x2edfbd / 0x2ef8c5) are ported; Widgets::Dialog::OnEvent 0x2ee061
+  and Widgets::BlockingTutorial::OnEvent 0x2eebc5 are not.
 - `updateWidgetVisibility` and the tutorial check read widget slots that the original dereferences
   without a null check. The port throws `RetailMenuError` where the original would crash: fewer
   than 32 widgets, or no tutorial widget at index 23.

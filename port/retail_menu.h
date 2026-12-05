@@ -190,6 +190,13 @@ public:
     virtual void setTextY(RetailFxRef field, double y) = 0;           // set_member("_y")
     virtual int32_t screenHeight() = 0;                          // Application::GetScreenDimensions
     virtual const char* string(int32_t id) = 0;                  // StringManager::getString
+    // OG-388: Application +0x44 StringManager::formatAmount(amount, html, currency) 0x34b3c5 (Widgets::ConfirmPayment::
+    // UpdateLocalization 0x2edfbd). A host without the StringManager keeps this explicit throw.
+    virtual std::string formatAmount(int32_t, bool, bool)
+    {
+        throw RetailMenuError("RetailMenuHost::formatAmount: StringManager::formatAmount 0x34b3c5 (Application +0x44) "
+                              "has no owner on this host.");
+    }
     // OG-285a: MenuManager's entry points over the MenuFX states (menu_runtime_fx.h). A host without
     // the MenuFX layer keeps these explicit throws.
     // MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351.
@@ -247,6 +254,10 @@ public:
     int32_t cursorCount = 0;                           // +0xb8
     int32_t menuTimeMs = 0;                            // +0xc0
     bool allWidgetsHidden = false;                     // +0xc4 (widgetVisibility)
+    // OG-388: +0xc5, 1 only inside MenuManager::clearFocus 0x2e44ed (the ctor 0x2e47f6 stores 0); read by
+    // isClearingFocus 0x2e3f05 (its one caller is Widgets::Volumes::OnEvent 0x2eff19, not ported).
+    bool clearingFocus = false;
+    bool isClearingFocus() const { return clearingFocus; } // 0x2e3f05
     std::array<int32_t, retailMenuTextSlots> textIds{};         // +0xc8
     std::array<const char*, retailMenuTextSlots> texts{};       // +0x10c
     std::array<RetailFxRef, retailMenuTextSlots> textFields{};  // +0x150

@@ -178,22 +178,20 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
          {{0x14, "Widgets::Arrows::OnEvent", 0x2f0249}, {0x18, "Widgets::Arrows::UpdateLocalization", 0x2ecc15}}},
         {"Widgets::BackgroundInGame", "widgetBG", 0x14, {}},
         {"Widgets::BackgroundMainMenu", "widgetBGMain", 0x14, {}},
-        {"Widgets::Confirm", "widgetConfirm", 0x1c,
-         {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}, {0x18, "Widgets::Confirm::UpdateLocalization", 0x2edec1}}},
+        // OG-388: Widgets::Confirm::UpdateLocalization 0x2edec1, Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd
+        // and Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5 are ported.
+        {"Widgets::Confirm", "widgetConfirm", 0x1c, {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}}},
         {"MenuWidget", "widgetCarRepair", 0x14, {}},
         // OG-342: Widgets::Tutorial::OnEvent 0x2ee979 and UpdateLocalization 0x2ef6f5 are ported.
         {"Widgets::Tutorial", "widgetTutorial", 0x28, {}},
         {"Widgets::BlockingTutorial", "widgetTutoBlock", 0x28,
-         {{0x14, "Widgets::BlockingTutorial::OnEvent", 0x2eebc5},
-          {0x18, "Widgets::BlockingTutorial::UpdateLocalization", 0x2ef8c5}}},
+         {{0x14, "Widgets::BlockingTutorial::OnEvent", 0x2eebc5}}},
         {"MenuWidget", "widgetSplash", 0x14, {}},
         {"Widgets::GameSetting", "widgetGameSetting", 0x1c,
          {{0x14, "Widgets::GameSetting::OnEvent", 0x2efafd},
           {0x18, "Widgets::GameSetting::UpdateLocalization", 0x2ed575}}},
         {"Widgets::BlackBox", "widgetBlackBox", 0x18, {}},
-        {"Widgets::ConfirmPayment", "widgetConfirm", 0x20,
-         {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061},
-          {0x18, "Widgets::ConfirmPayment::UpdateLocalization", 0x2edfbd}}},
+        {"Widgets::ConfirmPayment", "widgetConfirm", 0x20, {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}}},
         {"MenuWidget", "widgetRetroEffect", 0x14, {}},
         {"Widgets::DemoBuy", "widgetBuy", 0x14,
          {{0x14, "Widgets::DemoBuy::OnEvent", 0x2ed1c5}, {0x18, "Widgets::DemoBuy::UpdateLocalization", 0x2ed809}}},
@@ -209,11 +207,11 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
     // Services {0x11, 0x13}; the removes of InGameCarRental / InGameWeaponShop / BlockingTutorial /
     // ConfirmPayment run in RetailMenuState::RetailMenuState), and the overrides of MenuState's slots (vtables 0x4a8fc0..0x4a97e8) that are not
     // ported. Menus::Confirm::IsModal 0x2e7349 (returns 1) is ported as `modal`; Menus::Map::OnEvent
-    // 0x2e8639 is ported in RetailMenuState::onEvent.
+    // 0x2e8639 is ported in RetailMenuState::onEvent. OG-388: Menus::Confirm::GotFocus 0x2e8899, Menus::Dialog::LostFocus
+    // 0x2e92b1 and Menus::Confirm::Notify 0x2e7591 (the vt+0x14 / +0x18 / +0x34 of Confirm 0x4a9050, ConfirmPayment
+    // 0x4a9008, CarRepair 0x4a97e8 and CopBribe 0x4a97a0) and Menus::BlockingTutorial::GotFocus 0x2e9229 / LostFocus
+    // 0x2e94b9 / Notify 0x2ea3b9 (vtable 0x4a9680) are ported in RetailMenuState.
     using O = RetailMenuState::Override;
-    const O confirmGotFocus{0x14, "Menus::Confirm::GotFocus", 0x2e8899};
-    const O dialogLostFocus{0x18, "Menus::Dialog::LostFocus", 0x2e92b1};
-    const O confirmNotify{0x34, "Menus::Confirm::Notify", 0x2e7591};
     const O inGameLostFocus{0x18, "Menus::InGameMenu::LostFocus", 0x2e9309};
     const O optionsNotify{0x34, "Menus::Options::Notify", 0x2eab95};
     const O infosUpdate{0x1c, "Menus::Infos::Update", 0x2eab21};
@@ -262,13 +260,11 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         {"Menus::InfoStatistics", "InfoStatistics", 0x6c, {0x1b, 1, 0x11, 0x13, 0xc},
          {{0x14, "Menus::InfoStatistics::GotFocus", 0x2e8991}, inGameLostFocus, infosUpdate,
           {0x28, "Menus::InfoStatistics::OnFSCommand", 0x2e79d5}, infosNotify}},
-        {"Menus::Confirm", "Confirm", 0x70, {0x15}, {confirmGotFocus, dialogLostFocus, confirmNotify}, true},
+        {"Menus::Confirm", "Confirm", 0x70, {0x15}, {}, true},
         {"Menus::Achievement", "Achievement", 0x6c, {0xa},
          {{0xc, "Menus::Achievement::Show", 0x2ea2e5}, {0x14, "Menus::Achievement::GotFocus", 0x2e91fd},
           {0x18, "Menus::Achievement::LostFocus", 0x2e948d}, {0x1c, "Menus::Achievement::Update", 0x2e7659}}},
-        {"Menus::BlockingTutorial", "BlockingTutorial", 0x68, {0x17},
-         {{0x14, "Menus::BlockingTutorial::GotFocus", 0x2e9229},
-          {0x18, "Menus::BlockingTutorial::LostFocus", 0x2e94b9}, {0x34, "Menus::BlockingTutorial::Notify", 0x2ea3b9}}},
+        {"Menus::BlockingTutorial", "BlockingTutorial", 0x68, {0x17}, {}},
         // OG-342: Menus::Tutorial::Show 0x2ea435 (also BlockingTutorial's vt+0xc), GotFocus 0x2e9255,
         // LostFocus 0x2e94e5 and Notify 0x2ea33d are ported in RetailMenuState.
         {"Menus::Tutorial", "Tutorial", 0x68, {0x17}, {}},
@@ -282,8 +278,8 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
           {0x14, "Menus::InGameCarRental::GotFocus", 0x2e8ed9},
           {0x18, "Menus::ServiceCarRental::LostFocus", 0x2e9435}, {0x1c, "Menus::ServiceCarRental::Update", 0x2eb12d},
           {0x34, "Menus::ServiceCarRental::Notify", 0x2eb761}}},
-        {"Menus::CarRepair", "CarRepair", 0x70, {0x15}, {confirmGotFocus, dialogLostFocus, confirmNotify}, true},
-        {"Menus::CopBribe", "CopBribe", 0x70, {0x15}, {confirmGotFocus, dialogLostFocus, confirmNotify}, true},
+        {"Menus::CarRepair", "CarRepair", 0x70, {0x15}, {}, true},
+        {"Menus::CopBribe", "CopBribe", 0x70, {0x15}, {}, true},
         {"Menus::Splash", "Splash", 0x68, {0x19}, {}},
     };
     return kinds;
@@ -515,7 +511,91 @@ void RetailMenuWidget::onEvent(RetailFxEvent& event)
 void RetailMenuWidget::updateLocalization()
 {
     if (overridden(0x18)) unported(0x18);
-    if (std::strcmp(kind.className, "Widgets::Tutorial") == 0) tutorialUpdateLocalization();
+    const std::string cls = kind.className;
+    if (cls == "Widgets::Tutorial") {
+        tutorialUpdateLocalization();
+    } else if (cls == "Widgets::BlockingTutorial") {
+        blockingTutorialUpdateLocalization();
+    } else if (cls == "Widgets::Confirm") {
+        confirmUpdateLocalization();
+    } else if (cls == "Widgets::ConfirmPayment") {
+        confirmPaymentUpdateLocalization();
+    }
+}
+
+// RenderFX::SetText(character*, const char*, bool) 0x3eebd0: the text value (html) is set only on a found edit text
+// (as_object vt+0x8 is(0x1e)); there the text is first made a gameswf::tu_string (tu_string(const char*) 0x2e41f1
+// strlen()s it). So a NULL StringManager::getString 0x34bb5d result (no current pack, or the id past its sheet) is
+// harmless for a missing or non-edit-text field and read through for an edit text: that case stops here.
+void RetailMenuWidget::setText(RetailFxRef field, const char* text, int32_t id, const char* site)
+{
+    if (!field || !menu.host.isEditText(field)) return;
+    if (!text)
+        throw RetailMenuError(std::string(site) + " of " + kind.className + ": StringManager::getString 0x34bb5d(" +
+                              hex(static_cast<uint32_t>(id)) + ") is NULL (no current pack or no such string) and "
+                              "RenderFX::SetText 0x3eebd0 makes a tu_string of it (tu_string 0x2e41f1 strlen()s NULL).");
+    menu.manager.renderFx().setMenuText(field, text, true);
+}
+
+// RenderFX::SetText(const char*, const char*, bool) 0x3eec4c (RenderFX::Find, then SetText(character*, ...) 0x3eebd0)
+// of StringManager::getString(id) 0x34bb5d (Application +0x44).
+void RetailMenuWidget::setStringText(const std::string& path, int32_t id, const char* site)
+{
+    const char* text = menu.manager.renderFx().string(id); // getString runs before SetText's Find
+    setText(menu.host.find(path.c_str()), text, id, site);
+}
+
+// The "%s.<part>" sprintf of Widgets::Confirm::UpdateLocalization into its 0x80-byte stack buffer (sp+4..sp+0x84,
+// the stack guard at sp+0x84): a longer path overruns it (__stack_chk_fail at the return), which stops here.
+std::string RetailMenuWidget::confirmPath(const char* site, const char* suffix) const
+{
+    std::string path = tutorialPart(site, suffix);
+    if (path.size() >= 0x80)
+        throw RetailMenuError(std::string(site) + ": the " + std::to_string(path.size()) + "-byte path \"" + path +
+                              "\" overruns the original's 0x80-byte sprintf buffer.");
+    return path;
+}
+
+// OG-388: Widgets::Confirm::UpdateLocalization 0x2edec1 (also the first call of Widgets::ConfirmPayment's). The
+// "%s" of each path is the +0x4 character's +0x88 tu_string name (0x2edee6..0x2edef2); the buffer is 0x80 bytes.
+//   +0x14 != -1: "%s.txtMessage" (0x41afa0) = getString(+0x14)
+//   "%s.btnYes.text" (0x41afb0) = getString(0x1029), "%s.btnNo.text" (0x41afc0) = getString(0x102a)
+// each through RenderFX::SetText(path, text, true) 0x3eec4c on RenderFX +0x8.
+void RetailMenuWidget::confirmUpdateLocalization()
+{
+    const char* site = "Widgets::Confirm::UpdateLocalization 0x2edec1";
+    if (word(0x14) != -1) setStringText(confirmPath(site, ".txtMessage"), word(0x14), site);
+    setStringText(confirmPath(site, ".btnYes.text"), 0x1029, site);
+    setStringText(confirmPath(site, ".btnNo.text"), 0x102a, site);
+}
+
+// OG-388: Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd: Widgets::Confirm::UpdateLocalization 0x2edec1, then
+// the message (getString(+0x14), or "" 0x44d91c when +0x14 is -1), StringManager::formatAmount(+0x1c, true, true)
+// 0x34b3c5, sprintf("%s <font color=\"#00CC66\">%s</font>" 0x41afd0) into a 0x400-byte buffer and
+// RenderFX::SetText("widgetConfirm.txtMessage" 0x41aff4, buffer, true). A NULL getString(+0x14) is formatted by
+// bionic's vfprintf as "(null)" (it was read through above when "<name>.txtMessage" is an edit text).
+void RetailMenuWidget::confirmPaymentUpdateLocalization()
+{
+    const char* site = "Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd";
+    confirmUpdateLocalization();
+    const char* message = word(0x14) != -1 ? menu.manager.renderFx().string(word(0x14)) : "";
+    if (!message) message = "(null)";
+    const std::string amount = menu.manager.renderFx().formatAmount(word(0x1c), true, true);
+    const std::string text = std::string(message) + " <font color=\"#00CC66\">" + amount + "</font>";
+    // The buffer is sp+4..sp+0x404 (the stack guard at sp+0x404): text plus its NUL past 0x400 bytes overruns it
+    // (__stack_chk_fail at the return).
+    if (text.size() >= 0x400)
+        throw RetailMenuError(std::string(site) + ": the " + std::to_string(text.size()) +
+                              "-byte message overruns the original's 0x400-byte sprintf buffer.");
+    setText(menu.host.find("widgetConfirm.txtMessage"), text.c_str(), word(0x14), site);
+}
+
+// OG-388: Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5: Widgets::Tutorial::UpdateLocalization 0x2ef6f5, then
+// RenderFX::SetText("widgetTutoBlock.group.btnOk.text" 0x41b5b4, getString(0x102b), true).
+void RetailMenuWidget::blockingTutorialUpdateLocalization()
+{
+    tutorialUpdateLocalization();
+    setStringText("widgetTutoBlock.group.btnOk.text", 0x102b, "Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5");
 }
 
 // The "%s%s" (0x419e70) of the character +0x88 tu_string name and a part suffix. A NULL +0x4 character
@@ -762,23 +842,68 @@ void RetailMenuState::show() // MenuState::Show 0x2e9519: +0x64 = MenuManager::g
 }
 
 namespace {
-// Menus::Tutorial::GotFocus 0x2e9255 / LostFocus 0x2e94e5 / Notify 0x2ea33d: MenuManager +0x1a4[0x17] while
-// +0x1a8 > 0x17 (signed), else NULL.
-RetailMenuWidget* tutorialWidget(const RetailMenuFX& menu)
+// The inline MenuManager +0x1a4[index] reads of the Menus:: overrides: the widget while +0x1a8 > index (signed), else
+// NULL. Menus::Tutorial::GotFocus 0x2e9255 / LostFocus 0x2e94e5 / Notify 0x2ea33d read 0x17; OG-388:
+// Menus::BlockingTutorial::GotFocus 0x2e9229 / LostFocus 0x2e94b9 / Notify 0x2ea3b9 read 0x18; Menus::Confirm::GetWidget
+// 0x2e7439 reads 0x15 and Menus::ConfirmPayment::GetWidget 0x2e7415 reads 0x1c.
+RetailMenuWidget* menuWidgetAt(const RetailMenuFX& menu, int32_t index)
 {
-    return menu.widgetCount() > 0x17 ? menu.widget(0x17) : nullptr;
+    return menu.widgetCount() > index ? menu.widget(index) : nullptr;
 }
 
-// MenuWidget::SetListener 0x2ebe49 on that widget; a NULL widget is read through in the original.
-void setTutorialListener(const RetailMenuFX& menu, RetailMenuState* listener, const char* site)
+// MenuWidget::SetListener 0x2ebe49 on widget `index`; a NULL widget is read through (+0xc) in the original.
+void setWidgetListener(const RetailMenuFX& menu, int32_t index, RetailMenuState* listener, const char* site)
 {
-    auto* widget = tutorialWidget(menu);
+    auto* widget = menuWidgetAt(menu, index);
     if (!widget)
-        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 0x17 and MenuWidget::SetListener "
-                                                  "0x2ebe49 reads +0xc of NULL.");
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget " +
+                              hex(static_cast<uint32_t>(index)) + " and MenuWidget::SetListener 0x2ebe49 reads +0xc "
+                                                                  "of NULL.");
+    widget->setListener(listener);
+}
+
+// OG-388: the Menus::Dialog subclasses whose vt+0x14 / +0x18 / +0x34 are Menus::Confirm::GotFocus 0x2e8899,
+// Menus::Dialog::LostFocus 0x2e92b1 and Menus::Confirm::Notify 0x2e7591 (vtables 0x4a9050 Confirm, 0x4a9008
+// ConfirmPayment, 0x4a97e8 CarRepair, 0x4a97a0 CopBribe).
+bool isConfirmClass(const std::string& cls)
+{
+    return cls == "Menus::Confirm" || cls == "Menus::ConfirmPayment" || cls == "Menus::CarRepair" ||
+           cls == "Menus::CopBribe";
+}
+
+// The vt+0x3c GetWidget of those classes: Menus::Confirm::GetWidget 0x2e7439 (widget 0x15 while +0x1a8 > 0x15) and
+// Menus::ConfirmPayment::GetWidget 0x2e7415 (ConfirmPayment / CarRepair / CopBribe: widget 0x1c while +0x1a8 > 0x1c);
+// else NULL.
+RetailMenuWidget* confirmGetWidget(const RetailMenuFX& menu, const std::string& cls)
+{
+    return menuWidgetAt(menu, cls == "Menus::Confirm" ? 0x15 : 0x1c);
+}
+
+// MenuWidget::SetListener 0x2ebe49 on the vt+0x3c widget; a NULL widget is read through (+0xc) in the original.
+void setConfirmListener(const RetailMenuFX& menu, const std::string& cls, RetailMenuState* listener, const char* site)
+{
+    auto* widget = confirmGetWidget(menu, cls);
+    if (!widget)
+        throw RetailMenuError(std::string(site) + " of " + cls +
+                              ": the vt+0x3c GetWidget is NULL (MenuManager +0x1a8 too short) and MenuWidget::SetListener "
+                              "0x2ebe49 reads +0xc of NULL.");
     widget->setListener(listener);
 }
 } // namespace
+
+// OG-388: MenuManager::clearFocus 0x2e44ed: +0xc5 = 1, MyMenuFX::ClearFocus 0x2e44dd (RenderFX::SetFocus(NULL, 0)
+// 0x3ef201 on MenuManager +0xbc), +0xc5 = 0.
+void retailMenuClearFocus(RetailMenuFX& menu)
+{
+    menu.manager.clearingFocus = true;
+    try {
+        menu.renderFX.setFocus(nullptr, 0);
+    } catch (...) {
+        menu.manager.clearingFocus = false;
+        throw;
+    }
+    menu.manager.clearingFocus = false;
+}
 
 bool RetailMenuState::isTutorialClass(const char* className)
 {
@@ -826,16 +951,36 @@ void RetailMenuState::gotFocus()
         if (!w->isVisible()) w->show();
     }
     // OG-342: Menus::Tutorial::GotFocus 0x2e9255: MenuState::GotFocus, then widget 0x17 SetListener(this).
-    if (std::strcmp(kind.className, "Menus::Tutorial") == 0)
-        setTutorialListener(menu, this, "Menus::Tutorial::GotFocus 0x2e9255");
+    const std::string cls = kind.className;
+    if (cls == "Menus::Tutorial") {
+        setWidgetListener(menu, 0x17, this, "Menus::Tutorial::GotFocus 0x2e9255");
+    } else if (cls == "Menus::BlockingTutorial") {
+        // OG-388: Menus::BlockingTutorial::GotFocus 0x2e9229: MenuState::GotFocus, then widget 0x18 SetListener(this).
+        setWidgetListener(menu, 0x18, this, "Menus::BlockingTutorial::GotFocus 0x2e9229");
+    } else if (isConfirmClass(cls)) {
+        // OG-388: Menus::Confirm::GotFocus 0x2e8899: Menus::Dialog::GotFocus 0x2e8879 (MenuState::GotFocus, the
+        // vt+0x3c GetWidget's SetListener(this), MenuManager::clearFocus 0x2e44ed), then the byte +0x6c = 0.
+        setConfirmListener(menu, cls, this, "Menus::Dialog::GotFocus 0x2e8879");
+        retailMenuClearFocus(menu);
+        setByte(0x6c, 0);
+    }
 }
 
 void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
 {
     if (overridden(0x18)) unported(0x18);
+    const std::string cls = kind.className;
     // OG-342: Menus::Tutorial::LostFocus 0x2e94e5: MenuState::LostFocus, then widget 0x17 SetListener(NULL).
-    if (std::strcmp(kind.className, "Menus::Tutorial") == 0)
-        setTutorialListener(menu, nullptr, "Menus::Tutorial::LostFocus 0x2e94e5");
+    if (cls == "Menus::Tutorial") {
+        setWidgetListener(menu, 0x17, nullptr, "Menus::Tutorial::LostFocus 0x2e94e5");
+    } else if (cls == "Menus::BlockingTutorial") {
+        // OG-388: Menus::BlockingTutorial::LostFocus 0x2e94b9: MenuState::LostFocus, widget 0x18 SetListener(NULL).
+        setWidgetListener(menu, 0x18, nullptr, "Menus::BlockingTutorial::LostFocus 0x2e94b9");
+    } else if (isConfirmClass(cls)) {
+        // OG-388: Menus::Dialog::LostFocus 0x2e92b1: MenuState::LostFocus, then the vt+0x3c GetWidget's
+        // SetListener(NULL) (which notifies this state, the previous listener, with message 0).
+        setConfirmListener(menu, cls, nullptr, "Menus::Dialog::LostFocus 0x2e92b1");
+    }
 }
 
 void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
@@ -901,9 +1046,35 @@ int32_t RetailMenuState::notify(const RetailMenuWidget* source, int32_t message)
     // OG-342: Menus::Tutorial::Notify 0x2ea33d: MenuState::Notify (0); a message 1 from widget 0x17 (NULL
     // while +0x1a8 <= 0x17) is MenuManager::pop(true) 0x2e6371, then SoundManager +0x8c = 1,
     // playEx(0xd2, NULL, false, 1.0f, 0, true, 1.0f, NULL), +0x8c = 0, and returns 1.
-    if (std::strcmp(kind.className, "Menus::Tutorial") == 0 && tutorialWidget(menu) == source && message == 1) {
+    // OG-388: Menus::BlockingTutorial::Notify 0x2ea3b9 runs Menus::Tutorial::Notify first (returns 1 when it handled
+    // the message), then the same message 1 test against widget 0x18 (NULL while +0x1a8 <= 0x18): MenuManager::pop(true)
+    // 0x2e6371, sound 0xd2 in the SoundManager +0x8c bracket, returns 1.
+    const std::string cls = kind.className;
+    if (cls == "Menus::Tutorial" || cls == "Menus::BlockingTutorial") {
+        if (menuWidgetAt(menu, 0x17) == source && message == 1) {
+            menu.manager.pop(true);
+            menu.manager.renderFx().playSound(0xd2);
+            return 1;
+        }
+        if (cls == "Menus::BlockingTutorial" && menuWidgetAt(menu, 0x18) == source && message == 1) {
+            menu.manager.pop(true);
+            menu.manager.renderFx().playSound(0xd2);
+            return 1;
+        }
+        return 0;
+    }
+    // OG-388: Menus::Confirm::Notify 0x2e7591: MenuState::Notify (0), then when the source is the vt+0x3c GetWidget and
+    // the message is 1: the byte +0x6c = (Widgets::Dialog::GetPressedButton 0x2ebe89 (+0x18) == 0xb),
+    // MenuManager::pop(true) 0x2e6371, returns 1. Anything else returns 0.
+    if (isConfirmClass(cls)) {
+        const RetailMenuWidget* widget = confirmGetWidget(menu, cls);
+        if (source != widget || message != 1) return 0;
+        if (!source)
+            throw RetailMenuError("Menus::Confirm::Notify 0x2e7591 of " + cls +
+                                  ": message 1 from a NULL widget (Widgets::Dialog::GetPressedButton 0x2ebe89 reads "
+                                  "+0x18 of NULL).");
+        setByte(0x6c, source->word(0x18) == 0xb ? 1 : 0);
         menu.manager.pop(true);
-        menu.manager.renderFx().playSound(0xd2);
         return 1;
     }
     return 0;
@@ -1273,15 +1444,7 @@ void retailMenuHideTexts(const RetailMenuManager& manager)
     retailMenuHideTexts(textsMenuFX(manager, "MenuManager::hideTexts 0x2e4185"));
 }
 
-namespace {
-// Menus::Confirm::GetWidget 0x2e7439 / Menus::ConfirmPayment::GetWidget 0x2e7415: MenuManager +0x1a4[index]
-// when +0x1a8 > index (signed), else NULL.
-RetailMenuWidget* dialogWidget(const RetailMenuFX& menu, int32_t index)
-{
-    return menu.widgetCount() > index ? menu.widget(index) : nullptr;
-}
-}
-
+// Menus::Confirm::GetWidget 0x2e7439 / Menus::ConfirmPayment::GetWidget 0x2e7415: menuWidgetAt (above).
 void retailMenuDialogSetMessage(RetailMenuFX& menu, RetailMenuState* dialog, int32_t message)
 {
     if (!dialog)
@@ -1292,10 +1455,10 @@ void retailMenuDialogSetMessage(RetailMenuFX& menu, RetailMenuState* dialog, int
     const char* getter = nullptr;
     if (cls == "Menus::Confirm") {
         getter = "Menus::Confirm::GetWidget 0x2e7439";
-        widget = dialogWidget(menu, 0x15);
+        widget = menuWidgetAt(menu, 0x15);
     } else if (cls == "Menus::CarRepair" || cls == "Menus::CopBribe" || cls == "Menus::ConfirmPayment") {
         getter = "Menus::ConfirmPayment::GetWidget 0x2e7415";
-        widget = dialogWidget(menu, 0x1c);
+        widget = menuWidgetAt(menu, 0x1c);
     } else {
         throw RetailMenuError("Menus::Dialog::SetMessage 0x2e75dd on " + cls +
                               ": its vtable has no Menus::Dialog GetWidget at vt+0x3c.");
@@ -1308,7 +1471,7 @@ void retailMenuDialogSetMessage(RetailMenuFX& menu, RetailMenuState* dialog, int
 
 void retailMenuConfirmPaymentSetPrice(RetailMenuFX& menu, int32_t price)
 {
-    auto* widget = dialogWidget(menu, 0x1c);
+    auto* widget = menuWidgetAt(menu, 0x1c);
     if (!widget)
         throw RetailMenuError("Menus::ConfirmPayment::SetPrice 0x2e8529: MenuManager +0x1a8 has no widget 0x1c and "
                               "Widgets::ConfirmPayment::SetPrice 0x2ebe81 writes +0x1c of NULL.");

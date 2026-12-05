@@ -3691,15 +3691,15 @@ world_host_menu_map, world_host_menu_map_assets.
 | `RetailRenderFXHost::advance` (retail_menu.h:97) | partial | frame | root::advance | 0x3cea71 at menu_runtime_renderfx.cpp:178 | notReached 2; real 2 |  |
 | `RetailRenderFXHost::onEvent` (retail_menu.h:99) | routed | frame | `RenderFX::EventListener` | RetailMenuRenderFXHost -> RetailFxEventListener::onEvent | notReached 2; real 2 |  |
 | `RetailRenderFXHost::canHandleEvent` (retail_menu.h:100) | routed | frame | vt+0x8 | RetailMenuRenderFXHost -> RetailFxEventListener::canHandleEvent | notReached 2; real 2 |  |
-| `RetailMenuMapHost::screenDimensions` (retail_menu.h:303) | partial | frame | (no comment) | 0x2d483d at menu_runtime_map.cpp:40 | real 1 |  |
-| `RetailMenuMapHost::playerPosition` (retail_menu.h:304) | routed | frame | player +4 vt+0x30 | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::playerDirection` (retail_menu.h:305) | routed | frame | player +4 vt+0x3c | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::playerInVehicle` (retail_menu.h:306) | routed | frame | player vt+0x1c != nullptr | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::vehiclePosition` (retail_menu.h:307) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::vehicleDirection` (retail_menu.h:308) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::touches` (retail_menu.h:309) | partial | frame | TouchScreen vt+0x54 / vt+0x44 | 0x34c479 at menu_runtime_map.cpp:66 | real 1 |  |
-| `RetailMenuMapHost::trackedObjects` (retail_menu.h:310) | routed | frame | MiniMap +0x3c list: AnimObject, +0x10 | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::updateTrackedFrame` (retail_menu.h:311) | partial | frame | `AnimObject::UpdateFrame` 0x3495b1 | 0x3495b1 at menu_runtime_map.cpp:95 | real 1 |  |
+| `RetailMenuMapHost::screenDimensions` (retail_menu.h:314) | partial | frame | (no comment) | 0x2d483d at menu_runtime_map.cpp:40 | real 1 |  |
+| `RetailMenuMapHost::playerPosition` (retail_menu.h:315) | routed | frame | player +4 vt+0x30 | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::playerDirection` (retail_menu.h:316) | routed | frame | player +4 vt+0x3c | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::playerInVehicle` (retail_menu.h:317) | routed | frame | player vt+0x1c != nullptr | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::vehiclePosition` (retail_menu.h:318) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::vehicleDirection` (retail_menu.h:319) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::touches` (retail_menu.h:320) | partial | frame | TouchScreen vt+0x54 / vt+0x44 | 0x34c479 at menu_runtime_map.cpp:66 | real 1 |  |
+| `RetailMenuMapHost::trackedObjects` (retail_menu.h:321) | routed | frame | MiniMap +0x3c list: AnimObject, +0x10 | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::updateTrackedFrame` (retail_menu.h:322) | partial | frame | `AnimObject::UpdateFrame` 0x3495b1 | 0x3495b1 at menu_runtime_map.cpp:95 | real 1 |  |
 <!-- END GENERATED: table K43 -->
 
 <!-- BEGIN GENERATED: native -->
@@ -5427,9 +5427,9 @@ Host methods with status `routed` (the cluster tables list them too).
 
 | Interface::method | Status | Production implementation | Strict stop / detail |
 | --- | --- | --- | --- |
-| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:420 |
-| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:431 |
-| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:439 |
+| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:425 |
+| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:436 |
+| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:444 |
 | `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:52 |
 | `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:67 |
 | `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:79 |

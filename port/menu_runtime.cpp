@@ -405,6 +405,11 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     void setTextY(RetailFxRef field, double y) override { fx(field)->set_member("_y", y); }
     int32_t screenHeight() override { return ::screenHeight; }
     const char* string(int32_t id) override { return strings.getString(id); }
+    // OG-388: StringManager::formatAmount 0x34b3c5 of this runtime's StringManager (its current pack).
+    std::string formatAmount(int32_t amount, bool html, bool currency) override
+    {
+        return strings.formatAmount(amount, html, currency);
+    }
 
     // ---- RetailMenuFXHost (OG-285a): the MenuFX layer's GameSWF and application endpoints.
     RetailFxRef find(const char* path) override { return findText(path); } // RenderFX::Find 0x3edf1d
