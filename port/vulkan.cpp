@@ -43,6 +43,12 @@
 #include "world_host_gs3d.h"         // OG-320
 #include "retail_menu.h"             // OG-331
 #include "retail_random48.h"         // OG-332
+#include "menu_runtime_fx.h"          // OG-288: MenuManager +0x1a4 widgets (RetroEffect)
+#include "retail_controls.h"          // OG-288: RetailControlHudDrawables
+#include "retail_level_object_kinds.h" // OG-288: MiniMap object identity, Item
+#include "retail_sprite_globals.h"    // OG-288: retailDriverDraw2DImage
+#include "world_host_mission_flow.h"  // OG-288: PlayerTest::subCash
+#include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -7456,13 +7462,24 @@ class ApplicationWorld {
     RetailWorldSession& session() { return *world; }
     // StateMachine::switchState<GSLoading> 0x2e7479 (Menus::MainMenu::Notify 0x2ea478's load start).
     void enterLoading() { world->enterLoading(); }
-    // Application::_Update 0x2d4a00: stateMachine->update((double)ms) (vt+8, 0x2d4a38) through the session (which
-    // also binds its step-2 owners), then MenuManager::update (MenuRuntime::advance). Returns true on the update
-    // whose top state changed (Application::Update then skips _Draw).
+    // Application::_Update 0x2d4a00 (OG-288): the registered IUpdatables (CHudManager's components, EventManager,
+    // CHudManager), stateMachine->update((double)ms) (vt+8, 0x2d4a38) through the session (which also binds its
+    // step-2 owners), then MenuManager::update 0x2e4e7d. Returns true on the update whose top state changed
+    // (Application::Update then skips _Draw).
     bool update(int32_t milliseconds);
+    // OG-288 Application::_Draw 0x2d4fe1 after StateMachine::draw (the scene drawables, drawn by the caller): the
+    // HUD drawables (CHudManager's components, regDrawableComponents 0x323be8), StateMachine::draw2d (vt+0x10),
+    // ScriptManager::draw 0x33fe71 and MenuManager::draw 0x2e4695, over `frame` (the screen, its scene already
+    // painted). Unported layers throw std::logic_error naming the original function.
+    void drawOverlays(Image& frame);
 
   private:
     RetailWorldSession& require(const char* row);
+    // CHudManager's per-frame reads (HealthBar / ArmorBar / CarBar / Ammo / MiniMap / WantedMeter / Cash), from
+    // the session's owners; the MiniMap scene lives in hudMinimap* until the next call.
+    RetailHud::Frame hudFrame(double elapsedMs);
+    // PaintFrame's draw2DImage calls over ./huds.bmp (ASprite::ASprite("./huds.bsprite")'s texture).
+    void paintHud(const RetailHudDrawList& commands, Image& frame);
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
     struct Explosion final : RetailExplosionHost {
@@ -7534,6 +7551,8 @@ class ApplicationWorld {
         std::optional<RetailWheel> wheel;
         std::optional<RetailSlideControl> slide80, slide84;
         std::optional<RetailWorldHudControlBinding> binding;
+        // OG-288: the four slots' HudElement and draw2d for RetailHud (RetailHud::bindControls).
+        std::optional<RetailControlHudDrawables> drawables;
         void bind(const RetailSprite& sprite, TouchScreenBase& screen, RetailEventManager& events,
                   RetailDrivingControlHandler& driving);
         RetailWorldHudControlBinding& bound(const char* callee);
@@ -7546,6 +7565,43 @@ class ApplicationWorld {
             return bound("CHudManager::blink 0x323705").controlElement(slot);
         }
     };
+    // OG-288: RetailApplicationGSMenus' world rows (GSInGameMenu / GSWeaponShopMenu / GSCarRepairMenu /
+    // GSCarRentalMenu / GSFade callees) on this world's owners: CHudManager is the session's K11 RetailWorldHud,
+    // SoundManager this RetailAudio, CameraManager this RetailCameraManager, PlayerTest the session's Player, the
+    // Vehicle the session's (K10 npcVehicles), AchievementManager the session's state.
+    struct GSMenuRows final : RetailApplicationWorldRows {
+        ApplicationWorld& w;
+        explicit GSMenuRows(ApplicationWorld& world) : w(world) {}
+        RetailPlayerObject& player(const char* callee);
+        void hideHud() override { w.require("CHudManager::hide 0x323d69").hud().hide(); }
+        void showHud() override { w.require("CHudManager::show 0x3235b1").hud().show(); }
+        void lockHud() override { w.require("CHudManager::lock 0x3235e5").hud().lock(); }
+        void unlockHud() override { w.require("CHudManager::unlock 0x3235ed").hud().unlock(); }
+        void pauseAllSounds() override { w.audio.pauseAllSounds(); }
+        void resumeAllSounds() override { w.audio.resumeAllSounds(); }
+        void playSound(std::int32_t id, bool loop) override {
+            w.require("SoundManager::playEx 0x352b69").sound().playBracketed(id, loop);
+        }
+        void setCameraTouchScreenInputs(bool enabled) override { w.camera.setTouchScreenInputs(enabled); }
+        void stopPlayer() override { player("PlayerTest::Stop 0x301a3d").stop(); }
+        RetailVehicle* playerVehicle() override;
+        std::int32_t playerAmbientSound() override {
+            return player("PlayerTest::getAmbientSound 0x300e0d").getAmbientSound();
+        }
+        void subPlayerCash(std::int32_t amount) override;
+        void stopVehicle(RetailVehicle& vehicle) override { vehicle.stop(); }
+        void repairVehicle(RetailVehicle& vehicle) override { vehicle.repair(); }
+        void updateCarSounds(RetailVehicle& vehicle) override {
+            const auto state = vehicle.state();
+            w.require("Vehicle::UpdateCarSounds 0x30822d").vehicleHost().updateCarSounds(vehicle, state.enginePitchSpeed,
+                                                                                         state.gear);
+        }
+        void immobilizeVehicle(RetailVehicle& vehicle) override { vehicle.immobilize(); }
+        void mobilizeVehicle(RetailVehicle& vehicle) override { vehicle.mobilize(); }
+        void recordRepair(std::int32_t amount) override {
+            w.require("AchievementManager::recordRepair 0x345ac5").achievementState().recordRepair(amount);
+        }
+    };
 
     RetailApplication& app;
     ResourceFileSystem& files;
@@ -7555,10 +7611,8 @@ class ApplicationWorld {
     RetailVideoDriverOptions driverOptions;
     // Application +0x58: Application::Init 0x2d56f0 stores 60 (GS3DStuff::load step 1 rewrites it).
     std::int32_t targetFrameRate = 60;
-    // Application::Init's MaterialRenderer registry (createMaterialRenderers, the GameSWF render handler id 27)
-    // and s_materialRenderer (0x2d5750).
-    RetailMaterialRendererRegistry materialRenderers;
-    std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
+    // Application::Init's s_materialRenderer (0x2d5750). OG-288: its MaterialRenderer registry (createMaterialRenderers,
+    // the GameSWF render handler id 27) is the one MenuRuntime's renderer built (MenuRuntime::materialRenderers).
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer;
     // SoundManager (Application::startSoundThread's SoundManager::init), with Preferences::LoadAndApply's bus volumes.
     RetailAudio audio;
@@ -7567,9 +7621,16 @@ class ApplicationWorld {
     RetailMainMenuState mainMenu;
     // Application +0x4c CHudManager over "./huds.bsprite" (Application::Init 0x2d56a8) and bIsInCutscene 0x4b67b0.
     RetailSprite hudSprite;
+    // OG-288: ASprite::ASprite("./huds.bsprite")'s texture (the driver's getTexture over ./huds + .bmp / .png /
+    // .tga / .psd), sampled by PaintModule's draw2DImage.
+    Image hudAtlas;
     RetailHud hud;
     bool hudInCutscene = false;
     HudControls hudControls;
+    GSMenuRows gsMenuRows{*this};
+    // hudFrame's MiniMap inputs (RetailHud::Frame::minimap points here).
+    RetailMinimapFollowed hudMinimapFollowed;
+    RetailMinimapScene hudMinimapScene;
     RetailIrrlichtRandomizer randomizer; // irr::os::Randomizer
     RetailRandom48 random;               // the lrand48 stream (srand48 at Init 0x2d56ea)
     RetailFailureCutsceneStatics failureCutscenes; // GSFailure::s_bCutscene*
@@ -7600,7 +7661,8 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                                    MenuRuntime& runtime, bool gameContinue)
     : app(application), files(assets), touch(screen), menu(runtime),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets),
-      hudSprite(readApplicationHudSprite(assets)), hud(hudSprite),
+      hudSprite(readApplicationHudSprite(assets)), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
+      hud(hudSprite),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
                              [this]() { return require("PlayerTest::GetPlayer 0x300dc9").player().get(); },
                              [this]() -> RetailWantedLevelManager& {
@@ -7616,10 +7678,10 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                              [this]() -> RetailScenePoolTimer& { return require("IrrlichtDevice timer").timer(); },
                              random, aiParts.dependencies()})
 {
-    // Application::Init: createMaterialRenderers and the GameSWF render handler (OG-168: id 27).
-    retailCreateMaterialRenderers(materialRenderers);
-    if (retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) != 27)
-        throw std::logic_error("Application::Init: the GameSWF material renderer is not id 27.");
+    // Application::Init: createMaterialRenderers and the GameSWF render handler (OG-168: id 27) ran once, in
+    // MenuRuntime's renderer (OG-288: one registry; GS3DStuff::load stage 0 adds the session's renderers to it).
+    if (!menu.gameSwfMaterialRenderer())
+        throw std::logic_error("Application::Init: the GameSWF material renderer (id 27) was not built.");
     // Application::Init 0x2d56da..0x2d56ea: srand48(device->getTimer()->getRealTime()) (also stored at +0x5c).
     random.srand48(static_cast<std::uint32_t>(GetTickCount()));
     // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes (as CityRender applies them).
@@ -7631,7 +7693,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     mainMenu.gameContinue = gameContinue;
     const auto screenSize = app.screenDimensions();
     world = std::make_unique<RetailWorldSession>(RetailWorldSessionOwners{
-        files, screenSize[0], driverOptions, targetFrameRate, audio, camera, mainMenu, materialRenderers,
+        files, screenSize[0], driverOptions, targetFrameRate, audio, camera, mainMenu, menu.materialRenderers(),
         applicationMaterialRenderer, menu.menuManager(), touch, hud, hudInCutscene, hudControls, randomizer, random,
         failureCutscenes, reloadSound, explosion, ai, textureFiltering, playerCombat, playerRespawn, app.driver(),
         app.orientation(),
@@ -7650,6 +7712,13 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     app.bindScriptManager(scriptManager.get());
     // MenuManager::update 0x2e4e7d's owners: the application TouchScreenBase and StateMachine::getTimeStamp 0x2d6195.
     menu.bindManagerOwners(touch, app.stateMachine());
+    // OG-288: CHudManager's four control slots draw and route through their own HudElement (bound before any IHud
+    // show), MenuManager's SoundManager::playEx is this SoundManager, GSLoading::s_bGameLoaded is the session
+    // loader's word, and the application's GS* menu rows reach this world's owners.
+    hud.bindControls(&*hudControls.drawables);
+    menu.bindSoundManager(&audio);
+    menu.bindGameLoaded(world->loader().gameLoadedWord());
+    app.gsMenus().bindWorldRows(&gsMenuRows);
 }
 
 ApplicationWorld::~ApplicationWorld()
@@ -7657,6 +7726,11 @@ ApplicationWorld::~ApplicationWorld()
     // Application::Quit 0x2d4cd0: the session pops its states (they borrow its parts) before its owners die. The
     // application keeps its ScriptManager binding while they pop: the GS* menu dtors (retail_gs_menus.h) reach
     // ScriptManager::resume 0x33cffd through it.
+    // OG-288: the bindings into the application's MenuRuntime / GS* menus end with the world. RetailHud's control
+    // binding is left: unbinding throws while an IHud is visible, and hud and hudControls die together.
+    app.gsMenus().bindWorldRows(nullptr);
+    menu.bindSoundManager(nullptr);
+    menu.unbindGameLoaded();
     world.reset();
     current = nullptr;
     app.bindScriptManager(nullptr);
@@ -7678,16 +7752,185 @@ RetailWorldSession& ApplicationWorld::require(const char* row)
 
 bool ApplicationWorld::update(int32_t milliseconds)
 {
-    // Application::_Update 0x2d4a00: first the registered IUpdatables (0x2d4a1a loop): Init registers the
-    // EventManager (+0x38, 0x2d56c0) and CHudManager (+0x4c, 0x2d56c8). EventManager::update 0x3549e1 runs here.
-    // Documented gap (OG-288): CHudManager::update 0x324399 (RetailWorldHud::update) is not run, because
-    // RetailHud::bindInput is not bound on this path yet; the IUpdatables registered later (SoundManager after
-    // startSoundThread) are not composed either. Then stateMachine->update((double)ms) (vt+8, 0x2d4a38), then
-    // MenuManager::update.
-    world->host().events().update(static_cast<double>(milliseconds));
-    const bool switched = world->update(static_cast<double>(milliseconds));
-    menu.advance(milliseconds);
+    // Application::_Update 0x2d4a00: first the registered IUpdatables in registration order (0x2d4a1a loop).
+    // InitWin32's TouchScreenWin32 / AccelerometerWin32 come first (not composed: Win32TouchInput is polled by the
+    // caller); then Application::Init's CHudManager ctor 0x3253c4 registers its components
+    // (regUpdatableComponents 0x32399c: RetailHud::update, whose MenuManager::setText calls apply here), then the
+    // EventManager (+0x38, 0x2d56c0: EventManager::update 0x3549e1) and CHudManager (+0x4c, 0x2d56c8:
+    // CHudManager::update 0x324399, RetailWorldHud::update over the session ctor's RetailHud::bindInput). The
+    // SoundManager registered by startSoundThread (GS3DStuff::load 0x2deb18) is not composed (OG-290). Then
+    // stateMachine->update((double)ms) (vt+8, 0x2d4a38), then MenuManager::update 0x2e4e7d (0x2d4a42, its only
+    // caller; GS3DStuff::update 0x2e078d does not call it).
+    const auto elapsed = static_cast<double>(milliseconds);
+    std::vector<RetailHudText> texts;
+    hud.update(hudFrame(elapsed), texts);
+    for (const auto& text : texts) menu.setText(text);
+    world->host().events().update(elapsed);
+    world->hud().update(elapsed);
+    const bool switched = world->update(elapsed);
+    menu.menuManager().update();
     return switched;
+}
+
+RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
+{
+    RetailHud::Frame frame;
+    frame.elapsedMs = elapsedMs;
+    frame.screenDimensions = app.screenDimensions();
+    auto& host = world->host();
+    // HealthBar::update 0x328221 / ArmorBar / CarBar::update 0x327735 / Cash::update 0x327bbd: PlayerTest::GetPlayer
+    // 0x300dc9 (NULL until GS3DStuff::load step 9).
+    const auto& player = world->player();
+    frame.playerPresent = player != nullptr;
+    if (player) {
+        frame.health = player->getHealth();       // Character vt+0x50
+        frame.maxHealth = player->getMaxHealth(); // Character vt+0x4c
+        const auto context = player->context();
+        if (context < 0 || context >= static_cast<std::int32_t>(player->contextArmor.size()))
+            throw std::logic_error("ArmorBar::update: PlayerTest +0x1ac context word outside contextArmor (+0x1fc).");
+        frame.contextArmor = player->contextArmor[static_cast<std::size_t>(context)];
+        frame.playerCash = player->weaponState().cash; // PlayerTest +0x1a4
+        // CarBar::update 0x327735: flags240 & 0x400 and the getVehicle thunk; Vehicle::getHealth 0x307b69 (+0x398)
+        // and getMaxHealth 0x307b61 (+0x394).
+        if (player->flags240() & 0x400) {
+            if (const auto seat = player->getVehicle()) {
+                const auto& tuning = world->npcVehicles().vehicle(*seat).tuning();
+                frame.inVehicle = true;
+                frame.vehicleHealth = tuning.health;
+                frame.vehicleMaxHealth = tuning.maxHealth;
+            }
+        }
+    }
+    frame.weapon = world->hud().ammoWeapon();
+    frame.inCinematic = host.inCinematic(); // ScriptManager::isInCinematic 0x33d04d (Message / Reward)
+    // WantedMeter::update 0x32c851 / draw2d 0x32c7fd: WantedLevelManager::getInstance +72 / +8.
+    auto& wanted = host.wantedInstance();
+    frame.wantedLevel = wanted.level;
+    frame.wantedCopCount = wanted.copCount;
+    // MiniMap::update 0x3294b9 / draw2d 0x32a0f9: the followed object (MiniMap +68, NULL until the load step that
+    // sets it), CameraManager getLookAt / getPosition and the tracked LevelObjects.
+    if (const auto* followed = world->minimapFollowed()) {
+        auto& object = const_cast<RetailLevelObject&>(*followed);
+        hudMinimapFollowed.position = {object.getPosition()[0], object.getPosition()[1], object.getPosition()[2]};
+        const auto front = object.getFront();
+        hudMinimapFollowed.front = {front[0], front[1], front[2]};
+        hudMinimapFollowed.speed = object.getSpeed();
+        hudMinimapScene.followed = &hudMinimapFollowed;
+        const auto& lookAt = camera.lookAt();
+        const auto& eye = camera.position();
+        hudMinimapScene.cameraLookAt = {lookAt[0], lookAt[1], lookAt[2]};
+        hudMinimapScene.cameraPosition = {eye[0], eye[1], eye[2]};
+        hudMinimapScene.wantedLevel = wanted.level;
+        // The tracked id is the LevelObject itself (retailMinimapObjectId).
+        hudMinimapScene.object = [](std::uint64_t id) {
+            auto& tracked = *reinterpret_cast<RetailLevelObject*>(static_cast<std::uintptr_t>(id));
+            RetailMinimapObject value;
+            value.category = tracked.getSpawnType(); // LevelObject::s_type[metatype]
+            if (value.category == 15) {
+                const auto* item = dynamic_cast<const RetailItem*>(&tracked);
+                if (!item) throw std::logic_error("MiniMap::draw2d 0x32a0f9: a category-15 object is not an Item.");
+                value.itemKind = item->itemType(); // +88
+                value.itemUnlocked = item->unlocked(); // Item::unlocked 0x2fc12d
+            }
+            const auto position = tracked.getPosition();
+            value.position = {position[0], position[1], position[2]};
+            return value;
+        };
+        frame.minimap = &hudMinimapScene;
+    }
+    return frame;
+}
+
+void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
+{
+    // OG-337: each PaintFrame's PaintModule draw2DImage through the driver's 2D quad path, under the
+    // s_global_transform RetailHud::draw recorded.
+    const auto& ortho = app.driver().orientation.ortho;
+    for (const auto& command : commands) {
+        using Op = RetailHudCommand::Op;
+        if (command.op == Op::external) {
+            if (command.component != hudRetroEffect)
+                throw std::logic_error("Application::_Draw 0x2d4fe1: CHudManager component +" +
+                                       std::to_string(command.component) + "'s draw2d is not ported.");
+            // RetroEffect::draw2d 0x32abe8: the MenuManager +0x1a4 widget 29 (when the count is above 29). Hidden
+            // (+0xc bit 0 clear): the widget vt+8 Hide(true) when IsVisible, then return.
+            const auto* element = hud.component(hudRetroEffect);
+            if (!element) throw std::logic_error("RetroEffect::draw2d 0x32abe8: CHudManager +132 is missing.");
+            if (element->isVisible())
+                throw std::logic_error("RetroEffect::draw2d 0x32abe8: the visible path (the retro material draw) is "
+                                       "not ported.");
+            auto& widgets = menu.menuHost().menuFXStack();
+            // 0x32ac04 / 0x32acea: the widget is +0x1a4[29] only when +0x1a8 > 29, else NULL; the hidden path's
+            // MenuWidget::IsVisible 0x2ebe34 then reads NULL +0x10, which the port refuses rather than skipping.
+            auto* widget = widgets.widgetCount() > 29 ? widgets.widget(29) : nullptr;
+            if (!widget)
+                throw std::logic_error("RetroEffect::draw2d 0x32abe8: MenuManager +0x1a4 widget 29 is NULL (count " +
+                                       std::to_string(widgets.widgetCount()) +
+                                       "); MenuWidget::IsVisible 0x2ebe34 would read NULL +0x10.");
+            if (widget->isVisible()) widget->hide(true);
+            continue;
+        }
+        if (command.op != Op::paintFrame)
+            throw std::logic_error("Application::_Draw 0x2d4fe1: a HUD draw other than ASprite::PaintFrame 0x34a0f1 "
+                                   "(Map::draw 0x328c49 / Background::draw2d 0x327568 / setTransform) is not "
+                                   "rasterised.");
+        if (command.tinted)
+            throw std::logic_error("ASprite::PaintModule 0x349e15: draw2DImage with ASprite::s_global_color set is "
+                                   "not rasterised.");
+        if (command.clip != std::array<std::int32_t, 4>{0, 0, -1, -1})
+            throw std::logic_error("ASprite::PaintModule 0x349e15: an ASprite clip rectangle other than the "
+                                   "constructor's is not rasterised.");
+        for (const auto& image : retailSpritePaintFrameImages(hudSprite, command.frame, command.x, command.y,
+                                                              command.flags, false))
+            retailDriverDraw2DImage(hudAtlas, image,
+                                    command.transformed ? command.transform : RetailSpriteGlobals::identity, ortho,
+                                    frame);
+    }
+}
+
+void ApplicationWorld::drawOverlays(Image& frame)
+{
+    // Application::_Draw 0x2d4fe1, after the scene drawables: beginScene2D (vt+0x28), then the HUD drawables list
+    // (+0x14, draw2d vt+0xc: CHudManager's components in regDrawableComponents 0x323be8 order).
+    paintHud(hud.draw(hudFrame(0), app.spriteGlobals()), frame);
+    // StateMachine::draw2d (vt+0x10): the top states' draw2d.
+    app.stateMachine().draw2d();
+    // ScriptManager::draw 0x33fe71: returns at once while ScriptManager +0x4c (paused) is set.
+    if (!world->host().scriptManagerInstance().isPaused())
+        throw std::logic_error("ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, Mission::draw, skip "
+                               "button, Revive) is not ported.");
+    // endScene2D (vt+0x2c), then MenuManager::draw 0x2e4695: nothing while every widget is hidden (+0xc4) and no
+    // text is visible (+0x194); the Map state (+0x44) draws _drawMap 0x2e6ab1; else RenderFX SetOrientation(0),
+    // SetViewport(0, 0, w, h), Render.
+    auto& manager = menu.menuManager();
+    if (manager.allWidgetsHidden && manager.visibleTextCount == 0) return;
+    if (manager.mapView != 0)
+        throw std::logic_error("MenuManager::draw 0x2e4695: the Map view (_drawMap 0x2e6ab1, Map::draw) is not "
+                               "ported.");
+    frame = menu.draw(frame);
+}
+
+RetailPlayerObject& ApplicationWorld::GSMenuRows::player(const char* callee)
+{
+    const auto& value = w.require(callee).player();
+    if (!value)
+        throw std::logic_error(std::string(callee) + ": PlayerTest::GetPlayer 0x300dc9 is NULL before GS3DStuff::load "
+                                                     "step 9.");
+    return *value;
+}
+
+RetailVehicle* ApplicationWorld::GSMenuRows::playerVehicle()
+{
+    const auto seat = player("PlayerTest::getVehicle 0x301231").getVehicle();
+    if (!seat) return nullptr;
+    return &w.require("PlayerTest::getVehicle 0x301231").npcVehicles().vehicle(*seat);
+}
+
+void ApplicationWorld::GSMenuRows::subPlayerCash(std::int32_t amount)
+{
+    RetailWorldMissionFlowSessionBinding session{
+        [this]() -> RetailWorldSession& { return w.require("PlayerTest::subCash 0x30189d"); }};
+    retailWorldPlayerSubCash(session, amount);
 }
 
 void ApplicationWorld::TextureFiltering::setMaterialFiltering(RetailActorSceneNode& node, bool bilinear, bool trilinear)
@@ -7741,6 +7984,7 @@ void ApplicationWorld::HudControls::bind(const RetailSprite& sprite, TouchScreen
     slide80.emplace(sprite, 100, 101, RetailSlideControl::vertical, screen, events);
     slide84.emplace(sprite, 102, 103, RetailSlideControl::horizontal, screen, events);
     binding.emplace(*stick, *wheel, *slide80, *slide84, driving);
+    drawables.emplace(*stick, *wheel, *slide80, *slide84);
 }
 
 RetailWorldHudControlBinding& ApplicationWorld::HudControls::bound(const char* callee)
@@ -7824,9 +8068,36 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // world session yet, so no StateMachine::draw here runs GSLoading until one calls enterLoading. OG-337:
     // rasterize paints through the driver's 2D quad path (GL_LINEAR under Application::Init's s_global_transform);
     // the frame is presented 1:1 (no second filter).
+    // OG-288 (switch on): with the application's world session the whole Application::_Draw 0x2d4fe1 is composed
+    // and presented every drawn frame: isDrawable, the black clear, ISceneManager update (0x2d5054; not composed,
+    // throws), ISceneManager drawAll (Application +0x68; not
+    // composed, throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised), then
+    // ApplicationWorld::drawOverlays (HUD drawables, StateMachine::draw2d, ScriptManager::draw, MenuManager::draw).
+    std::unique_ptr<ApplicationWorld> applicationWorld;
     const auto drawState = [&] {
         if (!application) {
             machine.draw();
+            return;
+        }
+        if (applicationWorld) {
+            if (!machine.isDrawable()) return;
+            const auto [width, height] = application->screenDimensions();
+            Image frame{uint32_t(width), uint32_t(height),
+                        std::vector<uint32_t>(size_t(uint32_t(width)) * uint32_t(height), 0xff000000u)};
+            // 0x2d5048..0x2d5054: after the clear, the scene manager vt+0xc8 update(-123456.0f, false)
+            // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test.
+            throw std::logic_error("Application::_Draw 0x2d4fe1: ISceneManager::update (scene manager vt+0xc8, "
+                                   "CCustomSceneManager::update 0x2d7179 with -123456.0f, false; 0x2d5054) is not "
+                                   "composed on the application path.");
+            if (application->drawAll())
+                throw std::logic_error("Application::_Draw 0x2d4fe1: ISceneManager::drawAll (scene manager vt+0xc4, "
+                                       "Application +0x68 set) is not composed on the application path (OG-343).");
+            auto& loading = application->loadingScreen();
+            const auto drawn = loading.completedDraws();
+            machine.draw();
+            if (loading.completedDraws() != drawn) loading.rasterize(frame, application->driver().orientation.ortho);
+            applicationWorld->drawOverlays(frame);
+            draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
             return;
         }
         auto& loading = application->loadingScreen();
@@ -7890,7 +8161,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // StateMachine's top state pointer around _Update; the decompiled StateMachine keeps its stack private, so the
     // skip covers only the change the session reports (GSLoading -> GS3DStuff). A GS* menu push / pop on the
     // application StateMachine still draws on its change frame (documented gap until StateMachine exposes the top).
-    std::unique_ptr<ApplicationWorld> applicationWorld;
     double applicationClock = 0;
     const auto updateWorld = [&](double milliseconds) {
         if (!smokeTest) touch->pollGamepad(window);
@@ -10729,8 +10999,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (openingSmokeTest && retailSession) {
                 // OG-284 switch-on smoke: the opening smoke's load start (New Game: the fresh save directory has no
                 // Continue) over the application's RetailWorldSession, then Application::Update frames of 33 ms.
-                // The first stop of _Draw (drawState: GSLoading::draw's presentation) and of _Update (the session's
-                // StateMachine::update) are each recorded; after a draw stop the frames run _Update only, so the
+                // The first stop of _Draw (drawState: OG-288's composed Application::_Draw) and of _Update
+                // (ApplicationWorld::update: the HUD updatables, EventManager, CHudManager, the session's
+                // StateMachine::update, MenuManager::update) are each recorded; after a draw stop the frames run _Update only, so the
                 // load's own stop is recorded too (diagnostic only: production never skips a draw). Any stop
                 // fails the smoke.
                 update(0);

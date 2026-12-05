@@ -10,6 +10,9 @@
 #include <string>
 
 class ResourceFileSystem;
+class RetailAudio;
+class RetailMaterialRenderer;
+class RetailMaterialRendererRegistry;
 struct MenuNavigation;
 struct RetailHudText;
 class RetailMenuHost;
@@ -71,6 +74,18 @@ public:
     // the runtime.
     void bindGameLoaded(const bool& gameLoaded);
     void bindGameLoaded(const bool&& gameLoaded) = delete;
+    // OG-288: the word's owner (the world session's loader) ends before the runtime: unbound, the read throws again.
+    void unbindGameLoaded();
+    // OG-288: MenuManager's SoundManager::playEx (RetailMenuHost::playSound) on the application's SoundManager
+    // while one is bound (the retail-session ApplicationWorld's RetailAudio); nullptr unbinds. Unbound (the main
+    // menu and the default CityRender path) it plays on this runtime's own RetailAudio, which also serves the
+    // volume-page preview: that second output stays until OG-290 makes the SoundManager the application's.
+    void bindSoundManager(RetailAudio* soundManager);
+    // OG-288: the video driver's MaterialRenderer registry (Application::Init's createMaterialRenderers and the
+    // GameSWF render handler, id 27), built once by this runtime's renderer; the retail-session world borrows it
+    // rather than building a second one.
+    RetailMaterialRendererRegistry& materialRenderers();
+    const std::shared_ptr<RetailMaterialRenderer>& gameSwfMaterialRenderer();
     // MenuManager's host (above) also owns the MenuFX state stack and the MenuManager widgets
     // (OG-285a, menu_runtime_fx.h): in game the stack endpoints are MenuFX's; on a main-menu page the
     // pages stand in for the retail main-menu states and those endpoints throw.

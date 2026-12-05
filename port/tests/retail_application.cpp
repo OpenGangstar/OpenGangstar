@@ -254,6 +254,74 @@ void unitChecks() {
     for (const auto &[call, name] : unowned)
         requireThrows(call, {name, "production application"}, name);
 
+    // OG-288: bound (the retail-session ApplicationWorld), every CHudManager / SoundManager / CameraManager /
+    // PlayerTest / Vehicle / AchievementManager row reaches the binding with its arguments; unbound again, they throw.
+    {
+        struct Rows final : RetailApplicationWorldRows {
+            std::vector<std::string> calls;
+            RetailVehicle *vehicle = reinterpret_cast<RetailVehicle *>(std::uintptr_t{0x1000});
+            void note(const std::string &call) { calls.push_back(call); }
+            void hideHud() override { note("hideHud"); }
+            void showHud() override { note("showHud"); }
+            void lockHud() override { note("lockHud"); }
+            void unlockHud() override { note("unlockHud"); }
+            void pauseAllSounds() override { note("pauseAllSounds"); }
+            void resumeAllSounds() override { note("resumeAllSounds"); }
+            void playSound(std::int32_t id, bool loop) override {
+                note("playSound " + std::to_string(id) + (loop ? " loop" : ""));
+            }
+            void setCameraTouchScreenInputs(bool enabled) override {
+                note(std::string("camera ") + (enabled ? "on" : "off"));
+            }
+            void stopPlayer() override { note("stopPlayer"); }
+            RetailVehicle *playerVehicle() override {
+                note("playerVehicle");
+                return vehicle;
+            }
+            std::int32_t playerAmbientSound() override {
+                note("playerAmbientSound");
+                return 42;
+            }
+            void subPlayerCash(std::int32_t amount) override { note("subPlayerCash " + std::to_string(amount)); }
+            void stopVehicle(RetailVehicle &v) override { note(&v == vehicle ? "stopVehicle" : "?"); }
+            void repairVehicle(RetailVehicle &v) override { note(&v == vehicle ? "repairVehicle" : "?"); }
+            void updateCarSounds(RetailVehicle &v) override { note(&v == vehicle ? "updateCarSounds" : "?"); }
+            void immobilizeVehicle(RetailVehicle &v) override { note(&v == vehicle ? "immobilizeVehicle" : "?"); }
+            void mobilizeVehicle(RetailVehicle &v) override { note(&v == vehicle ? "mobilizeVehicle" : "?"); }
+            void recordRepair(std::int32_t amount) override { note("recordRepair " + std::to_string(amount)); }
+        } rows;
+        host.bindWorldRows(&rows);
+        host.hideHud();
+        host.showHud();
+        host.lockHud();
+        host.unlockHud();
+        host.pauseAllSounds();
+        host.resumeAllSounds();
+        host.playSound(214, true);
+        host.setCameraTouchScreenInputs(false);
+        host.stopPlayer();
+        auto *vehicle = host.playerVehicle();
+        require(vehicle == rows.vehicle, "PlayerTest::getVehicle returns the binding's Vehicle");
+        require(host.playerAmbientSound() == 42, "PlayerTest::getAmbientSound returns the binding's id");
+        host.subPlayerCash(300);
+        host.stopVehicle(*vehicle);
+        host.repairVehicle(*vehicle);
+        host.updateCarSounds(*vehicle);
+        host.immobilizeVehicle(*vehicle);
+        host.mobilizeVehicle(*vehicle);
+        host.recordRepair(300);
+        require(rows.calls == std::vector<std::string>{"hideHud", "showHud", "lockHud", "unlockHud", "pauseAllSounds",
+                                                       "resumeAllSounds", "playSound 214 loop", "camera off",
+                                                       "stopPlayer", "playerVehicle", "playerAmbientSound",
+                                                       "subPlayerCash 300", "stopVehicle", "repairVehicle",
+                                                       "updateCarSounds", "immobilizeVehicle", "mobilizeVehicle",
+                                                       "recordRepair 300"},
+                "bindWorldRows: every row reaches the binding in call order");
+        host.bindWorldRows(nullptr);
+        requireThrows([&] { host.showHud(); }, {"CHudManager::show 0x3235b1", "bindWorldRows"},
+                      "unbound again, CHudManager::show throws");
+    }
+
     // StateMachine::getInstance()->popState 0x2d63f9 on Application +0x40.
     std::vector<std::string> below;
     app.stateMachine()._switchState(new Below(below));

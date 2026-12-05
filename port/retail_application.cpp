@@ -26,18 +26,20 @@ RetailSpriteGlobals applicationInitSpriteGlobals() {
                            "application: " + owner + " (port/build/reviews/OG-319/notes.md).");
 }
 
-constexpr const char *noSession = "PlayerTest::GetPlayer 0x300dc9 is the world session's GS3DStuff Player, and "
-                                  "the production application constructs no RetailWorldSession";
-constexpr const char *noVehicle = "the Vehicle is the world session's, and the production application constructs "
-                                  "no RetailWorldSession";
-constexpr const char *noHud = "CHudManager (Application +0x4c, Application::Init 0x2d56ae) is not built by the "
-                              "production application (vulkan.cpp CityRender::hud is the city playback's)";
-constexpr const char *noSound = "SoundManager::getInstance is not an application owner in production (vulkan.cpp "
-                                "CityRender::audio and MenuRuntime's preview RetailAudio are per-screen)";
-constexpr const char *noCamera = "CameraManager::getInstance 0x332539 is the world session's / CityRender's "
-                                 "RetailCameraManager, not an application owner in production";
-constexpr const char *noAchievements = "AchievementManager::s_achievementManager is vulkan.cpp CityRender's, not an "
-                                       "application owner in production";
+// OG-288: these owners exist on the retail-session path (vulkan.cpp ApplicationWorld binds them with bindWorldRows);
+// the default path's CityRender holds its own copies until OG-290.
+constexpr const char *noSession = "PlayerTest::GetPlayer 0x300dc9 is the world session's GS3DStuff Player, and no "
+                                  "RetailWorldSession is bound (RetailApplicationGSMenus::bindWorldRows)";
+constexpr const char *noVehicle = "the Vehicle is the world session's, and no RetailWorldSession is bound "
+                                  "(RetailApplicationGSMenus::bindWorldRows)";
+constexpr const char *noHud = "CHudManager (Application +0x4c, Application::Init 0x2d56ae) is vulkan.cpp "
+                              "ApplicationWorld's, and none is bound (RetailApplicationGSMenus::bindWorldRows)";
+constexpr const char *noSound = "SoundManager::getInstance is vulkan.cpp ApplicationWorld's RetailAudio, and none is "
+                                "bound (RetailApplicationGSMenus::bindWorldRows)";
+constexpr const char *noCamera = "CameraManager::getInstance 0x332539 is vulkan.cpp ApplicationWorld's "
+                                 "RetailCameraManager, and none is bound (RetailApplicationGSMenus::bindWorldRows)";
+constexpr const char *noAchievements = "AchievementManager::s_achievementManager is the world session's, and none is "
+                                       "bound (RetailApplicationGSMenus::bindWorldRows)";
 constexpr const char *noDriver2D = "the Vulkan renderer has no IVideoDriver draw2DRectangle (vt+0xc8) path for "
                                    "application states";
 
@@ -96,6 +98,13 @@ RetailWorldScriptManagerInstance &RetailApplication::scriptManagerInstance(const
 }
 
 // ---------------------------------------------------------------- RetailApplicationGSMenus
+// OG-288: the rows whose owners the switch-on ApplicationWorld holds (bindWorldRows); unbound, the callee throws.
+RetailApplicationWorldRows &RetailApplicationGSMenus::rows(const char *callee, const char *owner) {
+    if (!worldRows)
+        unowned(callee, owner);
+    return *worldRows;
+}
+
 RetailGSMenuStatics &RetailApplicationGSMenus::statics() { return app.menuStatics(); }
 
 // Application +0x2c TouchScreenBase::clear 0x34c399.
@@ -109,10 +118,18 @@ void RetailApplicationGSMenus::resumeScripts() {
     app.scriptManagerInstance("ScriptManager::resume 0x33cffd").resume();
 }
 
-void RetailApplicationGSMenus::hideHud() { unowned("CHudManager::hide 0x323d69", noHud); }
-void RetailApplicationGSMenus::showHud() { unowned("CHudManager::show 0x3235b1", noHud); }
-void RetailApplicationGSMenus::lockHud() { unowned("CHudManager::lock 0x3235e5", noHud); }
-void RetailApplicationGSMenus::unlockHud() { unowned("CHudManager::unlock 0x3235ed", noHud); }
+void RetailApplicationGSMenus::hideHud() {
+    rows("CHudManager::hide 0x323d69", noHud).hideHud();
+}
+void RetailApplicationGSMenus::showHud() {
+    rows("CHudManager::show 0x3235b1", noHud).showHud();
+}
+void RetailApplicationGSMenus::lockHud() {
+    rows("CHudManager::lock 0x3235e5", noHud).lockHud();
+}
+void RetailApplicationGSMenus::unlockHud() {
+    rows("CHudManager::unlock 0x3235ed", noHud).unlockHud();
+}
 
 // MenuManager::getDepth 0x2e465d: MenuFX +0xe4.
 std::int32_t RetailApplicationGSMenus::menuDepth() { return app.menuManager("MenuManager::getDepth 0x2e465d").getDepth(); }
@@ -148,30 +165,48 @@ void RetailApplicationGSMenus::setConfirmPaymentPrice(RetailMenuState *, std::in
 }
 bool RetailApplicationGSMenus::confirmed(RetailMenuState *confirm) { return retailMenuConfirmConfirmed(confirm); }
 
-void RetailApplicationGSMenus::pauseAllSounds() { unowned("SoundManager::pauseAllSounds 0x353349", noSound); }
-void RetailApplicationGSMenus::resumeAllSounds() { unowned("SoundManager::resumeAllSounds 0x352dc9", noSound); }
-void RetailApplicationGSMenus::playSound(std::int32_t, bool) { unowned("SoundManager::playEx 0x352b69", noSound); }
-void RetailApplicationGSMenus::setCameraTouchScreenInputs(bool) {
-    unowned("CameraManager::setTouchScreenInputs 0x331de5", noCamera);
+void RetailApplicationGSMenus::pauseAllSounds() {
+    rows("SoundManager::pauseAllSounds 0x353349", noSound).pauseAllSounds();
+}
+void RetailApplicationGSMenus::resumeAllSounds() {
+    rows("SoundManager::resumeAllSounds 0x352dc9", noSound).resumeAllSounds();
+}
+void RetailApplicationGSMenus::playSound(std::int32_t id, bool loop) {
+    rows("SoundManager::playEx 0x352b69", noSound).playSound(id, loop);
+}
+void RetailApplicationGSMenus::setCameraTouchScreenInputs(bool enabled) {
+    rows("CameraManager::setTouchScreenInputs 0x331de5", noCamera).setCameraTouchScreenInputs(enabled);
 }
 
-void RetailApplicationGSMenus::stopPlayer() { unowned("PlayerTest::Stop 0x301a3d", noSession); }
-RetailVehicle *RetailApplicationGSMenus::playerVehicle() { unowned("PlayerTest::getVehicle 0x301231", noSession); }
+void RetailApplicationGSMenus::stopPlayer() {
+    rows("PlayerTest::Stop 0x301a3d", noSession).stopPlayer();
+}
+RetailVehicle *RetailApplicationGSMenus::playerVehicle() {
+    return rows("PlayerTest::getVehicle 0x301231", noSession).playerVehicle();
+}
 std::int32_t RetailApplicationGSMenus::playerAmbientSound() {
-    unowned("PlayerTest::getAmbientSound 0x300e0d", noSession);
+    return rows("PlayerTest::getAmbientSound 0x300e0d", noSession).playerAmbientSound();
 }
-void RetailApplicationGSMenus::subPlayerCash(std::int32_t) { unowned("PlayerTest::subCash 0x30189d", noSession); }
-void RetailApplicationGSMenus::stopVehicle(RetailVehicle &) { unowned("Vehicle::Stop 0x309ead", noVehicle); }
-void RetailApplicationGSMenus::repairVehicle(RetailVehicle &) { unowned("Vehicle::repair 0x30b9a5", noVehicle); }
-void RetailApplicationGSMenus::updateCarSounds(RetailVehicle &) {
-    unowned("Vehicle::UpdateCarSounds 0x30822d", noVehicle);
+void RetailApplicationGSMenus::subPlayerCash(std::int32_t amount) {
+    rows("PlayerTest::subCash 0x30189d", noSession).subPlayerCash(amount);
 }
-void RetailApplicationGSMenus::immobilizeVehicle(RetailVehicle &) {
-    unowned("Vehicle::immobilize 0x30a231", noVehicle);
+void RetailApplicationGSMenus::stopVehicle(RetailVehicle &vehicle) {
+    rows("Vehicle::Stop 0x309ead", noVehicle).stopVehicle(vehicle);
 }
-void RetailApplicationGSMenus::mobilizeVehicle(RetailVehicle &) { unowned("Vehicle::mobilize 0x30a3e5", noVehicle); }
-void RetailApplicationGSMenus::recordRepair(std::int32_t) {
-    unowned("AchievementManager::recordRepair 0x345ac5", noAchievements);
+void RetailApplicationGSMenus::repairVehicle(RetailVehicle &vehicle) {
+    rows("Vehicle::repair 0x30b9a5", noVehicle).repairVehicle(vehicle);
+}
+void RetailApplicationGSMenus::updateCarSounds(RetailVehicle &vehicle) {
+    rows("Vehicle::UpdateCarSounds 0x30822d", noVehicle).updateCarSounds(vehicle);
+}
+void RetailApplicationGSMenus::immobilizeVehicle(RetailVehicle &vehicle) {
+    rows("Vehicle::immobilize 0x30a231", noVehicle).immobilizeVehicle(vehicle);
+}
+void RetailApplicationGSMenus::mobilizeVehicle(RetailVehicle &vehicle) {
+    rows("Vehicle::mobilize 0x30a3e5", noVehicle).mobilizeVehicle(vehicle);
+}
+void RetailApplicationGSMenus::recordRepair(std::int32_t amount) {
+    rows("AchievementManager::recordRepair 0x345ac5", noAchievements).recordRepair(amount);
 }
 
 // Application::GetScreenDimensions 0x2d483d.

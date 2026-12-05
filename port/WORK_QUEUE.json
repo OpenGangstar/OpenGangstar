@@ -8722,8 +8722,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
-      "notes": " Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-337): ApplicationWorld update order HUD->EventManager->CHudManager 0x324399->StateMachine->RetailMenuManager; _Draw composed with strict stops; switch-on _Draw now stops at ScriptManager::draw 0x33fe71. Material registry consolidated via MenuRuntime::materialRenderers(). Patch port/build/reviews/OG-288/OG-288.patch. Review ACCEPT-WITH-FIXES: _Draw now throws at CCustomSceneManager::update 0x2d7179 (-123456.0f,false) layer 0x2d5054 (vulkan.cpp:7888); RetroEffect NULL widget 29 throws. Final port/build/reviews/OG-288/review/OG-288-final.patch on f3e38ff. Switch-on _Draw stop is now the 0x2d5054 layer. Land after BATCH38."
+      "status": "DONE",
+      "notes": " Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-337): ApplicationWorld update order HUD->EventManager->CHudManager 0x324399->StateMachine->RetailMenuManager; _Draw composed with strict stops; switch-on _Draw now stops at ScriptManager::draw 0x33fe71. Material registry consolidated via MenuRuntime::materialRenderers(). Patch port/build/reviews/OG-288/OG-288.patch. Review ACCEPT-WITH-FIXES: _Draw now throws at CCustomSceneManager::update 0x2d7179 (-123456.0f,false) layer 0x2d5054 (vulkan.cpp:7888); RetroEffect NULL widget 29 throws. Final port/build/reviews/OG-288/review/OG-288-final.patch on f3e38ff. Switch-on _Draw stop is now the 0x2d5054 layer. Land after BATCH38. Landed BATCH39."
     },
     {
       "id": "OG-289",

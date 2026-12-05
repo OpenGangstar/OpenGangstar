@@ -343,10 +343,9 @@ session and the application (`bindScriptManager`). MenuRuntime gets `bindManager
 Load start: `ApplicationWorld`, `MenuRuntime::enterGame`, `enterLoading()` (switchState<GSLoading> 0x2e7479).
 Construction also seeds the lrand48 stream as Init 0x2d56ea does (`srand48` of the real-time clock).
 Per frame (`updateWorld`): Application::_Update 0x2d4a00 with the int milliseconds (fraction carried), i.e.
-the IUpdatables Init registered (EventManager::update 0x3549e1; CHudManager::update 0x324399 is a documented gap until
-`RetailHud::bindInput` is bound, OG-288; later IUpdatables such as SoundManager are not composed), then
-`RetailWorldSession::update`, then MenuManager::update (`MenuRuntime::advance`); then `drawState` (Application::_Draw's
-StateMachine::draw, OG-284b) unless the top state changed. Application::Update 0x2d5168 compares the top state pointer;
+the IUpdatables Init registered (OG-288: CHudManager's components, EventManager::update 0x3549e1, CHudManager::update
+0x324399; later IUpdatables such as SoundManager are not composed), then `RetailWorldSession::update`, then
+MenuManager::update 0x2e4e7d; then `drawState` (OG-288: the composed Application::_Draw) unless the top state changed. Application::Update 0x2d5168 compares the top state pointer;
 the decompiled StateMachine keeps its stack private, so only the session's GSLoading -> GS3DStuff switch skips the
 draw (a GS* menu push / pop still draws on its change frame: documented gap). Shutdown: the session is destroyed
 (popping its states, while the application's ScriptManager binding is still bound for the GS* menu dtors), then the
@@ -358,3 +357,52 @@ Switch-on opening smoke (`--opening-smoke-test --retail-session`, fresh save dir
   -0.375) translation is not rasterised (GL_LINEAR draw2DImage 0x2c5a91; OG-337).
 * `_Update`, update 35 (the first GS3DStuff::update; the smoke runs _Update only after the draw stop):
   `ScriptManager::setState 0x33f1ed` has no native owner (OG-327).
+
+## OG-288: the application HUD and menu routing (switch on)
+
+Application::_Update 0x2d4a01 runs the IUpdatables in registration order: InitWin32's TouchScreenWin32 /
+AccelerometerWin32 (not composed: `Win32TouchInput` is polled by the caller), then the CHudManager components
+(regUpdatableComponents 0x32399c, called from the CHudManager ctor 0x3253c4 inside Init: `RetailHud::update` over
+`ApplicationWorld::hudFrame`, its MenuManager::setText calls applied with `MenuRuntime::setText`), the EventManager
+(0x2d56c0), CHudManager (0x2d56c8: `RetailWorldHud::update`, CHudManager::update 0x324399), and later the SoundManager
+(startSoundThread from GS3DStuff::load 0x2deb18; not composed, OG-290). Then stateMachine->update, then
+MenuManager::update 0x2e4e7d (`RetailMenuManager::update`). Correction: MenuManager::update's only caller is _Update
+0x2d4a42; GS3DStuff::update 0x2e078d does not call it. `RetailHud::bindInput` (`RetailWorldHudInput`) and the Reward
+were already bound by the session ctor.
+
+`hudFrame` reads the original's owners each frame: PlayerTest::GetPlayer (the session's Player, NULL before load step 9),
+Character getHealth / getMaxHealth (vt+0x50 / +0x4c), contextArmor[context], +0x1a4 cash, CarBar's flags240 & 0x400 and
+getVehicle with Vehicle::getHealth 0x307b69 / getMaxHealth 0x307b61 (the Vehicle's tuning), `RetailWorldHud::ammoWeapon`,
+ScriptManager::isInCinematic, WantedLevelManager +8 / +72, and MiniMap's followed object
+(`RetailWorldSession::minimapFollowed`, NULL until set), the CameraManager look-at / position and the tracked
+LevelObjects (id = the object, `retailMinimapObjectId`; category = getSpawnType, Item +88 / unlocked).
+
+Application::_Draw 0x2d4fe1 (verified) is composed in `drawState`: `StateMachine::isDrawable`, the black clear, the
+scene manager's update(-123456.0f, false) (vt+0xc8 at 0x2d5054, CCustomSceneManager::update 0x2d7179; unconditional;
+throws: not composed), the scene manager's drawAll when Application +0x68 is set (throws: not composed, OG-343), the scene drawables (the
+StateMachine IDrawable registered by Init: `StateMachine::draw`; GSLoading's list is rasterised), beginScene2D, the HUD
+drawables (`RetailHud::draw(frame, spriteGlobals)`; PaintFrame through `retailSpritePaintFrameImages` and
+`retailDriverDraw2DImage` over `./huds.bmp`; tinted / clipped / Map / rectangle paints throw; the RetroEffect +132
+external runs RetroEffect::draw2d 0x32abe8's hidden path, MenuManager +0x1a4 widget 29 Hide(true) when visible (a NULL
+widget 29, count +0x1a8 at most 29, throws: the original reads NULL +0x10), and its visible path throws), `StateMachine::draw2d`, ScriptManager::draw 0x33fe71 (returns while +0x4c paused, else throws),
+endScene2D, MenuManager::draw 0x2e4695 (nothing while +0xc4 all hidden and +0x194 no text; the Map view +0x44 throws;
+else `MenuRuntime::draw` over the frame), present.
+
+`ApplicationWorld` also binds `RetailHud::bindControls` (`RetailControlHudDrawables` over the four controls; the binding
+outlives the world, as unbinding throws while an IHud is visible), `MenuRuntime::bindSoundManager(&audio)` (MenuManager's
+playEx on the application SoundManager), `MenuRuntime::bindGameLoaded(loader().gameLoadedWord())` and
+`RetailApplicationGSMenus::bindWorldRows` (the HUD / Sound / Camera / Player / Vehicle / Achievement rows); the dtor
+unbinds the last three before the session dies. The MaterialRenderer registry is MenuRuntime's renderer's
+(`MenuRuntime::materialRenderers`, one registry; id 27 built once).
+
+Switch-on opening smoke after OG-288 (with OG-337): `_Update` runs 400 updates without a stop (GS3DStuff at update 34;
+the HUD updatables run in every GS3DStuff frame). `_Draw` stops at update 1 (GSLoading) right after the clear, at
+the scene manager update 0x2d5054 (`Application::_Draw 0x2d4fe1: ISceneManager::update ... is not composed on the
+application path.`; GSLoading draws completed 0). Behind it, with that layer composed, the next stop is after the HUD
+layer and StateMachine::draw2d: `ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, Mission::draw, skip
+button, Revive) is not ported.` (the ScriptManager is not paused during the load). _Update's tail after
+MenuManager::update (0x2d4a46..0x2d4a62: getVideoDriver, getSceneManager, then scene manager vt+0x120
+CSceneManager::getParameters with the result unused) has no effect and is not composed.
+
+CityRender keeps its own HUD fields and `updateCityHud` / `selectCityCaptions` / `syncCityMenuTexts`: the default
+(switch-off) path still uses them, so none is retired until OG-290 removes the switch.

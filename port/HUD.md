@@ -499,6 +499,16 @@ approximation whose comparison is not exact:
   still raster captions (`rasterCaption`). The original BlockingTutorial, GSFailure and shop
   widgets are not ported. Their texts are StringManager output (TEXT.md).
 
+OG-288 (switch on, `--retail-session`): `ApplicationWorld` runs the CHudManager components (`RetailHud::update` over
+`hudFrame`, the session's Player / Vehicle / WantedLevelManager / MiniMap followed object / CameraManager), then
+EventManager, then CHudManager::update 0x324399 (`RetailWorldHud::update`) in Application::_Update's IUpdatable order,
+and draws `RetailHud::draw(frame, spriteGlobals)` in Application::_Draw's HUD drawables layer through
+`retailSpritePaintFrameImages` / `retailDriverDraw2DImage` over `./huds.bmp`. `RetailHud::bindControls` is bound to
+the four controls (`RetailControlHudDrawables`), so the only `external` slot left is RetroEffect (+132), whose hidden
+path (MenuManager widget 29 Hide(true)) runs and whose visible path throws. Tinted, clipped, Map and rectangle draws
+throw on this path. CityRender's HUD above is unchanged (the switch-off path); STATE_MACHINE.md "OG-288" has the
+layer order.
+
 ## Limitations
 
 - **Only slots 2, 9 and 11 reach MenuManager.** The failure slots 4-6 and the skip button slot 3

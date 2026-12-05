@@ -159,6 +159,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailAudioPreferences preferences;
     ResourceFileSystem& assets;
     RetailAudio preview;
+    RetailAudio* soundManager = nullptr;  // OG-288 bindSoundManager: the application's SoundManager
     std::optional<size_t> slider;
     std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
     bool volumeChanged = false;
@@ -316,17 +317,20 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailMenuFX& menuFXStack() override { return stack("menuFXStack", "MenuManager +0xbc MenuFX"); }
     // SoundManager::playEx 0x352b69 (id, NULL, false, 1.0f, 0, true, 1.0f, NULL) inside the
     // SoundManager +0x8c bracket (0x2e5198 / 0x2e51b0, push 0x2e652c / 0x2e654a, pop 0x2e63e6 / 0x2e63fe).
+    // OG-288: the application's SoundManager while one is bound (MenuRuntime::bindSoundManager), else this
+    // runtime's own RetailAudio.
     void playSound(int32_t id) override
     {
         if (id < 0) throw std::out_of_range("RetailMenuHost::playSound: negative retail sound id.");
-        preview.setUnknown140(true);
+        auto& sound = soundManager ? *soundManager : preview;
+        sound.setUnknown140(true);
         try {
-            preview.play(static_cast<unsigned>(id), false, 1.0f, 1.0f);
+            sound.play(static_cast<unsigned>(id), false, 1.0f, 1.0f);
         } catch (...) {
-            preview.setUnknown140(false);
+            sound.setUnknown140(false);
             throw;
         }
-        preview.setUnknown140(false);
+        sound.setUnknown140(false);
     }
     void pushState(const char* name) override
     {
@@ -986,6 +990,26 @@ void MenuRuntime::bindManagerOwners(TouchScreenBase& touchScreen, const StateMac
 void MenuRuntime::bindGameLoaded(const bool& gameLoaded)
 {
     runtime->gameLoadedWord = &gameLoaded;
+}
+
+void MenuRuntime::unbindGameLoaded()
+{
+    runtime->gameLoadedWord = nullptr;
+}
+
+void MenuRuntime::bindSoundManager(RetailAudio* soundManager)
+{
+    runtime->soundManager = soundManager;
+}
+
+RetailMaterialRendererRegistry& MenuRuntime::materialRenderers()
+{
+    return runtime->renderer.materialRenderers();
+}
+
+const std::shared_ptr<RetailMaterialRenderer>& MenuRuntime::gameSwfMaterialRenderer()
+{
+    return runtime->renderer.gameSwfMaterialRenderer();
 }
 
 RetailMenuHost& MenuRuntime::menuHost()

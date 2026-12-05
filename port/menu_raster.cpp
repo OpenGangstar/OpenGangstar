@@ -357,6 +357,16 @@ Image MenuRaster::draw(gameswf::root& movie, const Image& background)
     return std::move(renderer->frame);
 }
 
+RetailMaterialRendererRegistry& MenuRaster::materialRenderers()
+{
+    return renderer->registry;
+}
+
+const std::shared_ptr<RetailMaterialRenderer>& MenuRaster::gameSwfMaterialRenderer() const
+{
+    return renderer->gameSwfRenderer;
+}
+
 Image MenuRaster::drawOverlay(gameswf::root& movie, uint32_t width, uint32_t height)
 {
     renderer->frame = Image{width, height, std::vector<uint32_t>(size_t(width) * height)};
