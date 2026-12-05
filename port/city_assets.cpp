@@ -1594,12 +1594,19 @@ CityAnimationClip readClipIndexed(const CityScene& library, const CityScene* mod
         const auto count = samples.count, times = samples.times, values = samples.values;
 
         CityAnimationChannel track{nodeIndex, property, {}, target};
+        // OG-376: the original never validates the key order (CAnimationTrack::applyValue 0x28da89 searches
+        // the whole raw array; see keyIndex in retail_animation.cpp). Equal times are kept and evaluate as
+        // there. This clipped copy is the port's own (the keys inside [begin, end], rebased, cut at the
+        // first key past end), which cannot stand for a decreasing array, so a decreasing source time
+        // anywhere in the array stays an explicit stop; the whole-array library track
+        // (readCityAnimationLibrary) accepts it.
+        for (uint32_t k = 1; k < count; ++k)
+            if (signedBresWord(bres, times + k * 4) < signedBresWord(bres, times + (k - 1) * 4)) bres.fail();
         for (uint32_t k = 0; k < count; ++k) {
             const auto ms = signedBresWord(bres, times + k * 4);
             if (ms < begin) continue;
             if (ms > end) break;
             CityAnimationKey key{static_cast<uint32_t>(int64_t(ms) - begin), {}};
-            if (!track.keys.empty() && key.timeMs <= track.keys.back().timeMs) bres.fail();
             for (uint32_t c = 0; c < components; ++c)
                 key.value[c] = bres.scalar(values + (k * components + c) * 4);
             track.keys.push_back(key);
@@ -2099,9 +2106,10 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
         track.keys.reserve(samples.count);
         for (uint32_t keyIndex = 0; keyIndex < samples.count; ++keyIndex) {
             CityAnimationLibraryKey key{signedBresWord(bres, samples.times + keyIndex * 4), {}};
-            // Original binary search permits equal adjacent times. Preserve all
-            // keys and their order; decreasing input is outside its domain.
-            if (!track.keys.empty() && key.timeMs < track.keys.back().timeMs) bres.fail();
+            // Preserve all keys and their order. OG-376: the original never validates the order:
+            // CAnimationTrack::applyValue 0x28da89 / 0x28d89d run their own search over the raw array
+            // (keyIndex in retail_animation.cpp) and addAnimationTrack 0x2af67d reads key[0] and
+            // key[count - 1], so equal and decreasing times load and evaluate as they do there.
             for (uint32_t c = 0; c < channel.components; ++c)
                 key.value[c] = bres.scalar(samples.values + (keyIndex * channel.components + c) * 4);
             track.keys.push_back(key);
@@ -2150,8 +2158,9 @@ CityColorAnimationTrack readColorAnimationTrack(const BresReader& bres, uint32_t
     CityColorAnimationTrack track{index, bres.string(bres.word(animation)), bres.string(bres.word(channel + 4)), property,
                                   samples.selector, bres.word(base), relocated, {}};
     for (uint32_t k = 0; k < samples.count; ++k) {
+        // OG-376: no order validation, as in the original: CAnimationTrack::applyValue 0x28dc6d / 0x28da89
+        // search the raw int32 key array (sampleRetailColorTrack runs the same loop and clamps).
         CityColorAnimationKey key{signedBresWord(bres, samples.times + k * 4), {}};
-        if (!track.keys.empty() && key.timeMs < track.keys.back().timeMs) bres.fail();
         for (uint32_t c = 0; c < bytesPerKey; ++c) key.value[c] = bres.byte(samples.values + k * bytesPerKey + c);
         track.keys.push_back(key);
     }

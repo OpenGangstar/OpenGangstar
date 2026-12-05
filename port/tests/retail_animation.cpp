@@ -175,11 +175,17 @@ void verifySamplesAndTransform()
     const auto exactValue = sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear);
     require(exactValue[0] == 3 && std::signbit(exactValue[1]) && exactValue[2] == -4,
             "Exact key sampling used lerp at weight zero/one instead of the original raw key copy.");
+    // OG-376: the original never validates the order; equal times sample through its search (the later
+    // key, exact), and only a decreasing time stays a clipped-channel stop.
     exact.keys.insert(exact.keys.begin()+2,exact.keys[1]);
-    bool duplicateRejected = false;
+    exact.keys[2].value = {5,6,7,0};
+    near(sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear),{5,6,7},
+         "Equal root key times did not select the later key as the original search does.");
+    exact.keys[2].timeMs = 5;
+    bool decreasingRejected = false;
     try { sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear); }
-    catch (const std::runtime_error&) { duplicateRejected = true; }
-    require(duplicateRejected,"Duplicate root keys escaped the native decoder's documented strict-key domain.");
+    catch (const std::runtime_error&) { decreasingRejected = true; }
+    require(decreasingRejected,"A decreasing root key escaped the clipped channel's documented nondecreasing domain.");
     auto clock = running();
     auto step = advanceRetailAnimation(clock,0,&root,identity,true);
     near(step.scaledDisplacement,{0.01f,0.02f,0.03f},"First root sample did not subtract the constructor's zero cache.");

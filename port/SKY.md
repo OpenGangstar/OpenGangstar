@@ -205,9 +205,17 @@ Synthetic SAnimation records cover:
 | --- | --- | --- | --- |
 | retailColor | 138,330 | 7 tracks; 7,685 times (every ms from first-40 to last+40, plus the int32 extremes); 2 materials | equal |
 | syntheticColor | 95,832 | 20 tracks, 2 materials | equal |
+| unsortedColor (OG-376) | 270,000 | 60 tracks (properties 21 to 25, selector 1 and 0) over unsorted, equal and wrapping key arrays; 225 times (-60..160 ms and the int32 extremes); 2 materials, plus the key `applyValue(int, void*, int&, bool)` 0x28da89 stores and its color | equal |
 
 A negative control with 2 flipped words reported exactly 2. Digests:
 `tests/retail_material_animation_fixtures.inc`.
+
+OG-376: the original never validates the key order. Its search (0x28dc88..0x28dcac, the same loop in
+0x28da89 and the weighted 0x28d89d) starts at lo = 1 and never compares key 0, and its two clamps turn
+the +-inf amount of an equal-time bracket into 0 or 1. The native search and clamps
+(`retail_animation.cpp` keyIndex / bracketKeys) are that loop. The unsortedColor corpus comes from
+`port/build/reviews/OG-376/og376_color.py`, which is og132_color.py plus that section. A one-word
+negative control reported exactly 1.
 
 ## Production use
 

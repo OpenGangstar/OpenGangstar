@@ -9319,10 +9319,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailAnimationPoseEvaluator::evaluate@68",
+   "id": "RetailAnimationPoseEvaluator::evaluate@71",
    "interface": "RetailAnimationPoseEvaluator",
    "method": "evaluate",
-   "header": "retail_animation.h:68",
+   "header": "retail_animation.h:71",
    "signature": "std::array<float, 3> evaluate(int32_t relativeMs, int32_t absoluteMs)",
    "role": "seam",
    "open": false,
@@ -9384,7 +9384,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3652 record",
+      "city_assets.cpp:3661 record",
       "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_mission.cpp:215 t",
@@ -12725,7 +12725,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3055 retailVehicleEnterAnimIsLow",
+      "city_assets.cpp:3064 retailVehicleEnterAnimIsLow",
       "city_assets.h:1255 CityBresTexture::loadCitySpawnCars",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:11 retailVehicleIsLow",
@@ -23832,7 +23832,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3055 retailVehicleEnterAnimIsLow",
+      "city_assets.cpp:3064 retailVehicleEnterAnimIsLow",
       "city_assets.h:1255 CityBresTexture::loadCitySpawnCars",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:11 retailVehicleIsLow",
@@ -30038,8 +30038,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3007 bindCityVehicleRecord",
-      "city_assets.cpp:3082 readCityVehicleDefinition",
+      "city_assets.cpp:3016 bindCityVehicleRecord",
+      "city_assets.cpp:3091 readCityVehicleDefinition",
       "city_assets.h:386 CityMetatypeCatalog::readCityVehicleDefinition",
       "city_assets.h:1251 CityBresTexture::?",
       "retail_game_object_manager.h:24 RetailVehicleRecord::?",
@@ -30564,7 +30564,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3790 signedInteger",
+      "city_assets.cpp:3799 signedInteger",
       "city_assets.h:649 CityCinematicPlacement::?",
       "city_assets.h:654 CityCinematicPlacement::cityTransformationTriangle",
       "city_view.cpp:2652 ?",
@@ -35164,7 +35164,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3652 record",
+      "city_assets.cpp:3661 record",
       "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_mission.cpp:215 t",
@@ -37267,7 +37267,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3652 record",
+      "city_assets.cpp:3661 record",
       "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_mission.cpp:215 t",
@@ -64209,7 +64209,7 @@
      "source": "above",
      "native_citations": [
       "retail_actor_animation_host.h:32 RetailActorAnimationGlobals::?",
-      "retail_animation.cpp:305 retailAnimationCanBeInterrupted",
+      "retail_animation.cpp:337 retailAnimationCanBeInterrupted",
       "retail_character.cpp:207 RetailCharacter::setAnimationByName",
       "retail_character.h:171 RetailCharacter::setAnimationByName",
       "retail_player_object.cpp:397 note",
@@ -76949,9 +76949,10 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-191"
+    "OG-381",
+    "OG-382"
    ],
-   "gate_owner_rule": "cluster task (DONE)"
+   "gate_owner_rule": "file"
   },
   {
    "id": "RetailSceneActiveCamera::onRegisterSceneNode@69",
@@ -77155,9 +77156,10 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-191"
+    "OG-381",
+    "OG-382"
    ],
-   "gate_owner_rule": "cluster task (DONE)"
+   "gate_owner_rule": "file"
   },
   {
    "id": "RetailSceneDrawAllHost::setOption@80",
@@ -77219,9 +77221,10 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-191"
+    "OG-381",
+    "OG-382"
    ],
-   "gate_owner_rule": "cluster task (DONE)"
+   "gate_owner_rule": "file"
   },
   {
    "id": "RetailSceneDrawAllHost::drawStencilShadow@82",
@@ -77279,9 +77282,10 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-191"
+    "OG-381",
+    "OG-382"
    ],
-   "gate_owner_rule": "cluster task (DONE)"
+   "gate_owner_rule": "file"
   },
   {
    "id": "RetailSceneDrawAllHost::registerSceneNodes@86",
@@ -77386,9 +77390,10 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-191"
+    "OG-381",
+    "OG-382"
    ],
-   "gate_owner_rule": "cluster task (DONE)"
+   "gate_owner_rule": "file"
   },
   {
    "id": "RetailSceneUpdateHost::virtualTime@95",
@@ -79787,7 +79792,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3652 record",
+      "city_assets.cpp:3661 record",
       "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_application.cpp:214 rows",
@@ -90091,7 +90096,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:5645 std::runtime_error",
+      "city_assets.cpp:5654 std::runtime_error",
       "city_assets.h:645 CityCinematicPlacement::?",
       "retail_player.cpp:388 stopDriving",
       "retail_player.h:244 Owned::moveIntoVehicle",
@@ -92351,9 +92356,10 @@
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-191"
+    "OG-381",
+    "OG-382"
    ],
-   "gate_owner_rule": "cluster task (DONE)"
+   "gate_owner_rule": "file"
   },
   {
    "id": "RetailSessionBoundary::createBulletImpacts@141",
@@ -95853,7 +95859,7 @@
      "source": "above",
      "native_citations": [
       "retail_actor_animation_host.h:32 RetailActorAnimationGlobals::?",
-      "retail_animation.cpp:305 retailAnimationCanBeInterrupted",
+      "retail_animation.cpp:337 retailAnimationCanBeInterrupted",
       "retail_character.cpp:207 RetailCharacter::setAnimationByName",
       "retail_character.h:171 RetailCharacter::setAnimationByName",
       "retail_player_object.cpp:397 note",
@@ -134822,7 +134828,7 @@
      "source": "above",
      "native_citations": [
       "retail_actor_animation_host.h:32 RetailActorAnimationGlobals::?",
-      "retail_animation.cpp:305 retailAnimationCanBeInterrupted",
+      "retail_animation.cpp:337 retailAnimationCanBeInterrupted",
       "retail_character.cpp:207 RetailCharacter::setAnimationByName",
       "retail_character.h:171 RetailCharacter::setAnimationByName",
       "retail_player_object.cpp:397 note",

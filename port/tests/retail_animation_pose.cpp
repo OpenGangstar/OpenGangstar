@@ -157,8 +157,15 @@ void typedCases(bool dump) {
     empty.keys.clear();
     rejects([&] { sampleRetailAnimationChannel(empty, 0); }, "Reject empty channel");
     auto invalid = channel;
+    // OG-376: equal times sample as the original search does (0x28da89: key[0] is never compared, an
+    // equal-time bracket's +-inf amount is clamped); a decreasing time stays a clipped-channel stop.
     invalid.keys[1].timeMs = 10;
-    rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject duplicate key times");
+    require(sampleRetailAnimationChannel(invalid, 10) == invalid.keys[1].value,
+            "Equal key times: the search ends on the later key, applied alone");
+    require(sampleRetailAnimationChannel(invalid, 5)[3] == 1,
+            "Equal key times: bracket key 0 / key 1 is -5 / 0 = -inf, clamped to 0 (slerp weight 0, normalized)");
+    invalid.keys[1].timeMs = 5;
+    rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject a decreasing clipped-channel key time");
     invalid = channel;
     invalid.keys[0].value[2] = std::numeric_limits<float>::quiet_NaN();
     rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject nonfinite source quaternion key");

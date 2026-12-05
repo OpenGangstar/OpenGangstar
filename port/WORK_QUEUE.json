@@ -9806,7 +9806,7 @@
     {
       "id": "OG-369",
       "title": "Store SViewFrustum at native camera OnRegisterSceneNode in RetailSceneManager::drawAll; viewFrustum/visibilityBox read the stored value (original lags one draw)",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-363 review. Observable when camera changes after last draw (CameraManager::updateUpVector, FPSCamera setFOV, no draw yet). See world_session.h deviation doc. After OG-366 (camera OnRegister currently strict). OG-373: production never reaches camera OnRegisterSceneNode (drawAll strict); stays documented until drawAll composed. Folded into OG-377 worker."
     },
     {
@@ -9824,7 +9824,7 @@
     {
       "id": "OG-372",
       "title": "Destroying a never-loaded RetailWorldSession aborts in EventManager::detach (writes past pendingDetaches[200]); tests leak sessions to avoid it",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-367. Production always loads before destroy. Find the original teardown semantics; fix ordering/bounds faithfully; stop leaking sessions in tests/world_session.cpp. OG-367 review: deleting a never-loaded session in Release terminates with \"RetailWorldAi reached before the session exists\" (not only pendingDetaches overflow); record both failure modes; tests/world_session.cpp:1635 comment wrong."
     },
     {
@@ -9848,20 +9848,88 @@
     {
       "id": "OG-376",
       "title": "Colour animation track path (city_assets.cpp ~2154, retail_animation.cpp ~207) stops on decreasing key times; original CAnimationTrack does not validate - align with OG-374 particle treatment",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-374 review."
     },
     {
       "id": "OG-377",
       "title": "ISceneManager::drawAll on the retail session (Application::_Draw 0x2d4fe1): OnRegisterSceneNode for city/lights/billboards/camera/sky/trails + render passes; camera stores frustum (OG-369); ActiveCamera::absolutePosition / BulletHost::cameraAbsolutePosition read stored camera absolute transform",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-373. Next retail-session draw stop after OG-373 lands. Large: split by pass if needed. OG-373 review F2: world_host_boundary.cpp:157/:232 read the camera position on demand instead of stored cameraAbsolute(); fix with the stored transform."
     },
     {
       "id": "OG-378",
       "title": "CityStaticBatches::draw (city_view.cpp ~3914) is a second owner of billboard OnAnimate state (own clock, placement, root treated as identity, no visibility/option checks below the root); merge with the RetailCityScene OnAnimate path",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-373 review F1. Paths do not run together today; merge before drawAll (OG-377) makes them meet."
+    },
+    {
+      "id": "OG-379",
+      "description": "Clipped animation channel (city_assets.cpp readClipIndexed ~1602/1614, retail_animation.cpp validateChannel): sample the whole library track plus clip start through keyIndex/bracketKeys instead of a trimmed rebased copy. Removes the remaining stop on decreasing keys and fixes the clip-edge deviation (port holds nearest in-range key; original interpolates across the clip boundary; occurs in retail sparse channels). Also fold city_particles.cpp:66-89 duplicate search/clamps into the shared helper.",
+      "resources": [
+        "port/city_assets.cpp",
+        "port/retail_animation.*",
+        "port/city_particles.cpp"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-376"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-376 review."
+    },
+    {
+      "id": "OG-380",
+      "description": "Stop leaking RetailWorldSession in world_host_npc.cpp, world_host_player.cpp, world_host_side_mission_session.cpp, retail_script_manager_draw.cpp (now destroyable after OG-372 spawn-clear order?) and the world_session.cpp retailFailureStates main session (GSBustedMenu 0x2e12a9 / GSBlockingTutorial 0x2e0f09 destructors reach showTexts 0x2e4161 / resume 0x33cffd). Also align remaining GS3DStuff::tearDown order: CameraManager::clean unconditional before delete playerTest; PhysicAttributes::Clean, Lock::clean, CleanWorld in tearDown order.",
+      "resources": [
+        "port/world_session.*",
+        "port/tests/world_host_*.cpp",
+        "port/tests/retail_script_manager_draw.cpp"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-372"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-372 worker open items."
+    },
+    {
+      "id": "OG-381",
+      "description": "Compose the session's RetailBatchGrid onto its RetailSceneManager for drawAll: CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 (+0x3d8 batch root via CCustomSceneManager::OnRegisterSceneNode 0x2d7ab6). Split RetailBatchGrid::frame into register/render; port isCulled box tests (types 1, 2, 8 throw today); material renderer registry bound to the scene manager; Vulkan consumer. Next stops after: lights 0x259335, billboard roots, sky box 0x2f8495, sun glow 0x2521f1, trails 0x259c31, actor nodes. Also the setDepthRange CBatchBuffer flush 0x2c5fa1 owner and 3D Vulkan consumer of recorded depth range/transforms.",
+      "resources": [
+        "port/retail_batch_grid.*",
+        "port/world_host_boundary.*",
+        "port/world_session.*",
+        "port/vulkan.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-377"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-377 worker. Next retail-session draw stop. Coordinate with OG-378 (billboard OnAnimate owner)."
+    },
+    {
+      "id": "OG-382",
+      "description": "Port Orientation3DProjectionTransform 0x2bfe71 for orientations 1, 3, 4 and track the orientation at the projection's last recalculation; trace the driver ctor +0x4c0 default.",
+      "resources": [
+        "port/retail_visibility.*",
+        "port/world_host_boundary.*"
+      ],
+      "priority": 3,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-377"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-377 worker. Retail sets orientation 0."
     }
   ],
   "orchestrator_resources": [

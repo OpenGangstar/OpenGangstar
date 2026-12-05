@@ -212,12 +212,12 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailSceneRenderNode::renderVertexCount` | strict | 0x29f205 at world_host_boundary.cpp:212 | OG-191 (cluster task (DONE)) |
-| `RetailSceneDrawAllHost::setDepthRange` | strict | 0x2c50d9 at world_host_boundary.cpp:242 | OG-191 (cluster task (DONE)) |
-| `RetailSceneDrawAllHost::setOption` | strict | 0x2c5a51 at world_host_boundary.cpp:246 | OG-191 (cluster task (DONE)) |
-| `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:250 | OG-191 (cluster task (DONE)) |
-| `RetailSceneDrawAllHost::windowWidth` | strict | 0x2d88dc at world_host_boundary.cpp:260 | OG-191 (cluster task (DONE)) |
-| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:672 | OG-191 (cluster task (DONE)) |
+| `RetailSceneRenderNode::renderVertexCount` | strict | 0x29f205 at world_host_boundary.cpp:212 | OG-381, OG-382 (file) |
+| `RetailSceneDrawAllHost::setDepthRange` | strict | 0x2c50d9 at world_host_boundary.cpp:242 | OG-381, OG-382 (file) |
+| `RetailSceneDrawAllHost::setOption` | strict | 0x2c5a51 at world_host_boundary.cpp:246 | OG-381, OG-382 (file) |
+| `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:250 | OG-381, OG-382 (file) |
+| `RetailSceneDrawAllHost::windowWidth` | strict | 0x2d88dc at world_host_boundary.cpp:260 | OG-381, OG-382 (file) |
+| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:672 | OG-381, OG-382 (file) |
 
 ### Gate K27: Level-object kinds host (Item / Checkpoint / Shop / Path callees) (3)
 

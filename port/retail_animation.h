@@ -31,6 +31,9 @@ void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimat
 // Full signed source-domain counterpart, sharing the existing search/typed
 // interpolation. Equal times select the rightmost key. Original ARM time
 // differences wrap in int32 before float conversion. Scratch is an output.
+// OG-376: the search is CAnimationTrack::applyValue's own loop (0x28da89 / 0x28d89d / 0x28dc6d) and
+// the bracket amount its two clamps; no key order is validated (equal and decreasing times sample
+// as in the original, an equal-time bracket giving amount 0 or 1).
 int32_t selectRetailAnimationLibraryKey(const CityAnimationLibraryTrack&, int32_t timeMs);
 std::array<float, 4> sampleRetailAnimationLibraryTrack(const CityAnimationLibraryTrack&,
     int32_t timeMs, RetailAnimationInterpolation, int32_t* selectedIndex = nullptr);
@@ -114,7 +117,9 @@ bool retailAnimationLastFrame(const RetailAnimationClock& clock, float advance);
 
 // The original Character root is a local translation, not a sampled skeleton.
 // The supplied channel must retain the keys bracketing the requested interval.
-// As in the native BRES decoder, duplicate/nonincreasing times are rejected.
+// As in the native BRES decoder (readClipIndexed), equal times are kept and decreasing ones are
+// rejected: the clipped channel cannot stand for an unordered array (OG-376; the original never
+// validates, and the whole library track accepts any order).
 std::array<float, 3> sampleRetailAnimationRoot(const CityAnimationChannel& channel,
     int32_t relativeMs, RetailAnimationInterpolation interpolation);
 

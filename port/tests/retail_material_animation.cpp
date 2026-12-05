@@ -163,6 +163,85 @@ void synthetic(std::ostream* dump, size_t& checked)
     checkFixture("syntheticColor", all, checked);
 }
 
+// OG-376: the original never validates the key order. Unsorted, equal and wrapping key arrays,
+// sampled over explicit times: per time the interpolated apply (color + material words), the key-only
+// value, and the key the int& overload applyValue 0x28da89 stores (with its color on a fresh material).
+void unsorted(std::ostream* dump, size_t& checked)
+{
+    constexpr auto lo = std::numeric_limits<std::int32_t>::min(), hi = std::numeric_limits<std::int32_t>::max();
+    const std::vector<std::vector<std::int32_t>> domains{
+        {50, 10, 30, 30, 0, 80},      // decreasing and equal
+        {0, 20, 20, 20, 40},          // a run of equal times
+        {100, 90, 80, 70},            // strictly decreasing
+        {hi, lo, 0, -5},              // wrapping differences
+        {0, 0},                       // two equal keys
+        {30, 30, 30, 10, 60, 5, 5},   // equal head, decreasing tail
+    };
+    Words times;
+    for (std::int32_t t = -60; t <= 160; ++t) times.push_back(static_cast<std::uint32_t>(t));
+    for (std::int32_t t : {lo, lo + 1, hi - 1, hi}) times.push_back(static_cast<std::uint32_t>(t));
+    Lcg random;
+    random.state = 0x0376u;
+    std::vector<CityColorAnimationTrack> tracks;
+    for (std::uint32_t property = 21; property <= 25; ++property)
+        for (const auto& domain : domains)
+            for (std::uint32_t selector : {1u, 0u}) {
+                CityColorAnimationTrack t{0, "unsorted", "fx", property, selector, random.next(), false, {}};
+                for (auto time : domain) {
+                    CityColorAnimationKey key{time, {}};
+                    for (auto& b : key.value) b = static_cast<std::uint8_t>(random.next());
+                    t.keys.push_back(key);
+                }
+                tracks.push_back(std::move(t));
+            }
+    Words all;
+    if (dump) *dump << "\"unsorted\":{\"times\":";
+    if (dump) writeWords(*dump, times);
+    if (dump) *dump << ",\"tracks\":[";
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        for (bool vertexColors : {true, false}) {
+            const auto words = run(tracks[i], times, vertexColors, tracks[i].baseWord);
+            all.insert(all.end(), words.begin(), words.end());
+        }
+        for (auto bits : times) {
+            std::int32_t time;
+            std::memcpy(&time, &bits, 4);
+            const auto sample = sampleRetailColorTrack(tracks[i], time, true, tracks[i].baseWord);
+            all.push_back(static_cast<std::uint32_t>(sample.key));
+            all.push_back(sample.color);
+        }
+        if (dump) {
+            if (i) *dump << ",";
+            dumpTrack(*dump, tracks[i]);
+        }
+    }
+    if (dump) {
+        *dump << "],\"out\":";
+        writeWords(*dump, all);
+        *dump << "},";
+    }
+    // Hand-checked against the search 0x28dc88..0x28dcac and the clamps 0x28dd0c / 0x28dd1a.
+    CityColorAnimationTrack t{0, "u", "fx", 25, 1, 0, false, {{0, {10}}, {20, {20}}, {20, {30}}, {40, {40}}}};
+    auto s = sampleRetailColorTrack(t, 20, true, 0);
+    require(!s.interpolated && s.key == 2 && s.color >> 24 == 30, "equal times: the later key exact");
+    t.keys = {{0, {10}}, {0, {50}}};
+    s = sampleRetailColorTrack(t, -5, true, 0);
+    require(s.interpolated && s.key == 0 && s.amount == 0 && s.color >> 24 == 10,
+            "equal times: bracket key 0 / key 1 is -5 / 0 = -inf, clamped to 0");
+    t.keys = {{hi, {10}}, {hi, {50}}};
+    s = sampleRetailColorTrack(t, -10, true, 0);
+    require(s.interpolated && s.key == 0 && s.amount == 1 && s.color >> 24 == 50,
+            "equal times: the wrapped dividend is positive, +inf clamped to 1");
+    t.keys = {{100, {1}}, {90, {2}}, {80, {3}}, {70, {4}}};
+    s = sampleRetailColorTrack(t, 95, true, 0);
+    require(s.key == 3 && !s.interpolated && s.color >> 24 == 4,
+            "decreasing: 95 is not below key 2 or key 3, so the search ends on the last key");
+    s = sampleRetailColorTrack(t, 75, true, 0);
+    require(s.key == 0 && s.interpolated && s.amount == 1 && s.color >> 24 == 2,
+            "decreasing: 75 is below key 2 and key 1, bracket key 0 / key 1 is -25 / -10 = 2.5, clamped to 1");
+    checkFixture("unsortedColor", all, checked);
+}
+
 void retail(const std::filesystem::path& assets, std::ostream* dump, size_t& checked)
 {
     ResourceFileSystem files(assets);
@@ -259,6 +338,7 @@ int wmain(int argc, wchar_t** argv)
         contracts();
         size_t checked = 0;
         synthetic(dump, checked);
+        unsorted(dump, checked);
         if (!assets.empty()) retail(assets, dump, checked);
         if (dump) dumpFile << "\"end\":0}\n";
         std::cout << "Original material animation fixtures checked " << checked << "\n";

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <set>
 #include <stdexcept>
 
@@ -144,7 +145,16 @@ void synthetic()
     rejects([](auto& x) { x.word(x.sources[0], 4); }, "Float-value source type checked");
     rejects([](auto& x) { x.word(x.sources[0] + 4, 8); }, "Value count checked against component width");
     rejects([](auto& x) { x.word(x.sources[0] + 28, 0); x.word(x.sources[0] + 4, 0); }, "Empty track rejected");
-    rejects([](auto& x) { x.word(x.times[0] + 4, uint32_t(-2)); }, "Decreasing time domain rejected");
+    {
+        // OG-376: the original never validates the key order (applyValue 0x28da89 searches the raw
+        // array), so a decreasing time loads with every key kept in source order.
+        Fixture d; d.tracks({1, 5}, {-1, -2, 100, 100, 7});
+        const auto unordered = readCityAnimationLibrary(d.scene);
+        require(unordered.tracks.size() == 2 && unordered.tracks[1].keys.size() == 5 &&
+                unordered.tracks[1].keys[1].timeMs == -2 && unordered.tracks[1].keys[3].timeMs == 100 &&
+                unordered.tracks[1].keys[4].timeMs == 7 && unordered.tracks[1].keys[4].value[0] == 41.f,
+                "Decreasing and equal source times load unchanged, as in the original");
+    }
     rejects([](auto& x) { x.word(x.values[0], 0x7f800000); }, "Nonfinite source rejected");
     rejects([](auto& x) { x.word(x.sources[0] + 8, uint32_t(x.scene.bytes.size())); }, "Truncated values rejected");
     // Exercise the existing clipped/particle route through the shared decoder.
@@ -160,6 +170,29 @@ void synthetic()
             particle.channels[0].keys[2].timeMs == 100 &&
             readCityAnimationLibrary(clipped.scene).tracks[0].keys.size() == 5,
             "Legacy casefold/model binding/clipping remain separate from the full source");
+    // OG-376: the clipped copy keeps equal times and stops on a decreasing one (it cannot stand for an
+    // unordered array; the full library above accepts it).
+    const auto clipFixture = [](const std::vector<int32_t>& domain) {
+        auto f = std::make_unique<Fixture>(); f->tracks({1}, domain);
+        auto n = CityNode{}; n.name = "target"; f->scene.nodes.push_back(n);
+        const auto c = f->allocate(12);
+        f->word(f->scene.rootOffset + 28, 1); f->word(f->scene.rootOffset + 32, c);
+        f->word(c, f->string("auto_sceneanims_range")); f->word(c + 4, 0); f->word(c + 8, 100);
+        return f;
+    };
+    const auto equal = clipFixture({0, 50, 50, 100});
+    const auto equalClip = readCityParticleClip(equal->scene);
+    require(equalClip.channels.size() == 1 && equalClip.channels[0].keys.size() == 4 &&
+            equalClip.channels[0].keys[1].timeMs == 50 && equalClip.channels[0].keys[2].timeMs == 50,
+            "Clipped channel keeps equal key times");
+    const auto decreasing = clipFixture({0, 50, 40, 100});
+    bool stopped = false;
+    try { (void)readCityParticleClip(decreasing->scene); } catch (const std::runtime_error&) { stopped = true; }
+    require(stopped, "Clipped channel stops on a decreasing key time");
+    const auto outside = clipFixture({0, 50, 200, -5});
+    stopped = false;
+    try { (void)readCityParticleClip(outside->scene); } catch (const std::runtime_error&) { stopped = true; }
+    require(stopped, "Clipped channel stops on a decreasing key time outside the clip as well");
 }
 void word(std::ostream& out, uint32_t x) {
     const char bytes[]{char(x), char(x >> 8), char(x >> 16), char(x >> 24)};
