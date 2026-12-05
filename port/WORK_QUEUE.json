@@ -7041,7 +7041,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K23"
     },
     {
@@ -7077,7 +7077,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K24"
     },
     {
@@ -7859,7 +7859,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "DONE",
+      "integration_note": "Integrated: 172/172 Release+Debug, smoke 0, digests unchanged. GSLoading completes steps 0..13 (10 context-0 weapons); next stop enterGame StateMachine::switchState<GS3DStuff> 0x2e2be9 (OG-249). Deviation: missing resource throws (original NULL), unreached by retail paths, same as constructScene."
     },
     {
       "id": "OG-248",
@@ -7892,7 +7893,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

@@ -100,9 +100,33 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructScene(cons
 
 std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructNode(const std::string &scene,
                                                                           const std::string &node) {
-    throw std::logic_error("CColladaDatabase::constructNode(\"" + scene + "\", \"" + node +
-                           "\", factory) 0x2971c9: the construction of one SNode subtree has no native owner "
-                           "(RetailActorScene constructs whole scenes).");
+    if (scene.empty() || scene.find('\0') != std::string::npos || node.find('\0') != std::string::npos)
+        throw std::invalid_argument("CColladaDatabase::constructNode of an empty or embedded-NUL name.");
+    // CCarFactory has no constructNode caller; its subtree would need the CarFactory composition
+    // (createSkinNode 0x309359 / createMorph 0x3092b5) of a partial scene.
+    if (factoryKind == Kind::carFactory)
+        throw std::logic_error("CColladaDatabase::constructNode(\"" + scene + "\", \"" + node +
+                               "\", CCarFactory) 0x2971c9: the CarFactory composition of one SNode subtree is "
+                               "not ported.");
+    // 0x2971c9: the same CResFileManager load as constructScene (byte +0x18 cleared around it), a
+    // CColladaDatabase(resource, factory), constructNode(const char*) const 0x2970d0 and
+    // ~CColladaDatabase. Unlike constructScene(name, factory) 0x297ddd there is no
+    // constructScene(bool) 0x297d8d: no constructAnimator and no root addAnimator.
+    auto &resource = loaded[scene];
+    if (!resource)
+        resource = RetailActorLoadedResource::load(files, scene);
+    std::shared_ptr<RetailActorScene> root;
+    try {
+        root = RetailActorScene::constructNode(resource, RetailActorNodeFactory::gameFactory, node);
+    } catch (const std::exception &e) {
+        throw std::runtime_error("CColladaDatabase::constructNode(\"" + scene + "\", \"" + node + "\"): " + e.what());
+    }
+    if (!root)
+        return nullptr; // getNode found no such SNode: the original returns NULL.
+    for (auto it = built.begin(); it != built.end();)
+        it = it->second.expired() ? built.erase(it) : std::next(it);
+    built[root.get()] = root;
+    return root;
 }
 
 std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::owner(const RetailActorScene &scene) const {

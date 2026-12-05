@@ -1475,7 +1475,7 @@ New stop in `retail_world_session_assets` (OG-246): steps 0..8 complete. At step
 reading its CGameFactory root's animator), then stops at weapon 7 (metatype 123), whose
 `LevelObject::Load` calls `CColladaDatabase::constructNode("./gun_rpg.bdae", "gun_rpg-node",
 factory)` 0x2971c9: the construction of one SNode subtree has no native owner (K01,
-`RetailColladaSceneFactory::constructNode`). K17 `showBloodPuddle` over the retail
+`RetailColladaSceneFactory::constructNode`; ported by OG-247 below). K17 `showBloodPuddle` over the retail
 `./blood_puddle.bdae` pool now completes (setLoop(false), setPosition(0, 0, -13)); a pooled scene
 without an animator reads the empty list's NULL head (`world_host_npc_assets`).
 
@@ -1636,8 +1636,9 @@ Native details found while binding:
   (MenuManager::setText(7, -1) / setText(8, NULL), a static byte = 1, TouchScreenBase clear /
   enable) and GS3DStuff::ctor 0x2dbef9 (SoundManager::playEx of PlayerTest::getAmbientSound, K12;
   CHudManager::show, K11; TouchScreenBase::clear). The application state machine is OG-151's.
-* `RetailLevelObjectFactory::constructNode`: CColladaDatabase::constructNode 0x2971c9 constructs the
-  scene of one SNode subtree; `RetailActorScene` only constructs whole scenes.
+* `RetailLevelObjectFactory::constructNode` (CCarFactory only): CColladaDatabase::constructNode
+  0x2971c9 with the car factory would need the CarFactory composition of a partial scene; no caller
+  passes it. The CGameFactory construction is ported (OG-247, "CColladaDatabase::constructNode").
 * CGameFactory / CCarFactory `constructScene` passes `RetailActorNodeFactory::gameFactory` /
   `carFactory` (OG-231): emitter, force, light and `billboard` SNodes construct; their unported
   runtime parts (PForce application, CLightSceneNode) throw when animated or drawn (ACTOR_SCENE.md).
@@ -1971,3 +1972,56 @@ New stop in `retail_world_session_assets`:
   stops at the same K01 `getAnimators`. The RPG still stops earlier, at `constructNode` 0x2971c9.
   The three `WeaponManager::swapWeapon` traces complete, through `setWeapon`'s `removeAll` and the
   gun's addChild under `r_h_weapon-node`.
+
+### CColladaDatabase::constructNode (OG-247)
+
+`LevelObject::Load` 0x317216 constructs a record that names an SNode (the RPG, metatype 123:
+`./gun_rpg.bdae`, `gun_rpg-node`) with `CColladaDatabase::constructNode(scene, node, factory)`
+0x2971c9. Its original path, verified from the disassembly:
+
+| Address | What it does |
+| --- | --- |
+| 0x2971c9 | `CResFileManager::load(name, false, NULL)` 0x2aec78 (NULL: returns NULL). CResFileManager byte +0x18 saved and cleared, `CColladaDatabase(resource, factory)` on the stack (resource +4 refcount incremented when positive), `constructNode(const char*) const`, `~CColladaDatabase` 0x295fbc, byte +0x18 restored. No `constructScene(bool)` 0x297d8d: no `constructAnimator`, no root `addAnimator`. |
+| 0x2970d0 | `constructNode(getNode(name))`. |
+| 0x297084 | `getVisualScene(0)` 0x294e20 (library row 0 of SCollada +0x6c / +0x70, NULL when the count is not positive), then each top SNode (80-byte rows) through `getNode(name, SNode&)` 0x297030: `strcmp(SNode+0, name)`, then its children (+0x38 count, +0x3c rows). Depth-first, preorder, first match. |
+| 0x296e6c | NULL SNode: NULL (no root is built). Otherwise factory `createScene` (vt+0x38, `CColladaFactory::createScene` 0x29d215: a CRootSceneNode), `constructNode(SNode, root)` 0x29692d (the per-node construction constructScene uses: createNode, TRS, instances, materials), root `addChild` (ISceneNode subobject +0x64, vt+0x6c = 0x273479), the node's `IReferenceCounted::drop` 0x1c5499, return the root's ISceneNode. |
+
+Unlike `constructScene() const` 0x296dc0 there is no visual-scene container (constructVisualScene
+0x296cf1) and no `CRootSceneNode::onPostLoad` 0x293da9: no `updateAbsolutePosition(true)`, no +0x1e0
+box, no attachSkin / attachCameras / attachParticleSystems, and the root's +0x1d4 byte stays clear
+(`addSkinnedMesh` 0x29e2e0 attaches a skin immediately only when it is set). The returned root
+carries its construction reference (refcount 1); the subtree's top node's only reference is the
+root's child edge.
+
+| Native piece | What it is |
+| --- | --- |
+| `CityScene::visualSceneLibrary` | SCollada +0x6c / +0x70 row UIDs in library order (`readVisualScenes`) |
+| `RetailActorScene::constructNode(resource, factory, uid)` | getNode over library row 0's decoded preorder range (nullptr when the library is empty or no SNode has that UID; an uninstanced row 0 throws), then the scene construction of that one subtree directly under a fresh root, without the onPostLoad statements |
+| `RetailActorScene::postLoaded()` | the +0x1d4 byte: true after constructScene, false for a constructNode root |
+| `RetailColladaSceneFactory::constructNode` | CGameFactory: the session's one load per name (shared with constructScene), `RetailActorScene::constructNode` with the gameFactory node factory, no animator tail; registered for `owner()`. CCarFactory throws (no caller) |
+
+Still explicit throws: a skin controller inside the subtree (it would stay unattached without
+attachSkin; that state is unported), CCarFactory's subtree composition, and a library visual scene
+0 that no SInstanceVisualScene decodes. A missing resource is NULL in the original and throws
+natively, as constructScene. No retail record reaches them.
+
+Oracle: `port/build/reviews/OG-247/og247_construct_node.py` runs the original 0x2971c8 / 0x2970d0 /
+0x297084 / 0x297030 / 0x294e20 / 0x296e6c and `drop` under unicorn over the relocated retail
+`gun_rpg.bdae` and `gun_beretta.bdae` images (six SNodes at depths 0..2, a missing SNode, a missing
+file) and writes `tests/retail_collada_construct_node_original.inc` (67 lines): the call trace, the
+returned root and refcounts, and the authored subtree (UID, TRS bits, instances, bind_material
+targets) of the SNode found. `retail_collada_construct_node_assets` constructs every case natively and
+compares the tree, local TRS, mesh and material UIDs, the single child edge, the caller's sole
+reference, no animator and no absolute update. `og247_weapon_oracle.py` (the OG-210 oracle with the
+RPG's Load rows) regenerated `tests/world_host_weapon_original.inc`: the RPG's `Weapon::Load` (flash
+dummy present, flash animator, no gun animator) matches its 10 original calls.
+
+New stop in `retail_world_session_assets` (OG-247): steps 0..13 complete. Step 9's `initWeaponManager`
+makes all ten context-0 weapons (the RPG over its constructNode root) and the Context1 list;
+`switchPlayerContext0`, step 10 (Character init, 52 MiniMap registrations), step 11 (loadMissions,
+loadScript, highlights, blood objects, setScriptPlayer, cameraEnterPlayerMode), step 12 and step 13
+run with rig answers for the other clusters. GSLoading then counts 14..16 and, at 17,
+`RetailLoadingHost::enterGame` stops at `StateMachine::switchState<GS3DStuff> 0x2e2be9: the
+application state machine (_switchState 0x2d6649: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9,
+GS3DStuff::ctor 0x2dbef9) has no native owner.` `world_host_player_assets`: switchContext(1) now
+completes (CHudManager::switchWeapon(0) over the Context1 weapon list).

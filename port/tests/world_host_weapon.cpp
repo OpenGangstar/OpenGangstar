@@ -2,7 +2,8 @@
 //
 // Always: Character::switchWeapon 0x2f28ed / goFromCombatToIdle 0x2f27c9 (retailCharacterSwitchWeapon /
 // retailCharacterGoFromCombatToIdle) and WeaponManager::createWeapon 0x33172d against ORIGINAL execution
-// (tests/world_host_weapon_original.inc, port/build/og210/og210_oracle.py): every row's callee trace,
+// (tests/world_host_weapon_original.inc, port/build/og210/og210_oracle.py; OG-247 regenerated it with
+// port/build/reviews/OG-247/og247_weapon_oracle.py, which adds the RPG's Load rows): every row's callee trace,
 // refusal and final flags240. The createWeapon rows also show that the original links the Weapon into
 // no GameObjectManager list (OG-243): its only callees are CreateGameObjectFromMetatype, setVisible(false)
 // and AddGameObjectOfType (any other call fails the original run); LevelObject::Load preselects its +0x20
@@ -13,8 +14,8 @@
 //   * WeaponManager::createWeapon of every retail weapon type through the real GameObjectManager: the
 //     Weapon::Load host calls (the constructFlash path) equal the original Weapon::Load trace of the same
 //     record and scene facts, up to the production host's next blocker (OG-244 implements the nested
-//     scene edges, OG-246 the CGameFactory root animator: every gun's Load completes, and the RPG stops
-//     before Load at the K01 constructNode 0x2971c9);
+//     scene edges, OG-246 the CGameFactory root animator, OG-247 CColladaDatabase::constructNode 0x2971c9:
+//     every gun's Load completes, the RPG's over its one-SNode scene without a root animator);
 //   * WeaponManager::swapWeapon over the retail Player scene (./char_pthug.bdae): the original swap trace,
 //     up to the same blocker;
 //   * the scene-identity, construction-reference, timeline and refusal contracts of each method.
@@ -473,12 +474,20 @@ struct World {
 struct Facts {
     std::uint32_t dummy = 0, flashAnim = 0, mainAnim = 0;
 };
-Facts facts(World &w, const std::string &model, const std::string &muzzle) {
+Facts facts(World &w, const std::string &model, const std::string &node, const std::string &muzzle) {
     Facts f;
-    const auto scene = w.gameFactory.constructScene(model);
+    // LevelObject::Load 0x317216: a record naming an SNode (the RPG) constructs that subtree
+    // (constructNode 0x2971c9), whose root carries no animator (no constructScene(bool) tail).
+    const auto scene = node.empty() ? w.gameFactory.constructScene(model) : w.gameFactory.constructNode(model, node);
+    require(scene != nullptr, "the weapon record's scene / SNode exists");
     f.dummy = scene->root().findUid("flash_dummy_gun-node") ? 1u : 0u;
-    const auto main = w.animators.constructAnimator(model); // constructScene(name, factory)'s 0x297d8d animator
-    f.mainAnim = !main ? 0u : main->timeline() ? 1u : 2u;
+    if (node.empty()) {
+        const auto main = w.animators.constructAnimator(model); // constructScene(name, factory)'s 0x297d8d animator
+        f.mainAnim = !main ? 0u : main->timeline() ? 1u : 2u;
+    } else {
+        require(scene->root().animatorCount() == 0, "a constructNode root has no animator");
+        f.mainAnim = 0;
+    }
     if (!muzzle.empty()) {
         const auto animator = w.animators.constructAnimator(muzzle);
         f.flashAnim = !animator ? 0u : animator->timeline() ? 1u : 2u;
@@ -543,15 +552,10 @@ std::size_t loadCases(World &w) {
             ++completed;
             continue;
         }
-        if (!creators.captured || error.find("0x2971c9") != std::string::npos) {
-            std::cout << "  " << label << " stops before Weapon::Load: " << error << '\n';
-            require(w.recorder.trace.empty(), label + ": no Weapon host call before LevelObject::Load stopped");
-            require(type == 7 && error.find("0x2971c9") != std::string::npos,
-                    label + ": only the RPG's SNode record stops in LevelObject::Load (constructNode)");
-            continue;
-        }
+        require(creators.captured.has_value(), label + ": LevelObject::Load completes (" + error + ")");
         const auto &record = *creators.captured;
-        const auto f = facts(w, record.basic.model, record.muzzleName);
+        require((type == 7) == !record.basic.node.empty(), label + ": only the RPG's record names an SNode");
+        const auto f = facts(w, record.basic.model, record.basic.node, record.muzzleName);
         const std::vector<Token> *original = nullptr;
         for (std::size_t i = 0; i < rows.size(); ++i)
             if (heads[i][0] == static_cast<std::uint32_t>(type) && heads[i][1] == f.dummy && heads[i][2] == f.flashAnim &&

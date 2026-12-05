@@ -658,6 +658,34 @@ RetailActorScene::RetailActorScene(std::shared_ptr<RetailActorLoadedResource> re
     : decoded(resource ? resource->source() : nullptr), loaded(std::move(resource)), factoryKind(factory) {
   construct();
 }
+RetailActorScene::RetailActorScene(std::shared_ptr<RetailActorLoadedResource> resource,
+                                   RetailActorNodeFactory factory, std::size_t subtreeNode, SubtreeTag)
+    : decoded(resource ? resource->source() : nullptr), loaded(std::move(resource)), factoryKind(factory) {
+  construct(subtreeNode);
+}
+std::shared_ptr<RetailActorScene>
+RetailActorScene::constructNode(std::shared_ptr<RetailActorLoadedResource> resource, RetailActorNodeFactory factory,
+                                std::string_view nodeUid) {
+  if (!resource || !resource->source())
+    throw std::invalid_argument("CColladaDatabase::constructNode requires its loaded resource.");
+  const auto &model = resource->source()->model;
+  // getVisualScene(int) 0x294e20: NULL when the library count (+0x6c) is not positive; getNode
+  // 0x29709e then returns NULL, and constructNode(SNode*) 0x296e7a returns NULL for it.
+  if (model.visualSceneLibrary.empty())
+    return nullptr;
+  const auto &first = model.visualSceneLibrary.front();
+  const auto visual = std::find_if(model.visualScenes.begin(), model.visualScenes.end(),
+                                   [&](const auto &scene) { return scene.uid == first; });
+  if (visual == model.visualScenes.end())
+    throw std::runtime_error("CColladaDatabase::getNode 0x297084: library visual scene 0 (\"" + first +
+                             "\") has no SInstanceVisualScene, so its SNodes are not decoded.");
+  // getNode(name, SNode&) 0x297030: strcmp(SNode+0, name), then the children (+0x38 count, +0x3c
+  // 80-byte rows) in order: the decoded range is that preorder.
+  for (auto i = visual->firstNode; i < visual->firstNode + visual->nodeCount; ++i)
+    if (model.nodes[i].name == nodeUid)
+      return std::shared_ptr<RetailActorScene>(new RetailActorScene(std::move(resource), factory, i, SubtreeTag{}));
+  return nullptr;
+}
 void RetailActorScene::setBillboardCamera(std::function<RetailActorBillboardCamera()> camera) {
   billboardCamera = std::move(camera);
 }
@@ -775,7 +803,7 @@ void RetailActorScene::attachParticleSystems() {
     }
   }
 }
-void RetailActorScene::construct() {
+void RetailActorScene::construct(std::optional<std::size_t> subtree) {
   if (!decoded || decoded->model.path.empty())
     throw std::invalid_argument(
         "Actor scene requires its shared original decoded resource.");
@@ -797,7 +825,9 @@ void RetailActorScene::construct() {
         visual.nodeCount > model.nodes.size() - covered)
       throw std::runtime_error("Invalid actor active visual source ranges.");
     const auto end = covered + visual.nodeCount;
-    auto &visualNode = add(0x6e656164, rootNode, {}, {}, visual.displayName);
+    // constructVisualScene 0x296cf1's container (createNode vt+0x20 with no SNode, setName); the
+    // constructNode(SNode*) path 0x296e6c builds none.
+    auto *visualNode = subtree ? nullptr : &add(0x6e656164, rootNode, {}, {}, visual.displayName);
     std::vector<std::vector<std::size_t>> children(visual.nodeCount);
     std::vector<unsigned> depths(visual.nodeCount);
     std::vector<std::size_t> roots;
@@ -900,12 +930,31 @@ void RetailActorScene::construct() {
           for (auto child : children[i - covered])
             build(child, container);
         };
-    for (auto i : roots)
-      build(i, visualNode);
+    if (!subtree) {
+      for (auto i : roots)
+        build(i, *visualNode);
+    } else if (*subtree >= covered && *subtree < end) {
+      // constructNode(SNode*, root) 0x29692d for the found SNode, then root->addChild (vt+0x6c).
+      build(*subtree, *rootNode);
+    }
     covered = end;
   }
   if (covered != model.nodes.size())
     throw std::runtime_error("Missing actor active visual-scene grouping.");
+  if (subtree) {
+    // constructNode(SNode*) const 0x296e6c returns without CRootSceneNode::onPostLoad 0x293da9: the
+    // absolute transforms stay the construction values, the +0x1e0 cache its ctor value, no particle
+    // system is attached to its forces and +0x1d4 stays clear. A skin node's CColladaSkinnedMesh would
+    // stay unattached (attachSkin never runs, and addSkinnedMesh 0x29e2e0 attaches only once +0x1d4 is
+    // set); that unattached skin runtime is not ported.
+    for (const auto &mesh : liveMeshes)
+      if (mesh->sourceSkin)
+        throw std::runtime_error("CColladaDatabase::constructNode 0x296e6c: the subtree's skin controller \"" +
+                                 mesh->identity +
+                                 "\" stays unattached without onPostLoad 0x293da9 (attachSkin); that "
+                                 "skinned-mesh state is not ported.");
+    return;
+  }
   rootNode->updateAbsolutePosition(
       true); // Default root postLoad precedes attachSkin.
   // Actual CRootSceneNode::onPostLoad0x293da9 computes this separate private
@@ -928,6 +977,7 @@ void RetailActorScene::construct() {
   // onPostLoad: attachSkin (above), attachCameras (no camera node is constructed here), then
   // attachParticleSystems; the root's +0x1d4 byte is then set.
   attachParticleSystems();
+  postLoadedFlag = true;
 }
 RetailActorScene::~RetailActorScene() {
   liveness.reset(); // OG-246: animator material / emitter slots see the records go

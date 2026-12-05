@@ -1125,6 +1125,8 @@ void readVisualScenes(const BresReader& bres, CityScene& scene, bool includeCont
     const auto instanceTable = bres.word(root + 120);
     bres.checkSpan(sceneTable, sceneCount, 16);
     bres.checkSpan(instanceTable, instanceCount, 8);
+    for (uint32_t j = 0; j < sceneCount; ++j)
+        scene.visualSceneLibrary.push_back(bres.string(bres.word(sceneTable + j * 16)));
     for (uint32_t i = 0; i < instanceCount; ++i) {
         const auto instance = instanceTable + i * 8;
         if (bres.word(instance) != 6) continue;  // SInstanceVisualScene

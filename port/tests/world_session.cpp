@@ -126,8 +126,15 @@ void synthetic() {
     require(!rejection([&] { game.constructScene(""); }).empty(), "constructScene of an empty name is refused");
     require(!rejection([&] { game.constructScene("./missing.bdae"); }).empty(),
             "constructScene of a missing resource throws (never a fabricated scene)");
-    const auto node = rejection([&] { game.constructNode("./a.bdae", "b-node"); });
-    require(node.find("0x2971c9") != std::string::npos, "constructNode is the reported blocker");
+    // OG-247: constructNode 0x2971c9 is ported (RetailActorScene::constructNode): like constructScene, a
+    // missing resource throws natively; the CCarFactory subtree composition is an explicit blocker.
+    require(!rejection([&] { game.constructNode("", "b-node"); }).empty(), "constructNode of an empty name is refused");
+    const auto missing = rejection([&] { game.constructNode("./a.bdae", "b-node"); });
+    require(!missing.empty() && missing.find("0x2971c9") == std::string::npos,
+            "constructNode of a missing resource throws, and is no longer the blocker: " + missing);
+    RetailColladaSceneFactory car(files, animators, RetailColladaSceneFactory::Kind::carFactory, &bindings);
+    require(rejection([&] { car.constructNode("./a.bdae", "b-node"); }).find("CCarFactory) 0x2971c9") != std::string::npos,
+            "CCarFactory constructNode is the reported blocker");
     std::cout << "K01 synthetic checks passed\n";
 }
 
@@ -873,22 +880,25 @@ void retail(const std::filesystem::path &directory) {
     // K13 part (OG-239), then the session's K14 hosts (OG-210) build the Beretta's flash and add it
     // under flash_dummy_gun-node (loadWeaponFlash's addChild: the OG-244 nested scene edge). Since OG-246
     // the CGameFactory construction (K01) carries the constructScene(bool) 0x297d8d root animator, so the
-    // gun scenes' getAnimators pass; init then stops at the RPG's LevelObject::Load, whose
-    // CColladaDatabase::constructNode 0x2971c9 (one SNode subtree) has no native K01 owner. Update these
+    // gun scenes' getAnimators pass. Since OG-247 the RPG's LevelObject::Load constructs its one SNode
+    // subtree (CColladaDatabase::constructNode 0x2971c9, RetailActorScene::constructNode), so init makes
+    // every context weapon and steps 9..13 complete (their other-cluster reaches are rig answers). GSLoading
+    // then counts 14..16 and, at 17, GSLoading::update 0x2e2c09's enterGame stops at
+    // StateMachine::switchState<GS3DStuff> 0x2e2be9 (the application state machine). Update these
     // expectations when it falls.
-    require(lastCompleted == 8 && loading.step() == 9 &&
-                stop.find("CColladaDatabase::constructNode(\"./gun_rpg.bdae\", \"gun_rpg-node\", factory) 0x2971c9: "
-                          "the construction of one SNode subtree has no native owner") != std::string::npos,
-            "The world session stops at step 9's K01 constructNode blocker (WeaponManager::init, the RPG's "
-            "LevelObject::Load) after steps 0..8: " + stop);
+    require(lastCompleted == 13 && loading.step() == 17 &&
+                stop.find("StateMachine::switchState<GS3DStuff> 0x2e2be9: the application state machine") !=
+                    std::string::npos,
+            "The world session completes steps 0..13 and stops at GSLoading's enterGame "
+            "(StateMachine::switchState<GS3DStuff>): " + stop);
     require(app->ai.managerBuilt() && app->ai.manager().npcControllers().empty() &&
                 app->ai.manager().vehicleControllers().empty(),
             "K21: the spawn pool's cleans built the AIManager (getInstance) and found no controller to remove");
     require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::findText" &&
                 log.entries.front().step == 0,
             "The first other-cluster method is GSLoading's MenuManager::setText (RenderFX::Find, K42)");
-    require(session->loadingText() == "88%",
-            "The last loading text is sprintf(\"%i%%\", 88): '" + session->loadingText() + "'");
+    require(session->loadingText() == "100%",
+            "The last loading text is sprintf(\"%i%%\", 100) (step 13's): '" + session->loadingText() + "'");
     // Step 1.
     require(session->driverOptions().options() == 0x92, "Step 1: IVideoDriver::setOption(128, true)");
     require(session->targetFrameRate() == 100 && app->targetFrameRate == 100, "Step 1: Application +0x58 = 100");
@@ -985,7 +995,7 @@ void retail(const std::filesystem::path &directory) {
                     sunTexture && sunTexture->name == "add-sun.tga" && sun && sun->translation[0] == -70649.f &&
                     std::abs(sun->translation[1] + 88895.8f) < 0.05f && std::abs(sun->translation[2] - 7196.5f) < 0.05f,
                 "K02 step 7: the sky box over getTexture(./backgroundTex.tga) and the city's sun_dummy-node");
-        require(boundary.skyBoxNode()->relative == retailSkyBoxRelative() && boundary.rootChildren().size() == 1 &&
+        require(boundary.skyBoxNode()->relative == retailSkyBoxRelative() && std::count_if(boundary.rootChildren().begin(), boundary.rootChildren().end(), [](const auto &c) { return c.first == RetailSessionRootChild::skyBox; }) == 1 &&
                     boundary.rootChildren()[0].first == RetailSessionRootChild::skyBox,
                 "K02 step 7: root addChild, setRotation(quaternion::set(-pi/2, 0, 0))");
     }
@@ -995,7 +1005,7 @@ void retail(const std::filesystem::path &directory) {
                 boundary.sunGlowNode().glow == &*session->host().sunGlow() &&
                 textures.texture(session->host().sunGlow()->billboard.material().textures[0]) &&
                 textures.texture(session->host().sunGlow()->billboard.material().textures[0])->name == "add-glow.tga" &&
-                boundary.rootChildren().size() == 1,
+                std::count_if(boundary.rootChildren().begin(), boundary.rootChildren().end(), [](const auto &c) { return c.first == RetailSessionRootChild::sunGlowBillboard; }) == 0,
             "K02 step 8: the sun glow billboard over add-glow.tga, the active camera's child");
     require(f.hasMinimap(), "Step 9: CHudManager +0x88 is the application MiniMap");
     // Step 9: the real PlayerTest(b2World*) (OG-158) with the rig's StepNineHost answers.
@@ -1011,7 +1021,7 @@ void retail(const std::filesystem::path &directory) {
     // OG-239: one instance of each production part, shared by every part that takes it.
     require(&session->playerHud().weaponHud() == static_cast<RetailWeaponHud *>(&session->hud()) &&
                 &session->hud().hud() == &app->hud && &session->achievements().state() == &session->achievementState() &&
-                !session->achievementState().gameLoaded() && !session->loader().gameLoaded() &&
+                session->achievementState().gameLoaded() == (lastCompleted >= 11) && session->loader().gameLoaded() == (lastCompleted >= 11) &&
                 &session->scriptGame() == &session->boundary().scriptGameWorld(),
             "OG-239: the K04 HUD part is the session's CHudManager, K13 reads s_bGameLoaded, K28 is the boundary's");
     // K09 playerVehicle: PlayerTest::getVehicle 0x301231 on the step-9 Player reads the K07 cinematic word first.
@@ -1022,26 +1032,26 @@ void retail(const std::filesystem::path &directory) {
     std::cout << "K02: PlayerTest::GetPlayer() +428 = " << boundary.playerContext() << '\n';
     require(boundary.playerContext() == session->playerContext(),
             "K02: PlayerTest::GetPlayer() +428 is the session's context word");
-    const bool bullets = direct("createBulletManager (step 12)", [&] { session->host().createBulletManager(); });
+    const bool bullets = once(12, "createBulletManager (step 12)", [&] { session->host().createBulletManager(); });
     std::cout << "K02 step 12: " << boundary.bulletImpacts().size() << " beretta_flash impact scenes, "
               << app->driver.textures.size() << " driver textures\n";
-    require(direct("createTrailManager (step 12)", [&] { session->host().createTrailManager(); }) &&
+    require(once(12, "createTrailManager (step 12)", [&] { session->host().createTrailManager(); }) &&
                 boundary.trailMeshes().size() == 4 && boundary.trailMeshes()[0].name == "TrailMesh" &&
                 boundary.trailMeshes()[0].material.type == 25 &&
                 boundary.trailMeshes()[0].trail == &session->host().trailManager()->trail(0),
             "K02 step 12: Trail::CreateMeshSceneNode for each of TrailMgr::Init(4, ...)'s trails");
-    require(direct("setFog (step 12)", [&] { session->host().setFog(); }) && app->driver.fog.set &&
+    require(once(12, "setFog (step 12)", [&] { session->host().setFog(); }) && app->driver.fog.set &&
                 app->driver.fog.linear && app->driver.fog.glMode == RetailVideoDriverFog::glLinear &&
                 app->driver.fog.color == 0xffffdaa0u && app->driver.fog.start == session->host().fog()->start,
             "K02 step 12: CCommonGLDriver::setFog over retailSessionFog");
     std::cout << "K02 step 12: fog linear " << app->driver.fog.glStart << ".." << app->driver.fog.glEnd << " GL color ("
               << app->driver.fog.glColor[0] << ", " << app->driver.fog.glColor[1] << ", " << app->driver.fog.glColor[2]
               << ", " << app->driver.fog.glColor[3] << ")\n";
-    require(direct("setOrientation (step 12)", [&] { session->host().setOrientation(); }) &&
+    require(once(12, "setOrientation (step 12)", [&] { session->host().setOrientation(); }) &&
                 app->driver.orientation.orientation3D == 0 && app->driver.orientation.ortho == 0,
             "K02 step 12: setOrientation3D(0), setOrthoOrientation(0)");
     // Step 13: SoundManager::allocBuffers decodes no retail sound (no 0x100000 entry).
-    require(direct("allocSoundBuffers (step 13)", [&] { session->host().allocSoundBuffers(); }),
+    require(once(13, "allocSoundBuffers (step 13)", [&] { session->host().allocSoundBuffers(); }),
             "K02 step 13: allocBuffers reaches no decodePreloadSound on the retail data");
     if (bullets) {
         // A frame of the BulletTraceManager over the boundary's host: PlayBulletTrace's lrand48, the
@@ -1065,24 +1075,14 @@ void retail(const std::filesystem::path &directory) {
                   << boundary.bulletImpacts()[0]->root().position()[1] << ", "
                   << boundary.bulletImpacts()[0]->root().position()[2] << ")\n";
     }
-    // A call that stops at a production blocker (it names the unported owner) without reaching another cluster.
-    const auto blockedAt = [&](const char *name, const char *text, auto body) {
-        const auto before = log.entries.size();
-        const auto error = rejection(body);
-        std::cout << "direct " << name << ": stops: " << error << '\n';
-        require(error.find(text) != std::string::npos && log.entries.size() == before,
-                std::string(name) + " stops at the production blocker '" + text + "': " + error);
-        return error;
-    };
     // WeaponManager::init 0x3312cd creates the context weapons on the session's K14 hosts (OG-210): the Fists
     // (Weapon::unlock's AchievementManager::recordWeapon is the session's K13 part), then the Beretta's
     // Weapon::Load: constructFlash builds ./beretta_flash.bdae (DefaultFactory, its animator) and
     // loadWeaponFlash adds it under the gun scene's flash_dummy_gun-node (the OG-244 nested scene edge);
     // the gun scenes' getAnimators read the CGameFactory root animator (OG-246); the RPG's LevelObject::Load
-    // then stops at CColladaDatabase::constructNode 0x2971c9 (K01: no native one-SNode construction).
-    blockedAt("initWeaponManager",
-              "CColladaDatabase::constructNode(\"./gun_rpg.bdae\", \"gun_rpg-node\", factory) 0x2971c9",
-              [&] { f.initWeaponManager(); });
+    // constructs its gun_rpg-node subtree (CColladaDatabase::constructNode 0x2971c9, OG-247), whose root
+    // carries no animator, and every later weapon follows.
+    require(once(9, "initWeaponManager", [&] { f.initWeaponManager(); }), "Step 9: WeaponManager::init completes");
     {
         auto *manager = session->weaponManager();
         const auto *fists = manager->hasWeaponList(0) ? manager->weapons(0)[0] : nullptr;
@@ -1093,12 +1093,17 @@ void retail(const std::filesystem::path &directory) {
         for (std::size_t i = 0; i < made; ++i)
             std::cout << (i ? ", " : " (types ") << manager->weapons(0)[i]->weaponType();
         std::cout << (made ? ")\n" : "\n");
-        require(fists && !fists->isLocked() && fists->weaponType() == 0 && made == 7 && !manager->weapons(0)[7],
-                "OG-210 / OG-246: init made context 0's Fists (unlocked) and weapons 1..6 (metatypes 8, 41, 0, 128, 155, 42), then stopped "
-                "in weapon 7's (metatype 123, ./gun_rpg.bdae) LevelObject::Load");
+        require(fists && !fists->isLocked() && fists->weaponType() == 0 && made == 10,
+                "OG-210 / OG-246 / OG-247: init made context 0's Fists (unlocked) and every gun, the RPG (weapon 7, "
+                "metatype 123, ./gun_rpg.bdae gun_rpg-node) included");
+        auto *rpg = manager->weapons(0)[7];
+        const auto *rpgScene = rpg ? rpg->self().levelObject()->sceneNode() : nullptr;
+        require(rpgScene && !rpgScene->postLoaded() && rpgScene->root().animatorCount() == 0 &&
+                    rpgScene->root().children().size() == 1 && rpgScene->root().children()[0]->uid() == "gun_rpg-node",
+                "OG-247: the RPG's scene is a constructNode root: gun_rpg-node its only child, no animator, no onPostLoad");
     }
-    require(direct("setWeaponManagerPlayer", [&] { f.setWeaponManagerPlayer(); }), "Step 9: WeaponManager::setPlayer");
-    require(direct("followPlayerOnMinimap", [&] { f.followPlayerOnMinimap(); }) &&
+    require(once(9, "setWeaponManagerPlayer", [&] { f.setWeaponManagerPlayer(); }), "Step 9: WeaponManager::setPlayer");
+    require(once(9, "followPlayerOnMinimap", [&] { f.followPlayerOnMinimap(); }) &&
                 session->minimapFollowed() == session->player().get(),
             "Step 9: MiniMap +0x44 = the Player");
     // OG-190: the production K04 Player host runs switchContext's freezeRunningScripts /
@@ -1107,14 +1112,16 @@ void retail(const std::filesystem::path &directory) {
     // (production, OG-219, the session's since OG-239: the application RetailHud's WantedMeter +80 = 0
     // and +76 = 0). CHudManager::switchWeapon(0) is the session's K11 RetailWorldHud; its
     // WeaponManager::swapWeapon runs on the session's K14 hosts (OG-210).
-    app->hud.wanted.timer = 1;
-    app->hud.wanted.wantedLevel = 2;
+    if (lastCompleted < 9) {
+        app->hud.wanted.timer = 1;
+        app->hud.wanted.wantedLevel = 2;
+    }
     // OG-210: that swapWeapon runs on the session's K14 hosts over the Player's context scene: the Fists have
     // no scene, so setWeapon's getSceneNodeFromUID(r_h_weapon-node / l_h_weapon-node) and removeAll of the
     // (childless) hand nodes are the whole of it, and switchContext completes.
     {
         const auto before = log.entries.size();
-        require(direct("switchPlayerContext0", [&] { f.switchPlayerContext0(); }),
+        require(once(9, "switchPlayerContext0", [&] { f.switchPlayerContext0(); }),
                 "Step 9 switchPlayerContext0 completes over the production K04 / K11 / K14 hosts");
         for (auto i = before; i < log.entries.size(); ++i) {
             std::cout << "  switchPlayerContext0 reach " << log.entries[i].cluster << ' ' << log.entries[i].method
@@ -1131,7 +1138,8 @@ void retail(const std::filesystem::path &directory) {
     require(app->hud.wanted.timer == 0 && app->hud.wanted.wantedLevel == 0 &&
                 session->host().wanted().level() == 0,
             "K32: resetWantedLevel's WantedMeter::resetTimer / setWantedLevel(0) on the application WantedMeter");
-    // Step 10 over the objects loaded so far (category 15 Items; no retail level object is a Weapon).
+    // Step 10 over the loaded objects (category 15 Items; no retail level object is a Weapon). GSLoading
+    // ran it (OG-247): its itemType-3 registrations are on the MiniMap.
     std::size_t items = 0, tracked = 0, weaponsSeen = 0;
     const auto trackedBefore = app->hud.minimap().tracked.size();
     for (std::int32_t list = 0; list < 3; ++list)
@@ -1141,17 +1149,20 @@ void retail(const std::filesystem::path &directory) {
             if (category == 15) {
                 ++items;
                 if (f.itemValue88(object) == 3 && f.hasMinimap()) {
-                    f.registerForMapTracking(object, false);
+                    if (lastCompleted < 10)
+                        f.registerForMapTracking(object, false);
                     ++tracked;
                 }
             } else if (category == 4) {
                 ++weaponsSeen;
             }
         }
-    std::cout << "direct step 10 over the loaded objects: " << items << " Items, " << tracked
-              << " itemType-3 registrations (MiniMap " << trackedBefore << " -> " << app->hud.minimap().tracked.size()
+    std::cout << (lastCompleted < 10 ? "direct" : "GSLoading") << " step 10 over the loaded objects: " << items
+              << " Items, " << tracked << " itemType-3 registrations (MiniMap " << app->hud.minimap().tracked.size()
               << "), " << weaponsSeen << " Weapons\n";
-    require(items == 92 && tracked == 52 && app->hud.minimap().tracked.size() == trackedBefore + 52,
+    require(items == 92 && tracked == 52 &&
+                app->hud.minimap().tracked.size() == (lastCompleted < 10 ? trackedBefore + 52 : trackedBefore) &&
+                app->hud.minimap().tracked.size() >= 52,
             "Step 10: Item +88 and MiniMap::registerForMapTracking over the loaded Items");
     // The K28 world statements of resetGame after missionIdle (retailScriptManagerResetGame), called
     // directly in order on the session's script game (the two WantedLevelManager statements are the
@@ -1227,15 +1238,28 @@ void retail(const std::filesystem::path &directory) {
     // statements after it run on the K28 script game; PlayerTest::switchWeapon(true) runs on the session's
     // K14 hosts (OG-210, as the direct K28 statements above), so loadScript completes: every other-cluster
     // reach is a rig answer (no strict refusal).
-    direct("loadMissions (step 11)", [&] { session->host().loadMissions("Missions.gmap"); });
+    // Since OG-247 GSLoading runs step 11 itself; its reaches are the log entries of step 11.
+    once(11, "loadMissions (step 11)", [&] { session->host().loadMissions("Missions.gmap"); });
     {
-        const auto before = log.entries.size();
-        require(direct("loadScript (step 11)", [&] { session->host().loadScript("allscripts.gmap", false); }) &&
-                    log.entries.size() > before,
+        auto before = log.entries.size();
+        auto end = before;
+        if (lastCompleted >= 11) {
+            before = 0;
+            while (before < log.entries.size() && log.entries[before].step != 11)
+                ++before;
+            end = before;
+            // GSLoading::update's setLoadingText("%i%%") lookup precedes load(11); step 11 ends after loadScript's.
+            if (before < log.entries.size() && log.entries[before].method == "RetailMenuHost::findText")
+                end = ++before;
+            while (end < log.entries.size() && log.entries[end].step == 11)
+                ++end;
+        }
+        require(once(11, "loadScript (step 11)", [&] { session->host().loadScript("allscripts.gmap", false); }) &&
+                    (lastCompleted >= 11 || (end = log.entries.size()) > before) && end > before,
                 "K02 step 11: loadScript runs the production K28 loadGame, K30 missionIdle and K14 switchWeapon "
                 "to completion");
         std::size_t menuTexts = 0;
-        for (auto i = before; i < log.entries.size(); ++i) {
+        for (auto i = before; i < end; ++i) {
             require(log.entries[i].answered, "K02 step 11: loadScript reaches no strict host (" + log.entries[i].cluster +
                                                  ' ' + log.entries[i].method + ")");
             require(log.entries[i].cluster != "K28" && log.entries[i].cluster != "K13" &&
@@ -1246,10 +1270,10 @@ void retail(const std::filesystem::path &directory) {
         }
         require(menuTexts == 2, "K30 Mission::idle: MenuManager::setText(10, -1) and (9, -1) look their fields up");
         // The only other reach: loadGame's setAnimation("move_idle") guard, ScriptManager::isInCinematic (K17 rig).
-        require(log.entries.size() - before == 3 && log.entries[before].cluster == "K17" &&
+        require(end - before == 3 && log.entries[before].cluster == "K17" &&
                     log.entries[before].method == "RetailCharacterHost::inCinematic",
                 "K02 step 11: loadScript's other-cluster reaches are K17 inCinematic and the two findText");
-        std::cout << "K02 step 11: loadScript completes after " << (log.entries.size() - before)
+        std::cout << "K02 step 11: loadScript completes after " << (end - before)
                   << " answered other-cluster reaches (" << menuTexts << " RetailMenuHost::findText)\n";
     }
     // OG-217 (K30): the boundary's mission host is the session's RetailWorldMissionHost; its session rows

@@ -589,9 +589,9 @@ void retail(const std::filesystem::path &directory) {
     require(player.context() == -1 && session->playerContext() == -1, "PlayerTest ctor: context word -1");
     require(session->lock().current() != nullptr, "PlayerTest ctor: _SetTarget(0) reached Lock::getInstance");
     // WeaponManager::init 0x3312cd (the session's K14 hosts, OG-210) adds the Beretta's muzzle flash under
-    // flash_dummy_gun-node (the OG-244 nested edge), loads weapons 0..6 (OG-246: the CGameFactory roots carry
-    // their animator) and stops at the RPG's K01 constructNode 0x2971c9; the context-0 Fists are the weapon
-    // switchWeapon(0) reads.
+    // flash_dummy_gun-node (the OG-244 nested edge), loads every weapon of both contexts (OG-246: the
+    // CGameFactory roots carry their animator; OG-247: the RPG's constructNode 0x2971c9 subtree); the
+    // context-0 Fists are the weapon switchWeapon(0) reads.
     try {
         f.initWeaponManager();
     } catch (const std::exception &e) {
@@ -660,9 +660,8 @@ void retail(const std::filesystem::path &directory) {
                 physics->actor().heightController().bodies(0).empty(),
             "ResetPhysicInfo: PhysicInfo::Reset of slot 0, onGround = wasOnGround = 1");
 
-    // ---- switchContext(Context1, false): the jail scene. WeaponManager::init stopped at the K01
-    // getAnimators blocker (OG-244) before the Context1 weapon list, so CHudManager::switchWeapon(0)'s
-    // getWeaponInList reaches the unbuilt list and throws there (the K04 bodies before it ran).
+    // ---- switchContext(Context1, false): the jail scene. Since OG-247 WeaponManager::init builds the
+    // Context1 weapon list too, so CHudManager::switchWeapon(0) and the K04 bodies after it complete.
     hud.wanted.wantedLevel = 3; // resetWantedLevel's WantedMeter calls again
     hud.wanted.timer = 77;
     before = log.entries.size();
@@ -673,22 +672,21 @@ void retail(const std::filesystem::path &directory) {
         jailStop = e.what();
     }
     const auto context1 = reachedSince(before);
-    std::cout << "switchContext(1) callee order (stops at switchWeapon(0): " << jailStop << "):\n" << joined(context1);
+    std::cout << "switchContext(1) completes" << (jailStop.empty() ? std::string() : " (stops: " + jailStop + ")")
+              << "; callee order:\n" << joined(context1);
     const std::vector<std::string> expected1{"native Character::resetCollisions"};
-    require(context1 == expected1 && meterReset() && jailStop.find("weapon list") != std::string::npos,
-            "switchContext(1) callee order up to switchWeapon(0):\n" + joined(context1) + jailStop);
+    require(context1 == expected1 && meterReset() && jailStop.empty(),
+            "switchContext(1) callee order:\n" + joined(context1) + jailStop);
+    require(hud.weaponSelector.animation.animation == 15 && hud.ammo.weapon == session->weaponManager()->getCurrentWeapon(),
+            "switchContext(1): CHudManager::switchWeapon(0) over the Context1 weapon list (the Fists)");
     require(k04.scenes().size() == 2 && player.contextNodes[1] == k04.scenes()[1] && player.context() == 1,
             "Context1 constructs ./char_pthug_jail.bdae into inactiveContextNodes[1]");
     require(k04.scenes()[1]->loadedResource() != k04.scenes()[0]->loadedResource(),
             "The jail scene is a different CResFileManager resource");
     checkContextScene(*session, player, *k04.scenes()[1], "Context1");
-    // The remaining Context1 bodies, called on the K04 part in switchContext's order.
-    before = log.entries.size();
-    k04.hudShowCash(false);
-    k04.updateContextSky(true);
-    k04.setMap(1);
-    k04.retroEffect(true);
-    require(reachedSince(before).empty() && cashBit() == 0 && hud.retroEffectElement.isVisible(),
+    // The Context1 bodies after switchWeapon(0) ran inside switchContext (showCash(0), the sky, setMap(1),
+    // retroEffect(1)) with no other-cluster reach.
+    require(cashBit() == 0 && hud.retroEffectElement.isVisible(),
             "Context1 HUD calls: showCash(0), retroEffect(1) on the production CHudManager");
     RetailSkyTextureState referenceState;
     RetailSkyBox reference(loadedSky, referenceState, 0, {0.f, 0.f, 0.f});

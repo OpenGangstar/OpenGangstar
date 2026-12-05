@@ -39,8 +39,8 @@
 //   * RetailLoadingHost::enterGame: StateMachine::switchState<GS3DStuff> 0x2e2be9 runs the
 //     application state machine (GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, GS3DStuff::ctor
 //     0x2dbef9), which has no native owner (OG-151 owns the application loop).
-//   * RetailLevelObjectFactory::constructNode: CColladaDatabase::constructNode 0x2971c9 builds a
-//     scene from one SNode subtree; RetailActorScene only constructs whole scenes.
+//   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
+//     subtree (no caller). The CGameFactory construction is ported (OG-247, RetailActorScene::constructNode).
 //   * The particle, force, light and billboard node limits of RetailActorScene (ACTOR_SCENE.md,
 //     OG-231): a bound PForce or a light throws when animated / drawn, not at construction.
 //   * CCommonGLDriver::setOption(0x80, false)'s GL branch (not reached by the load).
@@ -191,7 +191,8 @@ class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
     RetailColladaSceneFactory &operator=(const RetailColladaSceneFactory &) = delete;
 
     std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override;
-    // CColladaDatabase::constructNode(scene, node, factory) 0x2971c9: blocker (see the file comment).
+    // CColladaDatabase::constructNode(scene, node, factory) 0x2971c9 (OG-247): one SNode subtree under a
+    // fresh root, without the animator tail (RetailActorScene::constructNode). CCarFactory throws.
     std::shared_ptr<RetailActorScene> constructNode(const std::string &scene, const std::string &node) override;
     // The live construction that owns `scene`, or null for a scene this factory did not build.
     std::shared_ptr<RetailActorScene> owner(const RetailActorScene &scene) const;

@@ -263,5 +263,7 @@ Tests: `world_host_weapon` replays original executions (`tests/world_host_weapon
   WeaponManager::swapWeapon traces through the production host. Each trace is compared up to the
   production blocker. OG-244: every Load trace passes the flash's nested addChild and drop. OG-246:
   every gun's Load trace completes (the CGameFactory root carries its animator); the RPG
-  (`createWeapon(7)`) stops before Load, at K01 `constructNode` 0x2971c9. The three swap traces complete, including setWeapon's removeAll and the gun's
+  (`createWeapon(7)`) stopped before Load, at K01 `constructNode` 0x2971c9, until OG-247: its LevelObject::Load
+  now constructs the `gun_rpg-node` subtree (no root animator), and its Load trace (10 calls, from
+  `port/build/reviews/OG-247/og247_weapon_oracle.py`, the OG-210 oracle with the RPG rows) completes. The three swap traces complete, including setWeapon's removeAll and the gun's
   addChild under `r_h_weapon-node`.

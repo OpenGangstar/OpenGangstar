@@ -381,6 +381,21 @@ public:
   // OG-231: the same construction composed by `factory`'s createNode (billboard selection).
   RetailActorScene(std::shared_ptr<const RetailActorSceneSource>, RetailActorNodeFactory factory);
   RetailActorScene(std::shared_ptr<RetailActorLoadedResource>, RetailActorNodeFactory factory);
+  // OG-247: CColladaDatabase::constructNode(const char*) const 0x2970d0 over the loaded resource,
+  // composed by `factory`. getNode 0x297084 searches library visual scene 0 (getVisualScene(int)
+  // 0x294e20) depth-first, preorder, for the first SNode whose +0 UID equals `nodeUid`
+  // (getNode(name, SNode&) 0x297030); NULL (nullptr) when the library has no visual scene or no
+  // such node. constructNode(SNode*) const 0x296e6c then builds a fresh CRootSceneNode (factory
+  // createScene vt+0x38, 0x29d215), constructNode(SNode*, root) 0x29692d for that one subtree
+  // (the same per-node construction as constructScene: createNode, TRS, instances, materials),
+  // root addChild (vt+0x6c, 0x273479) and the subtree reference's drop: the node is a direct
+  // child of the root (no visual-scene container) and the root's construction reference is the
+  // returned one. Unlike constructScene() const 0x296dc0 it never runs CRootSceneNode::onPostLoad
+  // 0x293da9: no updateAbsolutePosition(true), no +0x1e0 box, no attachSkin / attachCameras /
+  // attachParticleSystems, and the +0x1d4 byte stays clear (postLoaded()).
+  static std::shared_ptr<RetailActorScene> constructNode(std::shared_ptr<RetailActorLoadedResource>,
+                                                         RetailActorNodeFactory factory,
+                                                         std::string_view nodeUid);
   ~RetailActorScene();
   RetailActorScene(const RetailActorScene &) = delete;
   RetailActorScene &operator=(const RetailActorScene &) = delete;
@@ -392,6 +407,9 @@ public:
   const RetailSkinBoundingBox &postLoadBoundingBox() const { return postLoadBox; }
   // Recorded by the CarFactory composition; every skin node uses it.
   RetailActorSkinNodeVariant skinNodeVariant() const { return skinVariant; }
+  // CRootSceneNode +0x1d4: set by onPostLoad 0x293de4 (constructScene); a constructNode root
+  // keeps it clear. addSkinnedMesh 0x29e2e0 attaches a later skin immediately only when set.
+  bool postLoaded() const { return postLoadedFlag; }
   const std::vector<std::unique_ptr<RetailActorSceneNode>> &nodes() const {
     return liveNodes;
   }
@@ -426,7 +444,12 @@ private:
   RetailActorSceneMesh &ordinaryMesh(std::size_t geometryIndex);
   RetailActorSceneMesh &morphMesh(std::size_t controllerIndex);
   RetailActorSceneMesh &skinMesh(const std::string &);
-  void construct();
+  struct SubtreeTag {};
+  RetailActorScene(std::shared_ptr<RetailActorLoadedResource>, RetailActorNodeFactory, std::size_t subtreeNode,
+                   SubtreeTag);
+  // Whole scene (constructScene() const 0x296dc0), or one SNode subtree (constructNode(SNode*) const
+  // 0x296e6c) when `subtree` names its decoded preorder index.
+  void construct(std::optional<std::size_t> subtree = std::nullopt);
   // Root finalizer aggregation skips skin nodes, so only getters differ.
   void requireUnobservedSkinNodes() const;
   void useCarSkinNodes() noexcept;
@@ -447,4 +470,5 @@ private:
   RetailSkinBoundingBox postLoadBox{{{-1, -1, -1}, {1, 1, 1}}};
   RetailActorSkinNodeVariant skinVariant = RetailActorSkinNodeVariant::colladaSkinned;
   RetailActorSceneNode *rootNode = nullptr;
+  bool postLoadedFlag = false;
 };

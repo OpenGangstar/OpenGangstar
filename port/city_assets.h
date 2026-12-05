@@ -218,6 +218,9 @@ struct CityScene {
     std::vector<CityDiffuseColorKey> diffuseColors;
     std::vector<CityMorphController> morphControllers;
     std::vector<CityVisualSceneInstance> visualScenes;
+    // OG-247: SCollada+0x6c/+0x70 SVisualScene UIDs (16-byte rows, +0) in library order, which
+    // CColladaDatabase::getVisualScene(int) 0x294e20 indexes (constructNode's getNode 0x297084 reads row 0).
+    std::vector<std::string> visualSceneLibrary;
     std::vector<std::string> lightUids; // SCollada+44, 24-byte SLight records.
     std::vector<CityForce> forces;      // SCollada+100/104 (OG-231).
     // OG-231: SCollada+16/20 SAnimation rows (36 bytes), the channel at SAnimation+0x18 that

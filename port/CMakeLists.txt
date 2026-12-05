@@ -595,6 +595,21 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-247 CColladaDatabase::constructNode(scene, node, factory) 0x2971c9 in the native CGameFactory, against
+# original ARM execution (tests/retail_collada_construct_node_original.inc,
+# port/build/reviews/OG-247/og247_construct_node.py).
+if(BUILD_TESTING)
+    add_executable(retail_collada_construct_node_test tests/retail_collada_construct_node.cpp)
+    target_link_libraries(retail_collada_construct_node_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_collada_construct_node_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_collada_construct_node COMMAND retail_collada_construct_node_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_collada_construct_node_assets COMMAND retail_collada_construct_node_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-104 original BRES image path resolution.
 if(BUILD_TESTING)
     add_executable(texture_resolution_test tests/texture_resolution.cpp)

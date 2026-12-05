@@ -638,12 +638,12 @@ the tables, the anim_ingame globals, `RetailPhysicAttributesWorld` with its list
 class statics, CGameFactory / CCarFactory, the canonical creators, the step-3/4/6 city, build and
 terrain objects, the step-9 Player world, `RetailSessionHost` with this frontier, the loader and the
 GSLoading state (WORLD_LOAD.md "Production world session (OG-186)"). 24 of the 27 methods run on a
-native owner; 2 are reported blockers that throw (`constructNode`, `enterGame`); `createSkyBox` is
+native owner (`constructNode` since OG-247, with a CCarFactory blocker); 1 is a reported blocker that throws (`enterGame`, the retail load's stop since OG-247); `createSkyBox` is
 RetailSessionHost's own (its frontier call is `setDriverOption`).
 
 | Method | Production owner (RetailWorldSession) |
 | --- | --- |
-| `RetailLevelObjectFactory::constructNode` | **blocker**: `RetailColladaSceneFactory::constructNode` throws (CColladaDatabase::constructNode 0x2971c9 builds one SNode subtree; RetailActorScene constructs whole scenes). Not reached by the retail load before its stop. |
+| `RetailLevelObjectFactory::constructNode` | `RetailColladaSceneFactory::constructNode` (OG-247): CColladaDatabase::constructNode 0x2971c9 over `RetailActorScene::constructNode` (one SNode subtree under a fresh root, no onPostLoad, no animator tail; WORLD_LOAD.md "CColladaDatabase::constructNode (OG-247)"). CCarFactory still throws (no caller). The retail load's RPG reaches it. |
 | `RetailScenePoolTimer::getRealTime` | `RetailDeviceTimer` (steady_clock ms since its epoch, u32) |
 | `setDriverOption` | the application `RetailVideoDriverOptions::setOption` (steps 1 and 7; 0x92 after step 7), ported: CCommonGLDriver::setOption 0x2c5a51 / CNullDriver::setOption 0x2bf775, ctor value 0x12 (0x2c1a86) |
 | `realTime` | `RetailDeviceTimer` (the scene pools' clock) |
@@ -1230,9 +1230,10 @@ WeaponManager and K28's PlayerTest::switchWeapon; their K11 / K13 rows are the s
 is RetailWorldWeaponSound. Precise blockers (WEAPON.md "OG-210"): moving or dropping an authored scene node
 (whole scenes nest under any node since OG-244, SCENE_GRAPH.md), Weapon::photo's CHudManager +0x74 +0x38 byte,
 and an animator list the host cannot read. World load (OG-244 / OG-246): initWeaponManager nests the Beretta's
-muzzle flash under flash_dummy_gun-node, completes context 0's weapons 0..6 (the CGameFactory roots carry their
-constructScene(bool) 0x297d8d animator since OG-246), then stops at weapon 7's (./gun_rpg.bdae) K01
-CColladaDatabase::constructNode 0x2971c9; switchPlayerContext0 and K28 resetGame's switchWeapon complete.
+muzzle flash under flash_dummy_gun-node and completes every weapon (the CGameFactory roots carry their
+constructScene(bool) 0x297d8d animator since OG-246; since OG-247 weapon 7's ./gun_rpg.bdae gun_rpg-node is a
+K01 CColladaDatabase::constructNode 0x2971c9 root without one); switchPlayerContext0 and K28 resetGame's
+switchWeapon complete.
 OG-243: WeaponManager::createWeapon links the Weapon into no list in the original too (CreateGameObjectFromMetatype,
 setVisible(false), AddGameObjectOfType); LevelObject::Load preselects its +0x20 list (0x3171d2), so
 GameObjectManager::RemoveAndDestroy of it succeeds natively and in the original.

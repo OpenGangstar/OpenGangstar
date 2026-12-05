@@ -306,6 +306,14 @@ resolved kind 4 as follows.
 UID (+1) with getSceneNodeFromUID from the root. It then binds every child of that node
 whose tag is `daef` (vt+0x108). The native `boundForces()` records these bindings.
 
+OG-247: `RetailActorScene::constructNode(resource, factory, uid)` is
+`CColladaDatabase::constructNode(const char*) const` 0x2970d0 / `constructNode(SNode*) const`
+0x296e6c. It runs the same per-node construction for one SNode subtree (found depth-first in
+library visual scene 0) directly under a fresh root, with no visual-scene container and none of
+the onPostLoad statements: particle systems stay unattached to their forces, absolute matrices
+are not updated, and `postLoaded()` (+0x1d4) stays false. A skin controller in such a subtree
+throws (its unattached state is unported). WORLD_LOAD.md "CColladaDatabase::constructNode (OG-247)".
+
 Runtime behaviour:
 
 * **Particle OnAnimate** (0x2a7189). `ISceneNode::OnAnimate` runs first. Then, unconditionally,
