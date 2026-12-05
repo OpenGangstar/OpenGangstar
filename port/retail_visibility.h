@@ -71,11 +71,27 @@ struct RetailVisibilityFrustum {
 // recalculateProjectionMatrix (perspective branch) then OnRegisterSceneNode's
 // up-vector adjustment, lookAt, ETS_VIEW product, setFrom and bounding box.
 RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera&);
-// OG-377: CCameraSceneNode::OnRegisterSceneNode 0x256fbd as a whole: the frustum above, with the driver's
-// Orientation3DViewTransform (vt+0x1b0, CNullDriver 0x2c0d6d) applied to the view matrix after the lookAt
-// (0x2570f6) and before setTransformState(ETS_VIEW). `orientation3D` is getOrientation3D (vt+0x1a8,
-// CCommonGLDriver 0x2c462d: +0x4c0); 0 leaves the view unchanged (the overload above).
-RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera&, std::int32_t orientation3D);
+// OG-377 / OG-382: CCameraSceneNode::OnRegisterSceneNode 0x256fbd as a whole over the projection the camera keeps
+// (+0x284, the ViewArea's ETS_PROJECTION matrix as the last recalculateProjectionMatrix left it): the up-vector
+// adjustment, the lookAt, the driver's Orientation3DViewTransform (vt+0x1b0, CNullDriver 0x2c0d6d) applied to the
+// view matrix after the lookAt (0x2570f6), setTransformState(ETS_VIEW) (projection * view), setFrom and the bounding
+// box. `orientation3D` is getOrientation3D (vt+0x1a8, CCommonGLDriver 0x2c462d: +0x4c0) at the registration; 0 leaves
+// the view unchanged. OnRegisterSceneNode reads neither the FOV, the aspect, near nor far: only the stored projection.
+RetailVisibilityFrustum retailCameraOnRegisterSceneNode(const RetailVisibilityVector& position,
+                                                        const RetailVisibilityVector& target,
+                                                        const RetailVisibilityVector& up,
+                                                        const RetailSceneMatrix& projection,
+                                                        std::int32_t orientation3D);
+// OG-382: CCameraSceneNode::recalculateProjectionMatrix 0x25696d, perspective branch (isOrthogonal vt+0x15c false):
+// buildProjectionMatrixPerspectiveFovLH into +0x284 (retailVisibilityPerspective), then, the camera having a scene
+// manager (+0x118), the driver's Orientation3DProjectionTransform (vt+0x1ac, CNullDriver 0x2bfe71) under
+// getOrientation3D (vt+0x1a8) at this call. The camera keeps the result until the next recalculation.
+RetailSceneMatrix retailCameraProjection(float fov, float aspect, float zNear, float zFar, std::int32_t orientation3D);
+// CNullDriver::Orientation3DProjectionTransform 0x2bfe71 over a CMatrix4's words. Every orientation but 1 and 3
+// returns at once (0x2bfe76..0x2bfe84). For 1 and 3, with m0 / m5 the incoming words 0 / 5:
+//   a = atanf(1 / m5); a = (a + a) * 0.5;  b = atanf((tanf(a) * m0) / m5); b = (b + b) * 0.5;
+//   f = (float)(1.0 / tan((double)b));  word 5 = f;  word 0 = f / (m5 / m0).
+void retailOrientation3DProjectionTransform(RetailSceneMatrix& matrix, std::int32_t orientation3D);
 // CNullDriver::Orientation3DViewTransform 0x2c0d6d over a CMatrix4's words: 1 and 3 swap words 0/1, 4/5, 8/9
 // and 12/13; then 2 and 3 flip the sign bit of words 1, 5, 9, 13; then 1 and 2 flip words 0, 4, 8, 12 (an
 // integer add of 0x80000000). 0 and any other value leave the matrix unchanged.

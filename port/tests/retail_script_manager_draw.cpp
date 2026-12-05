@@ -265,7 +265,7 @@ void testPaintRefusals()
     frame.width = 4;
     frame.height = 4;
     frame.bgra.assign(16, 0u);
-    const std::optional<std::int32_t> ortho = 0;
+    const std::int32_t ortho = 0;
     RetailVideoDriver2D driver(ortho);
     RetailHudCommand command;
     const auto refusal = [&](const RetailHudCommand &c) {

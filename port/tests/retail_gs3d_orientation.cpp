@@ -69,11 +69,11 @@ struct Replay {
         if (event == "Application::GetInstance" || event == "getVideoDriver")
             return; // Application +0x24 device vt+0x18: the owner holds the application driver itself
         if (startsWith(event, "setOrthoOrientation ")) {
-            require(driver.ortho && *driver.ortho == number(event, "setOrthoOrientation "), label + ": " + event);
+            require(driver.ortho == number(event, "setOrthoOrientation "), label + ": " + event);
             return;
         }
         if (startsWith(event, "setOrientation3D ")) {
-            require(driver.orientation3D && *driver.orientation3D == number(event, "setOrientation3D "),
+            require(driver.orientation3D == number(event, "setOrientation3D "),
                     label + ": " + event);
             return;
         }
@@ -93,7 +93,8 @@ struct Replay {
 
 void oracle() {
     Replay replay;
-    require(!replay.driver.ortho && !replay.driver.orientation3D, "no driver store before SetCurrentOrientation");
+    // OG-382: before any SetCurrentOrientation the driver holds its ctor's 0 (CCommonGLDriver 0x2ca884: 0x2ca9ec / 0x2ca9f2).
+    require(replay.driver.ortho == 0 && replay.driver.orientation3D == 0, "the driver ctor's 0 before SetCurrentOrientation");
     std::string current;
     std::size_t rows = 0;
     for (const auto &row : originalRows) {

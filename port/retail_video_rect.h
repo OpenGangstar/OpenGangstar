@@ -52,7 +52,7 @@ std::array<RetailDriver2DVertex, 4> retailDriverColorRectangleQuad(const RetailD
 // beginScene2D / endScene2D throws std::logic_error naming its caller.
 class RetailVideoDriver2D {
   public:
-    explicit RetailVideoDriver2D(const std::optional<std::int32_t> &orthoOrientation) : ortho(orthoOrientation) {}
+    explicit RetailVideoDriver2D(const std::int32_t &orthoOrientation) : ortho(orthoOrientation) {}
     RetailVideoDriver2D(const RetailVideoDriver2D &) = delete;
     RetailVideoDriver2D &operator=(const RetailVideoDriver2D &) = delete;
 
@@ -84,7 +84,7 @@ class RetailVideoDriver2D {
 
   private:
     Image &screen(const char *caller);
-    const std::optional<std::int32_t> &ortho;
+    const std::int32_t &ortho; // the application driver's +0x4bc (RetailVideoDriverOrientation::ortho)
     Image *target = nullptr;
     std::array<float, 16> world = RetailSpriteGlobals::identity;
 };

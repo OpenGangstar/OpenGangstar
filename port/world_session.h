@@ -691,8 +691,9 @@ class RetailWorldSession {
     // as the original's: updateVisibility (0x2e0a8e) runs after CameraManager::update moved the node and reads the
     // previous draw's box; isVisibleOnScreen's callers (input dispatch, GS3DStuff::update before CameraManager::update
     // 0x2e0a5a) read the previous draw's frustum, so a setUpVector / setFOV since that draw is not in it. Before the
-    // first OnRegisterSceneNode the original holds the SViewFrustum ctor 0x25662c's value (cameraPosition.Y never
-    // written): the read throws.
+    // first OnRegisterSceneNode the read throws: the original holds the SViewFrustum ctor 0x25662c's value
+    // (cameraPosition.Y never written) before load step 5, then the one load step 5's onChangedSceneManager 0x257169
+    // stored with recalculateViewArea (OG-382 review), which is not modelled.
     RetailVisibilityFrustum viewFrustum(const char *caller);
     // K14 (OG-210): Weapon.cpp / WeaponManager.cpp's callees (the canonical Weapon objects, the
     // WeaponManager and K28's PlayerTest::switchWeapon borrow them).

@@ -619,6 +619,9 @@ RetailWorldSessionBoundary::~RetailWorldSessionBoundary() {
     // The root keeps no reference natively: this boundary's root children leave the root's list with it.
     for (auto &child : rootNodes)
         o.graph.releaseRootChild(*child);
+    // OG-382: the camera's projection owner (addCameraNode) leaves with the session.
+    if (cameraNode)
+        o.camera.node.recalculateProjectionMatrix = nullptr;
 }
 
 RetailWorldSessionBoundary::RootChild &RetailWorldSessionBoundary::addRootChild(RetailSessionRootChild kind,
@@ -684,11 +687,49 @@ bool RetailWorldSessionBoundary::releaseCompiledCity() {
 void RetailWorldSessionBoundary::addCameraNode() {
     if (cameraNode)
         return; // CameraManager::getInstance after the first: the singleton exists, nothing is added
+    // OG-382: the root addChild 0x218a7e's setParent 0x273414 finds the camera's SceneManager (+0x118, NULL from the
+    // ctor) different from the root's and calls setSceneManager 0x2727c9 (GOT 0x4b422c), whose vt+0x104 is
+    // CCameraSceneNode::onChangedSceneManager 0x257169: +0x16c = (float)width / (float)height of the driver's
+    // getCurrentRenderTargetSize (vt+0xf4; 0x25718e / 0x25719e __aeabi_i2f, 0x2571a6 __aeabi_fdiv), then
+    // recalculateProjectionMatrix (vt+0x164) and recalculateViewArea 0x256e3d. The ctor's own recalculation
+    // (0x25746a, aspect 4/3, no scene manager yet) is overwritten by it. That recalculateViewArea's ViewArea is not
+    // kept (cameraViewFrustum() stays unset until the first OnRegisterSceneNode, OG-369; no ported reader runs between
+    // load step 5 and the first drawAll).
+    const char *const changed = "CCameraSceneNode::onChangedSceneManager 0x257169";
+    if (!o.screenDimensions)
+        throw std::logic_error(std::string(changed) + ": no getCurrentRenderTargetSize (vt+0xf4) owner for the camera "
+                                                      "aspect (+0x16c).");
+    const auto screen = o.screenDimensions();
+    if (screen[0] <= 0 || screen[1] <= 0)
+        throw std::logic_error(std::string(changed) + ": screen " + std::to_string(screen[0]) + "x" +
+                               std::to_string(screen[1]) + " has no camera aspect.");
     cameraNode = &addRootChild(RetailSessionRootChild::camera, 0);
     // CCameraSceneNode(int, position (0,0,0), lookat) 0x257270 (addCameraSceneNode 0x218a72, parentless): the
     // ISceneNode ctor's updateAbsolutePosition memcpy of the recomposed relative; the root addChild 0x218a7e
-    // then only sets 0x80. The value until the camera's first OnAnimate.
+    // then sets 0x80. The value until the camera's first OnAnimate.
     cameraStored = retailRootChildRelative(RetailCameraNode{}.position);
+    projection.emplace();
+    projection->aspect = static_cast<float>(screen[0]) / static_cast<float>(screen[1]);
+    // From here the node's setNearValue / setFarValue / setFOV recalculate the projection this boundary keeps
+    // (vt+0x164). CameraManager's ctor 0x3323d1 setters (near 50, far 8000, FOV 0x3f5f66f3), in the same getInstance,
+    // are the values RetailCameraNode starts with; their recalculations repeat this one's inputs and orientation.
+    o.camera.node.recalculateProjectionMatrix = [this] { recalculateCameraProjection(); };
+    recalculateCameraProjection();
+}
+
+void RetailWorldSessionBoundary::recalculateCameraProjection() {
+    // CCameraSceneNode::recalculateProjectionMatrix 0x25696d: isOrthogonal (vt+0x15c) is the ICameraSceneNode ctor's
+    // 0 (+0x14c, 0x257252; the CameraManager camera never gets setProjectionMatrix), so the perspective branch
+    // (0x256a06..0x256a2e: buildProjectionMatrixPerspectiveFovLH(+0x168, +0x16c, +0x170, +0x174) into +0x284; 0x256984
+    // is the orthogonal branch). SceneManager
+    // (+0x118) is set: getVideoDriver, +0x2c4 = 0, Orientation3DProjectionTransform(+0x284, getOrientation3D())
+    // (vt+0x1ac / vt+0x1a8). Then setTransformState(ViewArea, ETS_PROJECTION) (0x256a00), whose VIEW_PROJECTION the
+    // next OnRegisterSceneNode's setTransformState(ETS_VIEW) recomputes before any read.
+    const auto &node = o.camera.node;
+    projection->orientation3D = o.driver.orientation.orientation3D;
+    projection->matrix = retailCameraProjection(node.fov, projection->aspect, node.nearValue, node.farValue,
+                                                projection->orientation3D);
+    ++projection->recalculations;
 }
 
 
@@ -928,42 +969,18 @@ void RetailWorldSessionBoundary::cameraOnRegisterSceneNode() {
     // hidden (no setVisible on CameraManager +8), so the body runs.
     const char *const self = "CCameraSceneNode::OnRegisterSceneNode 0x256fbd";
     const auto position = cameraAbsolutePosition(self); // 0x256ff8 vt+0xb8
-    if (!o.screenDimensions)
-        throw std::logic_error(std::string(self) + ": no Application::GetScreenDimensions 0x2d483d owner for the "
-                                                   "camera aspect (+0x16c).");
-    const auto screen = o.screenDimensions();
-    if (screen[0] <= 0 || screen[1] <= 0)
-        throw std::logic_error(std::string(self) + ": screen " + std::to_string(screen[0]) + "x" +
-                               std::to_string(screen[1]) + " has no camera aspect.");
-    // 0x2570ca..0x2570f6: getVideoDriver()->Orientation3DViewTransform(+0x1fc, getOrientation3D()) (+0x4c0).
-    // The CCommonGLDriver ctor COpenGLESDriver uses (0x2ca884, called at 0x2d0786) stores 0 at +0x4c0 (0x2ca9f2) and
-    // Application::InitWin32's SetCurrentOrientation(0) stores it again, so the application path always has a value;
-    // RetailVideoDriverOrientation does not model the ctor's 0, so an unset word is a boundary fixture's strict stop.
-    if (!o.driver.orientation.orientation3D)
-        throw std::logic_error(std::string(self) + ": CCommonGLDriver::getOrientation3D 0x2c462d (+0x4c0) before any "
-                                                   "setOrientation3D (load step 12); the driver ctor's 0 (0x2ca9f2) is "
-                                                   "not modelled by RetailVideoDriverOrientation.");
-    // The projection (+0x284) is the one recalculateProjectionMatrix 0x25696d left, after CNullDriver::
-    // Orientation3DProjectionTransform 0x2bfe71 under the orientation of that call. That transform returns at once
-    // for every orientation but 1 and 3 (0x2bfe76..0x2bfe84); those two (an atanf-based rebuild) are not ported, so a
-    // camera under them is a strict stop rather than a projection the original would not have.
-    const auto orientation3D = *o.driver.orientation.orientation3D;
-    if (orientation3D == 1 || orientation3D == 3)
-        throw std::logic_error(std::string(self) + ": orientation3D " + std::to_string(orientation3D) +
-                               ": CNullDriver::Orientation3DProjectionTransform 0x2bfe71 (recalculateProjectionMatrix "
-                               "0x25696d) is not ported for orientations 1 and 3 (its atanf branch).");
+    // The projection (+0x284) is the one the last recalculateProjectionMatrix 0x25696d left (OG-382: cameraProjection(),
+    // with the Orientation3DProjectionTransform 0x2bfe71 of that call's orientation); this function does not rebuild it
+    // and reads neither the FOV, the aspect, near nor far. load step 5 (addCameraNode) sets it with cameraStored.
+    if (!projection)
+        throw std::logic_error(std::string(self) + ": the camera's projection (+0x284) before load step 5's "
+                                                   "onChangedSceneManager 0x257169.");
     const auto &node = o.camera.node;
-    RetailVisibilityCamera view;
-    view.position = position;          // getAbsolutePosition
-    view.target = node.target;         // +0x150
-    view.up = node.up;                 // +0x15c
-    view.fovRadians = node.fov;        // +0x168
-    view.nearValue = node.nearValue;   // +0x170
-    view.farValue = node.farValue;     // +0x174
-    view.aspect = static_cast<float>(screen[0]) / static_cast<float>(screen[1]); // +0x16c
-    // The lookAt (0x2570c8, buildCameraLookAtMatrixLH into +0x1fc), the orientation transform, +0x23c = 0 (0x2570e0),
-    // setTransformState(ETS_VIEW) (0x257106) and recalculateViewArea 0x256e3d (0x25710a): the ViewArea.
-    cameraFrustum = retailVisibilityFrustum(view, orientation3D);
+    // The lookAt (0x2570c8, buildCameraLookAtMatrixLH into +0x1fc), getVideoDriver()->Orientation3DViewTransform(+0x1fc,
+    // getOrientation3D()) (0x2570ca..0x2570f6; +0x4c0, the driver ctor's 0 until setOrientation3D), +0x23c = 0
+    // (0x2570e0), setTransformState(ETS_VIEW) (0x257106) and recalculateViewArea 0x256e3d (0x25710a): the ViewArea.
+    cameraFrustum = retailCameraOnRegisterSceneNode(position, node.target /* +0x150 */, node.up /* +0x15c */,
+                                                    projection->matrix, o.driver.orientation.orientation3D);
     // 0x25710e..0x257142: getActiveCamera (vt+0xac) == this: registerNodeForRendering(this, NULL, NULL, ESNRP_CAMERA)
     // (vt+0xbc). Then ISceneNode::OnRegisterSceneNode 0x272870 (`bx lr`).
     if (scene.activeCamera() == camera.get())

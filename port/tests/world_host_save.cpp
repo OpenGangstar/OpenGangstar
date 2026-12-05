@@ -1055,7 +1055,7 @@ void preferences(const std::filesystem::path *assets) {
     require(unboundHud([&] { retailPreferencesLoadAndApply(file, p); }), "LoadAndApply block 0 (setSteeringMode)");
     // OG-283a: block 6 (sampled by GetOrientation 0x2e7355, applied by SetOrientation 0x2e7611) over the
     // application's RetailGS3DOrientation, from the .data statics (s_orientation 3, b_isAutoOri 1).
-    require(p.orientation() == 2 && rig.orientation.orientation() == 3 && !rig.driverOrientation.ortho,
+    require(p.orientation() == 2 && rig.orientation.orientation() == 3 && rig.driverOrientation.ortho == 0,
             "GetOrientation over the .data statics");
     file.clear();
     writeRetailBlock(file, -1, std::int32_t{0x30500});

@@ -444,7 +444,7 @@ void RetailFpsCamera::enter(RetailCameraHost& host) {
 void RetailFpsCamera::exit(RetailCameraHost& host, RetailCameraNode& node) {
     host.fpsExit(owner);
     entered = false;
-    node.fov = static_cast<float>(50) * radiansPerDegree;  // CameraManager::setFOV(50)
+    node.setFov(static_cast<float>(50) * radiansPerDegree);  // CameraManager::setFOV(50)
 }
 
 void RetailFpsCamera::incVerticalAngle(float delta) {
@@ -454,7 +454,7 @@ void RetailFpsCamera::incVerticalAngle(float delta) {
 
 void RetailFpsCamera::zoom(RetailCameraNode& node, int32_t degrees) {
     if (static_cast<uint32_t>(degrees - 6) <= 44u)
-        node.fov = static_cast<float>(degrees) * radiansPerDegree;
+        node.setFov(static_cast<float>(degrees) * radiansPerDegree);
 }
 
 void RetailFpsCamera::zoom(RetailCameraNode& node, const std::vector<RetailCameraTouchPoint>& points) {
@@ -815,7 +815,7 @@ void RetailCameraManager::updateUpVector(float angle) {
     node.up = rotate(angleAxis(angle, direction), {0.f, 0.f, 1.f});
 }
 
-void RetailCameraManager::setFov(int32_t degrees) { node.fov = static_cast<float>(degrees) * radiansPerDegree; }
+void RetailCameraManager::setFov(int32_t degrees) { node.setFov(static_cast<float>(degrees) * radiansPerDegree); }
 
 int32_t RetailCameraManager::fov() const { return retailF2iz(node.fov * degreesPerRadian); }
 

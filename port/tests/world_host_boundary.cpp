@@ -207,9 +207,12 @@ struct Owners {
 };
 
 // ------------------------------------------------------------------ OG-377: CCameraSceneNode::OnRegisterSceneNode
-// world_host_camera_register_original.inc (port/build/reviews/OG-377/og377_camera_register.py): the original
-// SViewFrustum ctor, recalculateProjectionMatrix, OnRegisterSceneNode 0x256fbd (real lookAt, driver
-// Orientation3DViewTransform / getOrientation3D, setTransformState, recalculateViewArea) and render 0x256324.
+// world_host_camera_register_original.inc (port/build/reviews/OG-382/og382_camera_register.py, extending OG-377's
+// og377_camera_register.py): the original SViewFrustum ctor, recalculateProjectionMatrix (driver
+// Orientation3DProjectionTransform 0x2bfe71 under `projOrientation`), OnRegisterSceneNode 0x256fbd (real lookAt, driver
+// Orientation3DViewTransform / getOrientation3D under `orientation`, setTransformState, recalculateViewArea) and render
+// 0x256324. `registerFov` / `registerAspect` are the node's +0x168 / +0x16c words at the registration, written after
+// the recalculation without one (OG-382: the registration reads the stored +0x284, not them).
 struct CameraRegisterRow {
     const char *name;
     std::array<std::uint32_t, 3> position, target, up;
@@ -222,6 +225,8 @@ struct CameraRegisterRow {
     std::int32_t registeredSelf, material, data, pass;
     std::int32_t transforms;
     std::array<std::uint32_t, 17> first, second; // setTransform: the 16 matrix words, then the state
+    std::int32_t projOrientation;                 // OG-382: getOrientation3D at recalculateProjectionMatrix
+    std::uint32_t registerFov, registerAspect;    // OG-382: +0x168 / +0x16c at OnRegisterSceneNode
 };
 const CameraRegisterRow cameraRegisterRows[] = {
 #include "world_host_camera_register_original.inc"
@@ -252,26 +257,42 @@ void cameraRegisterOracle() {
             require(row.unchanged == 1 && row.registrations == 0, std::string(row.name) + ": hidden camera returns");
             continue;
         }
+        // The aspect is the screen's width / height (one float division, as the oracle's).
+        const auto screenFor = [&row](std::uint32_t aspect) -> std::array<std::int32_t, 2> {
+            if (aspect == bitsOf(1280.f / 720.f))
+                return {1280, 720};
+            if (aspect == bitsOf(3.f / 2.f))
+                return {3, 2};
+            if (aspect == bitsOf(5.f / 3.f))
+                return {5, 3};
+            throw std::runtime_error(std::string(row.name) + ": no screen for the aspect");
+        };
         MemoryFiles files;
         Owners w(files);
-        // The aspect is the screen's width / height (one float division, as the oracle's).
-        if (row.aspect == bitsOf(1280.f / 720.f))
-            w.screen = {1280, 720};
-        else if (row.aspect == bitsOf(3.f / 2.f))
-            w.screen = {3, 2};
-        else if (row.aspect == bitsOf(5.f / 3.f))
-            w.screen = {5, 3};
-        else
-            throw std::runtime_error(std::string(row.name) + ": no screen for the aspect");
+        w.screen = screenFor(row.aspect);
         RetailWorldSessionBoundary b(w.owners());
+        // OG-382: the projection is recalculated under the driver's +0x4c0 at that call (projOrientation): load step
+        // 5's addCameraNode (onChangedSceneManager 0x257169: the screen aspect, a recalculation), then the node's
+        // setters, each a recalculation; the last one has the row's inputs.
+        b.applyOrientation(row.projOrientation, 0);
         b.addCameraNode();
         auto &node = w.camera.node;
+        node.setNearValue(floatOf(row.nearValue));
+        node.setFarValue(floatOf(row.farValue));
+        node.setFov(floatOf(row.fov));
+        const auto &kept = b.cameraProjection();
+        require(kept && kept->recalculations == 4 && kept->orientation3D == row.projOrientation &&
+                    bitsOf(kept->aspect) == row.aspect && sameBits(kept->matrix, row.projection.data()),
+                std::string(row.name) + ": recalculateProjectionMatrix's +0x284 (Orientation3DProjectionTransform "
+                                        "0x2bfe71 under getOrientation3D " +
+                    std::to_string(row.projOrientation) + ") matches the original's words");
         node.position = {floatOf(row.position[0]), floatOf(row.position[1]), floatOf(row.position[2])};
         node.target = {floatOf(row.target[0]), floatOf(row.target[1]), floatOf(row.target[2])};
         node.up = {floatOf(row.up[0]), floatOf(row.up[1]), floatOf(row.up[2])};
-        node.fov = floatOf(row.fov);
-        node.nearValue = floatOf(row.nearValue);
-        node.farValue = floatOf(row.farValue);
+        // The FOV / aspect at the registration, changed without a recalculation: a plain field store (no setFOV) and
+        // a new screen size (+0x16c is written only by onChangedSceneManager).
+        node.fov = floatOf(row.registerFov);
+        w.screen = screenFor(row.registerAspect);
         w.graph.animateRoot(0); // the camera's OnAnimate stores +0x24 (getAbsolutePosition's source)
         b.applyOrientation(row.orientation, 0);
         auto &scene = b.sceneManager();
@@ -292,33 +313,14 @@ void cameraRegisterOracle() {
                    sameBits(box, row.box.data()) && sameBits(f.view, row.view.data()) &&
                    sameBits(f.projection, row.projection.data()) && sameBits(f.viewProjection, row.viewProjection.data());
         };
-        if (row.orientation == 1 || row.orientation == 3) {
-            // The oracle ran recalculateProjectionMatrix under orientation 0 (Orientation3DProjectionTransform leaves
-            // the matrix unchanged for every orientation but 1 and 3), then OnRegisterSceneNode under this one. The
-            // production boundary does not port 0x2bfe71's atanf branch for 1 and 3 and stops;
-            // retailVisibilityFrustum's Orientation3DViewTransform port is replayed directly.
-            require(rejection([&] { b.cameraOnRegisterSceneNode(); }).find("0x2bfe71") != std::string::npos &&
-                        !b.cameraViewFrustum() && scene.cameraList().empty(),
-                    std::string(row.name) + ": the boundary stops at Orientation3DProjectionTransform 0x2bfe71");
-            RetailVisibilityCamera camera;
-            camera.position = node.position;
-            camera.target = node.target;
-            camera.up = node.up;
-            camera.fovRadians = node.fov;
-            camera.aspect = static_cast<float>(w.screen[0]) / static_cast<float>(w.screen[1]);
-            camera.nearValue = node.nearValue;
-            camera.farValue = node.farValue;
-            require(sameViewArea(retailVisibilityFrustum(camera, row.orientation)),
-                    std::string(row.name) + ": retailVisibilityFrustum's ViewArea matches the original's words");
-            ++replayed;
-            continue;
-        }
         b.cameraOnRegisterSceneNode();
         const auto &f = b.cameraViewFrustum();
         require(f.has_value(), std::string(row.name) + ": OnRegisterSceneNode stores the ViewArea");
         require(sameViewArea(*f),
                 std::string(row.name) + ": the ViewArea (cameraPosition, planes, box, VIEW, PROJECTION, VIEW_PROJECTION) "
                                         "matches the original's words");
+        require(b.cameraProjection()->recalculations == 4,
+                std::string(row.name) + ": OnRegisterSceneNode does not recalculate the projection");
         const auto &cameras = scene.cameraList();
         require(static_cast<std::int32_t>(cameras.size()) == row.registrations &&
                     (cameras.empty() || (row.registeredSelf == 1 && cameras[0].node == &b.cameraRenderNode() &&
@@ -334,7 +336,65 @@ void cameraRegisterOracle() {
         ++replayed;
     }
     require(replayed == std::size(cameraRegisterRows) - 1, "OG-377: every visible camera row replays");
-    std::cout << "OG-377 CCameraSceneNode::OnRegisterSceneNode / render: " << replayed << " original rows match\n";
+    std::cout << "OG-377 / OG-382 CCameraSceneNode::recalculateProjectionMatrix / OnRegisterSceneNode / render: "
+              << replayed << " original rows match\n";
+}
+
+// OG-382: the projection the CameraManager camera keeps (+0x284) through the session: the owner the boundary installs
+// at load step 5, the recalculations of the node's setters, and the registration's read of the kept matrix.
+void storedProjection() {
+    MemoryFiles files;
+    Owners w(files);
+    auto &node = w.camera.node;
+    {
+        RetailWorldSessionBoundary b(w.owners());
+        require(!b.cameraProjection() && !node.recalculateProjectionMatrix,
+                "OG-382: no camera projection before load step 5 adds the camera");
+        node.setFarValue(8500.f); // no scene owner yet: the store only
+        require(node.farValue == 8500.f && !b.cameraProjection(), "OG-382: a setter with no projection owner stores");
+        node.setFarValue(retailCameraInitialFar);
+        require(w.driver.orientation.orientation3D == 0 && w.driver.orientation.ortho == 0,
+                "OG-382: the driver ctor's 0 (0x2ca9ec / 0x2ca9f2) before any setOrientation3D");
+        b.addCameraNode();
+        const float aspect = 1280.f / 720.f;
+        auto expected = retailVisibilityPerspective(node.fov, aspect, node.nearValue, node.farValue);
+        require(b.cameraProjection() && b.cameraProjection()->recalculations == 1 &&
+                    b.cameraProjection()->orientation3D == 0 && b.cameraProjection()->aspect == aspect &&
+                    b.cameraProjection()->matrix == expected && node.recalculateProjectionMatrix,
+                "OG-382: addCameraNode: onChangedSceneManager's aspect and recalculation under the ctor's orientation 0");
+        // Load step 5's setFarValue(9000).
+        node.setFarValue(9000.f);
+        expected = retailVisibilityPerspective(node.fov, aspect, node.nearValue, 9000.f);
+        require(b.cameraProjection()->recalculations == 2 && b.cameraProjection()->matrix == expected,
+                "OG-382: setFarValue recalculates the projection");
+        // An orientation and screen change after it: the kept projection does not follow.
+        b.applyOrientation(1, 1);
+        w.screen = {800, 480};
+        require(b.cameraProjection()->recalculations == 2 && b.cameraProjection()->orientation3D == 0 &&
+                    b.cameraProjection()->matrix == expected && b.cameraProjection()->aspect == aspect,
+                "OG-382: setOrientation3D and a screen change leave +0x284 and +0x16c");
+        w.graph.animateRoot(0);
+        b.cameraOnRegisterSceneNode();
+        require(b.cameraViewFrustum() && b.cameraViewFrustum()->projection == expected,
+                "OG-382: OnRegisterSceneNode under orientation 1 reads the projection recalculated under 0");
+        // FPSCamera::zoom's CameraManager::setFOV(22) 0x331d8d: a recalculation under orientation 1 (0x2bfe71's atanf
+        // branch), at the aspect onChangedSceneManager stored.
+        w.camera.setFov(22);
+        expected = retailVisibilityPerspective(node.fov, aspect, node.nearValue, node.farValue);
+        retailOrientation3DProjectionTransform(expected, 1);
+        require(b.cameraProjection()->recalculations == 3 && b.cameraProjection()->orientation3D == 1 &&
+                    b.cameraProjection()->matrix == expected &&
+                    expected != retailVisibilityPerspective(node.fov, aspect, node.nearValue, node.farValue),
+                "OG-382: setFOV recalculates under the orientation now in effect");
+        b.cameraOnRegisterSceneNode();
+        b.cameraRenderNode().render(nullptr);
+        require(b.cameraViewFrustum()->projection == expected && *w.driver.transforms.matrices[2] == expected,
+                "OG-382: OnRegisterSceneNode and render's setTransform(ETS_PROJECTION) use the kept +0x284");
+    }
+    require(!node.recalculateProjectionMatrix, "OG-382: the session's projection owner leaves with the boundary");
+    node.setFov(0.5f);
+    require(node.fov == 0.5f, "OG-382: after the session the setters store only");
+    std::cout << "OG-382 stored camera projection checks passed\n";
 }
 
 CityNode node(const char *name, std::int32_t parent, std::array<float, 3> translation) {
@@ -495,12 +555,10 @@ void synthetic() {
     require(w.driver.fog.set && w.driver.fog.linear && w.driver.fog.start == 7000.f && w.driver.fog.end == 30000.f &&
                 w.driver.fog.glHint == RetailVideoDriverFog::glFastest,
             "applyFog: CCommonGLDriver::setFog of the session fog");
-    require(!w.driver.orientation.orientation3D && !w.driver.orientation.ortho, "Orientation unset before step 12");
-    // OG-377: the camera's OnRegisterSceneNode reads getOrientation3D (+0x4c0); the driver ctor's 0 (0x2ca9f2) is not
-    // modelled, so the unset word of this fixture is a strict stop.
-    require(rejection([&] { b.cameraOnRegisterSceneNode(); }).find("getOrientation3D 0x2c462d") != std::string::npos &&
-                !b.cameraViewFrustum() && b.sceneManager().cameraList().empty(),
-            "OG-377: OnRegisterSceneNode before setOrientation3D stops; no ViewArea, no registration");
+    // OG-382: before load step 12 the driver holds its ctor's 0 (CCommonGLDriver 0x2ca884: +0x4bc at 0x2ca9ec, +0x4c0
+    // at 0x2ca9f2).
+    require(w.driver.orientation.orientation3D == 0 && w.driver.orientation.ortho == 0,
+            "OG-382: the driver ctor's 0 orientation before step 12");
     b.applyOrientation(0, 0);
     require(w.driver.orientation.orientation3D == 0 && w.driver.orientation.ortho == 0,
             "setOrientation3D(0) +0x4c0, setOrthoOrientation(0) +0x4bc");
@@ -642,8 +700,9 @@ void retail(const std::filesystem::path &directory) {
                 scene.transparentList()[0].distance == 0.f && scene.transparentList()[0].layer == 0 &&
                 scene.solidList().empty() && !scene.transparentSorted(),
             "OnRegisterSceneNode: one pass-6 transparent entry (distance from the (0, 0, 0) +0x230), culling restored");
-    // drawAll 0x2d87a9 reaches the active camera's OnRegisterSceneNode first. OG-377: the production camera (the
-    // CameraManager node) reads getOrientation3D, unset before load step 12's setOrientation3D: a strict stop.
+    // drawAll 0x2d87a9 reaches the active camera's OnRegisterSceneNode first. OG-382: the production camera (the
+    // CameraManager node) reads getOrientation3D, the driver ctor's 0 before load step 12's setOrientation3D.
+    require(w.driver.orientation.orientation3D == 0, "OG-382: getOrientation3D before step 12 is the driver ctor's 0");
     struct Host final : RetailSceneDrawAllHost {
         RetailWorldSessionBoundary &b;
         std::vector<std::string> calls;
@@ -659,14 +718,6 @@ void retail(const std::filesystem::path &directory) {
         void registerSceneNodes(RetailSceneManager &) override { b.bulletManagerOnRegisterSceneNode(); }
         std::int32_t windowWidth() override { return 1280; }
     } host(b);
-    bool cameraStop = false;
-    try {
-        scene.drawAll(host);
-    } catch (const std::logic_error &e) {
-        cameraStop = std::string(e.what()).find("CCameraSceneNode::OnRegisterSceneNode 0x256fbd") != std::string::npos;
-    }
-    require(cameraStop && scene.transparentList().size() == 1 && !b.cameraViewFrustum(),
-            "drawAll stops at the production camera's OnRegisterSceneNode (getOrientation3D before step 12)");
     // OG-377: with step 12's setOrientation3D(0) the production host's drawAll completes here (no collectAllNodes
     // snapshot yet): the camera's ViewArea and ESNRP_CAMERA entry, its render (PROJECTION, VIEW), the earlier
     // transparent entry through BulletTraceManager::render.
@@ -710,8 +761,8 @@ void retail(const std::filesystem::path &directory) {
                 scene.cameraWorldPosition() == RetailBatchVector{500.f, 0.f, 100.f} && node.automaticCulling() == 1,
             "drawAll: the drawAll-time registration (distance 260000) sorts before the earlier one; both render "
             "through BulletTraceManager::render");
-    require(host.calls.size() == 6 && host.calls[2] == "depth 0.000000 0.800000" && host.calls[3] == "option 64 0" &&
-                host.calls[4] == "depth 1.000000 1.000000" && host.calls[5] == "depth 0.000000 0.800000",
+    require(host.calls.size() == 4 && host.calls[0] == "depth 0.000000 0.800000" && host.calls[1] == "option 64 0" &&
+                host.calls[2] == "depth 1.000000 1.000000" && host.calls[3] == "depth 0.000000 0.800000",
             "drawAll's driver calls: setDepthRange(0, 0.8), setOption(0x40, false), the sky-box depth range");
     bool restarted = false;
     for (int frame = 0; frame < 16 && manager.active(); ++frame)
@@ -738,6 +789,7 @@ void retail(const std::filesystem::path &directory) {
 int main(int argc, char **argv) {
     try {
         cameraRegisterOracle();
+        storedProjection();
         synthetic();
         if (argc >= 3 && std::string(argv[1]) == "--assets")
             retail(argv[2]);

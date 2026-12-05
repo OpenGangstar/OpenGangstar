@@ -4367,7 +4367,7 @@ float cityPlayerRootHeight(const CityOpening& opening, const CityPlayback& playb
 
 void cityCameraLoad(CityCameraWorld& world, const CityCameraScene& scene, bool inCinematic)
 {
-    world.manager.node.farValue = 9000.0f;  // GS3DStuff::load step 5 (literal 0x2e01b8)
+    world.manager.node.setFarValue(9000.0f);  // GS3DStuff::load step 5 (literal 0x2e01b8); no projection owner here
     cityCameraEnterMode(world, scene, 0, CityCameraWorld::player, 0.0f, 0);  // step 11
     world.manager.setTouchScreenInputs(!inCinematic);                          // step 13
 }

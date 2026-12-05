@@ -9928,8 +9928,8 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "REVIEWED",
-      "notes": "From OG-377 worker. Retail sets orientation 0."
+      "status": "DONE",
+      "notes": "From OG-377 worker. Retail sets orientation 0. Landed BATCH73: Orientation3DProjectionTransform 0x2bfe71 for orientations 1/3; projection setters recalculate via vt+0x164; driver ctor zeroes +0x4bc/+0x4c0; oracle row for orientation 2 added; ucrtbase vs bionic libm 1-2 ulp deviation documented (SCENE_MANAGER.md)."
     },
     {
       "id": "OG-383",

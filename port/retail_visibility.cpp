@@ -178,23 +178,49 @@ void retailOrientation3DViewTransform(RetailSceneMatrix& m, std::int32_t orienta
             flip(i);
 }
 
-RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera& camera) {
-    return retailVisibilityFrustum(camera, 0);
+void retailOrientation3DProjectionTransform(RetailSceneMatrix& m, std::int32_t orientation) {
+    // CNullDriver::Orientation3DProjectionTransform 0x2bfe71: `cmp r2, #0; beq ret`, `cmp #1; beq`, `cmp #3; beq`,
+    // otherwise return (0x2bfe76..0x2bfe84).
+    if (orientation != 1 && orientation != 3)
+        return;
+    const float m5 = m[5]; // 0x2bfe86 ldr r5, [r7, #0x14]
+    const float m0 = m[0]; // 0x2bfe8a ldr r6, [r7]
+    float a = std::atan(1.f / m5);              // fdiv(1.0f, m5), atanf
+    a = (a + a) * 0.5f;                         // fadd(a, a), fmul(, 0.5f)
+    float b = std::atan((std::tan(a) * m0) / m5); // tanf, fmul(, m0), fdiv(, m5), atanf
+    b = (b + b) * 0.5f;                         // fadd(b, b), fmul(, 0.5f)
+    const float f = static_cast<float>(1.0 / std::tan(static_cast<double>(b))); // f2d, tan, ddiv(1.0, ), d2f
+    m[5] = f;                                   // 0x2bfede str r0, [r7, #0x14]
+    m[0] = f / (m5 / m0);                       // fdiv(m5, m0), fdiv(f, ); 0x2bfeee str r0, [r7]
 }
 
-RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera& camera, std::int32_t orientation3D) {
-    // recalculateProjectionMatrix 0x25696d (perspective branch).
-    const auto projection =
-        retailVisibilityPerspective(camera.fovRadians, camera.aspect, camera.nearValue, camera.farValue);
+RetailSceneMatrix retailCameraProjection(float fov, float aspect, float zNear, float zFar, std::int32_t orientation3D) {
+    // recalculateProjectionMatrix 0x25696d (perspective branch), then 0x2569c6..0x2569f2: getVideoDriver,
+    // vt+0x1ac(+0x284, vt+0x1a8()).
+    auto projection = retailVisibilityPerspective(fov, aspect, zNear, zFar);
+    retailOrientation3DProjectionTransform(projection, orientation3D);
+    return projection;
+}
+
+RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera& camera) {
+    // recalculateProjectionMatrix 0x25696d (perspective branch) and OnRegisterSceneNode 0x256fbd, both under
+    // orientation 0.
+    return retailCameraOnRegisterSceneNode(
+        camera.position, camera.target, camera.up,
+        retailVisibilityPerspective(camera.fovRadians, camera.aspect, camera.nearValue, camera.farValue), 0);
+}
+
+RetailVisibilityFrustum retailCameraOnRegisterSceneNode(const Vec& pos, const Vec& target, const Vec& cameraUp,
+                                                        const RetailSceneMatrix& projection,
+                                                        std::int32_t orientation3D) {
     // OnRegisterSceneNode 0x256fbd.
-    const auto& pos = camera.position;
-    const auto direction = retailSceneNormalizeVector(
-        {camera.target[0] - pos[0], camera.target[1] - pos[1], camera.target[2] - pos[2]});
-    auto up = retailSceneNormalizeVector(camera.up);
+    const auto direction =
+        retailSceneNormalizeVector({target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]});
+    auto up = retailSceneNormalizeVector(cameraUp);
     const float dp = absolute((up[0] * direction[0] + direction[1] * up[1]) + direction[2] * up[2]);
     if (dp + 0.000001f >= 1.f && dp - 0.000001f <= 1.f)
         up[0] = up[0] + 0.5f;
-    auto view = retailVisibilityLookAt(pos, camera.target, up);
+    auto view = retailVisibilityLookAt(pos, target, up);
     // 0x2570ca..0x2570f6: getVideoDriver()->Orientation3DViewTransform(view, getOrientation3D()).
     retailOrientation3DViewTransform(view, orientation3D);
     // setTransformState(ETS_VIEW): projection * view.

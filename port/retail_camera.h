@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -38,6 +39,21 @@ struct RetailCameraNode {
     float fov = retailCameraInitialFov();
     float nearValue = retailCameraNear;
     float farValue = retailCameraInitialFar; // GS3DStuff::load step 5 sets 9000 (host)
+    // OG-382: CCameraSceneNode::setNearValue 0x2562ad / setFarValue 0x2562c5 / setFOV 0x2562f5 store the field
+    // (+0x170 / +0x174 / +0x168), then call recalculateProjectionMatrix (vt+0x164, 0x25696d), which rebuilds the
+    // projection the camera keeps (+0x284). That projection is the scene owner's: the session boundary installs
+    // `recalculateProjectionMatrix` when load step 5 adds the camera to its scene manager and removes it with the
+    // session. With no owner installed nothing reads a projection, and the setters only store.
+    std::function<void()> recalculateProjectionMatrix;
+    void setNearValue(float value) { nearValue = value; recalculate(); }
+    void setFarValue(float value) { farValue = value; recalculate(); }
+    void setFov(float value) { fov = value; recalculate(); }
+
+  private:
+    void recalculate() {
+        if (recalculateProjectionMatrix)
+            recalculateProjectionMatrix();
+    }
 };
 
 // AnimatableType<vector3d<float>> (begin is inline in the original).

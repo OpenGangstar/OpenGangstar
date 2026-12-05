@@ -24,7 +24,7 @@ struct Row {
 const Row originalRows[] = {
 #include "retail_video_rect_original.inc"
 };
-const std::optional<std::int32_t> orthoZero{0};
+const std::int32_t orthoZero = 0;
 
 int checks = 0;
 

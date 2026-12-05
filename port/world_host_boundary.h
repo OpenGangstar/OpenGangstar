@@ -151,11 +151,12 @@ struct RetailVideoDriverFog {
 };
 
 // CCommonGLDriver +0x4c0 (setOrientation3D 0x2c4625, vt+0x1a4) and +0x4bc (setOrthoOrientation
-// 0x2c460d, vt+0x19c): plain stores. The CCommonGLDriver ctor COpenGLESDriver calls (0x2ca884, from 0x2d0786)
-// stores 0 to both (+0x4bc at 0x2ca9ec, +0x4c0 at 0x2ca9f2; OG-377 review); that ctor value is not modelled
-// here and they stay unset until the first store (Application::InitWin32's SetCurrentOrientation(0)).
+// 0x2c460d, vt+0x19c): plain stores. OG-382: the initial values are the driver ctor's. The CCommonGLDriver ctor
+// COpenGLESDriver calls (C2 0x2ca884, `bl` at 0x2d0786) stores r10 = 0 (0x2ca926) to both: +0x4bc at 0x2ca9ec,
+// +0x4c0 at 0x2ca9f2 (C1 0x2ca388 does the same at 0x2ca510 / 0x2ca516). Application::InitWin32's
+// SetCurrentOrientation(0) then stores 0 again.
 struct RetailVideoDriverOrientation {
-    std::optional<std::int32_t> orientation3D, ortho;
+    std::int32_t orientation3D = 0, ortho = 0;
 };
 
 // OG-377: CCommonGLDriver::setDepthRange 0x2c50d9 (vt+0x1c8): the driver's flush (vt+0x1d8, CCommonGLDriver::flush
@@ -359,19 +360,41 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // OG-377: CCameraSceneNode::OnRegisterSceneNode 0x256fbd on the CameraManager camera (drawAll 0x2d8832 calls it on
     // the active camera): +0x12c visible (nothing hides the CameraManager camera); getAbsolutePosition (vt+0xb8: the
     // stored +0x24, cameraAbsolute()); the up-vector adjustment, buildCameraLookAtMatrixLH into +0x1fc, the driver's
-    // Orientation3DViewTransform (getOrientation3D), +0x23c = 0, setTransformState(ETS_VIEW), recalculateViewArea
+    // Orientation3DViewTransform (getOrientation3D), +0x23c = 0, setTransformState(ETS_VIEW) over the kept projection
+    // (OG-382: cameraProjection()'s +0x284, not rebuilt here), recalculateViewArea
     // 0x256e3d (cameraPosition = getAbsolutePosition, setFrom, recalculateBoundingBox): the ViewArea
     // cameraViewFrustum() keeps; when the manager's active camera is this one, registerNodeForRendering(this, NULL,
     // NULL, ESNRP_CAMERA); then ISceneNode::OnRegisterSceneNode 0x272870 (`bx lr`: no child walk in this engine).
     void cameraOnRegisterSceneNode();
     // OG-369 / OG-377: the CameraManager camera's ViewArea (+0x178, getViewFrustum vt+0x150) as its last
-    // OnRegisterSceneNode stored it. Unset before the first one: the original then holds the SViewFrustum ctor
-    // 0x25662c's value (planes (0, 1, 0, -0), box (-1,-1,-1)..(1,1,1)) with cameraPosition.Y never written (the
-    // CCameraSceneNode ctor 0x257270 does not call recalculateViewArea); RetailWorldSession::viewFrustum throws there.
+    // OnRegisterSceneNode stored it. Unset before the first one, and RetailWorldSession::viewFrustum throws there.
+    // The original then holds, before load step 5, the SViewFrustum ctor 0x25662c's value (planes (0, 1, 0, -0), box
+    // (-1,-1,-1)..(1,1,1)) with cameraPosition.Y never written (the CCameraSceneNode ctor 0x257270 does not call
+    // recalculateViewArea); from load step 5, the one onChangedSceneManager 0x257169's recalculateViewArea 0x256e3d
+    // stored (OG-382 review: the camera at (0, 0, 0), the step-5 projection over the ViewArea's ctor ETS_VIEW), which
+    // is not modelled: no ported reader runs between load step 5 and the first drawAll.
     const std::optional<RetailVisibilityFrustum> &cameraViewFrustum() const { return cameraFrustum; }
     // The camera's ESNRP_CAMERA entry: CCameraSceneNode::render 0x256324 (getVideoDriver; setTransform(
     // ETS_PROJECTION, +0x284), setTransform(ETS_VIEW, +0x1fc)) into driver().transforms.
     RetailSceneRenderNode &cameraRenderNode();
+    // OG-382: the CameraManager camera's projection state. `aspect` is +0x16c as CCameraSceneNode::
+    // onChangedSceneManager 0x257169 stored it when load step 5's addCameraSceneNode put the camera under the
+    // session's scene manager: the driver's getCurrentRenderTargetSize (vt+0xf4, CCommonGLDriver 0x2c45f5: the screen
+    // size +0x7c while no render target is bound, Application::GetScreenDimensions' value), width / height as floats.
+    // `matrix` is +0x284 as the last recalculateProjectionMatrix 0x25696d left it, and `orientation3D` the
+    // getOrientation3D (+0x4c0) that call passed to Orientation3DProjectionTransform 0x2bfe71. The recalculations:
+    // onChangedSceneManager's (vt+0x164), then every setNearValue / setFarValue / setFOV of the node
+    // (RetailCameraNode::recalculateProjectionMatrix, installed by addCameraNode). CameraManager's ctor setters run in
+    // the same getInstance on the values RetailCameraNode starts with, so they leave the same matrix. OnRegisterSceneNode
+    // and render read `matrix` as it is: a later screen-size or orientation change does not reach it until the next
+    // recalculation. Unset before load step 5.
+    struct CameraProjection {
+        float aspect = 0.f;
+        std::int32_t orientation3D = 0;
+        RetailSceneMatrix matrix{};
+        std::uint32_t recalculations = 0;
+    };
+    const std::optional<CameraProjection> &cameraProjection() const { return projection; }
     // OG-358: CCustomSceneManager::update 0x2d7179 on sceneManager() (Application::_Draw 0x2d4fe1's vt+0xc8 call at
     // 0x2d5054). `timer` is the device's virtual timer (os::Timer::getTime 0x1e088c). OG-366: the root's OnAnimate
     // (ISceneNode::OnAnimate 0x273335) is RetailActorGraph::animateRoot over the root's one Children list: the actor
@@ -479,6 +502,9 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     void animateSceneRoot(std::uint32_t timeMs); // the root's ISceneNode::OnAnimate 0x273335 (updateScene)
     // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 (drawAll's vt+0x188).
     void registerSceneNodes();
+    // OG-382: CCameraSceneNode::recalculateProjectionMatrix 0x25696d (vt+0x164) on the CameraManager camera: the
+    // node's FOV / near / far and the stored aspect, under the driver's getOrientation3D now (cameraProjection()).
+    void recalculateCameraProjection();
     RetailBulletTraceManager &attachedBulletManager(const char *callee);
     RetailWorldSessionBoundaryOwners o;
     RetailSceneManager scene;
@@ -499,6 +525,7 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     RetailCityScene *city = nullptr;
     const RetailVisibilityHost *cityVisibility = nullptr;
     std::optional<RetailSceneMatrix> cameraStored; // the camera's +0x24 (cameraAbsolute)
+    std::optional<CameraProjection> projection;      // OG-382: the camera's +0x16c / +0x284 (cameraProjection)
     std::vector<RetailBulletTraceDraw> draws;
     std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
     std::unique_ptr<BulletHost> bulletHost;

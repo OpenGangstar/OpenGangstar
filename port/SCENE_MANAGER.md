@@ -109,27 +109,49 @@ child's vt+0x10 reach it.
    (`cameraAbsolutePosition`, which throws before load step 5 adds the camera). The up-vector adjustment, the
    lookAt (+0x1fc) and the driver's `Orientation3DViewTransform` 0x2c0d6d under `getOrientation3D` 0x2c462d
    (`retailOrientation3DViewTransform`: orientations 1 and 3 swap words 0 / 1, 4 / 5, 8 / 9, 12 / 13; then 2 and 3
-   flip words 1, 5, 9, 13 and 1 and 2 flip words 0, 4, 8, 12, each by an integer add of 0x80000000) are
-   `retailVisibilityFrustum(camera, orientation3D)`. An unset orientation3D **throws**. The CCommonGLDriver ctor
-   COpenGLESDriver calls (0x2ca884) stores 0 at +0x4c0 (0x2ca9f2) and +0x4bc (0x2ca9ec), and Application::InitWin32's
-   SetCurrentOrientation(0) stores it again, so only a boundary fixture without applyOrientation reaches the stop;
-   `RetailVideoDriverOrientation` does not model the ctor's 0.
+   flip words 1, 5, 9, 13 and 1 and 2 flip words 0, 4, 8, 12, each by an integer add of 0x80000000), over the
+   projection the camera keeps (below), are `retailCameraOnRegisterSceneNode`. OG-382: `getOrientation3D` reads
+   `RetailVideoDriverOrientation::orientation3D`, which starts at the driver ctor's 0: the CCommonGLDriver ctor
+   COpenGLESDriver calls (C2 0x2ca884, `bl` at 0x2d0786) stores 0 at +0x4bc (0x2ca9ec) and +0x4c0 (0x2ca9f2); C1
+   0x2ca388 does the same at 0x2ca510 / 0x2ca516. Application::InitWin32's SetCurrentOrientation(0) stores 0 again.
 3. recalculateViewArea 0x256e3d stores the SViewFrustum (`cameraViewFrustum()`). OG-369:
    `RetailWorldSession::viewFrustum` / `visibilityBox` (getViewFrustum 0x256369, GS3DStuff::updateVisibility,
    LevelObject::isVisibleOnScreen) read this stored ViewArea, so they lag one draw as the original does: the
-   update's CameraManager moves the camera after the last drawAll stored it. Before the first drawAll the original
-   holds the SViewFrustum ctor's 0x25662c value (cameraPosition.Y never written); that read **throws**.
+   update's CameraManager moves the camera after the last drawAll stored it. Before the first drawAll that read
+   **throws**. (The original's onChangedSceneManager at load step 5 also runs recalculateViewArea, see below; no
+   ported reader runs between load step 5 and the first drawAll.)
 4. The scene manager's active camera is this node: `registerNodeForRendering(this, NULL, NULL, ESNRP_CAMERA)`.
    ISceneNode::OnRegisterSceneNode 0x272870 is `bx lr`: no child walk.
 
 The camera pass renders `CCameraSceneNode::render` 0x256324: `setTransform(ETS_PROJECTION, +0x284)`, then
-`setTransform(ETS_VIEW, +0x1fc)`, into `RetailVideoDriverState::transforms`. The aspect is the screen's
-(`RetailWorldSessionMissionOwners::screenDimensions`; a 0 dimension **throws**). The projection's
-Orientation3DProjectionTransform 0x2bfe71 returns at once for every orientation but 1 and 3 (the retail load sets
-0); under 1 or 3 the registration **throws** (that atanf branch is not ported). Documented deviation: the boundary
-rebuilds the projection from the node's current FOV / near / far and the current screen aspect at each registration
-instead of keeping the +0x284 the last recalculateProjectionMatrix left (it does not track the orientation or aspect
-of that call); the two agree while the screen size does not change and the orientation never was 1 or 3.
+`setTransform(ETS_VIEW, +0x1fc)`, into `RetailVideoDriverState::transforms`.
+
+**The kept projection (OG-382).** +0x284 is the ViewArea's ETS_PROJECTION matrix. Only
+`CCameraSceneNode::recalculateProjectionMatrix` 0x25696d writes it; OnRegisterSceneNode and render read it as it is
+(`cameraProjection()`). recalculateProjectionMatrix's perspective branch (isOrthogonal vt+0x15c: the ICameraSceneNode
+ctor's 0) builds it from +0x168 FOV, +0x16c aspect, +0x170 near and +0x174 far (`retailVisibilityPerspective`), then,
+the camera having a scene manager, runs the driver's `Orientation3DProjectionTransform` 0x2bfe71 (vt+0x1ac) under the
+getOrientation3D of that call (`retailCameraProjection`). Its calls on the CameraManager camera:
+* the ctor 0x257270 (0x25746a: FOV 0x3fa0d97c, aspect 4/3, near 1, far 3000, no scene manager yet), overwritten by:
+* `onChangedSceneManager` 0x257169, reached from the root addChild 0x218a7e (setParent 0x273414 ->
+  setSceneManager 0x2727c9 -> vt+0x104): +0x16c = (float)width / (float)height of the driver's
+  `getCurrentRenderTargetSize` (vt+0xf4, CCommonGLDriver 0x2c45f5: the screen size while no render target is bound),
+  then vt+0x164 and recalculateViewArea. `addCameraNode` (load step 5) does this with the session's screen
+  dimensions (a missing owner or a 0 dimension **throws**) and keeps that aspect;
+* `setNearValue` 0x2562ad, `setFarValue` 0x2562c5 and `setFOV` 0x2562f5: the store, then vt+0x164. CameraManager's
+  ctor 0x3323d1 calls the three in the same getInstance (the values `RetailCameraNode` starts with), load step 5
+  calls setFarValue(9000), and CameraManager::setFOV 0x331d8d (FPSCamera zoom / exit) calls setFOV.
+  `RetailCameraNode::setNearValue` / `setFarValue` / `setFov` store and call the node's
+  `recalculateProjectionMatrix`, which `addCameraNode` installs and the boundary's destructor removes.
+
+`retailOrientation3DProjectionTransform` is 0x2bfe71: every orientation but 1 and 3 returns at once
+(0x2bfe76..0x2bfe84). For 1 and 3, with m0 / m5 the incoming words 0 / 5: `a = atanf(1 / m5)`, `a = (a + a) * 0.5`,
+`b = atanf((tanf(a) * m0) / m5)`, `b = (b + b) * 0.5`, `f = (float)(1.0 / tan((double)b))`; word 5 = f, word 0 =
+f / (m5 / m0). A later setOrientation3D or screen-size change does not reach +0x284 until the next recalculation.
+Precision: atanf, tanf and tan are the host CRT's (ucrtbase), as the oracle binds them. Against the NDK r4b
+android-8 bionic libm (msun) run under unicorn (OG-382 review), each differs by at most 1 ulp on 4..14% of sampled
+inputs (atanf in [0, 4], tanf and tan in [0, 1.5]), and 98 of 598 (FOV 6..50 degrees by 13 screen aspects) 0x2bfe71 results differ in word 0 or 5 by 1 or 2
+ulp. Only orientations 1 and 3 reach this; the retail load sets 0.
 
 The `RetailSceneDrawAllHost` rows of the production host (`sceneDrawAllHost()`):
 * `setDepthRange` 0x2c50d9 stores (zNear, zFar) in `RetailVideoDriverState::depthRange` and counts the call. The
@@ -139,14 +161,20 @@ The `RetailSceneDrawAllHost` rows of the production host (`sceneDrawAllHost()`):
 * `windowWidth` is sWindowWidth 0x4b538c (`RetailWorldSessionOwners::windowWidth`).
 * `drawStencilShadow` 0x2d0885 **throws** (no ported node registers a shadow).
 
-Evidence: `og377_camera_register.py` (port/build/reviews/OG-377) runs the original SViewFrustum ctor,
-recalculateProjectionMatrix, OnRegisterSceneNode (with the real lookAt, setTransformState, recalculateViewArea) and
-render under unicorn, with the driver's real getOrientation3D, Orientation3DViewTransform and
-Orientation3DProjectionTransform in its vtable. `tests/world_host_boundary.cpp` (`cameraRegisterOracle`) replays its
-9 rows (orientations 0..4, a straight-down camera, a rolled up vector at 5:3 under orientation 3, an inactive camera,
-a hidden one) through the production boundary: every ViewArea word, the camera-list registration and the render
-transforms. The rows under orientations 1 and 3 check the boundary's 0x2bfe71 stop and replay
-`retailVisibilityFrustum` directly.
+Evidence: `og382_camera_register.py` (port/build/reviews/OG-382, extending OG-377's `og377_camera_register.py`) runs
+the original SViewFrustum ctor, recalculateProjectionMatrix, OnRegisterSceneNode (with the real lookAt,
+setTransformState, recalculateViewArea) and render under unicorn, with the driver's real getOrientation3D,
+Orientation3DViewTransform and Orientation3DProjectionTransform in its vtable (tan, tanf and atanf are the host
+ucrtbase functions). Its 21 rows: OG-377's 9 (orientations 0..4, a straight-down camera, a rolled up vector at 5:3
+under orientation 3, an inactive camera, a hidden one; recalculated under orientation 0), and OG-382's 12: the
+projection recalculated under 1 and 3 (0x2bfe71's atanf branch) and registered under the same or another orientation,
+under 2 and 4 (0x2bfe71 returns at once),
+the zoom FOVs 6 and 22 degrees, a straight-down camera, and two rows whose FOV and aspect words change after the
+recalculation without one. `tests/world_host_boundary.cpp` (`cameraRegisterOracle`) replays every visible row through
+the production boundary: addCameraNode and the node's setters under the row's recalculation orientation (the kept
++0x284 words), then a plain FOV store and a screen change, then OnRegisterSceneNode under the row's orientation
+(every ViewArea word), the camera-list registration and the render transforms. `storedProjection` covers the owner's
+lifetime and the recalculations of setFarValue and CameraManager::setFOV across an orientation change.
 
 ## update 0x2d7179 (OG-358)
 

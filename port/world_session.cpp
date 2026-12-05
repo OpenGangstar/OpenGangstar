@@ -507,7 +507,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
     // CameraManager::getInstance 0x332539 (twice), getCamera 0x331dd5 ()->setFarValue (vt+0x144).
     void setCameraFarValue(float value) override {
         s.boundaryHost->addCameraNode(); // OG-366: the first getInstance 0x2dfee6's addCameraSceneNode: a root child
-        s.o.camera.node.farValue = value;
+        s.o.camera.node.setFarValue(value); // vt+0x144: the store, then recalculateProjectionMatrix (OG-382)
     }
 
     // ---- K01: step 6
@@ -1872,7 +1872,9 @@ RetailVisibilityFrustum RetailWorldSession::viewFrustum(const char *caller) {
         throw std::logic_error(std::string(caller) + ": CCameraSceneNode::getViewFrustum 0x256369 before the camera's "
                                                      "first OnRegisterSceneNode 0x256fbd (CCustomSceneManager::drawAll): "
                                                      "the ViewArea is the SViewFrustum ctor 0x25662c's, whose "
-                                                     "cameraPosition.Y is never written.");
+                                                     "cameraPosition.Y is never written, before load step 5, then "
+                                                     "onChangedSceneManager 0x257169's recalculateViewArea (not "
+                                                     "modelled).");
     return *stored;
 }
 
