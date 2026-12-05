@@ -128,7 +128,7 @@ void typedCases(bool dump) {
     require(sampleRetailAnimationChannel(channel, 100) == channel.keys.back().value,
             "After-last quaternion holds raw last key");
     auto one = channel;
-    one.keys.resize(1);
+    one.keys = {channel.keys.front()};
     require(sampleRetailAnimationChannel(one, -5) == one.keys.front().value,
             "Single quaternion key is copied");
     RetailAnimationPoseTransform pose{{7, 8, 9}, {.1f, .2f, .3f, .4f}, {2, 3, 4}};
@@ -154,20 +154,28 @@ void typedCases(bool dump) {
     applyRetailAnimationChannel(pose, channel, 10);
     require(pose.rotation == channel.keys.front().value, "Typed quaternion application retains raw key");
     auto empty = channel;
-    empty.keys.clear();
+    empty.keys = CityAnimationKeys();
     rejects([&] { sampleRetailAnimationChannel(empty, 0); }, "Reject empty channel");
     auto invalid = channel;
+    const auto edit = [&](size_t key, auto change) {
+        auto keys = channel.keys.copy();
+        change(keys[key]);
+        invalid.keys = CityAnimationKeys(keys);
+    };
     // OG-376: equal times sample as the original search does (0x28da89: key[0] is never compared, an
-    // equal-time bracket's +-inf amount is clamped); a decreasing time stays a clipped-channel stop.
-    invalid.keys[1].timeMs = 10;
+    // equal-time bracket's +-inf amount is clamped).
+    edit(1, [](CityAnimationKey& key) { key.timeMs = 10; });
     require(sampleRetailAnimationChannel(invalid, 10) == invalid.keys[1].value,
             "Equal key times: the search ends on the later key, applied alone");
     require(sampleRetailAnimationChannel(invalid, 5)[3] == 1,
             "Equal key times: bracket key 0 / key 1 is -5 / 0 = -inf, clamped to 0 (slerp weight 0, normalized)");
-    invalid.keys[1].timeMs = 5;
-    rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject a decreasing clipped-channel key time");
-    invalid = channel;
-    invalid.keys[0].value[2] = std::numeric_limits<float>::quiet_NaN();
+    // OG-379: the channel is the whole library track, so a decreasing time samples as the original's search
+    // does: {10, 5, 60} at 10 ends on key 1 (10 < 5 no), applied with key 2 at (10 - 5) / (60 - 5).
+    edit(1, [](CityAnimationKey& key) { key.timeMs = 5; });
+    require(sampleRetailAnimationChannel(invalid, 10) ==
+                retailAnimationSlerp(invalid.keys[1].value, invalid.keys[2].value, 5.f / 55.f),
+            "A decreasing key time samples through the original search");
+    edit(0, [](CityAnimationKey& key) { key.value[2] = std::numeric_limits<float>::quiet_NaN(); });
     rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject nonfinite source quaternion key");
     rejects([&] { sampleRetailAnimationChannel(channel, 10, static_cast<RetailAnimationInterpolation>(99)); },
             "Reject unknown native selector");
@@ -296,8 +304,10 @@ void retail(const std::filesystem::path &path, bool dump) {
     for (const auto &clip : clips) {
         require(clip.channels.size() == 24, "All actual original tracks retained in every clip");
         for (const auto &channel : clip.channels) {
-            require(channel.keys.front().timeMs == 0 && channel.keys.back().timeMs >= clip.durationMs - 1,
-                    "Actual clipped source channel retains original boundary brackets");
+            // OG-379: the whole library track plus the clip start, not a trimmed copy.
+            require(channel.clipStartMs == clip.source->startMs && channel.keys.size() == clips.front().channels[
+                        size_t(&channel - clip.channels.data())].keys.size(),
+                    "Actual clip channel is the whole source track plus the clip start");
             for (int32_t t : {0, 1, int32_t(clip.durationMs / 2), int32_t(clip.durationMs - 1)}) {
                 const auto value = sampleRetailAnimationChannel(channel, t);
                 for (size_t c = 0; c < (channel.transform == CityAnimationTransform::rotation       ? 4u

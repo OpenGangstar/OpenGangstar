@@ -3,10 +3,71 @@
 #include "city_assets.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 
 enum class RetailAnimationInterpolation { step, linear };
+
+// OG-376 / OG-379: the original's own key search over a raw key array, shared by CAnimationTrack::applyValue
+// (int, void*, bool) 0x28dc6d (0x28dc88..0x28dcac), (int, void*, int&, bool) 0x28da89 (0x28daac..0x28dad0)
+// and the weighted (int, void*, int&, float, bool) 0x28d89d (0x28d8c4..0x28d8e8), and by
+// CAnimationTrackEx::getValue 0x28d998 and 0x28db78: last = count - 1 (`subs r0`); a single key
+// (last <= 0, `ble`) takes key last; else lo = 1, hi = last, and while lo <= hi, mid = (lo + hi) >> 1
+// (`asrs`), time < key[mid] (signed `cmp` / `blt`) gives hi = mid - 1, else lo = mid + 1; the key is hi.
+// key[0] is never compared. No order is validated, so equal and decreasing times select whatever this
+// loop selects there. The caller guarantees a nonempty, int32-indexable array (count 0 reads key[-1] in
+// the original). `Time` is int32 for every original path; the port's own renderer sampler (city_view)
+// passes fractional milliseconds through the same loop.
+template<class Keys, class Time> std::size_t retailAnimationKeyIndex(const Keys& keys, Time time)
+{
+    const std::int32_t last = std::int32_t(keys.size()) - 1;
+    std::int32_t hi = last;
+    for (std::int32_t lo = 1; lo <= hi;) {
+        const std::int32_t mid = (lo + hi) >> 1;
+        if (time < keys[std::size_t(mid)].timeMs) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    return std::size_t(hi);
+}
+
+// The int32 key time differences of applyValue (`subs`, then `__aeabi_i2f`, 0x28dce4 / 0x28dce8 and
+// 0x28dcf4 / 0x28dcf6 in 0x28dc6d): two's complement wrapping, as on ARM.
+inline std::int32_t retailAnimationTimeDifference(std::int32_t a, std::int32_t b)
+{
+    const std::uint32_t bits = std::uint32_t(a) - std::uint32_t(b);
+    std::int32_t value;
+    std::memcpy(&value, &bits, 4);
+    return value;
+}
+
+template<class Key> struct RetailAnimationKeyBracket {
+    const Key& first;
+    const Key* second; // null: the first key applies alone
+    float amount;
+};
+
+// applyValue after the search: an exact key, the last key, or no interpolation applies the key alone;
+// otherwise the amount is i2f(t - k) / i2f(k1 - k) (__aeabi_fdiv 0x28dcfe in 0x28dc6d), then the two
+// `__aeabi_fcmplt` clamps (0x28dd0c / 0x28dd1a): amount < 0 gives 0, then !(amount < 1) gives 1. Equal
+// adjacent times divide by zero; the dividend is never 0 there (time == key[index] took the exact branch),
+// so the quotient is +-inf and the clamps give 1 or 0. A NaN would also give 1 (std::clamp would keep it).
+template<class Keys>
+auto retailAnimationBracket(const Keys& keys, std::int32_t time, bool interpolate)
+{
+    using Key = typename Keys::value_type;
+    const auto index = retailAnimationKeyIndex(keys, time);
+    const auto& first = keys[index];
+    if (time == first.timeMs || index + 1 == keys.size() || !interpolate)
+        return RetailAnimationKeyBracket<Key>{first, nullptr, 0};
+    const auto& second = keys[index + 1];
+    float amount = float(retailAnimationTimeDifference(time, first.timeMs)) /
+                   float(retailAnimationTimeDifference(second.timeMs, first.timeMs));
+    if (amount < 0.f) amount = 0.f;
+    if (!(amount < 1.f)) amount = 1.f;
+    return RetailAnimationKeyBracket<Key>{first, &second, amount};
+}
 
 using RetailAnimationQuaternion = std::array<float, 4>;
 // Original quaternion normalization and slerp: no implicit normalization of
@@ -21,9 +82,9 @@ struct RetailAnimationPoseTransform {
     RetailAnimationQuaternion rotation{0, 0, 0, 1};
     std::array<float, 3> scale{1, 1, 1};
 };
-// Times are relative to the decoded channel's origin. The caller must retain
-// actual bracketing source keys and supply the original interpolation selector.
-// A rotation's nonzero interpolation is original quaternion slerp.
+// Times are relative to the clip: the whole library track is sampled at channel.clipStartMs + relativeMs
+// (OG-379; an int32 overflow of that sum is an explicit stop). The caller supplies the original
+// interpolation selector. A rotation's nonzero interpolation is original quaternion slerp.
 std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel&,
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
 void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimationChannel&,
@@ -116,10 +177,8 @@ void commitAcceptedRetailAnimation(RetailAnimationClock& clock,
 bool retailAnimationLastFrame(const RetailAnimationClock& clock, float advance);
 
 // The original Character root is a local translation, not a sampled skeleton.
-// The supplied channel must retain the keys bracketing the requested interval.
-// As in the native BRES decoder (readClipIndexed), equal times are kept and decreasing ones are
-// rejected: the clipped channel cannot stand for an unordered array (OG-376; the original never
-// validates, and the whole library track accepts any order).
+// OG-379: the channel is the whole library track plus the clip start (readClipIndexed); any key order
+// samples as in the original (OG-376), and a clip edge between two keys interpolates across it.
 std::array<float, 3> sampleRetailAnimationRoot(const CityAnimationChannel& channel,
     int32_t relativeMs, RetailAnimationInterpolation interpolation);
 

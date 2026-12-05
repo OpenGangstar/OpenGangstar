@@ -110,17 +110,17 @@ one. Queries before the first key use the original clamped-zero lerp; the final
 key is held. Selector zero holds the previous key; the evidenced nonzero linear
 selector uses float lerp.
 
-Native decoded channels reject duplicate/nonincreasing times, so this primitive
-explicitly retains that input contract. The original search itself selects the
-last equal key for duplicate exact times; supporting such source data requires a
-coordinated decoder change. It is not silently accepted with different behavior.
+OG-376 / OG-379: the primitive runs the original search itself
+(`retailAnimationKeyIndex`), so duplicate exact times select the last equal key
+and decreasing times sample as in the original. The decoded channel is the whole
+library track plus the clip start, so no key order is validated.
 
 For the supplied `anim_ingame.bdae`, independent enumeration found 213 clips and
 one `Bip01-node` translation track with 3,295 keys and interpolation selector 1.
-All 213 root intervals retain the keys needed at their boundaries. Existing clip
-decoding can therefore be reused for this root catalog. This result does not
-prove that clipped channels from another asset retain outside boundary neighbors
-or the same interpolation selector; callers must establish those properties.
+All 213 root intervals retain the keys needed at their boundaries. OG-379: clip
+channels are now whole library tracks plus the clip start, so a boundary between
+keys samples across it as the original does; no boundary-key coverage is
+required. The interpolation selector is still supplied by the caller.
 
 For ordinary root motion the original transforms scaled local displacement with
 the actor's absolute matrix, using elements 0/4/8 for X and 1/5/9 for Y, then

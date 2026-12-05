@@ -1,4 +1,5 @@
 #include "city_assets.h"
+#include "retail_animation.h"
 #include "filesystem.h"
 
 #include <cstring>
@@ -164,35 +165,62 @@ void synthetic()
     clipped.word(clipped.scene.rootOffset + 28, 1); clipped.word(clipped.scene.rootOffset + 32, clip);
     clipped.word(clip, clipped.string("auto_sceneanims_range")); clipped.word(clip + 4, 0); clipped.word(clip + 8, 100);
     const auto particle = readCityParticleClip(clipped.scene);
+    // OG-379: the clip channel is the whole library track (every key, signed source times) plus the clip
+    // start, not a trimmed, rebased copy of the keys inside [0, 100].
     require(particle.name == "AUTO_SceneAnims_Range" && particle.durationMs == 100 &&
             particle.channels.size() == 1 && particle.channels[0].node == 0 &&
-            particle.channels[0].keys.size() == 3 && particle.channels[0].keys[0].timeMs == 0 &&
-            particle.channels[0].keys[2].timeMs == 100 &&
+            particle.channels[0].clipStartMs == 0 && particle.channels[0].keys.size() == 5 &&
+            particle.channels[0].keys[0].timeMs == -100 && particle.channels[0].keys[4].timeMs == 200 &&
             readCityAnimationLibrary(clipped.scene).tracks[0].keys.size() == 5,
-            "Legacy casefold/model binding/clipping remain separate from the full source");
-    // OG-376: the clipped copy keeps equal times and stops on a decreasing one (it cannot stand for an
-    // unordered array; the full library above accepts it).
-    const auto clipFixture = [](const std::vector<int32_t>& domain) {
+            "Legacy casefold/model binding; the clip channel is the whole source track");
+    const auto clipFixture = [](const std::vector<int32_t>& domain, int32_t begin = 0, int32_t end = 100) {
         auto f = std::make_unique<Fixture>(); f->tracks({1}, domain);
         auto n = CityNode{}; n.name = "target"; f->scene.nodes.push_back(n);
         const auto c = f->allocate(12);
         f->word(f->scene.rootOffset + 28, 1); f->word(f->scene.rootOffset + 32, c);
-        f->word(c, f->string("auto_sceneanims_range")); f->word(c + 4, 0); f->word(c + 8, 100);
+        f->word(c, f->string("auto_sceneanims_range")); f->word(c + 4, uint32_t(begin)); f->word(c + 8, uint32_t(end));
         return f;
     };
     const auto equal = clipFixture({0, 50, 50, 100});
     const auto equalClip = readCityParticleClip(equal->scene);
     require(equalClip.channels.size() == 1 && equalClip.channels[0].keys.size() == 4 &&
             equalClip.channels[0].keys[1].timeMs == 50 && equalClip.channels[0].keys[2].timeMs == 50,
-            "Clipped channel keeps equal key times");
-    const auto decreasing = clipFixture({0, 50, 40, 100});
-    bool stopped = false;
-    try { (void)readCityParticleClip(decreasing->scene); } catch (const std::runtime_error&) { stopped = true; }
-    require(stopped, "Clipped channel stops on a decreasing key time");
-    const auto outside = clipFixture({0, 50, 200, -5});
-    stopped = false;
-    try { (void)readCityParticleClip(outside->scene); } catch (const std::runtime_error&) { stopped = true; }
-    require(stopped, "Clipped channel stops on a decreasing key time outside the clip as well");
+            "Clip channel keeps equal key times");
+    // OG-379: no order validation (OG-376): decreasing times load in source order, inside the clip and
+    // outside it, and sample through the original search.
+    for (const auto& domain : {std::vector<int32_t>{0, 50, 40, 100}, std::vector<int32_t>{0, 50, 200, -5}}) {
+        const auto decreasing = clipFixture(domain);
+        const auto clip = readCityParticleClip(decreasing->scene);
+        require(clip.channels.size() == 1 && clip.channels[0].keys.size() == 4 &&
+                clip.channels[0].keys[2].timeMs == domain[2] && clip.channels[0].keys[3].timeMs == domain[3],
+                "Clip channel loads decreasing key times unchanged, as the original");
+    }
+    // OG-379: the clip edge. Keys at -100 / 0 / 50 / 100 / 200 with the clip [25, 75]: the start and end fall
+    // between keys, so the original interpolates across both boundaries instead of holding the nearest key
+    // inside the clip; values are k * 10 + 1 (key 0 x is -0).
+    const auto edge = clipFixture({-100, 0, 50, 100, 200}, 25, 75);
+    const auto edgeClip = readCityParticleClip(edge->scene);
+    require(edgeClip.durationMs == 50 && edgeClip.channels.size() == 1 && edgeClip.channels[0].clipStartMs == 25,
+            "Clip start carried with the whole track");
+    const auto startValue = sampleRetailAnimationChannel(edgeClip.channels[0], 0);
+    const auto endValue = sampleRetailAnimationChannel(edgeClip.channels[0], 50);
+    require(startValue[0] == 11.f + (21.f - 11.f) * 0.5f && endValue[0] == 21.f + (31.f - 21.f) * 0.5f,
+            "Clip edges interpolate across the boundary (start 25 between 0 / 50, end 75 between 50 / 100)");
+    // A clip with no key inside it still binds the track (the original applies every bound track).
+    const auto empty = clipFixture({-100, 0, 200}, 25, 75);
+    const auto emptyClip = readCityParticleClip(empty->scene);
+    require(emptyClip.channels.size() == 1 && emptyClip.channels[0].keys.size() == 3,
+            "A track with no key inside the clip is kept");
+    // An empty track is an explicit stop (the original binds it and reads key[-1]).
+    {
+        const auto none = clipFixture({});
+        std::string message;
+        try { (void)readCityParticleClip(none->scene); } catch (const std::runtime_error& error) { message = error.what(); }
+        require(message.find("key[-1]") != std::string::npos, "An empty clip track names the original key[-1] read");
+    }
+    // The whole key array is decoded once per library and shared by its clips.
+    const auto again = readCityParticleClip(edge->scene);
+    require(&again.channels[0].keys[0] == &edgeClip.channels[0].keys[0], "Clip tracks share one key array");
 }
 void word(std::ostream& out, uint32_t x) {
     const char bytes[]{char(x), char(x >> 8), char(x >> 16), char(x >> 24)};

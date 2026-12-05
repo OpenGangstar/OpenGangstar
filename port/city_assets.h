@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -16,6 +17,7 @@
 #include <vector>
 
 class FileSystemBase;
+struct CityClipTrackCache; // OG-379: CityScene::clipTrackCache (city_assets.cpp)
 
 struct CityMeshBuffer {
     std::string material;
@@ -235,6 +237,9 @@ struct CityScene {
     std::vector<std::optional<AnimationChannel>> animationChannels; // nullopt: NULL +0x18
     bool hasSceneAnimations = false; // Static scene binding rejects unported animator behavior.
     std::vector<CityMaterialSource> materialCatalog;
+    // OG-379: native cache, not part of the BRES layout: the whole SAnimation key arrays readClipIndexed
+    // decodes once per library and shares between all clips cut from it (city_assets.cpp).
+    mutable std::shared_ptr<CityClipTrackCache> clipTrackCache;
 };
 
 struct CityLodGroup {
@@ -452,8 +457,40 @@ struct CityAudioCue {
 };
 
 struct CityAnimationKey {
-    uint32_t timeMs;
+    int32_t timeMs; // OG-379: signed source milliseconds of the whole library track
     std::array<float, 4> value;
+};
+
+// OG-379: a clipped channel's keys are the whole library track (every key of its SAnimation, signed
+// source times, in source order), shared by every clip read from that library. The original binds the
+// whole track and only maps time: CSceneNodeAnimator::applyAnimationValues 0x2af335 hands each
+// CAnimationTrack::applyValue the timeline's absolute time (CTimelineController+4, 0x2af364), so a
+// clip is only its start (CityAnimationChannel::clipStartMs). Read-only, vector-like access.
+class CityAnimationKeys {
+  public:
+    using value_type = CityAnimationKey;
+    using const_iterator = std::vector<CityAnimationKey>::const_iterator;
+    CityAnimationKeys() = default;
+    CityAnimationKeys(std::initializer_list<CityAnimationKey> keys)
+        : shared(std::make_shared<const std::vector<CityAnimationKey>>(keys)) {}
+    explicit CityAnimationKeys(std::shared_ptr<const std::vector<CityAnimationKey>> keys) : shared(std::move(keys)) {}
+    explicit CityAnimationKeys(std::vector<CityAnimationKey> keys)
+        : shared(std::make_shared<const std::vector<CityAnimationKey>>(std::move(keys))) {}
+    std::vector<CityAnimationKey> copy() const { return all(); } // an editable copy (fixtures)
+    size_t size() const { return shared ? shared->size() : 0; }
+    bool empty() const { return size() == 0; }
+    const CityAnimationKey& operator[](size_t index) const { return (*shared)[index]; }
+    const CityAnimationKey& front() const { return shared->front(); }
+    const CityAnimationKey& back() const { return shared->back(); }
+    const_iterator begin() const { return all().begin(); }
+    const_iterator end() const { return all().end(); }
+  private:
+    const std::vector<CityAnimationKey>& all() const
+    {
+        static const std::vector<CityAnimationKey> none;
+        return shared ? *shared : none;
+    }
+    std::shared_ptr<const std::vector<CityAnimationKey>> shared;
 };
 
 // OG-169: `visibility` is the full-library CVisibility track (SChannel property 20,
@@ -470,8 +507,11 @@ enum class CityAnimationTransform { translation, translationZ, rotation, scale, 
 struct CityAnimationChannel {
     std::optional<size_t> node;
     CityAnimationTransform transform;
-    std::vector<CityAnimationKey> keys;
+    CityAnimationKeys keys; // OG-379: the whole library track, not a trimmed copy
     std::string target;
+    // OG-379: the clip's signed source start (SLibraryAnimationClips record +4). A clip-relative time t
+    // samples the whole track at clipStartMs + t, as the original timeline / Character clock hand it.
+    int32_t clipStartMs = 0;
 };
 
 struct CityAnimationSource {

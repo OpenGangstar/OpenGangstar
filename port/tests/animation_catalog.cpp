@@ -1,5 +1,6 @@
 #include "city_assets.h"
 #include "filesystem.h"
+#include "retail_animation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -114,14 +115,20 @@ void checks() {
                     !catalog[i].channels[0].node,
                 "Indexed catalogue did not reuse the original channel decoder");
     }
-    const auto& a = catalog[0].channels[0].keys;
-    require(a.size() == 3 && a[0].timeMs == 0 && a[1].timeMs == 100 && a[2].timeMs == 200 &&
-                a[0].value[0] == 0 && a[1].value[0] == 10 && a[2].value[0] == 20,
-            "Existing exact-boundary key filtering changed");
-    const auto& b = catalog[1].channels[0].keys;
-    require(b.size() == 2 && b[0].timeMs == 80 && b[1].timeMs == 180 && b[0].value[0] == 10 &&
-                b[1].value[0] == 20,
-            "Existing in-range-only sparse filtering changed; no new bracketing claim is intended");
+    // OG-379: every clip channel is the whole source track (keys -100 / 0 / 100 / 200, signed source times,
+    // shared between the clips) plus the clip start; nothing is filtered or rebased.
+    for (uint32_t i = 0; i < 5; ++i) {
+        const auto& keys = catalog[i].channels[0].keys;
+        require(keys.size() == 4 && keys[0].timeMs == -100 && keys[3].timeMs == 200 && keys[1].value[0] == 10 &&
+                    &keys[0] == &catalog[0].channels[0].keys[0] && catalog[i].channels[0].clipStartMs == begins[i],
+                "Clip channel is not the shared whole track plus the clip start");
+    }
+    // Clip 1 (-80..120) has both edges between keys: the original interpolates across them (-80 between
+    // -100 / 0, 120 between 100 / 200) where the trimmed copy held the keys at 0 and 100.
+    const auto start = sampleRetailAnimationChannel(catalog[1].channels[0], 0);
+    const auto end = sampleRetailAnimationChannel(catalog[1].channels[0], 200);
+    require(start[0] == 0.f + (10.f - 0.f) * (20.f / 100.f) && end[0] == 20.f + (30.f - 20.f) * (20.f / 100.f),
+            "Sparse clip edges do not interpolate across the boundary");
     const auto decoded = loadCityScene(files, "clips.bdae");
     const auto legacy = readCityParticleClip(decoded);
     require(legacy.name == "AUTO_SceneAnims_Range" && legacy.source && legacy.source->index == 3 &&

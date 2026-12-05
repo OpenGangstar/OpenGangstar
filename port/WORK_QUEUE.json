@@ -9877,7 +9877,7 @@
         "OG-376"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-376 review."
     },
     {
@@ -9894,7 +9894,7 @@
         "OG-372"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-372 worker open items."
     },
     {
@@ -9947,6 +9947,56 @@
       "blockers": [],
       "status": "IN_PROGRESS",
       "notes": "From OG-378 review."
+    },
+    {
+      "id": "OG-384",
+      "description": "Run SceneNodeManager::tearDown (GS3DStuff::tearDown 0x2df43a) at its original position in ~RetailWorldSession. Today pool nodes own their scenes, and GOM-owned objects in no list plus WeaponManager weapons still reach their scenes from their destructors after that point (Debug world_host_npc_assets SIGSEGV). Make pool scene ownership match the original (pool nodes do not own scenes, or release those objects first) so the step can run in order.",
+      "resources": [
+        "port/world_session.*",
+        "port/retail_session.*",
+        "port/retail_vehicle.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-380"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-380."
+    },
+    {
+      "id": "OG-385",
+      "description": "tests/world_session.cpp retail run: bind the production MenuFX (MenuManager::setup 0x2e574d, MenuRuntime from newmenu.swf as tests/world_host_menu.cpp does) and keep the ScriptManager bound through teardown, so GSBustedMenu::dtor 0x2e0f91 / GSBlockingTutorial::dtor 0x2e0cd1 (showTexts 0x2e4160, resume 0x33cffc) run and the main session can be destroyed; update K42 and retailFailureStates expectations. Also an Application::Quit 0x2d4cd0 owner for MenuManager::tearDown, Map::clean, CarSounds::Clean, SoundManager::clear.",
+      "resources": [
+        "port/tests/world_session.cpp",
+        "port/menu_runtime.*"
+      ],
+      "priority": 3,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-380"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-380."
+    },
+    {
+      "id": "OG-386",
+      "description": "Clip channels: route through RetailColladaAnimator::detachedTime / applyAt once bound to a real animator mode (time % period 0x2af422 on the no-timeline path); unify CityScene::clipTrackCache with the CityAnimationLibraryTrack key arrays (one decoded copy; content-keyed, not pointer+size); model the weighted sampler 0x28d89d (vt+0x54, weight != 1.0 loop 0x2af402) and the track's sampler selector instead of caller-supplied interpolation; check clock start == clipStartMs.",
+      "resources": [
+        "port/city_assets.*",
+        "port/retail_animation.*",
+        "port/retail_collada_animator.*"
+      ],
+      "priority": 3,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-379"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-379 review."
     }
   ],
   "orchestrator_resources": [

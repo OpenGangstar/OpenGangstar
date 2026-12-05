@@ -44,25 +44,18 @@ size_t components(CityAnimationTransform transform)
 void validateChannel(const CityAnimationChannel& channel, RetailAnimationInterpolation interpolation)
 {
     if (channel.keys.empty()) throw std::runtime_error("An original animation channel requires keys.");
-    // keyIndex runs the original's int32 search (count - 1, (lo + hi) >> 1), as the library and color
-    // tracks already require.
+    // retailAnimationKeyIndex runs the original's int32 search (count - 1, (lo + hi) >> 1), as the library
+    // and color tracks already require.
     if (channel.keys.size() > size_t(std::numeric_limits<int32_t>::max()))
         throw std::runtime_error("An original animation channel requires int32-indexable keys.");
     if (interpolation != RetailAnimationInterpolation::step && interpolation != RetailAnimationInterpolation::linear)
         throw std::runtime_error("Unsupported original interpolation selector.");
+    // OG-379: no order check. The channel is the whole library track (readClipIndexed), which the original
+    // CAnimationTrack::applyValue searches (0x28dc6d / 0x28da89 / 0x28d89d) without validating the order;
+    // equal and decreasing times sample as there (OG-376).
     const auto count = components(channel.transform);
     for (size_t i = 0; i < channel.keys.size(); ++i) {
         const auto& key = channel.keys[i];
-        // OG-376: the original CAnimationTrack::applyValue searches (0x28dc6d / 0x28da89 / 0x28d89d)
-        // never validate the key order, and equal times are evaluated by the search below exactly as
-        // there. A decreasing time is not representable here: this clipped channel is the port's own
-        // rebased copy of the keys inside one clip (readClipIndexed stops at the first key past the clip
-        // end), not the original's whole key array, so it stays an explicit stop. The whole-array
-        // library and color tracks accept any order.
-        if (key.timeMs > uint32_t(std::numeric_limits<int32_t>::max()) ||
-            (i && key.timeMs < channel.keys[i-1].timeMs))
-            throw std::runtime_error("A clipped animation channel requires nondecreasing int32 times (the original "
-                                     "evaluates any order only on the whole library track).");
         // Kept: the BRES loader already rejects nonfinite words (BresReader::scalar), and the native float
         // arithmetic would not reproduce libgcc soft-float NaN results bit for bit.
         for (size_t axis = 0; axis < count; ++axis)
@@ -70,59 +63,23 @@ void validateChannel(const CityAnimationChannel& channel, RetailAnimationInterpo
     }
 }
 
-template<class Key> struct ChannelBracket {
-    const Key& first;
-    const Key* second;
-    float amount;
-};
-
-// OG-376: the original's own search over the raw key array, shared by CAnimationTrack::applyValue
-// (int, void*, bool) 0x28dc6d (0x28dc88..0x28dcac), (int, void*, int&, bool) 0x28da89 (0x28daac..
-// 0x28dad0) and the weighted (int, void*, int&, float, bool) 0x28d89d (0x28d8c4..0x28d8e8): last =
-// count - 1 (`subs r0`); a single key (last <= 0, `ble`) takes key last; else lo = 1, hi = last, and
-// while lo <= hi, mid = (lo + hi) >> 1 (`asrs`), time < key[mid] (signed `cmp` / `blt`) gives
-// hi = mid - 1, else lo = mid + 1; the key is hi. key[0] is never compared. No order is validated, so
-// equal and decreasing times select whatever this loop selects there. The caller guarantees a nonempty
-// array (count 0 reads key[-1] in the original).
-template<class Keys> size_t keyIndex(const Keys& keys, int32_t time)
+// OG-379: a clip-relative time maps onto the whole track at the clip start plus that time: the time the
+// original hands applyValue is absolute (CTimelineController+4 at 0x2af364, or Character's clip start plus
+// its cursor modulo the clip length). An int32 overflow is an explicit stop, as advanceRetailAnimation's.
+int32_t channelTime(const CityAnimationChannel& channel, int32_t relativeMs)
 {
-    const int32_t last = int32_t(keys.size()) - 1;
-    int32_t hi = last;
-    for (int32_t lo = 1; lo <= hi;) {
-        const int32_t mid = (lo + hi) >> 1;
-        if (int64_t(time) < int64_t(keys[size_t(mid)].timeMs)) hi = mid - 1;
-        else lo = mid + 1;
-    }
-    return size_t(hi);
-}
-
-template<class Keys, class Difference>
-auto bracketKeys(const Keys& keys, int32_t time, RetailAnimationInterpolation interpolation,
-                 Difference difference)
-{
-    const auto index = keyIndex(keys, time);
-    const auto& first = keys[index];
-    using Key = typename Keys::value_type;
-    if (int64_t(time) == int64_t(first.timeMs) || index + 1 == keys.size() ||
-        interpolation == RetailAnimationInterpolation::step)
-        return ChannelBracket<Key>{first, nullptr, 0};
-    const auto& second = keys[index + 1];
-    // __aeabi_fdiv (0x28dcfe in 0x28dc6d), then the two `__aeabi_fcmplt` clamps (0x28dd0c / 0x28dd1a):
-    // amount < 0 gives 0, then !(amount < 1) gives 1. OG-376: equal adjacent times divide by zero; the
-    // dividend is never 0 there (time == key[index] took the exact branch), so the quotient is +-inf
-    // and the clamps give 1 or 0. A NaN would also give 1 (std::clamp would keep it).
-    float amount = float(difference(time, first.timeMs)) / float(difference(second.timeMs, first.timeMs));
-    if (amount < 0.f) amount = 0.f;
-    if (!(amount < 1.f)) amount = 1.f;
-    return ChannelBracket<Key>{first, &second, amount};
+    const int64_t time = int64_t(channel.clipStartMs) + relativeMs;
+    if (time < std::numeric_limits<int32_t>::min() || time > std::numeric_limits<int32_t>::max())
+        throw std::runtime_error("Animation sample exceeds the original timeline.");
+    return static_cast<int32_t>(time);
 }
 
 auto bracket(const CityAnimationChannel& channel, int32_t relativeMs,
              RetailAnimationInterpolation interpolation)
 {
     validateChannel(channel, interpolation);
-    return bracketKeys(channel.keys, relativeMs, interpolation,
-        [](auto a, auto b) { return int64_t(a) - int64_t(b); });
+    return retailAnimationBracket(channel.keys, channelTime(channel, relativeMs),
+                                  interpolation == RetailAnimationInterpolation::linear);
 }
 
 void validateLibraryTrack(const CityAnimationLibraryTrack& track)
@@ -130,7 +87,7 @@ void validateLibraryTrack(const CityAnimationLibraryTrack& track)
     if (track.keys.empty() || track.keys.size() > size_t(std::numeric_limits<int32_t>::max()))
         throw std::runtime_error("An original library track requires int32-indexable keys.");
     // OG-376: no order check. applyValue 0x28da89 / 0x28d89d (and addAnimationTrack 0x2af67d, which reads
-    // key[0] and key[count - 1]) take the raw key array as it is; keyIndex runs their search.
+    // key[0] and key[count - 1]) take the raw key array as it is; retailAnimationKeyIndex runs their search.
     // Nonfinite values stay an explicit stop: BresReader::scalar already rejects them at load, and the
     // native float arithmetic would not reproduce libgcc soft-float NaN results bit for bit.
     const auto count = components(track.transform);
@@ -213,7 +170,7 @@ std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel& ch
 int32_t selectRetailAnimationLibraryKey(const CityAnimationLibraryTrack& track, int32_t time)
 {
     validateLibraryTrack(track);
-    return static_cast<int32_t>(keyIndex(track.keys, time));
+    return static_cast<int32_t>(retailAnimationKeyIndex(track.keys, time));
 }
 
 std::array<float, 4> sampleRetailAnimationLibraryTrack(const CityAnimationLibraryTrack& track,
@@ -222,14 +179,9 @@ std::array<float, 4> sampleRetailAnimationLibraryTrack(const CityAnimationLibrar
     validateLibraryTrack(track);
     if (interpolation != RetailAnimationInterpolation::step && interpolation != RetailAnimationInterpolation::linear)
         throw std::runtime_error("Unsupported original interpolation selector.");
-    if (selectedIndex) *selectedIndex = static_cast<int32_t>(keyIndex(track.keys, time));
-    const auto difference = [](auto a, auto b) {
-        const uint32_t bits = uint32_t(a) - uint32_t(b);
-        int32_t signedValue;
-        std::memcpy(&signedValue, &bits, 4);
-        return signedValue;
-    };
-    return sampleBracket(bracketKeys(track.keys, time, interpolation, difference), track.transform);
+    if (selectedIndex) *selectedIndex = static_cast<int32_t>(retailAnimationKeyIndex(track.keys, time));
+    return sampleBracket(retailAnimationBracket(track.keys, time, interpolation == RetailAnimationInterpolation::linear),
+                         track.transform);
 }
 
 RetailColorTrackSample sampleRetailColorTrack(const CityColorAnimationTrack& track, int32_t time,
@@ -237,20 +189,12 @@ RetailColorTrackSample sampleRetailColorTrack(const CityColorAnimationTrack& tra
 {
     if (track.keys.empty() || track.keys.size() > size_t(std::numeric_limits<int32_t>::max()))
         throw std::runtime_error("An original color track requires int32-indexable keys.");
-    // OG-376: no order check; applyValue 0x28dc6d / 0x28da89 search the raw key array (keyIndex) and
+    // OG-376: no order check; applyValue 0x28dc6d / 0x28da89 search the raw key array (retailAnimationKeyIndex) and
     // equal adjacent times give the +-inf bracket amount the two clamps turn into 0 or 1.
     if (track.property < 21 || track.property > 25)
         throw std::runtime_error("Unsupported original color track property.");
     // applyValue 0x28dc6d: sampler selector 0 or a false argument applies the key alone.
-    const auto interpolation = interpolate && track.interpolationSelector
-        ? RetailAnimationInterpolation::linear : RetailAnimationInterpolation::step;
-    const auto difference = [](auto a, auto b) {
-        const uint32_t bits = uint32_t(a) - uint32_t(b);
-        int32_t signedValue;
-        std::memcpy(&signedValue, &bits, 4);
-        return signedValue;
-    };
-    const auto selected = bracketKeys(track.keys, time, interpolation, difference);
+    const auto selected = retailAnimationBracket(track.keys, time, interpolate && track.interpolationSelector != 0);
     RetailColorTrackSample result;
     result.key = static_cast<int32_t>(&selected.first - track.keys.data());
     result.interpolated = selected.second != nullptr;
@@ -408,8 +352,8 @@ RetailAnimationStep advanceRetailAnimation(RetailAnimationClock& clock, float el
     if (!std::isfinite(elapsedMs) || elapsedMs < 0 || !std::isfinite(clock.rate) || clock.rate < 0 || clock.cursor < 0)
         throw std::runtime_error("Unsupported negative or nonfinite animation clock.");
     const auto length = clipLength(clock);
-    if (root->keys.empty() || root->keys.front().timeMs != 0 || root->keys.back().timeMs < uint32_t(length - 1))
-        throw std::runtime_error("Root track does not retain the clip boundary samples.");
+    // OG-379: no clip-coverage check: the root channel is the whole library track (readClipIndexed), which
+    // the original samples at any time; validateChannel below still requires keys.
     const float advance = elapsedMs * clock.rate;
     const bool writeVelocity = advance > 0 && clock.rootMotion && bodyPresent;
     const float denominator = writeVelocity ? elapsedMs * 0.0001f : 0;

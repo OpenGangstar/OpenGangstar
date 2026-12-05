@@ -176,16 +176,31 @@ void verifySamplesAndTransform()
     require(exactValue[0] == 3 && std::signbit(exactValue[1]) && exactValue[2] == -4,
             "Exact key sampling used lerp at weight zero/one instead of the original raw key copy.");
     // OG-376: the original never validates the order; equal times sample through its search (the later
-    // key, exact), and only a decreasing time stays a clipped-channel stop.
-    exact.keys.insert(exact.keys.begin()+2,exact.keys[1]);
-    exact.keys[2].value = {5,6,7,0};
+    // key, exact). OG-379: the channel is the whole track, so a decreasing time samples as there too.
+    auto edited = exact.keys.copy();
+    edited.insert(edited.begin()+2,edited[1]);
+    edited[2].value = {5,6,7,0};
+    exact.keys = CityAnimationKeys(edited);
     near(sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear),{5,6,7},
          "Equal root key times did not select the later key as the original search does.");
-    exact.keys[2].timeMs = 5;
-    bool decreasingRejected = false;
-    try { sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear); }
-    catch (const std::runtime_error&) { decreasingRejected = true; }
-    require(decreasingRejected,"A decreasing root key escaped the clipped channel's documented nondecreasing domain.");
+    // Times {0, 10, 5, 20} at 10: lo 1 / hi 3, mid 2 (10 < 5 no: lo 3), mid 3 (10 < 20: hi 2): key 2
+    // (time 5), then key 3 at (10 - 5) / (20 - 5).
+    edited[2].timeMs = 5;
+    exact.keys = CityAnimationKeys(edited);
+    const float third = 5.f / 15.f;
+    near(sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear),
+         {5 + (-1e20f - 5) * third, 6 + (2.f - 6) * third, 7.f},
+         "A decreasing root key time did not sample through the original search.");
+    // OG-379: a clip start maps the clip-relative time onto the whole track.
+    auto shifted = linearRoot({10,20,30},{110,220,330});
+    shifted.clipStartMs = 40;
+    near(sampleRetailAnimationRoot(shifted,25,RetailAnimationInterpolation::linear),{75,150,225},
+         "The clip start did not offset the sampled whole-track time.");
+    shifted.clipStartMs = std::numeric_limits<int32_t>::max();
+    bool overflowRejected = false;
+    try { sampleRetailAnimationRoot(shifted,1,RetailAnimationInterpolation::linear); }
+    catch (const std::runtime_error&) { overflowRejected = true; }
+    require(overflowRejected,"A clip-relative time past the int32 timeline escaped the explicit stop.");
     auto clock = running();
     auto step = advanceRetailAnimation(clock,0,&root,identity,true);
     near(step.scaledDisplacement,{0.01f,0.02f,0.03f},"First root sample did not subtract the constructor's zero cache.");
@@ -247,16 +262,20 @@ void verifyRetail(const std::filesystem::path& path)
         const auto target = std::find_if(clip.channels.begin(),clip.channels.end(),[](const auto& channel) {
             return channel.target == "Bip01-node" && channel.transform == CityAnimationTransform::translation;
         });
-        require(target != clip.channels.end() && target->keys.front().timeMs == 0 &&
-                target->keys.back().timeMs >= clip.durationMs-1,"Decoded root track lost a necessary clip boundary neighbor.");
         const auto range = word(library.rootOffset+32) + id*12;
         const auto start = word(range+4), end = word(range+8);
+        // OG-379: the decoded root is the whole library track plus the clip start, shared by every clip.
+        require(target != clip.channels.end() && target->clipStartMs == int32_t(start) &&
+                &target->keys[0] ==&std::find_if(clips.front().channels.begin(),clips.front().channels.end(),
+                    [](const auto& c) { return c.target == "Bip01-node" &&
+                                               c.transform == CityAnimationTransform::translation; })->keys[0],
+                "Decoded root is not the shared whole library track plus the clip start.");
         require(end-start == clip.durationMs,"Decoded clip duration differs from original end-start.");
         RetailAnimationClock clock;
         uint32_t flags = 0;
         selectRetailAnimation(clock,{static_cast<int32_t>(id),1,false,true,false},start,end,flags,false);
         auto step = advanceRetailAnimation(clock,0,&*target,identity,true);
-        near(clock.cachedRoot,{target->keys.front().value[0],target->keys.front().value[1],target->keys.front().value[2]},
+        near(clock.cachedRoot,sampleRetailAnimationRoot(*target,0,RetailAnimationInterpolation::linear),
              "Initial retail root sample differs from the authored boundary.");
         step = advanceRetailAnimation(clock,float(clip.durationMs),&*target,identity,true);
         require(step.lastFrame && step.relativeMs == int32_t(clip.durationMs-1) && step.absoluteMs == int32_t(end-1) &&

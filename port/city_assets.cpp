@@ -3,6 +3,7 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "retail_animation.h"
 #include "retail_material_renderer.h"
 #include "retail_player.h"
 #include "texture.h"
@@ -18,6 +19,16 @@
 #include <stdexcept>
 #include <tuple>
 #include <utility>
+
+// OG-379: the whole SAnimation key arrays of one library, decoded once and shared by every clip cut
+// from it (CityScene::clipTrackCache). `bytes`, `size` and `rootOffset` identify the decoded image: a
+// copied or reloaded scene rebuilds the cache.
+struct CityClipTrackCache {
+    const unsigned char* bytes = nullptr;
+    size_t size = 0;
+    uint32_t rootOffset = 0;
+    std::vector<std::shared_ptr<const std::vector<CityAnimationKey>>> keys; // by SAnimation row
+};
 
 namespace {
 std::vector<unsigned char> readAsset(FileSystemBase& assets, const std::string& path, uint32_t limit)
@@ -1559,6 +1570,38 @@ AnimationSampleView readAnimationSamples(const BresReader& bres, uint32_t animat
     return {bres.word(sampler), input, output, count, times, values};
 }
 
+std::mutex cityClipTrackCacheMutex;
+
+CityAnimationKeys clipTrackKeys(const CityScene& library, const BresReader& bres, uint32_t row,
+                                uint32_t animationCount, const AnimationSampleView& samples, uint32_t components)
+{
+    const std::lock_guard lock(cityClipTrackCacheMutex);
+    auto& cache = library.clipTrackCache;
+    if (!cache || cache->bytes != library.bytes.data() || cache->size != library.bytes.size() ||
+        cache->rootOffset != library.rootOffset || cache->keys.size() != animationCount) {
+        cache = std::make_shared<CityClipTrackCache>();
+        cache->bytes = library.bytes.data();
+        cache->size = library.bytes.size();
+        cache->rootOffset = library.rootOffset;
+        cache->keys.resize(animationCount);
+    }
+    auto& slot = cache->keys[row];
+    if (!slot) {
+        // Every key, in source order, with its signed source time (the int32 the applyValue searches
+        // compare with the signed `blt`).
+        auto keys = std::make_shared<std::vector<CityAnimationKey>>();
+        keys->reserve(samples.count);
+        for (uint32_t k = 0; k < samples.count; ++k) {
+            CityAnimationKey key{signedBresWord(bres, samples.times + k * 4), {}};
+            for (uint32_t c = 0; c < components; ++c)
+                key.value[c] = bres.scalar(samples.values + (k * components + c) * 4);
+            keys->push_back(key);
+        }
+        slot = std::move(keys);
+    }
+    return CityAnimationKeys(slot);
+}
+
 CityAnimationClip readClipIndexed(const CityScene& library, const CityScene* model, uint32_t index,
                                   const std::string& name, bool allowEmpty)
 {
@@ -1591,31 +1634,24 @@ CityAnimationClip readClipIndexed(const CityScene& library, const CityScene* mod
         const auto property = *channel.transform;
         const auto components = channel.components;
         const auto samples = readAnimationSamples(bres, animation, components);
-        const auto count = samples.count, times = samples.times, values = samples.values;
-
-        CityAnimationChannel track{nodeIndex, property, {}, target};
-        // OG-376: the original never validates the key order (CAnimationTrack::applyValue 0x28da89 searches
-        // the whole raw array; see keyIndex in retail_animation.cpp). Equal times are kept and evaluate as
-        // there. This clipped copy is the port's own (the keys inside [begin, end], rebased, cut at the
-        // first key past end), which cannot stand for a decreasing array, so a decreasing source time
-        // anywhere in the array stays an explicit stop; the whole-array library track
-        // (readCityAnimationLibrary) accepts it.
-        for (uint32_t k = 1; k < count; ++k)
-            if (signedBresWord(bres, times + k * 4) < signedBresWord(bres, times + (k - 1) * 4)) bres.fail();
-        for (uint32_t k = 0; k < count; ++k) {
-            const auto ms = signedBresWord(bres, times + k * 4);
-            if (ms < begin) continue;
-            if (ms > end) break;
-            CityAnimationKey key{static_cast<uint32_t>(int64_t(ms) - begin), {}};
-            for (uint32_t c = 0; c < components; ++c)
-                key.value[c] = bres.scalar(values + (k * components + c) * 4);
-            track.keys.push_back(key);
-        }
-        // Some retail clips have sparse channels. The sampler holds the nearest
-        // in-range key when a channel does not key the exact clip boundary.
-        if (!track.keys.empty()) {
-            result.channels.push_back(std::move(track));
-        }
+        // OG-379: the original binds the whole track (addAnimationTrack 0x2af67d reads key[0] and
+        // key[count - 1]; an empty array would read key[-1]), so an empty one is an explicit stop, as in
+        // readCityAnimationLibrary.
+        if (!samples.count)
+            throw std::runtime_error("Empty animation track in clip " + name + " of " + library.path +
+                                     ": the original binds it whole and reads key[-1] (addAnimationTrack "
+                                     "0x2af67d, applyValue 0x28da89), which is not reproduced.");
+        // OG-379: the channel is the whole library track plus the clip start, not a trimmed, rebased copy
+        // of the keys inside [begin, end]. CSceneNodeAnimator::applyAnimationValues 0x2af335 applies every
+        // bound track at the absolute time the timeline holds (CTimelineController+4, read at 0x2af364;
+        // without a timeline the time modulo the library period, 0x2af422), and each
+        // CAnimationTrack::applyValue searches the whole raw key array (retailAnimationKeyIndex). So:
+        // - no key order is validated (OG-376), decreasing times included;
+        // - a channel with no key inside the clip still applies (its held or interpolated value);
+        // - a clip edge between two keys interpolates across the boundary, as the original does, rather
+        //   than holding the nearest in-range key (sparse retail channels).
+        result.channels.push_back(CityAnimationChannel{nodeIndex, property,
+            clipTrackKeys(library, bres, i, animationCount, samples, components), target, begin});
     }
     if (result.channels.empty() && !allowEmpty)
         throw std::runtime_error("No matching animation tracks for " + name);
@@ -5847,8 +5883,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             const auto rootSpeed = [](const CityAnimationClip& clip) {
                 for (const auto& channel : clip.channels) {
                     if (channel.transform != CityAnimationTransform::translation || channel.target != "Bip01-node") continue;
-                    const auto& first = channel.keys.front().value;
-                    const auto& last = channel.keys.back().value;
+                    // OG-379: the root at the clip's start and end (the whole track sampled there), not the
+                    // first and last keys inside the clip.
+                    const auto first = sampleRetailAnimationChannel(channel, 0);
+                    const auto last = sampleRetailAnimationChannel(channel, int32_t(clip.durationMs));
                     const auto speed = std::hypot(last[0] - first[0], last[1] - first[1]) * 1000 / clip.durationMs;
                     if (std::isfinite(speed) && speed > 0) return speed;
                 }
@@ -6246,8 +6284,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         });
                         if (root == clip.channels.end())
                             throw std::runtime_error("Missing retail locomotion root track.");
-                        const auto& first = root->keys.front().value;
-                        const auto& last = root->keys.back().value;
+                        // OG-379: the root at the clip's start and end (whole track), not the first and
+                        // last keys inside the clip.
+                        const auto first = sampleRetailAnimationChannel(*root, 0);
+                        const auto last = sampleRetailAnimationChannel(*root, int32_t(clip.durationMs));
                         const auto stride = std::hypot(last[0] - first[0], last[1] - first[1]);
                         if (stride <= 0) throw std::runtime_error("Invalid retail locomotion stride.");
                         auto waypoints = destination.waypoints;

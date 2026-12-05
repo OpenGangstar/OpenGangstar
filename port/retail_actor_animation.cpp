@@ -78,9 +78,10 @@ const CityAnimationChannel& RetailActorAnimationBinding::rootChannel(int32_t ani
         if (result) throw std::runtime_error("Multiple actor root translation writers require original dispatch.");
         result = &channel;
     }
-    if (!result || result->keys.empty() || result->keys.front().timeMs != 0 ||
-        result->keys.back().timeMs < clip(animation).durationMs - 1)
-        throw std::runtime_error("Actor root track does not cover the original clip interval.");
+    // OG-379: the channel is the whole library track plus the clip start (readClipIndexed), which samples
+    // any time as the original does, so there is no clip-coverage requirement; it still needs keys.
+    if (!result || result->keys.empty())
+        throw std::runtime_error("Actor root track is missing or has no keys.");
     return *result;
 }
 RetailAnimationSelection selectRetailActorAnimation(RetailAnimationClock& clock, uint32_t& flags,

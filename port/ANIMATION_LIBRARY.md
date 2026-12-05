@@ -47,17 +47,28 @@ an integer-duration shortcut or a selected clip's length.
 `readAnimationChannel` and `readAnimationSamples` are the single internal channel
 and indexed-sampler record readers used by both the full source and clipped
 paths. The existing 213-entry indexed catalogue, case-insensitive script lookup,
-model binding and particle clipping keep their original behavior. In particular
-clipped keys remain uint32 relative milliseconds and the clipped reader retains
-its strict increasing-key check. The new signed-key type changes no existing
-channel aggregate layout or sampler/clock API.
+model binding and particle clipping keep their original behavior. OG-379: a
+clip channel is no longer a trimmed, rebased copy of the keys inside the clip. It
+is the whole library track (every key, signed source milliseconds, source order,
+decoded once per library and shared by its clips) plus the clip start
+(`CityAnimationChannel::clipStartMs`). A clip-relative time t samples the track at
+start + t, because the original binds whole tracks and only maps time:
+`CSceneNodeAnimator::applyAnimationValues` 0x2af335 hands every
+`CAnimationTrack::applyValue` the timeline's absolute time (CTimelineController+4,
+read at 0x2af364; `update` 0x2b2ad9 keeps it in [start, end], a one-shot clamping
+to end and a loop wrapping to start + fmodf). So the clip path validates no key
+order, keeps tracks with no key inside the clip, and interpolates a clip edge
+that falls between two keys across the boundary. The one retail case is
+anim_ingame clip 1 (car_close_door_from_inside_hi_left, 500..900), whose end lies
+between keys 899 and 1000 on all 24 tracks.
 
 The complete reader's bounded domain is one sampler/channel per top-level
 animation, no nested animation records, signed-time source type4 and float-value
 source type6. It validates spans, source indices and component counts through the
 existing checked reader. Empty tracks, decreasing times and unsupported record
-shapes fail explicitly. Equal times are retained; this data seam does not claim
-that an existing native clipped sampler handles duplicates.
+shapes fail explicitly. Equal times are retained. OG-376 / OG-379: decreasing
+times are accepted on both paths and sample through the original search
+(`retailAnimationKeyIndex` / `retailAnimationBracket` in retail_animation.h).
 
 Since OG-169 the reader follows the original class choice of
 CColladaDatabase::constructAnimation 0x297495 (jump table 0x40eed8), which

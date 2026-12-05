@@ -3,18 +3,22 @@
 // pool setup (retailItemSetupSceneNode / RetailGameBillboardFactory).
 //
 //   retail_collada_animator_test                       synthetic checks
-//   retail_collada_animator_test --assets <dir> [--dump <file>]
+//   retail_collada_animator_test --assets <dir> [--dump <file>] [--clip-dump <file>]
 //       also replays the original-execution profile of
 //       port/build/reviews/OG-169/og169_animator.py over the five retail
 //       DefaultFactory animator files and compares its FNV-1a digest with
 //       retail_collada_animator_original.inc, and checks the root record of
 //       the 21 CarFactory vehicle models and the Item glow pools.
+//   OG-379: both modes also replay the clip sampling corpora (synthetic; with --assets every
+//       anim_ingame.bdae clip) against retail_clip_sampling_fixtures.inc, the digests
+//       port/build/reviews/OG-379/og379_clip.py takes from original execution of --clip-dump's output.
 #include "retail_collada_animator.h"
 
 #include "filesystem.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
+#include "retail_animation.h"
 #include "retail_billboard.h"
 #include "retail_scene_pool.h"
 
@@ -576,23 +580,215 @@ void assets(const std::filesystem::path &directory, const std::string &dumpPath)
         }
     std::cout << glowModels.size() << " Item glow models, " << pools.poolCount() << " billboard pools\n";
 }
+
+// ------------------------------------------------------------ OG-379 clip sampling corpus
+// readClipIndexed's clip channels are the whole library track plus the clip start; a clip-relative time
+// t samples it at start + t (CSceneNodeAnimator::applyAnimationValues 0x2af335 hands applyValue the
+// timeline's absolute time, CTimelineController+4). port/build/reviews/OG-379/og379_clip.py replays both
+// corpora on the original CAnimationTrack::applyValue(int, void*, int&, bool) 0x28da89 (constructAnimation
+// 0x297495 tracks: synthetic SAnimation records, and the relocated retail anim_ingame.bdae) at the absolute
+// time it computes itself from the clip record, and writes the digests of retail_clip_sampling_fixtures.inc.
+struct ClipFixture {
+    const char *name;
+    std::uint64_t digest;
+};
+const ClipFixture og379ClipFixtures[] = {
+#include "retail_clip_sampling_fixtures.inc"
+};
+
+std::uint64_t clipFnv(std::uint64_t hash, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+        hash ^= (value >> (8 * i)) & 0xff;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+std::uint64_t clipDigest(const std::vector<std::uint32_t> &words) {
+    auto hash = clipFnv(14695981039346656037ull, std::uint32_t(words.size()));
+    for (const auto word : words)
+        hash = clipFnv(hash, word);
+    return hash;
+}
+// applyValue's target lanes: CPosition / CScale write a vector3df, CPositionZ its +8 lane, the
+// quaternion classes four floats.
+std::size_t clipLanes(CityAnimationTransform transform) {
+    switch (transform) {
+    case CityAnimationTransform::translationZ: return 1;
+    case CityAnimationTransform::rotation: return 4;
+    default: return 3;
+    }
+}
+void clipSample(const CityAnimationChannel &channel, std::int32_t relative, RetailAnimationInterpolation mode,
+                std::vector<std::uint32_t> &words) {
+    const auto value = sampleRetailAnimationChannel(channel, relative, mode);
+    for (std::size_t lane = 0; lane < clipLanes(channel.transform); ++lane)
+        words.push_back(bits(value[lane]));
+}
+std::vector<std::int32_t> clipRelatives(std::int32_t duration) {
+    return {0, 1, duration / 3, duration / 2, duration - 1, duration};
+}
+void clipCheck(const char *name, const std::vector<std::uint32_t> &words) {
+    const auto found = std::find_if(std::begin(og379ClipFixtures), std::end(og379ClipFixtures),
+                                    [&](const auto &fixture) { return std::string(fixture.name) == name; });
+    std::ostringstream text;
+    text << std::hex << clipDigest(words);
+    std::cout << "OG-379 " << name << ": " << words.size() << " words, digest 0x" << text.str() << '\n';
+    require(found != std::end(og379ClipFixtures) && found->digest == clipDigest(words),
+            std::string("OG-379 clip sampling differs from the original execution: ") + name + " (native 0x" +
+                text.str() + ")");
+}
+template <class T> void clipJsonList(std::ostream &out, const std::vector<T> &values) {
+    out << '[';
+    for (std::size_t i = 0; i < values.size(); ++i)
+        out << (i ? "," : "") << values[i];
+    out << ']';
+}
+
+struct ClipTrackSpec {
+    std::uint32_t property; // SChannel+8: 1 translation, 4 Z, 5 rotation, 10 scale
+    std::vector<std::int32_t> times;
+    std::vector<std::array<std::int32_t, 2>> clips; // {start, duration}
+};
+CityAnimationTransform clipTransform(std::uint32_t property) {
+    return property == 1 ? CityAnimationTransform::translation
+           : property == 4 ? CityAnimationTransform::translationZ
+           : property == 5 ? CityAnimationTransform::rotation
+                           : CityAnimationTransform::scale;
+}
+
+// Clips whose edges fall between keys, before the first or past the last key, over decreasing and equal
+// times, a single key and an int32-wrapping key difference.
+std::vector<std::uint32_t> clipSynthetic(std::ostream *json) {
+    constexpr std::int32_t lo = -2147483000, hi = 2147483000;
+    const std::vector<ClipTrackSpec> specs{
+        {1, {0, 100, 200, 300, 400}, {{50, 100}, {0, 400}, {-50, 100}, {350, 200}, {125, 50}}},
+        {4, {0, 100, 200, 300, 400}, {{50, 100}, {250, 175}}},
+        {5, {0, 100, 200, 300, 400}, {{50, 100}, {0, 400}, {330, 140}}},
+        {10, {0, 100, 200, 300, 400}, {{50, 100}, {-30, 60}}},
+        {1, {0, 100, 50, 200, 150}, {{25, 150}, {60, 90}, {0, 200}}},
+        {5, {0, 100, 50, 200, 150}, {{25, 150}, {140, 70}}},
+        {1, {300, 200, 100, 0}, {{50, 200}, {-10, 400}}},
+        {4, {0, 0, 100, 100, 200}, {{0, 200}, {50, 100}, {100, 1}}},
+        {1, {-500, 900, 1000, -200, 1500}, {{0, 1000}, {950, 600}, {-600, 300}}},
+        {1, {42}, {{0, 100}, {40, 4}}},
+        {5, {10, 90}, {{0, 100}, {50, 1}}},
+        {1, {lo, hi}, {{lo, 3000}, {hi - 3000, 3000}}},
+        {1, {0, 899, 1000, 1999}, {{500, 400}, {900, 100}, {899, 2}}},
+    };
+    std::vector<std::uint32_t> words;
+    if (json)
+        *json << "{\"synthetic\":{\"tracks\":[";
+    for (std::size_t s = 0; s < specs.size(); ++s) {
+        const auto &spec = specs[s];
+        const auto transform = clipTransform(spec.property);
+        std::vector<CityAnimationKey> keys;
+        std::vector<std::uint32_t> valueBits;
+        for (std::size_t k = 0; k < spec.times.size(); ++k) {
+            CityAnimationKey key{spec.times[k], {}};
+            if (transform == CityAnimationTransform::rotation) {
+                const float angle = 0.4f + 0.7f * float(k) + 0.3f * float(s);
+                const float c = std::cos(angle), sn = std::sin(angle);
+                key.value = {sn * 0.48f, -sn * 0.6f, sn * 0.64f, k % 3 == 2 ? -c : c};
+            } else {
+                for (std::size_t c = 0; c < 3; ++c)
+                    key.value[c] = float(k) * 7.25f - float(c) * 3.5f + float(s) * 0.125f - (k == 1 ? 40.f : 0.f);
+            }
+            for (std::size_t lane = 0; lane < (transform == CityAnimationTransform::translationZ ? 1u
+                                                : transform == CityAnimationTransform::rotation ? 4u : 3u);
+                 ++lane)
+                valueBits.push_back(bits(key.value[lane]));
+            keys.push_back(key);
+        }
+        CityAnimationChannel channel{{}, transform, CityAnimationKeys(keys), "synthetic"};
+        std::vector<std::int32_t> clipWords;
+        for (const auto &[start, duration] : spec.clips) {
+            channel.clipStartMs = start;
+            for (const auto relative : clipRelatives(duration))
+                for (const auto mode : {RetailAnimationInterpolation::step, RetailAnimationInterpolation::linear})
+                    clipSample(channel, relative, mode, words);
+            clipWords.push_back(start);
+            clipWords.push_back(duration);
+        }
+        if (json) {
+            *json << (s ? "," : "") << "{\"property\":" << spec.property << ",\"times\":";
+            clipJsonList(*json, spec.times);
+            *json << ",\"values\":";
+            clipJsonList(*json, valueBits);
+            *json << ",\"clips\":";
+            clipJsonList(*json, clipWords);
+            *json << '}';
+        }
+    }
+    if (json) {
+        *json << "],\"out\":";
+        clipJsonList(*json, words);
+        *json << '}';
+    }
+    return words;
+}
+
+// Every anim_ingame.bdae clip and track (the shared Character library): its start, end and the samples
+// between. Clip 1 (car_close_door_from_inside_hi_left, 500..900) ends between keys 899 and 1000 on all
+// 24 tracks: the original interpolates across that boundary.
+std::vector<std::uint32_t> clipRetail(const std::filesystem::path &directory, std::ostream *json) {
+    ResourceFileSystem files(directory);
+    const auto clips = loadCityAnimationCatalog(files, "./anim_ingame.bdae");
+    require(clips.size() == 213, "anim_ingame.bdae clip catalogue");
+    std::vector<std::uint32_t> words;
+    for (const auto &clip : clips) {
+        require(clip.channels.size() == 24 && clip.source, "anim_ingame.bdae binds 24 transform tracks per clip");
+        for (const auto &channel : clip.channels) {
+            require(channel.clipStartMs == clip.source->startMs, "Clip channel carries the clip start");
+            for (const auto relative : clipRelatives(std::int32_t(clip.durationMs)))
+                clipSample(channel, relative, RetailAnimationInterpolation::linear, words);
+        }
+    }
+    if (json) {
+        *json << ",\"retail\":{\"out\":";
+        clipJsonList(*json, words);
+        *json << '}';
+    }
+    return words;
+}
 } // namespace
 
 int main(int argc, char **argv) {
     try {
-        std::string assetsDir, dump;
+        std::string assetsDir, dump, clipDump;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--assets" && i + 1 < argc)
                 assetsDir = argv[++i];
             else if (arg == "--dump" && i + 1 < argc)
                 dump = argv[++i];
+            else if (arg == "--clip-dump" && i + 1 < argc)
+                clipDump = argv[++i];
             else
-                throw std::invalid_argument("usage: retail_collada_animator_test [--assets <dir> [--dump <file>]]");
+                throw std::invalid_argument(
+                    "usage: retail_collada_animator_test [--assets <dir> [--dump <file>]] [--clip-dump <file>]");
         }
         synthetic();
         if (!assetsDir.empty())
             assets(assetsDir, dump);
+        // OG-379: the clip sampling corpora (the dump is og379_clip.py's input; written before the
+        // digest checks so a mismatch can be replayed).
+        std::ostringstream clipJson;
+        std::ostream *json = clipDump.empty() ? nullptr : &clipJson;
+        const auto writeClipJson = [&] {
+            if (!json)
+                return;
+            std::ofstream out(clipDump, std::ios::binary);
+            out << clipJson.str() << '}';
+            require(bool(out), "Could not write " + clipDump);
+        };
+        const auto syntheticClip = clipSynthetic(json);
+        std::vector<std::uint32_t> retailClip;
+        if (!assetsDir.empty())
+            retailClip = clipRetail(assetsDir, json);
+        writeClipJson();
+        clipCheck("syntheticClip", syntheticClip);
+        if (!assetsDir.empty())
+            clipCheck("retailClip", retailClip);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "retail_collada_animator_test: " << error.what() << '\n';

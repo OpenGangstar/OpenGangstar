@@ -1,5 +1,6 @@
 #include "city_view.h"
 #include "city_assets.h"
+#include "retail_animation.h"
 #include "retail_batch_grid.h"
 #include "retail_billboard.h"
 #include "retail_fog.h"
@@ -808,16 +809,29 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
     }
 }
 
-std::array<float, 4> sample(const CityAnimationChannel& channel, double time)
+// OG-379: `time` is clip-relative. The channel is the whole library track plus the clip start
+// (readClipIndexed), so the clip maps time onto the track at clipStartMs + time. The original timeline
+// keeps its time inside the clip (CTimelineController::update 0x2b2ad9: a one-shot clamps to the end, a
+// loop wraps to start + fmodf), so a staged time outside [0, durationMs] samples the nearer clip edge.
+// The search is the original's (retailAnimationKeyIndex), so any key order is well defined; for ordered
+// keys it selects the key std::upper_bound did, and a clip edge between two keys interpolates across it.
+std::array<float, 4> sample(const CityAnimationChannel& channel, double time, uint32_t durationMs)
 {
-    const auto next = std::upper_bound(channel.keys.begin(), channel.keys.end(), time,
-        [](double ms, const CityAnimationKey& key) { return ms < key.timeMs; });
-    if (next == channel.keys.begin()) return next->value;
-    const auto& previous = *std::prev(next);
-    if (next == channel.keys.end()) return previous.value;
-    const auto amount = static_cast<float>((time - previous.timeMs) / (next->timeMs - previous.timeMs));
+    if (channel.keys.empty()) throw std::runtime_error("An animation channel requires keys.");
+    time = double(channel.clipStartMs) + std::clamp(time, 0., double(durationMs));
+    const auto index = retailAnimationKeyIndex(channel.keys, time);
+    const auto& previous = channel.keys[index];
+    if (time < previous.timeMs || index + 1 == channel.keys.size()) return previous.value;
+    const auto& following = channel.keys[index + 1];
+    // An exact key applies alone (amount 0 here, which also keeps equal unordered times from 0 / 0).
+    auto amount = time == previous.timeMs ? 0.f
+        : static_cast<float>((time - previous.timeMs) / (double(following.timeMs) - previous.timeMs));
+    // Unordered keys only (ordered ones give [0, 1)): the original's two clamps (0x28dd0c / 0x28dd1a),
+    // amount < 0 gives 0, then !(amount < 1) gives 1, NaN included.
+    if (amount < 0.f) amount = 0.f;
+    if (!(amount < 1.f)) amount = 1.f;
     const auto& first = previous.value;
-    const auto& second = next->value;
+    const auto& second = following.value;
     const auto cosine = dot({first[0], first[1], first[2]}, {second[0], second[1], second[2]}) +
                         first[3] * second[3];
     const float sign = channel.transform == CityAnimationTransform::rotation && cosine < 0 ? -1.f : 1.f;
@@ -827,9 +841,9 @@ std::array<float, 4> sample(const CityAnimationChannel& channel, double time)
 }
 
 // Returns whether the channel wrote the pose rotation (sampledNodeTransform normalizes it).
-bool applyAnimationChannel(CityNode& pose, const CityAnimationChannel& channel, double time)
+bool applyAnimationChannel(CityNode& pose, const CityAnimationChannel& channel, double time, uint32_t durationMs)
 {
-    const auto value = sample(channel, time);
+    const auto value = sample(channel, time, durationMs);
     switch (channel.transform) {
     case CityAnimationTransform::translation: pose.translation = {value[0], value[1], value[2]}; break;
     case CityAnimationTransform::translationZ: pose.translation[2] = value[0]; break;
@@ -910,13 +924,17 @@ std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimat
         bool rotationSampled = false;
         for (const auto& channel : clip.channels) {
             if (channel.node != i) continue;
-            rotationSampled = applyAnimationChannel(pose, channel, time) || rotationSampled;
+            rotationSampled = applyAnimationChannel(pose, channel, time, clip.durationMs) || rotationSampled;
             // Movement already applies the walk cycle's net root displacement.
             if (removeRootMotion && channel.transform == CityAnimationTransform::translation &&
                 source.name == "Bip01-node") {
                 const auto fraction = float(time / clip.durationMs);
+                // OG-379: the root at the clip's end and start (whole track), not its last and first keys
+                // inside the clip.
+                const auto last = sample(channel, clip.durationMs, clip.durationMs);
+                const auto first = sample(channel, 0, clip.durationMs);
                 for (size_t j = 0; j < 2; ++j)
-                    pose.translation[j] -= (channel.keys.back().value[j] - channel.keys.front().value[j]) * fraction;
+                    pose.translation[j] -= (last[j] - first[j]) * fraction;
             }
         }
         const auto& parent = source.parent < 0 ? identity : transforms[source.parent];
@@ -984,8 +1002,9 @@ Transform vehicleCharacterTransform(const CityActor& player, const CityActor& ca
             return channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node";
         });
     if (root != clips.enter.channels.end()) {
-        const auto& first = root->keys.front().value;
-        const auto& last = root->keys.back().value;
+        // OG-379: the root at the enter clip's start and end (whole track).
+        const auto first = sample(*root, 0, clips.enter.durationMs);
+        const auto last = sample(*root, clips.enter.durationMs, clips.enter.durationMs);
         const auto orientation = placementTransform({}, {}, player.scale, enterYaw);
         doorPosition = add(doorPosition, direction(orientation, {last[0] - first[0], last[1] - first[1], 0}));
     }
@@ -1007,7 +1026,7 @@ CityParticleFrame cityParticleFrame(const CityScene& scene, size_t node, const C
         bool rotationSampled = false;
         for (const auto& channel : clip.channels)
             if (channel.node == static_cast<size_t>(index))
-                rotationSampled = applyAnimationChannel(pose, channel, elapsedMs) || rotationSampled;
+                rotationSampled = applyAnimationChannel(pose, channel, elapsedMs, clip.durationMs) || rotationSampled;
         local = compose(sampledNodeTransform(pose, rotationSampled), local);
     }
     const auto world = compose({parent.axes[0], parent.axes[1], parent.axes[2], parent.origin}, local);
@@ -1576,7 +1595,8 @@ static void poseCityMarker(const CityScene& model, const CityAnimationClip& clip
         pose.scale = node.scale;
         bool rotationSampled = false;
         for (const auto& channel : clip.channels)
-            if (channel.node == i) rotationSampled = applyAnimationChannel(pose, channel, time) || rotationSampled;
+            if (channel.node == i)
+                rotationSampled = applyAnimationChannel(pose, channel, time, clip.durationMs) || rotationSampled;
         const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : world;
         transforms.push_back(compose(parent, sampledNodeTransform(pose, rotationSampled)));
     }
