@@ -36,7 +36,9 @@ std::shared_ptr<CityAnimationLibrary> library(bool common = true)
         track("Bip01-node", CityAnimationTransform::rotation, {2, 0, 0, 0}, {0, 0, 0, -1}),
         track("child", CityAnimationTransform::translationZ, {3, 0, 0, 0}, {13, 0, 0, 0}),
         track("child", CityAnimationTransform::scale, {1, 2, 3, 0}, {3, 4, 5, 0})};
-    source->tracks.back().keys.insert(source->tracks.back().keys.begin() + 1, {40, {9, 8, 7, 0}});
+    auto scale = source->tracks.back().keys.copy(); // OG-386: library keys are the shared read-only array
+    scale.insert(scale.begin() + 1, {40, {9, 8, 7, 0}});
+    source->tracks.back().keys = CityAnimationKeys(std::move(scale));
     for (size_t i = 0; i < source->tracks.size(); ++i) source->tracks[i].sourceIndex = uint32_t(i);
     return source;
 }
@@ -145,10 +147,12 @@ void samplerControls(bool dump)
         for (size_t domain = 0; domain < domains.size(); ++domain) {
             CityAnimationLibraryTrack track{0, "sample", "Bip01-node", transforms[kind], 1, 0, 1, {}};
             const auto width = kind == 1 ? 1u : kind == 2 ? 4u : 3u;
+            std::vector<CityAnimationKey> keys;
             for (size_t i = 0; i < 4; ++i) {
                 auto value = values[i]; for (size_t c = width; c < 4; ++c) value[c] = 0;
-                track.keys.push_back({domains[domain][i], value});
+                keys.push_back({domains[domain][i], value});
             }
+            track.keys = CityAnimationKeys(std::move(keys));
             for (int32_t time : {std::numeric_limits<int32_t>::min(), -101, -1, 0, 9, 10, 15, 20, 21, 30, 100,
                                  std::numeric_limits<int32_t>::max()})
                 for (auto interpolation : {RetailAnimationInterpolation::step, RetailAnimationInterpolation::linear}) {

@@ -120,7 +120,17 @@ one `Bip01-node` translation track with 3,295 keys and interpolation selector 1.
 All 213 root intervals retain the keys needed at their boundaries. OG-379: clip
 channels are now whole library tracks plus the clip start, so a boundary between
 keys samples across it as the original does; no boundary-key coverage is
-required. The interpolation selector is still supplied by the caller.
+required. OG-386: the sampler selector is the track's
+(`CityAnimationChannel::interpolationSelector`, sampler word 0): applyValue
+interpolates only when the animator's flag (mode != 1) and the selector are both
+set. The caller's `RetailAnimationInterpolation` is the animator flag.
+
+OG-386: `advanceRetailAnimation` samples the root at the clock's absolute time
+(clock start + relative), the time Character::updateAnimation 0x2f3489 hands its
+animator. The clock is the one source of the clip start; the channel's own
+`clipStartMs` is not read there. With the bound animator (`RetailActorPose`) that
+time goes through `RetailColladaAnimator::detachedTime` (time % period) and
+`applyAt`, as in the original detached path.
 
 For ordinary root motion the original transforms scaled local displacement with
 the actor's absolute matrix, using elements 0/4/8 for X and 1/5/9 for Y, then

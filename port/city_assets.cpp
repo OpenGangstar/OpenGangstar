@@ -20,16 +20,6 @@
 #include <tuple>
 #include <utility>
 
-// OG-379: the whole SAnimation key arrays of one library, decoded once and shared by every clip cut
-// from it (CityScene::clipTrackCache). `bytes`, `size` and `rootOffset` identify the decoded image: a
-// copied or reloaded scene rebuilds the cache.
-struct CityClipTrackCache {
-    const unsigned char* bytes = nullptr;
-    size_t size = 0;
-    uint32_t rootOffset = 0;
-    std::vector<std::shared_ptr<const std::vector<CityAnimationKey>>> keys; // by SAnimation row
-};
-
 namespace {
 std::vector<unsigned char> readAsset(FileSystemBase& assets, const std::string& path, uint32_t limit)
 {
@@ -1570,108 +1560,71 @@ AnimationSampleView readAnimationSamples(const BresReader& bres, uint32_t animat
     return {bres.word(sampler), input, output, count, times, values};
 }
 
-std::mutex cityClipTrackCacheMutex;
-
-CityAnimationKeys clipTrackKeys(const CityScene& library, const BresReader& bres, uint32_t row,
-                                uint32_t animationCount, const AnimationSampleView& samples, uint32_t components)
-{
-    const std::lock_guard lock(cityClipTrackCacheMutex);
-    auto& cache = library.clipTrackCache;
-    if (!cache || cache->bytes != library.bytes.data() || cache->size != library.bytes.size() ||
-        cache->rootOffset != library.rootOffset || cache->keys.size() != animationCount) {
-        cache = std::make_shared<CityClipTrackCache>();
-        cache->bytes = library.bytes.data();
-        cache->size = library.bytes.size();
-        cache->rootOffset = library.rootOffset;
-        cache->keys.resize(animationCount);
-    }
-    auto& slot = cache->keys[row];
-    if (!slot) {
-        // Every key, in source order, with its signed source time (the int32 the applyValue searches
-        // compare with the signed `blt`).
-        auto keys = std::make_shared<std::vector<CityAnimationKey>>();
-        keys->reserve(samples.count);
-        for (uint32_t k = 0; k < samples.count; ++k) {
-            CityAnimationKey key{signedBresWord(bres, samples.times + k * 4), {}};
-            for (uint32_t c = 0; c < components; ++c)
-                key.value[c] = bres.scalar(samples.values + (k * components + c) * 4);
-            keys->push_back(key);
-        }
-        slot = std::move(keys);
-    }
-    return CityAnimationKeys(slot);
-}
-
-CityAnimationClip readClipIndexed(const CityScene& library, const CityScene* model, uint32_t index,
+// OG-386: a clip is cut from the decoded library (readCityAnimationLibrary), never decoded again. Each
+// channel is the library track's own key array (CityAnimationLibraryTrack::keys, shared) plus the clip
+// start, so the library and every clip cut from it hold one decoded copy, owned by the arrays' shared
+// pointers; nothing is keyed by the identity of a byte buffer.
+CityAnimationClip readClipIndexed(const CityAnimationLibrary& library, const CityScene* model, uint32_t index,
                                   const std::string& name, bool allowEmpty)
 {
-    const BresReader bres(library);
-    const auto root = library.rootOffset;
-    bres.checkSpan(root, 1, 36);
-    const auto clipCount = bres.word(root + 28), clips = bres.word(root + 32);
-    bres.checkSpan(clips, clipCount, 12);
-    if (index >= clipCount) bres.fail();
-    const auto record = clips + index * 12;
-    const auto begin = signedBresWord(bres, record + 4), end = signedBresWord(bres, record + 8);
-    if (end <= begin) throw std::runtime_error("Missing or empty retail animation clip " + name);
-    CityAnimationClip result{name, static_cast<uint32_t>(int64_t(end) - begin), {},
-                             CityAnimationSource{index, begin, end}};
-    const auto animations = bres.word(root + 20);
-    const auto animationCount = bres.word(root + 16);
-    bres.checkSpan(animations, animationCount, 36);
-    for (uint32_t i = 0; i < animationCount; ++i) {
-        const auto animation = animations + i * 36;
-        const auto channel = readAnimationChannel(bres, animation);
-        const auto& target = channel.target;
+    if (index >= library.clips.size() || !library.clips[index].source)
+        throw std::runtime_error("Missing retail animation clip " + name + " in " + library.path);
+    const auto source = *library.clips[index].source;
+    if (source.endMs <= source.startMs) throw std::runtime_error("Missing or empty retail animation clip " + name);
+    CityAnimationClip result{name, static_cast<uint32_t>(int64_t(source.endMs) - source.startMs), {}, source};
+    for (const auto& track : library.tracks) {
+        // The clip transform classes: SChannel properties 1 / 4 / 5 / 10 (CPosition, CPositionZ, the
+        // quaternion and CScale). CPositionX / Y, CVisibility, material colour and CFloat tracks are library
+        // tracks only.
+        switch (track.transform) {
+        case CityAnimationTransform::translation:
+        case CityAnimationTransform::translationZ:
+        case CityAnimationTransform::rotation:
+        case CityAnimationTransform::scale: break;
+        default: continue;
+        }
         std::optional<size_t> nodeIndex;
         if (model) {
             const auto node = std::find_if(model->nodes.begin(), model->nodes.end(),
-                                           [&](const CityNode& entry) { return entry.name == target; });
+                                           [&](const CityNode& entry) { return entry.name == track.target; });
             if (node == model->nodes.end()) continue;
             nodeIndex = static_cast<size_t>(node - model->nodes.begin());
         }
-        if (!channel.transform) continue;
-        const auto property = *channel.transform;
-        const auto components = channel.components;
-        const auto samples = readAnimationSamples(bres, animation, components);
-        // OG-379: the original binds the whole track (addAnimationTrack 0x2af67d reads key[0] and
-        // key[count - 1]; an empty array would read key[-1]), so an empty one is an explicit stop, as in
-        // readCityAnimationLibrary.
-        if (!samples.count)
-            throw std::runtime_error("Empty animation track in clip " + name + " of " + library.path +
-                                     ": the original binds it whole and reads key[-1] (addAnimationTrack "
-                                     "0x2af67d, applyValue 0x28da89), which is not reproduced.");
         // OG-379: the channel is the whole library track plus the clip start, not a trimmed, rebased copy
         // of the keys inside [begin, end]. CSceneNodeAnimator::applyAnimationValues 0x2af335 applies every
         // bound track at the absolute time the timeline holds (CTimelineController+4, read at 0x2af364;
-        // without a timeline the time modulo the library period, 0x2af422), and each
-        // CAnimationTrack::applyValue searches the whole raw key array (retailAnimationKeyIndex). So:
+        // without a timeline the time modulo the library period, 0x2af422, RetailColladaAnimator::
+        // detachedTime), and each CAnimationTrack::applyValue searches the whole raw key array
+        // (retailAnimationKeyIndex). So:
         // - no key order is validated (OG-376), decreasing times included;
         // - a channel with no key inside the clip still applies (its held or interpolated value);
         // - a clip edge between two keys interpolates across the boundary, as the original does, rather
         //   than holding the nearest in-range key (sparse retail channels).
-        result.channels.push_back(CityAnimationChannel{nodeIndex, property,
-            clipTrackKeys(library, bres, i, animationCount, samples, components), target, begin});
+        // An empty track never reaches here: readCityAnimationLibrary stops on it (the original's key[-1]).
+        result.channels.push_back(CityAnimationChannel{nodeIndex, track.transform, track.keys, track.target,
+                                                       source.startMs, track.interpolationSelector});
     }
     if (result.channels.empty() && !allowEmpty)
         throw std::runtime_error("No matching animation tracks for " + name);
     return result;
 }
 
-CityAnimationClip readClip(const CityScene& library, const CityScene* model, const std::string& name,
+CityAnimationClip readClip(const CityAnimationLibrary& library, const CityScene* model, const std::string& name,
                            bool allowEmpty = false)
 {
-    const BresReader bres(library);
-    const auto root = library.rootOffset;
-    bres.checkSpan(root, 1, 36);
-    const auto count = bres.word(root + 28), clips = bres.word(root + 32);
-    bres.checkSpan(clips, count, 12);
-    for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < library.clips.size(); ++i) {
         // Preserve the existing script crackingHands case-insensitive lookup and requested name.
-        if (_stricmp(bres.string(bres.word(clips + i * 12)).c_str(), name.c_str()) == 0)
+        if (_stricmp(library.clips[i].name.c_str(), name.c_str()) == 0)
             return readClipIndexed(library, model, i, name, allowEmpty);
     }
     throw std::runtime_error("Missing or empty retail animation clip " + name);
+}
+
+// A scene's own clip (AUTO_SceneAnims_Range): decoded once through the library reader, then cut.
+CityAnimationClip readClip(const CityScene& scene, const CityScene* model, const std::string& name,
+                           bool allowEmpty = false)
+{
+    return readClip(readCityAnimationLibrary(scene), model, name, allowEmpty);
 }
 
 std::vector<CitySkin> readActorSkins(const CityScene& model)
@@ -2025,7 +1978,7 @@ std::vector<std::string> cityImageOwners(const std::string& imageName)
 
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city)
 {
-    const auto animations = loadBres(assets, "anim_ingame.bdae");
+    const auto animations = loadCityAnimationLibrary(assets, "anim_ingame.bdae");
     std::map<uint8_t, CityActor> actors;
     for (const auto& [id, definition] : city.spawnMetatypes) {
         auto& actor = actors[id];
@@ -2105,7 +2058,10 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
             CityAnimationLibraryTrack track{i, color.sourceUid, color.target, CityAnimationTransform::materialColor,
                 color.interpolationSelector, bres.word(bres.word(animation + 16) + 4),
                 bres.word(bres.word(animation + 16) + 8), {}, property, {}};
-            for (const auto& key : color.keys) track.keys.push_back({key.timeMs, {}});
+            std::vector<CityAnimationKey> times;
+            times.reserve(color.keys.size());
+            for (const auto& key : color.keys) times.push_back({key.timeMs, {}});
+            track.keys = CityAnimationKeys(std::move(times));
             if (color.baseRelocated && !library.image)
                 library.image = std::make_shared<const std::vector<unsigned char>>(scene.bytes);
             track.color = std::move(color);
@@ -2136,10 +2092,18 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
                                      std::to_string(property) + " (SAnimation " + std::to_string(i) + ") in " +
                                      scene.path);
         const auto samples = readAnimationSamples(bres, animation, channel.components);
-        if (!samples.count) bres.fail();
+        // OG-379 / OG-386: the original binds the whole track (addAnimationTrack 0x2af67d reads key[0] and
+        // key[count - 1]; an empty array would read key[-1]), so an empty one is an explicit stop. Clips
+        // cut from this library (readClipIndexed) inherit it.
+        if (!samples.count)
+            throw std::runtime_error("Empty animation track (SAnimation " + std::to_string(i) + ") in " + scene.path +
+                                     ": the original binds it whole and reads key[-1] (addAnimationTrack "
+                                     "0x2af67d, applyValue 0x28da89), which is not reproduced.");
         CityAnimationLibraryTrack track{i, bres.string(bres.word(animation)), channel.target,
             *channel.transform, samples.selector, samples.input, samples.output, {}, property, {}};
-        track.keys.reserve(samples.count);
+        // OG-386: decoded once here; every clip channel cut from this library shares this array.
+        std::vector<CityAnimationKey> keys;
+        keys.reserve(samples.count);
         for (uint32_t keyIndex = 0; keyIndex < samples.count; ++keyIndex) {
             CityAnimationLibraryKey key{signedBresWord(bres, samples.times + keyIndex * 4), {}};
             // Preserve all keys and their order. OG-376: the original never validates the order:
@@ -2148,8 +2112,9 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
             // key[count - 1], so equal and decreasing times load and evaluate as they do there.
             for (uint32_t c = 0; c < channel.components; ++c)
                 key.value[c] = bres.scalar(samples.values + (keyIndex * channel.components + c) * 4);
-            track.keys.push_back(key);
+            keys.push_back(key);
         }
+        track.keys = CityAnimationKeys(std::move(keys));
         library.tracks.push_back(std::move(track));
     }
     // SLibraryAnimationClips: 12-byte records {name, start, end}.
@@ -2223,35 +2188,31 @@ std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScen
     return tracks;
 }
 
+std::vector<CityAnimationClip> cityAnimationCatalog(const CityAnimationLibrary& library)
+{
+    std::vector<CityAnimationClip> clips;
+    clips.reserve(library.clips.size());
+    for (uint32_t i = 0; i < library.clips.size(); ++i)
+        clips.push_back(readClipIndexed(library, nullptr, i, library.clips[i].name, true));
+    return clips;
+}
+
 std::vector<CityAnimationClip> loadCityAnimationCatalog(FileSystemBase& assets, const std::string& path)
 {
-    const auto library = loadBres(assets, path);
-    const BresReader bres(library);
-    bres.checkSpan(library.rootOffset, 1, 36);
-    const auto count = bres.word(library.rootOffset + 28), records = bres.word(library.rootOffset + 32);
-    bres.checkSpan(records, count, 12);
-    std::vector<CityAnimationClip> clips;
-    clips.reserve(count);
-    for (uint32_t i = 0; i < count; ++i)
-        clips.push_back(readClipIndexed(library, nullptr, i, bres.string(bres.word(records + i * 12)), true));
-    return clips;
+    return cityAnimationCatalog(loadCityAnimationLibrary(assets, path));
 }
 
 std::vector<CityAnimationClip> loadCityDoorClips(FileSystemBase& assets, const std::string& path)
 {
-    const auto library = loadBres(assets, path);
-    const BresReader bres(library);
-    bres.checkSpan(library.rootOffset, 1, 36);
-    const auto count = bres.word(library.rootOffset + 28);
-    const auto clips = bres.word(library.rootOffset + 32);
-    bres.checkSpan(clips, count, 12);
-    if (!count) bres.fail();
+    const auto library = loadCityAnimationLibrary(assets, path);
+    if (library.clips.empty()) throw std::runtime_error("Retail door clip library without clips: " + path);
     std::vector<CityAnimationClip> result;
-    result.reserve(count);
+    result.reserve(library.clips.size());
     std::set<std::string> names;
-    for (uint32_t i = 0; i < count; ++i) {
-        const auto name = bres.string(bres.word(clips + i * 12));
-        if (!names.insert(name).second) bres.fail();
+    for (uint32_t i = 0; i < library.clips.size(); ++i) {
+        const auto& name = library.clips[i].name;
+        if (!names.insert(name).second)
+            throw std::runtime_error("Duplicate retail door clip name " + name + " in " + path);
         result.push_back(readClipIndexed(library, nullptr, i, name, false));
     }
     return result;
@@ -3093,7 +3054,7 @@ void bindCityVehicleRecord(CityActor& placed, const CityVehicleDefinition& vehic
 }
 
 // The player's clips for a car (anim_ingame.bdae `library` over the player model).
-void bindCityVehiclePlayerClips(const CityScene& library, const CityVehicleDefinition& vehicle, const CityScene& playerModel,
+void bindCityVehiclePlayerClips(const CityAnimationLibrary& library, const CityVehicleDefinition& vehicle, const CityScene& playerModel,
                                 std::optional<CityAnimationClip>& seated,
                                 std::optional<std::array<CityVehicleCharacterClips, 2>>& characterClips)
 {
@@ -3117,7 +3078,7 @@ std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const 
                                                   const std::map<uint8_t, const CityActor*>& spawnActors,
                                                   const CityScene& playerModel)
 {
-    const auto library = loadBres(assets, "anim_ingame.bdae");
+    const auto library = loadCityAnimationLibrary(assets, "anim_ingame.bdae");
     std::map<uint8_t, CitySpawnCar> cars;
     for (const auto& [id, spawnActor] : spawnActors) {
         const auto definition = city.spawnMetatypes.find(id);
@@ -5854,7 +5815,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         if (const char* prompt = strings.getString(0x5001)) opening.vehicleProtection->failurePrompt = prompt;
     }
     if (!animations.empty() || !payphoneAnimations.empty()) {
-        const auto library = loadBres(assets, "anim_ingame.bdae");
+        const auto library = loadCityAnimationLibrary(assets, "anim_ingame.bdae");
         for (const auto& command : animations) {
             const auto actor = std::find_if(opening.actors.begin(), opening.actors.end(),
                                             [&](const CityActor& entry) { return entry.name == command.actor; });

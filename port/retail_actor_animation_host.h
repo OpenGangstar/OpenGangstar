@@ -23,6 +23,9 @@ public:
 
 private:
     friend class RetailActorAnimationHost;
+    // OG-386: the catalogue cut from this one decoded library (cityAnimationCatalog), so the clips' channels
+    // and the plain animator's tracks share one copy of the anim_ingame.bdae key arrays.
+    explicit RetailActorAnimationGlobals(std::shared_ptr<const CityAnimationLibrary>);
     std::shared_ptr<const RetailActorAnimationCatalog> indexedClips;
     std::shared_ptr<const CityAnimationLibrary> fullLibrary;
     std::shared_ptr<RetailTimeline> timeline;

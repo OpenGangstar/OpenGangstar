@@ -83,10 +83,19 @@ struct RetailAnimationPoseTransform {
     std::array<float, 3> scale{1, 1, 1};
 };
 // Times are relative to the clip: the whole library track is sampled at channel.clipStartMs + relativeMs
-// (OG-379; an int32 overflow of that sum is an explicit stop). The caller supplies the original
-// interpolation selector. A rotation's nonzero interpolation is original quaternion slerp.
+// (OG-379; an int32 overflow of that sum is an explicit stop). A rotation's interpolation is original
+// quaternion slerp.
+// OG-386: `interpolation` is the animator's applyValue flag (CSceneNodeAnimator mode != 1, which
+// applyAnimationValues 0x2af335 passes; linear for the constructor's mode 0). The track's own sampler
+// selector (CityAnimationChannel::interpolationSelector) gates it as applyValue does: selector 0 applies
+// the key alone whatever the flag.
 std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel&,
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
+// OG-386: the same sampler at an absolute track time: the time the original hands applyValue after its
+// own mapping (CTimelineController+4, or Character's start + cursor % length). channel.clipStartMs is
+// not read.
+std::array<float, 4> sampleRetailAnimationChannelAt(const CityAnimationChannel&,
+    int32_t absoluteMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
 void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimationChannel&,
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
 // Full signed source-domain counterpart, sharing the existing search/typed
@@ -181,6 +190,9 @@ bool retailAnimationLastFrame(const RetailAnimationClock& clock, float advance);
 // samples as in the original (OG-376), and a clip edge between two keys interpolates across it.
 std::array<float, 3> sampleRetailAnimationRoot(const CityAnimationChannel& channel,
     int32_t relativeMs, RetailAnimationInterpolation interpolation);
+// OG-386: at an absolute time (advanceRetailAnimation samples at the clock's start + relative).
+std::array<float, 3> sampleRetailAnimationRootAt(const CityAnimationChannel& channel,
+    int32_t absoluteMs, RetailAnimationInterpolation interpolation);
 
 struct RetailAnimationStep {
     bool lastFrame = true;
@@ -197,6 +209,8 @@ struct RetailAnimationStep {
 // absoluteMatrix is Irrlicht's column-major actor absolute matrix. Its
 // translation is deliberately excluded from displacement transformation.
 // No bodyVelocity means preserve existing body velocity, not assign zero.
+// OG-386: the root is sampled at the clock's absolute time (clock.startMs + relative); the clock is the
+// one source of the clip start, root->clipStartMs is not read.
 RetailAnimationStep advanceRetailAnimation(RetailAnimationClock& clock, float elapsedMs,
     const CityAnimationChannel* root, const std::array<float, 16>& absoluteMatrix,
     bool bodyPresent, std::optional<std::array<float, 2>> direction = {},

@@ -202,8 +202,10 @@ void synthetic()
     const auto edgeClip = readCityParticleClip(edge->scene);
     require(edgeClip.durationMs == 50 && edgeClip.channels.size() == 1 && edgeClip.channels[0].clipStartMs == 25,
             "Clip start carried with the whole track");
-    const auto startValue = sampleRetailAnimationChannel(edgeClip.channels[0], 0);
-    const auto endValue = sampleRetailAnimationChannel(edgeClip.channels[0], 50);
+    auto interpolating = edgeClip.channels[0]; // the fixture's track 0 has sampler selector 0
+    interpolating.interpolationSelector = 1;
+    const auto startValue = sampleRetailAnimationChannel(interpolating, 0);
+    const auto endValue = sampleRetailAnimationChannel(interpolating, 50);
     require(startValue[0] == 11.f + (21.f - 11.f) * 0.5f && endValue[0] == 21.f + (31.f - 21.f) * 0.5f,
             "Clip edges interpolate across the boundary (start 25 between 0 / 50, end 75 between 50 / 100)");
     // A clip with no key inside it still binds the track (the original applies every bound track).
@@ -218,9 +220,22 @@ void synthetic()
         try { (void)readCityParticleClip(none->scene); } catch (const std::runtime_error& error) { message = error.what(); }
         require(message.find("key[-1]") != std::string::npos, "An empty clip track names the original key[-1] read");
     }
-    // The whole key array is decoded once per library and shared by its clips.
+    // OG-386: one owner. The library decodes each key array once (CityAnimationLibraryTrack::keys); every
+    // clip cut from that library shares it, and a library decoded again owns a fresh array (nothing is
+    // keyed by the identity of the scene bytes).
+    const auto edgeLibrary = readCityAnimationLibrary(edge->scene);
+    const auto edgeCatalog = cityAnimationCatalog(edgeLibrary);
+    require(edgeCatalog.size() == 1 && &edgeCatalog[0].channels[0].keys[0] == &edgeLibrary.tracks[0].keys[0] &&
+                edgeCatalog[0].channels[0].clipStartMs == 25 && edgeCatalog[0].channels[0].interpolationSelector == 0,
+            "Clip channels share the library's key array and carry its sampler selector");
     const auto again = readCityParticleClip(edge->scene);
-    require(&again.channels[0].keys[0] == &edgeClip.channels[0].keys[0], "Clip tracks share one key array");
+    require(&again.channels[0].keys[0] != &edgeClip.channels[0].keys[0] &&
+                again.channels[0].keys.size() == edgeClip.channels[0].keys.size(),
+            "A second decode owns its own array");
+    // OG-386: the fixture's sampler word 0 is 0 (track 0), so the channel applies the key alone even with
+    // the animator's interpolate flag (applyValue 0x28da89): 25 holds key 0 / 0 (value 11).
+    require(sampleRetailAnimationChannel(edgeCatalog[0].channels[0], 0)[0] == 11.f,
+            "A zero sampler selector applies the key alone");
 }
 void word(std::ostream& out, uint32_t x) {
     const char bytes[]{char(x), char(x >> 8), char(x >> 16), char(x >> 24)};

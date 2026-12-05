@@ -74,12 +74,17 @@ int32_t channelTime(const CityAnimationChannel& channel, int32_t relativeMs)
     return static_cast<int32_t>(time);
 }
 
-auto bracket(const CityAnimationChannel& channel, int32_t relativeMs,
-             RetailAnimationInterpolation interpolation)
+// OG-386: applyValue's interpolate test is the animator's flag (applyAnimationValues 0x2af335 passes
+// mode != 1, 0x2af368..0x2af374) AND the track's sampler word 0 (0x28d91e: `ldr r3, [r12]; cmp r3, #0`;
+// the same test in 0x28da89 / 0x28dc6d). The caller's interpolation is the animator flag; the selector is
+// the channel's own.
+auto bracketAt(const CityAnimationChannel& channel, int32_t absoluteMs,
+               RetailAnimationInterpolation interpolation)
 {
     validateChannel(channel, interpolation);
-    return retailAnimationBracket(channel.keys, channelTime(channel, relativeMs),
-                                  interpolation == RetailAnimationInterpolation::linear);
+    return retailAnimationBracket(channel.keys, absoluteMs,
+                                  interpolation == RetailAnimationInterpolation::linear &&
+                                      channel.interpolationSelector != 0);
 }
 
 void validateLibraryTrack(const CityAnimationLibraryTrack& track)
@@ -164,7 +169,13 @@ RetailAnimationQuaternion retailAnimationSlerp(RetailAnimationQuaternion first,
 std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel& channel,
     int32_t relativeMs, RetailAnimationInterpolation interpolation)
 {
-    return sampleBracket(bracket(channel, relativeMs, interpolation), channel.transform);
+    return sampleRetailAnimationChannelAt(channel, channelTime(channel, relativeMs), interpolation);
+}
+
+std::array<float, 4> sampleRetailAnimationChannelAt(const CityAnimationChannel& channel,
+    int32_t absoluteMs, RetailAnimationInterpolation interpolation)
+{
+    return sampleBracket(bracketAt(channel, absoluteMs, interpolation), channel.transform);
 }
 
 int32_t selectRetailAnimationLibraryKey(const CityAnimationLibraryTrack& track, int32_t time)
@@ -336,9 +347,15 @@ bool retailAnimationLastFrame(const RetailAnimationClock& clock, float advance)
 std::array<float, 3> sampleRetailAnimationRoot(const CityAnimationChannel& channel,
     int32_t relativeMs, RetailAnimationInterpolation interpolation)
 {
+    return sampleRetailAnimationRootAt(channel, channelTime(channel, relativeMs), interpolation);
+}
+
+std::array<float, 3> sampleRetailAnimationRootAt(const CityAnimationChannel& channel,
+    int32_t absoluteMs, RetailAnimationInterpolation interpolation)
+{
     if (channel.transform != CityAnimationTransform::translation)
         throw std::runtime_error("An original local-translation root channel is required.");
-    const auto value = sampleRetailAnimationChannel(channel, relativeMs, interpolation);
+    const auto value = sampleRetailAnimationChannelAt(channel, absoluteMs, interpolation);
     return {value[0], value[1], value[2]};
 }
 
@@ -354,6 +371,10 @@ RetailAnimationStep advanceRetailAnimation(RetailAnimationClock& clock, float el
     const auto length = clipLength(clock);
     // OG-379: no clip-coverage check: the root channel is the whole library track (readClipIndexed), which
     // the original samples at any time; validateChannel below still requires keys.
+    // OG-386: the clip start has one source here, the clock (Character +0x80, written by the accepted
+    // setAnimation from the timeline's getClipStart). Every sample is at the clock's absolute time
+    // start + (cursor % length) (0x2f34e8..0x2f34fe); the channel's own clipStartMs is not read, so a clock
+    // and a channel cannot disagree on where the clip starts.
     const float advance = elapsedMs * clock.rate;
     const bool writeVelocity = advance > 0 && clock.rootMotion && bodyPresent;
     const float denominator = writeVelocity ? elapsedMs * 0.0001f : 0;
@@ -375,8 +396,12 @@ RetailAnimationStep advanceRetailAnimation(RetailAnimationClock& clock, float el
             throw std::runtime_error("Animation sample exceeds the original timeline.");
         result.relativeMs = relative;
         result.absoluteMs = static_cast<int32_t>(absolute);
+        // With the bound animator (pose: RetailActorPose, Character's detached CSceneNodeAnimator) the time
+        // goes through RetailColladaAnimator::detachedTime (time % period, 0x2af422) and applyAt; every
+        // production caller passes it (retailCharacterUpdateAnimation). Without one there is no animator,
+        // hence no period: the root track is sampled at the absolute time as handed.
         result.sampledRoot = pose ? pose->evaluate(relative, result.absoluteMs) :
-                                   sampleRetailAnimationRoot(*root, relative, interpolation);
+                                   sampleRetailAnimationRootAt(*root, result.absoluteMs, interpolation);
         result.evaluated = true;
     };
     const auto scaledDifference = [&] {

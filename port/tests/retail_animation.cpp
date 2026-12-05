@@ -23,10 +23,12 @@ template<size_t N> void near(const std::array<float, N>& actual, const std::arra
 {
     for (size_t i = 0; i < N; ++i) near(actual[i], expected[i], message);
 }
+// OG-386: the track sits at the clip the running() clock selects (500..600) and carries that clip start, so
+// the clip-relative samplers (start + t) and advanceRetailAnimation (the clock's start + t) agree.
 CityAnimationChannel linearRoot(std::array<float, 3> first = {}, std::array<float, 3> last = {100,0,0})
 {
     return {{}, CityAnimationTransform::translation,
-        {{0, {first[0],first[1],first[2],0}}, {100, {last[0],last[1],last[2],0}}}, "Bip01-node"};
+        {{500, {first[0],first[1],first[2],0}}, {600, {last[0],last[1],last[2],0}}}, "Bip01-node", 500};
 }
 RetailAnimationClock running(bool loop = true)
 {
@@ -141,8 +143,8 @@ void verifyIntegerClock()
 void verifySignedZeroRoot()
 {
     const CityAnimationChannel root{{}, CityAnimationTransform::translation,
-        {{0,{0,0,0,0}}, {10,{-0.f,-0.f,-0.f,0}}, {99,{-0.f,-0.f,-0.f,0}},
-         {100,{-0.f,-0.f,-0.f,0}}}, "Bip01-node"};
+        {{500,{0,0,0,0}}, {510,{-0.f,-0.f,-0.f,0}}, {599,{-0.f,-0.f,-0.f,0}},
+         {600,{-0.f,-0.f,-0.f,0}}}, "Bip01-node", 500};
     struct Case { bool loop; float cursor, elapsed; bool negative; };
     for (const auto test : {Case{false,0,10,false}, {false,0,100,true}, {true,90,20,true}}) {
         auto clock = running(test.loop);
@@ -172,6 +174,7 @@ void verifySamplesAndTransform()
     near(sampleRetailAnimationRoot(root,120,RetailAnimationInterpolation::linear),{110,220,330},"Root sampler did not hold the final key.");
     auto exact = linearRoot();
     exact.keys = {{0,{1e20f,1,1,0}}, {10,{3,-0.f,-4,0}}, {20,{-1e20f,2,7,0}}};
+    exact.clipStartMs = 0;
     const auto exactValue = sampleRetailAnimationRoot(exact,10,RetailAnimationInterpolation::linear);
     require(exactValue[0] == 3 && std::signbit(exactValue[1]) && exactValue[2] == -4,
             "Exact key sampling used lerp at weight zero/one instead of the original raw key copy.");
@@ -193,7 +196,7 @@ void verifySamplesAndTransform()
          "A decreasing root key time did not sample through the original search.");
     // OG-379: a clip start maps the clip-relative time onto the whole track.
     auto shifted = linearRoot({10,20,30},{110,220,330});
-    shifted.clipStartMs = 40;
+    shifted.clipStartMs = 540;
     near(sampleRetailAnimationRoot(shifted,25,RetailAnimationInterpolation::linear),{75,150,225},
          "The clip start did not offset the sampled whole-track time.");
     shifted.clipStartMs = std::numeric_limits<int32_t>::max();
@@ -201,6 +204,24 @@ void verifySamplesAndTransform()
     try { sampleRetailAnimationRoot(shifted,1,RetailAnimationInterpolation::linear); }
     catch (const std::runtime_error&) { overflowRejected = true; }
     require(overflowRejected,"A clip-relative time past the int32 timeline escaped the explicit stop.");
+    // OG-386: the sampler selector is the track's. Selector 0 applies the key alone whatever the animator
+    // flag (applyValue 0x28da89 tests sampler word 0 after the flag).
+    auto held = linearRoot({10,20,30},{110,220,330});
+    held.interpolationSelector = 0;
+    near(sampleRetailAnimationRoot(held,25,RetailAnimationInterpolation::linear),{10,20,30},
+         "A zero sampler selector interpolated.");
+    near(sampleRetailAnimationRootAt(held,600,RetailAnimationInterpolation::linear),{110,220,330},
+         "A zero sampler selector did not take the exact key.");
+    // OG-386: advanceRetailAnimation samples at the clock's start (the one source of the clip start): a
+    // channel whose own clipStartMs disagrees is not consulted for the time.
+    {
+        auto stale = linearRoot({10,20,30},{110,220,330});
+        stale.clipStartMs = 0;
+        auto staleClock = running();
+        const auto staleStep = advanceRetailAnimation(staleClock,25,&stale,identity,false);
+        require(staleStep.absoluteMs == 525,"Clock absolute time changed.");
+        near(staleStep.sampledRoot,{35,70,105},"The root was not sampled at the clock's absolute time.");
+    }
     auto clock = running();
     auto step = advanceRetailAnimation(clock,0,&root,identity,true);
     near(step.scaledDisplacement,{0.01f,0.02f,0.03f},"First root sample did not subtract the constructor's zero cache.");
@@ -305,7 +326,10 @@ void verifyRetail(const std::filesystem::path& path)
         near(sampleRetailAnimationRoot(root,clip.durationMs-1,RetailAnimationInterpolation::linear),fixture.last,"Retail end-1 sample differs from raw fixture.");
         RetailAnimationClock clock;
         uint32_t flags = 0;
-        selectRetailAnimation(clock,{int32_t(fixture.id),1,true,true,false},0,clip.durationMs,flags,false);
+        // OG-386: the clock's interval is the clip's own (getClipStart / getClipEnd); the root is sampled at
+        // the clock's start + t, so a 0-based interval would sample another part of the whole track.
+        selectRetailAnimation(clock,{int32_t(fixture.id),1,true,true,false},clip.source->startMs,clip.source->endMs,
+                              flags,false);
         advanceRetailAnimation(clock,0,&root,identity,true);
         auto step = advanceRetailAnimation(clock,float(clip.durationMs),&root,identity,true);
         require(!step.lastFrame && step.relativeMs == 0,"Exact retail full-cycle advance incorrectly counted a wrap.");

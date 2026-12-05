@@ -12,6 +12,11 @@
 //   OG-379: both modes also replay the clip sampling corpora (synthetic; with --assets every
 //       anim_ingame.bdae clip) against retail_clip_sampling_fixtures.inc, the digests
 //       port/build/reviews/OG-379/og379_clip.py takes from original execution of --clip-dump's output.
+//   OG-386: plus selectorClip (clip channels whose sampler selector is 0) and the detached animator
+//       corpora (RetailColladaAnimator with no timeline: detachedTime's time % period, then applyAt) on a
+//       synthetic library and, with --assets, anim_ingame.bdae at Character's clip times; their digests come
+//       from port/build/reviews/OG-386/og386_clip.py (CSceneNodeAnimator::addAnimationTrack 0x2af67d and
+//       applyAnimationValues 0x2af335 under unicorn).
 #include "retail_collada_animator.h"
 
 #include "filesystem.h"
@@ -261,7 +266,7 @@ void profile(Trace &trace, RetailColladaAnimatorDatabase &database, const std::s
 // ------------------------------------------------------------ synthetic checks
 CityAnimationLibraryTrack keys(std::uint32_t index, std::string target, CityAnimationTransform transform,
                                std::vector<CityAnimationLibraryKey> list, std::uint32_t selector = 1) {
-    return {index, "source", std::move(target), transform, selector, 0, 1, std::move(list)};
+    return {index, "source", std::move(target), transform, selector, 0, 1, CityAnimationKeys(std::move(list))};
 }
 std::shared_ptr<CityAnimationLibrary> syntheticSource(std::uint32_t cache) {
     auto source = std::make_shared<CityAnimationLibrary>();
@@ -366,7 +371,7 @@ void synthetic() {
     // A zero-length detached animator is the original division by zero.
     auto flat = syntheticSource(0);
     for (auto &track : flat->tracks)
-        track.keys.resize(1);
+        track.keys = {track.keys.front()};
     auto zero = RetailColladaAnimator::create(flat);
     require(zero->periodMs() == 0, "zero length");
     zero->setTimeline({});
@@ -632,7 +637,7 @@ void clipCheck(const char *name, const std::vector<std::uint32_t> &words) {
                                     [&](const auto &fixture) { return std::string(fixture.name) == name; });
     std::ostringstream text;
     text << std::hex << clipDigest(words);
-    std::cout << "OG-379 " << name << ": " << words.size() << " words, digest 0x" << text.str() << '\n';
+    std::cout << "OG-379 / OG-386 " << name << ": " << words.size() << " words, digest 0x" << text.str() << '\n';
     require(found != std::end(og379ClipFixtures) && found->digest == clipDigest(words),
             std::string("OG-379 clip sampling differs from the original execution: ") + name + " (native 0x" +
                 text.str() + ")");
@@ -656,6 +661,22 @@ CityAnimationTransform clipTransform(std::uint32_t property) {
                            : CityAnimationTransform::scale;
 }
 
+std::vector<std::uint32_t> clipCorpus(const char *key, const std::vector<ClipTrackSpec> &specs, std::uint32_t selector,
+                                      std::ostream *json);
+// OG-386: the values of synthetic key k of spec s (shared by the clip and detached corpora).
+std::array<float, 4> clipValue(CityAnimationTransform transform, std::size_t s, std::size_t k) {
+    std::array<float, 4> value{};
+    if (transform == CityAnimationTransform::rotation) {
+        const float angle = 0.4f + 0.7f * float(k) + 0.3f * float(s);
+        const float c = std::cos(angle), sn = std::sin(angle);
+        value = {sn * 0.48f, -sn * 0.6f, sn * 0.64f, k % 3 == 2 ? -c : c};
+    } else {
+        for (std::size_t c = 0; c < 3; ++c)
+            value[c] = float(k) * 7.25f - float(c) * 3.5f + float(s) * 0.125f - (k == 1 ? 40.f : 0.f);
+    }
+    return value;
+}
+
 // Clips whose edges fall between keys, before the first or past the last key, over decreasing and equal
 // times, a single key and an int32-wrapping key difference.
 std::vector<std::uint32_t> clipSynthetic(std::ostream *json) {
@@ -675,24 +696,36 @@ std::vector<std::uint32_t> clipSynthetic(std::ostream *json) {
         {1, {lo, hi}, {{lo, 3000}, {hi - 3000, 3000}}},
         {1, {0, 899, 1000, 1999}, {{500, 400}, {900, 100}, {899, 2}}},
     };
+    return clipCorpus("synthetic", specs, 1, json);
+}
+
+// OG-386: the sampler selector comes from the track (CityAnimationChannel::interpolationSelector), not the
+// caller: CAnimationTrack::applyValue 0x28da89 applies key k alone when sampler word 0 is 0, even with the
+// animator's interpolate flag set. No retail transform track has selector 0, so this corpus is synthetic.
+std::vector<std::uint32_t> clipSelector(std::ostream *json) {
+    const std::vector<ClipTrackSpec> specs{
+        {1, {0, 100, 200, 300, 400}, {{50, 100}, {0, 400}}},
+        {4, {0, 100, 50, 200}, {{25, 150}}},
+        {5, {0, 100, 200, 300, 400}, {{50, 100}, {330, 140}}},
+        {10, {-100, 0, 0, 100}, {{-50, 120}}},
+    };
+    return clipCorpus("selector", specs, 0, json);
+}
+
+// One corpus: every spec's channel (selector `selector`) sampled at each clip's relatives, step and linear.
+std::vector<std::uint32_t> clipCorpus(const char *key, const std::vector<ClipTrackSpec> &specs, std::uint32_t selector,
+                                      std::ostream *json) {
     std::vector<std::uint32_t> words;
     if (json)
-        *json << "{\"synthetic\":{\"tracks\":[";
+        *json << (std::string(key) == "synthetic" ? "{" : ",") << '"' << key << "\":{\"selector\":" << selector
+              << ",\"tracks\":[";
     for (std::size_t s = 0; s < specs.size(); ++s) {
         const auto &spec = specs[s];
         const auto transform = clipTransform(spec.property);
         std::vector<CityAnimationKey> keys;
         std::vector<std::uint32_t> valueBits;
         for (std::size_t k = 0; k < spec.times.size(); ++k) {
-            CityAnimationKey key{spec.times[k], {}};
-            if (transform == CityAnimationTransform::rotation) {
-                const float angle = 0.4f + 0.7f * float(k) + 0.3f * float(s);
-                const float c = std::cos(angle), sn = std::sin(angle);
-                key.value = {sn * 0.48f, -sn * 0.6f, sn * 0.64f, k % 3 == 2 ? -c : c};
-            } else {
-                for (std::size_t c = 0; c < 3; ++c)
-                    key.value[c] = float(k) * 7.25f - float(c) * 3.5f + float(s) * 0.125f - (k == 1 ? 40.f : 0.f);
-            }
+            CityAnimationKey key{spec.times[k], clipValue(transform, s, k)};
             for (std::size_t lane = 0; lane < (transform == CityAnimationTransform::translationZ ? 1u
                                                 : transform == CityAnimationTransform::rotation ? 4u : 3u);
                  ++lane)
@@ -700,6 +733,7 @@ std::vector<std::uint32_t> clipSynthetic(std::ostream *json) {
             keys.push_back(key);
         }
         CityAnimationChannel channel{{}, transform, CityAnimationKeys(keys), "synthetic"};
+        channel.interpolationSelector = selector;
         std::vector<std::int32_t> clipWords;
         for (const auto &[start, duration] : spec.clips) {
             channel.clipStartMs = start;
@@ -750,6 +784,180 @@ std::vector<std::uint32_t> clipRetail(const std::filesystem::path &directory, st
     }
     return words;
 }
+
+// ------------------------------------------------------------ OG-386 detached animator corpora
+// RetailColladaAnimator with its timeline detached (setTimelineCtrl(NULL)): applyAnimationValues takes
+// detachedTime (time % period, __aeabi_uidivmod 0x2af422) and applies every bound slot (applyAt). This is
+// the path Character's plain animator takes (RetailActorPose, which advanceRetailAnimation evaluates):
+// Character::updateAnimation 0x2f3489 hands it start + (cursor % length). Each profile row applies once and
+// records, per track in source order, its target's lanes (CPosition / CScale x y z, CPositionZ z, the
+// quaternion x y z w) and then every slot's scratch key index. Rows run in sequence: a weighted row writes
+// no target, so the targets carry over, as in the original.
+struct DetachedRow {
+    std::uint32_t time;
+    std::int32_t mode;
+    float weight;
+};
+std::shared_ptr<RetailActorScene> detachedScene(const CityAnimationLibrary &library) {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    source->model.path = "./detached.bdae";
+    const auto add = [&](const std::string &uid, std::int32_t parent) {
+        CityNode node{};
+        node.name = uid;
+        node.jointName = uid;
+        node.displayName = "display-" + uid;
+        node.parent = parent;
+        node.translation = {0, 0, 0};
+        node.rotation = {0, 0, 0, 1};
+        node.scale = {1, 1, 1};
+        source->model.nodes.push_back(node);
+    };
+    add("detached-root", -1);
+    std::set<std::string> targets;
+    for (const auto &track : library.tracks)
+        if (targets.insert(track.target).second)
+            add(track.target, 0);
+    source->model.visualScenes.push_back({"visual", "visual", 0, source->model.nodes.size()});
+    return std::make_shared<RetailActorScene>(source);
+}
+std::vector<std::uint32_t> detachedProfile(const std::shared_ptr<const CityAnimationLibrary> &library,
+                                           const std::vector<DetachedRow> &rows) {
+    auto animator = RetailColladaAnimator::create(library);
+    animator->setTimeline({}); // setTimelineCtrl(NULL) 0x288249: the detached branch
+    auto scene = detachedScene(*library);
+    auto &root = scene->root();
+    root.addAnimator(animator);
+    std::vector<std::uint32_t> words{animator->periodMs()};
+    for (const auto &row : rows) {
+        animator->setMode(row.mode);
+        animator->setWeight(row.weight);
+        animator->animateNode(root, row.time);
+        for (std::size_t i = 0; i < library->tracks.size(); ++i) {
+            const auto &track = library->tracks[i];
+            const auto *node = root.findUid(track.target);
+            require(node && animator->target(i) == node, "Detached corpus binds every target");
+            switch (track.transform) {
+            case CityAnimationTransform::translationZ: words.push_back(bits(node->position()[2])); break;
+            case CityAnimationTransform::rotation:
+                for (const float v : node->rotation())
+                    words.push_back(bits(v));
+                break;
+            case CityAnimationTransform::scale:
+                for (const float v : node->scale())
+                    words.push_back(bits(v));
+                break;
+            default:
+                for (const float v : node->position())
+                    words.push_back(bits(v));
+            }
+        }
+        for (std::size_t i = 0; i < library->tracks.size(); ++i)
+            words.push_back(std::uint32_t(animator->keyIndex(i)));
+    }
+    animator->setWeight(1);
+    return words;
+}
+void detachedJsonRows(std::ostream &out, const std::vector<DetachedRow> &rows) {
+    out << '[';
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        out << (i ? "," : "") << '[' << rows[i].time << ',' << rows[i].mode << ',' << bits(rows[i].weight) << ']';
+    out << ']';
+}
+// The times every library gets: below and at the period, past it, and the uint32 extremes, under mode 0,
+// mode 1 (step) and the weighted branch (weight 0.5; unreachable in the original, see notes: the
+// search-only weighted applyValue 0x28d89d).
+std::vector<DetachedRow> detachedWrapRows(std::uint32_t period, std::vector<std::uint32_t> extra) {
+    std::vector<std::uint32_t> times{0, 1, period - 1, period, period + 1, 2 * period + 5, 0x7fffffffu, 0x80000000u,
+                                     0xffffffffu};
+    times.insert(times.end(), extra.begin(), extra.end());
+    std::vector<DetachedRow> rows;
+    for (const auto mode : {0, 1})
+        for (const auto time : times)
+            rows.push_back({time, mode, 1.f});
+    for (const auto time : {period + 1, 0xffffffffu})
+        rows.push_back({time, 0, 0.5f});
+    rows.push_back({period + 7, 0, 1.f});
+    return rows;
+}
+// A synthetic library whose first keys are not 0 (so the period, max f2iz(last - first), is below the
+// largest key time and the modulo is not the identity on it), with decreasing and equal key times and a
+// selector-0 track, under both common-cache settings (byte +0x34).
+std::vector<std::uint32_t> detachedSynthetic(std::ostream *json) {
+    const std::vector<std::array<std::int32_t, 2>> shape{{1, 1}, {4, 1}, {5, 1}, {10, 1}, {1, 0}};
+    const std::vector<std::vector<std::int32_t>> times{
+        {100, 200, 300, 600}, {-50, 0, 250}, {100, 400, 350, 700}, {0, 0, 900}, {100, 500}};
+    std::vector<std::uint32_t> words;
+    if (json)
+        *json << ",\"detachedSynthetic\":{\"tracks\":[";
+    for (const std::uint32_t cache : {0u, 5u}) {
+        auto library = std::make_shared<CityAnimationLibrary>();
+        library->path = "./detached-synthetic.bdae";
+        library->commonCacheMetadata = cache;
+        library->animationCount = std::uint32_t(shape.size());
+        for (std::size_t s = 0; s < shape.size(); ++s) {
+            const auto property = std::uint32_t(shape[s][0]);
+            const auto transform = clipTransform(property);
+            std::vector<CityAnimationKey> keys;
+            std::vector<std::uint32_t> valueBits;
+            for (std::size_t k = 0; k < times[s].size(); ++k) {
+                keys.push_back({times[s][k], clipValue(transform, s, k)});
+                for (std::size_t lane = 0; lane < clipLanes(transform); ++lane)
+                    valueBits.push_back(bits(keys.back().value[lane]));
+            }
+            library->tracks.push_back({std::uint32_t(s), "source", "n" + std::to_string(s), transform,
+                                       std::uint32_t(shape[s][1]), 0, 1, CityAnimationKeys(std::move(keys)), property});
+            if (json && cache == 0) {
+                *json << (s ? "," : "") << "{\"property\":" << property << ",\"selector\":" << shape[s][1]
+                      << ",\"times\":";
+                clipJsonList(*json, times[s]);
+                *json << ",\"values\":";
+                clipJsonList(*json, valueBits);
+                *json << '}';
+            }
+        }
+        library->clips.push_back({"all", 100, {}, CityAnimationSource{0, 0, 100}});
+        const auto rows = detachedWrapRows(900, {50, 99, 100, 150, 349, 350, 599, 600, 650, 1000, 1150, 1801});
+        if (json && cache == 0) {
+            *json << "],\"caches\":[0,5],\"rows\":";
+            detachedJsonRows(*json, rows);
+        }
+        const auto profile = detachedProfile(library, rows);
+        words.insert(words.end(), profile.begin(), profile.end());
+    }
+    if (json) {
+        *json << ",\"out\":";
+        clipJsonList(*json, words);
+        *json << '}';
+    }
+    return words;
+}
+// anim_ingame.bdae, Character's library: every clip at the times Character::updateAnimation hands the
+// animator (start, start + length / 2, start + length - 1), then the wrap rows.
+std::vector<std::uint32_t> detachedRetail(const std::filesystem::path &directory, std::ostream *json) {
+    ResourceFileSystem files(directory);
+    const auto library = std::make_shared<const CityAnimationLibrary>(loadCityAnimationLibrary(files, "./anim_ingame.bdae"));
+    require(library->tracks.size() == 24 && library->clips.size() == 213, "anim_ingame.bdae library inventory");
+    std::vector<DetachedRow> rows;
+    for (const auto &clip : library->clips) {
+        const auto start = clip.source->startMs, length = clip.source->endMs - clip.source->startMs;
+        for (const auto time : {start, start + length / 2, start + length - 1})
+            rows.push_back({std::uint32_t(time), 0, 1.f});
+    }
+    const auto wrap = detachedWrapRows(259066, {259065, 259066 + 241167});
+    rows.insert(rows.end(), wrap.begin(), wrap.end());
+    if (json) {
+        *json << ",\"detachedRetail\":{\"rows\":";
+        detachedJsonRows(*json, rows);
+    }
+    const auto words = detachedProfile(library, rows);
+    require(words.front() == 259066, "anim_ingame.bdae period");
+    if (json) {
+        *json << ",\"out\":";
+        clipJsonList(*json, words);
+        *json << '}';
+    }
+    return words;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -782,13 +990,21 @@ int main(int argc, char **argv) {
             require(bool(out), "Could not write " + clipDump);
         };
         const auto syntheticClip = clipSynthetic(json);
-        std::vector<std::uint32_t> retailClip;
-        if (!assetsDir.empty())
+        const auto selectorClip = clipSelector(json); // OG-386
+        const auto detachedSyntheticClip = detachedSynthetic(json);
+        std::vector<std::uint32_t> retailClip, detachedRetailClip;
+        if (!assetsDir.empty()) {
             retailClip = clipRetail(assetsDir, json);
+            detachedRetailClip = detachedRetail(assetsDir, json);
+        }
         writeClipJson();
         clipCheck("syntheticClip", syntheticClip);
-        if (!assetsDir.empty())
+        clipCheck("selectorClip", selectorClip);
+        clipCheck("detachedSynthetic", detachedSyntheticClip);
+        if (!assetsDir.empty()) {
             clipCheck("retailClip", retailClip);
+            clipCheck("detachedRetail", detachedRetailClip);
+        }
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "retail_collada_animator_test: " << error.what() << '\n';

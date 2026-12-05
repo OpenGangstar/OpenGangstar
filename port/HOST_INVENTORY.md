@@ -5430,11 +5430,11 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:420 |
 | `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:431 |
 | `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:439 |
-| `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:47 |
-| `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:62 |
-| `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:74 |
-| `RetailActorAnimationSceneHost::findNodeByUID` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:102 |
-| `RetailActorAnimationSceneHost::setFirstChildRenderingLayer` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:108 |
+| `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:52 |
+| `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:67 |
+| `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:79 |
+| `RetailActorAnimationSceneHost::findNodeByUID` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:107 |
+| `RetailActorAnimationSceneHost::setFirstChildRenderingLayer` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:113 |
 | `RetailAiNpc::target` | partial | RetailAiNpcBinding:mixed | no address at retail_ai.cpp:985 |
 | `RetailAiNpc::weaponType` | partial | RetailAiNpcBinding:mixed | 0x330355 at retail_ai.cpp:1016 |
 | `RetailAnimationPoseEvaluator::evaluate` | partial | RetailActorPose:mixed | no address at retail_actor_pose.cpp:55 |

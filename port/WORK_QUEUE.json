@@ -9978,7 +9978,7 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
+      "status": "REVIEWED",
       "notes": "From OG-380."
     },
     {
@@ -9995,8 +9995,8 @@
         "OG-379"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
-      "notes": "From OG-379 review."
+      "status": "DONE",
+      "notes": "From OG-379 review. Landed BATCH69: clip sampling follow-ups; weighted sampler 0x28d89d shown unreachable; one shared key-array owner; ANIMATION_LIBRARY.md names both constructor stores of +0x30."
     },
     {
       "id": "OG-387",
@@ -10013,7 +10013,7 @@
         "OG-381"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-381 worker."
     },
     {

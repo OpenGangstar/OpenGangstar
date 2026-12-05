@@ -89,6 +89,7 @@ void checks() {
     f.word(animation + 24, channel);
     f.word(channel + 4, f.text("Bip01-node"));
     f.word(channel + 8, 1);
+    f.word(sampler, 1); // OG-386: sampler selector 1, as every retail transform track (interpolates)
     f.word(sampler + 4, 0);
     f.word(sampler + 8, 1);
     f.word(sources, 4);
@@ -120,7 +121,8 @@ void checks() {
     for (uint32_t i = 0; i < 5; ++i) {
         const auto& keys = catalog[i].channels[0].keys;
         require(keys.size() == 4 && keys[0].timeMs == -100 && keys[3].timeMs == 200 && keys[1].value[0] == 10 &&
-                    &keys[0] == &catalog[0].channels[0].keys[0] && catalog[i].channels[0].clipStartMs == begins[i],
+                    &keys[0] == &catalog[0].channels[0].keys[0] && catalog[i].channels[0].clipStartMs == begins[i] &&
+                    catalog[i].channels[0].interpolationSelector == 1,
                 "Clip channel is not the shared whole track plus the clip start");
     }
     // Clip 1 (-80..120) has both edges between keys: the original interpolates across them (-80 between

@@ -62,6 +62,32 @@ that falls between two keys across the boundary. The one retail case is
 anim_ingame clip 1 (car_close_door_from_inside_hi_left, 500..900), whose end lies
 between keys 899 and 1000 on all 24 tracks.
 
+OG-386: a clip is cut from the decoded library, never decoded a second time.
+`readCityAnimationLibrary` decodes each SAnimation's keys once into
+`CityAnimationLibraryTrack::keys` (a shared, read-only `CityAnimationKeys`);
+`cityAnimationCatalog` / the clip readers give every clip channel that same array,
+the clip start and the track's sampler selector
+(`CityAnimationChannel::interpolationSelector`). The decoded library is the one
+owner: there is no per-scene cache keyed by the identity of the BRES bytes.
+`RetailActorAnimationGlobals` cuts Character's catalogue from its own decoded
+anim_ingame.bdae, so the plain animator's tracks and the clip channels share one
+copy. Clip readers therefore apply the library reader's checks (a non-NULL events
+track, an animated CImageFileList image and an unported track class stop); none of
+the 96 retail clip libraries has one.
+
+OG-386 time mapping. The original has two: with a timeline the time is
+CTimelineController+4 (0x2af364, no modulo); detached it is the unsigned time %
+period (`__aeabi_uidivmod` 0x2af422). `RetailColladaAnimator::applyAnimationValues`
+models both (`detachedTime`, `applyAt`). Character's animator is the detached one
+(`RetailActorPose`), and every production `advanceRetailAnimation` call passes it,
+so Character samples go through `detachedTime`. Clip channels themselves are
+bound to no animator: their samplers (`sampleRetailAnimationChannel`, city_view's
+staged `sample`) take the absolute time as handed. The detached path is oracle
+checked against 0x2af67d / 0x2af335 (port/build/reviews/OG-386/og386_clip.py).
+The weighted applyValue (vt+0x54, 0x28d89d) is not reachable in the original:
+nothing but the CSceneNodeAnimator constructors (1.0f: C1 at 0x2af828, literal
+0x2af8c8; C2 at 0x2af5d8, literal 0x2af674) writes the weight +0x30.
+
 The complete reader's bounded domain is one sampler/channel per top-level
 animation, no nested animation records, signed-time source type4 and float-value
 source type6. It validates spans, source indices and component counts through the

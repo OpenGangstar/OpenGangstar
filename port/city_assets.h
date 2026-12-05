@@ -17,7 +17,6 @@
 #include <vector>
 
 class FileSystemBase;
-struct CityClipTrackCache; // OG-379: CityScene::clipTrackCache (city_assets.cpp)
 
 struct CityMeshBuffer {
     std::string material;
@@ -237,9 +236,6 @@ struct CityScene {
     std::vector<std::optional<AnimationChannel>> animationChannels; // nullopt: NULL +0x18
     bool hasSceneAnimations = false; // Static scene binding rejects unported animator behavior.
     std::vector<CityMaterialSource> materialCatalog;
-    // OG-379: native cache, not part of the BRES layout: the whole SAnimation key arrays readClipIndexed
-    // decodes once per library and shares between all clips cut from it (city_assets.cpp).
-    mutable std::shared_ptr<CityClipTrackCache> clipTrackCache;
 };
 
 struct CityLodGroup {
@@ -466,6 +462,9 @@ struct CityAnimationKey {
 // whole track and only maps time: CSceneNodeAnimator::applyAnimationValues 0x2af335 hands each
 // CAnimationTrack::applyValue the timeline's absolute time (CTimelineController+4, 0x2af364), so a
 // clip is only its start (CityAnimationChannel::clipStartMs). Read-only, vector-like access.
+// OG-386: the one decoded copy of a track's keys. readCityAnimationLibrary decodes each SAnimation once
+// into CityAnimationLibraryTrack::keys; every clip channel cut from that library (cityAnimationClip)
+// shares the same array, so a library and its clips never hold two copies.
 class CityAnimationKeys {
   public:
     using value_type = CityAnimationKey;
@@ -512,6 +511,11 @@ struct CityAnimationChannel {
     // OG-379: the clip's signed source start (SLibraryAnimationClips record +4). A clip-relative time t
     // samples the whole track at clipStartMs + t, as the original timeline / Character clock hand it.
     int32_t clipStartMs = 0;
+    // OG-386: the track's sampler word 0 (SAnimation+0x10, CityAnimationLibraryTrack::interpolationSelector).
+    // CAnimationTrack::applyValue 0x28da89 / 0x28dc6d interpolate only when the animator's flag (mode != 1)
+    // is set AND this word is nonzero (`ldr r3, [r12]; cmp r3, #0`, 0x28d91e in the weighted 0x28d89d).
+    // Every retail transform track carries 1 (165 of 165 in the clip libraries), the default here.
+    uint32_t interpolationSelector = 1;
 };
 
 struct CityAnimationSource {
@@ -553,10 +557,8 @@ std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScen
 // Unclipped source data for the original plain animator. Times remain signed
 // source milliseconds; neither clip rebasing nor a second animation clock is
 // applied. Source order/UID and target UID are separate identities.
-struct CityAnimationLibraryKey {
-    int32_t timeMs;
-    std::array<float, 4> value;
-};
+// OG-386: one key type for library tracks and the clip channels that share their arrays.
+using CityAnimationLibraryKey = CityAnimationKey;
 
 struct CityAnimationLibraryTrack {
     uint32_t sourceIndex;
@@ -564,7 +566,7 @@ struct CityAnimationLibraryTrack {
     CityAnimationTransform transform;
     uint32_t interpolationSelector;
     uint32_t inputSourceIndex, outputSourceIndex;
-    std::vector<CityAnimationLibraryKey> keys;
+    CityAnimationKeys keys; // OG-386: the one decoded array, shared with the clip channels cut from it
     // OG-246: SChannel+8 (the constructAnimation 0x297495 / forceBind 0x2b3614 selector).
     uint32_t property = 0;
     // OG-246: a materialColor track's byte keys and base word (keys above then carry the same
@@ -1305,6 +1307,9 @@ CityAnimationClip readCityParticleClip(const CityScene& scene);
 // Exact source-order/index catalogue. Names retain source case and duplicates;
 // legacy script-name lookup remains separate and case-insensitive.
 std::vector<CityAnimationClip> loadCityAnimationCatalog(FileSystemBase& assets, const std::string& path);
+// OG-386: the same catalogue cut from an already decoded library: every clip's channels share the
+// library's track arrays (CityAnimationLibraryTrack::keys), so no second decoded copy exists.
+std::vector<CityAnimationClip> cityAnimationCatalog(const CityAnimationLibrary& library);
 // The SCollada animation library that CColladaDatabase::constructAnimator() const
 // 0x297c51 reads (OG-169): every SAnimation in source order through the class of
 // constructAnimation 0x297495 (jump table 0x40eed8). Properties 1/4/5/10 are the

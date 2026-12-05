@@ -21,8 +21,11 @@ std::vector<CityAnimationClip> clips() {
     for (uint32_t i = 0; i < 213; ++i) {
         CityAnimationClip clip{"clip" + std::to_string(i), 101, {}};
         clip.source = CityAnimationSource{i, int32_t(i*1000), int32_t(i*1000+101)};
+        // OG-386: a clip channel is the whole library track plus the clip start, so the keys sit at the clip's
+        // absolute interval; advanceRetailAnimation samples at the clock's absolute time.
         clip.channels.push_back({{}, CityAnimationTransform::translation,
-            {{0, {float(i),2,3,0}}, {101, {float(i+101),204,306,0}}}, "Bip01-node"});
+            {{int32_t(i*1000), {float(i),2,3,0}}, {int32_t(i*1000+101), {float(i+101),204,306,0}}}, "Bip01-node",
+            int32_t(i*1000)});
         result.push_back(std::move(clip));
     }
     return result;

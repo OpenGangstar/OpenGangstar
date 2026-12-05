@@ -815,13 +815,22 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
 // loop wraps to start + fmodf), so a staged time outside [0, durationMs] samples the nearer clip edge.
 // The search is the original's (retailAnimationKeyIndex), so any key order is well defined; for ordered
 // keys it selects the key std::upper_bound did, and a clip edge between two keys interpolates across it.
+// OG-386: this staged sampler is bound to no original animator, so neither original mapping can run here:
+// RetailColladaAnimator::detachedTime (time % period, 0x2af422) needs a library period and an integer
+// animator time, and the timeline's ctrl+4 (0x2af364) is RetailTimeline::update's integer state (float
+// seconds, scale, loop, callback). The staged time is a fractional clip-relative millisecond; the clamp to
+// [0, durationMs] is the timeline's one-shot bound (update 0x2b2ad9 clamps current to the end), plus the
+// start, below which a timeline never runs.
 std::array<float, 4> sample(const CityAnimationChannel& channel, double time, uint32_t durationMs)
 {
     if (channel.keys.empty()) throw std::runtime_error("An animation channel requires keys.");
     time = double(channel.clipStartMs) + std::clamp(time, 0., double(durationMs));
     const auto index = retailAnimationKeyIndex(channel.keys, time);
     const auto& previous = channel.keys[index];
-    if (time < previous.timeMs || index + 1 == channel.keys.size()) return previous.value;
+    // OG-386: the track's sampler selector, as applyValue 0x28da89 tests it (`ldr r3, [r12]; cmp r3, #0`):
+    // selector 0 applies the key alone. The staged renderer has no animator mode (its flag is mode 0's).
+    if (time < previous.timeMs || index + 1 == channel.keys.size() || !channel.interpolationSelector)
+        return previous.value;
     const auto& following = channel.keys[index + 1];
     // An exact key applies alone (amount 0 here, which also keeps equal unordered times from 0 / 0).
     auto amount = time == previous.timeMs ? 0.f

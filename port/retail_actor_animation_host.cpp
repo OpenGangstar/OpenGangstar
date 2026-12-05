@@ -6,8 +6,13 @@
 
 RetailActorAnimationGlobals::RetailActorAnimationGlobals(FileSystemBase& resources)
     : RetailActorAnimationGlobals(
-          std::make_shared<const RetailActorAnimationCatalog>(loadRetailActorAnimationCatalog(resources)),
           std::make_shared<const CityAnimationLibrary>(loadCityAnimationLibrary(resources, "anim_ingame.bdae"))) {}
+
+// OG-386: one decode of anim_ingame.bdae; the catalogue's clip channels share the library's key arrays.
+RetailActorAnimationGlobals::RetailActorAnimationGlobals(std::shared_ptr<const CityAnimationLibrary> library)
+    : RetailActorAnimationGlobals(
+          library ? std::make_shared<const RetailActorAnimationCatalog>(cityAnimationCatalog(*library)) : nullptr,
+          library) {}
 
 RetailActorAnimationGlobals::RetailActorAnimationGlobals(
     std::shared_ptr<const RetailActorAnimationCatalog> clips,
