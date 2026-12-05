@@ -1375,6 +1375,20 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     // updates included), so every retail definition is determined and the pass completes.
     require(session.collisionBodies() && session.collisionBodies()->size() == 444,
             "OG-279: step 4 built the 444 CollisionBodyDefs");
+    // OG-375: the spawned (LevelObject::OnSpawn's +4 |= 0x81) objects of GameObjectManager lists 0, 1 and 2, before
+    // and after the pass, so the row-16 check counts only what the pass itself spawned. All three lists: a
+    // spawnNPCInVehicle driver stays hidden in list 2 (Character::initInVehicle), as the OG-209 fixture did.
+    const auto spawnedObjects = [&session] {
+        std::set<RetailLevelObject *> spawned;
+        for (std::int32_t list = 0; list < 3; ++list)
+            for (auto *entity = session.loader().manager()->lists().first(list); entity; entity = entity->next()) {
+                auto *object = dynamic_cast<RetailLevelObject *>(entity);
+                if (object && (object->flags() & 0x80u) && (object->flags() & 1u))
+                    spawned.insert(object);
+            }
+        return spawned;
+    };
+    const auto spawnedBefore = spawnedObjects();
     const auto visibility = stopOf("GS3DStuff::updateVisibility (row 16)", [&] { session.updateVisibility(33); });
     std::size_t liveBodies = 0;
     for (std::int32_t c = 0; c < static_cast<std::int32_t>(session.collisionBodies()->size()); ++c)
@@ -1389,10 +1403,21 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     // and AIManager::addAI's GetNextRandomPos (the one LevelObject +24 PhysicAttributes) have their owners and the
     // pass completes.
     require(visibility.empty(), "OG-339 row 16: updateVisibility completes over the pooled spawns: " + visibility);
+    // OG-375: before the pass, the lists' one spawned object is the OG-209 test's GameObjectManager::spawnNPCInVehicle
+    // 0x316330 driver (metatype 48, an NPC), which the OG-349 test step's Character::show 0x2f4659 moved from list 2
+    // to list 0. It is a fixture of this test, not a row-16 spawn; the pass leaves it spawned in list 0.
+    auto &objectLists = session.loader().manager()->lists();
+    const auto spawnedAfter = spawnedObjects();
+    require(spawnedBefore.size() == 1 && dynamic_cast<RetailNpc *>(*spawnedBefore.begin()) &&
+                (*spawnedBefore.begin())->cachedMetatype() == 48 &&
+                (*spawnedBefore.begin())->objectList() == &objectLists.getObjectList(0) &&
+                spawnedAfter.count(*spawnedBefore.begin()),
+            "OG-375 row 16: before the pass, the lists' only spawned object is the OG-209 / OG-349 metatype-48 driver; "
+            "after the pass it is still spawned, in list 0: " +
+                std::to_string(spawnedBefore.size()));
     std::size_t spawnedVehicles = 0, spawnedCharacters = 0;
-    for (auto *entity = session.loader().manager()->lists().first(0); entity; entity = entity->next()) {
-        auto *object = dynamic_cast<RetailLevelObject *>(entity);
-        if (!object || !(object->flags() & 0x80u) || !(object->flags() & 1u)) // LevelObject::OnSpawn's +4 |= 0x81
+    for (auto *object : spawnedAfter) {
+        if (spawnedBefore.count(object))
             continue;
         if (auto *vehicle = dynamic_cast<RetailVehicle *>(object)) {
             require(vehicle->sceneNode() && vehicle->body() && vehicle->physicAttributesObject() &&
@@ -1404,13 +1429,20 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
             ++spawnedCharacters;
         }
     }
-    // The stepped clock makes this deterministic: one Vehicle and one Character spawned with their scenes (since the
-    // a97fe89 rebase; on b758238 the pass spawned no Character).
-    require(spawnedVehicles == 1 && spawnedCharacters == 1,
-            "OG-339 row 16: the pass spawns exactly one pooled Vehicle and one Character: " +
+    // The stepped clock makes this deterministic: one SpawnPoint (a type-3 car group) expires and SpawnPoint::spawn
+    // 0x3067d5 reuses one pooled Vehicle (metatype 113). The original spawn spawns no Character for it: its direct
+    // callees are Randomizer::rand, getSpawnObject, AddGameObjectOfType, vt+0x20 / vt+0x18 (Vehicle::OnSpawn; its
+    // vt+0x7c Vehicle::init calls only CreateBody), vt+0x48 / vt+0x40, PhysicAttributes::Init / GetHeight,
+    // LevelObject::GetMetatype, AIManager::addAI(NPC*) 0x340455 (the NPC branch), Vehicle::setSpeed and
+    // AIManager::addAI(Vehicle) 0x340305 (a VehicleController, or a CopVehicleController sent EvWantedLevelChanged
+    // 23, not the EvNPCVehicle 19 / type 23 of its spawnNPCInVehicle branch); no GameObjectManager::spawnNPCInVehicle.
+    // OG-375: the 1 / 1 count recorded at the OG-339 review counted the OG-209 / OG-349 driver above, not a pass
+    // spawn.
+    require(spawnedVehicles == 1 && spawnedCharacters == 0,
+            "OG-339 row 16: the pass spawns exactly one pooled Vehicle and no Character: " +
                 std::to_string(spawnedVehicles) + " / " + std::to_string(spawnedCharacters));
-    std::cout << "OG-339 row 16: " << spawnedVehicles << " spawned Vehicles, " << spawnedCharacters
-              << " spawned Characters with their scenes after the pass\n";
+    std::cout << "OG-339 row 16: the pass spawned " << spawnedVehicles << " Vehicles, " << spawnedCharacters
+              << " Characters with their scenes\n";
     // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop runs on
     // the session's K33 facade (OG-280b). OG-327: the world update's cinematic-start command already ran the K29
     // ScriptManager::setState 0x33f1ed (State4); this update's opcode 17 blocks until state 5, so the update

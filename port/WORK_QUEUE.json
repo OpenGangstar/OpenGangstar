@@ -9728,7 +9728,7 @@
     {
       "id": "OG-356",
       "title": "Session RetailStageExplodeHost + Vehicle explode stage host K08 (5 unbound rows) (held: after OG-339)",
-      "status": "AVAILABLE",
+      "status": "IN_REVIEW",
       "notes": "From planner (post-BATCH36)."
     },
     {
@@ -9752,7 +9752,7 @@
     {
       "id": "OG-360",
       "title": "Vehicle body castRayDetailedMesh override (retailActorNodeCastRayMesh) in retail_vehicle.cpp",
-      "status": "AVAILABLE",
+      "status": "IN_REVIEW",
       "notes": "From OG-352. After OG-339 (retail_vehicle.* reserved). Detailed CastRay on a vehicle body throws until then."
     },
     {
@@ -9806,13 +9806,13 @@
     {
       "id": "OG-369",
       "title": "Store SViewFrustum at native camera OnRegisterSceneNode in RetailSceneManager::drawAll; viewFrustum/visibilityBox read the stored value (original lags one draw)",
-      "status": "AVAILABLE",
-      "notes": "From OG-363 review. Observable when camera changes after last draw (CameraManager::updateUpVector, FPSCamera setFOV, no draw yet). See world_session.h deviation doc. After OG-366 (camera OnRegister currently strict). OG-373: production never reaches camera OnRegisterSceneNode (drawAll strict); stays documented until drawAll composed."
+      "status": "IN_PROGRESS",
+      "notes": "From OG-363 review. Observable when camera changes after last draw (CameraManager::updateUpVector, FPSCamera setFOV, no draw yet). See world_session.h deviation doc. After OG-366 (camera OnRegister currently strict). OG-373: production never reaches camera OnRegisterSceneNode (drawAll strict); stays documented until drawAll composed. Folded into OG-377 worker."
     },
     {
       "id": "OG-370",
       "title": "Fold RetailVehicle skinnedMesh into pooled.skin (+324 stored twice) (also wheelNodes/pooled.wheels and exterior/pooled.exterior +692)",
-      "status": "AVAILABLE",
+      "status": "IN_REVIEW",
       "notes": "From OG-363 review. retail_vehicle.* reserved until OG-339 lands."
     },
     {
@@ -9824,7 +9824,7 @@
     {
       "id": "OG-372",
       "title": "Destroying a never-loaded RetailWorldSession aborts in EventManager::detach (writes past pendingDetaches[200]); tests leak sessions to avoid it",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-367. Production always loads before destroy. Find the original teardown semantics; fix ordering/bounds faithfully; stop leaking sessions in tests/world_session.cpp. OG-367 review: deleting a never-loaded session in Release terminates with \"RetailWorldAi reached before the session exists\" (not only pendingDetaches overflow); record both failure modes; tests/world_session.cpp:1635 comment wrong."
     },
     {
@@ -9842,19 +9842,19 @@
     {
       "id": "OG-375",
       "title": "Explain the Character spawned by retail_world_session_assets row 16 (SpawnPoint pool reuse); OG-339 review changed expectation 1/0 -> 1/1 without finding which landing adds it",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-339 review. Verify against original SpawnPoint::spawn 0x3067d5 / CreateAllSpawnInstances; if faithful document, else fix."
     },
     {
       "id": "OG-376",
       "title": "Colour animation track path (city_assets.cpp ~2154, retail_animation.cpp ~207) stops on decreasing key times; original CAnimationTrack does not validate - align with OG-374 particle treatment",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-374 review."
     },
     {
       "id": "OG-377",
       "title": "ISceneManager::drawAll on the retail session (Application::_Draw 0x2d4fe1): OnRegisterSceneNode for city/lights/billboards/camera/sky/trails + render passes; camera stores frustum (OG-369); ActiveCamera::absolutePosition / BulletHost::cameraAbsolutePosition read stored camera absolute transform",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-373. Next retail-session draw stop after OG-373 lands. Large: split by pass if needed. OG-373 review F2: world_host_boundary.cpp:157/:232 read the camera position on demand instead of stored cameraAbsolute(); fix with the stored transform."
     },
     {
