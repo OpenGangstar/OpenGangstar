@@ -53,10 +53,11 @@
 // Precise blockers (they throw, naming the unported original; WORLD_LOAD.md "OG-186"):
 //   * GS3DStuff::update's unported callees (OG-250): Vehicle::initializeDriver 0x30a8bd (s_vehicle set),
 //     GS3DStuff::checkForDespawn 0x2dd0c1 (a non-empty list 0), checkVehicleProximity 0x2dc715,
-//     checkPickableProximity 0x2deba1, ScriptManager::update 0x33f511 (no composed owner),
-//     WantedLevelManager::update 0x342fc9 (RetailSessionHost has no update entry over its wanted host) and
-//     GS3DStuff::updateVisibility 0x2dd7e1 (no session RetailVisibilityHost); Lock::render 0x2fd291
-//     (GS3DStuff::draw).
+//     checkPickableProximity 0x2deba1; Lock::render 0x2fd291 (GS3DStuff::draw). OG-254 routes
+//     ScriptManager::update 0x33f511 (updateScripts), WantedLevelManager::update 0x342fc9
+//     (RetailSessionHost::updateWantedLevel) and GS3DStuff::updateVisibility 0x2dd7e1 (updateVisibility);
+//     the Script VM's RetailScriptHost (the K33 facade, OG-270) and the visibility pass's CreateStaticBodies
+//     0x2ddf79 bodies (OG-279) are their remaining strict stops.
 //   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
 //     subtree (no caller). The CGameFactory construction is ported (OG-247, RetailActorScene::constructNode).
 //   * The particle, force, light and billboard node limits of RetailActorScene (ACTOR_SCENE.md,
@@ -90,6 +91,13 @@
 //   K30  RetailWorldMissionHost (OG-217) over the session's K11 HUD, ScriptManager, WantedLevelManager,
 //        Player and K13 state (the K02 boundary's missionHost)
 //   K32  RetailWorldWantedHost (OG-219) over the session's K11 / K13 parts (the K02 boundary's wanted world)
+// OG-254: ScriptManager::update 0x33f511's world callees, composed in the OG-259 order:
+//   K31  RetailWorldScriptManagerSetupObjects (the adapter: the ScriptManager::setup objects of K29, resolved
+//        per call), RetailWorldRewardHost (CHudManager +0xb4 Reward: the K30 host's reward / rewardHost),
+//        RetailWorldReviveHost and RetailWorldMissionManagerHost (the ScriptManager +0x40 Revive slot owner)
+//   K29  RetailWorldScriptManagerHost (ScriptManager::setup 0x33ea88's objects; its Revive slot is the K31
+//        RetailWorldMissionManagerHost; the single owner of the ScriptManager +0x4e byte K32 / K27 / K41 read)
+//   K41  RetailWorldSave (OG-228): the K30 host's SaveGame::SampleAndSave source over the K28 owners
 // OG-210: K14  RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost (every
 //        RetailWeaponHost / RetailWeaponManagerHost / RetailPlayerWeaponHost row; their K11 / K13 rows
 //        are the session's parts, K12 playSound is the session's RetailWorldSound)
@@ -108,7 +116,7 @@
 //        animator database and the K03 Lock rows; the application's K15 facade forwards every row to it
 // The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41, K04 Respawn) and the application
+// (K06 / K07 / K20 / K21 / K33 / K38, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
@@ -144,11 +152,14 @@
 #include "world_host_mission_flow.h"
 #include "world_host_player.h"
 #include "world_host_rocket.h"
+#include "world_host_save.h"
+#include "world_host_script_manager.h"
 #include "world_host_player_frame.h"
 #include "world_host_player_script.h"
 #include "world_host_script_game.h"
 #include "world_host_camera.h"
 #include "world_host_explosion.h"
+#include "world_host_gs3d.h"
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
@@ -249,14 +260,19 @@ class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
 
 // ---------------------------------------------------------------- borrowed owners
 // OG-199: the K30 mission host's other-cluster owners except its K12 sound, which is the session's
-// RetailWorldSound (the session builds the host's RetailWorldMissionDependencies from both).
+// RetailWorldSound (the session builds the host's RetailWorldMissionDependencies from both). OG-254: its
+// K41 save source and K31 Reward are the session's (RetailWorldSave, RetailWorldRewardHost); these are the
+// application owners the session's K29 / K31 hosts read and the K33 targets.
 struct RetailWorldSessionMissionOwners {
-    RetailSaveSource &saveSource;       // K41: what SaveGame::SampleAndSave reads
-    RetailReward &reward;               // CHudManager +0xb4 (Reward(huds.bsprite, 13), Application::Init)
-    RetailRewardHost &rewardHost;       // K31: the Reward object's callees
+    // CHudManager +0x20 "./huds.bsprite" (Application::Init): the Reward / Revive / skip-button sprite.
+    const RetailSprite &hudSprite;
     RetailWorldMissionTargets &targets; // K33
-    // Application::GetScreenDimensions 0x2d483d: the video driver's screen size {width, height}.
+    // Application::GetScreenDimensions 0x2d483d: the video driver's screen size {width, height} (also the
+    // CCameraSceneNode aspect of GS3DStuff::updateVisibility's view frustum).
     std::function<std::array<std::int32_t, 2>()> screenDimensions;
+    // MenuManager::hideDialogArrow 0x2e41a9's RenderFX::SetVisible("dialogArrow", false): MenuRuntime::
+    // setDialogArrow (the K31 RetailWorldMissionFlowMenuBinding; an empty function throws there).
+    std::function<void(bool)> setDialogArrow;
 };
 
 // OG-239: what the session borrows. The application owners are application-lifetime state of the
@@ -476,6 +492,28 @@ class RetailWorldSession {
     RetailWorldScriptGame &scriptGame() { return *scriptGamePart; }
     // K32 (OG-219): WantedLevelManager's callees, the K02 boundary's wantedWorld().
     RetailWorldWantedHost &wantedHost() { return *wantedHostObject; }
+    // ---- OG-254: ScriptManager::update's world callees and the K41 save source
+    // K29: ScriptManager::setup's objects, ScriptManager::update's callees and the +0x4e byte.
+    RetailWorldScriptManagerHost &scriptManagerHost() { return *scriptManagerHostPart; }
+    // K31: the ScriptManager +0x40 Revive slot owner (respawnFromBustedOrDie), the Revive and the Reward.
+    RetailWorldMissionManagerHost &missionManagerHost() { return *missionManagerHostPart; }
+    RetailWorldReviveHost &reviveHost() { return *reviveHostPart; }
+    RetailWorldRewardHost &rewardHost() { return *rewardHostPart; }
+    // K41 (OG-228): SaveGame::SampleAndSave's source (the K30 host's sampleAndSave).
+    RetailWorldSave &saveSource() { return *saveSourcePart; }
+    // GS3DStuff::update 0x2e0a46: ScriptManager::update(elapsed) 0x33f511 on the session host's ScriptManager
+    // with the K29 host (RetailSessionHost::updateScripts).
+    void updateScripts(std::int32_t elapsed);
+    // GS3DStuff::update 0x2e0a8e: GS3DStuff::updateVisibility(elapsed) 0x2dd7e1, RetailVisibilityPass::update
+    // over the K23 visibilityHost() with the camera's view-frustum box (visibilityBox). Throws before step 6's
+    // visibility arrays.
+    const RetailVisibilityFrame &updateVisibility(std::uint32_t elapsedMs);
+    // 0x2dd82a..0x2dd854: CameraManager::getCamera 0x331dd5 vt+0x150 getViewFrustum, its boundingBox (+0x6c..
+    // +0x80). Documented deviation: Irrlicht recomputes the ViewArea in CCameraSceneNode::OnRegisterSceneNode
+    // 0x256fbd (the draw); the session has no draw (GS3DStuff::draw stops at Lock::render), so the box is
+    // computed at the read from the application CameraManager node (position, target, up, FOV, near, far) and
+    // the screen aspect (retailVisibilityFrustum, as city_view.cpp's pass).
+    RetailVisibilityBox visibilityBox();
     // K14 (OG-210): Weapon.cpp / WeaponManager.cpp's callees (the canonical Weapon objects, the
     // WeaponManager and K28's PlayerTest::switchWeapon borrow them).
     RetailWorldWeaponHost &weaponHost() { return *weaponHostPart; }
@@ -625,12 +663,30 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldSessionScriptGameOwners> scriptGameOwners;
     std::unique_ptr<RetailWorldScriptGame> scriptGamePart;
     std::unique_ptr<WantedWorld> wantedWorld; // K32: the boundary's wantedWorld (resolves wantedHostObject)
+    // ---- OG-254: K41 and K31 (built before the K30 host that borrows the save source and the Reward; the K31
+    // session rows resolve the session per call, the adapter resolves the K29 host built after the session host)
+    std::unique_ptr<RetailWorldSave> saveSourcePart;
+    std::unique_ptr<RetailWorldMissionFlowSessionBinding> missionFlowSessionPart;
+    std::unique_ptr<RetailWorldMissionFlowMenuBinding> missionFlowMenuPart;
+    // OG-266: GSFailure / GSBustedMenu callees over the session's owners (they resolve them per call) and the K31
+    // push hook over them (it records the live states; the destructor pops them before the other states).
+    std::unique_ptr<FailureStateHost> failureStateHost;
+    std::unique_ptr<BustedMenuStateHost> bustedMenuStateHost;
+    std::unique_ptr<RetailWorldMissionFlowStateMachine> missionFlowStatesPart;
+    std::unique_ptr<RetailWorldScriptManagerSetupObjects> scriptManagerObjectsPart;
+    std::unique_ptr<RetailWorldRewardHost> rewardHostPart;
+    std::unique_ptr<RetailWorldReviveHost> reviveHostPart;
+    std::unique_ptr<RetailWorldMissionManagerHost> missionManagerHostPart;
     // OG-217 (K30): the boundary's missionHost, over the K11 HUD above; its session rows (ScriptManager,
     // WantedLevelManager, Player, K13 state) resolve the session per call. Outlives the boundary.
     std::unique_ptr<RetailWorldMissionSessionBinding> missionSessionPart;
     std::unique_ptr<RetailWorldMissionHost> missionHostObject;
     std::unique_ptr<RetailWorldSessionBoundary> boundaryHost; // K02 (OG-191): outlives the session host
     std::unique_ptr<RetailSessionHost> sessionHost;
+    // OG-254 (K29): built after the session host (its skip VirtualButton raises on the host's EventManager)
+    // and the K31 slot owner it borrows; released before both.
+    std::unique_ptr<RetailWorldScriptManagerSessionBinding> scriptManagerSessionPart;
+    std::unique_ptr<RetailWorldScriptManagerHost> scriptManagerHostPart;
     // OG-202 (K24): bound into sessionHost's RetailPlayerCameraHost after both exist; the destructor
     // unbinds it, and it is released before the session host.
     std::unique_ptr<RetailWorldCamera> cameraPart;
@@ -651,15 +707,12 @@ class RetailWorldSession {
     // session's destructor pops the machine until neither is left (Application::Quit 0x2d4cd0's loop).
     std::unique_ptr<LoadingCallees> loadingCallees;
     std::unique_ptr<GameStateHost> gameStateHost;
+    // OG-272: GS3DStuff::update's list-0 / proximity callees (checkForDespawn, checkVehicleProximity,
+    // checkPickableProximity, s_vehicle->initializeDriver) over the owners above; they resolve per call.
+    std::unique_ptr<RetailWorldGs3d> gs3dPart;
     RetailGSLoading *gsLoading = nullptr;
     RetailGS3DStuff *gs3dStuff = nullptr;
     bool switchedToGame = false;
-    // OG-266: GSFailure / GSBustedMenu callees over the owners above and the K31 push hook over them (it
-    // records the live states; the destructor pops them before the other states).
-    std::unique_ptr<RetailWorldMissionFlowSessionBinding> missionFlowSessionPart;
-    std::unique_ptr<FailureStateHost> failureStateHost;
-    std::unique_ptr<BustedMenuStateHost> bustedMenuStateHost;
-    std::unique_ptr<RetailWorldMissionFlowStateMachine> missionFlowStatesPart;
     RetailWorldScriptManagerInstance *scriptManagerInstance = nullptr; // the application's (bindScriptManager)
     // ---- K22 RetailSpawnPointHost (OG-201): outlives the spawn system that borrows it
     std::unique_ptr<RetailWorldSpawnHost> spawnHostObject;

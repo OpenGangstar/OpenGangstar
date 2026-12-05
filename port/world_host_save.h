@@ -32,9 +32,12 @@
 //
 // RetailWorldPreferences is the application's Preferences source and target (Preferences::SampleAndSave
 // 0x3438e5 / LoadAndApply 0x343a39), over Application +0x44 StringManager (RetailStringManager),
-// SoundManager (RetailAudio) and MenuManager (RetailMenuManager):
+// SoundManager (RetailAudio), MenuManager (RetailMenuManager) and ScriptManager::getInstance 0x33d360:
 //
 //   languagePack         StringManager +0x04 (RetailStringManager::currentPack)
+//   scriptFlag4e / setScriptFlag4e  ScriptManager +0x4e byte (SampleAndSave `ldrb` 0x343996; LoadAndApply
+//                        block 3 `strb` 1 at 0x343c16 for a nonzero value, `strb` 0 at 0x343c5c): the K29
+//                        RetailWorldScriptManagerHost's byte (RetailScriptManagerTutorials, OG-254)
 //   effectsVolume / musicVolume  SoundManager +0x60 / +0x5c (RetailAudio::effectsVolume / musicVolume)
 //   loadPack / switchPack        StringManager::loadPack 0x34bb9d / switchPack 0x34b315
 //   enableAsianFont      MenuManager::enableAsianFont 0x2e3f61 (+0x198 byte, RetailMenuManager::asianFont)
@@ -46,9 +49,6 @@
 //   setSteeringMode / setThrottleMode  neither word, nor the CDrivingHud flag edits and IHud vt+0 /
 //                                      vt+4 / vt+8 calls of CHudManager::setSteeringMode 0x2ebd29 /
 //                                      setThrottleMode 0x2ebc9d
-//   scriptFlag4e / setScriptFlag4e     ScriptManager +0x4e byte: the session's ScriptManager keeps no
-//                                      such byte (its readers take the ctor 0x33cfb9 value 1 as a
-//                                      constant, K32 RetailWorldWantedHost::scriptTutorialsArmed)
 //   orientation                        Menus::OptionGameSettings::GetOrientation 0x2e7355:
 //                                      GS3DStuff::b_isAutoOri 0x4b53a0 ? 2 : (GS3DStuff::s_orientation
 //                                      0x4b539c == 3 ? 0 : 1); neither static has a native owner
@@ -71,6 +71,7 @@
 
 class RetailAudio;
 class RetailMenuManager;
+class RetailScriptManagerTutorials;
 class RetailPlayerObject;
 class RetailScriptVm;
 class RetailStringManager;
@@ -134,6 +135,9 @@ struct RetailWorldPreferencesOwners {
     RetailStringManager &strings; // Application +0x44 (StringManager)
     RetailAudio &audio;           // SoundManager::getInstance
     RetailMenuManager &menu;      // MenuManager::getInstance
+    // ScriptManager::getInstance 0x33d360, resolved per call: its +0x4e byte's owner (K29; the world
+    // session's RetailWorldScriptManagerHost). An empty resolver throws.
+    std::function<RetailScriptManagerTutorials &()> scriptManager;
 };
 
 class RetailWorldPreferences final : public RetailPreferencesSource, public RetailPreferencesTarget {
@@ -144,7 +148,7 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
     std::int32_t steeringMode() override;   // throws (CHudManager +0x18)
     std::int32_t throttleMode() override;   // throws (CHudManager +0x1c)
     std::int32_t languagePack() override;
-    std::uint8_t scriptFlag4e() override;   // throws (ScriptManager +0x4e)
+    std::uint8_t scriptFlag4e() override;   // ScriptManager +0x4e (K29)
     float effectsVolume() override;
     float musicVolume() override;
     std::int32_t orientation() override;    // throws (OptionGameSettings::GetOrientation)
@@ -155,11 +159,12 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
     void switchPack(std::uint32_t pack) override;
     void enableAsianFont(bool enabled) override;
     void preloadGlyphs(bool all) override;             // throws
-    void setScriptFlag4e(bool value) override;         // throws
+    void setScriptFlag4e(bool value) override;         // ScriptManager +0x4e (K29)
     void setSfxVolume(float volume) override;
     void setMusicVolume(float volume) override;
     void setOrientation(std::int32_t value) override;  // throws
 
   private:
+    RetailScriptManagerTutorials &scriptManager(const char *callee);
     RetailWorldPreferencesOwners o;
 };

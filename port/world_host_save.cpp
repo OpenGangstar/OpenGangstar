@@ -8,10 +8,12 @@
 #include "retail_text.h"
 #include "retail_weapon_manager.h"
 #include "world_host_achievements.h"
+#include "world_host_script_manager.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -171,10 +173,17 @@ std::int32_t RetailWorldPreferences::throttleMode() {
 // 0x34397e: Application +0x44 (StringManager) +0x04.
 std::int32_t RetailWorldPreferences::languagePack() { return o.strings.currentPack(); }
 
-// 0x343994: ScriptManager::getInstance() +0x4e byte.
+// ScriptManager::getInstance 0x33d360: the +0x4e byte's owner (K29).
+RetailScriptManagerTutorials &RetailWorldPreferences::scriptManager(const char *callee) {
+    if (!o.scriptManager)
+        throw std::logic_error(std::string(callee) + ": ScriptManager::getInstance 0x33d360 has no bound +0x4e owner "
+                               "(the K29 RetailWorldScriptManagerHost).");
+    return o.scriptManager();
+}
+
+// 0x343990..0x343996: ScriptManager::getInstance() `ldrb r3, [r0, #0x4e]`.
 std::uint8_t RetailWorldPreferences::scriptFlag4e() {
-    unowned("ScriptManager +0x4e (Preferences::SampleAndSave 0x343996): the session's ScriptManager stores no "
-            "+0x4e byte.");
+    return scriptManager("Preferences::SampleAndSave 0x343996").tutorialsEnabled() ? 1 : 0;
 }
 
 // 0x3439ae / 0x3439cc: SoundManager +0x60 (effects) and +0x5c (music).
@@ -217,10 +226,10 @@ void RetailWorldPreferences::preloadGlyphs(bool) {
             "RenderFX::PreloadGlyphs 0x3edc7d (the gameswf glyph cache) have no native owner.");
 }
 
-// ScriptManager +0x4e = value (block 3).
-void RetailWorldPreferences::setScriptFlag4e(bool) {
-    unowned("ScriptManager +0x4e store (Preferences::LoadAndApply 0x343a39 block 3): the session's ScriptManager "
-            "stores no +0x4e byte.");
+// Block 3: a nonzero value stores 1 (0x343c0c..0x343c16), zero stores 0 (0x343c54..0x343c5c), both after
+// ScriptManager::getInstance.
+void RetailWorldPreferences::setScriptFlag4e(bool value) {
+    scriptManager("Preferences::LoadAndApply 0x343a39 block 3").setTutorialsEnabled(value);
 }
 
 // SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29 (blocks 4 / 5).

@@ -1512,6 +1512,10 @@ struct NullMedia final : RetailMediaBackend {
 struct WantedSession final : RetailWorldWantedSession {
     RetailSessionHost *session = nullptr;
     RetailSessionBoundary &boundary;
+    // OG-254: ScriptManager +0x4e. Its production owner is the world session's K29
+    // RetailWorldScriptManagerHost (ScriptManager::setup's sprites); this rig has no K29 host, so it holds the
+    // byte with the ScriptManager ctor 0x33cfc6 value 1.
+    bool tutorials = true;
     explicit WantedSession(RetailSessionBoundary &b) : boundary(b) {}
     RetailSessionHost &host() {
         if (!session)
@@ -1521,6 +1525,7 @@ struct WantedSession final : RetailWorldWantedSession {
     RetailEventManager &events() override { return host().events(); }
     RetailEventReceiver &wantedReceiver() override { return host().wantedReceiver(); }
     bool inCinematic() override { return host().inCinematic(); }
+    bool scriptTutorialsArmed() override { return tutorials; }
     std::int32_t playerContext() override { return boundary.playerContext(); }
 };
 struct WantedTutorial final : RetailWorldWantedTutorial {
@@ -3047,6 +3052,25 @@ void sessionWantedIsK32(SessionParts &p) {
     require(viaSession.inCinematic() == p.session.inCinematic() && k32.inCinematic() == p.session.inCinematic() &&
                 viaSession.scriptTutorialsArmed() && k32.scriptTutorialsArmed(),
             "OG-240: isInCinematic / ScriptManager +0x4e differ between the session and K32");
+    // OG-254: ScriptManager +0x4e is one byte read through the K32 session view (production: the K29 host's).
+    p.wantedSession.tutorials = false;
+    require(!viaSession.scriptTutorialsArmed() && !k32.scriptTutorialsArmed(),
+            "OG-254: K32 scriptTutorialsArmed does not read the ScriptManager +0x4e owner");
+    p.wantedSession.tutorials = true;
+    // OG-254: RetailSessionHost::updateWantedLevel is WantedLevelManager::update 0x342fc9 on the session's manager
+    // over K32: an elapsed escape timer sets the WantedMeter timer (+80) to 1.
+    auto &manager = p.session.wantedInstance();
+    const auto saved = manager;
+    manager.copCount = 0;
+    manager.startEscape = false;
+    manager.escaping = true;
+    manager.escapeElapsedMs = manager.escapeDelayMs;
+    p.hud.wanted.timer = 0;
+    p.session.updateWantedLevel(33.0);
+    require(!manager.escaping && manager.blinking && p.hud.wanted.timer == 1,
+            "OG-254: RetailSessionHost::updateWantedLevel does not run WantedLevelManager::update over K32");
+    manager = saved;
+    p.hud.wanted.timer = 0;
     std::cout << "OG-240: the session's WantedLevelManager host is the K32 host (one state)\n";
 }
 #endif

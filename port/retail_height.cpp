@@ -106,6 +106,10 @@ bool rejected(std::uint16_t word, std::uint16_t generation) {
 }
 } // namespace
 
+bool retailHeightSegmentsIntersect(const Point& a, const Point& b, const Point& c, const Point& d) {
+    return intersects(a, b, c, d);
+}
+
 RetailHeightTerrain::RetailHeightTerrain(const CityMesh& mesh, const CityNavigation& navigation,
                                          Point translation)
     : mesh(mesh), navigation(navigation) {

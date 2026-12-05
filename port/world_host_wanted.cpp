@@ -5,6 +5,7 @@
 #include "retail_vehicle.h"
 #include "world_host_achievements.h"
 #include "world_host_hud.h"
+#include "world_host_script_manager.h"
 #include "world_session.h"
 
 #include <cstdio>
@@ -22,6 +23,7 @@ const char *const retailWantedCopCountFormats[4] = {"%i cops: +1 foot cop\n", "%
 RetailEventManager &RetailWorldWantedSessionBinding::events() { return session().host().events(); }
 RetailEventReceiver &RetailWorldWantedSessionBinding::wantedReceiver() { return session().host().wantedReceiver(); }
 bool RetailWorldWantedSessionBinding::inCinematic() { return session().host().inCinematic(); }
+bool RetailWorldWantedSessionBinding::scriptTutorialsArmed() { return session().scriptManagerHost().tutorialsEnabled(); }
 std::int32_t RetailWorldWantedSessionBinding::playerContext() { return session().boundary().playerContext(); }
 
 // ---------------------------------------------------------------- RetailWorldWantedHost
@@ -42,10 +44,9 @@ void RetailWorldWantedHost::meterSetTimer(std::uint32_t timer) { meter().timer =
 
 bool RetailWorldWantedHost::inCinematic() { return o.session.inCinematic(); }
 
-// ScriptManager +0x4e: ScriptManager::ScriptManager 0x33cfb9 stores 1 (`movs r3, #0x4e; strb r1, [r0, r3]`
-// with r1 = 1 at 0x33cfc4); nothing else writes it. OG-240 follow-up: read the K29 ScriptManager
-// (OG-216) +0x4e once it is on main.
-bool RetailWorldWantedHost::scriptTutorialsArmed() { return true; }
+// ScriptManager::getInstance()->+0x4e byte (WantedLevelManager::_processWantedLevel 0x342e05): the K29
+// owner's (OG-254), through the session binding.
+bool RetailWorldWantedHost::scriptTutorialsArmed() { return o.session.scriptTutorialsArmed(); }
 
 // _processWantedLevel 0x342e05: MenuManager::getInstance()->setTutorialIds(0x3080, 0x3081), then
 // StateMachine::getInstance()->pushState<GSBlockingTutorial>().

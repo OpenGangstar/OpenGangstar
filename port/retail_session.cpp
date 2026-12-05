@@ -34,7 +34,8 @@ RetailSessionFog retailSessionFog(std::int32_t word4) {
 
 // ---------------------------------------------------------------- WantedLevelManager callees
 // OG-240: every RetailWantedHost callee (the EventManager raise / attach / detach with this
-// session's EventManager and receiver, ScriptManager::isInCinematic and +0x4e, the meter, tutorial,
+// session's EventManager and receiver, ScriptManager::isInCinematic and +0x4e (OG-254: the session's K29
+// RetailWorldScriptManagerHost byte, read by K32 through its session binding), the meter, tutorial,
 // PlayerTest, achievement and printf calls) goes to the boundary's wanted world, in production the
 // session's K32 RetailWorldWantedHost (world_host_wanted.h) over this session's EventManager,
 // wantedReceiver() and inCinematic(). The session holds no RetailWantedHost of its own.
@@ -116,6 +117,18 @@ RetailSessionHost::~RetailSessionHost() {
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 
 void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(wantedState.host()); }
+
+// OG-254: GS3DStuff::update 0x2e0a5e..0x2e0a76: `blx r3` WantedLevelManager::getInstance, `ldr r1, [r5, #0xc]`,
+// `blx r1` with the __aeabi_ui2d(elapsed) double in r2 / r3.
+void RetailSessionHost::updateWantedLevel(double elapsedMs) { wantedInstance().update(elapsedMs, wantedState.host()); }
+
+// OG-254: GS3DStuff::update 0x2e0a40..0x2e0a46: ScriptManager::getInstance, update(r10 = elapsed).
+void RetailSessionHost::updateScripts(RetailScriptManagerHost &world, std::int32_t elapsed) {
+    if (!scriptExecution)
+        throw std::logic_error("ScriptManager::update 0x33f511 before ScriptManager::loadScript 0x33ef8d (the session's "
+                               "ScriptManager has no Script table; GS3DStuff::load step 11 loads it).");
+    scriptManager.update(scriptExecution->vm(), world, elapsed);
+}
 
 RetailWantedLevelManager &RetailSessionHost::wantedInstance() {
     if (!wantedBuilt) {

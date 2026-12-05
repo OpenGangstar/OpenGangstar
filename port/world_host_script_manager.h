@@ -22,7 +22,8 @@
 // pairs SafeDelete<Revive> with the ~Revive 0x338be9 deletes of the Revive's AnimObjects and Cash; this host
 // reaches it through RetailScriptManagerMissionFlow). This host is the single owner of +0x4e (unknown78,
 // "tutorials"): the ScriptManager ctor 0x33cfc6 stores 1, Menus::OptionGameSettings::Notify
-// (0x2eb036 / 0x2eb062) and SaveGame block 3 (RetailSaveTarget::setScriptFlag4e) write it
+// (0x2eb036 / 0x2eb062) and Preferences::LoadAndApply block 3 (RetailPreferencesTarget::setScriptFlag4e,
+// 0x343c16 / 0x343c5c) write it
 // (setTutorialsEnabled is those writers' entry, tutorialsEnabled the readers'). Each method and its native owner:
 //
 //   vehicleNameAnimation / Over / update / set   +0x34 AnimObject (RetailAnimObject: +0x10, IsAnimOver
@@ -72,8 +73,8 @@
 //
 // Duplicates: vulkan.cpp CityMissionHost (RetailMissionManagerHost, retail_mission_production.h) runs
 // ScriptManager::update's Mission / intro / Revive statements over the city playback with its own
-// RetailMissionIntro (the +0x28 AnimObject); RetailSessionHost::WantedHost::scriptTutorialsArmed answers
-// the +0x4e constant. Both are consolidation targets for this host. The K31 RetailWorldMissionManagerHost
+// RetailMissionIntro (the +0x28 AnimObject): a consolidation target for this host. OG-254: the world session
+// composes this host (RetailWorldSession::scriptManagerHost) and its +0x4e byte is the one K32, K27 and K41 read. The K31 RetailWorldMissionManagerHost
 // (world_host_mission_flow.h) implements the same RetailMissionManagerHost for RetailMissionManager::update
 // (playerFlags / playerUnknown424 / intro methods duplicate rows of this host: its intro rows run this
 // host's IsAnimOver, retailScriptManagerAnimationOver; enterFailure / updateRevive are K31's and forwarded
@@ -171,6 +172,18 @@ class RetailScriptManagerMissionFlow {
     virtual void enterFailure() = 0;
 };
 
+// ScriptManager +0x4e (unknown78, "tutorials"), one byte: the ScriptManager ctor 0x33cfc6 stores 1,
+// Menus::OptionGameSettings::Notify (0x2eb036 / 0x2eb062) and Preferences::LoadAndApply 0x343a39 block 3
+// (0x343c16 stores 1, 0x343c5c stores 0) write it. Its single owner is the K29 RetailWorldScriptManagerHost
+// (OG-254); its readers (K32 scriptTutorialsArmed, K27 Checkpoint::enable, K41 Preferences::SampleAndSave
+// 0x343996, the K29 ScriptManager::update callees) reach it through this view.
+class RetailScriptManagerTutorials {
+  public:
+    virtual ~RetailScriptManagerTutorials() = default;
+    virtual bool tutorialsEnabled() = 0;              // the readers' ldrb +0x4e
+    virtual void setTutorialsEnabled(bool value) = 0; // the writers' strb +0x4e
+};
+
 // The application, session and other-cluster owners (borrowed; each outlives the host).
 struct RetailWorldScriptManagerOwners {
     RetailWorldScriptManagerSession &session; // K01 / K02
@@ -184,7 +197,7 @@ struct RetailWorldScriptManagerOwners {
     RetailScriptManagerMissionFlow &missionFlow; // K31: the +0x40 Revive slot and s_failure block owner
 };
 
-class RetailWorldScriptManagerHost final : public RetailScriptManagerHost {
+class RetailWorldScriptManagerHost final : public RetailScriptManagerHost, public RetailScriptManagerTutorials {
   public:
     // ScriptManager::setup 0x33ea88 over the loaded sprites (loadRetailScriptManagerSprites).
     RetailWorldScriptManagerHost(RetailWorldScriptManagerOwners owners, RetailScriptManagerSprites sprites);
@@ -217,7 +230,7 @@ class RetailWorldScriptManagerHost final : public RetailScriptManagerHost {
     bool hasNewCompletedAchievements() override;
     void showNextAchievement() override;
     void hideAchievement() override;
-    bool tutorialsEnabled() override;
+    bool tutorialsEnabled() override; // also RetailScriptManagerTutorials::tutorialsEnabled
     std::int32_t menuDepth() override;
     bool hudMessageDisplayed() override;
     bool playerFlag383() override;
@@ -236,9 +249,9 @@ class RetailWorldScriptManagerHost final : public RetailScriptManagerHost {
     RetailAnimObject &vehicleNameAnimationObject() { return vehicleName; } // +0x34
     RetailAnimObject &characterAnimation() { return character; }   // +0x38
     RetailVirtualButton &skipButton() { return *skip; }             // +0x48
-    // +0x4e (single owner): its writers (Menus::OptionGameSettings::Notify, SaveGame block 3); the readers
-    // use tutorialsEnabled().
-    void setTutorialsEnabled(bool value) { tutorials = value; }
+    // +0x4e (single owner): its writers (Menus::OptionGameSettings::Notify, Preferences::LoadAndApply block 3);
+    // the readers use tutorialsEnabled().
+    void setTutorialsEnabled(bool value) override { tutorials = value; }
 
   private:
     RetailMission &mission(const char *read);

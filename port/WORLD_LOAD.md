@@ -1205,8 +1205,8 @@ class (the test passes strict or rig hosts):
 | `RetailWorldContactParts`, `RetailWorldVisibilityParts` | K05 / K17 / K20, K15 / K18 | none | new |
 | `RetailWorldAiSight` (`LevelObject::canSeeLevelObject` 0x317381) | K10 / K21 | none: `PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 is unported | new |
 | `RetailWorldMissionTargets` | K33 | none | composition II |
-| `RetailSaveSource` | K41 | `RetailWorldSave` (OG-228), not composed | OG-254 |
-| `RetailRewardHost`, `RetailReviveHost`, `RetailMissionManagerHost`, `RetailScriptManagerHost` | K31, K29 | only vulkan.cpp `CityRewardHost` / `CityReviveHost` / `CityMissionHost` | OG-259 (in review), OG-254, OG-266 |
+| `RetailSaveSource` | K41 | `RetailWorldSave` (OG-228), composed by the session since OG-254 (`saveSource()`, the K30 host's and the K05 frame's) | done (OG-254) |
+| `RetailRewardHost`, `RetailReviveHost`, `RetailMissionManagerHost`, `RetailScriptManagerHost` | K31, K29 | composed by the session since OG-254 in the OG-259 order (`RetailWorldScriptManagerSetupObjects`, `RetailWorldRewardHost` / `RetailWorldReviveHost` / `RetailWorldMissionManagerHost`, then `RetailWorldScriptManagerHost` with the K31 Revive slot); new owners `RetailWorldSessionMissionOwners::hudSprite` / `setDialogArrow` (MenuRuntime::setDialogArrow); vulkan.cpp `CityRewardHost` / `CityReviveHost` / `CityMissionHost` remain duplicates | GSFailure / GSBustedMenu: OG-266 |
 | `RetailWorldWantedTutorial` | K38 / K42 | none (`MenuManager::setTutorialIds` 0x2e3e8d, `pushState<GSBlockingTutorial>`) | composition II |
 | `RetailScriptHost` (182 rows) | K33 facade | only `RetailMissionScriptHost` (retail_mission.cpp, the vulkan.cpp hook adapter: 41 hook, 61 throwing rows); the K33..K38 parts exist as plain classes | new: K33 facade |
 | `RetailSideMissionHost` (66 rows) | K39 / K40 | not on main | OG-226 (verified), OG-227 (in progress) |
@@ -1226,11 +1226,11 @@ class (the test passes strict or rig hosts):
 | `Vehicle::UpdatePhysic` 0x30c035 per eligible Vehicle | native K45 / K09; K09 door / texture rows strict (table C) | OG-252 + new |
 | `GS3DStuff::checkVehicleProximity` 0x2dc715 | throws, world_session.cpp:559 | new |
 | `GS3DStuff::checkPickableProximity` 0x2deba1 | throws, world_session.cpp:563 | new |
-| `ScriptManager::update` 0x33f511 | throws, world_session.cpp:567 | OG-254 after OG-259, plus the K33 facade |
+| `ScriptManager::update` 0x33f511 | routed (OG-254): `RetailSessionHost::updateScripts`, RetailScriptManager::update over the K29 host (K31 Revive slot, K30 Mission); over the retail world it stops at the Script VM loop's unbound `RetailScriptHost` | the K33 facade (OG-270) |
 | `CameraManager::update` | native (K24, OG-202) | - |
-| `WantedLevelManager::update` 0x342fc9 | throws, world_session.cpp:573; the session's `WantedReceiver::onEvent` throws for every event (retail_session.cpp:44) although `RetailWantedLevelManager::onEvent` 0x343141 exists | OG-254, OG-240; onEvent: new |
+| `WantedLevelManager::update` 0x342fc9 | native (OG-254): `RetailSessionHost::updateWantedLevel` over the K32 host; the session's `WantedReceiver::onEvent` throws for every event (retail_session.cpp) although `RetailWantedLevelManager::onEvent` 0x343141 exists | onEvent: OG-278 |
 | `TrailMgr::Update` 0x3490f9 | native | - |
-| `GS3DStuff::updateVisibility` 0x2dd7e1 | throws, world_session.cpp:586; behind it `CreateStaticBodies` 0x2ddf79 definitions have no owner (world_host_visibility.cpp:200, 207) | OG-254; static bodies: new |
+| `GS3DStuff::updateVisibility` 0x2dd7e1 | routed (OG-254): `RetailWorldSession::updateVisibility`, RetailVisibilityPass::update over the K23 host with the CameraManager node's view-frustum box (screen aspect; computed at the read, documented deviation); over the retail world it stops at the `CreateStaticBodies` 0x2ddf79 bodies (world_host_visibility.cpp) | static bodies: OG-279 |
 | `EventManager::attach(4)` | native | - |
 | `GS3DStuff::draw` 0x2db999 -> `Lock::render` 0x2fd291 | throws, world_session.cpp:479 | new (renderer) |
 

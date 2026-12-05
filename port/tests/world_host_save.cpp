@@ -35,6 +35,7 @@
 #include "retail_timeline.h"
 #include "retail_weapon_manager.h"
 #include "world_host_achievements.h"
+#include "world_host_script_manager.h"
 #include "world_session_strict_hosts.h"
 
 #include <process.h>
@@ -919,6 +920,15 @@ struct Media final : RetailMediaBackend {
     void pump() override {}
 };
 
+// ScriptManager +0x4e (OG-254): its production owner is the world session's K29 RetailWorldScriptManagerHost
+// (world_host_script_manager_test checks its ctor value and setter); this view holds the byte with the
+// ScriptManager ctor 0x33cfc6 value 1.
+struct ScriptTutorials final : RetailScriptManagerTutorials {
+    bool byte = true;
+    bool tutorialsEnabled() override { return byte; }
+    void setTutorialsEnabled(bool value) override { byte = value; }
+};
+
 struct PreferencesRig {
     std::filesystem::path root;
     ResourceFileSystem files;
@@ -927,7 +937,9 @@ struct PreferencesRig {
     RetailAudio audio;
     StrictMenuHost menuHost;
     RetailMenuManager menu{menuHost};
-    RetailWorldPreferences preferences{RetailWorldPreferencesOwners{strings, audio, menu}};
+    ScriptTutorials tutorials;
+    RetailWorldPreferences preferences{
+        RetailWorldPreferencesOwners{strings, audio, menu, [this]() -> RetailScriptManagerTutorials & { return tutorials; }}};
     PreferencesRig(const std::string &name, const std::filesystem::path *assets)
         : root(scratch(name)), files(assets ? *assets : root / "data", root / "saves"), strings(files),
           audio(std::vector<std::string>{}, [this] {
@@ -967,13 +979,29 @@ void preferences(const std::filesystem::path *assets) {
     require(p.languagePack() == rig.strings.currentPack() && !rig.strings.isPackLoaded(0) && p.languagePack() == -1,
             "loadPack / switchPack without the pack files");
     // The callees with no native owner.
-    require(unowned([&] { p.steeringMode(); }) && unowned([&] { p.throttleMode(); }) &&
-                unowned([&] { p.scriptFlag4e(); }) && unowned([&] { p.orientation(); }),
+    require(unowned([&] { p.steeringMode(); }) && unowned([&] { p.throttleMode(); }) && unowned([&] { p.orientation(); }),
             "Preferences::SampleAndSave reads without an owner");
     require(unowned([&] { p.setSteeringMode(0x800000); }) && unowned([&] { p.setThrottleMode(0x30004); }) &&
-                unowned([&] { p.preloadGlyphs(true); }) && unowned([&] { p.setScriptFlag4e(true); }) &&
-                unowned([&] { p.setOrientation(1); }),
+                unowned([&] { p.preloadGlyphs(true); }) && unowned([&] { p.setOrientation(1); }),
             "Preferences::LoadAndApply calls without an owner");
+    // OG-254: ScriptManager +0x4e is the K29 owner's byte: SampleAndSave's ldrb 0x343996, LoadAndApply block 3's
+    // strb 1 (0x343c16) / strb 0 (0x343c5c).
+    require(p.scriptFlag4e() == 1, "ScriptManager +0x4e: the ScriptManager ctor's 1");
+    p.setScriptFlag4e(false);
+    require(!rig.tutorials.byte && p.scriptFlag4e() == 0, "block 3 store 0 (0x343c5c)");
+    p.setScriptFlag4e(true);
+    require(rig.tutorials.byte && p.scriptFlag4e() == 1, "block 3 store 1 (0x343c16)");
+    {
+        RetailWorldPreferences unbound{RetailWorldPreferencesOwners{rig.strings, rig.audio, rig.menu, {}}};
+        std::string message;
+        try {
+            unbound.scriptFlag4e();
+        } catch (const std::logic_error &e) {
+            message = e.what();
+        }
+        require(message.find("ScriptManager::getInstance 0x33d360") != std::string::npos,
+                "an unbound ScriptManager +0x4e owner throws: " + message);
+    }
     require(unowned([&] { retailPreferencesSampleAndSave(p); }), "Preferences::SampleAndSave stops at block 0");
     // Preferences::LoadAndApply over the owned blocks (2, 4, 5): the version, then the pack and volumes.
     SaveBytes file;
@@ -981,10 +1009,15 @@ void preferences(const std::filesystem::path *assets) {
     writeRetailBlock(file, 4, std::int32_t{25});
     writeRetailBlock(file, 5, std::int32_t{60});
     writeRetailBlock(file, 3, std::int32_t{1});
-    require(unowned([&] { retailPreferencesLoadAndApply(file, p); }), "LoadAndApply stops at block 3");
+    rig.tutorials.byte = false;
+    require(retailPreferencesLoadAndApply(file, p) && rig.tutorials.byte, "LoadAndApply block 3 stores 1 (0x343c16)");
     require(bits(rig.audio.effectsVolume()) == bits(static_cast<float>(static_cast<double>(25.0f) * 0.01)) &&
                 bits(rig.audio.musicVolume()) == bits(static_cast<float>(static_cast<double>(60.0f) * 0.01)),
             "blocks 4 / 5 applied before block 3");
+    file.clear();
+    writeRetailBlock(file, -1, std::int32_t{0x30500});
+    writeRetailBlock(file, 3, std::int32_t{0});
+    require(retailPreferencesLoadAndApply(file, p) && !rig.tutorials.byte, "LoadAndApply block 3 stores 0 (0x343c5c)");
     file.clear();
     writeRetailBlock(file, 0, std::int32_t{2});
     require(unowned([&] { retailPreferencesLoadAndApply(file, p); }), "LoadAndApply block 0 (setSteeringMode)");

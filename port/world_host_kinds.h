@@ -16,8 +16,8 @@
 //                          CTimelineController::setClip(0) 0x2b29c1) and getTimelineCtrl 0x288289 (+8)
 //                          vt+0x40 setLoop(true): RetailTimeline::setClip / setLoop of the first
 //                          RetailColladaAnimator (retailFirstAnimatorTimeline)
-//   tutorialsEnabled       ScriptManager +0x4e: the session's K32 RetailWorldWantedHost::scriptTutorialsArmed
-//                          (the ScriptManager ctor 0x33cfb9 stores 1; nothing writes it again)
+//   tutorialsEnabled       ScriptManager +0x4e: the session's K29 RetailWorldScriptManagerHost byte (OG-254; the
+//                          ScriptManager ctor 0x33cfc6 stores 1, Preferences::LoadAndApply block 3 writes it)
 //   missionFailureCount    ScriptManager::getMission 0x33d08d (+0x3c) ->Mission::failureCount 0x335ca5 (+0xec):
 //                          the session ScriptManager's RetailMission
 //   inCinematic            ScriptManager::isInCinematic 0x33d04d: the session's ScriptManager

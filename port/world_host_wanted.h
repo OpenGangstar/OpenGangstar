@@ -15,8 +15,9 @@
 //   meterResetTimer      WantedMeter::resetTimer (inline, +80 = 0) and the +80 stores of
 //   meterSetTimer        WantedLevelManager::update 0x342fc9: K11 RetailWorldHud::hud().wanted
 //   inCinematic          ScriptManager::isInCinematic 0x33d04d over the session's ScriptManager +0x10
-//   scriptTutorialsArmed ScriptManager +0x4e (+78): ScriptManager::ScriptManager 0x33cfb9 stores 1 and
-//                        the recovered source has no other writer
+//   scriptTutorialsArmed ScriptManager +0x4e (+78): the session's K29 RetailWorldScriptManagerHost byte
+//                        (OG-254; ctor 0x33cfc6 stores 1, OptionGameSettings::Notify and
+//                        Preferences::LoadAndApply block 3 0x343c16 / 0x343c5c write it)
 //   showWantedTutorial   MenuManager::setTutorialIds 0x2e3e8d, then StateMachine::getInstance 0x2d44c5
 //                        ->pushState<GSBlockingTutorial> 0x3391f1 (RetailWorldWantedTutorial: K38 / K42)
 //   playerContextWord    PlayerTest::GetPlayer 0x300dc9 +428: the session boundary's playerContext
@@ -27,8 +28,7 @@
 //                        0x4329e0 .. 0x432a28), to stdout or to the owners' sink
 //
 // OG-240: this host is the single implementation; the session has no RetailWantedHost of its own.
-// scriptTutorialsArmed answers the ScriptManager ctor's constant until the K29 ScriptManager
-// (OG-216) owns +0x4e; then it reads that owner.
+// OG-254: scriptTutorialsArmed reads the K29 ScriptManager +0x4e owner through the session binding.
 //
 // RetailWorldDriveWellVehicles is the production RetailTravelHooks::driveWellVehicle: the
 // RetailDriveWellVehicle (retail_mission.h) over the genuine Vehicle behind a script vehicle name. The
@@ -67,11 +67,13 @@ class RetailWorldWantedSession {
     virtual RetailEventManager &events() = 0;          // Application +0x38
     virtual RetailEventReceiver &wantedReceiver() = 0; // the WantedLevelManager singleton (IEventReceiver)
     virtual bool inCinematic() = 0;                    // ScriptManager::isInCinematic 0x33d04d
+    virtual bool scriptTutorialsArmed() = 0;           // ScriptManager +0x4e (the K29 host's byte)
     virtual std::int32_t playerContext() = 0;          // PlayerTest::GetPlayer 0x300dc9 +428
 };
 
 // RetailWorldWantedSession over the production RetailWorldSession: host().events(),
-// host().wantedReceiver(), host().inCinematic() and boundary().playerContext(). The session is resolved
+// host().wantedReceiver(), host().inCinematic(), scriptManagerHost().tutorialsEnabled() (K29, OG-254) and
+// boundary().playerContext(). The session is resolved
 // per call (it is built after the hosts it borrows).
 class RetailWorldWantedSessionBinding final : public RetailWorldWantedSession {
   public:
@@ -80,6 +82,7 @@ class RetailWorldWantedSessionBinding final : public RetailWorldWantedSession {
     RetailEventManager &events() override;
     RetailEventReceiver &wantedReceiver() override;
     bool inCinematic() override;
+    bool scriptTutorialsArmed() override;
     std::int32_t playerContext() override;
 
   private:

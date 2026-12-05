@@ -7228,9 +7228,12 @@ void constructorDefaults() {
     require(!c->weaponTypeValue() && !c->cleanTimerValue() && rejected([&] { c->npcCategory428(); }),
             "Load-written words are unwritten by the ctor");
     require(rejected([&] { c->setPlayerHitByCar(); }), "PlayerTest byte 384 is Player-only");
-    require(rejected([&] { c->RetailNpc::disable(); }) && rejected([&] { c->RetailNpc::onDespawn(); }) &&
-                rejected([&] { c->RetailNpc::grabSceneNode(0, nullptr); }),
-            "unported NPC overrides reject; a grab without pool words rejects (original NULL dereference)");
+    // OG-272: NPC::disable 0x2fec29 returns at LevelObject::isEnabled for the never-enabled NPC (no
+    // writes); NPC::OnDespawn 0x2fee69 reaches Character::OnDespawn, which rejects without physics / scene.
+    require(!c->enabled() && !rejected([&] { c->RetailNpc::disable(); }) && c->flags356Value() == 0 &&
+                rejected([&] { c->RetailNpc::onDespawn(); }) && rejected([&] { c->RetailNpc::grabSceneNode(0, nullptr); }),
+            "NPC::disable of a disabled NPC returns at isEnabled; OnDespawn rejects here; a grab without pool words "
+            "rejects (original NULL dereference)");
 }
 
 // ---- OG-161: NPC::grabSceneNode / dropSceneNode over the real scene pool,

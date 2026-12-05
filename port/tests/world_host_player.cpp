@@ -196,39 +196,6 @@ struct StrictWantedTutorial final : RetailWorldWantedTutorial {
 };
 // OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict
 // (its K12 sound is the session's RetailWorldSound, OG-199).
-struct StrictMissionSaveSource final : RetailSaveSource { // K41
-    bool gameLoaded() override { retailWorldSessionReach("K41", "RetailSaveSource::gameLoaded"); }
-    std::int32_t scriptCount() override { retailWorldSessionReach("K41", "RetailSaveSource::scriptCount"); }
-    std::optional<std::int32_t> savedScript(std::int32_t) override {
-        retailWorldSessionReach("K41", "RetailSaveSource::savedScript");
-    }
-    std::int32_t cash() override { retailWorldSessionReach("K41", "RetailSaveSource::cash"); }
-    std::int32_t ammo(std::int32_t, std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::ammo"); }
-    RetailSaveWeaponState weapon(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K41", "RetailSaveSource::weapon");
-    }
-    std::int32_t contextArmor(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::contextArmor"); }
-    SavePosition position() override { retailWorldSessionReach("K41", "RetailSaveSource::position"); }
-    bool flag(RetailSaveFlag) override { retailWorldSessionReach("K41", "RetailSaveSource::flag"); }
-    std::int32_t statCount() override { retailWorldSessionReach("K41", "RetailSaveSource::statCount"); }
-    std::int32_t stat(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::stat"); }
-    std::int32_t achievementCount() override { retailWorldSessionReach("K41", "RetailSaveSource::achievementCount"); }
-    bool achievementCompleted(std::int32_t) override {
-        retailWorldSessionReach("K41", "RetailSaveSource::achievementCompleted");
-    }
-    std::int32_t context() override { retailWorldSessionReach("K41", "RetailSaveSource::context"); }
-    std::int32_t weaponLimit() override { retailWorldSessionReach("K41", "RetailSaveSource::weaponLimit"); }
-    std::uint8_t playerFlag383() override { retailWorldSessionReach("K41", "RetailSaveSource::playerFlag383"); }
-};
-struct StrictMissionRewardHost final : RetailRewardHost { // K31
-    bool inCinematic() override { retailWorldSessionReach("K31", "RetailRewardHost::inCinematic"); }
-    void setAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setAnimation"); }
-    void updateAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::updateAnimation"); }
-    bool animationOver() override { retailWorldSessionReach("K31", "RetailRewardHost::animationOver"); }
-    void setCash(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setCash"); }
-    void showCash() override { retailWorldSessionReach("K31", "RetailRewardHost::showCash"); }
-    void hideCash() override { retailWorldSessionReach("K31", "RetailRewardHost::hideCash"); }
-};
 struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
     std::optional<RetailMissionTargetState> target(std::string_view) override {
         retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
@@ -312,9 +279,8 @@ struct Hosts {
     // K28 (the session's since OG-239): its other-cluster callee (its K14 callees are the session's, OG-210).
     StrictPlayerRespawn respawn;          // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees.
-    // K30 (OG-217): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
-    StrictMissionSaveSource missionSave;   // K41
-    StrictMissionRewardHost missionReward; // K31
+    // K30 (OG-217): the session's RetailWorldMissionHost is production; its K33 targets are strict (its K41
+    // save source and K31 Reward are the session's since OG-254).
     StrictMissionTargets missionTargets;   // K33
     StrictWantedTutorial wantedTutorial;   // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
@@ -352,7 +318,6 @@ struct Application {
     // CHudManager (Application::Init) over huds.bsprite: its MiniMap and Map; bIsInCutscene.
     RetailSprite hudSprites = hudSprite(files);
     RetailHud hud{hudSprites};
-    RetailReward reward{13}; // CHudManager +0xb4 Reward(huds.bsprite, 13)
     bool inCutscene = false;
     RetailFailureCutsceneStatics failure;
     RetailIrrlichtRandomizer randomizer;
@@ -416,9 +381,9 @@ struct Application {
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,
-                                        RetailWorldSessionMissionOwners{hosts.missionSave, reward,
-                                                                       hosts.missionReward, hosts.missionTargets,
-                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; }},
+                                        RetailWorldSessionMissionOwners{hudSprites, hosts.missionTargets,
+                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; },
+                                                                       [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         hosts.wantedTutorial,
                                         stateMachine,
                                         loadingScreen};

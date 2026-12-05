@@ -8043,7 +8043,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE"
     },
     {
       "id": "OG-255",
@@ -8062,7 +8062,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-256",
@@ -8246,7 +8246,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-266",
@@ -8360,7 +8360,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE"
     },
     {
       "id": "OG-272",
@@ -8378,7 +8378,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE"
     },
     {
       "id": "OG-273",
@@ -8399,7 +8399,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "integration: route OG-272 checkVehicleProximity isDoorClear throw to RetailVehicle::isDoorClear; update VEHICLE.md/HOST_INVENTORY rows"
     },
     {
       "id": "OG-274",
@@ -8439,7 +8440,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "final patch base 5440a82; follow-up: M6 coverage (Transformation fixture) for OG-280"
     },
     {
       "id": "OG-276",
@@ -8483,7 +8485,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-278",
@@ -8502,7 +8504,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-279",
@@ -8540,7 +8542,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-283",
@@ -8645,7 +8647,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "integration: apply tool, then regenerate HOST_INVENTORY.md/host_inventory.json on integrated tree"
     },
     {
       "id": "OG-284",
@@ -8764,11 +8767,11 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-292",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "depends": [
         "OG-270"
       ],
@@ -8776,33 +8779,54 @@
     },
     {
       "id": "OG-293",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "WaitEscape (101) NPC targets in the mission script host: LevelObject::isEnabled 0x31683c, ISceneNode::isVisible, showHighlight(icon 0) + minimap marker when hidden (0x33a0a2); blocks Continue cp20/cp25/cp26/cp29 (OG-261 Q1)"
     },
     {
       "id": "OG-294",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "cp36 WaitKilled on pickup truck needs Vehicle +901 explosion-finished (RetailVehicle::postExplosion 0x30a2ad): RetailVehicle-backed production mission cars (OG-261 Q2)"
     },
     {
       "id": "OG-295",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "cp28/cp27 chain: CheckpointDrive_bball metatype 23 needs player in vehicle (WaitCheckpoint 0x33a9f2); production way for player to take a world car + drive-in smoke step (OG-261 Q3)"
     },
     {
       "id": "OG-296",
-      "status": "IN_PROGRESS",
-      "description": "cp25: StayBetween ctor 0x337eb4 shows the spy gauge immediately; bind HUD gauge (bindSpyGauge) in renderer after OG-264 (OG-261 Q4)"
+      "status": "DONE",
+      "description": "cp25: StayBetween ctor 0x337eb4 shows the spy gauge immediately; bind HUD gauge (bindSpyGauge) in renderer after OG-264 (OG-261 Q4)",
+      "landed": "no code change: fixed by OG-264 (BATCH13) + OG-261 (BATCH14); cp25 now reaches WaitEscape (OG-293)"
     },
     {
       "id": "OG-297",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Program started at scene end must continue in the same frame (original), not next frame; post-scene Waits end one frame late (OG-261 Q5, low priority)"
     },
     {
       "id": "OG-283a",
       "status": "IN_PROGRESS",
       "description": "GS3DStuff orientation statics (b_isAutoOri 0x4b53a0, s_orientation 0x4b539c, SetCurrentOrientation 0x2dc289) owned natively; route the K41 save orientation rows and the K44 controls-UI orientation strict stop (split from OG-283)"
+    },
+    {
+      "id": "OG-285a",
+      "status": "VERIFIED",
+      "description": "MenuFX state stack + MenuManager::setup (split from OG-285)"
+    },
+    {
+      "id": "OG-285b",
+      "status": "IN_PROGRESS",
+      "description": "GSInGameMenu/GSWeaponShopMenu/GSCarRepairMenu/GSCarRentalMenu + Dialog/Confirm + GSFade (split from OG-285)"
+    },
+    {
+      "id": "OG-298",
+      "status": "IN_PROGRESS",
+      "description": "Facade strict rows left by OG-292: LevelObject GetSpeed vt+0x58 (0x2f1431 and per-class overrides) and Vehicle::tagForKill 0x30a8f5 (public tag half in RetailVehicle)"
+    },
+    {
+      "id": "OG-299",
+      "status": "IN_PROGRESS",
+      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour"
     }
   ],
   "orchestrator_resources": [

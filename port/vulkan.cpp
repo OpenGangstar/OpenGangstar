@@ -3134,8 +3134,11 @@ public:
     void meterSetTimer(uint32_t timer) override { meter().timer = timer; }
     // ScriptManager::isInCinematic 0x33d04d: cityInCinematic, as CityMissionHost::inCinematic.
     bool inCinematic() override { return cityInCinematic(city); }
-    // ScriptManager +78: ScriptManager::ScriptManager stores true and the recovered source has no
-    // other writer; the production RetailMissionHooks::tutorialsEnabled sites answer the same.
+    // ScriptManager +78 (+0x4e): ScriptManager::ScriptManager 0x33cfc6 stores 1. Its single native owner is
+    // the world session's K29 RetailWorldScriptManagerHost (OG-254), which Preferences::LoadAndApply block 3
+    // also writes; the city playback composes no K29 host and answers the ctor value (the city's wanted
+    // level rises at vanPoliceReveal, so a throw here would end the playable path). Consolidation target:
+    // read the K29 byte once the city playback runs on RetailWorldSession.
     bool scriptTutorialsArmed() override { return true; }
     // MenuManager::setTutorialIds 0x2e3e8d and pushState<GSBlockingTutorial>: production has no
     // in-game MenuManager tutorial state.

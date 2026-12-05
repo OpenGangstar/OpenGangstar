@@ -26,6 +26,8 @@
 #include "world_host_ai.h"
 #include "world_host_mission.h"
 #include "world_host_player_parts.h"
+#include "world_host_save.h"
+#include "retail_text.h"
 #include "world_host_wanted.h"
 #include "world_session_strict_hosts.h"
 
@@ -520,39 +522,6 @@ struct StrictWantedTutorial final : RetailWorldWantedTutorial {
 
 // OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict
 // (its K12 sound is the session's RetailWorldSound, OG-199).
-struct StrictMissionSaveSource final : RetailSaveSource { // K41
-    bool gameLoaded() override { retailWorldSessionReach("K41", "RetailSaveSource::gameLoaded"); }
-    std::int32_t scriptCount() override { retailWorldSessionReach("K41", "RetailSaveSource::scriptCount"); }
-    std::optional<std::int32_t> savedScript(std::int32_t) override {
-        retailWorldSessionReach("K41", "RetailSaveSource::savedScript");
-    }
-    std::int32_t cash() override { retailWorldSessionReach("K41", "RetailSaveSource::cash"); }
-    std::int32_t ammo(std::int32_t, std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::ammo"); }
-    RetailSaveWeaponState weapon(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K41", "RetailSaveSource::weapon");
-    }
-    std::int32_t contextArmor(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::contextArmor"); }
-    SavePosition position() override { retailWorldSessionReach("K41", "RetailSaveSource::position"); }
-    bool flag(RetailSaveFlag) override { retailWorldSessionReach("K41", "RetailSaveSource::flag"); }
-    std::int32_t statCount() override { retailWorldSessionReach("K41", "RetailSaveSource::statCount"); }
-    std::int32_t stat(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::stat"); }
-    std::int32_t achievementCount() override { retailWorldSessionReach("K41", "RetailSaveSource::achievementCount"); }
-    bool achievementCompleted(std::int32_t) override {
-        retailWorldSessionReach("K41", "RetailSaveSource::achievementCompleted");
-    }
-    std::int32_t context() override { retailWorldSessionReach("K41", "RetailSaveSource::context"); }
-    std::int32_t weaponLimit() override { retailWorldSessionReach("K41", "RetailSaveSource::weaponLimit"); }
-    std::uint8_t playerFlag383() override { retailWorldSessionReach("K41", "RetailSaveSource::playerFlag383"); }
-};
-struct StrictMissionRewardHost final : RetailRewardHost { // K31
-    bool inCinematic() override { retailWorldSessionReach("K31", "RetailRewardHost::inCinematic"); }
-    void setAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setAnimation"); }
-    void updateAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::updateAnimation"); }
-    bool animationOver() override { retailWorldSessionReach("K31", "RetailRewardHost::animationOver"); }
-    void setCash(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setCash"); }
-    void showCash() override { retailWorldSessionReach("K31", "RetailRewardHost::showCash"); }
-    void hideCash() override { retailWorldSessionReach("K31", "RetailRewardHost::hideCash"); }
-};
 struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
     std::optional<RetailMissionTargetState> target(std::string_view) override {
         retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
@@ -627,9 +596,8 @@ struct Hosts {
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
     StrictPlayerRespawn respawn;    // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
-    // K30 (OG-217): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
-    StrictMissionSaveSource missionSave;   // K41
-    StrictMissionRewardHost missionReward; // K31
+    // K30 (OG-217): the session's RetailWorldMissionHost is production; its K33 targets are strict (its K41
+    // save source and K31 Reward are the session's since OG-254).
     StrictMissionTargets missionTargets;   // K33
     StrictWantedTutorial wantedTutorial; // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
@@ -671,7 +639,6 @@ struct Application {
     // CHudManager (Application::Init): its MiniMap and Map; bIsInCutscene.
     RetailSprite hudSprites = hudSprite(files);
     RetailHud hud{hudSprites};
-    RetailReward reward{13}; // CHudManager +0xb4 Reward(huds.bsprite, 13)
     bool inCutscene = false;
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
@@ -752,9 +719,9 @@ struct Application {
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,
-                                        RetailWorldSessionMissionOwners{hosts.missionSave, reward,
-                                                                       hosts.missionReward, hosts.missionTargets,
-                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; }},
+                                        RetailWorldSessionMissionOwners{hudSprites, hosts.missionTargets,
+                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; },
+                                                                       [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         hosts.wantedTutorial,
                                         stateMachine,
                                         loadingScreen};
@@ -1362,6 +1329,99 @@ void retailFailureStates(Application &app, RetailWorldSession &session) {
                  "updated, drawn and popped; GSBustedMenu stops at MenuManager::hideTexts\n";
 }
 
+// OG-254: GS3DStuff::update rows 12 (ScriptManager::update 0x33f511), 14 (WantedLevelManager::update 0x342fc9)
+// and 16 (GS3DStuff::updateVisibility 0x2dd7e1) over the loaded retail world. The StateMachine::update of the
+// retail run stops before them (K07 isInCinematic in SpawnPoint::UpdateSpawnCenters), so each row's session
+// entry (the one GameStateHost calls) runs directly here, after the composition and the +0x4e owner checks.
+void retailUpdateRows(RetailWorldSession &session, Application &app) {
+    // The OG-259 composition: the K29 Revive slot is the K31 RetailWorldMissionManagerHost (empty: no
+    // respawnFromBustedOrDie yet, ScriptManager::update's `if (+0x40)` is false), the K31 setup objects are
+    // the K29 host's (skip VirtualButton frame 1, type 0x12, hidden by setup).
+    auto &k29 = session.scriptManagerHost();
+    require(!session.missionManagerHost().revive() && !k29.updateRevive(16) && !session.missionManagerHost().revive(),
+            "OG-254: the K29 Revive slot is the K31 mission manager host's (empty)");
+    require(session.reviveHost().skipButtonVisible() == false && k29.skipButton().buttonType == 0x12,
+            "OG-254: the K31 Revive host reads the K29 skip VirtualButton (setup: type 0x12, hidden)");
+    // ScriptManager +0x4e: one byte, the K29 host's, read by K32 (directly and through the boundary's
+    // wanted world), K27 and K41; Preferences::LoadAndApply block 3 writes it.
+    RetailStringManager strings(app.files);
+    RetailWorldPreferences preferences{RetailWorldPreferencesOwners{
+        strings, app.audio, app.menu, [&]() -> RetailScriptManagerTutorials & { return session.scriptManagerHost(); }}};
+    const auto readers = [&](bool value) {
+        return k29.tutorialsEnabled() == value && session.wantedHost().scriptTutorialsArmed() == value &&
+               session.boundary().wantedWorld().scriptTutorialsArmed() == value &&
+               session.kindsHost().tutorialsEnabled() == value && preferences.scriptFlag4e() == (value ? 1 : 0);
+    };
+    require(readers(true), "OG-254: ScriptManager +0x4e is the ctor's 1 for every reader");
+    SaveBytes block3;
+    writeRetailBlock(block3, -1, std::int32_t{0x30500});
+    writeRetailBlock(block3, 3, std::int32_t{0});
+    require(retailPreferencesLoadAndApply(block3, preferences) && readers(false),
+            "OG-254: Preferences::LoadAndApply block 3 stores 0 (0x343c5c) in the K29 byte every reader sees");
+    k29.setTutorialsEnabled(true);
+    require(readers(true), "OG-254: the K29 setter is the writers' entry");
+    // K41 (OG-228): the K30 host's SaveGame source is the session's RetailWorldSave over the loaded Script table.
+    require(session.host().scripts() && session.saveSource().scriptCount() ==
+                                            static_cast<std::int32_t>(session.host().scripts()->vm().scriptCount()),
+            "OG-254: the K41 save source reads the session's ScriptManager +8");
+
+    // Row 14: WantedLevelManager::update(double) 0x342fc9 on the session host's manager over the K32 host. A
+    // pending escape starts the no-contact timer; an elapsed one sets the CHudManager WantedMeter timer (+80) to 1.
+    auto &wanted = session.host().wantedInstance();
+    const auto saved = wanted;
+    wanted.copCount = 0;
+    wanted.startEscape = true;
+    session.host().updateWantedLevel(33.0);
+    require(wanted.escaping && !wanted.startEscape && wanted.escapeElapsedMs == 0.0,
+            "OG-254 row 14: update 0x342fc9 starts the escape timer");
+    session.host().updateWantedLevel(33.0);
+    require(wanted.escapeElapsedMs == 33.0, "OG-254 row 14: the escape timer adds the elapsed double");
+    wanted.escapeElapsedMs = wanted.escapeDelayMs;
+    app.hud.wanted.timer = 0;
+    session.host().updateWantedLevel(33.0);
+    require(!wanted.escaping && wanted.blinking && app.hud.wanted.timer == 1,
+            "OG-254 row 14: the elapsed escape sets the K32 host's WantedMeter timer to 1 (meterSetTimer)");
+    wanted = saved;
+    app.hud.wanted.timer = 0;
+    std::cout << "OG-254 row 14: WantedLevelManager::update over the K32 host\n";
+
+    // Row 16: the view-frustum box of the application CameraManager node at the 480x320 screen aspect.
+    RetailVisibilityCamera camera;
+    camera.position = app.camera.node.position;
+    camera.target = app.camera.node.target;
+    camera.up = app.camera.node.up;
+    camera.fovRadians = app.camera.node.fov;
+    camera.nearValue = app.camera.node.nearValue;
+    camera.farValue = app.camera.node.farValue;
+    camera.aspect = 480.f / 320.f;
+    require(session.visibilityBox() == retailVisibilityFrustum(camera).boundingBox,
+            "OG-254 row 16: the updateVisibility box is the CameraManager node's view frustum box");
+    const auto stopOf = [](const char *name, auto body) {
+        std::string stop;
+        try {
+            body();
+        } catch (const std::exception &e) {
+            stop = e.what();
+        }
+        std::cout << "direct " << name << ": " << (stop.empty() ? std::string("ok") : "stops: " + stop) << '\n';
+        return stop;
+    };
+    // The pass reaches newly visible collisions: b2World::CreateBody of the CreateStaticBodies 0x2ddf79
+    // definitions, the OG-279 strict stop (world_host_visibility.cpp).
+    const auto visibility = stopOf("GS3DStuff::updateVisibility (row 16)", [&] { session.updateVisibility(33); });
+    require(visibility.find("CreateStaticBodies 0x2ddf79") != std::string::npos,
+            "OG-254 row 16: updateVisibility runs RetailVisibilityPass::update over the K23 host up to the "
+            "CreateStaticBodies stop (OG-279): " + visibility);
+    // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop's
+    // first running script needs the VM's RetailScriptHost, the unported K33 facade (OG-270).
+    const auto scripts = stopOf("ScriptManager::update (row 12)", [&] { session.updateScripts(33); });
+    require(scripts.find("Script VM has no bound RetailScriptHost") != std::string::npos &&
+                session.host().scriptManagerState().failure() == 0,
+            "OG-254 row 12: ScriptManager::update reaches the Script VM loop (K33 facade, OG-270): " + scripts);
+    std::cout << "OG-254 rows 12 / 16: ScriptManager::update stops at the Script VM's RetailScriptHost (OG-270), "
+                 "updateVisibility at CreateStaticBodies (OG-279)\n";
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -1383,6 +1443,17 @@ void retail(const std::filesystem::path &directory) {
     // RetailPlayerCameraHost.
     require(session->host().playerCameraHost().boundWorld() == &session->camera(),
             "K24: RetailWorldCamera is bound into the session host's RetailPlayerCameraHost");
+    // OG-254 (review): row 12 before GS3DStuff::load step 11 (no Script table) throws naming loadScript.
+    {
+        std::string message;
+        try {
+            session->updateScripts(33);
+        } catch (const std::logic_error &e) {
+            message = e.what();
+        }
+        require(message.find("ScriptManager::loadScript 0x33ef8d") != std::string::npos,
+                "OG-254: ScriptManager::update before loadScript does not throw naming 0x33ef8d: " + message);
+    }
     app->session = session;
     h.npc.ai = &app->ai;
     std::int32_t updates = 0, lastCompleted = -1;
@@ -1458,17 +1529,20 @@ void retail(const std::filesystem::path &directory) {
     // NULL, SceneNodeManager::update(33), the device clock, CameraManager::getCamera, then
     // SpawnPoint::UpdateSpawnCenters 0x307101, whose K22 playerVehicle reads PlayerTest::getVehicle 0x301231:
     // its ScriptManager::isInCinematic 0x33d04d is the session's K07 RetailWorldPlayerScript (OG-205: the
-    // session host's +0x10), so UpdateSpawnCenters completes and GS3DStuff::update stops in its
-    // GameObjectManager list-0 pass at GS3DStuff::checkForDespawn 0x2dd0c1 (no native owner). Update these
-    // expectations when it falls.
+    // session host's +0x10), so UpdateSpawnCenters completes. Since OG-272 the GameObjectManager list-0 pass
+    // runs GS3DStuff::checkForDespawn 0x2dd0c1 natively (the session's gs3dPart): its one object, an Item
+    // whose +4 (0x20b) has none of 0x490, is kept; its scene node is visible, so it runs its vt+0x6c Update
+    // and (+4 bit 8) becomes the one pickable (no Vehicle). The update then stops in PlayerTest::Update 0x304ec9 (GS3DStuff::update 0x2e08a4) at the rig's strict K44
+    // RetailControlHost::inCinematic. Update these expectations when it falls.
     require(lastCompleted == 13 && loading.step() == 17 && switched && switchedAt == updates &&
-                stop.rfind("GS3DStuff::checkForDespawn(LevelObject*) 0x2dd0c1", 0) == 0,
+                stop.rfind("K44 RetailControlHost::inCinematic", 0) == 0,
             "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops in the next "
-            "StateMachine::update's GS3DStuff::update 0x2e078d at the GameObjectManager pass's "
-            "GS3DStuff::checkForDespawn 0x2dd0c1: " + stop);
-    require(!session->doorVehicle() && session->eligibleVehicles().size() == 0 && session->pickables().empty() &&
+            "StateMachine::update's GS3DStuff::update 0x2e078d, after the list-0 pass, in PlayerTest::Update at "
+            "K44 RetailControlHost::inCinematic: " + stop);
+    require(!session->doorVehicle() && session->eligibleVehicles().size() == 0 && session->pickables().size() == 1 &&
                 session->worldStep().completedSteps == 0 && session->worldStep().accumulatorSeconds == 0.f,
-            "OG-250: GS3DStuff::update stopped in the GameObjectManager pass, before the physics leaf");
+            "OG-250 / OG-272: GS3DStuff::update stopped in PlayerTest::Update, after the list-0 pass and before the "
+            "physics leaf");
     require(session->gameState() && session->gameState()->entered() && !session->loadingStateObject() &&
                 !app->stateMachine.isDrawable(),
             "OG-249: GS3DStuff (+0x15 drawable 0) replaced GSLoading on the application StateMachine");
@@ -2099,6 +2173,7 @@ void retail(const std::filesystem::path &directory) {
     }
     retailVehicleAttributes(*session, manager, direct);
     retailContactsVisibility(*session, manager); // OG-200 (K23), over the Vehicles' K45 bodies
+    retailUpdateRows(*session, *app);             // OG-254: GS3DStuff::update rows 12 / 14 / 16
     // OG-249: switchState<GS3DStuff> runs once per GSLoading: with GS3DStuff live, no GSLoading is on the
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),

@@ -129,9 +129,14 @@ eligible vehicles, the session's pickables, PlayerTest, the physics world with t
 `RetailWorldStepState`, the trail manager and the session EventManager. `GS3DStuff::s_vehicle` is the
 session's `doorVehicle()` (the Player's K06 part forwards to it). Unported callees throw naming symbol
 and address: `Vehicle::initializeDriver` 0x30a8bd, `GS3DStuff::checkForDespawn` 0x2dd0c1,
-`checkVehicleProximity` 0x2dc715, `checkPickableProximity` 0x2deba1, `ScriptManager::update` 0x33f511,
-`WantedLevelManager::update` 0x342fc9 (no session entry over its K32 wanted host), and
-`GS3DStuff::updateVisibility` 0x2dd7e1 (no session RetailVisibilityHost).
+`checkVehicleProximity` 0x2dc715 and `checkPickableProximity` 0x2deba1. OG-254 routes the other three:
+`ScriptManager::update` 0x33f511 is `RetailSessionHost::updateScripts` (RetailScriptManager::update over the
+session's Script VM and the K29 `RetailWorldScriptManagerHost`, whose Revive slot is the K31
+`RetailWorldMissionManagerHost`), `WantedLevelManager::update` 0x342fc9 is `RetailSessionHost::updateWantedLevel`
+(over the boundary's K32 wanted world) and `GS3DStuff::updateVisibility` 0x2dd7e1 is
+`RetailWorldSession::updateVisibility` (`RetailVisibilityPass::update` over the K23 `visibilityHost()` with the
+CameraManager node's view-frustum box at the screen aspect; documented deviation: computed at the read, not at
+the camera's last `OnRegisterSceneNode`, since the session has no draw).
 
 ## pushState<GS*Menu>
 

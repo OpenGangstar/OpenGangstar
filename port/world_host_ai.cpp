@@ -4,10 +4,12 @@
 #include "retail_game_object_manager.h"
 #include "retail_height.h"
 #include "retail_level_object.h"
+#include "retail_lock.h"
 #include "retail_npc.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
 #include "retail_random_position.h"
+#include "retail_rocket_object.h"
 #include "retail_scene_pool.h"
 #include "retail_vehicle.h"
 #include "retail_wanted.h"
@@ -420,4 +422,113 @@ RetailAiObject RetailWorldAiDetect::detectPlayer() { return ai.player(); }
 
 std::uint32_t RetailWorldAiDetect::detectPlayerFlags240() {
     return ai.requirePlayer("PlayerTest +240").movementState().movementFlags;
+}
+
+// ---------------------------------------------------------------- OG-271: LevelObject sight / rays
+bool RetailWorldAiSight::castRay(RetailLevelObject &, const RetailAiPoint &, const RetailAiPoint &, RetailAiPoint &,
+                                 RetailAiPoint &, RetailLevelObject *&, bool) {
+    throw RetailAiError("LevelObject::CastRay 0x3179d5: this RetailWorldAiSight is not the world's Box2D / height-map "
+                        "owner (RetailWorldLevelObjectSight).");
+}
+
+namespace {
+RetailRayObject ray(RetailLevelObject *object) { return object; }
+RetailLevelObject &level(RetailRayObject object) {
+    if (!object)
+        throw RetailAiError("LevelObject ray: a NULL LevelObject read (the original dereferences it).");
+    return *static_cast<RetailLevelObject *>(const_cast<void *>(object));
+}
+} // namespace
+
+RetailWorldLevelObjectSight::RetailWorldLevelObjectSight(const RetailWorldSightOwners &owners) : o(owners) {
+    if (!o.world || !o.tables || !o.player || !o.lock || !o.ownerObject)
+        throw std::invalid_argument("RetailWorldLevelObjectSight needs every LevelObject ray owner.");
+}
+
+bool RetailWorldLevelObjectSight::canSeeLevelObject(RetailLevelObject &self, RetailLevelObject &other,
+                                                    RetailAiPoint &point) {
+    return retailLevelObjectCanSeeLevelObject(*this, ray(&self), ray(&other), point);
+}
+
+bool RetailWorldLevelObjectSight::castRay(RetailLevelObject &self, const RetailAiPoint &start,
+                                          const RetailAiPoint &direction, RetailAiPoint &point, RetailAiPoint &normal,
+                                          RetailLevelObject *&object, bool detailed) {
+    RetailRayObject hit = ray(object);
+    const bool clear = retailLevelObjectCastRay(*this, ray(&self), start, direction, point, normal, hit, detailed);
+    object = hit ? &level(hit) : nullptr;
+    return clear;
+}
+
+b2World &RetailWorldLevelObjectSight::world() { return o.world(); }
+
+RetailHeightPoint RetailWorldLevelObjectSight::position(RetailRayObject object) {
+    return level(object).getPosition(); // vt+0x30 GetPosition
+}
+
+std::int32_t RetailWorldLevelObjectSight::category(RetailRayObject object) {
+    return o.tables().category[level(object).cachedMetatype()]; // s_type[byte +0x24]
+}
+
+RetailHeightController &RetailWorldLevelObjectSight::physicAttributes(RetailRayObject object) {
+    auto &target = level(object);
+    if (auto *character = dynamic_cast<RetailCharacter *>(&target)) {
+        auto *physics = character->characterPhysics();
+        if (!physics)
+            throw RetailAiError("LevelObject +24 PhysicAttributes of a Character is NULL (the original dereferences "
+                                "it).");
+        return physics->actor().heightController();
+    }
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&target)) {
+        auto *attributes = dynamic_cast<RetailVehiclePhysicAttributes *>(vehicle->physics());
+        if (!attributes)
+            throw RetailAiError("LevelObject +24 PhysicAttributes of a Vehicle is NULL (CreateBody did not run).");
+        return o.vehicleAttributes.heightController(*attributes);
+    }
+    throw RetailAiError("LevelObject +24 PhysicAttributes: the ray reads it of a LevelObject that is neither a "
+                        "Character nor a Vehicle (no native height owner).");
+}
+
+const RetailPhysicsOwnerState *RetailWorldLevelObjectSight::ownerIdentity(RetailRayObject object) {
+    auto &target = level(object);
+    if (auto *character = dynamic_cast<RetailCharacter *>(&target)) {
+        auto *physics = character->characterPhysics();
+        return physics ? &physics->actor().ownerState() : nullptr;
+    }
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&target))
+        return &vehicle->ownerIdentity();
+    if (auto *rocket = dynamic_cast<RetailRocketObject *>(&target)) {
+        auto *body = rocket->rocket().body();
+        auto *data = body ? static_cast<RetailPhysicsBodyData *>(body->GetUserData()) : nullptr;
+        return data ? data->owner : nullptr;
+    }
+    return nullptr;
+}
+
+RetailRayObject RetailWorldLevelObjectSight::ownerObject(const RetailPhysicsOwnerState &owner) {
+    return ray(&o.ownerObject(const_cast<RetailPhysicsOwnerState &>(owner)));
+}
+
+RetailRayObject RetailWorldLevelObjectSight::vehicleDriver(RetailRayObject object) {
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&level(object));
+    if (!vehicle)
+        throw RetailAiError("LevelObject::canSeeLevelObject 0x317381: an s_type 3 LevelObject that is not a Vehicle "
+                            "(its +0x2b8 driver is read).");
+    return ray(const_cast<RetailLevelObject *>(vehicle->driverObject())); // Vehicle +696
+}
+
+RetailRayObject RetailWorldLevelObjectSight::player() { return ray(o.player()); } // GetPlayer() + 4
+
+RetailRayObject RetailWorldLevelObjectSight::playerVehicle() {
+    auto *player = o.player();
+    if (!player)
+        throw RetailAiError("LevelObject::CastRay 0x3179d5: PlayerTest::GetPlayer 0x300dc9 is NULL (the original "
+                            "calls its vt+0x1c getVehicle).");
+    const auto seat = player->getVehicle(); // PlayerTest::getVehicle 0x301231
+    if (!seat)
+        return nullptr;
+    return ray(&o.seats.vehicle(*seat));
+}
+
+RetailRayObject RetailWorldLevelObjectSight::lockTarget() {
+    return ray(o.lock().getInstance().target()); // Lock::getInstance 0x2fd1cd ->+4
 }

@@ -342,7 +342,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             [&s = s](RetailVehicle &vehicle) { return s.o.ai.owners().dependencies.npcVehicles.npcVehicle(vehicle); },
             s.o.spawnSeats,
             s.o.files,
-            s.o.mission.saveSource});
+            *s.saveSourcePart}); // K41 (OG-254: the session's RetailWorldSave)
         // OG-205 (K07): the car interaction's ScriptManager / CControlManager / CameraManager / EventManager
         // callees over the session host, the application CameraManager with the OG-173 Player camera host, the
         // application lrand48 stream and the GameObjectManager's names (GetGameObjectByName 0x315069, no respawn).
@@ -502,10 +502,8 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
 
     // ---- OG-250: GS3DStuff::update 0x2e078d
     bool doorVehicleSet() override { return s.doorVehicleName.has_value(); }
-    void initializeDoorVehicleDriver() override {
-        throw std::logic_error("Vehicle::initializeDriver 0x30a8bd (GS3DStuff::update 0x2e07ba, GS3DStuff::s_vehicle \"" +
-                               *s.doorVehicleName + "\") has no native owner.");
-    }
+    // OG-272: s_vehicle->initializeDriver() 0x30a8bd (GS3DStuff::update 0x2e07ba).
+    void initializeDoorVehicleDriver() override { s.gs3dPart->initializeDriver(*s.doorVehicleName); }
     void clearDoorVehicle() override { s.doorVehicleName.reset(); }
     void updateScenePools(std::int32_t timestamp) override { s.scenePools->update(timestamp); } // 0x321421
     std::uint32_t lastTime() override { return s.worldLoader->lastTime(); }
@@ -523,10 +521,9 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
         return *s.worldLoader->manager();
     }
     RetailGameObjectListEntity *firstObject(std::int32_t list) override { return manager().lists().first(list); }
+    // OG-272: GS3DStuff::checkForDespawn(LevelObject*) 0x2dd0c1 (GS3DStuff::update 0x2e0880).
     RetailGameObjectListEntity *checkForDespawn(RetailGameObjectListEntity &object) override {
-        throw std::logic_error(std::string("GS3DStuff::checkForDespawn(LevelObject*) 0x2dd0c1 (GS3DStuff::update 0x2e0880, "
-                                           "the GameObjectManager list-0 pass) has no native owner (object \"") +
-                               (object.name() ? object.name() : "NULL") + "\").");
+        return s.gs3dPart->checkForDespawn(&object);
     }
     static RetailLevelObject &levelObject(RetailGameObjectListEntity &object) {
         auto *level = dynamic_cast<RetailLevelObject *>(&object);
@@ -576,39 +573,24 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
     std::size_t vehicleCount() override { return s.eligibleVehiclesPart.size(); }
     void stepVehicle(std::size_t index) override { s.eligibleVehiclesPart.at(index).step(); } // 0x30c035
     std::int32_t playerCarState() override { return player().carState().carState; }        // +372
-    void checkVehicleProximity() override {
-        throw std::logic_error("GS3DStuff::checkVehicleProximity(std::vector<Vehicle*>&) 0x2dc715 (GS3DStuff::update "
-                               "0x2e0c00) has no native owner.");
-    }
-    void checkPickableProximity() override {
-        throw std::logic_error("GS3DStuff::checkPickableProximity(std::vector<Item*>&) 0x2deba1 (GS3DStuff::update "
-                               "0x2e0a3c) has no native owner.");
-    }
-    void updateScripts(std::int32_t) override {
-        throw std::logic_error("ScriptManager::update(int) 0x33f511 (GS3DStuff::update 0x2e0a46) has no composed native "
-                               "owner (its Mission / intro / Revive statements are RetailMissionManager::update, its "
-                               "script loop RetailScriptExecution / RetailScriptVm::tick; SCRIPT_VM.md).");
-    }
+    // OG-272: GS3DStuff::checkVehicleProximity 0x2dc715 (0x2e0c00) / checkPickableProximity 0x2deba1 (0x2e0a3c)
+    // over the eligible vehicle and pickable vectors.
+    void checkVehicleProximity() override { s.gs3dPart->checkVehicleProximity(); }
+    void checkPickableProximity() override { s.gs3dPart->checkPickableProximity(); }
+    // OG-254: ScriptManager::update 0x33f511 over the K29 host (0x2e0a40..0x2e0a46).
+    void updateScripts(std::int32_t elapsed) override { s.updateScripts(elapsed); }
     void updateCamera(float elapsed) override { s.o.camera.update(s.sessionHost->playerCameraHost(), elapsed); }
-    void updateWantedLevel(double) override {
-        throw std::logic_error("WantedLevelManager::update(double) 0x342fc9 (GS3DStuff::update 0x2e0a76): the session "
-                               "host's WantedLevelManager (RetailSessionHost::wantedInstance) has no update entry over "
-                               "the boundary's K32 RetailWorldWantedHost (retail_session.h).");
-    }
+    // OG-254: WantedLevelManager::getInstance()->update(double) 0x342fc9 (0x2e0a62..0x2e0a76) on the session
+    // host's manager over the boundary's K32 wanted world.
+    void updateWantedLevel(double elapsed) override { s.sessionHost->updateWantedLevel(elapsed); }
     void updateTrails() override {
         auto *trails = s.sessionHost->trailManager();
         if (!trails)
             throw std::logic_error("TrailMgr::Update 0x3490f9: GS3DStuff::s_TrailMgr is NULL (before GS3DStuff::load).");
         trails->update();
     }
-    // Reviewer note (OG-250): OG-200 (in review) adds the session's RetailWorldVisibilityHost
-    // (visibilityHost()); once it lands this row routes to RetailVisibilityPass::update over it.
-    void updateVisibility(std::uint32_t) override {
-        throw std::logic_error("GS3DStuff::updateVisibility(unsigned) 0x2dd7e1 (GS3DStuff::update 0x2e0a8e): "
-                               "RetailVisibilityPass::update needs a RetailVisibilityHost over the session's scene "
-                               "graph and the camera's view-frustum box; the session has none (city_view.cpp's "
-                               "CityVisibilityHost is the vulkan.cpp duplicate).");
-    }
+    // OG-254: GS3DStuff::updateVisibility 0x2dd7e1 (0x2e0a8e) over the K23 visibilityHost() (OG-200).
+    void updateVisibility(std::uint32_t elapsed) override { static_cast<void>(s.updateVisibility(elapsed)); }
     void attachEvent(std::int32_t id, RetailEventReceiver &receiver) override {
         s.sessionHost->events().attach(id, &receiver); // Application +0x38 EventManager::attach 0x354861
     }
@@ -1079,12 +1061,58 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     loadingHostObject = std::make_unique<Loading>(*this);
     loadingCallees = std::make_unique<LoadingCallees>(*this);
     gameStateHost = std::make_unique<GameStateHost>(*this);
+    gs3dPart = std::make_unique<RetailWorldGs3d>(RetailWorldGs3dOwners{
+        [this] { return playerTest.get(); },
+        [this] { return worldLoader ? worldLoader->manager() : nullptr; },
+        levelTables,
+        [this] { return spawnSystem.get(); },
+        *lockInstance,
+        [this]() -> RetailEventManager & { return sessionHost->events(); },
+        *worldHud,
+        [this] { return sessionHost->inCinematic(); },
+        eligibleVehiclesPart,
+        pickableObjects,
+        o.ai,
+        [this] { return playerHostFacade.get(); }});
     doorVehiclePart = std::make_unique<DoorVehiclePart>(*this, o.playerVehicle);
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
     scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
         *scriptGameOwners, o.files, &o.hud.minimap(), *playerWeaponHostPart, o.playerRespawn, o.failureCutscenes});
     wantedWorld = std::make_unique<WantedWorld>(*this);
+    // ---- OG-254: K41 and K31, in the OG-259 order (the K29 adapter, the K31 hosts; K29 after the session host).
+    // K41 (OG-228): SaveGame::SampleAndSave's source over the K28 owners and statics and the session host's
+    // Script table (resolved per call: NULL before loadScript).
+    saveSourcePart = std::make_unique<RetailWorldSave>(RetailWorldSaveOwners{
+        *scriptGameOwners, *scriptGamePart, [this]() -> const RetailScriptVm * {
+            auto *scripts = sessionHost ? sessionHost->scripts() : nullptr;
+            return scripts ? &scripts->vm() : nullptr;
+        }});
+    // K31 (OG-218 / OG-259): the session rows resolve this session per call; MenuManager is the application's
+    // (hideDialogArrow through the application's MenuRuntime::setDialogArrow); StateMachine::getInstance the
+    // application StateMachine (pushState<GSFailure> / <GSBustedMenu> throw at T()); the ScriptManager::setup
+    // objects are the K29 host's (the adapter resolves it; it is built after the session host).
+    missionFlowSessionPart =
+        std::make_unique<RetailWorldMissionFlowSessionBinding>([this]() -> RetailWorldSession & { return *this; });
+    missionFlowMenuPart = std::make_unique<RetailWorldMissionFlowMenuBinding>(o.menu, o.mission.setDialogArrow);
+    // OG-266: GSFailure / GSBustedMenu (OG-256) over the session's parts (resolved per call) and the K31
+    // pushState<GSFailure> / <GSBustedMenu> hook over the application StateMachine.
+    failureStateHost = std::make_unique<FailureStateHost>(*this);
+    bustedMenuStateHost = std::make_unique<BustedMenuStateHost>(*this);
+    missionFlowStatesPart =
+        std::make_unique<RetailWorldMissionFlowStateMachine>(o.stateMachine, *failureStateHost, *bustedMenuStateHost);
+    scriptManagerObjectsPart =
+        std::make_unique<RetailWorldScriptManagerSetupObjects>([this]() -> RetailWorldScriptManagerHost & {
+            if (!scriptManagerHostPart)
+                throw std::logic_error("ScriptManager::setup 0x33ea88 objects before the session's K29 host.");
+            return *scriptManagerHostPart;
+        });
+    const RetailWorldMissionFlowOwners missionFlowOwners{*missionFlowSessionPart, *missionFlowMenuPart,
+                                                         *scriptManagerObjectsPart, *missionFlowStatesPart,
+                                                         o.mission.hudSprite, o.mission.screenDimensions};
+    rewardHostPart = std::make_unique<RetailWorldRewardHost>(missionFlowOwners); // CHudManager +0xb4 Reward
+    reviveHostPart = std::make_unique<RetailWorldReviveHost>(missionFlowOwners);
+    missionManagerHostPart = std::make_unique<RetailWorldMissionManagerHost>(missionFlowOwners, *reviveHostPart);
     // OG-217 (K30): Mission.cpp's callees over the application's MenuManager / CameraManager / TouchScreen /
     // bIsInCutscene, the session's K11 HUD and (per call) its ScriptManager, WantedLevelManager, Player and
     // K13 state.
@@ -1092,7 +1120,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         std::make_unique<RetailWorldMissionSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     missionHostObject = std::make_unique<RetailWorldMissionHost>(RetailWorldMissionOwners{
         *missionSessionPart, o.files, o.menu, o.camera, o.touchScreen, o.hudInCutscene, *worldHud,
-        RetailWorldMissionDependencies{*soundPart, o.mission.saveSource, o.mission.reward, o.mission.rewardHost,
+        RetailWorldMissionDependencies{*soundPart, *saveSourcePart, rewardHostPart->reward(), *rewardHostPart,
                                        o.mission.targets, o.mission.screenDimensions}});
     // OG-264: the Mission's condition objects reach Application::GetHudManager()'s +152 SpyGauge, the
     // application RetailHud (StayBetween / ProtectCar ctors and dtors, opcode 72, the DriveBad HUD calls).
@@ -1103,6 +1131,16 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
+    // OG-254 (K29): ScriptManager::setup 0x33ea88 over the setup sprites (intro, cinematics_hud by sWindowWidth,
+    // cinematics_char), the application's MenuManager / TouchScreen / bIsInCutscene / CHudManager sprite, the
+    // session host's EventManager, the K11 HUD, the K30 Mission host and the K31 Revive slot owner.
+    scriptManagerSessionPart = std::make_unique<RetailWorldScriptManagerSessionBinding>(
+        [this]() -> RetailWorldSession & { return *this; }, o.spawnSeats);
+    scriptManagerHostPart = std::make_unique<RetailWorldScriptManagerHost>(
+        RetailWorldScriptManagerOwners{*scriptManagerSessionPart, o.menu, o.touchScreen, sessionHost->events(),
+                                       o.hudInCutscene, *worldHud, o.mission.hudSprite, *missionHostObject,
+                                       *missionManagerHostPart},
+        loadRetailScriptManagerSprites(o.files, o.windowWidth));
     // OG-202 (K24): the camera callees over GetPlayer, the application's MenuManager / TouchScreen /
     // lrand48 stream, the Explosion statics, the K12 SoundManager view, the session host's
     // CControlManager, the K12 vehicle radio host and the K10 GetSpeed; bound into the session host's
@@ -1136,14 +1174,6 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     wantedSessionPart = std::make_unique<RetailWorldWantedSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     wantedHostObject = std::make_unique<RetailWorldWantedHost>(
         RetailWorldWantedOwners{*wantedSessionPart, *worldHud, *worldAchievements, o.wantedTutorial, {}});
-    // OG-266: GSFailure / GSBustedMenu (OG-256) over the session's parts (the K31 session rows resolve this
-    // session per call) and the K31 pushState<GSFailure> / <GSBustedMenu> hook over the application StateMachine.
-    missionFlowSessionPart =
-        std::make_unique<RetailWorldMissionFlowSessionBinding>([this]() -> RetailWorldSession & { return *this; });
-    failureStateHost = std::make_unique<FailureStateHost>(*this);
-    bustedMenuStateHost = std::make_unique<BustedMenuStateHost>(*this);
-    missionFlowStatesPart =
-        std::make_unique<RetailWorldMissionFlowStateMachine>(o.stateMachine, *failureStateHost, *bustedMenuStateHost);
 }
 
 RetailWorldSession::~RetailWorldSession() {
@@ -1191,6 +1221,39 @@ RetailWorldSession::~RetailWorldSession() {
 }
 
 RetailWorldLoadHost &RetailWorldSession::frontier() { return *frontierHost; }
+
+// ---------------------------------------------------------------- OG-254: GS3DStuff::update rows 12 / 16
+void RetailWorldSession::updateScripts(std::int32_t elapsed) { sessionHost->updateScripts(*scriptManagerHostPart, elapsed); }
+
+RetailVisibilityBox RetailWorldSession::visibilityBox() {
+    // CameraManager::getInstance 0x332538, getCamera 0x331dd5 (+8, the application CameraManager node), vt+0x150
+    // getViewFrustum, boundingBox +0x6c..+0x80 (0x2dd83e..0x2dd858). The CCameraSceneNode aspect is the screen's.
+    if (!o.mission.screenDimensions)
+        throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1: no Application::GetScreenDimensions 0x2d483d "
+                               "owner for the camera aspect.");
+    const auto screen = o.mission.screenDimensions();
+    if (screen[0] <= 0 || screen[1] <= 0)
+        throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1: screen " + std::to_string(screen[0]) + "x" +
+                               std::to_string(screen[1]) + " has no camera aspect.");
+    const auto &node = o.camera.node;
+    RetailVisibilityCamera camera;
+    camera.position = node.position;
+    camera.target = node.target;
+    camera.up = node.up;
+    camera.fovRadians = node.fov;
+    camera.nearValue = node.nearValue;
+    camera.farValue = node.farValue;
+    camera.aspect = static_cast<float>(screen[0]) / static_cast<float>(screen[1]);
+    return retailVisibilityFrustum(camera).boundingBox;
+}
+
+const RetailVisibilityFrame &RetailWorldSession::updateVisibility(std::uint32_t elapsedMs) {
+    // GS3DStuff::updateVisibility 0x2dd7e1 over the step-6 visibility arrays (OctTreeAABB, Last* arrays).
+    if (!pass)
+        throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1 before GS3DStuff::load step 6 allocated the "
+                               "visibility arrays.");
+    return pass->update(*visibilityHostPart, visibilityBox(), elapsedMs);
+}
 RetailLoadingHost &RetailWorldSession::loadingHost() { return *loadingHostObject; }
 
 void RetailWorldSession::bindManagerOwners() {

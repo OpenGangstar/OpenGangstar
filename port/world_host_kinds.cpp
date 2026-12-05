@@ -20,8 +20,8 @@
 // ---------------------------------------------------------------- the session binding
 bool RetailWorldKindsSessionBinding::inCinematic() { return session().host().inCinematic(); }
 
-// ScriptManager +0x4e (+78): the session's K32 host answers it (the ScriptManager ctor's store).
-bool RetailWorldKindsSessionBinding::scriptTutorialsArmed() { return session().wantedHost().scriptTutorialsArmed(); }
+// ScriptManager +0x4e (+78): the session's K29 RetailWorldScriptManagerHost byte (OG-254).
+bool RetailWorldKindsSessionBinding::scriptTutorialsArmed() { return session().scriptManagerHost().tutorialsEnabled(); }
 
 RetailMission *RetailWorldKindsSessionBinding::mission() { return session().host().mission(); }
 

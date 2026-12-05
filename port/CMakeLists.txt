@@ -2201,3 +2201,36 @@ if(BUILD_TESTING)
         add_test(NAME world_host_side_mission_ui_assets COMMAND world_host_side_mission_ui_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-272: GS3DStuff::update's list-0 / proximity callees (checkForDespawn 0x2dd0c1, checkVehicleProximity
+# 0x2dc715, checkPickableProximity 0x2deba1, Item::pickup 0x2fcff9, Vehicle::initializeDriver 0x30a8bd) and
+# the NPC::OnDespawn 0x2fee69 / NPC::disable 0x2fec29 bodies (retail_npc.cpp), world_host_gs3d.h, against
+# original execution (tests/world_host_gs3d_original.inc, port/build/reviews/OG-272/og272_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_gs3d.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_gs3d.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_gs3d_test tests/world_host_gs3d.cpp)
+    target_link_libraries(world_host_gs3d_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_gs3d_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_gs3d COMMAND world_host_gs3d_test)
+endif()
+
+# OG-271: PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29 (-> 0x31b9a9) and LevelObject::
+# canSeeLevelObject 0x317381 / CastRay 0x3179d5 (retail_raycast.h; the production K21 sight is
+# world_host_ai.h RetailWorldLevelObjectSight), against original execution
+# (tests/retail_raycast_original.inc, port/build/reviews/OG-271/og271_oracle.py).
+target_sources(opengangstar_physics PRIVATE retail_raycast.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_raycast_test tests/retail_raycast.cpp)
+    target_link_libraries(retail_raycast_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_raycast_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_raycast COMMAND retail_raycast_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_raycast_assets COMMAND retail_raycast_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

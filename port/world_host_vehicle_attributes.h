@@ -118,13 +118,14 @@ class RetailWorldVehicleAttributes final : public RetailVehicleAttributeControll
 // GS3DStuff::update 0x2e078d's eligible vehicle vector (the function-local static at .bss 0x4b6a80,
 // guard 0x4b6a6c). The GameObjectManager pass that fills it (0x2e086e..0x2e0b8e: GetFirst(0),
 // checkForDespawn 0x2dd0c1, then for an object with a scene node (+0x10) whose vt+0x48 answers true,
-// a s_type[metatype] == 3 object is appended, any other gets vt+0x6c Update) belongs to the unported
-// GS3DStuff::update; its two vector operations are here. Entries are the Vehicles' shared identities
+// a s_type[metatype] == 3 object is appended, any other gets vt+0x6c Update) is ported (OG-250:
+// RetailGS3DStuff::update, retail_state_machine.cpp); the world session's GameStateHost calls the two
+// vector operations here (OG-254: comment updated). Entries are the Vehicles' shared identities
 // (the GameObjectManager owns them); an entry whose Vehicle died throws at its next use (the
 // original's Vehicle* would dangle).
 class RetailWorldEligibleVehicles final : public RetailWorldVehicles {
   public:
-    void clear();                    // 0x2e085c..0x2e0868: end = begin
+    void clear();                    // 0x2e084e..0x2e085a: `if (begin != end) end = begin` (r6 + r8)
     void append(RetailVehicle &);    // 0x2e0b5c..0x2e0b70: push_back (the s_type == 3 branch)
     std::size_t size() const override;
     // vt+0x6c LevelObject::Update(int) of entry `index` (Vehicle::Update 0x313b01), 0x2e08f0..0x2e08fa.

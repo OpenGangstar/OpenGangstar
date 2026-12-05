@@ -606,11 +606,14 @@ void rows(Rig &rig, RetailWorldCharacterCombat &host) {
             "playerClearHitByCar stops at the unowned Player Character +196 store");
     std::cout << "Player reads: ok\n";
 
-    // Explicit-throw boundary: LevelObject::CastRay.
+    // LevelObject::CastRay 0x3179d5 (OG-271): the K21 owner's LevelObject sight (here strict).
     RetailCombatPoint point{}, normal{};
     RetailCombatObject hit = nullptr;
-    require(contains(rejection([&] { host.castRay(&npc, {0, 0, 0}, {1, 0, 0}, point, normal, hit); }), "0x3179d5"),
-            "castRay throws naming LevelObject::CastRay 0x3179d5");
+    rig.reach.lines.clear();
+    require(!rejection([&] { host.castRay(&npc, {0, 0, 0}, {1, 0, 0}, point, normal, hit); }).empty(),
+            "castRay stops at the strict K21 owner");
+    require(rig.reach.lines == std::vector<std::string>{"K21 RetailWorldAi"},
+            "castRay reaches the K21 owner's sight: " + join(rig.reach.lines));
 
     // The other clusters' rows reach their owners (here strict).
     rig.reach.lines.clear();

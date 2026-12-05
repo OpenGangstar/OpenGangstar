@@ -11,6 +11,11 @@ class RetailJumpController;
 
 using RetailHeightPoint = std::array<float, 3>;
 
+// Original PhysicAttributes::SegmentsIntersect 0x3196fd (the XY segment test the height core and
+// IntersectSegmentWithHeightMap 0x31b9a9 share). Collinearity does not test projected overlap.
+bool retailHeightSegmentsIntersect(const RetailHeightPoint& a, const RetailHeightPoint& b,
+                                   const RetailHeightPoint& c, const RetailHeightPoint& d);
+
 // A native host view, not an ARM scene-node layout. type is the actual runtime
 // node tag; the two original mesh tags are 0x6d656164 and 0x73656164. Other types
 // traverse children without inspecting mesh/bounds. A recognized type needs mesh.
@@ -70,6 +75,9 @@ class RetailHeightTerrain {
   private:
     friend class RetailHeightController;
     friend class RetailRandomPosition;
+    // OG-271: PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29 walks this context's
+    // triangles, lane-7 visitation words and generation (retail_raycast.h).
+    friend class RetailHeightRaycast;
     const CityMesh& mesh;
     const CityNavigation& navigation;
     RetailHeightSceneNode defaultNode;

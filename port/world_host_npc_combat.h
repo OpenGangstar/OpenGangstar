@@ -24,9 +24,9 @@
 //   objectShooted         vt+0x9c: Character::shooted 0x2f6b31 (RetailCharacter::shooted),
 //                         Vehicle::shooted 0x308e81 (retailVehicleShooted, ported here), every other
 //                         LevelObject LevelObject::shooted 0x2f7511 (`bx lr`)
-//   castRay               LevelObject::CastRay 0x3179d5: NO native owner (its b2World::Query /
-//                         TestSegment loop ends in PhysicAttributes::IntersectSegmentWithHeightMap
-//                         0x31da29, unported): throws naming it
+//   castRay               LevelObject::CastRay 0x3179d5 (detailed false): the K21 sight
+//                         (RetailWorldAiSight::castRay; production RetailWorldLevelObjectSight,
+//                         retail_raycast.h, OG-271)
 //   playerObject          PlayerTest::GetPlayer 0x300dc9 +4 (NULL stays NULL: Character::isPlayer
 //                         0x2f1999 compares without a dereference)
 //   playerVehicle         GetPlayer()->getVehicle() (vt+0xbc: PlayerTest::getVehicle 0x301231) as

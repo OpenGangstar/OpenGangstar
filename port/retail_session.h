@@ -249,6 +249,19 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // WantedLevelManager::_processWantedLevel 0x342e05 on the session's manager and the boundary's
     // wanted world (OG-209: RetailWorldAiOwners::processWantedLevel).
     void processWantedLevel();
+    // OG-254: GS3DStuff::update 0x2e0a62..0x2e0a76: WantedLevelManager::getInstance 0x2dba05 (the first
+    // call runs the ctor, as wantedInstance), then vt+0xc WantedLevelManager::update(double) 0x342fc9
+    // (RetailWantedLevelManager::update) with __aeabi_ui2d(elapsed), over the boundary's wanted world
+    // (the K32 RetailWorldWantedHost after OG-240).
+    void updateWantedLevel(double elapsedMs);
+    // OG-254: ScriptManager::getInstance 0x33d360 ()->update(elapsed) 0x33f511 (GS3DStuff::update 0x2e0a40 /
+    // 0x2e0a46) on the session's ScriptManager: RetailScriptManager::update over its Script VM (+0 / +8,
+    // loaded by step 11's loadScript) and `world`, the ScriptManager::update callees outside the VM (the
+    // world session's K29 RetailWorldScriptManagerHost). Throws before loadScript (no Script table: the
+    // world load always runs it before GS3DStuff::update).
+    void updateScripts(RetailScriptManagerHost &world, std::int32_t elapsed);
+    // ScriptManager::update's own state (pause flag, vehicle-name timer, achievement timer, s_failure).
+    const RetailScriptManager &scriptManagerState() const { return scriptManager; }
     // OG-192: WantedLevelManager::s_bTutoWantedLevel 0x4baa6c, a class static (stored without
     // getInstance), held by the manager state as RetailWantedLevelManager::tutorialShown.
     bool &wantedTutorialShown() { return wantedState.manager().tutorialShown; }
@@ -323,6 +336,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     RetailMissionTextState text;
     std::unique_ptr<RetailMission> missionObject; // +0x3c
     std::unique_ptr<RetailScriptExecution> scriptExecution; // +0 scripts / +4 count / +8 loaded
+    // OG-254: ScriptManager::update 0x33f511's paused flag, timers and ScriptManager::s_failure.
+    RetailScriptManager scriptManager;
     RetailLevelObjectHighlights highlightTables;
     // GS3DStuff statics.
     RetailPerformanceProfileState performance; // s_perfConfig (.bss 0), s_phonePerformanceProfile

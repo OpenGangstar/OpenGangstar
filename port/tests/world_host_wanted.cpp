@@ -95,10 +95,12 @@ struct Session final : RetailWorldWantedSession {
     RetailEventManager manager;
     ManagerReceiver receiver;
     bool cinematicState = false;
+    bool tutorials = true; // ScriptManager +0x4e (the K29 owner's byte; ctor 0x33cfc6 stores 1)
     int32_t contextWord = 0;
     RetailEventManager &events() override { return manager; }
     RetailEventReceiver &wantedReceiver() override { return receiver; }
     bool inCinematic() override { return cinematicState; }
+    bool scriptTutorialsArmed() override { return tutorials; }
     std::int32_t playerContext() override { return contextWord; }
 };
 
@@ -313,6 +315,10 @@ void meterResetSequence(RetailWorldHud &hud, RetailAchievementState &achievement
     host.meterSetTimer(1);
     require(hud.hud().wanted.wantedLevel == 5 && hud.hud().wanted.timer == 1, "WantedMeter +76 / +80 stores");
     require(host.scriptTutorialsArmed(), "ScriptManager +78 is 1");
+    // OG-254: the byte is the K29 owner's (Preferences::LoadAndApply block 3 stores 0 at 0x343c5c).
+    session.tutorials = false;
+    require(!host.scriptTutorialsArmed(), "ScriptManager +78 is read from the session's owner");
+    session.tutorials = true;
     session.contextWord = 1;
     require(host.playerContextWord() == 1, "PlayerTest +428 is the session's context");
     bool threw = false;

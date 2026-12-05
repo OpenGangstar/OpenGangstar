@@ -161,12 +161,13 @@ void RetailWorldCharacterCombat::objectShooted(RetailCombatObject object, std::i
     // Every other LevelObject vtable keeps LevelObject::shooted 0x2f7511: `bx lr`.
 }
 
-bool RetailWorldCharacterCombat::castRay(RetailCombatObject self, const RetailCombatPoint &, const RetailCombatPoint &,
-                                         RetailCombatPoint &, RetailCombatPoint &, RetailCombatObject &) {
-    requireObject(self, "LevelObject::CastRay 0x3179d5");
-    refuse("LevelObject::CastRay 0x3179d5 has no native owner: its b2World::Query 0x3ff97d / shape TestSegment "
-           "loop over the PhysicsBodyData owners ends in PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29, "
-           "which is unported.");
+bool RetailWorldCharacterCombat::castRay(RetailCombatObject self, const RetailCombatPoint &source,
+                                         const RetailCombatPoint &ray, RetailCombatPoint &point,
+                                         RetailCombatPoint &normal, RetailCombatObject &hit) {
+    // LevelObject::CastRay(source, ray, point, normal, hit, false) 0x3179d5 (OG-271): the K21 owner's
+    // LevelObject sight (RetailWorldLevelObjectSight, retail_raycast.h).
+    auto &caster = requireObject(self, "LevelObject::CastRay 0x3179d5");
+    return o.ai().owners().dependencies.sight.castRay(caster, source, ray, point, normal, hit, false);
 }
 
 // ---------------------------------------------------------------- the Player

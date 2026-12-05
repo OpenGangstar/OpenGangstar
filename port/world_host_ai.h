@@ -37,6 +37,7 @@
 
 #include "retail_ai.h"
 #include "retail_object_views.h"
+#include "retail_raycast.h"
 #include "world_host_spawn.h"
 
 #include <cstdint>
@@ -52,6 +53,7 @@ class RetailEventManager;
 class RetailGameObjectManager;
 class RetailHeightController;
 class RetailHeightTerrain;
+class RetailLockInstance;
 class RetailPlayerObject;
 class RetailPlayerObjectHost;
 class RetailRandom48;
@@ -90,13 +92,57 @@ class RetailWorldAiVehicleAttributes {
 };
 
 // LevelObject::canSeeLevelObject 0x317381 (LevelObject.cpp; K10's RetailVehicleHost::
-// canSeeLevelObject is the same original). Its b2World::Query / TestSegment loop reads the
-// PhysicsBodyData owners as LevelObjects and ends in PhysicAttributes::
-// IntersectSegmentWithHeightMap 0x31da29 (-> 0x31b9a9, 0x12c0 bytes), which has no native owner.
+// canSeeLevelObject is the same original). OG-271: its production owner is RetailWorldLevelObjectSight
+// below (retail_raycast.h: the b2World::Query / TestSegment loop over the PhysicsBodyData owners and
+// PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29 -> 0x31b9a9).
+// castRay is LevelObject::CastRay 0x3179d5 (K18's RetailCharacterCombatHost::castRay reaches it
+// through this owner): only the production owner answers it; a sight that is not the world's Box2D /
+// height-map owner refuses it, naming the original.
 class RetailWorldAiSight {
   public:
     virtual ~RetailWorldAiSight() = default;
     virtual bool canSeeLevelObject(RetailLevelObject &self, RetailLevelObject &other, RetailAiPoint &point) = 0;
+    virtual bool castRay(RetailLevelObject &self, const RetailAiPoint &start, const RetailAiPoint &direction,
+                         RetailAiPoint &point, RetailAiPoint &normal, RetailLevelObject *&object, bool detailed);
+};
+
+// OG-271: the owners LevelObject::canSeeLevelObject 0x317381 / CastRay 0x3179d5 read, resolved at each
+// read (a world owner exists only once its load step has run).
+struct RetailWorldSightOwners {
+    std::function<b2World &()> world;                  // PhysicAttributes::s_world (InitWorld)
+    std::function<RetailLevelObjectTables &()> tables; // LevelObject::s_type
+    std::function<RetailPlayerObject *()> player;      // PlayerTest::GetPlayer 0x300dc9 (NULL before step 9)
+    std::function<RetailLockInstance &()> lock;        // Lock::getInstance 0x2fd1cd (+4 target)
+    // A PhysicsBodyData owner as its LevelObject (K23: RetailWorldContactHost::object).
+    std::function<RetailLevelObject &(RetailPhysicsOwnerState &)> ownerObject;
+    RetailSpawnSeatVehicles &seats;                    // K20: the Vehicle behind PlayerTest::getVehicle's seat
+    RetailWorldAiVehicleAttributes &vehicleAttributes; // K45: the height controller behind a Vehicle's +24
+};
+
+// The production RetailWorldAiSight. A LevelObject's +24 PhysicAttributes is a Character's
+// RetailCharacterPhysics height controller or a Vehicle's K45 controller (any other object's is
+// refused); its PhysicsBodyData owner identity is the Character's actor owner state, the Vehicle's
+// Box2DUserInfo owner or the Rocket's body owner (any other object has no body: no owner names it).
+class RetailWorldLevelObjectSight final : public RetailWorldAiSight, private RetailRaycastHost {
+  public:
+    explicit RetailWorldLevelObjectSight(const RetailWorldSightOwners &);
+    bool canSeeLevelObject(RetailLevelObject &self, RetailLevelObject &other, RetailAiPoint &point) override;
+    bool castRay(RetailLevelObject &self, const RetailAiPoint &start, const RetailAiPoint &direction,
+                 RetailAiPoint &point, RetailAiPoint &normal, RetailLevelObject *&object, bool detailed) override;
+
+  private:
+    b2World &world() override;
+    RetailHeightPoint position(RetailRayObject) override;
+    std::int32_t category(RetailRayObject) override;
+    RetailHeightController &physicAttributes(RetailRayObject) override;
+    const RetailPhysicsOwnerState *ownerIdentity(RetailRayObject) override;
+    RetailRayObject ownerObject(const RetailPhysicsOwnerState &) override;
+    RetailRayObject vehicleDriver(RetailRayObject) override;
+    RetailRayObject player() override;
+    RetailRayObject playerVehicle() override;
+    RetailRayObject lockTarget() override;
+
+    RetailWorldSightOwners o;
 };
 
 // K12 (SoundManager): NPC::triggerCombatSFX's `+140 = true; playEx(id, 0, false, 1.0f, 0, true,

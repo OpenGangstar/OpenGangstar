@@ -3,6 +3,8 @@
 #include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
+#include "retail_player_object.h"
+#include "world_host_gs3d.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -17,12 +19,6 @@ struct RetailNpc::PathHost final : RetailNpcPathHost {
     void goToLocation(const RetailNpcPathPoint &p) override { npc.goToLocation(p); }
     void goToIdle() override { npc.goToIdle(); }
 };
-
-namespace {
-[[noreturn]] void unported(const char *what) {
-    throw std::logic_error(std::string(what) + " is not ported (OG-112 boundary).");
-}
-} // namespace
 
 RetailNpc::RetailNpc(RetailNpcWorld &world)
     : RetailCharacter(world.character), npcOwners(world), pathHost(std::make_unique<PathHost>(*this)) {
@@ -269,8 +265,136 @@ void RetailNpc::dropSceneNode() {
     rightHand = nullptr;
     leftHand = nullptr;
 }
-void RetailNpc::onDespawn() { unported("NPC::OnDespawn0x2fee69"); }
-void RetailNpc::disable() { unported("NPC::disable0x2fec29"); }
+// ---- OG-272: NPC::OnDespawn 0x2fee69 / NPC::disable 0x2fec29 (bodies below, world_host_gs3d.h).
+namespace {
+// The callees over one NPC: its own words (through the NPC's public operations and the +332 / +336
+// path words its member functions hand over) and its owners (RetailNpcHost, the Character host's
+// EventManager / GetPlayer, the GameObjectManager lists and LevelObject::s_type).
+struct NpcDespawnCallees final : RetailNpcDespawnCallees {
+    RetailNpc &npc;
+    RetailNpcHost &host;
+    RetailCharacterHost &characters;
+    RetailLevelObjectWorld &level;
+    RetailNpcPathState &path;
+    NpcDespawnCallees(RetailNpc &n, RetailNpcHost &h, RetailCharacterHost &c, RetailLevelObjectWorld &l,
+                      RetailNpcPathState &p)
+        : npc(n), host(h), characters(c), level(l), path(p) {}
+
+    static RetailLevelObject &object(RetailGs3dObject o) {
+        auto *value = dynamic_cast<RetailLevelObject *>(o);
+        if (!value)
+            throw std::logic_error("NPC::OnDespawn / NPC::disable: a GameObjectManager list-0 entry that is not a "
+                                   "LevelObject.");
+        return *value;
+    }
+    static RetailCharacter &character(RetailGs3dObject o) {
+        auto *value = dynamic_cast<RetailCharacter *>(o);
+        if (!value)
+            throw std::logic_error("NPC::OnDespawn / NPC::disable: an s_type 5 object that is not a Character "
+                                   "(+260 read, vt+0xdc SetTarget).");
+        return *value;
+    }
+    RetailCharacter &player() {
+        auto *value = characters.player();
+        if (!value)
+            throw std::logic_error("NPC::OnDespawn 0x2feef0 / NPC::disable 0x2fecbe: PlayerTest::GetPlayer() is NULL "
+                                   "(the original dereferences +264).");
+        return *value;
+    }
+
+    bool isEnabled() override { return npc.enabled(); } // LevelObject::isEnabled 0x31683d
+    bool hasWeapon() override { return npc.RetailNpc::getWeapon() != nullptr; }
+    void removeAndDestroyWeapon() override { host.removeAndDestroy(*npc.RetailNpc::getWeapon()); }
+    void clearWeapon() override { npc.setWeaponObject(nullptr); }
+    std::uint32_t &flags356() override { return npc.flags356Word(); }
+    void raiseNpcEvent(std::int32_t state) override { characters.raiseNpcEvent(state, npc); }
+    void tagForKill(bool value) override { npc.tagForKill(value); }
+    void taggedKilled() override { host.taggedKilled(); }
+    void removeAI() override { host.removeAI(npc); }
+    void clearPathToFollow() override { npc.setPathToFollow(nullptr); }
+    void clearActivePath() override {
+        path.activePath = nullptr; // +332
+        path.activeWaypoint = 0;   // +336
+    }
+    void characterOnDespawn() override { npc.RetailCharacter::onDespawn(); }
+    void characterDisable() override { npc.RetailCharacter::disable(); }
+    RetailGs3dObject firstObject() override { return level.gom.first(0); }
+    RetailGs3dObject nextObject(RetailGs3dObject o) override { return o->next(); }
+    std::int32_t category(RetailGs3dObject o) override { return level.tables.category[object(o).cachedMetatype()]; }
+    bool targetsSelf(RetailGs3dObject o) override { return character(o).target().refersTo(npc); }
+    void clearTarget(RetailGs3dObject o) override { character(o).setTarget(nullptr); } // vt+0xdc
+    bool getPlayer() override { return characters.player() != nullptr; }
+    bool playerTargetsSelf() override { return player().target().refersTo(npc); }
+    // PlayerTest's Character vtable slot 0xdc is Character::SetTarget 0x2f147d (the raw +260 store).
+    void playerClearTargetRaw() override { player().RetailCharacter::setTarget(nullptr); }
+    void playerSetTargetNull() override {
+        auto *value = dynamic_cast<RetailPlayerObject *>(&player());
+        if (!value)
+            throw std::logic_error("PlayerTest::_SetTarget 0x301261: the Player is not a RetailPlayerObject.");
+        value->setPlayerTarget(nullptr, true);
+    }
+};
+
+// 0x2feeb4..0x2feee6 / 0x2fec82..0x2fecb4: every list-0 object of s_type 5 whose Character +260 is
+// this NPC gets vt+0xdc SetTarget(NULL) (the +0xc next link is read after the call); then
+// PlayerTest::GetPlayer() +264 == this: (player + 4) vt+0xdc SetTarget(NULL), then
+// PlayerTest::_SetTarget(NULL, true).
+void clearTargetsOfSelf(RetailNpcDespawnCallees &c) {
+    for (auto *object = c.firstObject(); object; object = c.nextObject(object))
+        if (c.category(object) == 5 && c.targetsSelf(object))
+            c.clearTarget(object);
+    if (!c.getPlayer())
+        throw std::logic_error("NPC::OnDespawn 0x2feef0 / NPC::disable 0x2fecbe: PlayerTest::GetPlayer() is NULL "
+                               "(the original dereferences +264).");
+    if (c.playerTargetsSelf()) {
+        c.playerClearTargetRaw();
+        c.playerSetTargetNull();
+    }
+}
+} // namespace
+
+// NPC::OnDespawn 0x2fee69.
+void retailNpcOnDespawn(RetailNpcDespawnCallees &c) {
+    if (c.hasWeapon())              // 0x2fee74 +308
+        c.removeAndDestroyWeapon(); // 0x2fee90 s_gom vt+0xc
+    c.clearWeapon();                // 0x2fee94 / 0x2fef0a
+    if (c.flags356() & 0x200u) {    // 0x2fee98
+        c.raiseNpcEvent(19);        // 0x2fef2c EvNPC {16, 19, this}
+        c.flags356() &= ~0x200u;    // 0x2fef3c (re-read)
+    }
+    c.characterOnDespawn(); // 0x2fee9e
+    clearTargetsOfSelf(c);
+}
+
+// NPC::disable 0x2fec29.
+void retailNpcDisable(RetailNpcDespawnCallees &c) {
+    if (!c.isEnabled()) // 0x2fec32
+        return;
+    std::uint32_t flags = c.flags356(); // 0x2fec3e
+    if (flags & 0x200u) {
+        c.raiseNpcEvent(19); // 0x2fecf6 EvNPC {16, 19, this}
+        flags = c.flags356() & ~0x200u;
+        c.flags356() = flags; // 0x2fed08
+    }
+    if (flags & 0x100000u) { // 0x2fec44 / 0x2fed0a
+        c.tagForKill(false); // 0x2fecce
+        c.taggedKilled();    // 0x2fecd6
+    }
+    c.removeAI();          // 0x2fec50
+    c.clearPathToFollow(); // 0x2fec58
+    c.clearActivePath();   // 0x2fec62 / 0x2fec68
+    c.characterDisable();  // 0x2fec6c
+    clearTargetsOfSelf(c);
+}
+
+void RetailNpc::onDespawn() {
+    NpcDespawnCallees callees(*this, npcOwners.host, characterWorld().host, world(), path);
+    retailNpcOnDespawn(callees);
+}
+void RetailNpc::disable() {
+    NpcDespawnCallees callees(*this, npcOwners.host, characterWorld().host, world(), path);
+    retailNpcDisable(callees);
+}
 
 void RetailNpc::setWeapon(std::int32_t type) {
     weaponType = type;
