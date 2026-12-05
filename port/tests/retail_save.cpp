@@ -83,6 +83,71 @@ void verifyRestore()
     throw std::runtime_error("Invalid save context was accepted.");
 }
 
+// OG-315: SaveGame::LoadAndApply over a ScriptManager (findScript 0x33d021 bounded by +8, the
+// resetGame(true, -1) reset) and the production checkpoint handoffs.
+void verifyScriptManagerRestore()
+{
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    // A ScriptManager of 106 scripts (allscripts.gmap): 105 is the last; 106 and 200 are NULL.
+    RetailSavedStateTarget target(0, 106);
+    require(applyRetailSaveBlocks({{1, int32_t{5}}, {2, SaveWeapon{3, 8, 2, 0, 0}}, {0, int32_t{59}},
+                                   {0, int32_t{106}}, {15, SavePair{105, 1}}, {15, SavePair{200, -1}},
+                                   {0, int32_t{105}}}, target),
+            "LoadAndApply over a ScriptManager failed.");
+    const auto& running = target.state.completedScripts;
+    require(target.resets == 1, "LoadAndApply did not call ScriptManager::resetGame once.");
+    require(running.size() == 2 && running[0].script == 59 && running[0].context == -1 &&
+                running[1].script == 105 && running[1].context == -1,
+            "findScript did not bound the restored scripts by the ScriptManager count, or a restarted "
+            "script did not keep one entry with its last context.");
+    require(target.state.cash == 5 && !target.state.weapons.at({0, 3}).locked, "LoadAndApply lost the player fields.");
+    target.lockAllWeapons();
+    require(target.state.weapons.at({0, 3}).locked, "lockAllWeapons did not lock the held weapons.");
+    target.resetGame();
+    require(target.resets == 2 && running.empty() && !target.state.cash && target.state.weapons.empty(),
+            "resetGame did not return the saved fields and the script table to the reset state.");
+    bool negative = false;
+    try {
+        RetailSavedStateTarget before(0, 106);
+        applyRetailSaveBlocks({{0, int32_t{-1}}}, before);
+    } catch (const RetailSaveError& error) {
+        negative = std::string(error.what()).find("ScriptManager::findScript 0x0033d021") != std::string::npos;
+    }
+    require(negative, "A negative script ID did not stop at ScriptManager::findScript.");
+    // The codec alone (no ScriptManager) keeps every saved script.
+    require(restoreRetailSavedState({{0, int32_t{200}}}, 0).completedScripts.size() == 1,
+            "The save codec dropped a saved script without a ScriptManager.");
+    require(restoreRetailSavedState({{0, int32_t{200}}}, 0, 106).completedScripts.empty(),
+            "A script past the ScriptManager table was restored.");
+
+    // The production handoffs, and an explicit stop for every other running set.
+    using Running = std::vector<SaveScriptCompletion>;
+    for (const int32_t script : {18, 19, 20, 25, 26, 27, 28, 29, 30, 31, 32})
+        require(windowsCheckpointHandoff(Running{{script, -1}}) == script, "A staged checkpoint lost its handoff.");
+    require(windowsCheckpointHandoff(Running{{36, -1}, {43, -1}}) == 36 &&
+                windowsCheckpointHandoff(Running{{37, -1}, {43, -1}}) == 37,
+            "The paired script 36 / 37 checkpoints lost their handoff.");
+    for (const auto& unstaged : {Running{}, Running{{36, -1}}, Running{{37, -1}}, Running{{43, -1}},
+                                 Running{{38, -1}}, Running{{59, -1}}, Running{{62, -1}}, Running{{18, 0}},
+                                 Running{{43, -1}, {37, -1}}, Running{{37, -1}, {43, 0}},
+                                 Running{{18, -1}, {43, -1}}, Running{{37, -1}, {43, -1}, {59, -1}}})
+        require(!windowsCheckpointHandoff(unstaged), "An unstaged running set got a production handoff.");
+    RetailSavedState later;
+    later.completedScripts = {{59, -1}};
+    bool stopped = false;
+    try {
+        requireWindowsCheckpointHandoff(later);
+    } catch (const RetailSaveError& error) {
+        const std::string what = error.what();
+        stopped = what.find("ScriptManager::update 0x0033f511") != std::string::npos &&
+                  what.find("SaveGame::LoadAndApply 0x0034425d") != std::string::npos &&
+                  what.find("[59]") != std::string::npos;
+    }
+    require(stopped, "A script 59 checkpoint did not stop explicitly at ScriptManager::update.");
+}
+
 void verifyAchievementState()
 {
     RetailAchievements catalog;
@@ -431,6 +496,17 @@ void verifySaveDirectory()
         read() != encodeRetailSave(sampled))
         throw std::runtime_error("Script 36 did not preserve the next and parallel mission unlocks.");
 
+    // OG-315: a checkpoint past script 37 is read (Continue is offered) with its running scripts
+    // as LoadAndApply restores them over the ScriptManager; the stop is Continue's handoff.
+    checkpoint.completedScripts = {{59, -1}};
+    writeWindowsOpeningCheckpoint(files, checkpoint);
+    const auto postScript58 = readWindowsOpeningCheckpoint(files, 106);
+    const auto shortTable = readWindowsOpeningCheckpoint(files, 59);
+    if (!postScript58 || postScript58->completedScripts.size() != 1 ||
+        postScript58->completedScripts.front().script != 59 || postScript58->cash != checkpoint.cash ||
+        !shortTable || !shortTable->completedScripts.empty() || windowsCheckpointHandoff(postScript58->completedScripts))
+        throw std::runtime_error("A script 59 checkpoint was not restored over the ScriptManager table.");
+
     if (files.openSavedFile("../retail/Gangstar2.sav") || files.openSavefile("../retail/Gangstar2.sav"))
         throw std::runtime_error("A save filename escaped the save directory.");
     bool overlapRejected = false;
@@ -464,6 +540,7 @@ try {
     }
     verifyCodec();
     verifyRestore();
+    verifyScriptManagerRestore();
     verifyAchievementState();
     verifySaveDirectory();
     if (argc >= 2) verifyFile(argv[1], argc == 3 ? argv[2] : L"");

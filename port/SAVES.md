@@ -137,6 +137,24 @@ before an armor pair so that LoadAndApply puts the armor in the right
 context. `OpenGangstar.sav` is a Windows file, so it does not have to match
 SampleAndSave's fixed layout. It uses the same block writer.
 
+OG-315: Continue reads `OpenGangstar.sav` as `ScriptManager::loadGame(false)`
+0x33ef25 would: `restoreRetailSavedState(blocks, 0, scriptCount)` runs the
+LoadAndApply dispatch over a ScriptManager of the loaded `allscripts.gmap`
+count. `RetailSavedStateTarget::resetGame` (`resetGame(true, -1)` 0x33ed95)
+returns the model to its reset state, with every script locked;
+`findScript` is `ScriptManager::findScript` 0x33d021 (NULL from +8 on, a
+negative id throws); `completeScript` (`Script::setState(2, context)`)
+leaves the restored running set. Without a count the target is the save
+codec alone and records every block 0 / 15 script. `readWindowsOpeningCheckpoint`
+validates only the player fields, so Continue is offered for every
+well-formed checkpoint. `windowsCheckpointHandoff` maps the running set to
+the production handoff (18, 19, 20, 25..33, 36 + 43, 37 + 43). Any other
+set (for example script 59 or 62) makes Continue stop with
+`requireWindowsCheckpointHandoff`'s `unbound host: ScriptManager::update
+0x0033f511 / Script::execute 0x0033cf55` error, which names the scripts,
+before the world loads. It never falls back to the opening checkpoint. The
+scripts themselves need the world session's ScriptManager (OG-183).
+
 ## Mission binding
 
 `RetailMissionHost::sampleAndSave()` (Mission::start 0x3363d1,

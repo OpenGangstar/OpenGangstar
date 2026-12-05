@@ -93,6 +93,12 @@ class RetailAttackableTargetWorld {
     virtual bool isVisibleOnScreen(RetailCombatObject) = 0;       // LevelObject::isVisibleOnScreen 0x31696d
 };
 
+// NPC::isHostileTo(LevelObject*) 0x2fe0e9 of the category-5 `npc` toward `other` (OG-181
+// retailNpcIsHostileTo over the world's reads: NPC +356 flags, Character +260 target, +424 faction;
+// `other`'s s_type, and its +424 faction when it is category 5). Shared by
+// getDistanceFromAttackableTarget (here) and the OG-276 PlayerTest attack code
+// (world_host_player_attack.cpp: getAttackableTarget 0x3033a2, 0x310a18 / 0x310d28).
+bool retailWorldNpcIsHostileTo(RetailAttackableTargetWorld &, RetailCombatObject npc, RetailCombatObject other);
 // GameObjectManager::getDistanceFromAttackableTarget(Character*, int range, LevelObject*, bool) 0x315f39:
 //   target == character, or (s_type != 8 and !(+4 & 4)), or isDead          -> -1
 //   npc = s_type[target] == 5 ? target : NULL

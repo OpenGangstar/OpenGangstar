@@ -53,8 +53,11 @@ std::int32_t requireFaction(RetailAttackableTargetWorld &world, RetailCombatObje
     return *faction;
 }
 
+} // namespace
+
+// ================================================================== ported callees
 // NPC::isHostileTo 0x2fe0e9 of `npc` (a category-5 object) toward `other` (OG-181 retailNpcIsHostileTo).
-bool hostile(RetailAttackableTargetWorld &world, RetailCombatObject npc, RetailCombatObject other) {
+bool retailWorldNpcIsHostileTo(RetailAttackableTargetWorld &world, RetailCombatObject npc, RetailCombatObject other) {
     const RetailNpcHostility self{world.flags356(npc), world.target260(npc), world.faction(npc)};
     RetailNpcHostilityTarget target{other, 0, std::nullopt};
     if (other) {
@@ -65,9 +68,6 @@ bool hostile(RetailAttackableTargetWorld &world, RetailCombatObject npc, RetailC
     return retailNpcIsHostileTo(self, target, world.player(), world.factions());
 }
 
-} // namespace
-
-// ================================================================== ported callees
 std::int32_t retailGetDistanceFromAttackableTarget(RetailAttackableTargetWorld &world, RetailCombatObject character,
                                                    std::int32_t range, RetailCombatObject target, bool flag) {
     if (target == character) // 0x315f54
@@ -84,7 +84,7 @@ std::int32_t retailGetDistanceFromAttackableTarget(RetailAttackableTargetWorld &
     bool distance = false;
     if (player) {
         // 0x315f98..0x315fb0, 0x3160bc: a non-hostile NPC whose faction is not an enemy is skipped.
-        if (flag && npc && !hostile(world, npc, character) &&
+        if (flag && npc && !retailWorldNpcIsHostileTo(world, npc, character) &&
             !world.factions().isFactionEnemy(requireFaction(world, npc, "GameObjectManager 0x3160c2")))
             return -1;
         if (!world.isVisibleOnScreen(target)) // 0x315fb4
@@ -96,7 +96,7 @@ std::int32_t retailGetDistanceFromAttackableTarget(RetailAttackableTargetWorld &
                    !world.factions().isFactionFriendly(requireFaction(world, character, "GameObjectManager 0x316096"));
     } else {
         bool healthTest = false;
-        if (hostile(world, npc, character)) { // 0x316056
+        if (retailWorldNpcIsHostileTo(world, npc, character)) { // 0x316056
             healthTest = requireFaction(world, character, "GameObjectManager 0x3160ac") == 2; // 0x3160a8
             distance = !healthTest;
         } else {

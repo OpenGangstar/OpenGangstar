@@ -244,6 +244,12 @@ class RetailPlayerObject : public RetailCharacter {
     void onTargetCancelled();                          // 0x301569
     bool isFacingTarget();                             // 0x3025cd
     std::int32_t getAmbientSound() const;              // 0x300e0d
+    // PlayerTest::clearPhotoTargets 0x301061: the +0x1e4 irr::core::array's clear() (operator delete
+    // of the data; data / allocated / used = 0; is_sorted +0x1f1 = 1). Called on the Player by
+    // Respawn 0x304b9c, Mission::end 0x3369e2, Mission::fail 0x335dd4 (the K30 RetailWorldMissionHost
+    // row), MissionConditionPhotographQuickly::evaluate 0x337486 and COnFootControlHandler::
+    // onKeyboardEvent 0x32eada.
+    void clearPhotoTargets();
     void setClosestShop(RetailPlayerShop *);           // 0x301091
     // PlayerTest::_SetTarget 0x301261 (OG-170): setRetailPlayerTarget over the common Character
     // target (+264), flags240, the lock bytes lockRequested +353 / targetLocked +354 /

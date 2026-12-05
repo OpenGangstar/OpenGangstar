@@ -208,7 +208,7 @@ struct Session final : RetailWorldMissionSession {
     bool blockingCommandsSkipped() override { return vm.areBlockingCommandsSkipped(); }
     void resetWantedLevel() override { ++resets; }
     RetailPlayerWeaponState &playerWeaponWords() override { return words; }
-    std::vector<RetailLevelObject *> &playerPhotoTargets() override { return photos; }
+    void clearPlayerPhotoTargets() override { photos.clear(); } // PlayerTest +0x1e4 clear
     std::int32_t playerAmbientSound() override { return originalAmbientSound(context); }
     std::array<float, 3> playerPosition() override { return position; }
     // OG-321: the StayWithin Player reads (no StayWithin is registered here).

@@ -201,10 +201,11 @@ void writeRetailBlock(SaveBytes& bytes, int32_t id, const SaveValue& value)
     }, value);
 }
 
-RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext)
+RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext,
+                                         std::optional<int32_t> scriptCount)
 {
     // SaveGame::LoadAndApply's dispatch into the reset-then-restore state model.
-    RetailSavedStateTarget target(resetContext);
+    RetailSavedStateTarget target(resetContext, scriptCount);
     applyRetailSaveBlocks(blocks, target);
     return std::move(target.state);
 }
@@ -413,39 +414,62 @@ void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const Retail
                           encodeRetailSave(sampleRetailSave(state, windowsOpeningCheckpointVersion, 0)));
 }
 
-std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files)
+std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files,
+                                                             std::optional<int32_t> scriptCount)
 {
     const std::unique_ptr<IFileStream> file(files.openSavedFile(windowsCheckpointFilename));
     if (!file) return std::nullopt;
     const auto blocks = readRetailSave(*file);
-    auto state = restoreRetailSavedState(blocks, 0);
-    const auto& unlocks = state.completedScripts;
-    const bool pairedUnlock = unlocks.size() == 2 &&
-        (unlocks[0].script == windowsPostScript33CheckpointScript ||
-         unlocks[0].script == windowsPostScript36CheckpointScript) && unlocks[0].context == -1 &&
-        unlocks[1].script == windowsPostScript33ParallelScript && unlocks[1].context == -1;
+    auto state = restoreRetailSavedState(blocks, 0, scriptCount);
     if (blocks.empty() || blocks.front().id != -1 ||
         std::get<int32_t>(blocks.front().value) != windowsOpeningCheckpointVersion ||
         state.context != 0 || !state.position || !state.cash || *state.cash < 0 ||
         !state.armor[0] || *state.armor[0] < 0 || *state.armor[0] > 200 ||
         !std::all_of(state.position->begin(), state.position->end(), [](float value) {
             return std::isfinite(value);
-        }) || (!pairedUnlock && (unlocks.size() != 1 ||
-        (unlocks.front().script != windowsOpeningCheckpointScript &&
-         state.completedScripts.front().script != windowsPostLcCheckpointScript &&
-         state.completedScripts.front().script != windowsPostLocoCheckpointScript &&
-         state.completedScripts.front().script != windowsPostCooperCheckpointScript &&
-         state.completedScripts.front().script != windowsPostBrawlCheckpointScript &&
-         state.completedScripts.front().script != windowsPostBasketballCheckpointScript &&
-         state.completedScripts.front().script != windowsPostDeliveryCheckpointScript &&
-         state.completedScripts.front().script != windowsPostCooperDeliveryCheckpointScript &&
-         state.completedScripts.front().script != windowsPostVanCheckpointScript &&
-         state.completedScripts.front().script != windowsPostScript19CheckpointScript &&
-         state.completedScripts.front().script != windowsPostScript20CheckpointScript &&
-         state.completedScripts.front().script != windowsPostScript32CheckpointScript) ||
-        unlocks.front().context != -1)))
+        }))
         throw std::runtime_error("Unsupported Windows opening checkpoint.");
     return state;
+}
+
+std::optional<int32_t> windowsCheckpointHandoff(const std::vector<SaveScriptCompletion>& running)
+{
+    // saveOpeningCheckpoint (vulkan.cpp) writes the next mission script, and at scripts 33 / 36 the
+    // still-running Script 43 after it, each as block 0 (context -1).
+    if (std::any_of(running.begin(), running.end(), [](const auto& script) { return script.context != -1; }))
+        return std::nullopt;
+    if (running.size() == 2) {
+        if (running[1].script != windowsPostScript33ParallelScript) return std::nullopt;
+        const auto script = running[0].script;
+        if (script == windowsPostScript33CheckpointScript || script == windowsPostScript36CheckpointScript)
+            return script;
+        return std::nullopt;
+    }
+    if (running.size() != 1) return std::nullopt;
+    static constexpr std::array<int32_t, 12> single{
+        windowsOpeningCheckpointScript, windowsPostLcCheckpointScript, windowsPostLocoCheckpointScript,
+        windowsPostCooperCheckpointScript, windowsPostBrawlCheckpointScript,
+        windowsPostBasketballCheckpointScript, windowsPostDeliveryCheckpointScript,
+        windowsPostCooperDeliveryCheckpointScript, windowsPostVanCheckpointScript,
+        windowsPostScript19CheckpointScript, windowsPostScript20CheckpointScript,
+        windowsPostScript32CheckpointScript};
+    const auto script = running.front().script;
+    if (std::find(single.begin(), single.end(), script) == single.end()) return std::nullopt;
+    return script;
+}
+
+int32_t requireWindowsCheckpointHandoff(const RetailSavedState& state)
+{
+    if (const auto handoff = windowsCheckpointHandoff(state.completedScripts)) return *handoff;
+    std::string scripts;
+    for (const auto& script : state.completedScripts)
+        scripts += (scripts.empty() ? "" : ", ") + std::to_string(script.script) +
+                   (script.context == -1 ? "" : " (context " + std::to_string(script.context) + ")");
+    throw RetailSaveError("unbound host: ScriptManager::update 0x0033f511 / Script::execute 0x0033cf55: "
+                          "SaveGame::LoadAndApply 0x0034425d restored running script(s) [" + scripts +
+                          "], which no production Script VM site runs (production stages only the Windows "
+                          "checkpoint handoffs 18, 19, 20, 25..33, 36 + 43 and 37 + 43; the ScriptManager "
+                          "that runs every script is the world session's, which production does not compose)");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -759,9 +783,43 @@ bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& t
     return retailLoadAndApply(file, target);
 }
 
-RetailSavedStateTarget::RetailSavedStateTarget(int32_t resetContext) : context(resetContext)
+RetailSavedStateTarget::RetailSavedStateTarget(int32_t resetContext, std::optional<int32_t> scriptCount)
+    : resetContext(resetContext), context(resetContext), scriptCount(scriptCount)
 {
     if (resetContext < 0 || resetContext > 1) throw std::runtime_error("Invalid save player context.");
+    if (scriptCount && *scriptCount < 0) throw std::runtime_error("Invalid ScriptManager script count.");
+}
+
+void RetailSavedStateTarget::resetGame()
+{
+    ++resets;
+    state = RetailSavedState{};
+    context = resetContext;
+}
+
+void RetailSavedStateTarget::lockAllWeapons()
+{
+    for (auto& [key, weapon] : state.weapons) weapon.locked = 1;
+}
+
+bool RetailSavedStateTarget::findScript(int32_t id)
+{
+    if (!scriptCount) return true;
+    if (*scriptCount <= id) return false; // ble 0x33d030: NULL
+    if (id < 0)
+        throw RetailSaveError("ScriptManager::findScript 0x0033d021: script ID " + std::to_string(id) +
+                              " reads before the script table.");
+    return true;
+}
+
+void RetailSavedStateTarget::completeScript(int32_t id, int32_t scriptContext)
+{
+    auto& running = state.completedScripts;
+    const auto script = std::find_if(running.begin(), running.end(), [&](const auto& entry) {
+        return entry.script == id;
+    });
+    if (script != running.end()) script->context = scriptContext;
+    else running.push_back({id, scriptContext});
 }
 
 void RetailSavedStateTarget::restoreWeapon(int32_t id, int32_t weaponContext, int32_t clip, int32_t clipSize,

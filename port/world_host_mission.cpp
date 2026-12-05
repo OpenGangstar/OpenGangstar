@@ -46,9 +46,9 @@ RetailPlayerWeaponState &RetailWorldMissionSessionBinding::playerWeaponWords()
     return sessionPlayer(session(), "PlayerTest::addCash").weaponState();
 }
 
-std::vector<RetailLevelObject *> &RetailWorldMissionSessionBinding::playerPhotoTargets()
+void RetailWorldMissionSessionBinding::clearPlayerPhotoTargets()
 {
-    return sessionPlayer(session(), "PlayerTest::clearPhotoTargets").photoTargets;
+    sessionPlayer(session(), "PlayerTest::clearPhotoTargets").clearPhotoTargets();
 }
 
 std::int32_t RetailWorldMissionSessionBinding::playerAmbientSound()
@@ -199,9 +199,9 @@ bool RetailWorldMissionHost::screenPressed()
 bool RetailWorldMissionHost::blockingCommandsSkipped() { return o.session.blockingCommandsSkipped(); }
 bool RetailWorldMissionHost::inCinematic() { return o.session.inCinematic(); }
 
-// PlayerTest::clearPhotoTargets 0x301061: the +0x1e4 irr::core::array's clear() (delete data; data,
-// allocated, used = 0; is_sorted +0x1f1 = true), the vector's clear.
-void RetailWorldMissionHost::clearPhotoTargets() { o.session.playerPhotoTargets().clear(); }
+// Mission::end 0x3369e2 / Mission::fail 0x335dd4: GetPlayer()->clearPhotoTargets() (PlayerTest::
+// clearPhotoTargets 0x301061, owned by RetailPlayerObject::clearPhotoTargets).
+void RetailWorldMissionHost::clearPhotoTargets() { o.session.clearPlayerPhotoTargets(); }
 
 // PlayerTest::addCash 0x301389: `if (+0x1a0 && amount <= 0) return;` CHudManager +0xb4
 // Reward::setMessage(amount, duration); +0x1a4 += amount (wrapping).

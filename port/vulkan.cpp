@@ -4881,8 +4881,9 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
     const auto& next = *route.postFight.nextCheckpoint;
-    const auto script = checkpoint.completedScripts.empty() ? windowsOpeningCheckpointScript :
-        checkpoint.completedScripts.front().script;
+    // OG-315: the handoff staging the running scripts SaveGame::LoadAndApply restored; any other set
+    // is an explicit stop (requireWindowsCheckpointHandoff), never the opening checkpoint.
+    const auto script = requireWindowsCheckpointHandoff(checkpoint);
     const bool postScript36 = script == windowsPostScript36CheckpointScript;
     const bool postScript33 = postScript36 || script == windowsPostScript33CheckpointScript;
     const bool postScript32 = postScript33 || script == windowsPostScript32CheckpointScript;
@@ -9647,10 +9648,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const bool continueGame = menu->takeContinueRequest();
             if (openingSmokeTest || continueGame || menu->takeNewGameRequest()) {
                 try {
+                    // GS3DStuff::load step 11's ScriptManager::loadScript, then (Continue) loadGame(false):
+                    // SaveGame::LoadAndApply over that ScriptManager (findScript bounds it at +8).
+                    auto scriptProgram = loadCityScriptProgram(*assets);
                     std::optional<RetailSavedState> checkpoint;
                     if (continueGame) {
-                        checkpoint = readWindowsOpeningCheckpoint(*assets);
+                        checkpoint = readWindowsOpeningCheckpoint(*assets, static_cast<int32_t>(scriptProgram.size()));
                         if (!checkpoint) throw std::runtime_error("The Windows checkpoint is missing.");
+                        // OG-315: the restored running scripts must have a production site before the load.
+                        requireWindowsCheckpointHandoff(*checkpoint);
                     }
                     const auto city = loadCityAssets(*assets);
                     const auto opening = loadCityOpening(*assets, city, language);
@@ -9672,7 +9678,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cerr << "Could not load retail achievements. " << error.what() << '\n';
                     }
                     bindCityWanted(*render);
-                    render->startup.emplace(loadCityScriptProgram(*assets), opening.startupScript);
+                    render->startup.emplace(std::move(scriptProgram), opening.startupScript);
                     render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
                     render->retailFrameRate = retailFrameRate;
                     const bool hasRadio = opening.vehicleActor && opening.actors[*opening.vehicleActor].radioStation;
@@ -10092,7 +10098,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             };
             if (openingSmokeTest) {
                 if (menu->canContinue()) {
-                    const auto checkpoint = readWindowsOpeningCheckpoint(*assets);
+                    const auto checkpoint = readWindowsOpeningCheckpoint(
+                        *assets, static_cast<int32_t>(loadCityScriptProgram(*assets).size()));
                     if (!checkpoint) throw std::runtime_error("The Continue smoke test checkpoint is missing.");
                     const auto savedAchievements = loadMenuAchievementState(*assets, &*checkpoint);
                     acceptMenu("btnMain0", true);
@@ -10107,7 +10114,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         !cityRender->achievements || !savedAchievements ||
                         cityRender->achievements->stat(49) != savedAchievements->stat(49))
                         throw std::runtime_error("Continue did not restore the saved player, stats, and next objective.");
-                    const auto script = checkpoint->completedScripts.front().script;
+                    const auto script = requireWindowsCheckpointHandoff(*checkpoint);
                     const bool postScript36 = script == windowsPostScript36CheckpointScript;
                     const bool postScript33 = postScript36 || script == windowsPostScript33CheckpointScript;
                     const bool postScript32 = postScript33 || script == windowsPostScript32CheckpointScript;

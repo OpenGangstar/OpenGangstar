@@ -121,7 +121,7 @@ class RetailWorldMissionSession : public RetailMissionPlayer {
     virtual bool blockingCommandsSkipped() = 0; // ScriptManager::areBlockingCommandsSkipped 0x33d03d
     virtual void resetWantedLevel() = 0;        // WantedLevelManager::getInstance()->resetWantedLevel 0x342f7d
     virtual RetailPlayerWeaponState &playerWeaponWords() = 0;          // PlayerTest +0x1a0 / +0x1a4
-    virtual std::vector<RetailLevelObject *> &playerPhotoTargets() = 0; // PlayerTest +0x1e4
+    virtual void clearPlayerPhotoTargets() = 0;                        // PlayerTest::clearPhotoTargets 0x301061
     virtual std::int32_t playerAmbientSound() = 0;                     // PlayerTest::getAmbientSound 0x300e0d
     std::array<float, 3> playerPosition() override = 0;                // (PlayerTest + 4) vt+0x30 GetPosition
     virtual RetailAchievementState &achievements() = 0;                // AchievementManager (K13)
@@ -138,7 +138,7 @@ class RetailWorldMissionSessionBinding final : public RetailWorldMissionSession 
     bool blockingCommandsSkipped() override;
     void resetWantedLevel() override;
     RetailPlayerWeaponState &playerWeaponWords() override;
-    std::vector<RetailLevelObject *> &playerPhotoTargets() override;
+    void clearPlayerPhotoTargets() override;
     std::int32_t playerAmbientSound() override;
     std::array<float, 3> playerPosition() override;
     std::uint32_t playerFlags240() override;

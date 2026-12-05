@@ -126,8 +126,8 @@ struct RetailPlayerAttackContext {
 
 // NPC::isTargetable 0x3011e5: vt+0x54 isDead -> false; Character::isDying -> false; else LevelObject +4 bit 2.
 bool retailNpcIsTargetable(RetailPlayerAttackWorld &, RetailCombatObject npc);
-// NPC::isHostileTo(other) 0x2fe0e9 of the category-5 `npc` (OG-181 retailNpcIsHostileTo over the K19 reads).
-bool retailPlayerAttackIsHostile(RetailAttackableTargetWorld &, RetailCombatObject npc, RetailCombatObject other);
+// NPC::isHostileTo(other) 0x2fe0e9 of the category-5 `npc`: retailWorldNpcIsHostileTo
+// (world_host_npc_combat_binding.h, shared with GameObjectManager::getDistanceFromAttackableTarget).
 
 // PlayerTest::getAttackableTarget 0x303315:
 //   melee = weapon->getWeaponType() == 0

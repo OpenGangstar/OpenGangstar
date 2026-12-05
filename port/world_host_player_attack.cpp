@@ -72,17 +72,6 @@ bool retailNpcIsTargetable(RetailPlayerAttackWorld &world, RetailCombatObject np
     return (t.flags4(npc) & 4u) != 0; // 0x30120a lsls #0x1d
 }
 
-bool retailPlayerAttackIsHostile(RetailAttackableTargetWorld &t, RetailCombatObject npc, RetailCombatObject other) {
-    const RetailNpcHostility self{t.flags356(npc), t.target260(npc), t.faction(npc)};
-    RetailNpcHostilityTarget target{other, 0, std::nullopt};
-    if (other) {
-        target.category = t.category(other);
-        if (target.category == 5)
-            target.faction424 = t.faction(other);
-    }
-    return retailNpcIsHostileTo(self, target, t.player(), t.factions());
-}
-
 // PlayerTest::getAttackableTarget 0x303315.
 RetailCombatObject retailPlayerGetAttackableTarget(RetailCharacterCombatHost &host, RetailPlayerAttackWorld &world,
                                                    RetailCombatObject self, RetailWeaponState *weaponPointer,
@@ -98,7 +87,7 @@ RetailCombatObject retailPlayerGetAttackableTarget(RetailCharacterCombatHost &ho
             continue;
         if (!t.isVisibleOnScreen(object)) // 0x303396
             continue;
-        if (!retailPlayerAttackIsHostile(t, object, self) && !melee) // 0x3033a2
+        if (!retailWorldNpcIsHostileTo(t, object, self) && !melee) // 0x3033a2
             continue;
         candidates.push_back(object); // 0x3033ba GOT +0x1214 push_back
     }
@@ -312,7 +301,7 @@ void retailVehicleShoot(RetailCharacterCombatHost &host, RetailPlayerAttackWorld
         RetailCombatPoint start = t.position(self); // 0x3109aa vt+0x30
         start[2] = start[2] + 100.0f;               // 0x42c80000
         bool resolved = false;
-        if (target && host.objectCategory(target) == 5 && retailPlayerAttackIsHostile(t, target, self)) // 0x310d28
+        if (target && host.objectCategory(target) == 5 && retailWorldNpcIsHostileTo(t, target, self)) // 0x310d28
             resolved = true;
         if (!resolved) {
             if (driver == t.player()) { // Character::isPlayer 0x2f1999
@@ -321,7 +310,7 @@ void retailVehicleShoot(RetailCharacterCombatHost &host, RetailPlayerAttackWorld
                 for (RetailCombatObject object = t.firstObject(); object; object = t.nextObject(object)) {
                     if (host.objectCategory(object) != 5)
                         continue;
-                    if (!retailPlayerAttackIsHostile(t, object, self)) // 0x310a18
+                    if (!retailWorldNpcIsHostileTo(t, object, self)) // 0x310a18
                         continue;
                     target = object;
                     break;

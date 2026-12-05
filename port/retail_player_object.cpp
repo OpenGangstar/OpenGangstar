@@ -287,6 +287,7 @@ std::int32_t RetailPlayerObject::getAmbientSound() const {
     default: return -1;
     }
 }
+void RetailPlayerObject::clearPhotoTargets() { photoTargets.clear(); } // 0x301061
 void RetailPlayerObject::hideMesh() {
     movementState().movementFlags |= 0x800u;
     requireShadowNode().setVisible(false);
@@ -383,7 +384,7 @@ void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
     retailPlayerSwitchWeapon(weaponWords, world.playerWeapons(), owners.weapons, true); // 0x3016b5
     host.unlockControls();                          // CControlManager::unlock 0x32d445
     note("PlayerTest::clearPhotoTargets");
-    photoTargets.clear(); // clearPhotoTargets 0x301061: delete the array data; +0x1e4..+0x1ec = 0
+    clearPhotoTargets(); // bl PlayerTest::clearPhotoTargets 0x301061 (0x304b9c, r0 = this)
     note("Factions::init");
     owners.factions.init(); // Factions::init 0x2fbf79
     note("Character::setAnimation(-1,3f800000,0,0,0)");

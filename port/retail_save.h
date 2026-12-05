@@ -77,12 +77,31 @@ void saveRetailAudioPreferences(const ResourceFileSystem& files, const RetailAud
 std::vector<SaveBlock> decodeRetailSave(const SaveBytes& bytes);
 std::vector<SaveBlock> readRetailSave(IFileStream& file);
 SaveBytes encodeRetailSave(const std::vector<SaveBlock>& blocks);
-RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext);
+// SaveGame::LoadAndApply's dispatch into the reset-then-restore state model. scriptCount is the
+// loaded game's ScriptManager +8 (OG-315): ScriptManager::findScript 0x33d021 is non-null only for
+// ids below it, so block 0 / 15 scripts past the table are not restored. nullopt is the save codec
+// alone (no game and no ScriptManager): every block 0 / 15 script is recorded as saved.
+RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext,
+                                         std::optional<int32_t> scriptCount = std::nullopt);
 std::vector<SaveBlock> sampleRetailSave(const RetailSavedState& state, int32_t version, int32_t resetContext);
 void writeRetailSave(const ResourceFileSystem& files, const RetailSavedState& state,
                      int32_t version, int32_t resetContext);
 void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const RetailSavedState& state);
-std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files);
+// The Windows checkpoint (OpenGangstar.sav). Validates the player fields every production checkpoint
+// stores; the restored scripts are those of SaveGame::LoadAndApply over a ScriptManager of
+// scriptCount scripts (see restoreRetailSavedState). Which of them production can stage is
+// windowsCheckpointHandoff's question, asked when Continue loads the game, not here.
+std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files,
+                                                             std::optional<int32_t> scriptCount = std::nullopt);
+// OG-315: the scripts a Windows checkpoint leaves running (SaveGame::LoadAndApply 0x34425d after
+// ScriptManager::resetGame(true, -1) 0x33ed95: every script locked, then Script::setState(2, context)
+// 0x33922d per restored block 0 / 15) mapped to the production handoff that stages them: the
+// checkpoint script id (windows*CheckpointScript). nullopt: production has no Script VM site that
+// runs that set (scripts past 37, a lone 37 or 43, a context other than -1, ...).
+std::optional<int32_t> windowsCheckpointHandoff(const std::vector<SaveScriptCompletion>& running);
+// windowsCheckpointHandoff, or a RetailSaveError naming ScriptManager::update 0x33f511 /
+// Script::execute 0x33cf55 and the restored scripts production cannot run.
+int32_t requireWindowsCheckpointHandoff(const RetailSavedState& state);
 
 // ---------------------------------------------------------------------------------------------
 // Original SaveGame / Persistence / Preferences (OG-127). See SAVES.md.
@@ -224,15 +243,25 @@ bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& t
                             const char* filename = retailSaveFilename);
 
 // RetailSaveTarget into a RetailSavedState: the reset-then-restore model of restoreRetailSavedState.
+// state.completedScripts are the scripts Script::setState(2, context) restarts: with a ScriptManager
+// (scriptCount), the running set of its script table after LoadAndApply, since resetGame(true, -1)
+// locks every script first and starts none (skipAutomaticScripts).
 class RetailSavedStateTarget final : public RetailSaveTarget {
 public:
-    explicit RetailSavedStateTarget(int32_t resetContext);
+    explicit RetailSavedStateTarget(int32_t resetContext, std::optional<int32_t> scriptCount = std::nullopt);
     RetailSavedState state;
+    int32_t resets = 0; // ScriptManager::resetGame(true, -1) calls
     bool gameLoaded() override { return true; }
-    void resetGame() override {}
-    void lockAllWeapons() override {}
-    bool findScript(int32_t) override { return true; }
-    void completeScript(int32_t id, int32_t context) override { state.completedScripts.push_back({id, context}); }
+    // ScriptManager::resetGame(true, -1) 0x33ed95 over the state model: every field the save can set
+    // returns to unset (the reset values), the script table to all-locked and the context to the reset one.
+    void resetGame() override;
+    // WeaponManager::lockAllWeapons 0x3319a1: every weapon the model holds is locked.
+    void lockAllWeapons() override;
+    // ScriptManager::findScript 0x33d021 != NULL: id < +8 (signed compare). A negative id throws:
+    // the original reads before the script table. Without a ScriptManager every id is recorded.
+    bool findScript(int32_t id) override;
+    // Script::setState(2, context) 0x33922d: a script restarted again keeps one entry, with the new context.
+    void completeScript(int32_t id, int32_t context) override;
     void setCash(int32_t cash) override { state.cash = cash; }
     void restoreWeapon(int32_t id, int32_t context, int32_t clip, int32_t clipSize, bool unlock) override;
     void setAmmo(int32_t type, int32_t count, int32_t context) override { state.ammo[{context, type}] = count; }
@@ -249,7 +278,8 @@ public:
     void popCompletedAchievement() override {}
 
 private:
-    int32_t context;
+    int32_t resetContext, context;
+    std::optional<int32_t> scriptCount;
 };
 
 // Mission.cpp binding: RetailMissionHost::sampleAndSave is
