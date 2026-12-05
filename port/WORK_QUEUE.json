@@ -7004,7 +7004,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K10"
     },
     {
@@ -7021,8 +7021,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K12"
+      "status": "DONE",
+      "cluster": "K12",
+      "integration_note": "Integrated: 167/167 Release+Debug, smoke 0, digest unchanged. 21/30 K12 rows real; 9 CSound slot rows throw (no CSound exists: _getReadySound 0x353094 has no callers). Follow-ups: RetailWorldVehicleRadioHost never constructed in tests (radioUpdateCarSounds unexercised); OG-151 duplicates in vulkan.cpp/city_view.cpp listed in AUDIO.md (CityMissionHost playSound also lacks +0x8c bracket)."
     },
     {
       "id": "OG-200",

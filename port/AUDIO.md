@@ -483,6 +483,136 @@ The integration should replace these calls with the binding above. It should
 also drop the `radio->stop()` before a priority loop: `beginCutscene` already
 stops the radio track, and the original keeps flag 1 set.
 
+## World host sound part (OG-199, K12)
+
+`RetailWorldSound` (`world_host_sound.h/.cpp`) is the K12 part of the world hosts (HOST_INVENTORY.md
+K12). The original reaches one SoundManager (`SoundManager::getInstance` 0x2d40cd, application
+lifetime). Natively that object is the application's `RetailAudio`. The world session takes it as
+`RetailWorldSessionOwners::audio` and composes one `RetailWorldSound` over it
+(`RetailWorldSession::sound()`). The part holds no audio state: every word it reads or writes is
+RetailAudio's. The K02 session host (world-load step 13) uses the same RetailAudio.
+
+The session feeds `RetailWorldSound` to every part that reaches K12. Before OG-199 these were borrowed
+owners:
+
+| Interface | Cluster | Before | Now |
+|---|---|---|---|
+| `RetailWorldWeaponSound` | K14 weapon hosts | `RetailWorldSessionOwners::weaponSound` | the session's `RetailWorldSound` |
+| `RetailVehicleSceneSound` (with `RetailVehicleRadioAudio`) | K08 vehicle scene | `vehicleSceneSound` | the session's `RetailWorldSound` |
+| `RetailPlayerSoundPart` | K04 Player host | `playerSound` | the session's `RetailWorldSound` |
+| `RetailWorldMissionSound` | K30 mission host | `mission.sound` | the session's `RetailWorldSound` (`mission` is now `RetailWorldSessionMissionOwners`) |
+| `RetailWorldAiSound` | K21 AI owner (built by the application before the session) | a test double | a per-call forward to `session.sound()` |
+| `RetailNpcSoundPart` | K17 NPC host (built by the application before the session) | a test double | a per-call forward to `session.sound()` |
+
+The rows of other clusters' facades forward to it: `characterPlaySound`, `combatPlaySound`,
+`rocketPlaySound`, `rocketObjectPlaySound`, `weaponPlaySound`, `aiCombatPlaySound`, `vehiclePlaySound`,
+`vehicleIsSoundPlaying`, `vehicleStopSoundChannel`, `vehicleSetSoundSourcePosition`, `setListener`. The
+radio rows are `radioHudHide`, `radioHudShow`, `radioInCinematic` and `radioUpdateCarSounds`.
+`RetailWorldVehicleRadioHost` is the `RetailVehicleRadioHost` of one vehicle over these rows.
+
+### Bodies
+
+* **The +0x8c bracket.** Every world caller of playEx writes SoundManager +0x8c = 1, calls
+  `playEx(id, NULL, loop, 1.0f, 0, true, 1.0f, NULL)`, then writes +0x8c = 0. Weapon::playDrySound
+  0x330a05 is an example; changeRadioStation 0x3539dd and update's radio pick 0x353282 do the same.
+  No instruction of the library reads the byte. RetailAudio now carries it (`unknown140()`), and
+  `playBracketed`, changeRadioStation and the radio pick of `update(double)` write it.
+* **playEx 0x352b69.** Flag 2 gates the call, then
+  `nativePlaySoundBig(id, volume * (music ? +0x5c : +0x60), loop)`. It returns 1. This is
+  `RetailAudio::play`.
+* **stop 0x353375.** Flag 2 gates `nativeStopSoundBig(id)`. The channel and fade arguments are not
+  read.
+* **isSoundPlaying.** `isSoundPlaying(int)` 0x352c3d and `(int, int)` 0x352c71 check flag 2, then
+  the slot table (`CSound::GetStatus` 0x3508f0 <= 1). They are `RetailAudio::isSoundPlaying`.
+  `isSoundPlayingCallback` 0x35397d adds `channel >= 0`.
+* **setSourcePos 0x35294d.** It checks flag 2, then calls the populated slot's CSound vt+0x18
+  `SetPosition` 0x350905, which is `bx lr`. Vehicle::_processAIFlags 0x312642 passes the vehicle
+  position unconverted. **setListenerPos 0x352841** is `bx lr`.
+* **The radio pair (K08).** `radioStationIndex` is SoundManager +0x34. `stopRadio` is 0x353389.
+* **playPriorityAudio 0x3537cd.** beginCutscene, then playEx with no bracket.
+* **nativeUnloadAllSounds 0x2d232d.** This is `RetailAudio::stopAll` (MISSIONS.md OG-149).
+* **CarSounds callbacks.** `carSoundCallbacks()` is `RetailAudio::carSoundCallbacks()`, the five
+  statics Vehicle::RegisterCarSoundsCallbacks 0x3083a5 installs. The K08 part stores this object at
+  Vehicle::Load.
+* **The radio host.** The original rows are CHudManager::hide 0x323d68 and show 0x3235b0, both on the
+  session's K11 RetailWorldHud. `inCinematic` is ScriptManager::isInCinematic 0x33d04d on the session
+  host. `updateCarSounds` is Vehicle::UpdateCarSounds 0x30822d of that vehicle (+468 engine pitch
+  speed, +368 gear) through the K08 part.
+* **RetailSoundSlotHost (RetailAudio::SlotHost).** `playerVolume` is `nativeSetVolumeBig`; this is
+  the beginCutscene mute. The constructor 0x353525 builds the CSoundDataPool (+0x18), the
+  CStaticSoundsPool (+0x08) and the CMSWavPool (+0x0c), each with 30 entries. But only
+  `_getReadySound` 0x353095 installs a slot, and that function has no caller. So no CSound exists,
+  and the 9 CSound / pool rows throw, naming the call:
+  * CSound vt+0x0c / +0x20 / +0x1c / +0x04 / +0x14;
+  * GetStaticSound 0x353d0d and ReleaseStaticSound 0x353be5;
+  * `_getSoundData` 0x352f4d + GetStreamingSound;
+  * ReleaseSoundData 0x350ab5 + ReleaseStreamingSound.
+
+### Evidence
+
+`port/build/og199/og199_oracle.py` (framework og108_oracle.py) runs the original code over a
+SoundManager laid out as the constructor builds it. The table has 274 entries, and ids 0..52 are
+music. The `--assets` run checks that this matches the retail Res.array classification. The oracle
+executes:
+
+* init, playEx, stop, both isSoundPlaying functions, setSourcePos with a real CSound vtable, and
+  setListenerPos;
+* playPriorityAudio with no radio, with radio track 17, and with populated music and restricted
+  slots;
+* stopRadio, on and off;
+* the five callbacks;
+* Weapon::playDrySound.
+
+It writes `tests/world_host_sound_original.inc` (201 rows).
+
+`world_host_sound` replays every section through each K12 row that reaches it, and checks 755 rows:
+13 bracket rows, 4 stop rows, the vehicle and callback isSoundPlaying, the source and listener rows,
+the K30 priority row, the K08 radio pair and the callbacks. Two oracle cases are not replayed:
+
+* the original's `nativeStopSoundBig(-1)` of beginCutscene with no radio track (a Java no-op that
+  RetailAudio skips);
+* the `init flags=0x13` and `alreadyMuted` cases (flag 16 with `s_soundsPlaying` 0). RetailAudio has
+  no such state.
+
+`world_host_sound_assets` covers:
+
+* the retail Res.array (274 sounds, 53 music, ids 0..52) and the replay over it;
+* every retail id through the bracket, at its bus with +0x8c set during the call;
+* every retail radio station through the K08 pair;
+* the radio host's HUD and ScriptManager rows over a RetailWorldHud of huds.bsprite
+  (`RetailVehicleRadio::onCameraEnter` in and out of a cinematic).
+
+`retail_world_session_assets` checks two things: that `session.sound()` views the application's
+RetailAudio, and that the K08 part's CarSounds callbacks are that RetailAudio's.
+
+### What OG-151 must do (vulkan.cpp, not changed here)
+
+* Pass `*CityRender::audio` (the one RetailAudio, created at startup with `attachRadio`) as
+  `RetailWorldSessionOwners::audio`. Build no second RetailAudio and no second K12 view.
+* Make the application's facades forward their K12 rows to `session.sound()`. That covers
+  RetailCharacterHost, RetailCharacterCombatHost, RetailRocketHost, RetailRocketObjectHost,
+  RetailVehicleHost (playSound, isSoundPlaying, stopSoundChannel, setSoundSourcePosition) and
+  RetailCameraHost::setListener. Give the K21 AI owner and the K17 NPC host a forward to
+  `session.sound()` for `RetailWorldAiSound` / `RetailNpcSoundPart`, as the tests do.
+* Retire the duplicates below.
+
+### Duplicates that remain (vulkan.cpp / city_view.cpp, OG-151)
+
+* `CityMissionHost` sound rows: soundStop, playPriorityAudio, playSound and unloadAllSounds, through
+  `cityMissionAudio`. They skip when there is no audio and swallow `runtime_error`. Replace them
+  with `RetailWorldSound`.
+* `CityPlayerCarHost::playSound / stopSound`. These have no +0x8c bracket, skip negative ids,
+  swallow `runtime_error`, and stop through `playScriptCue`. Replace them with `RetailWorldSound`.
+* `CityCameraHost::setListener`. It stores `CityCameraWorld::listenerPosition / LookAt / Up`, a
+  native-only copy of a call that the original drops (`setListenerPos` is `bx lr`).
+* `RadioPlayback`'s own `RetailVehicleRadio`. Its `savedStation` copies the canonical vehicle's +196,
+  and its `carSoundMode` copies RetailVehicleSoundFeed::mode, the vehicle's +0x1c0.
+  `RetailVehicleRadio::carSoundMode` is that duplicate word for the stand-in only.
+* `RetailAudio::updateV6Engine`'s own RetailCarSounds and RetailVehicleSoundFeed (`carSounds`,
+  `v6Feed`). These are the city driver's stand-in for the canonical vehicle's CarSounds (+428) and
+  feed. They are RetailAudio members, so removing them changes the vulkan.cpp call site. They stay
+  until the application drives canonical vehicles.
+
 ## Evidence and tests
 
 * `port/build/reviews/OG-129/og129_oracle.py` (unicorn, reference only) executes

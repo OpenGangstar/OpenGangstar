@@ -170,15 +170,6 @@ std::shared_ptr<RetailActorScene> builtScene(RetailWorldSession &s, RetailActorS
     return owner;
 }
 
-// The CarSounds callbacks object the K08 part's K12 dependency hands Vehicle::Load (OG-157 Init*Sounds);
-// its calls are K12's (strict).
-struct RigCarSounds final : CarSoundCallbacks {
-    bool isSoundPlaying(int, int) override { retailWorldSessionReach("K12", "CarSoundCallbacks::isSoundPlaying"); }
-    int play(int, bool, float, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::play"); }
-    void stop(int, int) override { retailWorldSessionReach("K12", "CarSoundCallbacks::stop"); }
-    void setPitch(int, int, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::setPitch"); }
-    void setVolume(int, int, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::setVolume"); }
-};
 // ------------------------------------------------------------------ production rows of the facades
 // OG-239: the K08 / K15 / K17 / K27 facades are other clusters' (unported), but some of their
 // methods now have a production body in the session (K03 lockExplosionTargets, K09 vehiclePhysics,
@@ -210,6 +201,16 @@ struct RigVehicleHost final : StrictVehicleHost {
         k09().setNodeRotation(v, n, q);
     }
     RetailTrailManager &trailManager() override { return k09().trailManager(); }
+    // ---- K12 (RetailWorldSound, OG-199)
+    RetailWorldSound &k12() { return bound(session, "RetailVehicleHost").sound(); }
+    bool isSoundPlaying(std::int32_t id) override { return k12().vehicleIsSoundPlaying(id); }
+    std::int32_t playSound(std::int32_t id, bool loop, bool flag) override { return k12().vehiclePlaySound(id, loop, flag); }
+    void stopSoundChannel(std::int32_t id, std::int32_t channel, std::int32_t fadeMs) override {
+        k12().vehicleStopSoundChannel(id, channel, fadeMs);
+    }
+    void setSoundSourcePosition(std::int32_t id, std::int32_t channel, const RetailVehiclePoint &p) override {
+        k12().vehicleSetSoundSourcePosition(id, channel, p);
+    }
     // ---- K13 (RetailWorldAchievements)
     void recordOnJump(std::int32_t flags) override { k13().recordOnJump(flags); }
     void recordVehicleSpeed(std::int32_t kph) override { k13().recordVehicleSpeed(kph); }
@@ -262,18 +263,8 @@ struct RigVehicleHost final : StrictVehicleHost {
         k08().addPooledChild(v, mount, child);
     }
 };
-// OG-193: the K08 part's K12 callees (the CarSounds callbacks object, stored at load, is the rig's) and
-// its texture-filter owner (K04).
-struct RigVehicleSceneSound final : RetailVehicleSceneSound {
-    RigCarSounds sounds;
-    CarSoundCallbacks &carSoundCallbacks() override {
-        RIG("K12", "RetailVehicleSceneSound::carSoundCallbacks");
-        return sounds;
-    }
-    void stop(std::int32_t, std::int32_t, std::int32_t) override { retailWorldSessionReach("K12", "SoundManager::stop (K08)"); }
-    std::int32_t radioStationIndex() override { retailWorldSessionReach("K12", "SoundManager radioStation (K08)"); }
-    void stopRadio() override { retailWorldSessionReach("K12", "SoundManager::stopRadio (K08)"); }
-};
+// OG-193: the K08 part's texture-filter owner (K04). Its K12 callees (the CarSounds callbacks object
+// stored at load, SoundManager::stop, the radio pair) are the session's RetailWorldSound (OG-199).
 struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
     void setMaterialFiltering(RetailActorSceneNode &, bool, bool) override {
         retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
@@ -338,6 +329,7 @@ struct RigNpcHost final : StrictNpcHost {
 
 struct RigCharacterHost final : StrictCharacterHost {
     RetailWorldSession *session = nullptr;
+    void playSound(std::int32_t id) override { bound(session, "RetailCharacterHost").sound().characterPlaySound(id); } // K12
     bool inCinematic() override { // ScriptManager::isInCinematic: the session's ScriptManager
         RIG("K17", "RetailCharacterHost::inCinematic");
         return session->host().inCinematic();
@@ -393,10 +385,11 @@ struct StrictAiSight final : RetailWorldAiSight {
         retailWorldSessionReach("K10", "LevelObject::canSeeLevelObject 0x317381 (K21 AI binding)");
     }
 };
-struct StrictAiSound final : RetailWorldAiSound {
-    void playCombatSfx(std::int32_t) override {
-        retailWorldSessionReach("K12", "SoundManager::playEx 0x352b69 (NPC::triggerCombatSFX)");
-    }
+// OG-199: the K21 owner's K12 callee is the session's RetailWorldSound (built after the AI owner,
+// resolved per call).
+struct SessionAiSound final : RetailWorldAiSound {
+    RetailWorldSession *session = nullptr;
+    void playCombatSfx(std::int32_t id) override { bound(session, "RetailWorldAiSound").sound().playCombatSfx(id); }
 };
 struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     RetailVehicle &vehicle(RetailCharacterVehicle &) override {
@@ -406,10 +399,7 @@ struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
 
 // OG-239: the K15 facade rows with a production body in the session. OG-210: the K14 hosts are the session's
 // production RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost; their K12
-// SoundManager::playEx is strict.
-struct StrictWeaponSound final : RetailWorldWeaponSound {
-    void playWeaponSound(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldWeaponSound::playWeaponSound"); }
-};
+// SoundManager::playEx is the session's RetailWorldSound (OG-199).
 struct RigExplosionHost final : StrictExplosionHost {
     RetailWorldSession *session = nullptr;
     RetailEffectObject lockTarget() override { return bound(session, "RetailExplosionHost").lockExplosionTargets().lockTarget(); } // K03
@@ -436,15 +426,8 @@ struct StrictWantedTutorial final : RetailWorldWantedTutorial {
     void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
 };
 
-// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
-struct StrictMissionSound final : RetailWorldMissionSound { // K12
-    void stop(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldMissionSound::stop"); }
-    void playPriorityAudio(std::int32_t) override {
-        retailWorldSessionReach("K12", "RetailWorldMissionSound::playPriorityAudio");
-    }
-    void play(std::int32_t, bool) override { retailWorldSessionReach("K12", "RetailWorldMissionSound::play"); }
-    void unloadAllSounds() override { retailWorldSessionReach("K12", "RetailWorldMissionSound::unloadAllSounds"); }
-};
+// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict
+// (its K12 sound is the session's RetailWorldSound, OG-199).
 struct StrictMissionSaveSource final : RetailSaveSource { // K41
     bool gameLoaded() override { retailWorldSessionReach("K41", "RetailSaveSource::gameLoaded"); }
     std::int32_t scriptCount() override { retailWorldSessionReach("K41", "RetailSaveSource::scriptCount"); }
@@ -534,7 +517,6 @@ struct Hosts {
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
     StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
-    StrictWeaponSound weaponSound; // K12 (the K14 hosts are the session's, OG-210)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictVehicleAttributes vehicleAttributes; // K45
@@ -542,8 +524,7 @@ struct Hosts {
     StrictAiSeats aiSeats;                     // K20
     StrictAiVehicleAttributes aiAttributes;    // K45
     StrictAiSight aiSight;                     // K10
-    StrictAiSound aiSound;                     // K12
-    RigVehicleSceneSound vehicleSceneSound;          // K12 (K08 part)
+    SessionAiSound aiSound;                    // K12: the session's RetailWorldSound (OG-199)
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
@@ -553,21 +534,19 @@ struct Hosts {
     StrictPlayerFramePart frame;
     StrictPlayerVehiclePart vehiclePart;
     StrictPlayerScriptPart script;
-    StrictPlayerSoundPart sound;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
     StrictPlayerRespawn respawn;    // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
     // K30 (OG-217): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
-    StrictMissionSound missionSound;       // K12
     StrictMissionSaveSource missionSave;   // K41
     StrictMissionRewardHost missionReward; // K31
     StrictMissionTargets missionTargets;   // K33
     StrictWantedTutorial wantedTutorial; // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
-        vehicle.session = npc.session = character.session = explosion.session = &session;
+        vehicle.session = npc.session = character.session = explosion.session = aiSound.session = &session;
     }
 };
 
@@ -673,8 +652,6 @@ struct Application {
                                         ai,
                                         hosts.spawnSeats,
                                         hosts.vehicleAttributes,
-                                        hosts.weaponSound,
-                                        hosts.vehicleSceneSound,
                                         hosts.vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none",
@@ -684,11 +661,10 @@ struct Application {
                                         hosts.frame,
                                         hosts.vehiclePart,
                                         hosts.script,
-                                        hosts.sound,
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,
-                                        RetailWorldMissionDependencies{hosts.missionSound, hosts.missionSave, reward,
+                                        RetailWorldSessionMissionOwners{hosts.missionSave, reward,
                                                                        hosts.missionReward, hosts.missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
                                         hosts.wantedTutorial,
@@ -706,6 +682,13 @@ void retail(const std::filesystem::path &directory) {
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
     h.bind(*session);
+    // OG-199 (K12): one SoundManager. The session's RetailWorldSound is a view of the application's
+    // RetailAudio, and every part that reaches K12 reaches that one object: the K08 part's CarSounds
+    // callbacks (stored by Vehicle::Load) are RetailAudio's, the K14 / K04 / K30 sound dependencies are
+    // the session's K12 part.
+    require(&session->sound().audio() == &app->audio, "K12: RetailWorldSound views the application's RetailAudio");
+    require(&session->vehicleScene().carSoundCallbacks() == &app->audio.carSoundCallbacks(),
+            "K12: the K08 part's CarSounds callbacks are the one SoundManager's");
     app->session = session;
     h.npc.ai = &app->ai;
     std::int32_t updates = 0, lastCompleted = -1;

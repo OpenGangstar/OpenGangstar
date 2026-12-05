@@ -353,6 +353,22 @@ public:
     void playMissionCompletion(int playerContext);
     // SoundManager::stop 0x353375 -> nativeStopSoundBig.
     void stop(unsigned id);
+    // SoundManager +0x8c (`unknown140`, cleared by the constructor 0x353590). The callers of playEx
+    // set it to 1 for the call and back to 0 after it (OG-199: Weapon::playDrySound 0x330a05 and the
+    // other world callers; changeRadioStation 0x3539dd and update 0x353175's radio pick do too). No
+    // instruction of the Android library reads it.
+    bool unknown140() const { return playBracket; }
+    void setUnknown140(bool value) { playBracket = value; }
+    // SoundManager::isSoundPlaying(int) 0x352c3d: flag 2, then any of the id's four channel slots with
+    // CSound::GetStatus 0x3508f0 <= 1; isSoundPlaying(int, int) 0x352c71: that one channel.
+    bool isSoundPlaying(int id) const;
+    bool isSoundPlaying(int id, int channel) const;
+    // SoundManager::setSourcePos 0x35294d: flag 2, then the slot's CSound vt+0x18 SetPosition 0x350905,
+    // the empty Android stub (CSound has no 3D position on Android, AUDIO.md "3D attenuation").
+    void setSourcePos(int id, int channel, const std::array<float, 3>& position) const;
+    // SoundManager::setListenerPos 0x352841: `bx lr` on Android.
+    void setListenerPos(const std::array<float, 3>& position, const std::array<float, 3>& lookAt,
+                        const std::array<float, 3>& up) const;
     void stopAll();
     // GLMediaPlayer.setVolumeBig: absolute player volume.
     void setGain(unsigned id, float gain);
@@ -430,6 +446,7 @@ private:
     float effectsPlaybackVolume = 0.8f;
     int soundsPlaying = 0;
     bool cutsceneFlag = false;
+    bool playBracket = false;  // SoundManager +0x8c
     std::unique_ptr<Callbacks> callbacks;
     std::unique_ptr<SlotHost> slotHost;
     std::unique_ptr<RetailCarSounds> carSounds;

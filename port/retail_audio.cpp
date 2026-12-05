@@ -987,9 +987,9 @@ struct RetailAudio::Callbacks final : CarSoundCallbacks {
     explicit Callbacks(RetailAudio& audio) : audio(audio) {}
     bool isSoundPlaying(int id, int channel) override
     {
-        // isSoundPlaying(int, int) 0x352c71 reads soundSlots[id - base][channel];
-        // resourceIdBase is 0 for the retail Res.array.
-        return channel >= 0 && (audio.flags & 2) && audio.slots.playing(id, channel);
+        // isSoundPlayingCallback 0x35397d: channel >= 0, then isSoundPlaying(int, int) 0x352c71
+        // (soundSlots[id - base][channel]; resourceIdBase is 0 for the retail Res.array).
+        return channel >= 0 && audio.isSoundPlaying(id, channel);
     }
     int play(int id, bool loop, float volume, float) override
     {
@@ -1023,18 +1023,35 @@ struct RetailAudio::Callbacks final : CarSoundCallbacks {
 // The Android CSound family has no backend (CSound::Play/Stop/SetVolume are
 // empty stubs) and no caller allocates slots, so reaching the host means the
 // slot table was populated outside the retail flow.
+// OG-199 (K12): this is the production RetailSoundSlotHost of the world (the SoundManager's own).
+// playerVolume is nativeSetVolumeBig. Every other row is a CSound virtual or a pool call of a slot
+// _getReadySound 0x353095 installed, and that function (the only installer of a slot; the constructor
+// 0x353525 builds the CSoundDataPool +0x18 / CStaticSoundsPool +0x08 / CMSWavPool +0x0c with 30
+// entries each) has no caller in the Android library: no CSound exists, and RetailSoundSlots never
+// reaches these rows in the retail flow. They throw, naming the call (the CSound / OpenAL pool port
+// is not needed: AUDIO.md "MS-ADPCM is not needed").
 struct RetailAudio::SlotHost final : RetailSoundSlotHost {
     explicit SlotHost(RetailAudio& audio) : audio(audio) {}
-    [[noreturn]] static void unreachable() { throw std::logic_error("Android SoundManager has no CSound backend."); }
-    void stop(uint32_t, int) override { unreachable(); }
-    void setVolume(uint32_t, float) override { unreachable(); }
-    void update(uint32_t, int) override { unreachable(); }
-    void destroy(uint32_t) override { unreachable(); }
-    void resume(uint32_t) override { unreachable(); }
-    uint32_t staticSound(int) override { unreachable(); }
-    uint32_t streamingSound(int) override { unreachable(); }
-    void releaseStatic(uint32_t) override { unreachable(); }
-    void releaseStreaming(uint32_t) override { unreachable(); }
+    [[noreturn]] static void unreachable(const char* call)
+    {
+        throw std::logic_error(std::string(call) + ": no CSound exists on Android (SoundManager::_getReadySound "
+                               "0x353095, the only slot installer, has no caller).");
+    }
+    void stop(uint32_t, int) override { unreachable("CSound vt+0x0c Stop"); }
+    void setVolume(uint32_t, float) override { unreachable("CSound vt+0x20 SetVolume"); }
+    void update(uint32_t, int) override { unreachable("CSound vt+0x1c Update"); }
+    void destroy(uint32_t) override { unreachable("CSound vt+0x04 deleting destructor"); }
+    void resume(uint32_t) override { unreachable("CSound vt+0x14 Resume"); }
+    uint32_t staticSound(int) override { unreachable("CStaticSoundsPool::GetStaticSound 0x353d0d"); }
+    uint32_t streamingSound(int) override
+    {
+        unreachable("SoundManager::_getSoundData 0x352f4d + CStreamingPool::GetStreamingSound");
+    }
+    void releaseStatic(uint32_t) override { unreachable("CStaticSoundsPool::ReleaseStaticSound 0x353be5"); }
+    void releaseStreaming(uint32_t) override
+    {
+        unreachable("CSoundDataPool::ReleaseSoundData 0x350ab5 + CStreamingPool::ReleaseStreamingSound");
+    }
     void playerVolume(int id, float volume) override { audio.setVolumeBig(static_cast<unsigned>(id), volume); }
     RetailAudio& audio;
 };
@@ -1170,6 +1187,33 @@ void RetailAudio::stop(unsigned id)
     if (flags & 2) media->stopBig(id);
 }
 
+bool RetailAudio::isSoundPlaying(int id) const
+{
+    // 0x352c3d: flag 2; any channel of soundSlots[id - base] whose GetStatus is 0 or 1.
+    return (flags & 2) && slots.playing(id);
+}
+
+bool RetailAudio::isSoundPlaying(int id, int channel) const
+{
+    // 0x352c71: flag 2; soundSlots[id - base][channel] with GetStatus 0 or 1.
+    return (flags & 2) && slots.playing(id, channel);
+}
+
+void RetailAudio::setSourcePos(int id, int channel, const std::array<float, 3>&) const
+{
+    // 0x35294d: flag 2, then soundSlots[id - base][channel]; a populated slot gets CSound vt+0x18
+    // SetPosition 0x350905, which is `bx lr` (no CSound on Android has a position). The slot read
+    // keeps the original's table bounds (.at throws where the original reads past the table).
+    if (!(flags & 2)) return;
+    static_cast<void>(slots.slot(id, channel));
+}
+
+void RetailAudio::setListenerPos(const std::array<float, 3>&, const std::array<float, 3>&,
+                                 const std::array<float, 3>&) const
+{
+    // 0x352841: `bx lr`. The Android SoundManager has no listener (AUDIO.md "3D attenuation").
+}
+
 void RetailAudio::stopAll()
 {
     // nativeStopAllSounds -> GLMediaPlayer.stopAllBig(-1).
@@ -1203,7 +1247,9 @@ void RetailAudio::update(double elapsedMs)
         for (int id = 0; id < static_cast<int>(slots.size()); ++id) {
             if ((flags & 1) && !media->mediaPlaying(radioTrack) && !(flags & 128)) {
                 radioTrack = static_cast<int32_t>(schedule.nextTrack(radioStation, radioController()));
+                playBracket = true;  // 0x353282 / 0x35329e: +0x8c bracket around playEx
                 play(static_cast<unsigned>(radioTrack), false, 1.0f);
+                playBracket = false;
             } else {
                 slots.updateRow(id, elapsed, *slotHost);
             }
@@ -1278,7 +1324,9 @@ void RetailAudio::changeRadioStation(int32_t station)
     if (!(flags & 1)) return;
     stopRadioTrack();
     radioTrack = 124;
+    playBracket = true;  // 0x353a0c / 0x353a26: +0x8c bracket around playEx
     play(124, false, 1.0f);
+    playBracket = false;
     radioStation = station;
 }
 

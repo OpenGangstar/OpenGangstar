@@ -271,7 +271,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
         s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
             *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,
-            RetailWorldPlayerParts{s.o.playerFrame, s.o.playerVehicle, s.o.playerScript, *s.playerHudPart, s.o.playerSound});
+            RetailWorldPlayerParts{s.o.playerFrame, s.o.playerVehicle, s.o.playerScript, *s.playerHudPart, *s.soundPart});
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
@@ -385,11 +385,31 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     cCarFactory = std::make_unique<RetailColladaSceneFactory>(o.files, *animators,
                                                               RetailColladaSceneFactory::Kind::carFactory,
                                                               vehicleBindings.get());
+    // OG-199 (K12): SoundManager over the application's RetailAudio. CHudManager::hide / show (K11), the
+    // ScriptManager's isInCinematic and Vehicle::UpdateCarSounds (K08) of its radio host are this
+    // session's parts, resolved per call.
+    soundPart = std::make_unique<RetailWorldSound>(RetailWorldSoundOwners{
+        o.audio,
+        [this]() -> RetailWorldHud & {
+            if (!worldHud)
+                throw std::logic_error("CHudManager (K11) call of the K12 radio host before the session's HUD.");
+            return *worldHud;
+        },
+        [this]() {
+            if (!sessionHost)
+                throw std::logic_error("ScriptManager::isInCinematic 0x33d04d (K12 radio host) before the session host.");
+            return sessionHost->inCinematic();
+        },
+        [this]() -> RetailWorldVehicleScene & {
+            if (!vehicleScenePart)
+                throw std::logic_error("Vehicle::UpdateCarSounds 0x30822d (K12 radio host) before the K08 part.");
+            return *vehicleScenePart;
+        }});
     // OG-210 (K14): Weapon.cpp / WeaponManager.cpp's callees over the session's owners. The parts built
     // later (K11 hud, K13 achievements, the step-9 Player and its K03 targets, the step-12
     // BulletTraceManager) are resolved at each call.
     const RetailWorldWeaponOwners weaponOwners{
-        o.files, actorGraph, *animators, *cGameFactory, deviceTimer, levelTables, o.weaponSound, o.playerCombat,
+        o.files, actorGraph, *animators, *cGameFactory, deviceTimer, levelTables, *soundPart, o.playerCombat,
         [this]() -> RetailWorldHud & {
             if (!worldHud)
                 throw std::logic_error("CHudManager (K11) call of a K14 host before the session's HUD.");
@@ -450,7 +470,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         [this]() -> RetailScenePoolFactory & { return *cGameFactory; }, [this]() -> RetailActorGraph & { return actorGraph; },
         [this]() -> RetailActorAnimationGlobals & { return *animationGlobals; },
         [this]() -> RetailEventManager & { return sessionHost->events(); }, [this]() { return playerTest.get(); },
-        o.driver.textures, &o.hud.minimap(), o.vehicleSceneSound, o.vehicleTextureFiltering});
+        o.driver.textures, &o.hud.minimap(), *soundPart, o.vehicleTextureFiltering});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
@@ -464,7 +484,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     missionSessionPart =
         std::make_unique<RetailWorldMissionSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     missionHostObject = std::make_unique<RetailWorldMissionHost>(RetailWorldMissionOwners{
-        *missionSessionPart, o.files, o.menu, o.camera, o.touchScreen, o.hudInCutscene, *worldHud, o.mission});
+        *missionSessionPart, o.files, o.menu, o.camera, o.touchScreen, o.hudInCutscene, *worldHud,
+        RetailWorldMissionDependencies{*soundPart, o.mission.saveSource, o.mission.reward, o.mission.rewardHost,
+                                       o.mission.targets, o.mission.screenDimensions}});
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
         *scriptGamePart, *missionHostObject, *wantedWorld});

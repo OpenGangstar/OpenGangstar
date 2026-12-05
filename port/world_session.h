@@ -66,10 +66,13 @@
 //   K32  RetailWorldWantedHost (OG-219) over the session's K11 / K13 parts (the K02 boundary's wanted world)
 // OG-210: K14  RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost (every
 //        RetailWeaponHost / RetailWeaponManagerHost / RetailPlayerWeaponHost row; their K11 / K13 rows
-//        are the session's parts, K12 playSound is the borrowed RetailWorldWeaponSound)
-// The facades whose other methods are unported (K08, K15, K17, K23, K25) forward the rows
+//        are the session's parts, K12 playSound is the session's RetailWorldSound)
+// OG-199: K12  RetailWorldSound (world_host_sound.h) over the application's RetailAudio (owners.audio): the
+//        one SoundManager view of the world, fed to the K14 weapon hosts, the K08 vehicle scene, the K04
+//        Player host, the K30 mission host (and, per call, the application's K21 AI and K17 NPC hosts)
+// The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K05 / K06 / K07 / K12 / K20 / K21 / K31 / K33 / K38 / K41 / K45, K04 Respawn) and the application
+// (K05 / K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41 / K45, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
@@ -99,6 +102,7 @@
 #include "world_host_mission.h"
 #include "world_host_player.h"
 #include "world_host_script_game.h"
+#include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
 #include "world_host_vehicle_physics.h"
@@ -193,6 +197,17 @@ class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
 };
 
 // ---------------------------------------------------------------- borrowed owners
+// OG-199: the K30 mission host's other-cluster owners except its K12 sound, which is the session's
+// RetailWorldSound (the session builds the host's RetailWorldMissionDependencies from both).
+struct RetailWorldSessionMissionOwners {
+    RetailSaveSource &saveSource;       // K41: what SaveGame::SampleAndSave reads
+    RetailReward &reward;               // CHudManager +0xb4 (Reward(huds.bsprite, 13), Application::Init)
+    RetailRewardHost &rewardHost;       // K31: the Reward object's callees
+    RetailWorldMissionTargets &targets; // K33
+    // Application::GetScreenDimensions 0x2d483d: the video driver's screen size {width, height}.
+    std::function<std::array<std::int32_t, 2>()> screenDimensions;
+};
+
 // OG-239: what the session borrows. The application owners are application-lifetime state of the
 // original (Application::Init, class statics); the rest are the facades and the parts of the
 // clusters that have no production owner yet, each a constructor dependency (no defaults). The
@@ -204,7 +219,9 @@ struct RetailWorldSessionOwners {
     std::int32_t windowWidth;                 // sWindowWidth at step 4 (retailBatchCityStream)
     RetailVideoDriverOptions &driverOptions;  // the video driver's CNullDriver +0x100 option word
     std::int32_t &targetFrameRate;            // Application +0x58 (set by step 1)
-    RetailAudio &audio;                       // SoundManager
+    // SoundManager (application lifetime; OG-151: vulkan.cpp CityRender::audio). The session's K12
+    // RetailWorldSound and the K02 session host (step 13) are views of it.
+    RetailAudio &audio;
     RetailCameraManager &camera;              // CameraManager
     const RetailMainMenuState &mainMenu;      // MenuManager::getState("MainMenu")
     RetailMaterialRendererRegistry &materialRenderers;
@@ -236,9 +253,6 @@ struct RetailWorldSessionOwners {
     RetailWorldAi &ai;
     RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
     RetailVehicleAttributeControllers &vehicleAttributes; // K45: a Vehicle's PhysicAttributes height owner (K09)
-    // K12 (OG-210): SoundManager::playEx of Weapon.cpp's sounds (the RetailWeaponHost::playSound row).
-    RetailWorldWeaponSound &weaponSound;
-    RetailVehicleSceneSound &vehicleSceneSound;      // K12: SoundManager / CarSounds callbacks (K08, OG-193)
     RetailVehicleSceneTextureFiltering &vehicleTextureFiltering; // K04 texture filters: SetMaterialFiltering (K08)
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
     // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
@@ -247,7 +261,6 @@ struct RetailWorldSessionOwners {
     RetailPlayerFramePart &playerFrame;         // K05
     RetailPlayerVehiclePart &playerVehicle;     // K06
     RetailPlayerScriptPart &playerScript;       // K07
-    RetailPlayerSoundPart &playerSound;         // K12
     RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (K03 targets, K14 Character::ready)
     // K28 (OG-192): ScriptManager::loadGame / resetGame's other-cluster callee. Its K14 PlayerTest::switchWeapon
     // callees are the session's playerWeaponHost() (OG-210).
@@ -255,9 +268,9 @@ struct RetailWorldSessionOwners {
     // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
     RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
     // K30 (OG-217): the session composes RetailWorldMissionHost; these are its other-cluster callees
-    // (K12 sound, K31 Reward host, K33 targets, K41 SaveGame source) and the CHudManager Reward and
-    // screen size of the application.
-    RetailWorldMissionDependencies mission;
+    // (K31 Reward host, K33 targets, K41 SaveGame source; its K12 sound is the session's, OG-199) and the
+    // CHudManager Reward and screen size of the application.
+    RetailWorldSessionMissionOwners mission;
     // K32 (OG-219): the session composes RetailWorldWantedHost; these are its tutorial owners.
     RetailWorldWantedTutorial &wantedTutorial;  // K38 / K42: setTutorialIds + GSBlockingTutorial
     // K27 (OG-195): the session composes RetailWorldKindsHost (its setTutorialIds is wantedTutorial's, its
@@ -375,6 +388,9 @@ class RetailWorldSession {
     RetailWorldMissionHost &missionHost() { return *missionHostObject; }
     // K27 (OG-195): the Item / Checkpoint / Shop / Path callees, the host of every canonical kind object.
     RetailWorldKindsHost &kindsHost() { return *kindsHostPart; }
+    // K12 (OG-199): the SoundManager part over owners.audio (the facade owners' K12 rows forward to it;
+    // the application's K21 AI and K17 NPC hosts reach it per call).
+    RetailWorldSound &sound() { return *soundPart; }
 
   private:
     struct Frontier;
@@ -423,6 +439,9 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldPlayerHud> playerHudPart;
     // OG-239: K09 (the K22 host borrows it; it reads the session host, the Player and the clock per call).
     std::unique_ptr<RetailWorldVehiclePhysics> vehiclePhysicsPart;
+    // OG-199 (K12): the SoundManager view; built before, and released after, every part that borrows it
+    // (K14, K08, K04, K30). Its K11 HUD / ScriptManager / K08 reads resolve the session per call.
+    std::unique_ptr<RetailWorldSound> soundPart;
     // OG-210 (K14): built before the creators that borrow the Weapon host and released after the
     // loader's manager (whose Weapon objects call it from ~Weapon) and the WeaponManager. The scenes
     // it holds die before the graph and the animator database above.

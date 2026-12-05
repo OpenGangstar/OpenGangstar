@@ -1477,6 +1477,28 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-199 (cluster K12, HOST_INVENTORY.md): the production SoundManager part of the world hosts
+# (RetailWorldSound, world_host_sound.h) over the application's one RetailAudio: the bracketed playEx,
+# stop, isSoundPlaying, setSourcePos / setListenerPos, playPriorityAudio, the radio pair, the CarSounds
+# callbacks and the vehicle radio host. world_host_sound replays original executions
+# (tests/world_host_sound_original.inc, port/build/og199/og199_oracle.py); world_host_sound_assets runs the
+# K12 rows over the retail Res.array sound table and radio catalogue (AUDIO.md "OG-199").
+target_sources(opengangstar_session PRIVATE world_host_sound.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_sound.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_sound_test tests/world_host_sound.cpp)
+    target_link_libraries(world_host_sound_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_sound_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_sound COMMAND world_host_sound_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_sound_assets COMMAND world_host_sound_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
 # the RetailPlayerObjectHost facade, and RetailWorldPlayerContext, the K04 bodies of PlayerTest(b2World*)
 # and PlayerTest::switchContext 0x301a75 over their native owners (RetailSessionHost, so the session
