@@ -33,8 +33,10 @@
 //                          (retail_scene_manager.h), whose drawAll 0x2d87a9 renders the entry
 //                          through BulletTraceManager::render 0x2f09c5 (bulletManagerRenderNode)
 //   sceneManager           the scene manager's render lists, isCulled and drawAll; its active camera
-//                          is the CameraManager node (addCameraSceneNode makes it active), whose
-//                          OnRegisterSceneNode 0x256fbd throws (no native driver transform owner)
+//                          is the CameraManager node (addCameraSceneNode makes it active). OG-377: its
+//                          OnRegisterSceneNode 0x256fbd stores the ViewArea (cameraViewFrustum) and
+//                          registers ESNRP_CAMERA; its render 0x256324 sets the driver's PROJECTION
+//                          and VIEW transforms (driver().transforms)
 //
 //   root children          OG-366: every root child above (and the step-3 city node, the step-4 city lights, the
 //                          step-5 camera) is a RetailSceneRootChild in RetailActorGraph's root Children list, the
@@ -67,12 +69,14 @@
 #include "retail_sky.h"
 #include "retail_trail.h"
 #include "retail_virtual_timer.h"
+#include "retail_visibility.h"
 #include "retail_wanted.h"
 #include "retail_weapon_effects.h"
 #include "texture.h"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -80,10 +84,7 @@
 #include <vector>
 
 class FileSystemBase;
-class RetailCityScene;
 class RetailPlayerObject;
-class RetailVisibilityHost;
-struct RetailVisibilityWorld;
 
 // ---------------------------------------------------------------- the video driver's textures
 // CTextureManager (CNullDriver +8). getTexture(name) 0x2b8665: fileSystem->getAbsolutePath(name)
@@ -150,10 +151,32 @@ struct RetailVideoDriverFog {
 };
 
 // CCommonGLDriver +0x4c0 (setOrientation3D 0x2c4625, vt+0x1a4) and +0x4bc (setOrthoOrientation
-// 0x2c460d, vt+0x19c): plain stores. The values before the first store are not traced (neither
-// CCommonGLDriver ctor writes them); they stay unset here.
+// 0x2c460d, vt+0x19c): plain stores. The CCommonGLDriver ctor COpenGLESDriver calls (0x2ca884, from 0x2d0786)
+// stores 0 to both (+0x4bc at 0x2ca9ec, +0x4c0 at 0x2ca9f2; OG-377 review); that ctor value is not modelled
+// here and they stay unset until the first store (Application::InitWin32's SetCurrentOrientation(0)).
 struct RetailVideoDriverOrientation {
     std::optional<std::int32_t> orientation3D, ortho;
+};
+
+// OG-377: CCommonGLDriver::setDepthRange 0x2c50d9 (vt+0x1c8): the driver's flush (vt+0x1d8, CCommonGLDriver::flush
+// 0x2c5fa1: submit the +0x4d8 CBatchBuffer of batched draws, when it holds any), then glDepthRangef(zNear, zFar).
+// The flush only orders earlier batched draws before the depth change; the native draw records keep submission
+// order, so the GL depth range is the state kept here (OpenGL ES 1.1 initial value: 0, 1). `calls` counts them.
+struct RetailVideoDriverDepthRange {
+    float zNear = 0.f, zFar = 1.f;
+    std::uint32_t calls = 0;
+};
+
+// OG-377: CNullDriver / CCommonGLDriver::setTransform 0x2c7688 (vt+0x3c) matrices, by E_TRANSFORMATION_STATE
+// (ETS_VIEW 0, ETS_WORLD 1, ETS_PROJECTION 2): each call copies the CMatrix4 (memcpy 0x41: the 16 words and the
+// definitelyIdentity byte) into the driver's matrix slot and marks the matrix dirty for the next draw. Unset until the
+// first call (the CCommonGLDriver ctor's matrices are not read by any ported draw). `calls` lists the states in call
+// order since the last take.
+struct RetailVideoDriverTransforms {
+    static constexpr std::int32_t view = 0, world = 1, projection = 2;
+    std::array<std::optional<RetailSceneMatrix>, 3> matrices;
+    std::vector<std::int32_t> calls;
+    void setTransform(std::int32_t state, const RetailSceneMatrix &matrix);
 };
 
 // The application's video-driver state the session boundary uses (RetailVideoDriverOptions, the
@@ -163,6 +186,8 @@ struct RetailVideoDriverState {
     RetailVideoDriverTextures textures;
     RetailVideoDriverFog fog;
     RetailVideoDriverOrientation orientation;
+    RetailVideoDriverDepthRange depthRange; // OG-377
+    RetailVideoDriverTransforms transforms; // OG-377
 };
 
 // ---------------------------------------------------------------- scene nodes the boundary owns
@@ -234,6 +259,14 @@ struct RetailWorldSessionBoundaryOwners {
     RetailScriptGameWorld &scriptGameWorld; // K28
     RetailMissionHost &missionHost;         // K30
     RetailWantedHost &wantedWorld;          // K32
+    // ---- OG-377: CCustomSceneManager::drawAll 0x2d87a9's application owners (empty / unset: that row throws)
+    // CCommonGLDriver::setOption 0x2c5a51 on the application's option word (RetailVideoDriverOptions::setOption).
+    std::function<void(std::uint32_t, bool)> setDriverOption;
+    // sWindowWidth 0x4b538c (drawAll's list sort gate, 0x2d88dc / 0x2d89f6).
+    std::optional<std::int32_t> windowWidth;
+    // Application::GetScreenDimensions 0x2d483d: the CameraManager camera's aspect (+0x16c) as the session reads it
+    // (RetailWorldSession::viewFrustum before OG-377; SCENE_MANAGER.md "drawAll on the session").
+    std::function<std::array<std::int32_t, 2>()> screenDimensions;
 };
 
 class RetailWorldSessionBoundary final : public RetailSessionBoundary {
@@ -277,8 +310,27 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // drawAll), the active camera set to the CameraManager node.
     RetailSceneManager &sceneManager() { return scene; }
     const RetailSceneManager &sceneManager() const { return scene; }
-    // drawAll's driver / OnRegisterSceneNode / sWindowWidth calls: strict stops (_Draw is not wired).
+    // OG-377: drawAll's calls outside the lists: the application's driver (setDepthRange into driver().depthRange,
+    // setOption through the owners' setDriverOption, sWindowWidth from the owners), the manager's own
+    // OnRegisterSceneNode (registerSceneNodes, below); drawStencilShadow stays a strict stop (no ported node registers
+    // a shadow entry).
     RetailSceneDrawAllHost &sceneDrawAllHost();
+    // OG-377: CCameraSceneNode::OnRegisterSceneNode 0x256fbd on the CameraManager camera (drawAll 0x2d8832 calls it on
+    // the active camera): +0x12c visible (nothing hides the CameraManager camera); getAbsolutePosition (vt+0xb8: the
+    // stored +0x24, cameraAbsolute()); the up-vector adjustment, buildCameraLookAtMatrixLH into +0x1fc, the driver's
+    // Orientation3DViewTransform (getOrientation3D), +0x23c = 0, setTransformState(ETS_VIEW), recalculateViewArea
+    // 0x256e3d (cameraPosition = getAbsolutePosition, setFrom, recalculateBoundingBox): the ViewArea
+    // cameraViewFrustum() keeps; when the manager's active camera is this one, registerNodeForRendering(this, NULL,
+    // NULL, ESNRP_CAMERA); then ISceneNode::OnRegisterSceneNode 0x272870 (`bx lr`: no child walk in this engine).
+    void cameraOnRegisterSceneNode();
+    // OG-369 / OG-377: the CameraManager camera's ViewArea (+0x178, getViewFrustum vt+0x150) as its last
+    // OnRegisterSceneNode stored it. Unset before the first one: the original then holds the SViewFrustum ctor
+    // 0x25662c's value (planes (0, 1, 0, -0), box (-1,-1,-1)..(1,1,1)) with cameraPosition.Y never written (the
+    // CCameraSceneNode ctor 0x257270 does not call recalculateViewArea); RetailWorldSession::viewFrustum throws there.
+    const std::optional<RetailVisibilityFrustum> &cameraViewFrustum() const { return cameraFrustum; }
+    // The camera's ESNRP_CAMERA entry: CCameraSceneNode::render 0x256324 (getVideoDriver; setTransform(
+    // ETS_PROJECTION, +0x284), setTransform(ETS_VIEW, +0x1fc)) into driver().transforms.
+    RetailSceneRenderNode &cameraRenderNode();
     // OG-358: CCustomSceneManager::update 0x2d7179 on sceneManager() (Application::_Draw 0x2d4fe1's vt+0xc8 call at
     // 0x2d5054). `timer` is the device's virtual timer (os::Timer::getTime 0x1e088c). OG-366: the root's OnAnimate
     // (ISceneNode::OnAnimate 0x273335) is RetailActorGraph::animateRoot over the root's one Children list: the actor
@@ -350,8 +402,12 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     struct BulletSceneNode;
     struct ActiveCamera;
     struct SceneDrawAllHost;
+    struct CameraRenderNode;
     struct RootChild;
     RetailActorScene &impact(std::size_t i);
+    // The CameraManager camera's getAbsolutePosition (vt+0xb8): cameraAbsolute()'s translation; `caller` names the
+    // original reading it in the strict stop before load step 5.
+    RetailBatchVector cameraAbsolutePosition(const char *caller) const;
     RootChild &addRootChild(RetailSessionRootChild kind, std::size_t index); // root addChild (vt+0x6c)
     void animateSceneRoot(std::uint32_t timeMs); // the root's ISceneNode::OnAnimate 0x273335 (updateScene)
     // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 (drawAll's vt+0x188).
@@ -382,4 +438,6 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::unique_ptr<BulletSceneNode> bulletNode;
     std::unique_ptr<ActiveCamera> camera;
     std::unique_ptr<SceneDrawAllHost> drawAllHost;
+    std::unique_ptr<CameraRenderNode> cameraRender;
+    std::optional<RetailVisibilityFrustum> cameraFrustum; // the camera's ViewArea (cameraViewFrustum)
 };

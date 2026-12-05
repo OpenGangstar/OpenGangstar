@@ -89,9 +89,54 @@ camera is the CameraManager node (addCameraSceneNode 0x332539 makes it active).
 
 Each of these throws before `attachBulletManager`.
 
-The production camera's `CCameraSceneNode::OnRegisterSceneNode` 0x256fbd **throws**: the projection and
-view recalculation, its pass-0 registration and its render (the driver's PROJECTION / VIEW
-`setTransform`) have no native driver-transform owner.
+## Production: the camera and the driver rows (OG-377, OG-369)
+
+`RetailWorldSessionBoundary::cameraOnRegisterSceneNode()` is `CCameraSceneNode::OnRegisterSceneNode` 0x256fbd on the
+CameraManager node. Both the drawAll's active-camera row (0x2d8832, `ActiveCamera::onRegisterSceneNode`) and the root
+child's vt+0x10 reach it.
+1. The +0x12c visibility word is 0: return.
+2. The position is `getAbsolutePosition` (vt+0xb8): the +0x24 translation the root walk stored
+   (`cameraAbsolutePosition`, which throws before load step 5 adds the camera). The up-vector adjustment, the
+   lookAt (+0x1fc) and the driver's `Orientation3DViewTransform` 0x2c0d6d under `getOrientation3D` 0x2c462d
+   (`retailOrientation3DViewTransform`: orientations 1 and 3 swap words 0 / 1, 4 / 5, 8 / 9, 12 / 13; then 2 and 3
+   flip words 1, 5, 9, 13 and 1 and 2 flip words 0, 4, 8, 12, each by an integer add of 0x80000000) are
+   `retailVisibilityFrustum(camera, orientation3D)`. An unset orientation3D **throws**. The CCommonGLDriver ctor
+   COpenGLESDriver calls (0x2ca884) stores 0 at +0x4c0 (0x2ca9f2) and +0x4bc (0x2ca9ec), and Application::InitWin32's
+   SetCurrentOrientation(0) stores it again, so only a boundary fixture without applyOrientation reaches the stop;
+   `RetailVideoDriverOrientation` does not model the ctor's 0.
+3. recalculateViewArea 0x256e3d stores the SViewFrustum (`cameraViewFrustum()`). OG-369:
+   `RetailWorldSession::viewFrustum` / `visibilityBox` (getViewFrustum 0x256369, GS3DStuff::updateVisibility,
+   LevelObject::isVisibleOnScreen) read this stored ViewArea, so they lag one draw as the original does: the
+   update's CameraManager moves the camera after the last drawAll stored it. Before the first drawAll the original
+   holds the SViewFrustum ctor's 0x25662c value (cameraPosition.Y never written); that read **throws**.
+4. The scene manager's active camera is this node: `registerNodeForRendering(this, NULL, NULL, ESNRP_CAMERA)`.
+   ISceneNode::OnRegisterSceneNode 0x272870 is `bx lr`: no child walk.
+
+The camera pass renders `CCameraSceneNode::render` 0x256324: `setTransform(ETS_PROJECTION, +0x284)`, then
+`setTransform(ETS_VIEW, +0x1fc)`, into `RetailVideoDriverState::transforms`. The aspect is the screen's
+(`RetailWorldSessionMissionOwners::screenDimensions`; a 0 dimension **throws**). The projection's
+Orientation3DProjectionTransform 0x2bfe71 returns at once for every orientation but 1 and 3 (the retail load sets
+0); under 1 or 3 the registration **throws** (that atanf branch is not ported). Documented deviation: the boundary
+rebuilds the projection from the node's current FOV / near / far and the current screen aspect at each registration
+instead of keeping the +0x284 the last recalculateProjectionMatrix left (it does not track the orientation or aspect
+of that call); the two agree while the screen size does not change and the orientation never was 1 or 3.
+
+The `RetailSceneDrawAllHost` rows of the production host (`sceneDrawAllHost()`):
+* `setDepthRange` 0x2c50d9 stores (zNear, zFar) in `RetailVideoDriverState::depthRange` and counts the call. The
+  original first flushes the driver's CBatchBuffer (vt+0x1d8, CCommonGLDriver::flush 0x2c5fa1), which orders batched
+  geometry before the range change; the session has no CBatchBuffer owner, so the row records the range only.
+* `setOption` 0x2c5a51 writes the application's option word (`RetailWorldSessionBoundaryOwners::setDriverOption`).
+* `windowWidth` is sWindowWidth 0x4b538c (`RetailWorldSessionOwners::windowWidth`).
+* `drawStencilShadow` 0x2d0885 **throws** (no ported node registers a shadow).
+
+Evidence: `og377_camera_register.py` (port/build/reviews/OG-377) runs the original SViewFrustum ctor,
+recalculateProjectionMatrix, OnRegisterSceneNode (with the real lookAt, setTransformState, recalculateViewArea) and
+render under unicorn, with the driver's real getOrientation3D, Orientation3DViewTransform and
+Orientation3DProjectionTransform in its vtable. `tests/world_host_boundary.cpp` (`cameraRegisterOracle`) replays its
+9 rows (orientations 0..4, a straight-down camera, a rolled up vector at 5:3 under orientation 3, an inactive camera,
+a hidden one) through the production boundary: every ViewArea word, the camera-list registration and the render
+transforms. The rows under orientations 1 and 3 check the boundary's 0x2bfe71 stop and replay
+`retailVisibilityFrustum` directly.
 
 ## update 0x2d7179 (OG-358)
 
@@ -141,7 +186,7 @@ it first: nothing reads the virtual timer between appRun's tick and Application:
 
 TickCount (0x4b6154, GOT slot 0x4b4610) is also read by the batch nodes (CBatchGridSceneNode / CBatchSceneNode
 OnRegisterSceneNode, addVisibleCell / addVisibleSegments, CBatchMeshBase bounding boxes). No switch-on path reaches
-them yet (Application::_Draw's drawAll throws on the application path); a composed drawAll must pass
+them yet (Application::_Draw's drawAll stops at the batch root's registration, OG-377); a composed drawAll must pass
 `RetailVirtualTimer::tickCount()` to `RetailBatchGrid::frame`. The switch-off CityRender's millisecond
 `batchTick` stand-in stays until OG-290 retires the switch. No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
 virtuals that reach them have no ported caller); they are ported for the timer's state and the oracle.
@@ -172,7 +217,7 @@ decoded: 0x2dfbd6, 0x2dfc06, 0x2dfc36, 0x2dfc6e, 0x2dfce2, 0x2dfe70, 0x2dff04, 0
 | 3 | city node, CEmptySceneNode (vtable 0x48aa80) | first loadCityVisual whose constructScene is not NULL: loadCityPart's addEmptySceneNode(NULL, -1) 0x2df2c8 (`addCityNode`) | ISceneNode 0x273335 over the live city subtree (`RetailCityScene::animateCity`, below) | 'emty' not listed; its entry stands for the subtree's entries | **throws** |
 | 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335 (`animateLight`) | 'lght' listed; its listable descendants too | CLightSceneNode 0x259335: **throws** |
 | 4 | each billboard root (CustomBillboardSceneNode, or a DefaultFactory collada::CSceneNode) | OctTreeAABB::BuildRootNodes 0x2dbbc9: setVisible(false) 0x2dbd64, root addChild 0x2dbda8, CleanParents(old parent) 0x2dbdb0, in its preorder, after the lights (`buildCityRoot`) | CustomBillboardSceneNode::OnAnimate 0x2f800d (`animateBillboardRoot`: RetailCustomBillboard, then CRootSceneNode::OnAnimate 0x29c541 over its subtree; visibility from updateVisibility's K23 host) | listed with its listable descendants | **throws** |
-| 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: stores +0x24 (`cameraAbsolute`), then its children: the sky-box sun (hidden) and the sun glow (stores its +0x24) | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: **throws** |
+| 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: stores +0x24 (`cameraAbsolute`), then its children: the sky-box sun (hidden) and the sun glow (stores its +0x24) | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: ported (`cameraOnRegisterSceneNode`, OG-377) |
 | 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: stores +0x24 | 'sky_' listed | 0x2f8495: **throws** |
 | 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** while a root child (no walk reaches it there) | 'bill' listed | 0x2521f1: **throws** |
 | 12 | BulletTraceManager (0x4a9d48) | root addChild 0x2e03a0, after its ctor's 8 impact scenes (actor scenes) | 0x2f064d (ported) | 'unkn' listed | 0x2f035d (ported) |
@@ -236,7 +281,9 @@ listed above unmodified under unicorn, over the real statics. gettimeofday and t
 NaN time, the 2^24 + 1 ui2f rounding, saturation, speeds 2.5 and -3, nested stop / start, the counter-1 stop,
 LastVirtualTime and real-clock wraps. `tests/world_session.cpp` drives the production `updateScene` over the
 retail load: OG-373: every update's root walk completes (34 updates to the GS3DStuff switch, then one after the first
-GS3DStuff::update with updateVisibility's shown billboard roots). It also checks the boundary's root children after
+GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which stores the camera's ViewArea and stops at
+the batch root; the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
+moved it (no billboard root shown), and the row-16 pass after it shows billboard roots the next scene update walks. It also checks the boundary's root children after
 step 7 (city node, the step-4 lights, the 801 billboard roots, the camera, the sky box).
 `og366_root_children.py` (port/build/reviews/OG-366) runs the original addChild / removeChild / remove /
 OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode over hand-built nodes;
@@ -244,15 +291,19 @@ OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode ove
 
 ## Switch-on path: what is drawn
 
-On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above) before the drawAll test and
-the StateMachine draw (OG-284b). drawAll (when Application +0x68 is set) still throws. Blockers:
-* The switch-on smoke stops at `_Draw` update 1 at ScriptManager::draw 0x33fe71 (STATE_MACHINE.md). Behind it,
-  the update's root walk completes (OG-373, above).
+On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above), then (OG-377) the scene
+manager's drawAll on the session's `RetailSceneManager` when Application +0x68 is set, then the StateMachine draw
+(OG-284b). drawAll runs setDepthRange, setOption and the camera's registration (above), then stops at the batch
+root: the `--retail-session` smoke's draw stop is at update 31 (the first draw after load step 13's SetDrawAll),
+`CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 (CCustomSceneManager::OnRegisterSceneNode 0x2d7ab6, the +0x3d8
+batch root)`. Blockers:
+* The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
+  update's root walk completes on each (OG-373, above). Its draw stop is the batch root above (update 31).
 * CCustomSceneManager::OnRegisterSceneNode walks the step-4 collectAllNodes snapshot of the one list; it stops at the
   batch root (CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1) and at actor or city entries (above).
-* The camera's OnRegisterSceneNode 0x256fbd (above). drawAll throws at setDepthRange 0x2c50d9 before it, so the
-  camera's registration is never reached: OG-369 (store the SViewFrustum there for viewFrustum / visibilityBox)
-  stays open until drawAll gets that far.
+* The batch root: `RetailBatchGrid::frame` ports CBatchGridSceneNode's OnRegisterSceneNode and render as one call
+  for the switch-off CityRender. Composing it here needs the registration split from the render, the isCulled box
+  tests, a material renderer registry bound to the scene manager and a Vulkan consumer of the passes.
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.
 

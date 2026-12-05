@@ -1341,7 +1341,15 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     app.hud.wanted.timer = 0;
     std::cout << "OG-254 row 14: WantedLevelManager::update over the K32 host\n";
 
-    // Row 16: the view-frustum box of the application CameraManager node at the 480x320 screen aspect.
+    // Row 16: the view-frustum box of the application CameraManager node at the 480x320 screen aspect. OG-369 /
+    // OG-377: GS3DStuff::updateVisibility reads the ViewArea CCameraSceneNode::OnRegisterSceneNode 0x256fbd stored
+    // (getViewFrustum 0x256369; before the first ISceneManager::drawAll 0x2d87a9 a strict stop, checked in the load
+    // loop). One more Application::_Draw drawAll: its active camera registers first (0x2d8832) and the stop is the
+    // +0x3d8 batch root's registration.
+    const auto firstDraw =
+        rejection([&] { session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost()); });
+    require(firstDraw.find("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1") != std::string::npos,
+            "OG-377: the session's drawAll stops at the batch root's registration: " + firstDraw);
     RetailVisibilityCamera camera;
     camera.position = app.camera.node.position;
     camera.target = app.camera.node.target;
@@ -1415,6 +1423,19 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
             "OG-375 row 16: before the pass, the lists' only spawned object is the OG-209 / OG-349 metatype-48 driver; "
             "after the pass it is still spawned, in list 0: " +
                 std::to_string(spawnedBefore.size()));
+    {
+        // OG-373: the next Application::_Draw scene update walks the billboard roots this pass showed (it read the
+        // ViewArea of the moved camera, OG-369 / OG-377): a shown CustomBillboardSceneNode runs
+        // CRootSceneNode::OnAnimate.
+        const auto *scene = session.cityScene();
+        session.boundary().updateScene(-123456.0f, false, session.virtualTimer());
+        std::size_t animated = 0;
+        for (std::size_t i = 0; i < scene->billboardRootCount(); ++i)
+            animated += scene->exportedNode(scene->billboardRootNode(i)).rootTime.has_value();
+        std::cout << "OG-373 root walk after the row-16 pass: billboard roots animated " << animated << "/"
+                  << scene->billboardRootCount() << '\n';
+        require(animated > 0, "OG-373: the billboard roots updateVisibility shows run CustomBillboardSceneNode::OnAnimate");
+    }
     std::size_t spawnedVehicles = 0, spawnedCharacters = 0;
     for (auto *object : spawnedAfter) {
         if (spawnedBefore.count(object))
@@ -1732,6 +1753,19 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
     while (updates < 40 && !(switchedAt >= 0 && updates > switchedAt)) {
         session->virtualTimer().tick();
         const bool switched = session->update(33.0);
+        // OG-377 (review): Application::_Draw after the update, as retail() below composes it: the scene update, then
+        // with +0x68 set drawAll 0x2d87a9, whose camera registration stores the ViewArea the first GS3DStuff::update's
+        // updateVisibility reads (OG-369; without it that read is the SViewFrustum ctor 0x25662c strict stop). The
+        // drawAll stops at the +0x3d8 batch root, after that store.
+        if (!switched) {
+            session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+            if (app->drawAll) {
+                const auto drawStop =
+                    rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
+                require(drawStop.find("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1") != std::string::npos,
+                        "OG-372 / OG-377: the loaded-teardown session's drawAll stops at the batch root: " + drawStop);
+            }
+        }
         app->clock.now += 33;
         ++updates;
         if (switched)
@@ -1849,6 +1883,8 @@ void retail(const std::filesystem::path &directory) {
     std::string sceneStop;
     std::int32_t sceneUpdates = 0, sceneStopStep = -1;
     float sceneStopTime = -1.0f;
+    std::string drawStop, preDrawRead;
+    std::int32_t drawStopUpdate = -1, drawAlls = 0;
     try {
         session->enterLoading();
         require(app->stateMachine.isDrawable() && session->loadingStateObject() && !session->gameState(),
@@ -1875,6 +1911,22 @@ void retail(const std::filesystem::path &directory) {
                     sceneStopStep = session->loading().step();
                     // Time (+0x380) was stored before the root walk stopped.
                     sceneStopTime = static_cast<float>(session->virtualTimer().getTime());
+                }
+                // OG-377: then, with Application +0x68 set (load step 13), the scene manager's drawAll 0x2d87a9. Its
+                // active camera registers first (the ViewArea the next GS3DStuff::updateVisibility reads, OG-369);
+                // the manager's OnRegisterSceneNode then stops at the +0x3d8 batch root.
+                if (app->drawAll) {
+                    // Before the first drawAll the ViewArea is the SViewFrustum ctor's (cameraPosition.Y never
+                    // written): reading it is a strict stop.
+                    if (drawStopUpdate < 0)
+                        preDrawRead = rejection([&] { (void)session->visibilityBox(); });
+                    const auto stopped = rejection(
+                        [&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
+                    if (drawStopUpdate < 0) {
+                        drawStop = stopped;
+                        drawStopUpdate = updates;
+                    }
+                    ++drawAlls;
                 }
             }
             app->clock.now += 33; // OG-335: one 33 ms frame per StateMachine::update
@@ -1908,9 +1960,24 @@ void retail(const std::filesystem::path &directory) {
                     static_cast<float>(session->virtualTimer().getTime()) &&
                 session->virtualTimer().tickCount() == firstSessionTicks + 1 + static_cast<std::uint32_t>(updates),
             "OG-373: CCustomSceneManager::update's root walk completes on every load update: " + sceneStop);
+    // OG-377: the first drawAll is the one after load step 13's SetDrawAll(true) (update 31, loop index 30); every
+    // one stops at the batch root's CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1, after the camera stored its
+    // ViewArea.
+    std::cout << "drawAll calls: " << drawAlls << ", first at update " << drawStopUpdate << ", stop: " << drawStop
+              << '\n';
+    require(preDrawRead.find("SViewFrustum ctor 0x25662c") != std::string::npos,
+            "OG-369: the view frustum before the first drawAll is the SViewFrustum ctor's (a strict stop): " +
+                preDrawRead);
+    require(drawAlls > 0 && drawStopUpdate == 30 &&
+                drawStop.find("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1") != std::string::npos &&
+                session->boundary().cameraViewFrustum().has_value(),
+            "OG-377: the load's drawAll stores the camera ViewArea and stops at the batch root: " + drawStop);
     {
-        // OG-373: one more Application::_Draw scene update after the first GS3DStuff::update (updateVisibility shows
-        // the billboard roots in the camera's box): the walk passes the shown CustomBillboardSceneNodes too.
+        // OG-373: one more Application::_Draw scene update after the first GS3DStuff::update. OG-369 / OG-377: that
+        // update's row 16 read the ViewArea of the drawAll before it, the camera still at its (0, 0, 0) ctor position
+        // (CameraManager moves it in that update), so its pass shows no billboard root yet; the drawAll after it
+        // stored the moved camera's ViewArea, which retailUpdateRows' row-16 pass reads (and whose shown
+        // CustomBillboardSceneNodes the following scene update walks, checked there).
         const auto *scene = session->cityScene();
         require(scene && scene->billboardRootCount() == 801 && scene->lightCount() == 2,
                 "OG-373: load step 4 moved both city lights and the 801 billboard roots to the root");
@@ -1926,9 +1993,10 @@ void retail(const std::filesystem::path &directory) {
                   << animated << "/" << scene->billboardRootCount() << '\n';
         require(camera && (*camera)[12] == app->camera.node.position[0] && (*camera)[13] == app->camera.node.position[1] &&
                     (*camera)[14] == app->camera.node.position[2] && session->boundary().sunGlowNode().absolute &&
-                    session->boundary().skyBoxNode()->absolute && animated > 0,
-                "OG-373: the camera's +0x24 follows its position; the glow and sky box store theirs; the billboard "
-                "roots updateVisibility shows run CustomBillboardSceneNode::OnAnimate");
+                    session->boundary().skyBoxNode()->absolute && animated == 0,
+                "OG-373: the camera's +0x24 follows its position; the glow and sky box store theirs; no billboard "
+                "root is shown by the first row-16 pass (OG-369: the ViewArea of the camera before CameraManager "
+                "moved it)");
     }
     require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,
             "OG-335: the first GS3DStuff::update's elapsed time comes from the stepped device clock");

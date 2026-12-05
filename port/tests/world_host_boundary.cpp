@@ -4,7 +4,9 @@
 // Always: CCommonGLDriver::setFog 0x2c54d1 against its execution under Unicorn
 // (world_host_boundary_oracle.inc, port/build/reviews/OG-191/fog_oracle.py), the texture manager's getTexture
 // contract, the sun-node search order, the scene-node statements of steps 7, 8 and 12, the
-// orientation stores and the blockers.
+// orientation stores and the blockers. OG-377: CCameraSceneNode::OnRegisterSceneNode 0x256fbd / render 0x256324
+// against their execution under Unicorn (world_host_camera_register_original.inc,
+// port/build/reviews/OG-377/og377_camera_register.py), and CCustomSceneManager::drawAll on the production host.
 //
 // With `--assets <dir>`: the boundary over the retail data: the step-7/8 textures and the city's
 // sun_dummy-node, the trail meshes over ./trail.tga, the eight ./beretta_flash.bdae impact scenes
@@ -181,12 +183,159 @@ struct Owners {
     StrictScriptGameWorld scriptGameWorld;
     StrictMissionHost missionHost;
     StrictWantedHost wantedWorld;
+    // OG-377: drawAll's application owners (the option word's setOption calls, sWindowWidth, the screen).
+    std::vector<std::pair<std::uint32_t, bool>> options;
+    std::array<std::int32_t, 2> screen{1280, 720};
     explicit Owners(FileSystemBase &f) : files(f), driver(f), animators(f) {}
     RetailWorldSessionBoundaryOwners owners() {
-        return {files,      driver,     camera,  random,          graph,       animators,
-                city,       playerTest, context, scriptGameWorld, missionHost, wantedWorld};
+        return {files,
+                driver,
+                camera,
+                random,
+                graph,
+                animators,
+                city,
+                playerTest,
+                context,
+                scriptGameWorld,
+                missionHost,
+                wantedWorld,
+                [this](std::uint32_t option, bool value) { options.emplace_back(option, value); },
+                1280,
+                [this] { return screen; }};
     }
 };
+
+// ------------------------------------------------------------------ OG-377: CCameraSceneNode::OnRegisterSceneNode
+// world_host_camera_register_original.inc (port/build/reviews/OG-377/og377_camera_register.py): the original
+// SViewFrustum ctor, recalculateProjectionMatrix, OnRegisterSceneNode 0x256fbd (real lookAt, driver
+// Orientation3DViewTransform / getOrientation3D, setTransformState, recalculateViewArea) and render 0x256324.
+struct CameraRegisterRow {
+    const char *name;
+    std::array<std::uint32_t, 3> position, target, up;
+    std::uint32_t fov, aspect, nearValue, farValue;
+    std::int32_t orientation, visible, active, unchanged, registrations;
+    std::array<std::uint32_t, 3> cameraPosition;
+    std::array<std::uint32_t, 24> planes;
+    std::array<std::uint32_t, 6> box;
+    std::array<std::uint32_t, 16> view, projection, viewProjection;
+    std::int32_t registeredSelf, material, data, pass;
+    std::int32_t transforms;
+    std::array<std::uint32_t, 17> first, second; // setTransform: the 16 matrix words, then the state
+};
+const CameraRegisterRow cameraRegisterRows[] = {
+#include "world_host_camera_register_original.inc"
+};
+
+std::uint32_t bitsOf(float value) {
+    std::uint32_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+float floatOf(std::uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+template <std::size_t N> bool sameBits(const std::array<float, N> &values, const std::uint32_t *words) {
+    for (std::size_t i = 0; i < N; ++i)
+        if (bitsOf(values[i]) != words[i])
+            return false;
+    return true;
+}
+
+void cameraRegisterOracle() {
+    std::size_t replayed = 0;
+    for (const auto &row : cameraRegisterRows) {
+        if (!row.visible) {
+            // The CameraManager camera is never hidden; the original's +0x12c gate leaves the ViewArea untouched.
+            require(row.unchanged == 1 && row.registrations == 0, std::string(row.name) + ": hidden camera returns");
+            continue;
+        }
+        MemoryFiles files;
+        Owners w(files);
+        // The aspect is the screen's width / height (one float division, as the oracle's).
+        if (row.aspect == bitsOf(1280.f / 720.f))
+            w.screen = {1280, 720};
+        else if (row.aspect == bitsOf(3.f / 2.f))
+            w.screen = {3, 2};
+        else if (row.aspect == bitsOf(5.f / 3.f))
+            w.screen = {5, 3};
+        else
+            throw std::runtime_error(std::string(row.name) + ": no screen for the aspect");
+        RetailWorldSessionBoundary b(w.owners());
+        b.addCameraNode();
+        auto &node = w.camera.node;
+        node.position = {floatOf(row.position[0]), floatOf(row.position[1]), floatOf(row.position[2])};
+        node.target = {floatOf(row.target[0]), floatOf(row.target[1]), floatOf(row.target[2])};
+        node.up = {floatOf(row.up[0]), floatOf(row.up[1]), floatOf(row.up[2])};
+        node.fov = floatOf(row.fov);
+        node.nearValue = floatOf(row.nearValue);
+        node.farValue = floatOf(row.farValue);
+        w.graph.animateRoot(0); // the camera's OnAnimate stores +0x24 (getAbsolutePosition's source)
+        b.applyOrientation(row.orientation, 0);
+        auto &scene = b.sceneManager();
+        struct Other final : RetailSceneActiveCamera {
+            void onRegisterSceneNode(RetailSceneManager &) override {}
+            RetailBatchVector absolutePosition() override { return {0, 0, 0}; }
+        } other;
+        if (!row.active)
+            scene.setActiveCamera(&other);
+        const auto sameViewArea = [&row](const RetailVisibilityFrustum &f) {
+            std::array<float, 24> planes{};
+            for (std::size_t p = 0; p < 6; ++p)
+                for (std::size_t k = 0; k < 4; ++k)
+                    planes[p * 4 + k] = f.planes[p][k];
+            const std::array<float, 6> box{f.boundingBox.minimum[0], f.boundingBox.minimum[1], f.boundingBox.minimum[2],
+                                           f.boundingBox.maximum[0], f.boundingBox.maximum[1], f.boundingBox.maximum[2]};
+            return sameBits(f.cameraPosition, row.cameraPosition.data()) && sameBits(planes, row.planes.data()) &&
+                   sameBits(box, row.box.data()) && sameBits(f.view, row.view.data()) &&
+                   sameBits(f.projection, row.projection.data()) && sameBits(f.viewProjection, row.viewProjection.data());
+        };
+        if (row.orientation == 1 || row.orientation == 3) {
+            // The oracle ran recalculateProjectionMatrix under orientation 0 (Orientation3DProjectionTransform leaves
+            // the matrix unchanged for every orientation but 1 and 3), then OnRegisterSceneNode under this one. The
+            // production boundary does not port 0x2bfe71's atanf branch for 1 and 3 and stops;
+            // retailVisibilityFrustum's Orientation3DViewTransform port is replayed directly.
+            require(rejection([&] { b.cameraOnRegisterSceneNode(); }).find("0x2bfe71") != std::string::npos &&
+                        !b.cameraViewFrustum() && scene.cameraList().empty(),
+                    std::string(row.name) + ": the boundary stops at Orientation3DProjectionTransform 0x2bfe71");
+            RetailVisibilityCamera camera;
+            camera.position = node.position;
+            camera.target = node.target;
+            camera.up = node.up;
+            camera.fovRadians = node.fov;
+            camera.aspect = static_cast<float>(w.screen[0]) / static_cast<float>(w.screen[1]);
+            camera.nearValue = node.nearValue;
+            camera.farValue = node.farValue;
+            require(sameViewArea(retailVisibilityFrustum(camera, row.orientation)),
+                    std::string(row.name) + ": retailVisibilityFrustum's ViewArea matches the original's words");
+            ++replayed;
+            continue;
+        }
+        b.cameraOnRegisterSceneNode();
+        const auto &f = b.cameraViewFrustum();
+        require(f.has_value(), std::string(row.name) + ": OnRegisterSceneNode stores the ViewArea");
+        require(sameViewArea(*f),
+                std::string(row.name) + ": the ViewArea (cameraPosition, planes, box, VIEW, PROJECTION, VIEW_PROJECTION) "
+                                        "matches the original's words");
+        const auto &cameras = scene.cameraList();
+        require(static_cast<std::int32_t>(cameras.size()) == row.registrations &&
+                    (cameras.empty() || (row.registeredSelf == 1 && cameras[0].node == &b.cameraRenderNode() &&
+                                         !cameras[0].data && row.material == 0 && row.data == 0 && row.pass == 0)),
+                std::string(row.name) + ": registerNodeForRendering(this, NULL, NULL, ESNRP_CAMERA) only as the active "
+                                        "camera");
+        b.cameraRenderNode().render(nullptr);
+        const auto &t = w.driver.transforms;
+        require(row.transforms == 2 && t.calls == std::vector<std::int32_t>{2, 0} && row.first[16] == 2 &&
+                    row.second[16] == 0 && sameBits(*t.matrices[2], row.first.data()) &&
+                    sameBits(*t.matrices[0], row.second.data()),
+                std::string(row.name) + ": render's setTransform(ETS_PROJECTION), setTransform(ETS_VIEW)");
+        ++replayed;
+    }
+    require(replayed == std::size(cameraRegisterRows) - 1, "OG-377: every visible camera row replays");
+    std::cout << "OG-377 CCameraSceneNode::OnRegisterSceneNode / render: " << replayed << " original rows match\n";
+}
 
 CityNode node(const char *name, std::int32_t parent, std::array<float, 3> translation) {
     CityNode n{};
@@ -347,6 +496,11 @@ void synthetic() {
                 w.driver.fog.glHint == RetailVideoDriverFog::glFastest,
             "applyFog: CCommonGLDriver::setFog of the session fog");
     require(!w.driver.orientation.orientation3D && !w.driver.orientation.ortho, "Orientation unset before step 12");
+    // OG-377: the camera's OnRegisterSceneNode reads getOrientation3D (+0x4c0); the driver ctor's 0 (0x2ca9f2) is not
+    // modelled, so the unset word of this fixture is a strict stop.
+    require(rejection([&] { b.cameraOnRegisterSceneNode(); }).find("getOrientation3D 0x2c462d") != std::string::npos &&
+                !b.cameraViewFrustum() && b.sceneManager().cameraList().empty(),
+            "OG-377: OnRegisterSceneNode before setOrientation3D stops; no ViewArea, no registration");
     b.applyOrientation(0, 0);
     require(w.driver.orientation.orientation3D == 0 && w.driver.orientation.ortho == 0,
             "setOrientation3D(0) +0x4c0, setOrthoOrientation(0) +0x4bc");
@@ -368,8 +522,39 @@ void synthetic() {
     RetailRandom48 reference;
     require(host.traceRand48() == reference.lrand48() && host.traceRand48() == reference.lrand48(),
             "traceRand48 is the application lrand48 stream");
-    w.camera.node.position = {1, 2, 3};
-    require(host.cameraAbsolutePosition() == RetailEffectPoint{1, 2, 3}, "The active camera is CameraManager's node");
+    // OG-377 (OG-373 review F2): getAbsolutePosition is the camera's stored +0x24 (the last root walk's), not its
+    // position.
+    w.camera.node.position = {4, 5, 6};
+    require(host.cameraAbsolutePosition() == RetailEffectPoint{1, 2, 3},
+            "The active camera's getAbsolutePosition is its stored +0x24");
+    // OG-377: CCustomSceneManager::drawAll 0x2d87a9 on the production host: setDepthRange(0, 0.8), setOption(0x40,
+    // false), the camera's OnRegisterSceneNode (ViewArea + ESNRP_CAMERA), the manager's OnRegisterSceneNode (no
+    // collect yet: nothing), the camera pass (render: PROJECTION then VIEW), the sky-box depth range, back to (0, 0.8).
+    auto &scene = b.sceneManager();
+    w.graph.animateRoot(4); // the walk stores the camera's +0x24 at (4, 5, 6)
+    scene.drawAll(b.sceneDrawAllHost());
+    const auto &frustum = b.cameraViewFrustum();
+    RetailVisibilityCamera camera;
+    camera.position = {4, 5, 6};
+    camera.target = w.camera.node.target;
+    camera.up = w.camera.node.up;
+    camera.fovRadians = w.camera.node.fov;
+    camera.nearValue = w.camera.node.nearValue;
+    camera.farValue = w.camera.node.farValue;
+    camera.aspect = 1280.f / 720.f;
+    const auto drawn = retailVisibilityFrustum(camera);
+    require(frustum && frustum->planes == drawn.planes && frustum->boundingBox == drawn.boundingBox &&
+                frustum->view == drawn.view && frustum->projection == drawn.projection &&
+                scene.cameraWorldPosition() == RetailBatchVector{4, 5, 6} && scene.cameraList().empty() &&
+                scene.currentRenderPass() == RetailSceneRenderPass::none && scene.registrationCalls() == 1,
+            "OG-377: drawAll stores the camera's ViewArea (OG-369) and renders its ESNRP_CAMERA entry");
+    require(w.driver.depthRange.calls == 3 && w.driver.depthRange.zNear == 0.f &&
+                w.driver.depthRange.zFar == 0.8f && w.options.size() == 1 &&
+                w.options[0] == std::pair<std::uint32_t, bool>{0x40, false} &&
+                w.driver.transforms.calls == std::vector<std::int32_t>{2, 0} &&
+                *w.driver.transforms.matrices[2] == drawn.projection && *w.driver.transforms.matrices[0] == drawn.view,
+            "OG-377: drawAll's driver rows: three setDepthRange calls ending at (0, 0.8), setOption(0x40, false), the "
+            "camera's PROJECTION and VIEW transforms");
     std::cout << "K02 synthetic checks passed\n";
 }
 
@@ -417,8 +602,17 @@ void retail(const std::filesystem::path &directory) {
         listOrder = rootList[4 + i] == &b.bulletImpacts()[i]->root();
     require(b.bulletImpacts().size() == 8 && listOrder && b.bulletManager() == &manager,
             "Eight ./beretta_flash.bdae scenes are root children; the manager is attached");
+    // OG-377: BulletTraceManager::render reads the camera's stored +0x24 (getAbsolutePosition): the CameraManager
+    // camera, a root child after the manager (load step 5 precedes step 12 in the game; the order does not matter
+    // here), at (500, 0, 100).
+    require(rejection([&] { b.bulletTraceHost().cameraAbsolutePosition(); }).find("BulletTraceManager::render 0x2f09c5") !=
+                std::string::npos,
+            "OG-377: getAbsolutePosition of the camera before load step 5 throws");
+    w.camera.node.position = {500, 0, 100};
+    b.addCameraNode();
     // OG-366: the root walk (updateScene's root OnAnimate) over that list: the hidden trail meshes return
-    // (ISceneNode::OnAnimate 0x273340), the hidden impacts return, the manager's OnAnimate 0x2f064d runs.
+    // (ISceneNode::OnAnimate 0x273340), the hidden impacts return, the manager's OnAnimate 0x2f064d runs, the
+    // camera stores its +0x24.
     w.graph.animateRoot(5);
     for (const auto &impact : b.bulletImpacts())
         require(!impact->root().visible() && impact->root().parent() == &w.graph.root(),
@@ -448,8 +642,8 @@ void retail(const std::filesystem::path &directory) {
                 scene.transparentList()[0].distance == 0.f && scene.transparentList()[0].layer == 0 &&
                 scene.solidList().empty() && !scene.transparentSorted(),
             "OnRegisterSceneNode: one pass-6 transparent entry (distance from the (0, 0, 0) +0x230), culling restored");
-    // drawAll 0x2d87a9 reaches the active camera's OnRegisterSceneNode first: the production camera
-    // (the CameraManager node) has no native driver-transform owner.
+    // drawAll 0x2d87a9 reaches the active camera's OnRegisterSceneNode first. OG-377: the production camera (the
+    // CameraManager node) reads getOrientation3D, unset before load step 12's setOrientation3D: a strict stop.
     struct Host final : RetailSceneDrawAllHost {
         RetailWorldSessionBoundary &b;
         std::vector<std::string> calls;
@@ -471,14 +665,23 @@ void retail(const std::filesystem::path &directory) {
     } catch (const std::logic_error &e) {
         cameraStop = std::string(e.what()).find("CCameraSceneNode::OnRegisterSceneNode 0x256fbd") != std::string::npos;
     }
-    require(cameraStop && scene.transparentList().size() == 1, "drawAll stops at the production camera's OnRegisterSceneNode");
-    bool driverStop = false;
-    try {
-        scene.drawAll(b.sceneDrawAllHost());
-    } catch (const std::logic_error &e) {
-        driverStop = std::string(e.what()).find("CCommonGLDriver::setDepthRange 0x2c50d9") != std::string::npos;
-    }
-    require(driverStop && scene.transparentList().size() == 1, "The production drawAll host stops at setDepthRange");
+    require(cameraStop && scene.transparentList().size() == 1 && !b.cameraViewFrustum(),
+            "drawAll stops at the production camera's OnRegisterSceneNode (getOrientation3D before step 12)");
+    // OG-377: with step 12's setOrientation3D(0) the production host's drawAll completes here (no collectAllNodes
+    // snapshot yet): the camera's ViewArea and ESNRP_CAMERA entry, its render (PROJECTION, VIEW), the earlier
+    // transparent entry through BulletTraceManager::render.
+    b.applyOrientation(0, 0);
+    scene.drawAll(b.sceneDrawAllHost());
+    draws = b.takeBulletTraceDraws();
+    require(draws.size() == 1 && scene.transparentList().empty() && scene.cameraList().empty() && b.cameraViewFrustum() &&
+                b.cameraViewFrustum()->cameraPosition == RetailVisibilityVector{500.f, 0.f, 100.f} &&
+                scene.cameraWorldPosition() == RetailBatchVector{500.f, 0.f, 100.f} && scene.registrationCalls() == 2 &&
+                w.driver.transforms.calls == std::vector<std::int32_t>{2, 0} && w.driver.depthRange.calls == 3 &&
+                w.options == std::vector<std::pair<std::uint32_t, bool>>{{0x40, false}},
+            "OG-377: the production drawAll: camera registration and render, the transparent entry, the driver rows");
+    // The earlier registration of the drawAll below, at a (0, 0, 0) +0x230 (distance 0).
+    scene.setCameraWorldPosition({0.f, 0.f, 0.f});
+    b.bulletManagerOnRegisterSceneNode();
     // OG-366: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the collectAllNodes snapshot of the root's one
     // list: none taken yet (empty); after a collect, the hidden trail meshes return (0x259c3c) and the first impact
     // node (an actor node) stops.
@@ -517,7 +720,8 @@ void retail(const std::filesystem::path &directory) {
     require(manager.active() == 0 && impact.root().visible() && impact.root().position() == RetailEffectPoint{0, 1000, 0},
             "OnAnimate at the trace's end shows impact 0 at its target");
     b.bulletManagerOnRegisterSceneNode(); // activeTraces 0: 0x2f036a ble, nothing registers
-    require(node.automaticCulling() == 1 && scene.transparentList().empty() && scene.registrationCalls() == 2,
+    // Registrations so far: the first trace, the camera (production drawAll), the earlier entry, the drawAll-time one.
+    require(node.automaticCulling() == 1 && scene.transparentList().empty() && scene.registrationCalls() == 4,
             "OnRegisterSceneNode with no trace leaves the culling word and registers nothing");
     restarted = impact.root().animatorCount() > 0;
     if (restarted) {
@@ -533,6 +737,7 @@ void retail(const std::filesystem::path &directory) {
 
 int main(int argc, char **argv) {
     try {
+        cameraRegisterOracle();
         synthetic();
         if (argc >= 3 && std::string(argv[1]) == "--assets")
             retail(argv[2]);

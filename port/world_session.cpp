@@ -1558,7 +1558,11 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     missionHostObject->conditions().bindSpyGauge(&o.hud);
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
-        *scriptGamePart, *missionHostObject, *wantedWorld});
+        *scriptGamePart, *missionHostObject, *wantedWorld,
+        // OG-377: CCustomSceneManager::drawAll's application owners: the option word, sWindowWidth and the screen
+        // size (the CameraManager camera's aspect).
+        [this](std::uint32_t option, bool value) { o.driverOptions.setOption(option, value); }, o.windowWidth,
+        o.mission.screenDimensions});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, *controlHostPart, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer,
@@ -1791,25 +1795,16 @@ RetailVisibilityBox RetailWorldSession::visibilityBox() {
 }
 
 RetailVisibilityFrustum RetailWorldSession::viewFrustum(const char *caller) {
-    // CameraManager::getCamera 0x331dd5 (+8, the application CameraManager node) vt+0x150 getViewFrustum. The
-    // CCameraSceneNode aspect is the screen's.
-    if (!o.mission.screenDimensions)
-        throw std::logic_error(std::string(caller) + ": no Application::GetScreenDimensions 0x2d483d owner for the "
-                                                     "camera aspect.");
-    const auto screen = o.mission.screenDimensions();
-    if (screen[0] <= 0 || screen[1] <= 0)
-        throw std::logic_error(std::string(caller) + ": screen " + std::to_string(screen[0]) + "x" +
-                               std::to_string(screen[1]) + " has no camera aspect.");
-    const auto &node = o.camera.node;
-    RetailVisibilityCamera camera;
-    camera.position = node.position;
-    camera.target = node.target;
-    camera.up = node.up;
-    camera.fovRadians = node.fov;
-    camera.nearValue = node.nearValue;
-    camera.farValue = node.farValue;
-    camera.aspect = static_cast<float>(screen[0]) / static_cast<float>(screen[1]);
-    return retailVisibilityFrustum(camera);
+    // CameraManager::getCamera 0x331dd5 (+8, the application CameraManager node) vt+0x150 getViewFrustum 0x256369: the
+    // ViewArea (+0x178) as the camera's last OnRegisterSceneNode 0x256fbd (drawAll 0x2d8832) stored it (OG-369 /
+    // OG-377: RetailWorldSessionBoundary::cameraOnRegisterSceneNode).
+    const auto &stored = boundary().cameraViewFrustum();
+    if (!stored)
+        throw std::logic_error(std::string(caller) + ": CCameraSceneNode::getViewFrustum 0x256369 before the camera's "
+                                                     "first OnRegisterSceneNode 0x256fbd (CCustomSceneManager::drawAll): "
+                                                     "the ViewArea is the SViewFrustum ctor 0x25662c's, whose "
+                                                     "cameraPosition.Y is never written.");
+    return *stored;
 }
 
 const RetailVisibilityFrame &RetailWorldSession::updateVisibility(std::uint32_t elapsedMs) {

@@ -416,6 +416,9 @@ std::filesystem::path freshSaves() { return session_test::freshTestDirectory("og
 
 struct Application {
     session_test::SteppedClock clock;
+    // OG-367: the device's irr::os::Timer virtual timer (CIrrDeviceStub's initTimer 0x1e095c) over the device clock,
+    // borrowed by the session (RetailWorldSessionOwners::virtualTimer) for Application::_Draw's scene update.
+    RetailVirtualTimer virtualTimer{clock};
     ResourceFileSystem files;
     Hosts hosts;
     StateMachine stateMachine;
@@ -496,7 +499,8 @@ struct Application {
                                         stateMachine,
                                         loadingScreen,
                                         &clock,
-                                        &drawAll};
+                                        &drawAll,
+                                        &virtualTimer};
     }
 };
 
@@ -631,7 +635,25 @@ void retail(const std::filesystem::path &directory) {
         session->enterLoading();
         while (updates < 40 && !(switchedAt >= 0 && updates > switchedAt)) {
             log.step = session->loading().step();
+            session->virtualTimer().tick(); // appRun's os::Timer::tick before Application::Update (OG-358)
             const bool now = session->update(33.0);
+            // Application::_Draw after the update (tests/world_session.cpp): CCustomSceneManager::update's root walk
+            // (the camera's +0x24), then with +0x68 set (load step 13) drawAll 0x2d87a9, whose active camera stores
+            // the ViewArea GS3DStuff::updateVisibility reads (OG-369 / OG-377). The drawAll stops at the batch root's
+            // CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1, after that store.
+            if (!now) {
+                session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+                if (app->drawAll) {
+                    std::string drawStop;
+                    try {
+                        session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost());
+                    } catch (const std::logic_error &e) {
+                        drawStop = e.what();
+                    }
+                    require(drawStop.find("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1") != std::string::npos,
+                            "OG-377: the session's drawAll stops at the batch root: " + drawStop);
+                }
+            }
             app->clock.now += 33;
             ++updates;
             if (now)

@@ -674,31 +674,20 @@ class RetailWorldSession {
     // visibility arrays.
     const RetailVisibilityFrame &updateVisibility(std::uint32_t elapsedMs);
     // 0x2dd82a..0x2dd854: CameraManager::getCamera 0x331dd5 vt+0x150 getViewFrustum, its boundingBox (+0x6c..
-    // +0x80). Documented deviation: Irrlicht recomputes the ViewArea in CCameraSceneNode::OnRegisterSceneNode
-    // 0x256fbd (the draw); the session composes no scene draw (GS3DStuff::draw is only Lock::render), so the box is
-    // computed at the read from the application CameraManager node (position, target, up, FOV, near, far) and
-    // the screen aspect (retailVisibilityFrustum, as city_view.cpp's pass).
+    // +0x80): viewFrustum's box.
     RetailVisibilityBox visibilityBox();
-    // OG-363: CameraManager::getInstance 0x332539 ->getCamera 0x331dd5 (+8) vt+0x150 getViewFrustum, the whole
-    // SViewFrustum (planes and box) of the application CameraManager node at the screen aspect: the same read as
-    // visibilityBox (whose box this is) with the same documented deviation (computed at the read, not stored at
-    // the camera's last OnRegisterSceneNode 0x256fbd). `caller` names the original reading it in the strict
-    // stops (no Application::GetScreenDimensions owner, a zero screen). LevelObject::isVisibleOnScreen 0x31696d
-    // reads it through the K19 RetailWorldNpcCombat owner.
-    // When the deviation is observable (OG-363 review, llvm-objdump): recalculateViewArea 0x256e3d writes +0x178
-    // only from the camera ctors, deserializeAttributes, onChangedSceneManager and OnRegisterSceneNode (draw), so
-    // the original reads the frustum of the previous frame's draw. isVisibleOnScreen's callers (PlayerTest::
-    // acquireTarget via PlayerTest::attack from the on-foot / sniper control handlers and Script::executeCommand;
-    // PlayerTest::getAttackableTarget via Vehicle::shoot from CDrivingControlHandler; GameObjectManager::
-    // getDistanceFromAttackableTarget via NPC::acquireTarget; CameraManager::getClickedTarget) run in input
-    // dispatch or in GS3DStuff::update 0x2e078d before CameraManager::update (0x2e0a5a; RetailStateMachine keeps
-    // that order), so the camera fields there are those the last draw registered and the two agree, unless the
-    // node changed after that draw: CameraManager::updateUpVector 0x332081 (node vt+0x128 setUpVector; from
-    // CDrivingControlHandler::onEvent / ScriptManager::setState), setFOV 0x331d8d (FPSCamera::zoom / exit), or
-    // no draw since the camera was set up. updateVisibility (0x2e0a8e) runs after CameraManager::update moved the
-    // node: the original box lags one frame there; this read does not.
-    // Follow-up: store the frustum at the native camera OnRegisterSceneNode (RetailSceneManager::drawAll, where
-    // 0x256fbd throws today) and read that here.
+    // OG-363: CameraManager::getInstance 0x332539 ->getCamera 0x331dd5 (+8) vt+0x150 getViewFrustum 0x256369, the
+    // whole SViewFrustum (planes and box). LevelObject::isVisibleOnScreen 0x31696d reads it through the K19
+    // RetailWorldNpcCombat owner; `caller` names the original reader in the strict stop.
+    // OG-369 / OG-377: the value is the camera's ViewArea (+0x178) as its last CCameraSceneNode::OnRegisterSceneNode
+    // 0x256fbd stored it (RetailWorldSessionBoundary::cameraViewFrustum; CCustomSceneManager::drawAll 0x2d8832 calls
+    // it on every drawn frame with Application +0x68 set). recalculateViewArea 0x256e3d writes +0x178 only from that
+    // call, deserializeAttributes and onChangedSceneManager (the ctors do not call it), so the read lags one draw,
+    // as the original's: updateVisibility (0x2e0a8e) runs after CameraManager::update moved the node and reads the
+    // previous draw's box; isVisibleOnScreen's callers (input dispatch, GS3DStuff::update before CameraManager::update
+    // 0x2e0a5a) read the previous draw's frustum, so a setUpVector / setFOV since that draw is not in it. Before the
+    // first OnRegisterSceneNode the original holds the SViewFrustum ctor 0x25662c's value (cameraPosition.Y never
+    // written): the read throws.
     RetailVisibilityFrustum viewFrustum(const char *caller);
     // K14 (OG-210): Weapon.cpp / WeaponManager.cpp's callees (the canonical Weapon objects, the
     // WeaponManager and K28's PlayerTest::switchWeapon borrow them).

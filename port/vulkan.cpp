@@ -8103,7 +8103,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // OG-288 (switch on): with the application's world session the whole Application::_Draw 0x2d4fe1 is composed
     // and presented every drawn frame: isDrawable, the black clear, ISceneManager update (0x2d5054; OG-358:
     // RetailWorldSessionBoundary::updateScene, whose root walk stops strictly), ISceneManager drawAll (Application
-    // +0x68; not composed, throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised),
+    // +0x68; OG-377: RetailSceneManager::drawAll, whose first unported row throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised),
     // then ApplicationWorld::drawOverlays (HUD drawables, StateMachine::draw2d, ScriptManager::draw, MenuManager::draw).
     std::unique_ptr<ApplicationWorld> applicationWorld;
     const auto drawState = [&] {
@@ -8120,9 +8120,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test (OG-358).
             auto& session = applicationWorld->session();
             session.boundary().updateScene(-123456.0f, false, session.virtualTimer());
+            // 0x2d5058..: Application +0x68 set: the scene manager's vt+0xc4 drawAll(NULL) (CCustomSceneManager::drawAll
+            // 0x2d87a9, OG-377) on the session's RetailSceneManager. Its driver rows land in the application's
+            // RetailVideoDriverState; the first unported registration or render throws naming the original.
             if (application->drawAll())
-                throw std::logic_error("Application::_Draw 0x2d4fe1: ISceneManager::drawAll (scene manager vt+0xc4, "
-                                       "Application +0x68 set) is not composed on the application path (OG-343).");
+                session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost());
             auto& loading = application->loadingScreen();
             const auto drawn = loading.completedDraws();
             machine.draw();

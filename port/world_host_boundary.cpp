@@ -152,9 +152,11 @@ struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceHost {
         timeline->setCallback(retailWepaonAnimCallback, &scene.root());
         return true;
     }
-    // render 0x2f09c5: getActiveCamera()->getAbsolutePosition(). The active camera is CameraManager's
-    // node (+0x8), a parentless camera: its absolute translation is its position.
-    RetailEffectPoint cameraAbsolutePosition() override { return b.o.camera.node.position; }
+    // render 0x2f09c5: getActiveCamera()->getAbsolutePosition() (vt+0xb8: the stored +0x24 translation). OG-377
+    // (OG-373 review F2): the CameraManager camera's +0x24 as its last OnAnimate stored it (cameraAbsolute()).
+    RetailEffectPoint cameraAbsolutePosition() override {
+        return b.cameraAbsolutePosition("BulletTraceManager::render 0x2f09c5");
+    }
     void setMaterialAndIdentity() override {
         if (!b.material)
             throw std::logic_error("BulletTraceManager::render before the ctor's material (createBulletImpacts).");
@@ -222,30 +224,64 @@ struct RetailWorldSessionBoundary::BulletSceneNode final : RetailBulletTraceScen
 struct RetailWorldSessionBoundary::ActiveCamera final : RetailSceneActiveCamera {
     RetailWorldSessionBoundary &b;
     explicit ActiveCamera(RetailWorldSessionBoundary &boundary) : b(boundary) {}
-    [[noreturn]] void onRegisterSceneNode(RetailSceneManager &) override {
-        throw std::logic_error("irr::scene::CCameraSceneNode::OnRegisterSceneNode 0x256fbd (CCustomSceneManager::drawAll "
-                               "0x2d8832): the camera's projection / view recalculation, its pass-0 registration and "
-                               "its render (the driver's PROJECTION / VIEW setTransform) have no native driver "
-                               "transform owner.");
+    void onRegisterSceneNode(RetailSceneManager &manager) override { // vt+0x10 (drawAll 0x2d8832)
+        if (&manager != &b.scene)
+            throw std::logic_error("CCameraSceneNode::OnRegisterSceneNode 0x256fbd from a manager other than the "
+                                   "session's (the camera's SceneManager +0x118).");
+        b.cameraOnRegisterSceneNode();
     }
-    // getAbsolutePosition: under the identity root, the absolute translation is the position.
-    RetailBatchVector absolutePosition() override { return b.o.camera.node.position; }
+    // vt+0xb8 getAbsolutePosition (drawAll 0x2d883e): the stored +0x24 translation (OG-377, OG-373 review F2).
+    RetailBatchVector absolutePosition() override {
+        return b.cameraAbsolutePosition("CCustomSceneManager::drawAll 0x2d883e");
+    }
 };
 
-// CCustomSceneManager::drawAll 0x2d87a9's calls outside the render lists, for the session's scene manager.
-// Application::_Draw 0x2d4b6d is not wired on the switch-on path (SCENE_MANAGER.md): every row but the
-// driver test is a strict stop naming the original.
+// OG-377: the CameraManager camera as its ESNRP_CAMERA entry. Pass 0 (0x219750) never calls isCulled or the
+// transparent entry's getters, and the solid sort never sees it.
+struct RetailWorldSessionBoundary::CameraRenderNode final : RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    explicit CameraRenderNode(RetailWorldSessionBoundary &boundary) : b(boundary) {}
+    [[noreturn]] static void notCalled(const char *what) {
+        throw std::logic_error(std::string(what) + " of the CameraManager camera: it registers only ESNRP_CAMERA "
+                                                   "(CSceneManager::registerNodeForRendering 0x219750), which reads none.");
+    }
+    std::int32_t automaticCulling() override { notCalled("isCulled 0x219d2d"); }
+    RetailBatchVector absoluteTranslation() override { notCalled("STransparentNodeEntry 0x217331"); }
+    float cameraOffset() override { notCalled("getCameraOffset"); }
+    std::int32_t renderingLayer() override { notCalled("getRenderingLayer"); }
+    std::int32_t renderVertexCount(void *) override { notCalled("SDefaultNodeEntry::operator< 0x29f205"); }
+    void render(void *) override {
+        // CCameraSceneNode::render 0x256324: SceneManager (+0x118) getVideoDriver (vt+0x1c; the application's driver,
+        // never NULL here), setTransform(ETS_PROJECTION, +0x284) (vt+0x3c, 0x256348), setTransform(ETS_VIEW, +0x1fc)
+        // (0x256358). The matrices are those the last OnRegisterSceneNode left (its ViewArea's).
+        if (!b.cameraFrustum)
+            throw std::logic_error("CCameraSceneNode::render 0x256324 before the camera's first OnRegisterSceneNode "
+                                   "0x256fbd (its pass-0 entry comes from that call).");
+        b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::projection, b.cameraFrustum->projection);
+        b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::view, b.cameraFrustum->view);
+    }
+};
+
+// CCustomSceneManager::drawAll 0x2d87a9's calls outside the render lists, for the session's scene manager
+// (Application::_Draw 0x2d4fe1 calls drawAll when Application +0x68 is set; OG-377).
 struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHost {
     RetailWorldSessionBoundary &b;
     explicit SceneDrawAllHost(RetailWorldSessionBoundary &boundary) : b(boundary) {}
     bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
-    [[noreturn]] void setDepthRange(float, float) override {
-        throw std::logic_error("CCommonGLDriver::setDepthRange 0x2c50d9 (CCustomSceneManager::drawAll 0x2d87da): the "
-                               "GL depth range has no native driver owner on the switch-on path.");
+    void setDepthRange(float zNear, float zFar) override {
+        // CCommonGLDriver::setDepthRange 0x2c50d9 (vt+0x1c8; COpenGLESDriver vtable 0x4a5268, address point +0xc):
+        // flush (vt+0x1d8) then glDepthRangef(zNear, zFar) (RetailVideoDriverDepthRange).
+        auto &range = b.o.driver.depthRange;
+        range.zNear = zNear;
+        range.zFar = zFar;
+        ++range.calls;
     }
-    [[noreturn]] void setOption(std::uint32_t, bool) override {
-        throw std::logic_error("CCommonGLDriver::setOption 0x2c5a51 (CCustomSceneManager::drawAll 0x2d8810): the option "
-                               "word (RetailVideoDriverOptions) is the application's, not lent to the session boundary.");
+    void setOption(std::uint32_t option, bool value) override {
+        // CCommonGLDriver::setOption 0x2c5a51 (vt+0x1d4) on the application's option word.
+        if (!b.o.setDriverOption)
+            throw std::logic_error("CCommonGLDriver::setOption 0x2c5a51 (CCustomSceneManager::drawAll 0x2d8810): no "
+                                   "application option word (RetailVideoDriverOptions) was lent to the session boundary.");
+        b.o.setDriverOption(option, value);
     }
     [[noreturn]] void drawStencilShadow(bool, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override {
         throw std::logic_error("COpenGLESDriver::drawStencilShadow 0x2d0885 (CCustomSceneManager::drawAll 0x2d89da): no "
@@ -257,9 +293,11 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
                                    "session's.");
         b.registerSceneNodes();
     }
-    [[noreturn]] std::int32_t windowWidth() override {
-        throw std::logic_error("sWindowWidth 0x4b538c (CCustomSceneManager::drawAll 0x2d88dc): the surface width is the "
-                               "world session's (load step 4), not lent to the session boundary.");
+    std::int32_t windowWidth() override {
+        if (!b.o.windowWidth)
+            throw std::logic_error("sWindowWidth 0x4b538c (CCustomSceneManager::drawAll 0x2d88dc): no surface width was "
+                                   "lent to the session boundary.");
+        return *b.o.windowWidth;
     }
 };
 
@@ -395,9 +433,10 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
                                    "OnRegisterSceneNode 0x2d7a8a) on load step 4's billboard root " +
                                    std::to_string(index) + ": its registration has no native RetailSceneRenderNode.");
         case RetailSessionRootChild::camera:
-            throw std::logic_error("irr::scene::CCameraSceneNode::OnRegisterSceneNode 0x256fbd (collected camera): the "
-                                   "projection / view recalculation and its pass-0 registration have no native driver "
-                                   "transform owner.");
+            // CCameraSceneNode::OnRegisterSceneNode 0x256fbd (after drawAll's own call: the pass-0 registration is
+            // rejected, the node being listed already, 0x219750).
+            b.cameraOnRegisterSceneNode();
+            return;
         case RetailSessionRootChild::skyBox:
             throw std::logic_error("CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495: the sky box's pass-2 "
                                    "registration has no native RetailSceneRenderNode.");
@@ -462,7 +501,8 @@ void RetailWorldSessionBoundary::RootChild::cameraOnAnimate(std::uint32_t timeMs
 // ---------------------------------------------------------------- the boundary
 RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &owners)
     : o(owners), bulletHost(std::make_unique<BulletHost>(*this)), bulletNode(std::make_unique<BulletSceneNode>(*this)),
-      camera(std::make_unique<ActiveCamera>(*this)), drawAllHost(std::make_unique<SceneDrawAllHost>(*this)) {
+      camera(std::make_unique<ActiveCamera>(*this)), drawAllHost(std::make_unique<SceneDrawAllHost>(*this)),
+      cameraRender(std::make_unique<CameraRenderNode>(*this)) {
     // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
     // before the world session exists (Application::Init).
     scene.setActiveCamera(camera.get());
@@ -701,6 +741,74 @@ RetailBulletTraceSceneNode &RetailWorldSessionBoundary::bulletManagerSceneNode()
 RetailSceneRenderNode &RetailWorldSessionBoundary::bulletManagerRenderNode() { return *bulletNode; }
 
 RetailSceneDrawAllHost &RetailWorldSessionBoundary::sceneDrawAllHost() { return *drawAllHost; }
+
+RetailSceneRenderNode &RetailWorldSessionBoundary::cameraRenderNode() { return *cameraRender; }
+
+RetailBatchVector RetailWorldSessionBoundary::cameraAbsolutePosition(const char *caller) const {
+    // ISceneNode::getAbsolutePosition (vt+0xb8): AbsoluteTransformation (+0x24) words 12..14.
+    if (!cameraStored)
+        throw std::logic_error(std::string(caller) + ": the CameraManager camera's getAbsolutePosition before load step 5 "
+                                                     "added it (CameraManager::getInstance 0x2dfee6).");
+    const auto &abs = *cameraStored;
+    return {abs[12], abs[13], abs[14]};
+}
+
+void RetailWorldSessionBoundary::cameraOnRegisterSceneNode() {
+    // CCameraSceneNode::OnRegisterSceneNode 0x256fbd. 0x256fce: +0x12c (IsVisible): the CameraManager camera is never
+    // hidden (no setVisible on CameraManager +8), so the body runs.
+    const char *const self = "CCameraSceneNode::OnRegisterSceneNode 0x256fbd";
+    const auto position = cameraAbsolutePosition(self); // 0x256ff8 vt+0xb8
+    if (!o.screenDimensions)
+        throw std::logic_error(std::string(self) + ": no Application::GetScreenDimensions 0x2d483d owner for the "
+                                                   "camera aspect (+0x16c).");
+    const auto screen = o.screenDimensions();
+    if (screen[0] <= 0 || screen[1] <= 0)
+        throw std::logic_error(std::string(self) + ": screen " + std::to_string(screen[0]) + "x" +
+                               std::to_string(screen[1]) + " has no camera aspect.");
+    // 0x2570ca..0x2570f6: getVideoDriver()->Orientation3DViewTransform(+0x1fc, getOrientation3D()) (+0x4c0).
+    // The CCommonGLDriver ctor COpenGLESDriver uses (0x2ca884, called at 0x2d0786) stores 0 at +0x4c0 (0x2ca9f2) and
+    // Application::InitWin32's SetCurrentOrientation(0) stores it again, so the application path always has a value;
+    // RetailVideoDriverOrientation does not model the ctor's 0, so an unset word is a boundary fixture's strict stop.
+    if (!o.driver.orientation.orientation3D)
+        throw std::logic_error(std::string(self) + ": CCommonGLDriver::getOrientation3D 0x2c462d (+0x4c0) before any "
+                                                   "setOrientation3D (load step 12); the driver ctor's 0 (0x2ca9f2) is "
+                                                   "not modelled by RetailVideoDriverOrientation.");
+    // The projection (+0x284) is the one recalculateProjectionMatrix 0x25696d left, after CNullDriver::
+    // Orientation3DProjectionTransform 0x2bfe71 under the orientation of that call. That transform returns at once
+    // for every orientation but 1 and 3 (0x2bfe76..0x2bfe84); those two (an atanf-based rebuild) are not ported, so a
+    // camera under them is a strict stop rather than a projection the original would not have.
+    const auto orientation3D = *o.driver.orientation.orientation3D;
+    if (orientation3D == 1 || orientation3D == 3)
+        throw std::logic_error(std::string(self) + ": orientation3D " + std::to_string(orientation3D) +
+                               ": CNullDriver::Orientation3DProjectionTransform 0x2bfe71 (recalculateProjectionMatrix "
+                               "0x25696d) is not ported for orientations 1 and 3 (its atanf branch).");
+    const auto &node = o.camera.node;
+    RetailVisibilityCamera view;
+    view.position = position;          // getAbsolutePosition
+    view.target = node.target;         // +0x150
+    view.up = node.up;                 // +0x15c
+    view.fovRadians = node.fov;        // +0x168
+    view.nearValue = node.nearValue;   // +0x170
+    view.farValue = node.farValue;     // +0x174
+    view.aspect = static_cast<float>(screen[0]) / static_cast<float>(screen[1]); // +0x16c
+    // The lookAt (0x2570c8, buildCameraLookAtMatrixLH into +0x1fc), the orientation transform, +0x23c = 0 (0x2570e0),
+    // setTransformState(ETS_VIEW) (0x257106) and recalculateViewArea 0x256e3d (0x25710a): the ViewArea.
+    cameraFrustum = retailVisibilityFrustum(view, orientation3D);
+    // 0x25710e..0x257142: getActiveCamera (vt+0xac) == this: registerNodeForRendering(this, NULL, NULL, ESNRP_CAMERA)
+    // (vt+0xbc). Then ISceneNode::OnRegisterSceneNode 0x272870 (`bx lr`).
+    if (scene.activeCamera() == camera.get())
+        scene.registerNodeForRendering(*cameraRender, nullptr, nullptr,
+                                       static_cast<std::int32_t>(RetailSceneRenderPass::camera));
+}
+
+void RetailVideoDriverTransforms::setTransform(std::int32_t state, const RetailSceneMatrix &matrix) {
+    // CCommonGLDriver::setTransform 0x2c7688 (vt+0x3c): the matrix copy into the state's slot.
+    if (state < 0 || state >= static_cast<std::int32_t>(matrices.size()))
+        throw std::logic_error("CCommonGLDriver::setTransform 0x2c7688 state " + std::to_string(state) +
+                               ": only ETS_VIEW, ETS_WORLD and ETS_PROJECTION have a native matrix slot.");
+    matrices[static_cast<std::size_t>(state)] = matrix;
+    calls.push_back(state);
+}
 
 RetailBulletTraceManager &RetailWorldSessionBoundary::attachedBulletManager(const char *callee) {
     if (!bullets)

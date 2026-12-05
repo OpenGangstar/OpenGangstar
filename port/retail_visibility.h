@@ -71,6 +71,15 @@ struct RetailVisibilityFrustum {
 // recalculateProjectionMatrix (perspective branch) then OnRegisterSceneNode's
 // up-vector adjustment, lookAt, ETS_VIEW product, setFrom and bounding box.
 RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera&);
+// OG-377: CCameraSceneNode::OnRegisterSceneNode 0x256fbd as a whole: the frustum above, with the driver's
+// Orientation3DViewTransform (vt+0x1b0, CNullDriver 0x2c0d6d) applied to the view matrix after the lookAt
+// (0x2570f6) and before setTransformState(ETS_VIEW). `orientation3D` is getOrientation3D (vt+0x1a8,
+// CCommonGLDriver 0x2c462d: +0x4c0); 0 leaves the view unchanged (the overload above).
+RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera&, std::int32_t orientation3D);
+// CNullDriver::Orientation3DViewTransform 0x2c0d6d over a CMatrix4's words: 1 and 3 swap words 0/1, 4/5, 8/9
+// and 12/13; then 2 and 3 flip the sign bit of words 1, 5, 9, 13; then 1 and 2 flip words 0, 4, 8, 12 (an
+// integer add of 0x80000000). 0 and any other value leave the matrix unchanged.
+void retailOrientation3DViewTransform(RetailSceneMatrix& matrix, std::int32_t orientation3D);
 // Individual original leaves, exposed for the original-execution comparison.
 RetailSceneMatrix retailVisibilityPerspective(float fov, float aspect, float zNear, float zFar);
 RetailSceneMatrix retailVisibilityLookAt(const RetailVisibilityVector& position,

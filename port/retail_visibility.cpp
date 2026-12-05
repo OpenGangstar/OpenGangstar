@@ -157,7 +157,32 @@ RetailVisibilityFrustum retailVisibilityFrustumFrom(const Vec& cameraPosition, c
     return f;
 }
 
+void retailOrientation3DViewTransform(RetailSceneMatrix& m, std::int32_t orientation) {
+    // CNullDriver::Orientation3DViewTransform 0x2c0d6d.
+    const auto flip = [&](std::size_t i) { // ldr; adds r3, r3, #0x80000000; str
+        std::uint32_t bits;
+        std::memcpy(&bits, &m[i], sizeof bits);
+        bits += 0x80000000u;
+        std::memcpy(&m[i], &bits, sizeof bits);
+    };
+    if (orientation == 0) // 0x2c0d72
+        return;
+    if (orientation == 1 || orientation == 3) // 0x2c0da4: swap words 0/1, 4/5, 8/9, 12/13
+        for (const std::size_t i : {0u, 4u, 8u, 12u})
+            std::swap(m[i], m[i + 1]);
+    if (static_cast<std::uint32_t>(orientation - 2) <= 1u) // 0x2c0d7c / 0x2c0dc2: 2, 3
+        for (const std::size_t i : {1u, 5u, 9u, 13u})
+            flip(i);
+    if (static_cast<std::uint32_t>(orientation - 1) <= 1u) // 0x2c0d82: 1, 2
+        for (const std::size_t i : {0u, 4u, 8u, 12u})
+            flip(i);
+}
+
 RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera& camera) {
+    return retailVisibilityFrustum(camera, 0);
+}
+
+RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera& camera, std::int32_t orientation3D) {
     // recalculateProjectionMatrix 0x25696d (perspective branch).
     const auto projection =
         retailVisibilityPerspective(camera.fovRadians, camera.aspect, camera.nearValue, camera.farValue);
@@ -169,7 +194,9 @@ RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera& ca
     const float dp = absolute((up[0] * direction[0] + direction[1] * up[1]) + direction[2] * up[2]);
     if (dp + 0.000001f >= 1.f && dp - 0.000001f <= 1.f)
         up[0] = up[0] + 0.5f;
-    const auto view = retailVisibilityLookAt(pos, camera.target, up);
+    auto view = retailVisibilityLookAt(pos, camera.target, up);
+    // 0x2570ca..0x2570f6: getVideoDriver()->Orientation3DViewTransform(view, getOrientation3D()).
+    retailOrientation3DViewTransform(view, orientation3D);
     // setTransformState(ETS_VIEW): projection * view.
     auto frustum = retailVisibilityFrustumFrom(pos, retailVisibilityRowProduct(projection, view));
     frustum.view = view;
