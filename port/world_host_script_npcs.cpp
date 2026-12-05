@@ -1,0 +1,268 @@
+#include "world_host_script_npcs.h"
+
+#include "retail_ai.h"
+#include "retail_character.h"
+#include "retail_game_object_list.h"
+#include "retail_game_object_manager.h"
+#include "retail_level_object.h"
+#include "retail_level_object_kinds.h"
+#include "retail_npc.h"
+#include "retail_vehicle.h"
+#include "world_host_ai.h"
+#include "world_host_script_game.h"
+
+#include <stdexcept>
+#include <string>
+
+// ---------------------------------------------------------------- the K21 owners
+RetailAiManager &RetailWorldAiScriptNpcsOwners::aiManager() { return ai.manager(); }
+RetailAiNpcBinding &RetailWorldAiScriptNpcsOwners::npcAi(RetailNpc &npc) { return ai.npcView(npc); }
+RetailAiVehicle &RetailWorldAiScriptNpcsOwners::vehicleAi(RetailVehicle &vehicle) { return ai.vehicleView(vehicle); }
+RetailLevelObject &RetailWorldAiScriptNpcsOwners::seatVehicle(RetailCharacterVehicle &seat) {
+    return *ai.vehicleObject(&seat); // K20 RetailSpawnSeatVehicles::vehicle
+}
+std::shared_ptr<RetailNpcVehicle> RetailWorldAiScriptNpcsOwners::npcVehicle(RetailVehicle &vehicle) {
+    return ai.owners().dependencies.npcVehicles.npcVehicle(vehicle); // K20 RetailWorldAiSeats
+}
+void RetailWorldAiScriptNpcsOwners::getOutOfVehicle(RetailNpc &npc, bool a, bool b) {
+    ai.owners().dependencies.characters.getOutOfVehicle(npc, a, b); // K17 Character::getOutOfVehicle 0x2f4ead
+}
+RetailGameObjectManagerLists *RetailWorldAiScriptNpcsOwners::gameObjectLists() {
+    auto *gom = ai.owners().gom();
+    return gom ? &gom->lists() : nullptr;
+}
+
+// ---------------------------------------------------------------- helpers
+namespace {
+RetailScriptObject handle(const RetailLevelObject *object) { return RetailWorldScriptGame::handle(object); }
+
+// The shared ownership of a GameObjectManager-owned LevelObject (the native stand-in for its raw pointer).
+std::shared_ptr<RetailLevelObject> owned(RetailLevelObject &object, const char *callee) {
+    auto live = object.weak_from_this().lock();
+    if (!live)
+        throw std::logic_error(std::string(callee) + ": the LevelObject is not shared-owned (no native identity to "
+                                                     "store).");
+    return live;
+}
+} // namespace
+
+// ---------------------------------------------------------------- RetailWorldScriptNpcs
+RetailLevelObject &RetailWorldScriptNpcs::object(RetailScriptObject value, const char *callee) {
+    if (!value)
+        throw std::logic_error(std::string(callee) + " on a NULL LevelObject (original NULL dereference).");
+    return *reinterpret_cast<RetailLevelObject *>(value);
+}
+
+RetailCharacter &RetailWorldScriptNpcs::character(RetailScriptObject value, const char *callee) {
+    auto *result = dynamic_cast<RetailCharacter *>(&object(value, callee));
+    if (!result)
+        throw std::invalid_argument(std::string(callee) + " on a LevelObject that is not a Character.");
+    return *result;
+}
+
+RetailNpc &RetailWorldScriptNpcs::npc(RetailScriptObject value, const char *callee) {
+    auto *result = dynamic_cast<RetailNpc *>(&object(value, callee));
+    if (!result)
+        throw std::invalid_argument(std::string(callee) + " on a LevelObject that is not an NPC.");
+    return *result;
+}
+
+RetailVehicle &RetailWorldScriptNpcs::vehicleObject(RetailScriptObject value, const char *callee) {
+    auto *result = dynamic_cast<RetailVehicle *>(&object(value, callee));
+    if (!result)
+        throw std::invalid_argument(std::string(callee) + " with a LevelObject that is not a Vehicle.");
+    return *result;
+}
+
+std::shared_ptr<RetailNpcVehicle> RetailWorldScriptNpcs::seat(RetailScriptObject value, const char *callee) {
+    if (!value)
+        return nullptr;
+    auto result = o.npcVehicle(vehicleObject(value, callee));
+    if (!result)
+        throw std::logic_error(std::string(callee) + ": the Vehicle has no K20 seat view.");
+    return result;
+}
+
+// ---- Character
+RetailScriptObject RetailWorldScriptNpcs::vehicle(RetailScriptObject value) {
+    // vt+0xbc: Character::getVehicle 0x2f1459 (ldr +188) for a Character / NPC, PlayerTest::getVehicle 0x301231
+    // (+4 thunk 0x30121c) for the Player: the native virtual resolves the same override.
+    const auto seatValue = character(value, "Character vt+0xbc getVehicle").getVehicle();
+    return seatValue ? handle(&o.seatVehicle(*seatValue)) : 0;
+}
+
+void RetailWorldScriptNpcs::setTurnDirection(RetailScriptObject value, const RetailScriptVec3 &direction) {
+    // Character::setTurnDirection(vector3d) 0x2f2119: +272 / +276 / +280 = x / y / z.
+    character(value, "Character::setTurnDirection 0x2f2119").movementState().turnDirection = {direction.x, direction.y,
+                                                                                            direction.z};
+}
+
+void RetailWorldScriptNpcs::startTurn(RetailScriptObject value, float speed) {
+    character(value, "Character::startTurn 0x2f1781").startTurn(speed);
+}
+
+void RetailWorldScriptNpcs::initInVehicle(RetailScriptObject value, RetailScriptObject vehicleValue) {
+    auto &actor = character(value, "Character::initInVehicle 0x2f48b1");
+    if (!vehicleValue)
+        throw std::logic_error("Character::initInVehicle 0x2f48b1 with a NULL Vehicle: Vehicle::setDriver on the NULL "
+                               "+188 (original NULL dereference).");
+    actor.initInVehicle(seat(vehicleValue, "Character::initInVehicle 0x2f48b1"));
+}
+
+void RetailWorldScriptNpcs::goToVehicle(RetailScriptObject value, RetailScriptObject vehicleValue, bool a, bool b,
+                                        bool c, bool d) {
+    auto &actor = character(value, "Character vt+0xe0 goToVehicle");
+    auto *npcObject = dynamic_cast<RetailNpc *>(&actor);
+    if (!npcObject)
+        // The Character and PlayerTest +4 vtables hold Character::goToVehicle 0x2f2ed9 in slot 0xe0.
+        throw std::logic_error("Character::goToVehicle 0x2f2ed9 (vt+0xe0 of a non-NPC Character) is not ported.");
+    npcObject->goToVehicle(seat(vehicleValue, "NPC::goToVehicle 0x2fe169"), a, b, c, d); // NPC 0x2fe169
+}
+
+void RetailWorldScriptNpcs::getOutOfVehicle(RetailScriptObject value, bool a, bool b) {
+    auto &actor = character(value, "Character::getOutOfVehicle 0x2f4ead");
+    auto *npcObject = dynamic_cast<RetailNpc *>(&actor);
+    if (!npcObject)
+        throw std::logic_error("Character::getOutOfVehicle 0x2f4ead on a Character that is not an NPC has no native "
+                               "owner (the K17 / K20 owner takes an NPC).");
+    o.getOutOfVehicle(*npcObject, a, b);
+}
+
+void RetailWorldScriptNpcs::setFollowTarget(RetailScriptObject value, RetailScriptObject target) {
+    // Opcode 32 ActorFollow 0x33b168 / 33 ActorStopFollow 0x33b152: `str target, [actor, #0x108]`.
+    auto &actor = character(value, "Character +264 store");
+    actor.setFollowTarget(target ? owned(object(target, "Character +264 store"), "Character +264 store") : nullptr);
+}
+
+void RetailWorldScriptNpcs::setHealth(RetailScriptObject value, std::int32_t health) {
+    character(value, "Character +220 store").setHealth(health);
+}
+
+void RetailWorldScriptNpcs::setTarget(RetailScriptObject value, RetailScriptObject target) {
+    // vt+0xdc: NPC::SetTarget 0x3009d1 (RetailNpc::setTarget), else Character::SetTarget 0x2f147d (+260).
+    auto &actor = character(value, "Character vt+0xdc SetTarget");
+    std::shared_ptr<RetailTargetEntity> entity;
+    if (target)
+        entity = owned(object(target, "Character vt+0xdc SetTarget"), "Character vt+0xdc SetTarget");
+    actor.setTarget(entity);
+}
+
+// ---- NPC
+void RetailWorldScriptNpcs::setNpcFlags(RetailScriptObject value, std::uint32_t flags) {
+    npc(value, "NPC +356 store").flags356Word() = flags;
+}
+
+std::int32_t RetailWorldScriptNpcs::npcFaction(RetailScriptObject value) {
+    const auto faction = npc(value, "NPC +424").faction424();
+    if (!faction)
+        throw std::logic_error("NPC +424 (faction) read before NPC::Load wrote it (unwritten by the ctor).");
+    return *faction;
+}
+
+void RetailWorldScriptNpcs::setNpcFaction(RetailScriptObject value, std::int32_t faction) {
+    // Opcodes 44 / 45: `str #2, [npc, #0x1a8]` 0x33ac94 / `str #1, [npc, #0x1a8]` 0x33acc0.
+    npc(value, "NPC +424 store").setFaction424(faction);
+}
+
+std::uint32_t RetailWorldScriptNpcs::npcCategory(RetailScriptObject value) {
+    return static_cast<std::uint32_t>(npc(value, "NPC +428").npcCategory428());
+}
+
+void RetailWorldScriptNpcs::setNpcSearchOrigin(RetailScriptObject value, const RetailScriptVec3 &position) {
+    npc(value, "NPC +360 store").setSearchOrigin({position.x, position.y, position.z});
+}
+
+void RetailWorldScriptNpcs::setNpcChaseVehicle(RetailScriptObject value, RetailScriptObject vehicleValue) {
+    // Opcode 37 VehicleChasePlayer 0x33afda: `str car, [npc, #0x140]` after Character::initInVehicle.
+    auto &actor = npc(value, "NPC +320 store");
+    actor.setAvoidVehicle(seat(vehicleValue, "NPC +320 store"));
+}
+
+void RetailWorldScriptNpcs::npcSetWeapon(RetailScriptObject value, std::int32_t weapon) {
+    npc(value, "NPC::SetWeapon 0x2fda11").setWeapon(weapon);
+}
+
+void RetailWorldScriptNpcs::npcEquipWeapon(RetailScriptObject value, bool a, bool b) {
+    o.npcAi(npc(value, "NPC::equipWeapon 0x2fe269")).equipWeapon(a, b); // retailNpcEquipWeapon
+}
+
+void RetailWorldScriptNpcs::npcSetPath(RetailScriptObject value, RetailScriptObject pathValue) {
+    auto &actor = npc(value, "NPC::setPathToFollow 0x2fd539");
+    const RetailNpcPath *points = nullptr;
+    if (pathValue) {
+        auto *path = dynamic_cast<RetailPath *>(&object(pathValue, "NPC::setPathToFollow 0x2fd539"));
+        if (!path)
+            throw std::invalid_argument("NPC::setPathToFollow 0x2fd539 with a LevelObject that is not a Path.");
+        points = path->waypoints();
+        if (!points)
+            throw std::logic_error("NPC::setPathToFollow 0x2fd539 with a Path that no Path::Load filled (its +0x70 / "
+                                   "+0x74 are unwritten).");
+    }
+    // +444 = -1, +440 = path, loopPathToFollow(false).
+    actor.setPathToFollow(points);
+}
+
+RetailScriptObject RetailWorldScriptNpcs::npcPath(RetailScriptObject value) {
+    // NPC::getPathToFollow 0x2fd4f9: ldr +440 (the Path set by setPathToFollow). Natively the NPC holds the Path's
+    // RetailNpcPath; its Path is the one GameObjectManager-owned RetailPath that owns it.
+    const auto *points = npc(value, "NPC::getPathToFollow 0x2fd4f9").pathState().pathToFollow;
+    if (!points)
+        return 0;
+    auto *lists = o.gameObjectLists();
+    if (!lists)
+        throw std::logic_error("NPC::getPathToFollow 0x2fd4f9: the NPC's Path has no GameObjectManager (before "
+                               "GameObjectManager::Setup).");
+    for (std::int32_t selector = 0; selector < 3; ++selector)
+        for (auto *entry = lists->first(selector); entry; entry = entry->next())
+            if (auto *path = dynamic_cast<RetailPath *>(entry); path && path->waypoints() == points)
+                return handle(path);
+    throw std::logic_error("NPC::getPathToFollow 0x2fd4f9: the NPC's path is not a Path of the GameObjectManager.");
+}
+
+std::int32_t RetailWorldScriptNpcs::npcWaypoint(RetailScriptObject value) {
+    return npc(value, "NPC::getCurrentWaypoint 0x2fd509").pathState().currentWaypoint; // ldr +444
+}
+
+void RetailWorldScriptNpcs::npcLoopPath(RetailScriptObject value, bool loop) {
+    npc(value, "NPC::loopPathToFollow 0x2fd511").loopPathToFollow(loop);
+}
+
+void RetailWorldScriptNpcs::npcAttackTarget(RetailScriptObject value, RetailScriptObject target) {
+    auto &actor = npc(value, "NPC::attackTarget(LevelObject*) 0x2fe339");
+    RetailLevelObject *targetObject = target ? &object(target, "NPC::attackTarget(LevelObject*) 0x2fe339") : nullptr;
+    o.npcAi(actor).attackTarget(targetObject); // retailNpcAttackTarget
+}
+
+// ---- AI
+void RetailWorldScriptNpcs::aiAddNpc(RetailScriptObject value, std::int32_t state) {
+    auto &view = o.npcAi(npc(value, "AIManager::addAI(NPC*) 0x340455"));
+    o.aiManager().addAI(view, static_cast<std::uint32_t>(state));
+}
+
+void RetailWorldScriptNpcs::aiAddVehicle(RetailScriptObject value, std::int32_t state) {
+    auto &view = o.vehicleAi(vehicleObject(value, "AIManager::addAI(Vehicle*) 0x340305"));
+    o.aiManager().addAI(view, static_cast<std::uint32_t>(state));
+}
+
+// AIManager::removeAI(NPC*) 0x3407e5 / removeAI(Vehicle*) 0x340671 never dereference their argument: they delete
+// the first controller whose target (+8) is that pointer, if any (NULL and a LevelObject no addAI took match none).
+// The native removeAI compares the same identity (RetailAiManager::removeAI over the controller's own view).
+void RetailWorldScriptNpcs::aiRemoveNpc(RetailScriptObject value) {
+    auto &manager = o.aiManager();
+    const auto *target = reinterpret_cast<const RetailLevelObject *>(value);
+    for (const auto &controller : manager.npcControllers())
+        if (controller->controlled().object() == target) {
+            manager.removeAI(controller->controlled());
+            return;
+        }
+}
+
+void RetailWorldScriptNpcs::aiRemoveVehicle(RetailScriptObject value) {
+    auto &manager = o.aiManager();
+    const auto *target = reinterpret_cast<const RetailLevelObject *>(value);
+    for (const auto &controller : manager.vehicleControllers())
+        if (controller->controlled().object() == target) {
+            manager.removeAI(controller->controlled());
+            return;
+        }
+}

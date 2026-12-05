@@ -7439,9 +7439,10 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K35",
-      "review": "Reviewer ACCEPT-WITH-EDITS: setNpcFaction real via RetailNpc::setFaction424 (+424 str at 0x33ac94/0x33acc0); CMake endif restored. 184/184 both configs on f506819; oracle 50 rows reproduced."
+      "review": "Reviewer ACCEPT-WITH-EDITS: setNpcFaction real via RetailNpc::setFaction424 (+424 str at 0x33ac94/0x33acc0); CMake endif restored. 184/184 both configs on f506819; oracle 50 rows reproduced.",
+      "integration": "Integrated in BATCH4 on dbacb78 (CMakeLists block conflict resolved): Release+Debug 0 warnings, ctest 195/195 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-223",
@@ -7457,8 +7458,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "cluster": "K36"
+      "status": "VERIFIED",
+      "cluster": "K36",
+      "review": "Reviewer ACCEPT with edits: public RetailPlayerObject::finishedStopDriving (0x301df9) makes all 19 real; playerInitDriving direct; sceneNodeVisible reads +0x14 highlight (retail_script_vm.h / SCRIPT_VM.md fixed). 184/184 both configs on f506819; oracle 47 rows reproduced."
     },
     {
       "id": "OG-224",
@@ -7771,7 +7773,7 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-242",
@@ -7970,8 +7972,8 @@
         "OG-197"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "dbacb78",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-253",
@@ -8046,7 +8048,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-257",
@@ -8060,7 +8062,8 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "review": "Reviewer ACCEPT, no edits: independent binary scan confirms exactly 4 +0xf4 accessors; new test fails on old header. 183/183 both configs on f506819."
     },
     {
       "id": "OG-258",
@@ -8076,8 +8079,8 @@
         "OG-220"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "dbacb78",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-259",

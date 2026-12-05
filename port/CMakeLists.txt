@@ -1886,3 +1886,19 @@ if(BUILD_TESTING)
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-222 (HOST_INVENTORY.md K35): RetailWorldScriptNpcs, the K35 part of the RetailScriptHost facade
+# (world_host_script_npcs.h): the Script VM's Character / NPC / AIManager callees over the K21 RetailWorldAi and the
+# native Character / NPC / Path objects, against original execution (tests/world_host_script_npcs_original.inc,
+# port/build/reviews/OG-222/og222_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_script_npcs.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_npcs.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_npcs_test tests/world_host_script_npcs.cpp)
+    target_link_libraries(world_host_script_npcs_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_script_npcs_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_npcs COMMAND world_host_script_npcs_test)
+endif()

@@ -345,6 +345,7 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     bool &attackRunWord() { return unknown436; }              // +436
     void setWeaponObject(RetailWeapon *value) { weapon = value; } // +308 store
     std::optional<std::int32_t> faction424() const { return faction; }
+    void setFaction424(std::int32_t value) { faction = value; } // +424 store (Script opcodes 44 / 45, 0x33ac94 / 0x33acc0)
     std::optional<std::int32_t> cash416() const { return cashDrop; }
 };
 
