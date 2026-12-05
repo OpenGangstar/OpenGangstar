@@ -1232,7 +1232,7 @@ class (the test passes strict or rig hosts):
 | `TrailMgr::Update` 0x3490f9 | native | - |
 | `GS3DStuff::updateVisibility` 0x2dd7e1 | routed (OG-254): `RetailWorldSession::updateVisibility`, RetailVisibilityPass::update over the K23 host with the CameraManager node's view-frustum box (screen aspect; computed at the read, documented deviation); the `CreateStaticBodies` 0x2ddf79 CollisionBodyDefs are the session's `RetailGs3dCollisionBodies` (OG-279); over the retail world it stops at a CollisionBodyDef whose transform node composed a not-updated ancestor matrix (world_host_gs3d.cpp, VISIBILITY.md "OG-279"); OG-279b models the transform history and the pass completes (OG-327: the world session's first GS3DStuff::update completes through it, after ScriptManager::update). OG-327 + OG-335 (stepped device clock): the retail session test's next direct row-16 pass stops deterministically: when a SpawnPoint timer has expired in the device-clock elapsed, `SpawnPoint::spawn` 0x3067d5 first reuses an NPC / Vehicle that `ScriptManager::setState`'s `GS3DStuff::forceDespawn(int)` put in the spawn pool, whose vt+0x18 OnSpawn leaves it without a scene: its vt+0x30 GetPosition (physicInit's argument) throws `LevelObject position requires its current scene.` | pooled-spawn scene (OG-327) |
 | `EventManager::attach(4)` | native | - |
-| `GS3DStuff::draw` 0x2db999 -> `Lock::render` 0x2fd291 | throws, world_session.cpp:479 | new (renderer) |
+| `GS3DStuff::draw` 0x2db999 -> `Lock::render` 0x2fd291 | native (OG-347): `RetailLockInstance::render` (LOCK.md "render") | - |
 
 #### C. Other strict stops that gameplay reaches
 
@@ -2134,5 +2134,5 @@ The next update runs `GS3DStuff::update 0x2e078d` (OG-250, STATE_MACHINE.md): s_
 SceneNodeManager::update, the clock and CameraManager::getCamera run; SpawnPoint::UpdateSpawnCenters
 0x307101 asks the K22 spawn host's `playerVehicle`, PlayerTest::getVehicle 0x301231 asks
 ScriptManager::isInCinematic 0x33d04d (OG-205: the session's K07 RetailWorldPlayerScript), and the stop
-is the GameObjectManager pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1. GS3DStuff::draw (Lock::render 0x2fd291) is also
-unported.
+is the GameObjectManager pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1. GS3DStuff::draw (Lock::render 0x2fd291) was also
+unported (native since OG-347).

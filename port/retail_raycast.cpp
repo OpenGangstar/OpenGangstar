@@ -108,6 +108,12 @@ bool retailTriangleIntersectionWithLimitedLine(const Triangle &triangle, const P
     return betweenPoints(out, start, end);
 }
 
+bool retailTriangleIntersectionWithLine(const Triangle &triangle, const Point &linePoint, const Point &lineVect,
+                                        Point &out) {
+    // 0x28057d: getIntersectionOfPlaneWithLine 0x280411 && isPointInside 0x2802d1.
+    return planeWithLine(triangle, linePoint, lineVect, out) && pointInside(triangle, out);
+}
+
 float RetailHeightRaycast::intersect(RetailHeightController &controller, const Point &start, const Point &end,
                                      Point &point, Point &normal) {
     // 0x31da29: the plane through the segment, its normal (-dy * 0 + dz * -dx, dy * -dz + dx * 0,
@@ -388,11 +394,18 @@ bool retailLevelObjectCastRay(RetailRaycastHost &host, RetailRayObject self, con
                                            "original reads s_type of the NULL owner).");
                 return host.category(host.ownerObject(*hit.owner));
             };
-            if (detailed && ownerCategory() != 5)
-                throw std::logic_error("LevelObject::CastRay 0x3179d5 detailed: the body node's ISceneNode::getType "
-                                       "vt+0xd4 mesh selection and MeshCollision::MeshCollision 0x318eed / "
-                                       "isRayCollideMesh 0x319119 have no native owner.");
-            if (!(playerSide && lockTarget)) {
+            if (detailed && ownerCategory() != 5) {
+                // 0x317c6e..0x317f4a: line3d(start, start + direction), the node's getType vt+0xd4
+                // mesh selection and MeshCollision(mesh, node).isRayCollideMesh 0x319119. A hit the
+                // mesh test accepts skips the node box test.
+                if (!hit.liveNode)
+                    throw std::logic_error("LevelObject::CastRay 0x3179d5 detailed: a snapshot node box (the "
+                                           "numerical fixture adapter) has no scene node for the getType "
+                                           "vt+0xd4 mesh selection / MeshCollision::isRayCollideMesh 0x319119.");
+                const Point end{start[0] + direction[0], start[1] + direction[1], start[2] + direction[2]};
+                if (!hit.liveNode->castRayDetailedMesh(start, end))
+                    continue;
+            } else if (!(playerSide && lockTarget)) {
                 const auto box = nodeBox(hit);
                 float z = fraction * direction[2] + start[2];
                 if (ownerCategory() == 5 && direction[2] < 0.f)

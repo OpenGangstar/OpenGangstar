@@ -1168,7 +1168,7 @@ IFACE_CLUSTER = {
     'RetailSpawnPointHost': 'K22', 'RetailSpawnPointActor': 'K22',
     'RetailContactHost': 'K23', 'RetailVisibilityHost': 'K23',
     'RetailCameraHost': 'K24',
-    'RetailLevelObjectKindsHost': 'K27',
+    'RetailLevelObjectKindsHost': 'K27', 'RetailItemPickupHost': 'K27',
     'RetailScriptGameWorld': 'K28', 'RetailScriptGameManager': 'K28', 'RetailScriptManagerHost': 'K29',
     'RetailMissionHost': 'K30', 'RetailReviveHost': 'K31', 'RetailRewardHost': 'K31',
     'RetailMissionManagerHost': 'K31',
@@ -1194,6 +1194,7 @@ IFACE_CLUSTER = {
     'RetailGSMenusHost': 'K42',                # GSInGameMenu / GSCarRepairMenu / GSFade callees (OG-285b)
     'RetailApplicationWorldRows': 'K42',       # the GS* menu callees' world rows (OG-288)
     'RetailGSBlockingTutorialHost': 'K38',     # GSBlockingTutorial callees (OG-351; the K38 / K42 tutorial owner)
+    'RetailScriptManagerDrawHost': 'K29',      # ScriptManager::draw 0x33fe71 callees (OG-354)
     'RetailRaycastHost': 'K21',                # canSeeLevelObject / CastRay owners (retail_raycast.h; AI sight)
     'RetailPlayerAttackWorld': 'K05',          # PlayerTest attack / snipe / photo / acquireTarget, Vehicle::shoot (OG-276)
     'RetailPlayerAttackSelf': 'K05',           # the PlayerTest view those rows run over (OG-276)

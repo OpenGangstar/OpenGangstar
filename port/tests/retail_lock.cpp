@@ -17,10 +17,12 @@
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
 #include "retail_billboard.h"
+#include "retail_character.h"
 #include "retail_collada_animator.h"
 #include "retail_actor_scene_draw.h"
 #include "retail_events.h"
 #include "retail_material_renderer.h"
+#include "retail_random_position.h"
 #include "retail_timeline.h"
 #include "retail_weapon_manager.h"
 
@@ -29,6 +31,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -36,6 +39,7 @@
 
 namespace {
 #include "retail_lock_original.inc"
+#include "retail_lock_render_original.inc"
 
 void require(bool value, const std::string &message) {
     if (!value)
@@ -70,7 +74,18 @@ struct Lifetime final : RetailGameObjectLifetime {
 };
 struct Clock final : RetailScenePoolTimer {
     std::uint32_t value = 0;
-    std::uint32_t getRealTime() override { return value; }
+    // OG-347: scripted getRealTime values (consumed in order before `value`), each read logged.
+    std::vector<std::uint32_t> scripted;
+    std::vector<std::string> *log = nullptr;
+    std::uint32_t getRealTime() override {
+        if (log)
+            log->push_back("getRealTime");
+        if (scripted.empty())
+            return value;
+        const auto next = scripted.front();
+        scripted.erase(scripted.begin());
+        return next;
+    }
 };
 struct NoCharacters final : RetailCharacterHost {
     RetailCharacter *player() override { return nullptr; }
@@ -477,6 +492,165 @@ void assets(const std::filesystem::path &directory) {
             "removeChild of a non-child is the original no-op false");
     std::cout << "step-9 _SetTarget(0, false) over RetailWorldPlayerTargets: Lock constructed" << std::endl;
 }
+
+// ---- OG-347: Lock::render 0x2fd291 against the original execution (retail_lock_render_original.inc)
+struct NoRandom final : RetailRandomPositionSource {
+    std::int32_t lrand48() override { throw std::logic_error("Lock::render draws no random number"); }
+};
+struct NoReloadSound final : RetailWeaponReloadSound {
+    void playReloadSound(RetailWeapon &) override { throw std::logic_error("unused"); }
+};
+// A Character whose vt+0x50 getHealth / vt+0x4c getMaxHealth (Character 0x2f1475 / 0x2f146d: the +220 /
+// +216 fields) log each read; every other slot render never reaches throws.
+class HealthCharacter final : public RetailCharacter {
+  public:
+    std::vector<std::string> *log = nullptr;
+    HealthCharacter(RetailCharacterWorld &world, std::shared_ptr<RetailActorScene> scene) : RetailCharacter(world) {
+        storeObjectType(20);
+        storeSceneNode(std::move(scene));
+    }
+    std::int32_t getHealth() override {
+        if (log)
+            log->push_back("getHealth");
+        return RetailCharacter::getHealth();
+    }
+    std::int32_t getMaxHealth() override {
+        if (log)
+            log->push_back("getMaxHealth");
+        return RetailCharacter::getMaxHealth();
+    }
+#define UNUSED_CHARACTER(sig) sig override { throw std::logic_error("Lock::render never reaches this Character slot"); }
+    UNUSED_CHARACTER(void applyDamage(std::int32_t, RetailLevelObject *, bool))
+    UNUSED_CHARACTER(void walkToLocation(const RetailActorHeadingPoint &))
+    UNUSED_CHARACTER(void runToLocation(const RetailActorHeadingPoint &))
+    UNUSED_CHARACTER(RetailWeapon *getWeapon())
+    UNUSED_CHARACTER(std::int32_t npcCategory428())
+    UNUSED_CHARACTER(void setNpcHitByCar(bool))
+    UNUSED_CHARACTER(void setPlayerHitByCar())
+    UNUSED_CHARACTER(RetailPhysicsOwnerState *lastHitVehicleIdentity())
+    UNUSED_CHARACTER(void clearLastHitVehicle())
+#undef UNUSED_CHARACTER
+};
+
+// The material0 current colour (SMaterial +0x54) of the first ordinary / skinned mesh node of each branch,
+// the nodes CustomBillboardSceneNode::setColor 0x2f7ce9 reaches.
+void billboardColors(RetailActorSceneNode &node, std::vector<std::uint32_t> &out) {
+    if (node.type() == retailSceneMeshType || node.type() == retailSceneSkinnedMeshType) {
+        out.push_back(node.materialOwner(0)->state().diffuse);
+        return;
+    }
+    for (auto *child : node.children())
+        billboardColors(*child, out);
+}
+
+std::vector<std::string> split(const std::string &text, char separator) {
+    std::vector<std::string> out;
+    std::string item;
+    std::istringstream in(text);
+    while (std::getline(in, item, separator))
+        if (!item.empty())
+            out.push_back(item);
+    return out;
+}
+
+void lockRender(const std::filesystem::path &directory) {
+    ResourceFileSystem files(directory);
+    RetailColladaAnimatorDatabase animators(files);
+    World world;
+    world.bind({files, animators, world.graph, world.clock, world.tables});
+    auto &locks = *world.locks;
+    RetailCharacterGlobals globals;
+    NoRandom random;
+    std::int32_t context = -1;
+    RetailWeaponAmmo ammo(context);
+    NoReloadSound reloadSound;
+    RetailCharacterWorld characterWorld{*world.level, globals, world.characters, random, ammo, reloadSound};
+    auto character = std::make_shared<HealthCharacter>(
+        characterWorld, std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, "./badge_glow.bdae")));
+    require(retailLevelObjectHealth(*character) == 100 && retailLevelObjectMaxHealth(*character) == 100,
+            "Character vt+0x50 / vt+0x4c: the +220 / +216 fields (100 / 100 from the ctor)");
+    auto plain = std::make_shared<TestObject>(*world.level, 21, nullptr);
+    require(retailLevelObjectHealth(*plain) == 0 && retailLevelObjectMaxHealth(*plain) == 0,
+            "LevelObject::getHealth 0x2f74f1 / getMaxHealth 0x2f74ed return 0");
+
+    constexpr std::uint32_t sentinel = 0x01020304u;
+    std::size_t rows = 0;
+    for (const auto &row : originalLockRender) {
+        // The original trace: calls in order, then " time=0x........".
+        const std::string trace(row.trace);
+        const auto cut = trace.rfind(" time=");
+        const auto calls = split(trace.substr(0, cut), ',');
+        const auto originalTime = static_cast<std::uint32_t>(std::stoul(trace.substr(cut + 8), nullptr, 16));
+        std::vector<std::string> reads; // the target / timer reads (GetInstance and getTimer have no native statement)
+        bool cleared = false, rendered = false;
+        std::optional<std::uint32_t> color;
+        std::optional<bool> visible;
+        for (const auto &call : calls) {
+            if (call == "getHealth" || call == "getMaxHealth" || call == "getRealTime")
+                reads.push_back(call);
+            else if (call == "setTarget(0)")
+                cleared = true;
+            else if (call.rfind("setColor(", 0) == 0)
+                color = static_cast<std::uint32_t>(std::stoul(call.substr(9), nullptr, 16));
+            else if (call == "setVisible(0)" || call == "setVisible(1)")
+                visible = call == "setVisible(1)";
+            else if (call == "render")
+                rendered = true;
+            else
+                require(call == "GetInstance" || call == "getTimer", "unknown original call " + call);
+        }
+        require(rendered == (row.target), "the original renders the billboard exactly when +4 is set");
+
+        // A fresh Lock whose +0 is the row's, targeting the Character (its scene: the billboard is shown).
+        locks.clean();
+        world.clock.value = row.time;
+        auto &lock = locks.getInstance();
+        require(lock.time() == row.time, "Lock +0 = getRealTime at construction");
+        if (row.target) {
+            character->setHealth(row.health);
+            character->setMaxHealth(row.maxHealth);
+            lock.setTarget(character.get());
+            require(lock.billboard().visible() && lock.billboardScene().root().visible(), "setTarget shows the billboard");
+        }
+        auto &root = lock.billboardScene().root();
+        setRetailActorColor(root, sentinel, 0);
+        const bool visibleBefore = root.visible();
+        std::vector<std::string> native;
+        character->log = &native;
+        world.clock.log = &native;
+        world.clock.scripted = row.realTimes;
+        locks.render(); // GS3DStuff::draw: Lock::getInstance()->render()
+        character->log = nullptr;
+        world.clock.log = nullptr;
+        require(world.clock.scripted.empty(), "render consumed every original getRealTime value");
+
+        std::vector<std::uint32_t> colors;
+        billboardColors(root, colors);
+        require(!colors.empty(), "sfx_lock.bdae has a mesh node");
+        const auto tag = "Lock::render row " + std::to_string(rows) + " (" + trace + ")";
+        require(native == reads, tag + ": the getHealth / getMaxHealth / getRealTime reads differ");
+        require(lock.knownNull() == (!row.target || cleared), tag + ": the setTarget(0) of a dead target");
+        for (const auto value : colors)
+            require(value == (color ? *color : sentinel), tag + ": the setColor SColor differs");
+        const bool expectedVisible = visible ? *visible : visibleBefore;
+        require(root.visible() == expectedVisible && lock.billboard().visible() == expectedVisible,
+                tag + ": the billboard setVisible differs");
+        require(lock.time() == originalTime, tag + ": Lock +0 after render differs");
+        ++rows;
+    }
+    // An expired nonnull target throws (the original reads a dangling LevelObject*).
+    {
+        locks.clean();
+        auto &lock = locks.getInstance();
+        auto doomed = std::make_shared<TestObject>(*world.level, 22, nullptr);
+        lock.setTarget(doomed.get());
+        doomed.reset();
+        require(rejects([&] { locks.render(); }), "Lock::render over an expired target throws");
+        lock.setTarget(nullptr);
+    }
+    locks.clean();
+    std::cout << "Lock::render: " << rows << " original rows equal" << std::endl;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -490,8 +664,10 @@ int main(int argc, char **argv) {
                 throw std::invalid_argument("usage: retail_lock_test [--assets <dir>]");
         }
         notifyTargeted();
-        if (!directory.empty())
+        if (!directory.empty()) {
             assets(directory);
+            lockRender(directory);
+        }
         std::cout << "retail_lock_test passed\n";
         return 0;
     } catch (const std::exception &error) {

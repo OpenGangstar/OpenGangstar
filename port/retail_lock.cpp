@@ -4,16 +4,48 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_billboard.h"
+#include "retail_character.h"
 #include "retail_collada_animator.h"
 #include "retail_timeline.h"
+#include "retail_vehicle.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 
+namespace {
+// libgcc __aeabi_f2iz (__fixsfsi, the PLT import of Lock::render 0x2fd382): truncation toward zero,
+// NaN -> 0, out-of-range values (the infinities of a zero getMaxHealth included) saturate.
+std::int32_t f2iz(float value) {
+    if (value != value)
+        return 0;
+    if (value >= 2147483648.0f)
+        return 2147483647;
+    if (value < -2147483648.0f)
+        return -2147483647 - 1;
+    return static_cast<std::int32_t>(value);
+}
+} // namespace
+
+std::int32_t retailLevelObjectHealth(RetailLevelObject &object) {
+    if (auto *character = dynamic_cast<RetailCharacter *>(&object))
+        return character->getHealth(); // Character::getHealth 0x2f1475 (NPC and PlayerTest keep it)
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
+        return vehicle->tuning().health; // Vehicle::getHealth 0x307b69 (+0x398)
+    return 0;                            // LevelObject::getHealth 0x2f74f1 `movs r0, #0`
+}
+
+std::int32_t retailLevelObjectMaxHealth(RetailLevelObject &object) {
+    if (auto *character = dynamic_cast<RetailCharacter *>(&object))
+        return character->getMaxHealth(); // Character::getMaxHealth 0x2f146d
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
+        return vehicle->tuning().maxHealth; // Vehicle::getMaxHealth 0x307b61 (+0x394)
+    return 0;                               // LevelObject::getMaxHealth 0x2f74ed `movs r0, #0`
+}
+
 
 RetailLock::RetailLock(const RetailLockWorld &world, RetailGameBillboardFactory &factory, const std::string &name)
-    : tables(world.tables) {
+    : tables(world.tables), timer(world.timer) {
     // +4 = NULL (the member initializer). device->getVideoDriver() (vt+0x18) is
     // CIrrDeviceStub::getVideoDriver 0x1dea21, a field read whose result is unused.
     // CColladaDatabase::constructScene(name, &factory) 0x297ddc: CResFileManager::load, then
@@ -51,7 +83,7 @@ RetailLock::RetailLock(const RetailLockWorld &world, RetailGameBillboardFactory 
     world.graph.attachActor(std::move(constructed));
 
     // +0 = device->getTimer() (vt+0x38)->getRealTime() (CTimer vt+0x8, 0x1deb81).
-    creationTime = world.timer.getRealTime();
+    creationTime = timer.getRealTime();
     // ~CGameBillboardFactory 0x2fceb1 of the stack factory: the native factory is the
     // RetailLockInstance's (it owns the billboard state).
 }
@@ -115,6 +147,56 @@ void RetailLock::setTarget(RetailLevelObject *object) {
     setBillboardParent(targetScene ? &targetScene->root() : nullptr);
 }
 
+// ISceneNode::setVisible 0x27305d through the billboard's +0x64 subobject (vt+0x50): the node's
+// visibility and the CustomBillboardSceneNode state's copy of it (the same ISceneNode word).
+void RetailLock::setBillboardVisible(bool value) {
+    auto &root = billboardScene().root();
+    billboardState->setVisible(value);
+    root.setVisible(value);
+}
+
+void RetailLock::render() {
+    // 0x2fd298: ldr r0, [r0, #4]; cmp r0, #0; beq (return).
+    if (!targetIdentity)
+        return;
+    auto &object = *target();
+    // 0x2fd2a0..0x2fd2a8: vt+0x50 getHealth; ble (signed) <= 0.
+    if (retailLevelObjectHealth(object) <= 0) {
+        // 0x2fd328..0x2fd33c: setTarget(NULL) 0x2fd205, then the shared tail with setVisible(false).
+        setTarget(nullptr);
+        setBillboardVisible(false);
+        // billboard vt+0x24: CustomBillboardSceneNode::render 0x2f7a21 (`bx lr`).
+        return;
+    }
+    // 0x2fd2aa..0x2fd2bc: Application::GetInstance()->device (+0x24)->getTimer() (vt+0x38)->getRealTime() (vt+0x8).
+    const std::uint32_t now = timer.getRealTime();
+    const std::uint32_t start = creationTime;
+    auto &root = billboardScene().root();
+    if (now >= start + 750u) { // 0x2fd2c0..0x2fd2c6: +0 + 0x2ee, bhs (unsigned, the sum wraps)
+        if (now >= start + 1000u) {
+            // 0x2fd300..0x2fd306 bhs to 0x2fd2d2: +0 = a second getTimer()->getRealTime().
+            creationTime = timer.getRealTime();
+        } else {
+            // 0x2fd308..0x2fd326: setColor(billboard, billboard +0x64, SColor 0xffffffff) 0x2f7ce9.
+            setRetailActorColor(root, 0xffffffffu, 0);
+        }
+    } else if (now < start + 1000u) { // 0x2fd2c8..0x2fd2d0: +0 + 1000, blo
+        // 0x2fd33e..0x2fd3a2: health, then maxHealth (both virtual reads, in this order), the soft-float
+        // (1.0f - (float)health / (float)maxHealth) * 255.0f, __aeabi_f2iz, the low byte v; SColor bytes
+        // {v, ~v, 0, 0xff} (B, G, R, A): 0xff000000 | (255 - v) << 8 | v.
+        const std::int32_t health = retailLevelObjectHealth(object);
+        const std::int32_t maximum = retailLevelObjectMaxHealth(object);
+        const float ratio = static_cast<float>(health) / static_cast<float>(maximum);
+        const std::uint32_t v = static_cast<std::uint32_t>(f2iz((1.0f - ratio) * 255.0f)) & 0xffu;
+        setRetailActorColor(root, 0xff000000u | ((~v & 0xffu) << 8) | v, 0);
+    } else {
+        // now < +0 + 750 but >= +0 + 1000 (only when +0 + 750 does not wrap and +0 + 1000 does).
+        creationTime = timer.getRealTime();
+    }
+    // 0x2fd2e2..0x2fd2f6: billboard +0x64 setVisible(true), then billboard vt+0x24 render (empty).
+    setBillboardVisible(true);
+}
+
 RetailLockInstance::RetailLockInstance(const RetailLockWorld &owners) : world(owners), factory(owners.files, owners.animators) {}
 RetailLockInstance::~RetailLockInstance() = default;
 
@@ -138,5 +220,7 @@ void RetailLockInstance::setTarget(const std::shared_ptr<RetailTargetEntity> &en
 }
 
 bool RetailLockInstance::targets(const RetailTargetEntity &object) { return getInstance().targets(object); }
+
+void RetailLockInstance::render() { getInstance().render(); }
 
 void RetailLockInstance::activateBillboardAnimation() { getInstance().billboard().activateAnimation(); }

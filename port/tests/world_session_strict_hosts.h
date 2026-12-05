@@ -204,6 +204,7 @@ struct StrictLevelObjectKindsHost : RetailLevelObjectKindsHost {
     void animateItem(RetailItem &, RetailActorScene &main) override { retailWorldSessionReach("K27", "RetailLevelObjectKindsHost::animateItem"); }
     void placeItemBillboard(RetailItem &, RetailActorScene &billboard, const void *glowNode, RetailActorScene &main) override { retailWorldSessionReach("K27", "RetailLevelObjectKindsHost::placeItemBillboard"); }
     void showItemBillboard(RetailItem &, RetailActorScene &billboard) override { retailWorldSessionReach("K27", "RetailLevelObjectKindsHost::showItemBillboard"); }
+    RetailItemPickupHost &itemPickup() override { retailWorldSessionReach("unlisted", "RetailLevelObjectKindsHost::itemPickup"); }
 };
 
 struct StrictWeaponHost : RetailWeaponHost {

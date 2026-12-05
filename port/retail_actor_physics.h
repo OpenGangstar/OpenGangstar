@@ -23,6 +23,8 @@ public:
     float getPositionZCm() const override;
     float storedRootHeightCm() const override;
     RetailPhysicsZBounds transformedBoundingBoxCm() const override;
+    // OG-352: LevelObject::CastRay 0x3179d5 detailed over the skin node (retailActorNodeCastRayMesh).
+    bool castRayDetailedMesh(const RetailHeightPoint& start, const RetailHeightPoint& end) const override;
 private:
     RetailPhysicsOwnerState& owner;
     const RetailAnimationClock& clock;

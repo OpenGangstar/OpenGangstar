@@ -10,6 +10,7 @@
 #include "retail_game_object_list.h"
 #include "retail_level_object.h"
 #include "retail_level_object_kinds.h"
+#include "retail_lock.h"
 #include "retail_player_object.h"
 #include "retail_vehicle.h"
 #include "retail_weapon_manager.h"
@@ -260,13 +261,10 @@ std::int32_t RetailWorldNpcCombat::unarmedRange() {
     return unarmed->range(); // Weapon::getRange 0x330365 (+0x40)
 }
 
+// vt+0x50 getHealth: retailLevelObjectHealth (retail_lock.h; Character 0x2f1475 (+220; NPC and PlayerTest keep
+// it), Vehicle 0x307b69 (+920), every other LevelObject vtable LevelObject::getHealth 0x2f74f1 `movs r0, #0`).
 std::int32_t RetailWorldNpcCombat::objectHealth(RetailCombatObject object) {
-    auto &target = requireObject(object, "LevelObject vt+0x50 getHealth");
-    if (auto *character = dynamic_cast<RetailCharacter *>(&target))
-        return character->getHealth(); // Character::getHealth 0x2f1475 (+220; NPC and PlayerTest keep it)
-    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&target))
-        return vehicle->tuning().health; // Vehicle::getHealth 0x307b69 (+920)
-    return 0; // every other LevelObject vtable: LevelObject::getHealth 0x2f74f1 `movs r0, #0`
+    return retailLevelObjectHealth(requireObject(object, "LevelObject vt+0x50 getHealth"));
 }
 
 RetailCombatObject RetailWorldNpcCombat::objectVehicle(RetailCombatObject object) {

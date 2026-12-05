@@ -724,6 +724,7 @@ struct KindsHost final : RetailLevelObjectKindsHost {
         unreached("RetailLevelObjectKindsHost::placeItemBillboard");
     }
     void showItemBillboard(RetailItem &, RetailActorScene &) override { unreached("RetailLevelObjectKindsHost::showItemBillboard"); }
+    RetailItemPickupHost &itemPickup() override { unreached("RetailLevelObjectKindsHost::itemPickup"); }
 };
 
 // OG-156: the Weapon, Rocket and SpawnPoint owners. No retail level file holds a Weapon or a

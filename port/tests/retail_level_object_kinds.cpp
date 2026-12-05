@@ -13,11 +13,14 @@
 #include "retail_actor_scene.h"
 #include "retail_minimap.h"
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -228,6 +231,12 @@ struct KindsHost final : RetailLevelObjectKindsHost {
         t({tok::placeItemBillboard});
     }
     void showItemBillboard(RetailItem &, RetailActorScene &) override { t({tok::showItemBillboard}); }
+    RetailItemPickupHost *pickup = nullptr; // OG-348 cases only
+    RetailItemPickupHost &itemPickup() override {
+        if (!pickup)
+            throw std::logic_error("itemPickup");
+        return *pickup;
+    }
 };
 
 CityMetatypeCatalog catalogue() {
@@ -529,11 +538,186 @@ void synthetic() {
     }
     std::cout << "Synthetic kind checks passed\n";
 }
+
+// ---------------------------------------------------------------- OG-348 Item::pickup steps
+// tests/retail_item_pickup_original.inc (port/build/reviews/OG-348/og348_oracle.py): the ORIGINAL Item::isUsable,
+// Item::add, Item::addWeapon, Item::addAmmo and Item::playPickupSound under unicorn with recording endpoints.
+// The same model here: raw Player / WantedLevelManager words are state (the rows hold their final values), every
+// call the original makes is a recorded event.
+const char *const pickupRows[] = {
+#include "retail_item_pickup_original.inc"
+};
+
+struct PickupHost final : RetailItemPickupHost {
+    struct Weapon {
+        bool present = false, locked = false;
+        std::int32_t type = 0;
+    };
+    std::int32_t context = 0, health = 0, maximum = 0, getHealthValue = 0, getMaxHealthValue = 0, current = 0,
+                 limit = -1;
+    std::array<std::int32_t, 2> armor{};
+    std::array<Weapon, 10> weapons{};
+    std::array<unsigned char, 10> identity{}; // the Weapon* handles (identity only; never dereferenced)
+    std::array<std::int32_t, 6> ammo{};
+    std::int32_t *wanted = nullptr;
+    std::string events;
+
+    void ev(const std::string &text) { events += " | " + text; }
+    RetailWeaponState *handle(std::size_t i) { return reinterpret_cast<RetailWeaponState *>(&identity[i]); }
+    std::size_t index(RetailWeaponState &w) {
+        const auto i = static_cast<std::size_t>(reinterpret_cast<unsigned char *>(&w) - identity.data());
+        require(i < weapons.size() && weapons[i].present, "Item passed back a Weapon the manager returned");
+        return i;
+    }
+    std::int32_t playerGetHealth() override { return ev("getHealth"), getHealthValue; }
+    std::int32_t playerGetMaxHealth() override { return ev("getMaxHealth"), getMaxHealthValue; }
+    std::int32_t playerHealthWord() override { return health; }
+    std::int32_t playerMaxHealthWord() override { return maximum; }
+    void setPlayerHealthWord(std::int32_t v) override { health = v; }
+    std::int32_t playerContextArmor() override { return armor.at(static_cast<std::size_t>(context)); }
+    void setPlayerContextArmor(std::int32_t v) override { armor.at(static_cast<std::size_t>(context)) = v; }
+    void addCash(std::int32_t a, std::int32_t d) override { ev("addCash " + std::to_string(a) + " " + std::to_string(d)); }
+    void setWantedLevel(std::int32_t v) override { *wanted = v; }
+    void processWantedLevel() override { ev("processWantedLevel " + std::to_string(*wanted)); }
+    void recordDroppedCash(std::int32_t a) override { ev("recordDroppedCash " + std::to_string(a)); }
+    void recordArmor(std::int32_t id) override { ev("recordArmor " + std::to_string(id)); }
+    void recordHealthPack(std::int32_t id) override { ev("recordHealthPack " + std::to_string(id)); }
+    void recordBadgesEscaped(std::int32_t n) override { ev("recordBadgesEscaped " + std::to_string(n)); }
+    RetailWeaponState *getWeaponInList(std::int32_t id) override {
+        ev("getWeaponInList " + std::to_string(id));
+        const auto i = static_cast<std::size_t>(id);
+        return weapons.at(i).present ? handle(i) : nullptr;
+    }
+    bool weaponIsLocked(RetailWeaponState &w) override {
+        const auto i = index(w);
+        ev("isLocked " + std::to_string(i));
+        return weapons[i].locked;
+    }
+    void weaponUnlock(RetailWeaponState &w) override {
+        const auto i = index(w);
+        ev("unlock " + std::to_string(i));
+        weapons[i].locked = false;
+    }
+    std::int32_t getWeaponLimitedTo() override { return ev("getWeaponLimitedTo"), limit; }
+    RetailWeaponState *getCurrentWeapon() override {
+        ev("getCurrentWeapon");
+        const auto i = static_cast<std::size_t>(current);
+        return weapons.at(i).present ? handle(i) : nullptr;
+    }
+    std::int32_t weaponType(RetailWeaponState &w) override {
+        const auto i = index(w);
+        ev("getWeaponType " + std::to_string(i));
+        return weapons[i].type;
+    }
+    std::int32_t getAmmo(std::int32_t t) override {
+        ev("getAmmo " + std::to_string(t));
+        return ammo.at(static_cast<std::size_t>(t));
+    }
+    void setAmmo(std::int32_t t, std::int32_t n) override {
+        ev("setAmmo " + std::to_string(t) + " " + std::to_string(n));
+        ammo.at(static_cast<std::size_t>(t)) = n;
+    }
+    void hudSwitchWeapon(std::int32_t t) override { ev("switchWeapon " + std::to_string(t)); }
+    void playSound(std::int32_t id) override { ev("playSound " + std::to_string(id)); }
+};
+
+void pickupCase(const std::string &line, std::size_t index) {
+    const auto arrow = line.find(" -> ");
+    require(arrow != std::string::npos, "pickup row format");
+    std::vector<std::int64_t> in;
+    {
+        std::istringstream stream(line.substr(0, arrow));
+        std::int64_t v;
+        while (stream >> v)
+            in.push_back(v);
+    }
+    require(in.size() == 52, "pickup row inputs");
+    const auto at = [&](std::size_t i) { return static_cast<std::int32_t>(static_cast<std::uint32_t>(in[i])); };
+    const int fn = at(0);
+    const std::int32_t type = at(3), amount = at(4), id = at(5);
+    Rig rig;
+    PickupHost p;
+    rig.host.pickup = &p;
+    p.wanted = &rig.host.wantedValue;
+    p.context = at(6);
+    p.armor = {at(7), at(8)};
+    p.health = at(9);
+    p.maximum = at(10);
+    p.getHealthValue = at(11);
+    p.getMaxHealthValue = at(12);
+    rig.host.wantedValue = at(13);
+    p.current = at(14);
+    p.limit = at(15);
+    for (std::size_t i = 0; i < 10; ++i)
+        p.weapons[i] = {at(16 + 3 * i) != 0, at(17 + 3 * i) != 0, at(18 + 3 * i)};
+    for (std::size_t i = 0; i < 6; ++i)
+        p.ammo[i] = at(46 + i);
+    // The Item through Item::Load: itemType = unknown80, +104 = (short)unknown84, id from the vest / crate counter.
+    rig.globals.numArmorVest = rig.globals.numHealthCrate = id;
+    auto &item = rig.make<RetailItem>();
+    RetailItemRecord record;
+    record.marker.basic = basic(6, 0x209, -1, 0.f);
+    record.unknown80 = type;
+    record.unknown84 = amount;
+    record.unknown88 = 100;
+    item.load(std::move(record));
+    rig.host.wantedValue = at(13);
+    require(item.amount() == static_cast<std::int16_t>(amount), "pickup Item amount");
+
+    std::int32_t result = 0;
+    switch (fn) {
+    case 0: result = item.isUsable() ? 1 : 0; break;
+    case 1: item.add(); break;
+    case 2: item.addWeapon(at(1)); break;
+    case 3: item.addAmmo(at(1), at(2)); break;
+    case 4: item.playPickupSound(); break;
+    default: require(false, "pickup row fn");
+    }
+    std::uint32_t mask = 0;
+    for (std::size_t i = 0; i < 10; ++i)
+        if (p.weapons[i].present && !p.weapons[i].locked)
+            mask |= 1u << i;
+    std::string out = std::to_string(result) + " " + std::to_string(p.armor[0]) + " " + std::to_string(p.armor[1]) +
+                      " " + std::to_string(p.health) + " " + std::to_string(rig.host.wantedValue) + " " +
+                      std::to_string(mask);
+    for (auto a : p.ammo)
+        out += " " + std::to_string(a);
+    out += p.events;
+    const auto expected = line.substr(arrow + 4);
+    if (out != expected)
+        throw std::runtime_error("FAILED: Item pickup row " + std::to_string(index) + ": " + line.substr(0, arrow) +
+                                 "\n  native   " + out + "\n  original " + expected);
+    ++checks;
+}
+
+void pickupRowsCheck() {
+    for (std::size_t i = 0; i < std::size(pickupRows); ++i)
+        pickupCase(pickupRows[i], i);
+    std::cout << std::size(pickupRows) << " original Item pickup step rows match (OG-348)\n";
+
+    // NULL Weapons the original dereferences: the native step throws instead.
+    Rig rig;
+    PickupHost p;
+    rig.host.pickup = &p;
+    p.wanted = &rig.host.wantedValue;
+    auto &item = rig.make<RetailItem>();
+    p.weapons[0] = {true, false, 0};
+    require(rejected([&] { item.addWeapon(3); }), "Item::addWeapon of a NULL getWeaponInList throws");
+    p.weapons[3] = {true, true, 3};
+    p.current = 4;
+    require(rejected([&] { item.addWeapon(3); }), "Item::addWeapon with a NULL getCurrentWeapon throws");
+    require(!p.weapons[3].locked, "the unlock before the NULL current weapon happened (original order)");
+    // Without a pickup host: itemType -1 plays nothing and asks no callee; isUsable reaches the host.
+    rig.host.pickup = nullptr;
+    require(!rejected([&] { item.playPickupSound(); }), "Item::playPickupSound of itemType -1 makes no call");
+    require(rejected([&] { item.isUsable(); }), "Item::isUsable without the K27 itemPickup host throws");
+}
 } // namespace
 
 int main() {
     try {
         synthetic();
+        pickupRowsCheck();
         for (std::size_t i = 0; i < originalCases.size(); ++i)
             replay(originalCases[i], i);
         std::cout << originalCases.size() << " original lifecycle cases match (" << checks << " checks)\n";

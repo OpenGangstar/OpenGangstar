@@ -3,6 +3,13 @@
 #include <stdexcept>
 #include <utility>
 
+bool RetailPhysicsNodeReads::castRayDetailedMesh(const std::array<float, 3>&, const std::array<float, 3>&) const
+{
+    throw std::logic_error("LevelObject::CastRay 0x3179d5 detailed: this body node has no native ISceneNode::getType "
+                           "vt+0xd4 mesh selection for MeshCollision::MeshCollision 0x318eed / isRayCollideMesh "
+                           "0x319119.");
+}
+
 namespace {
 bool insideRetailHeightRectangle(const b2Body& body)
 {

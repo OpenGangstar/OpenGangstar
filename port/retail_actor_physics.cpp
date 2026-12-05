@@ -1,6 +1,7 @@
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
 #include "retail_animation.h"
+#include "retail_mesh_collision.h"
 
 #include "Common/b2BlockAllocator.h"
 
@@ -40,6 +41,11 @@ RetailActorCollisionBinding::RetailActorCollisionBinding(RetailPhysicsOwnerState
 const RetailPhysicsOwnerState& RetailActorCollisionBinding::ownerIdentity() const { return owner; }
 float RetailActorCollisionBinding::getPositionZCm() const { return actor.absolute()[14]; }
 float RetailActorCollisionBinding::storedRootHeightCm() const { return clock.rootHeight; }
+bool RetailActorCollisionBinding::castRayDetailedMesh(const RetailHeightPoint& start,
+                                                      const RetailHeightPoint& end) const {
+    // PhysicsBodyData +4 is the getSkinMesh node; CastRay 0x3179d5 selects over its getType.
+    return retailActorNodeCastRayMesh(skin, start, end);
+}
 RetailPhysicsZBounds RetailActorCollisionBinding::transformedBoundingBoxCm() const {
     const auto& box = skin.transformedBoundingBox();
     return {box[0][2], box[1][2]};

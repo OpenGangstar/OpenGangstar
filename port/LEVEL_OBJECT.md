@@ -531,6 +531,54 @@ new. The method table, with addresses, is the header comment; the facts the bodi
     `playerClosestShopIs` over the 11 retail Shops, and checks the K07 stop of `getVehicle` and a
     retail Shop's `show`, which completes (its CGameFactory scene loops clip 0).
 
+### OG-348: Item::pickup's Item.cpp steps
+
+`RetailItem::isUsable` 0x2fc495, `add` 0x2fca3d, `addWeapon` 0x2fc941, `addAmmo` 0x2fc909 and
+`playPickupSound` 0x2fcef9 are native members of the canonical Item. Their callees are the new
+`RetailItemPickupHost` (retail_level_object_kinds.h), reached through
+`RetailLevelObjectKindsHost::itemPickup`. `GS3DStuff::checkPickableProximity` 0x2deba1 reaches them through
+`Item::pickup` 0x2fcff9 (`retailItemPickup`, world_host_gs3d.cpp) once the separate routing hunk replaces
+its three `std::logic_error` stops.
+
+* **Executed (og348_oracle.py, unicorn over the original).** Only the five Item.cpp bodies run; every
+  callee is a recording endpoint. tests/retail_item_pickup_original.inc holds 3642 rows: isUsable over
+  itemType -1..10, both contexts, armor 199 / 200 / negative, getHealth / getMaxHealth pairs and wanted
+  levels; add over the cash / armor / health / badge types with wrapping sums and both caps; add of the
+  six weapon types; addWeapon over all ten weapons, locked and unlocked first / second weapons, a NULL
+  second weapon, three weapon limits and five current-weapon types; addAmmo with wrapping counts; and
+  playPickupSound.
+* **Read from the disassembly** (`llvm-objdump --mcpu=arm1136jf-s`; the three jump tables decoded).
+  * isUsable: 1 is `+0x1fc[+0x1ac] <= 199`; 2 is the virtual Character `getHealth` (vt+0x50) below
+    `getMaxHealth` (vt+0x4c), in that call order; 3 is WantedLevelManager +8 != 0; 0 and 4..9 are 1; any
+    other value (unsigned compare with 9) is 0.
+  * add: amount is the signed halfword +0x68. 0 is `PlayerTest::addCash(amount, 3000)` then
+    `recordDroppedCash(amount)`. 1 adds to the context armor word, stores 200 above 200, then
+    `recordArmor(Item)` (which reads only `Item::getId` 0x2fc141, +0x6c). 2 adds to the raw +0xe0 health
+    word, stores the raw +0xdc maximum above it, then `recordHealthPack(Item)`. 3 stores
+    `clamp(+8 - amount, 0, 5)`, runs `_processWantedLevel`, then `recordBadgesEscaped(amount)`. 4..9 are
+    `addWeapon(1, 3, 4, 5, 7, 8)` then `addAmmo(0..5, amount)`.
+  * addWeapon: a locked weapon is unlocked. Otherwise only weapon 1 (second weapon 2) and 5 (second
+    weapon 6) continue, and only with a non-NULL locked second weapon, which is unlocked. Then, when
+    `getWeaponLimitedTo(-1)` is -1, the HUD switches (`CHudManager::switchWeapon(int)`) to the unlocked
+    weapon's type when the current weapon's type is below the type of the *requested* weapon, or when a
+    second `getCurrentWeapon` has type 9.
+  * playPickupSound: sounds 147 / 150 / 130 / 156 for 0..3 and 143 for 4..9, each a bracketed
+    `playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL)` with SoundManager +0x8c set to 1 around it.
+* **Native owners** (`RetailWorldKindsHost`, privately a `RetailItemPickupHost`; the method table is the
+  world_host_kinds.h header comment). The session's Player (`RetailCharacter::getHealth` /
+  `getMaxHealth`, `healthField` / `maxHealthField` / `setHealth`, `RetailPlayerObject::contextArmor`),
+  the K30 `addCash`, the session's WantedLevelManager and `_processWantedLevel`, the K13
+  `RetailAchievementState`, the session's `RetailWeaponManager` and `RetailWeaponState`, the K11
+  `RetailWorldHud::switchWeapon(int)` and K12 `RetailWorldSound::playBracketed`.
+  `RetailWorldKindsSession` gained `wantedManager`, `processWantedLevel`, `weaponManager`, `hud` and
+  `sound`.
+* **Checked native deviations.** A NULL weapon from `getWeaponInList(type)` or `getCurrentWeapon` throws
+  (the original dereferences it); a Player context outside 0..1 throws (the original indexes +0x1fc
+  unchecked); no WeaponManager (before the session builds it) throws. The double armor / health stores
+  (sum, then cap) are one store of the final value: nothing runs between them.
+* **Verification.** retail_level_object_kinds_test replays all 3642 rows through the native members
+  over a recording `RetailItemPickupHost` with the oracle's model, plus the two NULL-weapon refusals.
+
 
 ## Remaining boundaries
 

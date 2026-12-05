@@ -94,8 +94,8 @@ rather than inside the 12-byte state, so the final step stays observable after `
 Native: `RetailGS3DStuffHost` is answered by the world session over its existing owners (no second
 copy): the session host's EventManager, the Player's `getAmbientSound`, the K12 part's
 `playBracketed(id, true)`, the K11 HUD's `show`, the application TouchScreenBase, the device timer and
-`RetailWorldLoader::setLastTime`, and `Lock::getInstance` followed by a throw for `Lock::render`
-0x2fd291 (unported).
+`RetailWorldLoader::setLastTime`, and `RetailLockInstance::render` (`Lock::getInstance` 0x2fd1cd, then
+`Lock::render` 0x2fd291; OG-347, LOCK.md "render").
 
 ## GS3DStuff::update (OG-250)
 
@@ -217,7 +217,7 @@ RetailWorldPlayerScript, the session host's +0x10). The Player has no vehicle, U
 the stop is the GameObjectManager list-0 pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1 (no native
 owner). Door vehicle, s_vehicles, s_pickables and the world step state are still empty / zero.
 
-`GS3DStuff::draw` also throws (`Lock::render 0x2fd291` has no native owner).
+`GS3DStuff::draw` is native since OG-347 (`Lock::render` 0x2fd291, `RetailLock::render`).
 
 ## OG-151: what vulkan.cpp must switch to
 
@@ -416,7 +416,7 @@ StateMachine IDrawable registered by Init: `StateMachine::draw`; GSLoading's lis
 drawables (`RetailHud::draw(frame, spriteGlobals)`; PaintFrame through `retailSpritePaintFrameImages` and
 `retailDriverDraw2DImage` over `./huds.bmp`; tinted / clipped / Map / rectangle paints throw; the RetroEffect +132
 external runs RetroEffect::draw2d 0x32abe8's hidden path, MenuManager +0x1a4 widget 29 Hide(true) when visible (a NULL
-widget 29, count +0x1a8 at most 29, throws: the original reads NULL +0x10), and its visible path throws), `StateMachine::draw2d`, ScriptManager::draw 0x33fe71 (returns while +0x4c paused, else throws),
+widget 29, count +0x1a8 at most 29, throws: the original reads NULL +0x10), and its visible path throws), `StateMachine::draw2d`, ScriptManager::draw 0x33fe71 (OG-354, `RetailWorldScriptManagerDraw`, retail_script_manager_draw.h: the original dispatch; AnimObject / skip button paints rasterised, drawFade and Mission rectangles and the Revive Cash throw),
 endScene2D, MenuManager::draw 0x2e4695 (nothing while +0xc4 all hidden and +0x194 no text; the Map view +0x44 throws;
 else `MenuRuntime::draw` over the frame), present.
 
@@ -443,8 +443,7 @@ Switch-on opening smoke after OG-288 (with OG-337): `_Update` runs 400 updates w
 the HUD updatables run in every GS3DStuff frame). `_Draw` stops at update 1 (GSLoading) right after the clear, at
 the scene manager update 0x2d5054 (`Application::_Draw 0x2d4fe1: ISceneManager::update ... is not composed on the
 application path.`; GSLoading draws completed 0). Behind it, with that layer composed, the next stop is after the HUD
-layer and StateMachine::draw2d: `ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, Mission::draw, skip
-button, Revive) is not ported.` (the ScriptManager is not paused during the load). _Update's tail after
+layer and StateMachine::draw2d, was `ScriptManager::draw 0x33fe71`, which OG-354 ports (the ScriptManager is not paused during the load). _Update's tail after
 MenuManager::update (0x2d4a46..0x2d4a62: getVideoDriver, getSceneManager, then scene manager vt+0x120
 CSceneManager::getParameters with the result unused) has no effect and is not composed.
 

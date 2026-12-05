@@ -40,6 +40,11 @@ public:
     virtual ~RetailPhysicsNodeReads() = default;
     virtual const RetailPhysicsOwnerState& ownerIdentity() const = 0;
     virtual RetailPhysicsZBounds transformedBoundingBoxCm() const = 0;
+    // OG-352: LevelObject::CastRay 0x3179d5's detailed mesh test of this node over
+    // line3d(start, end): getType vt+0xd4 mesh selection, then MeshCollision 0x318eed /
+    // isRayCollideMesh 0x319119 (retail_mesh_collision.h retailActorNodeCastRayMesh). True
+    // accepts the hit. The default is a node without that binding and throws naming it.
+    virtual bool castRayDetailedMesh(const std::array<float, 3>& start, const std::array<float, 3>& end) const;
 };
 
 // Bodies using this filter store a pointer to this native record as user data.

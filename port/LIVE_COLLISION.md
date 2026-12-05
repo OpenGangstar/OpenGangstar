@@ -10,7 +10,9 @@ metadata. Neither path silently substitutes the other.
 `RetailPhysicsOwnerReads` supplies canonical owner identity, virtual
 `GetPosition` Z and the stored root height. `RetailPhysicsNodeReads` supplies
 canonical owner identity and the genuine transformed-node box. All operations are
-required; there are no default callbacks. Separate owner/node bindings preserve
+required; there are no default callbacks, except OG-352's
+`RetailPhysicsNodeReads::castRayDetailedMesh` (LevelObject::CastRay 0x3179d5 detailed
+mesh test, MESH_COLLISION.md), whose default throws for a node without a mesh binding. Separate owner/node bindings preserve
 the original nullable metadata node independently of the owner.
 
 `RetailActorCollisionBinding` implements both using a retained

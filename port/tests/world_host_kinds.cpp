@@ -184,6 +184,13 @@ struct TestSession final : RetailWorldKindsSession {
     RetailWorldAchievements &achievements() override {
         throw std::logic_error("AchievementManager (K13) is not part of the unit fixture");
     }
+    RetailWantedLevelManager &wantedManager() override {
+        throw std::logic_error("WantedLevelManager (K32) is not part of the unit fixture");
+    }
+    void processWantedLevel() override { throw std::logic_error("_processWantedLevel (K32) is not part of the unit fixture"); }
+    RetailWeaponManager *weaponManager() override { return nullptr; } // before step 9
+    RetailWorldHud &hud() override { throw std::logic_error("CHudManager (K11) is not part of the unit fixture"); }
+    RetailWorldSound &sound() override { throw std::logic_error("SoundManager (K12) is not part of the unit fixture"); }
 };
 
 struct TestMenuHost final : StrictMenuHost {

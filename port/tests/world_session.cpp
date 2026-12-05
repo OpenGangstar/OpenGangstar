@@ -1462,7 +1462,7 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     require(camera.fovRadians == word(0x3f5f66f3) && camera.nearValue == word(0x42480000) &&
                 camera.farValue == word(0x460ca000),
             "OG-286: the opening camera's CameraManager projection words");
-    // The session's grid has drawn no frame (the session has no draw: GS3DStuff::draw stops at Lock::render).
+    // The session's grid has drawn no frame (the session composes no scene draw: GS3DStuff::draw is only Lock::render).
     for (std::uint32_t tick = 1; tick <= 2; ++tick) {
         const auto &cityFrame = cityPath.update(camera, tick, 0, cityDraw.vertices.data());
         // The session-fed draw takes the City pass's frame and scene host (this check compares the two draws for
@@ -1774,6 +1774,31 @@ void retail(const std::filesystem::path &directory) {
                 !app->stateMachine.isDrawable(),
             "OG-249: GS3DStuff (+0x15 drawable 0) replaced GSLoading on the application StateMachine");
     require(session->loader().gameLoaded(), "OG-249: GSLoading::dtor stores GSLoading::s_bGameLoaded = 1");
+    // OG-347: Application::_Draw's StateMachine::draw on GS3DStuff: GS3DStuff::draw 0x2db999 is
+    // Lock::getInstance()->render() 0x2fd291, native over the session's Lock::s_lock and device timer. Step 9's
+    // PlayerTest::_SetTarget(0, false) built the Lock with a NULL target, so render returns at its +4 test.
+    {
+        auto *lock = session->lock().current();
+        require(lock && lock->knownNull() && !lock->billboard().visible(),
+                "OG-347: step 9 built Lock::s_lock with a NULL target and a hidden billboard");
+        const auto start = lock->time();
+        app->stateMachine.draw();
+        require(session->lock().current() == lock && lock->knownNull() && lock->time() == start &&
+                    !lock->billboard().visible() && !lock->billboardScene().root().visible(),
+                "OG-347: GS3DStuff::draw's Lock::render returns at a NULL target (no timer read, no billboard call)");
+        // The list-0 pickable (an Item: LevelObject::getHealth 0x2f74f1 returns 0) as the target: render takes the
+        // dead-target path, setTarget(NULL) and setVisible(false).
+        auto pickable = session->pickables().front().lock();
+        require(pickable && retailLevelObjectHealth(*pickable) == 0, "OG-347: the pickable Item's getHealth is 0");
+        lock->setTarget(pickable.get());
+        require(lock->target() == pickable.get() && lock->billboard().visible() && lock->billboardScene().root().visible(),
+                "OG-347: setTarget(Item) shows the billboard under the Item's scene");
+        app->stateMachine.draw();
+        require(lock->knownNull() && lock->parentNode() == nullptr && !lock->billboard().visible() &&
+                    !lock->billboardScene().root().visible() && lock->time() == start,
+                "OG-347: Lock::render clears a target whose getHealth is <= 0 and hides the billboard");
+        std::cout << "GS3DStuff::draw: Lock::render native (NULL target; Item target cleared)\n";
+    }
     {
         std::size_t ambient = 0;
         for (const auto &entry : log.entries)

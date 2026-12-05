@@ -2476,6 +2476,20 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-352: MeshCollision::MeshCollision 0x318eed / checkCollision 0x318f01 / isRayCollideMesh 0x319119
+# and CMatrix4<float>::getInverse 0x1c8fcd (retail_mesh_collision.h), LevelObject::CastRay 0x3179d5's
+# detailed mesh path, against original execution (tests/retail_mesh_collision_original.inc,
+# port/build/reviews/OG-352/og352_oracle.py).
+target_sources(opengangstar_physics PRIVATE retail_mesh_collision.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_mesh_collision_test tests/retail_mesh_collision.cpp)
+    target_link_libraries(retail_mesh_collision_test PRIVATE opengangstar_physics)
+    if(MSVC)
+        target_compile_options(retail_mesh_collision_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_mesh_collision COMMAND retail_mesh_collision_test)
+endif()
+
 # OG-283a: RetailGS3DOrientation (retail_gs3d_orientation.h), the application's GS3DStuff::s_orientation /
 # b_isAutoOri owner behind K41 Preferences block 6 and the K44 controls orientation row, against original
 # execution (tests/retail_gs3d_orientation_original.inc, port/build/reviews/OG-283a/og283a_oracle.py).
@@ -2541,4 +2555,20 @@ if(BUILD_TESTING)
         target_compile_options(world_host_player_attack_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_player_attack COMMAND world_host_player_attack_test)
+endif()
+
+# OG-354: ScriptManager::draw 0x33fe71 and getAvailableMissionScripts 0x33fc01 (retail_script_manager_draw.h), the
+# production draw over the world session (vulkan.cpp ApplicationWorld::drawOverlays). retail_script_manager_draw_test
+# replays the original bodies (tests/retail_script_manager_draw_original.inc, port/build/reviews/OG-354/og354_oracle.py).
+target_sources(opengangstar_session PRIVATE retail_script_manager_draw.cpp)
+if(MSVC)
+    set_source_files_properties(retail_script_manager_draw.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_script_manager_draw_test tests/retail_script_manager_draw.cpp)
+    target_link_libraries(retail_script_manager_draw_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_script_manager_draw_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_script_manager_draw COMMAND retail_script_manager_draw_test)
 endif()

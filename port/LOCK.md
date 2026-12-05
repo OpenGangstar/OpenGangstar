@@ -19,6 +19,9 @@ Lock is 12 bytes: +0 a timer value, +4 the target `LevelObject*`, +8 the `Custom
 | `ISceneNode::setMaterialType` 0x2729b9 (through `setChildrenMaterialType` 0x2f7c71) | `setRetailActorChildrenMaterialType` (OG-234; see "Material type") |
 | `ISceneNode::removeChild` 0x2731f5 | `RetailWorldLevelObjectTargets::removeChild` |
 | `NPC::notifyTargeted(bool, Character*)` 0x2fedad | `retailNpcNotifyTargeted` |
+| `Lock::render()` 0x2fd291 (OG-347; `GS3DStuff::draw` 0x2db999) | `RetailLock::render`, `RetailLockInstance::render` |
+| `LevelObject` vt+0x50 `getHealth` / vt+0x4c `getMaxHealth` (Character 0x2f1475 / 0x2f146d, Vehicle 0x307b69 / 0x307b61, LevelObject 0x2f74f1 / 0x2f74ed) | `retailLevelObjectHealth` / `retailLevelObjectMaxHealth` |
+| `CustomBillboardSceneNode::setColor` 0x2f7ce9 | `setRetailActorColor(root, colour, 0)` |
 
 ### Constructor 0x2fd079
 
@@ -74,6 +77,38 @@ the name is at .rodata 0x41d8c0. In order, the constructor:
 
 The NULL path leaves the scale and the Z offset unchanged. The native parent word is the identity of
 the target scene's root node (`parentNode()`).
+
+### render 0x2fd291 (OG-347)
+
+`GS3DStuff::draw` 0x2db999 is `Lock::getInstance()->render()`; the session's `GameStateHost::renderLock`
+calls `RetailLockInstance::render`. In order, render:
+
+1. Returns when +4 is NULL (no other call).
+2. Calls the target's vt+0x50 `getHealth`. A value `<= 0` (signed) runs `setTarget(NULL)`, then the
+   billboard's +0x64 ISceneNode `setVisible(false)` (vt+0x50, `ISceneNode::setVisible` 0x27305d) and the
+   billboard's vt+0x24 `render`, and returns. `CustomBillboardSceneNode::render` 0x2f7a21 is an empty
+   `bx lr`, so it has no native statement.
+3. Reads `now = Application::GetInstance()->device->getTimer()->getRealTime()` and compares it, unsigned,
+   against `+0 + 750` and `+0 + 1000` (32-bit sums that wrap):
+   * `now >= +0 + 750` and `now < +0 + 1000`: `setColor(billboard, SColor 0xffffffff)` (white);
+   * otherwise `now < +0 + 1000`: `getHealth` again, then vt+0x4c `getMaxHealth`, and the soft-float
+     `v = (u8)__aeabi_f2iz((1.0f - (float)health / (float)maxHealth) * 255.0f)`; the SColor bytes are
+     `{v, ~v, 0, 0xff}`, the word `0xff000000 | (255 - v) << 8 | v`;
+   * otherwise: `+0 = getTimer()->getRealTime()` (a second read), which restarts the cycle.
+4. Shows the billboard (`setVisible(true)`) and calls its empty `render`.
+
+`setColor` 0x2f7ce9 ignores its `this`: for its ISceneNode argument (the billboard's +0x64), an ordinary
+(`daem`) or skinned (`daes`) mesh node gets `getMaterial(0)` (vt+0x94) current colour, inlined
+`SMaterial::setColor` with the +0x58 / +0x28 dirty logic, and stops; any other node recurses into
+`getChildren()`. That is `setRetailActorColor(node, colour, 0)` (`RetailMaterialState::setColor` selector
+0). The native setVisible updates the node and the `RetailCustomBillboard` copy of its visibility.
+
+Only Character and Vehicle override vt+0x50 / vt+0x4c (functions.tsv / symbols.tsv); every other LevelObject
+keeps LevelObject's `movs r0, #0`, so an Item / Weapon / Rocket target is cleared at its first render.
+`__aeabi_f2iz` is the PLT import (libgcc `__fixsfsi`): truncation toward zero, NaN 0, saturation, which a
+`getMaxHealth()` of 0 (an infinite quotient) reaches. The soft-float `i2f` / `fdiv` / `fsub` / `fmul` are
+single-precision IEEE operations, which the `/fp:strict` x64 build of `retail_lock.cpp` performs in the
+same order.
 
 ### getInstance and clean
 
@@ -192,10 +227,6 @@ The owners `RetailLockInstance` needs:
 
 ## Not ported
 
-* **`Lock::render` 0x2fd291** is reached only from the GS3DStuff draw (0x2db99c / 0x2db9a0), not from
-  any K03 method. It drives the health blink: target `getHealth` (vt+0x50) <= 0 clears the target.
-  Within 750 ms of +0 it sets a health-scaled colour, at 750..1000 ms white, and after that resets +0;
-  then it calls setVisible and the billboard's vt+0x24 render call.
 * **The billboard's OnAnimate parent follow** belongs to the scene-graph animation pass. `parentNode()`
   names the node that pass must read.
 * **Material type:** see "Material type" above.
@@ -233,3 +264,16 @@ the OG-139 billboard helpers, drop, the factory destructor, the node `setVisible
   * graph-only ownership.
 * **The explosion rows**, and the step-9 `_SetTarget(0, false)` over the production
   `RetailWorldPlayerTargets`.
+* **Lock::render (OG-347, with `--assets`):** `port/build/reviews/OG-347/work/og347_oracle.py` (reference
+  only) executes the original 304 bytes under unicorn (the OG-217 framework, with the soft-float helpers)
+  and writes `tests/retail_lock_render_original.inc`: 69 rows over no target, dead targets (0, -1, -100,
+  INT32_MIN), the time windows at four +0 values (1000, and 0xfffffe00 / 0xfffffd00 / 0 where the +750 or
+  +1000 sums wrap) and 16 health / maxHealth pairs (maxHealth 0, negative, and saturating quotients
+  included; (INT32_MAX, -1) is the positive f2iz saturation, which a plain x64 truncation would get wrong). Its endpoints are getHealth / getMaxHealth, GetInstance / getTimer / getRealTime (scripted),
+  setTarget, setColor, setVisible and render. `retail_lock_test` replays every row over a real Lock
+  (`sfx_lock.bdae`) targeting a native Character over `badge_glow.bdae`: the getHealth / getMaxHealth /
+  getRealTime reads in order, the cleared target, the billboard mesh's material0 colour, the billboard
+  visibility and +0 after. It also checks the base LevelObject's 0 / 0 and that an expired target throws.
+* **The session draw frame (OG-347):** `world_session_test` runs Application::_Draw's StateMachine::draw on
+  GS3DStuff after its first update: Lock::render returns at step 9's NULL target, and with the list-0
+  pickable Item (getHealth 0) as the target it clears the target and hides the billboard.

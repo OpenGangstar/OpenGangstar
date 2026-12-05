@@ -1,0 +1,287 @@
+// OG-352: MeshCollision::MeshCollision 0x318eed / checkCollision 0x318f01 / isRayCollideMesh 0x319119
+// and CMatrix4<float>::getInverse 0x1c8fcd replayed bit for bit against original execution
+// (retail_mesh_collision_original.inc, port/build/reviews/OG-352/og352_oracle.py), the native
+// bounds of the original's unchecked reads, and LevelObject::CastRay 0x3179d5's getType mesh
+// selection over native actor scene nodes (retailActorNodeCastRayMesh).
+#include "retail_mesh_collision.h"
+#include "retail_actor_scene.h"
+
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using Point = RetailHeightPoint;
+using Bits3 = std::array<std::uint32_t, 3>;
+
+struct OriginalInverse {
+    std::array<std::uint32_t, 16> m;
+    bool identity;
+    int result;
+    std::array<std::uint32_t, 16> out;
+    int outIdentity;
+};
+struct OriginalBuffer {
+    std::uint32_t vertexType, component;
+    std::vector<std::uint8_t> bytes;
+    std::uint32_t stride;
+    Bits3 scale, bias;
+    std::vector<std::uint16_t> indices;
+};
+struct OriginalRay {
+    const char *name;
+    std::vector<OriginalBuffer> buffers;
+    std::array<std::uint32_t, 16> node;
+    bool nodeIdentity;
+    Bits3 start, end;
+    int result;
+    Bits3 constructedDirection;
+    std::array<std::uint32_t, 10> state; // +8..+0x2c
+};
+struct OriginalCheck {
+    const char *name;
+    Bits3 prepareStart, prepareEnd;
+    std::array<std::uint32_t, 9> triangle;
+    Bits3 start, end;
+    int result;
+};
+#include "retail_mesh_collision_original.inc"
+
+void require(bool value, const std::string &message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+template <class F> bool throwsNaming(F &&f, const char *text) {
+    try {
+        f();
+    } catch (const std::exception &e) {
+        return std::string(e.what()).find(text) != std::string::npos;
+    }
+    return false;
+}
+float fromBits(std::uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, 4);
+    return value;
+}
+std::uint32_t toBits(float value) {
+    std::uint32_t bits;
+    std::memcpy(&bits, &value, 4);
+    return bits;
+}
+Point point(const Bits3 &bits) { return {fromBits(bits[0]), fromBits(bits[1]), fromBits(bits[2])}; }
+RetailSceneMatrix matrix(const std::array<std::uint32_t, 16> &bits) {
+    RetailSceneMatrix m;
+    for (int i = 0; i < 16; ++i)
+        m[i] = fromBits(bits[i]);
+    return m;
+}
+
+class Buffer final : public RetailMeshCollisionBuffer {
+  public:
+    explicit Buffer(const OriginalBuffer &b) : b(b) {}
+    const std::uint16_t *indices() const override { return b.indices.data(); }
+    std::uint32_t indexCount() const override { return static_cast<std::uint32_t>(b.indices.size()); }
+    std::uint32_t vertexType() const override { return b.vertexType; }
+    Point position(std::uint16_t index) const override {
+        if (std::size_t(index) * 12 + 12 > b.bytes.size())
+            throw std::out_of_range("fixture getPosition past the vertices");
+        Point out;
+        std::memcpy(out.data(), b.bytes.data() + std::size_t(index) * 12, 12);
+        return out;
+    }
+    RetailMeshCollisionPositions positions() const override {
+        RetailMeshCollisionPositions out;
+        out.type = b.component;
+        out.data = b.component ? b.bytes.data() : nullptr;
+        out.stride = b.stride;
+        out.size = b.bytes.size();
+        out.scale = point(b.scale);
+        out.bias = point(b.bias);
+        return out;
+    }
+
+  private:
+    const OriginalBuffer &b;
+};
+class Mesh final : public RetailMeshCollisionMesh {
+  public:
+    explicit Mesh(const std::vector<OriginalBuffer> &source) {
+        for (const auto &b : source)
+            buffers.emplace_back(b);
+    }
+    std::uint32_t bufferCount() const override { return static_cast<std::uint32_t>(buffers.size()); }
+    const RetailMeshCollisionBuffer &buffer(std::uint32_t i) const override { return buffers.at(i); }
+
+  private:
+    std::vector<Buffer> buffers;
+};
+class Node final : public RetailMeshCollisionNode {
+  public:
+    Node(RetailSceneMatrix m, bool identity) : m(m), identity(identity) {}
+    const RetailSceneMatrix &absoluteTransformation() const override { return m; }
+    bool absoluteDefinitelyIdentity() const override { return identity; }
+
+  private:
+    RetailSceneMatrix m;
+    bool identity;
+};
+
+std::vector<std::uint32_t> stateBits(const RetailMeshCollision &c) {
+    std::vector<std::uint32_t> out;
+    for (float v : c.box())
+        out.push_back(toBits(v));
+    out.push_back(toBits(c.lengthSquared()));
+    for (float v : c.direction())
+        out.push_back(toBits(v));
+    return out;
+}
+
+void originalRows() {
+    for (const auto &row : originalInverses) {
+        RetailSceneMatrix out = retailSceneIdentity;
+        bool flag = true;
+        const bool result = retailMatrixInverse(matrix(row.m), row.identity, out, flag);
+        require(int(result) == row.result, "getInverse result");
+        for (int i = 0; i < 16; ++i)
+            require(toBits(out[i]) == row.out[i], "getInverse element " + std::to_string(i));
+        require(int(flag) == row.outIdentity, "getInverse +0x40 byte");
+    }
+    for (const auto &row : originalRays) {
+        const Mesh mesh(row.buffers);
+        const Node node(matrix(row.node), row.nodeIdentity);
+        const RetailMeshCollision collision(mesh, node);
+        for (int i = 0; i < 3; ++i)
+            require(toBits(collision.direction()[i]) == row.constructedDirection[i],
+                    std::string("constructor direction: ") + row.name);
+        const bool result = collision.isRayCollideMesh(point(row.start), point(row.end));
+        require(int(result) == row.result, std::string("isRayCollideMesh result: ") + row.name);
+        const auto state = stateBits(collision);
+        for (std::size_t i = 0; i < state.size(); ++i)
+            require(state[i] == row.state[i], std::string("isRayCollideMesh state word ") + std::to_string(i) + ": " +
+                                                  row.name);
+    }
+    for (const auto &row : originalChecks) {
+        const Mesh mesh({});
+        const Node node(retailSceneIdentity, true);
+        const RetailMeshCollision collision(mesh, node);
+        require(!collision.isRayCollideMesh(point(row.prepareStart), point(row.prepareEnd)), "empty mesh misses");
+        const RetailMeshCollision::Triangle triangle{point({row.triangle[0], row.triangle[1], row.triangle[2]}),
+                                                     point({row.triangle[3], row.triangle[4], row.triangle[5]}),
+                                                     point({row.triangle[6], row.triangle[7], row.triangle[8]})};
+        require(int(collision.checkCollision(triangle, point(row.start), point(row.end))) == row.result,
+                std::string("checkCollision: ") + row.name);
+    }
+}
+
+void nativeBounds() {
+    const auto f = [](float v) { return v; };
+    std::vector<std::uint8_t> bytes(3 * 12);
+    const float vertices[9] = {f(0), f(0), f(0), f(100), f(0), f(0), f(0), f(100), f(0)};
+    std::memcpy(bytes.data(), vertices, sizeof(vertices));
+    const Bits3 one{0x3f800000, 0x3f800000, 0x3f800000}, zero{0, 0, 0};
+    const Node node(retailSceneIdentity, false);
+    // A count that is not a multiple of 3: the original's loop reads past the index list.
+    const std::vector<OriginalBuffer> partial{{3, 6, bytes, 12, one, zero, {0, 1, 2, 0}}};
+    const Mesh partialMesh(partial);
+    require(throwsNaming([&] { RetailMeshCollision(partialMesh, node).isRayCollideMesh({80, 80, 10}, {80, 80, -10}); },
+                         "past the buffer's index count"),
+            "A partial index triple throws");
+    // A hit in the first triangle returns before the partial triple is read.
+    require(RetailMeshCollision(partialMesh, node).isRayCollideMesh({20, 20, 10}, {20, 20, -10}),
+            "A hit before the partial triple");
+    const std::vector<OriginalBuffer> bad{{3, 6, bytes, 12, one, zero, {0, 1, 7}}};
+    const Mesh badMesh(bad);
+    require(throwsNaming([&] { RetailMeshCollision(badMesh, node).isRayCollideMesh({20, 20, 10}, {20, 20, -10}); },
+                         "past the vertex positions"),
+            "An index past the vertices throws");
+    const Mesh empty({});
+    require(throwsNaming(
+                [&] {
+                    RetailMeshCollision(empty, node).checkCollision({Point{0, 0, 0}, Point{1, 0, 0}, Point{0, 1, 0}},
+                                                                    {0, 0, 1}, {0, 0, -1});
+                },
+                "uninitialized"),
+            "checkCollision before isRayCollideMesh throws");
+}
+
+// The getType selection over native actor nodes: a 'daem' mesh node (the shadow) and a 'daes' skin
+// node (the body), the scene of tests/retail_actor_scene.cpp.
+CityNode sceneNode(std::string uid, std::string scope, int parent) {
+    CityNode result{};
+    result.name = std::move(uid);
+    result.jointName = std::move(scope);
+    result.parent = parent;
+    result.rotation = {0, 0, 0, 1};
+    result.scale = {1, 1, 1};
+    result.displayName = "display-" + result.name;
+    return result;
+}
+CityMesh sceneMesh(std::string uid) {
+    CityMesh result{};
+    result.name = std::move(uid);
+    result.positions = {{0, 0, 0}, {100, 0, 0}, {0, 100, 0}};
+    result.buffers.push_back({"", {0, 1, 2}});
+    result.rawBoundsCm = std::array<std::array<float, 3>, 2>{{{0, 0, 0}, {100, 100, 0}}};
+    return result;
+}
+void selection() {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    auto &scene = source->model;
+    scene.path = "./actor.bdae";
+    scene.materialCatalog.push_back({"fixture-material", {}});
+    scene.meshes = {sceneMesh("body"), sceneMesh("shadow")};
+    scene.nodes = {sceneNode("body-node", "", -1), sceneNode("Bip01-node", "Bone1", -1),
+                   sceneNode("shadow-node", "", -1)};
+    scene.nodes[2].translation = {1000, 0, 0};
+    scene.nodes[0].geometry.push_back({"", "body", {{"", "fixture-material", 0}}});
+    scene.nodes[0].instances.push_back({2, 0, "", "body-skin", false});
+    scene.nodes[2].geometry.push_back({"", "shadow", {{"", "fixture-material", 0}}});
+    scene.nodes[2].instances.push_back({3, 0, "", "shadow", false});
+    scene.visualScenes.push_back({"visual-uid", "visual-display", 0, 3});
+    CitySkin skin{};
+    skin.meshName = "body";
+    skin.controllerUid = "body-skin";
+    skin.bindShape = retailSceneIdentity;
+    skin.joints.push_back({1, retailSceneIdentity, "Bone1"});
+    source->skins.push_back(skin);
+    RetailActorScene actor(source);
+    const RetailActorSceneNode *mesh = nullptr, *skinned = nullptr, *other = nullptr;
+    for (const auto &n : actor.nodes()) {
+        if (n->type() == retailSceneMeshType)
+            mesh = n.get();
+        else if (n->type() == retailSceneSkinnedMeshType)
+            skinned = n.get();
+        else if (!other)
+            other = n.get();
+    }
+    require(mesh && skinned && other, "The fixture scene has mesh, skin and other nodes");
+    // The mesh node's absolute translation (1000, 0, 0) is inverted into the triangle's space.
+    require(retailActorNodeCastRayMesh(*mesh, {1020, 20, 10}, {1020, 20, -10}), "A 'daem' node mesh hit");
+    require(!retailActorNodeCastRayMesh(*mesh, {20, 20, 10}, {20, 20, -10}), "A 'daem' node mesh miss");
+    // Skinning enabled (byte +0x25 set by the IColladaSkinnedMesh constructor) selects no mesh.
+    require(skinned->mesh()->skinningEnabled(), "The skin starts enabled");
+    require(retailActorNodeCastRayMesh(*skinned, {5000, 0, 10}, {5000, 0, -10}), "An enabled 'daes' node accepts");
+    skinned->mesh()->setSkinningEnabled(false);
+    require(throwsNaming([&] { retailActorNodeCastRayMesh(*skinned, {0, 0, 10}, {0, 0, -10}); }, "skinning disabled"),
+            "A disabled 'daes' node's skinned buffers throw");
+    require(retailActorNodeCastRayMesh(*other, {5000, 0, 10}, {5000, 0, -10}), "Another node type selects no mesh");
+}
+} // namespace
+
+int main() {
+    try {
+        originalRows();
+        nativeBounds();
+        selection();
+    } catch (const std::exception &e) {
+        std::cerr << "retail_mesh_collision_test failed: " << e.what() << '\n';
+        return 1;
+    }
+    std::cout << "MeshCollision rows passed: " << std::size(originalInverses) << " getInverse, "
+              << std::size(originalRays) << " isRayCollideMesh, " << std::size(originalChecks) << " checkCollision.\n";
+    return 0;
+}

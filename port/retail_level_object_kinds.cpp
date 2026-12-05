@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 std::uint64_t retailMinimapObjectId(const RetailLevelObject &object) {
@@ -373,6 +374,143 @@ void RetailItem::update(std::int32_t elapsed) {
         if (unknown96 >= unknown92)
             unlock();
     }
+}
+
+// ---------------------------------------------------------------- Item::pickup steps (OG-348)
+namespace {
+// The original 32-bit adds / subtracts (adds / subs: two's-complement wrap).
+std::int32_t wrapAdd(std::int32_t a, std::int32_t b) {
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(a) + static_cast<std::uint32_t>(b));
+}
+std::int32_t wrapSub(std::int32_t a, std::int32_t b) {
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(a) - static_cast<std::uint32_t>(b));
+}
+} // namespace
+
+bool RetailItem::isUsable() {
+    auto &h = kinds().host.itemPickup();
+    // 0x2fc49c `cmp r3, #9; bls`: an itemType above 9 (unsigned) returns 0.
+    switch (type) {
+    case 1: // 0x2fc4ec: GetPlayer; +0x1fc[+0x1ac]; `cmp #0xc7; bgt` -> 0.
+        return h.playerContextArmor() <= 199;
+    case 2: { // 0x2fc4b2: GetPlayer +4 vt+0x50, then GetPlayer +4 vt+0x4c; `cmp; bge` -> 0.
+        const auto health = h.playerGetHealth();
+        return health < h.playerGetMaxHealth();
+    }
+    case 3: // 0x2fc4da: WantedLevelManager::getInstance +8 != 0.
+        return kinds().host.wantedLevel() != 0;
+    case 0: case 4: case 5: case 6: case 7: case 8: case 9: // 0x2fc4d6
+        return true;
+    default:
+        return false;
+    }
+}
+
+void RetailItem::add() {
+    auto &h = kinds().host.itemPickup();
+    const std::int32_t amount = unknown104; // ldrsh [this, #0x68]
+    switch (type) {
+    case 0: // 0x2fcaa2
+        h.addCash(amount, 3000);
+        h.recordDroppedCash(amount);
+        break;
+    case 1: { // 0x2fcabe: +0x1fc[context] += amount; above 200 it is stored as 200.
+        auto armor = wrapAdd(h.playerContextArmor(), amount);
+        if (armor > 200)
+            armor = 200;
+        h.setPlayerContextArmor(armor);
+        h.recordArmor(itemId);
+        break;
+    }
+    case 2: { // 0x2fcaf2: +0xe0 += amount; above +0xdc it is stored as +0xdc.
+        auto health = wrapAdd(h.playerHealthWord(), amount);
+        const auto maximum = h.playerMaxHealthWord();
+        if (health > maximum)
+            health = maximum;
+        h.setPlayerHealthWord(health);
+        h.recordHealthPack(itemId);
+        break;
+    }
+    case 3: { // 0x2fca58: +8 - amount clamped to 0..5, _processWantedLevel, recordBadgesEscaped(amount).
+        auto wanted = wrapSub(kinds().host.wantedLevel(), amount);
+        if (wanted > 5)
+            wanted = 5;
+        else if (wanted < 0)
+            wanted = 0;
+        h.setWantedLevel(wanted);
+        h.processWantedLevel();
+        h.recordBadgesEscaped(amount);
+        break;
+    }
+    case 4: addWeapon(1); addAmmo(0, amount); break; // 0x2fcb1a
+    case 5: addWeapon(3); addAmmo(1, amount); break; // 0x2fcb2e
+    case 6: addWeapon(4); addAmmo(2, amount); break; // 0x2fcb42
+    case 7: addWeapon(5); addAmmo(3, amount); break; // 0x2fcb56
+    case 8: addWeapon(7); addAmmo(4, amount); break; // 0x2fcb6a
+    case 9: addWeapon(8); addAmmo(5, amount); break; // 0x2fca8e
+    default: // 0x2fca4a `bhi`
+        break;
+    }
+}
+
+void RetailItem::addAmmo(std::int32_t ammoType, std::int32_t amount) {
+    auto &h = kinds().host.itemPickup();
+    h.setAmmo(ammoType, wrapAdd(h.getAmmo(ammoType), amount));
+}
+
+void RetailItem::addWeapon(std::int32_t weaponId) {
+    auto &h = kinds().host.itemPickup();
+    auto *weapon = h.getWeaponInList(weaponId);
+    if (!weapon)
+        throw std::logic_error("Item::addWeapon 0x2fc941: WeaponManager::getWeaponInList(" + std::to_string(weaponId) +
+                               ", -1) is NULL (the original dereferences it in Weapon::isLocked 0x330379).");
+    // The HUD switch both branches share (0x2fc996..0x2fc9c4 / 0x2fc9d6..0x2fca04): with no weapon limit,
+    // when the current weapon's type is below `weapon`'s, or (second getCurrentWeapon) is 9, switch to `to`.
+    const auto switchTo = [&](RetailWeaponState &to) {
+        if (h.getWeaponLimitedTo() != -1)
+            return;
+        const auto current = [&]() -> RetailWeaponState & {
+            auto *value = h.getCurrentWeapon();
+            if (!value)
+                throw std::logic_error("Item::addWeapon 0x2fc941: WeaponManager::getCurrentWeapon is NULL (the "
+                                       "original dereferences it in Weapon::getWeaponType 0x330355).");
+            return *value;
+        };
+        const auto currentType = h.weaponType(current());
+        if (!(currentType < h.weaponType(*weapon)) && h.weaponType(current()) != 9)
+            return;
+        h.hudSwitchWeapon(h.weaponType(to));
+    };
+    if (h.weaponIsLocked(*weapon)) { // 0x2fc9ca
+        h.weaponUnlock(*weapon);
+        switchTo(*weapon);
+        return;
+    }
+    RetailWeaponState *second = nullptr;
+    if (weaponId == 1) // 0x2fc96e
+        second = h.getWeaponInList(2);
+    else if (weaponId == 5) // 0x2fca0a
+        second = h.getWeaponInList(6);
+    else
+        return;
+    if (!second || !h.weaponIsLocked(*second)) // 0x2fc97c / 0x2fc986
+        return;
+    h.weaponUnlock(*second);
+    switchTo(*second);
+}
+
+void RetailItem::playPickupSound() {
+    // 0x2fcf04 `bhi`: no sound outside 0..9.
+    std::int32_t id;
+    switch (type) {
+    case 0: id = 147; break; // 0x2fcf3e
+    case 1: id = 150; break; // 0x2fcf68
+    case 2: id = 130; break; // 0x2fcf92
+    case 3: id = 156; break; // 0x2fcfbc
+    case 4: case 5: case 6: case 7: case 8: case 9: id = 143; break; // 0x2fcf12
+    default: return;
+    }
+    kinds().host.itemPickup().playSound(id);
 }
 
 // ================================================================ Path

@@ -48,6 +48,7 @@
 #include "retail_controls.h"          // OG-288: RetailControlHudDrawables
 #include "retail_level_object_kinds.h" // OG-288: MiniMap object identity, Item
 #include "retail_sprite_globals.h"    // OG-288: retailDriverDraw2DImage
+#include "retail_script_manager_draw.h" // OG-354: ScriptManager::draw 0x33fe71
 #include "world_host_mission_flow.h"  // OG-288: PlayerTest::subCash
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "IFileStream.h"
@@ -7635,6 +7636,8 @@ class ApplicationWorld {
     // ScriptManager::getInstance 0x33d361: the session host's ScriptManager with its K29 / K31 hosts, bound into
     // the application (GS* menus) and the session (GSFailure / GSBustedMenu).
     std::unique_ptr<RetailWorldScriptManagerInstanceBinding> scriptManager;
+    // OG-354: ScriptManager::draw 0x33fe71 over the session (and the setup sprites' textures).
+    std::unique_ptr<RetailWorldScriptManagerDraw> scriptManagerDraw;
 };
 
 RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
@@ -7697,6 +7700,9 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         world->host().scriptManagerInstance(), world->scriptManagerHost(), world->missionManagerHost());
     world->bindScriptManager(scriptManager.get());
     app.bindScriptManager(scriptManager.get());
+    scriptManagerDraw = std::make_unique<RetailWorldScriptManagerDraw>(RetailWorldScriptManagerDraw::Owners{
+        *world, files, screenSize[0], hudSprite, hudAtlas, [this] { return app.screenDimensions(); },
+        app.driver().orientation.ortho});
     // MenuManager::update 0x2e4e7d's owners: the application TouchScreenBase and StateMachine::getTimeStamp 0x2d6195.
     menu.bindManagerOwners(touch, app.stateMachine());
     // OG-288: CHudManager's four control slots draw and route through their own HudElement (bound before any IHud
@@ -7720,6 +7726,7 @@ ApplicationWorld::~ApplicationWorld()
     app.gsMenus().bindWorldOwners(nullptr, nullptr, nullptr); // OG-353
     menu.bindSoundManager(nullptr);
     menu.unbindGameLoaded();
+    scriptManagerDraw.reset();
     world.reset();
     current = nullptr;
     app.bindScriptManager(nullptr);
@@ -7859,21 +7866,7 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
             if (widget->isVisible()) widget->hide(true);
             continue;
         }
-        if (command.op != Op::paintFrame)
-            throw std::logic_error("Application::_Draw 0x2d4fe1: a HUD draw other than ASprite::PaintFrame 0x34a0f1 "
-                                   "(Map::draw 0x328c49 / Background::draw2d 0x327568 / setTransform) is not "
-                                   "rasterised.");
-        if (command.tinted)
-            throw std::logic_error("ASprite::PaintModule 0x349e15: draw2DImage with ASprite::s_global_color set is "
-                                   "not rasterised.");
-        if (command.clip != std::array<std::int32_t, 4>{0, 0, -1, -1})
-            throw std::logic_error("ASprite::PaintModule 0x349e15: an ASprite clip rectangle other than the "
-                                   "constructor's is not rasterised.");
-        for (const auto& image : retailSpritePaintFrameImages(hudSprite, command.frame, command.x, command.y,
-                                                              command.flags, false))
-            retailDriverDraw2DImage(hudAtlas, image,
-                                    command.transformed ? command.transform : RetailSpriteGlobals::identity, ortho,
-                                    frame);
+        retailPaintSpriteCommand(hudSprite, hudAtlas, command, ortho, frame, "Application::_Draw 0x2d4fe1 (HUD)");
     }
 }
 
@@ -7884,10 +7877,8 @@ void ApplicationWorld::drawOverlays(Image& frame)
     paintHud(hud.draw(hudFrame(0), app.spriteGlobals()), frame);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d.
     app.stateMachine().draw2d();
-    // ScriptManager::draw 0x33fe71: returns at once while ScriptManager +0x4c (paused) is set.
-    if (!world->host().scriptManagerInstance().isPaused())
-        throw std::logic_error("ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, Mission::draw, skip "
-                               "button, Revive) is not ported.");
+    // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
+    scriptManagerDraw->draw(frame);
     // endScene2D (vt+0x2c), then MenuManager::draw 0x2e4695: nothing while every widget is hidden (+0xc4) and no
     // text is visible (+0x194); the Map state (+0x44) draws _drawMap 0x2e6ab1; else RenderFX SetOrientation(0),
     // SetViewport(0, 0, w, h), Render.

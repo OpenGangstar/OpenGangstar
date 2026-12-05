@@ -729,10 +729,9 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
     void clearTouchScreen() override { s.o.touchScreen.clear(); }
     std::uint32_t realTime() override { return s.deviceTimer.getRealTime(); }
     void setLastTime(std::uint32_t value) override { s.worldLoader->setLastTime(value); }
-    void renderLock() override {
-        s.lockInstance->getInstance(); // Lock::getInstance 0x2fd1cd (creates s_lock when NULL)
-        throw std::logic_error("Lock::render 0x2fd291 (GS3DStuff::draw 0x2db999) has no native owner.");
-    }
+    // GS3DStuff::draw 0x2db999: Lock::getInstance 0x2fd1cd (creates s_lock when NULL), then
+    // Lock::render 0x2fd291 (OG-347) over the session's RetailLockInstance and device timer.
+    void renderLock() override { s.lockInstance->render(); }
 
     // ---- OG-250: GS3DStuff::update 0x2e078d
     bool doorVehicleSet() override { return static_cast<bool>(s.doorVehicle()); }

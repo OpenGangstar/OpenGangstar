@@ -31,6 +31,12 @@ class b2World;
 bool retailTriangleIntersectionWithLimitedLine(const std::array<RetailHeightPoint, 3> &triangle,
                                                const RetailHeightPoint &start, const RetailHeightPoint &end,
                                                RetailHeightPoint &out);
+// triangle3d<float>::getIntersectionWithLine(linePoint, lineVect, out) 0x28057d:
+// getIntersectionOfPlaneWithLine (out written unless the line is parallel to the plane) &&
+// isPointInside(out). MeshCollision::checkCollision 0x318f01 (retail_mesh_collision.h) calls it.
+bool retailTriangleIntersectionWithLine(const std::array<RetailHeightPoint, 3> &triangle,
+                                        const RetailHeightPoint &linePoint, const RetailHeightPoint &lineVect,
+                                        RetailHeightPoint &out);
 
 // ---------------------------------------------------------------- the height map
 // PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29 over the controller's PhysicInfo[0]
@@ -103,9 +109,11 @@ bool retailLevelObjectCanSeeLevelObject(RetailRaycastHost &, RetailRayObject sel
 // Then IntersectSegmentWithHeightMap(start, start + direction, point, normal) on self's
 // PhysicAttributes: a nearer body hit replaces point (start + direction * fraction) and normal
 // (body normal, z 0); otherwise `object` is NULL. True when neither hit.
-// `detailed` with a body node of a non-pedestrian owner is the MeshCollision 0x318eed /
-// isRayCollideMesh 0x319119 path over the node's scene type and mesh: it has no native owner and
-// throws naming them.
+// `detailed` with a body node of a non-pedestrian owner replaces the node box test by the node's
+// mesh test (OG-352): RetailPhysicsNodeReads::castRayDetailedMesh(start, start + direction), the
+// ISceneNode::getType vt+0xd4 mesh selection and MeshCollision 0x318eed / isRayCollideMesh 0x319119
+// (retail_mesh_collision.h); false skips the body. A snapshot node (nodeBounds, the numerical
+// fixture adapter) has no scene node to select a mesh from and throws.
 bool retailLevelObjectCastRay(RetailRaycastHost &, RetailRayObject self, const RetailHeightPoint &start,
                               const RetailHeightPoint &direction, RetailHeightPoint &point,
                               RetailHeightPoint &normal, RetailRayObject &object, bool detailed);

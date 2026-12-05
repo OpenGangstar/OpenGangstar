@@ -6,11 +6,12 @@
 //   Lock::getInstance() 0x2fd1cd                          -> RetailLockInstance::getInstance
 //   Lock::setTarget(LevelObject*) 0x2fd205                -> RetailLock::setTarget
 //   Lock::clean() 0x2fd055                                -> RetailLockInstance::clean
+//   Lock::render() 0x2fd291 (OG-347)                      -> RetailLock::render
 //
-// Lock is 12 bytes: +0 the ITimer::getRealTime value of its construction, +4 the target
-// LevelObject*, +8 the CustomBillboardSceneNode* built from "./sfx_lock.bdae". Lock::render
-// 0x2fd291 (the GS3DStuff render pass's health blink / colour) is not ported here; it is reached
-// only from GS3DStuff's draw (0x2db9a0), not from any OG-187 host method (LOCK.md "Not ported").
+// Lock is 12 bytes: +0 the ITimer::getRealTime value of its construction (the health blink's cycle
+// start, which render restarts), +4 the target LevelObject*, +8 the CustomBillboardSceneNode* built
+// from "./sfx_lock.bdae". Lock::render is reached only from GS3DStuff::draw 0x2db999
+// (`Lock::getInstance()->render()`, RetailLockInstance::render).
 
 #include "retail_level_object.h"
 #include "retail_scene_pool.h"
@@ -41,7 +42,7 @@ struct RetailLockWorld {
     FileSystemBase &files;                    // CResFileManager (constructScene's resource load)
     RetailColladaAnimatorDatabase &animators; // the CGameBillboardFactory's constructScene(true) animator tail
     RetailActorGraph &graph;                  // device->getSceneManager() vt+0x24 -> getRootSceneNode() vt+0x94
-    RetailScenePoolTimer &timer;              // device->getTimer() vt+0x38 -> ITimer::getRealTime() vt+0x8
+    RetailScenePoolTimer &timer;              // device->getTimer() vt+0x38 -> ITimer::getRealTime() vt+0x8 (ctor, render)
     RetailLevelObjectTables &tables;          // LevelObject::s_type (setTarget's category read)
 };
 
@@ -70,6 +71,22 @@ class RetailLock {
     // A non-NULL target must be a canonical LevelObject owned by one std::shared_ptr.
     void setTarget(RetailLevelObject *);
 
+    // render 0x2fd291 (LOCK.md "render"):
+    //   +4 NULL: return.
+    //   target->getHealth() (vt+0x50) <= 0: setTarget(NULL); billboard->setVisible(false) (the +0x64
+    //     ISceneNode vt+0x50); billboard->render() (vt+0x24); return.
+    //   now = device->getTimer()->getRealTime(); with 32-bit unsigned compares against +0 + 750 and
+    //   +0 + 1000 (each sum wraps):
+    //     now >= +0 + 750 and now < +0 + 1000: setColor(billboard, SColor(255, 255, 255, 255));
+    //     else now < +0 + 1000: v = (u8)(int)((1.0f - (float)getHealth() / (float)getMaxHealth()) * 255.0f)
+    //       (__aeabi_f2iz), setColor(billboard, SColor(255, 0, 255 - v, v)) (0xff000000 | ~v << 8 | v);
+    //     else: +0 = device->getTimer()->getRealTime() (a second read);
+    //   then billboard->setVisible(true), billboard->render().
+    // CustomBillboardSceneNode::setColor 0x2f7ce9 is setRetailActorColor(root, colour, 0);
+    // CustomBillboardSceneNode::render 0x2f7a21 is an empty `bx lr`, so it has no native statement.
+    // An expired nonnull target throws (target()).
+    void render();
+
     std::uint32_t time() const { return creationTime; } // +0
     // +4. A nonnull identity whose object is gone throws (the original reads a dangling word).
     RetailLevelObject *target() const;
@@ -87,7 +104,9 @@ class RetailLock {
 
   private:
     void setBillboardParent(RetailActorSceneNode *);
+    void setBillboardVisible(bool);
     RetailLevelObjectTables &tables;
+    RetailScenePoolTimer &timer;
     std::uint32_t creationTime = 0;
     RetailLevelObject *targetIdentity = nullptr;
     std::weak_ptr<RetailLevelObject> targetLease;
@@ -95,6 +114,14 @@ class RetailLock {
     RetailCustomBillboard *billboardState = nullptr;
     RetailActorSceneNode *parent = nullptr;
 };
+
+// LevelObject vt+0x50 getHealth / vt+0x4c getMaxHealth over the native LevelObject classes. Only
+// Character (getHealth 0x2f1475 / getMaxHealth 0x2f146d; NPC and PlayerTest keep them) and Vehicle
+// (getHealth 0x307b69 +0x398 / getMaxHealth 0x307b61 +0x394) override the slots; every other
+// LevelObject class keeps LevelObject::getHealth 0x2f74f1 / getMaxHealth 0x2f74ed (`movs r0, #0`). K19's RetailWorldNpcCombat::objectHealth reads vt+0x50 through
+// retailLevelObjectHealth too.
+std::int32_t retailLevelObjectHealth(RetailLevelObject &);
+std::int32_t retailLevelObjectMaxHealth(RetailLevelObject &);
 
 // Lock::s_lock (.bss 0x4b800c) and its two static functions, as ONE application-owned object.
 // It is the production RetailLevelObjectLock (and so RetailPlayerTargetLock): every call resolves
@@ -117,6 +144,8 @@ class RetailLockInstance final : public RetailLevelObjectLock {
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override;
     // RetailLevelObjectLock: Lock::getInstance()->target == object (LevelObject::disable).
     bool targets(const RetailTargetEntity &) override;
+    // GS3DStuff::draw 0x2db999: Lock::getInstance() 0x2fd1cd, then render 0x2fd291.
+    void render();
     // `Lock::getInstance()->billboard->activateAnimation()` (inlined in Character::shooted 0x2f6ba2 and
     // Vehicle::shooted 0x308eb6: byte +0x1fc = 1), what RetailCharacterHost::activateLockBillboard names.
     void activateBillboardAnimation();

@@ -53,7 +53,7 @@
 // Precise blockers (they throw, naming the unported original; WORLD_LOAD.md "OG-186"):
 //   * GS3DStuff::update's unported callees (OG-250): Vehicle::initializeDriver 0x30a8bd (s_vehicle set),
 //     GS3DStuff::checkForDespawn 0x2dd0c1 (a non-empty list 0), checkVehicleProximity 0x2dc715,
-//     checkPickableProximity 0x2deba1; Lock::render 0x2fd291 (GS3DStuff::draw). OG-254 routes
+//     checkPickableProximity 0x2deba1. GS3DStuff::draw's Lock::render 0x2fd291 is native (OG-347). OG-254 routes
 //     ScriptManager::update 0x33f511 (updateScripts), WantedLevelManager::update 0x342fc9
 //     (RetailSessionHost::updateWantedLevel) and GS3DStuff::updateVisibility 0x2dd7e1 (updateVisibility);
 //     the Script VM runs on the session's K33 facade (OG-280b); for the visibility pass, a CreateStaticBodies
@@ -659,7 +659,7 @@ class RetailWorldSession {
     const RetailVisibilityFrame &updateVisibility(std::uint32_t elapsedMs);
     // 0x2dd82a..0x2dd854: CameraManager::getCamera 0x331dd5 vt+0x150 getViewFrustum, its boundingBox (+0x6c..
     // +0x80). Documented deviation: Irrlicht recomputes the ViewArea in CCameraSceneNode::OnRegisterSceneNode
-    // 0x256fbd (the draw); the session has no draw (GS3DStuff::draw stops at Lock::render), so the box is
+    // 0x256fbd (the draw); the session composes no scene draw (GS3DStuff::draw is only Lock::render), so the box is
     // computed at the read from the application CameraManager node (position, target, up, FOV, near, far) and
     // the screen aspect (retailVisibilityFrustum, as city_view.cpp's pass).
     RetailVisibilityBox visibilityBox();

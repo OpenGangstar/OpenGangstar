@@ -32,6 +32,7 @@ class RetailItem;
 class RetailMiniMap;
 class RetailCheckpointObject;
 class RetailShopObject;
+class RetailWeaponState;
 
 // Item::s_placedItems (irr::core::array<Item*>; static init in Item.cpp's
 // global constructor, freed by its __tcf). Only Item::place 0x2fc5d1 fills it
@@ -87,6 +88,51 @@ struct RetailLevelObjectKindsGlobals {
     std::int32_t numShopRental = 0;  // Shop::s_numShopRental 0x4b8198
     bool tutoCallContact = false;    // Checkpoint::s_bTutoCallContact
     RetailPlacedItems placedItems;   // Item::s_placedItems (OG-258; was the K33 part's)
+};
+
+// OG-348: the callees of Item::isUsable 0x2fc495, Item::add 0x2fca3d, Item::addWeapon 0x2fc941,
+// Item::addAmmo 0x2fc909 and Item::playPickupSound 0x2fcef9 (Item::pickup 0x2fcff9's steps), in
+// the order those bodies reach them. Every Player read or store is PlayerTest::GetPlayer 0x300dc9
+// (PlayerTest::s_player); WeaponManager calls are Application::GetInstance 0x2d528d +0x50 with
+// context -1 (PlayerTest::AnyContext). A RetailWeaponState pointer is the original Weapon* the
+// WeaponManager returns; Item.cpp only passes it back to these callees. No defaults.
+class RetailItemPickupHost {
+  public:
+    virtual ~RetailItemPickupHost() = default;
+    // ---- PlayerTest
+    virtual std::int32_t playerGetHealth() = 0;    // PlayerTest +4 vt+0x50 (Character::getHealth)
+    virtual std::int32_t playerGetMaxHealth() = 0; // PlayerTest +4 vt+0x4c (Character::getMaxHealth)
+    virtual std::int32_t playerHealthWord() = 0;   // PlayerTest +0xe0 (Character health), a raw read
+    virtual std::int32_t playerMaxHealthWord() = 0; // PlayerTest +0xdc (Character maximum health), raw
+    virtual void setPlayerHealthWord(std::int32_t) = 0; // PlayerTest +0xe0 store
+    virtual std::int32_t playerContextArmor() = 0; // PlayerTest +0x1fc[context +0x1ac]
+    virtual void setPlayerContextArmor(std::int32_t) = 0; // the same word's store
+    virtual void addCash(std::int32_t amount, std::int32_t durationMs) = 0; // PlayerTest::addCash 0x301389
+    // ---- WantedLevelManager::getInstance 0x2dba05 (Item::isUsable / Item::add read +8 through
+    // RetailLevelObjectKindsHost::wantedLevel)
+    virtual void setWantedLevel(std::int32_t) = 0; // +8 store
+    virtual void processWantedLevel() = 0;          // WantedLevelManager::_processWantedLevel 0x342e05
+    // ---- AchievementManager::s_achievementManager
+    virtual void recordDroppedCash(std::int32_t amount) = 0; // recordDroppedCash 0x345b85
+    // recordArmor(const Item&) 0x345b1d / recordHealthPack(const Item&) 0x345b41 read only
+    // Item::getId 0x2fc141 (+0x6c) of the Item: the id is passed.
+    virtual void recordArmor(std::int32_t itemId) = 0;
+    virtual void recordHealthPack(std::int32_t itemId) = 0;
+    virtual void recordBadgesEscaped(std::int32_t count) = 0; // recordBadgesEscaped 0x345a59
+    // ---- WeaponManager (Application +0x50) and Weapon
+    virtual RetailWeaponState *getWeaponInList(std::int32_t id) = 0; // getWeaponInList(id, -1) 0x3314d5
+    virtual bool weaponIsLocked(RetailWeaponState &) = 0;            // Weapon::isLocked 0x330379
+    virtual void weaponUnlock(RetailWeaponState &) = 0;              // Weapon::unlock 0x330835
+    virtual std::int32_t getWeaponLimitedTo() = 0;                   // getWeaponLimitedTo(-1) 0x3311d1
+    virtual RetailWeaponState *getCurrentWeapon() = 0;               // getCurrentWeapon 0x3314b9
+    virtual std::int32_t weaponType(RetailWeaponState &) = 0;        // Weapon::getWeaponType 0x330355
+    virtual std::int32_t getAmmo(std::int32_t type) = 0;             // getAmmo(type, -1) 0x331409
+    virtual void setAmmo(std::int32_t type, std::int32_t count) = 0; // setAmmo(type, count, -1) 0x33161d
+    // Application::GetInstance +0x4c CHudManager::switchWeapon(int) 0x323d19.
+    virtual void hudSwitchWeapon(std::int32_t type) = 0;
+    // ---- SoundManager::getInstance: +0x8c = 1; playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL)
+    // 0x352b69; +0x8c = 0.
+    virtual void playSound(std::int32_t id) = 0;
 };
 
 // Unported callees of the four kinds, in the order their callers reach them.
@@ -152,6 +198,8 @@ class RetailLevelObjectKindsHost {
                                     RetailActorScene &main) = 0;
     // Item::show 0x2fc56d: the billboard's ISceneNode setVisible(true) (CSceneNode +0x64, vt+0x50).
     virtual void showItemBillboard(RetailItem &, RetailActorScene &billboard) = 0;
+    // Item::pickup 0x2fcff9's Item.cpp steps (OG-348): their callees.
+    virtual RetailItemPickupHost &itemPickup() = 0;
 };
 
 // Genuine owners borrowed by every object of the four kinds; all outlive them.
@@ -289,6 +337,26 @@ class RetailItem final : public RetailTransformation {
     void lock();          // 0x2fc67d
     void hide();          // 0x2fc519
     void show();          // 0x2fc56d
+
+    // Item::pickup 0x2fcff9's steps (OG-348) over kinds().host.itemPickup(). An itemType outside
+    // 0..9 (unsigned) is unusable and adds / plays nothing.
+    // Item::isUsable 0x2fc495: 1 armor while the context armor is below 200; 2 health while
+    // getHealth < getMaxHealth (virtual); 3 badge while the wanted level is non-zero; 0 and 4..9 always.
+    bool isUsable();
+    // Item::add 0x2fca3d with amount = (short)+104: 0 addCash(amount, 3000), recordDroppedCash; 1
+    // context armor += amount, capped at 200, recordArmor; 2 health word += amount, capped at the
+    // maximum-health word, recordHealthPack; 3 wanted level = clamp(level - amount, 0, 5),
+    // _processWantedLevel, recordBadgesEscaped(amount); 4..9 addWeapon(1, 3, 4, 5, 7, 8) then
+    // addAmmo(0..5, amount). Sums wrap as the original 32-bit adds.
+    void add();
+    // Item::addWeapon 0x2fc941: unlock a locked weapon (else, for type 1 / 5, the locked second
+    // weapon 2 / 6) and, with no weapon limit (-1), switch the HUD to it when the current weapon's
+    // type is below the type of `type`'s weapon or is 9. A NULL weapon from getWeaponInList(type) or
+    // getCurrentWeapon throws (the original dereferences it).
+    void addWeapon(std::int32_t type);
+    void addAmmo(std::int32_t type, std::int32_t amount); // Item::addAmmo 0x2fc909: setAmmo(getAmmo + amount)
+    // Item::playPickupSound 0x2fcef9: 0 sound 147, 1 150, 2 130, 3 156, 4..9 143.
+    void playPickupSound();
 
     std::int32_t itemType() const { return type; }       // +88
     std::uint32_t unlockDelay() const { return unknown92; } // +92

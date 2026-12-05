@@ -8,7 +8,11 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_player_object.h"
 #include "retail_vehicle.h"
+#include "retail_wanted.h"
+#include "retail_weapon_manager.h"
 #include "world_host_achievements.h"
+#include "world_host_hud.h"
+#include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_wanted.h"
 #include "world_session.h"
@@ -35,6 +39,17 @@ std::int32_t RetailWorldKindsSessionBinding::wantedLevel() {
 RetailPlayerObject *RetailWorldKindsSessionBinding::player() { return session().player().get(); }
 
 RetailWorldAchievements &RetailWorldKindsSessionBinding::achievements() { return session().achievements(); }
+
+RetailWantedLevelManager &RetailWorldKindsSessionBinding::wantedManager() { return session().host().wantedInstance(); }
+
+// _processWantedLevel 0x342e05 on the session's manager with its K32 wanted host.
+void RetailWorldKindsSessionBinding::processWantedLevel() { session().host().processWantedLevel(); }
+
+RetailWeaponManager *RetailWorldKindsSessionBinding::weaponManager() { return session().weaponManager(); }
+
+RetailWorldHud &RetailWorldKindsSessionBinding::hud() { return session().hud(); }
+
+RetailWorldSound &RetailWorldKindsSessionBinding::sound() { return session().sound(); }
 
 // ---------------------------------------------------------------- PlayerTest +0x140's Shop
 // The Shop PlayerTest::Update 0x304ec9 reads through closestShop (RetailPlayerShop): Shop::getRadius
@@ -248,3 +263,82 @@ void RetailWorldKindsHost::showItemBillboard(RetailItem &, RetailActorScene &bil
     state.setVisible(true);
     billboard.root().setVisible(state.visible());
 }
+
+// ---------------------------------------------------------------- Item::pickup's steps (OG-348)
+// PlayerTest +4 vt+0x50 / vt+0x4c (Item::isUsable 0x2fc4b6 / 0x2fc4c6): the Character virtual getters.
+std::int32_t RetailWorldKindsHost::playerGetHealth() { return player("Item::isUsable vt+0x50 getHealth").getHealth(); }
+std::int32_t RetailWorldKindsHost::playerGetMaxHealth() {
+    return player("Item::isUsable vt+0x4c getMaxHealth").getMaxHealth();
+}
+
+// Item::add 0x2fcaf2..0x2fcb0a: `ldr [player, #0xe0]`, `ldr [player, #0xdc]`, `str [player, #0xe0]`.
+std::int32_t RetailWorldKindsHost::playerHealthWord() { return player("Item::add PlayerTest +0xe0").healthField(); }
+std::int32_t RetailWorldKindsHost::playerMaxHealthWord() { return player("Item::add PlayerTest +0xdc").maxHealthField(); }
+void RetailWorldKindsHost::setPlayerHealthWord(std::int32_t value) { player("Item::add PlayerTest +0xe0").setHealth(value); }
+
+// PlayerTest +0x1fc + 4 * (+0x1ac) (Item::isUsable 0x2fc4f0, Item::add 0x2fcac2).
+std::int32_t &RetailWorldKindsHost::contextArmor(const char *read) {
+    auto &p = player(read);
+    const auto context = p.context();
+    if (context < 0 || static_cast<std::size_t>(context) >= p.contextArmor.size())
+        throw std::logic_error(std::string(read) + ": PlayerTest context " + std::to_string(context) +
+                               " outside the two +0x1fc armor words (the original indexes it unchecked).");
+    return p.contextArmor[static_cast<std::size_t>(context)];
+}
+std::int32_t RetailWorldKindsHost::playerContextArmor() { return contextArmor("Item PlayerTest +0x1fc[context]"); }
+void RetailWorldKindsHost::setPlayerContextArmor(std::int32_t value) {
+    contextArmor("Item::add PlayerTest +0x1fc[context]") = value;
+}
+
+// PlayerTest::addCash 0x301389 (Item::add 0x2fcaac): the K30 body (RetailWorldMissionHost::addCash).
+void RetailWorldKindsHost::addCash(std::int32_t amount, std::int32_t durationMs) {
+    o.session.missionHost().addCash(amount, durationMs);
+}
+
+// WantedLevelManager::getInstance 0x2dba05 +8 store (Item::add 0x2fca76) and _processWantedLevel 0x342e05.
+void RetailWorldKindsHost::setWantedLevel(std::int32_t value) { o.session.wantedManager().level = value; }
+void RetailWorldKindsHost::processWantedLevel() { o.session.processWantedLevel(); }
+
+// AchievementManager::s_achievementManager (Item::add).
+void RetailWorldKindsHost::recordDroppedCash(std::int32_t amount) {
+    o.session.achievements().state().recordDroppedCash(amount);
+}
+void RetailWorldKindsHost::recordArmor(std::int32_t itemId) { o.session.achievements().state().recordArmor(itemId); }
+void RetailWorldKindsHost::recordHealthPack(std::int32_t itemId) {
+    o.session.achievements().state().recordHealthPack(itemId);
+}
+void RetailWorldKindsHost::recordBadgesEscaped(std::int32_t count) {
+    o.session.achievements().state().recordBadgesEscaped(count);
+}
+
+// Application::GetInstance 0x2d528d +0x50 (Item::addWeapon 0x2fc94a, Item::addAmmo 0x2fc918).
+RetailWeaponManager &RetailWorldKindsHost::weapons(const char *read) {
+    if (auto *manager = o.session.weaponManager())
+        return *manager;
+    throw std::logic_error(std::string(read) + " before the session built the WeaponManager (Application +0x50).");
+}
+RetailWeaponState *RetailWorldKindsHost::getWeaponInList(std::int32_t id) {
+    return weapons("WeaponManager::getWeaponInList").getWeaponInList(id, RetailWeaponAmmo::anyContext);
+}
+bool RetailWorldKindsHost::weaponIsLocked(RetailWeaponState &weapon) { return weapon.isLocked(); }
+void RetailWorldKindsHost::weaponUnlock(RetailWeaponState &weapon) { weapon.unlock(); }
+std::int32_t RetailWorldKindsHost::getWeaponLimitedTo() {
+    return weapons("WeaponManager::getWeaponLimitedTo").getWeaponLimitedTo(RetailWeaponAmmo::anyContext);
+}
+RetailWeaponState *RetailWorldKindsHost::getCurrentWeapon() {
+    return weapons("WeaponManager::getCurrentWeapon").getCurrentWeapon();
+}
+std::int32_t RetailWorldKindsHost::weaponType(RetailWeaponState &weapon) { return weapon.weaponType(); }
+std::int32_t RetailWorldKindsHost::getAmmo(std::int32_t type) {
+    return weapons("WeaponManager::getAmmo").getAmmo(type, RetailWeaponAmmo::anyContext);
+}
+void RetailWorldKindsHost::setAmmo(std::int32_t type, std::int32_t count) {
+    weapons("WeaponManager::setAmmo").setAmmo(type, count, RetailWeaponAmmo::anyContext);
+}
+
+// Application +0x4c CHudManager::switchWeapon(int) 0x323d19 (Item::addWeapon 0x2fc9c4 / 0x2fca04).
+void RetailWorldKindsHost::hudSwitchWeapon(std::int32_t type) { o.session.hud().switchWeapon(type); }
+
+// Item::playPickupSound 0x2fcf12..0x2fcf38: SoundManager +0x8c = 1; playEx(id, NULL, false, 1.0f, 0, true, 1.0f,
+// NULL); +0x8c = 0.
+void RetailWorldKindsHost::playSound(std::int32_t id) { o.session.sound().playBracketed(id, false); }

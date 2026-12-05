@@ -380,6 +380,8 @@ public:
         RetailScriptObject me = 0;   // s_me
     };
     const ManagerState& manager() const { return m; }
+    // OG-354: ScriptManager::draw 0x33fe71's clamp stores into s_fadeIntensity (0x33ff96 / 0x33ffa6).
+    void setFadeIntensity(int32_t value) { m.fadeIntensity = value; }
     void taggedKilled() { if (m.taggedCount > 0) --m.taggedCount; } // ScriptManager::taggedKilled 0x0033cfed
     float driveBadPoints() const { return driveBad.points; }
 

@@ -58,6 +58,24 @@
 //   placeItemBillboard     Item::grabSceneNode 0x2fcc2c..0x2fcca4: billboard setScale(glow getScale), setPosition
 //                          (root getPosition + glow getPosition), updateAbsolutePosition(false)
 //   showItemBillboard      Item::show 0x2fc56d: the billboard's ISceneNode setVisible(true) (vt+0x50)
+//   itemPickup             this host as RetailItemPickupHost (OG-348: Item::isUsable 0x2fc495, Item::add 0x2fca3d,
+//                          Item::addWeapon 0x2fc941, Item::addAmmo 0x2fc909, Item::playPickupSound 0x2fcef9):
+//     playerGetHealth / playerGetMaxHealth  PlayerTest +4 vt+0x50 / vt+0x4c: RetailCharacter::getHealth /
+//                          getMaxHealth of the session's Player (virtual)
+//     playerHealthWord / playerMaxHealthWord / setPlayerHealthWord  PlayerTest +0xe0 / +0xdc raw words:
+//                          RetailCharacter::healthField / maxHealthField / setHealth
+//     playerContextArmor / setPlayerContextArmor  PlayerTest +0x1fc[+0x1ac]: RetailPlayerObject::contextArmor
+//                          [context()] (a context outside 0..1 throws; the original indexes it unchecked)
+//     addCash              PlayerTest::addCash 0x301389: the K30 RetailMissionHost::addCash (the same body)
+//     setWantedLevel / processWantedLevel  WantedLevelManager::getInstance 0x2dba05 +8 store / _processWantedLevel
+//                          0x342e05: the session's manager and its K32 wanted host
+//     recordDroppedCash / recordArmor / recordHealthPack / recordBadgesEscaped  AchievementManager 0x345b85 /
+//                          0x345b1d / 0x345b41 / 0x345a59: the session's K13 RetailAchievementState
+//     getWeaponInList / getWeaponLimitedTo / getCurrentWeapon / getAmmo / setAmmo  Application +0x50: the
+//                          session's RetailWeaponManager (context -1); weaponIsLocked / weaponUnlock / weaponType:
+//                          RetailWeaponState::isLocked / unlock / weaponType
+//     hudSwitchWeapon      Application +0x4c CHudManager::switchWeapon(int) 0x323d19: the session's RetailWorldHud
+//     playSound            the bracketed SoundManager playEx 0x352b69: the session's RetailWorldSound::playBracketed
 //
 // The other-cluster callees are dependencies, never defaults: K20 (the Vehicle of the Player's seat),
 // K38 / K42 (setTutorialIds) and K42 (the application StateMachine's shop menus).
@@ -85,6 +103,10 @@ class RetailVehicle;
 class RetailWorldAchievements;
 class RetailWorldSession;
 class RetailWorldWantedTutorial;
+class RetailWantedLevelManager;
+class RetailWeaponManager;
+class RetailWorldHud;
+class RetailWorldSound;
 
 // K42: StateMachine::getInstance 0x2d44c5 ->pushState<T>, the application state machine's shop menus
 // (Shop::trigger 0x305e29's three pushes).
@@ -107,6 +129,12 @@ class RetailWorldKindsSession {
     virtual std::int32_t wantedLevel() = 0;          // WantedLevelManager::getInstance 0x2dba05 +8
     virtual RetailPlayerObject *player() = 0;        // PlayerTest::s_player (NULL before step 9)
     virtual RetailWorldAchievements &achievements() = 0; // AchievementManager (K13)
+    // OG-348 (Item::pickup's steps).
+    virtual RetailWantedLevelManager &wantedManager() = 0; // WantedLevelManager::getInstance 0x2dba05
+    virtual void processWantedLevel() = 0;                 // _processWantedLevel 0x342e05 on that manager (K32)
+    virtual RetailWeaponManager *weaponManager() = 0;      // Application +0x50 (NULL before step 9)
+    virtual RetailWorldHud &hud() = 0;                     // Application +0x4c CHudManager (K11)
+    virtual RetailWorldSound &sound() = 0;                 // SoundManager::getInstance (K12)
 };
 
 // RetailWorldKindsSession over the production RetailWorldSession, resolved per call (the session builds
@@ -122,6 +150,11 @@ class RetailWorldKindsSessionBinding final : public RetailWorldKindsSession {
     std::int32_t wantedLevel() override;
     RetailPlayerObject *player() override;
     RetailWorldAchievements &achievements() override;
+    RetailWantedLevelManager &wantedManager() override;
+    void processWantedLevel() override;
+    RetailWeaponManager *weaponManager() override;
+    RetailWorldHud &hud() override;
+    RetailWorldSound &sound() override;
 
   private:
     std::function<RetailWorldSession &()> session;
@@ -141,7 +174,7 @@ struct RetailWorldKindsOwners {
     RetailWorldKindsMenus &menus;           // K42: the StateMachine shop menus
 };
 
-class RetailWorldKindsHost final : public RetailLevelObjectKindsHost {
+class RetailWorldKindsHost final : public RetailLevelObjectKindsHost, private RetailItemPickupHost {
   public:
     explicit RetailWorldKindsHost(RetailWorldKindsOwners owners);
     ~RetailWorldKindsHost() override;
@@ -183,6 +216,7 @@ class RetailWorldKindsHost final : public RetailLevelObjectKindsHost {
     void placeItemBillboard(RetailItem &, RetailActorScene &billboard, const void *glowNode,
                             RetailActorScene &main) override;
     void showItemBillboard(RetailItem &, RetailActorScene &billboard) override;
+    RetailItemPickupHost &itemPickup() override { return *this; }
 
     // ---- state views
     // Item::s_billboardFactory: the CGameBillboardFactory of every Item glow pool of this world.
@@ -191,7 +225,35 @@ class RetailWorldKindsHost final : public RetailLevelObjectKindsHost {
     const RetailPlayerShop *playerShop(const RetailShopObject &shop) const;
 
   private:
+    // ---- RetailItemPickupHost (OG-348)
+    std::int32_t playerGetHealth() override;
+    std::int32_t playerGetMaxHealth() override;
+    std::int32_t playerHealthWord() override;
+    std::int32_t playerMaxHealthWord() override;
+    void setPlayerHealthWord(std::int32_t) override;
+    std::int32_t playerContextArmor() override;
+    void setPlayerContextArmor(std::int32_t) override;
+    void addCash(std::int32_t amount, std::int32_t durationMs) override;
+    void setWantedLevel(std::int32_t) override;
+    void processWantedLevel() override;
+    void recordDroppedCash(std::int32_t amount) override;
+    void recordArmor(std::int32_t itemId) override;
+    void recordHealthPack(std::int32_t itemId) override;
+    void recordBadgesEscaped(std::int32_t count) override;
+    RetailWeaponState *getWeaponInList(std::int32_t id) override;
+    bool weaponIsLocked(RetailWeaponState &) override;
+    void weaponUnlock(RetailWeaponState &) override;
+    std::int32_t getWeaponLimitedTo() override;
+    RetailWeaponState *getCurrentWeapon() override;
+    std::int32_t weaponType(RetailWeaponState &) override;
+    std::int32_t getAmmo(std::int32_t type) override;
+    void setAmmo(std::int32_t type, std::int32_t count) override;
+    void hudSwitchWeapon(std::int32_t type) override;
+    void playSound(std::int32_t id) override;
+
     class ShopView;
+    std::int32_t &contextArmor(const char *read);
+    RetailWeaponManager &weapons(const char *read);
     RetailPlayerObject &player(const char *read);
     RetailVehicle &vehicle(const char *read);
     ShopView &shopView(RetailShopObject &);

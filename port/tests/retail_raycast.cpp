@@ -13,6 +13,7 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -404,10 +405,54 @@ void levelObjects() {
     world.DestroyBody(a.body);
     require(retailLevelObjectCastRay(host, &self, {0, 0, 600}, {400, 0, 0}, p, n, object, false) && object == nullptr,
             "Above the node box nothing hits");
-    // The detailed mesh path of a non-pedestrian node body has no native owner.
+    // OG-352: the detailed mesh path of a non-pedestrian node body. A snapshot node box has no scene
+    // node to select a mesh from.
     require(throwsNaming([&] { retailLevelObjectCastRay(host, &self, {0, 0, 100}, {400, 0, 0}, p, n, object, true); },
-                         "MeshCollision::MeshCollision 0x318eed"),
-            "Detailed CastRay throws naming the mesh collision");
+                         "MeshCollision::isRayCollideMesh 0x319119"),
+            "Detailed CastRay over a snapshot node throws naming the mesh collision");
+    {
+        // A live node: its mesh test replaces the node box test (z 600 lies above the box) and
+        // receives line3d(start, start + direction).
+        struct MeshNode final : RetailPhysicsNodeReads {
+            const RetailPhysicsOwnerState &owner;
+            bool accept = true;
+            std::vector<std::pair<Point, Point>> lines;
+            explicit MeshNode(const RetailPhysicsOwnerState &o) : owner(o) {}
+            const RetailPhysicsOwnerState &ownerIdentity() const override { return owner; }
+            RetailPhysicsZBounds transformedBoundingBoxCm() const override { return {-50, 500}; }
+            bool castRayDetailedMesh(const Point &start, const Point &end) const override {
+                const_cast<MeshNode *>(this)->lines.push_back({start, end});
+                return accept;
+            }
+        };
+        const auto live = std::make_shared<MeshNode>(hitB.identity);
+        b.data.nodeBounds.reset();
+        b.data.liveNode = live;
+        require(!retailLevelObjectCastRay(host, &self, {0, 0, 600}, {400, 0, 0}, p, n, object, true) &&
+                    object == &hitB && std::fabs(p[0] - 290.f) < 0.01f && live->lines.size() == 1 &&
+                    live->lines[0].first == Point{0, 0, 600} && live->lines[0].second == Point{400, 0, 600},
+                "A detailed mesh hit is accepted without the node box test");
+        live->accept = false;
+        require(retailLevelObjectCastRay(host, &self, {0, 0, 100}, {400, 0, 0}, p, n, object, true) &&
+                    object == nullptr && live->lines.size() == 2,
+                "A detailed mesh miss skips the body");
+        // A node without a mesh binding (the default) throws naming the selection.
+        struct BareNode final : RetailPhysicsNodeReads {
+            const RetailPhysicsOwnerState &owner;
+            explicit BareNode(const RetailPhysicsOwnerState &o) : owner(o) {}
+            const RetailPhysicsOwnerState &ownerIdentity() const override { return owner; }
+            RetailPhysicsZBounds transformedBoundingBoxCm() const override { return {-50, 500}; }
+        };
+        b.data.liveNode = std::make_shared<BareNode>(hitB.identity);
+        require(throwsNaming([&] { retailLevelObjectCastRay(host, &self, {0, 0, 100}, {400, 0, 0}, p, n, object, true); },
+                             "getType vt+0xd4"),
+                "A node without a mesh binding throws in detailed CastRay");
+        // The non-detailed path still uses the node box.
+        require(!retailLevelObjectCastRay(host, &self, {0, 0, 100}, {400, 0, 0}, p, n, object, false) && object == &hitB,
+                "The non-detailed path keeps the node box");
+        b.data.liveNode.reset();
+        b.data.nodeBounds = RetailPhysicsZBounds{-50, 500};
+    }
     // The Lock target is exempt from the Player's group filter (and from the node box test).
     world.DestroyBody(b.body);
     Body lockBody;

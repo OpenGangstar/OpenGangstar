@@ -9660,9 +9660,9 @@
     },
     {
       "id": "OG-345",
-      "status": "IN_PROGRESS",
+      "status": "IMPLEMENTED",
       "description": "One application-owned lrand48 stream seeded as Application::Init 0x2d56da..ea (srand48(device->getTimer()->getRealTime())), shared by the CityPlayback camera (CityCameraWorld::random), spawns (minstd_rand spawnRandom) and PlayerTest; remove the separate streams. Coordinate with OG-284 ApplicationWorld random (srand48(GetTickCount())) and OG-332 RetailRandom48. After OG-284/OG-332 land.",
-      "notes": "From OG-332 / OG-284 reviews. Dispatched on 0a12102."
+      "notes": "From OG-332 / OG-284 reviews. Dispatched on 0a12102. Worker done (vs 0a12102): one gameRandom48 seeded once at Init (srand48 0x2d56da, getRealTime; smoke injects RetailSimulatedClock -> seed 0); ApplicationWorld/CityRender/CityCameraWorld borrow; spawn scheduler + walk now irr::os::Randomizer 0x1e07ed / gameRandom48 (minstd_rand removed). Digest unchanged."
     },
     {
       "id": "OG-346",
@@ -9673,13 +9673,13 @@
     {
       "id": "OG-347",
       "title": "Lock::render 0x2fd291 native owner (retail_lock, GS3DStuff draw renderLock)",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailLock::render 0x2fd291, oracle 68 rows, retail_lock_assets; renderLock routed. f2iz modelled with libgcc semantics. Switch-on smoke on 03a9070 had no stop (pre-OG-288 base). Review ACCEPT-WITH-FIXES: RetailWorldNpcCombat::objectHealth now calls retailLevelObjectHealth (dup removed); f2iz positive-saturation row added (69 rows). Final OG-347-final.patch + shared-final.patch. Minor: f2iz helper copied in ~5 files (consolidation follow-up). Land after BATCH42."
     },
     {
       "id": "OG-348",
       "title": "Item pickup callees: Item::isUsable 0x2fc495, add 0x2fca3d, addWeapon 0x2fc941, playPickupSound 0x2fcef9 (K27); routing after OG-339",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailItem isUsable/add/addWeapon/addAmmo 0x2fc909/playPickupSound; RetailItemPickupHost (24 methods) on RetailWorldKindsHost; oracle 3642 rows. routing.patch (world_host_gs3d ItemPickup) after OG-339, unbuilt. Review ACCEPT; final OG-348-final.patch on da3b9d9 (== submitted). routing.patch checked clean vs OG-339.patch; build at OG-339 integration. Minor: context word starts -1 (pickup before first context switch throws)."
     },
     {
@@ -9691,7 +9691,7 @@
     {
       "id": "OG-350",
       "title": "NPC Character vehicle transitions (enterVehicle 0x2f50c9 .. hijacked 0x2f64b9) + LevelObject::isVisibleOnScreen 0x31696d (K19/K20)",
-      "status": "IMPLEMENTED",
+      "status": "REVIEWED",
       "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070+OG-349): 10 Character vehicle transitions + 12 anim selectors in retail_character_vehicle.*; isVisibleOnScreen 0x31696d (scene-node path throws: no frustum owner); K19 5->0, K20 2->0, gate 22->15; oracle 496 cases. Adds retail_character.h exitMark +289."
     },
     {
@@ -9703,7 +9703,7 @@
     {
       "id": "OG-352",
       "title": "MeshCollision 0x318eed/0x318f01/0x319119 + LevelObject::CastRay detailed path",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): MeshCollision 0x318eed/0x318f01/0x319119 + CMatrix4::getInverse 0x1c8fcd; CastRay detailed path via castRayDetailedMesh; oracle 194 rows bit-exact. Review ACCEPT-WITH-FIXES: oracle boundary rows added (61/115/48), 4 surviving mutants now caught; production unchanged. Final OG-352-final.patch on da3b9d9. Nit: retail_particles.cpp:208 inline transformVect."
     },
     {
@@ -9715,7 +9715,7 @@
     {
       "id": "OG-354",
       "title": "ScriptManager::draw 0x33fe71, tearDown 0x33fda9, getAvailableMissionScripts 0x33fc01 (after OG-288 _Draw)",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 4600103+OG-288-final): ScriptManager::draw 0x33fe71 ported (oracle 115 rows); getAvailableMissionScripts 0x33fc01; tearDown 0x33fda9 documented mapping. Fade/Mission rects/Cash::draw2d/tinted paints still throw. Patches OG-354.patch + vulkan.patch. Review ACCEPT-WITH-FIXES (CMakeLists final newline; header names callers Menus::ServiceMissions::GotFocus 0x2e8fe9 / Notify 0x2eba4e). Final OG-354-final.patch on da3b9d9. Follow-up: production RetailWorldScriptManagerDraw untested (Revive gate, Mission routing, -999 fallback, clip refusal)."
     },
     {
@@ -9739,8 +9739,8 @@
     {
       "id": "OG-358",
       "title": "CCustomSceneManager::update 0x2d7179 (Application::_Draw layer at 0x2d5054, args -123456.0f,false) on RetailSceneManager",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288. Dispatched on 0a12102."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288. Dispatched on 0a12102. Worker done (vs 0a12102): CCustomSceneManager::update 0x2d7179 on RetailSceneManager; RetailVirtualTimer (os::Timer 0x1e088c) owned by session, ticked in ApplicationWorld::update; +0x68 single owner RetailApplication::drawAllFlag; walk strict-stops at step-3 city node (ISceneNode::OnAnimate 0x273335 / loadCityPart 0x2df1f5). Oracle 42 rows. Camera is root child (0x218aa8), docs corrected."
     },
     {
       "id": "OG-359",
@@ -9783,6 +9783,12 @@
       "title": "Tests for production RetailWorldScriptManagerDraw (retail_script_manager_draw.cpp:100-284): Revive state gate, Mission routing, -999 fade fallback, setFadeIntensity, clip refusal",
       "status": "AVAILABLE",
       "notes": "From OG-354 review."
+    },
+    {
+      "id": "OG-366",
+      "title": "Single ordered scene root-child list (city node 0x2df2c8, camera 0x218aa8, RetailActorGraph children, boundary children) for ISceneNode::OnAnimate 0x273335 walk and CCustomSceneManager::OnRegisterSceneNode collectAllNodes",
+      "status": "AVAILABLE",
+      "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session."
     }
   ],
   "orchestrator_resources": [

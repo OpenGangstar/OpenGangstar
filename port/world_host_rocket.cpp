@@ -4,6 +4,7 @@
 #include "retail_actor_scene.h"
 #include "retail_character.h"
 #include "retail_height.h"
+#include "retail_mesh_collision.h"
 #include "retail_player_object.h"
 #include "retail_weapon_manager.h"
 #include "world_host_sound.h"
@@ -32,6 +33,10 @@ class RocketMeshReads final : public RetailPhysicsNodeReads {
     RetailPhysicsZBounds transformedBoundingBoxCm() const override {
         const auto &box = mesh.transformedBoundingBox();
         return {box[0][2], box[1][2]};
+    }
+    // OG-352: LevelObject::CastRay 0x3179d5 detailed over the same FindAMesh node.
+    bool castRayDetailedMesh(const RetailHeightPoint &start, const RetailHeightPoint &end) const override {
+        return retailActorNodeCastRayMesh(mesh, start, end);
     }
 
   private:
