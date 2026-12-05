@@ -635,6 +635,12 @@ class CityGraph {
             std::uint32_t dirty = 0;  // 0x08 / 0x10 / 0x20 (setScale / setRotation / setPosition) and
                                       // 0x80 (setParent 0x273414) definitely set since the last recompute
             bool changed = false;     // 0x40 definitely set (set by a recompute; only OnAnimate clears it)
+            // OG-330 (every store to +0x128 in libsanangeles.so): OnAnimate 0x273335's `bics #0x40` (0x273392) is the only
+            // executed clear. setIsAnimated (vt+0x58, 0x2728a5) clears its mask argument only with false, and
+            // its callers (forceBind 0x2b3b16 / 0x2b3b56 / 0x2b3b96, BindChannel 0x285278..0x2852ba) pass
+            // 1 / 2 / 4 with true; SetNodeFlags 0x272ab5 has no caller (no bl, no data reference);
+            // cloneMembers 0x273a0d only copies into a new clone; the ctors store 0x38; the other stores OR
+            // bits in or clear 0x38 / 0x80 / 0x100 / 0x200.
             bool boxDirty = false;    // 0x200 definitely set (set by a recompute; cleared by 0x272b05)
             std::optional<std::array<std::array<float, 3>, 2>> box; // +0xd4 cache while 0x200 is clear
         } transform;
@@ -645,8 +651,13 @@ class CityGraph {
     bool constructingGame = false;
     std::vector<Node> nodes;
     int collisions = 0, removedMarkers = 0, hiddenMarkers = 0, lodGroups = 0, replaced = 0;
-    // OG-279b: the transform node of every Plane getTransformedBoundingBox CreateStaticBodies made (0x2de536).
-    std::vector<int> cachedBoxes;
+    // OG-279b: the transform node of every Plane getTransformedBoundingBox CreateStaticBodies made (0x2de536),
+    // with the box that call returned (OG-330: compared with the final box in retailVisibilityCityWorld).
+    struct CachedBox {
+        int node = -1;
+        std::optional<std::array<std::array<float, 3>, 2>> box;
+    };
+    std::vector<CachedBox> cachedBoxes;
 
     int add(std::uint32_t type, int parent) {
         nodes.push_back({});
@@ -945,7 +956,7 @@ class CityGraph {
             std::optional<std::array<std::array<float, 3>, 2>> box;
             if (!jump) {
                 box = transformedBox(transform); // vt+0x34 (0x2de536)
-                cachedBoxes.push_back(transform);
+                cachedBoxes.push_back({transform, box});
             }
             // OG-279b: false only if a value rests on constructScene's construction-time history.
             marker.freshPlacement = current && placement && (jump || box);
@@ -1106,8 +1117,15 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
         // at a billboard root, else read a mesh node's getTransformedBoundingBox, then the children. The
         // model assumes no other transform / box call on these nodes between load steps 3 and 4.
         std::vector<std::uint8_t> cached(g.nodes.size());
-        for (const int owner : g.cachedBoxes)
-            cached[owner] = 1;
+        for (const auto& entry : g.cachedBoxes) {
+            cached[entry.node] = 1;
+            // OG-330: how many of those cached boxes the final graph made wrong (unknown or different from
+            // the box of the node's final AbsoluteTransformation); staleBoundsRisk counts the ones BuildRootNodes
+            // could still read, so a 0 risk over a non-zero count shows the check is not vacuous.
+            if (!entry.box ||
+                *entry.box != retailSceneTransformBoxEx(absolute[entry.node], *g.nodes[entry.node].mesh->rawBoundsCm))
+                ++world.assumptions.planeBoxCachesChangedByFinalGraph;
+        }
         std::function<void(int)> build = [&](int node) {
             g.update(node);
             if (g.billboard(node))

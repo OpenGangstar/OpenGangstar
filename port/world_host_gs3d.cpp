@@ -588,6 +588,20 @@ void RetailGs3dCollisionBodies::create(std::int32_t collision) {
             throw std::runtime_error("GS3DStuff::updateVisibility 0x2ddd48 b2Body::CreateShape: " + entry->identity +
                                      " is outside the world's proxy range.");
     }
+    // OG-330 safety adaptation (like the range check above): every in-range shape takes one broad-phase proxy
+    // (b2Body::CreateShape 0x3f0a11 -> b2Shape::CreateProxy 0x3ff27d -> b2BroadPhase::CreateProxy 0x3f1941;
+    // b2World::CreateBody 0x3ffd3d takes none). The original's CreateProxy has no capacity check (asserts
+    // compiled out): it pops m_freeProxy (+0x28014) unconditionally, and the ctor 0x3f1625 links a 1,024-entry
+    // pool (b2_maxProxies, literal 0x3ff at 0x3f170c) ending in b2_nullProxy 0xffff, so a 1,025th proxy writes
+    // through m_proxyPool[0xffff] (undefined behaviour). updateVisibility 0x2ddd3c / 0x2ddd48 creates the bodies
+    // that CreateStaticBodies 0x2ddf79 defined without checking b2World::GetProxyCount 0x3ff941; the port stops
+    // before any body instead.
+    if (static_cast<std::size_t>(world.GetProxyCount()) + def.order.size() > static_cast<std::size_t>(b2_maxProxies))
+        throw std::runtime_error("GS3DStuff::updateVisibility 0x2ddd48 b2Body::CreateShape: " + collisionName(collision) +
+                                 " needs " + std::to_string(def.order.size()) + " broad-phase proxies with " +
+                                 std::to_string(world.GetProxyCount()) + " live; b2BroadPhase::CreateProxy 0x3f1941 "
+                                 "would index its pool with b2_nullProxy past b2_maxProxies (" +
+                                 std::to_string(b2_maxProxies) + ") (strict stop).");
     for (const auto *entry : def.order) {
         auto *body = world.CreateBody(&entry->body); // 0x2ddd3c
         if (!body)

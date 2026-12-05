@@ -111,16 +111,19 @@ struct RetailWorldMissionDependencies {
 
 // The session owners the Mission callees read (K01 / K02). The Player rows are PlayerTest::GetPlayer
 // 0x300dc9 reads: implementations throw while GetPlayer is NULL (the original dereferences it).
-class RetailWorldMissionSession {
+// OG-321: it is also the RetailMissionPlayer MissionConditionStayWithin::evaluate 0x33820d reads
+// (PlayerTest +0xf0, getVehicle, the Vehicle's and the Player's GetPosition); the host binds it to its
+// condition list (RetailMissionConditions::bindPlayer).
+class RetailWorldMissionSession : public RetailMissionPlayer {
   public:
-    virtual ~RetailWorldMissionSession() = default;
+    ~RetailWorldMissionSession() override = default;
     virtual bool inCinematic() = 0;             // ScriptManager::isInCinematic 0x33d04d
     virtual bool blockingCommandsSkipped() = 0; // ScriptManager::areBlockingCommandsSkipped 0x33d03d
     virtual void resetWantedLevel() = 0;        // WantedLevelManager::getInstance()->resetWantedLevel 0x342f7d
     virtual RetailPlayerWeaponState &playerWeaponWords() = 0;          // PlayerTest +0x1a0 / +0x1a4
     virtual std::vector<RetailLevelObject *> &playerPhotoTargets() = 0; // PlayerTest +0x1e4
     virtual std::int32_t playerAmbientSound() = 0;                     // PlayerTest::getAmbientSound 0x300e0d
-    virtual std::array<float, 3> playerPosition() = 0;                 // PlayerTest vt+0x30 GetPosition
+    std::array<float, 3> playerPosition() override = 0;                // (PlayerTest + 4) vt+0x30 GetPosition
     virtual RetailAchievementState &achievements() = 0;                // AchievementManager (K13)
 };
 
@@ -138,6 +141,9 @@ class RetailWorldMissionSessionBinding final : public RetailWorldMissionSession 
     std::vector<RetailLevelObject *> &playerPhotoTargets() override;
     std::int32_t playerAmbientSound() override;
     std::array<float, 3> playerPosition() override;
+    std::uint32_t playerFlags240() override;
+    bool playerHasVehicle() override;
+    std::array<float, 3> playerVehiclePosition() override;
     RetailAchievementState &achievements() override;
 
   private:

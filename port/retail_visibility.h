@@ -348,6 +348,10 @@ struct RetailVisibilityWorld {
         // CreateStaticBodies on a detached transform node (0x200 not definitely set again) when that cache
         // is unknown or differs from the box of the node's final AbsoluteTransformation.
         int staleBoundsRisk = 0;
+        // OG-330: Plane getTransformedBoundingBox results CreateStaticBodies cached (one per Plane marker read,
+        // 0x2de536) that are unknown or differ from the box of the node's final AbsoluteTransformation: the
+        // candidates staleBoundsRisk checks against BuildRootNodes' recomputes.
+        int planeBoxCachesChangedByFinalGraph = 0;
         // OG-279b: static-body markers whose values the transform model cannot determine
         // (StaticBodyMarker::freshPlacement false).
         int staleStaticBodyTransforms = 0;

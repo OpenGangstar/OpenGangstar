@@ -211,6 +211,10 @@ struct Session final : RetailWorldMissionSession {
     std::vector<RetailLevelObject *> &playerPhotoTargets() override { return photos; }
     std::int32_t playerAmbientSound() override { return originalAmbientSound(context); }
     std::array<float, 3> playerPosition() override { return position; }
+    // OG-321: the StayWithin Player reads (no StayWithin is registered here).
+    std::uint32_t playerFlags240() override { throw std::logic_error("no StayWithin: PlayerTest +0xf0"); }
+    bool playerHasVehicle() override { throw std::logic_error("no StayWithin: PlayerTest::getVehicle"); }
+    std::array<float, 3> playerVehiclePosition() override { throw std::logic_error("no StayWithin: Vehicle GetPosition"); }
     RetailAchievementState &achievements() override { return state; }
 };
 

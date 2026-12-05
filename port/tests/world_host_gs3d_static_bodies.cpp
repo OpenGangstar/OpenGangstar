@@ -256,6 +256,38 @@ void owner() {
     staleBodies.create(0);
     require(world.GetBodyCount() == staleCount + 1, "the other CollisionBodyDef is unaffected");
     staleBodies.destroy(0);
+    // OG-330: b2BroadPhase::CreateProxy 0x3f1941 has no capacity check; past b2_maxProxies it would index the
+    // pool with b2_nullProxy. CollisionBodyDef 1 needs two proxies.
+    {
+        RetailPhysicAttributesWorld full;
+        auto &fullWorld = full.world();
+        b2PolygonDef filler;
+        filler.SetAsBox(0.5f, 0.5f);
+        while (fullWorld.GetProxyCount() < b2_maxProxies - 1) {
+            b2BodyDef at;
+            at.position.Set(static_cast<float>(fullWorld.GetProxyCount() % 64) * 2.f,
+                            static_cast<float>(fullWorld.GetProxyCount() / 64) * 2.f);
+            const auto proxies = fullWorld.GetProxyCount();
+            fullWorld.CreateBody(&at)->CreateShape(&filler);
+            require(fullWorld.GetProxyCount() == proxies + 1, "each filler shape takes one proxy");
+        }
+        RetailJumpSurfaceSequence id5;
+        RetailGs3dCollisionBodies capped(s.world, id5, fullWorld);
+        const auto bodiesBefore = fullWorld.GetBodyCount();
+        require(stopOf([&] { capped.create(1); }).find("b2_maxProxies (1024)") != std::string::npos &&
+                    fullWorld.GetBodyCount() == bodiesBefore && capped.bodies(1).empty() &&
+                    fullWorld.GetProxyCount() == b2_maxProxies - 1,
+                "1,023 live proxies + 2 is a strict stop before any body");
+        capped.create(0);
+        require(fullWorld.GetProxyCount() == b2_maxProxies && capped.bodies(0).size() == 1,
+                "1,023 + 1 fills the pool exactly (allowed)");
+        capped.destroy(0);
+        fullWorld.DestroyBody(fullWorld.GetBodyList());
+        require(fullWorld.GetProxyCount() == b2_maxProxies - 2, "two proxies free");
+        capped.create(1);
+        require(fullWorld.GetProxyCount() == b2_maxProxies && capped.bodies(1).size() == 2,
+                "1,022 + 2 fills the pool exactly (allowed)");
+    }
     Synthetic shortIndices;
     shortIndices.plane2.buffers[0].indices = {0, 1, 2};
     require(stopOf([&] { RetailGs3dCollisionBodies x(shortIndices.world, id2, world); }).find("getIndices()[3..5]") !=

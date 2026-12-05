@@ -466,15 +466,63 @@ private:
     Explode explodeVehicle;
 };
 
-// OG-307: Vehicle::explode 0x003130a1 of a Vehicle whose only native owner is its explosion stage's
-// +900 byte (RetailVehicleExplosionStage, OG-294): the production mission car, which has no
-// RetailVehicle. `exploding` is that +900. Explode's gate (0x3130b2 ldrb +900; bne 0x3132c6) returns
-// at once while it is set, which is the whole call. Otherwise explode reaches callees that vehicle has
-// no owner for (unconditionally Explosion::applyExplosionDamage 0x0032f769 and EventManager::raise
-// 0x0035494d EvVehicleDestroyed, and the Vehicle +344 word read at 0x003130ce and by
-// cleanupTargetDetection 0x00310881), so this throws RetailScriptError naming them before any store:
-// nothing is skipped or stored partially (not even +900).
-void retailExplodeStageOnlyVehicle(std::string_view vehicle, bool exploding);
+// OG-307 / OG-323: Vehicle::explode 0x003130a1 of a Vehicle whose native owner is its explosion stage
+// (RetailVehicleExplosionStage, OG-294: +900 and the explosion timeline), the production mission car,
+// which has no RetailVehicle. The one implementation behind both production callers: the Script VM's
+// RetailMissionHooks::explodeVehicle (opcodes 106 DestroyCar / 74 SetUsUpTheBomb) and the dead car's
+// Vehicle::Update timer (vulkan.cpp updateCityMissionCarExplosion).
+//
+// The calls explode makes past its gate, in original order (llvm-objdump --mcpu=arm1136jf-s,
+// 0x3130a0..0x313348), that such a vehicle reaches through RetailStageExplodeHost. Between `stage` /
+// `highlight344` and `applyExplosionDamage` the original also runs the wreck material, damage morph and
+// texture, health = 0, the player's death, SoundManager::playEx(110), Explosion::drawExplosion; and
+// stopDriving / Stop after the damage; +421 = 1 after cleanupTargetDetection. Those are the `body` callee
+// (OG-323 review): the production car owns them only as its CityVehiclePose frame reactions to
+// CityVehiclePose::exploded (+421), which only the dead car's timer (CityVehiclePose::updateExplosion)
+// sets, before that explode call. An explode that does not come from the timer (opcodes 106 / 74) has no
+// owner of them: its stop names `body` instead of skipping them.
+enum class RetailStageExplodeCallee : uint8_t {
+    stage,                  // 0x3130c6 strb +900 = 1; 0x313138..0x313160 the explosion timeline (the stage's explode)
+    highlight344,           // 0x3130ce +344 bit 0x10000 -> LevelObject::showHighlight(-1) 0x316d09,
+                            //          ScriptManager::displayOnMinimap(false) 0x33e975
+    body,                   // 0x3130d4..0x31326c wreck material, damage, health = 0, player death, playEx(110),
+                            //          drawExplosion, stopDriving, Stop; 0x3132b2 +421 = 1
+    applyExplosionDamage,   // 0x31325a Explosion::applyExplosionDamage 0x32f769 (radius 700, damage 800)
+    raiseVehicleDestroyed,  // 0x31328e EventManager::raise 0x35494d (EvVehicleDestroyed, type 0x14)
+    stopSiren,              // 0x3132a4 Vehicle::stopSiren (+344 bit 27)
+    cleanupTargetDetection, // 0x3132a8 Vehicle::cleanupTargetDetection 0x310881 (+344 bit 14)
+    hideHighlight,          // 0x3132b6 LevelObject::showHighlight(-1) 0x316d09
+    recordDestroyedVehicle, // 0x3132c2 AchievementManager::recordDestroyedVehicle 0x345ae5
+};
+inline constexpr RetailStageExplodeCallee retailStageExplodeCallees[] = {
+    RetailStageExplodeCallee::stage,
+    RetailStageExplodeCallee::highlight344,
+    RetailStageExplodeCallee::body,
+    RetailStageExplodeCallee::applyExplosionDamage,
+    RetailStageExplodeCallee::raiseVehicleDestroyed,
+    RetailStageExplodeCallee::stopSiren,
+    RetailStageExplodeCallee::cleanupTargetDetection,
+    RetailStageExplodeCallee::hideHighlight,
+    RetailStageExplodeCallee::recordDestroyedVehicle,
+};
+// The callee's original symbol and address, as the unbound-host stop names it.
+const char* retailStageExplodeCalleeName(RetailStageExplodeCallee);
+
+class RetailStageExplodeHost {
+public:
+    virtual ~RetailStageExplodeHost() = default;
+    virtual bool exploding() = 0; // Vehicle +900 (0x3130b2)
+    // Whether a native owner of the callee exists for this vehicle.
+    virtual bool owns(RetailStageExplodeCallee) = 0;
+    virtual void call(RetailStageExplodeCallee) = 0;
+};
+
+// Explode's gate (0x3130b2 ldrb +900; bne 0x3132c6) returns at once while exploding, which is the whole
+// call. Otherwise every callee above must have an owner: if any has none this throws RetailScriptError
+// "unbound host: Vehicle::explode 0x003130a1 (<vehicle>): no native owner of <callees>" before any call
+// or store (not even +900), so nothing is skipped or applied partially. With all owned, the callees run
+// in the order above.
+void retailExplodeStageVehicle(std::string_view vehicle, RetailStageExplodeHost&);
 
 class RetailPhotographQuickly {
 public:
@@ -498,8 +546,34 @@ bool retailProtectionPasses(RetailProtectionTarget kind, bool dead, bool explode
 // guard and the evaluate ends in __stack_chk_fail 0x1c42e0 (OG-310 oracle). That process abort is an
 // explicit throw here. The three evaluates format only d >= 0 (BeQuick / PhotographQuickly test d > 0
 // first, StayWithin stores max(0, d)); a negative d is outside the original's domain and throws too.
+// OG-321: RetailBeQuick::evaluate (sprintf 0x336b6e), RetailPhotographQuickly::evaluate (sprintf 0x33743c)
+// and so RetailSetUsUpTheBomb::evaluate (its `bl` 0x337b68 to BeQuick::evaluate, before Vehicle::explode)
+// and RetailStayWithin::evaluate (sprintf 0x338360) call it on the value the original formats; the throw
+// comes after the evaluate's own stores, where the original reaches the guard check.
 constexpr int32_t retailMissionTimerTextLimitMs = 6000000;
 std::string formatRetailMissionTimer(int32_t durationMs);
+
+// OG-321: PlayerTest::GetPlayer 0x300dc9 as MissionConditionStayWithin::evaluate 0x33820d reads it for
+// its position. Each method is one original call or load (no caching: the evaluate makes them in order
+// and calls getVehicle twice). Implementations throw while GetPlayer is NULL (the evaluate dereferences
+// it without a test).
+class RetailMissionPlayer {
+public:
+    virtual ~RetailMissionPlayer() = default;
+    virtual uint32_t playerFlags240() = 0;                  // GetPlayer() +0xf0 (0x338236 ldr r3, [r0, r3])
+    // (GetPlayer() + 4) vt+0xbc: the Character base's getVehicle, the thunk 0x30121c of
+    // PlayerTest::getVehicle 0x301231 (_ZTV10PlayerTest 0x4ab028), != NULL (0x33824a).
+    virtual bool playerHasVehicle() = 0;
+    // GetPlayer() vt+0x1c PlayerTest::getVehicle 0x301231 (_ZTV10PlayerTest 0x4aaf54), then that
+    // Vehicle's vt+0x30 GetPosition (0x33824e..0x338260).
+    virtual std::array<float, 3> playerVehiclePosition() = 0;
+    virtual std::array<float, 3> playerPosition() = 0;      // (GetPlayer() + 4) vt+0x30 GetPosition (0x338288)
+};
+
+// MissionConditionStayWithin::evaluate 0x338232..0x338294: the vehicle's position when PlayerTest +0xf0
+// bit 10 (0x400: `lsls r1, r3, #0x15; bpl`) is set and the Character base's getVehicle is not NULL,
+// else the Player's. The flag is read first; getVehicle is called only with it set.
+std::array<float, 3> retailStayWithinPlayerPosition(RetailMissionPlayer& player);
 
 // MissionConditionStayWithin (ctor 0x3381a9, evaluate 0x33820d, dtor setText(15/16, NULL)):
 // +8 distanceSquared = (distance / 100) * (distance / 100) (`muls`, int32 wrap), +0xc timer, +0x10 timer
@@ -694,6 +768,16 @@ public:
     void bindSpyGauge(RetailSpyGaugeHud* hud) { spyGauge = hud; }
     RetailSpyGaugeHud* spyGaugeHud() const { return spyGauge; }
 
+    // OG-321: PlayerTest::GetPlayer as MissionConditionStayWithin::evaluate 0x33820d reads it. Bound, a
+    // StayWithin evaluates retailStayWithinPlayerPosition(player) (the driven Vehicle's position when
+    // +0xf0 bit 10 and getVehicle) and not the caller's playerPosition. The production world session's
+    // mission host binds its Player (RetailWorldMissionHost: RetailPlayerObject flags240 / getVehicle ->
+    // K06/K20 RetailCharacterVehicle::getPosition). Unbound, the caller's playerPosition is the position
+    // (the city playback's frame, which resolves player-or-opening-vehicle itself: vulkan.cpp
+    // cityMissionConditionFrame / CityPlayback::missionConditionFrame).
+    void bindPlayer(RetailMissionPlayer* player) { missionPlayer = player; }
+    RetailMissionPlayer* boundPlayer() const { return missionPlayer; }
+
 private:
     struct Entry {
         RetailMissionCondition condition;
@@ -709,6 +793,7 @@ private:
     RetailSpyGaugeHud& boundSpyGauge(const char* callee) const; // throws "unbound host" when unbound
     std::vector<Entry> conditions;
     RetailSpyGaugeHud* spyGauge = nullptr;
+    RetailMissionPlayer* missionPlayer = nullptr;
 };
 
 // OG-147: the adapter from RetailMissionConditions to the per-slot IMissionCondition calls of

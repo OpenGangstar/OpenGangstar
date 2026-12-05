@@ -496,8 +496,14 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
               << " roots), xrefs " << world.replacedXRefs << ", LOD groups " << world.lodGroups << ", markers removed "
               << world.removedMarkers << "/" << world.hiddenMarkers << ", lights " << world.lights.size()
               << ", assumptions: billboard bounds " << world.assumptions.billboardNodeBounds << ", stale-box risk "
-              << world.assumptions.staleBoundsRisk << "\n";
+              << world.assumptions.staleBoundsRisk << " (of " << world.assumptions.planeBoxCachesChangedByFinalGraph
+              << " CreateStaticBodies Plane box caches that differ from the final box)\n";
     require(world.spawnPositions.size() == 3133, "all retail spawn points become roots");
+    // OG-330: the staleBoundsRisk check is not vacuous: the final graph changes these cached Plane boxes, and
+    // BuildRootNodes' own recomputes (0x2dbbc9) refresh every one before it reads them.
+    require(world.assumptions.planeBoxCachesChangedByFinalGraph == 16 &&
+                world.assumptions.staleBoundsRisk == 0,
+            "16 CreateStaticBodies Plane box caches differ from the final box; none is read stale");
     RetailVisibilityOctTree tree(world.roots.roots, 20);
     std::cout << "OctTreeAABB nodes " << tree.nodeCount() << ", depth " << tree.maximumDepth() << "\n";
 

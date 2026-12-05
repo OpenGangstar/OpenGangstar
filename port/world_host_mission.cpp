@@ -61,6 +61,33 @@ std::array<float, 3> RetailWorldMissionSessionBinding::playerPosition()
     return sessionPlayer(session(), "PlayerTest GetPosition (mission condition)").getPosition();
 }
 
+// OG-321: MissionConditionStayWithin::evaluate 0x33820d's Player reads. +0xf0 is the Player's flags240
+// (RetailDirectPlayerState::movementFlags); both getVehicle calls are PlayerTest::getVehicle 0x301231
+// (RetailPlayerObject::getVehicle: the +0xc0 word through the K06/K20 vehicleObject owner), and the
+// Vehicle's vt+0x30 GetPosition is RetailCharacterVehicle::getPosition.
+std::uint32_t RetailWorldMissionSessionBinding::playerFlags240()
+{
+    return sessionPlayer(session(), "PlayerTest +0xf0 (MissionConditionStayWithin::evaluate 0x0033820d)")
+        .movementState()
+        .movementFlags;
+}
+
+bool RetailWorldMissionSessionBinding::playerHasVehicle()
+{
+    return sessionPlayer(session(), "PlayerTest::getVehicle 0x00301231 (MissionConditionStayWithin::evaluate)")
+               .getVehicle() != nullptr;
+}
+
+std::array<float, 3> RetailWorldMissionSessionBinding::playerVehiclePosition()
+{
+    const auto vehicle =
+        sessionPlayer(session(), "PlayerTest::getVehicle 0x00301231 (MissionConditionStayWithin::evaluate)").getVehicle();
+    if (!vehicle)
+        throw std::logic_error("MissionConditionStayWithin::evaluate 0x0033820d: PlayerTest::getVehicle 0x00301231 "
+                               "(vt+0x1c) is NULL after the vt+0xbc test (the original dereferences it).");
+    return vehicle->getPosition(); // Vehicle vt+0x30 GetPosition
+}
+
 RetailAchievementState &RetailWorldMissionSessionBinding::achievements() { return session().achievementState(); }
 
 // ---------------------------------------------------------------- RetailWorldMissionHost
@@ -68,6 +95,8 @@ RetailWorldMissionHost::RetailWorldMissionHost(RetailWorldMissionOwners owners) 
 {
     if (!o.dependencies.screenDimensions)
         throw std::invalid_argument("RetailWorldMissionHost needs Application::GetScreenDimensions.");
+    // OG-321: MissionConditionStayWithin::evaluate 0x33820d reads PlayerTest::GetPlayer itself.
+    conditionList.bindPlayer(&o.session);
 }
 
 RetailWorldMissionHost::~RetailWorldMissionHost() = default;

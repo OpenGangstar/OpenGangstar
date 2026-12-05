@@ -556,11 +556,16 @@ struct CityRender;
 // (bindRetailScriptWorld's travel.vehicleExplosionFinished, WaitKilled 0x33a526) is its byte.
 // postExplosion's callees: Vehicle::immobilize 0x30a230 through the production CityPlayerCarHost, and
 // Vehicle::hideWheels 0x3090b0 as wheelsHidden, which presentCity applies to the car's wheel vertices.
-struct CityMissionCarExplosion final : RetailVehicleExplosionStage::Host {
+// OG-323: also the car's RetailStageExplodeHost, the callees of Vehicle::explode 0x3130a1 both production
+// callers (the timer and RetailMissionHooks::explodeVehicle) reach through explodeCityMissionCar.
+struct CityMissionCarExplosion final : RetailVehicleExplosionStage::Host, RetailStageExplodeHost {
     CityMissionCarExplosion(CityRender& owner, std::string name, std::shared_ptr<RetailColladaAnimator> animator)
         : city(owner), vehicle(std::move(name)), stage(std::move(animator), *this) {}
     void immobilize() override;
     void hideWheels() override { wheelsHidden = true; }
+    bool exploding() override { return stage.state().exploding; }
+    bool owns(RetailStageExplodeCallee) override;
+    void call(RetailStageExplodeCallee) override;
 
     CityRender& city;
     const std::string vehicle; // the opening vehicle actor this car is
@@ -4574,6 +4579,48 @@ void CityMissionCarExplosion::immobilize()
     static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost).immobilize(cityPlayerObjectWord(city, vehicle));
 }
 
+// OG-323: Vehicle::explode 0x3130a1 of the production mission car (retailExplodeStageVehicle), the one
+// implementation behind the dead car's timer (updateCityMissionCarExplosion) and
+// RetailMissionHooks::explodeVehicle (explodeCityMissionVehicle).
+void explodeCityMissionCar(CityMissionCarExplosion& car) { retailExplodeStageVehicle(car.vehicle, car); }
+
+// OG-323: the callees of the car's explode with a production owner: its stage (+900 and the timeline,
+// OG-294) and AchievementManager::recordDestroyedVehicle 0x345ae5 (CityRender::achievements, the
+// production AchievementManager). The car keeps no Vehicle +344 word (highlight344, stopSiren,
+// cleanupTargetDetection), production has no Explosion object-damage pass (applyExplosionDamage 0x32f769),
+// no EventManager (raise 0x35494d, as CityWantedHost) and no owner of the car's LevelObject highlight
+// (showHighlight 0x316d09): those are unowned, so explode stops naming them before any call.
+// OG-323 review: the explode body (wreck material, health = 0, playEx(110), drawExplosion, stopDriving /
+// Stop, +421) is owned only once CityVehiclePose::exploded is set: CityVehiclePose::updateExplosion (the
+// dead car's 5000 ms timer, CityPlayback::updateMission) applies those reactions before
+// updateCityMissionCarExplosion's explode. Opcodes 106 / 74 never set it, so their explode names `body`.
+bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
+{
+    switch (callee) {
+    case RetailStageExplodeCallee::stage: return true;
+    case RetailStageExplodeCallee::body: return city.playback.vehicle && city.playback.vehicle->exploded;
+    case RetailStageExplodeCallee::recordDestroyedVehicle: return city.achievements.has_value();
+    default: return false;
+    }
+}
+
+void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
+{
+    switch (callee) {
+    case RetailStageExplodeCallee::stage:
+        if (!stage.explode()) throw std::logic_error("Vehicle::explode 0x003130a1 passed its gate on an exploding stage.");
+        return;
+    case RetailStageExplodeCallee::body:
+        return; // applied by CityVehiclePose::updateExplosion's reactions to exploded (owns: already set)
+    case RetailStageExplodeCallee::recordDestroyedVehicle:
+        city.achievements->recordDestroyedVehicle(); // 0x3132c2 (the Vehicle argument is unread)
+        return;
+    default:
+        throw std::logic_error(std::string("Vehicle::explode 0x003130a1 called its unowned ") +
+                               retailStageExplodeCalleeName(callee));
+    }
+}
+
 // OG-294: the explosion stage of the current production mission car (the CityPlayback car, the opening
 // vehicle actor), created with the car: Vehicle::Load's loadExplosion 0x309045
 // (constructAnimator("./anim_car_explode.bdae")). A car that replaced it (another actor, or the same
@@ -4633,6 +4680,8 @@ static void markCityMissionCarKillTarget(CityRender& city, std::string_view name
 // Vehicle::explode 0x3130a1 call: CityVehiclePose::exploded is +421; the stage stores +900 and starts the
 // explosion timeline. Then the scene's OnAnimate of the attached animator with the frame time; the
 // timeline's end runs postExplosion 0x30a2ad (+900 = 0, +901 = 1, immobilize, hideWheels).
+// OG-323: the call is explodeCityMissionCar, the same explode (and the same unbound-host stop for its
+// unowned tail) as opcode 106 / 74's RetailMissionHooks::explodeVehicle: no callee is skipped.
 void updateCityMissionCarExplosion(CityRender& city, double deltaMs)
 {
     auto* car = cityMissionCarExplosion(city);
@@ -4640,7 +4689,7 @@ void updateCityMissionCarExplosion(CityRender& city, double deltaMs)
     car->deviceMs += std::max(0., deltaMs);
     if (city.playback.vehicle->exploded && !car->exploded) {
         car->exploded = true;
-        car->stage.explode();
+        explodeCityMissionCar(*car); // OG-323: the whole Vehicle::explode, as RetailMissionHooks::explodeVehicle
     }
     car->stage.animate(static_cast<uint32_t>(car->deviceMs));
 }
@@ -4648,8 +4697,8 @@ void updateCityMissionCarExplosion(CityRender& city, double deltaMs)
 // OG-307: RetailMissionHooks::explodeVehicle, Vehicle::explode 0x3130a1 on the named Vehicle. The one
 // production Vehicle with a native explode owner is the mission car (the CityPlayback car, by the opening
 // vehicle actor's name, as vehicleExplosionFinished / vehicleExploding resolve it), and that owner is
-// only its explosion stage's +900 (OG-294): retailExplodeStageOnlyVehicle returns while it is exploding
-// (the explode gate) and otherwise throws naming the callees without a production owner. Any other name
+// its explosion stage (OG-294): explodeCityMissionCar (OG-323) returns while it is exploding (the explode
+// gate) and otherwise throws naming the callees without a production owner. Any other name
 // is no production Vehicle.
 void explodeCityMissionVehicle(CityRender& city, std::string_view name)
 {
@@ -4660,7 +4709,7 @@ void explodeCityMissionVehicle(CityRender& city, std::string_view name)
                                 " is not the production mission car)");
     auto* car = cityMissionCarExplosion(city);
     if (!car) throw std::logic_error("Production mission car without its explosion stage.");
-    retailExplodeStageOnlyVehicle(name, car->stage.state().exploding);
+    explodeCityMissionCar(*car);
 }
 
 // OG-115: the live playback state the Script VM's world calls read. Each binding is the same

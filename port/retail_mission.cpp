@@ -1473,6 +1473,10 @@ RetailMissionConditionResult RetailBeQuick::evaluate(int32_t elapsedMs, bool cin
     // MissionConditionBeQuick::evaluate 0x336b86 `subs r3, r3, r2`: the elapsed time as is, no clamp
     // (int32 wrap). OG-265 review: was max(0, elapsed).
     remaining = static_cast<int32_t>(static_cast<uint32_t>(remaining) - static_cast<uint32_t>(elapsedMs));
+    // OG-321: 0x336b6e sprintf(sp+0x14, "%02d:%02d:%d") of +4 before the subtraction (> 0 here), then
+    // setText(15) and the +4 store above; the guard check 0x336b8e..0x336b94 -> __stack_chk_fail 0x336bd6
+    // for a text of 8 characters or more.
+    formatRetailMissionTimer(visible);
     return {true, visible};
 }
 
@@ -1488,15 +1492,18 @@ RetailSetUsUpTheBomb::RetailSetUsUpTheBomb(int32_t durationMs, Explode explode)
 // MissionConditionSetUsUpTheBomb::evaluate 0x337b65.
 RetailMissionConditionResult RetailSetUsUpTheBomb::evaluate(int32_t elapsedMs, bool cinematic)
 {
-    auto state = quick.evaluate(elapsedMs, cinematic); // MissionConditionBeQuick::evaluate 0x336af9
+    // MissionConditionBeQuick::evaluate 0x336af9 (`bl` 0x337b68): its timer-text abort (OG-321) ends the
+    // evaluate before Vehicle::explode (it is reached only while the timer is shown, a passing evaluate).
+    auto state = quick.evaluate(elapsedMs, cinematic);
     if (state.passes) return state;
     explodeVehicle(); // ldr r0, [r4, #8]; bl Vehicle::explode 0x3130a1
     return state;     // false
 }
 
-// OG-307: Vehicle::explode 0x3130a1 (llvm-objdump --mcpu=arm1136jf-s) over a Vehicle that holds only its
-// +900 byte. 0x3130ac..0x3130c0: `ldrb r3, [r0, #900]; cmp r3, #0; beq 0x3130c2; b 0x3132c6` (the epilogue).
-// The rest, in call order, with the owners the stage-only vehicle lacks:
+// OG-307 / OG-323: Vehicle::explode 0x3130a1 (llvm-objdump --mcpu=arm1136jf-s) over a Vehicle whose native
+// owner is its explosion stage. 0x3130ac..0x3130c0: `ldrb r3, [r0, #900]; cmp r3, #0; beq 0x3130c2;
+// b 0x3132c6` (the epilogue). After 0x3131fa there is no conditional branch up to 0x3132c6: the tail from
+// applyExplosionDamage to recordDestroyedVehicle is unconditional. The rest, in call order:
 //   0x3130c6 strb +900 = 1 (the stage's, but stored only on the way to the callees below);
 //   0x3130ce +344 bit 0x10000 -> LevelObject::showHighlight(-1) 0x316d09 / ScriptManager::displayOnMinimap
 //            0x33e975 (no +344 word);
@@ -1510,14 +1517,45 @@ RetailMissionConditionResult RetailSetUsUpTheBomb::evaluate(int32_t elapsedMs, b
 //   0x3132a4 stopSiren / 0x3132a8 cleanupTargetDetection 0x310881 (+344 bits 27 / 14);
 //   0x3132b2 +421 = 1, 0x3132b6 showHighlight(-1);
 //   0x3132c2 AchievementManager::recordDestroyedVehicle 0x345ae5 (RetailAchievementState has it).
-void retailExplodeStageOnlyVehicle(std::string_view vehicle, bool exploding)
+const char* retailStageExplodeCalleeName(RetailStageExplodeCallee callee)
 {
-    if (exploding) return; // 0x3130be..0x3130c0 -> 0x3132c6
-    throw RetailScriptError("unbound host: Vehicle::explode 0x003130a1 (" + std::string(vehicle) +
-                            "): no native owner of Vehicle +344 (0x003130ce, showHighlight 0x00316d09 / "
-                            "ScriptManager::displayOnMinimap 0x0033e975), Explosion::applyExplosionDamage 0x0032f769, "
-                            "EventManager::raise 0x0035494d (EvVehicleDestroyed) and Vehicle::cleanupTargetDetection "
-                            "0x00310881 (+344)");
+    switch (callee) {
+    case RetailStageExplodeCallee::stage:
+        return "Vehicle +900 / explosion timeline (0x003130c6, 0x00313138)";
+    case RetailStageExplodeCallee::highlight344:
+        return "Vehicle +344 (0x003130ce, showHighlight 0x00316d09 / ScriptManager::displayOnMinimap 0x0033e975)";
+    case RetailStageExplodeCallee::body:
+        return "Vehicle::explode body 0x003130d4..0x0031326c / +421 0x003132b2 (wreck material, health, "
+               "SoundManager::playEx(110), Explosion::drawExplosion, stopDriving, Stop)";
+    case RetailStageExplodeCallee::applyExplosionDamage:
+        return "Explosion::applyExplosionDamage 0x0032f769";
+    case RetailStageExplodeCallee::raiseVehicleDestroyed:
+        return "EventManager::raise 0x0035494d (EvVehicleDestroyed)";
+    case RetailStageExplodeCallee::stopSiren:
+        return "Vehicle::stopSiren (0x003132a4, +344 bit 27)";
+    case RetailStageExplodeCallee::cleanupTargetDetection:
+        return "Vehicle::cleanupTargetDetection 0x00310881 (+344)";
+    case RetailStageExplodeCallee::hideHighlight:
+        return "LevelObject::showHighlight 0x00316d09 (-1, 0x003132b6)";
+    case RetailStageExplodeCallee::recordDestroyedVehicle:
+        return "AchievementManager::recordDestroyedVehicle 0x00345ae5";
+    }
+    throw std::logic_error("Unknown Vehicle::explode callee.");
+}
+
+void retailExplodeStageVehicle(std::string_view vehicle, RetailStageExplodeHost& host)
+{
+    if (host.exploding()) return; // 0x3130be..0x3130c0 -> 0x3132c6
+    std::string unowned;
+    for (const auto callee : retailStageExplodeCallees) {
+        if (host.owns(callee)) continue;
+        if (!unowned.empty()) unowned += ", ";
+        unowned += retailStageExplodeCalleeName(callee);
+    }
+    if (!unowned.empty())
+        throw RetailScriptError("unbound host: Vehicle::explode 0x003130a1 (" + std::string(vehicle) +
+                                "): no native owner of " + unowned);
+    for (const auto callee : retailStageExplodeCallees) host.call(callee);
 }
 
 RetailMissionConditionResult RetailPhotographQuickly::evaluate(int32_t elapsedMs, bool targetPhotographed)
@@ -1532,6 +1570,9 @@ RetailMissionConditionResult RetailPhotographQuickly::evaluate(int32_t elapsedMs
     const auto visible = remaining;
     // 0x337454 `subs r3, r3, r2`: the elapsed time as is, no clamp (int32 wrap). OG-304: was max(0, elapsed).
     remaining = static_cast<int32_t>(static_cast<uint32_t>(remaining) - static_cast<uint32_t>(elapsedMs));
+    // OG-321: 0x33743c sprintf(sp+0x14) of +4 before the subtraction (> 0 here), setText(15), the +4 store
+    // above; the guard check 0x33745c..0x337462 -> __stack_chk_fail 0x33749e for 8 characters or more.
+    formatRetailMissionTimer(visible);
     return {true, visible};
 }
 
@@ -1557,6 +1598,14 @@ std::string formatRetailMissionTimer(int32_t durationMs)
     std::snprintf(text, sizeof text, "%02d:%02d:%d", durationMs / 60000, (durationMs / 1000) % 60,
                   (durationMs % 1000) / 100);
     return text;
+}
+
+std::array<float, 3> retailStayWithinPlayerPosition(RetailMissionPlayer& player)
+{
+    // 0x338232 GetPlayer; 0x338236 ldr +0xf0; 0x33823c `lsls r1, r3, #0x15; bpl 0x338288` (bit 10).
+    if ((player.playerFlags240() & 0x400u) != 0 && player.playerHasVehicle()) // 0x338240..0x33824c (+4) vt+0xbc
+        return player.playerVehiclePosition(); // 0x33824e GetPlayer, vt+0x1c getVehicle, vt+0x30 GetPosition
+    return player.playerPosition();            // 0x338288 GetPlayer, (+4) vt+0x30 GetPosition
 }
 
 namespace {
@@ -1838,7 +1887,9 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
         return state.passes;
     }
     if (auto* distance = std::get_if<RetailStayWithin>(&entry.condition)) {
-        const bool passes = distance->evaluate(playerPosition, target->position, elapsedMs);
+        // OG-321: evaluate 0x338232..0x338294 reads the Player (or its Vehicle) position itself.
+        const auto position = missionPlayer ? retailStayWithinPlayerPosition(*missionPlayer) : playerPosition;
+        const bool passes = distance->evaluate(position, target->position, elapsedMs);
         result.warningText = distance->warningText();
         result.timerMs = distance->timerText();
         return passes;

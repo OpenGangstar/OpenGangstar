@@ -1155,6 +1155,7 @@ IFACE_CLUSTER = {
     'RetailGSFailureHost': 'K31', 'RetailGSBustedMenuHost': 'K31',  # GSFailure / GSBustedMenu (OG-256 / OG-266)
     'RetailWorldAiSight': 'K21',               # LevelObject::canSeeLevelObject for the AI binding hosts (OG-271)
     'RetailWorldMissionSession': 'K01', 'RetailWorldMissionFlowSession': 'K01',  # session owners
+    'RetailMissionPlayer': 'K01',              # MissionConditionStayWithin's PlayerTest reads (OG-321; the session binding)
     'RetailWorldVisibilityParts': 'K23',
     'RetailScriptFlowWorld': 'K37',            # world_host_script_flow.h (its doc lists the K33..K37 siblings)
     'RetailBulletTraceSceneNode': 'K02',       # BulletTraceManager's ISceneNode side, beside RetailBulletTraceHost (OG-268)
@@ -1167,6 +1168,7 @@ IFACE_CLUSTER = {
     'RetailRaycastHost': 'K21',                # canSeeLevelObject / CastRay owners (retail_raycast.h; AI sight)
     'RetailPlayerAttackWorld': 'K05',          # PlayerTest attack / snipe / photo / acquireTarget, Vehicle::shoot (OG-276)
     'RetailPlayerAttackSelf': 'K05',           # the PlayerTest view those rows run over (OG-276)
+    'RetailStageExplodeHost': 'K08',           # Vehicle::explode 0x3130a1 callees of a stage-owned Vehicle (OG-323)
 }
 
 
