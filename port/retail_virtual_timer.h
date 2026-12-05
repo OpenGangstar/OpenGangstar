@@ -4,8 +4,11 @@
 // 0x4b614c, StaticTime 0x4b6150, TickCount 0x4b6154, VirtualTimerStopCounter 0x4b6144 (.bss 0) and
 // VirtualTimerSpeed 0x4b4de0 (.data 1.0f)). CCustomSceneManager::update 0x2d7179 reads it through getTime
 // 0x1e088c (SCENE_MANAGER.md "update"). Its real-time source is the device's ITimer::getRealTime
-// (os::Timer::getRealTime 0x1e0910, gettimeofday milliseconds as a u32); the native source is the session's
-// RetailDeviceTimer (world_session.h), so the values differ from the original's only by that clock's epoch.
+// (os::Timer::getRealTime 0x1e0910, gettimeofday milliseconds as a u32). OG-367: the statics are process-global and
+// CIrrDeviceStub's ctor initialises them once, at device creation (appInit 0x2d2758 -> createDevice 0x2d27ce, before
+// Application::InitWin32 / Init). The native owner is the application's device (vulkan.cpp presentImages, over
+// OG-345's device clock: RetailWallClockTimer, or the smokes' RetailSimulatedClock); ApplicationWorld and every
+// RetailWorldSession borrow it (RetailWorldSessionOwners::virtualTimer), so a later session continues its time.
 
 #include "retail_libgcc.h" // retailF2uiz: __fixunssfsi 0x401034
 #include "retail_scene_pool.h"

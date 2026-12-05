@@ -127,10 +127,23 @@ VirtualTimerSpeed 0x4b4de0, .data 1.0f). `RetailVirtualTimer` (retail_virtual_ti
 | startTimer 0x1e09d0 | ++counter; when that leaves it running, setTime(LastVirtualTime) |
 
 A start at counter 0 makes the counter 1, which also stops the timer (isStopped is `!= 0`). The real clock is
-os::Timer::getRealTime 0x1e0910 (gettimeofday milliseconds); the native one is the session's `RetailDeviceTimer`, so
-the session owns the virtual timer (`RetailWorldSession::virtualTimer()`) and initialises it at its construction
-(the native device clock's epoch). `ApplicationWorld::update` ticks it first: nothing reads the virtual timer between
-appRun's tick and Application::_Update. No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
+os::Timer::getRealTime 0x1e0910 (gettimeofday milliseconds). The statics are process-global, and initTimer's only
+callers are the two CIrrDeviceStub ctors (0x1deda8, 0x1defac), reached once from
+`Java_..._nativeInit` 0x2d144c -> appInit 0x2d2758 -> createDevice 0x2d27ce -> createDeviceEx -> CIrrDeviceWin32
+0x1df7bc (stub ctor at 0x1df7e2), before appInit's Application::InitWin32 0x2d27e2 (whose Application::Init seeds
+lrand48 from the same clock). So the virtual timer starts once, at device creation, and runs for the device's life
+(OG-367). The native owner is the application's device: `presentImages` (vulkan.cpp) builds the one
+`RetailVirtualTimer` over OG-345's device clock (`RetailWallClockTimer`; the smokes inject `RetailSimulatedClock`,
+0 ms) before RetailApplication and the lrand48 seed. ApplicationWorld and its RetailWorldSession borrow it
+(`RetailWorldSessionOwners::virtualTimer`; `RetailWorldSession::virtualTimer()` throws when none was passed), so a
+second session continues the device's virtual time instead of restarting it at 0. `ApplicationWorld::update` ticks
+it first: nothing reads the virtual timer between appRun's tick and Application::_Update.
+
+TickCount (0x4b6154, GOT slot 0x4b4610) is also read by the batch nodes (CBatchGridSceneNode / CBatchSceneNode
+OnRegisterSceneNode, addVisibleCell / addVisibleSegments, CBatchMeshBase bounding boxes). No switch-on path reaches
+them yet (Application::_Draw's drawAll throws on the application path); a composed drawAll must pass
+`RetailVirtualTimer::tickCount()` to `RetailBatchGrid::frame`. The switch-off CityRender's millisecond
+`batchTick` stand-in stays until OG-290 retires the switch. No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
 virtuals that reach them have no ported caller); they are ported for the timer's state and the oracle.
 
 ### The root walk

@@ -6156,7 +6156,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         retailCamera.nearValue = cameraNode.nearValue;
         retailCamera.farValue = cameraNode.farValue;
         retailCamera.aspect = aspect;
-        // os::Timer::TickCount: milliseconds, strictly increasing between frames.
+        // os::Timer::TickCount: milliseconds, strictly increasing between frames. OG-367: switch-off CityRender only (OG-290
+        // retires it); the original TickCount is RetailVirtualTimer::tickCount() (tick 0x1e0a00, read through GOT 0x4b4610
+        // by CBatchGridSceneNode / CBatchSceneNode OnRegisterSceneNode), which a switch-on drawAll's batch grid must read.
         const auto now = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - city.batchClock).count()) + 1;
         city.batchTick = std::max(city.batchTick + 1, now);
@@ -7461,7 +7463,8 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 class ApplicationWorld {
   public:
     ApplicationWorld(RetailApplication& application, ResourceFileSystem& files, Win32TouchInput& touch,
-                     MenuRuntime& menu, RetailRandom48& random48, bool gameContinue);
+                     MenuRuntime& menu, RetailRandom48& random48, RetailVirtualTimer& virtualTimer,
+                     bool gameContinue);
     ~ApplicationWorld();
     ApplicationWorld(const ApplicationWorld&) = delete;
     ApplicationWorld& operator=(const ApplicationWorld&) = delete;
@@ -7604,6 +7607,8 @@ class ApplicationWorld {
     ResourceFileSystem& files;
     Win32TouchInput& touch;
     MenuRuntime& menu;
+    // OG-367: the device's irr::os::Timer virtual timer (presentImages, started at device creation), lent to the session.
+    RetailVirtualTimer& virtualTimer;
     // Application +0x24 IVideoDriver: CNullDriver +0x100 option word (CNullDriver ctor 0x12).
     RetailVideoDriverOptions driverOptions;
     // Application +0x58: Application::Init 0x2d56f0 stores 60 (GS3DStuff::load step 1 rewrites it).
@@ -7659,8 +7664,9 @@ RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
 }
 
 ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileSystem& assets, Win32TouchInput& screen,
-                                   MenuRuntime& runtime, RetailRandom48& random48, bool gameContinue)
-    : app(application), files(assets), touch(screen), menu(runtime),
+                                   MenuRuntime& runtime, RetailRandom48& random48, RetailVirtualTimer& deviceTimer,
+                                   bool gameContinue)
+    : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets),
       hudSprite(readApplicationHudSprite(assets)), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
       hud(hudSprite), random(random48),
@@ -7698,7 +7704,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         app.orientation(),
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
-        app.stateMachine(), app.loadingScreen(), nullptr, app.drawAllWord()});
+        app.stateMachine(), app.loadingScreen(), nullptr, app.drawAllWord(), &virtualTimer});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -8039,6 +8045,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // RetailApplication owns the application StateMachine (Application +0x40), the StringManager (+0x44)
     // and the GS* menu callees, and leaves GS3DStuff's orientation at InitWin32's SetOrientation(GetOrientation()).
     // The --texture preview is not the game application and keeps a local StateMachine.
+    // OG-367: appInit 0x2d2758 creates the device (createDevice 0x2d27ce) before Application::InitWin32 0x2d27e2: the
+    // CIrrDeviceWin32 ctor's CIrrDeviceStub ctor (0x1df7e2) runs os::Timer::initTimer 0x1e095c (0x1deda8) ->
+    // initVirtualTimer 0x1e0938 (StaticTime = StartRealTime = getRealTime(); the other statics keep .bss 0 / speed
+    // .data 1.0f). The device clock is os::Timer::getRealTime's wall clock (RetailWallClockTimer, OG-345); the smokes
+    // inject RetailSimulatedClock (0 ms). The process's one virtual timer starts here and lives as long as the device:
+    // every ApplicationWorld / RetailWorldSession borrows it (RetailWorldSessionOwners::virtualTimer).
+    RetailWallClockTimer wallClock;
+    RetailSimulatedClock smokeClock;
+    RetailScenePoolTimer& deviceClock = smokeTest || openingSmokeTest ? static_cast<RetailScenePoolTimer&>(smokeClock)
+                                                                      : wallClock;
+    std::optional<RetailVirtualTimer> deviceVirtualTimer;
+    if (assets && touch) deviceVirtualTimer.emplace(deviceClock);
     std::optional<RetailApplication> application;
     if (assets && touch)
         application.emplace(RetailApplicationOwners{*assets, *touch, language,
@@ -8050,11 +8068,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // clock (RetailWallClockTimer). The smokes inject a simulated device clock (RetailSimulatedClock, 0 ms at Init)
     // so their draws are reproducible.
     RetailRandom48 gameRandom48;
-    RetailWallClockTimer wallClock;
-    RetailSimulatedClock smokeClock;
     if (application)
-        retailApplicationSeedRandom48(gameRandom48, smokeTest || openingSmokeTest ?
-                                      static_cast<RetailScenePoolTimer&>(smokeClock) : wallClock);
+        retailApplicationSeedRandom48(gameRandom48, deviceClock);
     StateMachine previewMachine;
     StateMachine& machine = application ? application->stateMachine() : previewMachine;
     // OG-284b: GSLoading::draw 0x2e2d45 paints through the application's RetailApplicationLoadingScreen
@@ -10514,7 +10529,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // StateMachine::switchState<GSLoading> 0x2e7479 on the application StateMachine over a
                     // production RetailWorldSession; the menu runtime stays the application's MenuManager.
                     applicationWorld = std::make_unique<ApplicationWorld>(*application, *assets, *touch, *menu,
-                                                                          gameRandom48, continueGame);
+                                                                          gameRandom48, *deviceVirtualTimer,
+                                                                          continueGame);
                     touch->clearMenuPointerEvents();
                     menu->enterGame();
                     applicationWorld->enterLoading();

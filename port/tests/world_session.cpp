@@ -452,6 +452,9 @@ using session_test::SteppedClock;
 
 struct Application {
     SteppedClock clock; // OG-335: before every owner that reads the session's device timer
+    // OG-367: the device's irr::os::Timer virtual timer (CIrrDeviceStub's initTimer 0x1e095c), started once over the
+    // device clock before any session and borrowed by each (RetailWorldSessionOwners::virtualTimer).
+    RetailVirtualTimer virtualTimer{clock};
     ResourceFileSystem files;
     Hosts hosts;
     // OG-249: the application StateMachine (Application +0x40). OG-311: GSLoading's screen is the
@@ -543,7 +546,8 @@ struct Application {
                                         stateMachine,
                                         loadingScreen,
                                         &clock,
-                                        &drawAll};
+                                        &drawAll,
+                                        &virtualTimer};
     }
 };
 
@@ -1633,7 +1637,46 @@ void retail(const std::filesystem::path &directory) {
     // native RetailMediaBackend::stopBig (the ambient big sound). OG-280: the K08 / K17 teardown host methods
     // (HOST_INVENTORY.md "Minimum world-load set") are the session's own production facades.
     auto *app = new Application(directory);
+    // OG-367: os::Timer's virtual timer is the device's, so two sessions of one process see one continuous virtual
+    // time. A first session borrows it for a few appRun ticks; the session below continues from it (the original's
+    // initTimer runs only at device creation, so no session restarts the time at 0). The earlier sessions are leaked
+    // like the loaded one below: a session never loaded tears its EventManager down past pendingDetaches[200].
+    std::uint32_t firstSessionTicks = 0, firstSessionTime = 0;
+    {
+        auto *first = new RetailWorldSession(app->owners());
+        require(&first->virtualTimer() == &app->virtualTimer, "OG-367: the session borrows the device's virtual timer");
+        for (int i = 0; i < 3; ++i) {
+            app->clock.now += 33;
+            first->virtualTimer().tick();
+        }
+        firstSessionTicks = first->virtualTimer().tickCount();
+        firstSessionTime = first->virtualTimer().getTime();
+        require(firstSessionTicks == 3 && firstSessionTime == 99,
+                "OG-367: the device virtual timer runs from its device-creation epoch (3 ticks, 99 ms)");
+    }
+    {
+        // A session whose owners pass no device virtual timer has none of its own.
+        auto owners = app->owners();
+        owners.virtualTimer = nullptr;
+        auto *orphan = new RetailWorldSession(owners);
+        std::string message;
+        try {
+            orphan->virtualTimer();
+        } catch (const std::logic_error &e) {
+            message = e.what();
+        }
+        require(message.find("initTimer 0x1e095c") != std::string::npos,
+                "OG-367: a session without the device virtual timer throws: " + message);
+    }
+    app->clock.now += 33;
     auto *session = new RetailWorldSession(app->owners());
+    require(&session->virtualTimer() == &app->virtualTimer && session->virtualTimer().tickCount() == firstSessionTicks &&
+                session->virtualTimer().getTime() == firstSessionTime,
+            "OG-367: a second session continues the device's virtual timer (no restart at 0)");
+    session->virtualTimer().tick();
+    require(session->virtualTimer().getTime() == firstSessionTime + 33 &&
+                session->virtualTimer().tickCount() == firstSessionTicks + 1,
+            "OG-367: the second session's first tick advances the first session's virtual time");
     auto &h = app->hosts;
     h.bind(*session);
     // OG-199 (K12): one SoundManager. The session's RetailWorldSound is a view of the application's
@@ -1728,7 +1771,7 @@ void retail(const std::filesystem::path &directory) {
     require(sceneUpdates >= 1 && sceneStopStep >= 3 &&
                 sceneStop.find("GS3DStuff::loadCityPart 0x2df1f5") != std::string::npos &&
                 session->boundary().sceneManager().time() == sceneStopTime &&
-                session->virtualTimer().tickCount() == static_cast<std::uint32_t>(updates),
+                session->virtualTimer().tickCount() == firstSessionTicks + 1 + static_cast<std::uint32_t>(updates),
             "OG-358: CCustomSceneManager::update runs until GS3DStuff::loadCityPart's city node: " + sceneStop);
     require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,
             "OG-335: the first GS3DStuff::update's elapsed time comes from the stepped device clock");

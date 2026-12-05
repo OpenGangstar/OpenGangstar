@@ -392,6 +392,12 @@ struct RetailWorldSessionOwners {
     // 0x2d3c95 (load step 13) writes it through the session host and Application::_Draw 0x2d4fe1 reads it. NULL (no
     // application): the session host's setDrawAll throws.
     bool *applicationDrawAll = nullptr;
+    // OG-367: irr::os::Timer's virtual timer (RetailVirtualTimer), borrowed. Its statics are process-global and
+    // CIrrDeviceStub's ctor (initTimer 0x1e095c, reached from appInit 0x2d2758's createDevice 0x2d27ce) starts it once
+    // at device creation, before Application::InitWin32 / Init; it runs for the device's life, so a later session
+    // continues its time rather than restarting it at 0. The application owns it over the device clock
+    // (vulkan.cpp presentImages); a test injects its own. NULL: RetailWorldSession::virtualTimer() throws.
+    RetailVirtualTimer *virtualTimer = nullptr;
 };
 
 class RetailWorldSession;
@@ -525,8 +531,9 @@ class RetailWorldSession {
     RetailPhysicAttributesWorld &physics() { return physicsWorld; }
     RetailDeviceTimer &timer() { return deviceTimer; }
     // OG-358: irr::os::Timer (RetailVirtualTimer): appRun 0x2d26cc ticks it before Application::Update, and
-    // CCustomSceneManager::update 0x2d7179 reads getTime 0x1e088c.
-    RetailVirtualTimer &virtualTimer() { return virtualClock; }
+    // CCustomSceneManager::update 0x2d7179 reads getTime 0x1e088c. OG-367: the device's timer
+    // (RetailWorldSessionOwners::virtualTimer), not the session's; throws when the owners passed none.
+    RetailVirtualTimer &virtualTimer();
     RetailColladaSceneFactory &gameFactory() { return *cGameFactory; }
     RetailColladaSceneFactory &carFactory() { return *cCarFactory; }
     RetailVehicleSceneBindings &vehicleSceneBindings() { return *vehicleBindings; }
@@ -804,9 +811,6 @@ class RetailWorldSession {
     // ---- scene graph, pools, tables (WORLD_LOAD.md "Ownership" 1)
     RetailActorGraph actorGraph;
     RetailDeviceTimer deviceTimer{o.deviceClock};
-    // OG-358: irr::os::Timer's virtual timer over the device clock (CIrrDeviceStub's initTimer at the device's
-    // creation; the native device clock starts with the session, so its init is the session's).
-    RetailVirtualTimer virtualClock{deviceTimer};
     std::unique_ptr<RetailScenePoolManager> scenePools;
     RetailLevelObjectTables levelTables;
     // ---- the anim_ingame catalogue (2): outlives every Character and binding

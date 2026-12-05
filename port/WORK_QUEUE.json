@@ -9758,8 +9758,8 @@
     {
       "id": "OG-361",
       "title": "IVideoDriver draw2DRectangle (vt+0xc8) rasteriser: unblocks ScriptManager::drawFade 0x33d2f5, Mission::draw rectangles, GS* menus; plus tinted PaintFrame and Cash::draw2d 0x327be9",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path). Worker done: CCommonGLDriver::draw2DRectangle 0x2c47c9 -> textured 0x2c77c5 via RetailVideoDriver2D (retail_video_rect.*); OG-337 rasteriser generalised to shared quad core; drawFade 0x33d2f5, Mission rects, GS* fades, tinted PaintFrame, Cash::draw2d no longer throw. retailPaintSpriteCommand refusals kept until OG-365 lands."
+      "status": "REVIEWED",
+      "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path). Worker done: CCommonGLDriver::draw2DRectangle 0x2c47c9 -> textured 0x2c77c5 via RetailVideoDriver2D (retail_video_rect.*); OG-337 rasteriser generalised to shared quad core; drawFade 0x33d2f5, Mission rects, GS* fades, tinted PaintFrame, Cash::draw2d no longer throw. retailPaintSpriteCommand refusals kept until OG-365 lands. Review ACCEPT on 418255a+OG-358. Needs rebase onto bf51771: OG-365 test (landed a294ab7) uses old Owners{...,ortho}/draw(frame) and asserts drawFade/Mission rect refusals that now draw. Follow-up: inverted rect (culling/winding) unported, unreachable. Rebased onto bf51771 (OG-361-rebased.patch): folds OG-364 routing-final (retail_hud Gauge::setPercentage), removes retailPaintSpriteCommand, OG-365 assets test now checks drawn fade/Mission pixels. 263/263."
     },
     {
       "id": "OG-362",
@@ -9788,20 +9788,20 @@
     {
       "id": "OG-366",
       "title": "Single ordered scene root-child list (city node 0x2df2c8, camera 0x218aa8, RetailActorGraph children, boundary children) for ISceneNode::OnAnimate 0x273335 walk and CCustomSceneManager::OnRegisterSceneNode collectAllNodes",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session. Worker done: RetailSceneRootChild (K02) ordered root list in RetailActorGraph (addChild 0x273479 semantics); boundary adds city (0x2df2c8), lights+collectAllNodes (0x2dfd50/0x2dfdf4), camera (0x2dfee6); OnAnimate/collectAllNodes 0x219535/OnRegisterSceneNode 0x2d7a59 iterate it. Stop now at city node OnAnimate. Oracle 11 rows."
     },
     {
       "id": "OG-367",
       "title": "Move RetailVirtualTimer (os::Timer virtual timer) to application/device scope on the OG-345 device clock; started once at CIrrDeviceStub ctor, not per session",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land. Worker done: single RetailVirtualTimer built in presentImages over the OG-345 device clock before RetailApplication/srand48 (appInit order; initTimer 0x1e095c); sessions borrow via RetailWorldSessionOwners::virtualTimer (NULL throws). F2 documented only."
+      "status": "DONE",
+      "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land. Worker done: single RetailVirtualTimer built in presentImages over the OG-345 device clock before RetailApplication/srand48 (appInit order; initTimer 0x1e095c); sessions borrow via RetailWorldSessionOwners::virtualTimer (NULL throws). F2 documented only. Review ACCEPT. F2: once OnAnimate composed, advance smokeClock per frame + move session RetailDeviceTimer onto device clock (OG-290)."
     },
     {
       "id": "OG-368",
-      "title": "Player Character vehicle transitions: a Player RetailCharacterVehicleTransition (~60 rows) so world_host_player_context.cpp:334-342 and the Player getOutOfVehicle in world_host_script_npcs.cpp run the OG-350 bodies",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-350 review and OG-362. After OG-362 lands."
+      "title": "Player Character vehicle transitions: a Player RetailCharacterVehicleTransition (~60 rows) so world_host_player_context.cpp:334-342 and the Player getOutOfVehicle in world_host_script_npcs.cpp run the OG-350 bodies [rescoped: original never runs the ten transitions with Player as this; Player throws are correct strict stops, made precise]",
+      "status": "IMPLEMENTED",
+      "notes": "From OG-350 review and OG-362. After OG-362 lands. Worker: no Player Transition (unreachable: transitions not virtual/address-taken, all callers NPC paths; ActorGetOut opcode 39 routes Player to PlayerTest::stopDriving). Stale positionInVehicle reason fixed; tests + 4 mutations."
     },
     {
       "id": "OG-369",
@@ -9825,7 +9825,13 @@
       "id": "OG-372",
       "title": "Destroying a never-loaded RetailWorldSession aborts in EventManager::detach (writes past pendingDetaches[200]); tests leak sessions to avoid it",
       "status": "AVAILABLE",
-      "notes": "From OG-367. Production always loads before destroy. Find the original teardown semantics; fix ordering/bounds faithfully; stop leaking sessions in tests/world_session.cpp."
+      "notes": "From OG-367. Production always loads before destroy. Find the original teardown semantics; fix ordering/bounds faithfully; stop leaking sessions in tests/world_session.cpp. OG-367 review: deleting a never-loaded session in Release terminates with \"RetailWorldAi reached before the session exists\" (not only pendingDetaches overflow); record both failure modes; tests/world_session.cpp:1635 comment wrong."
+    },
+    {
+      "id": "OG-373",
+      "title": "Port city subtree scene node kinds (CEmptySceneNode children, light OnAnimate/OnRegister, camera node OnAnimate/OnRegister incl. frustum recalc, sky box, sun glow) so the root walk passes GS3DStuff::load step 3",
+      "status": "AVAILABLE",
+      "notes": "From OG-366. After OG-366 lands. Pairs with OG-369 (stored frustum at camera OnRegisterSceneNode)."
     }
   ],
   "orchestrator_resources": [

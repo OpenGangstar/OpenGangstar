@@ -1121,6 +1121,14 @@ const RetailAnimObject *RetailWorldSession::failureAnimation() const {
 
 std::vector<RetailGSFailureDraw> RetailWorldSession::takeFailureDraws() { return std::exchange(failureStateHost->draws, {}); }
 
+RetailVirtualTimer &RetailWorldSession::virtualTimer() {
+    // OG-367: os::Timer's statics belong to the device (CIrrDeviceStub's initTimer 0x1e095c), not to a world session.
+    if (!o.virtualTimer)
+        throw std::logic_error("irr::os::Timer (CIrrDeviceStub::CIrrDeviceStub's initTimer 0x1e095c): the session's owners "
+                               "passed no device virtual timer (RetailWorldSessionOwners::virtualTimer).");
+    return *o.virtualTimer;
+}
+
 // ---------------------------------------------------------------- the session
 RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) : o(owners) {
     scenePools = std::make_unique<RetailScenePoolManager>(actorGraph, deviceTimer);
