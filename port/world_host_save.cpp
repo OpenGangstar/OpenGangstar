@@ -160,10 +160,10 @@ std::int32_t RetailWorldSave::weaponLimit() { return weapons().weaponLimit(); }
 std::uint8_t RetailWorldSave::playerFlag383() { return player().flag383 ? 1 : 0; }
 
 // ---------------------------------------------------------------- RetailWorldPreferences
-// Application +0x4c (OG-277: the K11 RetailWorldHud).
-RetailWorldHud &RetailWorldPreferences::hud(const char *callee) {
+// Application +0x4c (OG-277 / OG-398: RetailHudModes).
+RetailHudModes &RetailWorldPreferences::hud(const char *callee) {
     if (!o.hud)
-        throw std::logic_error(std::string(callee) + ": Application +0x4c CHudManager (K11 RetailWorldHud) is not bound.");
+        throw std::logic_error(std::string(callee) + ": Application +0x4c CHudManager is not bound.");
     return o.hud();
 }
 
@@ -230,12 +230,10 @@ void RetailWorldPreferences::setThrottleMode(std::int32_t mode) {
 void RetailWorldPreferences::loadPack(std::uint32_t pack) { (void)o.strings.loadPack(pack); }
 void RetailWorldPreferences::switchPack(std::uint32_t pack) { (void)o.strings.switchPack(pack); }
 
-// MenuManager::enableAsianFont 0x2e3f61: `if (+0x198 != enabled) +0x198 = enabled` (the changed flag it
-// returns is not read).
+// MenuManager::enableAsianFont 0x2e3f61 (OG-398: RetailMenuManager::enableAsianFont); the changed flag it returns
+// is not read.
 void RetailWorldPreferences::enableAsianFont(bool enabled) {
-    auto &manager = menu("MenuManager::enableAsianFont 0x2e3f61");
-    if (manager.asianFont != enabled)
-        manager.asianFont = enabled;
+    (void)menu("MenuManager::enableAsianFont 0x2e3f61").enableAsianFont(enabled);
 }
 
 // MenuManager::preloadGlyphs 0x2e5e4d (block 2, `all` true) on the menu's host (OG-285a,

@@ -10088,9 +10088,9 @@
     },
     {
       "id": "OG-398",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Reach the options screens from the game: Menus::MainMenu::Notify 0x2ea5be and Menus::Map::Notify 0x2e794e (callers of Options/OptionVolumes), an application-lifetime owner for ScriptManager +0x4e and CHudManager so a main-menu preferences save works, and retire vulkan.cpp's main-menu stand-in sound page. After OG-395. OG-395 review: also retire menu_runtime.cpp's second Gangstar2.preferences writer (saveRetailAudioPreferences, lround(clamp) rounding vs the original f2iz) once the main-menu path has owners; fix the stale application->bindMenu on the in-game quit path (menu runtime moved into cityRender so bindMenu(nullptr) is skipped); document that the original skips the save when the file will not open while replaceSaveFile throws.",
-      "notes": ""
+      "notes": "Landed BATCH84: MainMenu Notify/Update/GotFocus/LostFocus 0x2ea479, Map::Notify 0x2e78ad, OptionLanguage::GotFocus, Widgets::MainMenu/Language OnEvent, updateLocalization, enableAsianFont; stand-in pages retired; preferences saved only via sampleAndSaveRetailPreferences. Main menu is mouse-only like the original (no focus path in binary); Esc/B maps to the back touch; documented in README/STATUS/MENUS. Open: enableAnims in GSMainMenu::update; Japanese stops at RenderFX::ClearFonts."
     },
     {
       "id": "OG-399",

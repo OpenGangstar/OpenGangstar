@@ -290,50 +290,18 @@ void verifySaveDirectory()
             throw std::runtime_error("Retail volume preferences were misrouted or not clamped.");
     }
 
-    saveRetailAudioPreferences(files, {0.72f, 0.15f});
-    const auto preferenceBytes = [&] {
-        const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename));
-        SaveBytes bytes(static_cast<size_t>(file->size()));
-        if (file->read(bytes.data(), bytes.size()) != bytes.size())
-            throw std::runtime_error("Could not read back written preferences.");
-        return bytes;
-    };
-    auto expected = preferences;
-    expected[8] = 72;
-    expected[30] = 15;
-    if (preferenceBytes() != expected)
-        throw std::runtime_error("Writing preferences changed unrelated blocks.");
+    // Block 2 (the StringManager pack) is read by main.cpp before Application::Init; the volume blocks are kept.
+    SaveBytes withLanguage = preferences;
+    for (const uint8_t byte : {2, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0}) withLanguage.push_back(byte);
+    files.replaceSaveFile(retailPreferencesFilename, withLanguage);
     {
         const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename));
+        if (!file || readRetailLanguagePreference(*file) != RetailLanguage::japanese)
+            throw std::runtime_error("Retail language pack was not read from block 2.");
         const auto volumes = readRetailAudioPreferences(*file);
-        if (volumes.effects != 0.72f || volumes.music != 0.15f)
-            throw std::runtime_error("Saved preferences did not round-trip.");
+        if (volumes.effects != 0.35f || volumes.music != 1)
+            throw std::runtime_error("The language block changed the read volume levels.");
     }
-    saveRetailLanguagePreference(files, RetailLanguage::japanese);
-    {
-        const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename));
-        if (readRetailLanguagePreference(*file) != RetailLanguage::japanese)
-            throw std::runtime_error("Retail language pack did not round-trip.");
-        const auto volumes = readRetailAudioPreferences(*file);
-        if (volumes.effects != 0.72f || volumes.music != 0.15f)
-            throw std::runtime_error("Language selection changed saved volume levels.");
-    }
-    const auto withLanguage = preferenceBytes();
-    const SaveBytes expectedLanguage{2, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0};
-    if (withLanguage.size() != expected.size() + expectedLanguage.size() ||
-        !std::equal(expected.begin(), expected.end(), withLanguage.begin()) ||
-        !std::equal(expectedLanguage.begin(), expectedLanguage.end(), withLanguage.begin() + expected.size()))
-        throw std::runtime_error("Language preference did not preserve the other retail blocks.");
-    const SaveBytes damagedPreferences{4, 0, 0, 0, 4, 0, 0, 0, 10};
-    files.replaceSaveFile(retailPreferencesFilename, damagedPreferences);
-    bool damagedRejected = false;
-    try {
-        saveRetailAudioPreferences(files, {0, 0});
-    } catch (const std::runtime_error&) {
-        damagedRejected = true;
-    }
-    if (!damagedRejected || preferenceBytes() != damagedPreferences)
-        throw std::runtime_error("Writing preferences replaced a malformed original.");
     const auto first = encodeRetailSave({{1, int32_t{10}}});
     const auto replacement = encodeRetailSave({{1, int32_t{20}}, {99, SaveBytes{2}}});
     files.replaceSaveFile("Gangstar2.sav", first);

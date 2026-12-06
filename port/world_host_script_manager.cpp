@@ -235,7 +235,7 @@ void RetailWorldScriptManagerSessionBinding::forceDespawn(std::int32_t type)
 // ---------------------------------------------------------------- RetailWorldScriptManagerHost
 RetailWorldScriptManagerHost::RetailWorldScriptManagerHost(RetailWorldScriptManagerOwners owners,
                                                            RetailScriptManagerSprites sprites)
-    : o(owners), setupSprites(std::move(sprites))
+    : o(owners), setupSprites(std::move(sprites)), tutorials(owners.tutorials ? *owners.tutorials : ownTutorials)
 {
     // setup 0x33ebac..0x33ebca: new VirtualButton(+0x20, 1, EvVButton::ButtonType 0x12, false) 0x32c4d1,
     // then vt+0xc (HudElement::hide 0x325dfd).
@@ -427,7 +427,7 @@ void RetailWorldScriptManagerHost::hideAchievement()
     unowned("hideAchievement", "MenuManager +0x1a4 widgets[10] vt+8 Hide(true)");
 }
 
-bool RetailWorldScriptManagerHost::tutorialsEnabled() { return tutorials; }
+bool RetailWorldScriptManagerHost::tutorialsEnabled() { return tutorials.tutorialsEnabled(); }
 std::int32_t RetailWorldScriptManagerHost::menuDepth() { return o.menu.getDepth(); }
 
 bool RetailWorldScriptManagerHost::hudMessageDisplayed()

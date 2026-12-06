@@ -71,8 +71,8 @@ inline constexpr int32_t windowsPostScript36CheckpointScript = 37;
 inline constexpr int32_t windowsOpeningCheckpointVersion = 0x30500;
 RetailAudioPreferences readRetailAudioPreferences(IFileStream& file);
 std::optional<RetailLanguage> readRetailLanguagePreference(IFileStream& file);
-void saveRetailLanguagePreference(const ResourceFileSystem& files, RetailLanguage language);
-void saveRetailAudioPreferences(const ResourceFileSystem& files, const RetailAudioPreferences& preferences);
+// OG-398: the preferences' only writer is Preferences::SampleAndSave 0x3438e5 (sampleAndSaveRetailPreferences over
+// the application's RetailWorldPreferences), reached from Widgets::Volumes::OnEvent and Widgets::Language::OnEvent.
 
 std::vector<SaveBlock> decodeRetailSave(const SaveBytes& bytes);
 std::vector<SaveBlock> readRetailSave(IFileStream& file);

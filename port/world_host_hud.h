@@ -189,7 +189,20 @@ class RetailWorldHudSessionPlayer final : public RetailWorldHudPlayer {
     std::function<RetailPlayerHost &()> host;
 };
 
-class RetailWorldHud final : public RetailWeaponHud {
+// OG-398: CHudManager (Application +0x4c) as Preferences reaches it: the +0x18 steering / +0x1c throttle words
+// (Preferences::SampleAndSave 0x34395a / 0x34396a) and CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode
+// 0x2ebc9d (Preferences::LoadAndApply blocks 0 / 1). RetailWorldHud is it with a world; RetailApplicationHud
+// (retail_application.h) is the application's RetailHud without one.
+class RetailHudModes {
+  public:
+    virtual ~RetailHudModes() = default;
+    virtual std::int32_t steeringMode() const = 0;
+    virtual std::int32_t throttleMode() const = 0;
+    virtual void setSteeringMode(std::int32_t mode) = 0;
+    virtual void setThrottleMode(std::int32_t mode) = 0;
+};
+
+class RetailWorldHud final : public RetailWeaponHud, public RetailHudModes {
   public:
     // `inCutscene` is the bIsInCutscene byte (0x4b67b0; vulkan.cpp CityRender::scriptInCutscene).
     RetailWorldHud(RetailHud &hud, bool &inCutscene, RetailWorldHudPlayer &player, RetailWorldHudControls &controls);
@@ -252,13 +265,13 @@ class RetailWorldHud final : public RetailWeaponHud {
     // RetailWorldHudControls::controlElement; a missing one throws before any blink.
     void blink(std::int32_t element);
     // CHudManager +0x18 / +0x1c (Preferences::SampleAndSave 0x34395a / 0x34396a).
-    std::int32_t steeringMode() const { return retail.steeringMode(); }
-    std::int32_t throttleMode() const { return retail.throttleMode(); }
+    std::int32_t steeringMode() const override { return retail.steeringMode(); }
+    std::int32_t throttleMode() const override { return retail.throttleMode(); }
     // CHudManager::setThrottleMode 0x2ebc9d: RetailHud::storeThrottleMode, then the drivingHud reshow.
-    void setThrottleMode(std::int32_t mode);
+    void setThrottleMode(std::int32_t mode) override;
     // CHudManager::setSteeringMode 0x2ebd29: RetailHud::storeSteeringMode, its setThrottleMode call (the
     // whole of it, reshow included), then the drivingHud reshow.
-    void setSteeringMode(std::int32_t mode);
+    void setSteeringMode(std::int32_t mode) override;
     // Weapon::photo 0x330ef2: `strb 1, [(Application +0x4c) +0x74, #0x38]` (Background photoTaken).
     void setPhotoTaken() { retail.background.photoTaken = true; }
     // CControlManager::enterCar 0x32d3ca / 0x32d42c and CDrivingControlHandler::onEvent 0x32dd5a.

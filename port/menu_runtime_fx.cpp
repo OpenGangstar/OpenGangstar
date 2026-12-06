@@ -128,8 +128,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
     // MenuWidget::Show; Controls::Show, Dialog::Show, Tutorial::Show, BlockingTutorial::Show and
     // Achievement::AutoHide are ported (RetailMenuWidget::show / autoHide).
     static const std::vector<RetailMenuWidget::Kind> kinds{
-        {"Widgets::MainMenu", "widgetMainMenu", 0x38,
-         {{0x14, "Widgets::MainMenu::OnEvent", 0x2ef9fd}, {0x18, "Widgets::MainMenu::UpdateLocalization", 0x2ed389}}},
+        // OG-398: Widgets::MainMenu::OnEvent 0x2ef9fd and UpdateLocalization 0x2ed389 are ported.
+        {"Widgets::MainMenu", "widgetMainMenu", 0x38, {}},
         // OG-395: Widgets::IGMenu::Show 0x2ed005, Disable 0x2ef065, OnEvent 0x2edd6d and UpdateLocalization 0x2edc7d are
         // ported.
         {"Widgets::IGMenu", "widgetIGMenu", 0x4c, {}},
@@ -151,9 +151,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::Controls", "widgetControls", 0x1c,
          {{0x14, "Widgets::Controls::OnEvent", 0x2efda5},
           {0x18, "Widgets::Controls::UpdateLocalization", 0x2ee6ed}}},
-        {"Widgets::Language", "widgetLanguage", 0x18,
-         {{0x4, "Widgets::Language::Show", 0x2ed6a1}, {0x14, "Widgets::Language::OnEvent", 0x2efc31},
-          {0x18, "Widgets::Language::UpdateLocalization", 0x2ed615}}},
+        // OG-398: Widgets::Language::Show 0x2ed6a1, OnEvent 0x2efc31 and UpdateLocalization 0x2ed615 are ported.
+        {"Widgets::Language", "widgetLanguage", 0x18, {}},
         {"Widgets::Achievement", "widgetAchievement", 0x18,
          {{0x18, "Widgets::Achievement::UpdateLocalization", 0x2ede5d}}},
         {"Widgets::Achievements", "widgetAchievements", 0x90,
@@ -217,12 +216,13 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
     const O infosUpdate{0x1c, "Menus::Infos::Update", 0x2eab21};
     const O infosNotify{0x34, "Menus::Infos::Notify", 0x2ea7f5};
     static const std::vector<RetailMenuState::Kind> kinds{
-        {"Menus::MainMenu", "MainMenu", 0x6c, {0, 0x14},
-         {{0x14, "Menus::MainMenu::GotFocus", 0x2e87f5}, {0x18, "Menus::MainMenu::LostFocus", 0x2e9285},
-          {0x1c, "Menus::MainMenu::Update", 0x2ea699}, {0x34, "Menus::MainMenu::Notify", 0x2ea479}}},
+        // OG-398: Menus::MainMenu::GotFocus 0x2e87f5, LostFocus 0x2e9285, Update 0x2ea699 and Notify 0x2ea479 are
+        // ported in RetailMenuState.
+        {"Menus::MainMenu", "MainMenu", 0x6c, {0, 0x14}, {}},
+        // OG-398: Menus::Map::Notify 0x2e78ad is ported in RetailMenuState.
         {"Menus::Map", "Map", 0x70, {0x1b, 1, 2, 4},
          {{0x14, "Menus::Map::GotFocus", 0x2e90cd}, {0x18, "Menus::Map::LostFocus", 0x2e92f5},
-          {0x1c, "Menus::Map::Update", 0x2ebb31}, {0x34, "Menus::Map::Notify", 0x2e78ad}}},
+          {0x1c, "Menus::Map::Update", 0x2ebb31}}},
         {"Menus::ServiceMissions", "ServiceMissions", 0x68, {0x1b, 1, 0x11, 0x13, 6, 0x12, 0xf},
          {{0x14, "Menus::ServiceMissions::GotFocus", 0x2e8fe9}, {0x18, "Menus::ServiceMissions::LostFocus", 0x2e92c9},
           {0x34, "Menus::ServiceMissions::Notify", 0x2eb9dd}}},
@@ -239,8 +239,8 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         {"Menus::OptionVolumes", "OptionVolumes", 0x6c, {0x1b, 1, 0x11, 0x13, 7}, {}},
         {"Menus::OptionControls", "OptionControls", 0x68, {0x1b, 1, 0x11, 0x13, 8},
          {{0x14, "Menus::OptionControls::GotFocus", 0x2e8c65}}},
-        {"Menus::OptionLanguage", "OptionLanguage", 0x68, {0x1b, 1, 0x11, 0x13, 9},
-         {{0x14, "Menus::OptionLanguage::GotFocus", 0x2e8c15}}},
+        // OG-398: Menus::OptionLanguage::GotFocus 0x2e8c15 is ported in RetailMenuState.
+        {"Menus::OptionLanguage", "OptionLanguage", 0x68, {0x1b, 1, 0x11, 0x13, 9}, {}},
         {"Menus::OptionGameSettings", "OptionGameSettings", 0xa0, {0x1b, 1, 0x11, 0x13, 0x12, 0x1a},
          {{0x14, "Menus::OptionGameSettings::GotFocus", 0x2e8b75},
           {0x18, "Menus::OptionGameSettings::LostFocus", 0x2e93ad},
@@ -453,6 +453,11 @@ void RetailMenuWidget::show()
     baseShow();
     if (cls == "Widgets::IGMenu") {
         igMenuShowButtons(); // OG-395: Widgets::IGMenu::Show 0x2ed005: MenuWidget::Show, then ShowButtons 0x2ec33d
+    } else if (cls == "Widgets::Language") {
+        // OG-398: Widgets::Language::Show 0x2ed6a1: MenuWidget::Show, +0x14 = Application +0x44 StringManager +0x4 (the
+        // current pack, 0x2ed6b0), then this vt+0x18 (Widgets::Language::UpdateLocalization 0x2ed615).
+        setWord(0x14, menu.manager.renderFx().currentPack());
+        updateLocalization();
     } else if (cls == "Widgets::Controls") {
         updateLocalization(); // Widgets::Controls::Show 0x2eced5: vt+0x18 after MenuWidget::Show
     } else if (cls == "Widgets::Confirm" || cls == "Widgets::ConfirmPayment") {
@@ -527,6 +532,10 @@ void RetailMenuWidget::onEvent(RetailFxEvent& event)
         volumesOnEvent(event);
     } else if (cls == "Widgets::IGMenu") {
         igMenuOnEvent(event);
+    } else if (cls == "Widgets::MainMenu") {
+        mainMenuOnEvent(event);
+    } else if (cls == "Widgets::Language") {
+        languageOnEvent(event);
     }
 }
 
@@ -646,6 +655,10 @@ void RetailMenuWidget::updateLocalization()
         igMenuUpdateLocalization();
     } else if (cls == "Widgets::Volumes") {
         volumesUpdateLocalization();
+    } else if (cls == "Widgets::MainMenu") {
+        mainMenuUpdateLocalization();
+    } else if (cls == "Widgets::Language") {
+        languageUpdateLocalization();
     }
 }
 
@@ -1104,6 +1117,140 @@ void RetailMenuWidget::setListener(RetailMenuState* state)
     listener = state;
 }
 
+// ---------------------------------------------------------------- OG-398: Widgets::MainMenu / Widgets::Language
+
+// Widgets::MainMenu::SetButtonInfo(button, id, enabled, show) 0x2ec181: +0x14 + 8 * button = id, the byte +0x18 + 8 *
+// button = enabled (0x2ec1ae / 0x2ec1b0), sprintf(buf[0x40], "widgetMainMenu.btnMain%d" 0x41a71c, button), then on the
+// widget's RenderFX (+0x8) SetEnabled(buf, enabled) 0x3ee275 and SetVisible(buf, show) 0x3ee2ad. A button outside 0..3
+// writes past the four entries (the class is 0x38 bytes), which stops at the field check.
+void RetailMenuWidget::mainMenuSetButtonInfo(int32_t button, int32_t id, bool enabled, bool show)
+{
+    const uint32_t at = 0x14 + 8 * static_cast<uint32_t>(button);
+    setWord(at, id);
+    setByte(at + 4, enabled ? 1 : 0);
+    char name[0x40];
+    std::snprintf(name, sizeof name, "widgetMainMenu.btnMain%d", button);
+    menu.setEnabled(name, enabled);
+    menu.setVisible(name, show);
+}
+
+// Widgets::MainMenu::OnEvent 0x2ef9fd (event +0x4 name, +0x8 type, +0x24 handled): MenuWidget::OnEvent (nothing), then
+// only a release (type 6):
+//   a name containing "btnMain" (strstr, 0x41b5d8): +0x34 (GetPressedButton 0x2ec011) = name[7] - '0'; when the byte
+//     +0x18 + 8 * that is set, the +0xc listener's vt+0x34 Notify(this, 1) when there is one; otherwise SoundManager
+//     +0x8c = 1, playEx(0xd7, NULL, false, 1.0f, 0, true, 1.0f, NULL), +0x8c = 0; handled either way.
+//   else "btnTwitter" (0x41b5e0) / "btnInfo" (0x41b5ec) / "btnMore" (0x41b5f4) (strcmp, in that order): Notify(this,
+//     2 / 3 / 4) when there is a listener; handled.
+void RetailMenuWidget::mainMenuOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6) return;
+    if (event.name.find("btnMain") != std::string::npos) {
+        // ldrb of name[7]: strstr found "btnMain", so the name has at least 7 characters (a 7-character name reads its
+        // NUL).
+        const auto c = event.name.size() > 7 ? static_cast<uint8_t>(event.name[7]) : uint8_t{0};
+        const int32_t button = static_cast<int32_t>(c) - '0';
+        setWord(0x34, button);
+        if (button < 0 || button > 3)
+            throw RetailMenuError("Widgets::MainMenu::OnEvent 0x2ef9fd: the \"" + event.name + "\" button " +
+                                  std::to_string(button) + " reads the enabled byte +0x18 + 8 * " +
+                                  std::to_string(button) + " outside the four Widgets::MainMenu buttons.");
+        if (byte(0x18 + 8 * static_cast<uint32_t>(button))) {
+            if (listener) listener->notify(this, 1);
+        } else {
+            menu.manager.renderFx().playSound(0xd7);
+        }
+        event.handled = true;
+        return;
+    }
+    int32_t message = 0;
+    if (event.name == "btnTwitter") message = 2;
+    else if (event.name == "btnInfo") message = 3;
+    else if (event.name == "btnMore") message = 4;
+    else return;
+    if (listener) listener->notify(this, message);
+    event.handled = true;
+}
+
+// Widgets::MainMenu::UpdateLocalization 0x2ed389, each through RenderFX::SetText(path, text, html) 0x3eec4c on the
+// widget's RenderFX (+0x8) with StringManager::getString 0x34bb5d (Application +0x44):
+//   for i 0..3 with +0x14 + 8i != -1: sprintf(buf[0x40], "widgetMainMenu.btnMain%d.text" 0x41ab70, i) =
+//     getString(+0x14 + 8i), html;
+//   "widgetMainMenu.btnMore.text" (0x41ab90) = getString(0x1010), html;
+//   "widgetMainMenu.btnTwitter.text" (0x41abac) = getString(0x1080 = 0x84 << 5), not html.
+void RetailMenuWidget::mainMenuUpdateLocalization()
+{
+    const char* site = "Widgets::MainMenu::UpdateLocalization 0x2ed389";
+    auto& strings = menu.manager.renderFx();
+    for (int32_t i = 0; i < 4; ++i) {
+        const int32_t id = word(0x14 + 8 * static_cast<uint32_t>(i));
+        if (id == -1) continue;
+        char name[0x40];
+        std::snprintf(name, sizeof name, "widgetMainMenu.btnMain%d.text", i);
+        setPathText(name, strings.string(id), true, id, site);
+    }
+    setPathText("widgetMainMenu.btnMore.text", strings.string(0x1010), true, 0x1010, site);
+    setPathText("widgetMainMenu.btnTwitter.text", strings.string(0x1080), false, 0x1080, site);
+}
+
+// Widgets::Language::UpdateLocalization 0x2ed615, each RenderFX::SetText(path, getString(id), true) 0x3eec4c:
+//   "widgetLanguage.txtTitle" (0x41ac0c) = getString(0x1001);
+//   "widgetLanguage.txtValue" (0x41ac24) = getString(Widgets::Language::s_languageIds 0x41b6b0 [+0x14]) (0x1002..0x1007);
+//   "widgetLanguage.btnOk.text" (0x41ac3c) = getString(0x102b).
+// The table read is unchecked (+0x14 outside 0..5 reads past the six ids), which stops here.
+void RetailMenuWidget::languageUpdateLocalization()
+{
+    const char* site = "Widgets::Language::UpdateLocalization 0x2ed615";
+    auto& strings = menu.manager.renderFx();
+    setPathText("widgetLanguage.txtTitle", strings.string(0x1001), true, 0x1001, site);
+    const int32_t selection = word(0x14);
+    if (selection < 0 || selection > 5)
+        throw RetailMenuError(std::string(site) + ": the selection +0x14 is " + std::to_string(selection) +
+                              " and Widgets::Language::s_languageIds 0x41b6b0 has six entries.");
+    const int32_t id = 0x1002 + selection;
+    setPathText("widgetLanguage.txtValue", strings.string(id), true, id, site);
+    setPathText("widgetLanguage.btnOk.text", strings.string(0x102b), true, 0x102b, site);
+}
+
+// Widgets::Language::OnEvent 0x2efc31 (no MenuWidget::OnEvent call): only a release (type 6); old = +0x14, then by
+// strcmp of the event name, in order:
+//   "btnOk" (0x41b018): on Application +0x44 StringManager::loadPack(+0x14) 0x34bb9d and switchPack(+0x14) 0x34b315;
+//     MenuManager::enableAsianFont(+0x14 == 5) 0x2e3f61 and, when it changed, MenuManager::preloadGlyphs(true)
+//     0x2e5e4d; MenuManager::updateLocalization 0x2e56b1; SoundManager +0x8c = 1, playEx(0xd6, NULL, false, 1.0f, 0,
+//     true, 1.0f, NULL), +0x8c = 0; a stack Preferences and Preferences::SampleAndSave(GetDefaultFilename()) 0x3438e5;
+//     handled.
+//   "btnLeft" (0x41b5fc): +0x14 = old - 1, 5 when negative; handled.
+//   "btnRight" (0x41b604): +0x14 = (old + 1) % 6 (__aeabi_idivmod, signed); handled.
+// Then (any matched name) a +0x14 other than old plays 0xdc in the +0x8c bracket and calls this vt+0x18.
+void RetailMenuWidget::languageOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6) return;
+    const int32_t old = word(0x14);
+    auto& host = menu.manager.renderFx();
+    if (event.name == "btnOk") {
+        host.loadPack(word(0x14));
+        host.switchPack(word(0x14));
+        if (menu.manager.enableAsianFont(word(0x14) == 5)) host.preloadGlyphs(true);
+        retailMenuUpdateLocalization(menu);
+        host.playSound(0xd6);
+        host.sampleAndSavePreferences();
+        event.handled = true;
+    } else if (event.name == "btnLeft") {
+        int32_t selection = static_cast<int32_t>(static_cast<uint32_t>(old) - 1u);
+        if (selection < 0) selection = 5;
+        setWord(0x14, selection);
+        event.handled = true;
+    } else if (event.name == "btnRight") {
+        // __aeabi_idivmod of old + 1 by 6: the C remainder (negative for a negative dividend).
+        setWord(0x14, static_cast<int32_t>(static_cast<uint32_t>(old) + 1u) % 6);
+        event.handled = true;
+    } else {
+        return;
+    }
+    if (word(0x14) == old) return;
+    host.playSound(0xdc);
+    updateLocalization();
+}
+
 // ---------------------------------------------------------------- MenuState
 
 RetailMenuState::RetailMenuState(RetailMenuFX& menu, const Kind& kind)
@@ -1356,7 +1503,17 @@ void RetailMenuState::gotFocus()
         optionVolumesGotFocus();
         return;
     }
+    // OG-398: Menus::OptionLanguage::GotFocus 0x2e8c15 runs MenuState::GotFocus inside Menus::Options::GotFocus.
+    if (cls == "Menus::OptionLanguage") {
+        optionLanguageGotFocus();
+        return;
+    }
     baseGotFocus();
+    // OG-398: Menus::MainMenu::GotFocus 0x2e87f5.
+    if (cls == "Menus::MainMenu") {
+        mainMenuGotFocus();
+        return;
+    }
     // OG-342: Menus::Tutorial::GotFocus 0x2e9255: MenuState::GotFocus, then widget 0x17 SetListener(this).
     if (cls == "Menus::Tutorial") {
         setWidgetListener(menu, 0x17, this, "Menus::Tutorial::GotFocus 0x2e9255");
@@ -1391,6 +1548,10 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
         // 0x2e8ac8` at 0x2e8c98), then widget 7 (NULL while +0x1a8 <= 7) SetListener(NULL).
         optionsGotFocus();
         setWidgetListener(menu, 7, nullptr, "Menus::OptionVolumes::LostFocus 0x2e8c95");
+    } else if (cls == "Menus::MainMenu") {
+        // OG-398: Menus::MainMenu::LostFocus 0x2e9285: MenuState::LostFocus, then widget 0 (NULL while +0x1a8 <= 0)
+        // SetListener(NULL).
+        setWidgetListener(menu, 0, nullptr, "Menus::MainMenu::LostFocus 0x2e9285");
     } else if (cls == "Menus::OptionControls" || cls == "Menus::OptionLanguage" || cls == "Menus::InfoAbout" ||
                cls == "Menus::InfoStatistics") {
         // OG-395: Menus::InGameMenu::LostFocus 0x2e9309 (their vt+0x18): MenuState::LostFocus, then widget 1 (NULL while
@@ -1402,6 +1563,7 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
 void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
 {
     if (overridden(0x1c)) unported(0x1c);
+    if (std::strcmp(kind.className, "Menus::MainMenu") == 0) mainMenuUpdate(); // OG-398: 0x2ea699
 }
 
 void RetailMenuState::update(int32_t) // MenuFX::State::Update(int) 0x2e7329: vt+0x1c
@@ -1496,6 +1658,8 @@ int32_t RetailMenuState::notify(const RetailMenuWidget* source, int32_t message)
     // OG-395: Menus::OptionVolumes::Notify 0x2eb085; Menus::Options::Notify 0x2eab95 is OptionControls' and
     // OptionLanguage's vt+0x34.
     if (cls == "Menus::OptionVolumes") return optionVolumesNotify(source, message);
+    if (cls == "Menus::MainMenu") return mainMenuNotify(source, message); // OG-398
+    if (cls == "Menus::Map") return mapNotify(source, message);           // OG-398
     if (cls == "Menus::OptionControls" || cls == "Menus::OptionLanguage") return optionsNotify(source, message);
     return 0;
 }
@@ -1624,6 +1788,166 @@ int32_t RetailMenuState::optionVolumesNotify(const RetailMenuWidget* source, int
                               "original calls its vt+0x18).");
     volumes->updateLocalization();
     return 1;
+}
+
+// ---------------------------------------------------------------- OG-398: Menus::MainMenu / Map::Notify / OptionLanguage
+
+// Menus::MainMenu::GotFocus 0x2e87f5 (after MenuState::GotFocus): widget 0 (Widgets::MainMenu; NULL while +0x1a8 <= 0)
+// SetListener(this) 0x2ebe49, then FileStream::Exist(SaveGame::GetDefaultFilename 0x343f65) 0x34edd9 and
+// Widgets::MainMenu::SetButtonInfo 0x2ec181 (0, 0x1025, exists, true), (1, 0x1022, true, true), (2, 0x102e, true,
+// true), (3, 0x101d, true, true).
+void RetailMenuState::mainMenuGotFocus()
+{
+    const char* site = "Menus::MainMenu::GotFocus 0x2e87f5";
+    auto* mainMenu = menuWidgetAt(menu, 0);
+    if (!mainMenu)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 0 and MenuWidget::SetListener "
+                                                  "0x2ebe49 reads +0xc of NULL.");
+    mainMenu->setListener(this);
+    const bool exists = menu.manager.renderFx().saveGameExists();
+    mainMenu->mainMenuSetButtonInfo(0, 0x1025, exists, true);
+    mainMenu->mainMenuSetButtonInfo(1, 0x1022, true, true);
+    mainMenu->mainMenuSetButtonInfo(2, 0x102e, true, true);
+    mainMenu->mainMenuSetButtonInfo(3, 0x101d, true, true);
+}
+
+// Menus::MainMenu::Notify 0x2ea479 (+0x68 GameContinue 0x2e738d, +0x69 the new-game confirm, +0x6a the exit confirm):
+// MenuState::Notify 0x2e734d (0); then only messages from widget 0 (NULL while +0x1a8 <= 0):
+//   1: Widgets::MainMenu::GetPressedButton 0x2ec011 (+0x34):
+//     0: sound 0xd6, +0x68 = 1, StateMachine::switchState<GSLoading> 0x2e7479; 1.
+//     1: FileStream::Exist(SaveGame::GetDefaultFilename()): +0x69 = 1, Menus::Dialog::SetMessage(getState("Confirm"
+//        0x418138), 0x1023) 0x2e75dd, MenuManager::push("Confirm", false) 0x2e64bd; else sound 0xd6 and
+//        switchState<GSLoading>; 1.
+//     2: MenuManager::push("OptionVolumes" 0x419e10, false) (0x2ea5c0); 1.
+//     3: +0x6a = 1, SetMessage(getState("Confirm"), 0x101e), push("Confirm", false), then sound 0xd6; 1.
+//     another (negative too): 1.
+//   2: sound 0xd6; 0.   3: push("InfoAchievements" 0x419e20, false); 0.
+//   4: sound 0xd6, MenuManager::clearFocus 0x2e44ed, nativeOpenBrowser(0x419f14) 0x2d1869; 0.   another: 0.
+// Each sound is SoundManager +0x8c = 1, playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0.
+int32_t RetailMenuState::mainMenuNotify(const RetailMenuWidget* source, int32_t message)
+{
+    auto& host = menu.manager.renderFx();
+    if (source != menuWidgetAt(menu, 0)) return 0;
+    switch (message) {
+    case 1: {
+        if (!source)
+            throw RetailMenuError("Menus::MainMenu::Notify 0x2ea479: message 1 from a NULL widget 0 "
+                                  "(Widgets::MainMenu::GetPressedButton 0x2ec011 reads +0x34 of NULL).");
+        const int32_t button = source->word(0x34);
+        if (button == 0) {
+            host.playSound(0xd6);
+            setByte(0x68, 1);
+            host.switchToLoading();
+        } else if (button == 1) {
+            if (host.saveGameExists()) {
+                setByte(0x69, 1);
+                retailMenuDialogSetMessage(menu, menu.getState("Confirm"), 0x1023);
+                menu.manager.push("Confirm", false);
+            } else {
+                host.playSound(0xd6);
+                host.switchToLoading();
+            }
+        } else if (button == 2) {
+            menu.manager.push("OptionVolumes", false);
+        } else if (button == 3) {
+            setByte(0x6a, 1);
+            retailMenuDialogSetMessage(menu, menu.getState("Confirm"), 0x101e);
+            menu.manager.push("Confirm", false);
+            host.playSound(0xd6);
+        }
+        return 1;
+    }
+    case 2:
+        host.playSound(0xd6);
+        return 0;
+    case 3:
+        menu.manager.push("InfoAchievements", false);
+        return 0;
+    case 4:
+        host.playSound(0xd6);
+        retailMenuClearFocus(menu);
+        host.openBrowser("http://ingameads.gameloft.com/redir/?from=GAHP&op=TBFV&lg=EN&ver=2.1");
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+// Menus::MainMenu::Update 0x2ea699 (after MenuState::Update 0x2e9511, nothing):
+//   +0x69: +0x69 = 0; Menus::Confirm::Confirmed 0x2e7385 of MenuManager::getState("Confirm"): +0x68 = 0, sound 0xd6,
+//     StateMachine::switchState<GSLoading>; else sound 0xdb.
+//   then +0x6a: +0x6a = 0; Confirmed: sound 0xd6, Application::Quit 0x2d4cd0, nativeExit 0x2d18c5; else sound 0xdb.
+//   else +0x6b (SetPause 0x2e7395): +0x6b = 0, getState("Confirm") (unused), nativeNotifyPause 0x2d1835.
+void RetailMenuState::mainMenuUpdate()
+{
+    auto& host = menu.manager.renderFx();
+    if (byte(0x69)) {
+        setByte(0x69, 0);
+        if (retailMenuConfirmConfirmed(menu.getState("Confirm"))) {
+            setByte(0x68, 0);
+            host.playSound(0xd6);
+            host.switchToLoading();
+        } else {
+            host.playSound(0xdb);
+        }
+    }
+    if (byte(0x6a)) {
+        setByte(0x6a, 0);
+        if (retailMenuConfirmConfirmed(menu.getState("Confirm"))) {
+            host.playSound(0xd6);
+            host.quitApplication();
+        } else {
+            host.playSound(0xdb);
+        }
+    } else if (byte(0x6b)) {
+        setByte(0x6b, 0);
+        host.notifyPause();
+    }
+}
+
+// Menus::Map::Notify 0x2e78ad (+0x68 the quit confirm): Menus::InGameMenu::Notify 0x2e7815 (1 returns 1); then only
+// message 2 from widget 1 (NULL while +0x1a8 <= 1): Widgets::IGMenu::GetLastPressedButton 0x2ebe95 (+0x48)
+//   0: MenuManager::push("ServiceMissions" 0x419e00, false);  1: push("OptionVolumes" 0x419e10, false) (0x2e794e);
+//   2: push("InfoAchievements" 0x419e20, false);
+//   3: +0x68 = 1, Menus::Dialog::SetMessage(getState("Confirm"), ScriptManager::getMission 0x33d08d ->
+//      Mission::getState 0x335c99 == 4 ? 0x1021 : 0x1020), push("Confirm", false);
+// and returns 1 for any button. Anything else is 0.
+int32_t RetailMenuState::mapNotify(const RetailMenuWidget* source, int32_t message)
+{
+    if (inGameMenuNotify(source, message)) return 1;
+    if (source != menuWidgetAt(menu, 1) || message != 2) return 0;
+    if (!source)
+        throw RetailMenuError("Menus::Map::Notify 0x2e78ad: message 2 from a NULL widget 1 "
+                              "(Widgets::IGMenu::GetLastPressedButton 0x2ebe95 reads +0x48 of NULL).");
+    switch (source->word(0x48)) {
+    case 0: menu.manager.push("ServiceMissions", false); break;
+    case 1: menu.manager.push("OptionVolumes", false); break;
+    case 2: menu.manager.push("InfoAchievements", false); break;
+    case 3: {
+        setByte(0x68, 1);
+        RetailMenuState* confirm = menu.getState("Confirm");
+        const int32_t state = menu.manager.renderFx().missionState();
+        retailMenuDialogSetMessage(menu, confirm, state == 4 ? 0x1021 : 0x1020);
+        menu.manager.push("Confirm", false);
+        break;
+    }
+    default: break;
+    }
+    return 1;
+}
+
+// Menus::OptionLanguage::GotFocus 0x2e8c15: Menus::Options::GotFocus 0x2e8ac9; Widgets::IGMenu::SetActiveButton(widget 1,
+// NULL while +0x1a8 <= 1, 2, true) 0x2ecc4d; then widget 9 (Widgets::Language; NULL while +0x1a8 <= 9) SetListener(this).
+void RetailMenuState::optionLanguageGotFocus()
+{
+    const char* site = "Menus::OptionLanguage::GotFocus 0x2e8c15";
+    optionsGotFocus();
+    auto* igMenu = menuWidgetAt(menu, 1);
+    if (!igMenu)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 1 and "
+                                                  "Widgets::IGMenu::SetActiveButton 0x2ecc4d reads +0x44 of NULL.");
+    igMenu->igMenuSetActiveButton(2, true);
+    setWidgetListener(menu, 9, this, site);
 }
 
 bool RetailMenuState::isModal() // MenuState::IsModal 0x2e7345: 0 (Menus::Confirm 0x2e7349: 1)
@@ -1966,6 +2290,25 @@ void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all)
 }
 
 // ---------------------------------------------------------------- OG-285b: the GS* menu callees
+
+// OG-398: MenuManager::updateLocalization 0x2e56b1: for the 32 widget slots (NULL past +0x1a8, which MenuWidget::IsVisible
+// 0x2ebe35 reads through), each visible one's vt+0x18; then for the 17 text slots, the previous +0xc8 id is reread
+// through setText(slot, -1, NULL) and setText(slot, id, NULL) 0x2e564d.
+void retailMenuUpdateLocalization(RetailMenuFX& menu)
+{
+    for (int32_t i = 0; i < 32; ++i) {
+        auto* w = menu.widget(i);
+        if (!w)
+            throw RetailMenuError("MenuManager::updateLocalization 0x2e56b1: widget " + std::to_string(i) +
+                                  " is outside MenuManager +0x1a4 / +0x1a8 (MenuWidget::IsVisible 0x2ebe35 reads NULL).");
+        if (w->isVisible()) w->updateLocalization();
+    }
+    for (int32_t slot = 0; slot < retailMenuTextSlots; ++slot) {
+        const int32_t id = menu.manager.textIds[static_cast<size_t>(slot)];
+        menu.manager.setText(slot, -1, nullptr);
+        menu.manager.setText(slot, id, nullptr);
+    }
+}
 
 RetailMenuState* retailMenuGetState(const RetailMenuFX& menu, const char* name)
 {

@@ -7488,11 +7488,19 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 // RetailApplication. The rows whose original object is the world's are facades that resolve the session at the
 // call (the session is built after them and borrows them); a row reached with no session, or before the world
 // load step that creates its object, throws std::logic_error naming the original function.
+// OG-398: Application +0x4c CHudManager (Application::Init 0x2d56a8) over "./huds.bsprite": built with the
+// application (presentImages, bound with RetailApplication::bindHud) and borrowed by each ApplicationWorld.
+struct ApplicationHud {
+    explicit ApplicationHud(ResourceFileSystem& files);
+    RetailSprite sprite;
+    RetailHud hud;
+};
+
 class ApplicationWorld {
   public:
     ApplicationWorld(RetailApplication& application, ResourceFileSystem& files, Win32TouchInput& touch,
-                     MenuRuntime& menu, RetailRandom48& random48, RetailVirtualTimer& virtualTimer,
-                     bool gameContinue);
+                     MenuRuntime& menu, ApplicationHud& applicationHud, RetailRandom48& random48,
+                     RetailVirtualTimer& virtualTimer, bool gameContinue);
     ~ApplicationWorld();
     // OG-385: Application::Quit 0x2d4cd0's popState loop (0x2d4d0a..0x2d4d1a) and the session's GS3DStuff::tearDown
     // 0x2d4d1c steps (~RetailWorldSession), with the bindings into the application's MenuRuntime / GS* menus ended
@@ -7655,12 +7663,13 @@ class ApplicationWorld {
     RetailCameraManager camera; // CameraManager::getInstance 0x332539
     // Menus::MainMenu +0x68 (GameContinue 0x2e738d): Notify 0x2ea478 stores 1 for Continue (button 0) only.
     RetailMainMenuState mainMenu;
-    // Application +0x4c CHudManager over "./huds.bsprite" (Application::Init 0x2d56a8) and bIsInCutscene 0x4b67b0.
-    RetailSprite hudSprite;
+    // Application +0x4c CHudManager over "./huds.bsprite" (Application::Init 0x2d56a8; OG-398: the application's
+    // ApplicationHud, borrowed) and bIsInCutscene 0x4b67b0.
+    const RetailSprite& hudSprite;
     // OG-288: ASprite::ASprite("./huds.bsprite")'s texture (the driver's getTexture over ./huds + .bmp / .png /
     // .tga / .psd), sampled by PaintModule's draw2DImage.
     Image hudAtlas;
-    RetailHud hud;
+    RetailHud& hud;
     bool hudInCutscene = false;
     HudControls hudControls;
     GSMenuRows gsMenuRows{*this};
@@ -7701,13 +7710,15 @@ RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
     return readRetailSprite(*file);
 }
 
+ApplicationHud::ApplicationHud(ResourceFileSystem& files) : sprite(readApplicationHudSprite(files)), hud(sprite) {}
+
 ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileSystem& assets, Win32TouchInput& screen,
-                                   MenuRuntime& runtime, RetailRandom48& random48, RetailVirtualTimer& deviceTimer,
-                                   bool gameContinue)
+                                   MenuRuntime& runtime, ApplicationHud& applicationHud, RetailRandom48& random48,
+                                   RetailVirtualTimer& deviceTimer, bool gameContinue)
     : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets),
-      hudSprite(readApplicationHudSprite(assets)), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
-      hud(hudSprite), random(random48),
+      hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
+      hud(applicationHud.hud), random(random48),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
                              [this]() { return require("PlayerTest::GetPlayer 0x300dc9").player().get(); },
                              [this]() -> RetailWantedLevelManager& {
@@ -7742,7 +7753,8 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         app.orientation(),
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
-        app.stateMachine(), app.loadingScreen(), nullptr, app.drawAllWord(), &virtualTimer});
+        app.stateMachine(), app.loadingScreen(), nullptr, app.drawAllWord(), &virtualTimer,
+        &app.scriptManagerTutorials()});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -7778,8 +7790,8 @@ void ApplicationWorld::quit()
     // Application::Quit 0x2d4cd0: the session pops its states (they borrow its parts) before its owners die. The
     // application keeps its ScriptManager binding while they pop: the GS* menu dtors (retail_gs_menus.h) reach
     // ScriptManager::resume 0x33cffd through it.
-    // OG-288: the bindings into the application's MenuRuntime / GS* menus end with the world. RetailHud's control
-    // binding is left: unbinding throws while an IHud is visible, and hud and hudControls die together.
+    // OG-288: the bindings into the application's MenuRuntime / GS* menus end with the world. OG-398: the
+    // application's RetailHud outlives this world's control objects (hudControls), so their binding is released.
     app.gsMenus().bindWorldRows(nullptr);
     app.gsMenus().bindWorldOwners(nullptr, nullptr, nullptr); // OG-353
     app.gsMenus().bindVideoDriver2D(nullptr);                 // OG-361
@@ -7788,6 +7800,7 @@ void ApplicationWorld::quit()
     scriptManagerDraw.reset();
     world.reset();
     current = nullptr;
+    hud.releaseControls();
     app.bindScriptManager(nullptr);
     // The late-built views borrow parts of the destroyed session: drop them before the binding they reach.
     playerCombat.source.reset();
@@ -8113,6 +8126,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         application.emplace(RetailApplicationOwners{*assets, *touch, language,
                                                     {static_cast<std::int32_t>(image.width),
                                                      static_cast<std::int32_t>(image.height)}});
+    // OG-398: Application::Init 0x2d56a8's CHudManager, application lifetime (Preferences::SampleAndSave reads its
+    // +0x18 / +0x1c on the main menu too). The default CityRender path keeps its own HUD (CityRender::hud, OG-290).
+    // While a CityRender plays, both RetailHuds live; they cannot disagree on what Preferences reads: their +0x18 /
+    // +0x1c words keep the RetailHud ctor values (no production caller applies Preferences::LoadAndApply blocks 0 / 1
+    // or reaches OptionControls), and no CityRender state pushes the MenuFX "Map" (GSInGameMenu is the
+    // ApplicationWorld's), so Preferences::SampleAndSave runs only from the main menu there.
+    std::optional<ApplicationHud> applicationHud;
+    if (application) {
+        applicationHud.emplace(*assets);
+        application->bindHud(&applicationHud->hud);
+    }
     // OG-332 / OG-345: the process's one libc lrand48 stream. Every CityRender (PlayerTest, the camera shake, the
     // pedestrian walk) and the ApplicationWorld (its RetailWorldSession and AIManager) borrow it. Application::Init
     // 0x2d56da..0x2d56ea seeds it once: srand48(device->getTimer()->getRealTime()), os::Timer::getRealTime's wall
@@ -8210,23 +8234,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //            after RetailApplication::bindMenu(nullptr) (MenuManager::getInstance is not reached after Quit).
     //   0x2df514 Map::clean 0x328b10 (driver removeTexture(+0), +0 = NULL), 0x2df518 CarSounds::Clean 0x35020c
     //            (SoundFade::Clean, CarSounds::UnregisterCallbacks), 0x2df522 SoundManager::clear 0x352750 (delete the
-    //            SoundManager, s_instance = NULL): the ApplicationWorld's own owners, released by its destruction in
-    //            member order: RetailHud (its Map, RetailHud::map(): Map::setMap's texture load is not composed, the
-    //            RetailMapState holds only the texture's size, so there is no driver texture to remove), then
-    //            RetailAudio (its RetailCarSounds / CarSounds callbacks and its media output, in RetailAudio's member
-    //            order rather than as two separate calls).
+    //            SoundManager, s_instance = NULL): RetailAudio, the ApplicationWorld's own owner, released by its
+    //            destruction (its RetailCarSounds / CarSounds callbacks and its media output, in RetailAudio's member
+    //            order rather than as two separate calls). OG-398: the Map is the application RetailHud's
+    //            (RetailHud::map(), ApplicationHud): Map::setMap's texture load is not composed, the RetailMapState
+    //            holds only the texture's size, so there is no driver texture to remove; it ends with presentImages.
     //   0x2d4d20.. the Application owners (+0x3c .. +0x38, Vehicle::UnRegisterCarSoundsCallbacks 0x308398, the device
     //            +0x24, FileManager::Destroy): presentImages' remaining locals (RetailApplication, the touch screen,
     //            the resource file system, the Vulkan device) as the function returns.
+    //   OG-398: the application's bindings into the menu runtime (bindMenu, bindSoundManager, bindPreferences) end
+    //   before it dies on every path: the default path moved the runtime into cityRender (CityRender::menu).
     const auto quitApplication = [&] {
         if (applicationWorld) applicationWorld->quit();
-        cityRender.reset();
-        if (menu) {
-            menu->bindPreferences(nullptr); // OG-395
-            if (application) application->bindMenu(nullptr, nullptr);
-            menu.reset(); // MenuManager::tearDown 0x2e6148
+        if (application) {
+            application->bindMenu(nullptr, nullptr);
+            application->bindSoundManager(nullptr);
         }
+        if (menu) menu->bindPreferences(nullptr); // OG-395
+        if (cityRender && cityRender->menu) cityRender->menu->bindPreferences(nullptr);
+        cityRender.reset();
+        menu.reset(); // MenuManager::tearDown 0x2e6148
         applicationWorld.reset(); // Map::clean 0x328b10, CarSounds::Clean 0x35020c, SoundManager::clear 0x352750
+        if (application) application->bindHud(nullptr);
     };
 
     double nextMenuFrame = 0;
@@ -10607,16 +10636,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (!smokeTest) touch->pollGamepad(window);
             menu->navigate(touch->takeMenuNavigation());
             menu->advance(milliseconds);
-            if (const auto selected = menu->takeLanguageRequest()) {
-                nextMenuFrame = 0;
-                try {
-                    menu->applyLanguage(*selected);
-                    language = *selected;
-                    saveRetailLanguagePreference(*assets, language);
-                } catch (const std::runtime_error& error) {
-                    std::cerr << "Could not apply or save language: " << error.what() << '\n';
-                }
-            }
+            // OG-398: Widgets::Language::OnEvent 0x2efc31 switches the application StringManager's pack (and saves
+            // it with the preferences); the game load reads the language from that pack.
+            language = retailLanguagePacks.at(static_cast<size_t>(application->strings().currentPack()));
             if (menu->takeExitRequest()) {
                 PostQuitMessage(0);
                 return true;
@@ -10628,8 +10650,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // StateMachine::switchState<GSLoading> 0x2e7479 on the application StateMachine over a
                     // production RetailWorldSession; the menu runtime stays the application's MenuManager.
                     applicationWorld = std::make_unique<ApplicationWorld>(*application, *assets, *touch, *menu,
-                                                                          gameRandom48, *deviceVirtualTimer,
-                                                                          continueGame);
+                                                                          *applicationHud, gameRandom48,
+                                                                          *deviceVirtualTimer, continueGame);
                     touch->clearMenuPointerEvents();
                     menu->enterGame();
                     applicationWorld->enterLoading();
@@ -11033,8 +11055,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if (frame != last) return false;
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
-            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, language);
+            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings());
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
+            application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
+            // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
+            if (const std::unique_ptr<IFileStream> file(assets->openSavedFile(retailPreferencesFilename)); file) {
+                const auto saved = readRetailAudioPreferences(*file);
+                menu->soundManager().setBusVolumes(saved.effects, saved.music);
+            }
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             touch->startMenuPointer();
             drawFull(menu->draw(splash->background));
@@ -11075,8 +11103,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     if (smokeTest) {
         if (logo) {
             update(logoDuration);
-            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, language);
+            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings());
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
+            application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
+            // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
+            if (const std::unique_ptr<IFileStream> file(assets->openSavedFile(retailPreferencesFilename)); file) {
+                const auto saved = readRetailAudioPreferences(*file);
+                menu->soundManager().setBusVolumes(saved.effects, saved.music);
+            }
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->advance(1000.0 / 30);
             drawFull(menu->draw(splash->background));
@@ -11084,26 +11118,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             dumpMenuImage(menu->draw(splash->background), "main");
             const auto menuFrames = [&](int frames) {
                 for (int i = 0; i < frames; ++i) menu->advance(1000. / 30);
-            };
-            // RenderFX::UpdateInput: the first key takes MenuFX::SetFocusDefault, then up and down
-            // move to the nearest button.
-            const auto focusMenu = [&](const std::string& name, bool persist) {
-                if (menu->focusName().empty()) {
-                    menu->navigate({1, false, false}, persist);
-                    menuFrames(1);
-                }
-                for (const int direction : {1, -1})
-                    for (int i = 0; i < 8 && menu->focusName() != name; ++i) {
-                        menu->navigate({direction, false, false}, persist);
-                        menuFrames(1);
-                    }
-                if (menu->focusName() != name)
-                    throw std::runtime_error("Menu navigation could not focus " + name + " (focus " + menu->focusName() + ").");
-            };
-            const auto acceptMenu = [&](const std::string& name, bool persist) {
-                focusMenu(name, persist);
-                menu->navigate({0, true, false}, persist);
-                menuFrames(30);
             };
             // A touch: MenuManager's cursor 0 pressed, then released, at the button centre.
             const auto touchMenu = [&](const char* name) {
@@ -11184,7 +11198,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         *assets, static_cast<int32_t>(loadCityScriptProgram(*assets).size()));
                     if (!checkpoint) throw std::runtime_error("The Continue smoke test checkpoint is missing.");
                     const auto savedAchievements = loadMenuAchievementState(*assets, &*checkpoint);
-                    acceptMenu("btnMain0", true);
+                    touchMenu("btnMain0");
                     if (!menu->hasPendingRequest()) throw std::runtime_error("Menu navigation did not activate Continue.");
                     update(0);
                     if (!cityRender || cityRender->startup)
@@ -13207,42 +13221,43 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                               << std::flush;
                     return;
                 }
-                // OG-150: the menu through RenderFX: UpdateInput keys for the lists, touches for the
-                // language arrows, with the menu advancing so the button animations and the deferred
-                // RenderFX click events run.
+                // OG-150 / OG-398: the original main menu through RenderFX touches (MenuManager::setup's input
+                // behaviour 4 hit-tests the root movie; the MenuFX states' "dummy" context gives the keys no
+                // focus), with the menu advancing so the button animations and the deferred RenderFX click events
+                // run. Menus::MainMenu::Notify's button 2 pushes
+                // OptionVolumes; Widgets::IGMenu's btnMenu2 switches to OptionLanguage; each widget change saves
+                // Gangstar2.preferences (the smoke's fresh save directory) through the application's Preferences.
                 const auto menuBeforeNavigation = menu->draw(splash->background);
-                acceptMenu("btnMain2", true);
-                if (menu->draw(splash->background).bgra == menuBeforeNavigation.bgra || !menu->centreOf("btnMenu0"))
-                    throw std::runtime_error("Menu navigation did not present Options.");
-                acceptMenu("btnMenu0", false);
-                if (!menu->centreOf("btnMute")) throw std::runtime_error("Menu navigation did not present Sound.");
-                focusMenu("btnMute", false);
+                touchMenu("btnMain2");
+                if (menu->draw(splash->background).bgra == menuBeforeNavigation.bgra || !menu->centreOf("btnMute") ||
+                    !menu->centreOf("btnMenu2"))
+                    throw std::runtime_error("Menu navigation did not present OptionVolumes.");
+                const auto effectsBefore = menu->soundManager().effectsVolume();
                 const auto volumeBefore = menu->draw(splash->background);
-                menu->navigate({0, false, false, -1}, false);
-                menuFrames(1);
-                const auto volumeLowered = menu->draw(splash->background);
-                menu->navigate({0, false, false, 1}, false);
-                menuFrames(1);
-                if (menu->draw(splash->background).bgra == volumeLowered.bgra &&
-                    volumeLowered.bgra == volumeBefore.bgra)
-                    throw std::runtime_error("Menu navigation did not adjust the volume slider.");
-                menu->navigate({0, false, true});
-                menuFrames(30);
-                const auto optionsBeforeLanguage = menu->draw(splash->background);
-                acceptMenu("btnMenu2", true);
+                touchMenu("btnMute"); // Widgets::Volumes::OnEvent type 6: setSfxVolume(0), then the save tail
+                if (menu->soundManager().effectsVolume() != 0.f || effectsBefore == 0.f ||
+                    menu->draw(splash->background).bgra == volumeBefore.bgra)
+                    throw std::runtime_error("Menu navigation did not mute the effects volume.");
+                if (!std::unique_ptr<IFileStream>(assets->openSavedFile(retailPreferencesFilename)))
+                    throw std::runtime_error("The volume change did not save Gangstar2.preferences.");
+                menu->soundManager().setSfxVolume(effectsBefore);
+                touchMenu("btnMenu2");
+                if (!menu->centreOf("btnOk")) throw std::runtime_error("Menu navigation did not present OptionLanguage.");
+                const auto packBefore = application->strings().currentPack();
+                const auto languageBefore = menu->draw(splash->background);
                 touchMenu("btnRight");
+                touchMenu("btnOk"); // Widgets::Language::OnEvent: loadPack / switchPack, updateLocalization, the save
+                if (application->strings().currentPack() == packBefore ||
+                    menu->draw(splash->background).bgra == languageBefore.bgra)
+                    throw std::runtime_error("Menu navigation did not switch the language.");
+                touchMenu("btnLeft");
                 touchMenu("btnOk");
-                const auto selectedLanguage = menu->takeLanguageRequest();
-                if (!selectedLanguage || *selectedLanguage == language)
-                    throw std::runtime_error("Menu navigation did not select another language.");
-                menu->applyLanguage(*selectedLanguage);
-                menu->advance(1000. / 30);
-                if (menu->draw(splash->background).bgra == optionsBeforeLanguage.bgra)
-                    throw std::runtime_error("Applying a language did not update the Options screen.");
-                menu->applyLanguage(language);
-                menu->navigate({0, false, true});
+                if (application->strings().currentPack() != packBefore)
+                    throw std::runtime_error("Menu navigation did not switch the language back.");
+                menu->navigate({0, false, true}); // ProcessKeyEvent type 1: the btnBack touch
                 menuFrames(30);
-                acceptMenu("btnMain1", true);
+                if (!menu->centreOf("btnMain1")) throw std::runtime_error("The back key did not return to MainMenu.");
+                touchMenu("btnMain1");
                 if (!menu->takeNewGameRequest())
                     throw std::runtime_error("Menu navigation did not activate New Game.");
                 // StringManager's colour tags for "\0" and "\1" reach the raster captions.

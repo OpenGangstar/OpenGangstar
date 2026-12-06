@@ -656,6 +656,17 @@ void run(const std::filesystem::path &directory) {
         require(app.host.tutorialsEnabled(), "+0x4e: ctor value 1");
         app.host.setTutorialsEnabled(false);
         require(!app.host.tutorialsEnabled(), "+0x4e: the writers' entry");
+        // OG-398: with the application's word (RetailWorldScriptManagerOwners::tutorials) the host reads and writes it.
+        RetailScriptManagerTutorialsWord word;
+        RetailWorldScriptManagerHost forwarded(
+            RetailWorldScriptManagerOwners{app.session, app.menu, app.touch, app.events, app.inCutscene, app.worldHud,
+                                           app.hudSprite, app.missionHost, app.reviveSlot, &word},
+            wide);
+        require(forwarded.tutorialsEnabled() && word.tutorialsEnabled(), "+0x4e: the application word starts 1");
+        word.setTutorialsEnabled(false);
+        require(!forwarded.tutorialsEnabled(), "+0x4e: the host reads the application word");
+        forwarded.setTutorialsEnabled(true);
+        require(word.tutorialsEnabled() && !app.host.tutorialsEnabled(), "+0x4e: the host writes the application word");
     }
     {
         // The K31 production RetailWorldScriptManagerObjects is an adapter over this host's setup objects.

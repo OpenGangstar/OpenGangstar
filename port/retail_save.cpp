@@ -317,53 +317,6 @@ RetailAudioPreferences readRetailAudioPreferences(IFileStream& file)
     return preferences;
 }
 
-namespace {
-void updatePreferences(const ResourceFileSystem& files, const std::vector<std::pair<uint32_t, int32_t>>& updates)
-{
-    SaveBytes bytes;
-    if (const std::unique_ptr<IFileStream> file{files.openSavedFile(retailPreferencesFilename)})
-        bytes = readSaveBytes(*file);
-    std::vector<bool> found(updates.size());
-    SaveReader reader(bytes);
-    while (reader.remaining()) {
-        const auto id = reader.integer();
-        const auto end = reader.startBlock();
-        const auto entry = std::find_if(updates.begin(), updates.end(), [id](const auto& update) {
-            return update.first == id;
-        });
-        if (entry != updates.end()) {
-            const auto offset = reader.position();
-            reader.integer();
-            const auto value = static_cast<uint32_t>(entry->second);
-            for (unsigned i = 0; i < 4; ++i)
-                bytes[offset + i] = static_cast<uint8_t>(value >> (i * 8));
-            found[entry - updates.begin()] = true;
-        } else {
-            reader.skipBlock();
-        }
-        reader.finishBlock(end);
-    }
-    const auto append = [&](uint32_t id, int32_t value) {
-        if (bytes.size() > maxSaveBytes - 12) throw std::runtime_error("Retail preferences exceed the supported size.");
-        putWord(bytes, id);
-        putWord(bytes, 4);
-        putWord(bytes, static_cast<uint32_t>(value));
-    };
-    for (size_t i = 0; i < updates.size(); ++i)
-        if (!found[i]) append(updates[i].first, updates[i].second);
-    files.replaceSaveFile(retailPreferencesFilename, bytes);
-}
-}
-
-void saveRetailAudioPreferences(const ResourceFileSystem& files, const RetailAudioPreferences& preferences)
-{
-    const auto percentage = [](float volume) -> int32_t {
-        if (!std::isfinite(volume)) throw std::invalid_argument("Invalid retail audio volume.");
-        return static_cast<int32_t>(std::lround(std::clamp(volume, 0.f, 1.f) * 100));
-    };
-    updatePreferences(files, {{4, percentage(preferences.effects)}, {5, percentage(preferences.music)}});
-}
-
 std::optional<RetailLanguage> readRetailLanguagePreference(IFileStream& file)
 {
     const auto bytes = readSaveBytes(file);
@@ -382,13 +335,6 @@ std::optional<RetailLanguage> readRetailLanguagePreference(IFileStream& file)
         reader.finishBlock(end);
     }
     return language;
-}
-
-void saveRetailLanguagePreference(const ResourceFileSystem& files, RetailLanguage language)
-{
-    const auto pack = std::find(retailLanguagePacks.begin(), retailLanguagePacks.end(), language);
-    if (pack == retailLanguagePacks.end()) throw std::invalid_argument("Unknown retail language pack.");
-    updatePreferences(files, {{2, static_cast<int32_t>(pack - retailLanguagePacks.begin())}});
 }
 
 SaveBytes encodeRetailSave(const std::vector<SaveBlock>& blocks)

@@ -403,6 +403,9 @@ struct RetailWorldSessionOwners {
     // continues its time rather than restarting it at 0. The application owns it over the device clock
     // (vulkan.cpp presentImages); a test injects its own. NULL: RetailWorldSession::virtualTimer() throws.
     RetailVirtualTimer *virtualTimer = nullptr;
+    // OG-398: ScriptManager +0x4e's application owner (RetailApplication::scriptManagerTutorials), handed to the K29
+    // host. NULL (no application): the K29 host holds its own word.
+    RetailScriptManagerTutorials *scriptManagerTutorials = nullptr;
 };
 
 class RetailWorldSession;

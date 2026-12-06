@@ -24,7 +24,8 @@
 // ---------------------------------------------------------------- the session binding
 bool RetailWorldKindsSessionBinding::inCinematic() { return session().host().inCinematic(); }
 
-// ScriptManager +0x4e (+78): the session's K29 RetailWorldScriptManagerHost byte (OG-254).
+// ScriptManager +0x4e (+78) through the session's K29 RetailWorldScriptManagerHost (OG-254; OG-398: the
+// application's word).
 bool RetailWorldKindsSessionBinding::scriptTutorialsArmed() { return session().scriptManagerHost().tutorialsEnabled(); }
 
 RetailMission *RetailWorldKindsSessionBinding::mission() { return session().host().mission(); }

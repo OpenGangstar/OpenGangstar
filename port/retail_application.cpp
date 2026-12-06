@@ -11,6 +11,8 @@
 #include "world_host_hud.h"
 #include "world_host_mission_flow.h"
 #include "world_host_save.h"
+#include "world_host_script_manager.h"
+#include "retail_hud.h"
 
 #include <stdexcept>
 #include <string>
@@ -51,6 +53,36 @@ constexpr const char *noDriver2D = "the IVideoDriver 2D state is vulkan.cpp Appl
 
 } // namespace
 
+// OG-398: Application +0x4c CHudManager as Preferences reaches it without a world: the RetailHud words
+// (+0x18 steering / +0x1c throttle) and the word halves of CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode
+// 0x2ebc9d. Their drivingHud reshow (vt+8 isVisible, then CDrivingHud::hide / show with its Player read) is the K11
+// RetailWorldHud's; without a world a visible driving HUD has no Player to read, so it throws.
+class RetailApplicationHud final : public RetailHudModes {
+  public:
+    explicit RetailApplicationHud(RetailApplication &application) : app(application) {}
+    std::int32_t steeringMode() const override { return app.hud("Preferences::SampleAndSave 0x34395a").steeringMode(); }
+    std::int32_t throttleMode() const override { return app.hud("Preferences::SampleAndSave 0x34396a").throttleMode(); }
+    void setThrottleMode(std::int32_t mode) override {
+        auto &hud = app.hud("CHudManager::setThrottleMode 0x2ebc9d");
+        hud.storeThrottleMode(mode);
+        reshow(hud, "CHudManager::setThrottleMode 0x2ebc9d");
+    }
+    void setSteeringMode(std::int32_t mode) override {
+        auto &hud = app.hud("CHudManager::setSteeringMode 0x2ebd29");
+        if (const auto throttle = hud.storeSteeringMode(mode)) // GOT 0x4b4344: setThrottleMode, reshow included
+            setThrottleMode(*throttle);
+        reshow(hud, "CHudManager::setSteeringMode 0x2ebd29");
+    }
+
+  private:
+    static void reshow(RetailHud &hud, const char *callee) {
+        if (hud.drivingHudVisible())
+            throw std::logic_error(std::string(callee) + ": the drivingHud reshow (CDrivingHud::show 0x3230ad's "
+                                   "PlayerTest read) needs the world's K11 RetailWorldHud, and none is bound.");
+    }
+    RetailApplication &app;
+};
+
 // ---------------------------------------------------------------- RetailApplication
 RetailApplication::RetailApplication(const RetailApplicationOwners &owners)
     : o(owners), pack(static_cast<std::int32_t>(retailLanguagePack(owners.language))),
@@ -67,20 +99,35 @@ RetailApplication::RetailApplication(const RetailApplicationOwners &owners)
     applicationStates->bindMenus(gsMenusHost);
     // Application::InitWin32 0x2d588c / 0x2d5890, after Application::Init returns.
     gs3dOrientation.initWin32();
+    // OG-398: Application::Init 0x2d56b4's ScriptManager::getInstance: its +0x4e (ctor 0x33cfc6 stores 1).
+    tutorialsWord = std::make_unique<RetailScriptManagerTutorialsWord>();
+    hudModesObject = std::make_unique<RetailApplicationHud>(*this);
     // OG-395: the one Preferences owner over this application's owners (retail_application.h preferences()).
     preferencesObject = std::make_unique<RetailWorldPreferences>(RetailWorldPreferencesOwners{
         stringManager,
         [this]() -> RetailAudio & {
-            return gsMenusHost.boundAudio("RetailApplication::preferences SoundManager::getInstance");
+            if (gsMenusHost.worldOwnersBound() || !menuSoundManager)
+                return gsMenusHost.boundAudio("RetailApplication::preferences SoundManager::getInstance");
+            return *menuSoundManager;
         },
         [this]() -> RetailMenuManager & { return menuManager("MenuManager::getInstance 0x2e4895"); },
-        [this]() -> RetailScriptManagerTutorials & {
-            return scriptManagerInstance("ScriptManager::getInstance 0x33d361 +0x4e").tutorials();
-        },
-        [this]() -> RetailWorldHud & {
-            return gsMenusHost.boundHud("RetailApplication::preferences Application +0x4c CHudManager");
+        [this]() -> RetailScriptManagerTutorials & { return *tutorialsWord; },
+        [this]() -> RetailHudModes & {
+            if (gsMenusHost.worldOwnersBound())
+                return gsMenusHost.boundHud("RetailApplication::preferences Application +0x4c CHudManager");
+            return *hudModesObject;
         },
         gs3dOrientation});
+}
+
+RetailScriptManagerTutorials &RetailApplication::scriptManagerTutorials() { return *tutorialsWord; }
+
+RetailHud &RetailApplication::hud(const char *callee) {
+    if (!hudObject)
+        throw std::logic_error(std::string("RetailApplication: ") + callee +
+                               ": Application +0x4c CHudManager is not bound (RetailApplication::bindHud; vulkan.cpp "
+                               "builds the application RetailHud over ./huds.bsprite).");
+    return *hudObject;
 }
 
 RetailApplication::~RetailApplication() = default;

@@ -273,6 +273,61 @@ public:
         throw RetailMenuError("RetailMenuHost::preloadGlyphs: MenuManager::preloadGlyphs 0x2e5e4d has no owner on "
                               "this host.");
     }
+    // OG-398: the application callees of Menus::MainMenu (GotFocus 0x2e87f5, Notify 0x2ea479, Update 0x2ea699),
+    // Menus::Map::Notify 0x2e78ad and Widgets::Language::OnEvent 0x2efc31 / Show 0x2ed6a1. A host without the owner
+    // keeps these explicit throws.
+    // FileStream::Exist(SaveGame::GetDefaultFilename 0x343f65) 0x34edd9.
+    virtual bool saveGameExists()
+    {
+        throw RetailMenuError("RetailMenuHost::saveGameExists: FileStream::Exist 0x34edd9 of "
+                              "SaveGame::GetDefaultFilename 0x343f65 has no owner on this host.");
+    }
+    // StateMachine::switchState<GSLoading> 0x2e7479 on StateMachine::getInstance (GOT 0x4b4410 / 0x4b47b8 calls).
+    virtual void switchToLoading()
+    {
+        throw RetailMenuError("RetailMenuHost::switchToLoading: StateMachine::switchState<GSLoading> 0x2e7479 has no "
+                              "owner on this host.");
+    }
+    // Application::Quit 0x2d4cd0 on Application::GetInstance 0x2d528d, then nativeExit 0x2d18c5.
+    virtual void quitApplication()
+    {
+        throw RetailMenuError("RetailMenuHost::quitApplication: Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5 have "
+                              "no owner on this host.");
+    }
+    // nativeNotifyPause 0x2d1835 (the Android JNI pause notification).
+    virtual void notifyPause()
+    {
+        throw RetailMenuError("RetailMenuHost::notifyPause: nativeNotifyPause 0x2d1835 (Android JNI) has no owner on "
+                              "this host.");
+    }
+    // nativeOpenBrowser(url) 0x2d1869 (the Android JNI browser intent).
+    virtual void openBrowser(const char* url)
+    {
+        throw RetailMenuError(std::string("RetailMenuHost::openBrowser(\"") + url +
+                              "\"): nativeOpenBrowser 0x2d1869 (Android JNI) has no owner on this host.");
+    }
+    // ScriptManager::getInstance 0x33d361 -> getMission 0x33d08d -> Mission::getState 0x335c99.
+    virtual int32_t missionState()
+    {
+        throw RetailMenuError("RetailMenuHost::missionState: ScriptManager::getMission 0x33d08d -> Mission::getState "
+                              "0x335c99 has no owner on this host.");
+    }
+    // Application +0x44 StringManager: +0x4 (the current pack), loadPack 0x34bb9d, switchPack 0x34b315.
+    virtual int32_t currentPack()
+    {
+        throw RetailMenuError("RetailMenuHost::currentPack: StringManager +0x4 (Application +0x44) has no owner on "
+                              "this host.");
+    }
+    virtual void loadPack(int32_t)
+    {
+        throw RetailMenuError("RetailMenuHost::loadPack: StringManager::loadPack 0x34bb9d (Application +0x44) has no "
+                              "owner on this host.");
+    }
+    virtual void switchPack(int32_t)
+    {
+        throw RetailMenuError("RetailMenuHost::switchPack: StringManager::switchPack 0x34b315 (Application +0x44) has "
+                              "no owner on this host.");
+    }
     // OG-285b: MenuManager +0xbc, the MenuFX the GS* menu states' MenuManager callees run on
     // (getState 0x2e4229, topSetVisible 0x2e4669, showTexts / hideTexts, Menus::Dialog::SetMessage 0x2e75dd,
     // Menus::ConfirmPayment::SetPrice 0x2e8529, Menus::Confirm::Confirmed 0x2e7385; menu_runtime_fx.h).
@@ -320,6 +375,13 @@ public:
     // a volume button while it is set: OG-392).
     bool clearingFocus = false;
     bool isClearingFocus() const { return clearingFocus; } // 0x2e3f05
+    // OG-398: MenuManager::enableAsianFont 0x2e3f61: when +0x198 differs from `enabled`, +0x198 = enabled and 1; else 0.
+    bool enableAsianFont(bool enabled)
+    {
+        if (asianFont == enabled) return false;
+        asianFont = enabled;
+        return true;
+    }
     std::array<int32_t, retailMenuTextSlots> textIds{};         // +0xc8
     std::array<const char*, retailMenuTextSlots> texts{};       // +0x10c
     std::array<RetailFxRef, retailMenuTextSlots> textFields{};  // +0x150

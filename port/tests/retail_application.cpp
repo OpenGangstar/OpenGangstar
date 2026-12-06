@@ -400,21 +400,57 @@ void unitChecks() {
         // target) reads Application +0x4c and SoundManager through these owners: unbound, each row names its owner.
         auto &preferences = app.preferences();
         requireThrows([&] { preferences.steeringMode(); },
-                      {"RetailApplication::preferences Application +0x4c CHudManager", "bindWorldOwners"},
+                      {"Preferences::SampleAndSave 0x34395a", "Application +0x4c CHudManager is not bound",
+                       "RetailApplication::bindHud"},
                       "preferences: unbound CHudManager");
         requireThrows([&] { preferences.effectsVolume(); },
                       {"RetailApplication::preferences SoundManager::getInstance", "bindWorldOwners"},
                       "preferences: unbound SoundManager");
-        requireThrows([&] { preferences.scriptFlag4e(); }, {"ScriptManager::getInstance 0x33d361 +0x4e", "is not bound"},
-                      "preferences: unbound ScriptManager +0x4e");
         requireThrows([&] { preferences.enableAsianFont(true); },
                       {"MenuManager::getInstance 0x2e4895", "is not bound"}, "preferences: unbound MenuManager");
+        // OG-398: ScriptManager +0x4e is the application's word (ctor 0x33cfc6: 1), with or without a ScriptManager.
+        require(preferences.scriptFlag4e() == 1 && app.scriptManagerTutorials().tutorialsEnabled(),
+                "preferences: ScriptManager +0x4e is the application's word, 1 from the ctor");
         {
             RecordingScriptManager noTutorials;
             app.bindScriptManager(&noTutorials);
-            requireThrows([&] { preferences.scriptFlag4e(); }, {"+0x4e", "no K29"},
-                          "preferences: a ScriptManager instance without the K29 byte");
+            require(preferences.scriptFlag4e() == 1, "preferences: +0x4e does not go through the ScriptManager instance");
             app.bindScriptManager(nullptr);
+        }
+        // OG-398: without a world (the main menu), Application +0x4c is the application's RetailHud (bindHud) and
+        // SoundManager::getInstance the menu's (bindSoundManager).
+        {
+            auto menuBackend = std::make_unique<Media>();
+            auto &menuMedia = *menuBackend;
+            RetailAudio menuSound(names, std::move(menuBackend));
+            menuMedia.audio = &menuSound;
+            app.bindHud(&retailHud);
+            app.bindSoundManager(&menuSound);
+            menuSound.setSfxVolume(0.4f);
+            require(preferences.steeringMode() == retailHudInitialSteeringMode &&
+                        preferences.throttleMode() == retailHudInitialThrottleMode &&
+                        std::abs(preferences.effectsVolume() - 0.4f) < 0.001f,
+                    "preferences: without a world, the application CHudManager words and the menu SoundManager");
+            // CHudManager::setSteeringMode 0x2ebd29 with the driving HUD hidden: the word store (and the throttle
+            // call it makes) without the drivingHud reshow.
+            // CDrivingHud +8 = 0x400008: the steering edit (0x2ebdec) leaves 0x400008, so setThrottleMode(0x30004)
+            // runs and its flag edit gives (0x400009 | 0x30004) & 0xffa3fff7.
+            const auto drivingFlags = retailHud.drivingFlags();
+            retailHud.setDrivingFlags(0x400008u);
+            preferences.setSteeringMode(retailHudInitialSteeringMode + 1);
+            require(retailHud.steeringMode() == retailHudInitialSteeringMode + 1,
+                    "preferences: setSteeringMode stores CHudManager +0x18 on the application RetailHud");
+            require(retailHud.drivingFlags() == 0x30005u && retailHud.throttleMode() == 0x30004,
+                    "preferences: setSteeringMode's throttle call (GOT 0x4b4344) on the application RetailHud");
+            preferences.setSteeringMode(retailHudInitialSteeringMode);
+            preferences.setThrottleMode(retailHudInitialThrottleMode);
+            retailHud.setDrivingFlags(drivingFlags);
+            require(retailHud.steeringMode() == retailHudInitialSteeringMode &&
+                        retailHud.throttleMode() == retailHudInitialThrottleMode,
+                    "preferences: the application RetailHud words restored");
+            app.bindSoundManager(nullptr);
+            app.bindHud(nullptr);
+            media.calls.clear();
         }
 
         host.bindWorldOwners(&worldHud, &audio, &camera);
@@ -472,7 +508,8 @@ void unitChecks() {
             // StringManager pack / glyph rows (preloadGlyphs throws at RenderFX::ClearFonts) are recorded only.
             audio.setSfxVolume(1.0f);
             audio.setMusicVolume(1.0f);
-            tutorials.byte = false;
+            tutorials.byte = false; // the bound instance's byte is not +0x4e's owner (OG-398)
+            app.scriptManagerTutorials().setTutorialsEnabled(false);
             struct Forward final : RetailPreferencesTarget {
                 RetailPreferencesTarget &to;
                 std::vector<std::string> recorded;
@@ -494,7 +531,7 @@ void unitChecks() {
                         std::find(target.recorded.begin(), target.recorded.end(),
                                   "throttle " + std::to_string(throttle)) != target.recorded.end(),
                     "blocks 0 / 1 carry CHudManager +0x18 / +0x1c");
-            require(tutorials.byte &&
+            require(!tutorials.byte && app.scriptManagerTutorials().tutorialsEnabled() &&
                         std::abs(audio.effectsVolume() - 0.3f) < 0.001f &&
                         std::abs(audio.musicVolume() - 0.55f) < 0.001f,
                     "the round trip restores ScriptManager +0x4e and the SoundManager volumes");

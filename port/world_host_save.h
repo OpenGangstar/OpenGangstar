@@ -47,11 +47,12 @@
 //                        throws RetailMenuError at RenderFX::ClearFonts 0x3eee95 (`all`) or
 //                        RenderFX::PreloadGlyphs 0x3edc7d: the gameswf glyph caches have no native
 //                        owner. A host without the MenuFX layer keeps the default throw.
-//   steeringMode / throttleMode        (OG-277) CHudManager +0x18 / +0x1c (Application +0x4c): the K11
-//                                      RetailWorldHud's words (RetailHud::steeringMode / throttleMode)
+//   steeringMode / throttleMode        (OG-277) CHudManager +0x18 / +0x1c (Application +0x4c): the
+//                                      RetailHudModes words (RetailHud::steeringMode / throttleMode)
 //   setSteeringMode / setThrottleMode  (OG-277) CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode
-//                                      0x2ebc9d: RetailWorldHud::setSteeringMode / setThrottleMode (the word
-//                                      store, the CDrivingHud flag edit and its vt+8 / vt+4 / vt+0 reshow)
+//                                      0x2ebc9d: RetailHudModes (with a world the K11 RetailWorldHud: the
+//                                      word store, the CDrivingHud flag edit and its vt+8 / vt+4 / vt+0
+//                                      reshow; OG-398 without one the application's RetailApplicationHud)
 //   orientation          Menus::OptionGameSettings::GetOrientation 0x2e7355 over GS3DStuff::b_isAutoOri
 //                        0x4b53a0 / s_orientation 0x4b539c (OG-283a RetailGS3DOrientation::optionOrientation)
 //   setOrientation       Menus::OptionGameSettings::SetOrientation 0x2e7611 -> 0x2e75f0:
@@ -77,7 +78,7 @@ class RetailScriptVm;
 class RetailStringManager;
 class RetailWeaponManager;
 class RetailWeaponSaveSource;
-class RetailWorldHud;
+class RetailHudModes; // world_host_hud.h
 
 // A K41 callee with no native owner (named with its original symbol and address).
 class RetailSaveHostUnowned : public std::logic_error {
@@ -141,9 +142,9 @@ struct RetailWorldPreferencesOwners {
     // ScriptManager::getInstance 0x33d360, resolved per call: its +0x4e byte's owner (K29; the world
     // session's RetailWorldScriptManagerHost). An empty resolver throws.
     std::function<RetailScriptManagerTutorials &()> scriptManager;
-    // OG-277: Application +0x4c CHudManager (the K11 RetailWorldHud over the application RetailHud),
-    // resolved per call; an unbound owner throws naming the call.
-    std::function<RetailWorldHud &()> hud;
+    // OG-277: Application +0x4c CHudManager (OG-398: RetailHudModes, the K11 RetailWorldHud with a world, the
+    // application's RetailHud without one), resolved per call; an unbound owner throws naming the call.
+    std::function<RetailHudModes &()> hud;
     RetailGS3DOrientation &orientation; // GS3DStuff::s_orientation / b_isAutoOri (OG-283a)
 };
 
@@ -173,7 +174,7 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
 
   private:
     RetailScriptManagerTutorials &scriptManager(const char *callee);
-    RetailWorldHud &hud(const char *callee);
+    RetailHudModes &hud(const char *callee);
     RetailAudio &audio(const char *callee);
     RetailMenuManager &menu(const char *callee);
     RetailWorldPreferencesOwners o;

@@ -4,9 +4,9 @@
 // TouchScreenBase, StateMachine, MenuWidget, SoundManager) and the playEx call sites. The test
 // checks that the real endpoints route to those owners (the original TouchScreenBase, the bound
 // StateMachine, RetailRenderFX::updateCursor, RetailAudio::play inside the +0x8c bracket, the Texts
-// fields, StringManager), that the MenuFX-state endpoints throw on a main-menu page naming the original
-// symbol at the oracle's address, and (OG-285a) that in game they and the MenuManager widgets are the
-// ported MenuFX layer (menu_runtime_fx.h). With --assets the menu is the retail newmenu.swf.
+// fields, StringManager), and (OG-285a / OG-398) that on the main menu and in game the stack endpoints and the
+// MenuManager widgets are the ported MenuFX layer (menu_runtime_fx.h). With --assets the menu is the retail
+// newmenu.swf, over a RetailApplication's StringManager / CHudManager / ScriptManager +0x4e (mainMenuOwners).
 #include "menu_runtime.h"
 #include "menu_runtime_fx.h"
 
@@ -15,8 +15,13 @@
 #include "filesystem.h"
 #include "IFileStream.h"
 #include "menu_swf.h"
+#include "retail_application.h"
+#include "world_host_save.h"
+#include "world_host_script_manager.h"
+#include "retail_hud.h"
 #include "retail_menu.h"
 #include "retail_save.h"
+#include "retail_sprite.h"
 #include "win32_touch.h"
 
 #include <cstdint>
@@ -222,6 +227,118 @@ void optionVolumes(MenuRuntime& menu, const ResourceFileSystem& files, const std
     require(back.handled && host.depth() == 0 && !host.widgetVisible(7), "btnBack pops OptionVolumes");
 }
 
+// OG-398: the original main menu over the production MenuRuntime with the application's owners (RetailApplication:
+// StringManager +0x44, CHudManager +0x4c over huds.bsprite, ScriptManager +0x4e, the menu's SoundManager). The
+// constructor ran GSMainMenu::ctor's push("MainMenu", true); Menus::MainMenu::Notify's button 2 pushes OptionVolumes,
+// whose btnMute release saves Gangstar2.preferences through the application's Preferences; IGMenu's btnMenu2
+// switches to OptionLanguage, whose btnRight / btnOk switch the application's pack and save it; btnBack returns.
+void mainMenuOwners(MenuRuntime& menu, RetailApplication& app, const ResourceFileSystem& files,
+                    const std::filesystem::path& saves)
+{
+    RetailMenuHost& host = menu.menuHost();
+    RetailMenuFX& fx = host.menuFXStack();
+    const auto release = [&](const char* path, const char* name) {
+        RetailFxEvent event;
+        event.type = 6;
+        event.name = name;
+        event.character = host.findText(path);
+        require(event.character != nullptr, std::string(path) + " is in newmenu.swf");
+        fx.onEvent(event);
+        return event.handled;
+    };
+    const auto savedBlocks = [&] {
+        std::unique_ptr<IFileStream> saved(files.openSavedFile(retailPreferencesFilename));
+        require(saved != nullptr, "Gangstar2.preferences was written");
+        SaveBytes bytes(static_cast<size_t>(saved->size()));
+        saved->seek(0);
+        require(saved->read(bytes.data(), bytes.size()) == bytes.size(), "read the written preferences");
+        return bytes;
+    };
+    struct Target final : RetailPreferencesTarget {
+        std::vector<std::string> rows;
+        void setSteeringMode(int32_t mode) override { rows.push_back("steering " + std::to_string(mode)); }
+        void setThrottleMode(int32_t mode) override { rows.push_back("throttle " + std::to_string(mode)); }
+        void loadPack(uint32_t pack) override { rows.push_back("load " + std::to_string(pack)); }
+        void switchPack(uint32_t) override {}
+        void enableAsianFont(bool) override {}
+        void preloadGlyphs(bool) override {}
+        void setScriptFlag4e(bool value) override { rows.push_back(std::string("flag ") + (value ? "1" : "0")); }
+        void setSfxVolume(float volume) override { rows.push_back("sfx " + std::to_string(volume)); }
+        void setMusicVolume(float volume) override { rows.push_back("music " + std::to_string(volume)); }
+        void setOrientation(int32_t) override {}
+        bool has(const std::string& row) const
+        {
+            for (const auto& at : rows)
+                if (at == row) return true;
+            return false;
+        }
+    };
+
+    // GSMainMenu::ctor: MainMenu is the stack's one state; GotFocus 0x2e87f5's SetButtonInfo rows (no save: Continue
+    // disabled) and Widgets::MainMenu::UpdateLocalization's texts.
+    require(host.depth() == 1 && host.currentStateName() == "MainMenu" && host.stateDepth("MainMenu") == 1,
+            "GSMainMenu::ctor pushed MainMenu");
+    require(host.widgetVisible(0) && host.widgetVisible(0x14), "Menus::MainMenu shows widgets 0 and 0x14");
+    auto* mainWidget = fx.widget(0);
+    require(mainWidget->word(0x14) == 0x1025 && mainWidget->byte(0x18) == 0 && mainWidget->word(0x1c) == 0x1022 &&
+                mainWidget->byte(0x20) == 1 && mainWidget->word(0x24) == 0x102e && mainWidget->word(0x2c) == 0x101d,
+            "Menus::MainMenu::GotFocus's SetButtonInfo rows (Continue disabled without a save)");
+    require(mainWidget->listener == fx.getState("MainMenu"), "Menus::MainMenu listens to Widgets::MainMenu");
+    // A disabled button: Widgets::MainMenu::OnEvent plays 0xd7 and notifies nothing.
+    require(release("widgetMainMenu.btnMain0", "btnMain0") && host.depth() == 1 && !menu.hasPendingRequest(),
+            "the disabled Continue release is handled without a load request");
+    require(mainWidget->word(0x34) == 0, "GetPressedButton +0x34 is the released button");
+
+    // Button 2: Menus::MainMenu::Notify pushes OptionVolumes (0x2ea5be).
+    require(release("widgetMainMenu.btnMain2", "btnMain2"), "the btnMain2 release is handled");
+    require(host.depth() == 2 && host.currentStateName() == "OptionVolumes", "btnMain2 pushes OptionVolumes");
+    require(!std::filesystem::exists(saves / retailPreferencesFilename), "no preferences before a change");
+    host.setMusicVolume(0.25f);
+    require(release("widgetVolumes.barSFX.btnMute", "btnMute"), "btnMute is handled");
+    require(menu.soundManager().effectsVolume() == 0.0f, "btnMute set the menu SoundManager's SFX volume");
+    Target volumes;
+    require(retailPreferencesLoadAndApply(savedBlocks(), volumes), "Preferences::LoadAndApply reads the main-menu save");
+    require(volumes.has("steering " + std::to_string(retailHudInitialSteeringMode)) &&
+                volumes.has("throttle " + std::to_string(retailHudInitialThrottleMode)) && volumes.has("flag 1") &&
+                volumes.has("load 0") && volumes.has("sfx " + std::to_string(0.0f)) &&
+                volumes.has("music " + std::to_string(0.25f)),
+            "the main-menu save samples the application CHudManager, ScriptManager +0x4e, pack and SoundManager");
+    app.scriptManagerTutorials().setTutorialsEnabled(false);
+    require(release("widgetVolumes.barSFX.btnMute", "btnMute"), "btnMute again");
+    Target tutorialsOff;
+    require(retailPreferencesLoadAndApply(savedBlocks(), tutorialsOff) && tutorialsOff.has("flag 0"),
+            "ScriptManager +0x4e is the application's word");
+    app.scriptManagerTutorials().setTutorialsEnabled(true);
+
+    // IGMenu btnMenu2: MenuManager::switchTo("OptionLanguage"); Widgets::Language::Show reads the current pack.
+    require(release("widgetIGMenu.groupBoutons.btnMenu2", "btnMenu2"), "the btnMenu2 release is handled");
+    require(host.depth() == 2 && host.currentStateName() == "OptionLanguage", "btnMenu2 switches to OptionLanguage");
+    auto* language = fx.widget(9);
+    require(language->word(0x14) == 0 && app.strings().currentPack() == 0, "Widgets::Language::Show selects pack 0");
+    require(release("widgetLanguage.btnRight", "btnRight") && language->word(0x14) == 1, "btnRight selects pack 1");
+    require(app.strings().currentPack() == 0, "the selection alone keeps the pack");
+    require(release("widgetLanguage.btnOk", "btnOk"), "btnOk is handled");
+    require(app.strings().currentPack() == 1, "btnOk switched the application StringManager to pack 1");
+    Target french;
+    require(retailPreferencesLoadAndApply(savedBlocks(), french) && french.has("load 1"),
+            "Widgets::Language::OnEvent saved pack 1");
+    require(release("widgetLanguage.btnLeft", "btnLeft") && release("widgetLanguage.btnOk", "btnOk") &&
+                app.strings().currentPack() == 0,
+            "btnLeft / btnOk switch back to pack 0");
+    // The IGMenu back button: Menus::Options::Notify / InGameMenu::Notify pop to MainMenu.
+    require(release("widgetIGMenu.btnBack", "btnBack"), "btnBack is handled");
+    require(host.depth() == 1 && host.currentStateName() == "MainMenu" && host.widgetVisible(0),
+            "btnBack returns to MainMenu");
+    // Button 3: the exit Confirm dialog (+0x6a); its btnNo returns, then Update plays 0xdb.
+    require(release("widgetMainMenu.btnMain3", "btnMain3") && host.currentStateName() == "Confirm",
+            "btnMain3 pushes the exit Confirm");
+    require(fx.getState("MainMenu")->byte(0x6a) == 1, "Menus::MainMenu +0x6a marks the exit confirm");
+    require(release("widgetConfirm.btnNo", "btnNo") && host.depth() == 1, "btnNo pops the Confirm");
+    menu.advance(1000.0 / 30);
+    require(fx.getState("MainMenu")->byte(0x6a) == 0 && !menu.takeExitRequest(), "a refused exit requests nothing");
+    std::filesystem::remove(saves / retailPreferencesFilename);
+}
+
 void menuHost(const std::filesystem::path& root)
 {
     // Per process: both configurations (and other worktrees) share the temporary directory.
@@ -230,7 +347,15 @@ void menuHost(const std::filesystem::path& root)
     std::filesystem::remove_all(saves);
     std::filesystem::create_directories(saves);
     ResourceFileSystem files(root, saves);
-    MenuRuntime menu(files, menuExports(files));
+    // OG-398: the application whose StringManager (+0x44) the menu borrows, with its CHudManager (+0x4c, bindHud).
+    TestScreen applicationScreen;
+    RetailApplication app(RetailApplicationOwners{files, applicationScreen, RetailLanguage::english, {480, 320}});
+    const std::unique_ptr<IFileStream> hudFile(files.openResource("huds.bsprite"));
+    require(hudFile != nullptr, "huds.bsprite is in the retail assets");
+    const RetailSprite hudSprite = readRetailSprite(*hudFile);
+    RetailHud hud(hudSprite);
+    app.bindHud(&hud);
+    MenuRuntime menu(files, menuExports(files), app.strings());
     RetailMenuHost& host = menu.menuHost();
 
     // Unbound application owners: explicit throws naming the original callee.
@@ -245,17 +370,8 @@ void menuHost(const std::filesystem::path& root)
     requireThrows("timeStamp (unbound)", [&] { host.timeStamp(); },
                   {"StateMachine::getTimeStamp", hex(original("update getTimeStamp target"))});
 
-    // On a main-menu page the pages stand in for the Menus::MainMenu / Options states, so the MenuFX
-    // state stack endpoints throw there (OG-285a: in game they are MenuFX's, below).
-    requireThrows("depth on a menu page", [&] { host.depth(); }, {"MenuFX +0xe4"});
-    requireThrows("pushState", [&] { host.pushState("Pause"); },
-                  {"MenuFX::PushMenu", hex(original("MenuFX vt+0x24"))});
-    requireThrows("switchState", [&] { host.switchState("Pause"); },
-                  {"MenuFX::SwitchMenu", hex(original("MenuFX vt+0x28"))});
-    requireThrows("popState", [&] { host.popState(); }, {"MenuFX::PopMenu", hex(original("MenuFX vt+0x2c"))});
-    requireThrows("currentStateName", [&] { host.currentStateName(); }, {"MenuFX::GetCurrentState", "0x3ecaa9"});
-    requireThrows("refreshCurrentState", [&] { host.refreshCurrentState(); },
-                  {"MenuState::UpdateLocalization", hex(original("Menus::OptionGameSettings vt+0x30"))});
+    // OG-398: the main menu is the MenuFX stack's: GSMainMenu::ctor pushed MainMenu (mainMenuOwners below).
+    require(host.depth() == 1 && host.currentStateName() == "MainMenu", "the main menu is MenuFX's MainMenu state");
     // MenuManager +0x1a4 / +0x1a8: the 32 widgets of MenuManager::setup 0x2e574d over newmenu.swf
     // (menu_runtime_fx.h); each MenuWidget constructor hid its character.
     require(host.widgetCount() == 32, "MenuManager::setup builds 32 widgets");
@@ -268,7 +384,7 @@ void menuHost(const std::filesystem::path& root)
     require(!host.widgetCharacterVisible(23), "hideWidgetCharacter is vt+0x144(false)");
     require(!host.tutorialCursorPressed(23), "Widgets::Tutorial::IsCursorPressed (+0x20) starts released");
     requireThrows("widgetVisible outside +0x1a8", [&] { host.widgetVisible(32); }, {"MenuManager +0x1a4 / +0x1a8"});
-    // The 23 registered states start at depth 0.
+    // The 22 other registered states start at depth 0.
     require(host.optionSettingsDepth() == 0, "getState(\"OptionGameSettings\")->GetDepth() is 0");
     require(host.stateDepth("Splash") == 0, "getState(\"Splash\")->GetDepth() is 0");
     bool unknownState = false;
@@ -318,7 +434,15 @@ void menuHost(const std::filesystem::path& root)
                   {"TouchScreenBase::getTouchPoint", "NULL"});
     requireThrows("touch outside the slots", [&] { host.touch(8); }, {"outside the eight touch slots"});
 
-    // RenderFX::UpdateCursor: a press and release over New Game is RenderFX's click.
+    // OG-398: the main menu's owners (the menu's SoundManager plays its sounds).
+    app.bindMenu(&menu.menuManager(), &host);
+    app.bindSoundManager(&menu.soundManager());
+    menu.bindPreferences(&app.preferences());
+    mainMenuOwners(menu, app, files, saves);
+    menu.bindPreferences(nullptr);
+
+    // RenderFX::UpdateCursor: a press and release over New Game is RenderFX's click (Menus::MainMenu::Notify button 1
+    // without a save: StateMachine::switchState<GSLoading>, +0x68 0: New Game).
     const auto centre = menu.centreOf("btnMain1");
     require(centre.has_value(), "the main menu shows btnMain1");
     RetailFxCursor cursor{static_cast<float>(centre->first), static_cast<float>(centre->second), 0, 1};
@@ -326,7 +450,35 @@ void menuHost(const std::filesystem::path& root)
     cursor.pressed = 0;
     host.updateCursor(cursor, 0);
     for (int frame = 0; frame < 120 && !menu.hasPendingRequest(); ++frame) menu.advance(1000.0 / 30);
+    // The GSLoading request splits on Menus::MainMenu +0x68 (GameContinue 0x2e738d) when it is taken.
+    auto* mainMenuState = host.menuFXStack().getState("MainMenu");
+    mainMenuState->setByte(0x68, 1);
+    require(!menu.takeNewGameRequest() && menu.hasPendingRequest(), "+0x68 1: the request is not New Game");
+    mainMenuState->setByte(0x68, 0);
+    require(!menu.takeContinueRequest() && menu.hasPendingRequest(), "+0x68 0: the request is not Continue");
     require(menu.takeNewGameRequest(), "updateCursor reaches RenderFX::UpdateCursor (New Game clicked)");
+    require(!menu.takeNewGameRequest() && !menu.takeContinueRequest(), "the take clears the GSLoading request");
+
+    // The back key (ProcessKeyEvent type 1): at the root nothing is posted; above it, the btnBack touch (20, 313)
+    // pops OptionVolumes through RenderFX (the release on the next advance).
+    MenuNavigation back;
+    back.back = true;
+    menu.navigate(back);
+    for (int frame = 0; frame < 30; ++frame) menu.advance(1000.0 / 30);
+    require(host.depth() == 1 && host.currentStateName() == "MainMenu", "the root back key posts nothing");
+    // Nothing posted: no back touch release ends a touch held after the root back key.
+    menu.navigate(back);
+    menu.pointer(centre->first, centre->second, true);
+    for (int frame = 0; frame < 30; ++frame) menu.advance(1000.0 / 30);
+    require(!menu.hasPendingRequest(), "the root back key leaves no release for the next advance");
+    menu.pointer(centre->first, centre->second, false);
+    for (int frame = 0; frame < 120 && !menu.hasPendingRequest(); ++frame) menu.advance(1000.0 / 30);
+    require(menu.takeNewGameRequest(), "the held New Game touch clicks on its own release");
+    menu.menuManager().push("OptionVolumes", true);
+    require(host.depth() == 2, "OptionVolumes over MainMenu");
+    menu.navigate(back);
+    for (int frame = 0; frame < 60 && host.depth() == 2; ++frame) menu.advance(1000.0 / 30);
+    require(host.depth() == 1 && host.currentStateName() == "MainMenu", "the back key's btnBack touch pops OptionVolumes");
 
     // SoundManager::playEx through the menu's RetailAudio. The WaveOut backend opens an output device;
     // a machine without one fails that open (windows_audio.h checkWaveOutput), which is still
@@ -363,10 +515,10 @@ void menuHost(const std::filesystem::path& root)
     require(manager.setText(2, static_cast<const char*>(nullptr), nullptr) && !host.textVisible(dialog),
             "setText(NULL) hides the dialog");
 
-    // MenuManager over the host: in game the stack is MenuFX's and starts empty, so update reaches the
+    // MenuManager over the host: GSMainMenu::dtor's popAll(true) leaves the stack empty, so update reaches the
     // widgets.
     menu.enterGame();
-    require(host.depth() == 0, "depth in game is 0");
+    require(host.depth() == 0 && !host.widgetVisible(0), "GSMainMenu::dtor popAll(true) leaves depth 0");
     manager.update();
     manager.pop(false);  // depth 0: no state to pop, no sound
     // Menus::Splash overrides nothing: MenuFX::PushMenu / PopMenu run end to end.
@@ -436,6 +588,9 @@ void menuHost(const std::filesystem::path& root)
         }
     }
     if (audio) optionVolumes(menu, files, saves);
+    app.bindSoundManager(nullptr);
+    app.bindMenu(nullptr, nullptr);
+    app.bindHud(nullptr);
     std::filesystem::remove_all(saves);
 }
 } // namespace

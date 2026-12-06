@@ -154,39 +154,71 @@ centre.
   moves without a press are not touches and are ignored.
 - **Keys.** `navigate` maps the Windows keys and pad to `RenderFX::UpdateInput` (1 up, 2 down,
   4 left, 8 right, 0x10 accept). A key with no focus takes `MenuFX::SetFocusDefault` 0x3ef4b9 (the
-  first `FindCharacters(context, "btn", 3)`), as the touch original never needs.
+  first `FindCharacters(context, "btn", 3)`), as the touch original never needs. OG-398: every MenuFX
+  state's context is the "dummy" character MenuManager::setup registers it with, so the keys find no
+  button on the original screens; the menus are touch-driven, as on Android. Known limitation
+  (README.md, STATUS.md): Windows keyboard / pad focus navigation of the main menu, which the
+  pre-OG-398 stand-in pages gave, is gone. The original has no such path to map it to: no caller
+  reaches RenderFX::UpdateInput 0x3efced or MenuFX::SetFocusDefault 0x3ef4b9, and
+  Application::appKeyPressed / appKeyReleased only post ProcessKeyEvent touches (type 1 btnBack
+  (20, 313), type 2 (33, 313), type 3 (66, 240)) or type 4's pause.
+- **Back key (OG-398).** Application::appKeyReleased's back key is ProcessKeyEvent type 1: above
+  the root state (MenuManager::getDepth > 1) it posts a touch at btnBack (20, 313), which `navigate`
+  presses and the next `advance` releases. At the root (Menus::MainMenu) ProcessKeyEvent type 4
+  runs Menus::MainMenu::SetPause 0x2e7395, whose Update calls nativeNotifyPause 0x2d1835 (the Android
+  activity goes to the background). Windows has no such activity, so the root back key is not posted;
+  `RetailMenuHost::notifyPause` keeps its throw.
 - **Update.** `advance` is `RenderFX::Update`: the movie advances, then a click whose "released"
   (touch) or "clicked" (key; retail has no such label) animation has stopped is sent as event 2.
 - **Setup.** The controllers are enabled (MenuFX::MenuFX), the input behaviour is 4 (MenuManager::setup
   0x2e58e5, hit-test the root movie), every text slot is reset with `setText(slot, -1)` and
-  `dialogArrow` is hidden (MenuManager::setup 0x2e5dcd, hideDialogArrow 0x2e41a9). Each page sets
-  the RenderFX context to its widget (MenuFX::SetMenu / PopMenu) and resets the focus. Buttons are
+  `dialogArrow` is hidden (MenuManager::setup 0x2e5dcd, hideDialogArrow 0x2e41a9). Buttons are
   enabled and disabled with `RenderFX::SetEnabled` (the "activated"/"focus_out"/"disabled"
   animations and the +0x2a4 byte).
-- **Listener.** `CanHandleEvent` is true (MenuFX::State::CanHandleEvent 0x2e7341; no retail state
-  overrides it). `OnEvent` gives the click events to the port's pages (main, options, sound,
-  language, confirm exit), which stand in for the MenuFX states and `Widgets::*::OnEvent` handlers.
-  Unhandled events reach the AS callbacks through `InvokeASCallback` 0x3eefad (the member function
-  called with no arguments in the sprite's environment, or its parent sprite's).
-- **In game.** The runtime moves into `CityRender::menu`; `enterGame` hides every widget except
-  Texts and clears the context. The slot-2, slot-9 and slot-11 requests reach
-  `RetailMenuManager::setText` (HUD.md).
-- **Labels (OG-146).** `applyLanguage` runs `StringManager::loadPack` and `switchPack`, then takes
-  every page label through `getString(0x1000 | index)` (menu sheet). No label table is read
-  separately. The labels are StringManager output, so French labels hold `&nbsp;` and Japanese
-  labels hold byte 17. The port therefore sets them with html = true, like MenuManager's texts.
-  The original `Widgets::*::UpdateLocalization` that sets them is not ported, so its html flag is
-  not known. The page labels and Texts fields name the SWF's "Arial" font. The glyph provider
-  draws them with the retail GROBOLDpro face (HUD.md, "Device font"), not the Windows Arial.
+- **Main menu (OG-398).** The constructor ends with GSMainMenu::ctor 0x2e2ff5's
+  `MenuManager::push("MainMenu", true)`; the main menu, OptionVolumes, OptionLanguage and the Confirm
+  dialog are the MenuFX states and widgets of menu_runtime_fx (Menus::MainMenu GotFocus 0x2e87f5 /
+  LostFocus 0x2e9285 / Update 0x2ea699 / Notify 0x2ea479, Menus::Map::Notify 0x2e78ad,
+  Menus::OptionLanguage::GotFocus 0x2e8c15, Widgets::MainMenu OnEvent 0x2ef9fd / UpdateLocalization
+  0x2ed389, Widgets::Language Show 0x2ed6a1 / OnEvent 0x2efc31 / UpdateLocalization 0x2ed615,
+  MenuManager::updateLocalization 0x2e56b1). The host endpoints they reach:
+  - `saveGameExists` (FileStream::Exist of SaveGame::GetDefaultFilename): the Windows checkpoint
+    (OpenGangstar.sav), which the port's Continue resumes (SAVES.md).
+  - `switchToLoading` (StateMachine::switchState<GSLoading> 0x2e7479) and `quitApplication`
+    (Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5): requests vulkan.cpp's loop takes
+    (`takeContinueRequest` / `takeNewGameRequest`, split by Menus::MainMenu +0x68 GameContinue, and
+    `takeExitRequest`).
+  - `currentPack` / `loadPack` / `switchPack`: the application's StringManager (Application +0x44),
+    which the runtime borrows. vulkan.cpp reads the game's language from its current pack.
+  - `sampleAndSavePreferences`: the application's Preferences (RetailApplication::preferences), the
+    only Gangstar2.preferences writer. Its CHudManager is the application's RetailHud, its
+    ScriptManager +0x4e the application's word and its SoundManager the menu's (SAVES.md).
+  - `notifyPause` (nativeNotifyPause 0x2d1835), `openBrowser` (nativeOpenBrowser 0x2d1869, btnMore)
+    and `missionState` keep their throws: Android JNI calls, and a ScriptManager the main menu does not
+    have.
+  Unported paths throw at their original: Menus::InfoAchievements (btnInfo), OptionControls,
+  OptionGameSettings, and the Japanese pack (Widgets::Language's preloadGlyphs(true) reaches
+  RenderFX::ClearFonts 0x3eee95). GSMainMenu::update 0x2e2fa9's MenuManager::enableAnims is not
+  ported (no anim gate exists in the port's MenuManager).
+- **Listener.** `OnEvent` / `CanHandleEvent` are MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275
+  (the state handler of the event character) on the main menu and in game. Unhandled events reach
+  the AS callbacks through `InvokeASCallback` 0x3eefad (the member function called with no
+  arguments in the sprite's environment, or its parent sprite's).
+- **In game.** The runtime moves into `CityRender::menu` (or stays the ApplicationWorld's);
+  `enterGame` is GSMainMenu::dtor 0x2e2fc9's `popAll(true)`. The slot-2, slot-9 and slot-11 requests
+  reach `RetailMenuManager::setText` (HUD.md).
+- **Labels.** Each widget's UpdateLocalization sets its texts through `RenderFX::SetText` with
+  StringManager strings (html as the original passes it). The Texts fields name the SWF's "Arial"
+  font. The glyph provider draws them with the retail GROBOLDpro face (HUD.md, "Device font"), not
+  the Windows Arial.
 
-The opening smoke test drives the menu with these inputs: keys to Options, Sound (with the volume
-keys on a focused mute button), back, Language, touches on the language arrow and OK, and keys to
-New Game. Each click prints `Clicked menu button <name>.` where the old runtime printed
-`Released menu button <name>.` for the AS onRelease.
+The opening smoke test drives the original main menu with touches: btnMain2 (OptionVolumes), the
+SFX btnMute (Widgets::Volumes::OnEvent's save into the smoke's fresh save directory), IGMenu
+btnMenu2 (OptionLanguage), btnRight / btnOk and btnLeft / btnOk (the pack switch and back), the back
+key (the btnBack touch) and btnMain1 (New Game).
 
-Still the port's own (the MenuFX states and widgets are not ported): the page switching, the volume
-sliders (drag on a bar, left and right on a focused mute button), the button labels kept on each
-button's text field while its timeline plays, and the back key.
+OG-398 retired the port's main-menu pages (main, options, sound, language, confirm exit), the volume
+sliders and the language stand-in, with their own preferences writer.
 
 **Shop.** `retailShopTrigger` / `retailShopUpdate` are not wired. Their player inputs are now
 identified: PlayerTest +0xf0 is the Character flags (`RetailPlayer::flags240`, bit 0x400

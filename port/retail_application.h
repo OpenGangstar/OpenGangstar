@@ -19,10 +19,14 @@
 //             0x2d5680  +0x44 StringManager             strings(): StringManager() 0x34b745, loadPack(+0x54)
 //                                                       0x34bb9d, switchPack(+0x54) 0x34b315,
 //                                                       loadStyles("./TextStyles.gmap") 0x34bd51
-//             0x2d56a8  +0x4c CHudManager               not built here (vulkan.cpp CityRender::hud)
-//             0x2d56b4  ScriptManager::getInstance()->setup() 0x33ea89: not built here; the world session's
-//                                                       RetailSessionHost holds the ScriptManager and its
-//                                                       setup objects (bindScriptManager below)
+//             0x2d56a8  +0x4c CHudManager               OG-398: vulkan.cpp's application RetailHud over
+//                                                       ./huds.bsprite (built after this class, before the
+//                                                       menu), bound with bindHud; Preferences reads it
+//                                                       through hudModes() (RetailApplicationHud)
+//             0x2d56b4  ScriptManager::getInstance()->setup() 0x33ea89: the ScriptManager is the world
+//                                                       session's RetailSessionHost with its setup objects
+//                                                       (bindScriptManager below); OG-398: its +0x4e byte
+//                                                       (ctor 0x33cfc6) is scriptManagerTutorials()
 //             0x2d56c0  RegisterForUpdate / RegisterForDrawingInScene: the owners above
 //             0x2d56ea  srand48, +0x58 = 60, AchievementManager load / init: vulkan.cpp's own owners
 //             0x2d5708  MenuManager::getInstance()->setup(+0x54 == 5) 0x2e574d: menu_runtime's
@@ -59,12 +63,16 @@ class FileSystemBase;
 class RetailApplicationStates; // retail_state_machine.h
 class RetailAudio;         // retail_audio.h
 class RetailCameraManager; // retail_camera.h
+class RetailHud;           // retail_hud.h
 class RetailMenuHost;
 class RetailMenuManager;
 class RetailWorldHud; // world_host_hud.h
+class RetailHudModes; // world_host_hud.h
 class RetailVideoDriver2D; // retail_video_rect.h
 class RetailWorldPreferences; // world_host_save.h
 class RetailWorldScriptManagerInstance;
+class RetailScriptManagerTutorials;     // world_host_script_manager.h
+class RetailScriptManagerTutorialsWord; // world_host_script_manager.h
 class TouchScreenBase;
 struct RetailVideoDriverState; // world_host_boundary.h
 
@@ -170,6 +178,9 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     // they throw std::logic_error naming the callee.
     RetailWorldHud &boundHud(const char *callee) { return hud(callee); }
     RetailAudio &boundAudio(const char *callee) { return audio(callee); }
+    // OG-398: whether bindWorldOwners bound them (the application's Preferences owner falls back to the
+    // application-lifetime CHudManager / the menu's SoundManager without a world).
+    bool worldOwnersBound() const { return hudManager != nullptr; }
 
   private:
     RetailApplicationWorldRows &rows(const char *callee, const char *owner);
@@ -227,11 +238,23 @@ class RetailApplication {
     // its K29 / K31 hosts); nullptr unbinds. Unbound, ScriptManager::pause / resume throw.
     void bindScriptManager(RetailWorldScriptManagerInstance *instance) { scriptManager = instance; }
     RetailWorldScriptManagerInstance &scriptManagerInstance(const char *callee);
+    // OG-398: ScriptManager +0x4e (ctor 0x33cfc6: 1), application lifetime (ScriptManager::getInstance 0x33d361 is a
+    // function-local static first built by Application::Init 0x2d56b4). A world session's K29 host forwards to it
+    // (RetailWorldSessionOwners::scriptManagerTutorials).
+    RetailScriptManagerTutorials &scriptManagerTutorials();
+    // OG-398: Application +0x4c CHudManager (Application::Init 0x2d56a8): vulkan.cpp's application RetailHud; nullptr
+    // unbinds. Unbound, hudModes() throws.
+    void bindHud(RetailHud *hud) { hudObject = hud; }
+    RetailHud &hud(const char *callee);
+    // OG-398: SoundManager::getInstance without a world: the menu runtime's SoundManager (MenuRuntime::soundManager,
+    // bound by vulkan.cpp with the menu); nullptr unbinds.
+    void bindSoundManager(RetailAudio *soundManager) { menuSoundManager = soundManager; }
     // OG-395: the application's one Preferences source / target (Preferences::SampleAndSave 0x3438e5 / LoadAndApply
-    // 0x343a39, world_host_save.h) over its own owners, each resolved per call: strings() (+0x44), the GS* menus'
-    // bound SoundManager and CHudManager (RetailApplicationGSMenus::bindWorldOwners), menuManager (bindMenu), the
-    // bound ScriptManager's K29 +0x4e byte (bindScriptManager) and orientation(). An unbound owner throws naming the
-    // read. MenuRuntime::bindPreferences hands it to Widgets::Volumes::OnEvent's save tail.
+    // 0x343a39, world_host_save.h) over its own owners, each resolved per call: strings() (+0x44); the SoundManager
+    // and CHudManager the GS* menus bind with a world (RetailApplicationGSMenus::bindWorldOwners), else (OG-398)
+    // bindSoundManager's and bindHud's (RetailApplicationHud); menuManager (bindMenu); scriptManagerTutorials()
+    // (+0x4e) and orientation(). An unbound owner throws naming the read. MenuRuntime::bindPreferences hands it to
+    // Widgets::Volumes::OnEvent's and Widgets::Language::OnEvent's save tails.
     RetailWorldPreferences &preferences() { return *preferencesObject; }
 
   private:
@@ -250,5 +273,9 @@ class RetailApplication {
     RetailMenuManager *menuManagerObject = nullptr;
     RetailMenuHost *menuHostObject = nullptr;
     RetailWorldScriptManagerInstance *scriptManager = nullptr;
+    std::unique_ptr<RetailScriptManagerTutorialsWord> tutorialsWord; // OG-398: ScriptManager +0x4e
+    RetailHud *hudObject = nullptr;           // OG-398: CHudManager (bindHud)
+    RetailAudio *menuSoundManager = nullptr;  // OG-398: the menu's SoundManager (bindSoundManager)
+    std::unique_ptr<RetailHudModes> hudModesObject; // OG-398: RetailApplicationHud over hud()
     std::unique_ptr<RetailWorldPreferences> preferencesObject; // OG-395: over the members above
 };

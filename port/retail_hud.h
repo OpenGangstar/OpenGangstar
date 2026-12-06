@@ -696,6 +696,10 @@ public:
     // OG-328: the four control components (RetailHudControls). CHudManager::CHudManager builds them before any
     // IHud show, so binding while an IHud is visible throws std::logic_error; nullptr unbinds.
     void bindControls(RetailHudControls* value);
+    // OG-398: the control components' owner (vulkan.cpp ApplicationWorld) ends before this application-lifetime
+    // CHudManager: the binding is dropped whatever IHud is visible; the slots then read no control element
+    // (controlElement nullptr), as before bindControls.
+    void releaseControls() { controls = nullptr; }
     // The HudElement of a CHudManager component slot this HUD owns (nullptr: AnalogStick, Wheel,
     // SlideControl unless bound (bindControls), Reward and the Messages, whose HudElement part is not here).
     RetailHudElement* component(uint16_t slot) { return element(slot); }

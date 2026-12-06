@@ -62,6 +62,18 @@
 // Widgets::IGMenu::Show 0x2ed005 / Disable 0x2ef065 / OnEvent 0x2edd6d / UpdateLocalization 0x2edc7d and
 // Widgets::Volumes::Show 0x2f01c5 / Hide 0x2ecd99 / UpdateLocalization 0x2ef415. The Volumes save tail reaches
 // RetailMenuHost::sampleAndSavePreferences, which MenuRuntime routes to the application's preferences source.
+//
+// OG-398: the main menu. GSMainMenu::ctor 0x2e2ff5 pushes "MainMenu" (MenuRuntime's constructor): Menus::MainMenu
+// GotFocus 0x2e87f5 (widget 0 SetListener; Widgets::MainMenu::SetButtonInfo 0x2ec181 rows 0x1025 / 0x1022 / 0x102e /
+// 0x101d, Continue enabled by RetailMenuHost::saveGameExists), LostFocus 0x2e9285, Update 0x2ea699 (+0x69 the new-game
+// confirm, +0x6a the exit confirm, +0x6b pause) and Notify 0x2ea479 (buttons 0..3: GSLoading with +0x68 GameContinue,
+// the overwrite Confirm or GSLoading, push "OptionVolumes" 0x2ea5c0, the exit Confirm; messages 2 / 3 / 4: sound,
+// "InfoAchievements", nativeOpenBrowser); Menus::Map::Notify 0x2e78ad (IGMenu button 0..3: "ServiceMissions",
+// "OptionVolumes" 0x2e794e, "InfoAchievements", the quit Confirm by Mission::getState); Menus::OptionLanguage::GotFocus
+// 0x2e8c15. The widgets run Widgets::MainMenu::OnEvent 0x2ef9fd / UpdateLocalization 0x2ed389 and Widgets::Language
+// Show 0x2ed6a1 / OnEvent 0x2efc31 (loadPack / switchPack, MenuManager::enableAsianFont 0x2e3f61, preloadGlyphs on a
+// change, MenuManager::updateLocalization 0x2e56b1 = retailMenuUpdateLocalization, the preferences save) /
+// UpdateLocalization 0x2ed615. Their application callees are RetailMenuHost's OG-398 endpoints (retail_menu.h).
 
 #include "retail_menu.h"
 
@@ -120,6 +132,8 @@ public:
     void igMenuSetActiveButton(int32_t button, bool force);              // Widgets::IGMenu::SetActiveButton 0x2ecc4d
     void igMenuGoToFrame(const char* label);                             // Widgets::IGMenu::GoToFrame 0x2ecb9d
     void blackBoxSetState(int32_t state);                                // Widgets::BlackBox::SetState 0x2ecd0d
+    // OG-398: Widgets::MainMenu::SetButtonInfo 0x2ec181 (Menus::MainMenu::GotFocus 0x2e87f5).
+    void mainMenuSetButtonInfo(int32_t button, int32_t id, bool enabled, bool show);
 
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
@@ -169,6 +183,12 @@ private:
     void volumesShow();
     void volumesHide(bool animate);
     void volumesUpdateLocalization();
+    // OG-398: Widgets::MainMenu::OnEvent 0x2ef9fd / UpdateLocalization 0x2ed389; Widgets::Language::OnEvent 0x2efc31 /
+    // UpdateLocalization 0x2ed615 (Show 0x2ed6a1 is in show()).
+    void mainMenuOnEvent(RetailFxEvent& event);
+    void mainMenuUpdateLocalization();
+    void languageOnEvent(RetailFxEvent& event);
+    void languageUpdateLocalization();
     // MenuManager::setMenuFXText(const char*, ...) 0x2e462c / RenderFX::SetText(const char*, ...) 0x3eec4c on a path.
     // `id` names the StringManager::getString 0x34bb5d id in the NULL-text stop.
     void setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site);
@@ -241,6 +261,13 @@ private:
     int32_t inGameMenuNotify(const RetailMenuWidget* source, int32_t message);    // 0x2e7815
     int32_t optionsNotify(const RetailMenuWidget* source, int32_t message);       // 0x2eab95
     int32_t optionVolumesNotify(const RetailMenuWidget* source, int32_t message); // 0x2eb085
+    // OG-398: Menus::MainMenu::GotFocus 0x2e87f5 / Notify 0x2ea479 / Update 0x2ea699, Menus::Map::Notify 0x2e78ad,
+    // Menus::OptionLanguage::GotFocus 0x2e8c15.
+    void mainMenuGotFocus();
+    int32_t mainMenuNotify(const RetailMenuWidget* source, int32_t message);
+    void mainMenuUpdate();
+    int32_t mapNotify(const RetailMenuWidget* source, int32_t message);
+    void optionLanguageGotFocus();
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };
@@ -307,6 +334,8 @@ void retailMenuArrowsSetPageCount(RetailMenuFX& menu, RetailMenuWidget& arrows, 
 bool retailMenuTutorialCursorPressed(const RetailMenuWidget& tutorial);
 // MenuManager::preloadGlyphs 0x2e5e4d.
 void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all);
+// OG-398: MenuManager::updateLocalization 0x2e56b1 (Widgets::Language::OnEvent's "btnOk").
+void retailMenuUpdateLocalization(RetailMenuFX& menu);
 // OG-388: MenuManager::clearFocus 0x2e44ed: MenuManager +0xc5 (RetailMenuManager::clearingFocus) set around
 // MyMenuFX::ClearFocus 0x2e44dd (RenderFX::SetFocus(NULL, 0) 0x3ef201).
 void retailMenuClearFocus(RetailMenuFX& menu);

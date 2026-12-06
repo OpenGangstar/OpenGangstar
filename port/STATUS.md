@@ -194,10 +194,15 @@ mission playthroughs for discovery or verification.
   cutscene skip, and radio stepping
   while the game window has focus. The current Win32 path also supports
   mouse, keyboard movement and vehicle interaction, and touch emulation.
-  Windows keyboard and controller menu navigation use retail SWF focus and
-  release events. Sound sliders accept ten-point adjustments and reuse
-  the retail preview and Windows preferences writer. The smoke test
-  opens Options and Sound, adjusts volume in memory, and starts New Game.
+  OG-398: the main menu, OptionVolumes, OptionLanguage and Confirm are the
+  original MenuFX states, driven by mouse touches. Known limitation: the
+  arrow keys, Enter and the D-pad select nothing there (the states' RenderFX
+  context is the original "dummy" character and the original never calls
+  RenderFX::UpdateInput); Esc / pad B is the Android back key (the btnBack
+  touch above the root, nothing at the root). The Japanese language pack
+  stops at RenderFX::ClearFonts 0x3eee95 (not ported) when it is selected.
+  The smoke test touches Options, mutes and saves the effects volume,
+  switches the language and back, uses the back key and starts New Game.
 - [ ] Port the AI, spawn systems, state transitions, and pedestrian and vehicle
   behavior. Only the portable state-machine base currently builds.
 - [ ] Port the script interpreter and mission systems. The native reader

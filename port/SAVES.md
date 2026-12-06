@@ -101,10 +101,23 @@ returns the value of the first one whose ID is 6. A short read zero-fills its
 ID and value, so a trailing `06 00` returns 0. It returns -1 for an empty
 file or when none of the eight reads has ID 6.
 
-The older Windows helpers `readRetailAudioPreferences`,
-`readRetailLanguagePreference`, `saveRetailAudioPreferences` and
-`saveRetailLanguagePreference` are unchanged. They update blocks 2, 4 and 5 in
-place, with clamping and rounding of their own, for the menus.
+The Windows readers `readRetailAudioPreferences` (blocks 4 / 5, for the bus
+volumes the menu's and the worlds' SoundManagers start with) and
+`readRetailLanguagePreference` (block 2, read by main.cpp before
+Application::Init) remain. OG-398 retired the writers `saveRetailAudioPreferences`
+and `saveRetailLanguagePreference` (they rounded with `lround(clamp)` where the
+original truncates with `__aeabi_f2iz`): `sampleAndSaveRetailPreferences` over
+the application's `RetailWorldPreferences` is the only writer, reached from
+Widgets::Volumes::OnEvent and Widgets::Language::OnEvent.
+
+**Open failure (OG-398).** Preferences::SampleAndSave 0x3438e5 opens
+`FileStream(filename, write)` 0x3438fa and, when `IsValid` is false, returns
+without sampling or writing: the menu carries on and the previous file stays.
+`sampleAndSaveRetailPreferences` publishes through
+`ResourceFileSystem::replaceSaveFile`, which throws when the save directory
+cannot take the file. The difference is kept: the throw names the failure, and
+a silent skip would hide a lost preferences write; the previous file stays in
+place either way.
 
 ## API
 

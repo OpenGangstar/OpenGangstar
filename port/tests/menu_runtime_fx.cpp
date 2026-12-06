@@ -288,9 +288,24 @@ public:
         if (!onRefresh) unexpected("refreshCurrentState");
         onRefresh();
     }
-    RetailFxRef findText(const char*) override { unexpected("findText"); }
-    bool textVisible(RetailFxRef) override { unexpected("textVisible"); }
-    void setTextVisible(RetailFxRef, bool) override { unexpected("setTextVisible"); }
+    RetailFxRef findText(const char* path) override
+    {
+        if (!finder) unexpected("findText");
+        return finder(path);
+    }
+    bool textVisible(RetailFxRef field) override
+    {
+        if (!finder) unexpected("textVisible");
+        return shownTexts[field];
+    }
+    void setTextVisible(RetailFxRef field, bool visible) override
+    {
+        if (!finder) unexpected("setTextVisible");
+        shownTexts[field] = visible;
+    }
+    // OG-398: MenuManager's Texts fields (MenuManager::updateLocalization's setText calls); empty: unexpected.
+    std::function<RetailFxRef(const char*)> finder;
+    std::map<RetailFxRef, bool> shownTexts;
     void setMenuText(RetailFxRef field, const char* text, bool html) override
     {
         if (!onText) unexpected("setMenuText");
@@ -301,7 +316,11 @@ public:
         if (!heightOf) unexpected("textHeight");
         return heightOf(field);
     }
-    std::optional<int32_t> textY(RetailFxRef) override { unexpected("textY"); }
+    std::optional<int32_t> textY(RetailFxRef) override
+    {
+        if (!finder) unexpected("textY");
+        return std::nullopt;
+    }
     void setTextY(RetailFxRef, double) override { unexpected("setTextY"); }
     int32_t screenHeight() override { unexpected("screenHeight"); }
     const char* string(int32_t id) override
@@ -353,6 +372,18 @@ public:
     }
     std::function<void(const char*)> onPush, onSwitch;
     std::function<void()> onRefresh;
+    // OG-398: the application callees of Menus::MainMenu / Map::Notify / Widgets::Language, recorded into `volumes`.
+    bool saveExists = false;
+    int32_t pack = 0, mission = 0;
+    bool saveGameExists() override { return sound("saveGameExists"), saveExists; }
+    void switchToLoading() override { sound("switchToLoading"); }
+    void quitApplication() override { sound("quit"); }
+    void notifyPause() override { sound("notifyPause"); }
+    void openBrowser(const char* url) override { sound(std::string("browser ") + url); }
+    int32_t missionState() override { return sound("missionState"), mission; }
+    int32_t currentPack() override { return sound("currentPack"), pack; }
+    void loadPack(int32_t value) override { sound("loadPack " + std::to_string(value)); }
+    void switchPack(int32_t value) override { sound("switchPack " + std::to_string(value)), pack = value; }
 
     // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
     std::function<void(int32_t)> onSound;
@@ -457,6 +488,12 @@ const std::set<uint32_t> portedStateOverrides{
     0x2eb085, // Menus::OptionVolumes::Notify (OG-395)
     0x2e9309, // Menus::InGameMenu::LostFocus (OG-395; OptionControls / OptionLanguage / InfoAbout / InfoStatistics)
     0x2eab95, // Menus::Options::Notify (OG-395; OptionControls / OptionLanguage)
+    0x2e87f5, // Menus::MainMenu::GotFocus (OG-398)
+    0x2e9285, // Menus::MainMenu::LostFocus (OG-398)
+    0x2ea699, // Menus::MainMenu::Update (OG-398)
+    0x2ea479, // Menus::MainMenu::Notify (OG-398)
+    0x2e78ad, // Menus::Map::Notify (OG-398)
+    0x2e8c15, // Menus::OptionLanguage::GotFocus (OG-398)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -479,6 +516,11 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2f01c5, // Widgets::Volumes::Show (OG-395)
     0x2ecd99, // Widgets::Volumes::Hide (OG-395)
     0x2ef415, // Widgets::Volumes::UpdateLocalization (OG-395)
+    0x2ef9fd, // Widgets::MainMenu::OnEvent (OG-398)
+    0x2ed389, // Widgets::MainMenu::UpdateLocalization (OG-398)
+    0x2ed6a1, // Widgets::Language::Show (OG-398)
+    0x2efc31, // Widgets::Language::OnEvent (OG-398)
+    0x2ed615, // Widgets::Language::UpdateLocalization (OG-398)
 };
 
 void staticRows()
@@ -1810,6 +1852,212 @@ void optionVolumesRows()
     }
 }
 
+// ---------------------------------------------------------------- OG-398: the main menu, Map::Notify, OptionLanguage
+void mainMenuRows()
+{
+    const auto confirmMessage = [](OptionRig& o) { return o.rig.menu.widget(0x15)->word(0x14); };
+    const auto mainRig = [](OptionRig& o, bool exists) {
+        for (int i = 0; i < 4; ++i)
+            o.name("widgetMainMenu.btnMain" + std::to_string(i), "btnMain" + std::to_string(i));
+        for (const char* other : {"btnTwitter", "btnInfo", "btnMore"})
+            o.name(std::string("widgetMainMenu.") + other, other);
+        o.rig.menuHost.saveExists = exists;
+        o.rig.manager.push("MainMenu", true);
+    };
+    // GSMainMenu::ctor's push("MainMenu", true): Menus::MainMenu::GotFocus 0x2e87f5's SetListener, FileStream::Exist
+    // and the four SetButtonInfo rows; Widgets::MainMenu::UpdateLocalization 0x2ed389's texts (refresh).
+    for (const bool exists : {false, true}) {
+        OptionRig o;
+        mainRig(o, exists);
+        auto& mainWidget = *o.rig.menu.widget(0);
+        auto& state = *o.rig.menu.getState("MainMenu");
+        require(o.rig.menu.getCurrentState() == &state && mainWidget.listener == &state,
+                "Menus::MainMenu::GotFocus: widget 0 SetListener(this)");
+        require(std::count(o.calls.begin(), o.calls.end(), "saveGameExists") == 1,
+                "Menus::MainMenu::GotFocus reads FileStream::Exist once");
+        require(mainWidget.word(0x14) == 0x1025 && mainWidget.byte(0x18) == (exists ? 1 : 0) &&
+                    mainWidget.word(0x1c) == 0x1022 && mainWidget.byte(0x20) == 1 && mainWidget.word(0x24) == 0x102e &&
+                    mainWidget.byte(0x28) == 1 && mainWidget.word(0x2c) == 0x101d && mainWidget.byte(0x30) == 1,
+                "Menus::MainMenu::GotFocus's SetButtonInfo rows (Continue enabled by the save)");
+        require(o.texts["widgetMainMenu.btnMain0.text"] == "S0x1025" && o.texts["widgetMainMenu.btnMain3.text"] == "S0x101d" &&
+                    o.texts["widgetMainMenu.btnMore.text"] == "S0x1010" &&
+                    o.texts["widgetMainMenu.btnTwitter.text"] == "plain:S0x1080",
+                "Widgets::MainMenu::UpdateLocalization: html button texts, btnMore 0x1010 html, btnTwitter 0x1080 plain");
+        // Button 0 (Continue): enabled, sound 0xd6, +0x68 = 1, switchState<GSLoading>; disabled, 0xd7 only.
+        o.send("widgetMainMenu.btnMain0", 6);
+        require(mainWidget.word(0x34) == 0, "Widgets::MainMenu +0x34 is the released button");
+        if (exists)
+            require(o.calls == std::vector<std::string>{"sound 0xd6", "switchToLoading"} && state.byte(0x68) == 1,
+                    "Continue: sound 0xd6, +0x68 = 1, GSLoading");
+        else
+            require(o.calls == std::vector<std::string>{"sound 0xd7"} && state.byte(0x68) == 0,
+                    "a disabled Continue plays 0xd7 and notifies nothing");
+        state.setByte(0x68, 0);
+        // Button 1 (New Game): with a save the overwrite Confirm (0x1023, +0x69); without, sound 0xd6 and GSLoading.
+        o.send("widgetMainMenu.btnMain1", 6);
+        if (exists) {
+            require(o.calls == std::vector<std::string>{"saveGameExists", "sound 0xde"} && state.byte(0x69) == 1 &&
+                        o.rig.menu.getCurrentState()->name == "Confirm" && confirmMessage(o) == 0x1023,
+                    "New Game over a save: +0x69 = 1, Confirm 0x1023 pushed");
+            // Menus::MainMenu::Update: refused -> sound 0xdb; confirmed -> +0x68 = 0, sound 0xd6, GSLoading.
+            o.rig.manager.pop(true);
+            o.calls.clear();
+            state.update();
+            require(o.calls == std::vector<std::string>{"sound 0xdb"} && state.byte(0x69) == 0,
+                    "a refused overwrite plays 0xdb");
+            o.send("widgetMainMenu.btnMain1", 6);
+            o.rig.menu.getState("Confirm")->setByte(0x6c, 1);
+            o.rig.manager.pop(true);
+            state.setByte(0x68, 1);
+            o.calls.clear();
+            state.update();
+            require(o.calls == std::vector<std::string>{"sound 0xd6", "switchToLoading"} && state.byte(0x68) == 0 &&
+                        state.byte(0x69) == 0,
+                    "a confirmed overwrite: +0x68 = 0, sound 0xd6, GSLoading");
+            o.rig.menu.getState("Confirm")->setByte(0x6c, 0);
+        } else {
+            require(o.calls == std::vector<std::string>{"saveGameExists", "sound 0xd6", "switchToLoading"} &&
+                        state.byte(0x69) == 0 && state.byte(0x68) == 0,
+                    "New Game without a save: sound 0xd6, GSLoading (+0x68 0)");
+        }
+        // Button 3 (Exit): +0x6a = 1, Confirm 0x101e pushed, then sound 0xd6; Update: refused 0xdb, confirmed quit.
+        o.send("widgetMainMenu.btnMain3", 6);
+        require(o.calls == std::vector<std::string>{"sound 0xde", "sound 0xd6"} && state.byte(0x6a) == 1 &&
+                    confirmMessage(o) == 0x101e && o.rig.menu.getCurrentState()->name == "Confirm",
+                "Exit: +0x6a = 1, Confirm 0x101e pushed, then sound 0xd6");
+        o.rig.manager.pop(true);
+        o.calls.clear();
+        state.update();
+        require(o.calls == std::vector<std::string>{"sound 0xdb"} && state.byte(0x6a) == 0, "a refused exit plays 0xdb");
+        o.send("widgetMainMenu.btnMain3", 6);
+        o.rig.menu.getState("Confirm")->setByte(0x6c, 1);
+        o.rig.manager.pop(true);
+        o.calls.clear();
+        state.update();
+        require(o.calls == std::vector<std::string>{"sound 0xd6", "quit"}, "a confirmed exit: sound 0xd6, Application::Quit");
+        // +0x6b (Menus::MainMenu::SetPause 0x2e7395): nativeNotifyPause; +0x6a wins over it.
+        state.setByte(0x6b, 1);
+        o.calls.clear();
+        state.update();
+        require(o.calls == std::vector<std::string>{"notifyPause"} && state.byte(0x6b) == 0, "+0x6b: nativeNotifyPause");
+        o.rig.menu.getState("Confirm")->setByte(0x6c, 0);
+        state.setByte(0x6a, 1);
+        state.setByte(0x6b, 1);
+        o.calls.clear();
+        state.update();
+        require(o.calls == std::vector<std::string>{"sound 0xdb"} && state.byte(0x6a) == 0 && state.byte(0x6b) == 1,
+                "+0x6a and +0x6b: the exit branch only (else if), +0x6b kept");
+        state.setByte(0x6b, 0);
+        // Messages 2 / 4 (btnTwitter / btnMore); message 3 (btnInfo) pushes the unported InfoAchievements.
+        o.send("widgetMainMenu.btnTwitter", 6);
+        require(o.calls == std::vector<std::string>{"sound 0xd6"}, "btnTwitter: message 2, sound 0xd6");
+        o.send("widgetMainMenu.btnMore", 6);
+        require(o.calls == std::vector<std::string>{
+                    "sound 0xd6", "browser http://ingameads.gameloft.com/redir/?from=GAHP&op=TBFV&lg=EN&ver=2.1"},
+                "btnMore: message 4, sound 0xd6, clearFocus, nativeOpenBrowser(0x419f14)");
+        // OG-398 review: MenuManager::clearFocus 0x2e44ed (RenderFX::SetFocus(NULL, 0)) leaves controller 0 unfocused.
+        o.rig.renderFX.controllers[0].focus = o.at("widgetMainMenu.btnMore");
+        o.send("widgetMainMenu.btnMore", 6);
+        require(o.rig.renderFX.controllers[0].focus == nullptr, "btnMore: MenuManager::clearFocus drops the focus");
+        rejects([&] { o.send("widgetMainMenu.btnInfo", 6); }, "Menus::InfoAchievements");
+        // Button 2 (Options): push("OptionVolumes", false).
+        OptionRig p;
+        mainRig(p, exists);
+        p.send("widgetMainMenu.btnMain2", 6);
+        require(p.rig.menu.depth() == 2 && p.rig.menu.getCurrentState()->name == "OptionVolumes",
+                "button 2 pushes OptionVolumes");
+        // Not a release: nothing.
+        p.rig.manager.pop(true);
+        p.send("widgetMainMenu.btnMain2", 2);
+        require(p.calls.empty() && p.rig.menu.depth() == 1, "Widgets::MainMenu::OnEvent handles only a release");
+        // Only widget 0's messages reach Menus::MainMenu::Notify.
+        require(p.rig.menu.getState("MainMenu")->notify(p.rig.menu.widget(1), 1) == 0, "another widget's message is 0");
+    }
+
+    // Menus::Map::Notify 0x2e78ad: IGMenu (widget 1) message 2 by +0x48.
+    {
+        OptionRig o;
+        auto& map = *o.rig.menu.getState("Map");
+        auto& igMenu = o.igMenu();
+        igMenu.setWord(0x48, 1);
+        require(map.notify(&igMenu, 2) == 1 && o.rig.menu.getCurrentState()->name == "OptionVolumes",
+                "Map button 1 pushes OptionVolumes (0x2e794e)");
+        o.rig.manager.pop(true);
+        for (const int32_t state : {4, 2}) {
+            o.rig.menuHost.mission = state;
+            igMenu.setWord(0x48, 3);
+            map.setByte(0x68, 0);
+            o.calls.clear();
+            require(map.notify(&igMenu, 2) == 1 && map.byte(0x68) == 1 &&
+                        confirmMessage(o) == (state == 4 ? 0x1021 : 0x1020) &&
+                        o.rig.menu.getCurrentState()->name == "Confirm",
+                    "Map button 3: +0x68 = 1, Confirm 0x1021 for Mission state 4 else 0x1020");
+            require(o.calls.front() == "missionState", "Map button 3 reads ScriptManager::getMission's state");
+            o.rig.manager.pop(true);
+        }
+        igMenu.setWord(0x48, 7);
+        require(map.notify(&igMenu, 2) == 1 && o.rig.menu.depth() == 0, "another button returns 1 and pushes nothing");
+        rejects([&] { igMenu.setWord(0x48, 0), map.notify(&igMenu, 2); }, "Menus::ServiceMissions");
+        require(map.notify(o.rig.menu.widget(0), 2) == 0 && map.notify(&igMenu, 3) == 0,
+                "only widget 1's message 2 is Map's");
+    }
+
+    // Menus::OptionLanguage::GotFocus 0x2e8c15 and Widgets::Language (widget 9).
+    {
+        OptionRig o;
+        for (const char* button : {"btnLeft", "btnRight", "btnOk"})
+            o.name(std::string("widgetLanguage.") + button, button);
+        // MenuManager::setup 0x2e5dcd's setText(slot, -1) over the Texts fields MenuManager::updateLocalization rereads.
+        o.rig.menuHost.finder = [&o](const char* path) { return o.at(path); };
+        for (int32_t slot = 0; slot < retailMenuTextSlots; ++slot) o.rig.manager.setText(slot, -1, nullptr);
+        o.rig.menuHost.pack = 1;
+        o.rig.manager.push("OptionLanguage", false);
+        auto& language = *o.rig.menu.widget(9);
+        require(std::strcmp(language.kind.className, "Widgets::Language") == 0 &&
+                    language.listener == o.rig.menu.getState("OptionLanguage") && language.word(0x14) == 1,
+                "OptionLanguage: widget 9 listens; Widgets::Language::Show selects the current pack");
+        require(o.texts["widgetLanguage.txtTitle"] == "S0x1001" && o.texts["widgetLanguage.txtValue"] == "S0x1003" &&
+                    o.texts["widgetLanguage.btnOk.text"] == "S0x102b",
+                "Widgets::Language::UpdateLocalization's texts");
+        o.send("widgetLanguage.btnLeft", 6);
+        require(language.word(0x14) == 0 && o.calls == std::vector<std::string>{"sound 0xdc"} &&
+                    o.texts["widgetLanguage.txtValue"] == "S0x1002",
+                "btnLeft: 1 -> 0, sound 0xdc, UpdateLocalization");
+        o.send("widgetLanguage.btnLeft", 6);
+        require(language.word(0x14) == 5, "btnLeft wraps 0 -> 5");
+        o.send("widgetLanguage.btnRight", 6);
+        require(language.word(0x14) == 0, "btnRight wraps 5 -> 0");
+        o.send("widgetLanguage.btnRight", 6);
+        require(language.word(0x14) == 1, "btnRight 0 -> 1");
+        // OG-398 review: a Texts slot holding an id (+0xc8) is reread by MenuManager::updateLocalization 0x2e56b1
+        // (setText(slot, -1, NULL), then setText(slot, id, NULL)).
+        o.rig.manager.setText(0, 0x1500, nullptr);
+        const auto slotPath = pathOf(o.rig.world, o.rig.manager.textFields[0]);
+        o.texts.erase(slotPath);
+        o.send("widgetLanguage.btnOk", 6);
+        require(o.calls == std::vector<std::string>{"loadPack 1", "switchPack 1", "sound 0xd6", "save"},
+                "btnOk: loadPack, switchPack, no glyph reload, updateLocalization, sound 0xd6, the save");
+        require(o.texts.count(slotPath) && o.texts[slotPath] == "S0x1500",
+                "btnOk: MenuManager::updateLocalization rereads the Texts slot's +0xc8 id");
+        require(!o.rig.manager.asianFont, "MenuManager::enableAsianFont(false) leaves +0x198");
+        // The Japanese pack: enableAsianFont(true) changed -> MenuManager::preloadGlyphs(true)
+        // (RetailMenuHost::preloadGlyphs; MenuRuntime's throws at RenderFX::ClearFonts 0x3eee95).
+        language.setWord(0x14, 5);
+        rejects([&] { o.send("widgetLanguage.btnOk", 6); }, "MenuManager::preloadGlyphs 0x2e5e4d");
+        require(o.rig.manager.asianFont, "enableAsianFont(true) set +0x198 before the glyph reload");
+        require(!o.rig.manager.enableAsianFont(true) && o.rig.manager.enableAsianFont(false) &&
+                    !o.rig.manager.asianFont,
+                "MenuManager::enableAsianFont 0x2e3f61 returns whether +0x198 changed");
+        language.setWord(0x14, 6);
+        rejects([&] { language.updateLocalization(); }, "Widgets::Language::s_languageIds 0x41b6b0");
+        language.setWord(0x14, -1);
+        rejects([&] { language.updateLocalization(); }, "Widgets::Language::s_languageIds 0x41b6b0");
+        language.setWord(0x14, 1);
+        o.send("widgetLanguage.btnLeft", 2);
+        require(o.calls.empty() && language.word(0x14) == 1, "Widgets::Language::OnEvent handles only a release");
+    }
+}
+
 int main()
 {
     try {
@@ -1823,6 +2071,7 @@ int main()
         blockingTutorialEventRows();
         volumesEventRows();
         optionVolumesRows();
+        mainMenuRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

@@ -230,14 +230,27 @@ class RetailScriptManagerMissionFlow {
 
 // ScriptManager +0x4e (unknown78, "tutorials"), one byte: the ScriptManager ctor 0x33cfc6 stores 1,
 // Menus::OptionGameSettings::Notify (0x2eb036 / 0x2eb062) and Preferences::LoadAndApply 0x343a39 block 3
-// (0x343c16 stores 1, 0x343c5c stores 0) write it. Its single owner is the K29 RetailWorldScriptManagerHost
-// (OG-254); its readers (K32 scriptTutorialsArmed, K27 Checkpoint::enable, K41 Preferences::SampleAndSave
-// 0x343996, the K29 ScriptManager::update callees) reach it through this view.
+// (0x343c16 stores 1, 0x343c5c stores 0) write it. Its readers (K32 scriptTutorialsArmed, K27 Checkpoint::enable,
+// K41 Preferences::SampleAndSave 0x343996, the K29 ScriptManager::update callees) reach it through this view.
 class RetailScriptManagerTutorials {
   public:
     virtual ~RetailScriptManagerTutorials() = default;
     virtual bool tutorialsEnabled() = 0;              // the readers' ldrb +0x4e
     virtual void setTutorialsEnabled(bool value) = 0; // the writers' strb +0x4e
+};
+
+// OG-398: the byte's one owner. ScriptManager::getInstance 0x33d361 is a function-local static (__cxa_guard), first
+// constructed by Application::Init 0x2d56b4 (ScriptManager::getInstance()->setup()), before MenuManager::setup
+// 0x2d5708: the ctor's 1 has application lifetime, so the main menu's Preferences::SampleAndSave reads it.
+// RetailApplication owns it (scriptManagerTutorials()); a world session's K29 RetailWorldScriptManagerHost forwards
+// to the application's word (RetailWorldScriptManagerOwners::tutorials).
+class RetailScriptManagerTutorialsWord final : public RetailScriptManagerTutorials {
+  public:
+    bool tutorialsEnabled() override { return value; }
+    void setTutorialsEnabled(bool enabled) override { value = enabled; }
+
+  private:
+    bool value = true; // +0x4e (ctor 0x33cfc6)
 };
 
 // The application, session and other-cluster owners (borrowed; each outlives the host).
@@ -251,6 +264,9 @@ struct RetailWorldScriptManagerOwners {
     const RetailSprite &hudSprite;            // CHudManager +0x20 (huds.bsprite / huds_2.bsprite)
     RetailMissionHost &missionHost;           // K30: Mission::update's callees and checkScreenPress
     RetailScriptManagerMissionFlow &missionFlow; // K31: the +0x40 Revive slot and s_failure block owner
+    // OG-398: ScriptManager +0x4e's owner (the application's RetailScriptManagerTutorialsWord). NULL (a rig without
+    // an application): the host holds its own word, constructed 1 like the ctor.
+    RetailScriptManagerTutorials *tutorials = nullptr;
 };
 
 class RetailWorldScriptManagerHost final : public RetailScriptManagerHost, public RetailScriptManagerTutorials {
@@ -305,9 +321,9 @@ class RetailWorldScriptManagerHost final : public RetailScriptManagerHost, publi
     RetailAnimObject &vehicleNameAnimationObject() { return vehicleName; } // +0x34
     RetailAnimObject &characterAnimation() { return character; }   // +0x38
     RetailVirtualButton &skipButton() { return *skip; }             // +0x48
-    // +0x4e (single owner): its writers (Menus::OptionGameSettings::Notify, Preferences::LoadAndApply block 3);
-    // the readers use tutorialsEnabled().
-    void setTutorialsEnabled(bool value) override { tutorials = value; }
+    // +0x4e (OG-398: the owners' word): its writers (Menus::OptionGameSettings::Notify, Preferences::LoadAndApply
+    // block 3); the readers use tutorialsEnabled().
+    void setTutorialsEnabled(bool value) override { tutorials.setTutorialsEnabled(value); }
 
   private:
     RetailMission &mission(const char *read);
@@ -318,5 +334,6 @@ class RetailWorldScriptManagerHost final : public RetailScriptManagerHost, publi
     // AnimObject::AnimObject 0x349375 (Reset, +0x24 = 0.5f), SetPosition(0, 0, 0): RetailAnimObject{}.
     RetailAnimObject intro, bars, unknown48, vehicleName, character;
     std::unique_ptr<RetailVirtualButton> skip;
-    bool tutorials = true; // +0x4e (ctor 0x33cfc6)
+    RetailScriptManagerTutorialsWord ownTutorials; // +0x4e without an application owner (owners.tutorials NULL)
+    RetailScriptManagerTutorials &tutorials;       // +0x4e: owners.tutorials, else ownTutorials
 };

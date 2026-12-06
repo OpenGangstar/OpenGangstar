@@ -472,10 +472,18 @@ struct Application {
     RetailMaterialRendererRegistry materialRenderers;
     std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
+    // OG-398: Application +0x44 StringManager (Application::Init: loadPack / switchPack of the English pack), which
+    // the menu runtime borrows.
+    struct EnglishStrings : RetailStringManager {
+        explicit EnglishStrings(FileSystemBase &assets) : RetailStringManager(assets) {
+            loadPack(0);
+            switchPack(0);
+        }
+    } strings{files};
     // OG-385: MenuManager::getInstance 0x2e4895, set up by Application::Init's MenuManager::setup 0x2e574d: the
     // production MenuRuntime over newmenu.swf (vulkan.cpp builds it after the splash fade and lends menuManager()
     // to the session as RetailWorldSessionOwners::menu).
-    MenuRuntime menuRuntime{files, menuExports(files)};
+    MenuRuntime menuRuntime{files, menuExports(files), strings};
     RetailMenuManager &menu = menuRuntime.menuManager();
     Win32TouchInput touch{480, 320};
     // CHudManager (Application::Init): its MiniMap and Map; bIsInCutscene.
@@ -521,7 +529,8 @@ struct Application {
                 "The GameSWF renderer is not id 27");
         // OG-385: as ApplicationWorld binds them: MenuManager::update 0x2e4e7d's TouchScreenBase and
         // StateMachine::getTimeStamp 0x2d6195, MenuManager's SoundManager::playEx on the application SoundManager,
-        // then MenuRuntime::enterGame (vulkan.cpp's load start: the menu widgets hidden, the MenuFX stack in game).
+        // then MenuRuntime::enterGame (vulkan.cpp's load start: GSMainMenu::dtor's popAll(true), the MenuFX stack in
+        // game).
         menuRuntime.bindManagerOwners(touch, stateMachine);
         menuRuntime.bindSoundManager(&audio);
         menuRuntime.enterGame();

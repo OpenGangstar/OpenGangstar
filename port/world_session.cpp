@@ -1599,7 +1599,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     scriptManagerHostPart = std::make_unique<RetailWorldScriptManagerHost>(
         RetailWorldScriptManagerOwners{*scriptManagerSessionPart, o.menu, o.touchScreen, sessionHost->events(),
                                        o.hudInCutscene, *worldHud, o.mission.hudSprite, *missionHostObject,
-                                       *missionManagerHostPart},
+                                       *missionManagerHostPart, o.scriptManagerTutorials},
         loadRetailScriptManagerSprites(o.files, o.windowWidth));
     // OG-280b (K33, OG-270 / OG-292): the Script VM's RetailScriptHost facade over the K33..K38 parts, in the
     // world_host_script_facade.h order: the parts (their owners resolve this session per call), the facade over
