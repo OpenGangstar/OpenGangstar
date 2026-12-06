@@ -10064,9 +10064,9 @@
     },
     {
       "id": "OG-394",
-      "status": "REVIEWED",
+      "status": "DONE",
       "description": "StringManager::getString(-1): the port returns NULL while the original indexes past its sheet table; the main-menu push reaches it via OG-342's Tutorial UpdateLocalization (world_host_menu_assets stops if made strict). Establish what the original actually reads for id -1 at that call (disassembly/oracle) and make the path faithful or a documented strict stop; check every getString caller that can pass -1.",
-      "notes": ""
+      "notes": "Landed BATCH83: StringManager::getString 0x34bb5d returns only the original deterministic results (string, terminator at entry==count, sheets 12-15 aliasing pack+1 when loaded) and stops otherwise; menu UpdateLocalization callers rethrow via localizedString; OG-388 failure traced to a second RetailMenuManager in tests/world_host_menu.cpp. Inventory: one host method routed -> partial."
     },
     {
       "id": "OG-395",
@@ -10094,7 +10094,7 @@
     },
     {
       "id": "OG-399",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Retail-session draw stop after OG-396 (update 37): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on city billboard mesh node 598 (renderable entry 1) \u2014 per-buffer registration needs a native RetailSceneRenderNode for city (non-actor) mesh nodes. Share the actor path (retailActorOnRegisterSceneNode) rather than a second mesh registration model. After OG-396.",
       "notes": ""
     },

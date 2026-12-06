@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 
@@ -163,17 +164,78 @@ const std::vector<std::string>* RetailStringManager::sheet(unsigned index, unsig
     return isPackSheetLoaded(index, sheet) ? &*sheets[index][sheet] : nullptr;
 }
 
+namespace {
+std::string stringIdHex(int id)
+{
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%x", static_cast<unsigned>(id));
+    return text;
+}
+} // namespace
+
+// OG-394: StringManager::getString 0x34bb5d has no bounds check (see TEXT.md, "Out-of-range ids"):
+//   sheet = (id >> 12) & 15 (lsls #0x10 / lsrs #0x1c), entry = id & 0xfff (literal 0x34bb98);
+//   slot = this + 8 + (currentPack(+0x4) * 12 + sheet) * 4 (0x34bb7c..0x34bb8a), the 6 x 12-word table the ctor
+//   0x34b745 memsets (0x120 bytes, +0x8..+0x128);
+//   slot NULL (isPackSheetLoaded 0x34b2d9) -> loadPackSheet(currentPack, sheet) 0x34b78d, which sprintf()s
+//   "%s.%s" (0x435ef0) of SHEETS[sheet] (0x4b599c, 12 names and a NULL) and LANGUAGES[pack] (0x4b5980);
+//   then the slot is read again and its word [entry] returned.
+// loadPackSheet's new[] holds count + 1 words, [count] NULL (0x34b9e0), so entry == count is a deterministic NULL.
+// The rest reads memory the original does not own; the OG-394 unicorn oracle (og394_oracle.py, retail sheets) gives:
+//   - entry > count: the heap past the new[] (garbage);
+//   - an absent sheet file (retail ships no mtf_info.*): loadPackSheet returns 0 and the NULL slot is read at
+//     entry * 4 (a NULL-page fault);
+//   - sheet 12..15 indexes past the pack's 12 words: pack p < 5 reads pack p + 1's sheet (sheet - 12) word, which
+//     is that pack's table only after a language switch loaded it (unloadPack 0x34b619 runs only from
+//     ~StringManager), and the entry rules above apply to it; otherwise the NULL word reaches loadPackSheet, whose
+//     SHEETS[12..15] are NULL ("(null).<language>" is absent: the NULL-page read), CarSounds::
+//     s_onOffCrossFadeDuration 0x4b59d0, gameswf::default_type 0x4b59d4 and gameswf::put_pixel(image_rgba*, ...)::yy
+//     0x4b59d8 (-1, or a pixel row once put_pixel ran) read as char* by sprintf: a fault. Pack 5 reads
+//     +0x128..+0x134 (the ctor's -1 and the next words), past the table;
+//   - id -1 is sheet 15, entry 0xfff: the sprintf fault from every pack with no pack + 1 "global" sheet, else
+//     word 0xfff of that sheet (250 strings in retail): the heap.
+//   - no current pack (+0x4 = -1, the ctor's): the slot is this + 8 - 48 + sheet * 4, before the object.
+// Only the defined results are reproduced; everything else stops here naming the read.
 const char* RetailStringManager::getString(int id) const
 {
     const unsigned sheet = (static_cast<unsigned>(id) >> 12) & 15u;
-    if (pack < 0 || static_cast<unsigned>(pack) >= retailStringPackCount || sheet >= retailStringSheets.size())
-        return nullptr;
-    const auto index = static_cast<unsigned>(pack);
-    if (!isPackSheetLoaded(index, sheet))
-        const_cast<RetailStringManager*>(this)->loadPackSheet(index, sheet);
-    const auto* strings = this->sheet(index, sheet);
     const auto entry = static_cast<unsigned>(id) & 0xfffu;
-    return strings && entry < strings->size() ? (*strings)[entry].c_str() : nullptr;
+    const std::string site = "StringManager::getString 0x34bb5d(" + stringIdHex(id) + ")";
+    if (pack < 0 || static_cast<unsigned>(pack) >= retailStringPackCount)
+        throw std::logic_error(site + ": no current pack (+0x4 = " + std::to_string(pack) +
+                               "); the original reads its sheet word before the StringManager.");
+    auto index = static_cast<unsigned>(pack);
+    unsigned word = sheet;
+    if (sheet >= retailStringSheets.size()) {
+        // The flat word pack * 12 + sheet is pack + 1's word sheet - 12.
+        if (index + 1 >= retailStringPackCount)
+            throw std::logic_error(site + ": pack " + std::to_string(index) + " sheet " + std::to_string(sheet) +
+                                   " reads StringManager +0x" + stringIdHex(8 + (index * 12 + sheet) * 4).substr(2) +
+                                   ", past its 0x120-byte sheet table.");
+        ++index;
+        word = sheet - static_cast<unsigned>(retailStringSheets.size());
+        if (!isPackSheetLoaded(index, word))
+            throw std::logic_error(site + ": sheet " + std::to_string(sheet) + " is past the 12 StringManager::SHEETS "
+                                   "and pack " + std::to_string(index) + "'s sheet " + std::to_string(word) +
+                                   " word is NULL, so StringManager::loadPackSheet 0x34b78d sprintf()s SHEETS[" +
+                                   std::to_string(sheet) + "] (0x" + stringIdHex(0x4b599c + sheet * 4).substr(2) +
+                                   ", not a string) and the original faults.");
+    } else if (!isPackSheetLoaded(index, word)) {
+        const_cast<RetailStringManager*>(this)->loadPackSheet(index, word);
+        if (!isPackSheetLoaded(index, word))
+            throw std::logic_error(site + ": \"" + retailStringSheets[word] + "." +
+                                   retailLanguageName(retailLanguagePacks[index]) +
+                                   "\" is absent, StringManager::loadPackSheet 0x34b78d leaves the sheet word NULL "
+                                   "and the original reads NULL + 0x" + stringIdHex(entry * 4).substr(2) + ".");
+    }
+    const auto& strings = *sheets[index][word];
+    if (entry == strings.size()) return nullptr; // the new[]'s NULL terminator (0x34b9e0)
+    if (entry > strings.size())
+        throw std::logic_error(site + ": entry 0x" + stringIdHex(entry).substr(2) + " is past the " +
+                               std::to_string(strings.size()) + " strings (and NULL terminator) of \"" +
+                               retailStringSheets[word] + "." + retailLanguageName(retailLanguagePacks[index]) +
+                               "\"; the original reads the heap after the sheet's new[].");
+    return strings[entry].c_str();
 }
 
 std::string RetailStringManager::formatAmount(int amount, bool html, bool currency) const

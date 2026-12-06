@@ -350,7 +350,9 @@ void menuHost(const std::filesystem::path& root)
     require(host.string(0x1000) != nullptr, "StringManager menu sheet string");
     const RetailFxRef dialog = host.findText("Texts.txtCutsceneDialog");
     require(dialog != nullptr, "findText finds Texts.txtCutsceneDialog");
-    RetailMenuManager manager(host);
+    // OG-394: the one MenuManager (MenuManager::getInstance 0x2e4895): the widgets read its tutorial ids
+    // (Widgets::Tutorial::UpdateLocalization 0x2ef6f5 getTutorialIds), so the test drives MenuRuntime's own.
+    RetailMenuManager& manager = menu.menuManager();
     int32_t height = -1;
     require(manager.setText(2, "Dialog", &height), "setText of txtCutsceneDialog");
     const auto textHeight = host.textHeight(dialog);
@@ -413,6 +415,25 @@ void menuHost(const std::filesystem::path& root)
         require(host.depth() == 1 && host.stateDepth("Tutorial") == 1, "ShowTutorial pushes the Tutorial again");
         manager.popTo("Tutorial", true, true);
         require(host.depth() == 0 && host.stateDepth("Tutorial") == 0, "HideTutorial's popTo pops it");
+        // OG-394: the MenuManager ctor's -1 pair (0x2e47b2 / 0x2e47b4). getString(-1) is sheet 15, entry 0xfff: the
+        // original's loadPackSheet 0x34b78d sprintf()s SHEETS[15] (gameswf::put_pixel::yy) and faults. No original
+        // push reaches it (each sets the pair first); the port stops in the refresh, naming the caller.
+        // Each id is read (title 0x2ef74e, body 0x2ef78a), so either -1 alone stops.
+        for (const auto& [title, body] : {std::pair{-1, -1}, std::pair{-1, 0x306e}, std::pair{0x306f, -1}}) {
+            manager.setTutorialIds(title, body);
+            std::string stop;
+            try {
+                manager.push("Tutorial", true);
+            } catch (const RetailMenuError& error) {
+                stop = error.what();
+            }
+            for (const char* name : {"Widgets::Tutorial::UpdateLocalization 0x2ef6f5 of Widgets::Tutorial",
+                                     "StringManager::getString 0x34bb5d(0xffffffff)", "SHEETS[15]"})
+                require(stop.find(name) != std::string::npos, std::string("the -1 tutorial id stops naming ") + name +
+                                                                  ": \"" + stop + "\"");
+            manager.popTo("Tutorial", true, true); // MenuFX::PushMenu ran before the refresh
+            require(host.depth() == 0 && host.stateDepth("Tutorial") == 0, "the stopped push is popped");
+        }
     }
     if (audio) optionVolumes(menu, files, saves);
     std::filesystem::remove_all(saves);

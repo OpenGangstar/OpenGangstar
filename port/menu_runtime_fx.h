@@ -151,6 +151,9 @@ private:
     void blockingTutorialUpdateLocalization();
     void setText(RetailFxRef field, const char* text, int32_t id, const char* site);
     void setStringText(const std::string& path, int32_t id, const char* site);
+    // OG-394: StringManager::getString 0x34bb5d of an UpdateLocalization caller; an id the original reads out of
+    // bounds (RetailStringManager throws) stops naming the caller.
+    const char* localizedString(int32_t id, const char* site) const;
     std::string confirmPath(const char* site, const char* suffix) const;
     // OG-392: Widgets::Dialog::OnEvent 0x2ee061 (Widgets::Confirm / Widgets::ConfirmPayment), Widgets::BlockingTutorial::
     // OnEvent 0x2eebc5 and Widgets::Volumes::OnEvent 0x2eff19.

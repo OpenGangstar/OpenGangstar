@@ -28,6 +28,21 @@ void check(bool condition, const std::string& what)
     }
 }
 
+// OG-394: getString of an id the original reads out of bounds throws std::logic_error naming the read.
+void checkStops(const RetailStringManager& manager, int id, const std::vector<std::string>& names,
+                const std::string& what)
+{
+    try {
+        manager.getString(id);
+    } catch (const std::logic_error& error) {
+        const std::string message = error.what();
+        for (const auto& name : names)
+            check(message.find(name) != std::string::npos, what + " names " + name + ": " + message);
+        return;
+    }
+    check(false, what + " did not stop");
+}
+
 uint64_t fnv(const void* data, size_t size, uint64_t hash = 0xcbf29ce484222325ull)
 {
     const auto* bytes = static_cast<const unsigned char*>(data);
@@ -214,15 +229,27 @@ void retail(const std::filesystem::path& root)
             const auto* table = manager.sheet(pack, sheet);
             const int base = static_cast<int>(sheet << 12);
             if (!table) {
-                check(manager.getString(base) == nullptr, "getString on absent sheet");
+                // OG-394: loadPackSheet leaves the word NULL; the original reads NULL + entry * 4.
+                checkStops(manager, base, {"\"mtf_info.", "is absent", "NULL + 0x0"}, "getString on absent sheet");
                 continue;
             }
             for (size_t i = 0; i < table->size(); ++i)
                 check(manager.getString(base | static_cast<int>(i)) == (*table)[i].c_str(), "getString id");
             check(manager.getString(0x7fff0000 | base) == (*table)[0].c_str(), "getString masks high id bits");
-            check(manager.getString(base | static_cast<int>(table->size())) == nullptr, "getString past count");
+            // OG-394: word [count] of loadPackSheet's new[] is its NULL terminator (0x34b9e0); past it is the heap.
+            check(manager.getString(base | static_cast<int>(table->size())) == nullptr, "getString at count");
+            checkStops(manager, base | static_cast<int>(table->size() + 1), {"is past the", "the heap after"},
+                       "getString past count");
         }
-        check(manager.getString(12 << 12) == nullptr, "getString sheet 12");
+        // OG-394: sheet 12..15 is pack + 1's word sheet - 12 (NULL here), so loadPackSheet sprintf()s SHEETS[12..15];
+        // pack 5 reads past the table.
+        if (pack + 1 < retailStringPackCount) {
+            checkStops(manager, 12 << 12, {"SHEETS[12]", "0x4b59cc"}, "getString sheet 12");
+            checkStops(manager, -1, {"getString 0x34bb5d(0xffffffff)", "SHEETS[15]", "0x4b59d8"}, "getString(-1)");
+        } else {
+            checkStops(manager, 12 << 12, {"+0x128, past its 0x120-byte sheet table"}, "getString sheet 12 of pack 5");
+            checkStops(manager, -1, {"+0x134, past its 0x120-byte sheet table"}, "getString(-1) of pack 5");
+        }
         check(manager.getNumberOfLoadedPack() == 1, "one pack loaded");
         manager.unloadPack(pack);
         check(!manager.isPackLoaded(pack) && !manager.isPackSheetLoaded(pack, 3), "unloadPack");
@@ -235,6 +262,20 @@ void retail(const std::filesystem::path& root)
     check(!lazy.isPackSheetLoaded(0, 3), "loadPack loads only sheet 0");
     const char* first = lazy.getString(0x3000);
     check(lazy.isPackSheetLoaded(0, 3) && first == lazy.sheet(0, 3)->front().c_str(), "getString loads lazily");
+
+    // OG-394: the one defined sheet 12..15 read, pack p + 1's sheet s - 12 once a language switch loaded it
+    // (unloadPack runs only from ~StringManager): sheet 15 of English is French "global" (sheet 3).
+    RetailStringManager aliased(files);
+    check(aliased.loadPack(0) == 0 && aliased.loadPackSheet(1, 3) && aliased.switchPack(0), "English with French global");
+    const auto& french = *aliased.sheet(1, 3);
+    check(aliased.getString(0xf000) == french[0].c_str() && aliased.getString(0xf005) == french[5].c_str(),
+          "sheet 15 of pack 0 reads pack 1's sheet 3");
+    check(aliased.getString(0xf000 | static_cast<int>(french.size())) == nullptr, "sheet 15 at pack 1's count");
+    checkStops(aliased, -1, {"getString 0x34bb5d(0xffffffff)", "entry 0xfff is past the 250 strings", "global.french"},
+               "getString(-1) with French global loaded");
+    check(!aliased.isPackSheetLoaded(0, 3), "the alias read loads nothing");
+    RetailStringManager none(files);
+    checkStops(none, 0x3000, {"no current pack (+0x4 = -1)"}, "getString with no current pack");
 
     RetailStringManager styled(files);
     styled.loadStyles(retailTextStylesPath);
@@ -257,10 +298,65 @@ void retail(const std::filesystem::path& root)
 }
 }
 
+// OG-394: getString's out-of-range ids over authored sheets (u16 count, u16 length-prefixed strings) in a fresh
+// temporary directory: English ch6y (sheet 0, 2 strings) and global (sheet 3, 3 strings), French global (1 string).
+// The expectations are the OG-394 unicorn run of StringManager 0x34b745 / 0x34b78d / 0x34bb5d (og394_oracle.py).
+void syntheticIds()
+{
+    const auto root = std::filesystem::temp_directory_path() / "og394_retail_text_ids";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    const auto sheet = [&](const char* name, const std::vector<std::string>& texts) {
+        std::string bytes;
+        const auto u16 = [&](size_t v) { bytes += static_cast<char>(v & 0xff); bytes += static_cast<char>(v >> 8); };
+        u16(texts.size());
+        for (const auto& text : texts) {
+            u16(text.size());
+            bytes += text;
+        }
+        std::FILE* file = std::fopen((root / name).string().c_str(), "wb");
+        if (!file) throw std::runtime_error("cannot write the synthetic sheet");
+        std::fwrite(bytes.data(), 1, bytes.size(), file);
+        std::fclose(file);
+    };
+    sheet("ch6y.english", {"c0", "c1"});
+    sheet("global.english", {"g0", "g1", "g2"});
+    sheet("global.french", {"f0"});
+    {
+        ResourceFileSystem files(root);
+        RetailStringManager none(files);
+        checkStops(none, -1, {"getString 0x34bb5d(0xffffffff)", "no current pack (+0x4 = -1)"},
+                   "synthetic: getString(-1) before switchPack");
+        RetailStringManager m(files);
+        check(m.loadPack(0) == 0 && m.switchPack(0), "synthetic: English pack");
+        check(std::strcmp(m.getString(0x3002), "g2") == 0, "synthetic: global entry 2");
+        check(m.getString(0x3003) == nullptr, "synthetic: global entry 3 is the NULL terminator");
+        checkStops(m, 0x3004, {"entry 0x4 is past the 3 strings", "\"global.english\"", "the heap after"},
+                   "synthetic: global entry 4");
+        checkStops(m, 0x3fff, {"entry 0xfff is past the 3 strings"}, "synthetic: global entry 0xfff");
+        checkStops(m, 0x2000, {"\"mtf_info.english\" is absent", "NULL + 0x0"}, "synthetic: absent sheet");
+        checkStops(m, 0x1005, {"\"menu.english\" is absent", "NULL + 0x14"}, "synthetic: absent menu sheet");
+        checkStops(m, -1, {"getString 0x34bb5d(0xffffffff)", "sheet 15", "pack 1's sheet 3 word is NULL",
+                           "SHEETS[15] (0x4b59d8"}, "synthetic: getString(-1)");
+        checkStops(m, 0xc000, {"SHEETS[12] (0x4b59cc"}, "synthetic: sheet 12");
+        checkStops(m, 0xd001, {"SHEETS[13] (0x4b59d0"}, "synthetic: sheet 13");
+        checkStops(m, 0xe001, {"SHEETS[14] (0x4b59d4"}, "synthetic: sheet 14");
+        // A language switch keeps the earlier pack: sheet 15 of English is then French global.
+        check(m.loadPackSheet(1, 3), "synthetic: French global");
+        check(std::strcmp(m.getString(0xf000), "f0") == 0, "synthetic: sheet 15 entry 0 is French global entry 0");
+        check(m.getString(0xf001) == nullptr, "synthetic: sheet 15 entry 1 is French global's terminator");
+        checkStops(m, -1, {"entry 0xfff is past the 1 strings", "\"global.french\""},
+                   "synthetic: getString(-1) with French global");
+        checkStops(m, 0xc000, {"SHEETS[12]"}, "synthetic: sheet 12 with French ch6y unloaded");
+    }
+    std::filesystem::remove_all(root);
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     try {
         synthetic();
+        syntheticIds();
         for (int i = 1; i + 1 < argc; ++i)
             if (std::wstring(argv[i]) == L"--assets") retail(argv[i + 1]);
     } catch (const std::exception& error) {

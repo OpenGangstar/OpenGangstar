@@ -75,8 +75,11 @@ public:
     void unloadPack(unsigned pack);                             // 0x34b619
     void unloadPackSheet(unsigned pack, unsigned sheet);        // 0x34b5a5
     // 0x34bb5d: sheet (id >> 12) & 15, index id & 0xfff, lazily loading the sheet
-    // of the current pack. nullptr where the original reads out of bounds or
-    // through a null table (no current pack, sheet >= 12, absent file, index >= count).
+    // of the current pack. nullptr only for index == count (the sheet's NULL
+    // terminator). OG-394: a sheet >= 12 is the next pack's sheet - 12 word, read
+    // only when that sheet is loaded; every other out-of-bounds read (no current
+    // pack, absent file, index > count, id -1 in retail) throws std::logic_error
+    // naming the original's read (retail_text.cpp, TEXT.md).
     const char* getString(int id) const;
     // 0x34b3c5. Group separator and currency placement follow currentPack.
     std::string formatAmount(int amount, bool html, bool currency) const;

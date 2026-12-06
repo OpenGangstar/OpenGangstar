@@ -651,23 +651,36 @@ void RetailMenuWidget::updateLocalization()
 
 // RenderFX::SetText(character*, const char*, bool) 0x3eebd0: the text value (html) is set only on a found edit text
 // (as_object vt+0x8 is(0x1e)); there the text is first made a gameswf::tu_string (tu_string(const char*) 0x2e41f1
-// strlen()s it). So a NULL StringManager::getString 0x34bb5d result (no current pack, or the id past its sheet) is
-// harmless for a missing or non-edit-text field and read through for an edit text: that case stops here.
+// strlen()s it). So a NULL StringManager::getString 0x34bb5d result (OG-394: only the sheet's NULL terminator,
+// entry == count) is harmless for a missing or non-edit-text field and read through for an edit text: that case
+// stops here.
 void RetailMenuWidget::setText(RetailFxRef field, const char* text, int32_t id, const char* site)
 {
     if (!field || !menu.host.isEditText(field)) return;
     if (!text)
         throw RetailMenuError(std::string(site) + " of " + kind.className + ": StringManager::getString 0x34bb5d(" +
-                              hex(static_cast<uint32_t>(id)) + ") is NULL (no current pack or no such string) and "
+                              hex(static_cast<uint32_t>(id)) + ") is NULL (the sheet's NULL terminator) and "
                               "RenderFX::SetText 0x3eebd0 makes a tu_string of it (tu_string 0x2e41f1 strlen()s NULL).");
     menu.manager.renderFx().setMenuText(field, text, true);
 }
 
 // RenderFX::SetText(const char*, const char*, bool) 0x3eec4c (RenderFX::Find, then SetText(character*, ...) 0x3eebd0)
 // of StringManager::getString(id) 0x34bb5d (Application +0x44).
+// OG-394: RetailStringManager::getString returns only what the original reads deterministically (a string, or the
+// sheet's NULL terminator); every other id (e.g. -1: sheet 15 entry 0xfff, the sprintf of SHEETS[15] in
+// loadPackSheet 0x34b78d) throws std::logic_error, rethrown here naming the UpdateLocalization caller.
+const char* RetailMenuWidget::localizedString(int32_t id, const char* site) const
+{
+    try {
+        return menu.manager.renderFx().string(id);
+    } catch (const std::logic_error& error) {
+        throw RetailMenuError(std::string(site) + " of " + kind.className + ": " + error.what());
+    }
+}
+
 void RetailMenuWidget::setStringText(const std::string& path, int32_t id, const char* site)
 {
-    const char* text = menu.manager.renderFx().string(id); // getString runs before SetText's Find
+    const char* text = localizedString(id, site); // getString runs before SetText's Find
     setText(menu.host.find(path.c_str()), text, id, site);
 }
 
@@ -704,7 +717,7 @@ void RetailMenuWidget::confirmPaymentUpdateLocalization()
 {
     const char* site = "Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd";
     confirmUpdateLocalization();
-    const char* message = word(0x14) != -1 ? menu.manager.renderFx().string(word(0x14)) : "";
+    const char* message = word(0x14) != -1 ? localizedString(word(0x14), site) : "";
     if (!message) message = "(null)";
     const std::string amount = menu.manager.renderFx().formatAmount(word(0x1c), true, true);
     const std::string text = std::string(message) + " <font color=\"#00CC66\">" + amount + "</font>";
@@ -809,11 +822,14 @@ void RetailMenuWidget::tutorialUpdateLocalization()
     const auto setText = [&](RetailFxRef field, const char* text) {
         if (field && menu.host.isEditText(field)) strings.setMenuText(field, text, true);
     };
+    // OG-394: no bounds check on the ids (0x2ef74e / 0x2ef78a); the ctor's -1 (sheet 15, entry 0xfff) faults in the
+    // original, and every original push sets the pair first (ShowTutorial 0x33abb8, Script case 112 0x339dbc,
+    // _processWantedLevel 0x342e05): localizedString stops on it here.
     const std::string titlePath = tutorialPart(site, ".group.txtTitle");
-    const char* titleText = strings.string(title);
+    const char* titleText = localizedString(title, site);
     setText(menu.host.find(titlePath.c_str()), titleText);
     const RetailFxRef content = menu.host.find(tutorialPart(site, ".group.btnScroll.txtContent").c_str());
-    const char* bodyText = strings.string(body);
+    const char* bodyText = localizedString(body, site);
     setText(content, bodyText);
     if (!content)
         throw RetailMenuError(std::string(site) + ": RenderFX::Find(\"" + tutorialPart(site, ".group.btnScroll.txtContent") +
@@ -894,7 +910,7 @@ void RetailMenuWidget::igMenuShowButtons()
 void RetailMenuWidget::igMenuBackText(const char* site)
 {
     const int32_t id = word(0x40);
-    setMenuFXPathText("widgetIGMenu.btnBack.text", menu.manager.renderFx().string(id), id, site);
+    setMenuFXPathText("widgetIGMenu.btnBack.text", localizedString(id, site), id, site);
 }
 
 // Widgets::IGMenu::OnEvent 0x2edd6d (event +0x4 name, +0x8 type, +0x24 handled) after MenuWidget::OnEvent (nothing):
@@ -949,13 +965,12 @@ void RetailMenuWidget::igMenuOnEvent(RetailFxEvent& event)
 void RetailMenuWidget::igMenuUpdateLocalization()
 {
     const char* site = "Widgets::IGMenu::UpdateLocalization 0x2edc7d";
-    auto& strings = menu.manager.renderFx();
     const int32_t title = word(0x3c);
-    setMenuFXPathText("widgetIGMenu.txtTitle.text", title == -1 ? "" : strings.string(title), title, site);
+    setMenuFXPathText("widgetIGMenu.txtTitle.text", title == -1 ? "" : localizedString(title, site), title, site);
     for (int32_t i = 0; i < 5; ++i) {
         const int32_t id = word(0x14 + 8 * static_cast<uint32_t>(i));
         if (id == -1) continue;
-        setMenuFXPathText(igMenuButtonPath(i, ".text").c_str(), strings.string(id), id, site);
+        setMenuFXPathText(igMenuButtonPath(i, ".text").c_str(), localizedString(id, site), id, site);
     }
     igMenuBackText(site);
     retailMenuClearFocus(menu);

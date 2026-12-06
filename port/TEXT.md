@@ -46,11 +46,32 @@ retail data, the longest source string is 505 bytes and the longest result is
 `getString(id)` selects sheet `(id >> 12) & 15` and entry `id & 0xfff` of the
 current pack. If that sheet is not loaded yet, `getString` loads it first.
 Higher id bits are ignored. `switchPack` succeeds only when sheet 0 of the pack
-is loaded. `loadPack` loads only sheet 0. In some cases the original reads out
-of bounds or through a null table: there is no current pack (-1), the sheet is
-12 or higher (which aliases the next pack's row), the file is absent, or the
-entry is at or beyond the count. In all of these cases the port returns
-`nullptr`.
+is loaded. `loadPack` loads only sheet 0.
+
+### Out-of-range ids (OG-394)
+
+`getString` 0x34bb5d has no bounds check. It reads word `pack * 12 + sheet` of
+the 6 x 12-word table at StringManager +0x8. loadPackSheet allocates count + 1
+words and sets word `count` to NULL (0x34b9e0). An OG-394 unicorn run of the
+original (`port/build/reviews/OG-394/og394_oracle.py`) with the retail sheets
+gives:
+
+| Id | Original | Port |
+| --- | --- | --- |
+| entry < count | the string | the string |
+| entry == count | NULL (the terminator) | `nullptr` |
+| entry > count | heap past the new[] | throws |
+| sheet file absent (`mtf_info`) | NULL + entry * 4 read | throws |
+| sheet 12..15, pack p < 5, pack p + 1 sheet `s - 12` loaded | that sheet's entry (same rules) | the same |
+| sheet 12..15 otherwise | loadPackSheet sprintf()s SHEETS[12..15] (NULL, 4, 1, `put_pixel::yy`): fault | throws |
+| sheet 12..15, pack 5 | +0x128..+0x134, past the table | throws |
+| no current pack (-1) | a word before the object | throws |
+
+Id -1 is sheet 15, entry 0xfff. In every state reached without a language
+switch, it is the sprintf fault of `SHEETS[15]` (`gameswf::put_pixel::yy`, -1
+or a pixel row). Otherwise it reads word 0xfff of the next pack's "global"
+sheet, which has 250 strings: that is heap memory. No original caller reaches
+it; the port's callers are listed in the OG-394 notes.
 
 ## Text styles
 

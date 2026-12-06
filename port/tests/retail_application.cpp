@@ -164,12 +164,19 @@ void unitChecks() {
     RetailApplication app(RetailApplicationOwners{files, touch, RetailLanguage::german, {480, 320}});
     checkInitWin32(app, touch, "unit");
     // StringManager: loadPack(+0x54), switchPack(+0x54) of the German pack (LANGUAGES index 2) without sheet
-    // files; getString reads NULL; loadStyles read zero records.
+    // files; loadStyles read zero records.
     require(app.languagePack() == 2, "+0x54 is the German pack (2)");
     // switchPack 0x34b315 refuses a pack whose sheet 0 is not loaded: no sheet file, no current pack.
     require(!app.strings().isPackLoaded(2) && app.strings().currentPack() == -1,
             "no German sheet 0: switchPack(+0x54) left no current pack");
-    require(app.strings().getString(0x3000) == nullptr, "no sheet file: getString reads NULL");
+    // OG-394: with no current pack the original reads a sheet word before the StringManager; the port stops.
+    bool noPack = false;
+    try {
+        app.strings().getString(0x3000);
+    } catch (const std::logic_error& error) {
+        noPack = std::string(error.what()).find("no current pack (+0x4 = -1)") != std::string::npos;
+    }
+    require(noPack, "no current pack: getString stops");
     require(app.strings().styles().empty(), "loadStyles(\"./TextStyles.gmap\") read zero records");
 
     // A missing TextStyles.gmap is Application::Init's ResStream failure: construction throws.
