@@ -957,11 +957,10 @@ void RetailActorScene::construct(std::optional<std::size_t> subtree) {
               // constructLight(url + 1) 0x29689d -> getLight (SCollada+44 rows) -> NULL when
               // unresolved; otherwise createLight 0x29d375 (collada::CLightSceneNode ctor 0x2a00f1)
               // appended to the root light list (0x293eee) and added to the container (OG-231).
-              const auto light = std::find(model.lightUids.begin(), model.lightUids.end(), instance.target);
-              if (light != model.lightUids.end()) {
-                auto &node = add(retailActorLightType, &container, *light);
+              if (const auto *light = model.findLight(instance.target)) {
+                auto &node = add(retailActorLightType, &container, light->uid);
                 node.lightState.reset(new RetailActorLight{
-                    *light, static_cast<std::size_t>(light - model.lightUids.begin())});
+                    light->uid, static_cast<std::size_t>(light - model.lights.data())});
                 lightNodes.push_back(&node);
               }
             } else if (instance.kind == 1 || instance.kind == 2 || instance.kind == 11)

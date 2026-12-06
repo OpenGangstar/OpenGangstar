@@ -129,9 +129,22 @@ b2AABB bounds() {
     return b;
 }
 void hierarchyAndHeight() {
+    {
+        // OG-396 review: CColladaDatabase::getLight 0x296879 -> util::find<SLight> 0x296845 returns the FIRST row whose
+        // +0 uid strcmp-matches (0x29686a beq out of the loop), or NULL; the +4 name is not compared.
+        CityScene lights;
+        CityLight first{"dup"}, second{"dup"}, named{"other"};
+        first.kind = 3;
+        second.kind = 0;
+        named.name = "dup2";
+        lights.lights = {named, first, second};
+        require(lights.findLight("dup") == &lights.lights[1] && lights.findLight("dup")->kind == 3 &&
+                    lights.findLight("dup2") == nullptr && lights.findLight("missing") == nullptr,
+                "OG-396 review: findLight is the first uid match (util::find<SLight> 0x296845)");
+    }
     auto source = scene();
     source.nodes[0].instances.insert(source.nodes[0].instances.begin(), {4, std::nullopt, {}, "lamp", false});
-    source.lightUids.push_back("lamp");
+    source.lights.push_back(CityLight{"lamp"});
     source.nodes.push_back(node(-1, {25, 35, 45}));
     source.meshes.push_back(fixtureMesh("second", 50));
     bindMesh(source.nodes[1], "second");
@@ -365,7 +378,7 @@ void retail(const std::filesystem::path& root, bool emit) {
                 global.type == retailSceneMeshType,
             "Original loader selects genuine supplied ground mesh by runtime traversal");
     std::cout << "Actual scene graph count " << binding->nodeCount() << ", source SNodes "
-              << binding->source().nodes.size() << ", local lights " << binding->source().lightUids.size()
+              << binding->source().nodes.size() << ", local lights " << binding->source().lights.size()
               << ".\n";
     require(binding->source().nodes.size() == 138 && binding->nodeCount() == 141,
             "Supplied root/visual/SNode/mesh hierarchy and unresolved light lookup accounted for");

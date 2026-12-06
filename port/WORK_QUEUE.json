@@ -10064,7 +10064,7 @@
     },
     {
       "id": "OG-394",
-      "status": "AVAILABLE",
+      "status": "REVIEWED",
       "description": "StringManager::getString(-1): the port returns NULL while the original indexes past its sheet table; the main-menu push reaches it via OG-342's Tutorial UpdateLocalization (world_host_menu_assets stops if made strict). Establish what the original actually reads for id -1 at that call (disassembly/oracle) and make the path faithful or a documented strict stop; check every getString caller that can pass -1.",
       "notes": ""
     },
@@ -10076,9 +10076,9 @@
     },
     {
       "id": "OG-396",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "City light decode: keep the database SLight row's kind (+8) and the fields doLightRecalc 0x259150 needs (radius etc.) in the city decode (today CityScene::lightUids keeps only the UID), so the session's city lights (santa_monica.bdae: Direct01-light kind 3 directional, ambient-environment-light kind 0) register through the ported OnRegisterSceneNode 0x259335. Next retail-session draw stop after OG-391 (renderable entry 16). After OG-391 lands.",
-      "notes": ""
+      "notes": "Landed BATCH82: SLight database rows decoded (CityScene::lights / findLight replace lightUids); collada light ctor 0x2a00f1 mapping into irr::video::SLight; both city lights register in pass 1; update 36 drawAll completes; retail-session stop moves to update 37 (billboard mesh node 598, 0x2a2a09). Review: smoke actor culling proven (og396SmokeCulled), compile-drawAll +0x174 light entries documented as an explicit gap (OG-400)."
     },
     {
       "id": "OG-397",
@@ -10088,8 +10088,26 @@
     },
     {
       "id": "OG-398",
-      "status": "AVAILABLE",
+      "status": "IN_REVIEW",
       "description": "Reach the options screens from the game: Menus::MainMenu::Notify 0x2ea5be and Menus::Map::Notify 0x2e794e (callers of Options/OptionVolumes), an application-lifetime owner for ScriptManager +0x4e and CHudManager so a main-menu preferences save works, and retire vulkan.cpp's main-menu stand-in sound page. After OG-395. OG-395 review: also retire menu_runtime.cpp's second Gangstar2.preferences writer (saveRetailAudioPreferences, lround(clamp) rounding vs the original f2iz) once the main-menu path has owners; fix the stale application->bindMenu on the in-game quit path (menu runtime moved into cityRender so bindMenu(nullptr) is skipped); document that the original skips the save when the file will not open while replaceSaveFile throws.",
+      "notes": ""
+    },
+    {
+      "id": "OG-399",
+      "status": "AVAILABLE",
+      "description": "Retail-session draw stop after OG-396 (update 37): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on city billboard mesh node 598 (renderable entry 1) \u2014 per-buffer registration needs a native RetailSceneRenderNode for city (non-actor) mesh nodes. Share the actor path (retailActorOnRegisterSceneNode) rather than a second mesh registration model. After OG-396.",
+      "notes": ""
+    },
+    {
+      "id": "OG-400",
+      "status": "AVAILABLE",
+      "description": "Retail-session camera placement: at update 36 the smoke camera sits at (-50752, -32712, 1002), ~60 km from the actors (x > -3100), and the test rigs' camera sits at (0, 450, 150) (OG-391 / OG-396 reviews). Establish where the original camera is after the GS3DStuff switch (CameraManager / player spawn / opening cinematic) and fix the port if either position is wrong. Also model the load-step-4 compile drawAll's two light registrations on +0x174 (needs the step-4 camera position).",
+      "notes": ""
+    },
+    {
+      "id": "OG-401",
+      "status": "AVAILABLE",
+      "description": "When Widgets::Achievement::UpdateLocalization (0x2ede8c reads +0x14, -1 from its ctor, unguarded) is ported, route it through RetailMenuWidget::localizedString so -1 is a strict stop (OG-394 review). Port the Achievement widget and its callers.",
       "notes": ""
     }
   ],

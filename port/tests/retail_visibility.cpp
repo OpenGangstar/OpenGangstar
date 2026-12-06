@@ -1,5 +1,6 @@
 #include "retail_visibility.h"
 #include "filesystem.h"
+#include "retail_scene_manager.h"
 
 #include <cstring>
 #include <fstream>
@@ -717,6 +718,52 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
         const auto light = scene.lightNode(i);
         require(light.attached && !light.changed, "a step-4 light is a root child; OnAnimate clears its 0x40");
         knownLights += light.absolute.has_value();
+    }
+    // OG-396: santa_monica.bdae's SCollada+44 SLight rows field by field (CityLight), and the step-4 lights' collada::
+    // CLightSceneNode words (ctor 0x2a00f1). The expected words are og396_light_ctor.py's rows 0 and 1 (the original
+    // ctor under unicorn over these two rows).
+    {
+        const CityScene* santaMonica = nullptr;
+        for (const auto& district : city.districts)
+            if (district.scene.path.find("santa_monica.bdae") != std::string::npos)
+                santaMonica = &district.scene;
+        require(santaMonica && santaMonica->lights.size() == 2, "OG-396: santa_monica.bdae has two SLight rows");
+        const auto& direct = santaMonica->lights[0];
+        const auto& ambient = santaMonica->lights[1];
+        require(direct.uid == "Direct01-light" && direct.name.empty() && direct.kind == 3 &&
+                    direct.colour == std::array<std::uint8_t, 4>{255, 207, 181, 255} &&
+                    direct.intensityBits == 0x3f800000u && !direct.parameterBits,
+                "OG-396: SLight row 0 (+0 uid, +4 name, +8 kind 3, +0xc colour, +0x10 1.0, +0x14 NULL)");
+        require(ambient.uid == "ambient-environment-light" && ambient.name == "Ambient" && ambient.kind == 0 &&
+                    ambient.colour == std::array<std::uint8_t, 4>{124, 130, 160, 255} &&
+                    ambient.intensityBits == 0x3f800000u && !ambient.parameterBits,
+                "OG-396: SLight row 1 (kind 0)");
+        require(santaMonica->findLight("ambient-environment-light") == &ambient && !santaMonica->findLight("Ambient"),
+                "OG-396: getLight matches the +0 uid, not the +4 name");
+        require(scene.lightCount() == 2, "OG-396: two step-4 lights");
+        const auto colour = [](const std::array<float, 4>& c) {
+            return std::array<std::uint32_t, 4>{bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])};
+        };
+        const std::array<std::uint32_t, 4> zero{0, 0, 0, 0}, ctorAmbient{0, 0, 0, 0x3f800000u};
+        // getSceneNodesFromType's preorder lists the ambient light's node first.
+        const auto& d = scene.lightState(1);
+        require(d.lightData.type == 2 &&
+                    colour(d.lightData.diffuse) ==
+                        std::array<std::uint32_t, 4>{0x3f800000u, 0x3f4fcfd1u, 0x3f35b5b6u, 0x3f800000u} &&
+                    colour(d.lightData.specular) == colour(d.lightData.diffuse) &&
+                    colour(d.lightData.ambient) == ctorAmbient && d.lightData.radius == 100.f &&
+                    d.automaticCulling == 0 && d.box.minimum == std::array<float, 3>{0, 0, 0} &&
+                    d.box.maximum == std::array<float, 3>{0, 0, 0},
+                "OG-396: light 1 is Direct01-light: Type 2, Diffuse = Specular = colour / 255, BBox 0, EAC_OFF");
+        const auto& a = scene.lightState(0);
+        require(a.lightData.type == 3 &&
+                    colour(a.lightData.ambient) ==
+                        std::array<std::uint32_t, 4>{0x3ef8f8fau, 0x3f028283u, 0x3f20a0a1u, 0x3f800000u} &&
+                    colour(a.lightData.diffuse) == zero && colour(a.lightData.specular) == zero &&
+                    a.automaticCulling == 1 && a.box.minimum == std::array<float, 3>{-0.5f, -0.5f, -0.5f} &&
+                    a.box.maximum == std::array<float, 3>{0.5f, 0.5f, 0.5f},
+                "OG-396: light 0 is ambient-environment-light: Type 3, Ambient = colour / 255, the base ctor's "
+                "doLightRecalc box +-0.5, EAC_BOX");
     }
     const RetailVisibilityCamera camera = list.back().camera;
     std::size_t shown = 0, ran = 0;

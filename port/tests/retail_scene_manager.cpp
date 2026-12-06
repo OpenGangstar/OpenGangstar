@@ -77,6 +77,11 @@ const CulledRow culledRows[] = {
 // recording endpoints.
 #include "retail_scene_manager_og391_original.inc"
 
+// OG-396: og396_light_ctor.py (port/build/reviews/OG-396) runs the original collada::CLightSceneNode ctor 0x2a00f1 (with
+// irr::scene::CLightSceneNode ctor 0x25936c, SLight::SLight 0x258ef1, setLightData 0x258e80 and doLightRecalc 0x259150)
+// under unicorn over synthetic SLight rows and the two retail santa_monica.bdae rows (rows 0 and 1).
+#include "retail_scene_manager_og396_original.inc"
+
 void require(bool value, const std::string &message) {
     if (!value)
         throw std::runtime_error(message);
@@ -539,6 +544,64 @@ std::size_t culledReplay() {
     return count;
 }
 
+// OG-396 review: the `--retail-session` smoke's update-36 drawAll walks 18 renderable entries; its 13 actor entries
+// make no registerNodeForRendering call. Recorded in a temporary instrumented build (reverted): 9 of them
+// (Plane02-mesh, 8 beretta_flash-mesh) are hidden (+0x12c clear: CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a1a
+// returns before isCulled); the 4 visible ones are culled by the smoke camera (+0x24 translation (-50752.25,
+// -32711.8828, 1002.01172), aspect 1.5) at isCulled 0x219d2d. These are that camera's ViewArea and the four actors'
+// getTransformedBoundingBox values; the expected result is computed here independently of isCulled (box disjoint from
+// the ViewArea box on x for EAC_BOX; all eight corners in front of one frustum plane for EAC_FRUSTUM_BOX).
+std::size_t og396SmokeCulled() {
+    CulledCamera camera;
+    camera.frustum.planes = {{{-0.4857575f, -0.873561144f, -0.0305048767f, -62198.7539f},
+                              {0.48575452f, 0.873562753f, 0.0305049904f, 53248.4531f},
+                              {0.994582951f, 0.102465026f, 0.0174844284f, 53811.6289f},
+                              {-0.437746853f, 0.898928225f, 0.0174844284f, 7171.47998f},
+                              {0.218724608f, 0.393346161f, -0.892994046f, 24862.6504f},
+                              {0.191852883f, 0.345021069f, 0.918778002f, 20102.6289f}}};
+    camera.frustum.boundingBox.minimum = {-60688.2227f, -43745.4297f, -3467.46191f};
+    camera.frustum.boundingBox.maximum = {-49560.0234f, -32711.8828f, 4922.37891f};
+    struct Actor {
+        const char *uid;
+        std::int32_t type;
+        RetailBatchBox box;
+    };
+    const Actor actors[] = {
+        {"collectible_glow-mesh", 1, {{-3048.18115f, -3362.f, -6.86392212f}, {-2775.78809f, -3362.f, 244.584518f}}},
+        {"armor_vest-mesh", 1, {{-2958.91968f, -3396.03418f, 89.2822723f}, {-2889.47266f, -3323.48999f, 152.569901f}}},
+        {"pthug-mesh-skin", 2, {{-30.7283211f, -25.0278969f, -3.47087479f}, {40.679306f, 18.0709305f, 178.054382f}}},
+        {"shadow-mesh", 1, {{-48.8022614f, -48.8022614f, 3.f}, {48.8022614f, 48.8022614f, 3.f}}},
+    };
+    std::size_t count = 0;
+    for (const auto &actor : actors) {
+        bool outside = false;
+        if (actor.type == 1) {
+            outside = actor.box.minimum[0] > camera.frustum.boundingBox.maximum[0];
+        } else {
+            for (const auto &plane : camera.frustum.planes) {
+                bool allFront = true;
+                for (int corner = 0; corner < 8; ++corner) {
+                    const float x = (corner & 1) ? actor.box.maximum[0] : actor.box.minimum[0];
+                    const float y = (corner & 2) ? actor.box.maximum[1] : actor.box.minimum[1];
+                    const float z = (corner & 4) ? actor.box.maximum[2] : actor.box.minimum[2];
+                    allFront = allFront && plane[0] * x + plane[1] * y + plane[2] * z + plane[3] > 0.f;
+                }
+                outside = outside || allFront;
+            }
+        }
+        CulledNode node;
+        node.type = actor.type;
+        node.box = actor.box;
+        RetailSceneManager manager;
+        manager.setActiveCamera(&camera);
+        require(outside && manager.isCulled(node),
+                std::string("OG-396 review: the smoke camera culls actor ") + actor.uid + " (independent: " +
+                    (outside ? "outside" : "inside") + ")");
+        ++count;
+    }
+    return count;
+}
+
 // ---------------------------------------------------------------- OG-391
 float fromBits(std::uint32_t v) {
     float f;
@@ -607,26 +670,26 @@ std::size_t og391Replay() {
     for (const auto &row : og391LightRows) {
         const float marker = fromBits(0x7fc00001u);
         RetailLightSceneNodeState light;
-        light.visible = row.visible != 0;
         light.automaticCulling = 5;
-        light.type = row.type;
-        light.radius = fromBits(row.radius);
-        light.position = {marker, marker, marker};
-        light.direction = {marker, marker, marker};
+        light.lightData.type = row.type;
+        light.lightData.radius = fromBits(row.radius);
+        light.lightData.position = {marker, marker, marker};
+        light.lightData.direction = {marker, marker, marker};
         light.box.minimum = {marker, marker, marker};
         light.box.maximum = {marker, marker, marker};
         const auto absolute = matrixOf(row.matrix);
         LightNode node(light, absolute);
         RetailSceneManager manager;
         manager.setCameraWorldPosition(camera);
-        const auto registered = retailLightOnRegisterSceneNode(light, absolute, row.identity != 0, manager, node);
+        const auto registered =
+            retailLightOnRegisterSceneNode(light, absolute, row.identity != 0, row.visible != 0, manager, node);
         const std::string at = "CLightSceneNode::OnRegisterSceneNode 0x259335 row " + std::to_string(count);
-        require(light.recalcTransform && *light.recalcTransform == absolute &&
-                    light.recalcIdentity == (row.identity != 0),
+        require(light.lightData.transform == absolute && light.lightData.transformIdentity == (row.identity != 0),
                 at + ": the +0x194 copy");
         require(light.automaticCulling == row.culling, at + ": +0x120");
-        const float words[12] = {light.position[0],    light.position[1],    light.position[2],
-                                 light.direction[0],   light.direction[1],   light.direction[2],
+        const auto &data = light.lightData;
+        const float words[12] = {data.position[0],     data.position[1],     data.position[2],
+                                 data.direction[0],    data.direction[1],    data.direction[2],
                                  light.box.minimum[0], light.box.minimum[1], light.box.minimum[2],
                                  light.box.maximum[0], light.box.maximum[1], light.box.maximum[2]};
         for (int i = 0; i < 12; ++i)
@@ -641,7 +704,7 @@ std::size_t og391Replay() {
                         std::memcmp(&entry.distance, &expected, sizeof expected) == 0,
                     at + ": SDistanceNodeEntry {node, NULL, distance}");
             // drawAll never reads or clears +0x174: a second registration appends.
-            retailLightOnRegisterSceneNode(light, absolute, row.identity != 0, manager, node);
+            retailLightOnRegisterSceneNode(light, absolute, row.identity != 0, true, manager, node);
             require(manager.lightList().size() == 2, at + ": the light list only grows");
         } else {
             require(registered == 0 && manager.lightList().empty(), at + ": a hidden light does not register");
@@ -657,6 +720,112 @@ std::size_t og391Replay() {
         std::memcpy(&dw, &d, 8);
         require(dw == row.distance, "SDistanceNodeEntry 0x2173d1 row " + std::to_string(count));
         ++count;
+    }
+    return count;
+}
+
+// OG-396: a node's words as the og396 oracle reads them back: LightData +0x148..+0x1f4 (the +0x8c matrix byte and the
+// +0xac CastShadows byte are compared on their own: words 35 and 43 also hold padding), BBox, +0x120.
+void requireLightWords(const RetailLightSceneNodeState &node, const std::uint32_t (&data)[44], int matrixByte,
+                       int castShadows, const std::uint32_t (&box)[6], std::int32_t culling, const std::string &at) {
+    const auto &d = node.lightData;
+    std::vector<float> words;
+    for (const auto &c : {d.ambient, d.diffuse, d.specular})
+        words.insert(words.end(), c.begin(), c.end());
+    words.insert(words.end(), d.attenuation.begin(), d.attenuation.end());
+    words.insert(words.end(), {d.radius, d.outerCone, d.innerCone, d.falloff});
+    words.insert(words.end(), d.transform.begin(), d.transform.end());
+    words.push_back(0.f); // 35: the matrix byte and padding
+    words.insert(words.end(), d.position.begin(), d.position.end());
+    words.insert(words.end(), d.direction.begin(), d.direction.end());
+    for (std::size_t i = 0; i < 44; ++i) {
+        if (i == 35 || i >= 42)
+            continue;
+        require(bits(words[i]) == data[i], at + " LightData word " + std::to_string(i) + " (+" +
+                                               hex(static_cast<std::uint32_t>(0x148 + 4 * i)) + ") " +
+                                               hex(bits(words[i])) + " != " + hex(data[i]));
+    }
+    require(static_cast<std::uint32_t>(d.type) == data[42], at + " LightData.Type (+0x1f0)");
+    require(d.transformIdentity == std::optional<bool>(matrixByte != 0), at + " the matrix byte (+0x1d4)");
+    require(d.castShadows == (castShadows != 0), at + " CastShadows (+0x1f4)");
+    const float b[6] = {node.box.minimum[0], node.box.minimum[1], node.box.minimum[2],
+                        node.box.maximum[0], node.box.maximum[1], node.box.maximum[2]};
+    for (int i = 0; i < 6; ++i)
+        require(bits(b[i]) == box[i], at + " BBox word " + std::to_string(i));
+    require(node.automaticCulling == culling, at + " +0x120");
+}
+
+CityLight og396Row(std::int32_t kind, const std::uint8_t (&colour)[4], std::uint32_t intensity, bool hasParameters,
+                   const std::uint32_t (&parameters)[5]) {
+    CityLight row;
+    row.uid = "light";
+    row.kind = kind;
+    for (int k = 0; k < 4; ++k)
+        row.colour[static_cast<std::size_t>(k)] = colour[k];
+    row.intensityBits = intensity;
+    if (hasParameters) {
+        // city_assets decodes the words the ctor reads for the kind (3 for a point light, 5 for a spot light).
+        const std::size_t count = kind == 1 ? 3 : kind == 2 ? 5 : 0;
+        row.parameterBits = std::vector<std::uint32_t>(parameters, parameters + count);
+    }
+    return row;
+}
+
+std::size_t og396Replay() {
+    std::size_t count = 0;
+    for (const auto &row : og396LightCtorRows) {
+        const std::string at = "collada::CLightSceneNode ctor 0x2a00f1 row " + std::to_string(count) + " (kind " +
+                               std::to_string(row.kind) + ")";
+        require(row.visible == 1, at + ": the ISceneNode ctor's IsVisible");
+        const auto node =
+            retailColladaLightSceneNode(og396Row(row.kind, row.colour, row.intensity, row.hasParameters != 0,
+                                                 row.parameters));
+        requireLightWords(node, row.data, row.matrixByte, row.castShadows, row.box, row.culling, at);
+        ++count;
+    }
+    // A synthetic spot row field by field (the parameter words map to Attenuation, OuterCone and Falloff; InnerCone and
+    // Radius keep the SLight ctor's), and a point row's words past its third are not read.
+    {
+        CityLight spot;
+        spot.kind = 2;
+        spot.colour = {51, 102, 153, 204};
+        spot.intensityBits = bits(2.0f);
+        spot.parameterBits = std::vector<std::uint32_t>{bits(1.5f), bits(-2.f), bits(0.25f), bits(30.f), bits(7.f)};
+        const auto light = retailColladaLightData(spot);
+        const float s = 2.0f / 255.0f;
+        require(light.type == 1 && light.diffuse == std::array<float, 4>{51 * s, 102 * s, 153 * s, 204 * s} &&
+                    light.specular == light.diffuse &&
+                    light.ambient == std::array<float, 4>{0.f, 0.f, 0.f, 1.f} &&
+                    light.attenuation == RetailBatchVector{1.5f, -2.f, 0.25f} && light.outerCone == 30.f &&
+                    light.falloff == 7.f && light.innerCone == 0.f && light.radius == 100.f &&
+                    light.direction == RetailBatchVector{0.f, 0.f, 1.f} && light.castShadows,
+                "OG-396: a synthetic spot SLight row field by field");
+        CityLight point = spot;
+        point.kind = 1;
+        point.parameterBits = std::vector<std::uint32_t>{bits(1.f), bits(0.5f), bits(0.125f)};
+        const auto p = retailColladaLightData(point);
+        require(p.type == 0 && p.attenuation == RetailBatchVector{1.f, 0.5f, 0.125f} && p.outerCone == 45.f &&
+                    p.falloff == 2.f,
+                "OG-396: a point row reads parameters 0..2 only");
+        CityLight ambient = spot;
+        ambient.kind = 0;
+        ambient.parameterBits.reset();
+        const auto a = retailColladaLightData(ambient);
+        require(a.type == 3 && a.ambient == std::array<float, 4>{51 * s, 102 * s, 153 * s, 204 * s} &&
+                    a.diffuse == std::array<float, 4>{0.f, 0.f, 0.f, 0.f} && a.specular == a.diffuse,
+                "OG-396: an ambient row's colour is Ambient; Diffuse and Specular are 0");
+        CityLight other = ambient;
+        other.kind = 9;
+        const auto o = retailColladaLightData(other);
+        require(o.type == 0 && o.diffuse == std::array<float, 4>{1.f, 1.f, 1.f, 1.f} &&
+                    o.specular == a.ambient && o.ambient == std::array<float, 4>{0.f, 0.f, 0.f, 1.f},
+                "OG-396: another kind keeps the SLight ctor's Type and Diffuse");
+        // The original dereferences a NULL +0x14 for kind 1 / 2: a strict stop.
+        point.parameterBits.reset();
+        require(rejection([&] { retailColladaLightData(point); }).find("parameter pointer (+0x14) is NULL") !=
+                    std::string::npos,
+                "OG-396: a point row with a NULL parameter pointer is a strict stop");
+        count += 5;
     }
     return count;
 }
@@ -716,6 +885,8 @@ int main() {
         std::cout << updateReplay() << " original CCustomSceneManager::update / os::Timer rows matched\n";
         std::cout << culledReplay() << " original CSceneManager::isCulled rows matched\n";
         std::cout << og391Replay() << " original sun glow / light / SDistanceNodeEntry rows matched\n";
+        std::cout << og396Replay() << " original / synthetic collada::CLightSceneNode ctor rows matched\n";
+        std::cout << og396SmokeCulled() << " smoke update-36 actor boxes culled by the smoke camera\n";
         contracts();
         std::cout << "Scene manager contracts passed.\n";
         return 0;

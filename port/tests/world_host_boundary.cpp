@@ -514,7 +514,7 @@ void synthetic() {
     part.nodes = {node("a", -1, {10, 0, 0}), node("b", 0, {0, 5, 0})};
     part.visualScenes.push_back({"scene", "scene", 0, 2});
     // b instantiates a light (AddXRef removes a childless collada::CSceneNode and CleanParents its parents).
-    part.lightUids = {"light"};
+    part.lights = {CityLight{"light"}};
     part.nodes[1].instances.push_back({});
     part.nodes[1].instances.back().kind = 4;
     part.nodes[1].instances.back().target = "light";

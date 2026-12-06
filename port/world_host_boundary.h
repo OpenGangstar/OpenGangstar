@@ -504,6 +504,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // its ISceneNode subobject (this + 4), which OnRegisterSceneNode 0x2521f1 registers (pass 3) and drawAll renders
     // (CBillboardSceneNode::render 0x252759).
     RetailSceneRenderNode &sunGlowRenderNode();
+    // OG-396: load step 4's city light `i` as the scene manager's node (its pass-1 SDistanceNodeEntry, +0x174): vt+0x38
+    // the light's +0x24 translation, vt+0x30 getBoundingBox 0x258c55 its BBox (RetailCityScene::lightState). Throws
+    // before load step 4.
+    RetailSceneRenderNode &cityLightRenderNode(std::size_t i);
     // OG-391: the SMaterial image the glow's registration passes (the node's +0x168 SMaterial, ISceneNode-relative;
     // rebuilt from the glow's RetailBillboardMaterial at each registration). Unset before the first one.
     const std::optional<RetailBatchMaterial> &sunGlowMaterial() const { return glowMaterial; }
@@ -649,6 +653,11 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::optional<RetailBatchMaterial> glowMaterial; // the registration's SMaterial image (sunGlowMaterial)
     // CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow, renderable entry `i` (`identity`).
     void sunGlowOnRegisterSceneNode(std::uint32_t identity, std::size_t i);
-    // CLightSceneNode::OnRegisterSceneNode 0x259335 on load step 4's city light `light` (renderable entry `i` of `count`).
-    void cityLightOnRegisterSceneNode(std::size_t light, std::size_t i, std::size_t count);
+    // CLightSceneNode::OnRegisterSceneNode 0x259335 on load step 4's city light `light` (renderable entry `i` of `count`,
+    // `identity` its K23 identity; 0 for a collectAllNodes snapshot entry).
+    void cityLightOnRegisterSceneNode(std::size_t light, std::uint32_t identity, std::size_t i, std::size_t count);
+    // ---- OG-396
+    struct CityLightRenderNode;
+    // The step-4 lights as the scene manager's nodes (buildCityRoot; the +0x174 entries point here), light order.
+    std::vector<std::unique_ptr<CityLightRenderNode>> lightRenders;
 };

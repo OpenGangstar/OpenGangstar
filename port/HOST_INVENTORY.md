@@ -212,8 +212,8 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:554 | OG-191 (cluster task (DONE)) |
-| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:1394 | OG-191 (cluster task (DONE)) |
+| `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:602 | OG-191 (cluster task (DONE)) |
+| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:1469 | OG-191 (cluster task (DONE)) |
 
 ### Gate K27: Level-object kinds host (Item / Checkpoint / Shop / Path callees) (3)
 
@@ -620,7 +620,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | `RetailScenePoolFactory` | retail_scene_pool.h | seam | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | yes | IndexCreators, RetailColladaSceneFactory, RetailGameBillboardFactory | 30 | - |
 | `RetailScenePoolOwner` | retail_scene_pool.h | seam | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailItem, RetailLevelObject, RetailNpc, RetailVehicle | 5 | - |
 | `RetailScenePoolTimer` | retail_scene_pool.h | host | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | IndexCreators, RetailDeviceTimer, RetailSimulatedClock, RetailWallClockTimer | 46 | K01 |
-| `RetailSceneRenderNode` | retail_scene_manager.h | host | 6 | 5 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | yes | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | 4 | K02 |
+| `RetailSceneRenderNode` | retail_scene_manager.h | host | 6 | 5 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | yes | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | 4 | K02 |
 | `RetailSceneRootChild` | retail_actor_graph.h | host | 3 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 0 | - | RootChild | 1 | K02 |
 | `RetailSceneUpdateHost` | retail_scene_manager.h | host | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | SceneUpdateHost | 1 | K02 |
 | `RetailScriptFlowOwners` | world_host_script_flow.h | host | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | RetailWorldSessionScriptFlowOwners | 1 | K37 |
@@ -775,13 +775,13 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGSLoadingHost::disableTouchScreen` (retail_state_machine.h:82) | routed | frame | `TouchScreenBase::disable` 0x34c5e9 | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::enableTouchScreen` (retail_state_machine.h:83) | routed | frame | `TouchScreenBase::enable` 0x34c5dd | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::clearTouchScreen` (retail_state_machine.h:84) | routed | frame | `TouchScreenBase::clear` 0x34c399 | LoadingCallees | empty 1; real 1 |  |
-| `RetailGSLoadingHost::setText` (retail_state_machine.h:85) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:746 | real 2 |  |
-| `RetailGSLoadingHost::setText` (retail_state_machine.h:86) | partial | frame | `MenuManager::setText` 0x2e51fd | 0x2e51fd at world_session.cpp:746 | real 2 |  |
+| `RetailGSLoadingHost::setText` (retail_state_machine.h:85) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:750 | real 2 |  |
+| `RetailGSLoadingHost::setText` (retail_state_machine.h:86) | partial | frame | `MenuManager::setText` 0x2e51fd | 0x2e51fd at world_session.cpp:750 | real 2 |  |
 | `RetailGSLoadingHost::screen` (retail_state_machine.h:87) | routed | frame | (no comment) | LoadingCallees | real 2 |  |
 | `RetailGSLoadingHost::setGameLoaded` (retail_state_machine.h:89) | routed | frame | `?` 0x2e2cc2 | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::loadingUpdate` (retail_state_machine.h:93) | routed | frame | `GSLoading::update` 0x2e2c09; `GS3DStuff::load` 0x2dfb15 | LoadingCallees | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::events` (retail_state_machine.h:141) | routed | frame | Application +0x38 EventManager (~GS3DStuff detach) | GameStateHost | real 2 |  |
-| `RetailGS3DStuffHost::playerAmbientSound` (retail_state_machine.h:142) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::getAmbientSound` 0x300e0d | 0x2dbef9 at world_session.cpp:760 | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::playerAmbientSound` (retail_state_machine.h:142) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::getAmbientSound` 0x300e0d | 0x2dbef9 at world_session.cpp:764 | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::playAmbientSound` (retail_state_machine.h:145) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::playEx` 0x352b69 | GameStateHost | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::showHud` (retail_state_machine.h:146) | routed | frame | `CHudManager::show` 0x3235b1 | GameStateHost | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::clearTouchScreen` (retail_state_machine.h:147) | routed | frame | `TouchScreenBase::clear` 0x34c399 | GameStateHost | real 1; throw 1 |  |
@@ -789,12 +789,12 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGS3DStuffHost::setLastTime` (retail_state_machine.h:149) | routed | frame | `GS3DStuff::lastTime` | GameStateHost | real 2 |  |
 | `RetailGS3DStuffHost::renderLock` (retail_state_machine.h:150) | routed | frame | `Lock::getInstance` 0x2fd1cd; `Lock::render` 0x2fd291 | GameStateHost | real 1; throw 1 |  |
 | `RetailGS3DStuffHost::doorVehicleSet` (retail_state_machine.h:154) | routed | frame | `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::initializeDoorVehicleDriver` (retail_state_machine.h:155) | partial | frame | `Vehicle::initializeDriver` 0x30a8bd | 0x30a8bd at world_session.cpp:778 | real 1 |  |
+| `RetailGS3DStuffHost::initializeDoorVehicleDriver` (retail_state_machine.h:155) | partial | frame | `Vehicle::initializeDriver` 0x30a8bd | 0x30a8bd at world_session.cpp:782 | real 1 |  |
 | `RetailGS3DStuffHost::clearDoorVehicle` (retail_state_machine.h:156) | routed | frame | `?` 0x2e07c0; `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::updateScenePools` (retail_state_machine.h:158) | routed | frame | `SceneNodeManager::getInstance` 0x321b21; `SceneNodeManager::update` 0x321421 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::lastTime` (retail_state_machine.h:159) | routed | frame | `?` 0x2e07ec | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::getCamera` (retail_state_machine.h:162) | routed | frame | `CameraManager::getInstance` 0x332539; `CameraManager::getCamera` 0x331dd5 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateSpawnCenters` (retail_state_machine.h:163) | partial | frame | `SpawnPoint::UpdateSpawnCenters` 0x307101 | 0x307101 at world_session.cpp:785 | real 1 |  |
+| `RetailGS3DStuffHost::updateSpawnCenters` (retail_state_machine.h:163) | partial | frame | `SpawnPoint::UpdateSpawnCenters` 0x307101 | 0x307101 at world_session.cpp:789 | real 1 |  |
 | `RetailGS3DStuffHost::firstObject` (retail_state_machine.h:166) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5; `GS3DStuff::gom` | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::checkForDespawn` (retail_state_machine.h:168) | routed | frame | `GS3DStuff::checkForDespawn` 0x2dd0c1 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::sceneNodeVisible` (retail_state_machine.h:170) | routed | frame | `ISceneNode::isVisible` 0x272881 | GameStateHost | real 1 |  |
@@ -802,14 +802,14 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGS3DStuffHost::objectFlags` (retail_state_machine.h:172) | routed | frame | LevelObject +4 (bit 3: a pickable) | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::clearVehicles` (retail_state_machine.h:176) | routed | frame | `?` 0x2e085a; `?` 0x2e0868 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::clearPickables` (retail_state_machine.h:177) | routed | frame | (no comment) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::appendVehicle` (retail_state_machine.h:178) | partial | frame | (no comment) | 0x2e0b5c at world_session.cpp:817 | real 1 |  |
+| `RetailGS3DStuffHost::appendVehicle` (retail_state_machine.h:178) | partial | frame | (no comment) | 0x2e0b5c at world_session.cpp:821 | real 1 |  |
 | `RetailGS3DStuffHost::appendPickable` (retail_state_machine.h:179) | routed | frame | (no comment) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updatePlayer` (retail_state_machine.h:180) | partial | frame | `PlayerTest::Update` 0x304ec9; `GS3DStuff::playerTest` | 0x305390 at world_session.cpp:831 | real 1 |  |
+| `RetailGS3DStuffHost::updatePlayer` (retail_state_machine.h:180) | partial | frame | `PlayerTest::Update` 0x304ec9; `GS3DStuff::playerTest` | 0x305390 at world_session.cpp:835 | real 1 |  |
 | `RetailGS3DStuffHost::stepWorld` (retail_state_machine.h:184) | routed | frame | `?` 0x2e08a8; `?` 0x2e09b6 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::stopPlayerBody` (retail_state_machine.h:186) | partial | frame | playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 | 0x2e09c4 at world_session.cpp:836 | real 1 |  |
+| `RetailGS3DStuffHost::stopPlayerBody` (retail_state_machine.h:186) | partial | frame | playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 | 0x2e09c4 at world_session.cpp:840 | real 1 |  |
 | `RetailGS3DStuffHost::playerMovementFlags` (retail_state_machine.h:187) | routed | frame | playerTest +0xf0 (Character +0xec movementFlags) | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::playerHasVehicle` (retail_state_machine.h:188) | routed | frame | `PlayerTest::getVehicle` 0x301231 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updatePlayerSceneNode` (retail_state_machine.h:189) | partial | frame | `PlayerTest::UpdateSceneNode` 0x302685 | 0x2f42cd at world_session.cpp:844 | real 1 |  |
+| `RetailGS3DStuffHost::updatePlayerSceneNode` (retail_state_machine.h:189) | partial | frame | `PlayerTest::UpdateSceneNode` 0x302685 | 0x2f42cd at world_session.cpp:848 | real 1 |  |
 | `RetailGS3DStuffHost::vehicleCount` (retail_state_machine.h:190) | routed | frame | vehicles.size() (re-read after every call) | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::stepVehicle` (retail_state_machine.h:191) | routed | frame | `Vehicle::step` 0x30c035 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::playerCarState` (retail_state_machine.h:192) | routed | frame | playerTest +0x174 (+372) | GameStateHost | real 1 |  |
@@ -818,9 +818,9 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGS3DStuffHost::updateScripts` (retail_state_machine.h:195) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::update` 0x33f511 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::updateCamera` (retail_state_machine.h:196) | routed | frame | `CameraManager::update` 0x332771; `CameraManager::getInstance` 0x332539 | GameStateHost | real 1 |  |
 | `RetailGS3DStuffHost::updateWantedLevel` (retail_state_machine.h:198) | routed | frame | `WantedLevelManager::getInstance` 0x2dba05; `WantedLevelManager::update` 0x342fc9 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateTrails` (retail_state_machine.h:199) | partial | frame | `TrailMgr::Update` 0x3490f9; `GS3DStuff::s_TrailMgr` | 0x3490f9 at world_session.cpp:858 | real 1 |  |
+| `RetailGS3DStuffHost::updateTrails` (retail_state_machine.h:199) | partial | frame | `TrailMgr::Update` 0x3490f9; `GS3DStuff::s_TrailMgr` | 0x3490f9 at world_session.cpp:862 | real 1 |  |
 | `RetailGS3DStuffHost::updateVisibility` (retail_state_machine.h:200) | routed | frame | `GS3DStuff::updateVisibility` 0x2dd7e1 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::attachEvent` (retail_state_machine.h:202) | partial | frame | `EventManager::attach` 0x354861 | 0x354861 at world_session.cpp:866 | real 1 |  |
+| `RetailGS3DStuffHost::attachEvent` (retail_state_machine.h:202) | partial | frame | `EventManager::attach` 0x354861 | 0x354861 at world_session.cpp:870 | real 1 |  |
 | `RetailWorldLoadHost::loadPerformanceProfile` (retail_world_load.h:187) | routed | load | `GS3DStuff::loadPerformanceProfile` 0x2db549; `GS3DStuff::loadPerformanceProfile0x2db549` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::addMaterialRenderer` (retail_world_load.h:189) | routed | load | `Application::GetMaterialRenderer` 0x2d3c49; `Application::GetMaterialRenderer0x2d3c49` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setDriverOption` (retail_world_load.h:191) | partial | load | `IVideoDriver::setOption` | 0x2c5a51 at world_session.cpp:430 | real 2 |  |
@@ -828,24 +828,24 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailWorldLoadHost::setTargetFrameRate` (retail_world_load.h:193) | routed | load | Application+88 | Frontier, RetailSessionHost | empty 1; real 1 |  |
 | `RetailWorldLoadHost::loadCityVisual` (retail_world_load.h:195) | partial | load | `GS3DStuff::loadCityVisual` 0x2df2e5; `GS3DStuff::loadCityPart` 0x2df1f5 | 0x2df1f5 at world_session.cpp:440 | real 2 |  |
 | `RetailWorldLoadHost::buildCity` (retail_world_load.h:199) | partial | load | ---- step 4: the city build (VISIBILITY.md: sun node, lights | 0x2dfd50 at world_session.cpp:465 | real 2 |  |
-| `RetailWorldLoadHost::createAllSpawnInstances` (retail_world_load.h:201) | partial | load | `SpawnPoint::CreateAllSpawnInstances` 0x3065e5; `SpawnPoint::CreateAllSpawnInstances0x3065e5` | 0x3065e5 at world_session.cpp:505 | real 2 |  |
+| `RetailWorldLoadHost::createAllSpawnInstances` (retail_world_load.h:201) | partial | load | `SpawnPoint::CreateAllSpawnInstances` 0x3065e5; `SpawnPoint::CreateAllSpawnInstances0x3065e5` | 0x3065e5 at world_session.cpp:509 | real 2 |  |
 | `RetailWorldLoadHost::setCameraFarValue` (retail_world_load.h:203) | routed | load | `CameraManager::getInstance` 0x332539; `CameraManager::getCamera` 0x331dd5 | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::createNeighborTris` (retail_world_load.h:206) | partial | load | `PhysicAttributes::CreateNeighborTris` 0x31cc69; `PhysicAttributes::CreateNeighborTris0x31cc69` | 0x31cc69 at world_session.cpp:527 | real 2 |  |
-| `RetailWorldLoadHost::loadArrays` (retail_world_load.h:207) | partial | load | `PhysicAttributes::LoadArrays` 0x319ed5; `PhysicAttributes::LoadArrays0x319ed5` | 0x319ed5 at world_session.cpp:537 | real 2 |  |
+| `RetailWorldLoadHost::createNeighborTris` (retail_world_load.h:206) | partial | load | `PhysicAttributes::CreateNeighborTris` 0x31cc69; `PhysicAttributes::CreateNeighborTris0x31cc69` | 0x31cc69 at world_session.cpp:531 | real 2 |  |
+| `RetailWorldLoadHost::loadArrays` (retail_world_load.h:207) | partial | load | `PhysicAttributes::LoadArrays` 0x319ed5; `PhysicAttributes::LoadArrays0x319ed5` | 0x319ed5 at world_session.cpp:541 | real 2 |  |
 | `RetailWorldLoadHost::contactListener` (retail_world_load.h:209) | routed | load | `PhysicAttributes::InitWorld` 0x31a951 | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::contactFilter` (retail_world_load.h:210) | routed | load | (no comment) | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::allocateVisibilityArrays` (retail_world_load.h:212) | partial | load | Last/Visible collision, scene-node and spawn-point arrays (n | no address at world_session.cpp:559 | empty 1; real 1 |  |
+| `RetailWorldLoadHost::allocateVisibilityArrays` (retail_world_load.h:212) | partial | load | Last/Visible collision, scene-node and spawn-point arrays (n | no address at world_session.cpp:563 | empty 1; real 1 |  |
 | `RetailWorldLoadHost::createSkyBox` (retail_world_load.h:215) | routed | load | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode` 0x2f96e9 | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::createSunGlow` (retail_world_load.h:218) | routed | load | ---- step 8: addBillboardSceneNode, glow texture/material/fl | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::createPlayer` (retail_world_load.h:222) | partial | load | `PlayerTest::PlayerTest` 0x303701; `GOM::AddGameObjectOfType` | 0x33d03d at world_session.cpp:571 | real 2 |  |
+| `RetailWorldLoadHost::createPlayer` (retail_world_load.h:222) | partial | load | `PlayerTest::PlayerTest` 0x303701; `GOM::AddGameObjectOfType` | 0x33d03d at world_session.cpp:575 | real 2 |  |
 | `RetailWorldLoadHost::initWeaponManager` (retail_world_load.h:223) | routed | load | `WeaponManager::init` 0x3312cd; `WeaponManager::init0x3312cd` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setWeaponManagerPlayer` (retail_world_load.h:224) | routed | load | `WeaponManager::setPlayer` 0x331141; `WeaponManager::setPlayer0x331141` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::hasMinimap` (retail_world_load.h:225) | routed | load | HudManager->minimap != NULL | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::followPlayerOnMinimap` (retail_world_load.h:226) | routed | load | `MiniMap::setFollowedObject` | Frontier, RetailSessionHost | empty 1; real 1 |  |
-| `RetailWorldLoadHost::switchPlayerContext0` (retail_world_load.h:227) | partial | load | `PlayerTest::switchContext` 0x301a75; `PlayerTest::switchContext0x301a75` | 0x301a75 at world_session.cpp:659 | real 2 |  |
-| `RetailWorldLoadHost::itemValue88` (retail_world_load.h:229) | partial | load | ---- step 10 (per object of lists 0, 1, 2 in order) category | no address at world_session.cpp:662 | mixed 1; real 1 |  |
+| `RetailWorldLoadHost::switchPlayerContext0` (retail_world_load.h:227) | partial | load | `PlayerTest::switchContext` 0x301a75; `PlayerTest::switchContext0x301a75` | 0x301a75 at world_session.cpp:663 | real 2 |  |
+| `RetailWorldLoadHost::itemValue88` (retail_world_load.h:229) | partial | load | ---- step 10 (per object of lists 0, 1, 2 in order) category | no address at world_session.cpp:666 | mixed 1; real 1 |  |
 | `RetailWorldLoadHost::registerForMapTracking` (retail_world_load.h:230) | routed | load | `MiniMap::registerForMapTracking` 0x329679; `MiniMap::registerForMapTracking0x329679` | Frontier, RetailSessionHost | real 2 |  |
-| `RetailWorldLoadHost::addWeapon` (retail_world_load.h:231) | partial | load | `WeaponManager::addWeapon` 0x3315c5; `WeaponManager::addWeapon0x3315c5` | 0x3315c5 at world_session.cpp:673 | real 2 |  |
+| `RetailWorldLoadHost::addWeapon` (retail_world_load.h:231) | partial | load | `WeaponManager::addWeapon` 0x3315c5; `WeaponManager::addWeapon0x3315c5` | 0x3315c5 at world_session.cpp:677 | real 2 |  |
 | `RetailWorldLoadHost::cleanNode` (retail_world_load.h:232) | routed | load | `GS3DStuff::CleanNode` 0x2dc2cd; `GS3DStuff::CleanNode0x2dc2cd` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setScriptDebug` (retail_world_load.h:234) | routed | load | `ScriptManager::debugOn` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::loadMissions` (retail_world_load.h:235) | routed | load | `ScriptManager::loadMissions` 0x33e91d; `ScriptManager::loadMissions0x33e91d` | Frontier, RetailSessionHost | real 2 |  |
@@ -873,7 +873,7 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailWorldLoadHost::setPlaylist` (retail_world_load.h:260) | routed | load | `SoundManager::setPlaylist` 0x35283d; `SoundManager::setPlaylist0x35283d` | Frontier, RetailSessionHost -> RetailAudio::setPlaylist | real 2 |  |
 | `RetailLoadingHost::setLoadingText` (retail_world_load.h:342) | routed | load | `MenuManager::getInstance` 0x2e4895 | Loading | real 1 |  |
 | `RetailLoadingHost::clearTouchScreen` (retail_world_load.h:343) | routed | load | `Application::GetTouchScreen` | Loading | real 1 |  |
-| `RetailLoadingHost::enterGame` (retail_world_load.h:346) | partial | load | `GS3DStuff* StateMachine::switchState<GS3DStuff>` 0x2e2be9; `StateMachine::switchState` | 0x2e2be9 at world_session.cpp:871 | recorded 1 |  |
+| `RetailLoadingHost::enterGame` (retail_world_load.h:346) | partial | load | `GS3DStuff* StateMachine::switchState<GS3DStuff>` 0x2e2be9; `StateMachine::switchState` | 0x2e2be9 at world_session.cpp:875 | recorded 1 |  |
 | `RetailGs3dWorld::flags4` (world_host_gs3d.h:71) | routed | frame | ---- LevelObject reads and slots LevelObject +4 | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::category` (world_host_gs3d.h:72) | routed | frame | `LevelObject::s_type` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::isDead` (world_host_gs3d.h:73) | routed | frame | vt+0x54 | RetailWorldGs3d | recorded 1 |  |
@@ -1030,41 +1030,41 @@ boundary (OG-191, cluster K02)"). The Prod impl column names each method's nativ
 <!-- BEGIN GENERATED: table K02 -->
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailSceneRootChild::onAnimate` (retail_actor_graph.h:60) | partial | frame | `ISceneNode::OnAnimate` 0x273335 | 0x273335 at world_host_boundary.cpp:598 | mixed 1 |  |
-| `RetailSceneRootChild::collect` (retail_actor_graph.h:69) | partial | frame | (no comment) | 0x219535 at world_host_boundary.cpp:670 | real 1 |  |
-| `RetailSceneRootChild::onRegisterSceneNode` (retail_actor_graph.h:71) | partial | frame | `CCustomSceneManager::OnRegisterSceneNode` 0x2d7a59 | 0x2d7a59 at world_host_boundary.cpp:701 | real 1 |  |
-| `RetailSceneRenderNode::automaticCulling` (retail_scene_manager.h:64) | routed | frame | `ISceneNode::getAutomaticCulling` 0x272a39 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 4 |  |
-| `RetailSceneRenderNode::absoluteTranslation` (retail_scene_manager.h:65) | routed | frame | vt+0x38 getAbsoluteTransformation(), words 12..14 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 3 |  |
-| `RetailSceneRenderNode::cameraOffset` (retail_scene_manager.h:66) | routed | frame | `irr::scene::ISceneNode::getCameraOffset` 0x272ac5 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 3 |  |
-| `RetailSceneRenderNode::renderingLayer` (retail_scene_manager.h:67) | routed | frame | `irr::scene::ISceneNode::getRenderingLayer` 0x272ad5 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 3 |  |
+| `RetailSceneRootChild::onAnimate` (retail_actor_graph.h:60) | partial | frame | `ISceneNode::OnAnimate` 0x273335 | 0x273335 at world_host_boundary.cpp:646 | mixed 1 |  |
+| `RetailSceneRootChild::collect` (retail_actor_graph.h:69) | partial | frame | (no comment) | 0x219535 at world_host_boundary.cpp:718 | real 1 |  |
+| `RetailSceneRootChild::onRegisterSceneNode` (retail_actor_graph.h:71) | partial | frame | `CCustomSceneManager::OnRegisterSceneNode` 0x2d7a59 | 0x2d7a59 at world_host_boundary.cpp:749 | real 1 |  |
+| `RetailSceneRenderNode::automaticCulling` (retail_scene_manager.h:64) | routed | frame | `ISceneNode::getAutomaticCulling` 0x272a39 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 4 |  |
+| `RetailSceneRenderNode::absoluteTranslation` (retail_scene_manager.h:65) | routed | frame | vt+0x38 getAbsoluteTransformation(), words 12..14 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 3 |  |
+| `RetailSceneRenderNode::cameraOffset` (retail_scene_manager.h:66) | routed | frame | `irr::scene::ISceneNode::getCameraOffset` 0x272ac5 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 3 |  |
+| `RetailSceneRenderNode::renderingLayer` (retail_scene_manager.h:67) | routed | frame | `irr::scene::ISceneNode::getRenderingLayer` 0x272ad5 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 3 |  |
 | `RetailSceneRenderNode::render` (retail_scene_manager.h:68) | partial | frame | vt+0x1c render(void*) | 0x2ab179 at retail_actor_scene_draw.cpp:450 | real 2; throw 2 |  |
-| `RetailSceneRenderNode::renderVertexCount` (retail_scene_manager.h:70) | routed | frame | `irr::scene::CSceneManager::SDefaultNodeEntry::operator<` 0x29f205; `SDefaultNodeEntry::operator` | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 1; throw 2 |  |
+| `RetailSceneRenderNode::renderVertexCount` (retail_scene_manager.h:70) | routed | frame | `irr::scene::CSceneManager::SDefaultNodeEntry::operator<` 0x29f205; `SDefaultNodeEntry::operator` | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | real 1; throw 2 |  |
 | `RetailSceneActiveCamera::onRegisterSceneNode` (retail_scene_manager.h:83) | partial | frame | `?` 0x2d8830 | 0x2d8832 at world_host_boundary.cpp:232 | empty 2; real 1; throw 1 |  |
 | `RetailSceneActiveCamera::absolutePosition` (retail_scene_manager.h:84) | partial | frame | `?` 0x2d883e | 0x2dfee6 at world_host_boundary.cpp:239 | real 3; throw 1 |  |
 | `RetailSceneDrawAllHost::hasVideoDriver` (retail_scene_manager.h:95) | routed | frame | getVideoDriver() != NULL (else drawAll returns) | SceneDrawAllHost | real 2 |  |
 | `RetailSceneDrawAllHost::setDepthRange` (retail_scene_manager.h:96) | routed | frame | `CCommonGLDriver::setDepthRange` 0x2c50d9 | SceneDrawAllHost | real 1; recorded 1 |  |
-| `RetailSceneDrawAllHost::setOption` (retail_scene_manager.h:97) | partial | frame | `CCommonGLDriver::setOption` 0x2c5a51 | 0x2c5a51 at world_host_boundary.cpp:550 | real 1; recorded 1 |  |
-| `RetailSceneDrawAllHost::drawStencilShadow` (retail_scene_manager.h:99) | strict | frame | `COpenGLESDriver::drawStencilShadow` 0x2d0885 | 0x2d0885 at world_host_boundary.cpp:554 | recorded 1; throw 1 |  |
-| `RetailSceneDrawAllHost::registerSceneNodes` (retail_scene_manager.h:103) | partial | frame | `CCustomSceneManager::OnRegisterSceneNode` 0x2d7a59 | 0x2d7a59 at world_host_boundary.cpp:558 | real 2 |  |
-| `RetailSceneDrawAllHost::windowWidth` (retail_scene_manager.h:104) | partial | frame | sWindowWidth (drawAll sorts when > 800) | 0x2d88dc at world_host_boundary.cpp:564 | real 2 |  |
+| `RetailSceneDrawAllHost::setOption` (retail_scene_manager.h:97) | partial | frame | `CCommonGLDriver::setOption` 0x2c5a51 | 0x2c5a51 at world_host_boundary.cpp:598 | real 1; recorded 1 |  |
+| `RetailSceneDrawAllHost::drawStencilShadow` (retail_scene_manager.h:99) | strict | frame | `COpenGLESDriver::drawStencilShadow` 0x2d0885 | 0x2d0885 at world_host_boundary.cpp:602 | recorded 1; throw 1 |  |
+| `RetailSceneDrawAllHost::registerSceneNodes` (retail_scene_manager.h:103) | partial | frame | `CCustomSceneManager::OnRegisterSceneNode` 0x2d7a59 | 0x2d7a59 at world_host_boundary.cpp:606 | real 2 |  |
+| `RetailSceneDrawAllHost::windowWidth` (retail_scene_manager.h:104) | partial | frame | sWindowWidth (drawAll sorts when > 800) | 0x2d88dc at world_host_boundary.cpp:612 | real 2 |  |
 | `RetailSceneUpdateHost::virtualTime` (retail_scene_manager.h:112) | routed | frame | `irr::os::Timer::getTime` 0x1e088c; `?` 0x2d71ba | SceneUpdateHost | real 1 |  |
 | `RetailSceneUpdateHost::animateRoot` (retail_scene_manager.h:115) | routed | frame | `ISceneNode::OnAnimate` 0x273335; `?` 0x2d71aa | SceneUpdateHost | real 1 |  |
 | `RetailSessionBoundary::texture` (retail_session.h:105) | partial | load | ---- steps 7 / 8 driver->getTexture(path) (vt+0x54) | 0x2b852d at world_host_boundary.h:351 | real 1 | prod impl: RetailWorldSessionBoundary -> RetailVideoDriverTextures::getTexture (CTextureManager::getTexture 0x2b8665); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::sunPosition` (retail_session.h:106) | partial | load | step-4 sunNode->getPosition() (vt+0xb0) | no address at world_host_boundary.cpp:1298 | real 1 | prod impl: RetailWorldSessionBoundary::sunPosition (getSceneNodeFromUID over the session CityAssets); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::attachSkyBox` (retail_session.h:110) | partial | load | The scene statements after the sky ctor, skyBoxTexture and s | no address at world_host_boundary.cpp:1336 | real 1 | prod impl: RetailWorldSessionBoundary::attachSkyBox (root child + retailSkyBoxRelative); min-load backing: production (OG-191); callee: The scene statements around the sky ctor: getMaterial(0) tex |
-| `RetailSessionBoundary::addSunGlowBillboard` (retail_session.h:112) | partial | load | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit | no address at world_host_boundary.cpp:1345 | real 1 | prod impl: RetailWorldSessionBoundary::addSunGlowBillboard (root child); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::attachSunGlow` (retail_session.h:117) | partial | load | `irr::scene::CBillboardSceneNode::render` 0x252759 | 0x2e019e at world_host_boundary.cpp:1352 | real 1 | prod impl: RetailWorldSessionBoundary::attachSunGlow (camera child); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::sunPosition` (retail_session.h:106) | partial | load | step-4 sunNode->getPosition() (vt+0xb0) | no address at world_host_boundary.cpp:1373 | real 1 | prod impl: RetailWorldSessionBoundary::sunPosition (getSceneNodeFromUID over the session CityAssets); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::attachSkyBox` (retail_session.h:110) | partial | load | The scene statements after the sky ctor, skyBoxTexture and s | no address at world_host_boundary.cpp:1411 | real 1 | prod impl: RetailWorldSessionBoundary::attachSkyBox (root child + retailSkyBoxRelative); min-load backing: production (OG-191); callee: The scene statements around the sky ctor: getMaterial(0) tex |
+| `RetailSessionBoundary::addSunGlowBillboard` (retail_session.h:112) | partial | load | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit | no address at world_host_boundary.cpp:1420 | real 1 | prod impl: RetailWorldSessionBoundary::addSunGlowBillboard (root child); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::attachSunGlow` (retail_session.h:117) | partial | load | `irr::scene::CBillboardSceneNode::render` 0x252759 | 0x2e019e at world_host_boundary.cpp:1427 | real 1 | prod impl: RetailWorldSessionBoundary::attachSunGlow (camera child); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::scriptGameWorld` (retail_session.h:123) | routed | load | `ScriptManager::loadGame` 0x33ef25; `ScriptManager::resetGame` 0x33ed95 | RetailWorldSessionBoundary | real 1 | prod impl: RetailWorldSessionBoundary: K28 RetailScriptGameWorld dependency; min-load backing: production (OG-191) |
 | `RetailSessionBoundary::missionHost` (retail_session.h:126) | routed | load | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 | RetailWorldSessionBoundary | real 1 | prod impl: RetailWorldSessionBoundary: the session's K30 RetailWorldMissionHost (OG-217); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::playerContext` (retail_session.h:127) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_host_boundary.cpp:1363 | frontier 1 | prod impl: RetailWorldSessionBoundary::playerContext (session PlayerTest +428, after step 9) |
-| `RetailSessionBoundary::createTrailMesh` (retail_session.h:129) | partial | load | `Trail::CreateMeshSceneNode` 0x348cfd | 0x348e8e at world_host_boundary.cpp:1369 | real 1 | prod impl: retailTrailCreateMeshSceneNode (Trail::CreateMeshSceneNode 0x348cfd); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::playerContext` (retail_session.h:127) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_host_boundary.cpp:1438 | frontier 1 | prod impl: RetailWorldSessionBoundary::playerContext (session PlayerTest +428, after step 9) |
+| `RetailSessionBoundary::createTrailMesh` (retail_session.h:129) | partial | load | `Trail::CreateMeshSceneNode` 0x348cfd | 0x348e8e at world_host_boundary.cpp:1444 | real 1 | prod impl: retailTrailCreateMeshSceneNode (Trail::CreateMeshSceneNode 0x348cfd); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::applyFog` (retail_session.h:130) | routed | load | driver->setFog (vt+0xe8) | RetailWorldSessionBoundary | real 1 | prod impl: RetailVideoDriverFog::setFog (CCommonGLDriver::setFog 0x2c54d1, unicorn oracle); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::applyOrientation` (retail_session.h:131) | routed | load | vt+0x1a4, vt+0x19c | RetailWorldSessionBoundary | real 1 | prod impl: RetailVideoDriverOrientation (0x2c4625 / 0x2c460d); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::wantedWorld` (retail_session.h:136) | routed | frame | ---- WantedLevelManager callees outside WantedLevelManager.c | RetailWorldSessionBoundary | notReached 1 | prod impl: RetailWorldSessionBoundary: K32 RetailWantedHost dependency; min-load backing: production (OG-191) |
-| `RetailSessionBoundary::decodePreloadSound` (retail_session.h:138) | strict | frame | `SoundManager::_getSoundData` 0x352f4d | 0x352f4d at world_host_boundary.cpp:1394 | real 1 | prod impl: RetailWorldSessionBoundary: blocker (CSoundDataPool / CSoundDecoderMSWAV unported; no retail preload entry) |
-| `RetailSessionBoundary::createBulletImpacts` (retail_session.h:142) | partial | load | `CColladaDatabase::constructScene` | 0x297e45 at world_host_boundary.cpp:1400 | real 1 | prod impl: RetailWorldSessionBoundary::createBulletImpacts (0x2f0f89 material, DefaultFactory scenes + animator); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::decodePreloadSound` (retail_session.h:138) | strict | frame | `SoundManager::_getSoundData` 0x352f4d | 0x352f4d at world_host_boundary.cpp:1469 | real 1 | prod impl: RetailWorldSessionBoundary: blocker (CSoundDataPool / CSoundDecoderMSWAV unported; no retail preload entry) |
+| `RetailSessionBoundary::createBulletImpacts` (retail_session.h:142) | partial | load | `CColladaDatabase::constructScene` | 0x297e45 at world_host_boundary.cpp:1475 | real 1 | prod impl: RetailWorldSessionBoundary::createBulletImpacts (0x2f0f89 material, DefaultFactory scenes + animator); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::bulletTraceHost` (retail_session.h:143) | routed | load | the impact scenes, lrand48, render | RetailWorldSessionBoundary | real 1 | min-load backing: production (OG-191) |
-| `RetailSessionBoundary::attachBulletManager` (retail_session.h:144) | partial | load | root addChild(manager), drop | 0x2e03a0 at world_host_boundary.cpp:1514 | real 1 | prod impl: RetailWorldSessionBoundary::attachBulletManager (root child); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::attachBulletManager` (retail_session.h:144) | partial | load | root addChild(manager), drop | 0x2e03a0 at world_host_boundary.cpp:1589 | real 1 | prod impl: RetailWorldSessionBoundary::attachBulletManager (root child); min-load backing: production (OG-191) |
 | `RetailBulletTraceHost::traceRand48` (retail_weapon_effects.h:184) | routed | frame | lrand48 | BulletHost | mixed 1; notReached 1; real 1 | prod impl: BulletHost -> application RetailRandom48::lrand48 |
 | `RetailBulletTraceHost::impactSetVisible` (retail_weapon_effects.h:186) | routed | frame | Impact node i ("./beretta_flash.bdae" scenes the ctor builds | BulletHost | notReached 2; recorded 1 | prod impl: BulletHost -> impact RetailActorSceneNode::setVisible |
 | `RetailBulletTraceHost::impactSetPosition` (retail_weapon_effects.h:187) | routed | frame | (no comment) | BulletHost | notReached 2; recorded 1 | prod impl: BulletHost -> impact RetailActorSceneNode::setPosition |
@@ -2808,14 +2808,14 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailGSBustedMenuHost::lockAllWeapons` (retail_gs_busted_menu.h:46) | routed | frame | `WeaponManager::lockAllWeapons` 0x3319a1 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::playSound` (retail_gs_busted_menu.h:49) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::playEx` 0x352b69 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::subPlayerCash` (retail_gs_busted_menu.h:50) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::subCash` 0x30189d | BustedMenuStateHost | empty 1; real 2 |  |
-| `RetailGSBustedMenuHost::clearPlayerContextArmor` (retail_gs_busted_menu.h:51) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_session.cpp:1136 | empty 1; real 2 |  |
+| `RetailGSBustedMenuHost::clearPlayerContextArmor` (retail_gs_busted_menu.h:51) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_session.cpp:1140 | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::popApplicationState` (retail_gs_busted_menu.h:54) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSFailureHost::clearTouchScreen` (retail_gs_failure.h:52) | routed | frame | `TouchScreenBase::clear` 0x34c399 | FailureStateHost | mixed 1; real 1 |  |
 | `RetailGSFailureHost::hideHud` (retail_gs_failure.h:53) | routed | frame | `CHudManager::hide` 0x323d69 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::showHud` (retail_gs_failure.h:54) | routed | frame | `CHudManager::show` 0x3235b1 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::pauseScripts` (retail_gs_failure.h:55) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::pause` 0x33d105 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::resumeScripts` (retail_gs_failure.h:56) | routed | frame | `ScriptManager::resume` 0x33cffd; `ScriptManager::getInstance` 0x33d361 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::createAnimation` (retail_gs_failure.h:58) | partial | frame | `AnimObject::AnimObject` 0x349375 | 0x2e1ff4 at world_session.cpp:977 | real 2 |  |
+| `RetailGSFailureHost::createAnimation` (retail_gs_failure.h:58) | partial | frame | `AnimObject::AnimObject` 0x349375 | 0x2e1ff4 at world_session.cpp:981 | real 2 |  |
 | `RetailGSFailureHost::setAnimationSprite` (retail_gs_failure.h:59) | routed | frame | `ScriptManager::getCinematicsHudSprite` 0x33d0a5 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::setAnimationPosition` (retail_gs_failure.h:60) | routed | frame | `AnimObject::SetPosition` 0x3493c1 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::setAnimation` (retail_gs_failure.h:61) | routed | frame | `AnimObject::SetAnim` 0x349401 | FailureStateHost | real 1; recorded 1 |  |
@@ -2854,10 +2854,10 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailGSFailureHost::nextGameObject` (retail_gs_failure.h:105) | routed | frame | the entry's +0xc | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::gameObjectFlags` (retail_gs_failure.h:106) | routed | frame | the entry's +4 | FailureStateHost | real 2 |  |
 | `RetailGSFailureHost::despawn` (retail_gs_failure.h:107) | routed | frame | `GameObjectManager::despawn` 0x316579 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::screenDimensions` (retail_gs_failure.h:110) | partial | frame | `Application::GetScreenDimensions` 0x2d483d | 0x2d483d at world_session.cpp:1093 | real 2 |  |
+| `RetailGSFailureHost::screenDimensions` (retail_gs_failure.h:110) | partial | frame | `Application::GetScreenDimensions` 0x2d483d | 0x2d483d at world_session.cpp:1097 | real 2 |  |
 | `RetailGSFailureHost::bindVideoDriver` (retail_gs_failure.h:111) | documented-noop | frame | Application +0x24 device vt+0x18 (getVideoDriver) | FailureStateHost: empty body (commented) | real 2 |  |
 | `RetailGSFailureHost::drawRectangle` (retail_gs_failure.h:113) | routed | frame | IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect<s32> | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::setText` (retail_gs_failure.h:114) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:1109 | real 1; recorded 1 |  |
+| `RetailGSFailureHost::setText` (retail_gs_failure.h:114) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:1113 | real 1; recorded 1 |  |
 | `RetailGSFailureHost::popApplicationState` (retail_gs_failure.h:117) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | FailureStateHost | real 2 |  |
 | `RetailRewardHost::inCinematic` (retail_mission_lifecycle.h:221) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldRewardHost | real 3; throw 1 |  |
 | `RetailRewardHost::setAnimation` (retail_mission_lifecycle.h:222) | routed | frame | `AnimObject::SetAnim` 0x3493d9 | RetailWorldRewardHost | real 4 |  |
@@ -3023,7 +3023,7 @@ RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound i
 | `RetailVehicleDisableHost::playerClearNearVehicle` (retail_vehicle.h:365) | routed | frame | PlayerTest +0x138 (+312) = NULL | RetailWorldSessionVehicleDisable | notReached 1; real 1 |  |
 | `RetailVehicleDisableHost::removeAI` (retail_vehicle.h:367) | routed | frame | `AIManager::getInstance` 0x2dbae9; `AIManager::removeAI` 0x340671 | RetailWorldSessionVehicleDisable | notReached 1; recorded 1 |  |
 | `RetailVehicleDisableHost::characterVehicle` (retail_vehicle.h:372) | routed | frame | `Vehicle::cleanTargets` 0x30a491; `Character::getVehicle` 0x2f1459 | RetailWorldSessionVehicleDisable | recorded 1; throw 1 |  |
-| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1845 | throw 1 |  |
+| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1849 | throw 1 |  |
 | `RetailScriptHostOwners::scriptPlayer` (world_host_script_facade.h:83) | routed | frame | `ScriptManager::findObject` 0x33ed19; `GS3DStuff::load` 0x2dfb15 | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::player` (world_host_script_facade.h:86) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `GS3DStuff::playerTest` | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::gameObjectLists` (world_host_script_facade.h:88) | routed | frame | `GameObjectManager::Setup` 0x315edd | RetailWorldSessionScriptHostOwners | real 2 |  |
@@ -4461,11 +4461,11 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailPreferencesTarget::setSfxVolume` | K41 | RetailWorldPreferences | frame |
 | `RetailPreferencesTarget::setMusicVolume` | K41 | RetailWorldPreferences | frame |
 | `RetailPreferencesTarget::setOrientation` | K41 | RetailWorldPreferences | frame |
-| `RetailSceneRenderNode::automaticCulling` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
-| `RetailSceneRenderNode::absoluteTranslation` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
-| `RetailSceneRenderNode::cameraOffset` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
-| `RetailSceneRenderNode::renderingLayer` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
-| `RetailSceneRenderNode::renderVertexCount` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
+| `RetailSceneRenderNode::automaticCulling` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
+| `RetailSceneRenderNode::absoluteTranslation` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
+| `RetailSceneRenderNode::cameraOffset` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
+| `RetailSceneRenderNode::renderingLayer` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
+| `RetailSceneRenderNode::renderVertexCount` | K02 | BatchGridSceneNode, BulletSceneNode, CameraRenderNode, CityLightRenderNode, RetailActorSceneRenderNode, SkyBoxRenderNode, SunGlowRenderNode | frame |
 | `RetailSceneDrawAllHost::hasVideoDriver` | K02 | SceneDrawAllHost | frame |
 | `RetailSceneDrawAllHost::setDepthRange` | K02 | SceneDrawAllHost | frame |
 | `RetailSceneUpdateHost::virtualTime` | K02 | SceneUpdateHost | frame |
@@ -5496,7 +5496,7 @@ states why the original does nothing there, but listed so that no no-op hides un
 
 | Interface::method | Status | Production body | Cluster |
 | --- | --- | --- | --- |
-| `RetailGSFailureHost::bindVideoDriver` | documented-noop | world_session.cpp:1100 | K31 |
+| `RetailGSFailureHost::bindVideoDriver` | documented-noop | world_session.cpp:1104 | K31 |
 <!-- END GENERATED: noops -->
 
 <!-- BEGIN GENERATED: orphans -->

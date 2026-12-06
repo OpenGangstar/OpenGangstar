@@ -252,7 +252,7 @@ decoded: 0x2dfbd6, 0x2dfc06, 0x2dfc36, 0x2dfc6e, 0x2dfce2, 0x2dfe70, 0x2dff04, 0
 | Step | Node | Added at | OnAnimate (vt+0x14) | collectAllNodes | OnRegisterSceneNode (vt+0x10) |
 | --- | --- | --- | --- | --- | --- |
 | 3 | city node, CEmptySceneNode (vtable 0x48aa80) | first loadCityVisual whose constructScene is not NULL: loadCityPart's addEmptySceneNode(NULL, -1) 0x2df2c8 (`addCityNode`) | ISceneNode 0x273335 over the live city subtree (`RetailCityScene::animateCity`, below) | 'emty' not listed; its entry stands for the subtree's entries | **throws** |
-| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335 (`animateLight`) | 'lght' listed; its listable descendants too | CLightSceneNode 0x259335 (`retailLightOnRegisterSceneNode`, OG-391): the session's lights **throw** at doLightRecalc (no LightData.Type) |
+| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335 (`animateLight`) | 'lght' listed; its listable descendants too | CLightSceneNode 0x259335 (`retailLightOnRegisterSceneNode`, OG-391) over `RetailCityScene::lightState` (OG-396: the ctor 0x2a00f1's LightData from the SLight row): registers pass 1 |
 | 4 | each billboard root (CustomBillboardSceneNode, or a DefaultFactory collada::CSceneNode) | OctTreeAABB::BuildRootNodes 0x2dbbc9: setVisible(false) 0x2dbd64, root addChild 0x2dbda8, CleanParents(old parent) 0x2dbdb0, in its preorder, after the lights (`buildCityRoot`) | CustomBillboardSceneNode::OnAnimate 0x2f800d (`animateBillboardRoot`: RetailCustomBillboard, then CRootSceneNode::OnAnimate 0x29c541 over its subtree; visibility from updateVisibility's K23 host) | listed with its listable descendants | **throws** |
 | 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: stores +0x24 (`cameraAbsolute`), then its children: the sky-box sun (hidden) and the sun glow (stores its +0x24) | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: ported (`cameraOnRegisterSceneNode`, OG-377) |
 | 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: stores +0x24 | 'sky_' listed | 0x2f8495 (ported, OG-387); render 0x2f9591 ported (OG-391) |
@@ -336,12 +336,15 @@ billboard, impacts, then the lights):
   OnRegisterSceneNode 0x29c495 returns (+0x1d8 is 1 on every city root); collada::CSceneNode's and CEmptySceneNode's
   vt+0x10 is ISceneNode's 0x272871 (no child recursion);
 * a city mesh ('daem'): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 **throws** (CMaterial::get, the
-  mesh's vt+0x2c pass query and the +0x174 pass bytes have no owner); skin, LOD and light entries **throw**;
-* the lights (the pass's last `city->lightCount()` entries): CLightSceneNode::OnRegisterSceneNode 0x259335. Its
-  owner is `retailLightOnRegisterSceneNode` / `retailDoLightRecalc` (OG-391, below), but the session's lights
-  **throw** at doLightRecalc: LightData.Type (+0x1f0) and Radius (+0x184) come from collada::CLightSceneNode's ctor
-  0x2a00f1 over the database's SLight row (+8 kind), and the city decode keeps only the light's UID
-  (CityScene::lightUids);
+  mesh's vt+0x2c pass query and the +0x174 pass bytes have no owner); skin and LOD entries **throw**;
+* the lights (the pass's last `city->lightCount()` entries): CLightSceneNode::OnRegisterSceneNode 0x259335
+  (`retailLightOnRegisterSceneNode` / `retailDoLightRecalc`, OG-391) over the light's node words
+  (`RetailCityScene::lightState`, OG-396: collada::CLightSceneNode ctor 0x2a00f1 over its decoded SLight row), the
+  light's +0x24 and IsVisible (RetailCityScene's node); a visible light registers pass 1 (`cityLightRenderNode(i)`:
+  vt+0x38 its +0x24 translation, vt+0x30 its BBox), recorded as `RenderNode::cityLight`. santa_monica.bdae's lights
+  in getSceneNodesFromType order: 0 ambient-environment-light (kind 0: Type 3, the +0x194 copy only; BBox +-0.5 from
+  the base ctor's doLightRecalc, EAC_BOX), 1 Direct01-light (kind 3: Type 2, Direction from the matrix, BBox 0,
+  EAC_OFF);
 * the sky box: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 registers (this, NULL, NULL, 2) when visible; its
   render 0x2f9591 (OG-391) runs `RetailSkyBox::render`, the one sky model, and records the driver calls below;
 * the sun glow: hidden, CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 returns (0x2521fe); visible, it registers
@@ -356,7 +359,8 @@ billboard, impacts, then the lights):
   buffer registers CMaterial::get's SMaterial with data i + 1 in pass +0x174[i] ? 6 : 4 on a step-0 result of 4 or
   16, result 5 **throws** (mesh vt+0xc), then +0x120 restored); collada::CParticleSystemSceneNode 0x2a6261
   (getMaterial(0), data 0, pass 6, no visibility test); CRootSceneNode 0x29c495 with +0x1d8 == 1, collada::CSceneNode,
-  CForceSceneNode and CEmptySceneNode return (0x272871; no recursion); a light **throws** (0x259335). Each actor node
+  CForceSceneNode and CEmptySceneNode return (0x272871; no recursion); an actor scene's light **throws** (0x259335:
+  RetailActorScene keeps the light's SLight row index, not its node words). Each actor node
   is a `RetailActorSceneRenderNode` the boundary keeps (`actorRenderNode`) while a scene manager list names it
   (registerSceneNodes drops the others first; the wrapper holds only the node pointer it is keyed by, so it stands
   for that pointer as the original's entry node word does); its entries carry the CMaterial
@@ -411,8 +415,9 @@ GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which st
 registers the batch grid (the first drawAll's selection is `RetailBatchGrid::frame`'s at that TickCount, one solid
 grid entry) and, OG-387, completes over the empty +0x3ac; after the first GS3DStuff::update the list holds 18 entries
 (13 actor, the bullet manager, 2 lights, the sky box, the sun glow); OG-390 / OG-391: the drawAll registers the actor
-entries, the visible sun glow (pass 3, data 1, type 13) and the sky box and stops at the first light (entry 16); lent
-lists check that a city root returns and that the trailing lightCount() entries stop at 0x259335; row 16's drawAll
+entries, the visible sun glow (pass 3, data 1, type 13) and the sky box and stops at the pthug skin entry (5); lent
+lists check that a city root returns and (OG-396) that the trailing lightCount() entries run 0x259335 and register
+pass 1 (one +0x174 entry each, the ambient light Type 3 / EAC_BOX, Direct01 Type 2 / EAC_OFF); row 16's drawAll
 stops exactly at the load loop's last list's first light entry (OG-390 review: the K23 dynamicScene check, which restarts the
 host's dynamic identities, runs after the rows, so the walked list never names an identity the host no longer binds);
 the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
@@ -428,18 +433,23 @@ On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358,
 manager's drawAll on the session's `RetailSceneManager` when Application +0x68 is set, then the StateMachine draw
 (OG-284b). drawAll runs setDepthRange, setOption, the camera's registration and (OG-381) the batch grid's
 registration (above), then (OG-387) walks +0x3ac. The load's draws (updates 31 to 33) complete: grid only, one
-solid entry, its render's batch draws. The `--retail-session` smoke's draw stop is at update 36 (the second draw after
+solid entry, its render's batch draws. Before OG-396 the `--retail-session` smoke's draw stop was at update 36 (the second draw after
 the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac). OG-390 / OG-391: entries 0 to 15
-(2 actor nodes, the sun glow, the sky box, the bullet manager, 11 actor nodes) register through their own vt+0x10;
-the stop is entry 16, the first of the 2 step-4 lights: `irr::scene::CLightSceneNode::doLightRecalc 0x259150
-(CLightSceneNode::OnRegisterSceneNode 0x259335) on load step 4's city light 0 (renderable entry 16 of 18):
-LightData.Type (+0x1f0; Radius +0x184 too for a point or spot light) is collada::CLightSceneNode ctor 0x2a00f1's, from
-the database's SLight row (+8 kind), which the city decode keeps only as its UID (CityScene::lightUids).` Blockers:
+(2 actor nodes, the sun glow, the sky box, the bullet manager, 11 actor nodes) register through their own vt+0x10, and
+entry 16, the first light, stopped at doLightRecalc (no LightData).
+OG-396: the lights register too (pass 1), so update 36's drawAll completes (registered and accepted: the grid, the sky
+box, the sun glow and both lights; the 13 actor entries make no registerNodeForRendering call in the smoke and the
+bullet manager has no trace). OG-396 review (temporary instrumented build, reverted): of the 13 actor entries, 9
+(Plane02-mesh and 8 beretta_flash-mesh) are hidden (+0x12c clear: 0x2a2a1a returns before isCulled) and 4 are culled
+by the smoke camera (+0x24 translation (-50752.25, -32711.8828, 1002.01172), ViewArea box x -60688.2..-49560.0):
+collectible_glow-mesh, armor_vest-mesh and shadow-mesh (EAC_BOX: their boxes lie at x > -3100) and pthug-mesh-skin
+(EAC_FRUSTUM_BOX: every corner in front of five of the six planes). tests/retail_scene_manager.cpp `og396SmokeCulled`
+replays those boxes and that ViewArea through isCulled against an independent computation. The draw stop moves to update 37: `irr::scene::CColladaMeshSceneNode::
+OnRegisterSceneNode 0x2a2a09 on billboard mesh node 598 (renderable entry 1): its per-buffer registration (CMaterial::
+get 0x2a2625 SMaterials, the mesh's vt+0x2c buffer kind, the +0x174 pass bytes) has no native RetailSceneRenderNode on
+the session's scene manager.` (a city billboard subtree's mesh, listed by updateVisibility). Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the first light above (update 36).
-* The light needs the SLight row's kind (+8) on the city's light: santa_monica.bdae's two step-4 lights are
-  "Direct01-light" (kind 3: Type 2, directional) and "ambient-environment-light" (kind 0: Type 3), so neither reads
-  Radius; with the Type, both register pass 1 (directional: box 0, EAC_OFF; Type 3: the +0x194 copy only).
+  update's root walk completes on each (OG-373, above). Its draw stop is the city billboard mesh above (update 37).
 * OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
   OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
   scene's `RetailActorDeformationPipeline`, and production composes one for CCarFactory scenes only
@@ -460,6 +470,47 @@ writes it through `RetailSessionHost::setDrawAll`, over `RetailWorldSessionOwner
 
 With the switch off (the default), CityRender is unchanged: `flushTransparent` keeps its gate and sort,
 now through the shared helpers.
+
+## OG-396: the city lights' SLight rows
+
+From the ARM disassembly (`og396_light_ctor.py`, port/build/reviews/OG-396, runs the original ctor under unicorn;
+`tests/retail_scene_manager.cpp` replays its 26 rows, 2 of them santa_monica.bdae's, plus 5 synthetic checks):
+
+* **The row.** SCollada+44/+48 holds 24-byte irr::collada::SLight rows: +0 uid (util::find<SLight> 0x296845 strcmp),
+  +4 name (not read by the ctor), +8 signed kind, +0xc..+0xf colour bytes, +0x10 float intensity, +0x14 a pointer to
+  float parameters. `CityLight` (city_assets.h) keeps each field (`CityScene::lights`, `findLight`); it replaces
+  `CityScene::lightUids`. Every lookup (city graph, height scene, actor scene) goes through `findLight`.
+* **collada::CLightSceneNode ctor 0x2a00f1** (`retailColladaLightData`): a local SLight (ctor 0x258ef1), s = intensity /
+  255; Specular = colour bytes * s; kind 1: Type 0, Diffuse, Attenuation = parameters 0..2; kind 2: Type 1, Diffuse,
+  Attenuation, OuterCone = parameter 3, Falloff = parameter 4; kind 3: Type 2, Diffuse; kind 0: Type 3, Ambient,
+  Diffuse = Specular = 0; other kinds: the SLight ctor's Type and Diffuse. Then setLightData 0x258e80 (operator=
+  0x258df5) and doLightRecalc. `retailColladaLightSceneNode` adds the base irr::scene::CLightSceneNode ctor 0x25936c
+  (BBox +-1, Radius 1.0, its own doLightRecalc with Type 0: BBox +-0.5, EAC_BOX), which a Type 3 light keeps.
+* **irr::video::SLight** (`RetailVideoLight`, 0xb0 bytes): Ambient +0, Diffuse +0x10, Specular +0x20, Attenuation
+  +0x30, Radius +0x3c (100), OuterCone +0x40 (45), InnerCone +0x44 (0), Falloff +0x48 (2), the CMatrix4 +0x4c and its
+  byte +0x8c, Position +0x90, Direction +0x9c (0, 0, 1), Type +0xa8, CastShadows +0xac. The native struct is not the
+  binary's layout; only the asset row is decoded from bytes. `RetailLightSceneNodeState::lightData` is the node's one
+  light record (the former type / radius / position / direction / +0x194 fields are its members).
+* **Owner.** `RetailCityScene::lightState(i)` (built when load step 4 lists the lights; the ctor depends only on the
+  row), read and written by the session boundary's `cityLightOnRegisterSceneNode`.
+* **No second light model.** The switch-off renderer (city_view / vulkan.cpp, shaders/city.frag) has no dynamic light:
+  CommonGL disables GL_LIGHTING (BATCH_GRID.md), and nothing on either path calls CLightSceneNode::render 0x2596e1
+  (addDynamicLight): drawAll never renders +0x174. So nothing else reads a light record.
+* **Not modelled: the compile drawAll's light registrations (OG-396 review).** compileBatch's drawAll 0x2d87a9 calls
+  this->OnRegisterSceneNode (vt+0x188, 0x2d8858) whatever +0x3ea, and CCustomSceneManager::OnRegisterSceneNode
+  0x2d7a59 walks the collectAllNodes snapshot (+0x3ac), which lists both step-4 lights (root children since
+  0x2dfd50). Each runs CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc, then pass 1 (no compile grab:
+  0x2d7b99 grabs passes 3 / 4 / 6 only), so in the original +0x174 holds 2 entries (and Stats [0] 2 more calls) before
+  the first session drawAll. The native compile is RetailBatchGrid's, which does not run on the session's
+  RetailSceneManager, so `lightList()` lacks those 2 leading entries. Their distance needs +0x230 at the compile
+  (drawAll's camera position: the active camera's getAbsolutePosition at load step 4, not modelled). The light words
+  are unaffected: every doLightRecalc rebuilds Direction, BBox, culling and the +0x194 copy from the same inputs, so
+  the session's first registration leaves them as the original's. No native code reads +0x174 or Stats (drawAll never
+  renders or clears +0x174; render 0x2596e1 throws), so the gap is not observable until a reader is ported; that
+  reader must model these entries first.
+* **The light's +0x24 definitelyIdentity byte** is not modelled for a city node (RetailCityScene::NodeState), so the
+  session's doLightRecalc copies it as `std::nullopt` (`RetailVideoLight::transformIdentity`): explicitly unknown, never
+  read natively (only tests read it).
 
 ## OG-391: sun glow, lights, sky box render
 

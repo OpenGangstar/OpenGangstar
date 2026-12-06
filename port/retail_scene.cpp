@@ -238,8 +238,7 @@ RetailHeightSceneBinding::RetailHeightSceneBinding(CityScene source) : scene(std
                         throw std::runtime_error("Missing original height-scene geometry instance binding.");
                 } else if (instance.kind == 4) {
                     // Local name lookup can legitimately return NULL; no generated light in that branch.
-                    if (std::find(scene.lightUids.begin(), scene.lightUids.end(), instance.target) !=
-                        scene.lightUids.end())
+                    if (scene.findLight(instance.target))
                         add(0x7468676c, retailSceneMultiply(container.absolute, retailSceneIdentity),
                             &container);
                 } else if (instance.kind == 1 || instance.kind == 2 ||

@@ -323,7 +323,7 @@ void synthetic(bool dump) {
   require(rejected, "Missing original joint rejects construction instead of "
                     "dereferencing NULL");
   invalid = fixture();
-  invalid->model.lightUids.push_back("actual-light");
+  invalid->model.lights.push_back(CityLight{"actual-light"});
   invalid->model.nodes[0].instances.push_back(
       {4, std::nullopt, {}, "actual-light", false});
   // OG-231: a resolved SLight constructs a collada::CLightSceneNode under its container (root
@@ -342,7 +342,7 @@ void synthetic(bool dump) {
     }
     require(rejected, "CLightSceneNode's doLightRecalc box is not fabricated");
   }
-  invalid->model.lightUids.clear();
+  invalid->model.lights.clear();
   require(RetailActorScene(invalid).lights().empty(), "Missing light lookup remains NULL");
 }
 void repeatedResources() {
@@ -550,7 +550,7 @@ void retail(const char *directory) {
                 source->skins[0].joints.size() == 22,
             "Supplied original Player source/joint inventory");
     RetailActorScene first(source), second(source);
-    require(first.nodes().size() == 36 && source->model.lightUids.empty() &&
+    require(first.nodes().size() == 36 && source->model.lights.empty() &&
                 first.root().findMesh()->uid() ==
                     source->skins[0].controllerUid,
             "Genuine generated Player graph/controller identity");

@@ -421,6 +421,8 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets&);
 // stored AbsoluteTransformation (+0x24) whose value the model cannot determine stays unknown, and so
 // does every later recompute from it. Nothing native reads a city node's absolute matrix after load
 // step 4 (the batch grid baked the compiled nodes; the step-4 octree boxes are load-time values).
+struct RetailLightSceneNodeState; // retail_scene_manager.h (OG-396)
+
 class RetailCityScene {
   public:
     explicit RetailCityScene(const CityAssets &);
@@ -493,6 +495,11 @@ class RetailCityScene {
     };
     NodeState exportedNode(std::uint32_t node) const;
     NodeState lightNode(std::size_t i) const;
+    // OG-396: load step 4's light `i` as collada::CLightSceneNode's node words (retailColladaLightSceneNode over its
+    // SLight row: the ctor 0x2a00f1's LightData, BBox and culling; then whatever OnRegisterSceneNode 0x259335 wrote).
+    // The one owner of the light's state. Throws before load step 4.
+    RetailLightSceneNodeState &lightState(std::size_t i);
+    const RetailLightSceneNodeState &lightState(std::size_t i) const;
     const RetailCustomBillboard *customBillboard(std::size_t i) const; // NULL for a DefaultFactory root
     // The city node's state (before buildWorld its internal identity).
     NodeState cityNode() const;

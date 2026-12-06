@@ -1478,7 +1478,24 @@ CityScene loadScene(FileSystemBase& assets, const std::string& path, bool includ
     scene.hasSceneAnimations = bres.word(scene.rootOffset + 16) != 0;
     const auto lightCount = bres.word(scene.rootOffset + 44), lights = bres.word(scene.rootOffset + 48);
     bres.checkSpan(lights, lightCount, 24);
-    for (uint32_t i = 0; i < lightCount; ++i) scene.lightUids.push_back(bres.string(bres.word(lights + i * 24)));
+    // OG-396: the SLight rows field by field (CityLight; collada::CLightSceneNode ctor 0x2a00f1's reads).
+    for (uint32_t i = 0; i < lightCount; ++i) {
+        const auto row = lights + i * 24;
+        CityLight light;
+        light.uid = bres.string(bres.word(row));
+        light.name = bres.string(bres.word(row + 4));
+        light.kind = static_cast<std::int32_t>(bres.word(row + 8));
+        for (uint32_t k = 0; k < 4; ++k) light.colour[k] = bres.byte(row + 12 + k);
+        light.intensityBits = bres.word(row + 16);
+        if (const auto parameters = bres.word(row + 20)) {
+            const uint32_t count = light.kind == 1 ? 3 : light.kind == 2 ? 5 : 0;
+            bres.checkSpan(parameters, count, 4);
+            std::vector<uint32_t> words;
+            for (uint32_t k = 0; k < count; ++k) words.push_back(bres.word(parameters + k * 4));
+            light.parameterBits = std::move(words);
+        }
+        scene.lights.push_back(std::move(light));
+    }
     // OG-231: SCollada+100/104, the SForce table getForce 0x296405 searches (16-byte rows).
     bres.checkSpan(scene.rootOffset, 1, 108);
     const auto forceCount = bres.word(scene.rootOffset + 100), forces = bres.word(scene.rootOffset + 104);

@@ -279,27 +279,74 @@ class RetailSceneManager {
     float sceneTime = 0.0f;                    // +0x380
 };
 
+// ---------------------------------------------------------------- irr::video::SLight (OG-396)
+// irr::video::SLight, 0xb0 bytes: the ctor 0x258ef1 (its stores are the member initialisers below) and operator=
+// 0x258df5 (words +0x00..+0x48, memcpy(+0x4c, 0x41), words +0x90..+0xa8, byte +0xac). The offsets are the evidence;
+// the names are Irrlicht's (the order is not Irrlicht 1.5's: Radius follows the attenuation and a CMatrix4 precedes
+// Position). CLightSceneNode keeps one at +0x148 (LightData: Radius +0x184, the matrix +0x194, Position +0x1d8,
+// Direction +0x1e4, Type +0x1f0). Native layout is not the binary's (x64 members); every copy is field by field, as
+// operator= is.
+struct RetailVideoLight {
+    std::array<float, 4> ambient{0.f, 0.f, 0.f, 1.f};  // +0x00 SColorf (r, g, b, a)
+    std::array<float, 4> diffuse{1.f, 1.f, 1.f, 1.f};  // +0x10
+    std::array<float, 4> specular{1.f, 1.f, 1.f, 1.f}; // +0x20
+    RetailBatchVector attenuation{1.f, 0.f, 0.f};      // +0x30
+    float radius = 100.f;                              // +0x3c (0x42c80000)
+    float outerCone = 45.f;                            // +0x40 (0x42340000)
+    float innerCone = 0.f;                             // +0x44
+    float falloff = 2.f;                               // +0x48 (0x40000000)
+    // +0x4c CMatrix4 (64 bytes) and its definitelyIdentity byte (+0x8c): the ctor's identity (memset 0, then 1.0 at
+    // +0x4c / +0x60 / +0x74 / +0x88; the byte 1). doLightRecalc copies the node's absolute transformation over both;
+    // nullopt: the copied byte is not definitely known.
+    RetailSceneMatrix transform = retailSceneIdentity;
+    std::optional<bool> transformIdentity = true;
+    RetailBatchVector position{0.f, 0.f, 0.f};  // +0x90
+    RetailBatchVector direction{0.f, 0.f, 1.f}; // +0x9c
+    std::int32_t type = 0;                      // +0xa8 E_LIGHT_TYPE: 0 point, 1 spot, 2 directional (3: see below)
+    bool castShadows = true;                    // +0xac
+};
+
+// collada::CLightSceneNode::CLightSceneNode(const CColladaDatabase&, SLight&) 0x2a00f1's video::SLight (sp+0x1c),
+// built from the database row before setLightData 0x258e80: the SLight ctor (GOT +0x36c0, 0x2a01b6); s = row
+// intensity / 255.0f (__aeabi_fdiv, 0x437f0000; 0x2a01be); c[k] = (float)row.colour[k] * s (__aeabi_i2f of the byte,
+// __aeabi_fmul); Specular = (c0, c1, c2, c3) for every kind (0x2a01c4..0x2a01fa); then by the signed kind (0x2a01fc):
+//   1: Type 0 (point), Diffuse = c, Attenuation = parameters 0..2 (0x2a02c6..0x2a0314);
+//   2: Type 1 (spot), Diffuse = c, Attenuation = parameters 0..2, OuterCone = parameter 3, Falloff = parameter 4
+//      (0x2a026a..0x2a02c4);
+//   3: Type 2 (directional), Diffuse = c (0x2a0210..0x2a024a);
+//   0: Type 3, Ambient = c, Diffuse = Specular = (0, 0, 0, 0) (0x2a031a..0x2a0366);
+//   any other: the SLight ctor's Type and Diffuse (0x2a020e bne / 0x2a0318 bne to 0x2a024c).
+// Radius, InnerCone, the matrix, Position, Direction and CastShadows keep the SLight ctor's. A kind 1 / 2 row with a
+// NULL parameter pointer throws (the original dereferences NULL).
+RetailVideoLight retailColladaLightData(const CityLight &row);
+
 // ---------------------------------------------------------------- irr::scene::CLightSceneNode (OG-391)
 // The light node words OnRegisterSceneNode 0x259335 and doLightRecalc 0x259150 read and write. collada::
 // CLightSceneNode (vtable 0x49c0b0, address point +0x1c) keeps both: vt+0x10 0x259335, vt+0x1c render 0x2596e1,
 // vt+0x30 getBoundingBox 0x258c55 (&BBox), vt+0x38 getAbsoluteTransformation 0x272875, vt+0xb8 getAbsolutePosition
-// 0x273b3d. LightData.Type is irr::video::E_LIGHT_TYPE: 0 point, 1 spot, 2 directional.
+// 0x273b3d. OG-396: LightData is the node's one light record (setLightData 0x258e80 stores it).
 struct RetailLightSceneNodeState {
-    bool visible = true;                    // +0x12c (IsVisible)
+    // IsVisible (+0x12c) is the scene graph's (RetailCityScene's node; retailLightOnRegisterSceneNode's `visible`).
     std::int32_t automaticCulling = 1;      // +0x120 (the ISceneNode ctor's EAC_BOX)
-    std::int32_t type = 0;                  // +0x1f0 LightData.Type
-    float radius = 0;                       // +0x184 LightData.Radius
-    RetailBatchVector position{0, 0, 0};    // +0x1d8 LightData.Position
-    RetailBatchVector direction{0, 0, 0};   // +0x1e4 LightData.Direction
+    RetailVideoLight lightData;             // +0x148 LightData
     RetailBatchBox box;                     // +0x1f8 BBox (MinEdge; MaxEdge at +0x204)
-    // +0x194: doLightRecalc's memcpy(+0x194, &getAbsoluteTransformation(), 0x41): the 64 matrix bytes and the matrix's
-    // definitelyIdentity byte. Unset before the first doLightRecalc.
-    std::optional<RetailSceneMatrix> recalcTransform;
-    bool recalcIdentity = false;
 };
+// OG-396: collada::CColladaFactory::createLight 0x29d375 -> collada::CLightSceneNode ctor 0x2a00f1 (C1) over a
+// database row, as the node words above:
+//   irr::scene::CLightSceneNode(-1, (0, 0, 0), SColorf(1, 1, 1, 1), 1.0f) 0x25936c (0x2a0160): the ISceneNode ctor
+//     (EAC_BOX; its parentless updateAbsolutePosition: +0x24 = the recomposed TRS 0 / identity / 1 relative),
+//     LightData = SLight() (0x2593c0), BBox = (-1, -1, -1)..(1, 1, 1) (0x2593c4..0x2593e8; 0xbf800000 / 0x3f800000),
+//     Radius = 1.0 (0x2593f2), Diffuse = the colour (0x2593fa..0x259412), Specular = colour * 0.7 + 0.3 (fmul, fadd;
+//     0x3f333333, 0x3e99999a; 0x259414..0x259470), doLightRecalc (0x259472: Type 0, so BBox = +-0.5, EAC_BOX,
+//     Position = the +0x24 translation);
+//   setLightData(retailColladaLightData(row)) (0x2a0250: SLight::operator= 0x258df5 onto +0x148);
+//   doLightRecalc (0x2a0256) over the same +0x24.
+// The construction-time +0x24's definitelyIdentity byte is 0 (getRelativeTransformation's recomposed matrix; the
+// og396 oracle reads +0x1d4 back as 0).
+RetailLightSceneNodeState retailColladaLightSceneNode(const CityLight &row);
 // CLightSceneNode::doLightRecalc 0x259150 over the node's absolute transformation (+0x24; `identity` its
-// definitelyIdentity byte):
-//   +0x194 = the 0x41 bytes of the absolute transformation (0x259170);
+// definitelyIdentity byte, nullopt when not definitely known):
+//   LightData's matrix (+0x194) = the 0x41 bytes of the absolute transformation (0x259170);
 //   type 1 or 2 (0x25917e `subs #1; cmp #1; bls`): Direction = (0, 0, 1) (0x2591ce..0x2591ee), rotated by the absolute
 //     matrix (x' = (x*m0 + y*m4) + z*m8, y' = (x*m1 + y*m5) + z*m9, z' = (x*m2 + y*m6) + z*m10; fmul / fadd), then
 //     vector3d::normalize 0x20a2d1 (GOT +0x2278);
@@ -308,10 +355,12 @@ struct RetailLightSceneNodeState {
 //     the absolute translation);
 //   type 2 (0x25919e): BBox = 0 (MaxEdge, then MinEdge), setAutomaticCulling(EAC_OFF) (0x2591c8);
 //   any other type: the +0x194 copy only.
-void retailDoLightRecalc(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute, bool identity);
-// CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc (0x25933a); when +0x12c is set, the node's SceneManager
-// (+0x118) vt+0xbc registerNodeForRendering(this, NULL, NULL, ESNRP_LIGHT) (0x25935e); then ISceneNode::
+void retailDoLightRecalc(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute,
+                         std::optional<bool> identity);
+// CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc (0x25933a); when +0x12c (`visible`) is set, the
+// node's SceneManager (+0x118) vt+0xbc registerNodeForRendering(this, NULL, NULL, ESNRP_LIGHT) (0x25935e); then ISceneNode::
 // OnRegisterSceneNode 0x272871 (`bx lr`). `node` is the light as the manager's registered node. Returns the
 // registration's result (0 when hidden: no call).
 std::uint32_t retailLightOnRegisterSceneNode(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute,
-                                             bool identity, RetailSceneManager &manager, RetailSceneRenderNode &node);
+                                             std::optional<bool> identity, bool visible,
+                                             RetailSceneManager &manager, RetailSceneRenderNode &node);

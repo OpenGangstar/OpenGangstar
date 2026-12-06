@@ -330,7 +330,8 @@ Runtime behaviour:
   `setVisible`. The others are `setBillboardLength`, `setBillboardParentOffsetZ` and
   `activateBillboardAnimation`.
 * **Bounding boxes.** Particle and force nodes return the function-static (-1)..(1) boxes
-  (0x2a72e9, 0x29cc0d). A light box throws, because doLightRecalc is unported.
+  (0x2a72e9, 0x29cc0d). A light box throws: an actor scene's light keeps its SLight row index, not the node words
+  (`retailColladaLightSceneNode`, OG-396) the box is.
 * **Subtree extraction** of any of these nodes throws.
 
 Retail coverage (`retail_actor_scene_particles_assets`):
@@ -354,10 +355,11 @@ Unresolved (explicit, documented):
 * **PForce application.** Gravity, wind and deflector forces are not applied in
   RetailParticleSystem, so a particle node with a bound force throws when animated.
 * **CLightSceneNode.** OG-391 ports `doLightRecalc` 0x259150 and OnRegisterSceneNode 0x259335
-  (`retailDoLightRecalc`, `retailLightOnRegisterSceneNode`, SCENE_MANAGER.md). The ctor's SLight
-  to video::SLight conversion (0x2a00f1) and `setLightData` are not modelled, so the session's
-  lights have no LightData.Type and their registration throws at doLightRecalc. render 0x2596e1
-  is not ported.
+  (`retailDoLightRecalc`, `retailLightOnRegisterSceneNode`, SCENE_MANAGER.md). OG-396 decodes the
+  SLight rows (`CityLight`) and ports the ctor's conversion 0x2a00f1 and `setLightData`
+  (`retailColladaLightSceneNode`); the session's city lights use them. An actor scene's light node
+  keeps only its row index (`RetailActorLight::sourceIndex` into `CityScene::lights`), so its
+  registration still throws. render 0x2596e1 is not ported.
 * **Several emitters or several bound materials** throw. The per-material DiffuseColorTrack
   selection is not established.
 * **TextureTransformTrack.** prepareMaterial's `getAnimation(effect, 0x100, 0xff)` sets +0x1ac,

@@ -63,10 +63,104 @@ double retailDistanceNodeEntryDistance(const RetailBatchVector &translation, con
     return distance + static_cast<double>(extent) * -0.5; // __aeabi_dmul (0xbfe00000:00000000), __aeabi_dadd
 }
 
-void retailDoLightRecalc(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute, bool identity) {
+RetailVideoLight retailColladaLightData(const CityLight &row) {
+    // collada::CLightSceneNode::CLightSceneNode(const CColladaDatabase&, SLight&) 0x2a00f1: the local video::SLight.
+    RetailVideoLight light; // 0x2a01b6 SLight::SLight 0x258ef1 (GOT +0x36c0)
+    float intensity;
+    std::memcpy(&intensity, &row.intensityBits, sizeof intensity);
+    const float scale = intensity / 255.0f; // 0x2a01be __aeabi_fdiv(+0x10, 0x437f0000)
+    // __aeabi_i2f of each colour byte, then __aeabi_fmul(byte, scale).
+    const auto channel = [&](std::size_t k) { return static_cast<float>(row.colour[k]) * scale; };
+    // 0x2a01c4..0x2a01fa: +0xf -> sp+0x48, +0xc -> sp+0x3c, +0xd -> sp+0x40, +0xe -> sp+0x44 (Specular, SLight+0x20).
+    light.specular[3] = channel(3);
+    light.specular[0] = channel(0);
+    light.specular[1] = channel(1);
+    light.specular[2] = channel(2);
+    const auto parameter = [&](std::size_t k) {
+        if (!row.parameterBits)
+            throw std::logic_error("collada::CLightSceneNode::CLightSceneNode 0x2a00f1 (0x2a02a6 / 0x2a0302 ldr [+0x14]) "
+                                   "on SLight '" + row.uid + "' (kind " + std::to_string(row.kind) +
+                                   "): its parameter pointer (+0x14) is NULL; the original dereferences it.");
+        if (k >= row.parameterBits->size())
+            throw std::logic_error("collada::CLightSceneNode::CLightSceneNode 0x2a00f1 on SLight '" + row.uid +
+                                   "': parameter word " + std::to_string(k) + " was not decoded for kind " +
+                                   std::to_string(row.kind) + ".");
+        float value;
+        std::memcpy(&value, &(*row.parameterBits)[k], sizeof value);
+        return value;
+    };
+    const auto diffuse = [&] { // sp+0x38 (+0xf), sp+0x2c (+0xc), sp+0x30 (+0xd), sp+0x34 (+0xe): SLight+0x10
+        light.diffuse[3] = channel(3);
+        light.diffuse[0] = channel(0);
+        light.diffuse[1] = channel(1);
+        light.diffuse[2] = channel(2);
+    };
+    switch (row.kind) { // 0x2a01fc ldr [r4, #0x8]: signed compares
+    case 1: // 0x2a02c6
+        light.type = 0; // sp+0xc4 (SLight+0xa8) = 0
+        diffuse();
+        light.attenuation = {parameter(0), parameter(1), parameter(2)}; // 0x2a0302..0x2a0312: sp+0x4c..+0x54
+        break;
+    case 2: // 0x2a026a
+        light.type = 1;
+        diffuse();
+        light.attenuation = {parameter(0), parameter(1), parameter(2)}; // 0x2a02a6..0x2a02b6
+        light.outerCone = parameter(3);                                 // 0x2a02b8: sp+0x5c (SLight+0x40)
+        light.falloff = parameter(4);                                   // 0x2a02be: sp+0x64 (SLight+0x48)
+        break;
+    case 3: // 0x2a0210
+        light.type = 2;
+        diffuse();
+        break;
+    case 0: // 0x2a031a
+        light.type = 3;
+        // sp+0x28 (+0xf), sp+0x1c (+0xc), sp+0x20 (+0xd), sp+0x24 (+0xe): Ambient (SLight+0x00).
+        light.ambient[3] = channel(3);
+        light.ambient[0] = channel(0);
+        light.ambient[1] = channel(1);
+        light.ambient[2] = channel(2);
+        light.diffuse = {0.f, 0.f, 0.f, 0.f};  // 0x2a0354..0x2a035e (0x2a0378: 0.0)
+        light.specular = {0.f, 0.f, 0.f, 0.f}; // 0x2a0360..0x2a0366
+        break;
+    default: // 0x2a020e / 0x2a0318 bne 0x2a024c: the SLight ctor's Type and Diffuse
+        break;
+    }
+    return light;
+}
+
+RetailLightSceneNodeState retailColladaLightSceneNode(const CityLight &row) {
+    // CColladaFactory::createLight 0x29d375 -> collada::CLightSceneNode ctor 0x2a00f1.
+    RetailLightSceneNodeState node; // the ISceneNode ctor 0x274215: +0x120 EAC_BOX
+    // Its parentless updateAbsolutePosition 0x274376: +0x24 = getRelativeTransformation() of position (0, 0, 0), the
+    // identity rotation and unit scale (ILightSceneNode ctor 0x258ea0's arguments).
+    CityNode trs{};
+    trs.translation = {0.f, 0.f, 0.f};
+    trs.rotation = {0.f, 0.f, 0.f, 1.f};
+    trs.scale = {1.f, 1.f, 1.f};
+    const RetailSceneMatrix absolute = retailSceneRelative(trs);
+    // irr::scene::CLightSceneNode(int, const vector3df&, SColorf, float) 0x25936c with (-1, (0, 0, 0), (1, 1, 1, 1),
+    // 1.0f) (0x2a0132..0x2a0160).
+    node.lightData = RetailVideoLight{}; // 0x2593c0 SLight::SLight
+    node.box.minimum = {-1.f, -1.f, -1.f}; // 0x2593c4..0x2593d4 (0xbf800000)
+    node.box.maximum = {1.f, 1.f, 1.f};    // 0x2593d6..0x2593e8 (0x3f800000)
+    const std::array<float, 4> colour{1.f, 1.f, 1.f, 1.f};
+    node.lightData.radius = 1.f; // 0x2593f2 +0x184
+    node.lightData.diffuse = colour; // 0x2593fa..0x259412: +0x158..+0x164
+    // 0x259414..0x259470: Specular (+0x168..+0x174) = colour * 0.7f + 0.3f per channel (fmul, then fadd).
+    for (std::size_t k = 0; k < 4; ++k)
+        node.lightData.specular[k] = colour[k] * 0.7f + 0.3f;
+    retailDoLightRecalc(node, absolute, false); // 0x259472 (the recomposed matrix: byte 0, og396 oracle)
+    node.lightData = retailColladaLightData(row);       // 0x2a0250 setLightData 0x258e80 (operator= 0x258df5)
+    retailDoLightRecalc(node, absolute, false);  // 0x2a0256
+    return node;
+}
+
+void retailDoLightRecalc(RetailLightSceneNodeState &node, const RetailSceneMatrix &absolute,
+                         std::optional<bool> identity) {
     // CLightSceneNode::doLightRecalc 0x259150.
-    light.recalcTransform = absolute; // 0x259170 memcpy(+0x194, getAbsoluteTransformation(), 0x41)
-    light.recalcIdentity = identity;
+    auto &light = node.lightData;
+    light.transform = absolute; // 0x259170 memcpy(+0x194, getAbsoluteTransformation(), 0x41)
+    light.transformIdentity = identity;
     const std::int32_t type = light.type; // +0x1f0
     if (static_cast<std::uint32_t>(type) - 1u <= 1u) { // 0x25917e: spot or directional
         light.direction = {0.f, 0.f, 1.f};             // 0x2591ce..0x2591ee
@@ -78,28 +172,29 @@ void retailDoLightRecalc(RetailLightSceneNodeState &light, const RetailSceneMatr
     }
     if (static_cast<std::uint32_t>(light.type) <= 1u) { // 0x259186 / 0x2592aa: point or spot
         const float r = (light.radius * light.radius) * 0.5f; // 0x2592b8, 0x2592be (0x3f000000)
-        light.box.maximum = {r, r, r};                        // +0x204, +0x208, +0x20c
+        node.box.maximum = {r, r, r};                        // +0x204, +0x208, +0x20c
         std::uint32_t bits;
         std::memcpy(&bits, &r, sizeof bits);
         bits += 0x80000000u; // 0x2592d8 adds r0, r2 (r2 = 0x80000000)
         float negated;
         std::memcpy(&negated, &bits, sizeof negated);
-        light.box.minimum = {negated, negated, negated}; // +0x1f8, +0x1fc, +0x200
-        light.automaticCulling = 1;                       // 0x2592ee setAutomaticCulling(EAC_BOX)
+        node.box.minimum = {negated, negated, negated}; // +0x1f8, +0x1fc, +0x200
+        node.automaticCulling = 1;                       // 0x2592ee setAutomaticCulling(EAC_BOX)
         light.position = {absolute[12], absolute[13], absolute[14]}; // 0x2592fc vt+0xb8 getAbsolutePosition
     }
     if (light.type == 2) { // 0x25918c cmp #2
-        light.box.maximum = {0.f, 0.f, 0.f}; // 0x25919e: +0x204, +0x208, +0x20c, then +0x1f8, +0x1fc, +0x200
-        light.box.minimum = {0.f, 0.f, 0.f};
-        light.automaticCulling = 0; // 0x2591c8 setAutomaticCulling(EAC_OFF)
+        node.box.maximum = {0.f, 0.f, 0.f}; // 0x25919e: +0x204, +0x208, +0x20c, then +0x1f8, +0x1fc, +0x200
+        node.box.minimum = {0.f, 0.f, 0.f};
+        node.automaticCulling = 0; // 0x2591c8 setAutomaticCulling(EAC_OFF)
     }
 }
 
 std::uint32_t retailLightOnRegisterSceneNode(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute,
-                                             bool identity, RetailSceneManager &manager, RetailSceneRenderNode &node) {
+                                             std::optional<bool> identity, bool visible,
+                                             RetailSceneManager &manager, RetailSceneRenderNode &node) {
     // CLightSceneNode::OnRegisterSceneNode 0x259335.
     retailDoLightRecalc(light, absolute, identity); // 0x25933a
-    if (!light.visible)                              // 0x259342 ldr [r5, #0x12c]
+    if (!visible)                                    // 0x259342 ldr [r5, #0x12c]
         return 0;                                    // ISceneNode::OnRegisterSceneNode 0x272871: `bx lr`
     return manager.registerNodeForRendering(node, nullptr, nullptr, 1); // 0x25935e vt+0xbc(this, 0, 0, 1)
 }

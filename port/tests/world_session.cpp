@@ -2485,8 +2485,10 @@ void retail(const std::filesystem::path &directory) {
                 "actor entry and the visible sun glow through their own vt+0x10 in list order and pass, and stops at "
                 "the pthug skin node (renderable entry 5 of 18): " + walkStop);
         // OG-390 (OG-387 review coverage): lent lists. A city root (CRootSceneNode 0x29c495, +0x1d8 == 1) returns
-        // without a registration; the trailing lightCount() entries are the step-4 lights whatever their identity
-        // (0x259335 stops at the first of them).
+        // without a registration; the trailing lightCount() entries are the step-4 lights whatever their identity.
+        // OG-396: each light runs CLightSceneNode::OnRegisterSceneNode 0x259335 over its collada::CLightSceneNode ctor
+        // 0x2a00f1 LightData (santa_monica.bdae: Direct01-light Type 2, ambient-environment-light Type 3) and registers
+        // pass 1: one SDistanceNodeEntry per light on +0x174, which only grows.
         {
             std::optional<std::uint32_t> cityRoot;
             for (std::uint32_t id = 0; id < host.cityNodes() && !cityRoot; ++id)
@@ -2495,13 +2497,29 @@ void retail(const std::filesystem::path &directory) {
                     cityRoot = id;
             require(cityRoot.has_value() && scene->lightCount() >= 1, "OG-390: the retail city has a root and lights");
             const auto callsBefore = manager.registrationCalls();
+            const auto lightsBefore = manager.lightList().size();
             std::vector<RetailVisibilityEntry> lent(3 + scene->lightCount(), *cityRoot);
             const auto lentStop = rejection([&] { session->boundary().registerRenderables(lent); });
-            require(lentStop.find("CLightSceneNode::OnRegisterSceneNode 0x259335") != std::string::npos &&
-                        lentStop.find("city light 0 (renderable entry 3 of ") != std::string::npos &&
-                        manager.registrationCalls() == callsBefore,
-                    "OG-390: the city root entries ahead of the lights return; the light-index check stops at the "
-                    "first trailing entry: " + lentStop);
+            bool lightEntries = manager.lightList().size() == lightsBefore + scene->lightCount();
+            for (std::size_t i = 0; lightEntries && i < scene->lightCount(); ++i) {
+                const auto &entry = manager.lightList()[lightsBefore + i];
+                lightEntries = entry.node == &session->boundary().cityLightRenderNode(i) && entry.data == nullptr;
+                // OG-396 review: SDistanceNodeEntry 0x2173d1 over the light's +0x24 translation (vt+0x38) and its BBox
+                // (vt+0x30, getBoundingBox 0x258c55) against +0x230.
+                const auto &abs = *scene->lightNode(i).absolute;
+                const double expected = retailDistanceNodeEntryDistance(
+                    {abs[12], abs[13], abs[14]}, manager.cameraWorldPosition(), scene->lightState(i).box);
+                lightEntries = lightEntries && std::memcmp(&entry.distance, &expected, sizeof expected) == 0;
+            }
+            const auto &ambient = scene->lightState(0).lightData; // getSceneNodesFromType preorder
+            const auto &direct = scene->lightState(1).lightData;
+            require(lentStop.empty() && manager.registrationCalls() == callsBefore + scene->lightCount() &&
+                        lightEntries && scene->lightCount() == 2 && direct.type == 2 &&
+                        scene->lightState(1).automaticCulling == 0 && ambient.type == 3 &&
+                        scene->lightState(0).automaticCulling == 1 &&
+                        scene->lightNode(1).absolute && direct.transform == *scene->lightNode(1).absolute,
+                    "OG-390 / OG-396: the city root entries ahead of the lights return; each light runs doLightRecalc "
+                    "over its ctor LightData and registers pass 1 (+0x174): " + lentStop);
             // OG-391: the sun glow entry. CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 tests +0x130 (IsVisible)
             // first: hidden, it returns (0x2521fe) without a registration; visible, it registers once (pass 3). The
             // original never hides the session's glow (load step 8's setVisible(true) is the only call), so the test
@@ -2515,17 +2533,20 @@ void retail(const std::filesystem::path &directory) {
                     "OG-391: the walked list names the sun glow, the session host's");
             std::vector<RetailVisibilityEntry> glowLent(1 + scene->lightCount(), *cityRoot);
             glowLent[0] = *glowEntry;
-            const std::string lightStop = "city light 0 (renderable entry 1 of " + std::to_string(glowLent.size()) + ")";
             session->host().setSunGlowVisibleTestSeam(false);
             const auto hiddenCalls = manager.registrationCalls();
+            const auto hiddenTransparent = manager.transparentList().size();
             const auto hiddenStop = rejection([&] { session->boundary().registerRenderables(glowLent); });
             session->host().setSunGlowVisibleTestSeam(true);
             const auto visibleCalls = manager.registrationCalls();
+            const auto visibleTransparent = manager.transparentList().size();
             const auto visibleStop = rejection([&] { session->boundary().registerRenderables(glowLent); });
-            require(hiddenStop.find(lightStop) != std::string::npos && hiddenCalls == visibleCalls &&
-                        visibleStop.find(lightStop) != std::string::npos &&
-                        manager.registrationCalls() == visibleCalls + 1,
-                    "OG-391: a hidden sun glow registers nothing; a visible one registers once: " + hiddenStop);
+            // OG-396: the trailing lights register after the glow (pass 1 each).
+            require(hiddenStop.empty() && hiddenCalls + scene->lightCount() == visibleCalls &&
+                        hiddenTransparent == visibleTransparent && visibleStop.empty() &&
+                        manager.registrationCalls() == visibleCalls + 1 + scene->lightCount(),
+                    "OG-391: a hidden sun glow registers nothing; a visible one registers once: " + hiddenStop +
+                        visibleStop);
         }
         // The stopped drawAll leaves this draw's registrations listed (the clears follow the passes); the next
         // complete drawAll renders and clears them.

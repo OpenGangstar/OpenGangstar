@@ -505,6 +505,54 @@ struct RetailWorldSessionBoundary::SunGlowRenderNode final : RetailSceneRenderNo
     }
 };
 
+// OG-396: load step 4's collada::CLightSceneNode (vtable 0x49c0b0, address point +0x1c) `index` as the scene manager's
+// node. Its pass-1 registration (CSceneManager::registerNodeForRendering 0x21978c: no isCulled) reads vt+0x38
+// getAbsoluteTransformation 0x272875 (the light's +0x24, RetailCityScene::lightNode) and vt+0x30 getBoundingBox
+// 0x258c55 (&BBox +0x1f8, RetailCityScene::lightState) for SDistanceNodeEntry 0x2173d1; vt+0x120 culling is the
+// light's +0x120. CCustomSceneManager::drawAll 0x2d87a9 never reads the +0x174 list, so render 0x2596e1 (unported:
+// the driver's addDynamicLight) and the sort / transparent getters have no caller: they throw.
+struct RetailWorldSessionBoundary::CityLightRenderNode final : RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    std::size_t index;
+    CityLightRenderNode(RetailWorldSessionBoundary &boundary, std::size_t i) : b(boundary), index(i) {}
+    std::string where() const { return "load step 4's city light " + std::to_string(index); }
+    RetailCityScene &city(const char *caller) const {
+        if (!b.city)
+            throw std::logic_error(std::string(caller) + " on " + where() + " without the session's city scene.");
+        return *b.city;
+    }
+    std::int32_t automaticCulling() override {
+        return city("ISceneNode::getAutomaticCulling 0x272a39").lightState(index).automaticCulling;
+    }
+    RetailBatchVector absoluteTranslation() override {
+        const auto node = city("ISceneNode::getAbsoluteTransformation 0x272875").lightNode(index);
+        if (!node.absolute)
+            throw std::logic_error("ISceneNode::getAbsoluteTransformation 0x272875 (SDistanceNodeEntry 0x2173d1) on " +
+                                   where() + ": its +0x24 is not definitely known.");
+        const auto &m = *node.absolute;
+        return {m[12], m[13], m[14]};
+    }
+    RetailBatchBox boundingBox() override {
+        return city("irr::scene::CLightSceneNode::getBoundingBox 0x258c55").lightState(index).box;
+    }
+    float cameraOffset() override {
+        throw std::logic_error("ISceneNode::getCameraOffset (vt+0xe8) on " + where() +
+                               ": no light-pass caller (drawAll never reads +0x174).");
+    }
+    std::int32_t renderingLayer() override {
+        throw std::logic_error("ISceneNode::getRenderingLayer (vt+0xf0) on " + where() +
+                               ": no light-pass caller (drawAll never reads +0x174).");
+    }
+    std::int32_t renderVertexCount(void *) override {
+        throw std::logic_error("ISceneNode::getRenderVertexCount on " + where() +
+                               ": no light-pass caller (drawAll never reads +0x174).");
+    }
+    void render(void *) override {
+        throw std::logic_error("irr::scene::CLightSceneNode::render 0x2596e1 (the driver's addDynamicLight) on " + where() +
+                               ": not ported; CCustomSceneManager::drawAll 0x2d87a9 never renders the +0x174 list.");
+    }
+};
+
 namespace {
 // OG-391: the SMaterial words (RetailBatchMaterial, SMaterial::operator<'s image) of a node's SMaterial held as a
 // RetailBillboardMaterial: word0, the type, the four texture-layer words, flags +0x28, the colours and the hash dirty
@@ -705,10 +753,15 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
                                    "(GS3DStuff::loadCityPart 0x2df1f5; CColladaMeshSceneNode::OnRegisterSceneNode "
                                    "0x2a2a09, collada::CParticleSystemSceneNode 0x2a6261, CustomBillboardSceneNode): "
                                    "they are not live scene nodes natively.");
-        case RetailSessionRootChild::cityLight:
-            throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc, "
-                                   "ESNRP_LIGHT) on load step 4's city light " + std::to_string(index) +
-                                   ": the light pass has no native owner.");
+        case RetailSessionRootChild::cityLight: {
+            // OG-396: CLightSceneNode::OnRegisterSceneNode 0x259335 (a collectAllNodes snapshot entry: identity 0).
+            const auto &nodes = b.o.graph.collectedNodes();
+            std::size_t entry = 0;
+            while (entry < nodes.size() && nodes[entry]->rootChild() != this)
+                ++entry;
+            b.cityLightOnRegisterSceneNode(index, 0, entry, nodes.size());
+            return;
+        }
         case RetailSessionRootChild::cityBillboard:
             throw std::logic_error("CustomBillboardSceneNode::OnRegisterSceneNode (CCustomSceneManager::"
                                    "OnRegisterSceneNode 0x2d7a8a) on load step 4's billboard root " +
@@ -846,8 +899,10 @@ void RetailWorldSessionBoundary::buildCityRoot(RetailCityScene &scene, const Ret
     cityVisibility = &visibility;
     // 0x2dfd2a..0x2dfd78: per light, getParent, root addChild 0x2dfd50, CleanParents(parent) 0x2dfd58,
     // setRelativeTransformation(getAbsoluteTransformation()) (RetailCityScene::buildWorld holds the node side).
-    for (std::size_t i = 0; i < scene.lightCount(); ++i)
+    for (std::size_t i = 0; i < scene.lightCount(); ++i) {
         addRootChild(RetailSessionRootChild::cityLight, i);
+        lightRenders.push_back(std::make_unique<CityLightRenderNode>(*this, i)); // OG-396
+    }
     // new OctTreeAABB(city, 20): BuildRootNodes 0x2dbbc9's billboard roots, root addChild 0x2dbda8 in its preorder.
     for (std::size_t i = 0; i < scene.billboardRootCount(); ++i)
         addRootChild(RetailSessionRootChild::cityBillboard, i);
@@ -1036,28 +1091,48 @@ void RetailWorldSessionBoundary::sunGlowOnRegisterSceneNode(std::uint32_t identi
     }
 }
 
-void RetailWorldSessionBoundary::cityLightOnRegisterSceneNode(std::size_t light, std::size_t i, std::size_t count) {
+RetailSceneRenderNode &RetailWorldSessionBoundary::cityLightRenderNode(std::size_t i) {
+    if (i >= lightRenders.size())
+        throw std::logic_error("collada::CLightSceneNode " + std::to_string(i) + " before load step 4 listed it "
+                               "(buildCityRoot).");
+    return *lightRenders[i];
+}
+
+void RetailWorldSessionBoundary::cityLightOnRegisterSceneNode(std::size_t light, std::uint32_t identity, std::size_t i,
+                                                              std::size_t count) {
     // collada::CLightSceneNode (vtable 0x49c0b0, address point +0x1c) vt+0x10: irr::scene::CLightSceneNode::
-    // OnRegisterSceneNode 0x259335 (retailLightOnRegisterSceneNode). Its first call, doLightRecalc 0x259150, copies the
-    // node's +0x24 (0x259170), then reads LightData.Type (+0x1f0) and, for a point or spot light, LightData.Radius
-    // (+0x184). The light's LightData is collada::CLightSceneNode::CLightSceneNode 0x2a00f1's: the SLight's kind (+8)
-    // selects the Type (0x2a01fc..0x2a020e, 0x2a0316: kind 1 -> 0 point, 2 -> 1 spot, 3 -> 2 directional, 0 -> 3; any
-    // other kind keeps the video::SLight ctor's), its colour bytes (+0xc..+0xf) are scaled by +0x10 / 255, and the spot
-    // parameters come from +0x14; setLightData 0x258e80 stores them and the ctor runs doLightRecalc. The city's 24-byte
-    // SLight rows are decoded for their UID only (CityScene::lightUids, city_assets.cpp), so the native light has no
-    // LightData.Type.
+    // OnRegisterSceneNode 0x259335 (retailLightOnRegisterSceneNode): doLightRecalc 0x259150 over the node's +0x24 and
+    // LightData (OG-396: collada::CLightSceneNode ctor 0x2a00f1's, from the light's SLight row: RetailCityScene::
+    // lightState), then, +0x12c set, registerNodeForRendering(this, NULL, NULL, ESNRP_LIGHT) on the node's SceneManager
+    // (+0x118: CCustomSceneManager::registerNodeForRendering 0x2d7b99, not compiling: 0x2196fd; pass 1 0x21978c).
     const std::string where = "load step 4's city light " + std::to_string(light) + " (renderable entry " +
                               std::to_string(i) + " of " + std::to_string(count) + ")";
     if (!city)
         throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 on " + where +
                                " without the session's city scene.");
-    if (!city->lightNode(light).absolute)
+    const auto state = city->lightNode(light);
+    if (!state.absolute)
         throw std::logic_error("irr::scene::CLightSceneNode::doLightRecalc 0x259150 (0x259170 getAbsoluteTransformation) "
                                "on " + where + ": its +0x24 is not definitely known.");
-    throw std::logic_error("irr::scene::CLightSceneNode::doLightRecalc 0x259150 (CLightSceneNode::OnRegisterSceneNode "
-                           "0x259335) on " + where + ": LightData.Type (+0x1f0; Radius +0x184 too for a point or spot "
-                           "light) is collada::CLightSceneNode ctor 0x2a00f1's, from the database's SLight row (+8 kind), "
-                           "which the city decode keeps only as its UID (CityScene::lightUids).");
+    auto &render = cityLightRenderNode(light);
+    // The absolute matrix's definitelyIdentity byte (copied into LightData's matrix, +0x194 + 0x40) is not modelled for
+    // a city node (RetailCityScene::NodeState): unknown. Nothing on this path reads the copy.
+    std::uint32_t accepted = 0;
+    try {
+        accepted = retailLightOnRegisterSceneNode(city->lightState(light), *state.absolute, std::nullopt, state.visible,
+                                                  scene, render);
+    } catch (const std::exception &error) {
+        throw std::logic_error(std::string(error.what()) + " [CLightSceneNode::OnRegisterSceneNode 0x259335 on " +
+                               where + "]");
+    }
+    if (registering && state.visible) {
+        Registration record;
+        record.node = RenderNode::cityLight;
+        record.identity = identity;
+        record.pass = 1;
+        record.accepted = accepted;
+        registered.push_back(std::move(record));
+    }
 }
 
 // OG-390: the session's scene manager as an actor node's SceneManager (+0x118).
@@ -1155,7 +1230,7 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
     // graph indices).
     const std::size_t lights = city ? city->lightCount() : 0;
     if (i + lights >= count) {
-        cityLightOnRegisterSceneNode(i + lights - count, i, count);
+        cityLightOnRegisterSceneNode(i + lights - count, id, i, count);
         return;
     }
     const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;

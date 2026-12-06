@@ -1,5 +1,6 @@
 #include "retail_visibility.h"
 #include "retail_billboard.h"
+#include "retail_scene_manager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -674,6 +675,7 @@ class CityGraph {
         const CityScene* meshScene = nullptr;        // OG-137: scene that constructed `mesh`
         const CityGeometryRef* geometry = nullptr;   // OG-137: its instance_geometry binding
         const CityNode* source = nullptr; // SNode (container/billboard)
+        const CityLight* light = nullptr; // OG-396: a 'lght' node's SLight row (getLight 0x296879)
         std::string uid;
         bool visible = true;
         int collision = -1;
@@ -923,9 +925,10 @@ class CityGraph {
                         if (!instance.localSpline || !instance.sourcePath.empty())
                             throw std::runtime_error("Missing city geometry instance binding in " + scene.path);
                     } else if (instance.kind == 4) {
-                        if (std::find(scene.lightUids.begin(), scene.lightUids.end(), instance.target) !=
-                            scene.lightUids.end())
-                            add(lightType, container);
+                        // OG-396: getLight's row (util::find<SLight> 0x296845); RetailCityScene::lightState is the
+                        // node its ctor 0x2a00f1 builds from it.
+                        if (const auto* light = scene.findLight(instance.target))
+                            nodes[add(lightType, container)].light = light;
                     } else if (instance.kind == 1 || instance.kind == 2 ||
                                (instance.kind >= 9 && instance.kind <= 11)) {
                         throw std::runtime_error("Unsupported city instance kind " + std::to_string(instance.kind));
@@ -1158,6 +1161,10 @@ struct RetailCityScene::Impl {
     std::vector<int> order;    // exported index -> internal identity (buildWorld)
     std::vector<int> exported; // internal identity -> exported index (-1: not exported)
     std::vector<int> lights;   // internal identities, step-4 getSceneNodesFromType order
+    // OG-396: each light's collada::CLightSceneNode words (lightState), in `lights` order. The ctor's state depends
+    // only on the node's SLight row (its construction-time +0x24 is the recomposed identity relative), so it is built
+    // when load step 4 lists the lights; nothing touches a light's words between constructScene and then.
+    std::vector<RetailLightSceneNodeState> lightStates;
     std::vector<int> billboards; // internal identities, BuildRootNodes order
     std::vector<std::uint32_t> billboardExported;
     std::vector<std::unique_ptr<RetailCustomBillboard>> billboardState; // NULL: DefaultFactory root
@@ -1500,6 +1507,13 @@ RetailVisibilityWorld RetailCityScene::buildWorld(const RootParent& rootParent) 
     s.order = order;
     s.exported = exported;
     s.lights = lights;
+    for (const auto light : lights) {
+        const auto* row = g.nodes[static_cast<std::size_t>(light)].light;
+        if (!row)
+            throw std::logic_error("collada::CColladaFactory::createLight 0x29d375: a city 'lght' node without its SLight "
+                                   "row (getLight 0x296879).");
+        s.lightStates.push_back(retailColladaLightSceneNode(*row)); // collada::CLightSceneNode ctor 0x2a00f1
+    }
     std::size_t nextBillboard = 0;
     for (const auto hidden : world.roots.hiddenNodes) {
         const int node = order.at(hidden);
@@ -1612,6 +1626,10 @@ RetailCityScene::NodeState RetailCityScene::exportedNode(std::uint32_t node) con
 }
 
 RetailCityScene::NodeState RetailCityScene::lightNode(std::size_t i) const { return impl->state(impl->lights.at(i)); }
+
+RetailLightSceneNodeState& RetailCityScene::lightState(std::size_t i) { return impl->lightStates.at(i); }
+
+const RetailLightSceneNodeState& RetailCityScene::lightState(std::size_t i) const { return impl->lightStates.at(i); }
 
 const RetailCustomBillboard* RetailCityScene::customBillboard(std::size_t i) const {
     return impl->billboardState.at(i).get();
