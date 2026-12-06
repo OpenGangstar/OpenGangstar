@@ -13,8 +13,10 @@
 #include "StateMachine.h"
 #include "TouchScreenBase.h"
 #include "filesystem.h"
+#include "IFileStream.h"
 #include "menu_swf.h"
 #include "retail_menu.h"
+#include "retail_save.h"
 #include "win32_touch.h"
 
 #include <cstdint>
@@ -116,6 +118,108 @@ std::map<uint16_t, std::string> menuExports(ResourceFileSystem& files)
     const std::unique_ptr<IFileStream> stream(files.openResource("newmenu.swf"));
     if (!stream) throw std::runtime_error("Missing newmenu.swf");
     return readSwfSplash(*stream).exports;
+}
+
+// OG-395: the options volume screen over the production MenuRuntime and the retail newmenu.swf, in game.
+// MenuManager::push("OptionVolumes") (Menus::MainMenu::Notify 0x2ea5be / Menus::Map::Notify 0x2e794e) runs
+// Menus::OptionVolumes::GotFocus (Widgets::Volumes::Show / UpdateLocalization, the IGMenu buttons); a btnMute release
+// reaches Widgets::Volumes::OnEvent's save tail, Preferences::SampleAndSave 0x3438e5, which throws until a Preferences
+// source is bound (MenuRuntime::bindPreferences) and then writes Gangstar2.preferences into this test's save directory.
+void optionVolumes(MenuRuntime& menu, const ResourceFileSystem& files, const std::filesystem::path& saves)
+{
+    RetailMenuHost& host = menu.menuHost();
+    RetailMenuManager& manager = menu.menuManager();
+    manager.push("OptionVolumes", false);
+    require(host.depth() == 1 && host.currentStateName() == "OptionVolumes" && host.stateDepth("OptionVolumes") == 1,
+            "MenuManager::push(\"OptionVolumes\") on MenuRuntime");
+    for (const int32_t index : {0x1b, 1, 0x11, 0x13, 7})
+        require(host.widgetVisible(index), "Menus::OptionVolumes shows widget " + std::to_string(index));
+    // Widgets::Volumes::UpdateLocalization's texts on newmenu.swf (StringManager 0x1013 / 0x1015, the 80 %).
+    const auto text = [&](const char* path) {
+        const RetailFxRef field = host.findText(path);
+        require(field != nullptr, std::string(path) + " is in newmenu.swf");
+        return field;
+    };
+    require(host.textVisible(text("widgetVolumes.barSFX.txtVolume")) && host.textVisible(text("widgetVolumes.txtSFX")),
+            "the Widgets::Volumes text fields are visible");
+    const auto mute = [&] {
+        RetailFxEvent event;
+        event.type = 6;
+        event.name = "btnMute";
+        event.character = host.findText("widgetVolumes.barSFX.btnMute");
+        require(event.character != nullptr, "widgetVolumes.barSFX.btnMute is in newmenu.swf");
+        host.menuFXStack().onEvent(event);
+        return event.handled;
+    };
+    // RetailMenuHost::sampleAndSavePreferences throws RetailMenuError (a std::runtime_error).
+    const auto unbound = [&](const char* what) {
+        try {
+            mute();
+        } catch (const RetailMenuError& error) {
+            require(std::string(error.what()).find("Preferences::SampleAndSave 0x3438e5") != std::string::npos,
+                    std::string(what) + " names Preferences::SampleAndSave 0x3438e5: " + error.what());
+            return;
+        }
+        throw std::runtime_error(std::string(what) + " did not throw");
+    };
+    // Unbound: the save tail's RetailMenuHost throw, after the volume was set.
+    unbound("the unbound save tail");
+    require(host.sfxVolume() == 0.0f, "btnMute set the SFX volume to 0 before the save");
+    require(!std::filesystem::exists(saves / "Gangstar2.preferences"), "no preferences file without a source");
+    // Bound: the source's blocks land in the save directory (the port's save-directory policy, a temp dir here).
+    struct Source final : RetailPreferencesSource {
+        RetailMenuHost& host;
+        explicit Source(RetailMenuHost& host) : host(host) {}
+        int32_t steeringMode() override { return 2; }
+        int32_t throttleMode() override { return 1; }
+        int32_t languagePack() override { return 0; }
+        uint8_t scriptFlag4e() override { return 1; }
+        float effectsVolume() override { return host.sfxVolume(); }  // the menu's SoundManager +0x60
+        float musicVolume() override { return host.musicVolume(); }  // +0x5c
+        int32_t orientation() override { return 3; }
+    } source(host);
+    menu.bindPreferences(&source);
+    host.setMusicVolume(0.25f);
+    require(mute(), "btnMute is handled");
+    std::unique_ptr<IFileStream> saved(files.openSavedFile("Gangstar2.preferences"));
+    require(saved != nullptr, "Widgets::Volumes::OnEvent wrote Gangstar2.preferences");
+    SaveBytes bytes(static_cast<size_t>(saved->size()));
+    saved->seek(0);
+    require(saved->read(bytes.data(), bytes.size()) == bytes.size(), "read the written preferences");
+    saved.reset();
+    require(bytes == retailPreferencesSampleAndSave(source), "the written file is Preferences::SampleAndSave's blocks");
+    struct Target final : RetailPreferencesTarget {
+        std::vector<std::string> rows;
+        void setSteeringMode(int32_t mode) override { rows.push_back("steering " + std::to_string(mode)); }
+        void setThrottleMode(int32_t mode) override { rows.push_back("throttle " + std::to_string(mode)); }
+        void loadPack(uint32_t pack) override { rows.push_back("load " + std::to_string(pack)); }
+        void switchPack(uint32_t pack) override { rows.push_back("switch " + std::to_string(pack)); }
+        void enableAsianFont(bool) override {}
+        void preloadGlyphs(bool) override {}
+        void setScriptFlag4e(bool value) override { rows.push_back(std::string("flag ") + (value ? "1" : "0")); }
+        void setSfxVolume(float volume) override { rows.push_back("sfx " + std::to_string(volume)); }
+        void setMusicVolume(float volume) override { rows.push_back("music " + std::to_string(volume)); }
+        void setOrientation(int32_t value) override { rows.push_back("orientation " + std::to_string(value)); }
+    } target;
+    require(retailPreferencesLoadAndApply(bytes, target), "Preferences::LoadAndApply reads the written file");
+    const auto has = [&](const std::string& row) {
+        for (const auto& at : target.rows)
+            if (at == row) return true;
+        return false;
+    };
+    require(has("steering 2") && has("throttle 1") && has("flag 1") && has("sfx " + std::to_string(0.0f)) &&
+                has("music " + std::to_string(0.25f)) && has("orientation 3"),
+            "the round trip restores the sampled preferences");
+    menu.bindPreferences(nullptr);
+    unbound("the unbound save tail again");
+    // The IGMenu back button: Menus::InGameMenu::Notify pops the state (Widgets::Volumes::Hide stops sound 0x23).
+    RetailFxEvent back;
+    back.type = 6;
+    back.name = "btnBack";
+    back.character = host.findText("widgetIGMenu.btnBack");
+    require(back.character != nullptr, "widgetIGMenu.btnBack is in newmenu.swf");
+    host.menuFXStack().onEvent(back);
+    require(back.handled && host.depth() == 0 && !host.widgetVisible(7), "btnBack pops OptionVolumes");
 }
 
 void menuHost(const std::filesystem::path& root)
@@ -310,6 +414,7 @@ void menuHost(const std::filesystem::path& root)
         manager.popTo("Tutorial", true, true);
         require(host.depth() == 0 && host.stateDepth("Tutorial") == 0, "HideTutorial's popTo pops it");
     }
+    if (audio) optionVolumes(menu, files, saves);
     std::filesystem::remove_all(saves);
 }
 } // namespace

@@ -134,8 +134,10 @@ class RetailWorldSave final : public RetailSaveSource {
 // Borrowed application owners; all outlive the preferences.
 struct RetailWorldPreferencesOwners {
     RetailStringManager &strings; // Application +0x44 (StringManager)
-    RetailAudio &audio;           // SoundManager::getInstance
-    RetailMenuManager &menu;      // MenuManager::getInstance
+    // OG-395: SoundManager::getInstance and MenuManager::getInstance 0x2e4895, resolved per call: the application's
+    // owner (RetailApplication::preferences) resolves both through its own bindings. An empty resolver throws.
+    std::function<RetailAudio &()> audio;
+    std::function<RetailMenuManager &()> menu;
     // ScriptManager::getInstance 0x33d360, resolved per call: its +0x4e byte's owner (K29; the world
     // session's RetailWorldScriptManagerHost). An empty resolver throws.
     std::function<RetailScriptManagerTutorials &()> scriptManager;
@@ -172,5 +174,7 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
   private:
     RetailScriptManagerTutorials &scriptManager(const char *callee);
     RetailWorldHud &hud(const char *callee);
+    RetailAudio &audio(const char *callee);
+    RetailMenuManager &menu(const char *callee);
     RetailWorldPreferencesOwners o;
 };

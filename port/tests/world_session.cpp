@@ -1452,8 +1452,8 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     RetailStringManager strings(app.files);
     auto &orientation = app.orientation; // GS3DStuff's orientation statics (OG-283a), the application's
     RetailWorldPreferences preferences{RetailWorldPreferencesOwners{
-        strings, app.audio, app.menu, [&]() -> RetailScriptManagerTutorials & { return session.scriptManagerHost(); },
-        {}, orientation}};
+        strings, [&]() -> RetailAudio & { return app.audio; }, [&]() -> RetailMenuManager & { return app.menu; },
+        [&]() -> RetailScriptManagerTutorials & { return session.scriptManagerHost(); }, {}, orientation}};
     const auto readers = [&](bool value) {
         return k29.tutorialsEnabled() == value && session.wantedHost().scriptTutorialsArmed() == value &&
                session.boundary().wantedWorld().scriptTutorialsArmed() == value &&

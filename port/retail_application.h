@@ -63,6 +63,7 @@ class RetailMenuHost;
 class RetailMenuManager;
 class RetailWorldHud; // world_host_hud.h
 class RetailVideoDriver2D; // retail_video_rect.h
+class RetailWorldPreferences; // world_host_save.h
 class RetailWorldScriptManagerInstance;
 class TouchScreenBase;
 struct RetailVideoDriverState; // world_host_boundary.h
@@ -165,6 +166,10 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     void bindVideoDriver() override;
     void drawRectangle(std::uint32_t color, std::int32_t width, std::int32_t height) override;
     void popApplicationState() override;
+    // OG-395: the bound CHudManager / SoundManager (bindWorldOwners) for the application's Preferences owner; unbound,
+    // they throw std::logic_error naming the callee.
+    RetailWorldHud &boundHud(const char *callee) { return hud(callee); }
+    RetailAudio &boundAudio(const char *callee) { return audio(callee); }
 
   private:
     RetailApplicationWorldRows &rows(const char *callee, const char *owner);
@@ -222,6 +227,12 @@ class RetailApplication {
     // its K29 / K31 hosts); nullptr unbinds. Unbound, ScriptManager::pause / resume throw.
     void bindScriptManager(RetailWorldScriptManagerInstance *instance) { scriptManager = instance; }
     RetailWorldScriptManagerInstance &scriptManagerInstance(const char *callee);
+    // OG-395: the application's one Preferences source / target (Preferences::SampleAndSave 0x3438e5 / LoadAndApply
+    // 0x343a39, world_host_save.h) over its own owners, each resolved per call: strings() (+0x44), the GS* menus'
+    // bound SoundManager and CHudManager (RetailApplicationGSMenus::bindWorldOwners), menuManager (bindMenu), the
+    // bound ScriptManager's K29 +0x4e byte (bindScriptManager) and orientation(). An unbound owner throws naming the
+    // read. MenuRuntime::bindPreferences hands it to Widgets::Volumes::OnEvent's save tail.
+    RetailWorldPreferences &preferences() { return *preferencesObject; }
 
   private:
     RetailApplicationOwners o;
@@ -239,4 +250,5 @@ class RetailApplication {
     RetailMenuManager *menuManagerObject = nullptr;
     RetailMenuHost *menuHostObject = nullptr;
     RetailWorldScriptManagerInstance *scriptManager = nullptr;
+    std::unique_ptr<RetailWorldPreferences> preferencesObject; // OG-395: over the members above
 };

@@ -161,6 +161,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     ResourceFileSystem& assets;
     RetailAudio preview;
     RetailAudio* soundManager = nullptr;  // OG-288 bindSoundManager: the application's SoundManager
+    RetailPreferencesSource* preferencesSource = nullptr; // OG-395 bindPreferences: the application's Preferences
     std::optional<size_t> slider;
     std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
     bool volumeChanged = false;
@@ -334,11 +335,52 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
         sound.setUnknown140(false);
     }
     // OG-392: SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29 (Widgets::Volumes::OnEvent 0x2eff19) on
-    // the same SoundManager as playSound. Preferences::SampleAndSave 0x3438e5 (its save tail) keeps the
-    // RetailMenuHost throw: this runtime has no application Preferences source (RetailWorldPreferences' HUD,
-    // ScriptManager and GS3DStuff orientation owners).
+    // the same SoundManager as playSound.
     void setSfxVolume(float volume) override { (soundManager ? *soundManager : preview).setSfxVolume(volume); }
     void setMusicVolume(float volume) override { (soundManager ? *soundManager : preview).setMusicVolume(volume); }
+    // OG-395: Preferences::SampleAndSave 0x3438e5 (Widgets::Volumes::OnEvent's save tail) on the bound application
+    // Preferences source (MenuRuntime::bindPreferences), written to this runtime's save directory; unbound, the
+    // RetailMenuHost throw.
+    void sampleAndSavePreferences() override
+    {
+        if (!preferencesSource) {
+            RetailMenuHost::sampleAndSavePreferences(); // throws
+            return;
+        }
+        sampleAndSaveRetailPreferences(assets, *preferencesSource);
+    }
+    // OG-395: the SoundManager reads and calls of the options volume screen (Widgets::Volumes::Show 0x2f01c5, Hide
+    // 0x2ecd99, UpdateLocalization 0x2ef415; Menus::OptionVolumes::Notify 0x2eb085) on the same SoundManager.
+    RetailAudio& sound() { return soundManager ? *soundManager : preview; }
+    float sfxVolume() override { return sound().effectsVolume(); }  // SoundManager +0x60
+    float musicVolume() override { return sound().musicVolume(); }  // SoundManager +0x5c
+    bool canUseIPod() override { return sound().canUseIPod(); }      // 0x352811
+    void initIPod() override { sound().initIPod(); }                 // 0x352815
+    void useIPodRadio() override { sound().useIPodRadio(); }         // 0x352801
+    void useBuiltInRadio() override { sound().useBuiltInRadio(); }   // 0x352805
+    void setPlaylist(int32_t playlist) override { sound().setPlaylist(playlist); } // 0x35283d
+    int32_t playlistCount() override { return sound().getPlaylistCount(); }        // 0x352821
+    bool lowFpsMusicPlaying() override { return sound().isLowFpsMusicPlaying(); }  // 0x352cfd
+    // SoundManager +0x8c = 1, playEx(id, NULL, true, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0.
+    void playLoopedSound(int32_t id) override
+    {
+        if (id < 0) throw std::out_of_range("RetailMenuHost::playLoopedSound: negative retail sound id.");
+        auto& audio = sound();
+        audio.setUnknown140(true);
+        try {
+            audio.play(static_cast<unsigned>(id), true, 1.0f, 1.0f);
+        } catch (...) {
+            audio.setUnknown140(false);
+            throw;
+        }
+        audio.setUnknown140(false);
+    }
+    // SoundManager::stop(id, -1, 0) 0x353375 -> nativeStopSoundBig.
+    void stopSound(int32_t id) override
+    {
+        if (id < 0) throw std::out_of_range("RetailMenuHost::stopSound: negative retail sound id.");
+        sound().stop(static_cast<unsigned>(id));
+    }
     void pushState(const char* name) override
     {
         stack("pushState", "MenuFX::PushMenu 0x3ed501 (MenuFX vt+0x24)").pushMenu(name);
@@ -1015,6 +1057,11 @@ void MenuRuntime::unbindGameLoaded()
 void MenuRuntime::bindSoundManager(RetailAudio* soundManager)
 {
     runtime->soundManager = soundManager;
+}
+
+void MenuRuntime::bindPreferences(RetailPreferencesSource* preferences)
+{
+    runtime->preferencesSource = preferences;
 }
 
 RetailMaterialRendererRegistry& MenuRuntime::materialRenderers()

@@ -419,6 +419,10 @@ public:
     int32_t getPlaylistIndexFromString(const char*) const { return -1; }
     int32_t getCurPlaylist() const { return -1; }
     void setPlaylist(int32_t) {}
+    // OG-395: SoundManager::isLowFpsMusicPlaying 0x352cfd reads the low-FPS music player at +0x28, which the
+    // constructor 0x353552 and _cleanupLowFpsMusic 0x3527e0 only ever store NULL (the player is never created on
+    // Android, see setMusicVolume): always false.
+    bool isLowFpsMusicPlaying() const { return false; }
 
     uint32_t soundType(unsigned id) const { return slots.type(static_cast<int>(id)); }
     float musicVolume() const { return playbackVolume; }

@@ -17,6 +17,7 @@ struct MenuNavigation;
 struct RetailHudText;
 class RetailMenuHost;
 class RetailMenuManager;
+class RetailPreferencesSource;
 class StateMachine;
 class TouchScreenBase;
 
@@ -81,6 +82,11 @@ public:
     // menu and the default CityRender path) it plays on this runtime's own RetailAudio, which also serves the
     // volume-page preview: that second output stays until OG-290 makes the SoundManager the application's.
     void bindSoundManager(RetailAudio* soundManager);
+    // OG-395: Widgets::Volumes::OnEvent 0x2eff19's save tail, Preferences::SampleAndSave 0x3438e5 of
+    // Preferences::GetDefaultFilename 0x343785, on the application's one Preferences source
+    // (RetailApplication::preferences) into this runtime's ResourceFileSystem save directory; nullptr unbinds.
+    // Unbound, RetailMenuHost::sampleAndSavePreferences keeps its explicit throw. The source outlives the binding.
+    void bindPreferences(RetailPreferencesSource* preferences);
     // OG-288: the video driver's MaterialRenderer registry (Application::Init's createMaterialRenderers and the
     // GameSWF render handler, id 27), built once by this runtime's renderer; the retail-session world borrows it
     // rather than building a second one.

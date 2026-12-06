@@ -91,6 +91,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 class RetailMenuManager;
@@ -275,6 +276,13 @@ class RetailWorldScriptManagerInstance {
     // ScriptManager::getCinematicsHudSprite 0x33d0a5 (`ldr r0, [r0, #0x20]`): the setup 0x33ea89 +0x20
     // ASprite (cinematics_hud.bsprite / cinematics_hud_2.bsprite).
     virtual const RetailSprite &cinematicsHudSprite() = 0;
+    // OG-395: ScriptManager +0x4e (Preferences::SampleAndSave 0x343996 / LoadAndApply block 3), the K29 byte owner. An
+    // instance without one throws naming the read.
+    virtual RetailScriptManagerTutorials &tutorials()
+    {
+        throw std::logic_error("ScriptManager::getInstance 0x33d361 +0x4e: this ScriptManager instance has no K29 "
+                               "RetailScriptManagerTutorials owner.");
+    }
 };
 
 struct RetailWorldMissionFlowOwners {
@@ -415,6 +423,7 @@ class RetailWorldScriptManagerInstanceBinding final : public RetailWorldScriptMa
     std::int32_t failureCause() override;      // RetailScriptManager::failure
     void respawnFromBustedOrDie(bool busted) override; // K31
     const RetailSprite &cinematicsHudSprite() override; // K29 sprites().cinematicsHud
+    RetailScriptManagerTutorials &tutorials() override { return k29; } // OG-395: the K29 +0x4e byte
 
   private:
     RetailScriptManager &manager;

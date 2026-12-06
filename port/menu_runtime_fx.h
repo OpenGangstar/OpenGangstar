@@ -49,8 +49,19 @@
 // listener with message 1: Menus::Confirm::Notify confirms / refuses and pops), Widgets::BlockingTutorial::OnEvent
 // 0x2eebc5 (Widgets::Tutorial::OnEvent, then a "btnOk" release notifies message 1: Menus::BlockingTutorial::Notify pops)
 // and Widgets::Volumes::OnEvent 0x2eff19 (volume drag / release / mute / page arrows, skipping focus-outs while
-// MenuManager::isClearingFocus; its save tail reaches RetailMenuHost::sampleAndSavePreferences and the still unported
+// MenuManager::isClearingFocus; its save tail reaches RetailMenuHost::sampleAndSavePreferences and (OG-395)
 // Widgets::Volumes::UpdateLocalization 0x2ef415).
+//
+// OG-395: the options volume screen. MenuManager::push("OptionVolumes") (Menus::MainMenu::Notify 0x2ea5be for main-menu
+// button 2, Menus::Map::Notify 0x2e794e for IGMenu button 1) runs Menus::OptionVolumes::GotFocus 0x2e8cc1
+// (Widgets::Volumes::SetPlaylist 0x2ebf11, widget 7 SetListener, Menus::Options::GotFocus 0x2e8ac9 ->
+// Menus::InGameMenu::GotFocus 0x2e88a9, the IGMenu button texts / title / back text / "Show4" frame,
+// Widgets::BlackBox::SetState 0x2ecd0d; then Widgets::IGMenu::SetActiveButton 0x2ecc4d), LostFocus 0x2e8c95 and Notify
+// 0x2eb085 (over Menus::Options::Notify 0x2eab95 and Menus::InGameMenu::Notify 0x2e7815); Menus::InGameMenu::LostFocus
+// 0x2e9309 is also OptionControls' / OptionLanguage's / InfoAbout's / InfoStatistics' vt+0x18. Its widgets run
+// Widgets::IGMenu::Show 0x2ed005 / Disable 0x2ef065 / OnEvent 0x2edd6d / UpdateLocalization 0x2edc7d and
+// Widgets::Volumes::Show 0x2f01c5 / Hide 0x2ecd99 / UpdateLocalization 0x2ef415. The Volumes save tail reaches
+// RetailMenuHost::sampleAndSavePreferences, which MenuRuntime routes to the application's preferences source.
 
 #include "retail_menu.h"
 
@@ -104,6 +115,12 @@ public:
     bool isEnabled() const { return enabled; }      // 0x2ebe3d
     void setListener(RetailMenuState* state);       // MenuWidget::SetListener 0x2ebe49 (OG-342: no Notify to an equal listener)
 
+    // OG-395: the non-virtual Widgets::IGMenu / Widgets::BlackBox members the Menus::Options states call.
+    void igMenuSetButtonInfo(int32_t button, int32_t id, bool enabled); // Widgets::IGMenu::SetButtonInfo 0x2ec115
+    void igMenuSetActiveButton(int32_t button, bool force);              // Widgets::IGMenu::SetActiveButton 0x2ecc4d
+    void igMenuGoToFrame(const char* label);                             // Widgets::IGMenu::GoToFrame 0x2ecb9d
+    void blackBoxSetState(int32_t state);                                // Widgets::BlackBox::SetState 0x2ecd0d
+
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
     void setWord(uint32_t offset, int32_t value);
@@ -140,6 +157,19 @@ private:
     void dialogOnEvent(RetailFxEvent& event);
     void blockingTutorialOnEvent(RetailFxEvent& event);
     void volumesOnEvent(RetailFxEvent& event);
+    // OG-395: Widgets::IGMenu::ShowButtons 0x2ec33d, OnEvent 0x2edd6d, UpdateLocalization 0x2edc7d, the btnBack text of
+    // Disable 0x2ef065 / OnEvent; Widgets::Volumes::Show 0x2f01c5, Hide 0x2ecd99, UpdateLocalization 0x2ef415.
+    void igMenuShowButtons();
+    void igMenuOnEvent(RetailFxEvent& event);
+    void igMenuUpdateLocalization();
+    void igMenuBackText(const char* site);
+    void volumesShow();
+    void volumesHide(bool animate);
+    void volumesUpdateLocalization();
+    // MenuManager::setMenuFXText(const char*, ...) 0x2e462c / RenderFX::SetText(const char*, ...) 0x3eec4c on a path.
+    // `id` names the StringManager::getString 0x34bb5d id in the NULL-text stop.
+    void setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site);
+    void setPathText(const char* path, const char* text, bool html, int32_t id, const char* site);
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };
@@ -200,6 +230,14 @@ private:
     RetailMenuWidget* widget(int32_t index, const char* site) const;
     // Menus::Tutorial and Menus::BlockingTutorial share vt+0xc Menus::Tutorial::Show 0x2ea435.
     static bool isTutorialClass(const char* className);
+    // MenuState::GotFocus 0x2e86fd and the OG-395 Menus::InGameMenu / Options / OptionVolumes bodies.
+    void baseGotFocus();
+    void inGameMenuGotFocus();   // 0x2e88a9
+    void optionsGotFocus();      // 0x2e8ac9
+    void optionVolumesGotFocus(); // 0x2e8cc1
+    int32_t inGameMenuNotify(const RetailMenuWidget* source, int32_t message);    // 0x2e7815
+    int32_t optionsNotify(const RetailMenuWidget* source, int32_t message);       // 0x2eab95
+    int32_t optionVolumesNotify(const RetailMenuWidget* source, int32_t message); // 0x2eb085
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };
@@ -233,6 +271,11 @@ public:
     void gotoFrame(RetailFxRef character, int32_t frame, bool play); // RenderFX::GotoFrame 0x3ec2dd
     void setVisible(const char* path, bool visible);                 // RenderFX::SetVisible 0x3ee2ad
     std::string characterPath(RetailFxRef character);                // Event::GetCharacterPath 0x2e76e9
+    // OG-395: the RenderFX path overloads (RenderFX::Find 0x3edf1d, then the character call).
+    bool gotoFrame(const char* path, const char* label, bool play);  // RenderFX::GotoFrame(char const*, char const*, bool) 0x3ee1c1
+    void gotoFrame(const char* path, int32_t frame, bool play);      // RenderFX::GotoFrame(char const*, int, bool) 0x3ee1a1
+    void setEnabled(const char* path, bool enabled);                 // RenderFX::SetEnabled(char const*, bool) 0x3ee275
+    void setFocus(const char* path, int32_t index);                  // RenderFX::SetFocus(char const*, int) 0x3ef4f5
 
     // MenuManager +0x1a4 / +0x1a8.
     int32_t widgetCount() const { return static_cast<int32_t>(widgets.size()); }
@@ -245,6 +288,9 @@ public:
     std::vector<std::unique_ptr<RetailMenuWidget>> widgets; // MenuManager +0x1a4
     std::vector<std::unique_ptr<RetailMenuState>> states;   // +0xd0 / +0xd4
     std::vector<RetailMenuState*> stack;                    // +0xe0 / +0xe4
+    // OG-395: Widgets::Volumes::s_playlist (.data 0x4b53a4, initial -2): written by Widgets::Volumes::SetPlaylist
+    // 0x2ebf11, read by Show 0x2f01c5 / Hide 0x2ecd99 / UpdateLocalization 0x2ef415. One per MenuManager here.
+    int32_t volumesPlaylist = -2;
 };
 
 // MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351. An unregistered name is a

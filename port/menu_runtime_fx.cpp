@@ -130,11 +130,9 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
     static const std::vector<RetailMenuWidget::Kind> kinds{
         {"Widgets::MainMenu", "widgetMainMenu", 0x38,
          {{0x14, "Widgets::MainMenu::OnEvent", 0x2ef9fd}, {0x18, "Widgets::MainMenu::UpdateLocalization", 0x2ed389}}},
-        {"Widgets::IGMenu", "widgetIGMenu", 0x4c,
-         {{0x4, "Widgets::IGMenu::Show (Widgets::IGMenu::ShowButtons 0x2ec33d)", 0x2ed005},
-          {0x10, "Widgets::IGMenu::Disable", 0x2ef065},
-          {0x14, "Widgets::IGMenu::OnEvent", 0x2edd6d},
-          {0x18, "Widgets::IGMenu::UpdateLocalization", 0x2edc7d}}},
+        // OG-395: Widgets::IGMenu::Show 0x2ed005, Disable 0x2ef065, OnEvent 0x2edd6d and UpdateLocalization 0x2edc7d are
+        // ported.
+        {"Widgets::IGMenu", "widgetIGMenu", 0x4c, {}},
         {"Widgets::Objective", "widgetObjective", 0x1c,
          {{0x4, "Widgets::Objective::Show", 0x2ecf79}, {0x14, "Widgets::Objective::OnEvent", 0x2ef901},
           {0x18, "Widgets::Objective::UpdateLocalization", 0x2edc1d}}},
@@ -148,9 +146,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
           {0x18, "Widgets::Corruption::UpdateLocalization", 0x2ef0b1}}},
         {"Widgets::Mission", "widgetMission", 0x18,
          {{0x14, "Widgets::Mission::OnEvent", 0x2ed215}, {0x18, "Widgets::Mission::UpdateLocalization", 0x2ed8ad}}},
-        {"Widgets::Volumes", "widgetVolumes", 0x18,
-         {{0x4, "Widgets::Volumes::Show", 0x2f01c5}, {0x8, "Widgets::Volumes::Hide (SoundManager playlist)", 0x2ecd99},
-          {0x18, "Widgets::Volumes::UpdateLocalization", 0x2ef415}}},
+        // OG-395: Widgets::Volumes::Show 0x2f01c5, Hide 0x2ecd99 and UpdateLocalization 0x2ef415 are ported.
+        {"Widgets::Volumes", "widgetVolumes", 0x18, {}},
         {"Widgets::Controls", "widgetControls", 0x1c,
          {{0x14, "Widgets::Controls::OnEvent", 0x2efda5},
           {0x18, "Widgets::Controls::UpdateLocalization", 0x2ee6ed}}},
@@ -213,9 +210,10 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
     // 0x2e92b1 and Menus::Confirm::Notify 0x2e7591 (the vt+0x14 / +0x18 / +0x34 of Confirm 0x4a9050, ConfirmPayment
     // 0x4a9008, CarRepair 0x4a97e8 and CopBribe 0x4a97a0) and Menus::BlockingTutorial::GotFocus 0x2e9229 / LostFocus
     // 0x2e94b9 / Notify 0x2ea3b9 (vtable 0x4a9680) are ported in RetailMenuState.
+    // OG-395: Menus::OptionVolumes::GotFocus 0x2e8cc1 / LostFocus 0x2e8c95 / Notify 0x2eb085, Menus::InGameMenu::LostFocus
+    // 0x2e9309 (OptionControls / OptionLanguage / InfoAbout / InfoStatistics vt+0x18) and Menus::Options::Notify 0x2eab95
+    // (OptionControls / OptionLanguage vt+0x34) are ported in RetailMenuState.
     using O = RetailMenuState::Override;
-    const O inGameLostFocus{0x18, "Menus::InGameMenu::LostFocus", 0x2e9309};
-    const O optionsNotify{0x34, "Menus::Options::Notify", 0x2eab95};
     const O infosUpdate{0x1c, "Menus::Infos::Update", 0x2eab21};
     const O infosNotify{0x34, "Menus::Infos::Notify", 0x2ea7f5};
     static const std::vector<RetailMenuState::Kind> kinds{
@@ -238,13 +236,11 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
          {{0x14, "Menus::ServiceCorruption::GotFocus", 0x2e8dc9},
           {0x18, "Menus::ServiceCorruption::LostFocus", 0x2e9409},
           {0x34, "Menus::ServiceCorruption::Notify", 0x2eb6a9}}},
-        {"Menus::OptionVolumes", "OptionVolumes", 0x6c, {0x1b, 1, 0x11, 0x13, 7},
-         {{0x14, "Menus::OptionVolumes::GotFocus", 0x2e8cc1}, {0x18, "Menus::OptionVolumes::LostFocus", 0x2e8c95},
-          {0x34, "Menus::OptionVolumes::Notify", 0x2eb085}}},
+        {"Menus::OptionVolumes", "OptionVolumes", 0x6c, {0x1b, 1, 0x11, 0x13, 7}, {}},
         {"Menus::OptionControls", "OptionControls", 0x68, {0x1b, 1, 0x11, 0x13, 8},
-         {{0x14, "Menus::OptionControls::GotFocus", 0x2e8c65}, inGameLostFocus, optionsNotify}},
+         {{0x14, "Menus::OptionControls::GotFocus", 0x2e8c65}}},
         {"Menus::OptionLanguage", "OptionLanguage", 0x68, {0x1b, 1, 0x11, 0x13, 9},
-         {{0x14, "Menus::OptionLanguage::GotFocus", 0x2e8c15}, inGameLostFocus, optionsNotify}},
+         {{0x14, "Menus::OptionLanguage::GotFocus", 0x2e8c15}}},
         {"Menus::OptionGameSettings", "OptionGameSettings", 0xa0, {0x1b, 1, 0x11, 0x13, 0x12, 0x1a},
          {{0x14, "Menus::OptionGameSettings::GotFocus", 0x2e8b75},
           {0x18, "Menus::OptionGameSettings::LostFocus", 0x2e93ad},
@@ -253,14 +249,14 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
          {{0x14, "Menus::InfoHelp::GotFocus", 0x2e8a55}, {0x18, "Menus::InfoHelp::LostFocus", 0x2e9381}, infosUpdate,
           {0x34, "Menus::InfoHelp::Notify", 0x2eaa05}}},
         {"Menus::InfoAbout", "InfoAbout", 0x6c, {0x1b, 1, 0x11, 0x13, 0xe},
-         {{0x14, "Menus::InfoAbout::GotFocus", 0x2e8a25}, inGameLostFocus, infosUpdate,
+         {{0x14, "Menus::InfoAbout::GotFocus", 0x2e8a25}, infosUpdate,
           {0x28, "Menus::InfoAbout::OnFSCommand", 0x2e7a75}, infosNotify}},
         {"Menus::InfoAchievements", "InfoAchievements", 0x6c, {0x1b, 1, 0x11, 0x13, 0xb, 0x12, 0xf},
          {{0x14, "Menus::InfoAchievements::GotFocus", 0x2e89c1}, {0x18, "Menus::InfoAchievements::LostFocus", 0x2e9335},
           infosUpdate, {0x28, "Menus::InfoAchievements::OnFSCommand", 0x2e7a25},
           {0x34, "Menus::InfoAchievements::Notify", 0x2ea925}}},
         {"Menus::InfoStatistics", "InfoStatistics", 0x6c, {0x1b, 1, 0x11, 0x13, 0xc},
-         {{0x14, "Menus::InfoStatistics::GotFocus", 0x2e8991}, inGameLostFocus, infosUpdate,
+         {{0x14, "Menus::InfoStatistics::GotFocus", 0x2e8991}, infosUpdate,
           {0x28, "Menus::InfoStatistics::OnFSCommand", 0x2e79d5}, infosNotify}},
         {"Menus::Confirm", "Confirm", 0x70, {0x15}, {}, true},
         {"Menus::Achievement", "Achievement", 0x6c, {0xa},
@@ -450,8 +446,14 @@ void RetailMenuWidget::show()
 {
     if (overridden(0x4)) unported(0x4);
     const std::string cls = kind.className;
+    if (cls == "Widgets::Volumes") {
+        volumesShow();
+        return;
+    }
     baseShow();
-    if (cls == "Widgets::Controls") {
+    if (cls == "Widgets::IGMenu") {
+        igMenuShowButtons(); // OG-395: Widgets::IGMenu::Show 0x2ed005: MenuWidget::Show, then ShowButtons 0x2ec33d
+    } else if (cls == "Widgets::Controls") {
         updateLocalization(); // Widgets::Controls::Show 0x2eced5: vt+0x18 after MenuWidget::Show
     } else if (cls == "Widgets::Confirm" || cls == "Widgets::ConfirmPayment") {
         setWord(0x18, -1); // Widgets::Dialog::Show 0x2ed015
@@ -483,6 +485,10 @@ void RetailMenuWidget::baseHide(bool animate)
 void RetailMenuWidget::hide(bool animate)
 {
     if (overridden(0x8)) unported(0x8);
+    if (std::strcmp(kind.className, "Widgets::Volumes") == 0) {
+        volumesHide(animate);
+        return;
+    }
     baseHide(animate);
 }
 
@@ -501,6 +507,9 @@ void RetailMenuWidget::disable()
     for (const auto button : menu.fx.findCharacters(character, "btn", 2))
         if (menu.host.visible(button)) menu.renderFX.setEnabled(button, false);
     enabled = false;
+    // OG-395: Widgets::IGMenu::Disable 0x2ef065: MenuWidget::Disable, then
+    // MenuManager::setMenuFXText("widgetIGMenu.btnBack.text" 0x41af34, getString(+0x40), true, false) 0x2e462c.
+    if (std::strcmp(kind.className, "Widgets::IGMenu") == 0) igMenuBackText("Widgets::IGMenu::Disable 0x2ef065");
 }
 
 // MenuWidget::OnEvent 0x2ebe41 and UpdateLocalization 0x2ebe45 do nothing.
@@ -516,6 +525,8 @@ void RetailMenuWidget::onEvent(RetailFxEvent& event)
         dialogOnEvent(event); // both classes' vt+0x14 is Widgets::Dialog::OnEvent 0x2ee061
     } else if (cls == "Widgets::Volumes") {
         volumesOnEvent(event);
+    } else if (cls == "Widgets::IGMenu") {
+        igMenuOnEvent(event);
     }
 }
 
@@ -631,6 +642,10 @@ void RetailMenuWidget::updateLocalization()
         confirmUpdateLocalization();
     } else if (cls == "Widgets::ConfirmPayment") {
         confirmPaymentUpdateLocalization();
+    } else if (cls == "Widgets::IGMenu") {
+        igMenuUpdateLocalization();
+    } else if (cls == "Widgets::Volumes") {
+        volumesUpdateLocalization();
     }
 }
 
@@ -809,6 +824,261 @@ void RetailMenuWidget::tutorialUpdateLocalization()
     menu.gotoFrame(menu.host.find(tutorialPart(site, ".group.btnScroll").c_str()), 0, false);
     menu.setVisible(tutorialPart(site, ".group.arrowUp").c_str(), false);
     menu.setVisible(tutorialPart(site, ".group.arrowDown").c_str(), word(0x24) > 0x4b);
+}
+
+// ---------------------------------------------------------------- OG-395: Widgets::IGMenu / BlackBox / Volumes
+
+namespace {
+// The sprintf of "widgetIGMenu.groupBoutons.btnMenu%d" (0x41a6f8) into the 0x40-byte (SetButtonInfo 0x2ec115,
+// ShowButtons 0x2ec33d) or 0x80-byte (SetActiveButton 0x2ecc4d) stack buffer, and of
+// "widgetIGMenu.groupBoutons.btnMenu%d.text" (0x41af08, UpdateLocalization's 0x80 bytes): an int always fits.
+std::string igMenuButtonPath(int32_t button, const char* suffix = "")
+{
+    char text[0x80];
+    std::snprintf(text, sizeof text, "widgetIGMenu.groupBoutons.btnMenu%d%s", button, suffix);
+    return text;
+}
+} // namespace
+
+// Widgets::IGMenu::SetButtonInfo 0x2ec115: +0x14 + 8 * button = id, the byte +0x18 + 8 * button = enabled, then
+// RenderFX::SetEnabled("widgetIGMenu.groupBoutons.btnMenu<button>", enabled) 0x3ee275 on the widget's RenderFX (+0x8).
+void RetailMenuWidget::igMenuSetButtonInfo(int32_t button, int32_t id, bool enabled)
+{
+    const uint32_t at = 0x14 + 8 * static_cast<uint32_t>(button);
+    setWord(at, id);
+    setByte(at + 4, enabled ? 1 : 0);
+    menu.setEnabled(igMenuButtonPath(button).c_str(), enabled);
+}
+
+// Widgets::IGMenu::SetActiveButton(button, force) 0x2ecc4d (+0x44 the active button, constructed 5):
+//   !force and +0x44 == button: nothing.
+//   +0x44 <= 4 (signed): RenderFX::GotoFrame("...btnMenu<+0x44>", byte +0x18 + 8 * (+0x44) ? "activated" 0x41aa40 :
+//     "disabled" 0x41aa4c, false) 0x3ee1c1.
+//   +0x44 = button; button <= 4: RenderFX::SetFocus("...btnMenu<button>", 0) 0x3ef4f5, then GotoFrame(that path,
+//     "selected" 0x41aa58, false).
+void RetailMenuWidget::igMenuSetActiveButton(int32_t button, bool force)
+{
+    const int32_t active = word(0x44);
+    if (!force && active == button) return;
+    if (active <= 4) {
+        // A negative active button reads a byte below the IGMenu fields (+0x10 for -1); the ported callers only pass 0
+        // and +0x44, so that stops here.
+        if (active < 0)
+            throw RetailMenuError("Widgets::IGMenu::SetActiveButton 0x2ecc4d: the active button +0x44 is " +
+                                  std::to_string(active) + " and the original reads the byte +0x18 + 8 * (" +
+                                  std::to_string(active) + ") below the IGMenu fields.");
+        const char* frame = byte(0x18 + 8 * static_cast<uint32_t>(active)) ? "activated" : "disabled";
+        menu.gotoFrame(igMenuButtonPath(active).c_str(), frame, false);
+    }
+    setWord(0x44, button);
+    if (button > 4) return;
+    const std::string path = igMenuButtonPath(button);
+    menu.setFocus(path.c_str(), 0);
+    menu.gotoFrame(path.c_str(), "selected", false);
+}
+
+// Widgets::IGMenu::GoToFrame 0x2ecb9d: RenderFX::GotoFrame("widgetIGMenu.groupBoutons" 0x41a9d8, label, false).
+void RetailMenuWidget::igMenuGoToFrame(const char* label)
+{
+    menu.gotoFrame("widgetIGMenu.groupBoutons", label, false);
+}
+
+// Widgets::IGMenu::ShowButtons 0x2ec33d: RenderFX::SetVisible("...btnMenu<i>", true) 0x3ee2ad for i 0..4.
+void RetailMenuWidget::igMenuShowButtons()
+{
+    for (int32_t i = 0; i < 5; ++i) menu.setVisible(igMenuButtonPath(i).c_str(), true);
+}
+
+// MenuManager::setMenuFXText("widgetIGMenu.btnBack.text" 0x41af34, StringManager::getString(+0x40), true, false)
+// 0x2e462c (Widgets::IGMenu::Disable 0x2ef065, OnEvent 0x2edd6d, UpdateLocalization 0x2edc7d).
+void RetailMenuWidget::igMenuBackText(const char* site)
+{
+    const int32_t id = word(0x40);
+    setMenuFXPathText("widgetIGMenu.btnBack.text", menu.manager.renderFx().string(id), id, site);
+}
+
+// Widgets::IGMenu::OnEvent 0x2edd6d (event +0x4 name, +0x8 type, +0x24 handled) after MenuWidget::OnEvent (nothing):
+//   type 0 / 1 (focus in / out): a name containing "btnMenu" (strstr, 0x41af50): button = name[7] - '0'; when it is
+//     the active button (+0x44), SetActiveButton(+0x44, true); handled either way. Else a name equal to "btnBack"
+//     (0x41ab40) sets the back text (unhandled).
+//   type 6 (release): "btnBack": the +0xc listener's vt+0x34 Notify(this, 1) when there is one; handled. Else a name
+//     containing "btnMenu": the active button is SetActiveButton(+0x44, true); another is stored at +0x48
+//     (GetLastPressedButton 0x2ebe95) and notified with message 2; handled.
+//   Any other type (a negative one too) is left alone.
+void RetailMenuWidget::igMenuOnEvent(RetailFxEvent& event)
+{
+    const char* site = "Widgets::IGMenu::OnEvent 0x2edd6d";
+    // ldrb of name[7]: strstr found "btnMenu", so the name has at least 7 characters (a 7-character name reads its NUL).
+    const auto pressed = [&] {
+        const auto c = event.name.size() > 7 ? static_cast<uint8_t>(event.name[7]) : uint8_t{0};
+        return static_cast<int32_t>(c) - '0';
+    };
+    const bool menuButton = event.name.find("btnMenu") != std::string::npos;
+    if (event.type < 0) return;
+    if (event.type <= 1) {
+        if (menuButton) {
+            if (word(0x44) == pressed()) igMenuSetActiveButton(word(0x44), true);
+            event.handled = true;
+        } else if (event.name == "btnBack") {
+            igMenuBackText(site);
+        }
+        return;
+    }
+    if (event.type != 6) return;
+    if (event.name == "btnBack") {
+        if (listener) listener->notify(this, 1);
+        event.handled = true;
+        return;
+    }
+    if (!menuButton) return;
+    const int32_t button = pressed();
+    if (word(0x44) == button) {
+        igMenuSetActiveButton(word(0x44), true);
+    } else {
+        setWord(0x48, button);
+        if (listener) listener->notify(this, 2);
+    }
+    event.handled = true;
+}
+
+// Widgets::IGMenu::UpdateLocalization 0x2edc7d after MenuWidget::UpdateLocalization (nothing), each through
+// MenuManager::setMenuFXText(path, text, true, false) 0x2e462c with StringManager::getString 0x34bb5d (Application +0x44):
+//   "widgetIGMenu.txtTitle.text" (0x419100) = +0x3c == -1 ? "" (0x44d91c) : getString(+0x3c);
+//   for i 0..4 with +0x14 + 8i != -1: "widgetIGMenu.groupBoutons.btnMenu%d.text" = getString(+0x14 + 8i);
+//   "widgetIGMenu.btnBack.text" = getString(+0x40); then MenuManager::clearFocus 0x2e44ed.
+void RetailMenuWidget::igMenuUpdateLocalization()
+{
+    const char* site = "Widgets::IGMenu::UpdateLocalization 0x2edc7d";
+    auto& strings = menu.manager.renderFx();
+    const int32_t title = word(0x3c);
+    setMenuFXPathText("widgetIGMenu.txtTitle.text", title == -1 ? "" : strings.string(title), title, site);
+    for (int32_t i = 0; i < 5; ++i) {
+        const int32_t id = word(0x14 + 8 * static_cast<uint32_t>(i));
+        if (id == -1) continue;
+        setMenuFXPathText(igMenuButtonPath(i, ".text").c_str(), strings.string(id), id, site);
+    }
+    igMenuBackText(site);
+    retailMenuClearFocus(menu);
+}
+
+// Widgets::BlackBox::SetState 0x2ecd0d: when MenuWidget::IsVisible and +0x14 != state: +0x14 = state, then
+// RenderFX::PlayAnim(character, "thin" 0x41aa64) for 0 or "wide" 0x41aa6c for 1 (PlayAnim 0x3ec261 is GotoFrame(c,
+// label, true)); another state only stores.
+void RetailMenuWidget::blackBoxSetState(int32_t state)
+{
+    if (!visible || word(0x14) == state) return;
+    setWord(0x14, state);
+    if (state == 0) menu.renderFX.playAnim(character, "thin");
+    else if (state == 1) menu.renderFX.playAnim(character, "wide");
+}
+
+// Widgets::Volumes::Show 0x2f01c5: MenuWidget::Show, +0x14 = Widgets::Volumes::s_playlist (0x4b53a4),
+// RenderFX::SetVisible("widgetVolumes.playlist" 0x41b650, SoundManager::canUseIPod 0x352811) 0x3ee2ad,
+// SoundManager::initIPod 0x352815, this vt+0x18 (UpdateLocalization 0x2ef415), then unless
+// SoundManager::isLowFpsMusicPlaying 0x352cfd: SoundManager +0x8c = 1, playEx(0x23, NULL, true, 1.0f, 0, true, 1.0f,
+// NULL) 0x352b69, +0x8c = 0.
+void RetailMenuWidget::volumesShow()
+{
+    auto& host = menu.manager.renderFx();
+    baseShow();
+    setWord(0x14, menu.volumesPlaylist);
+    menu.setVisible("widgetVolumes.playlist", host.canUseIPod());
+    host.initIPod();
+    updateLocalization();
+    if (!host.lowFpsMusicPlaying()) host.playLoopedSound(0x23);
+}
+
+// Widgets::Volumes::Hide(animate) 0x2ecd99: when +0x14 (the playlist at Show) differs from s_playlist: s_playlist -2 is
+// SoundManager::useBuiltInRadio 0x352805, another is useIPodRadio 0x352801 and setPlaylist(s_playlist) 0x35283d; then
+// unless SoundManager::isLowFpsMusicPlaying: SoundManager::stop(0x23, -1, 0) 0x353375; then MenuWidget::Hide(animate).
+void RetailMenuWidget::volumesHide(bool animate)
+{
+    auto& host = menu.manager.renderFx();
+    const int32_t playlist = menu.volumesPlaylist;
+    if (word(0x14) != playlist) {
+        if (playlist == -2) {
+            host.useBuiltInRadio();
+        } else {
+            host.useIPodRadio();
+            host.setPlaylist(playlist);
+        }
+    }
+    if (!host.lowFpsMusicPlaying()) host.stopSound(0x23);
+    baseHide(animate);
+}
+
+// Widgets::Volumes::UpdateLocalization 0x2ef415 after MenuWidget::UpdateLocalization (nothing). sfx = SoundManager +0x60,
+// music = SoundManager +0x5c (both read first); every call is on the widget's RenderFX (+0x8):
+//   SetText("widgetVolumes.txtSFX" 0x41b430, getString(0x1013), true) 0x3eec4d;
+//   GotoFrame("widgetVolumes.barSFX.btnVolume" 0x41b448, __aeabi_f2iz(sfx * 10.0f), false) 0x3ee1a1;
+//   GotoFrame("widgetVolumes.barSFX.btnMute" 0x41b468, sfx == 0.0f (fcmpeq) ? "off" 0x40d120 : "on" 0x41b1dc, false);
+//   FormatText("widgetVolumes.barSFX.txtVolume" 0x41b488, "%d", f2iz(sfx * 100.0f)) 0x3eeca9 (SetText(.., false));
+//   the same for music with getString(0x1012) "widgetVolumes.txtMusic" 0x41b4a8 and "widgetVolumes.barMusic.*";
+//   SetText("widgetVolumes.playlist.txtTitle" 0x41b528, getString(0x1014), true);
+//   s_playlist -2: strcpy(name[0x80], getString(0x1015)); -1: getString(0x1016); else SoundManager::getPlaylistName
+//   0x352829 and a 0x14-character utf8 truncation; then sprintf(buf[0x100], "<font face=\"fontall\">%s</font>" 0x41b548,
+//   name) and SetText("widgetVolumes.playlist.txtValue" 0x41b568, buf, true).
+void RetailMenuWidget::volumesUpdateLocalization()
+{
+    const char* site = "Widgets::Volumes::UpdateLocalization 0x2ef415";
+    auto& host = menu.manager.renderFx();
+    const float sfx = host.sfxVolume();
+    const float music = host.musicVolume();
+    const auto bar = [&](int32_t id, const char* title, const char* name, float volume) {
+        setPathText(title, host.string(id), true, id, site);
+        const std::string at = std::string("widgetVolumes.") + name;
+        menu.gotoFrame((at + ".btnVolume").c_str(), retailF2iz(volume * 10.0f), false);
+        menu.gotoFrame((at + ".btnMute").c_str(), volume == 0.0f ? "off" : "on", false);
+        const std::string percent = std::to_string(retailF2iz(volume * 100.0f)); // RenderFX::FormatText's "%d"
+        setPathText((at + ".txtVolume").c_str(), percent.c_str(), false, id, site);
+    };
+    bar(0x1013, "widgetVolumes.txtSFX", "barSFX", sfx);
+    bar(0x1012, "widgetVolumes.txtMusic", "barMusic", music);
+    setPathText("widgetVolumes.playlist.txtTitle", host.string(0x1014), true, 0x1014, site);
+    const int32_t playlist = menu.volumesPlaylist;
+    if (playlist != -2 && playlist != -1)
+        throw RetailMenuError(std::string(site) + ": Widgets::Volumes::s_playlist is " + std::to_string(playlist) +
+                              " and SoundManager::getPlaylistName 0x352829 is `bx lr` on Android: the original measures "
+                              "its uninitialized 0x80-byte name buffer (tu_string 0x2e41f1, utf8_char_count 0x389ac1).");
+    const int32_t id = playlist == -2 ? 0x1015 : 0x1016;
+    const char* name = host.string(id);
+    if (!name)
+        throw RetailMenuError(std::string(site) + ": StringManager::getString 0x34bb5d(" + hex(static_cast<uint32_t>(id)) +
+                              ") is NULL and the original strcpy()s it into the playlist name buffer.");
+    if (std::strlen(name) >= 0x80)
+        throw RetailMenuError(std::string(site) + ": the " + std::to_string(std::strlen(name)) +
+                              "-byte playlist name overruns the original's 0x80-byte strcpy buffer.");
+    const std::string value = std::string("<font face=\"fontall\">") + name + "</font>";
+    if (value.size() >= 0x100)
+        throw RetailMenuError(std::string(site) + ": the " + std::to_string(value.size()) +
+                              "-byte playlist value overruns the original's 0x100-byte sprintf buffer.");
+    setPathText("widgetVolumes.playlist.txtValue", value.c_str(), true, id, site);
+}
+
+// MenuManager::setMenuFXText(const char*, text, html, shrink) 0x2e462c: RenderFX::Find 0x3edf1d on MenuManager +0xbc,
+// then setMenuFXText(character, ...) 0x2e45c5 (no "<font size=\"90%\">" wrap: shrink is false at every OG-395 call),
+// whose RenderFX::SetText 0x3eebd0 only reaches a found edit text (and there tu_string()s the text: a NULL one stops).
+void RetailMenuWidget::setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site)
+{
+    const RetailFxRef field = menu.host.find(path);
+    if (!field || !menu.host.isEditText(field)) return;
+    if (!text)
+        throw RetailMenuError(std::string(site) + " of " + kind.className + ": StringManager::getString 0x34bb5d(" +
+                              hex(static_cast<uint32_t>(id)) + ") is NULL and MenuManager::setMenuFXText 0x2e462c sets it "
+                              "on the edit text \"" + path + "\" (tu_string 0x2e41f1 strlen()s NULL).");
+    menu.manager.setMenuFXText(field, text, true, false);
+}
+
+// RenderFX::SetText(const char*, text, html) 0x3eec4d: RenderFX::Find, then SetText(character, ...) 0x3eebd0.
+void RetailMenuWidget::setPathText(const char* path, const char* text, bool html, int32_t id, const char* site)
+{
+    const RetailFxRef field = menu.host.find(path);
+    if (!field || !menu.host.isEditText(field)) return;
+    if (!text)
+        throw RetailMenuError(std::string(site) + " of " + kind.className + ": StringManager::getString 0x34bb5d(" +
+                              hex(static_cast<uint32_t>(id)) + ") is NULL and RenderFX::SetText 0x3eebd0 sets it on the "
+                              "edit text \"" + path + "\" (tu_string 0x2e41f1 strlen()s NULL).");
+    menu.manager.renderFx().setMenuText(field, text, html);
 }
 
 // MenuWidget::SetListener 0x2ebe49: a previous listener other than the new one gets Notify(this, 0)
@@ -1040,9 +1310,8 @@ void RetailMenuState::hide()
 
 // MenuState::GotFocus 0x2e86fd. The first loop reads widgets[i] for i < 32 (NULL past +0x1a8, which
 // the original dereferences).
-void RetailMenuState::gotFocus()
+void RetailMenuState::baseGotFocus()
 {
-    if (overridden(0x14)) unported(0x14);
     const auto count = widgets.size();
     const bool animate = menu.manager.animsEnabled;
     for (int32_t i = 0; i < 32; ++i) {
@@ -1061,8 +1330,19 @@ void RetailMenuState::gotFocus()
         auto* w = widget(widgets[k], "MenuState::GotFocus 0x2e86fd");
         if (!w->isVisible()) w->show();
     }
-    // OG-342: Menus::Tutorial::GotFocus 0x2e9255: MenuState::GotFocus, then widget 0x17 SetListener(this).
+}
+
+void RetailMenuState::gotFocus()
+{
+    if (overridden(0x14)) unported(0x14);
     const std::string cls = kind.className;
+    // OG-395: Menus::OptionVolumes::GotFocus 0x2e8cc1 runs MenuState::GotFocus inside Menus::Options::GotFocus.
+    if (cls == "Menus::OptionVolumes") {
+        optionVolumesGotFocus();
+        return;
+    }
+    baseGotFocus();
+    // OG-342: Menus::Tutorial::GotFocus 0x2e9255: MenuState::GotFocus, then widget 0x17 SetListener(this).
     if (cls == "Menus::Tutorial") {
         setWidgetListener(menu, 0x17, this, "Menus::Tutorial::GotFocus 0x2e9255");
     } else if (cls == "Menus::BlockingTutorial") {
@@ -1091,6 +1371,16 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
         // OG-388: Menus::Dialog::LostFocus 0x2e92b1: MenuState::LostFocus, then the vt+0x3c GetWidget's
         // SetListener(NULL) (which notifies this state, the previous listener, with message 0).
         setConfirmListener(menu, cls, nullptr, "Menus::Dialog::LostFocus 0x2e92b1");
+    } else if (cls == "Menus::OptionVolumes") {
+        // OG-395: Menus::OptionVolumes::LostFocus 0x2e8c95 calls Menus::Options::GotFocus 0x2e8ac9 (not LostFocus: `bl
+        // 0x2e8ac8` at 0x2e8c98), then widget 7 (NULL while +0x1a8 <= 7) SetListener(NULL).
+        optionsGotFocus();
+        setWidgetListener(menu, 7, nullptr, "Menus::OptionVolumes::LostFocus 0x2e8c95");
+    } else if (cls == "Menus::OptionControls" || cls == "Menus::OptionLanguage" || cls == "Menus::InfoAbout" ||
+               cls == "Menus::InfoStatistics") {
+        // OG-395: Menus::InGameMenu::LostFocus 0x2e9309 (their vt+0x18): MenuState::LostFocus, then widget 1 (NULL while
+        // +0x1a8 <= 1) SetListener(NULL).
+        setWidgetListener(menu, 1, nullptr, "Menus::InGameMenu::LostFocus 0x2e9309");
     }
 }
 
@@ -1188,7 +1478,137 @@ int32_t RetailMenuState::notify(const RetailMenuWidget* source, int32_t message)
         menu.manager.pop(true);
         return 1;
     }
+    // OG-395: Menus::OptionVolumes::Notify 0x2eb085; Menus::Options::Notify 0x2eab95 is OptionControls' and
+    // OptionLanguage's vt+0x34.
+    if (cls == "Menus::OptionVolumes") return optionVolumesNotify(source, message);
+    if (cls == "Menus::OptionControls" || cls == "Menus::OptionLanguage") return optionsNotify(source, message);
     return 0;
+}
+
+// ---------------------------------------------------------------- OG-395: Menus::InGameMenu / Options / OptionVolumes
+
+// Menus::InGameMenu::GotFocus 0x2e88a9: MenuState::GotFocus, then widget 1 (NULL while +0x1a8 <= 1) SetListener(this).
+void RetailMenuState::inGameMenuGotFocus()
+{
+    baseGotFocus();
+    setWidgetListener(menu, 1, this, "Menus::InGameMenu::GotFocus 0x2e88a9");
+}
+
+// Menus::Options::GotFocus 0x2e8ac9: Menus::InGameMenu::GotFocus, then on widget 1 (Widgets::IGMenu; NULL while
+// +0x1a8 <= 1): SetButtonInfo(0, 0x1011, true), (1, 0x100d, true), (2, 0x1000, true), (3, 0x1017, true) 0x2ec115,
+// SetTitleText(0x1036) 0x2ebe8d (+0x3c), SetBackButtonText(0x1027) 0x2ebe91 (+0x40), GoToFrame("Show4" 0x419f0c)
+// 0x2ecb9d; then Widgets::BlackBox::SetState(widget 0x1b, NULL while +0x1a8 <= 0x1b, 0) 0x2ecd0d.
+void RetailMenuState::optionsGotFocus()
+{
+    const char* site = "Menus::Options::GotFocus 0x2e8ac9";
+    inGameMenuGotFocus();
+    auto* igMenu = menuWidgetAt(menu, 1);
+    if (!igMenu)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 1 and "
+                                                  "Widgets::IGMenu::SetButtonInfo 0x2ec115 writes +0x14 of NULL.");
+    igMenu->igMenuSetButtonInfo(0, 0x1011, true);
+    igMenu->igMenuSetButtonInfo(1, 0x100d, true);
+    igMenu->igMenuSetButtonInfo(2, 0x1000, true);
+    igMenu->igMenuSetButtonInfo(3, 0x1017, true);
+    igMenu->setWord(0x3c, 0x1036); // Widgets::IGMenu::SetTitleText 0x2ebe8d: str r1, [r0, #0x3c]
+    igMenu->setWord(0x40, 0x1027); // Widgets::IGMenu::SetBackButtonText 0x2ebe91: str r1, [r0, #0x40]
+    igMenu->igMenuGoToFrame("Show4");
+    auto* blackBox = menuWidgetAt(menu, 0x1b);
+    if (!blackBox)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 0x1b and "
+                                                  "Widgets::BlackBox::SetState 0x2ecd0d calls MenuWidget::IsVisible on "
+                                                  "NULL.");
+    blackBox->blackBoxSetState(0);
+}
+
+// Menus::OptionVolumes::GotFocus 0x2e8cc1: widget 7 (Widgets::Volumes; NULL while +0x1a8 <= 7):
+// Widgets::Volumes::SetPlaylist(+0x68) 0x2ebf11 (the static s_playlist 0x4b53a4), SetListener(this);
+// Menus::Options::GotFocus; then Widgets::IGMenu::SetActiveButton(widget 1, 0, true) 0x2ecc4d.
+void RetailMenuState::optionVolumesGotFocus()
+{
+    auto* volumes = menuWidgetAt(menu, 7);
+    menu.volumesPlaylist = word(0x68); // SetPlaylist does not read its NULL-able `this`
+    if (!volumes)
+        throw RetailMenuError("Menus::OptionVolumes::GotFocus 0x2e8cc1: MenuManager +0x1a8 has no widget 7 and "
+                              "MenuWidget::SetListener 0x2ebe49 reads +0xc of NULL.");
+    volumes->setListener(this);
+    optionsGotFocus();
+    auto* igMenu = menuWidgetAt(menu, 1);
+    if (!igMenu)
+        throw RetailMenuError("Menus::OptionVolumes::GotFocus 0x2e8cc1: MenuManager +0x1a8 has no widget 1 and "
+                              "Widgets::IGMenu::SetActiveButton 0x2ecc4d reads +0x44 of NULL.");
+    igMenu->igMenuSetActiveButton(0, true);
+}
+
+// Menus::InGameMenu::Notify 0x2e7815: only message 1 from widget 1 (NULL while +0x1a8 <= 1): when
+// MenuManager::isInGameMenu 0x2e3f15 (MenuManager +0x44) < MenuState::GetDepth (+0x64), sound 0xdb in the
+// SoundManager +0x8c bracket (playEx(0xdb, NULL, false, 1.0f, 0, true, 1.0f, NULL)); then MenuManager::pop(false)
+// 0x2e6371 and 1. Anything else is 0.
+int32_t RetailMenuState::inGameMenuNotify(const RetailMenuWidget* source, int32_t message)
+{
+    if (source != menuWidgetAt(menu, 1) || message != 1) return 0;
+    if (menu.manager.mapView < depth) menu.manager.renderFx().playSound(0xdb);
+    menu.manager.pop(false);
+    return 1;
+}
+
+// Menus::Options::Notify 0x2eab95: Menus::InGameMenu::Notify (1 returns 1); then only message 2 from widget 1: sound
+// 0xde in the SoundManager +0x8c bracket, and Widgets::IGMenu::GetLastPressedButton 0x2ebe95 (+0x48) 0 / 1 / 2 / 3 is
+// MenuManager::switchTo("OptionVolumes" 0x419e10 / "OptionControls" 0x419ed0 / "OptionLanguage" 0x419ec0 /
+// "OptionGameSettings" 0x418da0, false) 0x2e62cd; returns 1 for any button. Anything else is 0.
+int32_t RetailMenuState::optionsNotify(const RetailMenuWidget* source, int32_t message)
+{
+    if (inGameMenuNotify(source, message)) return 1;
+    const RetailMenuWidget* igMenu = menuWidgetAt(menu, 1);
+    if (source != igMenu || message != 2) return 0;
+    menu.manager.renderFx().playSound(0xde);
+    if (!igMenu)
+        throw RetailMenuError("Menus::Options::Notify 0x2eab95: message 2 from a NULL widget 1 "
+                              "(Widgets::IGMenu::GetLastPressedButton 0x2ebe95 reads +0x48 of NULL).");
+    static constexpr const char* pages[] = {"OptionVolumes", "OptionControls", "OptionLanguage", "OptionGameSettings"};
+    const int32_t button = igMenu->word(0x48);
+    if (button >= 0 && button < 4) menu.manager.switchTo(pages[button], false);
+    return 1;
+}
+
+// Menus::OptionVolumes::Notify 0x2eb085 (+0x68 the playlist, constructed -2): Menus::Options::Notify (1 returns 1);
+// then only messages from widget 7 (NULL while +0x1a8 <= 7):
+//   1 (btnLeft): +0x68 = old - 1; unless that + 2 >= 0 (signed), +0x68 = SoundManager::getPlaylistCount 0x352821 - 1;
+//   2 (btnRight): +0x68 = old + 1; unless that < getPlaylistCount (signed), +0x68 = -2;
+//   another message: 0.
+// An unchanged playlist returns 0; a changed one is Widgets::Volumes::SetPlaylist(+0x68) 0x2ebf11, the widget's vt+0x18
+// (UpdateLocalization 0x2ef415) and 1.
+int32_t RetailMenuState::optionVolumesNotify(const RetailMenuWidget* source, int32_t message)
+{
+    if (optionsNotify(source, message)) return 1;
+    auto* volumes = menuWidgetAt(menu, 7);
+    if (source != volumes) return 0;
+    const int32_t old = word(0x68);
+    int32_t playlist;
+    if (message == 1) {
+        playlist = static_cast<int32_t>(static_cast<uint32_t>(old) - 1u);
+        setWord(0x68, playlist);
+        if (int64_t{playlist} + 2 < 0) { // adds r2, r1, #2; bge
+            playlist = static_cast<int32_t>(static_cast<uint32_t>(menu.manager.renderFx().playlistCount()) - 1u);
+            setWord(0x68, playlist);
+        }
+    } else if (message == 2) {
+        playlist = static_cast<int32_t>(static_cast<uint32_t>(old) + 1u);
+        setWord(0x68, playlist);
+        if (playlist >= menu.manager.renderFx().playlistCount()) {
+            playlist = -2;
+            setWord(0x68, playlist);
+        }
+    } else {
+        return 0;
+    }
+    if (old == playlist) return 0;
+    menu.volumesPlaylist = playlist;
+    if (!volumes)
+        throw RetailMenuError("Menus::OptionVolumes::Notify 0x2eb085: the playlist changed for a NULL widget 7 (the "
+                              "original calls its vt+0x18).");
+    volumes->updateLocalization();
+    return 1;
 }
 
 bool RetailMenuState::isModal() // MenuState::IsModal 0x2e7345: 0 (Menus::Confirm 0x2e7349: 1)
@@ -1403,6 +1823,33 @@ void RetailMenuFX::gotoFrame(RetailFxRef character, int32_t frame, bool play)
 void RetailMenuFX::setVisible(const char* path, bool visible)
 {
     if (const auto found = host.find(path)) host.setVisible(found, visible);
+}
+
+// OG-395: RenderFX::GotoFrame(const char*, const char*, bool) 0x3ee1c1: Find, then GotoFrame(character, label, play)
+// 0x3ec219 (which ignores a NULL character).
+bool RetailMenuFX::gotoFrame(const char* path, const char* label, bool play)
+{
+    return renderFX.gotoFrame(host.find(path), label, play);
+}
+
+// OG-395: RenderFX::GotoFrame(const char*, int, bool) 0x3ee1a1: Find, then GotoFrame(character, frame, play) 0x3ec2dd
+// when found.
+void RetailMenuFX::gotoFrame(const char* path, int32_t frame, bool play)
+{
+    if (const auto found = host.find(path)) gotoFrame(found, frame, play);
+}
+
+// OG-395: RenderFX::SetEnabled(const char*, bool) 0x3ee275: Find, then SetEnabled(character, enabled) 0x3ec271.
+void RetailMenuFX::setEnabled(const char* path, bool enabled)
+{
+    renderFX.setEnabled(host.find(path), enabled);
+}
+
+// OG-395: RenderFX::SetFocus(const char*, int) 0x3ef4f5: Find, then SetFocus(character, index) 0x3ef201 (a missing path
+// clears the focus).
+void RetailMenuFX::setFocus(const char* path, int32_t index)
+{
+    renderFX.setFocus(host.find(path), index);
 }
 
 // RenderFX::Event::GetCharacterPath 0x2e76e9: the non-empty names from the root down, joined by '.'.

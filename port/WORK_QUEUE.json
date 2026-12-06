@@ -10070,9 +10070,9 @@
     },
     {
       "id": "OG-395",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Options volume screen: Menus::OptionVolumes::GotFocus 0x2e8cc1, Widgets::Volumes::Show 0x2f01c5 and UpdateLocalization 0x2ef415, plus a production owner for Preferences::SampleAndSave 0x3438e5 on MenuRuntime (RetailWorldPreferences exists but is not instantiated in production). After OG-392 (menu_runtime_fx).",
-      "notes": ""
+      "notes": "Landed BATCH81: OptionVolumes / Options / InGameMenu states, Volumes Show/Hide/UpdateLocalization, IGMenu widget members; RetailApplication::preferences() is the single production Preferences owner, SampleAndSave 0x3438e5 writes Gangstar2.preferences to the save dir. Review added the LostFocus -> Options::GotFocus refresh row."
     },
     {
       "id": "OG-396",
@@ -10089,7 +10089,7 @@
     {
       "id": "OG-398",
       "status": "AVAILABLE",
-      "description": "Reach the options screens from the game: Menus::MainMenu::Notify 0x2ea5be and Menus::Map::Notify 0x2e794e (callers of Options/OptionVolumes), an application-lifetime owner for ScriptManager +0x4e and CHudManager so a main-menu preferences save works, and retire vulkan.cpp's main-menu stand-in sound page. After OG-395.",
+      "description": "Reach the options screens from the game: Menus::MainMenu::Notify 0x2ea5be and Menus::Map::Notify 0x2e794e (callers of Options/OptionVolumes), an application-lifetime owner for ScriptManager +0x4e and CHudManager so a main-menu preferences save works, and retire vulkan.cpp's main-menu stand-in sound page. After OG-395. OG-395 review: also retire menu_runtime.cpp's second Gangstar2.preferences writer (saveRetailAudioPreferences, lround(clamp) rounding vs the original f2iz) once the main-menu path has owners; fix the stale application->bindMenu on the in-game quit path (menu runtime moved into cityRender so bindMenu(nullptr) is skipped); document that the original skips the save when the file will not open while replaceSaveFile throws.",
       "notes": ""
     }
   ],

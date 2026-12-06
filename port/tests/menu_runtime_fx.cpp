@@ -12,6 +12,7 @@
 // The test replays the same inputs through RetailMenuFX and compares the rows.
 #include "menu_runtime_fx.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -141,7 +142,12 @@ public:
     }
     // OG-388: RenderFX::SetFocus's focus-out test of the previous focus (MenuManager::clearFocus probe).
     std::function<bool(RetailFxRef)> enabledOf;
-    void setSpriteEnabled(RetailFxRef, bool) override { unexpected("setSpriteEnabled"); }
+    // OG-395: RenderFX::SetEnabled's store (Widgets::IGMenu::SetButtonInfo), logged while enabledOf is set.
+    void setSpriteEnabled(RetailFxRef c, bool enabled) override
+    {
+        if (!enabledOf) unexpected("setSpriteEnabled");
+        w.log.push_back("enabled " + std::to_string(w.index(c)) + " " + (enabled ? "1" : "0"));
+    }
     bool characterMouseFlag(RetailFxRef) override { unexpected("characterMouseFlag"); }
     // The +0x88 name of a character RenderFX::Find interned (OG-342: Widgets::Tutorial's "%s%s" parts).
     std::string name(RetailFxRef c) override
@@ -257,8 +263,16 @@ public:
         if (!onSound) unexpected("playSound");
         onSound(id);
     }
-    void pushState(const char*) override { unexpected("pushState"); }
-    void switchState(const char*) override { unexpected("switchState"); }
+    void pushState(const char* name) override
+    {
+        if (!onPush) unexpected("pushState");
+        onPush(name);
+    }
+    void switchState(const char* name) override
+    {
+        if (!onSwitch) unexpected("switchState");
+        onSwitch(name);
+    }
     void popState() override
     {
         if (!onPop) unexpected("popState");
@@ -269,7 +283,11 @@ public:
         if (!stateName) unexpected("currentStateName");
         return stateName();
     }
-    void refreshCurrentState() override { unexpected("refreshCurrentState"); }
+    void refreshCurrentState() override
+    {
+        if (!onRefresh) unexpected("refreshCurrentState");
+        onRefresh();
+    }
     RetailFxRef findText(const char*) override { unexpected("findText"); }
     bool textVisible(RetailFxRef) override { unexpected("textVisible"); }
     void setTextVisible(RetailFxRef, bool) override { unexpected("setTextVisible"); }
@@ -313,6 +331,28 @@ public:
         volumes->push_back("save");
     }
     std::vector<std::string>* volumes = nullptr;
+    // OG-395: the SoundManager reads and calls of the options volume screen, recorded into `volumes` too.
+    float sfx = 0.8f, music = 0.8f;
+    int32_t playlists = -1; // SoundManager::getPlaylistCount on Android
+    bool lowFps = false, iPod = false;
+    float sfxVolume() override { return sound("sfxVolume"), sfx; }
+    float musicVolume() override { return sound("musicVolume"), music; }
+    bool canUseIPod() override { return sound("canUseIPod"), iPod; }
+    void initIPod() override { sound("initIPod"); }
+    void useIPodRadio() override { sound("useIPodRadio"); }
+    void useBuiltInRadio() override { sound("useBuiltInRadio"); }
+    void setPlaylist(int32_t playlist) override { sound("setPlaylist " + std::to_string(playlist)); }
+    int32_t playlistCount() override { return sound("playlistCount"), playlists; }
+    bool lowFpsMusicPlaying() override { return sound("lowFps"), lowFps; }
+    void playLoopedSound(int32_t id) override { sound("loop " + hex(static_cast<uint32_t>(id))); }
+    void stopSound(int32_t id) override { sound("stop " + hex(static_cast<uint32_t>(id))); }
+    void sound(const std::string& row)
+    {
+        if (!volumes) unexpected(row.c_str());
+        volumes->push_back(row);
+    }
+    std::function<void(const char*)> onPush, onSwitch;
+    std::function<void()> onRefresh;
 
     // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
     std::function<void(int32_t)> onSound;
@@ -412,6 +452,11 @@ const std::set<uint32_t> portedStateOverrides{
     0x2e9229, // Menus::BlockingTutorial::GotFocus (OG-388)
     0x2e94b9, // Menus::BlockingTutorial::LostFocus (OG-388)
     0x2ea3b9, // Menus::BlockingTutorial::Notify (OG-388)
+    0x2e8cc1, // Menus::OptionVolumes::GotFocus (OG-395)
+    0x2e8c95, // Menus::OptionVolumes::LostFocus (OG-395)
+    0x2eb085, // Menus::OptionVolumes::Notify (OG-395)
+    0x2e9309, // Menus::InGameMenu::LostFocus (OG-395; OptionControls / OptionLanguage / InfoAbout / InfoStatistics)
+    0x2eab95, // Menus::Options::Notify (OG-395; OptionControls / OptionLanguage)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -427,6 +472,13 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ee061, // Widgets::Dialog::OnEvent (OG-392; Widgets::Confirm / Widgets::ConfirmPayment)
     0x2eebc5, // Widgets::BlockingTutorial::OnEvent (OG-392)
     0x2eff19, // Widgets::Volumes::OnEvent (OG-392)
+    0x2ed005, // Widgets::IGMenu::Show (OG-395)
+    0x2ef065, // Widgets::IGMenu::Disable (OG-395)
+    0x2edd6d, // Widgets::IGMenu::OnEvent (OG-395)
+    0x2edc7d, // Widgets::IGMenu::UpdateLocalization (OG-395)
+    0x2f01c5, // Widgets::Volumes::Show (OG-395)
+    0x2ecd99, // Widgets::Volumes::Hide (OG-395)
+    0x2ef415, // Widgets::Volumes::UpdateLocalization (OG-395)
 };
 
 void staticRows()
@@ -1361,8 +1413,8 @@ void volumesEventRows()
     };
     auto* volumes = rig.menu.widget(7);
     require(std::strcmp(volumes->kind.className, "Widgets::Volumes") == 0, "widget 7 is Widgets::Volumes");
-    // A state listing only widget 7, on the MenuFX stack with the widget visible (Menus::OptionVolumes::GotFocus
-    // 0x2e8cc1 and Widgets::Volumes::Show 0x2f01c5 are not ported, so the stack is set directly).
+    // A state listing only widget 7, on the MenuFX stack with the widget visible (the stack is set directly; OG-395's
+    // optionVolumesRows pushes the real Menus::OptionVolumes).
     static const RetailMenuState::Kind volumesKind{"Test::Volumes", "testVolumes", 0x68, {7}, {}};
     RetailMenuState host(rig.menu, volumesKind);
     rig.menu.stack.push_back(&host);
@@ -1380,12 +1432,16 @@ void volumesEventRows()
     const RetailFxRef loose = built(rig.world, 308, "btnVolume", volumes->character);
     const RetailFxRef looseMute = built(rig.world, 309, "btnMute", volumes->character);
     rig.renderHost.boundOf = [](RetailFxRef) { return RetailFxRect{-40.0f, 160.0f, 0.0f, 30.0f}; };
-    const char* stop = "Widgets::Volumes::UpdateLocalization 0x2ef415";
-    // Every handled event ends in the save tail: Preferences::SampleAndSave, then this vt+0x18 (still unported).
+    // OG-395: Widgets::Volumes::UpdateLocalization 0x2ef415 reads both SoundManager volumes and the strings.
+    std::map<int32_t, std::string> strings;
+    rig.menuHost.stringOf = [&](int32_t id) { return (strings[id] = "S" + hex(static_cast<uint32_t>(id))).c_str(); };
+    // Every handled event ends in the save tail: Preferences::SampleAndSave, then this vt+0x18
+    // (Widgets::Volumes::UpdateLocalization 0x2ef415: the SoundManager +0x60 / +0x5c reads first).
     const auto handled = [&](RetailFxRef character, int32_t type, float x, std::vector<std::string> expected) {
         calls.clear();
-        rejects([&] { sendEvent(rig, character, type, x); }, stop);
-        expected.push_back("save");
+        const auto event = sendEvent(rig, character, type, x);
+        require(event.handled, "Widgets::Volumes::OnEvent handles " + rig.menu.characterPath(character));
+        expected.insert(expected.end(), {"save", "sfxVolume", "musicVolume"});
         require(calls == expected, "Widgets::Volumes::OnEvent " + rig.menu.characterPath(character) + " type " +
                                        std::to_string(type) + ": " + std::to_string(calls.size()) + " calls");
     };
@@ -1398,7 +1454,7 @@ void volumesEventRows()
 
     // Drag / press of btnVolume: x / (x_max - x_min) + 0.05, clamped to [0, 1].
     handled(sfxVolume, 5, 100.0f, {"sfx " + std::to_string(100.0f / 200.0f + 0.05f)});
-    require(log.back() == "bound 302", "the drag reads the event character's get_bound");
+    require(std::find(log.begin(), log.end(), "bound 302") != log.end(), "the drag reads the event character's get_bound");
     handled(musicVolume, 4, 30.0f, {"music " + std::to_string(30.0f / 200.0f + 0.05f)});
     handled(sfxVolume, 5, 250.0f, {"sfx " + std::to_string(1.0f)});
     handled(musicVolume, 5, -50.0f, {"music " + std::to_string(0.0f)});
@@ -1420,7 +1476,10 @@ void volumesEventRows()
     log.clear();
     handled(left, 6, 0, {"sound 0xdc"});
     handled(right, 6, 0, {"sound 0xdc"});
-    require(log == std::vector<std::string>{"notify=1", "notify=2"}, "btnLeft / btnRight notify messages 1 / 2");
+    std::vector<std::string> notified;
+    for (const auto& row : log)
+        if (row.rfind("notify=", 0) == 0) notified.push_back(row);
+    require(notified == std::vector<std::string>{"notify=1", "notify=2"}, "btnLeft / btnRight notify messages 1 / 2");
     ignored(left, 1);
     ignored(right, 0);
     ignored(sfxVolume, 7);
@@ -1444,14 +1503,311 @@ void volumesEventRows()
     rig.renderFX.controllers[0].focus = sfxVolume;
     calls.clear();
     log.clear();
-    rejects([&] { rig.renderFX.setFocus(left, 0); }, stop);
-    require(calls == std::vector<std::string>{"sound 0xe1", "save"}, "a focus out of btnVolume: sound, clearFocus, save");
+    rig.renderFX.setFocus(left, 0);
+    require(calls == std::vector<std::string>{"sound 0xe1", "save", "sfxVolume", "musicVolume"},
+            "a focus out of btnVolume: sound, clearFocus, save, UpdateLocalization");
     int32_t focusOuts = 0;
     for (const auto& row : log) focusOuts += row == "as 302 on_focus_out";
-    require(focusOuts == 1 && rig.renderFX.controllers[0].focus == nullptr,
-            "the nested clearFocus focus-out was skipped (its callback ran once) and left controller 0 unfocused");
+    require(focusOuts == 1 && rig.renderFX.controllers[0].focus == left,
+            "the nested clearFocus focus-out was skipped (its callback ran once); the focus then moves to btnLeft");
     rig.renderHost.enabledOf = nullptr;
     rig.menu.stack.pop_back();
+}
+
+// ---------------------------------------------------------------- OG-395: the options volume screen
+
+// A rig whose MenuManager stack endpoints are this MenuFX's (as MenuRuntime in game), with every found character an
+// edit text, the strings "S<id>" and the SoundManager / text / sound endpoints recorded.
+struct OptionRig {
+    Rig rig;
+    std::vector<std::string> calls;
+    std::map<std::string, std::string> texts; // path -> text ("plain:" when not html)
+    std::map<int32_t, std::string> strings;
+    std::set<int32_t> nullStrings;
+    OptionRig()
+    {
+        rig.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+        rig.menu.setup();
+        rig.renderHost.listener = &rig.menu;
+        rig.renderHost.enabledOf = [](RetailFxRef) { return true; };
+        rig.fxHost.editTexts = true;
+        auto& host = rig.menuHost;
+        host.volumes = &calls;
+        host.onSound = [this](int32_t id) { calls.push_back("sound " + hex(static_cast<uint32_t>(id))); };
+        host.onPush = [this](const char* name) { rig.menu.pushMenu(name); };
+        host.onSwitch = [this](const char* name) { rig.menu.switchMenu(name); };
+        host.onPop = [this] { rig.menu.popMenu(); };
+        host.stateName = [this] { return rig.menu.getCurrentState()->name; };
+        host.onRefresh = [this] { rig.menu.getCurrentState()->updateLocalization(); };
+        host.onText = [this](RetailFxRef field, const char* text, bool html) {
+            texts[pathOf(rig.world, field)] = std::string(html ? "" : "plain:") + text;
+        };
+        host.stringOf = [this](int32_t id) -> const char* {
+            if (nullStrings.count(id)) return nullptr;
+            return (strings[id] = "S" + hex(static_cast<uint32_t>(id))).c_str();
+        };
+        // The IGMenu buttons carry their own +0x88 names ("btnMenu<i>", "btnBack") under their found paths.
+        for (int i = 0; i < 5; ++i) name("widgetIGMenu.groupBoutons.btnMenu" + std::to_string(i), "btnMenu" + std::to_string(i));
+        name("widgetIGMenu.btnBack", "btnBack");
+    }
+    RetailFxRef name(const std::string& path, const std::string& characterName)
+    {
+        const RetailFxRef found = rig.fxHost.find(path.c_str());
+        rig.world.names[rig.world.index(found)] = characterName;
+        return found;
+    }
+    RetailFxRef at(const std::string& path) { return rig.fxHost.find(path.c_str()); }
+    RetailMenuWidget& igMenu() { return *rig.menu.widget(1); }
+    RetailMenuWidget& volumes() { return *rig.menu.widget(7); }
+    RetailMenuState& state() { return *rig.menu.getState("OptionVolumes"); }
+    // A release / focus event of a character through RenderFX::SendEvent (MenuFX::OnEvent -> MenuState::OnEvent).
+    RetailFxEvent send(const std::string& path, int32_t type)
+    {
+        calls.clear();
+        return sendEvent(rig, at(path), type);
+    }
+};
+
+void optionVolumesRows()
+{
+    // MenuManager::push("OptionVolumes", false) (Menus::MainMenu::Notify 0x2ea5be / Menus::Map::Notify 0x2e794e): the
+    // push sound (depth 0: 0xdf), MenuFX::PushMenu -> Menus::OptionVolumes::GotFocus, then the refresh (vt+0x30).
+    {
+        OptionRig o;
+        require(std::strcmp(o.igMenu().kind.className, "Widgets::IGMenu") == 0 &&
+                    std::strcmp(o.volumes().kind.className, "Widgets::Volumes") == 0 &&
+                    std::strcmp(o.rig.menu.widget(0x1b)->kind.className, "Widgets::BlackBox") == 0,
+                "widgets 1 / 7 / 0x1b are IGMenu / Volumes / BlackBox");
+        o.rig.manager.push("OptionVolumes", false);
+        auto& state = o.state();
+        require(o.rig.menu.depth() == 1 && o.rig.menu.getCurrentState() == &state && state.getDepth() == 1,
+                "MenuFX::PushMenu(\"OptionVolumes\"): MenuState::Show depth 1");
+        // Widgets::Volumes::Show (MenuState::GotFocus shows widget 7 last of {0x1b, 1, 0x11, 0x13, 7}): canUseIPod,
+        // initIPod, its UpdateLocalization (both volumes), the looped 0x23 unless the low-FPS music plays; the refresh
+        // runs Widgets::Volumes::UpdateLocalization again.
+        require(o.calls == std::vector<std::string>{"sound 0xdf", "canUseIPod", "initIPod", "sfxVolume", "musicVolume",
+                                                    "lowFps", "loop 0x23", "sfxVolume", "musicVolume"},
+                "push OptionVolumes: " + std::to_string(o.calls.size()) + " SoundManager rows");
+        for (const int32_t index : {0x1b, 1, 0x11, 0x13, 7})
+            require(o.rig.menu.widget(index)->isVisible(), "OptionVolumes shows widget " + std::to_string(index));
+        // Menus::OptionVolumes::GotFocus: SetPlaylist(+0x68 = -2), both listeners are the state.
+        require(o.rig.menu.volumesPlaylist == -2 && state.word(0x68) == -2 && o.volumes().word(0x14) == -2,
+                "Widgets::Volumes::s_playlist and +0x14 are the state's -2");
+        require(o.volumes().listener == &state && o.igMenu().listener == &state,
+                "widget 7 and widget 1 listen to Menus::OptionVolumes");
+        // Menus::Options::GotFocus: the IGMenu buttons, title, back text and active button 0.
+        const int32_t ids[] = {0x1011, 0x100d, 0x1000, 0x1017, -1};
+        for (int i = 0; i < 5; ++i) {
+            require(o.igMenu().word(0x14 + 8 * static_cast<uint32_t>(i)) == ids[i] &&
+                        o.igMenu().byte(0x18 + 8 * static_cast<uint32_t>(i)) == 1,
+                    "Widgets::IGMenu::SetButtonInfo " + std::to_string(i));
+        }
+        require(o.igMenu().word(0x3c) == 0x1036 && o.igMenu().word(0x40) == 0x1027 && o.igMenu().word(0x44) == 0,
+                "SetTitleText(0x1036), SetBackButtonText(0x1027), SetActiveButton(0, true)");
+        const auto logged = [&](const std::string& row) {
+            return std::find(o.rig.world.log.begin(), o.rig.world.log.end(), row) != o.rig.world.log.end();
+        };
+        const auto index = [&](const std::string& path) { return std::to_string(o.rig.world.index(o.at(path))); };
+        require(logged("anim " + index("widgetIGMenu.groupBoutons") + " Show4 0"), "GoToFrame(\"Show4\")");
+        for (int i = 0; i < 4; ++i)
+            require(logged("enabled " + index("widgetIGMenu.groupBoutons.btnMenu" + std::to_string(i)) + " 1"),
+                    "RenderFX::SetEnabled(btnMenu" + std::to_string(i) + ", true)");
+        require(logged("anim " + index("widgetIGMenu.groupBoutons.btnMenu0") + " selected 0"),
+                "SetActiveButton(0): GotoFrame(btnMenu0, \"selected\")");
+        for (int i = 0; i < 5; ++i)
+            require(logged("visible " + index("widgetIGMenu.groupBoutons.btnMenu" + std::to_string(i)) + " 1"),
+                    "Widgets::IGMenu::ShowButtons " + std::to_string(i));
+        require(logged("visible " + index("widgetVolumes.playlist") + " 0"), "SetVisible(playlist, canUseIPod 0)");
+        // Widgets::Volumes::UpdateLocalization: f2iz(0.8f * 10) = 8, "on", f2iz(0.8f * 100) = 80 (FormatText: not html).
+        require(logged("frame " + index("widgetVolumes.barSFX.btnVolume") + " 8") &&
+                    logged("frame " + index("widgetVolumes.barMusic.btnVolume") + " 8") &&
+                    logged("anim " + index("widgetVolumes.barSFX.btnMute") + " on 0") &&
+                    logged("anim " + index("widgetVolumes.barMusic.btnMute") + " on 0"),
+                "the volume frames and mute labels");
+        const std::map<std::string, std::string> volumeTexts{
+            {"widgetVolumes.txtSFX", "S0x1013"},
+            {"widgetVolumes.barSFX.txtVolume", "plain:80"},
+            {"widgetVolumes.txtMusic", "S0x1012"},
+            {"widgetVolumes.barMusic.txtVolume", "plain:80"},
+            {"widgetVolumes.playlist.txtTitle", "S0x1014"},
+            {"widgetVolumes.playlist.txtValue", "<font face=\"fontall\">S0x1015</font>"},
+            {"widgetIGMenu.txtTitle.text", "S0x1036"},
+            {"widgetIGMenu.groupBoutons.btnMenu0.text", "S0x1011"},
+            {"widgetIGMenu.groupBoutons.btnMenu1.text", "S0x100d"},
+            {"widgetIGMenu.groupBoutons.btnMenu2.text", "S0x1000"},
+            {"widgetIGMenu.groupBoutons.btnMenu3.text", "S0x1017"},
+            {"widgetIGMenu.btnBack.text", "S0x1027"}};
+        for (const auto& [path, text] : volumeTexts)
+            require(o.texts.count(path) && o.texts[path] == text,
+                    "text " + path + " = " + (o.texts.count(path) ? o.texts[path] : std::string("(unset)")));
+        require(o.texts.count("widgetIGMenu.groupBoutons.btnMenu4.text") == 0, "button 4 (id -1) has no text");
+        // UpdateLocalization's MenuManager::clearFocus leaves controller 0 unfocused.
+        require(o.rig.renderFX.controllers[0].focus == nullptr && !o.rig.manager.isClearingFocus(),
+                "Widgets::IGMenu::UpdateLocalization clears the focus");
+
+        // Widgets::IGMenu::OnEvent: a focus in of a non-active button is handled and changes nothing; "btnBack" focus
+        // sets the back text (unhandled); another type is ignored.
+        o.texts.clear();
+        auto event = o.send("widgetIGMenu.groupBoutons.btnMenu2", 0);
+        require(event.handled && o.calls.empty() && o.igMenu().word(0x44) == 0 && o.texts.empty(),
+                "a focus in of btnMenu2 is handled without a change");
+        event = o.send("widgetIGMenu.btnBack", 1);
+        require(o.texts["widgetIGMenu.btnBack.text"] == "S0x1027", "the btnBack focus out sets the back text");
+        event = o.send("widgetIGMenu.groupBoutons.btnMenu2", 7);
+        require(!event.handled && o.calls.empty(), "a type 7 event is ignored");
+        // A release of the active button re-selects it (SetActiveButton(+0x44, true)), no notify.
+        o.rig.world.log.clear();
+        event = o.send("widgetIGMenu.groupBoutons.btnMenu0", 6);
+        require(event.handled && o.calls.empty() && logged("anim " + index("widgetIGMenu.groupBoutons.btnMenu0") +
+                                                           " activated 0"),
+                "a release of the active btnMenu0 re-selects it (\"activated\", then \"selected\")");
+
+        // Widgets::Volumes btnRight / btnLeft (Menus::OptionVolumes::Notify): with getPlaylistCount -1 the playlist
+        // stays -2 (right: -1 is not < -1; left: -3 + 2 < 0 -> count - 1 = -2), so Notify returns 0 without a refresh.
+        const RetailFxRef right = built(o.rig.world, 400, "btnRight", o.volumes().character);
+        const RetailFxRef left = built(o.rig.world, 401, "btnLeft", o.volumes().character);
+        o.calls.clear();
+        event = sendEvent(o.rig, right, 6);
+        require(event.handled && o.calls == std::vector<std::string>{"sound 0xdc", "playlistCount", "save", "sfxVolume",
+                                                                     "musicVolume"},
+                "btnRight with no playlists: Notify 0, the save tail");
+        o.calls.clear();
+        sendEvent(o.rig, left, 6);
+        require(o.calls == std::vector<std::string>{"sound 0xdc", "playlistCount", "save", "sfxVolume", "musicVolume"} &&
+                    state.word(0x68) == -2 && o.rig.menu.volumesPlaylist == -2,
+                "btnLeft with no playlists keeps -2");
+        // Three playlists: right is -1 (SetPlaylist, the widget's UpdateLocalization: the 0x1016 value), again 0 (the
+        // Android getPlaylistName stop).
+        o.rig.menuHost.playlists = 3;
+        o.calls.clear();
+        sendEvent(o.rig, right, 6);
+        require(o.calls == std::vector<std::string>{"sound 0xdc", "playlistCount", "sfxVolume", "musicVolume", "save",
+                                                    "sfxVolume", "musicVolume"} &&
+                    state.word(0x68) == -1 && o.rig.menu.volumesPlaylist == -1 &&
+                    o.texts["widgetVolumes.playlist.txtValue"] == "<font face=\"fontall\">S0x1016</font>",
+                "btnRight -2 -> -1: SetPlaylist, UpdateLocalization");
+        // btnLeft -1 -> -2: -2 + 2 is not < 0 (bge), so no wrap to getPlaylistCount - 1; the built-in radio's 0x1015.
+        o.calls.clear();
+        sendEvent(o.rig, left, 6);
+        require(state.word(0x68) == -2 && o.rig.menu.volumesPlaylist == -2 &&
+                    o.texts["widgetVolumes.playlist.txtValue"] == "<font face=\"fontall\">S0x1015</font>",
+                "btnLeft -1 -> -2 (the +2 boundary does not wrap)");
+        state.setWord(0x68, -1);
+        o.rig.menu.volumesPlaylist = -1;
+        rejects([&] { sendEvent(o.rig, right, 6); }, "Widgets::Volumes::s_playlist is 0 and SoundManager::getPlaylistName 0x352829");
+        require(state.word(0x68) == 0 && o.rig.menu.volumesPlaylist == 0, "btnRight -1 -> 0");
+        state.setWord(0x68, -2);
+        rejects([&] { sendEvent(o.rig, left, 6); }, "Widgets::Volumes::s_playlist is 2 and");
+        require(state.word(0x68) == 2, "btnLeft -2 -> getPlaylistCount - 1");
+        state.setWord(0x68, -1);
+        o.rig.menu.volumesPlaylist = -1;
+
+        // The IGMenu btnBack release: Menus::InGameMenu::Notify (sound 0xdb while isInGameMenu 0 < depth 1, then
+        // MenuManager::pop(false)): Menus::OptionVolumes::LostFocus (Options::GotFocus again, widget 7's listener
+        // NULL) and MenuState::Hide at depth 1: Widgets::Volumes::Hide with s_playlist -1 != the -2 shown: the iPod
+        // radio and setPlaylist(-1), then stop 0x23.
+        o.calls.clear();
+        // Reviewer (OG-395): clear the IGMenu title / back ids so the LostFocus `bl 0x2e8ac8` (Options::GotFocus, its
+        // SetTitleText 0x1036 / SetBackButtonText 0x1027) is observable.
+        o.igMenu().setWord(0x3c, -1);
+        o.igMenu().setWord(0x40, -1);
+        event = o.send("widgetIGMenu.btnBack", 6);
+        require(event.handled && o.rig.menu.depth() == 0, "btnBack pops OptionVolumes");
+        require(o.igMenu().word(0x3c) == 0x1036 && o.igMenu().word(0x40) == 0x1027,
+                "Menus::OptionVolumes::LostFocus 0x2e8c95 runs Menus::Options::GotFocus 0x2e8ac9 (title / back ids)");
+        require(o.calls == std::vector<std::string>{"sound 0xdb", "useIPodRadio", "setPlaylist -1", "lowFps", "stop 0x23"},
+                "btnBack: sound 0xdb, Widgets::Volumes::Hide: " + std::to_string(o.calls.size()) + " rows");
+        require(o.volumes().listener == nullptr && o.igMenu().listener == &state && !o.volumes().isVisible(),
+                "LostFocus: widget 7 unlistened (widget 1 relistened by Options::GotFocus); Hide hid widget 7");
+    }
+    // The IGMenu btnMenu releases (Menus::Options::Notify: sound 0xde, switchTo the page of +0x48): btnMenu1 switches
+    // to OptionControls, whose GotFocus 0x2e8c65 is not ported; btnMenu0 switches OptionVolumes to itself.
+    {
+        OptionRig o;
+        o.rig.menuHost.lowFps = true; // no looped 0x23 / stop
+        o.rig.manager.push("OptionVolumes", true);
+        require(o.calls == std::vector<std::string>{"canUseIPod", "initIPod", "sfxVolume", "musicVolume", "lowFps",
+                                                    "sfxVolume", "musicVolume"},
+                "a silent push with the low-FPS music playing");
+        auto event = o.send("widgetIGMenu.groupBoutons.btnMenu0", 6);
+        require(event.handled && o.rig.menu.depth() == 1 && o.rig.menu.getCurrentState() == &o.state() &&
+                    o.calls.empty(),
+                "btnMenu0 (active) re-selects; no switch");
+        o.igMenu().setWord(0x44, 2); // another active button, so btnMenu0 is a press
+        o.calls.clear();
+        event = o.send("widgetIGMenu.groupBoutons.btnMenu0", 6);
+        require(event.handled && o.igMenu().word(0x48) == 0 && o.rig.menu.depth() == 1 &&
+                    o.rig.menu.getCurrentState() == &o.state() && o.calls.size() > 2 && o.calls[0] == "sound 0xde" &&
+                    o.calls[1] == "lowFps",
+                "btnMenu0: sound 0xde, switchTo(\"OptionVolumes\") (Hide, then Show again)");
+        rejects([&] { o.send("widgetIGMenu.groupBoutons.btnMenu1", 6); }, "Menus::OptionControls::GotFocus 0x2e8c65");
+        require(o.igMenu().word(0x48) == 1, "btnMenu1 stored at +0x48");
+    }
+    // Strict stops: a NULL getString on an edit text, and a NULL widget 7.
+    {
+        OptionRig o;
+        o.nullStrings.insert(0x1015);
+        rejects([&] { o.rig.manager.push("OptionVolumes", true); },
+                "Widgets::Volumes::UpdateLocalization 0x2ef415: StringManager::getString 0x34bb5d(0x1015) is NULL");
+    }
+    {
+        OptionRig o;
+        o.nullStrings.insert(0x1013);
+        rejects([&] { o.rig.manager.push("OptionVolumes", true); }, "getString 0x34bb5d(0x1013) is NULL");
+    }
+    {
+        OptionRig o;
+        o.rig.menu.widgets.resize(7);
+        rejects([&] { o.rig.manager.push("OptionVolumes", true); },
+                "Menus::OptionVolumes::GotFocus 0x2e8cc1: MenuManager +0x1a8 has no widget 7");
+    }
+    // Widgets::BlackBox::SetState: visible and changed only; 0 "thin", 1 "wide", 2 stores.
+    {
+        OptionRig o;
+        auto& box = *o.rig.menu.widget(0x1b);
+        const std::string at = std::to_string(o.rig.world.index(box.character));
+        box.blackBoxSetState(1);
+        require(box.word(0x14) == 0, "a hidden BlackBox keeps its state");
+        box.visible = true;
+        o.rig.world.log.clear();
+        box.blackBoxSetState(1);
+        box.blackBoxSetState(1);
+        box.blackBoxSetState(0);
+        box.blackBoxSetState(2);
+        require(box.word(0x14) == 2 && o.rig.world.log == std::vector<std::string>{"anim " + at + " wide 0",
+                                                                                   "anim " + at + " thin 0"},
+                "BlackBox::SetState 1 wide, 1 unchanged, 0 thin, 2 stores");
+    }
+    // Widgets::IGMenu::Disable: MenuWidget::Disable, then the back text.
+    {
+        OptionRig o;
+        o.igMenu().setWord(0x40, 0x1027);
+        o.igMenu().disable();
+        require(!o.igMenu().isEnabled() && o.texts["widgetIGMenu.btnBack.text"] == "S0x1027",
+                "Widgets::IGMenu::Disable sets the back text");
+    }
+    // Menus::InGameMenu::LostFocus (OptionLanguage's vt+0x18): widget 1's listener NULL; Menus::Options::Notify
+    // (OptionLanguage's vt+0x34): message 2 from widget 1 with +0x48 3 switches to OptionGameSettings.
+    {
+        OptionRig o;
+        auto& language = *o.rig.menu.getState("OptionLanguage");
+        o.igMenu().listener = &language;
+        language.lostFocus();
+        require(o.igMenu().listener == nullptr, "Menus::InGameMenu::LostFocus unlistens widget 1");
+        std::vector<std::string> switched;
+        o.rig.menuHost.onSwitch = [&](const char* name) { switched.push_back(name); };
+        o.rig.menuHost.onRefresh = [] {};
+        o.igMenu().setWord(0x48, 3);
+        require(language.notify(&o.igMenu(), 2) == 1 && switched == std::vector<std::string>{"OptionGameSettings"},
+                "Options::Notify button 3: OptionGameSettings");
+        o.igMenu().setWord(0x48, 7);
+        require(language.notify(&o.igMenu(), 2) == 1 && switched.size() == 1, "an unknown button still returns 1");
+        require(language.notify(&o.igMenu(), 3) == 0 && language.notify(o.rig.menu.widget(7), 2) == 0,
+                "another message or source returns 0");
+        // Message 1 from widget 1 at depth 0: no sound (isInGameMenu 0 is not < 0), MenuManager::pop(false).
+        o.calls.clear();
+        require(language.notify(&o.igMenu(), 1) == 1 && o.calls.empty(), "InGameMenu::Notify at depth 0: no sound");
+    }
 }
 
 int main()
@@ -1466,6 +1822,7 @@ int main()
         dialogEventRows();
         blockingTutorialEventRows();
         volumesEventRows();
+        optionVolumesRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

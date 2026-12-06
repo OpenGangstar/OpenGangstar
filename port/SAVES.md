@@ -123,6 +123,13 @@ place, with clamping and rounding of their own, for the menus.
   `gameLoaded() == false`) use it.
 - `retailPreferencesSampleAndSave`, `retailPreferencesLoadAndApply`,
   `retailPreferencesOrientation`.
+- `sampleAndSaveRetailPreferences(files, source)` (OG-395): writes
+  `retailPreferencesSampleAndSave(source)` to `Gangstar2.preferences` in the
+  save directory with `ResourceFileSystem::replaceSaveFile`. The original
+  opens the FileStream before sampling; the port samples first so a throwing
+  source leaves the previous file in place. Its production source is
+  `RetailApplication::preferences()` (a `RetailWorldPreferences`), reached from
+  Widgets::Volumes::OnEvent through `MenuRuntime::bindPreferences`.
 
 `RetailSaveSource` and `RetailSaveTarget` list the original callees in order
 of first use, each with its address. State with no native owner goes through

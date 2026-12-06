@@ -10,6 +10,7 @@
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
 #include "world_host_mission_flow.h"
+#include "world_host_save.h"
 
 #include <stdexcept>
 #include <string>
@@ -66,6 +67,20 @@ RetailApplication::RetailApplication(const RetailApplicationOwners &owners)
     applicationStates->bindMenus(gsMenusHost);
     // Application::InitWin32 0x2d588c / 0x2d5890, after Application::Init returns.
     gs3dOrientation.initWin32();
+    // OG-395: the one Preferences owner over this application's owners (retail_application.h preferences()).
+    preferencesObject = std::make_unique<RetailWorldPreferences>(RetailWorldPreferencesOwners{
+        stringManager,
+        [this]() -> RetailAudio & {
+            return gsMenusHost.boundAudio("RetailApplication::preferences SoundManager::getInstance");
+        },
+        [this]() -> RetailMenuManager & { return menuManager("MenuManager::getInstance 0x2e4895"); },
+        [this]() -> RetailScriptManagerTutorials & {
+            return scriptManagerInstance("ScriptManager::getInstance 0x33d361 +0x4e").tutorials();
+        },
+        [this]() -> RetailWorldHud & {
+            return gsMenusHost.boundHud("RetailApplication::preferences Application +0x4c CHudManager");
+        },
+        gs3dOrientation});
 }
 
 RetailApplication::~RetailApplication() = default;

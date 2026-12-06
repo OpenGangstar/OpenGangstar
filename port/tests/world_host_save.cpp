@@ -972,7 +972,8 @@ struct PreferencesRig {
     RetailVideoDriverOrientation driverOrientation;          // the application video driver (K02)
     RetailGS3DOrientation orientation{driverOrientation};    // GS3DStuff's orientation statics (OG-283a)
     RetailWorldPreferences preferences{RetailWorldPreferencesOwners{
-        strings, audio, menu, [this]() -> RetailScriptManagerTutorials & { return tutorials; }, {}, orientation}};
+        strings, [this]() -> RetailAudio & { return audio; }, [this]() -> RetailMenuManager & { return menu; },
+        [this]() -> RetailScriptManagerTutorials & { return tutorials; }, {}, orientation}};
     PreferencesRig(const std::string &name, const std::filesystem::path *assets)
         : root(scratch(name)), files(assets ? *assets : root / "data", root / "saves"), strings(files),
           audio(std::vector<std::string>{}, [this] {
@@ -1023,7 +1024,9 @@ void preferences(const std::filesystem::path *assets) {
     p.setScriptFlag4e(true);
     require(rig.tutorials.byte && p.scriptFlag4e() == 1, "block 3 store 1 (0x343c16)");
     {
-        RetailWorldPreferences unbound{RetailWorldPreferencesOwners{rig.strings, rig.audio, rig.menu, {}, {}, rig.orientation}};
+        RetailWorldPreferences unbound{RetailWorldPreferencesOwners{
+            rig.strings, [&]() -> RetailAudio & { return rig.audio; }, [&]() -> RetailMenuManager & { return rig.menu; },
+            {}, {}, rig.orientation}};
         std::string message;
         try {
             unbound.scriptFlag4e();
@@ -1088,7 +1091,8 @@ void preferences(const std::filesystem::path *assets) {
         RetailWorldHud world(retail, cutscene, player, controls);
         PreferencesRig bound("preferences_hud", nullptr);
         RetailWorldPreferences hudPreferences{
-            RetailWorldPreferencesOwners{bound.strings, bound.audio, bound.menu,
+            RetailWorldPreferencesOwners{bound.strings, [&]() -> RetailAudio & { return bound.audio; },
+                                         [&]() -> RetailMenuManager & { return bound.menu; },
                                          [&]() -> RetailScriptManagerTutorials & { return bound.tutorials; },
                                          [&]() -> RetailWorldHud & { return world; }, bound.orientation}};
         require(hudPreferences.steeringMode() == retail.steeringMode() &&

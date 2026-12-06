@@ -328,3 +328,9 @@ bool retailPreferencesLoadAndApply(const SaveBytes& file, RetailPreferencesTarge
 // Preferences::GetOrientation over an opened file: -1 for an empty file or when none of its first
 // eight BlockInt reads has ID 6.
 int32_t retailPreferencesOrientation(const SaveBytes& file);
+// OG-395: "Preferences prefs; prefs.SampleAndSave(Preferences::GetDefaultFilename())" (Widgets::Volumes::OnEvent
+// 0x2eff19's save tail): GetDefaultFilename 0x343785 is "%s%s" of the save directory (Application +0x28 vt+0x10) and
+// "Gangstar2.preferences"; SampleAndSave 0x3438e5 writes the sampled blocks there (ResourceFileSystem::replaceSaveFile,
+// the port's save-directory policy).
+void sampleAndSaveRetailPreferences(const ResourceFileSystem& files, RetailPreferencesSource& source,
+                                    const char* filename = retailPreferencesFilename);

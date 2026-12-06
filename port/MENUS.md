@@ -220,10 +220,28 @@ missing for a genuine production flow:
   RenderFX +0xc8 listener MenuFX::OnEvent 0x3f02a9 -> MenuState::OnEvent 0x2e8551 -> the widget's vt+0x14. The
   Volumes callees are RetailRenderFXHost::bound (character vt+0x120 get_bound), RetailMenuHost::setSfxVolume /
   setMusicVolume (SoundManager 0x352bbd / 0x352d29; MenuRuntime's SoundManager) and the save tail
-  RetailMenuHost::sampleAndSavePreferences (Preferences::SampleAndSave 0x3438e5: no owner on MenuRuntime, a strict
-  stop) followed by Widgets::Volumes::UpdateLocalization 0x2ef415 (not ported, a strict stop). In production the
-  Volumes widget is never shown (Menus::OptionVolumes::GotFocus 0x2e8cc1 and Widgets::Volumes::Show 0x2f01c5 are
-  still unported), so only tests reach those stops.
+  RetailMenuHost::sampleAndSavePreferences (Preferences::SampleAndSave 0x3438e5) followed by
+  Widgets::Volumes::UpdateLocalization 0x2ef415.
+- OG-395: the options volume screen. Menus::OptionVolumes::GotFocus 0x2e8cc1 (MenuState::GotFocus, then
+  Menus::Options::GotFocus 0x2e8ac9: the IGMenu buttons 0x1011 / 0x100d / 0x1000 / 0x1017, "Show4", BlackBox state
+  0; widget 7 Volumes listens to the state, IGMenu button 0 active), LostFocus 0x2e8c95 (Menus::Options::GotFocus, then widget
+  7's listener cleared) and Notify 0x2eb085 (Menus::Options::Notify 0x2eab95 / Menus::InGameMenu::Notify 0x2e7815:
+  sound 0xdb when the map view is below the depth, then pop; message 2 is sound 0xde and switchTo the +0x48 page; the
+  btnLeft / btnRight playlist step
+  over SoundManager::getPlaylistCount with the -2 / -1 iPod / built-in radio rows) are ported, with
+  Widgets::Volumes::Show 0x2f01c5 / Hide and UpdateLocalization 0x2ef415 (the barSFX / barMusic titles, the
+  gotoFrame of f2iz(v * 10), "off" / "on", the f2iz(v * 100) "%d" percentage and the playlist title; a playlist
+  other than -2 / -1 stops at SoundManager::getPlaylistName 0x352829), Widgets::IGMenu (SetButtonInfo,
+  SetActiveButton, ShowButtons, OnEvent, UpdateLocalization, the Disable back text) and Widgets::BlackBox::SetState.
+  The Android SoundManager callees (the iPod stubs, getPlaylistCount -1, isLowFpsMusicPlaying false) are
+  RetailMenuHost virtuals that MenuRuntime routes to its SoundManager. Preferences::SampleAndSave's one production
+  owner is RetailApplication::preferences (RetailWorldPreferences over the application's StringManager, SoundManager,
+  MenuManager, ScriptManager +0x4e and CHudManager): vulkan.cpp binds it with MenuRuntime::bindPreferences next to
+  each bindMenu and unbinds it in quitApplication; MenuRuntime writes the file with sampleAndSaveRetailPreferences
+  into the save directory. The application's ScriptManager and CHudManager are the world session's, so on the main
+  menu (no session bound) the save tail throws naming the unbound owner. The original callers that push
+  OptionVolumes (Menus::MainMenu::Notify 0x2ea5be, Menus::Map::Notify 0x2e794e) are still unported;
+  tests/world_host_menu.cpp reaches the screen with MenuManager::push("OptionVolumes") on MenuRuntime.
 - `updateWidgetVisibility` and the tutorial check read widget slots that the original dereferences
   without a null check. The port throws `RetailMenuError` where the original would crash: fewer
   than 32 widgets, or no tutorial widget at index 23.

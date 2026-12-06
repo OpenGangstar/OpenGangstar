@@ -52,6 +52,7 @@
 #include "retail_script_manager_draw.h" // OG-354: ScriptManager::draw 0x33fe71
 #include "world_host_mission_flow.h"  // OG-288: PlayerTest::subCash
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
+#include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -8221,6 +8222,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (applicationWorld) applicationWorld->quit();
         cityRender.reset();
         if (menu) {
+            menu->bindPreferences(nullptr); // OG-395
             if (application) application->bindMenu(nullptr, nullptr);
             menu.reset(); // MenuManager::tearDown 0x2e6148
         }
@@ -11033,6 +11035,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, language);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
+            menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             touch->startMenuPointer();
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
@@ -11074,6 +11077,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             update(logoDuration);
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, language);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
+            menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->advance(1000.0 / 30);
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;

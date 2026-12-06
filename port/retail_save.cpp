@@ -880,6 +880,16 @@ SaveBytes retailPreferencesSampleAndSave(RetailPreferencesSource& source)
     return file;
 }
 
+void sampleAndSaveRetailPreferences(const ResourceFileSystem& files, RetailPreferencesSource& source,
+                                    const char* filename)
+{
+    // The original opens FileStream(filename, write) 0x3438fa first and writes each block as it samples it; the port
+    // samples the same blocks into memory and replaces the file atomically (the sampleAndSaveRetailGame policy), so an
+    // unbound owner's throw leaves the saved preferences as they were.
+    const auto file = retailPreferencesSampleAndSave(source);
+    files.replaceSaveFile(filename, file);
+}
+
 bool retailPreferencesLoadAndApply(const SaveBytes& file, RetailPreferencesTarget& target)
 {
     if (file.empty()) return false;

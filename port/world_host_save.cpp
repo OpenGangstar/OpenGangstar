@@ -193,9 +193,24 @@ std::uint8_t RetailWorldPreferences::scriptFlag4e() {
     return scriptManager("Preferences::SampleAndSave 0x343996").tutorialsEnabled() ? 1 : 0;
 }
 
+// OG-395: SoundManager::getInstance / MenuManager::getInstance 0x2e4895, resolved per call.
+RetailAudio &RetailWorldPreferences::audio(const char *callee) {
+    if (!o.audio)
+        throw std::logic_error(std::string(callee) + ": SoundManager::getInstance has no bound owner (the application's "
+                               "RetailAudio).");
+    return o.audio();
+}
+
+RetailMenuManager &RetailWorldPreferences::menu(const char *callee) {
+    if (!o.menu)
+        throw std::logic_error(std::string(callee) + ": MenuManager::getInstance 0x2e4895 has no bound owner (the "
+                               "application's MenuRuntime).");
+    return o.menu();
+}
+
 // 0x3439ae / 0x3439cc: SoundManager +0x60 (effects) and +0x5c (music).
-float RetailWorldPreferences::effectsVolume() { return o.audio.effectsVolume(); }
-float RetailWorldPreferences::musicVolume() { return o.audio.musicVolume(); }
+float RetailWorldPreferences::effectsVolume() { return audio("Preferences::SampleAndSave 0x3439ae").effectsVolume(); }
+float RetailWorldPreferences::musicVolume() { return audio("Preferences::SampleAndSave 0x3439cc").musicVolume(); }
 
 // Menus::OptionGameSettings::GetOrientation 0x2e7355 (call 0x3439e6).
 std::int32_t RetailWorldPreferences::orientation() { return o.orientation.optionOrientation(); }
@@ -218,14 +233,17 @@ void RetailWorldPreferences::switchPack(std::uint32_t pack) { (void)o.strings.sw
 // MenuManager::enableAsianFont 0x2e3f61: `if (+0x198 != enabled) +0x198 = enabled` (the changed flag it
 // returns is not read).
 void RetailWorldPreferences::enableAsianFont(bool enabled) {
-    if (o.menu.asianFont != enabled)
-        o.menu.asianFont = enabled;
+    auto &manager = menu("MenuManager::enableAsianFont 0x2e3f61");
+    if (manager.asianFont != enabled)
+        manager.asianFont = enabled;
 }
 
 // MenuManager::preloadGlyphs 0x2e5e4d (block 2, `all` true) on the menu's host (OG-285a,
 // menu_runtime_fx.h retailMenuPreloadGlyphs): RenderFX::ClearFonts 0x3eee95 and RenderFX::PreloadGlyphs
 // 0x3edc7d (the gameswf glyph caches) have no native owner there, so `all` throws at ClearFonts.
-void RetailWorldPreferences::preloadGlyphs(bool all) { o.menu.renderFx().preloadGlyphs(all); }
+void RetailWorldPreferences::preloadGlyphs(bool all) {
+    menu("MenuManager::preloadGlyphs 0x2e5e4d").renderFx().preloadGlyphs(all);
+}
 
 // Block 3: a nonzero value stores 1 (0x343c0c..0x343c16), zero stores 0 (0x343c54..0x343c5c), both after
 // ScriptManager::getInstance.
@@ -234,8 +252,12 @@ void RetailWorldPreferences::setScriptFlag4e(bool value) {
 }
 
 // SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29 (blocks 4 / 5).
-void RetailWorldPreferences::setSfxVolume(float volume) { o.audio.setSfxVolume(volume); }
-void RetailWorldPreferences::setMusicVolume(float volume) { o.audio.setMusicVolume(volume); }
+void RetailWorldPreferences::setSfxVolume(float volume) {
+    audio("SoundManager::setSfxVolume 0x352bbd").setSfxVolume(volume);
+}
+void RetailWorldPreferences::setMusicVolume(float volume) {
+    audio("SoundManager::setMusicVolume 0x352d29").setMusicVolume(volume);
+}
 
 // Menus::OptionGameSettings::SetOrientation 0x2e7611 (block 6).
 void RetailWorldPreferences::setOrientation(std::int32_t value) { o.orientation.setOptionOrientation(value); }

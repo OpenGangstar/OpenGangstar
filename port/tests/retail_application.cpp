@@ -6,19 +6,25 @@
 // naming the original call.
 #include "retail_application.h"
 
+#include "IFileStream.h"
 #include "filesystem.h"
 #include "menu_runtime_fx.h"
 #include "retail_audio.h"
 #include "retail_camera.h"
 #include "retail_hud.h"
 #include "retail_menu.h"
+#include "retail_save.h"
 #include "retail_state_machine.h"
 #include "win32_touch.h"
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
 #include "world_host_mission_flow.h"
+#include "world_host_save.h"
+#include "world_host_script_manager.h"
 #include "session_test_support.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -383,7 +389,115 @@ void unitChecks() {
         requireThrows([&] { host.lockHud(); }, {"CHudManager::lock 0x3235e5", "bindWorldOwners"},
                       "a refused partial binding leaves the rows unbound");
 
+        // OG-395: RetailApplication::preferences (the one Preferences::SampleAndSave 0x3438e5 source / LoadAndApply
+        // target) reads Application +0x4c and SoundManager through these owners: unbound, each row names its owner.
+        auto &preferences = app.preferences();
+        requireThrows([&] { preferences.steeringMode(); },
+                      {"RetailApplication::preferences Application +0x4c CHudManager", "bindWorldOwners"},
+                      "preferences: unbound CHudManager");
+        requireThrows([&] { preferences.effectsVolume(); },
+                      {"RetailApplication::preferences SoundManager::getInstance", "bindWorldOwners"},
+                      "preferences: unbound SoundManager");
+        requireThrows([&] { preferences.scriptFlag4e(); }, {"ScriptManager::getInstance 0x33d361 +0x4e", "is not bound"},
+                      "preferences: unbound ScriptManager +0x4e");
+        requireThrows([&] { preferences.enableAsianFont(true); },
+                      {"MenuManager::getInstance 0x2e4895", "is not bound"}, "preferences: unbound MenuManager");
+        {
+            RecordingScriptManager noTutorials;
+            app.bindScriptManager(&noTutorials);
+            requireThrows([&] { preferences.scriptFlag4e(); }, {"+0x4e", "no K29"},
+                          "preferences: a ScriptManager instance without the K29 byte");
+            app.bindScriptManager(nullptr);
+        }
+
         host.bindWorldOwners(&worldHud, &audio, &camera);
+
+        // OG-395: bound, preferences reads the application's owners, and Preferences::SampleAndSave's file goes to the
+        // save directory (ResourceFileSystem::replaceSaveFile; this test's fresh directory) and reads back.
+        {
+            struct Tutorials final : RetailScriptManagerTutorials {
+                bool byte = true;
+                bool tutorialsEnabled() override { return byte; }
+                void setTutorialsEnabled(bool value) override { byte = value; }
+            } tutorials;
+            struct TutorialScripts final : RetailWorldScriptManagerInstance {
+                RetailScriptManagerTutorials &k29;
+                explicit TutorialScripts(RetailScriptManagerTutorials &k29) : k29(k29) {}
+                void pause() override { throw std::logic_error("unexpected pause"); }
+                void resume() override { throw std::logic_error("unexpected resume"); }
+                std::int32_t failureCause() override { throw std::logic_error("unexpected failureCause"); }
+                void respawnFromBustedOrDie(bool) override { throw std::logic_error("unexpected respawnFromBustedOrDie"); }
+                const RetailSprite &cinematicsHudSprite() override { throw std::logic_error("unexpected sprite"); }
+                RetailScriptManagerTutorials &tutorials() override { return k29; }
+            } scripts(tutorials);
+            app.bindScriptManager(&scripts);
+            app.bindMenu(&manager, &menuHost);
+            audio.setSfxVolume(0.3f);
+            audio.setMusicVolume(0.55f);
+            const auto steering = retailHud.steeringMode(), throttle = retailHud.throttleMode();
+            require(steering == retailHudInitialSteeringMode && throttle == retailHudInitialThrottleMode,
+                    "CHudManager +0x18 / +0x1c hold their constructor words");
+            require(preferences.steeringMode() == steering && preferences.throttleMode() == throttle &&
+                        preferences.scriptFlag4e() == 1 && std::abs(preferences.effectsVolume() - 0.3f) < 0.001f &&
+                        std::abs(preferences.musicVolume() - 0.55f) < 0.001f &&
+                        preferences.languagePack() == app.strings().currentPack() &&
+                        preferences.orientation() == app.orientation().optionOrientation(),
+                    "preferences reads the application's CHudManager, ScriptManager, SoundManager, StringManager and "
+                    "GS3DStuff owners");
+            manager.asianFont = false;
+            preferences.enableAsianFont(true);
+            require(manager.asianFont, "preferences: MenuManager::enableAsianFont 0x2e3f61 on the bound MenuManager");
+            manager.asianFont = false;
+
+            sampleAndSaveRetailPreferences(files, preferences);
+            require(std::filesystem::exists(saves / "Gangstar2.preferences"),
+                    "sampleAndSaveRetailPreferences writes Gangstar2.preferences in the save directory");
+            std::unique_ptr<IFileStream> saved(files.openSavedFile("Gangstar2.preferences"));
+            require(saved != nullptr, "open the written Gangstar2.preferences");
+            SaveBytes bytes(static_cast<std::size_t>(saved->size()));
+            saved->seek(0);
+            require(saved->read(bytes.data(), bytes.size()) == bytes.size(), "read Gangstar2.preferences");
+            saved.reset();
+            require(bytes == retailPreferencesSampleAndSave(preferences), "the file holds SampleAndSave's blocks");
+
+            // Preferences::LoadAndApply 0x343a39 back into the same owner for blocks 3-6. Blocks 0 / 1 (the
+            // CHudManager setters' drivingHud reshow) are recorded and compared with +0x18 / +0x1c; block 2's
+            // StringManager pack / glyph rows (preloadGlyphs throws at RenderFX::ClearFonts) are recorded only.
+            audio.setSfxVolume(1.0f);
+            audio.setMusicVolume(1.0f);
+            tutorials.byte = false;
+            struct Forward final : RetailPreferencesTarget {
+                RetailPreferencesTarget &to;
+                std::vector<std::string> recorded;
+                explicit Forward(RetailPreferencesTarget &to) : to(to) {}
+                void setSteeringMode(std::int32_t mode) override { recorded.push_back("steering " + std::to_string(mode)); }
+                void setThrottleMode(std::int32_t mode) override { recorded.push_back("throttle " + std::to_string(mode)); }
+                void loadPack(std::uint32_t) override { recorded.push_back("loadPack"); }
+                void switchPack(std::uint32_t) override { recorded.push_back("switchPack"); }
+                void enableAsianFont(bool) override { recorded.push_back("enableAsianFont"); }
+                void preloadGlyphs(bool) override { recorded.push_back("preloadGlyphs"); }
+                void setScriptFlag4e(bool value) override { to.setScriptFlag4e(value); }
+                void setSfxVolume(float volume) override { to.setSfxVolume(volume); }
+                void setMusicVolume(float volume) override { to.setMusicVolume(volume); }
+                void setOrientation(std::int32_t value) override { to.setOrientation(value); }
+            } target(preferences);
+            require(retailPreferencesLoadAndApply(bytes, target), "Preferences::LoadAndApply reads the written file");
+            require(std::find(target.recorded.begin(), target.recorded.end(), "steering " + std::to_string(steering)) !=
+                        target.recorded.end() &&
+                        std::find(target.recorded.begin(), target.recorded.end(),
+                                  "throttle " + std::to_string(throttle)) != target.recorded.end(),
+                    "blocks 0 / 1 carry CHudManager +0x18 / +0x1c");
+            require(tutorials.byte &&
+                        std::abs(audio.effectsVolume() - 0.3f) < 0.001f &&
+                        std::abs(audio.musicVolume() - 0.55f) < 0.001f,
+                    "the round trip restores ScriptManager +0x4e and the SoundManager volumes");
+            std::filesystem::remove(saves / "Gangstar2.preferences");
+            audio.setSfxVolume(1.0f);
+            audio.setMusicVolume(1.0f);
+            app.bindMenu(nullptr, nullptr);
+            app.bindScriptManager(nullptr);
+            media.calls.clear();
+        }
         host.lockHud();
         require(retailHud.isLocked(), "CHudManager::lock 0x3235e5: +0xd0 = 1 on the bound HUD");
         host.unlockHud();

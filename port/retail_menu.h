@@ -229,11 +229,35 @@ public:
     // ("%s%s" of Application +0x28 vt+0x10 and "Gangstar2.preferences") and Preferences::SampleAndSave(filename)
     // 0x3438e5 (retail_save.h retailPreferencesSampleAndSave over a RetailPreferencesSource); ~Preferences 0x3437f1
     // runs after the widget's vt+0x18. A host without the application's Preferences source keeps this explicit throw.
+    // OG-395: MenuRuntime routes it to the application's one source (MenuRuntime::bindPreferences,
+    // RetailApplication::preferences) and the ResourceFileSystem save directory (sampleAndSaveRetailPreferences).
     virtual void sampleAndSavePreferences()
     {
         throw RetailMenuError("RetailMenuHost::sampleAndSavePreferences: Preferences::SampleAndSave 0x3438e5 "
                               "(Preferences::GetDefaultFilename 0x343785) has no owner on this host.");
     }
+    // OG-395: the other SoundManager::getInstance 0x2d40cd callees of the options volume screen (Widgets::Volumes::Show
+    // 0x2f01c5, Hide 0x2ecd99, UpdateLocalization 0x2ef415; Menus::OptionVolumes::Notify 0x2eb085). A host without the
+    // SoundManager keeps these explicit throws.
+    [[noreturn]] static void noSoundManager(const char* callee)
+    {
+        throw RetailMenuError(std::string("RetailMenuHost: ") + callee + " (SoundManager::getInstance 0x2d40cd) has no "
+                              "owner on this host.");
+    }
+    virtual float sfxVolume() { noSoundManager("SoundManager +0x60 (effects volume)"); }
+    virtual float musicVolume() { noSoundManager("SoundManager +0x5c (music volume)"); }
+    virtual bool canUseIPod() { noSoundManager("SoundManager::canUseIPod 0x352811"); }
+    virtual void initIPod() { noSoundManager("SoundManager::initIPod 0x352815"); }
+    virtual void useIPodRadio() { noSoundManager("SoundManager::useIPodRadio 0x352801"); }
+    virtual void useBuiltInRadio() { noSoundManager("SoundManager::useBuiltInRadio 0x352805"); }
+    virtual void setPlaylist(int32_t) { noSoundManager("SoundManager::setPlaylist 0x35283d"); }
+    virtual int32_t playlistCount() { noSoundManager("SoundManager::getPlaylistCount 0x352821"); }
+    virtual bool lowFpsMusicPlaying() { noSoundManager("SoundManager::isLowFpsMusicPlaying 0x352cfd"); }
+    // SoundManager +0x8c = 1, playEx(id, NULL, true, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0 (the looped call of
+    // Widgets::Volumes::Show 0x2f022a).
+    virtual void playLoopedSound(int32_t) { noSoundManager("SoundManager::playEx 0x352b69 (looped)"); }
+    // SoundManager::stop(id, -1, 0) 0x353375 (Widgets::Volumes::Hide 0x2ecde8).
+    virtual void stopSound(int32_t) { noSoundManager("SoundManager::stop 0x353375"); }
     // OG-285a: MenuManager's entry points over the MenuFX states (menu_runtime_fx.h). A host without
     // the MenuFX layer keeps these explicit throws.
     // MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351.
