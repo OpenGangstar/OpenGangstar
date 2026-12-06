@@ -2181,17 +2181,25 @@ bool CityPlayback::spawnVehicle(const CityActor& actor, const CityTerrain& terra
     return true;
 }
 
+// OG-295: the car keeps a pose it already has; otherwise it is placed at the vehicle actor's level
+// placement (on the opening checkpoint's floor before the next mission's car is active).
+bool CityPlayback::placeOpeningVehicle(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (vehicle) return true;
+    if (!opening.vehicleActor || !opening.checkpoint)
+        throw std::logic_error("Opening vehicle placement without the opening vehicle actor and checkpoint.");
+    const auto& actor = opening.actors[*opening.vehicleActor];
+    auto location = actor.position;
+    if (!nextMissionVehicleActive) location[2] = opening.checkpoint->position[2];
+    return spawnVehicle(actor, terrain, location, actor.rotationDegrees[2]);
+}
+
 CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain& terrain,
                                   std::array<float, 2> input, double deltaMs, bool interact)
 {
-    if (!opening.vehicleActor || !opening.checkpoint || !player ||
-        (nextMissionVehicleActive && openingMissionsPaid[1] && !postLcVehicleActive)) return {};
+    if (!opening.vehicleActor || !opening.checkpoint || !player || openingVehicleRetired()) return {};
     const auto& actor = opening.actors[*opening.vehicleActor];
-    if (!vehicle) {
-        auto location = actor.position;
-        if (!nextMissionVehicleActive) location[2] = opening.checkpoint->position[2];
-        if (!spawnVehicle(actor, terrain, location, actor.rotationDegrees[2])) return {};
-    }
+    if (!placeOpeningVehicle(opening, terrain)) return {};
     if (!nextMissionVehicleActive &&
         (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return {};
     auto& car = *vehicle;

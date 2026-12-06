@@ -557,6 +557,15 @@ struct CityPlayback {
                          std::array<float, 2> input, double deltaMs, bool interact);
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                       std::array<float, 3> position, float yaw);
+    // OG-295: the opening vehicle actor's car (the mission's Vehicle LevelObject, aHummer_00) at its
+    // placed pose; drive() and activateNextMissionVehicle (vulkan.cpp) are its two callers.
+    // openingVehicleRetired: after the LC mission's payout the parked car is gone until a later
+    // mission's own staging (postLcVehicleActive).
+    bool openingVehicleRetired() const
+    {
+        return nextMissionVehicleActive && openingMissionsPaid[1] && !postLcVehicleActive;
+    }
+    bool placeOpeningVehicle(const CityOpening& opening, const CityTerrain& terrain);
     void advancePayphone(const CityOpening& opening, double deltaMs, RetailMission& mission,
                          RetailMissionHost& missionHost);
     // OG-179: a cinematic MoveTo(Player) to a non-vehicle target (placement.playerTeleport) is

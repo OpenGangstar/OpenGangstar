@@ -8809,9 +8809,10 @@
     },
     {
       "id": "OG-295",
-      "status": "BLOCKED",
+      "status": "DONE",
       "description": "cp28/cp27 chain: CheckpointDrive_bball metatype 23 needs player in vehicle (WaitCheckpoint 0x33a9f2); production way for player to take a world car + drive-in smoke step (OG-261 Q3)",
-      "note": "No faithful world-car entry on this base: placed Vehicles disabled (flags 0x244), only traffic with drivers near cp28. Needs: shared Vehicle::Load data for spawn metatypes (city_assets bindVehicle), spawn geometry with wheel/morph ranges, identity for nameless spawned cars, traffic driver Character, +312 choice (OG-272 + isDoorClear now routed). OG-295.patch (cp28 smoke assertion) not integrated; supersede via session path (OG-290/OG-286)."
+      "note": "No faithful world-car entry on this base: placed Vehicles disabled (flags 0x244), only traffic with drivers near cp28. Needs: shared Vehicle::Load data for spawn metatypes (city_assets bindVehicle), spawn geometry with wheel/morph ranges, identity for nameless spawned cars, traffic driver Character, +312 choice (OG-272 + isDoorClear now routed). OG-295.patch (cp28 smoke assertion) not integrated; supersede via session path (OG-290/OG-286).",
+      "notes": "Landed BATCH90 (user-reported: game closed after mission 2 intro). Error was unbound host: Vehicle +421 exploding (aHummer_00) [script 0 opcode 89 record 0]: activateNextMissionVehicle reset playback.vehicle and started hummerRouteScript in the scene's last frame, where drive() is skipped, so WaitStolen 0x33a2aa read +421 on an absent car (original reads the level aHummer_00 that always exists). CityPlayback::placeOpeningVehicle is now the one placement owner used by drive() and activation. cp18 smoke step: intro in real frames, E enters the Hummer via PlayerTest, pier checkpoint; pose checked against cityStagedVehiclePose. Original cp27/cp28 text already solved by OG-332. Open: Hummer damage restored on activation (unverified vs original); OG-297 last-frame skip (OG-290); rest of script 18 untested live; tests/retail_text.cpp:306 fixed temp dir og394_retail_text_ids collides across parallel worktrees."
     },
     {
       "id": "OG-296",
@@ -10119,8 +10120,14 @@
     },
     {
       "id": "OG-286c",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Switch-on 3D frame, remaining record kinds: actor mesh draws (0x2a2f5d, Source::actor) and actor skin draws (Source::actorSkin with skinBuffer, after OG-402), particle render 0x2ab179 when reachable, bullet traces BulletTraceManager::render 0x2f09c5; scene brightness (switch-off fade and mission-cover terms) has no switch-on owner; replace the offscreen CPU readback with GPU composition of the 2D layers; extract the glow flush-point order from vulkan.cpp so it is unit-tested; pre-existing switch-off validation messages (02684 render-pass incompatibility, frame-probe copy without outgoing dependency).",
+      "notes": ""
+    },
+    {
+      "id": "OG-403",
+      "status": "AVAILABLE",
+      "description": "Flaky test: tests/retail_text.cpp:306 uses a fixed temp directory og394_retail_text_ids, so parallel ctest runs across worktrees collide (seen failing once in OG-295 and OG-397 reviews). Use a unique per-process temp directory like the other tests.",
       "notes": ""
     }
   ],

@@ -5531,6 +5531,13 @@ void activateNextMissionVehicle(CityRender& city)
     city.weaponShopOpen = false;
     city.hummerTutorialVisible = false;
     if (checkpoint.vehicleCheckpoint) {
+        // OG-295: script 18's drive program starts in the intro scene's last frame (OG-297), where the
+        // frame skips drive(), and its first command, WaitStolen(aHummer_00) 0x33a2aa, reads the car's
+        // Vehicle +421. aHummer_00 is one level Vehicle that exists before and after the scene, so the
+        // CityPlayback car is placed here at its level pose (the pose drive() gives it a frame later),
+        // not left absent for that first read.
+        if (!playback.openingVehicleRetired() && !playback.placeOpeningVehicle(city.opening, city.terrain))
+            throw std::runtime_error("No walkable ground under the retail script 18 Hummer.");
         auto& script = city.hummerRouteScript.emplace(CityScriptProgram{{{89, checkpoint.vehicleEntryWait},
             {57, checkpoint.vehicleRouteDelay}, {112, checkpoint.vehicleTutorialCommand},
             {70, checkpoint.vehicleProtectionCommand},
@@ -12039,6 +12046,70 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->playback.openingMissionsPaid[1] != postLc ||
                         (postLc && (cityRender->playback.vehicle || !cityRender->weaponShopUnlocked)))
                         throw std::runtime_error("Continue restored the wrong opening mission handoff.");
+                    if (!postLc) {
+                        // OG-295: script 18 (the LC mission, mission title 1) through the live frame path: 16 ms
+                        // frames with a screen press every 320 ms to the intro scene's end, then the parked
+                        // aHummer_00 entry. The drive program starts in the scene's last frame (OG-297) with
+                        // WaitStolen(aHummer_00) 0x33a2aa, whose Vehicle +421 read needs the parked car.
+                        auto& render = *cityRender;
+                        auto& playback = render.playback;
+                        const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
+                        placeSmokePlayer(render, mission.marker.position);
+                        update(0);
+                        if (render.missionTitleIndex != 1 || !render.nextMissionFadeMs)
+                            throw std::runtime_error("Script 18 marker did not start its retail fade.");
+                        for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) update(16);
+                        if (render.activeMissionCinematic != &mission.cinematic || !render.postFightCinematic)
+                            throw std::runtime_error("Script 18 title did not start its intro cinematic.");
+                        for (int step = 0; step < 6000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        if (render.postFightCinematic || !render.hummerRouteScript || !playback.vehicle ||
+                            playback.vehicle->occupied || render.hummerRouteMarker || !playback.nextMissionVehicleActive ||
+                            render.opening.actors.at(*render.opening.vehicleActor).name != mission.targetVehicle)
+                            throw std::runtime_error("Script 18 intro did not hand off to WaitStolen with the parked Hummer.");
+                        // The scene's own aHummer_00 placement (script 18's MoveTo at the scene start) is the
+                        // car's pose at the handoff, and drive()'s first frame after it keeps that pose.
+                        const auto staged = cityStagedVehiclePose(mission.cinematic, mission.targetVehicle,
+                                                                  render.terrain, mission.cinematic.durationMs);
+                        const auto handoffPose = *playback.vehicle;
+                        if (!staged || handoffPose.position != staged->position || handoffPose.yaw != staged->yaw ||
+                            handoffPose.groundTriangle != staged->groundTriangle)
+                            throw std::runtime_error("Script 18 handoff did not park the Hummer at the scene's placement.");
+                        update(16);
+                        auto& hummer = *playback.vehicle;
+                        if (render.hummerRouteMarker || hummer.occupied || hummer.exploded)
+                            throw std::runtime_error("Script 18 WaitStolen ended before the player took the Hummer.");
+                        if (hummer.position != handoffPose.position || hummer.yaw != handoffPose.yaw ||
+                            hummer.groundTriangle != handoffPose.groundTriangle)
+                            throw std::runtime_error("Script 18 Hummer moved on the first frame after the handoff.");
+                        placeSmokePlayer(render, hummer.position);
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        // OG-174: WaitStolen sees the player in the car once PlayerTest::startDriving seats them.
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step)
+                            update(16);
+                        if (!hummer.occupied || !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
+                            !playback.nextMissionVehicleAcquired)
+                            throw std::runtime_error("Script 18 enter press did not seat the player in the Hummer.");
+                        // Wait (57), the blocking vehicle tutorial (112, dismissed by a press), the protection
+                        // condition (70), then WaitCheckpointCar (105) activates the pier checkpoint.
+                        // The tutorial's GSBlockingTutorial stays up over the running program until a press.
+                        for (int step = 0; step < 2000 && (!render.hummerRouteMarker || render.hummerTutorialVisible); ++step)
+                            update(16, step % 20 == 0);
+                        if (!render.hummerRouteMarker || !render.hummerRouteScript || render.hummerTutorialVisible ||
+                            !hummer.occupied || !mission.vehicleCheckpoint)
+                            throw std::runtime_error("Script 18 did not activate its pier drive checkpoint after the entry.");
+                        const auto ground = render.terrain.groundContact(mission.vehicleCheckpoint->position, std::nullopt, 300, 300);
+                        if (!ground) throw std::runtime_error("Script 18 pier checkpoint ground is missing.");
+                        hummer.position = mission.vehicleCheckpoint->position;
+                        hummer.position[2] = ground->height;
+                        hummer.groundTriangle = ground->triangle;
+                        update(0);
+                        if (render.hummerRouteScript || render.hummerRouteMarker ||
+                            render.pendingHummerCinematic != &mission.pierCinematic)
+                            throw std::runtime_error("Script 18 pier checkpoint did not queue the pier cinematic.");
+                        std::cout << "Verified Script 18's intro handoff, Hummer entry, and pier checkpoint.\n" << std::flush;
+                    }
                     if (postLc && !postLoco) {
                         auto& render = *cityRender;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
