@@ -306,6 +306,22 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
                                              const RetailActorDeformationPipeline* deformation,
                                              const RetailMaterialRendererRegistry& registry);
 
+// OG-286c: the drawMeshBuffer conversion the switch-off list above and the switch-on 3D frame (vulkan.cpp
+// SessionFrameRenderer, over the session driver's RetailVideoDriverMeshDraw records) share: one actor driver draw as
+// world-space CityVertex streams, u32 indices (relative to `list.vertices`) and one CitySurface, appended to `list`.
+// retailActorDrawListMesh is CColladaMeshSceneNode::render 0x2a2f5d's drawMeshBuffer (0x2a3040) of the node's current
+// resource streams under setTransform(ETS_WORLD, `world`) and setMaterial(`material`); retailActorDrawListSkin is
+// irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9's drawMeshBuffer (0x2b2772) of the skin's CMeshBufferProxy
+// (`view`, its current process streams at the call). The surface's material is selected through `registry` (the
+// driver's getMaterialRenderer) and must have the city Vulkan path. The registration row appended with each surface
+// carries the defaults (solid list, flags 0): the switch-on frame submits in the driver's call order and reads none.
+void retailActorDrawListMesh(RetailActorDrawList &list, const RetailMaterialRendererRegistry &registry,
+                             const RetailActorSceneNode &node, std::size_t buffer, const RetailSceneMatrix &world,
+                             const RetailActorMaterial &material);
+void retailActorDrawListSkin(RetailActorDrawList &list, const RetailMaterialRendererRegistry &registry,
+                             const RetailActorSceneNode &node, std::size_t buffer, const RetailDeformationView &view,
+                             const RetailSceneMatrix &world, const RetailActorMaterial &material);
+
 // OG-231: the same list with the scene manager's active camera for collada::CParticleSystemSceneNode
 // (render 0x2ab179 copies the camera's view matrix (+0x84 of vt+0x150's result) to the
 // PRenderDataBillboardModel, or the identity matrix when there is no active camera: nullopt).

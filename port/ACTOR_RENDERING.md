@@ -105,6 +105,10 @@ Vehicle exteriors cull back faces (`citySurfaceCullBackfaces`).
 
 ## The native path
 
+OG-286c: the drawMeshBuffer conversion is shared with the switch-on 3D frame. `retailActorDrawListMesh` and
+`retailActorDrawListSkin` run the same `Builder::ordinary` / `Builder::skinned` the switch-off list's driver runs, over
+the session driver's actor records (SCENE_MANAGER.md "OG-286c"). The switch-off list itself is unchanged.
+
 `retailActorSceneDrawList(scene, deformation, registry)` follows this contract:
 
 * **Collection phase.** It builds the `collectAllNodes` list over the scene's nodes: preorder,

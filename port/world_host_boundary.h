@@ -663,6 +663,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::vector<RetailBulletTraceDraw> takeBulletTraceDraws();
     const std::vector<RetailBulletTraceDraw> &bulletTraceDraws() const { return draws; }
     const RetailVideoDriverState &driver() const { return o.driver; }
+    // OG-286c review: for the retail-session smoke's actor probe frame only (vulkan.cpp), never set by gameplay. While
+    // set, an actor node's registration answers its isCulled (CSceneManager::isCulled) with false, so that one drawAll
+    // renders the actor nodes the smoke's camera culls and the switch-on 3D frame's actor consumer runs over them.
+    void setActorCullingProbe(bool on) { actorCullingProbe = on; }
     // The step-4 sun node the city search found (NULL before the first sunPosition).
     const CityNode *sunNode() const { return sun; }
 
@@ -711,6 +715,7 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::optional<RetailSceneMatrix> cameraStored; // the camera's +0x24 (cameraAbsolute)
     std::optional<CameraProjection> projection;      // OG-382: the camera's +0x16c / +0x284 (cameraProjection)
     std::vector<RetailBulletTraceDraw> draws;
+    bool actorCullingProbe = false; // OG-286c review: setActorCullingProbe
     std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
     std::unique_ptr<BulletHost> bulletHost;
     std::unique_ptr<BulletSceneNode> bulletNode;

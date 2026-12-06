@@ -2519,6 +2519,7 @@ void retail(const std::filesystem::path &directory) {
                     host.nodeClass(*list.front()) == RetailWorldVisibilityHost::NodeClass::actor,
                 "OG-387: the renderable list's entries classify as updateVisibility pushes them");
         (void)session->boundary().takeMeshDraws();
+        (void)session->boundary().takeDriverCalls(); // OG-286c: this drawAll's call order alone (below)
         // OG-402 review: the pthug skin's scene composition holders before the drawAll that renders it (renderable entry
         // 5's actor node); the session's actor driver keeps no reference past the render.
         const auto *pthugEntryNode = list.size() > pthugSkinEntry && list[pthugSkinEntry]
@@ -2529,6 +2530,7 @@ void retail(const std::filesystem::path &directory) {
         const auto walkStop =
             rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
         const auto drawn = session->boundary().takeMeshDraws();
+        const auto drawnCalls = session->boundary().takeDriverCalls();
         const auto &registered = session->boundary().registrations();
         std::cout << "OG-387 drawAll over it: " << registered.size() << " registrations, stop: "
                   << (walkStop.empty() ? std::string("none") : walkStop) << '\n';
@@ -2599,6 +2601,108 @@ void retail(const std::filesystem::path &directory) {
         }
         bool skinValid = true;
         const auto pthugSkin = actorSkinDraws(drawn, skinValid).second;
+        // OG-286c: the switch-on 3D frame's actor consumer over these records (vulkan.cpp SessionFrameRenderer): the
+        // driver's call order names every mesh record of the drawAll once, in record order (the skin rows included),
+        // and each actor record converts through the switch-off list's one conversion (retailActorDrawListMesh /
+        // retailActorDrawListSkin) into the CityVertex block, u32 indices and CitySurface the frame draws. The digest
+        // covers the converted streams and surfaces in call order.
+        {
+            std::uint32_t nextMesh = 0;
+            bool callsMatch = true;
+            for (const auto &call : drawnCalls)
+                if (call.kind == RetailVideoDriverCall::Kind::meshDraw)
+                    callsMatch = callsMatch && call.index == nextMesh++;
+            callsMatch = callsMatch && nextMesh == drawn.size();
+            const auto *renderers = session->boundary().sceneManager().materialRenderers();
+            require(renderers, "OG-286c: the session's scene manager answers the driver's material renderers");
+            RetailActorDrawList converted;
+            std::uint64_t digest = 0xcbf29ce484222325ull;
+            const auto hash = [&](const void *data, std::size_t size) {
+                const auto *bytes = static_cast<const unsigned char *>(data);
+                for (std::size_t i = 0; i < size; ++i)
+                    digest = (digest ^ bytes[i]) * 0x100000001b3ull;
+            };
+            std::size_t actorConverted = 0, skinConverted = 0;
+            bool convertedValid = true;
+            for (const auto &call : drawnCalls) {
+                if (call.kind != RetailVideoDriverCall::Kind::meshDraw)
+                    continue;
+                const auto &d = drawn.at(call.index);
+                if (d.source == RetailVideoDriverMeshDraw::Source::cityMesh)
+                    continue;
+                const bool skin = d.source == RetailVideoDriverMeshDraw::Source::actorSkin;
+                const auto firstVertex = converted.vertices.size();
+                const auto stop = rejection([&] {
+                    if (skin)
+                        retailActorDrawListSkin(converted, *renderers, *d.actor, d.buffer, *d.skinBuffer, d.world,
+                                                *d.actorMaterial);
+                    else
+                        retailActorDrawListMesh(converted, *renderers, *d.actor, d.buffer, d.world, *d.actorMaterial);
+                });
+                if (!stop.empty() || converted.surfaces.size() != actorConverted + 1) {
+                    std::cout << "OG-286c: actor record " << call.index << " stops: " << stop << '\n';
+                    convertedValid = false;
+                    break;
+                }
+                ++actorConverted;
+                skinConverted += skin;
+                const auto &surface = converted.surfaces.back();
+                // Ordinary: every resource vertex under +0x24; skin: the proxy's [first, end) process range.
+                const auto expectedVertices = skin ? d.skinBuffer->endVertex() - d.skinBuffer->firstVertex()
+                                                   : d.actor->mesh()->geometry().positions.size();
+                convertedValid = convertedValid && converted.vertices.size() - firstVertex == expectedVertices &&
+                                 static_cast<std::uint32_t>(surface.materialMode) == d.actorMaterial->type() &&
+                                 surface.firstIndex + surface.indexCount == converted.indices.size();
+                for (std::uint32_t i = surface.firstIndex; i < converted.indices.size(); ++i)
+                    convertedValid = convertedValid && converted.indices[i] >= firstVertex &&
+                                     converted.indices[i] < converted.vertices.size();
+                // An ordinary node's first vertex is its resource's first position under setTransform(+0x24).
+                if (!skin && expectedVertices) {
+                    const auto &p = d.actor->mesh()->loadedSourceStreams()
+                                        ? d.actor->mesh()->loadedSourceStreams()->positions.front()
+                                        : d.actor->mesh()->geometry().positions.front();
+                    const auto &m = d.world;
+                    const std::array<float, 3> expected{m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+                                                        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+                                                        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]};
+                    convertedValid = convertedValid && converted.vertices[firstVertex].position == expected;
+                }
+                // A software-skinned buffer (WORLD = identity) is the proxy's current stream as is.
+                if (skin && expectedVertices && d.world == retailSceneIdentity)
+                    convertedValid = convertedValid &&
+                                     converted.vertices[firstVertex].position ==
+                                         d.skinBuffer->streams().currentPositions[d.skinBuffer->firstVertex()];
+                const std::uint8_t kind = skin ? 5 : 4;
+                hash(&kind, 1);
+                hash(surface.texture.data(), surface.texture.size());
+                const auto mode = static_cast<std::uint32_t>(surface.materialMode);
+                hash(&mode, sizeof mode);
+                hash(&surface.firstIndex, sizeof surface.firstIndex);
+                hash(&surface.indexCount, sizeof surface.indexCount);
+                hash(surface.tintAndCutoff.data(), sizeof surface.tintAndCutoff);
+                for (auto i = firstVertex; i < converted.vertices.size(); ++i) {
+                    const auto &v = converted.vertices[i];
+                    hash(v.position.data(), sizeof v.position);
+                    hash(v.normal.data(), sizeof v.normal);
+                    hash(v.uv.data(), sizeof v.uv);
+                    hash(v.color.data(), sizeof v.color);
+                }
+                hash(converted.indices.data() + surface.firstIndex, std::size_t(surface.indexCount) * 4);
+            }
+            constexpr std::uint64_t expectedConsumerDigest = 0x107fdbb4c450e480ull;
+            std::cout << "OG-286c: the switch-on consumer converts " << actorConverted << " actor records (" << skinConverted
+                      << " skin) into " << converted.vertices.size() << " vertices, " << converted.indices.size()
+                      << " indices, call order " << (callsMatch ? "matches" : "differs") << ", digest 0x" << std::hex
+                      << digest << std::dec << '\n';
+            require(callsMatch && convertedValid && actorConverted > 0 && skinConverted > 0 &&
+                        actorConverted == static_cast<std::size_t>(std::count_if(
+                                              drawn.begin(), drawn.end(), [](const RetailVideoDriverMeshDraw &d) {
+                                                  return d.source != RetailVideoDriverMeshDraw::Source::cityMesh;
+                                              })) &&
+                        digest == expectedConsumerDigest,
+                    "OG-286c: the switch-on 3D frame's actor consumer places every mesh record (the skin rows included) "
+                    "in call order and converts each actor record through the shared actor conversion");
+        }
         std::cout << "OG-390: " << actorRegistrations << " actor registrations, " << glowRegistrations
                   << " sun glow registration(s); OG-402: " << actorDraws.size() << " actor draws (" << skinDraws
                   << " skin), drawAll order " << (drawsMatch ? "matches" : "differs") << '\n';

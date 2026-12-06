@@ -1725,6 +1725,56 @@ void loadCityMaterialTexture(CityMaterialPipelines& city, FileSystemBase& assets
     texture.enabled = enabled;
 }
 
+// A texture-matrix binding's descriptor set from the city texture pool: its two textures (both loaded) and its
+// matrix region at `binding.offset` of `matrices`. OG-286c: prepareCityMaterialTextures writes the reserved ones; the
+// switch-on frame writes an actor material's at its first draw (SessionFrameRenderer::actorBinding).
+void writeCityMaterialBinding(CityMaterialPipelines& city, const CityTextureBinding& key,
+                              CityMaterialPipelines::Binding& binding, VkBuffer matrices)
+{
+    auto& vk = city.context;
+    VkDescriptorSetAllocateInfo descriptor{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    descriptor.descriptorPool = city.texturePool;
+    descriptor.descriptorSetCount = 1;
+    descriptor.pSetLayouts = &city.textureLayout;
+    check(VK_CALL(vkAllocateDescriptorSets)(vk.device, &descriptor, &binding.descriptor), "vkAllocateDescriptorSets (material)");
+    const auto& first = std::get<0>(key);
+    const auto& second = std::get<1>(key);
+    const VkDescriptorImageInfo images[]{
+        {city.districtTextures.count(first) ? city.districtSampler : city.sampler, city.textures.at(first).view,
+         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {city.districtTextures.count(second) ? city.districtSampler : city.sampler, city.textures.at(second.empty() ? first : second).view,
+         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    const VkDescriptorBufferInfo matrix{matrices, binding.offset, sizeof(CityUvConstants)};
+    VkWriteDescriptorSet writes[3]{};
+    for (uint32_t i = 0; i < 3; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = binding.descriptor;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        if (i == 2) writes[i].pBufferInfo = &matrix;
+        else writes[i].pImageInfo = &images[i];
+    }
+    VK_CALL(vkUpdateDescriptorSets)(vk.device, std::size(writes), writes, 0, nullptr);
+}
+
+// A city texture descriptor pool of `count` textureLayout sets (two combined image samplers and one uniform buffer
+// each). OG-286c review: also the switch-on frame's next pool when its driver-time sets fill one
+// (SessionFrameRenderer::reserveDriverSet).
+VkDescriptorPool createCityTexturePool(Vulkan& vk, uint32_t count)
+{
+    const VkDescriptorPoolSize sizes[]{
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}};
+    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool.maxSets = count;
+    pool.poolSizeCount = std::size(sizes);
+    pool.pPoolSizes = sizes;
+    VkDescriptorPool handle = VK_NULL_HANDLE;
+    check(VK_CALL(vkCreateDescriptorPool)(vk.device, &pool, nullptr, &handle), "vkCreateDescriptorPool");
+    return handle;
+}
+
 // OG-286b: the descriptor layout, the texture-matrix buffer (one region per reserved binding), the descriptor pool
 // (the reserved textures and bindings plus `extraSets`), the samplers, every reserved texture and every binding.
 void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& assets, uint32_t extraSets)
@@ -1763,15 +1813,8 @@ void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& as
         offset += stride;
     }
     VK_CALL(vkUnmapMemory)(vk.device, city.uvMemory);
-    const auto count = static_cast<uint32_t>(city.textures.size() + city.materialBindings.size() + extraSets);
-    const VkDescriptorPoolSize sizes[]{
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}};
-    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool.maxSets = count;
-    pool.poolSizeCount = std::size(sizes);
-    pool.pPoolSizes = sizes;
-    check(VK_CALL(vkCreateDescriptorPool)(vk.device, &pool, nullptr, &city.texturePool), "vkCreateDescriptorPool");
+    city.texturePool = createCityTexturePool(vk, static_cast<uint32_t>(city.textures.size() +
+                                                                        city.materialBindings.size() + extraSets));
 
     VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -1786,32 +1829,7 @@ void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& as
     check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.districtSampler),
           "vkCreateSampler (district)");
     for (auto& [path, texture] : city.textures) loadCityMaterialTexture(city, assets, path, texture);
-    for (auto& [key, binding] : city.materialBindings) {
-        VkDescriptorSetAllocateInfo descriptor{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        descriptor.descriptorPool = city.texturePool;
-        descriptor.descriptorSetCount = 1;
-        descriptor.pSetLayouts = &city.textureLayout;
-        check(VK_CALL(vkAllocateDescriptorSets)(vk.device, &descriptor, &binding.descriptor), "vkAllocateDescriptorSets (material)");
-        const auto& first = std::get<0>(key);
-        const auto& second = std::get<1>(key);
-        const VkDescriptorImageInfo images[]{
-            {city.districtTextures.count(first) ? city.districtSampler : city.sampler, city.textures.at(first).view,
-             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {city.districtTextures.count(second) ? city.districtSampler : city.sampler, city.textures.at(second.empty() ? first : second).view,
-             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-        const VkDescriptorBufferInfo matrix{city.uvBuffer, binding.offset, sizeof(CityUvConstants)};
-        VkWriteDescriptorSet writes[3]{};
-        for (uint32_t i = 0; i < 3; ++i) {
-            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[i].dstSet = binding.descriptor;
-            writes[i].dstBinding = i;
-            writes[i].descriptorCount = 1;
-            writes[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            if (i == 2) writes[i].pBufferInfo = &matrix;
-            else writes[i].pImageInfo = &images[i];
-        }
-        VK_CALL(vkUpdateDescriptorSets)(vk.device, std::size(writes), writes, 0, nullptr);
-    }
+    for (auto& [key, binding] : city.materialBindings) writeCityMaterialBinding(city, key, binding, city.uvBuffer);
 }
 
 void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDrawData& draw,
@@ -7613,7 +7631,11 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 // result is the frame the later _Draw layers (StateMachine::draw, the HUD, ScriptManager::draw, MenuManager::draw)
 // paint on. The compiled batch vertices and the billboard mesh ranges come from CityStaticBatches' session-fed
 // constructor over the session's step-4 objects (one CityDrawData built once per session).
-// Records it does not consume yet throw a std::logic_error naming the original function and the next owner.
+// OG-286c: it consumes every record kind: the actor mesh / skin draws through the switch-off actor list's conversion
+// (retailActorDrawListMesh / retailActorDrawListSkin) and the bullet traces as batched S3DVertex draws. A record it
+// cannot place faithfully throws a std::logic_error naming the original function. Its brightness is 1: the original's
+// fade and mission cover are 2D rectangles ScriptManager::draw 0x33fe71 paints over the scene later in _Draw (drawFade
+// 0x33d2f5, Mission::draw 0x33620d; retail_script_manager_draw.h), not a 3D term (SCENE_MANAGER.md "OG-286c").
 void sessionFrameDigest(uint64_t& h, const void* data, size_t size)
 {
     const auto* bytes = static_cast<const unsigned char*>(data);
@@ -7646,7 +7668,9 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     struct Result {
         bool drawn = false;
         uint64_t digest = 0;
-        size_t batchDraws = 0, meshDraws = 0, vertexDraws = 0;
+        // OG-286c: the mesh records split by source (a skin's drawMeshBuffer is a mesh record too, OG-402).
+        size_t batchDraws = 0, cityMeshDraws = 0, actorMeshDraws = 0, actorSkinDraws = 0, vertexDraws = 0,
+               bulletTraceDraws = 0;
     };
     // Takes this frame's records and, when it has any, renders them into `frame` (the screen, its size).
     Result render(Image& frame);
@@ -7660,6 +7684,9 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
         CityFragmentConstants fragment{};
         bool dynamicVertices = false; // vertices from `dynamic` (else `geometry`)
         bool wideIndices = false;     // u32 indices from `geometry` (else u16 from `dynamic`)
+        // OG-286c: an actor draw: its vertices are this frame's actor CityVertex block (after the S3DVertex ones in
+        // `dynamic`, vertexOffset relative to it) and its u32 indices the actor index block (after the u16 ones).
+        bool actor = false;
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t vertexOffset = 0;
         float zNear = 0, zFar = 1;
@@ -7668,6 +7695,8 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     void buffer(VkBuffer& handle, VkDeviceMemory& memory, VkDeviceSize size, VkBufferUsageFlags usage);
     std::string streamTextureName(uint32_t identity) const;
     const CityTexture& texture(const std::string& name);
+    void actorBinding(const CitySurface& surface);
+    void reserveDriverSet();
 
     FileSystemBase& assets;
     RetailWorldSession& session;
@@ -7686,6 +7715,15 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     VkBuffer dynamic = VK_NULL_HANDLE; // this frame's S3DVertex vertices, then u16 indices
     VkDeviceMemory dynamicMemory = VK_NULL_HANDLE;
     VkDeviceSize dynamicCapacity = 0;
+    // OG-286c: the texture-matrix regions of the actor material bindings made at their first draw (one buffer each).
+    std::vector<std::pair<VkBuffer, VkDeviceMemory>> actorMatrices;
+    // OG-286c review: the texture pool's sets a driver record makes at its first use (texture, actorBinding) are
+    // counted, so that a pool is never asked for more sets than it was made with (Vulkan 1.0: undefined behaviour,
+    // not a reliable VK_ERROR_OUT_OF_POOL_MEMORY). A full pool is kept here (its sets stay bound to the textures and
+    // bindings made from it) and a new one of driverTextureSets sets becomes `texturePool`.
+    static constexpr uint32_t driverTextureSets = 256;
+    uint32_t driverSetsLeft = 0;
+    std::vector<VkDescriptorPool> fullTexturePools;
     // GL state the driver calls leave between frames: glDepthRangef (the OpenGL ES 1.1 initial 0, 1) and the
     // ETS_VIEW / ETS_PROJECTION matrices (unset until the camera's first render).
     float zNear = 0, zFar = 1;
@@ -7721,9 +7759,12 @@ SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& file
             if (!second.empty()) districtTextures.insert(second);
         reserveCityMaterial(*this, surface);
     }
-    // Room for the textures only a driver record names (the sky box's and the sun glow's, ensured at first use).
-    constexpr uint32_t driverTextureSets = 16;
+    // Room for the textures only a driver record names (the sky box's and the sun glow's, ensured at first use; OG-286c:
+    // the actor materials' textures and texture-matrix bindings and the bullet trace's NULL texture). The actor
+    // materials a session draws are open-ended (every actor scene it loads), so reserveDriverSet adds a pool of
+    // driverTextureSets sets each time one fills.
     prepareCityMaterialTextures(*this, assets, driverTextureSets);
+    driverSetsLeft = driverTextureSets;
 
     // The offscreen color target, read back into the frame after the pass.
     constexpr auto format = VK_FORMAT_B8G8R8A8_UNORM;
@@ -7771,6 +7812,12 @@ SessionFrameRenderer::~SessionFrameRenderer()
         if (handle) VK_CALL(vkDestroyBuffer)(vk.device, handle, nullptr);
         if (memory) VK_CALL(vkFreeMemory)(vk.device, memory, nullptr);
     }
+    for (auto [handle, memory] : actorMatrices) {
+        VK_CALL(vkDestroyBuffer)(vk.device, handle, nullptr);
+        VK_CALL(vkFreeMemory)(vk.device, memory, nullptr);
+    }
+    // The current texturePool is CityMaterialPipelines'.
+    for (auto pool : fullTexturePools) VK_CALL(vkDestroyDescriptorPool)(vk.device, pool, nullptr);
     // The framebuffer and the color view (CityMaterialPipelines') go after this image; nothing uses them in between.
     for (auto frame : frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
     for (auto view : colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
@@ -7824,6 +7871,7 @@ const CityTexture& SessionFrameRenderer::texture(const std::string& name)
     auto [found, added] = textures.try_emplace(name);
     if (added) {
         try {
+            reserveDriverSet();
             loadCityMaterialTexture(*this, assets, name, found->second);
         } catch (...) {
             textures.erase(found);
@@ -7831,6 +7879,46 @@ const CityTexture& SessionFrameRenderer::texture(const std::string& name)
         }
     }
     return found->second;
+}
+
+// OG-286c: an actor surface's textures and, when it has a second texture or texture matrices, its texture-matrix
+// binding (cityMaterialDescriptor's lookup), made at its first draw: the actor materials are the scenes' live
+// RetailActorMaterial words (GS3DStuff::SetMaterialType and the controllers change them), so they cannot be reserved
+// when the frame is built as the session-fed city surfaces are.
+void SessionFrameRenderer::actorBinding(const CitySurface& surface)
+{
+    auto& vk = context;
+    const auto key = cityTextureBinding(surface);
+    texture(surface.texture);
+    if (!std::get<1>(key).empty()) texture(std::get<1>(key));
+    if ((std::get<1>(key).empty() && std::get<2>(key) == cityIdentityTextureTransform &&
+         std::get<3>(key) == cityIdentityTextureTransform) || materialBindings.count(key))
+        return;
+    VkBuffer matrices = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    buffer(matrices, memory, sizeof(CityUvConstants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    actorMatrices.push_back({matrices, memory});
+    const auto data = cityUvConstants(std::get<2>(key), std::get<3>(key));
+    void* mapped = nullptr;
+    check(VK_CALL(vkMapMemory)(vk.device, memory, 0, sizeof data, 0, &mapped), "vkMapMemory (actor texture matrices)");
+    std::memcpy(mapped, &data, sizeof data);
+    VK_CALL(vkUnmapMemory)(vk.device, memory);
+    CityMaterialPipelines::Binding binding;
+    reserveDriverSet();
+    writeCityMaterialBinding(*this, key, binding, matrices);
+    materialBindings.emplace(key, binding);
+}
+
+// OG-286c review: one set of a driver-time allocation from `texturePool` (see driverSetsLeft).
+void SessionFrameRenderer::reserveDriverSet()
+{
+    if (!driverSetsLeft) {
+        const auto next = createCityTexturePool(context, driverTextureSets);
+        fullTexturePools.push_back(texturePool);
+        texturePool = next;
+        driverSetsLeft = driverTextureSets;
+    }
+    --driverSetsLeft;
 }
 
 SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
@@ -7845,8 +7933,13 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     const auto bulletDraws = boundary.takeBulletTraceDraws();
     Result result;
     result.batchDraws = batchDraws.size();
-    result.meshDraws = meshDraws.size();
+    for (const auto& record : meshDraws) {
+        using Source = RetailVideoDriverMeshDraw::Source;
+        ++(record.source == Source::cityMesh ? result.cityMeshDraws
+           : record.source == Source::actorMesh ? result.actorMeshDraws : result.actorSkinDraws);
+    }
     result.vertexDraws = vertexDraws.size();
+    result.bulletTraceDraws = bulletDraws.size();
     if (calls.empty() && batchDraws.empty() && vertexDraws.empty() && meshDraws.empty() && bulletDraws.empty())
         return result;
     if (frame.width != extent.width || frame.height != extent.height)
@@ -7872,7 +7965,15 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     std::vector<uint16_t> dynamicIndices;
     std::map<uint32_t, RetailSceneMatrix> posed;  // billboard mesh node -> its world this frame
     std::vector<std::pair<uint32_t, uint32_t>> posedRanges;
-    std::optional<size_t> pendingGlow; // a batched sun glow draw not yet submitted by a flush
+    // OG-286c: the batched drawVertexPrimitiveList draws (the sun glow's, the bullet traces') not yet submitted by a
+    // flush, in call order. CCommonGLDriver::setCurrentMaterial 0x2c7ff1 flushes when SMaterial::matches fails, and
+    // matching draws share one batch, so either way they reach the screen in call order under the camera and depth
+    // range of their flush (setTransform's VIEW / PROJECTION cases and setDepthRange flush first).
+    std::vector<std::pair<RetailVideoDriverCall::Kind, size_t>> pendingBatch;
+    // OG-286c: this frame's actor draws (retailActorDrawListMesh / retailActorDrawListSkin, the switch-off list's one
+    // conversion): world-space CityVertex streams and u32 indices relative to them.
+    RetailActorDrawList actorDraws;
+    const auto* actorRenderers = boundary.sceneManager().materialRenderers();
     uint64_t digest = 0xcbf29ce484222325ull;
     const auto camera = [&]() -> size_t {
         if (!view || !projection)
@@ -7957,10 +8058,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
             throw std::logic_error("setMaterial (vt+0x44) with a texture the session's driver does not hold.");
         return entry->name;
     };
-    const auto flushPendingGlow = [&] {
-        if (!pendingGlow) return;
-        const auto& record = vertexDraws[*pendingGlow];
-        pendingGlow.reset();
+    const auto submitGlow = [&](const RetailVideoDriverVertexDraw& record) {
         // CBillboardSceneNode::render 0x252759's SMaterial (+0x16c): step 8's setMaterialType(13) trans_add.
         if (record.material.type != static_cast<uint32_t>(CityMaterialMode::additive))
             throw std::logic_error("CBillboardSceneNode::render 0x252759: a sun glow SMaterial of type " +
@@ -7973,6 +8071,50 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
         place(vertexCommand(record, surface, sunGlowPipeline, false), 3);
     };
+    // OG-286c: BulletTraceManager::render 0x2f09c5's drawVertexPrimitiveList(vertices, vertexCount, indices,
+    // primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT) under setMaterial(BulletTraceManager() 0x2f0f89's SMaterial)
+    // and setTransform(ETS_WORLD, identity) (RetailBulletTraceDraw).
+    const auto submitBulletTrace = [&](const RetailBulletTraceDraw& record) {
+        // The ctor's SMaterial: setMaterialType(13) trans_add with flags 2, 256, 512 and 1024 off over the SMaterial
+        // ctor's 0x387: depth test on (128), depth mask off (256), culling off (512), the state the type-13 material
+        // pipeline has (transparent: no depth write, LEQUAL, no culling, the trans_add glBlendFunc). OG-286c review:
+        // the whole word is that ctor's 0x85 (flag 2 off keeps the color-material bit 4), as the throw below says.
+        const auto flags = record.material.state.flags;
+        if (record.material.type != static_cast<uint32_t>(CityMaterialMode::additive) || flags != 0x85u)
+            throw std::logic_error("BulletTraceManager::render 0x2f09c5: a trace SMaterial of type " +
+                                   std::to_string(record.material.type) + ", flags " + std::to_string(flags) +
+                                   " (the switch-on frame has the type-13 depth-tested, unwritten, unculled pipeline "
+                                   "only).");
+        if (record.world != retailSceneIdentity)
+            throw std::logic_error("BulletTraceManager::render 0x2f09c5: a trace draw whose world transform is not its "
+                                   "setTransform(ETS_WORLD, identity).");
+        if (record.vertexCount > record.vertices.size() || size_t(record.primitiveCount) * 3 > record.indices.size())
+            throw std::logic_error("BulletTraceManager::render 0x2f09c5: a draw past the manager's 24 vertices / "
+                                   "indices.");
+        RetailVideoDriverVertexDraw draw;
+        draw.material = record.material;
+        draw.primitiveCount = record.primitiveCount;
+        for (uint32_t i = 0; i < record.vertexCount; ++i) {
+            const auto& source = record.vertices[i];
+            draw.vertices.push_back({source.position, source.normal, source.color, {source.u, source.v}});
+        }
+        draw.indices.assign(record.indices.begin(), record.indices.begin() + size_t(record.primitiveCount) * 3);
+        CitySurface surface{};
+        surface.texture = textureNameOf(record.material.textures[0]);
+        surface.materialMode = CityMaterialMode::additive;
+        surface.material = record.material.state;
+        surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
+        place(vertexCommand(draw, surface, pipelineFor(CityMaterialMode::additive), false), 6);
+    };
+    // CCommonGLDriver::flush 0x2c5fa1: the batched draws, in call order.
+    const auto flushPendingBatch = [&] {
+        const auto batch = std::move(pendingBatch);
+        pendingBatch.clear();
+        for (const auto& [kind, index] : batch) {
+            if (kind == RetailVideoDriverCall::Kind::vertexDraw) submitGlow(vertexDraws[index]);
+            else submitBulletTrace(bulletDraws[index]);
+        }
+    };
     for (const auto& call : calls) {
         using Kind = RetailVideoDriverCall::Kind;
         switch (call.kind) {
@@ -7980,23 +8122,23 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         // cases call flush (vt+0x1d8) before storing the matrix (ETS_WORLD's, 0x2c773e, does not): a batched glow is
         // submitted under the camera it was drawn with.
         case Kind::projection:
-            flushPendingGlow();
+            flushPendingBatch();
             projection = call.matrix;
             break;
         case Kind::view:
-            flushPendingGlow();
+            flushPendingBatch();
             view = call.matrix;
             break;
         case Kind::depthRange:
             // CCommonGLDriver::setDepthRange 0x2c50d9: the flush (a batched draw is submitted first), then the range.
-            flushPendingGlow();
+            flushPendingBatch();
             zNear = call.zNear;
             zFar = call.zFar;
             break;
         case Kind::batchDraw: {
             expect(call.kind, call.index, batchDraws.size(), "batch draws");
             // IBatchSceneNode::render 0x2b7975's setOption(0x80, false) flushed before its renderBatch draws.
-            flushPendingGlow();
+            flushPendingBatch();
             const auto& record = batchDraws[call.index];
             const auto& node = boundary.batchGridNode();
             if (!node || node->absolute != retailSceneIdentity)
@@ -8027,15 +8169,72 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         case Kind::meshDraw: {
             expect(call.kind, call.index, meshDraws.size(), "mesh draws");
             const auto& record = meshDraws[call.index];
-            if (record.source != RetailVideoDriverMeshDraw::Source::cityMesh)
-                throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d on an actor scene's mesh node: its "
-                                       "drawMeshBuffer (the actor's deformed vertex streams, CMaterial::get's "
-                                       "RetailActorMaterial) has no consumer on the switch-on 3D frame yet; its owner is "
-                                       "the actor mesh consumer (OG-286c, after OG-402's actor render paths).");
-            if (pendingGlow)
-                throw std::logic_error("CBillboardSceneNode::render 0x252759: a batched sun glow draw followed by a "
-                                       "direct drawMeshBuffer before any CCommonGLDriver::flush 0x2c5fa1; its "
-                                       "submission point (CCommonGLDriver +0x4e0, not ported) is not determined.");
+            // OG-286c: CCommonGLDriver::drawMeshBuffer 0x2c58f1 (+0x544, the compile recorder, is NULL outside
+            // compileBatch): getBufferLink (vt+0x1fc, CNullDriver 0x2bf9b9) answers NULL, because
+            // isHardwareBufferRecommend 0x2bf8e1 reads the buffer's mapping hints (vt+0x6c / vt+0x70) and a
+            // CColladaMeshBuffer's are the ctor's EHM_NEVER (0x2a1b69 stores 0 at +0x108 / +0x10c, 0x2a1c44..0x2a1c4e;
+            // CMeshBufferProxy 0x2a20c1 / 0x2a20d1 forward to its source; the game never calls setHardwareMappingHint).
+            // So it draws through drawVertexPrimitiveList vt+0xa8 (0x2c90f5) with the buffer's arrays: with option 0x80
+            // set, a batchable draw appends to the batch after the pending ones (setCurrentMaterial 0x2c7ff1 flushes
+            // first when the material differs) and any other draw flushes first (0x2c9280, option 0x100 is clear:
+            // the CNullDriver ctor's 0x12 and the world load's 0x80 only) and then draws (0x2c8c49). Either way the
+            // pending draws reach the screen before this one, under their own camera and depth range.
+            flushPendingBatch();
+            if (record.source != RetailVideoDriverMeshDraw::Source::cityMesh) {
+                // OG-286c: an actor node's drawMeshBuffer: CColladaMeshSceneNode::render 0x2a2f5d (actorMesh: the
+                // resource's current streams under +0x24) or CSkinnedMeshSceneNode::render 0x2b26c9 (actorSkin: the
+                // CMeshBufferProxy's process streams at the call, under the identity unless skinning is disabled with
+                // no process buffers), converted by the switch-off list's one conversion and drawn with the node's
+                // CMaterial through the same material pipelines and descriptors as CityRender's actor surfaces.
+                const bool skin = record.source == RetailVideoDriverMeshDraw::Source::actorSkin;
+                if (!record.actor || !record.actorMaterial || !record.mesh || (skin && !record.skinBuffer))
+                    throw std::logic_error(std::string(skin ? "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9"
+                                                            : "CColladaMeshSceneNode::render 0x2a2f5d") +
+                                           ": an actor mesh record without its node, CMaterial, mesh or proxy buffer.");
+                if (!actorRenderers)
+                    throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d: the session's scene manager has no "
+                                           "video driver material renderers (getMaterialRenderer vt+0x154).");
+                const auto firstVertex = actorDraws.vertices.size();
+                if (skin)
+                    retailActorDrawListSkin(actorDraws, *actorRenderers, *record.actor, record.buffer,
+                                            *record.skinBuffer, record.world, *record.actorMaterial);
+                else
+                    retailActorDrawListMesh(actorDraws, *actorRenderers, *record.actor, record.buffer, record.world,
+                                            *record.actorMaterial);
+                const auto& surface = actorDraws.surfaces.back();
+                Command command;
+                command.pipeline = pipelineFor(surface.materialMode);
+                actorBinding(surface);
+                command.fragment = cityFragment(surface, 1.f);
+                command.descriptor = cityMaterialDescriptor(*this, surface, command.fragment);
+                command.dynamicVertices = true;
+                command.wideIndices = true;
+                command.actor = true;
+                command.firstIndex = surface.firstIndex;
+                command.indexCount = surface.indexCount;
+                // OG-286c review: the material type whose pipeline the command binds (a handle is not reproducible).
+                uint32_t pipelineMode = 0;
+                while (pipelineMode < materialPipelines.size() &&
+                       materialPipelines[pipelineMode][0] != command.pipeline)
+                    ++pipelineMode;
+                sessionFrameDigest(digest, &pipelineMode, sizeof pipelineMode);
+                const uint64_t buffer = record.buffer;
+                sessionFrameDigest(digest, &buffer, sizeof buffer);
+                sessionFrameDigest(digest, record.world.data(), sizeof record.world);
+                for (auto i = firstVertex; i < actorDraws.vertices.size(); ++i) {
+                    const auto& v = actorDraws.vertices[i];
+                    for (const auto* field : {v.position.data(), v.normal.data()})
+                        sessionFrameDigest(digest, field, 3 * sizeof(float));
+                    sessionFrameDigest(digest, v.reflectionNormal.data(), sizeof v.reflectionNormal);
+                    sessionFrameDigest(digest, v.uv.data(), sizeof v.uv);
+                    sessionFrameDigest(digest, v.auxiliaryUv.data(), sizeof v.auxiliaryUv);
+                    sessionFrameDigest(digest, v.color.data(), sizeof v.color);
+                }
+                sessionFrameDigest(digest, actorDraws.indices.data() + surface.firstIndex,
+                                   size_t(surface.indexCount) * sizeof(uint32_t));
+                if (command.indexCount) place(command, skin ? 5 : 4);
+                break;
+            }
             const auto range = batches->billboardMesh(record.node);
             if (!range || !record.material)
                 throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d on city mesh node " +
@@ -8081,7 +8280,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
             if (record.source == RetailVideoDriverVertexDraw::Source::skyBox) {
                 // The sky box's drawVertexPrimitiveList is batched (option 0x80) and flushed by its own render
                 // (0x2f96c6): a pending glow goes first, then the sky.
-                flushPendingGlow();
+                flushPendingBatch();
                 if (record.material.type != retailSkyBoxMaterialType)
                     throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591: a sky box SMaterial of type " +
                                            std::to_string(record.material.type) + " (the sky pipeline is type 28's).");
@@ -8093,29 +8292,36 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
             } else {
                 // The sun glow's drawVertexPrimitiveList is batched (option 0x80 set by the world load and restored by
                 // the batch grid's render): it is submitted at the next flush.
-                flushPendingGlow();
-                pendingGlow = call.index;
+                pendingBatch.push_back({call.kind, call.index});
             }
             break;
         }
         case Kind::bulletTraceDraw:
             expect(call.kind, call.index, bulletDraws.size(), "bullet trace draws");
-            throw std::logic_error("BulletTraceManager::render 0x2f09c5: its drawVertexPrimitiveList records "
-                                   "(RetailBulletTraceDraw) have no consumer on the switch-on 3D frame yet; their owner "
-                                   "is the bullet trace consumer (OG-286c).");
+            // OG-286c: the traces' drawVertexPrimitiveList (EPT_TRIANGLES, EIT_16BIT, at most 24 vertices) is batched
+            // as the glow's is (option 0x80 is set while drawAll renders the transparent list): it is submitted at the
+            // next flush, after any draw batched before it.
+            pendingBatch.push_back({call.kind, call.index});
+            break;
         }
     }
-    // CCommonGLDriver::endScene 0x2c5308 flushes (vt+0x1d8) before glFlush: a glow still batched is submitted there,
+    // CCommonGLDriver::endScene 0x2c5308 flushes (vt+0x1d8) before glFlush: a draw still batched is submitted there,
     // after every 3D draw of the frame.
-    flushPendingGlow();
+    flushPendingBatch();
     if (next[0] != batchDraws.size() || next[1] != vertexDraws.size() || next[2] != meshDraws.size() ||
         next[3] != bulletDraws.size())
         throw std::logic_error("RetailVideoDriverState::callOrder does not name every record taken this frame (the "
                                "switch-on 3D frame would drop records).");
 
-    // This frame's dynamic vertices and u16 indices.
+    // This frame's dynamic vertices (the S3DVertex draws', then OG-286c the actor draws'), u16 indices and (OG-286c)
+    // the actor draws' u32 indices, 4-aligned after them. An actor command's vertexOffset is the actor block's start.
+    const auto actorVertexBase = static_cast<int32_t>(dynamicVertices.size());
+    for (auto& command : commands)
+        if (command.actor) command.vertexOffset += actorVertexBase;
+    dynamicVertices.insert(dynamicVertices.end(), actorDraws.vertices.begin(), actorDraws.vertices.end());
     const auto dynamicVertexBytes = dynamicVertices.size() * sizeof(CityVertex);
-    const auto dynamicBytes = std::max<VkDeviceSize>(dynamicVertexBytes + dynamicIndices.size() * sizeof(uint16_t), 4);
+    const VkDeviceSize actorIndexOffset = (dynamicVertexBytes + dynamicIndices.size() * sizeof(uint16_t) + 3) / 4 * 4;
+    const auto dynamicBytes = std::max<VkDeviceSize>(actorIndexOffset + actorDraws.indices.size() * sizeof(uint32_t), 4);
     if (dynamicBytes > dynamicCapacity) {
         if (dynamic) VK_CALL(vkDestroyBuffer)(vk.device, dynamic, nullptr);
         if (dynamicMemory) VK_CALL(vkFreeMemory)(vk.device, dynamicMemory, nullptr);
@@ -8129,6 +8335,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     std::memcpy(mapped, dynamicVertices.data(), dynamicVertexBytes);
     std::memcpy(static_cast<char*>(mapped) + dynamicVertexBytes, dynamicIndices.data(),
                 dynamicIndices.size() * sizeof(uint16_t));
+    std::memcpy(static_cast<char*>(mapped) + actorIndexOffset, actorDraws.indices.data(),
+                actorDraws.indices.size() * sizeof(uint32_t));
     VK_CALL(vkUnmapMemory)(vk.device, dynamicMemory);
     for (const auto& [first, count] : posedRanges) {
         sessionFrameDigest(digest, &first, sizeof first);
@@ -8169,7 +8377,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         sessionFrameDigest(digest, &viewport.maxDepth, sizeof viewport.maxDepth);
         sessionFrameDigest(digest, cameras[command.camera].data(), sizeof(CityCameraMatrix));
         sessionFrameDigest(digest, &command.fragment, sizeof command.fragment);
-        const uint8_t streams = (command.dynamicVertices ? 1 : 0) | (command.wideIndices ? 2 : 0);
+        const uint8_t streams = (command.dynamicVertices ? 1 : 0) | (command.wideIndices ? 2 : 0) |
+                                (command.actor ? 4 : 0);
         sessionFrameDigest(digest, &streams, 1);
         sessionFrameDigest(digest, &command.firstIndex, sizeof command.firstIndex);
         sessionFrameDigest(digest, &command.indexCount, sizeof command.indexCount);
@@ -8189,7 +8398,9 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                                     sizeof(CityCameraMatrix), sizeof command.fragment, &command.fragment);
         const VkDeviceSize origin = 0;
         VK_CALL(vkCmdBindVertexBuffers)(vk.command, 0, 1, command.dynamicVertices ? &dynamic : &geometry, &origin);
-        if (command.wideIndices)
+        if (command.actor)
+            VK_CALL(vkCmdBindIndexBuffer)(vk.command, dynamic, actorIndexOffset, VK_INDEX_TYPE_UINT32);
+        else if (command.wideIndices)
             VK_CALL(vkCmdBindIndexBuffer)(vk.command, geometry, indexOffset, VK_INDEX_TYPE_UINT32);
         else
             VK_CALL(vkCmdBindIndexBuffer)(vk.command, dynamic, dynamicVertexBytes, VK_INDEX_TYPE_UINT16);
@@ -8939,7 +9150,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost());
             // OG-286b: the switch-on 3D frame. Every driver record this frame's drawAll (and anything before it since
             // the last frame) made is taken and drawn in the driver's call order into the cleared frame, under the
-            // later _Draw layers; a record kind without a consumer yet throws naming its owner.
+            // later _Draw layers. OG-286c: every record kind has a consumer (batch, city mesh, actor mesh, actor skin,
+            // vertex and bullet trace draws); a record the consumer cannot place faithfully throws naming the original.
             sessionFrameResult = {};
             {
                 const auto& driver = session.boundary().driver();
@@ -11953,8 +12165,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (updates + 1 == 37) sessionFrame37 = sessionFrameResult.digest;
                                 std::cout << "Retail session 3D frame at update " << updates + 1 << ": "
                                           << sessionFrameResult.batchDraws << " batch, "
-                                          << sessionFrameResult.meshDraws << " mesh, "
-                                          << sessionFrameResult.vertexDraws << " vertex draws, digest 0x" << std::hex
+                                          << sessionFrameResult.cityMeshDraws << " city mesh, "
+                                          << sessionFrameResult.actorMeshDraws << " actor mesh, "
+                                          << sessionFrameResult.actorSkinDraws << " actor skin, "
+                                          << sessionFrameResult.vertexDraws << " vertex, "
+                                          << sessionFrameResult.bulletTraceDraws << " bullet trace draws, digest 0x"
+                                          << std::hex
                                           << sessionFrameResult.digest << std::dec << ".\n" << std::flush;
                             }
                         } catch (const std::exception& error) {
@@ -11964,6 +12180,33 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                       << "\n" << std::flush;
                         }
                     }
+                }
+                // OG-286c review: the actor probe frame. The smoke's camera culls every actor node, so its frames never
+                // reach the switch-on frame's actor consumer. After the pinned frames, one more 33 ms frame (update 401
+                // and its _Draw) runs with the session's actor culling answered false (setActorCullingProbe,
+                // diagnostic only, cleared again): its drawAll renders the actor nodes, and the frame draws their mesh
+                // and skin records through retailActorDrawListMesh / retailActorDrawListSkin, the material pipelines
+                // and the actor descriptors. The validation layer, when loaded, checks those commands too.
+                std::optional<SessionFrameRenderer::Result> actorProbe;
+                if (drawing && drawStop.empty() && updateStop.empty()) {
+                    session.boundary().setActorCullingProbe(true);
+                    try {
+                        smokeClock.advance(33);
+                        if (applicationWorld->update(33))
+                            throw std::logic_error("the actor probe frame's update switched states");
+                        drawState();
+                        actorProbe = sessionFrameResult;
+                    } catch (const std::exception& error) {
+                        drawStop = std::string("the actor probe frame: ") + error.what();
+                    }
+                    session.boundary().setActorCullingProbe(false);
+                    if (actorProbe)
+                        std::cout << "Retail session actor probe frame: " << actorProbe->batchDraws << " batch, "
+                                  << actorProbe->cityMeshDraws << " city mesh, " << actorProbe->actorMeshDraws
+                                  << " actor mesh, " << actorProbe->actorSkinDraws << " actor skin, "
+                                  << actorProbe->vertexDraws << " vertex, " << actorProbe->bulletTraceDraws
+                                  << " bullet trace draws, digest 0x" << std::hex << actorProbe->digest << std::dec
+                                  << ".\n" << std::flush;
                 }
                 std::cout << "Retail session smoke: " << updates << " updates, GSLoading step "
                           << session.loading().step() << ", percent " << session.loading().percent()
@@ -11998,6 +12241,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     !lastSessionFrame || lastSessionFrame->first != 400 ||
                     lastSessionFrame->second != expectedLastSessionFrame)
                     throw std::runtime_error("The retail session's switch-on 3D frames differ from the pinned digests.");
+                // OG-286c review: the actor probe frame draws actor mesh and skin records (the player's nodes).
+                constexpr uint64_t expectedActorProbe = 0xd8bcb33fbba38a3cull;
+                if (!actorProbe || !actorProbe->drawn || !actorProbe->actorMeshDraws || !actorProbe->actorSkinDraws ||
+                    actorProbe->digest != expectedActorProbe)
+                    throw std::runtime_error("The retail session's actor probe frame drew no actor mesh and skin "
+                                             "records or differs from its pinned digest.");
                 return;
             }
             if (openingSmokeTest) {

@@ -907,6 +907,10 @@ struct RetailWorldSessionBoundary::ActorMeshDriver final : RetailActorSceneRende
         draw.world = *world;
         draw.actorMaterial = material;
         draw.skinBuffer = view;
+        // OG-286c: the skin's drawMeshBuffer is a driver call like the ordinary node's, so it takes its place in the
+        // call order (OG-402 recorded the row without it, so a consumer could not place it).
+        b.o.driver.callOrder.push_back(
+            {RetailVideoDriverCall::Kind::meshDraw, static_cast<std::uint32_t>(b.o.driver.meshDraws.size())});
         b.o.driver.meshDraws.push_back(std::move(draw));
     }
     const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) override {
@@ -1281,7 +1285,9 @@ struct RetailWorldSessionBoundary::ActorRegistrationHost final : RetailActorRegi
     std::shared_ptr<RetailActorDeformationPipeline> pipeline; // held for the call (the scene keeps a weak association)
     ActorRegistrationHost(RetailWorldSessionBoundary &boundary, std::uint32_t id) : b(boundary), identity(id) {}
     bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
-    bool isCulled(RetailActorSceneNode &node) override { return b.scene.isCulled(b.actorRender(node)); }
+    bool isCulled(RetailActorSceneNode &node) override {
+        return !b.actorCullingProbe && b.scene.isCulled(b.actorRender(node));
+    }
     const RetailMaterialRendererRegistry &materialRenderers() override {
         if (!b.scene.materialRenderers())
             throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2dd9: the session's video driver has "

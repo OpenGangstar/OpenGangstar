@@ -213,7 +213,7 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
 | `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:617 | OG-191 (cluster task (DONE)) |
-| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:1813 | OG-191 (cluster task (DONE)) |
+| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:1819 | OG-191 (cluster task (DONE)) |
 
 ### Gate K27: Level-object kinds host (Item / Checkpoint / Shop / Path callees) (3)
 
@@ -895,20 +895,20 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGs3dWorld::playerMoveToTarget` (world_host_gs3d.h:86) | routed | frame | PlayerTest +368 | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerFlags240` (world_host_gs3d.h:87) | routed | frame | PlayerTest +240 (Character +236) | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerHasVehicle` (world_host_gs3d.h:88) | routed | frame | `Character::getVehicle` 0x2f1459 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:6205 | recorded 1 |  |
+| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:6223 | recorded 1 |  |
 | `RetailGs3dWorld::outerCenterCivilian` (world_host_gs3d.h:92) | routed | frame | `SpawnPoint::s_outterCenterCiv` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::outerCenterCar` (world_host_gs3d.h:93) | routed | frame | `SpawnPoint::s_outterCenterCar` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::despawn` (world_host_gs3d.h:94) | routed | frame | `GameObjectManager::despawn` 0x316579; `GS3DStuff::gom` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::vehicleCount` (world_host_gs3d.h:96) | routed | frame | `GS3DStuff::update` 0x2e078d | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:6227 | real 1 |  |
+| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:6245 | real 1 |  |
 | `RetailGs3dWorld::pickableCount` (world_host_gs3d.h:98) | routed | frame | (no comment) | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:6229 | real 1 |  |
+| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:6247 | real 1 |  |
 | `RetailGs3dWorld::isDoorClear` (world_host_gs3d.h:102) | routed | frame | `Vehicle::isDoorClear` 0x30a731; `GS3DStuff::playerTest` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudIsNearShop` (world_host_gs3d.h:103) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNearCar` (world_host_gs3d.h:104) | routed | frame | `CHudManager::nearCar` 0x323aa5 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNotNearCar` (world_host_gs3d.h:105) | routed | frame | `CHudManager::notNearCar` 0x323a8d | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::isInCinematic` (world_host_gs3d.h:106) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d; `ScriptManager::getInstance` 0x33d361 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:6235 | recorded 1 |  |
+| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:6253 | recorded 1 |  |
 | `RetailWorldMissionSession::inCinematic` (world_host_mission.h:120) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::blockingCommandsSkipped` (world_host_mission.h:121) | routed | frame | `ScriptManager::areBlockingCommandsSkipped` 0x33d03d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::resetWantedLevel` (world_host_mission.h:122) | routed | frame | `WantedLevelManager::resetWantedLevel` 0x342f7d; `WantedLevelManager::getInstance` 0x2dba05 | RetailWorldMissionSessionBinding | real 1 |  |
@@ -1055,21 +1055,21 @@ boundary (OG-191, cluster K02)"). The Prod impl column names each method's nativ
 | `RetailSceneUpdateHost::virtualTime` (retail_scene_manager.h:112) | routed | frame | `irr::os::Timer::getTime` 0x1e088c; `?` 0x2d71ba | SceneUpdateHost | real 1 |  |
 | `RetailSceneUpdateHost::animateRoot` (retail_scene_manager.h:115) | routed | frame | `ISceneNode::OnAnimate` 0x273335; `?` 0x2d71aa | SceneUpdateHost | real 1 |  |
 | `RetailSessionBoundary::texture` (retail_session.h:105) | partial | load | ---- steps 7 / 8 driver->getTexture(path) (vt+0x54) | 0x2b852d at world_host_boundary.h:401 | real 1 | prod impl: RetailWorldSessionBoundary -> RetailVideoDriverTextures::getTexture (CTextureManager::getTexture 0x2b8665); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::sunPosition` (retail_session.h:106) | partial | load | step-4 sunNode->getPosition() (vt+0xb0) | no address at world_host_boundary.cpp:1717 | real 1 | prod impl: RetailWorldSessionBoundary::sunPosition (getSceneNodeFromUID over the session CityAssets); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::attachSkyBox` (retail_session.h:110) | partial | load | The scene statements after the sky ctor, skyBoxTexture and s | no address at world_host_boundary.cpp:1755 | real 1 | prod impl: RetailWorldSessionBoundary::attachSkyBox (root child + retailSkyBoxRelative); min-load backing: production (OG-191); callee: The scene statements around the sky ctor: getMaterial(0) tex |
-| `RetailSessionBoundary::addSunGlowBillboard` (retail_session.h:112) | partial | load | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit | no address at world_host_boundary.cpp:1764 | real 1 | prod impl: RetailWorldSessionBoundary::addSunGlowBillboard (root child); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::attachSunGlow` (retail_session.h:117) | partial | load | `irr::scene::CBillboardSceneNode::render` 0x252759 | 0x2e019e at world_host_boundary.cpp:1771 | real 1 | prod impl: RetailWorldSessionBoundary::attachSunGlow (camera child); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::sunPosition` (retail_session.h:106) | partial | load | step-4 sunNode->getPosition() (vt+0xb0) | no address at world_host_boundary.cpp:1723 | real 1 | prod impl: RetailWorldSessionBoundary::sunPosition (getSceneNodeFromUID over the session CityAssets); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::attachSkyBox` (retail_session.h:110) | partial | load | The scene statements after the sky ctor, skyBoxTexture and s | no address at world_host_boundary.cpp:1761 | real 1 | prod impl: RetailWorldSessionBoundary::attachSkyBox (root child + retailSkyBoxRelative); min-load backing: production (OG-191); callee: The scene statements around the sky ctor: getMaterial(0) tex |
+| `RetailSessionBoundary::addSunGlowBillboard` (retail_session.h:112) | partial | load | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit | no address at world_host_boundary.cpp:1770 | real 1 | prod impl: RetailWorldSessionBoundary::addSunGlowBillboard (root child); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::attachSunGlow` (retail_session.h:117) | partial | load | `irr::scene::CBillboardSceneNode::render` 0x252759 | 0x2e019e at world_host_boundary.cpp:1777 | real 1 | prod impl: RetailWorldSessionBoundary::attachSunGlow (camera child); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::scriptGameWorld` (retail_session.h:123) | routed | load | `ScriptManager::loadGame` 0x33ef25; `ScriptManager::resetGame` 0x33ed95 | RetailWorldSessionBoundary | real 1 | prod impl: RetailWorldSessionBoundary: K28 RetailScriptGameWorld dependency; min-load backing: production (OG-191) |
 | `RetailSessionBoundary::missionHost` (retail_session.h:126) | routed | load | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 | RetailWorldSessionBoundary | real 1 | prod impl: RetailWorldSessionBoundary: the session's K30 RetailWorldMissionHost (OG-217); min-load backing: production (OG-191) |
-| `RetailSessionBoundary::playerContext` (retail_session.h:127) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_host_boundary.cpp:1782 | frontier 1 | prod impl: RetailWorldSessionBoundary::playerContext (session PlayerTest +428, after step 9) |
-| `RetailSessionBoundary::createTrailMesh` (retail_session.h:129) | partial | load | `Trail::CreateMeshSceneNode` 0x348cfd | 0x348e8e at world_host_boundary.cpp:1788 | real 1 | prod impl: retailTrailCreateMeshSceneNode (Trail::CreateMeshSceneNode 0x348cfd); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::playerContext` (retail_session.h:127) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_host_boundary.cpp:1788 | frontier 1 | prod impl: RetailWorldSessionBoundary::playerContext (session PlayerTest +428, after step 9) |
+| `RetailSessionBoundary::createTrailMesh` (retail_session.h:129) | partial | load | `Trail::CreateMeshSceneNode` 0x348cfd | 0x348e8e at world_host_boundary.cpp:1794 | real 1 | prod impl: retailTrailCreateMeshSceneNode (Trail::CreateMeshSceneNode 0x348cfd); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::applyFog` (retail_session.h:130) | routed | load | driver->setFog (vt+0xe8) | RetailWorldSessionBoundary | real 1 | prod impl: RetailVideoDriverFog::setFog (CCommonGLDriver::setFog 0x2c54d1, unicorn oracle); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::applyOrientation` (retail_session.h:131) | routed | load | vt+0x1a4, vt+0x19c | RetailWorldSessionBoundary | real 1 | prod impl: RetailVideoDriverOrientation (0x2c4625 / 0x2c460d); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::wantedWorld` (retail_session.h:136) | routed | frame | ---- WantedLevelManager callees outside WantedLevelManager.c | RetailWorldSessionBoundary | notReached 1 | prod impl: RetailWorldSessionBoundary: K32 RetailWantedHost dependency; min-load backing: production (OG-191) |
-| `RetailSessionBoundary::decodePreloadSound` (retail_session.h:138) | strict | frame | `SoundManager::_getSoundData` 0x352f4d | 0x352f4d at world_host_boundary.cpp:1813 | real 1 | prod impl: RetailWorldSessionBoundary: blocker (CSoundDataPool / CSoundDecoderMSWAV unported; no retail preload entry) |
-| `RetailSessionBoundary::createBulletImpacts` (retail_session.h:142) | partial | load | `CColladaDatabase::constructScene` | 0x297e45 at world_host_boundary.cpp:1819 | real 1 | prod impl: RetailWorldSessionBoundary::createBulletImpacts (0x2f0f89 material, DefaultFactory scenes + animator); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::decodePreloadSound` (retail_session.h:138) | strict | frame | `SoundManager::_getSoundData` 0x352f4d | 0x352f4d at world_host_boundary.cpp:1819 | real 1 | prod impl: RetailWorldSessionBoundary: blocker (CSoundDataPool / CSoundDecoderMSWAV unported; no retail preload entry) |
+| `RetailSessionBoundary::createBulletImpacts` (retail_session.h:142) | partial | load | `CColladaDatabase::constructScene` | 0x297e45 at world_host_boundary.cpp:1825 | real 1 | prod impl: RetailWorldSessionBoundary::createBulletImpacts (0x2f0f89 material, DefaultFactory scenes + animator); min-load backing: production (OG-191) |
 | `RetailSessionBoundary::bulletTraceHost` (retail_session.h:143) | routed | load | the impact scenes, lrand48, render | RetailWorldSessionBoundary | real 1 | min-load backing: production (OG-191) |
-| `RetailSessionBoundary::attachBulletManager` (retail_session.h:144) | partial | load | root addChild(manager), drop | 0x2e03a0 at world_host_boundary.cpp:1933 | real 1 | prod impl: RetailWorldSessionBoundary::attachBulletManager (root child); min-load backing: production (OG-191) |
+| `RetailSessionBoundary::attachBulletManager` (retail_session.h:144) | partial | load | root addChild(manager), drop | 0x2e03a0 at world_host_boundary.cpp:1939 | real 1 | prod impl: RetailWorldSessionBoundary::attachBulletManager (root child); min-load backing: production (OG-191) |
 | `RetailBulletTraceHost::traceRand48` (retail_weapon_effects.h:184) | routed | frame | lrand48 | BulletHost | mixed 1; notReached 1; real 1 | prod impl: BulletHost -> application RetailRandom48::lrand48 |
 | `RetailBulletTraceHost::impactSetVisible` (retail_weapon_effects.h:186) | routed | frame | Impact node i ("./beretta_flash.bdae" scenes the ctor builds | BulletHost | notReached 2; recorded 1 | prod impl: BulletHost -> impact RetailActorSceneNode::setVisible |
 | `RetailBulletTraceHost::impactSetPosition` (retail_weapon_effects.h:187) | routed | frame | (no comment) | BulletHost | notReached 2; recorded 1 | prod impl: BulletHost -> impact RetailActorSceneNode::setPosition |
@@ -1268,7 +1268,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:8761 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:8972 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -2879,7 +2879,7 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailReviveHost::clearContextArmor` (retail_mission_lifecycle.h:258) | routed | frame | `PlayerTest::setContextArmor` | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::skipButtonVisible` (retail_mission_lifecycle.h:259) | routed | frame | `ScriptManager::isSkipButtonVisible` 0x33d071 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::hideSkipButton` (retail_mission_lifecycle.h:260) | routed | frame | `ScriptManager::hideSkipButton` 0x33d195 | RetailWorldReviveHost | real 1 |  |
-| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:3653 | real 1 |  |
+| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:3671 | real 1 |  |
 | `RetailReviveHost::lockSwitchWeapon` (retail_mission_lifecycle.h:262) | routed | frame | `PlayerTest::lockSwitchWeapon` 0x300e6d | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::unlockSwitchWeapon` (retail_mission_lifecycle.h:263) | routed | frame | `PlayerTest::unlockSwitchWeapon` 0x300e79 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::switchHudWeapon` (retail_mission_lifecycle.h:264) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldReviveHost | real 1 |  |
@@ -3616,10 +3616,10 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::playerAmbientSound` (retail_application.h:101) | routed | frame | `PlayerTest::getAmbientSound` 0x300e0d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::subPlayerCash` (retail_application.h:102) | routed | frame | `PlayerTest::subCash` 0x30189d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::stopVehicle` (retail_application.h:103) | routed | frame | `Vehicle::Stop` 0x309ead | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:104) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:8383 | recorded 1 |  |
+| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:104) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:8594 | recorded 1 |  |
 | `RetailApplicationWorldRows::updateCarSounds` (retail_application.h:105) | routed | frame | `Vehicle::UpdateCarSounds` 0x30822d | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:106) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:8389 | recorded 1 |  |
-| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:107) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:8390 | recorded 1 |  |
+| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:106) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:8600 | recorded 1 |  |
+| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:107) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:8601 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:108) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:173) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:174) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:189 | notReached 3; real 7 |  |

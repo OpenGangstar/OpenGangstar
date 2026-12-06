@@ -755,3 +755,39 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
     draw.render();
     return std::move(builder.list);
 }
+
+// OG-286c: the one drawMeshBuffer conversion (Builder::ordinary / Builder::skinned) for a caller with its own driver
+// records: the switch-on 3D frame. The SwitchOffDraw driver above reaches the same two members.
+void retailActorDrawListMesh(RetailActorDrawList& list, const RetailMaterialRendererRegistry& registry,
+                             const RetailActorSceneNode& node, std::size_t buffer, const RetailSceneMatrix& world,
+                             const RetailActorMaterial& material)
+{
+    if (!node.mesh())
+        throw std::logic_error("CColladaMeshSceneNode::render 0x2a3040 drawMeshBuffer on actor node '" + node.uid() +
+                               "' with no +0x14c mesh.");
+    Builder builder{nullptr, registry, std::move(list), nullptr};
+    try {
+        builder.ordinary(node, *node.mesh(), buffer, world, material);
+    } catch (...) {
+        list = std::move(builder.list);
+        throw;
+    }
+    list = std::move(builder.list);
+}
+
+void retailActorDrawListSkin(RetailActorDrawList& list, const RetailMaterialRendererRegistry& registry,
+                             const RetailActorSceneNode& node, std::size_t buffer, const RetailDeformationView& view,
+                             const RetailSceneMatrix& world, const RetailActorMaterial& material)
+{
+    if (!node.mesh())
+        throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b2772 drawMeshBuffer on actor node '" +
+                               node.uid() + "' with no +0x14c mesh.");
+    Builder builder{nullptr, registry, std::move(list), nullptr};
+    try {
+        builder.skinned(node, *node.mesh(), buffer, view, world, world == retailSceneIdentity, material, 0);
+    } catch (...) {
+        list = std::move(builder.list);
+        throw;
+    }
+    list = std::move(builder.list);
+}

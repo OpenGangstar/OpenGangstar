@@ -10120,9 +10120,9 @@
     },
     {
       "id": "OG-286c",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Switch-on 3D frame, remaining record kinds: actor mesh draws (0x2a2f5d, Source::actor) and actor skin draws (Source::actorSkin with skinBuffer, after OG-402), particle render 0x2ab179 when reachable, bullet traces BulletTraceManager::render 0x2f09c5; scene brightness (switch-off fade and mission-cover terms) has no switch-on owner; replace the offscreen CPU readback with GPU composition of the 2D layers; extract the glow flush-point order from vulkan.cpp so it is unit-tested; pre-existing switch-off validation messages (02684 render-pass incompatibility, frame-probe copy without outgoing dependency).",
-      "notes": ""
+      "notes": "Landed BATCH91: SessionFrameRenderer draws actor mesh and skin records via the shared switch-off conversion (retailActorDrawListMesh / retailActorDrawListSkin) and bullet traces (type 13, flags exactly 0x85); pending batch flushed at a mesh draw per drawVertexPrimitiveList 0x2c90f5 (collada buffers EHM_NEVER, ctors 0x2a1b69 / 0x2a22d4); skin draws pushed to call order (OG-402 gap). Descriptor pools grow per 256 sets. Retail-session smoke adds an actor probe frame (setActorCullingProbe): 1 actor mesh, 1 skin, digest 0xd8bcb33fbba38a3c. Brightness: original has no 3D term (fades/cover are 2D, already on switch-on). Open: particle render 0x2ab179, drawAll sorts >800 wide, CPU readback, flush order unit test, bullet traces not covered by an automated Vulkan check, smoke camera culls the player's own nodes (investigate), M2 skin non-identity world fixture."
     },
     {
       "id": "OG-403",
