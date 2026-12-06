@@ -227,6 +227,32 @@ the centre.
   `nextVehicle` route. It keeps the centred marker. The original's zero-length return applies only
   to a real registration.
 
+## Switch-on draw (OG-407)
+
+On the switch-on path (ApplicationWorld) CHudManager's draw list goes through the application's `RetailVideoDriver2D`
+(retail_video_rect.h), which now executes Map::draw 0x328c49's calls (llvm-objdump --mcpu=arm1136jf-s):
+
+- **Map +0.** The Map singleton's texture is `RetailMapState::texture`, the video-driver identity Map::setMap 0x328b41's
+  `driver->getTexture` returned (the session's Player context writes it; it was a word of that context before). The
+  `drawMapImage` command carries it (0x328d0c `ldr r1, [r6]`), and ApplicationWorld::paintHud resolves it in the
+  application's `RetailVideoDriverTextures`. A NULL texture throws (Map::Map's setMap(1) is not composed).
+- **setTransform(ETS_TEXTURE_0).** CCommonGLDriver::setTransform 0x2c7688 stores the matrix for state 3 and marks it
+  dirty; applyMatricesChanges 0x2c81d4 loads it under glMatrixMode(GL_TEXTURE) as {M0, M1, 0, 0, M4, M5, 0, 0, 0, 0, 1,
+  0, M8, M9, 0, 1} (0x2c84d4..0x2c8506) when its +0x40 identity byte is clear (buildTextureTransform 0x28f1c5 clears it,
+  0x28f29c) and the texture is not a render target. The batching flush's identity texture matrices (+0x4d4, set only
+  inside flush 0x2c6040..0x2c6096) are not the 2D path's. So a texture coordinate (s, t) samples (M0 s + M4 t + M8,
+  M1 s + M5 t + M9): `retailTextureMatrixCoordinates` (retail_sprite_globals.h), which the CPU raster
+  `retailDriver2DDrawQuad` applies per fragment and the switch-off quad's vertices use too (one mapping).
+  beginScene2D 0x2c9400 resets ETS_TEXTURE_0 (0x2c949e).
+- **draw2DImage(texture, pos, source, NULL, 0xffffffff, true).** Map::draw calls vt+0xbc, CCommonGLDriver::draw2DImage
+  0x2c470d: set2DTexture(texture, true), set2DUseVertexAlpha(alpha != 0xff), dest (pos, pos + |source size|), the
+  colour in all four corners, draw2DRectangle 0x2c77c5, whose texture branch with a NULL clip calls drawQuads directly.
+  GL_LINEAR / GL_REPEAT sampling and material 0x1a, as every 2D draw (OG-337).
+
+The retail-session smoke draws it at update 587 (HUD.md; SCENE_MANAGER.md "OG-407"). The switch-off CityRender keeps
+its GPU quad: its texture-matrix UVs now come from the shared mapping, and its 127 opening-smoke frame dumps are
+byte-identical before and after.
+
 ## Opening smoke test
 
 `gangstar-wch.exe <extracted> --save-dir <fresh temp dir> --opening-smoke-test` exits 0 with the

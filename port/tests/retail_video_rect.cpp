@@ -4,7 +4,8 @@
 //                       against original execution (retail_video_rect_original.inc, port/build/reviews/OG-361/
 //                       og361_oracle.py: 0x2c47c9 -> 0x2c77c5 -> drawQuads 0x2c5b3c under unicorn), then the
 //                       rasterisation of solid / blended rectangles, tinted (s_global_color) quads and the world
-//                       matrix the draws share.
+//                       matrix the draws share. OG-407: Map::draw 0x328c49's setTransform(ETS_TEXTURE_0) and
+//                       draw2DImage(texture, pos, source, NULL, colour, true) 0x2c470d over the texture matrix.
 #include "retail_video_rect.h"
 
 #include <cstdint>
@@ -242,12 +243,162 @@ void testCommands()
     command.op = RetailHudCommand::Op::drawMapImage;
     require(rejection([&] { driver.execute(sprite, atlas, command, "map caller"); }).find("map caller") !=
                 std::string::npos,
-            "Map::draw's image is refused naming the caller");
+            "Map::draw's image without its texture (Map +0 NULL) is refused naming the caller");
+    command.op = RetailHudCommand::Op::external;
+    require(rejection([&] { driver.execute(sprite, atlas, command, "external caller"); }).find("external caller") !=
+                std::string::npos,
+            "an external drawable is refused naming the caller");
     command.op = RetailHudCommand::Op::paintFrame;
     command.clip = {1, 1, 2, 2};
     require(rejection([&] { driver.execute(sprite, atlas, command, "clip caller"); }).find("clip rectangle") !=
                 std::string::npos,
             "an ASprite clip rectangle is refused");
+}
+// OG-407: Map::draw 0x328c49's calls through the driver: setTransform(ETS_WORLD, identity), setTransform(ETS_TEXTURE_0,
+// m), draw2DImage(Map +0, pos, source, NULL, 0xffffffff, true) 0x2c470d, setTransform(ETS_TEXTURE_0, identity).
+void testMapDraw()
+{
+    // A 4 x 4 texture whose texels all differ (GL_LINEAR, GL_REPEAT), drawn into 8 x 8 screens.
+    Image texture = screen(4, 4, 0);
+    for (std::uint32_t t = 0; t < 4; ++t)
+        for (std::uint32_t s = 0; s < 4; ++s)
+            texture.bgra[t * 4 + s] = 0xff000000u | (s * 0x40u << 16) | (t * 0x40u << 8) | ((s + t) * 0x20u);
+    const auto mapDraw = [&](const std::array<std::int32_t, 2> &pos, const std::array<std::int32_t, 4> &source,
+                             const std::optional<std::array<float, 16>> &matrix) {
+        RetailVideoDriver2D driver(orthoZero);
+        Image frame = screen(8, 8, 0xff102030u);
+        RetailSprite sprite;
+        Image atlas = screen(1, 1, 0xffffffffu);
+        driver.beginScene2D(frame);
+        RetailHudCommand command;
+        command.op = RetailHudCommand::Op::setTextureTransform;
+        command.transformed = matrix.has_value();
+        if (matrix) command.transform = *matrix;
+        driver.execute(sprite, atlas, command, "Map::draw");
+        require(driver.textureTransform() == matrix.value_or(RetailSpriteGlobals::identity),
+                "setTransform(ETS_TEXTURE_0) stores the command's matrix (the identity when not transformed)");
+        command = {};
+        command.op = RetailHudCommand::Op::drawMapImage;
+        command.x = pos[0];
+        command.y = pos[1];
+        command.clip = source;
+        command.texture = 7;
+        driver.execute(sprite, atlas, command, "Map::draw", &texture);
+        return frame;
+    };
+    // The identity texture matrix: 0x2c470d's dest is (pos, pos + |source size|) and its quad is 0x2c5a91's
+    // draw2DImage(dest, source, dest) with four 0xff SColor bytes (both reach draw2DRectangle 0x2c77c5 -> drawQuads
+    // with material 0x1a).
+    const auto plain = mapDraw({1, 2}, {1, 0, 3, 2}, std::nullopt);
+    {
+        RetailVideoDriver2D driver(orthoZero);
+        Image frame = screen(8, 8, 0xff102030u);
+        driver.beginScene2D(frame);
+        RetailSpriteImageDraw image{};
+        image.dest = {1, 2, 3, 4};
+        image.source = {1, 0, 3, 2};
+        image.clip = image.dest;
+        driver.draw2DImage(texture, image, std::nullopt, "rect overload");
+        require(frame.bgra == plain.bgra, "draw2DImage(pos) 0x2c470d draws draw2DImage(rect) 0x2c5a91's quad");
+    }
+    // A reversed source rectangle: 0x2c47ba / 0x2c47c2 negate the width and height, so the destination keeps its size
+    // (pos, pos + |size|) and the source corners (u2 < u1) flip the image, as 0x2c5a91's quad over the same source.
+    {
+        const auto flipped = mapDraw({1, 2}, {3, 2, 1, 0}, std::nullopt);
+        RetailVideoDriver2D driver(orthoZero);
+        Image frame = screen(8, 8, 0xff102030u);
+        driver.beginScene2D(frame);
+        RetailSpriteImageDraw image{};
+        image.dest = {1, 2, 3, 4};
+        image.source = {3, 2, 1, 0};
+        image.clip = image.dest;
+        driver.draw2DImage(texture, image, std::nullopt, "rect overload");
+        require(frame.bgra == flipped.bgra, "a reversed source draws the destination (pos, pos + |size|) flipped");
+        require(flipped.bgra != plain.bgra, "the reversed source's image differs from the plain one");
+    }
+    // A texture translation (M8 = 1/4: one texel of 4) samples the source one texel to the right.
+    auto shift = RetailSpriteGlobals::identity;
+    shift[8] = 0.25f;
+    const auto shifted = mapDraw({1, 2}, {0, 0, 2, 2}, shift);
+    require(shifted.bgra == plain.bgra, "M8 translates s (the texture matrix's third column)");
+    // Swapped axes (M1 = M4 = 1, M0 = M5 = 0): (s, t) samples (t, s), so a square source draws transposed. The 2D
+    // projection's w / (w - 1) stretch moves fragment centres off the texel centres differently along x and y (window y
+    // points up), so the transposed pixel matches within the bilinear filter's sub-texel difference.
+    std::array<float, 16> swap{};
+    swap[1] = swap[4] = swap[10] = swap[15] = 1.0f;
+    const auto square = mapDraw({2, 2}, {0, 0, 4, 4}, std::nullopt);
+    const auto transposed = mapDraw({2, 2}, {0, 0, 4, 4}, swap);
+    const auto near = [](std::uint32_t a, std::uint32_t b) {
+        for (unsigned channel = 0; channel < 4; ++channel) {
+            const int x = int((a >> (8 * channel)) & 255u), y = int((b >> (8 * channel)) & 255u);
+            if (x - y > 8 || y - x > 8) return false;
+        }
+        return true;
+    };
+    for (std::uint32_t y = 2; y < 6; ++y)
+        for (std::uint32_t x = 2; x < 6; ++x)
+            require(near(transposed.bgra[y * 8 + x], square.bgra[x * 8 + y]),
+                    "M1 / M4 swap s and t at " + std::to_string(x) + ", " + std::to_string(y) + ": " +
+                        hex(transposed.bgra[y * 8 + x]) + " against " + hex(square.bgra[x * 8 + y]));
+    require(!near(square.bgra[2 * 8 + 5], square.bgra[5 * 8 + 2]), "the transposition test is not symmetric");
+    // GL_REPEAT outside [0, 1): M9 = 1 (one whole texture) draws the same image.
+    auto wrap = RetailSpriteGlobals::identity;
+    wrap[9] = 1.0f;
+    require(mapDraw({2, 2}, {0, 0, 4, 4}, wrap).bgra == square.bgra, "a whole-texture shift wraps (GL_REPEAT)");
+    // The shared mapping (the switch-off minimap quad's single-precision vertices use it too).
+    std::array<float, 16> m{};
+    m[0] = 2.0f, m[1] = 3.0f, m[4] = 5.0f, m[5] = 7.0f, m[8] = 11.0f, m[9] = 13.0f;
+    require(retailTextureMatrixCoordinates(m, 1.0f, 10.0f) == std::array<float, 2>{2.0f + 50.0f + 11.0f,
+                                                                                    3.0f + 70.0f + 13.0f},
+            "(s, t) maps to (M0 s + M4 t + M8, M1 s + M5 t + M9)");
+    // beginScene2D resets ETS_TEXTURE_0 (0x2c949e), and textured draws after Map::draw's identity are untransformed.
+    RetailVideoDriver2D driver(orthoZero);
+    Image frame = screen(8, 8, 0);
+    driver.setTextureTransform(swap);
+    driver.beginScene2D(frame);
+    require(driver.textureTransform() == RetailSpriteGlobals::identity, "beginScene2D resets ETS_TEXTURE_0");
+    // A texture whose sides are not powers of two is refused (getImageData's rescale is not ported).
+    Image odd = screen(3, 4, 0);
+    RetailHudCommand command;
+    command.op = RetailHudCommand::Op::drawMapImage;
+    command.clip = {0, 0, 2, 2};
+    RetailSprite sprite;
+    require(rejection([&] { driver.execute(sprite, texture, command, "odd caller", &odd); }).find("odd caller") !=
+                std::string::npos,
+            "a non-power-of-two map texture is refused naming the caller");
+
+    // OG-407 review: 0x2c470d's colour and material. The SColor's four bytes go to all four corners (0x2c4772..
+    // 0x2c4798) and MODULATE the texture; set2DTexture(texture, useAlphaChannel) / set2DUseVertexAlpha(alpha != 0xff)
+    // select material 0x1a (blended) when either is set, else SOLID. A texture with translucent texels tells them apart.
+    Image translucent = texture;
+    for (auto &texel : translucent.bgra) texel = (texel & 0x00ffffffu) | 0x60000000u;
+    const auto overload = [&](std::uint32_t color, bool useAlpha) {
+        RetailVideoDriver2D driver(orthoZero);
+        Image frame = screen(8, 8, 0xff102030u);
+        driver.beginScene2D(frame);
+        driver.draw2DImage(translucent, {1, 2}, {0, 0, 4, 4}, color, useAlpha, "pos overload");
+        return frame;
+    };
+    const auto reference = [&](std::uint32_t color, bool blend) {
+        Image frame = screen(8, 8, 0xff102030u);
+        retailDriver2DDrawQuad(&translucent,
+                               retailDriver2DQuad({1, 2, 5, 6}, {0, 0, 4, 4}, 4, 4, false,
+                                                  {color, color, color, color}),
+                               blend, RetailSpriteGlobals::identity, orthoZero, frame, "reference");
+        return frame;
+    };
+    require(reference(0xffffffffu, true).bgra != reference(0xffffffffu, false).bgra,
+            "the translucent texture tells material 0x1a from SOLID");
+    require(reference(0xff8040c0u, true).bgra != reference(0xffffffffu, true).bgra,
+            "the colour tells a modulated draw from a white one");
+    require(overload(0xffffffffu, true).bgra == reference(0xffffffffu, true).bgra,
+            "useAlphaChannel draws with material 0x1a");
+    require(overload(0xffffffffu, false).bgra == reference(0xffffffffu, false).bgra,
+            "neither useAlphaChannel nor a translucent colour draws SOLID");
+    require(overload(0x80ffffffu, false).bgra == reference(0x80ffffffu, true).bgra,
+            "a translucent colour (alpha != 0xff) draws with material 0x1a");
+    require(overload(0xff8040c0u, true).bgra == reference(0xff8040c0u, true).bgra,
+            "the colour MODULATEs the texture in all four corners");
 }
 } // namespace
 
@@ -258,6 +409,7 @@ int main()
         testRectangles();
         testTint();
         testCommands();
+        testMapDraw();
     } catch (const std::exception &e) {
         std::cerr << "retail_video_rect: " << e.what() << '\n';
         return 1;

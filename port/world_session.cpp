@@ -1427,6 +1427,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
             return sessionHost->events();
         },
         o.audio);
+    // OG-407: Cash::drawCash 0x327a71's StringManager::formatAmount 0x34b3c5 is Application +0x44's.
+    hudInput.input->bindStrings(o.strings);
     o.hud.bindInput(hudInput.input.get());
     hudInput.hud = &o.hud;
     // OG-141b: CHudManager::update 0x324399's driving-HUD menu rule reads the application MenuManager.
@@ -1683,6 +1685,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     sideMissionsPart = std::make_unique<RetailWorldSideMissions>(RetailWorldSideMissionsOwners{
         *this, o.ai, npcVehiclesPart, *npcHostPart, o.menu, o.touchScreen,
         [this](const char *callee) -> RetailWorldScriptManagerInstance & { return scriptManager(callee); }});
+    // OG-407: the side missions' StringManager::getString 0x34bb5d is Application +0x44's too.
+    sideMissionsPart->bindStrings(o.strings);
 }
 
 RetailWorldSession::~RetailWorldSession() {

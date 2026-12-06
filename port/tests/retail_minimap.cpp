@@ -431,6 +431,24 @@ void math()
     const auto m = retailTextureTransform(fromBits(first.rotation), {-0.5f, -0.5f}, {0.5f, 0.5f}, {1.5f, 1.5f});
     for (size_t i = 0; i < 16; ++i) expectEqual("texture transform", bits(m[i]), first.draws[1].transform[i]);
     checks += 3;
+    // OG-407 review: Map::draw 0x328c49's image is drawn from Map +0 (0x328d0c ldr r1, [r6]): the drawMapImage
+    // command carries RetailMapState::texture, and the draw lists compare it (a different texture is a different draw).
+    auto map = mapFor(0);
+    map.texture = 0x1234;
+    RetailHudDrawList out;
+    map.draw(out);
+    expect(out.size() == 4 && out[2].op == RetailHudCommand::Op::drawMapImage && out[2].texture == 0x1234,
+           "Map::draw's image does not carry Map +0.");
+    for (const size_t i : {size_t(0), size_t(1), size_t(3)})
+        expect(out[i].texture == 0, "Map::draw's transform commands carry a texture.");
+    auto other = out[2];
+    other.texture = 0x1235;
+    expect(other != out[2], "Two Map::draw images over different textures compare equal.");
+    map.texture = 0;
+    RetailHudDrawList none;
+    map.draw(none);
+    expect(none[2].texture == 0, "Map::draw's image over a NULL Map +0 carries a texture.");
+    checks += 4;
 }
 }
 

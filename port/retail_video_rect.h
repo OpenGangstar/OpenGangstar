@@ -65,10 +65,28 @@ class RetailVideoDriver2D {
     // setTransform(ETS_WORLD, matrix) (vt+0x3c).
     void setWorldTransform(const std::array<float, 16> &matrix) { world = matrix; }
     const std::array<float, 16> &worldTransform() const { return world; }
+    // OG-407: setTransform(ETS_TEXTURE_0, matrix) (vt+0x3c, CCommonGLDriver::setTransform 0x2c7688 state 3). Every
+    // textured draw after it maps its texture coordinates through it (retailTextureMatrixCoordinates).
+    void setTextureTransform(const std::array<float, 16> &matrix) { texture0 = matrix; }
+    const std::array<float, 16> &textureTransform() const { return texture0; }
 
     // draw2DImage(texture, dest, source, clip, colors, true) 0x2c5a91 (vt+0xc4) under the current world matrix.
     void draw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                      const std::optional<std::array<std::uint32_t, 4>> &colors, const char *caller);
+    // OG-407: draw2DImage(texture, const position2d<s32> &pos, const rect<s32> &source, NULL clip, SColor color,
+    // useAlphaChannel) (vt+0xbc), CCommonGLDriver::draw2DImage 0x2c470d, as Map::draw 0x328c49 calls it:
+    //   set2DTexture(texture, useAlphaChannel)   vt+0x4c (0x2c473a)
+    //   set2DUseVertexAlpha(alpha != 0xff)       vt+0x50 (0x2c473c..0x2c474c)
+    //   dest = (pos.X, pos.Y, pos.X + |source width|, pos.Y + |source height|)  0x2c474e..0x2c4770, 0x2c47ba..0x2c47c4
+    //   colors[4] = the colour's four bytes      0x2c4772..0x2c4798
+    //   draw2DRectangle(dest, source, colors, NULL) vt+0xd8 = 0x2c77c5, whose texture branch with a NULL clip calls
+    //                                            drawQuads 0x2c5b3c directly (0x2c787a..0x2c7898)
+    // The material is 0x1a (2D_ALPHA, blended) when either flag is set, else SOLID (retail_sprite_globals.h). Only a
+    // NULL clip is ported (Map::draw's 0x328d20 stores 0); the texture is a file texture (+0x38 bit 9 clear). Draws
+    // under the current world and texture matrices.
+    void draw2DImage(const Image &texture, const std::array<std::int32_t, 2> &pos,
+                     const std::array<std::int32_t, 4> &source, std::uint32_t color, bool useAlphaChannel,
+                     const char *caller);
     // draw2DRectangle(SColor color, pos, clip) 0x2c47c9 (vt+0xc8) under the current world matrix. Throws for a pos
     // that is inverted after the clip (the 2D material's face culling over a reversed quad is not ported).
     void draw2DRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
@@ -77,14 +95,22 @@ class RetailVideoDriver2D {
     // One RetailHudCommand over `sprite` and its texture `atlas`, as the original issues it:
     //   paintFrame           ASprite::PaintFrame 0x34a0f1: per PaintModule 0x349e15, setTransform(ETS_WORLD,
     //                        s_global_transform) then draw2DImage(..., s_global_color, true)
-    //   resetWorldTransform  setTransform(ETS_WORLD, identity) (Ammo::draw2d, Cash::draw2d 0x327be9)
+    //   resetWorldTransform  setTransform(ETS_WORLD, identity) (Ammo::draw2d, Cash::draw2d 0x327be9, Map::draw)
     //   drawRectangle        draw2DRectangle(color[0], rectangle, NULL) (Background::draw2d 0x327568)
-    // Any other command, or an ASprite clip rectangle other than the constructor's, throws naming `caller`.
-    void execute(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command, const char *caller);
+    //   setTextureTransform  OG-407, Map::draw 0x328c49: setTransform(ETS_TEXTURE_0, transform, or the identity when
+    //                        `transformed` is false)
+    //   drawMapImage         OG-407, Map::draw: draw2DImage(Map +0, (x, y), clip, NULL, 0xffffffff, true) over
+    //                        `mapTexture`, the image of the command's texture identity (nullptr: that identity is
+    //                        NULL or no driver texture, which throws: the original's NULL texture is Map::Map's
+    //                        setMap(1), not composed)
+    // An external command, or an ASprite clip rectangle other than the constructor's, throws naming `caller`.
+    void execute(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command, const char *caller,
+                 const Image *mapTexture = nullptr);
 
   private:
     Image &screen(const char *caller);
     const std::int32_t &ortho; // the application driver's +0x4bc (RetailVideoDriverOrientation::ortho)
     Image *target = nullptr;
     std::array<float, 16> world = RetailSpriteGlobals::identity;
+    std::array<float, 16> texture0 = RetailSpriteGlobals::identity; // ETS_TEXTURE_0 (OG-407)
 };

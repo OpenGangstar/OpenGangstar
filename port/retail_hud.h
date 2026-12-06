@@ -29,7 +29,7 @@ struct RetailHudCommand {
         // identity when transformed is false.
         setTextureTransform,
         // OG-124 Map::draw: draw2DImage(map texture, (x, y), source rectangle clip, no clip
-        // rectangle, colour 0xffffffff, alpha channel true).
+        // rectangle, colour 0xffffffff, alpha channel true). OG-407: `texture` is Map +0.
         drawMapImage,
         // OG-277 Background::draw2d 0x327568: IVideoDriver::draw2DRectangle (vt+0xc8) with SColor
         // color[0] over `rectangle` (left, top, right, bottom) and a NULL clip rectangle.
@@ -44,6 +44,7 @@ struct RetailHudCommand {
     std::array<float, 16> transform{};          // irr::core::matrix4 column-major M[0..15]
     uint16_t component = 0;                     // external: CHudManager byte offset of the component
     std::array<int32_t, 4> rectangle{};         // drawRectangle: irr::core::rect<s32>
+    uint64_t texture = 0;                       // drawMapImage: the video-driver texture identity (0 = NULL)
 };
 bool operator==(const RetailHudCommand& a, const RetailHudCommand& b); // floats compare bitwise
 inline bool operator!=(const RetailHudCommand& a, const RetailHudCommand& b) { return !(a == b); }

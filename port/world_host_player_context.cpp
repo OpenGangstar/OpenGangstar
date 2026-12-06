@@ -216,12 +216,12 @@ void RetailWorldPlayerContext::setMap(std::int32_t type) {
     if (known) {
         // `if (+0) driver->removeTexture(+0)` (vt+0x7c, CNullDriver::removeTexture 0x2c071d), then
         // +0 = driver->getTexture(name) (vt+0x54); the bounds follow in RetailMapState::setMap.
-        if (mapTextureWord)
-            o.driver.removeTexture(mapTextureWord);
-        mapTextureWord = o.driver.getTexture(type == 0 ? cityMapTexture : prisonMapTexture);
+        if (o.map.texture)
+            o.driver.removeTexture(o.map.texture);
+        o.map.texture = o.driver.getTexture(type == 0 ? cityMapTexture : prisonMapTexture);
     }
     // 0x328b88: (+0)->getSize()->Width for the scale words, whatever the type.
-    const auto *texture = o.driver.texture(mapTextureWord);
+    const auto *texture = o.driver.texture(o.map.texture);
     if (!texture)
         throw std::logic_error("Map::setMap(" + std::to_string(type) +
                                "): the Map texture (+0) is NULL (original NULL dereference at 0x328b8a).");

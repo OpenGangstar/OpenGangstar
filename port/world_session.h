@@ -409,6 +409,11 @@ struct RetailWorldSessionOwners {
     // OG-398: ScriptManager +0x4e's application owner (RetailApplication::scriptManagerTutorials), handed to the K29
     // host. NULL (no application): the K29 host holds its own word.
     RetailScriptManagerTutorials *scriptManagerTutorials = nullptr;
+    // OG-407: Application +0x44, the application's one StringManager (RetailApplication::strings, retail_text.h). The
+    // session binds it to its readers of Application +0x44: the HUD touch input's StringManager::formatAmount 0x34b3c5
+    // (Cash::drawCash 0x327a71, RetailWorldHudInput::bindStrings) and the K40 side missions' StringManager::getString
+    // 0x34bb5d (RetailWorldSideMissions::bindStrings). NULL (no application): both throw naming the StringManager.
+    RetailStringManager *strings = nullptr;
 };
 
 class RetailWorldSession;

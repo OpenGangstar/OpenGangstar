@@ -108,7 +108,8 @@ class RetailWorldHudControlBinding final : public RetailWorldHudControls {
 //                                   SoundManager (RetailAudio) +0x38 / +0x34, lastRadioStation 0x353a35 /
 //                                   nextRadioStation 0x353a55
 //   formatAmount (OG-141b)          Application +0x44 StringManager::formatAmount 0x34b3c5 (retail_text.h
-//                                   RetailStringManager, bindStrings; unbound throws: the world session owns none)
+//                                   RetailStringManager, bindStrings; unbound throws). OG-407: the world session
+//                                   binds the application's (RetailWorldSessionOwners::strings)
 //   touchIds (OG-141b)              TouchScreenBase vt+0x54 getTouchIDList (RetailControlHudScreen)
 class RetailWorldHudInput final : public RetailHudInput {
   public:

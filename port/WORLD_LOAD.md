@@ -2250,7 +2250,7 @@ opening smoke also runs it after its recorded frames, "Retail session quit: ..."
 | 0x2d4cfe AchievementManager::clear 0x345e54 | documented gap: RetailAchievementState is the session's, released with it |
 | 0x2d4d0a..0x2d4d1c popState loop, GS3DStuff::tearDown | `ApplicationWorld::quit()` (~RetailWorldSession); the legacy CityRender is released here |
 | tearDown 0x2df44a MenuManager::tearDown 0x2e6148 | `RetailApplication::bindMenu(nullptr)`, then the MenuRuntime's destructor (after the session's remaining steps, which natively run with the MenuRuntime alive) |
-| tearDown 0x2df514 Map::clean, 0x2df518 CarSounds::Clean, 0x2df522 SoundManager::clear | `applicationWorld.reset()`: RetailHud (its RetailMapState; Map::setMap's texture load is not composed, so there is no driver texture to remove), then RetailAudio (its RetailCarSounds / CarSounds callbacks and its media output, freed in RetailAudio's member order rather than as two separate calls) |
+| tearDown 0x2df514 Map::clean, 0x2df518 CarSounds::Clean, 0x2df522 SoundManager::clear | `applicationWorld.reset()`: RetailHud (its RetailMapState; OG-407: its +0 `texture` holds the driver texture the switch-on Map::setMap loaded, and Map::clean's removeTexture(+0) is not modelled: the texture ends with the application driver), then RetailAudio (its RetailCarSounds / CarSounds callbacks and its media output, freed in RetailAudio's member order rather than as two separate calls) |
 | 0x2d4d20.. the Application owners, Vehicle::UnRegisterCarSoundsCallbacks, the device, FileManager::Destroy | presentImages' remaining locals as it returns |
 
 The MenuRuntime is now declared before the ApplicationWorld that borrows it, so an exception out of presentImages

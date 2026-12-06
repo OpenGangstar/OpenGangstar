@@ -10150,14 +10150,38 @@
     },
     {
       "id": "OG-407",
-      "status": "AVAILABLE",
+      "status": "DONE",
       "description": "Retail-session HUD draw stops from update 587 (OG-405): Cash::drawCash 0x327a71 -> StringManager::formatAmount 0x34b3c5 with no StringManager bound on the session RetailWorldHudInput (production never calls bindStrings); then the switch-on HUD Map::draw 0x328c49 drawable is not rasterised. Fix both through the HUD owner, then extend the retail-session smoke to update 686, pin the natural Player skin frame and retire the actor culling probe.",
-      "notes": ""
+      "notes": "Landed BATCH95: the session binds the application StringManager (Application +0x44) to RetailWorldHudInput (Cash::drawCash 0x327a71 -> formatAmount 0x34b3c5) and RetailWorldSideMissions (getString 0x34bb5d). Map::draw 0x328c49 ported (setTransform 0x2c7688, applyMatricesChanges 0x2c81d4 texture matrix via retailTextureMatrixCoordinates, beginScene2D resets states 0/1/3/4, draw2DImage pos overload 0x2c470d); Map +0 one owner RetailMapState::texture; switch-off minimap shares the helper (9147 switch-off frames identical except nondeterministic cp31, OG-411). Actor culling probe removed. Retail-session pins: 481, 665 0x94f1407db1f14e7f, 685 0xec63681a3579b393, 686 0x151ca60e0b765c32, HUD 587 0x2510b75b690d3d5a. Open: Map::clean removeTexture not modelled; Map::Map setMap(1) not composed (NULL throws); external HUD drawables and _drawMap throw."
     },
     {
       "id": "OG-408",
       "status": "AVAILABLE",
       "description": "Script 17 tutorial HudHighlights (commands 32, 38, 44, 45) are decoded and dropped in CityRender (OG-404 review); route them through retailHudBlink with the control-object binding. Also check whether CityRender shows the attack button during the payphone fight (HudHighlight(3) only shows a visible button), and make the Hummer handoff reset health to max health (getMaxHealth +0x394) rather than vehicleHealth.",
+      "notes": ""
+    },
+    {
+      "id": "OG-409",
+      "status": "IN_PROGRESS",
+      "description": "Mission after script 18 (script 25, unlocked by script 18 MissionOver) in live frames on the default Play path: extend the checkpoint smoke from the end of script 18 / cp25 start through script 25 to its MissionOver with real frames and presses; fix each stop faithfully or record the exact next original function. Same approach as OG-404.",
+      "notes": ""
+    },
+    {
+      "id": "OG-410",
+      "status": "AVAILABLE",
+      "description": "User-facing: on every checkpoint Continue, selectCityCaptions keeps choosing an opening movement caption because the restore leaves payphoneActive false, hiding the route objective and non-blocking tutorials (shop, repair, basketball). Fix the restore / caption selection faithfully (OG-409 review).",
+      "notes": ""
+    },
+    {
+      "id": "OG-411",
+      "status": "AVAILABLE",
+      "description": "Checkpoint 31 switch-off frame dumps are nondeterministic at ceef87c (runs differ from frame 251 or 638; frames 0..250 match). Find the source (timing, uninitialised state, real clock, threading) and make it deterministic without changing production behaviour (OG-407 review).",
+      "notes": ""
+    },
+    {
+      "id": "OG-412",
+      "status": "AVAILABLE",
+      "description": "Script 26 (unlocked by script 25 command 238) in live frames on the default Play path: replace the cp26:3 step's 50-1000 ms frames and direct punchLocoOpponent calls with 16 ms frames and real presses through MissionOver; fix each stop faithfully (same approach as OG-404 / OG-409).",
       "notes": ""
     }
   ],

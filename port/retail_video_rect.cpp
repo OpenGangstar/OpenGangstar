@@ -45,6 +45,7 @@ void RetailVideoDriver2D::beginScene2D(Image &frame)
 {
     target = &frame;
     world = RetailSpriteGlobals::identity; // beginScene2D 0x2c9400: setTransform(ETS_WORLD, identity)
+    texture0 = RetailSpriteGlobals::identity; // 0x2c949e: setTransform(ETS_TEXTURE_0, identity)
 }
 
 Image &RetailVideoDriver2D::screen(const char *caller)
@@ -58,7 +59,32 @@ Image &RetailVideoDriver2D::screen(const char *caller)
 void RetailVideoDriver2D::draw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                                       const std::optional<std::array<std::uint32_t, 4>> &colors, const char *caller)
 {
-    retailDriverDraw2DImage(texture, image, world, ortho, screen(caller), colors);
+    retailDriverDraw2DImage(texture, image, world, ortho, screen(caller), colors, texture0);
+}
+
+void RetailVideoDriver2D::draw2DImage(const Image &texture, const std::array<std::int32_t, 2> &pos,
+                                      const std::array<std::int32_t, 4> &source, std::uint32_t color,
+                                      bool useAlphaChannel, const char *caller)
+{
+    auto &frame = screen(caller);
+    const auto powerOfTwo = [](std::uint32_t n) { return n && !(n & (n - 1)); };
+    if (!powerOfTwo(texture.width) || !powerOfTwo(texture.height) ||
+        std::uint64_t(texture.width) * texture.height != texture.bgra.size())
+        throw std::logic_error(std::string(caller) + ": CCommonGLTexture::getImageData 0x2cee04: a texture whose sides "
+                                                     "are not powers of two (rescaled by copyToScaling without driver "
+                                                     "feature 0x15) is not ported.");
+    // 0x2c474e..0x2c4770: the source's width and height, negated when negative (0x2c47ba / 0x2c47c2).
+    std::int32_t width = source[2] - source[0], height = source[3] - source[1];
+    if (height < 0) height = -height;
+    if (width < 0) width = -width;
+    const std::array<std::int32_t, 4> dest{pos[0], pos[1], width + pos[0], height + pos[1]};
+    // set2DTexture(texture, useAlphaChannel) and set2DUseVertexAlpha(alpha != 0xff): material 0x1a when either is set.
+    const bool blend = useAlphaChannel || (color >> 24) != 0xffu;
+    const std::array<std::uint32_t, 4> colors{color, color, color, color};
+    retailDriver2DDrawQuad(&texture,
+                           retailDriver2DQuad(dest, source, static_cast<std::int32_t>(texture.width),
+                                              static_cast<std::int32_t>(texture.height), false, colors),
+                           blend, world, ortho, frame, "CCommonGLDriver::draw2DImage 0x2c470d", texture0);
 }
 
 void RetailVideoDriver2D::draw2DRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
@@ -78,7 +104,7 @@ void RetailVideoDriver2D::draw2DRectangle(std::uint32_t color, const std::array<
 }
 
 void RetailVideoDriver2D::execute(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command,
-                                  const char *caller)
+                                  const char *caller, const Image *mapTexture)
 {
     using Op = RetailHudCommand::Op;
     switch (command.op) {
@@ -104,13 +130,24 @@ void RetailVideoDriver2D::execute(const RetailSprite &sprite, const Image &atlas
     case Op::drawRectangle:
         draw2DRectangle(command.color[0], command.rectangle, nullptr, caller);
         return;
-    case Op::external:
     case Op::setTextureTransform:
+        // Map::draw 0x328cf8 (transform) / 0x328d52 (a fresh matrix4: the identity).
+        screen(caller);
+        setTextureTransform(command.transformed ? command.transform : RetailSpriteGlobals::identity);
+        return;
     case Op::drawMapImage:
+        // Map::draw 0x328d06..0x328d2a: vt+0xbc(+0, &+0x14, &+0x1c, NULL, SColor 0xffffffff, true).
+        if (!mapTexture)
+            throw std::logic_error(std::string(caller) + ": Map::draw 0x328c49's texture (Map +0, driver identity " +
+                                   std::to_string(command.texture) +
+                                   ") is NULL: Map::Map 0x328c15's setMap(1) is not composed before the first "
+                                   "Map::setMap.");
+        draw2DImage(*mapTexture, {command.x, command.y}, command.clip, 0xffffffffu, true, caller);
+        return;
+    case Op::external:
         break;
     }
     throw std::logic_error(std::string(caller) + ": a HUD draw other than ASprite::PaintFrame 0x34a0f1, "
-                                                 "setTransform(ETS_WORLD, identity) or draw2DRectangle (Map::draw "
-                                                 "0x328c49's texture transform / image, an external drawable) is "
-                                                 "not rasterised.");
+                                                 "setTransform(ETS_WORLD / ETS_TEXTURE_0), draw2DRectangle or Map::draw "
+                                                 "0x328c49's image (an external drawable) is not rasterised.");
 }

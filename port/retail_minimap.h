@@ -55,6 +55,10 @@ std::array<float, 16> retailTextureTransform(float rotation, std::array<float, 2
 
 // Map (Map.cpp): the minimap texture and the view MiniMap::draw2d writes before Map::draw.
 struct RetailMapState {
+    // +0: the texture (OG-407: the video-driver texture identity Map::setMap's driver->getTexture returned, 0 = NULL;
+    // the switch-on session's Player context writes it, world_host_player_context.cpp; the switch-off CityRender
+    // draws the map from its own upload and leaves it 0).
+    uint64_t texture = 0;
     uint32_t textureWidth = 0, textureHeight = 0; // the texture's getSize (vtable +12)
     float rotation = 0, scale = 0;                // +4, +8
     std::array<float, 2> offset{};                // +12: texture-space centre (u, v)
@@ -68,7 +72,8 @@ struct RetailMapState {
     void setMap(RetailMap area, uint32_t width, uint32_t height);
     // Map::draw 0x328c49: setTransform(ETS_WORLD, identity), setTransform(ETS_TEXTURE_0,
     // buildTextureTransform(rotation, -offset, offset, scale)), draw2DImage(texture, pixel, clip,
-    // no clip rectangle, 0xffffffff, alpha), setTransform(ETS_TEXTURE_0, identity).
+    // no clip rectangle, 0xffffffff, alpha), setTransform(ETS_TEXTURE_0, identity). OG-407: the image
+    // command carries +0 (`texture`); RetailVideoDriver2D::execute draws it (retail_video_rect.h).
     void draw(RetailHudDrawList& out) const;
 };
 

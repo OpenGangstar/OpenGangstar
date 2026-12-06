@@ -288,8 +288,9 @@ class RetailWorldPlayerContext final : public RetailVehicleSceneTextureFiltering
     // never reached it.
     RetailTextureFilterState textureFilter(const std::string &texture) const;
     const std::map<std::string, RetailTextureFilterState> &textureFilters() const { return filters; }
-    // Map +0: the video-driver texture identity Map::setMap stored (0 = NULL, before any setMap).
-    std::uint64_t mapTexture() const { return mapTextureWord; }
+    // Map +0: the video-driver texture identity Map::setMap stored (0 = NULL, before any setMap). OG-407: the word is
+    // the Map singleton's own (RetailMapState::texture), which Map::draw reads.
+    std::uint64_t mapTexture() const { return o.map.texture; }
 
   private:
     struct Construction {
@@ -306,7 +307,6 @@ class RetailWorldPlayerContext final : public RetailVehicleSceneTextureFiltering
     std::map<std::string, std::shared_ptr<RetailActorLoadedResource>> loaded;
     std::vector<Construction> constructions;
     std::map<std::string, RetailTextureFilterState> filters;
-    std::uint64_t mapTextureWord = 0; // Map +0
 };
 
 // ------------------------------------------------------------------ the K11 adapter

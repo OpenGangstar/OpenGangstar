@@ -429,10 +429,11 @@ Evidence: `port/build/reviews/OG-141b/og141b_oracle.py` (Cash, Reward and Animat
 regenerated `world_host_hud_original.inc` and `retail_hud_original.inc`.
 
 Not yet ported: RetroEffect `draw2d` 0x32abe8 and the AnalogStick 0x326494 / Wheel 0x32ccf4 / SlideControl
-0x32b42c `draw2d` (retail_controls owners). The session binds no StringManager to `RetailWorldHudInput`
-(`bindStrings`), so a production Cash draw throws naming `StringManager::formatAmount 0x34b3c5`; no production
-path calls `RetailHud::draw` or `RetailWorldHud::update` yet (OG-151), and nothing calls `setDefaultReceiver`
-with the camera receiver.
+0x32b42c `draw2d` (retail_controls owners). OG-407: the world session binds the application's StringManager
+(Application +0x44, `RetailApplication::strings`, passed as `RetailWorldSessionOwners::strings`) to
+`RetailWorldHudInput` (`bindStrings`) and to its K40 side missions, so the switch-on Cash draw formats through it; a
+session without an application (tests) still throws naming `StringManager::formatAmount 0x34b3c5`. Nothing calls
+`setDefaultReceiver` with the camera receiver.
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 

@@ -226,14 +226,16 @@ void RetailMapState::setMap(RetailMap area, uint32_t width, uint32_t height)
 void RetailMapState::draw(RetailHudDrawList& out) const
 {
     out.push_back(mapCommand(RetailHudCommand::Op::resetWorldTransform));
-    auto texture = mapCommand(RetailHudCommand::Op::setTextureTransform);
-    texture.transformed = true;
-    texture.transform = retailTextureTransform(rotation, {negate(offset[0]), negate(offset[1])}, offset, {scale, scale});
-    out.push_back(texture);
+    auto textureTransform = mapCommand(RetailHudCommand::Op::setTextureTransform);
+    textureTransform.transformed = true;
+    textureTransform.transform =
+        retailTextureTransform(rotation, {negate(offset[0]), negate(offset[1])}, offset, {scale, scale});
+    out.push_back(textureTransform);
     auto image = mapCommand(RetailHudCommand::Op::drawMapImage);
     image.x = pixel[0];
     image.y = pixel[1];
     image.clip = clip;
+    image.texture = texture; // 0x328d0c: ldr r1, [r6] (+0)
     out.push_back(image);
     out.push_back(mapCommand(RetailHudCommand::Op::setTextureTransform));
 }

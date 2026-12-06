@@ -63,6 +63,7 @@ bool operator==(const RetailHudCommand& a, const RetailHudCommand& b)
     if (a.tinted && a.color != b.color) return false;
     if (a.op == RetailHudCommand::Op::drawRectangle && (a.color[0] != b.color[0] || a.rectangle != b.rectangle))
         return false;
+    if (a.op == RetailHudCommand::Op::drawMapImage && a.texture != b.texture) return false;
     if (a.transformed)
         for (size_t i = 0; i < a.transform.size(); ++i)
             if (bits(a.transform[i]) != bits(b.transform[i])) return false;

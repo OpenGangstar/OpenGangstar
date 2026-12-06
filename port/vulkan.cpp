@@ -6942,7 +6942,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             for (size_t i = targetPosition ? 1 : 0; i < trackedPositions.size(); ++i)
                 if (const auto marker = markerOffset(trackedPositions[i])) killTargetMarkers.push_back(*marker);
             // draw2DImage(map, pixel, clip) under the texture matrix: each corner's source UV,
-            // transformed as Irrlicht's texture matrix maps (u, v, 1).
+            // transformed as Irrlicht's texture matrix maps (u, v, 1) (OG-407: the mapping the switch-on
+            // RetailVideoDriver2D's raster shares, retailTextureMatrixCoordinates).
             const auto& m = commands[1].transform;
             const auto& clip = commands[2].clip;
             const auto base = city.minimapVertices[1];
@@ -6950,7 +6951,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 constexpr std::array<float, 6> x{-1, 1, -1, -1, 1, 1}, y{-1, -1, 1, 1, -1, 1};
                 const float u = float(x[i] < 0 ? clip[0] : clip[2]) / float(city.minimapWidth);
                 const float v = float(y[i] < 0 ? clip[1] : clip[3]) / float(city.minimapHeight);
-                city.vertices[base + i].uv = {m[0] * u + m[4] * v + m[8], m[1] * u + m[5] * v + m[9]};
+                city.vertices[base + i].uv = retailTextureMatrixCoordinates(m, u, v);
             }
             if (!city.minimapReported) {
                 city.minimapReported = true;
@@ -8504,6 +8505,9 @@ class ApplicationWorld {
     // ScriptManager::draw 0x33fe71 and MenuManager::draw 0x2e4695, over `frame` (the screen, its scene already
     // painted). Unported layers throw std::logic_error naming the original function.
     void drawOverlays(Image& frame);
+    // OG-407: the HUD draw list the last drawOverlays rasterised (CHudManager's draw2d calls, in issue order): the
+    // retail-session smoke pins it (the frame's pixels over the GPU's 3D readback are not reproducible across devices).
+    const RetailHudDrawList& lastHudDraw() const { return hudDrawn; }
 
   private:
     RetailWorldSession& require(const char* row);
@@ -8512,6 +8516,7 @@ class ApplicationWorld {
     RetailHud::Frame hudFrame(double elapsedMs);
     // PaintFrame's draw2DImage calls over ./huds.bmp (ASprite::ASprite("./huds.bsprite")'s texture).
     void paintHud(const RetailHudDrawList& commands);
+    RetailHudDrawList hudDrawn; // lastHudDraw
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
     struct Explosion final : RetailExplosionHost {
@@ -8734,7 +8739,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
         app.stateMachine(), app.loadingScreen(), deviceClock, app.drawAllWord(), &virtualTimer,
-        &app.scriptManagerTutorials()});
+        &app.scriptManagerTutorials(), &app.strings()});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -8922,7 +8927,12 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
             if (widget->isVisible()) widget->hide(true);
             continue;
         }
-        driver2D.execute(hudSprite, hudAtlas, command, "Application::_Draw 0x2d4fe1 (HUD)");
+        // OG-407: MiniMap::draw2d 0x32a0f9's Map::draw 0x328c49 draws Map +0, the application video driver's texture
+        // Map::setMap loaded (RetailVideoDriverTextures, by identity).
+        const Image* mapTexture = nullptr;
+        if (command.op == Op::drawMapImage)
+            if (const auto* texture = app.driver().textures.texture(command.texture)) mapTexture = &texture->image;
+        driver2D.execute(hudSprite, hudAtlas, command, "Application::_Draw 0x2d4fe1 (HUD)", mapTexture);
     }
 }
 
@@ -8935,7 +8945,8 @@ void ApplicationWorld::drawOverlays(Image& frame)
         ~Scene2D() { driver.endScene2D(); }
     } scene2D{driver2D};
     driver2D.beginScene2D(frame);
-    paintHud(hud.draw(hudFrame(0), app.spriteGlobals()));
+    hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals());
+    paintHud(hudDrawn);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
     app.stateMachine().draw2d();
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
@@ -9195,6 +9206,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             machine.draw();
             if (loading.completedDraws() != drawn) loading.rasterize(frame, application->driver().orientation.ortho);
             applicationWorld->drawOverlays(frame);
+            // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407).
+            if (sessionFrameResult.drawn) dumpMenuImage(frame, "session");
             draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
             return;
         }
@@ -9242,8 +9255,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //            SoundManager, s_instance = NULL): RetailAudio, the ApplicationWorld's own owner, released by its
     //            destruction (its RetailCarSounds / CarSounds callbacks and its media output, in RetailAudio's member
     //            order rather than as two separate calls). OG-398: the Map is the application RetailHud's
-    //            (RetailHud::map(), ApplicationHud): Map::setMap's texture load is not composed, the RetailMapState
-    //            holds only the texture's size, so there is no driver texture to remove; it ends with presentImages.
+    //            (RetailHud::map(), ApplicationHud). OG-407: its +0 (RetailMapState::texture) is the driver texture
+    //            the switch-on Player context's Map::setMap loaded; Map::clean's removeTexture(+0) / +0 = NULL is not
+    //            modelled: the texture ends with the application driver, the RetailMapState with presentImages.
     //   0x2d4d20.. the Application owners (+0x3c .. +0x38, Vehicle::UnRegisterCarSoundsCallbacks 0x308398, the device
     //            +0x24, FileManager::Destroy): presentImages' remaining locals (RetailApplication, the touch screen,
     //            the resource file system, the Vulkan device) as the function returns.
@@ -12223,65 +12237,91 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     }
                 }
-                // OG-286c review: the actor probe frame. The smoke's camera culls every actor node, so its frames never
-                // reach the switch-on frame's actor consumer. After the pinned frames, one more 33 ms frame (update 401
-                // and its _Draw) runs with the session's actor culling answered false (setActorCullingProbe,
-                // diagnostic only, cleared again): its drawAll renders the actor nodes, and the frame draws their mesh
-                // and skin records through retailActorDrawListMesh / retailActorDrawListSkin, the material pipelines
-                // and the actor descriptors. The validation layer, when loaded, checks those commands too.
-                std::optional<SessionFrameRenderer::Result> actorProbe;
-                if (drawing && drawStop.empty() && updateStop.empty()) {
-                    session.boundary().setActorCullingProbe(true);
-                    try {
-                        smokeClock.advance(33);
-                        if (applicationWorld->update(33))
-                            throw std::logic_error("the actor probe frame's update switched states");
-                        drawState();
-                        actorProbe = sessionFrameResult;
-                    } catch (const std::exception& error) {
-                        drawStop = std::string("the actor probe frame: ") + error.what();
-                    }
-                    session.boundary().setActorCullingProbe(false);
-                    if (actorProbe)
-                        std::cout << "Retail session actor probe frame: " << actorProbe->batchDraws << " batch, "
-                                  << actorProbe->cityMeshDraws << " city mesh, " << actorProbe->actorMeshDraws
-                                  << " actor mesh, " << actorProbe->actorSkinDraws << " actor skin, "
-                                  << actorProbe->vertexDraws << " vertex, " << actorProbe->bulletTraceDraws
-                                  << " bullet trace draws, digest 0x" << std::hex << actorProbe->digest << std::dec
-                                  << ".\n" << std::flush;
-                }
-                // OG-405: the natural actor frame. The pinned frames' actor nodes are culled by the original too (the
+                // OG-405: the natural actor frames. The pinned frames' actor nodes are culled by the original too (the
                 // opening cinematic's SceneCameras look at the city about 45 to 50 km from the Player, which script 17
-                // places only at update 685; SCENE_MANAGER.md "OG-405"). The frames after the probe (updates 402 to
-                // 481, actor culling answered by isCulled as always) run on until the first frame whose drawAll renders
-                // actor nodes on its own: a SpawnPoint car the cinematic pan reaches at update 481 (its 4 wheels and
-                // its shadow; its CSkinnedMeshSceneNode body stays culled, EAC_FRUSTUM_BOX).
-                std::optional<std::pair<int32_t, SessionFrameRenderer::Result>> naturalActorFrame;
-                if (actorProbe && drawStop.empty() && updateStop.empty()) {
-                    for (int32_t update = 402; update <= 481; ++update) {
+                // places only at update 685; SCENE_MANAGER.md "OG-405"). OG-407: the frames after the pinned ones
+                // (updates 401 to 686, actor culling answered by isCulled as always) run on through script 94's handoff
+                // to script 17 (update 587: the HUD's Cash::drawCash formatAmount and MiniMap / Map::draw, now drawn)
+                // to the Player's placement. Recorded: the first frame whose drawAll renders actor nodes on its own (a
+                // SpawnPoint car the cinematic pan reaches at update 481: its 4 wheels and its shadow), the first frame
+                // with actor skin draws, and updates 685 and 686 (script 17's MoveTo(Marker_C2M0_P, Player) at 685).
+                std::optional<std::pair<int32_t, SessionFrameRenderer::Result>> naturalActorFrame, naturalSkinFrame;
+                std::map<int32_t, SessionFrameRenderer::Result> playerFrames;
+                // OG-407: the switch-on HUD frames that draw the MiniMap (MiniMap::draw2d 0x32a0f9's Map::draw 0x328c49
+                // image), by update: the HUD draw list's size and FNV-1a digest (every RetailHudCommand field, floats
+                // by their bits).
+                struct HudFrame {
+                    size_t commands = 0;
+                    uint64_t digest = 0;
+                };
+                std::map<int32_t, HudFrame> minimapFrames;
+                const auto hudFrameOf = [](const RetailHudDrawList& list) {
+                    HudFrame frame{list.size(), 0xcbf29ce484222325ull};
+                    const auto mix = [&](uint64_t value, int bytes) {
+                        for (int i = 0; i < bytes; ++i) {
+                            frame.digest ^= (value >> (8 * i)) & 0xffu;
+                            frame.digest *= 0x100000001b3ull;
+                        }
+                    };
+                    const auto bitsOf = [](float value) {
+                        uint32_t bits = 0;
+                        std::memcpy(&bits, &value, sizeof bits);
+                        return bits;
+                    };
+                    for (const auto& command : list) {
+                        mix(static_cast<uint8_t>(command.op), 1);
+                        for (const int32_t value : {command.frame, command.x, command.y, command.flags})
+                            mix(static_cast<uint32_t>(value), 4);
+                        mix(command.tinted, 1);
+                        for (const uint32_t value : command.color) mix(value, 4);
+                        for (const int32_t value : command.clip) mix(static_cast<uint32_t>(value), 4);
+                        mix(command.transformed, 1);
+                        for (const float value : command.transform) mix(bitsOf(value), 4);
+                        mix(command.component, 2);
+                        for (const int32_t value : command.rectangle) mix(static_cast<uint32_t>(value), 4);
+                        mix(command.texture, 8);
+                    }
+                    return frame;
+                };
+                const auto printFrame = [](const char* what, int32_t update, const SessionFrameRenderer::Result& frame) {
+                    std::cout << "Retail session " << what << " at update " << update << ": " << frame.batchDraws
+                              << " batch, " << frame.cityMeshDraws << " city mesh, " << frame.actorMeshDraws
+                              << " actor mesh, " << frame.actorSkinDraws << " actor skin, " << frame.vertexDraws
+                              << " vertex, " << frame.bulletTraceDraws << " bullet trace draws, digest 0x" << std::hex
+                              << frame.digest << std::dec << ".\n" << std::flush;
+                };
+                if (drawing && drawStop.empty() && updateStop.empty()) {
+                    for (int32_t update = 401; update <= 686; ++update) {
                         try {
                             smokeClock.advance(33);
                             if (applicationWorld->update(33))
                                 throw std::logic_error("the update switched states");
                             drawState();
                         } catch (const std::exception& error) {
-                            drawStop = "update " + std::to_string(update) + " after the actor probe frame: " +
-                                       error.what();
+                            drawStop = "update " + std::to_string(update) + " after the pinned frames: " + error.what();
                             break;
                         }
                         if (!sessionFrameResult.drawn) continue;
+                        const auto& hudDraw = applicationWorld->lastHudDraw();
+                        if (std::any_of(hudDraw.begin(), hudDraw.end(), [](const RetailHudCommand& command) {
+                                return command.op == RetailHudCommand::Op::drawMapImage;
+                            }))
+                            minimapFrames[update] = hudFrameOf(hudDraw);
                         if (!naturalActorFrame && (sessionFrameResult.actorMeshDraws || sessionFrameResult.actorSkinDraws))
                             naturalActorFrame = {update, sessionFrameResult};
+                        if (!naturalSkinFrame && sessionFrameResult.actorSkinDraws)
+                            naturalSkinFrame = {update, sessionFrameResult};
+                        if (update >= 685) playerFrames[update] = sessionFrameResult;
                     }
-                    if (naturalActorFrame) {
-                        const auto& frame = naturalActorFrame->second;
-                        std::cout << "Retail session natural actor frame at update " << naturalActorFrame->first << ": "
-                                  << frame.batchDraws << " batch, " << frame.cityMeshDraws << " city mesh, "
-                                  << frame.actorMeshDraws << " actor mesh, " << frame.actorSkinDraws << " actor skin, "
-                                  << frame.vertexDraws << " vertex, " << frame.bulletTraceDraws
-                                  << " bullet trace draws, digest 0x" << std::hex << frame.digest << std::dec << ".\n"
+                    if (naturalActorFrame)
+                        printFrame("natural actor frame", naturalActorFrame->first, naturalActorFrame->second);
+                    if (naturalSkinFrame)
+                        printFrame("natural actor skin frame", naturalSkinFrame->first, naturalSkinFrame->second);
+                    for (const auto& [update, frame] : playerFrames) printFrame("Player frame", update, frame);
+                    for (const auto& [update, frame] : minimapFrames)
+                        std::cout << "Retail session HUD MiniMap frame at update " << update << ": " << frame.commands
+                                  << " HUD draw commands, digest 0x" << std::hex << frame.digest << std::dec << ".\n"
                                   << std::flush;
-                    }
                 }
                 std::cout << "Retail session smoke: " << updates << " updates, GSLoading step "
                           << session.loading().step() << ", percent " << session.loading().percent()
@@ -12316,13 +12356,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     !lastSessionFrame || lastSessionFrame->first != 400 ||
                     lastSessionFrame->second != expectedLastSessionFrame)
                     throw std::runtime_error("The retail session's switch-on 3D frames differ from the pinned digests.");
-                // OG-286c review: the actor probe frame draws actor mesh and skin records (the player's nodes).
-                constexpr uint64_t expectedActorProbe = 0xd8bcb33fbba38a3cull;
-                if (!actorProbe || !actorProbe->drawn || !actorProbe->actorMeshDraws || !actorProbe->actorSkinDraws ||
-                    actorProbe->digest != expectedActorProbe)
-                    throw std::runtime_error("The retail session's actor probe frame drew no actor mesh and skin "
-                                             "records or differs from its pinned digest.");
-                // OG-405: the first natural actor frame is update 481's (no actor draw in updates 402 to 480): 5 actor
+                // OG-405: the first natural actor frame is update 481's (no actor draw in updates 401 to 480): 5 actor
                 // mesh draws, no skin draw.
                 constexpr uint64_t expectedNaturalActorFrame = 0xefc4d7260c38a8e7ull;
                 if (!naturalActorFrame || naturalActorFrame->first != 481 ||
@@ -12330,6 +12364,42 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     naturalActorFrame->second.digest != expectedNaturalActorFrame)
                     throw std::runtime_error("The retail session's first natural actor frame is not update 481's pinned "
                                              "frame (5 actor mesh draws).");
+                // OG-407: the first natural actor skin frame (the SpawnPoint car's CSkinnedMeshSceneNode body enters the
+                // pan's frustum at update 665) and the Player frames after script 17's MoveTo(Marker_C2M0_P, Player) at
+                // update 685: at 685 the Player's skin and char_juan render (2 skin draws) while its shadow-mesh keeps
+                // the origin's absolute matrix and is culled; at 686 its shadow and the rest of its nodes render too
+                // (SCENE_MANAGER.md "OG-405" / "OG-407"). These natural frames draw actor mesh and skin records through
+                // the switch-on frame, which the retired OG-286c actor probe frame used to force.
+                constexpr uint64_t expectedNaturalSkinFrame = 0x94f1407db1f14e7full;
+                if (!naturalSkinFrame || naturalSkinFrame->first != 665 || naturalSkinFrame->second.actorMeshDraws != 10 ||
+                    naturalSkinFrame->second.actorSkinDraws != 1 ||
+                    naturalSkinFrame->second.digest != expectedNaturalSkinFrame)
+                    throw std::runtime_error("The retail session's first natural actor skin frame is not update 665's "
+                                             "pinned frame (10 actor mesh draws, 1 actor skin draw).");
+                struct PlayerFrame {
+                    int32_t update;
+                    size_t actorMeshDraws, actorSkinDraws;
+                    uint64_t digest;
+                };
+                constexpr std::array<PlayerFrame, 2> expectedPlayerFrames{
+                    {{685, 4, 2, 0xec63681a3579b393ull}, {686, 11, 2, 0x151ca60e0b765c32ull}}};
+                for (const auto& expected : expectedPlayerFrames) {
+                    const auto found = playerFrames.find(expected.update);
+                    if (found == playerFrames.end() || found->second.actorMeshDraws != expected.actorMeshDraws ||
+                        found->second.actorSkinDraws != expected.actorSkinDraws ||
+                        found->second.digest != expected.digest)
+                        throw std::runtime_error("The retail session's Player frame at update " +
+                                                 std::to_string(expected.update) + " differs from its pinned frame.");
+                }
+                // OG-407: the one switch-on HUD frame with the MiniMap in updates 401 to 686 is update 587's (script 94's
+                // UnlockScript(17) frame, between the cinematics; the fade covers it on screen): its Cash::drawCash
+                // formats through the application's StringManager and its MiniMap::draw2d draws Map::draw's image.
+                constexpr uint64_t expectedMinimapHud = 0x2510b75b690d3d5aull;
+                if (minimapFrames.size() != 1 || minimapFrames.begin()->first != 587 ||
+                    minimapFrames.begin()->second.commands != 18 ||
+                    minimapFrames.begin()->second.digest != expectedMinimapHud)
+                    throw std::runtime_error("The retail session's HUD MiniMap frames are not update 587's pinned frame "
+                                             "(18 HUD draw commands).");
                 return;
             }
             if (openingSmokeTest) {

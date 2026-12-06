@@ -283,12 +283,15 @@ void testPaintRefusals()
             "a draw outside beginScene2D is refused naming the caller");
     driver.beginScene2D(frame);
     require(refusal(command).empty(), "setTransform(ETS_WORLD, identity) is executed inside beginScene2D");
-    // Map::draw 0x328c49's ops and external drawables are not rasterised.
-    for (const auto op : {RetailHudCommand::Op::external, RetailHudCommand::Op::setTextureTransform,
-                          RetailHudCommand::Op::drawMapImage}) {
+    // External drawables are not rasterised; OG-407: Map::draw 0x328c49's image without its texture (Map +0) is
+    // refused, and its setTransform(ETS_TEXTURE_0) is executed.
+    for (const auto op : {RetailHudCommand::Op::external, RetailHudCommand::Op::drawMapImage}) {
         command.op = op;
-        require(refusal(command).find("test caller") != std::string::npos, "a Map::draw / external op is refused");
+        require(refusal(command).find("test caller") != std::string::npos,
+                "an external op / a Map::draw image without its texture is refused");
     }
+    command.op = RetailHudCommand::Op::setTextureTransform;
+    require(refusal(command).empty(), "setTransform(ETS_TEXTURE_0, identity) is executed inside beginScene2D");
     // OG-365: ASprite::ASprite 0x349ac1 stores the clip words +0x24 / +0x28 = 0 and +0x2c / +0x30 = -1; a paint under
     // any other clip is refused (each word on its own, tinted or not), naming ASprite::PaintModule 0x349e15.
     command.op = RetailHudCommand::Op::paintFrame;

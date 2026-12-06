@@ -615,7 +615,9 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   isCulled false; diagnostic only, cleared again), so the switch-on frame draws the player's actor mesh and skin
   records through Vulkan: 19 batch, 8 city mesh, 1 actor mesh, 1 actor skin and 2 vertex draws, digest
   0xd8bcb33fbba38a3c, required by the smoke. Bullet traces have no such probe (they need a shot). OG-405: the
-  culling is the original's, and the smoke then runs to update 481, its first natural actor frame (below).
+  culling is the original's, and the smoke then runs to update 481, its first natural actor frame (below). OG-407:
+  the probe is retired (the smoke's natural frames now draw actor mesh and skin records, below) and
+  `setActorCullingProbe` is removed; actor registration always answers CSceneManager::isCulled.
 * **Still open.** CParticleSystemSceneNode::render 0x2ab179 (no particle driver record; it stops in drawAll). The
   drawAll sorts with an actor entry (window wider than 800). The readback (above) is still a CPU round trip.
 
@@ -644,20 +646,47 @@ the opening cinematic: the original culls them too.
   and constructNode 0x296c60); the frustum is OG-377's / OG-382's camera.
 * **The natural actor frame.** At update 481 the cinematic pan reaches a SpawnPoint car: its four wheels and its
   shadow pass isCulled and render (5 actor mesh draws through the switch-on frame; its CSkinnedMeshSceneNode body
-  stays culled, EAC_FRUSTUM_BOX). The smoke now runs on after the actor probe frame (updates 402 to 481, culling as
-  always) and requires update 481 to be the first frame with actor draws: 17 batch, 4 city mesh, 5 actor mesh,
-  0 actor skin, 2 vertex, digest 0xefc4d7260c38a8e7 (the same digest as a run without the probe frame, so the probe
-  leaves no state behind).
-* **Why the probe stays.** The first natural actor skin draws come later: the car body at update 665 and the Player
-  after its MoveTo (update 685: 4 actor mesh and 2 actor skin draws, then 11 and 2). Those frames are past two HUD
-  draw stops that appear when script 94 hands off to script 17 (update 587): Cash::drawCash 0x327a71's
-  StringManager::formatAmount 0x34b3c5 (the session's RetailWorldHudInput has no Application +0x44 StringManager
-  bound) and then the switch-on HUD's Map::draw 0x328c49 drawables. Until the HUD owner removes them, the actor probe
-  frame (update 401) remains the smoke's only actor skin check.
+  stays culled, EAC_FRUSTUM_BOX). The smoke requires update 481 to be the first frame with actor draws: 17 batch,
+  4 city mesh, 5 actor mesh, 0 actor skin, 2 vertex, digest 0xefc4d7260c38a8e7 (the same digest with and without
+  OG-286c's probe frame, so the probe left no state behind).
+* **The natural skin frames (OG-407).** The first natural actor skin draws come later: the car body at update 665 and
+  the Player after its MoveTo (update 685: 4 actor mesh and 2 actor skin draws, then 11 and 2). OG-405 found them
+  behind two HUD draw stops at script 94's handoff to script 17 (update 587): Cash::drawCash 0x327a71's
+  StringManager::formatAmount 0x34b3c5 and the switch-on HUD's Map::draw 0x328c49. OG-407 removed both (HUD.md,
+  MINIMAP.md "Switch-on draw (OG-407)"), so the smoke now reaches them on its own; see "OG-407" below.
 * **Still open.** At update 685 the Player's shadow-mesh is still culled: its +0x24 absolute matrix is still the
   origin's (its +0x128 has no 0x200, so 0x272b05 returns the cache, as in the original). The shadow's local position is
   set by Character::updatePosition (ACTOR_SHADOW.md), which ran in update 685 before the script pass's MoveTo, so the
   update-685 walk has nothing new to apply; update 686's updatePosition moves it, and at 686 it renders.
+
+## OG-407: the retail-session smoke to update 686
+
+With the HUD's two stops at update 587 gone (the application's StringManager bound to the session, MiniMap::draw2d's
+Map::draw rasterised through the HUD's RetailVideoDriver2D; HUD.md, MINIMAP.md), the `--retail-session` smoke runs its
+400 pinned updates and then updates 401 to 686 with no draw or update stop, culling as always:
+
+* **Pinned frames.** 369 frames to update 400 (update 37 0x19f2e91478d27796, update 400 0x34cf3e141d84bb0e), unchanged;
+  then, required in order:
+  * update 481, the first frame with actor draws: 17 batch, 4 city mesh, 5 actor mesh, 0 actor skin, 2 vertex,
+    0xefc4d7260c38a8e7 (unchanged without the probe frame);
+  * update 665, the first frame with an actor skin draw (the SpawnPoint car's car_body-mesh-morpher-skin): 18 batch,
+    7 city mesh, 10 actor mesh, 1 actor skin, 2 vertex, 0x94f1407db1f14e7f;
+  * update 685, script 17's MoveTo(Marker_C2M0_P, Player) and CamSet(SceneCamera_C2M0_06): the Player's
+    pthug-mesh-skin and char_juan render (2 skin draws) while the Player's shadow-mesh keeps the origin's absolute
+    matrix and is culled: 18 batch, 8 city mesh, 4 actor mesh, 2 actor skin, 2 vertex, 0xec63681a3579b393;
+  * update 686, the Player's shadow and nodes render too: 19 batch, 8 city mesh, 11 actor mesh, 2 actor skin,
+    2 vertex, 0x151ca60e0b765c32;
+  * the HUD: the only switch-on HUD frame with the MiniMap in updates 401 to 686 is update 587's (script 94's
+    UnlockScript(17) frame, under script 17's FadeOut on screen): 18 HUD draw commands (the RetailHudDrawList
+    ApplicationWorld::lastHudDraw rasterised, FNV-1a over every command field) 0x2510b75b690d3d5a. The HUD layer's
+    pixels sit over the GPU's 3D readback, so the smoke pins its draw list and tests/retail_video_rect.cpp pins its
+    rasterisation.
+* **The probe is retired.** These natural frames draw actor mesh and skin records through the switch-on frame, so
+  OG-286c's actor probe frame (update 401 with `setActorCullingProbe`) and the probe itself are removed.
+* **OG-405's rows from a real run.** The oracle's isCulled rows (37, 400, 481, 685, 686) were recorded again from this
+  smoke with OG-405's diagnostics only (no HUD bypass, no OG405_UPDATES; port/build/reviews/OG-407/scripts/
+  og407_diag_run.sh) and run through og405_actor_culling.py: 36 rows, 0 original/native mismatches, and the regenerated
+  tests/retail_scene_manager_og405_original.inc is identical to OG-405's.
 
 ## OG-399: city mesh node registration
 

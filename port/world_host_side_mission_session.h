@@ -35,7 +35,8 @@
 //                          Mission, Player, K13 state) and the application ScriptManager it binds
 //                          (RetailWorldSession::bindScriptManager: ScriptManager::pause / resume)
 //        hud               K11 RetailWorldSession::hud
-//        strings           Application +0x44 StringManager: bound by the application (bindStrings); unbound,
+//        strings           Application +0x44 StringManager: bound by the session from RetailWorldSessionOwners::strings
+//                          (OG-407; bindStrings); unbound,
 //                          StringManager::getString 0x34bb5d throws naming it
 //        menu / touchScreen  the application MenuManager, TouchScreenBase
 //        states            the session's RetailApplicationStates over the application StateMachine (pushState<GSFade>

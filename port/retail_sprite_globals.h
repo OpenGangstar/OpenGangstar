@@ -108,6 +108,19 @@ struct RetailSpriteGlobals {
 // channel to the nearest 8-bit value. The device's texture colour format (getBestColorFormat 0x2ce030) and
 // framebuffer depth are not modelled.
 
+// OG-407: the texture matrix (setTransform(ETS_TEXTURE_0 + n) 0x2c7688, column-major irr::core::matrix4 M[0..15]) as
+// CCommonGLDriver::applyMatricesChanges 0x2c81d4 loads it for a texture unit whose matrix is not definitely the identity
+// (+0x40 clear) and whose texture is not a render target (+0x38 bit 9 clear): glLoadMatrixf (0x2c8506) of the 4 x 4
+// {M0, M1, 0, 0, M4, M5, 0, 0, 0, 0, 1, 0, M8, M9, 0, 1} built at 0x2c84d4..0x2c8502 under glMatrixMode(GL_TEXTURE). So a
+// texture coordinate (s, t) (r 0, q 1) is drawn at (M0 s + M4 t + M8, M1 s + M5 t + M9). It is applied in 2D too: the
+// identity texture matrices of the batching flush (+0x4d4 set, 0x2c8336..) are not the 2D path's, and beginScene2D
+// 0x2c9400 resets ETS_TEXTURE_0 and ETS_TEXTURE_1 to the identity (setTransform(3 / 4, identity), 0x2c949e / 0x2c94aa).
+// T is float for a vertex attribute the caller computes in single precision, double for the CPU raster's fragments.
+template <typename T>
+inline std::array<T, 2> retailTextureMatrixCoordinates(const std::array<float, 16> &m, T s, T t) {
+    return {T(m[0]) * s + T(m[4]) * t + T(m[8]), T(m[1]) * s + T(m[5]) * t + T(m[9])};
+}
+
 // One drawQuads 0x2c5b3c vertex (driver +0x744 + 24 * i).
 struct RetailDriver2DVertex {
     float x, y, z, u, v;
@@ -176,11 +189,14 @@ inline constexpr std::array<unsigned, 4> retailDriver2DColorByte{2, 1, 0, 3};
 // 2 (x1, y2)), GL_SMOOTH. `function` names the original draw in the refusals: an unset or rotated orientation, an
 // invalid target, a world matrix with a perspective row (M3 / M7 / M15) or a depth that varies over the quad
 // (M2 / M6). A quad with no area, one the world matrix collapses (zero determinant) or moves out of the depth range
-// covers no pixel.
+// covers no pixel. OG-407: `textureMatrix` is the driver's ETS_TEXTURE_0 (retailTextureMatrixCoordinates): a fragment's
+// interpolated (u, v) is mapped through it before the sample (the matrix is affine, so mapping the interpolated
+// coordinate equals interpolating the mapped vertex coordinates); the identity leaves (u, v) as they are.
 inline void retailDriver2DDrawQuad(const Image *texture, const std::array<RetailDriver2DVertex, 4> &quad, bool blend,
                                    const std::array<float, 16> &world,
                                    const std::optional<std::int32_t> &orthoOrientation, Image &target,
-                                   const char *function) {
+                                   const char *function,
+                                   const std::array<float, 16> &textureMatrix = RetailSpriteGlobals::identity) {
     if (!orthoOrientation)
         throw std::logic_error("CCommonGLDriver::applyMatricesChanges 0x2c81d4: the driver's ortho orientation "
                                "(+0x4bc) before setOrthoOrientation 0x2c460d is not ported.");
@@ -238,6 +254,7 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
     const auto columnTo = static_cast<std::int64_t>(std::min(width - 1.0, std::ceil(maxX)));
     const auto glRowFrom = static_cast<std::int64_t>(std::max(0.0, std::floor(minY - 0.5)));
     const auto glRowTo = static_cast<std::int64_t>(std::min(height - 1.0, std::ceil(maxY)));
+    const bool textureTransformed = textureMatrix != RetailSpriteGlobals::identity;
     const auto textureWidth = texture ? static_cast<std::int64_t>(texture->width) : 0;
     const auto textureHeight = texture ? static_cast<std::int64_t>(texture->height) : 0;
     const auto texel = [&](std::int64_t s, std::int64_t t) {
@@ -267,8 +284,13 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
             }
             std::array<double, 4> fragment = color; // B, G, R, A in [0, 1]
             if (texture) {
-                const double u = u1 + (x - x1) * (u2 - u1) / (x2 - x1);
-                const double v = v1 + (y - y1) * (v2 - v1) / (y2 - y1);
+                double u = u1 + (x - x1) * (u2 - u1) / (x2 - x1);
+                double v = v1 + (y - y1) * (v2 - v1) / (y2 - y1);
+                if (textureTransformed) {
+                    const auto mapped = retailTextureMatrixCoordinates(textureMatrix, u, v);
+                    u = mapped[0];
+                    v = mapped[1];
+                }
                 const double fs = u * double(textureWidth) - 0.5, ft = v * double(textureHeight) - 0.5;
                 const double s0 = std::floor(fs), t0 = std::floor(ft);
                 const double alpha = fs - s0, beta = ft - t0;
@@ -304,11 +326,12 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
 // otherwise the four corners (colors[0] at (x1, y1), [1] (x1, y2), [2] (x2, y2), [3] (x2, y1)) MODULATE the texture.
 // orthoOrientation is the driver's +0x4bc (RetailVideoDriverOrientation::ortho); only 0 is ported. Throws (not
 // ported) for a texture whose sides are not powers of two, a clip other than the destination, and whatever
-// retailDriver2DDrawQuad refuses.
+// retailDriver2DDrawQuad refuses. textureMatrix is the driver's ETS_TEXTURE_0 (OG-407).
 inline void retailDriverDraw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                                     const std::array<float, 16> &world,
                                     const std::optional<std::int32_t> &orthoOrientation, Image &target,
-                                    const std::optional<std::array<std::uint32_t, 4>> &colors = std::nullopt) {
+                                    const std::optional<std::array<std::uint32_t, 4>> &colors = std::nullopt,
+                                    const std::array<float, 16> &textureMatrix = RetailSpriteGlobals::identity) {
     if (!orthoOrientation)
         throw std::logic_error("CCommonGLDriver::applyMatricesChanges 0x2c81d4: the driver's ortho orientation "
                                "(+0x4bc) before setOrthoOrientation 0x2c460d is not ported.");
@@ -330,5 +353,5 @@ inline void retailDriverDraw2DImage(const Image &texture, const RetailSpriteImag
                                                 : std::array<std::uint32_t, 4>{0xffffffffu, 0xffffffffu, 0xffffffffu,
                                                                                0xffffffffu});
     retailDriver2DDrawQuad(&texture, quad, true, world, orthoOrientation, target,
-                           "CCommonGLDriver::draw2DImage 0x2c5a91");
+                           "CCommonGLDriver::draw2DImage 0x2c5a91", textureMatrix);
 }

@@ -425,7 +425,7 @@ struct Application {
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         stateMachine,
                                         loadingScreen,
-                                        &clock, nullptr, &virtualTimer};
+                                        &clock, nullptr, &virtualTimer, nullptr, &strings};
     }
 };
 
@@ -487,13 +487,17 @@ void retail(const std::filesystem::path &directory) {
             "stop(false): MenuManager text 15 NULL, radio button anim 42, the zero image");
 
     // ---- the application rows: unbound, they throw naming the callee; bound, they reach the owner.
-    require(mentions(rejection([&] { host.getString(0x30e8); }), "StringManager::getString 0x34bb5d"),
-            "getString before bindStrings");
+    // OG-407 review: the session binds RetailWorldSessionOwners::strings (Application +0x44) itself.
     app->strings.loadPack(0);
     require(app->strings.switchPack(0), "StringManager::switchPack(0)");
-    missions.bindStrings(&app->strings);
     const char *taxiStart = app->strings.getString(0x30e8);
-    require(taxiStart && host.getString(0x30e8) == taxiStart, "getString is Application +0x44 StringManager's");
+    require(taxiStart && host.getString(0x30e8) == taxiStart,
+            "the session binds RetailWorldSessionOwners::strings: getString is Application +0x44 StringManager's");
+    missions.bindStrings(nullptr);
+    require(mentions(rejection([&] { host.getString(0x30e8); }), "StringManager::getString 0x34bb5d"),
+            "getString unbound");
+    missions.bindStrings(&app->strings);
+    require(host.getString(0x30e8) == taxiStart, "getString is Application +0x44 StringManager's");
     require(mentions(rejection([&] { host.pauseScripts(); }), "unbound host: ScriptManager::pause 0x33d105") &&
                 mentions(rejection([&] { host.resumeScripts(); }), "unbound host: ScriptManager::resume 0x33cffd"),
             "ScriptManager::pause / resume before bindScriptManager");

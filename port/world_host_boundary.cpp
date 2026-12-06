@@ -1286,7 +1286,7 @@ struct RetailWorldSessionBoundary::ActorRegistrationHost final : RetailActorRegi
     ActorRegistrationHost(RetailWorldSessionBoundary &boundary, std::uint32_t id) : b(boundary), identity(id) {}
     bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
     bool isCulled(RetailActorSceneNode &node) override {
-        return !b.actorCullingProbe && b.scene.isCulled(b.actorRender(node));
+        return b.scene.isCulled(b.actorRender(node));
     }
     const RetailMaterialRendererRegistry &materialRenderers() override {
         if (!b.scene.materialRenderers())
