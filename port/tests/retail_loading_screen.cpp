@@ -19,6 +19,7 @@
 
 #include "filesystem.h"
 #include "retail_application.h"
+#include "session_test_support.h"
 #include "win32_touch.h"
 #include "world_host_boundary.h"
 
@@ -433,12 +434,8 @@ void assets(const std::string &directory) {
               << progress.size() << " draw2DImage calls, " << changed << " progress pixels\n";
 }
 // ---------------------------------------------------------------- OG-284b: the application's screen
-std::filesystem::path freshDirectory(const char *name) {
-    auto path = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(path);
-    std::filesystem::create_directories(path);
-    return path;
-}
+// OG-403: per process, removed on every exit path the process can act on (tests/session_test_support.h).
+std::filesystem::path freshDirectory(const char *name) { return session_test::freshTestDirectory(name); }
 
 std::string globalsRow(const char *label, const RetailSpriteGlobals &g) {
     return std::string(label) + " s_global_transform " + words(g.transform) + " flag " +

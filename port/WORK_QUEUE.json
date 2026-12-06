@@ -10126,8 +10126,26 @@
     },
     {
       "id": "OG-403",
-      "status": "AVAILABLE",
+      "status": "DONE",
       "description": "Flaky test: tests/retail_text.cpp:306 uses a fixed temp directory og394_retail_text_ids, so parallel ctest runs across worktrees collide (seen failing once in OG-295 and OG-397 reviews). Use a unique per-process temp directory like the other tests.",
+      "notes": "Landed BATCH92: retail_text syntheticIds() and retail_loading_screen use session_test::freshTestDirectory (per-process). Sweep found no other shared temp directory. Parallel ctest -j 8 Release+Debug concurrently 263/263."
+    },
+    {
+      "id": "OG-404",
+      "status": "IN_PROGRESS",
+      "description": "Script 18 (mission 2) remainder in live frames on the default Play path: after the pier checkpoint (OG-295 cp18 step), drive the pier cinematic, weapon shop and return to LC through real frames in the checkpoint smoke; fix each stop faithfully or record the exact next original function. User-reported area.",
+      "notes": ""
+    },
+    {
+      "id": "OG-405",
+      "status": "IN_PROGRESS",
+      "description": "Retail-session smoke camera culls the player's own actor nodes (OG-286c review; the actor probe frame works around it). Establish whether the original culls them at that camera/pose (isCulled / getTransformedBoundingBox / culling mode per node) or whether the port has a culling or bounding-box defect; fix faithfully.",
+      "notes": ""
+    },
+    {
+      "id": "OG-406",
+      "status": "AVAILABLE",
+      "description": "Test temp leak: many stale %TEMP%/OpenGangstar-jump-child-<tick> directories, probably from retail_jump_surface child-process runs; trace and clean them up on every exit path (OG-403 review).",
       "notes": ""
     }
   ],

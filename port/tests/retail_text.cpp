@@ -7,6 +7,7 @@
 #include "retail_text.h"
 
 #include "filesystem.h"
+#include "session_test_support.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -303,9 +304,9 @@ void retail(const std::filesystem::path& root)
 // The expectations are the OG-394 unicorn run of StringManager 0x34b745 / 0x34b78d / 0x34bb5d (og394_oracle.py).
 void syntheticIds()
 {
-    const auto root = std::filesystem::temp_directory_path() / "og394_retail_text_ids";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+    // OG-403: per process (tests/session_test_support.h): retail_text and retail_text_assets, both
+    // configurations and other worktrees run this concurrently.
+    const auto root = session_test::freshTestDirectory("og394_retail_text_ids");
     const auto sheet = [&](const char* name, const std::vector<std::string>& texts) {
         std::string bytes;
         const auto u16 = [&](size_t v) { bytes += static_cast<char>(v & 0xff); bytes += static_cast<char>(v >> 8); };
