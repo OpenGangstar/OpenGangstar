@@ -10132,9 +10132,9 @@
     },
     {
       "id": "OG-404",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Script 18 (mission 2) remainder in live frames on the default Play path: after the pier checkpoint (OG-295 cp18 step), drive the pier cinematic, weapon shop and return to LC through real frames in the checkpoint smoke; fix each stop faithfully or record the exact next original function. User-reported area.",
-      "notes": ""
+      "notes": "Landed BATCH94: script 18 runs to the end in the cp18 step (pier scene, weapon shop, return to LC, closing reward). Fixed unbound host: Shop::trigger 0x00305e29 [script 0 opcode 64 record 3] (user-facing crash at the weapon shop entrance): RetailTravelHooks::shopTrigger, CityRender weaponShopTriggered = Shop +0x68 (trigger(false) always clears, as Checkpoint::enable 0x2f7569 precedes it). HudHighlight (opcode 111, CHudManager::blink 0x323705) one owner retailHudBlink; script 18 cmd 145 and script 17 payphone cmd 103 now run. Hummer repair on Enable confirmed faithful (Vehicle::enable 0x30bb65 -> repair 0x30b9a5). Open: two-service shop panel instead of GSWeaponShopMenu and no recordShopWeapon (OG-288/OG-290); script 17 tutorial HudHighlights 32/38/44/45 still dropped; script 29 repair shop is CityRender state machine; handoff health uses vehicleHealth not max health (equal for aHummer_00)."
     },
     {
       "id": "OG-405",
@@ -10152,6 +10152,12 @@
       "id": "OG-407",
       "status": "AVAILABLE",
       "description": "Retail-session HUD draw stops from update 587 (OG-405): Cash::drawCash 0x327a71 -> StringManager::formatAmount 0x34b3c5 with no StringManager bound on the session RetailWorldHudInput (production never calls bindStrings); then the switch-on HUD Map::draw 0x328c49 drawable is not rasterised. Fix both through the HUD owner, then extend the retail-session smoke to update 686, pin the natural Player skin frame and retire the actor culling probe.",
+      "notes": ""
+    },
+    {
+      "id": "OG-408",
+      "status": "AVAILABLE",
+      "description": "Script 17 tutorial HudHighlights (commands 32, 38, 44, 45) are decoded and dropped in CityRender (OG-404 review); route them through retailHudBlink with the control-object binding. Also check whether CityRender shows the attack button during the payphone fight (HudHighlight(3) only shows a visible button), and make the Hummer handoff reset health to max health (getMaxHealth +0x394) rather than vehicleHealth.",
       "notes": ""
     }
   ],

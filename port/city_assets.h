@@ -823,6 +823,7 @@ struct CityPostFightScene : CityMissionCinematic {
         std::string weaponShopEntrance;
         std::optional<CityCheckpoint> weaponShopEntranceMarker;
         std::vector<uint8_t> weaponShopUnlock;
+        std::vector<uint8_t> weaponShopHudBlink; // OG-404: script 18 145 HudHighlight (111)
         std::vector<uint8_t> weaponShopTutorialCommand;
         std::vector<uint8_t> weaponShopEntranceWait;
         CityDialogue weaponShopTutorial{};
@@ -1087,6 +1088,7 @@ struct CityPayphoneRoute {
     uint32_t gameplayFadeMs = 0;
     std::string gameplayObjective;
     CityDialogue gameplayTutorial{};
+    std::vector<uint8_t> blinkCommandPayload; // OG-404 review: script 17 103 HudHighlight (111)
     std::vector<uint8_t> lockCommandPayload;
     std::vector<uint8_t> attackCommandPayload;
     std::vector<uint8_t> killedCommandPayload;

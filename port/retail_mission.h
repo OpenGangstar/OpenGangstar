@@ -123,6 +123,8 @@ struct RetailTravelHooks {
     // read from the same native state setActive writes; nullopt for an object it does not own.
     std::function<std::optional<bool>(std::string_view)> checkpointEnabled;
     std::function<bool(std::string_view)> shopTriggered; // Shop::triggered 0x305ccd
+    // OG-404: Shop::trigger 0x305e29 of the named shop (WaitCheckpoint's first run, addAi(source, true)).
+    std::function<void(std::string_view, bool)> shopTrigger;
     RetailMissionTextState* missionText = nullptr;  // the one Mission's message/objective state
     RetailPlayerScriptState* player = nullptr;      // the one PlayerTest's +312/+368
     // OG-255: the object word (identity) of the LevelObject a script object name names, for the +312 /

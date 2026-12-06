@@ -470,7 +470,10 @@ public:
     }
     void shopLock(Object shop) override { need(m().setShopUnlocked, "Shop::lock 0x00306341")(name(shop), false); }
     void shopUnlock(Object shop) override { need(m().setShopUnlocked, "Shop::unlock 0x003060dd")(name(shop), true); }
-    void shopTrigger(Object, bool) override { unbound("Shop::trigger 0x00305e29"); }
+    void shopTrigger(Object shop, bool value) override
+    {
+        need(t().shopTrigger, "Shop::trigger 0x00305e29")(name(shop), value);
+    }
     bool shopTriggered(Object shop) override { return need(t().shopTriggered, "Shop::triggered 0x00305ccd")(name(shop)); }
     Object lockTarget() override
     {

@@ -1156,6 +1156,11 @@ struct CityRender : CityMaterialPipelines {
     bool weaponShopUnlocked = false;
     bool weaponShopTutorialVisible = false;
     bool weaponShopOpen = false;
+    // OG-404: the weapon shop entrance's Shop +0x68 (Shop::triggered 0x305ccd). Shop::trigger 0x305e29
+    // stores it while the shop is active (+4 bit 2): true from the enter press (COnFootControlHandler::
+    // handleEnterShopPressed 0x32e5bd, which also pushes GSWeaponShopMenu), false from WaitCheckpoint's
+    // first run on the shop (addAi(source, true)). Closing the menu does not clear it.
+    bool weaponShopTriggered = false;
     bool weaponShopConfirmPurchase = false;
     bool weaponShopPurchaseDenied = false;
     std::array<uint32_t, 2> weaponShopServicePrices{};
@@ -3331,6 +3336,20 @@ void activateScript36Checkpoint(CityRender& city)
     city.nextMissionScript.emplace(CityScriptProgram{{{64, route.script36EntranceWait}}}).unlock(0, 0, 0);
 }
 
+// OG-404: HudHighlight (111, 0x339de8) is CHudManager::blink 0x323705 of the one CHudManager (retailHudBlink).
+void blinkCityHud(CityRender& city, int32_t element)
+{
+    if (!city.hud) throw std::logic_error("CHudManager::blink 0x323705 before CHudManager was loaded.");
+    retailHudBlink(element, [&](uint16_t slot) { return city.hud->component(slot); });
+}
+
+// Script 17 103-108: HudHighlight(3), WaitForLock, AttackActor, WaitKilled and DisableActor after HideTutorial.
+CityScriptProgram payphoneLockProgram(const CityPayphoneRoute& route)
+{
+    return {{{111, route.blinkCommandPayload}, {108, route.lockCommandPayload}, {29, route.attackCommandPayload},
+             {87, route.killedCommandPayload}, {23, route.disableCommandPayload}}};
+}
+
 void saveOpeningCheckpoint(CityRender& city, const ResourceFileSystem& assets, int32_t script,
                            std::optional<int32_t> parallelScript = {})
 {
@@ -5283,6 +5302,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     if (!ground) throw std::runtime_error("No walkable ground at the saved checkpoint.");
     auto& playback = city.playback;
     playback = CityPlayback{};
+    city.weaponShopTriggered = false; // OG-404: the loaded level's Shop +0x68
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
     const auto& next = *route.postFight.nextCheckpoint;
@@ -5545,6 +5565,7 @@ void activateNextMissionVehicle(CityRender& city)
     city.returnToLcFadeMs.reset();
     city.weaponShopApproach = false;
     city.weaponShopUnlocked = false;
+    city.weaponShopTriggered = false;
     city.weaponShopTutorialVisible = false;
     city.weaponShopOpen = false;
     city.hummerTutorialVisible = false;
@@ -9679,9 +9700,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->payphoneLockTarget = cityPayphonePlacement(route,
                     decodeCityWaitForLock(lock), route.cinematicDurationMs);
                 if (cityRender->payphoneLockTarget) {
-                    auto& script = cityRender->payphoneLockScript.emplace(
-                        CityScriptProgram{{lock, {29, route.attackCommandPayload}, {87, route.killedCommandPayload},
-                                           {23, route.disableCommandPayload}}});
+                    auto& script = cityRender->payphoneLockScript.emplace(payphoneLockProgram(route));
                     script.unlock(0, 0, 0);
                 }
             }
@@ -9691,6 +9710,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->payphoneLockScript) {
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
+                    // OG-404 review: script 17 103 HudHighlight(3) blinks the attack button (CHudManager +76).
+                    mission.blinkHud = [&](int32_t element) { blinkCityHud(*cityRender, element); };
                     mission.actorLocked = [&](std::string_view) { return cityRender->payphoneTargetLocked; };
                     mission.actorKilled = [&](std::string_view target) {
                         return target == cityRender->payphoneLockTarget->actor && playback.payphoneOpponentHealth == 0;
@@ -10000,6 +10021,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             CityScriptProgram{{{64, handoff.nextCheckpoint->weaponShopApproachWait},
                                 {47, handoff.nextCheckpoint->weaponShopTutorialCommand},
                                 {77, handoff.nextCheckpoint->weaponShopUnlock},
+                                {111, handoff.nextCheckpoint->weaponShopHudBlink},
                                 {64, handoff.nextCheckpoint->weaponShopEntranceWait}, {48, {}}}});
                         script.unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->lcClosingCinematic) {
@@ -10543,7 +10565,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     : nullptr;
                 const bool enterShop = !sceneEnded && !scriptedArrival && interact && shopEntrance &&
                     playback.canEnterShop(*shopEntrance);
-                if (enterShop && (!cityRender->nextMissionScript || playback.openingMissionsPaid[1])) {
+                if (enterShop) {
+                    // OG-404: Shop::trigger(true) 0x305e29 of the unlocked weapon shop: Shop +0x68 and
+                    // pushState<GSWeaponShopMenu>. Script 18's WaitCheckpoint (146) reads +0x68 this frame.
+                    // Deviation (MISSIONS.md OG-404, open): the menu is the two-service panel, not
+                    // GSWeaponShopMenu, and AchievementManager::recordShopWeapon 0x345925 is not called.
+                    cityRender->weaponShopTriggered = true;
                     cityRender->weaponShopOpen = true;
                     touch->startMenuPointer();
                 }
@@ -10908,13 +10935,29 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     // Shop::triggered: the player's interact press at the weapon shop entrance.
                     travel.shopTriggered = [&](std::string_view name) {
-                        return name == next.weaponShopEntrance && enterShop;
+                        if (name != next.weaponShopEntrance)
+                            throw std::logic_error("Shop::triggered 0x305ccd of a shop other than the weapon shop entrance.");
+                        return cityRender->weaponShopTriggered;
+                    };
+                    // OG-404: WaitCheckpoint's first run on the shop (script 18 146) is addAi(source, true),
+                    // Shop::trigger(false) 0x305e29: `if (flags & 2) +0x68 = value`. The enable just before it
+                    // (vt+0x74 Checkpoint::enable 0x2f7569, LevelObject::enable 0x316f55: +4 |= 3 on a disabled
+                    // object) leaves the entrance's flags & 2 set, so this call clears +0x68 whether or not
+                    // ShopUnlock ran first (script 18 runs 77 first). The scripts never trigger a shop on;
+                    // that is the enter press above.
+                    travel.shopTrigger = [&](std::string_view name, bool value) {
+                        if (name != next.weaponShopEntrance || value)
+                            throw std::logic_error("Shop::trigger 0x305e29 from a script other than the weapon "
+                                                   "shop entrance's trigger(false).");
+                        cityRender->weaponShopTriggered = false;
                     };
                     auto& script = *cityRender->nextMissionScript;
                     RetailMissionHooks shop;
                     bindMissionLifecycle(*cityRender, shop); // OG-147: ScriptManager's mission wrappers run Mission
                     shop.tutorialsEnabled = [] { return true; };
                     bindCityScriptTutorialMenu(*cityRender, shop, &CityRender::weaponShopTutorialVisible); // OG-331
+                    // OG-404: script 18 145 HudHighlight(5): CHudManager::blink 0x323705 of the one CHudManager.
+                    shop.blinkHud = [&](int32_t element) { blinkCityHud(*cityRender, element); };
                     shop.setShopUnlocked = [&](std::string_view name, bool unlocked) {
                         if (name == next.weaponShopEntrance) cityRender->weaponShopUnlocked = unlocked;
                     };
@@ -10955,8 +10998,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (nextMissionFadeDuration(*cityRender)) cityRender->nextMissionFadeMs = 0;
                             else beginMissionTitle(*cityRender);
                         } else if (cityRender->weaponShopUnlocked) {
-                            cityRender->weaponShopOpen = true;
-                            touch->startMenuPointer();
+                            // The enter press already pushed the shop menu (Shop::trigger(true)).
                             activateReturnToLc(*cityRender);
                         } else if (!cityRender->weaponShopApproach) {
                             cityRender->missionTitleIndex = 1;
@@ -12344,6 +12386,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
+                        // OG-404 fixture: mission 1's damage on the opening car, which script 18's Enable repairs.
+                        if (!playback.vehicle || !playback.vehicle->damageEnabled || playback.vehicle->maxHealth <= 1)
+                            throw std::runtime_error("Script 18 Continue has no damageable opening Hummer.");
+                        playback.vehicle->health = 1;
+                        playback.vehicle->frontDeformation = 0.5f;
+                        playback.vehicle->rearDeformation = 0.5f;
                         placeSmokePlayer(render, mission.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 1 || !render.nextMissionFadeMs)
@@ -12364,6 +12412,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!staged || handoffPose.position != staged->position || handoffPose.yaw != staged->yaw ||
                             handoffPose.groundTriangle != staged->groundTriangle)
                             throw std::runtime_error("Script 18 handoff did not park the Hummer at the scene's placement.");
+                        // OG-404: script 18 6 Enable(Marker_Hummer_LC, aHummer_00) 0x33b490 calls Vehicle::enable
+                        // 0x30bb65 (vt+0x74), which always ends in Vehicle::repair 0x30b9a5: health = getMaxHealth
+                        // (vt+0x4c), +0x1a5 exploding and the deformations cleared. Mission 1's damage is gone.
+                        if (handoffPose.health != handoffPose.maxHealth || handoffPose.exploded ||
+                            handoffPose.destroyedMs != 0 || handoffPose.frontDeformation != 0 ||
+                            handoffPose.rearDeformation != 0)
+                            throw std::runtime_error("Script 18 handoff did not repair the Hummer as its Enable does.");
                         update(16);
                         auto& hummer = *playback.vehicle;
                         if (render.hummerRouteMarker || hummer.occupied || hummer.exploded)
@@ -12399,6 +12454,138 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.pendingHummerCinematic != &mission.pierCinematic)
                             throw std::runtime_error("Script 18 pier checkpoint did not queue the pier cinematic.");
                         std::cout << "Verified Script 18's intro handoff, Hummer entry, and pier checkpoint.\n" << std::flush;
+                        // OG-404: the rest of script 18 in live 16 ms frames with presses: the pier scene, the
+                        // weapon shop drive and scene, the shop approach, tutorial and entrance, the shop menu,
+                        // the return to the Hummer and the LC drive, the LC closing scene and its reward.
+                        for (int step = 0; step < 1000 && render.activeMissionCinematic != &mission.pierCinematic; ++step)
+                            update(16);
+                        if (render.activeMissionCinematic != &mission.pierCinematic || !render.postFightCinematic)
+                            throw std::runtime_error("Script 18 pier checkpoint did not start the pier cinematic.");
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        if (render.postFightCinematic || !render.weaponShopDrive || !render.hummerRouteScript ||
+                            !playback.vehicle || !mission.weaponShopDriveCheckpoint)
+                            throw std::runtime_error("Script 18 pier cinematic did not hand off to the weapon shop drive.");
+                        for (int step = 0; step < 400 && !render.hummerRouteMarker; ++step) update(16);
+                        if (!render.hummerRouteMarker || !playback.vehicle->occupied)
+                            throw std::runtime_error("Script 18 did not activate the weapon shop drive checkpoint.");
+                        {
+                            auto& car = *playback.vehicle;
+                            const auto shopGround = render.terrain.groundContact(
+                                mission.weaponShopDriveCheckpoint->position, std::nullopt, 300, 300);
+                            if (!shopGround) throw std::runtime_error("Script 18 weapon shop checkpoint ground is missing.");
+                            car.position = mission.weaponShopDriveCheckpoint->position;
+                            car.position[2] = shopGround->height;
+                            car.groundTriangle = shopGround->triangle;
+                            car.airborne = false;
+                        }
+                        update(0);
+                        if (render.hummerRouteScript || render.hummerRouteMarker ||
+                            render.pendingHummerCinematic != &mission.weaponShopCinematic)
+                            throw std::runtime_error("Script 18 weapon shop checkpoint did not queue the shop cinematic.");
+                        for (int step = 0; step < 1000 && render.activeMissionCinematic != &mission.weaponShopCinematic; ++step)
+                            update(16);
+                        if (render.activeMissionCinematic != &mission.weaponShopCinematic || !render.postFightCinematic)
+                            throw std::runtime_error("Script 18 weapon shop checkpoint did not start the shop cinematic.");
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        if (render.postFightCinematic || !render.weaponShopApproach || !render.nextMissionScript ||
+                            render.hummerRouteScript || !mission.weaponShopApproach || !mission.weaponShopEntranceMarker)
+                            throw std::runtime_error("Script 18 shop cinematic did not hand off to the shop approach.");
+                        for (int step = 0; step < 400 && !render.nextMissionMarker; ++step) update(16);
+                        if (!render.nextMissionMarker)
+                            throw std::runtime_error("Script 18 did not activate the weapon shop approach checkpoint.");
+                        // OG-404 review fixture: a stale Shop +0x68 before the approach. The entrance's first
+                        // WaitCheckpoint run (146) is Shop::trigger(false), which must clear it before the same
+                        // frame's Shop::triggered read, or the entrance would pass without a press.
+                        render.weaponShopTriggered = true;
+                        placeSmokePlayer(render, mission.weaponShopApproach->position);
+                        for (int step = 0; step < 400 && !render.weaponShopTutorialVisible; ++step) update(16);
+                        if (!render.weaponShopTutorialVisible)
+                            throw std::runtime_error("Script 18 shop approach did not show the weapon shop tutorial.");
+                        // ShowTutorial (47) stays up until HideTutorial (147); ShopUnlock (77) and the entrance's
+                        // WaitCheckpoint (146) run under it. Its first run is Shop::trigger(false).
+                        for (int step = 0; step < 400 && !render.weaponShopUnlocked; ++step) update(16, step % 20 == 0);
+                        if (!render.weaponShopUnlocked || !render.weaponShopTutorialVisible || !render.nextMissionScript)
+                            throw std::runtime_error("Script 18 shop tutorial did not unlock the weapon shop entrance.");
+                        if (render.weaponShopTriggered)
+                            throw std::runtime_error("Script 18 entrance WaitCheckpoint did not clear Shop +0x68 "
+                                                     "(Shop::trigger(false)) on its first run.");
+                        update(16);
+                        if (!render.hud || !render.hud->component(hudEnterShop) ||
+                            !render.hud->component(hudEnterShop)->isBlinking())
+                            throw std::runtime_error("Script 18 HudHighlight(5) did not blink the enter shop button.");
+                        placeSmokePlayer(render, mission.weaponShopEntranceMarker->position);
+                        for (int step = 0; step < 60; ++step) update(16, step % 20 == 0);
+                        if (!render.nextMissionScript || render.weaponShopOpen || render.weaponShopTriggered)
+                            throw std::runtime_error("Script 18 weapon shop entrance passed without the enter press.");
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(16);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        if (!render.weaponShopOpen || !render.weaponShopTriggered || render.nextMissionScript ||
+                            render.weaponShopTutorialVisible || !render.returningToLc || !render.hummerRouteScript)
+                            throw std::runtime_error("Script 18 shop entrance press did not open the weapon shop.");
+                        {
+                            // The shop's first service (health): select, confirm, buy, then leave the shop.
+                            const auto cashBeforeShop = playback.playerCash;
+                            const auto price = render.weaponShopServicePrices[0];
+                            touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
+                            touch->message(window, WM_KEYUP, VK_RETURN, 0);
+                            update(16);
+                            if (!render.weaponShopConfirmPurchase)
+                                throw std::runtime_error("Script 18 weapon shop did not confirm the selected service.");
+                            touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
+                            touch->message(window, WM_KEYUP, VK_RETURN, 0);
+                            update(16);
+                            if (render.weaponShopConfirmPurchase || render.weaponShopPurchaseDenied ||
+                                playback.playerCash != cashBeforeShop - static_cast<int32_t>(price))
+                                throw std::runtime_error("Script 18 weapon shop did not sell the selected service.");
+                            touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
+                            touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
+                            update(16);
+                            if (render.weaponShopOpen) throw std::runtime_error("Script 18 weapon shop did not close.");
+                        }
+                        // ReturnToHummer: WaitStolen(aHummer_00), then WaitCheckpointCar to LC.
+                        update(16);
+                        if (!playback.vehicle || playback.vehicle->occupied || render.hummerRouteMarker)
+                            throw std::runtime_error("Script 18 did not wait for the player to return to the Hummer.");
+                        placeSmokePlayer(render, playback.vehicle->position);
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step)
+                            update(16);
+                        for (int step = 0; step < 400 && !render.hummerRouteMarker; ++step) update(16);
+                        if (!playback.vehicle->occupied || !render.hummerRouteMarker || !render.hummerRouteScript ||
+                            !mission.returnToLcCheckpoint)
+                            throw std::runtime_error("Script 18 did not activate the LC checkpoint after the Hummer return.");
+                        {
+                            auto& car = *playback.vehicle;
+                            const auto lcGround = render.terrain.groundContact(
+                                mission.returnToLcCheckpoint->position, std::nullopt, 300, 300);
+                            if (!lcGround) throw std::runtime_error("Script 18 LC checkpoint ground is missing.");
+                            car.position = mission.returnToLcCheckpoint->position;
+                            car.position[2] = lcGround->height;
+                            car.groundTriangle = lcGround->triangle;
+                            car.airborne = false;
+                        }
+                        update(0);
+                        if (render.hummerRouteScript || render.hummerRouteMarker || !render.returnToLcFadeMs ||
+                            render.pendingHummerCinematic != &mission.lcClosingCinematic)
+                            throw std::runtime_error("Script 18 LC checkpoint did not start the arrival fade.");
+                        const auto cashBeforeClosing = playback.playerCash;
+                        const auto missionsBeforeClosing = render.achievements ? render.achievements->stat(49) : 0;
+                        for (int step = 0; step < 2000 && render.activeMissionCinematic != &mission.lcClosingCinematic; ++step)
+                            update(16);
+                        if (render.activeMissionCinematic != &mission.lcClosingCinematic || !render.postFightCinematic)
+                            throw std::runtime_error("Script 18 LC arrival did not start the closing cinematic.");
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        for (int step = 0; step < 2000 && !playback.openingMissionsPaid[1]; ++step) update(16);
+                        if (render.postFightCinematic || !playback.openingMissionsPaid[1] || render.returningToLc ||
+                            playback.playerCash != cashBeforeClosing + 100 || render.missionRewardIndex != 1 ||
+                            !render.achievements || render.achievements->stat(49) != missionsBeforeClosing + 1 ||
+                            playback.vehicle || !render.nextMissionMarker || playback.missionFailure)
+                            throw std::runtime_error("Script 18 LC closing did not pay the reward and hand off to script 25.");
+                        std::cout << "Verified Script 18's pier scene, weapon shop, return to LC, and closing reward.\n"
+                                  << std::flush;
                     }
                     if (postLc && !postLoco) {
                         auto& render = *cityRender;
@@ -14596,6 +14783,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 render.payphoneLockScript.emplace(CityScriptProgram{{{108, route.lockCommandPayload}}});
                 presentCity(render, info.imageExtent);
                 render.payphoneLockScript.reset();
+                {
+                    // OG-404 review: script 17 103 HudHighlight(3) reaches CHudManager::blink 0x323705 (attack +76).
+                    const auto& blink = route.blinkCommandPayload;
+                    const auto program = payphoneLockProgram(route);
+                    auto* attack = render.hud ? render.hud->component(hudAttack) : nullptr;
+                    if (blink != std::vector<uint8_t>{0, 0, 0, 3} || program.size() != 1 || program[0].size() != 5 ||
+                        program[0][0].opcode != 111 || program[0][0].payload != blink || program[0][1].opcode != 108 ||
+                        !attack || attack->isBlinking())
+                        throw std::runtime_error("Payphone fight lost its HudHighlight(3) of the attack button.");
+                    const auto flags = attack->flags;
+                    const auto blinkTimer = attack->blinkTimer;
+                    // Element 3 is HudElement::blink(true, false): a hidden button does not blink, a shown one does.
+                    blinkCityHud(render, 3);
+                    if (attack->isVisible() != attack->isBlinking())
+                        throw std::runtime_error("Payphone fight HudHighlight(3) ignored the attack button's visibility.");
+                    attack->show();
+                    blinkCityHud(render, 3);
+                    if (!attack->isBlinking())
+                        throw std::runtime_error("Payphone fight HudHighlight(3) did not blink the attack button.");
+                    attack->flags = flags; // this smoke frame's state for the steps after it
+                    attack->blinkTimer = blinkTimer;
+                }
                 render.activeMissionCinematic = &route.postFight;
                 auto& postFight = render.postFightCinematic.emplace();
                 postFight.advance(route.postFight, route.postFight.dialogue.front().startMs, false, {});

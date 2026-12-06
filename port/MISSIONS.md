@@ -644,3 +644,54 @@ The `RetailMissionManagerHost` part of CityMissionHost (8 methods) is K31's.
 - `Revive` keeps the constructor's `Cash::SetCash` value in `penalty` for
   callers. The host's `cash()` is `Cash::GetCash`. The two are separate,
   as in the original, where the Cash widget counts down on its own.
+
+## OG-404: script 18 (the LC mission) in live frames
+
+The cp18 Continue smoke step runs all of script 18 in 16 ms frames with
+presses (vulkan.cpp, `!postLc` branch): the intro (0-76), the Hummer entry
+and pier drive (77-81, OG-295), the pier scene (82-111), the weapon shop
+drive and scene (112-138), the shop approach, tutorial, unlock, highlight
+and entrance (139-147), the shop menu, the return to the Hummer and the LC
+drive (148-151), and the LC closing scene (152-199) with its reward and the
+script 25 handoff. The step teleports the player to markers and the Hummer
+onto its drive checkpoints, as the other checkpoint steps do.
+
+Stops found and ported:
+
+- `unbound host: Shop::trigger 0x00305e29 [script 0 opcode 64 record 3]`.
+  WaitCheckpoint 0x33a8fe's first run on a Shop source is `addAi(source,
+  true)`, which calls Shop::trigger(false) 0x305e29
+  (`if (flags & 2) +0x68 = value`). The CityRender host left it unbound.
+  `RetailTravelHooks::shopTrigger` now carries it, and CityRender keeps the
+  entrance's Shop +0x68 (`weaponShopTriggered`). The enter press is
+  Shop::trigger(true) (handleEnterShopPressed 0x32e5bd: +0x68 and
+  pushState<GSWeaponShopMenu>), and Shop::triggered 0x305ccd reads +0x68.
+  Before, `shopTriggered` was the press of the current frame.
+- Script 18 145 HudHighlight(5) (111, 0x339de8) was decoded and dropped
+  from the shop program. It now runs: CHudManager::blink 0x323705 has one
+  owner, `retailHudBlink` (retail_hud.cpp), shared by `RetailWorldHud::blink`
+  and the CityRender binding (`blinkHud`), and blinks the enter shop button
+  (CHudManager +72, force).
+
+Vehicle repair at the handoff: script 18 6 Enable(Marker_Hummer_LC,
+aHummer_00) 0x33b490 calls the Vehicle's vt+0x74, Vehicle::enable 0x30bb65,
+which always ends in Vehicle::repair 0x30b9a5. Repair sets health to
+getMaxHealth (vt+0x4c, +0x394), clears +0x1a5 (exploding), and resets the
+deformation. Mission 1's damage is therefore gone in the original too, and
+the port's reset and placement at the handoff matches it. The cp18 step
+damages the car before the marker and asserts the repaired state.
+
+Open: the CityRender weapon shop menu is the earlier two-service (health,
+vest) approximation, not GSWeaponShopMenu 0x2e3c49 /
+Menus::InGameWeaponShop (0x2ea1b5, menu_runtime_fx). It does not call
+AchievementManager::recordShopWeapon 0x345925 (Shop::trigger's weapon case),
+because CityRender has no Shop +0x64 id. Both belong to the switch-on world
+menus (OG-288 / OG-290).
+
+OG-404 review: the payphone fight's HudHighlight(3) (script 17 103) now
+runs first in the payphone lock program and blinks the attack button
+(CHudManager +76) through the same `retailHudBlink` (`blinkCityHud`).
+Script 17's earlier tutorial HudHighlights (32, 38, 44, 45: elements 0, 4,
+1, 2) are still decoded and discarded by the generic decoder
+(city_assets.cpp, opcode 111): the CityRender opening tutorial does not
+run them as commands.

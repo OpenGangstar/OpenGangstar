@@ -532,6 +532,11 @@ struct RetailSteeringFlags {
 RetailSteeringFlags retailHudSteeringFlags(uint32_t drivingFlags, int32_t mode);
 const char* retailHudSpritePath(int32_t windowWidth); // sWindowWidth > 800 ? huds : huds_2
 const RetailHudComponent& retailHudComponent(uint16_t slot);
+// CHudManager::blink 0x323705 (OG-277; OG-404 moved here from RetailWorldHud::blink so the switch-off CityRender
+// HUD shares it): above 6 (unsigned) it returns; otherwise every HudElement of the element's jump-table case,
+// resolved through `component` (nullptr: the binding holds no such object, a std::logic_error before any
+// blink), gets HudElement::blink(true, force) 0x328819.
+void retailHudBlink(int32_t element, const std::function<RetailHudElement*(uint16_t slot)>& component);
 
 // IHud::show/hide component calls, in call order.
 std::vector<uint16_t> retailWalkingHudShow(uint32_t flags); // CWalkingHud::show 0x3256dd

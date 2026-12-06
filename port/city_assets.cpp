@@ -3491,6 +3491,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     uint32_t payphoneGameplayFadeMs = 0;
     std::optional<uint32_t> fightObjectiveId;
     std::optional<CityScriptTutorial> fightTutorial;
+    std::vector<uint8_t> fightBlinkPayload;
     std::vector<uint8_t> fightLockPayload;
     std::vector<uint8_t> fightAttackPayload;
     std::vector<uint8_t> fightKilledPayload;
@@ -3530,6 +3531,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         auto attack = stream.record();
                         if (blink.integer() != 111 || lock.integer() != 108 || attack.integer() != 29)
                             throw std::runtime_error("Invalid retail payphone lock sequence.");
+                        fightBlinkPayload = blink.remainingBytes();
                         fightLockPayload = lock.remainingBytes();
                         readScriptObject(lock);
                         fightAttackPayload = attack.remainingBytes();
@@ -3934,6 +3936,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 throw std::runtime_error("Invalid retail payphone fight objective text ID.");
             opening.payphone->gameplayObjective = fightObjective;
             opening.payphone->gameplayTutorial = {0, 0, label(fightTutorial->title), label(fightTutorial->text)};
+            opening.payphone->blinkCommandPayload = std::move(fightBlinkPayload);
             opening.payphone->lockCommandPayload = std::move(fightLockPayload);
             opening.payphone->attackCommandPayload = std::move(fightAttackPayload);
             opening.payphone->killedCommandPayload = std::move(fightKilledPayload);
@@ -4049,6 +4052,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 if (unlockShop.integer() != 77 || blink.integer() != 111 || enterShop.integer() != 64)
                     throw std::runtime_error("Missing retail weapon shop unlock and entrance gate.");
                 route.weaponShopUnlock = unlockShop.remainingBytes();
+                route.weaponShopHudBlink = blink.remainingBytes();
                 route.weaponShopEntranceWait = enterShop.remainingBytes();
                 if (readScriptObject(unlockShop) != route.weaponShopEntrance ||
                     readCheckpointCommand(enterShop, 64).object != route.weaponShopEntrance)

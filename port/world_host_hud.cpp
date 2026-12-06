@@ -188,35 +188,11 @@ void RetailWorldHud::sniping()
 
 void RetailWorldHud::blink(std::int32_t element)
 {
-    if (static_cast<std::uint32_t>(element) > 6)
-        return; // `cmp r1, #6; bhi`
-    struct Target {
-        std::uint16_t slot;
-        bool force;
-    };
-    static const std::vector<Target> targets[7] = {
-        {{hudAnalogStick, false}},
-        {{hudSlide84, false}, {hudWheel, false}},
-        {{hudSlide80, false}, {hudButton52, false}, {hudButton60, false}, {hudButton56, false}, {hudButton64, false}},
-        {{hudAttack, false}},
-        {{hudEnterCar, true}},
-        {{hudEnterShop, true}},
-        {{hudWeaponSelector, false}, {hudWeaponSelectorExtra, false}},
-    };
-    // Resolve every component first: a control object this binding lacks throws before any blink.
-    std::vector<std::pair<RetailHudElement *, bool>> elements;
-    for (const auto &target : targets[element]) {
-        RetailHudElement *component = retail.component(target.slot);
-        if (!component) component = controls.controlElement(target.slot);
-        if (!component)
-            throw std::logic_error("CHudManager::blink(" + std::to_string(element) +
-                                   ") 0x323705: HudElement::blink 0x328819 of CHudManager +" +
-                                   std::to_string(target.slot) + " (" + retailHudComponent(target.slot).className +
-                                   "): the HUD control binding holds no such object.");
-        elements.emplace_back(component, target.force);
-    }
-    for (const auto &[component, force] : elements)
-        component->blink(true, force);
+    // OG-404: the one CHudManager::blink 0x323705 (retailHudBlink) over this binding's components.
+    retailHudBlink(element, [this](std::uint16_t slot) {
+        RetailHudElement *component = retail.component(slot);
+        return component ? component : controls.controlElement(slot);
+    });
 }
 
 void RetailWorldHud::reshowDriving()
