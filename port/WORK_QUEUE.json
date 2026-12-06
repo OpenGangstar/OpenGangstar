@@ -10180,8 +10180,14 @@
     },
     {
       "id": "OG-412",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Script 26 (unlocked by script 25 command 238) in live frames on the default Play path: replace the cp26:3 step's 50-1000 ms frames and direct punchLocoOpponent calls with 16 ms frames and real presses through MissionOver; fix each stop faithfully (same approach as OG-404 / OG-409).",
+      "notes": "Done: cp26:3 runs script 26 on 16 ms frames with real lock/punch input; Release(Loco_00) handled explicitly (driver seated in the Cooper), other escape Releases throw naming Release 0x33b322. Reviewer tightened the escape and release checks. Open: Cooper removal via frustum instead of checkForDespawn 0x2dd0c1; chase via pursueCityVehicle instead of 0x33afda. Reviewed, BATCH98."
+    },
+    {
+      "id": "OG-413",
+      "status": "IN_PROGRESS",
+      "description": "Script 27 (cp27:4) in live frames: replace the coarse 250-1000 ms frames, direct health=0 writes and direct punchLocoOpponent calls with 16 ms frames and real input; find and fix any dropped or unbound commands, following the OG-409/OG-412 pattern.",
       "notes": ""
     }
   ],

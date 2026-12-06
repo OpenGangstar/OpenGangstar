@@ -774,3 +774,64 @@ Recorded, not changed:
   per-frame update of its world; the original updates only the top state.
 - Fight intro 208 MissionClearConditions is dropped by the timeline reader;
   the step asserts the condition list is empty there.
+
+## OG-412: script 26 (the guard and Cooper mission) in live frames
+
+The cp26:3 Continue smoke step, and the script 26 part of cp25:2, run all
+of script 26 in 16 ms frames with presses (vulkan.cpp, `postLc &&
+!postCooper` branch): the marker, fade and title (0-2), the intro (3-30),
+the guard (31-34: Enable(LocoGuard_00), WaitKilled, Wait 500,
+StopObject(Player)), the Cooper scene (35-50), and the chase (51-57:
+Enable(Loco_00), VehicleChasePlayer(Loco_00, aCooper_00), WaitEscape(Loco_00,
+20000), Release x3, MissionOver), the reward and the script 27 marker (58
+unlocks script 27). The guard falls to real Q (lock) and F (punch) key
+messages through `touch->message`; the earlier step's 50 to 1000 ms frames
+and direct `punchLocoOpponent` calls are gone. The step teleports the
+player to the marker, next to the guard, and 1 cm inside then 1 cm outside
+the 20000 cm escape distance from the Cooper (OG-346's 3D length) for
+WaitEscape, as the other checkpoint steps do; it sets no script state. The
+first frame outside ends the wait, and the Cooper and the Hummer then carry
+their released flags or are gone (review: both were unchecked before).
+
+Stops found and ported:
+
+- None raised an exception or reached an unbound host, and no command
+  stuck where the original continues.
+- Silently dropped: 54 Release(Loco_00), the Cooper's driver. Release
+  0x33b322 sets LevelObject +4 bit 0x400 (the adapter's
+  `disableActor(name, false)`). GS3DStuff::checkForDespawn 0x2dd0c1, for
+  an object with `+4 & 0x490`: a live NPC (type class 5, not isDead
+  vt+0x54) is kept while its +0x1ac is 3, +0x164 has 0x200 and the player
+  is within 15000 cm; a live vehicle (class 3) likewise (+0xf0, +0x158
+  0x1000), and also while it is the player's vehicle (+0x170 / +0x138 /
+  +0x13c). Otherwise it is despawned when +4 has 0x800, or its squared
+  distance from SpawnPoint::s_outterCenterCiv (camera + 1700 cm) reaches
+  9e6 (3000 cm), from s_outterCenterCar (camera + 3900 cm) 0x1ee56f2
+  (about 5692 cm) for a vehicle, or its class is 12. The escape program's
+  `disableActor` ignored every name other than the Cooper and the Hummer.
+  CityRender holds the driver only as the Cooper's occupant
+  (VehicleChasePlayer's initInVehicle), and 55 Release(aCooper_00)
+  follows in the same command run, so the driver now leaves with the
+  Cooper explicitly (it must be seated); any other name throws
+  `logic_error` naming Release 0x0033b322. The escape program is script
+  26's commands 53-57 only (city_assets checks the opcodes; retail script
+  26 releases Loco_00, aCooper_00, aHummer_00 there), so no other script's
+  Release reaches the throw: the 280 Release commands of the 49
+  other scripts go through their own `disableActor` bindings.
+
+Recorded, not changed:
+
+- 5 / 36 LimitToWeapon(0) and 28 / 48 release (80 / 81) are dropped by the
+  timeline reader, as in every other scene (HUD, OG-407; see OG-409).
+- The Cooper's chase is `pursueCityVehicle` (straight pursuit at the scene's
+  CarSetSpeed), not the vehicle AI VehicleChasePlayer 0x33afda installs
+  (aiAddVehicle(8), ai target, flags344).
+- The released Cooper, and with it the seated driver, is removed when it
+  leaves the camera frustum (`cooperRemovalPending`), not by
+  checkForDespawn's distance tests, which the Hummer already uses
+  (`cityReleasedCarCheck`). At 55 the player is at least 20000 cm away,
+  beyond the 15000 cm hold and both thresholds, so the original despawns
+  both at the next GS3DStuff::update; the port may keep them drawn until
+  the Cooper leaves the frustum.
+- The guard, like every CityRender fight opponent, starts attacking only
+  once hit (`CityFightOpponent::attacking`); script 26 has no ActorAttack.

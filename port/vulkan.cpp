@@ -10974,6 +10974,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (name == cityRender->opening.actors.at(*cityRender->cooperActor).name)
                             cityRender->cooperRemovalPending = true;
                         else if (name == route.targetVehicle) cityRender->hummerRemovalPending = true;
+                        else if (route.cooperDriverPlacement && name == route.cooperDriverPlacement->actor) {
+                            // OG-412: script 26 54 Release(Loco_00), the Cooper's driver (Release 0x33b322:
+                            // LevelObject +4 |= 0x400). GS3DStuff::checkForDespawn 0x2dd0c1 despawns a released object
+                            // by its distance from a global reference position (3000 cm for the NPC). CityRender
+                            // holds the driver only as the Cooper's occupant (VehicleChasePlayer's initInVehicle),
+                            // and 55 Release(aCooper_00) follows in the same command run, so the driver leaves
+                            // with the Cooper. Deviation (MISSIONS.md OG-412): the original despawns the driver by
+                            // its own test against SpawnPoint::s_outterCenterCiv (camera + 1700 cm) at the next
+                            // GS3DStuff::update, not when the Cooper leaves the camera frustum.
+                            if (!cityRender->locoCooper || !cityRender->locoCooper->occupied)
+                                throw std::logic_error("Release 0x0033b322: script 26's Cooper driver is not seated.");
+                        } else {
+                            throw std::logic_error("unported: Release 0x0033b322 of " + std::string(name) +
+                                                   " in script 26's escape program");
+                        }
                     };
                     escape.finishMission = [&] {
                         // OG-147: MissionOver already ran Mission::end (RetailMissionHooks::mission).
@@ -13012,95 +13027,146 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << fightFrames << " fight frames).\n" << std::flush;
                     }
                     if (postLc && !postCooper) {
+                        // OG-412: script 26 (the guard and Cooper mission, mission title 3) from its marker to
+                        // MissionOver in live 16 ms frames with presses (a screen press every 320 ms during scenes,
+                        // real key messages through touch->message): the marker, title and intro, the guard
+                        // (Enable, WaitKilled, Wait 500, StopObject), the Cooper scene, and the chase
+                        // (VehicleChasePlayer, WaitEscape, Release x3, MissionOver). The step teleports the player
+                        // to the marker, next to the guard, and inside then outside the Cooper's escape distance,
+                        // as the other checkpoint steps do; it sets no script state.
                         auto& render = *cityRender;
+                        auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+                        const auto pressKey = [&](WPARAM key) {
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, key, 0);
+                        };
                         placeSmokePlayer(render, route.marker.position);
-                        update(0);
+                        update(16);
                         if (render.missionTitleIndex != 3 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 26 did not start at the retail LC checkpoint.");
-                        update(route.locoNextFadeMs);
-                        if (!missionTitleActive(render) || cityMissionTitleText(render, 3).empty())
-                            throw std::runtime_error("Script 26 did not present its authored title.");
-                        update(4000);
-                        if (render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic)
-                            throw std::runtime_error("Script 26 did not enter its opening cinematic.");
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
-                        if (!render.locoGuardScript || render.opening.payphone->postFight.nextCheckpoint->locoNextObjective.empty() ||
-                            !render.playback.vehicle || !render.playback.postLcVehicleActive)
-                            throw std::runtime_error("Script 26 did not hand off its authored Hummer and objective.");
-                        auto& playback = render.playback;
-                        auto& guard = playback.locoOpponents.at(route.locoGuardPlacement->actor);
-                        if (guard.health != 100 || guard.attacking)
-                            throw std::runtime_error("Script 26 guard did not start in its authored state.");
-                        placeSmokePlayer(render, guard.pose.position);
-                        playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
-                        for (int step = 0; step < 20 && !guard.attacking; ++step) update(50);
-                        if (!guard.attacking || guard.health >= 100 || !render.locoGuardScript)
-                            throw std::runtime_error("Script 26 guard did not take melee damage or react.");
-                        // Keep a fixed combat fixture while checking the kill and wait gates.
-                        for (int hit = 0; hit < 16 && guard.health > 0; ++hit) {
-                            playback.punchLocoOpponent(render.opening, render.terrain, 0, true, false);
-                            for (int step = 0; step < 20; ++step)
-                                playback.punchLocoOpponent(render.opening, render.terrain, 50, false, false);
+                        bool sawTitle = false;
+                        for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) {
+                            update(16);
+                            sawTitle |= missionTitleActive(render) && !cityMissionTitleText(render, 3).empty();
                         }
-                        if (guard.health != 0) throw std::runtime_error("The script 26 guard survived lethal damage.");
-                        update(0);
-                        if (!render.locoGuardScript) throw std::runtime_error("Guard gate skipped its retail delay.");
-                        update(500);
-                        if (!render.locoGuardScript) throw std::runtime_error("Guard gate ended before its wait expired.");
-                        update(1);
-                        if (render.locoGuardScript || guard.defeatMs < 501)
+                        if (!sawTitle || render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic)
+                            throw std::runtime_error("Script 26 title did not start its opening cinematic.");
+                        int introFrames = 0;
+                        for (; introFrames < 12000 && render.postFightCinematic; ++introFrames)
+                            update(16, introFrames % 20 == 0);
+                        if (render.postFightCinematic || !render.locoGuardScript || route.locoNextObjective.empty() ||
+                            !playback.vehicle || !playback.postLcVehicleActive || playback.missionFailure)
+                            throw std::runtime_error("Script 26 did not hand off its authored Hummer and objective.");
+                        auto& guard = playback.locoOpponents.at(route.locoGuardPlacement->actor);
+                        if (guard.health != 100 || guard.attacking || !render.locoGuardMarked)
+                            throw std::runtime_error("Script 26 guard did not start in its authored, marked state.");
+                        // The guard (WaitKilled(LocoGuard_00)): the player locks (Q) the guard and punches (F) it,
+                        // next to it, until it falls.
+                        const auto guardStartVitals = playback.playerHealth + playback.playerArmor;
+                        placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
+                                                  guard.pose.position[2]});
+                        pressKey('Q');
+                        if (playback.locoLockTarget != route.locoGuardPlacement->actor)
+                            throw std::runtime_error("Script 26 Q did not lock the guard.");
+                        int guardFrames = 0;
+                        for (; guardFrames < 3000 && guard.health > 0 && render.locoGuardScript && !playback.missionFailure;
+                             ++guardFrames) {
+                            const auto& player = playback.player->position;
+                            if (std::hypot(player[0] - guard.pose.position[0], player[1] - guard.pose.position[1]) > 150)
+                                placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
+                                                          guard.pose.position[2]});
+                            if (guardFrames % 20 == 0) pressKey('F');
+                            else update(16);
+                        }
+                        if (guard.health != 0 || !guard.attacking || playback.missionFailure || !render.locoGuardScript)
+                            throw std::runtime_error("Script 26 guard did not fall to the player's punches.");
+                        const auto guardVitalsLost = guardStartVitals - playback.playerHealth - playback.playerArmor;
+                        // 33 Wait 500 holds the program after WaitKilled; 34 StopObject(Player) and the Cooper
+                        // scene's cinematic start follow it.
+                        int gateFrames = 0;
+                        for (; gateFrames < 200 && render.locoGuardScript; ++gateFrames) update(16);
+                        if (render.locoGuardScript || gateFrames * 16 < 500 || render.locoGuardMarked)
                             throw std::runtime_error("Script 26 did not release the guard gate after the retail wait.");
-                        update(0);
-                        const auto& cooperScene = route.locoCooperIntro;
-                        if (render.activeMissionCinematic != &cooperScene || !render.postFightCinematic ||
+                        for (int step = 0; step < 60 && render.activeMissionCinematic != &route.locoCooperIntro; ++step)
+                            update(16);
+                        if (render.activeMissionCinematic != &route.locoCooperIntro || !render.postFightCinematic ||
                             !render.cooperGeometry || !render.cooperActor || render.cooperVertices.empty())
                             throw std::runtime_error("Script 26 did not start the Cooper cinematic after the guard.");
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(250, true);
+                        int cooperFrames = 0;
+                        for (; cooperFrames < 12000 && render.postFightCinematic; ++cooperFrames)
+                            update(16, cooperFrames % 20 == 0);
                         if (render.postFightCinematic || !render.locoCooperScript || !render.locoCooper ||
-                            render.opening.payphone->postFight.nextCheckpoint->locoCooperObjective.empty() || (!guard.disablePending && !guard.disabled) ||
-                            !playback.vehicle)
+                            route.locoCooperObjective.empty() || (!guard.disablePending && !guard.disabled) ||
+                            !playback.vehicle || playback.missionFailure)
                             throw std::runtime_error("Script 26 did not hand off the Cooper objective.");
-                        const auto chaseStart = render.locoCooper->position;
+                        // The chase (WaitEscape(driver, distance)): the Cooper pursues the player; the player
+                        // escapes. The step places the player 1 cm inside, then 1 cm outside, the escape distance
+                        // from the Cooper (a teleport, as a drive would end) and runs frames. OG-346: WaitEscape
+                        // (101) compares its authored minimum with the 3D length from the floored player to the
+                        // Cooper, so the placement solves the horizontal offset for the ground height it lands on.
                         const int cashBeforeEscape = playback.playerCash;
-                        // OG-346: WaitEscape (101) compares its authored minimum with the 3D length from the
-                        // player, whom PlayerTest::Update's floor (OG-324) has put on the ground before
-                        // ScriptManager::update, to the Cooper. The probe places the player (placeSmokePlayer) east
-                        // of the Cooper at the x offset whose ground position lies 1 cm inside, then 1 cm outside,
-                        // that distance.
                         const auto escapeCm = static_cast<float>(
                             decodeCityWaitEscape({101, route.cooperEscapeCommands.front().second}).distanceCm);
-                        const auto placeAtEscapeLength = [&](float length) {
-                            std::array<float, 3> at{chaseStart[0] + length, chaseStart[1], chaseStart[2]};
-                            for (int pass = 0; pass < 8; ++pass) {
-                                const auto placed = placeSmokePlayer(render, at, 1500);
-                                const float dz = placed[2] - chaseStart[2];
-                                const float placedLength = std::sqrt((placed[0] - chaseStart[0]) * (placed[0] - chaseStart[0]) +
-                                                                     (placed[1] - chaseStart[1]) * (placed[1] - chaseStart[1]) +
-                                                                     dz * dz);
-                                if (std::abs(placedLength - length) < 0.25f) return placedLength;
-                                if (std::abs(dz) >= length) break;
-                                at = {chaseStart[0] + std::sqrt(length * length - dz * dz), chaseStart[1], placed[2]};
+                        const auto placeFromCooper = [&](float length) {
+                            const auto cooper = render.locoCooper->position;
+                            for (int direction = 0; direction < 16; ++direction) {
+                                const float angle = direction * 3.14159265f / 8;
+                                float horizontal = length;
+                                for (int pass = 0; pass < 8; ++pass) {
+                                    const std::array<float, 3> at{cooper[0] + horizontal * std::cos(angle),
+                                                                  cooper[1] + horizontal * std::sin(angle), cooper[2]};
+                                    const auto ground = render.terrain.groundContact(at, std::nullopt, 1500, 1500);
+                                    if (!ground || ground->triangle >= render.terrain.groundNavigation.size()) break;
+                                    const float dz = ground->height - cooper[2];
+                                    if (std::abs(dz) >= length) break;
+                                    if (std::abs(std::sqrt(horizontal * horizontal + dz * dz) - length) < 0.25f) {
+                                        const auto placed = placeSmokePlayer(render, at, 1500);
+                                        const float px = placed[0] - cooper[0], py = placed[1] - cooper[1],
+                                                    pz = placed[2] - cooper[2];
+                                        const float placedLength = std::sqrt(px * px + py * py + pz * pz);
+                                        if (std::abs(placedLength - length) < 0.25f) return placedLength;
+                                        break;
+                                    }
+                                    horizontal = std::sqrt(length * length - dz * dz);
+                                }
                             }
-                            throw std::runtime_error("Script 26 escape probe found no ground at " + std::to_string(length) +
+                            throw std::runtime_error("Script 26 has no ground " + std::to_string(length) +
                                                      " cm from the Cooper.");
                         };
-                        if (!(placeAtEscapeLength(escapeCm - 1) < escapeCm))
-                            throw std::runtime_error("Script 26 escape probe is not inside the escape distance.");
-                        update(0);
+                        if (!(placeFromCooper(escapeCm - 1) < escapeCm))
+                            throw std::runtime_error("Script 26 escape placement is not inside the escape distance.");
+                        for (int step = 0; step < 10; ++step) update(16);
                         if (!render.locoCooperScript || playback.playerCash != cashBeforeEscape ||
-                            !render.locoCooper->occupied)
+                            !render.locoCooper->occupied || playback.missionFailure)
                             throw std::runtime_error("Script 26 did not wait for the live Cooper escape distance.");
-                        if (!(placeAtEscapeLength(escapeCm + 1) >= escapeCm))
-                            throw std::runtime_error("Script 26 escape probe is not outside the escape distance.");
-                        update(0);
-                        update(0);
+                        const auto chaseFrom = render.locoCooper->position;
+                        for (int step = 0; step < 60; ++step) update(16);
+                        if (render.locoCooper->position == chaseFrom)
+                            throw std::runtime_error("Script 26 Cooper did not chase the player.");
+                        if (!(placeFromCooper(escapeCm + 1) >= escapeCm))
+                            throw std::runtime_error("Script 26 escape placement is not outside the escape distance.");
+                        int escapeFrames = 0;
+                        for (; escapeFrames < 60 && render.locoCooperScript; ++escapeFrames) update(16);
+                        // The first frame at the escape distance ends WaitEscape and runs 54-57 (Release x3,
+                        // MissionOver) in one command run: the Cooper (55) and the Hummer (56) carry the released
+                        // bit (their removal flags) or are already gone.
+                        if (escapeFrames != 1 || (!render.cooperRemovalPending && render.locoCooper) ||
+                            (!render.hummerRemovalPending && playback.vehicle))
+                            throw std::runtime_error("Script 26 did not end its escape wait and release its cars.");
+                        for (int step = 0; step < 60 && !playback.openingMissionsPaid[3]; ++step) update(16);
                         if (render.locoCooperScript || !playback.openingMissionsPaid[3] ||
                             playback.playerCash != cashBeforeEscape + 300 ||
                             !render.missionRewardCash[3].descriptor ||
                             !render.reward.active || render.missionRewardIndex != 3 || !render.nextMissionMarker ||
-                            (render.achievements && render.achievements->stat(49) != 4))
+                            (render.achievements && render.achievements->stat(49) != 4) || playback.missionFailure)
                             throw std::runtime_error("Script 26 did not pay the retail escape reward once.");
+                        std::cout << "Verified Script 26's intro, guard, Cooper scene, chase, and reward in live frames ("
+                                  << introFrames << " intro frames, " << guardFrames << " guard frames with "
+                                  << guardVitalsLost << " vitals lost, "
+                                  << gateFrames << " gate frames, " << cooperFrames << " Cooper scene frames, "
+                                  << escapeFrames << " escape frames).\n" << std::flush;
                     }
                     if (postLc && !postBrawl) {
                         auto& render = *cityRender;
