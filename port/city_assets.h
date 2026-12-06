@@ -722,6 +722,11 @@ struct CityCinematicPlacement {
     // Transformation::Load stored from its Structs::Marker (cityTransformationTriangle). Set for
     // every Transformation target (marker type 10, checkpoints 6 / 13).
     uint16_t targetMaterial = 0, targetTriangle = 0;
+    // OG-409: MoveTo (24) of the Player to a vehicle (s_type 3): ScriptManager::moveObject 0x33f0f9
+    // calls PlayerTest::setVehicle (vt+0x10) and stores +0x138 = the car and +0x174 = 5, so the next
+    // PlayerTest::updateCarInteraction (case 5: CControlManager::enterCar, flags240 |= 0x400) seats
+    // the player. The vehicle's name; empty for every other placement.
+    std::string seatVehicle;
 };
 
 // Transformation::Load 0x30785d (Transformation.cpp:142-150): the u16 stores of Structs::Marker
@@ -770,6 +775,26 @@ struct CityMissionCinematic {
     };
     std::vector<VehicleDrive> vehicleDrives;
     std::vector<std::pair<uint32_t, std::string>> deferredDisables;
+    // OG-409: the world waits a timeline scene holds (script 25's tail, 98-113).
+    // - WaitPathEnded (49, Script::executeCommand 0x33ab38) blocks until the actor's path ends
+    //   (waypoint >= path size). timeMs is the wait's time as read; motions / fades / audio /
+    //   tutorials count the entries read before it. bindCityPathWaits delays every later entry by the
+    //   rest of the path motion, so the scene's commands after the wait start when the path ends.
+    // - blocking ShowTutorial (112, 0x339dbc): with tutorials enabled, setTutorialIds(text, title) and
+    //   StateMachine::pushState<GSBlockingTutorial> 0x3391f1, which holds the world until a press
+    //   dismisses it. The caption is the two sheet strings.
+    struct PathWait {
+        uint32_t timeMs;
+        std::string actor;
+        size_t motions, fades, audio, tutorials;
+    };
+    std::vector<PathWait> pathWaits;
+    struct BlockingTutorial {
+        uint32_t timeMs;
+        uint32_t title, text;
+        CityDialogue caption;
+    };
+    std::vector<BlockingTutorial> blockingTutorials;
     uint32_t durationMs = 0;
     uint32_t nextScript = 0;
     std::optional<uint32_t> followCameraMs, missionOverMs;

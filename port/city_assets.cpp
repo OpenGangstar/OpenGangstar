@@ -248,6 +248,53 @@ CityWaitEscape readWaitEscape(CityDataReader& command)
     return result;
 }
 
+// OG-409: a timeline scene's WaitPathEnded (49, Script::executeCommand 0x33ab38) holds the script until the
+// actor's path ends (npcWaypoint >= pathSize). The path is the actor's last walk/run-path motion read before
+// the wait (ActorWalkPath / ActorRunPath, 34 / 35); when it ends after the wait's time, every motion, fade,
+// audio cue and blocking tutorial read after the wait, and the scene's end, start that much later. Runs after
+// the scene's motions are bound (their durations come from the locomotion clips).
+static void bindCityPathWaits(CityMissionCinematic& scene)
+{
+    uint32_t delay = 0;
+    for (const auto& wait : scene.pathWaits) {
+        if (wait.motions > scene.motions.size() || wait.fades > scene.fades.size() ||
+            wait.audio > scene.audio.size() || wait.tutorials > scene.blockingTutorials.size())
+            throw std::runtime_error("Invalid retail WaitPathEnded position for " + wait.actor);
+        // OG-409 review: only the motions, fades, audio cues and blocking tutorials (and the scene's end) are
+        // delayed; any other timed entry at or after the wait would keep its pre-wait time.
+        const auto after = [&](uint32_t ms) { return ms >= wait.timeMs; };
+        bool undelayed = std::any_of(scene.cameras.begin(), scene.cameras.end(), [&](const auto& c) { return after(c.startMs); }) ||
+            std::any_of(scene.dialogue.begin(), scene.dialogue.end(), [&](const auto& d) { return after(d.startMs); }) ||
+            std::any_of(scene.placements.begin(), scene.placements.end(), [&](const auto& p) { return after(p.timeMs); }) ||
+            std::any_of(scene.vehicleDrives.begin(), scene.vehicleDrives.end(), [&](const auto& v) { return after(v.startMs); }) ||
+            std::any_of(scene.deferredDisables.begin(), scene.deferredDisables.end(), [&](const auto& d) { return after(d.first); }) ||
+            (scene.followCameraMs && after(*scene.followCameraMs)) || (scene.missionOverMs && after(*scene.missionOverMs)) ||
+            !scene.killTags.empty() || !scene.npcWeapons.empty();
+        for (const auto& [actor, animations] : scene.actorAnimations)
+            undelayed |= std::any_of(animations.begin(), animations.end(), [&](const auto& a) { return after(a.startMs); });
+        if (undelayed)
+            throw std::runtime_error("unported: WaitPathEnded 0x0033ab38 for " + wait.actor +
+                                     " before a cinematic entry bindCityPathWaits does not delay.");
+        const auto path = std::find_if(scene.motions.rbegin() + static_cast<std::ptrdiff_t>(scene.motions.size() - wait.motions),
+            scene.motions.rend(), [&](const auto& motion) {
+                return motion.travel.actor == wait.actor && !motion.travel.waypoints.empty();
+            });
+        if (path == scene.motions.rend())
+            throw std::runtime_error("unported: WaitPathEnded 0x0033ab38 for " + wait.actor + " without a path motion.");
+        const uint32_t at = wait.timeMs + delay;
+        const uint32_t end = path->travel.startMs + path->travel.durationMs;
+        if (end <= at) continue;
+        const uint32_t extra = end - at;
+        for (size_t i = wait.motions; i < scene.motions.size(); ++i) scene.motions[i].travel.startMs += extra;
+        for (size_t i = wait.fades; i < scene.fades.size(); ++i) scene.fades[i].startMs += extra;
+        for (size_t i = wait.audio; i < scene.audio.size(); ++i) scene.audio[i].timeMs += extra;
+        for (size_t i = wait.tutorials; i < scene.blockingTutorials.size(); ++i)
+            scene.blockingTutorials[i].timeMs += extra;
+        scene.durationMs += extra;
+        delay += extra;
+    }
+}
+
 CityScriptTutorial readScriptTutorial(CityDataReader& command)
 {
     const auto text = command.integer();
@@ -3453,6 +3500,16 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             } else if (opcode == 97 && captureWanted) {
                 *captureWanted = command.signedInteger();
                 command.finish();
+            } else if (opcode == 49) {
+                // OG-409: WaitPathEnded 0x33ab38 (CityMissionCinematic::pathWaits).
+                if (!motions)
+                    throw std::runtime_error("unported: WaitPathEnded 0x0033ab38 in a cinematic without actor motions.");
+                scene.pathWaits.push_back({time, readScriptObject(command), motions->size(), scene.fades.size(),
+                                           scene.audio.size(), scene.blockingTutorials.size()});
+            } else if (opcode == 112) {
+                // OG-409: blocking ShowTutorial 0x339dbc (CityMissionCinematic::blockingTutorials).
+                const auto tutorial = readScriptTutorial(command);
+                scene.blockingTutorials.push_back({time, tutorial.title, tutorial.text, {}});
             } else if (opcode == 41 || opcode == 42) {
                 const auto fade = readFadeCommand(command, opcode, time);
                 scene.fades.push_back(fade);
@@ -4186,6 +4243,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               tailDialogue, tailPlacements, nullptr, &postLcTailMotions, nullptr, 68);
                 if (!tailCameras.empty() || !tailDialogue.empty() || !tailPlacements.empty())
                     throw std::runtime_error("Unexpected retail Loco tailing presentation command.");
+                // OG-409: script 25 102's GSBlockingTutorial caption (MenuManager tutorial ids, sheet 3).
+                for (auto& tutorial : route.postLcTail.blockingTutorials)
+                    tutorial.caption = {0, 0, label(tutorial.title), label(tutorial.text)};
                 previousCinematicShot.clear();
                 nextMissionObjectiveId.reset();
                 route.postLcConfrontation.fades.push_back({0, 0, false});
@@ -5731,6 +5791,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         // target is PlayerTest::teleportTo.
                         placement.playerTeleport = cue.actor == "Player" &&
                             cue.action == CityScriptActorAction::moveTo && marker.type != 3;
+                        if (cue.actor == "Player" && cue.action == CityScriptActorAction::moveTo && marker.type == 3)
+                            placement.seatVehicle = cue.marker;
                         if (marker.type != 3) {
                             placement.targetMaterial = marker.transformationTriangle[0];
                             placement.targetTriangle = marker.transformationTriangle[1];
@@ -6368,6 +6430,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     next->postLcTail.actorAnimations[condition->target].push_back({0, idle, idle});
                 }
                 bindMotions(next->postLcTail, postLcTailMotions);
+                bindCityPathWaits(next->postLcTail); // OG-409: script 25 107 / 108 WaitPathEnded
                 bindMotions(next->postLcConfrontation, postLcConfrontationMotions);
                 bindMotions(next->cooperNextArrival, cooperArrivalMotions);
                 bindMotions(next->postBasketballAmbush, postBasketballAmbushMotions);

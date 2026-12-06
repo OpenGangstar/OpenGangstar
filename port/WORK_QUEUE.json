@@ -10162,25 +10162,25 @@
     },
     {
       "id": "OG-409",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Mission after script 18 (script 25, unlocked by script 18 MissionOver) in live frames on the default Play path: extend the checkpoint smoke from the end of script 18 / cp25 start through script 25 to its MissionOver with real frames and presses; fix each stop faithfully or record the exact next original function. Same approach as OG-404.",
-      "notes": ""
+      "notes": "Landed BATCH96: script 25 runs end to end in cp25:2 in 16 ms frames. Fixes: MoveTo(aHummer_00, Player) seats the player (moveObject 0x33f0f9 vehicle branch, PlayerTest case 5 enterCar, CamDefault enterMode(2, car, 0.1)); WaitPathEnded 0x33ab38 kept (pathWaits / bindCityPathWaits, tail 42842 ms); blocking ShowTutorial 0x339dbc kept (blockingTutorials, cityBlockingTutorialShown one owner). Review: tutorials honour ScriptManager +0x4e (scriptManagerTutorials().tutorialsEnabled()); blocking captions shown alone (GSBlockingTutorial ctor 0x2e0cf4); Mission::update paused under GSBlockingTutorial (ScriptManager::update 0x33f510 returns while +0x4c). Open: LimitToWeapon 80/81 dropped; other per-frame world updates under blocking tutorial; no production writer for +0x4e; fight escape teleport; Continue caption bug OG-410; script 26 OG-412."
     },
     {
       "id": "OG-410",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "User-facing: on every checkpoint Continue, selectCityCaptions keeps choosing an opening movement caption because the restore leaves payphoneActive false, hiding the route objective and non-blocking tutorials (shop, repair, basketball). Fix the restore / caption selection faithfully (OG-409 review).",
       "notes": ""
     },
     {
       "id": "OG-411",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Checkpoint 31 switch-off frame dumps are nondeterministic at ceef87c (runs differ from frame 251 or 638; frames 0..250 match). Find the source (timing, uninitialised state, real clock, threading) and make it deterministic without changing production behaviour (OG-407 review).",
       "notes": ""
     },
     {
       "id": "OG-412",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Script 26 (unlocked by script 25 command 238) in live frames on the default Play path: replace the cp26:3 step's 50-1000 ms frames and direct punchLocoOpponent calls with 16 ms frames and real presses through MissionOver; fix each stop faithfully (same approach as OG-404 / OG-409).",
       "notes": ""
     }

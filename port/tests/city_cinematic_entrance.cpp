@@ -24,6 +24,7 @@
 #include "retail_mission.h"
 #include "retail_script_vm.h"
 
+#include <algorithm>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -369,6 +370,63 @@ void testRetail(const char* root)
     // OG-291 (4): an ActorGetOut(Player) in an entrance is routed to PlayerTest::stopDriving(6, true)
     // (case 39 not skipped, 0x33c782); none is reachable on the route (checked above for every
     // derived entrance; the scripts holding one are 5, 53, 59, 62, 64).
+    // OG-409: script 25's timeline scenes keep the commands they used to drop.
+    // - 37 MoveTo(aHummer_00, Player): ScriptManager::moveObject 0x33f0f9 seats the player (s_type 3 target);
+    //   it is the intro's last Player cue, which activatePostLcDrive reads.
+    // - 102 blocking ShowTutorial(0x3079, 0x3078) and 107 / 108 WaitPathEnded(Loco_00 / Loco_01) in the tail.
+    {
+        const auto& seat = scripts[25][37];
+        require(seat.opcode == 24 && seat.text(1) == "aHummer_00" && seat.text(2) == "Player",
+                "script 25 37 is not MoveTo(aHummer_00, Player)");
+        const CityCinematicPlacement* last = nullptr;
+        for (const auto& cue : route.postLcIntro.placements)
+            if (cue.actor == "Player" && cue.visible) last = &cue;
+        require(last && last->seatVehicle == "aHummer_00" && !last->playerTeleport,
+                "postLcIntro's last Player cue is not the aHummer_00 seat");
+        const auto& tutorial = scripts[25][102];
+        const auto& tail = route.postLcTail;
+        require(tutorial.opcode == 112 && tail.blockingTutorials.size() == 1 &&
+                    tail.blockingTutorials[0].text == static_cast<uint32_t>(tutorial.number(1)) &&
+                    tail.blockingTutorials[0].title == static_cast<uint32_t>(tutorial.number(2)) &&
+                    tail.blockingTutorials[0].timeMs == 2500 && !tail.blockingTutorials[0].caption.speaker.empty(),
+                "postLcTail does not hold script 25 102's blocking tutorial at 2500 ms");
+        require(scripts[25][107].opcode == 49 && scripts[25][107].text(1) == "Loco_00" &&
+                    scripts[25][108].opcode == 49 && scripts[25][108].text(1) == "Loco_01" &&
+                    tail.pathWaits.size() == 2 && tail.pathWaits[0].actor == "Loco_00" &&
+                    tail.pathWaits[1].actor == "Loco_01" && tail.motions.size() == 4,
+                "postLcTail does not hold script 25 107 / 108 WaitPathEnded");
+        const auto ends = [](const CityMissionCinematic::Motion& motion) {
+            return motion.travel.startMs + motion.travel.durationMs;
+        };
+        const auto pathsEnd = std::max(ends(tail.motions[0]), ends(tail.motions[1]));
+        require(tail.motions[0].travel.startMs == 7500 && tail.motions[1].travel.startMs == 8000 &&
+                    pathsEnd > 8000 && tail.motions[2].travel.startMs == pathsEnd &&
+                    tail.motions[3].travel.startMs == pathsEnd && tail.durationMs == pathsEnd + 7000 + 250,
+                "postLcTail's walks and fade do not follow both WaitPathEnded");
+        // OG-409 review: 111 Wait 7000 and 112 FadeOut 250 come after both waits, so the fade starts 7000 ms
+        // after the paths end; the tutorial (102) comes before them and keeps its 2500 ms.
+        require(!tail.fades.empty() && tail.fades.back().startMs == pathsEnd + 7000 &&
+                    tail.fades.back().durationMs == 250,
+                "postLcTail's 112 FadeOut does not follow both WaitPathEnded");
+        // The confrontation's 120 / 122 StopObject(Loco_00 / Loco_01) are dropped by the timeline reader. The
+        // walks (109 / 110) can still run when 113 ends the tail; 121 / 123 MoveTo place each Loco, in the same
+        // frame, on the walk's own destination (Marker_C2M2loco01d / 02d), so the stop changes no position.
+        for (const auto* actor : {"Loco_00", "Loco_01"}) {
+            const auto walk = std::find_if(tail.motions.rbegin(), tail.motions.rend(), [&](const auto& motion) {
+                return motion.travel.actor == actor && motion.travel.waypoints.empty();
+            });
+            const auto placed = std::find_if(route.postLcConfrontation.placements.begin(),
+                                             route.postLcConfrontation.placements.end(), [&](const auto& cue) {
+                                                 return cue.actor == actor && cue.visible && cue.timeMs == 0;
+                                             });
+            require(walk != tail.motions.rend() && placed != route.postLcConfrontation.placements.end() &&
+                        placed->position[0] == walk->travel.to[0] && placed->position[1] == walk->travel.to[1],
+                    std::string("postLcConfrontation does not place ") + actor + " on its tail walk's destination");
+        }
+        std::cout << "script 25 tail walks end at " << ends(tail.motions[2]) << " / " << ends(tail.motions[3])
+                  << " ms\n";
+        std::cout << "script 25 tail " << tail.durationMs << " ms, paths end at " << pathsEnd << " ms\n";
+    }
     std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
 }
 } // namespace

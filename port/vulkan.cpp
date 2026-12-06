@@ -733,6 +733,7 @@ struct CityRender : CityMaterialPipelines {
         destroyTexture(repairPaymentPrompt);
         destroyTexture(basketballTutorial);
         destroyTexture(weaponShopTutorial);
+        for (const auto& texture : postLcTailTutorialCaptions) destroyTexture(texture);
         for (const auto& texture : weaponShopInventory) destroyTexture(texture);
         for (const auto& texture : weaponShopConfirmation) destroyTexture(texture);
         destroyTexture(weaponShopInsufficientCash);
@@ -890,6 +891,11 @@ struct CityRender : CityMaterialPipelines {
     struct WalkingMarker { size_t index; double startMs; };
     std::optional<WalkingMarker> postLcWalkMarker;
     std::optional<double> postLcTailMs;
+    // OG-409: the tail's blocking ShowTutorial (CityMissionCinematic::blockingTutorials): the next one to
+    // push, and the one GSBlockingTutorial shows (it holds postLcTailMs until a press dismisses it).
+    size_t postLcTailTutorialsPushed = 0;
+    std::optional<size_t> postLcTailTutorial;
+    std::vector<CityTexture> postLcTailTutorialCaptions;
     std::optional<double> hummerArrivalFadeMs;
     CityTexture weaponShopTutorial;
     std::array<CityTexture, 2> weaponShopInventory;
@@ -2197,7 +2203,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         hudMessageSteps = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
     }
     const auto extraSets = static_cast<uint32_t>(tutorialCount +
-                                             (next ? 10 : 0) +
+                                             (next ? 10 + nextMission->postLcTail.blockingTutorials.size() : 0) +
                                              (statusHud ? statusHud->gauges.size() * statusHud->gauges.front().layers.size() +
                                                           statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
@@ -2334,6 +2340,11 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             auto tutorial = route->postFight.nextCheckpoint->weaponShopTutorial;
             tutorial.text = "Walk to the yellow marker and press E or gamepad A to enter.";
             upload(city.weaponShopTutorial, rasterCaption(tutorial, false, 432, 68, font.family()));
+            const auto& tailTutorials = route->postFight.nextCheckpoint->postLcTail.blockingTutorials;
+            city.postLcTailTutorialCaptions.resize(tailTutorials.size());
+            for (size_t i = 0; i < tailTutorials.size(); ++i)
+                upload(city.postLcTailTutorialCaptions[i], rasterCaption(tailTutorials[i].caption, false, 432, 68,
+                                                                         font.family()));
             const auto& items = route->postFight.nextCheckpoint->weaponShopInventory;
             constexpr std::array<uint32_t, 2> serviceIndices{2, 1};
             for (size_t selection = 0; selection < serviceIndices.size(); ++selection) {
@@ -3812,6 +3823,13 @@ void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
 // one Tutorial state. Only scripts push in game (other in-game menus pause the ScriptManager), so the stack
 // is that state alone; RetailMissionHooks reads menuDepth as both getDepth and the Tutorial GetDepth. The
 // GSBlockingTutorial caption (hummerTutorialVisible) is a pushed GameState, not a MenuFX state.
+// OG-409: so is script 25's tail tutorial (postLcTailTutorial). While a GSBlockingTutorial is on top, the
+// gameplay state below it does not update: the player neither walks nor drives, and Mission::update does not run.
+bool cityBlockingTutorialShown(const CityRender& city)
+{
+    return city.hummerTutorialVisible || city.postLcTailTutorial.has_value();
+}
+
 int32_t cityScriptMenuDepth(CityRender& city)
 {
     if (!city.menu)
@@ -3979,9 +3997,18 @@ CityCaptionSelection selectCityCaptions(const CityRender& city)
         ? &*city.opening.payphone->postFight.nextCheckpoint : nullptr;
     const auto text = [](const std::string& objective) { return objective.empty() ? nullptr : &objective; };
     const auto* objective = static_cast<const std::string*>(nullptr);
-    if (caption) selected.caption = caption;
-    else if (city.hummerTutorialVisible && city.hummerTutorial.descriptor)
+    // OG-409 review: GSBlockingTutorial::ctor 0x2e0cf4 hides the Texts (MenuManager::hideTexts 0x2e4185) and
+    // pushes the Tutorial menu: while one is up its caption is the only one shown, over a movement caption.
+    if (city.hummerTutorialVisible && city.hummerTutorial.descriptor) {
         selected.tutorial = &city.hummerTutorial;
+        return selected;
+    }
+    if (city.postLcTailTutorial && *city.postLcTailTutorial < city.postLcTailTutorialCaptions.size() &&
+        city.postLcTailTutorialCaptions[*city.postLcTailTutorial].descriptor) {
+        selected.tutorial = &city.postLcTailTutorialCaptions[*city.postLcTailTutorial];
+        return selected;
+    }
+    if (caption) selected.caption = caption;
     else if (city.weaponShopTutorialVisible && city.weaponShopTutorial.descriptor)
         selected.tutorial = &city.weaponShopTutorial;
     else if (!next) {
@@ -5496,15 +5523,22 @@ void activatePostLcDrive(CityRender& city)
         return cue.visible && cue.actor == mission.targetVehicle;
     });
     if (vehicle == placements.rend()) throw std::runtime_error("Missing retail script 25 Hummer placement.");
-    if (const auto player = std::find_if(placements.rbegin(), placements.rend(), [](const auto& cue) {
-            return cue.visible && cue.actor == "Player";
-        }); player != placements.rend()) {
+    const auto player = std::find_if(placements.rbegin(), placements.rend(), [](const auto& cue) {
+        return cue.visible && cue.actor == "Player";
+    });
+    if (player != placements.rend()) {
         playback.player = CityPlayerPose{player->position, player->rotationDegrees[2]};
         if (const auto ground = city.terrain.groundContact(player->position)) {
             playback.player->position[2] = ground->height;
             playback.player->groundTriangle = ground->triangle;
         }
     }
+    // OG-409: the intro's last Player cue is script 25 37 MoveTo(aHummer_00, Player), the seat of
+    // ScriptManager::moveObject 0x33f0f9 (CityCinematicPlacement::seatVehicle).
+    const bool seated = player != placements.rend() && !player->seatVehicle.empty();
+    if (seated && player->seatVehicle != mission.targetVehicle)
+        throw std::logic_error("ScriptManager::moveObject 0x0033f0f9: script 25 seats the player in " +
+                               player->seatVehicle + ", not the production Hummer.");
     playback.vehicle.reset();
     playback.nextMissionVehicleActive = true;
     playback.nextMissionVehicleAcquired = false;
@@ -5514,8 +5548,21 @@ void activatePostLcDrive(CityRender& city)
     clearCityMissionConditions(city);
     if (!playback.spawnVehicle(actor, city.terrain, vehicle->position, vehicle->rotationDegrees[2]))
         throw std::runtime_error("No walkable ground under the retail script 25 Hummer.");
-    // OG-148: the production re-stages the player on foot outside a script camera command.
-    placeCityFollowCamera(city);
+    if (seated) {
+        // OG-409: moveObject's PlayerTest::setVehicle (vt+0x10 -> setLastUsedVehicle 0x301ebd, +316) and
+        // +0x174 = 5; the next PlayerTest update's case 5 (enterCar, flags240 0x400) is the native occupied
+        // car, which the door feed reports seated. WaitStolen (44) then passes on its first run, as in the
+        // original. The cinematic end's CamDefault (script 80, 13 0x33b552) with the player in a car is
+        // cameraEnterMode(2, car, 0.1, 0).
+        playback.vehicle->occupied = true;
+        city.scriptPlayerLastUsedVehicle = cityPlayerObjectWord(city, mission.targetVehicle);
+        playback.nextMissionVehicleAcquired = true;
+        if (city.cameraLoaded)
+            cityCameraEnterMode(city.camera, cityCameraScene(city), 2, CityCameraWorld::vehicle, 0.1f, 0);
+    } else {
+        // OG-148: the production re-stages the player on foot outside a script camera command.
+        placeCityFollowCamera(city);
+    }
     city.hummerRouteMarker.reset();
     city.postLcIntroFinished = true;
     city.postLcAmbushFinished = false;
@@ -5525,6 +5572,8 @@ void activatePostLcDrive(CityRender& city)
     playback.locoLockTarget.reset();
     city.postLcWalkMarker.reset();
     city.postLcTailMs.reset();
+    city.postLcTailTutorialsPushed = 0;
+    city.postLcTailTutorial.reset();
     city.hummerArrivalFadeMs.reset();
     city.pendingHummerCinematic = nullptr;
     auto& script = city.hummerRouteScript.emplace(CityScriptProgram{{{89, mission.postLcVehicleWait},
@@ -9425,7 +9474,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             playback.updatePlayerFloor(cityRender->terrain);
             // OG-147: ScriptManager::update's Mission, intro animation and Revive statements, one
             // call per retail game update; the title card is Mission states 1-3.
-            const bool titleEnded = stepCityMission(*cityRender, delta, pressed);
+            // OG-409: GSBlockingTutorial::ctor 0x2e0cf4 calls ScriptManager::pause 0x33d104 (+0x4c = 1), and
+            // ScriptManager::update 0x33f510 returns on entry while +0x4c is set, so Mission::update does not run
+            // under either GSBlockingTutorial caption (StateMachine::update 0x2d6368 updates only the top state).
+            const bool titleEnded = !cityBlockingTutorialShown(*cityRender) && stepCityMission(*cityRender, delta, pressed);
             if (titleEnded && cityRender->missionTitleIndex != 0) {
                 // The script after the blocking MissionStart: the mission's opening cinematic and
                 // its vehicle, while Mission state 3 fades the screen back in.
@@ -10053,6 +10105,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.postLcVehicleActive = false;
                         cityRender->postLcAmbushFinished = true;
                         cityRender->postLcTailMs = 0;
+                        cityRender->postLcTailTutorialsPushed = 0;
+                        cityRender->postLcTailTutorial.reset();
                         clearCityMissionConditions(*cityRender);
                         for (const auto& [opcode, payload] : handoff.nextCheckpoint->postLcTailConditions)
                             registerCityMissionCondition(*cityRender, {opcode, payload});
@@ -10569,7 +10623,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (walking && !playback.missionFailure && !cinematic && (!postFight || sceneEnded) &&
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
                 const bool reached = playback.timeAfterCheckpointMs.has_value();
-                if (!sceneEnded && !scriptedArrival && !cityRender->hummerTutorialVisible && !occupied &&
+                if (!sceneEnded && !scriptedArrival && !cityBlockingTutorialShown(*cityRender) && !occupied &&
                     playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !(playback.vehicle && playback.vehicle->doorAction))
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
@@ -10594,11 +10648,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto previousDistance = playback.drivenKilometers;
                 // OG-332: an enter press nearest a parked SpawnPoint car makes it the CityPlayback car, which drive()
                 // then enters; a traffic car (driver hijack) stops strictly.
-                if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs && !cityRender->hummerTutorialVisible &&
+                if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs && !cityBlockingTutorialShown(*cityRender) &&
                     interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
                 const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs &&
-                    !cityRender->hummerTutorialVisible
+                    !cityBlockingTutorialShown(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
@@ -10777,7 +10831,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     RetailMissionHooks fight;
                     bindMissionLifecycle(*cityRender, fight); // OG-149: the Mission owns the conditions at this site too
-                    fight.tutorialsEnabled = [] { return true; };
+                    fight.tutorialsEnabled = [&] { return application->scriptManagerTutorials().tutorialsEnabled(); };
                     bindCityScriptTutorialMenu(*cityRender, fight, &CityRender::basketballTutorialVisible); // OG-331
                     fight.setFightSide = [&](std::string_view name, bool friendly) {
                         auto& opponent = getOpponent(name);
@@ -10968,7 +11022,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     auto& script = *cityRender->nextMissionScript;
                     RetailMissionHooks shop;
                     bindMissionLifecycle(*cityRender, shop); // OG-147: ScriptManager's mission wrappers run Mission
-                    shop.tutorialsEnabled = [] { return true; };
+                    shop.tutorialsEnabled = [&] { return application->scriptManagerTutorials().tutorialsEnabled(); };
                     bindCityScriptTutorialMenu(*cityRender, shop, &CityRender::weaponShopTutorialVisible); // OG-331
                     // OG-404: script 18 145 HudHighlight(5): CHudManager::blink 0x323705 of the one CHudManager.
                     shop.blinkHud = [&](int32_t element) { blinkCityHud(*cityRender, element); };
@@ -11478,7 +11532,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     auto& script = *cityRender->hummerRouteScript;
                     RetailMissionHooks tutorials;
                     bindMissionLifecycle(*cityRender, tutorials); // OG-149: the Mission owns the conditions at this site too
-                    tutorials.tutorialsEnabled = [] { return true; };
+                    // OG-409: ScriptManager +0x4e is the application's word (RetailApplication::scriptManagerTutorials).
+                    tutorials.tutorialsEnabled = [&] { return application->scriptManagerTutorials().tutorialsEnabled(); };
                     tutorials.blockingTutorial = [&](const CityScriptTutorial&) {
                         const bool dismissed = cityRender->hummerTutorialVisible && (pressed || interact || skip);
                         cityRender->hummerTutorialVisible = !dismissed;
@@ -11551,8 +11606,27 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                 const auto& tail = route.postLcTail;
                 auto& time = *cityRender->postLcTailMs;
-                if (!playback.missionFailure && playback.player) {
-                    time = std::min(time + (postFight ? 0 : delta), double(tail.durationMs));
+                if (cityRender->postLcTailTutorial) {
+                    // OG-409: script 25 102 blocking ShowTutorial 0x339dbc pushed GSBlockingTutorial over the
+                    // gameplay: the tail (the script's Wait 5000 and the Locos' motions) holds until a press
+                    // pops it, as script 18's vehicle tutorial does (hummerRouteScript's blockingTutorial).
+                    if (pressed || interact || skip) cityRender->postLcTailTutorial.reset();
+                } else if (!playback.missionFailure && playback.player) {
+                    auto next = time + (postFight ? 0 : delta);
+                    const auto& tutorials = tail.blockingTutorials;
+                    auto& pushed = cityRender->postLcTailTutorialsPushed;
+                    while (pushed < tutorials.size() && next >= tutorials[pushed].timeMs) {
+                        // 0x339dbc pushes only when ScriptManager +0x4e is set (ldrb +0x4e at 0x339dc2): the
+                        // application's word (ctor 0x33cfc6 stores 1; Menus::OptionGameSettings::Notify and
+                        // Preferences::LoadAndApply block 3 write it). Otherwise the command does nothing.
+                        if (application->scriptManagerTutorials().tutorialsEnabled()) {
+                            next = tutorials[pushed].timeMs;
+                            cityRender->postLcTailTutorial = pushed++;
+                            break;
+                        }
+                        ++pushed;
+                    }
+                    time = std::min(next, double(tail.durationMs));
                     if (time >= tail.durationMs) {
                         clearCityMissionConditions(*cityRender);
                         cityRender->postLcTailMs.reset();
@@ -12658,152 +12732,251 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << std::flush;
                     }
                     if (postLc && !postLoco) {
+                        // OG-409: script 25 (the Loco mission, mission title 2) from its marker to MissionOver in
+                        // live 16 ms frames with presses (a screen press every 320 ms during scenes, real key
+                        // messages through touch->message): the title and intro (0-43), the Hummer drive (44-47),
+                        // the arrival fade and Loco scene (48-97), the tail (98-113), the confrontation (114-164),
+                        // the two walking checkpoints (165-166), the phone scene (167-205), the third checkpoint
+                        // (206), the fight introduction (207-227) and the fight (228-237). The step teleports the
+                        // player to markers and targets and the Hummer onto its drive checkpoint, as the other
+                        // checkpoint steps do; it sets no script state.
                         auto& render = *cityRender;
+                        auto& playback = render.playback;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
+                        const auto pressKey = [&](WPARAM key) {
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, key, 0);
+                        };
                         placeSmokePlayer(render, mission.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 25 marker did not start its retail fade.");
-                        update(mission.postLcFadeMs);
-                        if (!missionTitleActive(render) || cityMissionTitleText(render, 2).empty())
-                            throw std::runtime_error("Script 25 did not prepare its retail mission title.");
-                        update(1000);
-                        update(4000);
-                        if (render.activeMissionCinematic != &mission.postLcIntro || !render.postFightCinematic)
-                            throw std::runtime_error("Script 25 title did not start its retail cinematic.");
-                        bool finished = false;
-                        for (int step = 0; step < 24 && !finished; ++step) {
-                            finished = render.postFightCinematic->advance(mission.postLcIntro, 1000, true, {});
-                            presentCity(render, info.imageExtent);
+                        bool sawTitle = false;
+                        for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) {
+                            update(16);
+                            sawTitle |= missionTitleActive(render) && !cityMissionTitleText(render, 2).empty();
                         }
-                        if (!finished) throw std::runtime_error("Script 25 cinematic smoke frames did not finish.");
-                        update(0);
-                        if (!render.postLcIntroFinished || render.opening.payphone->postFight.nextCheckpoint->postLcDriveObjective.empty())
-                            throw std::runtime_error("Script 25 did not hand off to its first objective.");
-                        auto& playback = render.playback;
-                        if (!playback.vehicle || playback.vehicle->occupied || !render.hummerRouteScript ||
-                            !render.postLcDriveFirstSurface)
-                            throw std::runtime_error("Script 25 did not spawn the playable Hummer and route.");
-                        playback.drive(render.opening, render.terrain, {}, 0, true);
-                        update(0);
-                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
-                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
-                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
-                        if (!playback.vehicle->occupied || !render.hummerRouteMarker)
-                            throw std::runtime_error("Returning to the Hummer did not activate the script 25 checkpoint.");
+                        if (!sawTitle || render.activeMissionCinematic != &mission.postLcIntro || !render.postFightCinematic)
+                            throw std::runtime_error("Script 25 title did not start its intro cinematic.");
+                        for (int step = 0; step < 6000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        if (render.postFightCinematic || !render.postLcIntroFinished || !render.hummerRouteScript ||
+                            !playback.vehicle || !render.postLcDriveFirstSurface || mission.postLcDriveObjective.empty())
+                            throw std::runtime_error("Script 25 intro did not hand off to its drive with the Hummer.");
+                        // Script 25 37 MoveTo(aHummer_00, Player) is ScriptManager::moveObject 0x33f0f9 with a
+                        // vehicle target: PlayerTest::setVehicle, +312 and +372 = 5, so the next PlayerTest
+                        // update (case 5: enterCar, flags240 |= 0x400) seats the player. WaitStolen (44) then
+                        // passes without an entry, and WaitCheckpointCar (46) activates the drive checkpoint.
                         auto& hummer = *playback.vehicle;
-                        hummer.position = mission.postLcDriveCheckpoint->position;
-                        const auto ground = render.terrain.groundContact(hummer.position, std::nullopt, 300, 300);
-                        if (!ground) throw std::runtime_error("Script 25 checkpoint ground is missing.");
-                        hummer.position[2] = ground->height;
-                        hummer.groundTriangle = ground->triangle;
-                        hummer.airborne = false;
-                        update(0);
+                        for (int step = 0; step < 400 && !render.hummerRouteMarker; ++step) update(16);
+                        if (!hummer.occupied || !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
+                            !render.hummerRouteMarker || !render.hummerRouteScript)
+                            throw std::runtime_error("Script 25 intro's MoveTo(aHummer_00, Player) did not seat the player "
+                                                     "and activate the drive checkpoint.");
+                        // OG-409 review: setVehicle's setLastUsedVehicle (+316) and the cinematic end's CamDefault
+                        // with the player in the car (cameraEnterMode(2, car, 0.1, 0), 0x33be76).
+                        if (render.scriptPlayerLastUsedVehicle != cityPlayerObjectWord(render, mission.targetVehicle) ||
+                            (render.cameraLoaded && (render.camera.manager.mode != 2 ||
+                                                     render.camera.manager.target != CityCameraWorld::vehicle)))
+                            throw std::runtime_error("Script 25 seat did not record the Hummer as the last used vehicle "
+                                                     "or enter the vehicle camera.");
+                        {
+                            const auto ground = render.terrain.groundContact(mission.postLcDriveCheckpoint->position,
+                                                                             std::nullopt, 300, 300);
+                            if (!ground) throw std::runtime_error("Script 25 checkpoint ground is missing.");
+                            hummer.position = mission.postLcDriveCheckpoint->position;
+                            hummer.position[2] = ground->height;
+                            hummer.groundTriangle = ground->triangle;
+                            hummer.airborne = false;
+                        }
+                        update(16);
                         // OG-178: script 25 46-48: WaitCheckpointCar, StopObject(aHummer_00), FadeOut. The
                         // Hummer stops with the player in it; the scene's MoveTo(Marker_C2M2p, Player) is
                         // the exit.
                         if (render.hummerRouteScript || render.hummerRouteMarker || playback.scriptedVehicleExit ||
                             !hummer.occupied || hummer.speed != 0)
                             throw std::runtime_error("Script 25 drive did not stop the Hummer at its checkpoint.");
-                        for (int step = 0; step < 600 && !render.hummerArrivalFadeMs; ++step) update(16);
-                        if (!render.hummerArrivalFadeMs || render.postFightCinematic)
-                            throw std::runtime_error("Script 25 checkpoint did not start the arrival fade.");
-                        update(mission.postLcArrivalFadeMs);
+                        for (int step = 0; step < 2000 && render.activeMissionCinematic != &mission.postLcAmbush; ++step)
+                            update(16);
                         if (render.activeMissionCinematic != &mission.postLcAmbush || !render.postFightCinematic)
-                            throw std::runtime_error("Script 25 fade did not start the Loco cinematic.");
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
-                        if (!render.postLcAmbushFinished || render.opening.payphone->postFight.nextCheckpoint->postLcAmbushObjective.empty() ||
+                            throw std::runtime_error("Script 25 arrival fade did not start the Loco cinematic.");
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        if (render.postFightCinematic || !render.postLcAmbushFinished || mission.postLcAmbushObjective.empty() ||
                             playback.vehicle || playback.postLcVehicleActive || !render.postLcTailMs ||
                             !citySpyGaugeShown(render) || playback.missionFailure)
                             throw std::runtime_error("Script 25 Loco cinematic did not hand off to its live tailing objective.");
-                        const auto beforeTail = cityTailingActorPosition(mission.postLcTail, "Loco_00", render.terrain, 0);
-                        update(mission.postLcTail.motions.front().travel.startMs);
-                        update(200);
-                        const auto duringTail = cityTailingActorPosition(mission.postLcTail, "Loco_00", render.terrain,
-                                                                        *render.postLcTailMs);
-                        if (!beforeTail || !duringTail || duringTail == beforeTail || !citySpyGaugeShown(render))
-                            throw std::runtime_error("Script 25 Loco did not advance along its tailing route.");
+                        // The tail (98-113): SpyTarget(Loco_00, 2000, 200) holds the player between 200 and
+                        // 2000 cm of Loco_00. The step follows Loco_00 at 600 cm whenever the player leaves 300 to
+                        // 1000 cm (a teleport to the target).
                         const auto& tail = mission.postLcTail;
-                        *render.postLcTailMs = tail.fades.back().startMs;
-                        const auto lastTarget = cityTailingActorPosition(tail, "Loco_00", render.terrain,
-                                                                         tail.durationMs - 1.);
-                        if (!lastTarget) throw std::runtime_error("Script 25 lost its tailing actor during the fade.");
-                        placeSmokePlayer(render, {(*lastTarget)[0] + 500, (*lastTarget)[1], (*lastTarget)[2]});
-                        update(tail.fades.back().durationMs - 1.);
-                        if (!citySpyGaugeShown(render) || playback.missionFailure ||
-                            cityTrackBrightness(tail.fades, *render.postLcTailMs) >= 0.01f)
-                            throw std::runtime_error("Script 25 did not render the final tailing fade.");
-                        update(1);
-                        if (render.postLcTailMs || citySpyGaugeShown(render) || playback.missionFailure ||
-                            render.activeMissionCinematic != &mission.postLcConfrontation)
-                            throw std::runtime_error("Script 25 did not clear the tailing state and start the confrontation.");
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
-                        if (!render.postLcWalkScript || render.opening.payphone->postFight.nextCheckpoint->postLcConfrontationObjective.empty() ||
+                        const auto tailStart = cityTailingActorPosition(tail, "Loco_00", render.terrain, 0);
+                        std::optional<std::array<float, 3>> tailMiddle;
+                        int tailFrames = 0, tutorialFrames = 0;
+                        // OG-409: 102 blocking ShowTutorial holds the tail (GSBlockingTutorial) until a press;
+                        // 107 / 108 WaitPathEnded hold the walks to the d markers until both paths end.
+                        if (tail.blockingTutorials.size() != 1 || render.postLcTailTutorialCaptions.size() != 1 ||
+                            !render.postLcTailTutorialCaptions[0].descriptor || tail.pathWaits.size() != 2)
+                            throw std::runtime_error("Script 25 tail has no blocking tutorial caption or path waits.");
+                        for (; tailFrames < 20000 && render.postLcTailMs && !playback.missionFailure; ++tailFrames) {
+                            if (render.postLcTailTutorial) {
+                                const auto held = *render.postLcTailMs;
+                                const auto heldPlayer = playback.player->position;
+                                const auto heldMissionMs = render.missionClock->pendingMs();
+                                ++tutorialFrames;
+                                // OG-409 review: a held forward key does not walk the player, Mission::update does
+                                // not run, and the caption shown is the tail tutorial's.
+                                if (tutorialFrames == 1) touch->message(window, WM_KEYDOWN, 'W', 0);
+                                if (tutorialFrames == 19) touch->message(window, WM_KEYUP, 'W', 0);
+                                if (const auto shown = selectCityCaptions(render);
+                                    shown.tutorial != &render.postLcTailTutorialCaptions[*render.postLcTailTutorial] ||
+                                    shown.caption || shown.objective)
+                                    throw std::runtime_error("Script 25 tail did not show its blocking tutorial caption "
+                                                             "alone.");
+                                update(16, tutorialFrames % 20 == 0);
+                                if (!render.postLcTailMs || *render.postLcTailMs != held)
+                                    throw std::runtime_error("Script 25 tail advanced under its blocking tutorial.");
+                                if (playback.player->position[0] != heldPlayer[0] ||
+                                    playback.player->position[1] != heldPlayer[1] ||
+                                    render.missionClock->pendingMs() != heldMissionMs)
+                                    throw std::runtime_error("Script 25 player or Mission advanced under its blocking "
+                                                             "tutorial.");
+                                continue;
+                            }
+                            const auto loco = cityTailingActorPosition(tail, "Loco_00", render.terrain, *render.postLcTailMs);
+                            if (!loco) throw std::runtime_error("Script 25 lost its tailing actor.");
+                            if (!tailMiddle && *render.postLcTailMs >= tail.durationMs / 2.) tailMiddle = loco;
+                            const auto& player = playback.player->position;
+                            const float dx = player[0] - (*loco)[0], dy = player[1] - (*loco)[1];
+                            const float distance = std::hypot(dx, dy);
+                            if (distance < 300 || distance > 1000) {
+                                const float x = distance > 1 ? dx / distance : 1.f, y = distance > 1 ? dy / distance : 0.f;
+                                placeSmokePlayer(render, {(*loco)[0] + 600 * x, (*loco)[1] + 600 * y, (*loco)[2]});
+                            }
+                            if (!citySpyGaugeShown(render))
+                                throw std::runtime_error("Script 25 hid the spy gauge during the tail.");
+                            update(16, tailFrames % 20 == 0);
+                        }
+                        if (render.postLcTailMs || playback.missionFailure || !tailStart || !tailMiddle ||
+                            *tailMiddle == *tailStart || citySpyGaugeShown(render) ||
+                            render.activeMissionCinematic != &mission.postLcConfrontation || !render.postFightCinematic)
+                            throw std::runtime_error("Script 25 tail did not follow Loco and start the confrontation.");
+                        if (!tutorialFrames || render.postLcTailTutorial ||
+                            render.postLcTailTutorialsPushed != tail.blockingTutorials.size())
+                            throw std::runtime_error("Script 25 tail did not show and dismiss its blocking tutorial.");
+                        {
+                            // 104 / 106 the paths, 109 / 110 the walks after both WaitPathEnded.
+                            const auto& motions = tail.motions;
+                            const auto ends = [](const auto& motion) {
+                                return motion.travel.startMs + motion.travel.durationMs;
+                            };
+                            if (motions.size() != 4 || motions[0].travel.waypoints.empty() ||
+                                motions[1].travel.waypoints.empty() ||
+                                motions[2].travel.startMs != std::max(ends(motions[0]), ends(motions[1])) ||
+                                motions[3].travel.startMs != motions[2].travel.startMs)
+                                throw std::runtime_error("Script 25 tail walks do not start when both paths end.");
+                        }
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        if (!render.postLcWalkScript || mission.postLcConfrontationObjective.empty() ||
                             render.postFightCinematic || playback.missionFailure)
                             throw std::runtime_error("Script 25 confrontation did not hand off to its next objective.");
                         const auto& checkpoints = mission.postLcWalkCheckpoints;
+                        for (int step = 0; step < 60 && !render.postLcWalkMarker; ++step) update(16);
                         placeSmokePlayer(render, checkpoints[1]->position);
-                        update(0);
+                        for (int step = 0; step < 30; ++step) update(16);
                         if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 0)
                             throw std::runtime_error("Script 25 accepted the walking checkpoints out of order.");
                         placeSmokePlayer(render, checkpoints[0]->position);
-                        update(0);
+                        for (int step = 0; step < 60 && (!render.postLcWalkMarker || render.postLcWalkMarker->index != 1);
+                             ++step) update(16);
                         if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 1)
                             throw std::runtime_error("Script 25 did not activate its second walking checkpoint.");
                         placeSmokePlayer(render, checkpoints[1]->position);
-                        update(0);
-                        if (render.postLcWalkScript || render.postLcWalkMarker || playback.missionFailure ||
+                        for (int step = 0; step < 60 && render.postLcWalkScript; ++step) update(16);
+                        for (int step = 0; step < 1000 && render.activeMissionCinematic != &mission.postLcPhone; ++step)
+                            update(16);
+                        if (render.postLcWalkScript || playback.missionFailure ||
                             render.activeMissionCinematic != &mission.postLcPhone || !render.postFightCinematic)
                             throw std::runtime_error("Script 25 did not start the phone scene after its second checkpoint.");
-                        const auto phonePosition = playback.player->position;
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
-                        update(0);
-                        if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 2 ||
-                            render.postFightCinematic || playback.missionFailure || playback.player->position != phonePosition)
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        for (int step = 0; step < 60 && !render.postLcWalkMarker; ++step) update(16);
+                        if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 2 || render.postFightCinematic ||
+                            playback.missionFailure)
                             throw std::runtime_error("Script 25 phone scene did not restore control and activate C2M204.");
                         placeSmokePlayer(render, checkpoints[2]->position);
-                        update(0);
+                        for (int step = 0; step < 1000 && render.activeMissionCinematic != &mission.postLcFightIntro; ++step)
+                            update(16);
                         if (render.postLcWalkMarker || render.postLcWalkScript || !render.postFightCinematic ||
                             render.activeMissionCinematic != &mission.postLcFightIntro)
                             throw std::runtime_error("Script 25 did not start the fight introduction at C2M204.");
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
-                        const auto fightStart = std::find_if(mission.postLcFightIntro.placements.rbegin(),
-                            mission.postLcFightIntro.placements.rend(), [](const auto& cue) {
-                                return cue.actor == "Player" && cue.visible;
-                            });
-                        update(0);
+                        // OG-409 review: the fight introduction's 208 MissionClearConditions (dropped by the timeline
+                        // reader) has nothing to clear: 113 cleared the tail's conditions and none was registered since.
+                        if (render.mission.registeredConditions() != 0 || playback.missionConditions.size() != 0)
+                            throw std::runtime_error("Script 25 fight introduction holds mission conditions that its "
+                                                     "208 MissionClearConditions would clear.");
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        for (int step = 0; step < 60 && !render.postLcFightScript; ++step) update(16);
                         if (!render.postLcFightScript || playback.locoOpponents.size() != 2 ||
-                            render.opening.payphone->postFight.nextCheckpoint->postLcFightObjective.empty() ||
-                            render.postFightCinematic || playback.missionFailure ||
-                            fightStart == mission.postLcFightIntro.placements.rend() ||
-                            playback.player->position[0] != fightStart->position[0] ||
-                            playback.player->position[1] != fightStart->position[1])
-                            throw std::runtime_error("Script 25 did not restore the player at the fight objective.");
+                            mission.postLcFightObjective.empty() || render.postFightCinematic || playback.missionFailure)
+                            throw std::runtime_error("Script 25 did not hand off to the fight objective.");
+                        // The fight (228-237): ActorAttack(Loco_00 / Loco_01, Player), then WaitEscape(Loco_00,
+                        // 4000), Release, WaitEscape(Loco_01, 4000), Release, StopObject(Player), MissionOver.
+                        // WaitEscape passes once its NPC is dead or 4000 cm away. The player locks (Q) and
+                        // punches (F) the nearest Loco, next to it, until both sides have landed a hit; two
+                        // Locos outfight the unarmed player, so the player then escapes (a teleport 4500 cm
+                        // away from both, as a run would end) and both gates pass.
                         auto& firstLoco = playback.locoOpponents.at("Loco_00");
                         auto& secondLoco = playback.locoOpponents.at("Loco_01");
-                        firstLoco.pose.position = secondLoco.pose.position = playback.player->position;
                         const auto startingVitals = playback.playerHealth + playback.playerArmor;
-                        for (int step = 0; step < 30 && playback.playerHealth + playback.playerArmor == startingVitals;
-                             ++step) update(50);
-                        if (!firstLoco.punchMs || !secondLoco.punchMs ||
-                            playback.playerHealth + playback.playerArmor >= startingVitals || !render.postLcFightScript)
-                            throw std::runtime_error("Script 25 live opponents did not attack within range.");
-                        firstLoco.pose.position[0] += 4000;
-                        update(0);
-                        if ((!firstLoco.disabled && !firstLoco.disablePending) || secondLoco.disabled ||
-                            secondLoco.disablePending || !render.postLcFightScript)
-                            throw std::runtime_error("Script 25 did not resolve the first escape gate independently.");
+                        const auto startingLocoHealth = firstLoco.health + secondLoco.health;
                         const auto cashBeforeReward = playback.playerCash;
-                        secondLoco.pose.position[0] -= 4000;
-                        update(0);
-                        if ((!secondLoco.disabled && !secondLoco.disablePending) || render.postLcFightScript)
-                            throw std::runtime_error("Script 25 did not resolve the last escape gate.");
-                        update(0);
+                        bool attacked = false, punched = false;
+                        pressKey('Q');
+                        int fightFrames = 0;
+                        for (; fightFrames < 600 && !(attacked && punched) && render.postLcFightScript &&
+                               !playback.missionFailure; ++fightFrames) {
+                            auto* target = firstLoco.health && !firstLoco.disabled ? &firstLoco : &secondLoco;
+                            const auto& player = playback.player->position;
+                            if (std::hypot(player[0] - target->pose.position[0], player[1] - target->pose.position[1]) > 150)
+                                placeSmokePlayer(render, {target->pose.position[0] + 80, target->pose.position[1],
+                                                          target->pose.position[2]});
+                            if (fightFrames % 20 == 0) pressKey('F');
+                            else update(16);
+                            attacked |= playback.playerHealth + playback.playerArmor < startingVitals;
+                            punched |= firstLoco.health + secondLoco.health < startingLocoHealth;
+                        }
+                        if (!attacked || !punched || !render.postLcFightScript || playback.missionFailure ||
+                            firstLoco.disabled || firstLoco.disablePending || secondLoco.disabled || secondLoco.disablePending)
+                            throw std::runtime_error("Script 25 fight did not exchange hits while both WaitEscape gates held.");
+                        {
+                            const auto& a = firstLoco.pose.position;
+                            const auto& b = secondLoco.pose.position;
+                            const std::array<float, 3> middle{(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2};
+                            bool escaped = false;
+                            for (int direction = 0; direction < 16 && !escaped; ++direction) {
+                                const float angle = direction * 3.14159265f / 8;
+                                const std::array<float, 3> away{middle[0] + 4500 * std::cos(angle),
+                                                                middle[1] + 4500 * std::sin(angle), middle[2]};
+                                const auto ground = render.terrain.groundContact(away, std::nullopt, 300, 300);
+                                escaped = ground && ground->triangle < render.terrain.groundNavigation.size();
+                                if (escaped) placeSmokePlayer(render, away);
+                            }
+                            if (!escaped) throw std::runtime_error("Script 25 fight has no escape ground 4500 cm away.");
+                        }
+                        for (int step = 0; step < 120 && render.postLcFightScript; ++step, ++fightFrames) update(16);
+                        if (render.postLcFightScript || playback.missionFailure ||
+                            (!firstLoco.disabled && !firstLoco.disablePending) ||
+                            (!secondLoco.disabled && !secondLoco.disablePending))
+                            throw std::runtime_error("Script 25 fight did not end with both Locos released.");
+                        for (int step = 0; step < 60 && !playback.openingMissionsPaid[2]; ++step) update(16);
                         if (!playback.openingMissionsPaid[2] || playback.playerCash != cashBeforeReward + 200 ||
                             !render.missionRewardCash[2].descriptor ||
                             !render.reward.active || render.missionRewardIndex != 2 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 3))
                             throw std::runtime_error("Script 25 did not award the retail reward once or activate script 26.");
+                        std::cout << "Verified Script 25's intro, drive, Loco scene, tail, walk, phone scene, fight, and "
+                                     "reward in live frames (" << tailFrames << " tail frames over a "
+                                  << tail.durationMs << " ms tail, " << tutorialFrames << " under its tutorial, "
+                                  << fightFrames << " fight frames).\n" << std::flush;
                     }
                     if (postLc && !postCooper) {
                         auto& render = *cityRender;

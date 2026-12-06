@@ -695,3 +695,82 @@ Script 17's earlier tutorial HudHighlights (32, 38, 44, 45: elements 0, 4,
 1, 2) are still decoded and discarded by the generic decoder
 (city_assets.cpp, opcode 111): the CityRender opening tutorial does not
 run them as commands.
+
+## OG-409: script 25 (the Loco mission) in live frames
+
+The cp25:2 Continue smoke step runs all of script 25 in 16 ms frames with
+presses (vulkan.cpp, `postLc && !postLoco` branch): the marker, title and
+intro (0-43), the Hummer drive (44-47), the arrival fade and Loco scene
+(48-97), the tail (98-113), the confrontation (114-164), the two walking
+checkpoints (165-166), the phone scene (167-205), the third checkpoint
+(206), the fight introduction (207-227) and the fight (228-237) through
+MissionOver, the reward and the script 26 marker (238 unlocks script 26).
+The step teleports the player to markers and targets, the Hummer onto its
+drive checkpoint, and the player 4500 cm away from the Locos for the
+fight's WaitEscape gates. It sets no script state; the earlier step's
+direct `CityPayphonePlayback::advance`, `CityPlayback::drive` and
+`postLcTailMs` writes are gone.
+
+Stops found and ported:
+
+- Script stuck at WaitStolen (44) where the original continues: script 25
+  37 MoveTo(aHummer_00, Player) is ScriptManager::moveObject 0x33f0f9 with
+  a vehicle (s_type 3) target: PlayerTest::setVehicle (vt+0x10), +0x138 =
+  the car and +0x174 = 5 (0x33f1a8..0x33f1be), so the next PlayerTest
+  update (case 5: enterCar, flags240 0x400) seats the player. The port
+  decoded the cue but put the player on foot beside the car and waited for
+  an entry press. `CityCinematicPlacement::seatVehicle` now records the
+  seat, and `activatePostLcDrive` seats the player in the Hummer (native
+  occupied car, last used vehicle, CamDefault's cameraEnterMode(2, car,
+  0.1)); WaitStolen passes on its first run.
+- Tail 107 / 108 WaitPathEnded (49, 0x33ab38) were dropped by the timeline
+  reader: the walks to the d markers (109 / 110) started at 8000 ms over the
+  paths (104 / 106), so the Locos jumped to their path ends. The reader keeps
+  them (`CityMissionCinematic::pathWaits`) and `bindCityPathWaits` delays
+  every later motion, fade, audio cue and tutorial, and the scene's end, to
+  the end of the actor's path motion.
+- Tail 102 blocking ShowTutorial(0x3079, 0x3078) (112, 0x339dbc) was
+  dropped. It is kept (`CityMissionCinematic::blockingTutorials`, caption
+  from sheet 3) and, as script 18's vehicle tutorial, it holds the tail
+  (postLcTailMs) and the player (`cityBlockingTutorialShown`) until a press
+  dismisses GSBlockingTutorial. 114 HideTutorial then pops nothing (Tutorial
+  depth 0), as in the original.
+
+Review fixes (OG-409 review):
+
+- 0x339dbc pushes only when ScriptManager +0x4e is set (`ldrb` at
+  0x339dc2). That byte is a user option: the ctor 0x33cfc6 stores 1,
+  Menus::OptionGameSettings::Notify and Preferences::LoadAndApply block 3
+  write it. The tail site and the CityRender script hooks (vehicle, shop,
+  fight tutorials) now read the application's word
+  (`RetailApplication::scriptManagerTutorials`) instead of a constant true.
+  Production has no writer yet, so the value is the ctor's 1.
+- GSBlockingTutorial::ctor 0x2e0cf4 calls ScriptManager::pause (+0x4c = 1)
+  and ScriptManager::update 0x33f510 returns on entry while it is set;
+  StateMachine::update 0x2d6368 updates only the top state. CityRender no
+  longer runs Mission::update (`stepCityMission`) while either
+  GSBlockingTutorial caption is shown (`cityBlockingTutorialShown`).
+- `bindCityPathWaits` throws when a timed entry it does not delay (camera,
+  dialogue, placement, vehicle drive, deferred disable, actor animation,
+  follow camera, MissionOver) is at or after a WaitPathEnded.
+- The cp25:2 step also checks the seat's last used vehicle and vehicle
+  camera, that a held forward key, Mission::update and the tail do not
+  advance under the tutorial, and that no mission condition is registered
+  when the fight introduction's 208 MissionClearConditions (dropped by the
+  timeline reader) would run.
+
+Recorded, not changed:
+
+- LimitToWeapon(0) / release (80 / 81: 5, 41, 56, 94, 117, 158, 170, 204)
+  are dropped by the timeline reader (city_assets readCinematic), as in the
+  other missions' scenes. Their effect is the HUD weapon switch
+  (hudLimitToWeapon, CHudManager), HUD code that OG-407 owns.
+- Fight 228 / 229 NPCWeapon(Loco_00 / Loco_01, 0) are validated and not run:
+  weapon 0 is the fists every CityRender fight opponent already uses.
+- Confrontation 120 / 122 StopObject(Loco_00 / Loco_01) are dropped by the
+  timeline reader; the next commands (121 / 123 MoveTo) place both Locos.
+- While a GSBlockingTutorial caption is up, CityRender holds the player,
+  Mission::update and script 25's tail timeline, but not every other
+  per-frame update of its world; the original updates only the top state.
+- Fight intro 208 MissionClearConditions is dropped by the timeline reader;
+  the step asserts the condition list is empty there.
