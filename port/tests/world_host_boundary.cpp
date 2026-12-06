@@ -650,6 +650,20 @@ void synthetic() {
             "OG-377: drawAll's driver rows: three setDepthRange calls ending at (0, 0.8), setOption(0x40, false), the "
             "camera's PROJECTION and VIEW transforms");
     {
+        // OG-286b: the same rows in the driver's call order: setDepthRange(0, 0.8), the camera pass's PROJECTION and
+        // VIEW (their matrices), the sky-box pass's (1, 1) and back to (0, 0.8).
+        using Kind = RetailVideoDriverCall::Kind;
+        const auto calls = b.takeDriverCalls();
+        const auto n = calls.size();
+        require(n >= 5 && calls[n - 5].kind == Kind::depthRange && calls[n - 5].zNear == 0.f &&
+                    calls[n - 5].zFar == 0.8f && calls[n - 4].kind == Kind::projection &&
+                    calls[n - 4].matrix == drawn.projection && calls[n - 3].kind == Kind::view &&
+                    calls[n - 3].matrix == drawn.view && calls[n - 2].kind == Kind::depthRange &&
+                    calls[n - 2].zNear == 1.f && calls[n - 2].zFar == 1.f && calls[n - 1].kind == Kind::depthRange &&
+                    calls[n - 1].zNear == 0.f && calls[n - 1].zFar == 0.8f && w.driver.callOrder.empty(),
+                "OG-286b: drawAll's driver calls in order (depth ranges, PROJECTION, VIEW), taken");
+    }
+    {
         // OG-391: CustomSkyBoxSceneNode::render 0x2f9591 under the CameraManager camera (stored +0x24 at (4, 5, 6)):
         // setTransform(ETS_WORLD, world) twice, setMaterial(+0x890), drawVertexPrimitiveList(46 vertices, 28
         // triangles), then the driver's flush (vt+0x1d8).
@@ -711,6 +725,11 @@ void synthetic() {
                     *w.driver.transforms.matrices[1] == retailSceneIdentity &&
                     w.driver.dynamicBatch.flushes == flushes + 1,
                 "OG-391: the glow's render: setTransform(ETS_WORLD, identity), setMaterial(+0x16c), the 4-vertex quad");
+        // OG-286b: each vertex draw names its record (index 0 since each take) in the call order.
+        const auto calls = b.takeDriverCalls();
+        require(calls.size() == 2 && calls[0].kind == RetailVideoDriverCall::Kind::vertexDraw && calls[0].index == 0 &&
+                    calls[1].kind == RetailVideoDriverCall::Kind::vertexDraw && calls[1].index == 0,
+                "OG-286b: the sky box's and the glow's draws in the driver call order");
     }
     std::cout << "K02 synthetic checks passed\n";
 }

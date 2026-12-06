@@ -246,6 +246,19 @@ struct RetailVideoDriverMeshDraw {
     const RetailActorMaterial *actorMaterial = nullptr; // actorMesh: the node's CMaterial (borrowed)
 };
 
+// OG-286b: the recorded driver calls in the order they were made, across the separate record lists, so that a frame
+// consumer submits them in the original's order: a draw names its list (batchDraws, vertexDraws, meshDraws, or the
+// boundary's bullet trace draws) and its index there since that list's last take; a setDepthRange (CCommonGLDriver::
+// setDepthRange 0x2c50d9: the flush, then glDepthRangef) carries its values; CCameraSceneNode::render 0x256324's
+// setTransform(ETS_PROJECTION) / setTransform(ETS_VIEW) (CCommonGLDriver::setTransform 0x2c7688) carry the matrix.
+struct RetailVideoDriverCall {
+    enum class Kind : std::uint8_t { batchDraw, vertexDraw, meshDraw, bulletTraceDraw, depthRange, projection, view };
+    Kind kind = Kind::batchDraw;
+    std::uint32_t index = 0;
+    float zNear = 0.f, zFar = 1.f;
+    RetailSceneMatrix matrix = retailSceneIdentity; // projection / view
+};
+
 // The application's video-driver state the session boundary uses (RetailVideoDriverOptions, the
 // option word, is K01's and separate).
 struct RetailVideoDriverState {
@@ -256,16 +269,19 @@ struct RetailVideoDriverState {
     RetailVideoDriverDepthRange depthRange; // OG-377
     RetailVideoDriverTransforms transforms; // OG-377
     RetailVideoDriverDynamicBatch dynamicBatch; // OG-381
-    // OG-381: the batch grid's draws since the last take (no Vulkan consumer yet: OG-286 / OG-290).
+    // OG-381: the batch grid's draws since the last take (drawn by vulkan.cpp's switch-on 3D frame, OG-286b).
     std::vector<RetailVideoDriverBatchDraw> batchDraws;
-    // OG-391: the sun glow's and the sky box's draws since the last take (no Vulkan consumer on the switch-on path yet:
-    // OG-286 / OG-290; the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).
+    // OG-391: the sun glow's and the sky box's draws since the last take (drawn by the switch-on 3D frame, OG-286b;
+    // the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).
     std::vector<RetailVideoDriverVertexDraw> vertexDraws;
-    // OG-397: the CColladaMeshSceneNode renders' draws since the last take (no Vulkan consumer on the switch-on path
-    // yet: OG-286 / OG-290; the switch-off CityRender draws the same meshes through city_view / retailActorSceneDrawList).
+    // OG-397: the CColladaMeshSceneNode renders' draws since the last take (the switch-on 3D frame draws the city ones
+    // and stops on an actor one, OG-286b; the switch-off CityRender draws the same meshes through city_view /
+    // retailActorSceneDrawList).
     // The records borrow the session's nodes, meshes and materials: a taker takes them within the frame that drew them
     // (an actor scene may be destroyed before the next one), and ~RetailWorldSessionBoundary drops untaken ones.
     std::vector<RetailVideoDriverMeshDraw> meshDraws;
+    // OG-286b: the call order of the records above (and of the bullet trace draws) since the last takeDriverCalls().
+    std::vector<RetailVideoDriverCall> callOrder;
 };
 
 // ---------------------------------------------------------------- scene nodes the boundary owns
@@ -585,6 +601,12 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // OG-397: the CColladaMeshSceneNode::render 0x2a2f5d draws (city and actor mesh nodes) recorded since the last take
     // (driver().meshDraws).
     std::vector<RetailVideoDriverMeshDraw> takeMeshDraws();
+    // OG-286b: the driver call order since the last take (driver().callOrder). A consumer takes it in the same frame
+    // as every record list it indexes.
+    std::vector<RetailVideoDriverCall> takeDriverCalls();
+    // OG-286b: the names of the texture identities past the compile stream's table (retailBatchCityTextureIdentity's
+    // extension: identity 0x0A000000 + 0x40 * (stream size + i) is name i).
+    const std::vector<std::string> &cityTextureExtensionNames() const { return cityTextureExtension; }
     // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
     // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL
     // when it has none.

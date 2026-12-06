@@ -459,9 +459,11 @@ update 37's drawAll completes (11 city mesh draws, 50 batch draws and 4 vertex d
 stop is the frame's missing consumer: `CCustomSceneManager::drawAll 0x2d87a9 (Application::_Draw 0x2d5058): its 11
 CColladaMeshSceneNode::render 0x2a2f5d mesh draws (and 50 batch / 4 vertex draws) on the session's video driver have
 no Vulkan consumer on the switch-on path; their owner is the switch-on 3D frame (OG-286 / OG-290).` (vulkan.cpp
-drawState; with that check removed, a diagnostic run draws all 400 updates with no other stop.) Blockers:
+drawState; with that check removed, a diagnostic run draws all 400 updates with no other stop.) OG-286b: the
+switch-on 3D frame consumes the records (below) and the check is gone: the smoke has no draw stop. Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the missing 3D consumer above (update 37).
+  update's root walk completes on each (OG-373, above). OG-286b: it has no draw stop either; 369 frames draw a 3D
+  frame (updates 31 to 400 except the switch update 34).
 * OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
   OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
   scene's `RetailActorDeformationPipeline`, and production composes one for CCarFactory scenes only
@@ -473,10 +475,9 @@ drawState; with that check removed, a diagnostic run draws all 400 updates with 
   (no skin / particle driver records), before the sky box and the sun glow render. An actor entry also makes the
   sorts throw (0x29f205 / 0x29f149 compare its CMaterial SMaterial, which has no word image) once the window is wider
   than 800; the smoke's lists hold no actor entry, so its order does not depend on them.
-* The batch grid's render (IBatchSceneNode::render 0x2b7975) runs into driver records in the load's draws; no Vulkan
-  consumer reads them. Neither does one read the OG-391 sky box / sun glow records (`takeVertexDraws()`).
-* The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
-  no consumer there.
+* OG-286b: the batch grid's, the city mesh nodes' and the OG-391 sky box / sun glow records are drawn by the
+  switch-on 3D frame (below). An actor mesh record and a bullet trace record (`takeBulletTraceDraws()`) throw there,
+  naming their next owner (OG-286c); the smoke records neither.
 
 Application +0x68 (the "draw the scene" flag) has one native owner, `RetailApplication::drawAllFlag`. The GS* menus
 write it through `RetailApplicationGSMenus::setDrawAll`. The world load's step 13 `Application::SetDrawAll(true)`
@@ -485,6 +486,68 @@ writes it through `RetailSessionHost::setDrawAll`, over `RetailWorldSessionOwner
 
 With the switch off (the default), CityRender is unchanged: `flushTransparent` keeps its gate and sort,
 now through the shared helpers.
+
+## OG-286b: the switch-on 3D frame
+
+With an application world session (`--retail-session` / OPENGANGSTAR_RETAIL_SESSION=1), vulkan.cpp drawState
+renders what each Application::_Draw's drawAll recorded on the session's video driver, in the frame that recorded it,
+before StateMachine::draw and the 2D overlays paint on the same frame. The owner is `SessionFrameRenderer`
+(vulkan.cpp); the default Play path, the opening smoke and `--smoke-test` never build one.
+
+* **Call order.** `RetailVideoDriverState::callOrder` (`takeDriverCalls()`) lists the driver calls across the record
+  lists in the order they were made: each draw names its list (batch, vertex, mesh, bullet trace) and its index since
+  that list's last take; `setDepthRange` carries its range; CCameraSceneNode::render 0x256324's
+  setTransform(ETS_PROJECTION) and setTransform(ETS_VIEW) carry their matrices. The renderer takes every list and
+  the order in the same frame, checks that the order names each record once, and submits in that order. A draw before
+  any camera transform throws.
+* **One material renderer.** `CityMaterialPipelines` holds what both frames use to draw the original's materials: the
+  render pass and targets, the city.vert / city.frag pipelines per material type (plus the sky and the sun glow
+  pipelines), the BRES material textures with their descriptors, the texture-matrix bindings and the samplers.
+  CityRender (switch off) derives from it. So does SessionFrameRenderer, whose pipelines use a dynamic viewport so
+  that glDepthRangef becomes the viewport's depth range. The shared steps are `reserveCityMaterial`,
+  `loadCityMaterialTexture`, `prepareCityMaterialTextures`, `prepareCityTargets`, `prepareCityPipeline`
+  (`CityPipelineOptions`), `cityMaterialDescriptor`, `citySkyFragment` and `cityReflectionView`.
+* **Geometry.** The batch vertices and the billboard mesh ranges come from the session-fed `CityStaticBatches` over the
+  step-4 objects (one CityDrawData per renderer). A batch draw is drawn with its recorded u16 indices over the batch's
+  compiled vertices; the grid node's +0x24 must be the identity (the compiled vertices are world space). A city mesh
+  draw poses its billboard mesh range at the record's world matrix (`poseCityBillboardMesh`, the same posing the
+  switch-off frame uses) and draws the range's surface with the record's SMaterial (`cityBatchMaterialSurface`, the
+  same conversion the compiled batches use). Sky box and sun glow draws are drawn from the record's S3DVertex vertices
+  under its world matrix.
+* **Camera.** The camera rows are projection * view as CCommonGLDriver composes them (`retailVisibilityRowProduct`),
+  with the y axis flipped for Vulkan, as cityCameraMatrix does on the switch-off path.
+* **Sun glow submission point.** The glow's drawVertexPrimitiveList appends to the driver's CBatchBuffer while option
+  0x80 is set; the batch is submitted at the next flush (setDepthRange, setOption(0x80, false) before the batch grid's
+  renderBatch, the sky box's own flush, or endScene 0x2c5308's flush, vt+0x1d8, checked with llvm-objdump; OG-286b
+  review: also setTransform 0x2c7688's ETS_VIEW / ETS_PROJECTION cases, 0x2c771a / 0x2c7764, which flush before
+  storing the matrix, while ETS_WORLD's 0x2c773e does not). The renderer submits a pending glow at those points. In
+  the smoke the glow is the frame's last draw (depthRange, PROJECTION, VIEW, batch draws, mesh draws, depthRange(1, 1),
+  sky, depthRange(0, 0.8), glow), so it reaches endScene's flush; the earlier flush points are not exercised there. A direct drawMeshBuffer after a pending glow and before a flush
+  throws (CCommonGLDriver +0x4e0's batch test is not ported, so the order there is not determined).
+* **Output.** The frame is rendered offscreen at the screen size, cleared as _Draw clears (black, depth 1), read back
+  into the frame with alpha forced opaque (the EGL surface has no alpha), and the 2D layers paint over it.
+  OPENGANGSTAR_FRAME_DUMP writes the latest one as `menu_session_3d.bmp`.
+  **Known limitation (OG-286b review):** the readback is a synchronous CPU round trip on every switch-on frame (one
+  submission, `vkQueueWaitIdle`, a screen-sized copy into host-cached memory, then the CPU 2D layers and the usual
+  frame upload). It matches the switch-on path's CPU-composed 2D frame (`present` uploads the CPU image each frame) and
+  costs little at the 480 x 320 screen (the whole SessionFrameRenderer::render, command build included, measured median
+  0.57 ms, p95 0.74 ms over the smoke's 369 frames, Release), but it is a stand-in: composing the 2D layers on the GPU over
+  the 3D target (no readback) is the target design once the switch-on 2D layers draw through Vulkan. The switch-off
+  CityRender path is unaffected (it renders straight into the swapchain).
+* **Depth range (OG-286b review).** The camera's depth row is remapped from GL ES 1.1's clip volume (-w..w) to
+  Vulkan's (0..w), z' = (z + w) / 2, so the viewport's (minDepth, maxDepth) = the recorded glDepthRangef(n, f) gives
+  exactly GL's window depth n + (f - n) * (z / w + 1) / 2 and GL's near clip.
+* **Digest.** Each frame has an FNV-1a digest over its commands: the kind, recorded indices and world matrices and
+  the posed and S3DVertex vertices as the call order produces them, then each command as it is submitted (the
+  viewport depth range, camera rows, fragment constants, vertex / index streams and index range; OG-286b review: so
+  a change of submission order, depth range or camera changes the digest). The
+  retail-session smoke prints it per frame and checks the update-37 frame, the last frame and the frame count. The
+  smoke's session runs on the simulated device clock, advanced 33 ms per update, so its frames are reproducible
+  (the application keeps the steady_clock).
+* **Open items (OG-286c).** Actor mesh draws (`RetailVideoDriverMeshDraw::Source::actorMesh`: the deformed vertex
+  streams and `RetailActorMaterial`), the skin / particle renders (they stop in drawAll first, OG-402) and the bullet
+  traces throw in the renderer, naming the next owner. Scene brightness is 1 (the switch-off frame's fade and mission
+  cover terms have no switch-on owner yet).
 
 ## OG-399: city mesh node registration
 
@@ -545,7 +608,7 @@ recorded; `tests/retail_actor_scene_draw.cpp` `colladaMeshRenderOracle` replays 
   node's `RetailActorMaterial`). CCommonGLDriver::drawMeshBuffer itself is not run. tests/world_session.cpp consumes
   them (every buffer of each of the 801 lent billboard mesh nodes, 1108 draws: world = the node's +0x24, material =
   its +0x160[i]; and the walk's 2 ordinary actor entries: world, CMaterial, mesh buffer);
-  on the switch-on path vulkan.cpp has no 3D consumer and stops the frame on them (above). The records borrow the
+  on the switch-on path the switch-on 3D frame (OG-286b, below) draws the city ones and stops on an actor one. The records borrow the
   session's nodes, meshes and materials, so a taker takes them within the frame that drew them, and
   ~RetailWorldSessionBoundary drops untaken ones (OG-397 review: the driver is the application's and outlives the
   session). The vulkan.cpp check is reached only with an application world session (`--retail-session` /
@@ -646,4 +709,4 @@ unicorn; `tests/retail_scene_manager.cpp` replays its 48 rows: 13 box, 8 render,
 * The draws are recorded as driver calls (`RetailVideoDriverVertexDraw`, `takeVertexDraws()`), as the batch grid's and
   the bullet traces' are: CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5's own branch (the 0x2c9144 CBatchBuffer
   append while option 0x80 is set and the count is under +0x4e0, which setMaterial's setCurrentMaterial 0x2c7ff0
-  rewrites) is not run. No Vulkan consumer reads them on the switch-on path (OG-286 / OG-290).
+  rewrites) is not run. The switch-on 3D frame draws them (OG-286b, below).

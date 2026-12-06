@@ -506,6 +506,120 @@ CityUvConstants cityUvConstants(const CityTextureTransform& first, const CityTex
              {second[0], second[1], second[2], 0}, {second[3], second[4], second[5], 0}}};
 }
 
+// OG-286b: the city material renderer's Vulkan objects, one owner for both frames that draw the original's
+// materials: the switch-off CityRender (its base) and the switch-on session frame (SessionFrameRenderer). It holds
+// the render pass and targets (prepareCityTargets), the city.vert / city.frag pipelines per original material type
+// (prepareCityPipeline), the material textures with their descriptors (prepareCityMaterialTextures /
+// ensureCityTexture) and the texture-matrix uniform buffer.
+struct CityMaterialPipelines {
+    explicit CityMaterialPipelines(Vulkan& context) : context(context) {}
+    CityMaterialPipelines(const CityMaterialPipelines&) = delete;
+    CityMaterialPipelines& operator=(const CityMaterialPipelines&) = delete;
+    ~CityMaterialPipelines();
+
+    Vulkan& context;
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipeline captionPipeline = VK_NULL_HANDLE;
+    VkPipeline vehicleExteriorPipeline = VK_NULL_HANDLE;
+    std::array<std::array<VkPipeline, 2>, 26> materialPipelines{};
+    VkPipeline skyPipeline = VK_NULL_HANDLE, sunGlowPipeline = VK_NULL_HANDLE;
+    VkImage depth = VK_NULL_HANDLE;
+    VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+    VkDeviceMemory depthMemory = VK_NULL_HANDLE;
+    VkImageView depthView = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE;
+    VkSampler districtSampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout textureLayout = VK_NULL_HANDLE;
+    VkDescriptorPool texturePool = VK_NULL_HANDLE;
+    std::map<std::string, CityTexture> textures;
+    // The texture names GS3DStuff::loadCityPart biases (the district sampler).
+    std::set<std::string> districtTextures;
+    struct Binding { VkDescriptorSet descriptor = VK_NULL_HANDLE; VkDeviceSize offset = 0; };
+    std::map<CityTextureBinding, Binding> materialBindings;
+    VkBuffer uvBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory uvMemory = VK_NULL_HANDLE;
+    std::vector<VkImageView> colorViews;
+    std::vector<VkFramebuffer> frames;
+};
+
+CityMaterialPipelines::~CityMaterialPipelines()
+{
+    auto& vk = context;
+    VK_CALL(vkDeviceWaitIdle)(vk.device);
+    for (size_t mode = 1; mode < materialPipelines.size(); ++mode)
+        for (auto handle : materialPipelines[mode])
+            if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
+    if (captionPipeline) VK_CALL(vkDestroyPipeline)(vk.device, captionPipeline, nullptr);
+    if (skyPipeline) VK_CALL(vkDestroyPipeline)(vk.device, skyPipeline, nullptr);
+    if (sunGlowPipeline) VK_CALL(vkDestroyPipeline)(vk.device, sunGlowPipeline, nullptr);
+    if (vehicleExteriorPipeline) VK_CALL(vkDestroyPipeline)(vk.device, vehicleExteriorPipeline, nullptr);
+    if (pipeline) VK_CALL(vkDestroyPipeline)(vk.device, pipeline, nullptr);
+    if (layout) VK_CALL(vkDestroyPipelineLayout)(vk.device, layout, nullptr);
+    if (uvBuffer) VK_CALL(vkDestroyBuffer)(vk.device, uvBuffer, nullptr);
+    if (uvMemory) VK_CALL(vkFreeMemory)(vk.device, uvMemory, nullptr);
+    if (texturePool) VK_CALL(vkDestroyDescriptorPool)(vk.device, texturePool, nullptr);
+    if (textureLayout) VK_CALL(vkDestroyDescriptorSetLayout)(vk.device, textureLayout, nullptr);
+    if (sampler) VK_CALL(vkDestroySampler)(vk.device, sampler, nullptr);
+    if (districtSampler) VK_CALL(vkDestroySampler)(vk.device, districtSampler, nullptr);
+    for (const auto& entry : textures) {
+        const auto& texture = entry.second;
+        if (texture.view) VK_CALL(vkDestroyImageView)(vk.device, texture.view, nullptr);
+        if (texture.image) VK_CALL(vkDestroyImage)(vk.device, texture.image, nullptr);
+        if (texture.memory) VK_CALL(vkFreeMemory)(vk.device, texture.memory, nullptr);
+    }
+    for (auto frame : frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
+    for (auto view : colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
+    if (renderPass) VK_CALL(vkDestroyRenderPass)(vk.device, renderPass, nullptr);
+    if (depthView) VK_CALL(vkDestroyImageView)(vk.device, depthView, nullptr);
+    if (depth) VK_CALL(vkDestroyImage)(vk.device, depth, nullptr);
+    if (depthMemory) VK_CALL(vkFreeMemory)(vk.device, depthMemory, nullptr);
+}
+
+// OG-286b: a surface's texture descriptor (its texture-matrix binding when it has one) and the city.frag stage bits
+// its textures and the material stage state add to `fragment` (the material bits cityFragment set are kept). Both
+// frames bind their surfaces through it.
+VkDescriptorSet cityMaterialDescriptor(CityMaterialPipelines& city, const CitySurface& surface,
+                                       CityFragmentConstants& fragment)
+{
+    auto& vk = city.context;
+    const auto key = cityTextureBinding(surface);
+    const auto binding = city.materialBindings.find(key);
+    const auto descriptor = binding == city.materialBindings.end()
+        ? city.textures.at(surface.texture).descriptor : binding->second.descriptor;
+    vk.materialStages.bind(surface.materialMode);
+    fragment.stageState = (fragment.stageState & cityMaterialStageBits) |
+        (city.textures.at(surface.texture).baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
+        (!std::get<1>(key).empty() && city.textures.at(std::get<1>(key)).enabled ? 2u : 0u) |
+        (vk.materialStages.alpha == CityStageOneAlpha::previousSquared ? 4u : 0u) |
+        (city.textures.at(surface.texture).enabled ? 8u : 0u);
+    return descriptor;
+}
+
+// city.vert's reflection rows (original softTexGen mode 2: the camera's first two rows, normalized; the second one
+// keeps the GL window's y axis). Both frames push them.
+std::array<std::array<float, 4>, 2> cityReflectionView(const CityCameraMatrix& camera)
+{
+    std::array<std::array<float, 4>, 2> reflectionView{};
+    for (size_t row = 0; row < 2; ++row) {
+        const auto length = std::hypot(camera[row][0], camera[row][1], camera[row][2]);
+        for (size_t axis = 0; axis < 3; ++axis)
+            reflectionView[row][axis] = (row ? -1.f : 1.f) * camera[row][axis] / length;
+    }
+    return reflectionView;
+}
+
+// The sky box's city.frag constants (custom renderer GL_DECAL over the S3DVertex colors, mode 28). Both frames.
+CityFragmentConstants citySkyFragment(const CityTexture& texture, const CitySurface& surface, float brightness)
+{
+    auto fragment = cityFragment(surface, brightness);
+    fragment.materialMode = retailSkyBoxMaterialType;
+    fragment.stageState = (fragment.stageState & cityMaterialStageBits) |
+                          (texture.baseFormat == TextureBaseFormat::rgb ? 1u : 0u) | (texture.enabled ? 8u : 0u);
+    return fragment;
+}
+
 struct CityVehicleEffect {
     CityScene scene;
     CityAnimationClip clip{};
@@ -588,8 +702,8 @@ struct CityMissionCarExplosion final : RetailVehicleExplosionStage::Host, Retail
     double deviceMs = 0;       // the scene's OnAnimate time over the frames since Vehicle::Load
 };
 
-struct CityRender {
-    explicit CityRender(Vulkan& context) : context(context) {}
+struct CityRender : CityMaterialPipelines {
+    explicit CityRender(Vulkan& context) : CityMaterialPipelines(context) {}
     CityRender(const CityRender&) = delete;
     CityRender& operator=(const CityRender&) = delete;
     ~CityRender()
@@ -601,28 +715,13 @@ struct CityRender {
         if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
         if (probe.readback) VK_CALL(vkDestroyBuffer)(vk.device, probe.readback, nullptr);
         if (probe.readbackMemory) VK_CALL(vkFreeMemory)(vk.device, probe.readbackMemory, nullptr);
-        for (size_t mode = 1; mode < materialPipelines.size(); ++mode)
-            for (auto handle : materialPipelines[mode])
-                if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
-        if (captionPipeline) VK_CALL(vkDestroyPipeline)(vk.device, captionPipeline, nullptr);
-        if (skyPipeline) VK_CALL(vkDestroyPipeline)(vk.device, skyPipeline, nullptr);
-        if (sunGlowPipeline) VK_CALL(vkDestroyPipeline)(vk.device, sunGlowPipeline, nullptr);
-        if (vehicleExteriorPipeline) VK_CALL(vkDestroyPipeline)(vk.device, vehicleExteriorPipeline, nullptr);
-        if (pipeline) VK_CALL(vkDestroyPipeline)(vk.device, pipeline, nullptr);
-        if (layout) VK_CALL(vkDestroyPipelineLayout)(vk.device, layout, nullptr);
-        if (uvBuffer) VK_CALL(vkDestroyBuffer)(vk.device, uvBuffer, nullptr);
-        if (uvMemory) VK_CALL(vkFreeMemory)(vk.device, uvMemory, nullptr);
-        if (texturePool) VK_CALL(vkDestroyDescriptorPool)(vk.device, texturePool, nullptr);
-        if (textureLayout) VK_CALL(vkDestroyDescriptorSetLayout)(vk.device, textureLayout, nullptr);
-        if (sampler) VK_CALL(vkDestroySampler)(vk.device, sampler, nullptr);
-        if (districtSampler) VK_CALL(vkDestroySampler)(vk.device, districtSampler, nullptr);
+        // OG-286b: the pipelines, material textures, targets and samplers are CityMaterialPipelines'.
         if (minimapSampler) VK_CALL(vkDestroySampler)(vk.device, minimapSampler, nullptr);
         const auto destroyTexture = [&](const CityTexture& texture) {
             if (texture.view) VK_CALL(vkDestroyImageView)(vk.device, texture.view, nullptr);
             if (texture.image) VK_CALL(vkDestroyImage)(vk.device, texture.image, nullptr);
             if (texture.memory) VK_CALL(vkFreeMemory)(vk.device, texture.memory, nullptr);
         };
-        for (const auto& entry : textures) destroyTexture(entry.second);
         for (const auto& caption : captions) destroyTexture(caption);
         for (const auto& entry : portraits) destroyTexture(entry.second);
         for (const auto& frame : failureTextures) destroyTexture(frame);
@@ -652,12 +751,6 @@ struct CityRender {
         destroyTexture(cinematicSkip);
         for (const auto& layer : minimapTextures) destroyTexture(layer);
         for (const auto& layer : minimapCheckpointTextures) destroyTexture(layer);
-        for (auto frame : frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
-        for (auto view : colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
-        if (renderPass) VK_CALL(vkDestroyRenderPass)(vk.device, renderPass, nullptr);
-        if (depthView) VK_CALL(vkDestroyImageView)(vk.device, depthView, nullptr);
-        if (depth) VK_CALL(vkDestroyImage)(vk.device, depth, nullptr);
-        if (depthMemory) VK_CALL(vkFreeMemory)(vk.device, depthMemory, nullptr);
         if (geometry) VK_CALL(vkDestroyBuffer)(vk.device, geometry, nullptr);
         if (geometryMemory) VK_CALL(vkFreeMemory)(vk.device, geometryMemory, nullptr);
         if (batchIndexBuffer) VK_CALL(vkDestroyBuffer)(vk.device, batchIndexBuffer, nullptr);
@@ -666,17 +759,6 @@ struct CityRender {
         if (actorMemory) VK_CALL(vkFreeMemory)(vk.device, actorMemory, nullptr);
     }
 
-    Vulkan& context;
-    VkRenderPass renderPass = VK_NULL_HANDLE;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipeline captionPipeline = VK_NULL_HANDLE;
-    VkPipeline vehicleExteriorPipeline = VK_NULL_HANDLE;
-    std::array<std::array<VkPipeline, 2>, 26> materialPipelines{};
-    VkImage depth = VK_NULL_HANDLE;
-    VkFormat depthFormat = VK_FORMAT_UNDEFINED;
-    VkDeviceMemory depthMemory = VK_NULL_HANDLE;
-    VkImageView depthView = VK_NULL_HANDLE;
     VkBuffer geometry = VK_NULL_HANDLE;
     VkDeviceMemory geometryMemory = VK_NULL_HANDLE;
     VkDeviceSize indexOffset = 0;
@@ -688,16 +770,7 @@ struct CityRender {
     uint32_t failureTitleVertex = 0;
     uint32_t failurePromptVertex = 0;
     uint32_t routeArrowVertex = 0;
-    VkSampler sampler = VK_NULL_HANDLE;
-    VkSampler districtSampler = VK_NULL_HANDLE;
     VkSampler minimapSampler = VK_NULL_HANDLE;
-    VkDescriptorSetLayout textureLayout = VK_NULL_HANDLE;
-    VkDescriptorPool texturePool = VK_NULL_HANDLE;
-    std::map<std::string, CityTexture> textures;
-    struct Binding { VkDescriptorSet descriptor = VK_NULL_HANDLE; VkDeviceSize offset = 0; };
-    std::map<CityTextureBinding, Binding> materialBindings;
-    VkBuffer uvBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory uvMemory = VK_NULL_HANDLE;
     std::vector<CityTexture> captions;
     std::map<int32_t, CityTexture> portraits;
     std::vector<CityTexture> failureTextures;
@@ -971,7 +1044,6 @@ struct CityRender {
     // the city pipelines take its GL start, end and color as specialization constants.
     std::optional<RetailVideoDriverFog> fog;
     CitySurface sunGlowSurface{};
-    VkPipeline skyPipeline = VK_NULL_HANDLE, sunGlowPipeline = VK_NULL_HANDLE;
     std::array<CityVehicleEffect, 3> vehicleEffects;
     std::vector<CityWheelRange> wheels;
     std::vector<CityVehicleMorphRange> vehicleMorphs;
@@ -1110,8 +1182,6 @@ struct CityRender {
     double cameraElapsedMs = 0;      // the frame's elapsed time, consumed by the next update
     std::vector<CityScriptCamera> startupCameraCommands;  // the last startup frame's VM commands
     bool cameraDragHeld = false;     // a drag touch is down (cityCameraTouch since the release)
-    std::vector<VkImageView> colorViews;
-    std::vector<VkFramebuffer> frames;
     CityFrameProbe probe;
 };
 
@@ -1266,9 +1336,9 @@ void drawHighlightedCaption(HDC dc, const std::wstring& text, const std::vector<
     }
 }
 
-void writeCityTextureDescriptor(CityRender& city, const CityTexture& texture, VkSampler sampler);
+void writeCityTextureDescriptor(CityMaterialPipelines& city, const CityTexture& texture, VkSampler sampler);
 
-void allocateCityTextureDescriptor(CityRender& city, CityTexture& texture, VkDescriptorPool pool, VkSampler sampler)
+void allocateCityTextureDescriptor(CityMaterialPipelines& city, CityTexture& texture, VkDescriptorPool pool, VkSampler sampler)
 {
     auto& vk = city.context;
     VkDescriptorSetAllocateInfo descriptor{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -1279,7 +1349,7 @@ void allocateCityTextureDescriptor(CityRender& city, CityTexture& texture, VkDes
     writeCityTextureDescriptor(city, texture, sampler);
 }
 
-void writeCityTextureDescriptor(CityRender& city, const CityTexture& texture, VkSampler sampler)
+void writeCityTextureDescriptor(CityMaterialPipelines& city, const CityTexture& texture, VkSampler sampler)
 {
     auto& vk = city.context;
     const VkDescriptorImageInfo image{sampler, texture.view,
@@ -1610,26 +1680,56 @@ void bindCitySpyGauge(CityRender& city)
 // CHudManager +152 SpyGauge flag 1: shown by a StayBetween / DriveWell ctor, hidden by its destructor.
 bool citySpyGaugeShown(const CityRender& city) { return city.hud && city.hud->spyGauge.isVisible(); }
 
-void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDrawData& draw,
-                         const RetailMinimapAssets* minimap, const RetailStatusHud* statusHud,
-                         RetailLanguage language)
+// OG-286b: the material texture names and texture-matrix bindings a surface needs (CityMaterialPipelines).
+void reserveCityMaterial(CityMaterialPipelines& city, const CitySurface& surface)
+{
+    city.textures.try_emplace(surface.texture);
+    const auto second = surface.additionalTextures.empty() ? std::string{} : surface.additionalTextures[0];
+    if (!second.empty()) city.textures.try_emplace(second);
+    if (!second.empty() || surface.textureTransforms[0] != cityIdentityTextureTransform ||
+        surface.textureTransforms[1] != cityIdentityTextureTransform)
+        city.materialBindings.try_emplace(cityTextureBinding(surface));
+}
+
+// OG-286b: one material texture by name: decoded from its owning BRES (the empty name is the neutral texel),
+// uploaded and given its descriptor (the district sampler for a districtTextures name).
+void loadCityMaterialTexture(CityMaterialPipelines& city, FileSystemBase& assets, const std::string& path,
+                             CityTexture& texture)
 {
     auto& vk = city.context;
-    const auto reserveMaterial = [&](const CitySurface& surface) {
-        city.textures.try_emplace(surface.texture);
-        const auto second = surface.additionalTextures.empty() ? std::string{} : surface.additionalTextures[0];
-        if (!second.empty()) city.textures.try_emplace(second);
-        if (!second.empty() || surface.textureTransforms[0] != cityIdentityTextureTransform ||
-            surface.textureTransforms[1] != cityIdentityTextureTransform)
-            city.materialBindings.try_emplace(cityTextureBinding(surface));
-    };
-    for (const auto& surface : draw.surfaces) reserveMaterial(surface);
-    for (const auto& effect : city.vehicleEffects) reserveMaterial(effect.surface);
-    if (city.sky) {
-        reserveMaterial(city.skySurface);
-        reserveMaterial(city.sunGlowSurface);
+    bool enabled = false;
+    Image pixels{1, 1, {0xffffffff}};
+    if (!path.empty()) {
+        // Original updateExternalResources 0x2adb90 order, from the owning BRES.
+        // The texture map is keyed by name, so the first decoded owner is used.
+        const auto owners = cityImageOwners(path);
+        auto loaded = loadCityBresTexture(assets, owners.empty() ? std::string_view{} : owners.front(), path, true);
+        pixels = std::move(loaded.image);
+        enabled = loaded.stageEnabled();
+        // The neutral texel lets the shader use the material's diffuse color, the
+        // disabled stage of original setTexture(null) at 0x2c6ecc.
+        // Original getTexture logs each decode failure at ELL_ERROR (0x2b8758).
+        for (size_t i = 0; i < loaded.errors.size(); ++i)
+            if (!loaded.errors[i].empty())
+                std::cerr << "Could not load texture " << loaded.attempts[i] << ": " << loaded.errors[i] << '\n';
+        if (loaded.status == CityBresTextureStatus::missing) {
+            // The asset audit reports the unresolved texture separately.
+            std::cerr << "Missing city texture " << path << ". Using the material diffuse color.\n";
+        } else if (loaded.status == CityBresTextureStatus::decodeFailed) {
+            std::cerr << "City texture " << path << " did not decode. Stage disabled.\n";
+        }
     }
-    if (city.opening.payphone) city.textures.try_emplace("");
+    uploadCityTexture(vk, texture, pixels);
+    allocateCityTextureDescriptor(city, texture, city.texturePool,
+                                  city.districtTextures.count(path) ? city.districtSampler : city.sampler);
+    texture.enabled = enabled;
+}
+
+// OG-286b: the descriptor layout, the texture-matrix buffer (one region per reserved binding), the descriptor pool
+// (the reserved textures and bindings plus `extraSets`), the samplers, every reserved texture and every binding.
+void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& assets, uint32_t extraSets)
+{
+    auto& vk = city.context;
     const VkDescriptorSetLayoutBinding bindings[]{
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -1663,6 +1763,70 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         offset += stride;
     }
     VK_CALL(vkUnmapMemory)(vk.device, city.uvMemory);
+    const auto count = static_cast<uint32_t>(city.textures.size() + city.materialBindings.size() + extraSets);
+    const VkDescriptorPoolSize sizes[]{
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}};
+    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool.maxSets = count;
+    pool.poolSizeCount = std::size(sizes);
+    pool.pPoolSizes = sizes;
+    check(VK_CALL(vkCreateDescriptorPool)(vk.device, &pool, nullptr, &city.texturePool), "vkCreateDescriptorPool");
+
+    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.sampler), "vkCreateSampler");
+    VkPhysicalDeviceProperties properties{};
+    VK_CALL(vkGetPhysicalDeviceProperties)(vk.gpu, &properties);
+    // GS3DStuff::loadCityPart sets the bias on each bound texture object.
+    sampler.mipLodBias = -std::min(3.f, properties.limits.maxSamplerLodBias);
+    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.districtSampler),
+          "vkCreateSampler (district)");
+    for (auto& [path, texture] : city.textures) loadCityMaterialTexture(city, assets, path, texture);
+    for (auto& [key, binding] : city.materialBindings) {
+        VkDescriptorSetAllocateInfo descriptor{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        descriptor.descriptorPool = city.texturePool;
+        descriptor.descriptorSetCount = 1;
+        descriptor.pSetLayouts = &city.textureLayout;
+        check(VK_CALL(vkAllocateDescriptorSets)(vk.device, &descriptor, &binding.descriptor), "vkAllocateDescriptorSets (material)");
+        const auto& first = std::get<0>(key);
+        const auto& second = std::get<1>(key);
+        const VkDescriptorImageInfo images[]{
+            {city.districtTextures.count(first) ? city.districtSampler : city.sampler, city.textures.at(first).view,
+             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {city.districtTextures.count(second) ? city.districtSampler : city.sampler, city.textures.at(second.empty() ? first : second).view,
+             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        const VkDescriptorBufferInfo matrix{city.uvBuffer, binding.offset, sizeof(CityUvConstants)};
+        VkWriteDescriptorSet writes[3]{};
+        for (uint32_t i = 0; i < 3; ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = binding.descriptor;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            if (i == 2) writes[i].pBufferInfo = &matrix;
+            else writes[i].pImageInfo = &images[i];
+        }
+        VK_CALL(vkUpdateDescriptorSets)(vk.device, std::size(writes), writes, 0, nullptr);
+    }
+}
+
+void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDrawData& draw,
+                         const RetailMinimapAssets* minimap, const RetailStatusHud* statusHud,
+                         RetailLanguage language)
+{
+    auto& vk = city.context;
+    const auto reserveMaterial = [&](const CitySurface& surface) { reserveCityMaterial(city, surface); };
+    for (const auto& surface : draw.surfaces) reserveMaterial(surface);
+    for (const auto& effect : city.vehicleEffects) reserveMaterial(effect.surface);
+    if (city.sky) {
+        reserveMaterial(city.skySurface);
+        reserveMaterial(city.sunGlowSurface);
+    }
+    if (city.opening.payphone) city.textures.try_emplace("");
     const auto& checkpoint = city.opening.checkpoint;
     const auto tutorialCount = (checkpoint ? 2 : 0) + (city.opening.payphone ? 2 : 0);
     const auto* payphoneLines = city.opening.payphone ? &city.opening.payphone->cinematicDialogue : nullptr;
@@ -2009,7 +2173,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         }
         hudMessageSteps = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
     }
-    const auto count = static_cast<uint32_t>(city.textures.size() + city.materialBindings.size() + tutorialCount +
+    const auto extraSets = static_cast<uint32_t>(tutorialCount +
                                              (next ? 10 : 0) +
                                              (statusHud ? statusHud->gauges.size() * statusHud->gauges.front().layers.size() +
                                                           statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
@@ -2018,29 +2182,22 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              rewardFrames.size() + cashLabels + 1 +
                                              hudMessageSteps.size() + spyGaugeImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
-    const VkDescriptorPoolSize sizes[]{
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}};
-    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool.maxSets = count;
-    pool.poolSizeCount = std::size(sizes);
-    pool.pPoolSizes = sizes;
-    check(VK_CALL(vkCreateDescriptorPool)(vk.device, &pool, nullptr, &city.texturePool), "vkCreateDescriptorPool");
-
-    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
-    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    sampler.maxLod = VK_LOD_CLAMP_NONE;
-    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.sampler), "vkCreateSampler");
-    VkPhysicalDeviceProperties properties{};
-    VK_CALL(vkGetPhysicalDeviceProperties)(vk.gpu, &properties);
-    // GS3DStuff::loadCityPart sets the bias on each bound texture object.
-    sampler.mipLodBias = -std::min(3.f, properties.limits.maxSamplerLodBias);
-    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.districtSampler),
-          "vkCreateSampler (district)");
-    sampler.mipLodBias = 0;
+    const auto districtTexture = [&](const CitySurface& surface) {
+        if (!surface.texture.empty()) city.districtTextures.insert(surface.texture);
+        for (const auto& second : surface.additionalTextures)
+            if (!second.empty()) city.districtTextures.insert(second);
+    };
+    for (size_t i = 0; i < draw.districtSurfaceCount; ++i) districtTexture(draw.surfaces[i]);
+    if (city.staticBatches)
+        for (size_t i = city.staticBatches->firstSurface(); i < city.staticBatches->endSurface(); ++i)
+            districtTexture(draw.surfaces[i]);
+    // OG-286b: the material textures, their descriptors and the texture-matrix buffer (the shared owner).
+    prepareCityMaterialTextures(city, assets, extraSets);
     if (minimap) {
+        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sampler.maxLod = VK_LOD_CLAMP_NONE;
         sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
         sampler.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
         check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.minimapSampler), "vkCreateSampler (minimap)");
@@ -2049,68 +2206,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         uploadCityTexture(vk, texture, pixels);
         allocateCityTextureDescriptor(city, texture, city.texturePool, textureSampler ? textureSampler : city.sampler);
     };
-    std::set<std::string> districtTextures;
-    const auto districtTexture = [&](const CitySurface& surface) {
-        if (!surface.texture.empty()) districtTextures.insert(surface.texture);
-        for (const auto& second : surface.additionalTextures)
-            if (!second.empty()) districtTextures.insert(second);
-    };
-    for (size_t i = 0; i < draw.districtSurfaceCount; ++i) districtTexture(draw.surfaces[i]);
-    if (city.staticBatches)
-        for (size_t i = city.staticBatches->firstSurface(); i < city.staticBatches->endSurface(); ++i)
-            districtTexture(draw.surfaces[i]);
-    for (auto& [path, texture] : city.textures) {
-        bool enabled = false;
-        Image pixels{1, 1, {0xffffffff}};
-        if (!path.empty()) {
-            // Original updateExternalResources 0x2adb90 order, from the owning BRES.
-            // The texture map is keyed by name, so the first decoded owner is used.
-            const auto owners = cityImageOwners(path);
-            auto loaded = loadCityBresTexture(assets, owners.empty() ? std::string_view{} : owners.front(), path, true);
-            pixels = std::move(loaded.image);
-            enabled = loaded.stageEnabled();
-            // The neutral texel lets the shader use the material's diffuse color, the
-            // disabled stage of original setTexture(null) at 0x2c6ecc.
-            // Original getTexture logs each decode failure at ELL_ERROR (0x2b8758).
-            for (size_t i = 0; i < loaded.errors.size(); ++i)
-                if (!loaded.errors[i].empty())
-                    std::cerr << "Could not load texture " << loaded.attempts[i] << ": " << loaded.errors[i] << '\n';
-            if (loaded.status == CityBresTextureStatus::missing) {
-                // The asset audit reports the unresolved texture separately.
-                std::cerr << "Missing city texture " << path << ". Using the material diffuse color.\n";
-            } else if (loaded.status == CityBresTextureStatus::decodeFailed) {
-                std::cerr << "City texture " << path << " did not decode. Stage disabled.\n";
-            }
-        }
-        upload(texture, pixels, districtTextures.count(path) ? city.districtSampler : city.sampler);
-        texture.enabled = enabled;
-    }
-    for (auto& [key, binding] : city.materialBindings) {
-        VkDescriptorSetAllocateInfo descriptor{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        descriptor.descriptorPool = city.texturePool;
-        descriptor.descriptorSetCount = 1;
-        descriptor.pSetLayouts = &city.textureLayout;
-        check(VK_CALL(vkAllocateDescriptorSets)(vk.device, &descriptor, &binding.descriptor), "vkAllocateDescriptorSets (material)");
-        const auto& first = std::get<0>(key);
-        const auto& second = std::get<1>(key);
-        const VkDescriptorImageInfo images[]{
-            {districtTextures.count(first) ? city.districtSampler : city.sampler, city.textures.at(first).view,
-             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {districtTextures.count(second) ? city.districtSampler : city.sampler, city.textures.at(second.empty() ? first : second).view,
-             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-        const VkDescriptorBufferInfo matrix{city.uvBuffer, binding.offset, sizeof(CityUvConstants)};
-        VkWriteDescriptorSet writes[3]{};
-        for (uint32_t i = 0; i < 3; ++i) {
-            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[i].dstSet = binding.descriptor;
-            writes[i].dstBinding = i;
-            writes[i].descriptorCount = 1;
-            writes[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            if (i == 2) writes[i].pBufferInfo = &matrix;
-            else writes[i].pImageInfo = &images[i];
-        }
-        VK_CALL(vkUpdateDescriptorSets)(vk.device, std::size(writes), writes, 0, nullptr);
-    }
     if (statusHud) {
         for (size_t i = 0; i < statusHud->gauges.size(); ++i) {
             const auto& source = statusHud->gauges[i];
@@ -2380,7 +2475,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     city.surfaces = draw.surfaces;
 }
 
-void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
+// OG-286b: the depth image, the render pass and one framebuffer per color image (`finalLayout` is the color
+// attachment's layout after the pass: the swapchain's present layout, or the session frame's transfer source).
+void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D size, const std::vector<VkImage>& images,
+                        VkImageLayout finalLayout)
 {
     auto& vk = city.context;
     VkFormatProperties depthProperties{};
@@ -2406,7 +2504,7 @@ void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
     const VkAttachmentDescription attachments[]{
         {0, color, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
-         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR},
+         VK_IMAGE_LAYOUT_UNDEFINED, finalLayout},
         {0, depth, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
@@ -2424,18 +2522,28 @@ void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
     dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
     dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    // OG-286b review: a transfer-source target (the session frame's readback) is copied after the pass; the outgoing
+    // dependency orders the color writes and the final layout transition before that copy (the swapchain pass keeps
+    // its single dependency: presentation waits on the submission's semaphore).
+    VkSubpassDependency dependencies[2]{dependency, {}};
+    dependencies[1].srcSubpass = 0;
+    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
     VkRenderPassCreateInfo passInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     passInfo.attachmentCount = 2;
     passInfo.pAttachments = attachments;
     passInfo.subpassCount = 1;
     passInfo.pSubpasses = &subpass;
-    passInfo.dependencyCount = 1;
-    passInfo.pDependencies = &dependency;
+    passInfo.dependencyCount = finalLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ? 2 : 1;
+    passInfo.pDependencies = dependencies;
     check(VK_CALL(vkCreateRenderPass)(vk.device, &passInfo, nullptr, &city.renderPass), "vkCreateRenderPass");
 
-    city.colorViews.reserve(vk.images.size());
-    city.frames.reserve(vk.images.size());
-    for (const auto image : vk.images) {
+    city.colorViews.reserve(images.size());
+    city.frames.reserve(images.size());
+    for (const auto image : images) {
         city.colorViews.push_back(imageView(vk, image, color, VK_IMAGE_ASPECT_COLOR_BIT));
         const VkImageView views[]{city.colorViews.back(), city.depthView};
         VkFramebufferCreateInfo frame{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -2451,7 +2559,20 @@ void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
     }
 }
 
-void prepareCityPipeline(CityRender& city, VkExtent2D size)
+void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
+{
+    prepareCityTargets(city, color, size, city.context.images, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+}
+
+// OG-286b: which of the city pipelines one frame needs (prepareCityPipeline). The fog is GS3DStuff::load step 12's
+// driver fog (city.vert / city.frag specialization constants). dynamicViewport: the viewport is set per draw (the
+// switch-on frame's glDepthRangef calls, CCommonGLDriver::setDepthRange 0x2c50d9).
+struct CityPipelineOptions {
+    const RetailVideoDriverFog* fog = nullptr;
+    bool vehicleExterior = false, sky = false, overlay = false, dynamicViewport = false;
+};
+
+void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const CityPipelineOptions& options)
 {
     auto& vk = city.context;
     constexpr uint32_t vertexCode[] =
@@ -2477,10 +2598,10 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
     check(VK_CALL(vkCreateShaderModule)(vk.device, &code, nullptr, &modules.handles[1]), "vkCreateShaderModule (fragment)");
     // OG-237: the step-12 GL fog state as city.vert constants 0/1 (GL_FOG_START / GL_FOG_END) and
     // city.frag constants 2..4 (GL_FOG_COLOR RGB). The shader has the GL_LINEAR equation only.
-    if (!city.fog) throw std::logic_error("The city pipeline needs the GS3DStuff::load step-12 fog state.");
-    if (city.fog->glMode != RetailVideoDriverFog::glLinear) throw std::runtime_error("The original fog state is not GL_LINEAR.");
-    const std::array<float, 5> fogConstants{city.fog->glStart, city.fog->glEnd,
-                                            city.fog->glColor[0], city.fog->glColor[1], city.fog->glColor[2]};
+    if (!options.fog) throw std::logic_error("The city pipeline needs the GS3DStuff::load step-12 fog state.");
+    const auto& fog = *options.fog;
+    if (fog.glMode != RetailVideoDriverFog::glLinear) throw std::runtime_error("The original fog state is not GL_LINEAR.");
+    const std::array<float, 5> fogConstants{fog.glStart, fog.glEnd, fog.glColor[0], fog.glColor[1], fog.glColor[2]};
     const VkSpecializationMapEntry fogEntries[]{
         {0, 0, sizeof(float)}, {1, sizeof(float), sizeof(float)},
         {2, 2 * sizeof(float), sizeof(float)}, {3, 3 * sizeof(float), sizeof(float)}, {4, 4 * sizeof(float), sizeof(float)}};
@@ -2532,6 +2653,10 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = 1;
     blend.pAttachments = &attachment;
+    const VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT};
+    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynamic.dynamicStateCount = 1;
+    dynamic.pDynamicStates = dynamicStates;
     const VkPushConstantRange constants[]{
         {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128}
     };
@@ -2551,12 +2676,12 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
     info.pMultisampleState = &samples;
     info.pDepthStencilState = &depth;
     info.pColorBlendState = &blend;
+    if (options.dynamicViewport) info.pDynamicState = &dynamic;
     info.layout = city.layout;
     info.renderPass = city.renderPass;
     check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.pipeline),
           "vkCreateGraphicsPipelines (city)");
-    if (std::any_of(city.surfaces.begin(), city.surfaces.end(),
-                    [](const CitySurface& surface) { return surface.vehicleExterior; })) {
+    if (options.vehicleExterior) {
         raster.cullMode = VK_CULL_MODE_BACK_BIT;
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr,
@@ -2595,7 +2720,7 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
             raster.cullMode = VK_CULL_MODE_NONE;
         }
     }
-    if (city.sky) {
+    if (options.sky) {
         // OG-132 sky box, type 28: the original setBasicRenderStates 0x2c6661 for its flags
         // (4, 2, 256, 16 off) keeps GL_DEPTH_TEST/LEQUAL and GL_CULL_FACE(BACK), with depth mask
         // off. The custom renderer (onSetMaterial 0x2d6af1, GL_DECAL) sets no blending and is
@@ -2626,7 +2751,7 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
         depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;
         attachment.blendEnable = VK_FALSE;
     }
-    if (!city.captions.empty() || city.minimapWidth) {
+    if (options.overlay) {
         depth.depthTestEnable = depth.depthWriteEnable = VK_FALSE;
         attachment.blendEnable = VK_TRUE;
         attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -2636,6 +2761,17 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
         check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.captionPipeline),
               "vkCreateGraphicsPipelines (caption)");
     }
+}
+
+void prepareCityPipeline(CityRender& city, VkExtent2D size)
+{
+    CityPipelineOptions options;
+    options.fog = city.fog ? &*city.fog : nullptr;
+    options.vehicleExterior = std::any_of(city.surfaces.begin(), city.surfaces.end(),
+                                          [](const CitySurface& surface) { return surface.vehicleExterior; });
+    options.sky = city.sky.has_value();
+    options.overlay = !city.captions.empty() || city.minimapWidth;
+    prepareCityPipeline(city, size, options);
 }
 
 void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D size)
@@ -6860,17 +6996,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, draw.pipeline);
             boundPipeline = draw.pipeline;
         }
-        const auto key = cityTextureBinding(*draw.surface);
-        const auto binding = city.materialBindings.find(key);
-        const auto descriptor = binding == city.materialBindings.end()
-            ? city.textures.at(draw.surface->texture).descriptor : binding->second.descriptor;
         auto fragment = draw.fragment;
-        vk.materialStages.bind(draw.surface->materialMode);
-        fragment.stageState = (fragment.stageState & cityMaterialStageBits) |
-            (city.textures.at(draw.surface->texture).baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
-            (!std::get<1>(key).empty() && city.textures.at(std::get<1>(key)).enabled ? 2u : 0u) |
-            (vk.materialStages.alpha == CityStageOneAlpha::previousSquared ? 4u : 0u) |
-            (city.textures.at(draw.surface->texture).enabled ? 8u : 0u);
+        const auto descriptor = cityMaterialDescriptor(city, *draw.surface, fragment);
         VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout,
                                          0, 1, &descriptor, 0, nullptr);
         VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -6928,12 +7055,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         for (const auto& draw : transparentSurfaces) emitSurface(draw);
         transparentSurfaces.clear();
     };
-    std::array<std::array<float, 4>, 2> reflectionView{};
-    for (size_t row = 0; row < 2; ++row) {
-        const auto length = std::hypot(camera[row][0], camera[row][1], camera[row][2]);
-        for (size_t axis = 0; axis < 3; ++axis)
-            reflectionView[row][axis] = (row ? -1.f : 1.f) * camera[row][axis] / length;
-    }
+    const auto reflectionView = cityReflectionView(camera);
     VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                 96, sizeof reflectionView, reflectionView.data());
     VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof camera,
@@ -6942,10 +7064,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         // OG-132: the sky-box pass (registerNodeForRendering pass 2) precedes the solid list.
         // Custom renderer GL_DECAL over the S3DVertex colors (city.frag mode 28).
         const auto& texture = city.textures.at(city.skySurface.texture);
-        auto fragment = cityFragment(city.skySurface, brightness);
-        fragment.materialMode = retailSkyBoxMaterialType;
-        fragment.stageState = (fragment.stageState & cityMaterialStageBits) | (texture.baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
-                              (texture.enabled ? 8u : 0u);
+        const auto fragment = citySkyFragment(texture, city.skySurface, brightness);
         VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.skyPipeline);
         boundPipeline = city.skyPipeline;
         VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout, 0, 1,
@@ -7476,6 +7595,628 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
     return frame;
 }
 
+// ---------------------------------------------------------------- OG-286b: the switch-on 3D frame
+// Application::_Draw 0x2d4fe1's scene on the switch-on path (`--retail-session`): what one CCustomSceneManager::drawAll
+// 0x2d87a9 recorded on the session's video driver (world_host_boundary.h RetailVideoDriverState), taken within the
+// frame that drew it and submitted in the driver's call order (RetailVideoDriverCall: the camera's
+// setTransform(ETS_PROJECTION / ETS_VIEW), glDepthRangef, and each draw by its record list) through the city material
+// renderer the switch-off CityRender uses (CityMaterialPipelines: its pipelines per original material type, the
+// material selection cityFragment / cityMaterialDescriptor and the BRES texture path). It renders offscreen at the
+// screen size, cleared as Application::_Draw clears (setClearColor(SColor(255, 0, 0, 0)), clearBuffers(3)), and the
+// result is the frame the later _Draw layers (StateMachine::draw, the HUD, ScriptManager::draw, MenuManager::draw)
+// paint on. The compiled batch vertices and the billboard mesh ranges come from CityStaticBatches' session-fed
+// constructor over the session's step-4 objects (one CityDrawData built once per session).
+// Records it does not consume yet throw a std::logic_error naming the original function and the next owner.
+void sessionFrameDigest(uint64_t& h, const void* data, size_t size)
+{
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < size; ++i) h = (h ^ bytes[i]) * 0x100000001b3ull;
+}
+
+// The city.vert camera rows of the driver's ETS_VIEW / ETS_PROJECTION matrices: CCommonGLDriver's
+// projection * view (CMatrix4 row vectors: clip = p * view * projection; setTransformState's product
+// retailVisibilityRowProduct), as rows, with the GL window's y axis flipped into Vulkan's (cityCameraMatrix's
+// convention: the projection's depth is buildProjectionMatrixPerspectiveFov 0x2566a9's 0..1 range).
+// OG-286b review: the depth row is GL ES 1.1's, not Vulkan's. GL clips at -w <= z <= w and glDepthRangef(n, f) maps
+// window depth to n + (f - n) * (z / w + 1) / 2; Vulkan clips at 0 <= z <= w and its viewport (minDepth n, maxDepth f)
+// maps n + (f - n) * z / w. The row z' = (z + w) / 2 makes the two equal (both the clip volume and every depth value),
+// so the per-draw viewport depth range is exactly the recorded glDepthRangef.
+CityCameraMatrix sessionFrameCamera(const RetailSceneMatrix& view, const RetailSceneMatrix& projection)
+{
+    const auto m = retailVisibilityRowProduct(projection, view);
+    CityCameraMatrix rows{};
+    for (size_t j = 0; j < 4; ++j)
+        rows[j] = {m[j], m[4 + j], m[8 + j], m[12 + j]};
+    for (auto& value : rows[1]) value = -value;
+    for (size_t k = 0; k < 4; ++k) rows[2][k] = 0.5f * (rows[2][k] + rows[3][k]);
+    return rows;
+}
+
+class SessionFrameRenderer final : public CityMaterialPipelines {
+  public:
+    SessionFrameRenderer(Vulkan& context, FileSystemBase& assets, RetailWorldSession& session, VkExtent2D size);
+    ~SessionFrameRenderer();
+    struct Result {
+        bool drawn = false;
+        uint64_t digest = 0;
+        size_t batchDraws = 0, meshDraws = 0, vertexDraws = 0;
+    };
+    // Takes this frame's records and, when it has any, renders them into `frame` (the screen, its size).
+    Result render(Image& frame);
+    const RetailWorldSession& owner() const { return session; }
+    VkExtent2D size() const { return extent; }
+
+  private:
+    struct Command {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkDescriptorSet descriptor = VK_NULL_HANDLE;
+        CityFragmentConstants fragment{};
+        bool dynamicVertices = false; // vertices from `dynamic` (else `geometry`)
+        bool wideIndices = false;     // u32 indices from `geometry` (else u16 from `dynamic`)
+        uint32_t firstIndex = 0, indexCount = 0;
+        int32_t vertexOffset = 0;
+        float zNear = 0, zFar = 1;
+        size_t camera = 0;
+    };
+    void buffer(VkBuffer& handle, VkDeviceMemory& memory, VkDeviceSize size, VkBufferUsageFlags usage);
+    std::string streamTextureName(uint32_t identity) const;
+    const CityTexture& texture(const std::string& name);
+
+    FileSystemBase& assets;
+    RetailWorldSession& session;
+    VkExtent2D extent;
+    RetailVideoDriverFog fog;
+    CityDrawData draw;
+    std::unique_ptr<CityStaticBatches> batches;
+    VkImage color = VK_NULL_HANDLE;
+    VkDeviceMemory colorMemory = VK_NULL_HANDLE;
+    VkBuffer readback = VK_NULL_HANDLE;
+    VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
+    VkBuffer geometry = VK_NULL_HANDLE; // draw.vertices (posed in place) then draw.indices
+    VkDeviceMemory geometryMemory = VK_NULL_HANDLE;
+    CityVertex* vertices = nullptr;
+    VkDeviceSize indexOffset = 0;
+    VkBuffer dynamic = VK_NULL_HANDLE; // this frame's S3DVertex vertices, then u16 indices
+    VkDeviceMemory dynamicMemory = VK_NULL_HANDLE;
+    VkDeviceSize dynamicCapacity = 0;
+    // GL state the driver calls leave between frames: glDepthRangef (the OpenGL ES 1.1 initial 0, 1) and the
+    // ETS_VIEW / ETS_PROJECTION matrices (unset until the camera's first render).
+    float zNear = 0, zFar = 1;
+    std::optional<RetailSceneMatrix> view, projection;
+};
+
+SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& files, RetailWorldSession& owner,
+                                           VkExtent2D size)
+    : CityMaterialPipelines(context), assets(files), session(owner), extent(size)
+{
+    auto& vk = context;
+    auto& boundary = session.boundary();
+    fog = boundary.driver().fog;
+    if (!fog.set)
+        throw std::logic_error("CCustomSceneManager::drawAll 0x2d87a9's draws before GS3DStuff::load step 12's "
+                               "CCommonGLDriver::setFog 0x2c54d1: the city pipelines have no fog state.");
+    auto* city = session.city();
+    auto* world = session.visibilityWorld();
+    auto* stream = session.batchStream();
+    auto* grid = session.batchGrid();
+    auto* tree = session.octTree();
+    if (!city || !world || !stream || !grid || !tree)
+        throw std::logic_error("CCustomSceneManager::drawAll 0x2d87a9's draws before GS3DStuff::load step 4's "
+                               "compileBatch 0x2d94c5 (the session's batch grid, stream and octree).");
+    // The compiled batches' vertices and surfaces and the billboard mesh ranges (CityStaticBatches::build).
+    batches = std::make_unique<CityStaticBatches>(*city, *world, *stream, *grid, *tree, draw);
+    // GS3DStuff::loadCityPart's texture bias covers the city parts' textures: the compiled batches and the billboard
+    // meshes (the switch-off frame's district textures).
+    for (size_t i = batches->firstSurface(); i < batches->endSurface(); ++i) {
+        const auto& surface = draw.surfaces[i];
+        if (!surface.texture.empty()) districtTextures.insert(surface.texture);
+        for (const auto& second : surface.additionalTextures)
+            if (!second.empty()) districtTextures.insert(second);
+        reserveCityMaterial(*this, surface);
+    }
+    // Room for the textures only a driver record names (the sky box's and the sun glow's, ensured at first use).
+    constexpr uint32_t driverTextureSets = 16;
+    prepareCityMaterialTextures(*this, assets, driverTextureSets);
+
+    // The offscreen color target, read back into the frame after the pass.
+    constexpr auto format = VK_FORMAT_B8G8R8A8_UNORM;
+    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    image.imageType = VK_IMAGE_TYPE_2D;
+    image.format = format;
+    image.extent = {extent.width, extent.height, 1};
+    image.mipLevels = 1;
+    image.arrayLayers = 1;
+    image.samples = VK_SAMPLE_COUNT_1_BIT;
+    image.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    check(VK_CALL(vkCreateImage)(vk.device, &image, nullptr, &color), "vkCreateImage (session frame)");
+    VkMemoryRequirements requirements{};
+    VK_CALL(vkGetImageMemoryRequirements)(vk.device, color, &requirements);
+    colorMemory = allocate(vk, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    check(VK_CALL(vkBindImageMemory)(vk.device, color, colorMemory, 0), "vkBindImageMemory (session frame)");
+    prepareCityTargets(*this, format, extent, {color}, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    CityPipelineOptions options;
+    options.fog = &fog;
+    options.sky = true;
+    options.dynamicViewport = true;
+    prepareCityPipeline(*this, extent, options);
+    buffer(readback, readbackMemory, VkDeviceSize(extent.width) * extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+
+    // The static geometry: every vertex CityStaticBatches appended (the billboard ranges are posed per draw), then
+    // the billboard surfaces' u32 indices. Host visible: the poses are written in place before each submission.
+    const auto vertexBytes = draw.vertices.size() * sizeof(CityVertex);
+    indexOffset = vertexBytes;
+    buffer(geometry, geometryMemory, std::max<VkDeviceSize>(vertexBytes + draw.indices.size() * sizeof(uint32_t), 4),
+           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    void* mapped = nullptr;
+    check(VK_CALL(vkMapMemory)(vk.device, geometryMemory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory (session frame)");
+    std::memcpy(mapped, draw.vertices.data(), vertexBytes);
+    std::memcpy(static_cast<char*>(mapped) + vertexBytes, draw.indices.data(), draw.indices.size() * sizeof(uint32_t));
+    vertices = static_cast<CityVertex*>(mapped);
+}
+
+SessionFrameRenderer::~SessionFrameRenderer()
+{
+    auto& vk = context;
+    VK_CALL(vkDeviceWaitIdle)(vk.device);
+    if (geometryMemory && vertices) VK_CALL(vkUnmapMemory)(vk.device, geometryMemory);
+    for (auto [handle, memory] : {std::pair{geometry, geometryMemory}, std::pair{dynamic, dynamicMemory},
+                                  std::pair{readback, readbackMemory}}) {
+        if (handle) VK_CALL(vkDestroyBuffer)(vk.device, handle, nullptr);
+        if (memory) VK_CALL(vkFreeMemory)(vk.device, memory, nullptr);
+    }
+    // The framebuffer and the color view (CityMaterialPipelines') go after this image; nothing uses them in between.
+    for (auto frame : frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
+    for (auto view : colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
+    frames.clear();
+    colorViews.clear();
+    if (color) VK_CALL(vkDestroyImage)(vk.device, color, nullptr);
+    if (colorMemory) VK_CALL(vkFreeMemory)(vk.device, colorMemory, nullptr);
+}
+
+void SessionFrameRenderer::buffer(VkBuffer& handle, VkDeviceMemory& memory, VkDeviceSize size, VkBufferUsageFlags usage)
+{
+    auto& vk = context;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = usage;
+    check(VK_CALL(vkCreateBuffer)(vk.device, &info, nullptr, &handle), "vkCreateBuffer (session frame)");
+    VkMemoryRequirements requirements{};
+    VK_CALL(vkGetBufferMemoryRequirements)(vk.device, handle, &requirements);
+    constexpr VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    // OG-286b review: the readback is read by the CPU each frame; host-cached memory keeps that read fast (uncached
+    // write-combined memory is slow to read). A device without a cached host type uses the coherent one.
+    VkPhysicalDeviceMemoryProperties types{};
+    VK_CALL(vkGetPhysicalDeviceMemoryProperties)(vk.gpu, &types);
+    bool cached = false;
+    for (uint32_t i = 0; i < types.memoryTypeCount; ++i)
+        cached = cached || ((requirements.memoryTypeBits & (1u << i)) &&
+                            (types.memoryTypes[i].propertyFlags & (host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
+                                (host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT));
+    const bool readback = usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    memory = allocate(vk, requirements, readback && cached ? host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT : host);
+    check(VK_CALL(vkBindBufferMemory)(vk.device, handle, memory, 0), "vkBindBufferMemory (session frame)");
+}
+
+// A compile-stream texture identity (retailBatchCityTextureIdentity: the stream's table, then the session boundary's
+// extension) as its name; 0 is NULL (the empty name: the neutral texel).
+std::string SessionFrameRenderer::streamTextureName(uint32_t identity) const
+{
+    if (!identity) return {};
+    const auto& stream = *session.batchStream();
+    const auto& extension = session.boundary().cityTextureExtensionNames();
+    const auto index = (identity - 0x0A000000u) / 0x40u;
+    if (identity < 0x0A000000u || (identity - 0x0A000000u) % 0x40u || index >= stream.textures.size() + extension.size())
+        throw std::logic_error("A city SMaterial texture identity " + std::to_string(identity) +
+                               " that is neither the compile stream's nor the session boundary's.");
+    return index < stream.textures.size() ? stream.textures[index] : extension[index - stream.textures.size()];
+}
+
+// A material texture by name, loaded through the city texture path at its first use (the driver records' textures).
+const CityTexture& SessionFrameRenderer::texture(const std::string& name)
+{
+    auto [found, added] = textures.try_emplace(name);
+    if (added) {
+        try {
+            loadCityMaterialTexture(*this, assets, name, found->second);
+        } catch (...) {
+            textures.erase(found);
+            throw;
+        }
+    }
+    return found->second;
+}
+
+SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
+{
+    auto& vk = context;
+    auto& boundary = session.boundary();
+    // The lifetime rule (SCENE_MANAGER.md "OG-397"): every record list is taken in the frame that drew it.
+    const auto calls = boundary.takeDriverCalls();
+    const auto batchDraws = boundary.takeBatchDraws();
+    const auto vertexDraws = boundary.takeVertexDraws();
+    const auto meshDraws = boundary.takeMeshDraws();
+    const auto bulletDraws = boundary.takeBulletTraceDraws();
+    Result result;
+    result.batchDraws = batchDraws.size();
+    result.meshDraws = meshDraws.size();
+    result.vertexDraws = vertexDraws.size();
+    if (calls.empty() && batchDraws.empty() && vertexDraws.empty() && meshDraws.empty() && bulletDraws.empty())
+        return result;
+    if (frame.width != extent.width || frame.height != extent.height)
+        throw std::logic_error("Application::_Draw 0x2d4fe1: the screen size changed under the switch-on 3D frame.");
+    const auto& driverFog = boundary.driver().fog;
+    if (driverFog.glMode != fog.glMode || driverFog.glStart != fog.glStart || driverFog.glEnd != fog.glEnd ||
+        driverFog.glColor != fog.glColor)
+        throw std::logic_error("CCommonGLDriver::setFog 0x2c54d1 changed the GL fog after the switch-on 3D frame's "
+                               "pipelines were built (their fog constants are GS3DStuff::load step 12's).");
+
+    // Each record list in call order: the i-th call of a kind names the i-th record of its list.
+    std::array<uint32_t, 4> next{};
+    const auto expect = [&](RetailVideoDriverCall::Kind kind, uint32_t index, size_t size, const char* list) {
+        auto& counter = next.at(static_cast<size_t>(kind));
+        if (index != counter || index >= size)
+            throw std::logic_error(std::string("RetailVideoDriverState::callOrder does not index the ") + list +
+                                   " taken in the same frame (the switch-on 3D frame's submission order).");
+        ++counter;
+    };
+    std::vector<CityCameraMatrix> cameras;
+    std::vector<Command> commands;
+    std::vector<CityVertex> dynamicVertices;
+    std::vector<uint16_t> dynamicIndices;
+    std::map<uint32_t, RetailSceneMatrix> posed;  // billboard mesh node -> its world this frame
+    std::vector<std::pair<uint32_t, uint32_t>> posedRanges;
+    std::optional<size_t> pendingGlow; // a batched sun glow draw not yet submitted by a flush
+    uint64_t digest = 0xcbf29ce484222325ull;
+    const auto camera = [&]() -> size_t {
+        if (!view || !projection)
+            throw std::logic_error("CCustomSceneManager::drawAll 0x2d87a9: a draw before CCameraSceneNode::render "
+                                   "0x256324's setTransform(ETS_PROJECTION / ETS_VIEW) on the session's driver.");
+        auto rows = sessionFrameCamera(*view, *projection);
+        if (cameras.empty() || cameras.back() != rows) cameras.push_back(rows);
+        return cameras.size() - 1;
+    };
+    const auto pipelineFor = [&](CityMaterialMode mode) {
+        const auto pipeline = materialPipelines.at(static_cast<size_t>(mode)).at(0);
+        if (!pipeline)
+            throw std::runtime_error("Missing native pipeline for original material mode " +
+                                     std::to_string(static_cast<uint32_t>(mode)));
+        return pipeline;
+    };
+    const auto bindMaterial = [&](Command& command, const CitySurface& surface) {
+        // A surface with a second texture or texture matrices needs its reserved binding (the uniform region).
+        const auto key = cityTextureBinding(surface);
+        if ((!std::get<1>(key).empty() || std::get<2>(key) != cityIdentityTextureTransform ||
+             std::get<3>(key) != cityIdentityTextureTransform) && !materialBindings.count(key))
+            throw std::logic_error("A switch-on SMaterial's texture layer / matrix binding was not reserved by the "
+                                   "session-fed CityStaticBatches surfaces.");
+        texture(surface.texture);
+        if (!std::get<1>(key).empty()) texture(std::get<1>(key));
+        command.fragment = cityFragment(surface, 1.f);
+        command.descriptor = cityMaterialDescriptor(*this, surface, command.fragment);
+    };
+    const auto place = [&](Command command, uint8_t kind) {
+        command.zNear = zNear;
+        command.zFar = zFar;
+        command.camera = camera();
+        // OG-286b review: the command's state goes into the digest where it is submitted (below), so that the digest
+        // covers the submission order and the values actually given to Vulkan.
+        sessionFrameDigest(digest, &kind, 1);
+        commands.push_back(command);
+    };
+    // A vertex draw as drawVertexPrimitiveList's arguments: the world transform applied (as updateCitySky poses the
+    // same vertices on the switch-off path), u16 indices relative to the frame's dynamic vertices.
+    const auto vertexCommand = [&](const RetailVideoDriverVertexDraw& record, const CitySurface& surface,
+                                   VkPipeline pipeline, bool sky) {
+        if (record.indices.size() != size_t(record.primitiveCount) * 3)
+            throw std::logic_error("drawVertexPrimitiveList 0x2c90f5: an EPT_TRIANGLES record whose index count is not "
+                                   "3 * its primitive count.");
+        Command command;
+        command.pipeline = pipeline;
+        texture(surface.texture);
+        if (sky) {
+            command.fragment = citySkyFragment(textures.at(surface.texture), surface, 1.f);
+            command.descriptor = textures.at(surface.texture).descriptor;
+        } else {
+            bindMaterial(command, surface);
+        }
+        command.dynamicVertices = true;
+        command.vertexOffset = static_cast<int32_t>(dynamicVertices.size());
+        command.firstIndex = static_cast<uint32_t>(dynamicIndices.size());
+        command.indexCount = static_cast<uint32_t>(record.indices.size());
+        const auto& m = record.world;
+        for (const auto& source : record.vertices) {
+            const auto& p = source.position;
+            const std::array<float, 3> position{m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+                                                m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+                                                m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]};
+            dynamicVertices.push_back(citySkyVertex(source, position));
+        }
+        for (const auto index : record.indices) {
+            if (index >= record.vertices.size())
+                throw std::logic_error("drawVertexPrimitiveList 0x2c90f5: an index past the record's vertices.");
+            dynamicIndices.push_back(index);
+        }
+        sessionFrameDigest(digest, dynamicVertices.data() + command.vertexOffset,
+                           record.vertices.size() * sizeof(CityVertex));
+        sessionFrameDigest(digest, record.indices.data(), record.indices.size() * sizeof(uint16_t));
+        return command;
+    };
+    // A driver texture identity (RetailVideoDriverTextures: the sky box's and the sun glow's getTexture) as the name
+    // the city texture path loads; 0 is NULL (the neutral texel).
+    const auto textureNameOf = [&](std::uint64_t identity) -> std::string {
+        if (!identity) return {};
+        const auto* entry = boundary.driver().textures.texture(identity);
+        if (!entry)
+            throw std::logic_error("setMaterial (vt+0x44) with a texture the session's driver does not hold.");
+        return entry->name;
+    };
+    const auto flushPendingGlow = [&] {
+        if (!pendingGlow) return;
+        const auto& record = vertexDraws[*pendingGlow];
+        pendingGlow.reset();
+        // CBillboardSceneNode::render 0x252759's SMaterial (+0x16c): step 8's setMaterialType(13) trans_add.
+        if (record.material.type != static_cast<uint32_t>(CityMaterialMode::additive))
+            throw std::logic_error("CBillboardSceneNode::render 0x252759: a sun glow SMaterial of type " +
+                                   std::to_string(record.material.type) + " (the switch-on frame has the type-13 "
+                                   "trans_add pipeline only).");
+        CitySurface surface{};
+        surface.texture = textureNameOf(record.material.textures[0]);
+        surface.materialMode = CityMaterialMode::additive;
+        surface.material = record.material.state;
+        surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
+        place(vertexCommand(record, surface, sunGlowPipeline, false), 3);
+    };
+    for (const auto& call : calls) {
+        using Kind = RetailVideoDriverCall::Kind;
+        switch (call.kind) {
+        // OG-286b review: CCommonGLDriver::setTransform 0x2c7688's ETS_VIEW (0x2c771a) and ETS_PROJECTION (0x2c7764)
+        // cases call flush (vt+0x1d8) before storing the matrix (ETS_WORLD's, 0x2c773e, does not): a batched glow is
+        // submitted under the camera it was drawn with.
+        case Kind::projection:
+            flushPendingGlow();
+            projection = call.matrix;
+            break;
+        case Kind::view:
+            flushPendingGlow();
+            view = call.matrix;
+            break;
+        case Kind::depthRange:
+            // CCommonGLDriver::setDepthRange 0x2c50d9: the flush (a batched draw is submitted first), then the range.
+            flushPendingGlow();
+            zNear = call.zNear;
+            zFar = call.zFar;
+            break;
+        case Kind::batchDraw: {
+            expect(call.kind, call.index, batchDraws.size(), "batch draws");
+            // IBatchSceneNode::render 0x2b7975's setOption(0x80, false) flushed before its renderBatch draws.
+            flushPendingGlow();
+            const auto& record = batchDraws[call.index];
+            const auto& node = boundary.batchGridNode();
+            if (!node || node->absolute != retailSceneIdentity)
+                throw std::logic_error("IBatchSceneNode::render 0x2b7998 setTransform(ETS_WORLD, +0x24): the compiled "
+                                       "batch vertices are world space; a grid node +0x24 other than the identity is "
+                                       "not modelled.");
+            const auto& batchList = batches->batches();
+            if (record.batch >= batchList.size())
+                throw std::logic_error("IBatchSceneNode::renderBatch 0x2b7825: a batch past the session grid's.");
+            const auto& batch = batchList[record.batch];
+            const auto& surface = draw.surfaces.at(batch.surface);
+            if (record.material.type != static_cast<uint32_t>(surface.materialMode) ||
+                streamTextureName(record.material.texture[0]) != surface.texture)
+                throw std::logic_error("IBatchSceneNode::renderBatch 0x2b78ac: the batch draw's SMaterial is not its "
+                                       "compiled buffer's.");
+            Command command;
+            command.pipeline = pipelineFor(surface.materialMode);
+            bindMaterial(command, surface);
+            command.vertexOffset = static_cast<int32_t>(batch.firstVertex);
+            command.firstIndex = static_cast<uint32_t>(dynamicIndices.size());
+            command.indexCount = static_cast<uint32_t>(record.indices.size());
+            dynamicIndices.insert(dynamicIndices.end(), record.indices.begin(), record.indices.end());
+            sessionFrameDigest(digest, &record.batch, sizeof record.batch);
+            sessionFrameDigest(digest, record.indices.data(), record.indices.size() * sizeof(uint16_t));
+            if (command.indexCount) place(command, 0);
+            break;
+        }
+        case Kind::meshDraw: {
+            expect(call.kind, call.index, meshDraws.size(), "mesh draws");
+            const auto& record = meshDraws[call.index];
+            if (record.source != RetailVideoDriverMeshDraw::Source::cityMesh)
+                throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d on an actor scene's mesh node: its "
+                                       "drawMeshBuffer (the actor's deformed vertex streams, CMaterial::get's "
+                                       "RetailActorMaterial) has no consumer on the switch-on 3D frame yet; its owner is "
+                                       "the actor mesh consumer (OG-286c, after OG-402's actor render paths).");
+            if (pendingGlow)
+                throw std::logic_error("CBillboardSceneNode::render 0x252759: a batched sun glow draw followed by a "
+                                       "direct drawMeshBuffer before any CCommonGLDriver::flush 0x2c5fa1; its "
+                                       "submission point (CCommonGLDriver +0x4e0, not ported) is not determined.");
+            const auto range = batches->billboardMesh(record.node);
+            if (!range || !record.material)
+                throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d on city mesh node " +
+                                       std::to_string(record.node) + ": not a billboard mesh node of the session-fed "
+                                       "CityStaticBatches (the only city meshes drawAll renders).");
+            if (record.buffer >= range->surfaceCount || !record.mesh ||
+                record.mesh->positions.size() != range->mesh->positions.size())
+                throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d on city mesh node " +
+                                       std::to_string(record.node) + ": its mesh buffer is not the billboard range's.");
+            // setTransform(ETS_WORLD, +0x24): the range is posed once per frame (every buffer of the node shares it).
+            const auto [at, first] = posed.try_emplace(record.node, record.world);
+            if (first) {
+                poseCityBillboardMesh(*range->mesh, record.world, vertices + range->firstVertex);
+                posedRanges.push_back({range->firstVertex, static_cast<uint32_t>(range->mesh->positions.size())});
+            } else if (at->second != record.world) {
+                throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f5d on city mesh node " +
+                                       std::to_string(record.node) + ": two world transforms in one frame.");
+            }
+            // setMaterial(CMaterial::get(+0x160[data - 1])): the record's SMaterial words over the range's surface.
+            const auto& rangeSurface = draw.surfaces.at(range->firstSurface + record.buffer);
+            auto surface = cityBatchMaterialSurface(*record.material,
+                                                    [&](uint32_t identity) { return streamTextureName(identity); });
+            surface.firstIndex = rangeSurface.firstIndex;
+            surface.indexCount = rangeSurface.indexCount;
+            surface.primaryStreamPresent = rangeSurface.primaryStreamPresent;
+            surface.node = rangeSurface.node;
+            Command command;
+            command.pipeline = pipelineFor(surface.materialMode);
+            bindMaterial(command, surface);
+            command.wideIndices = true;
+            command.firstIndex = surface.firstIndex;
+            command.indexCount = surface.indexCount;
+            sessionFrameDigest(digest, &record.node, sizeof record.node);
+            const uint64_t buffer = record.buffer;
+            sessionFrameDigest(digest, &buffer, sizeof buffer);
+            sessionFrameDigest(digest, record.world.data(), sizeof record.world);
+            place(command, 1);
+            break;
+        }
+        case Kind::vertexDraw: {
+            expect(call.kind, call.index, vertexDraws.size(), "vertex draws");
+            const auto& record = vertexDraws[call.index];
+            if (record.source == RetailVideoDriverVertexDraw::Source::skyBox) {
+                // The sky box's drawVertexPrimitiveList is batched (option 0x80) and flushed by its own render
+                // (0x2f96c6): a pending glow goes first, then the sky.
+                flushPendingGlow();
+                if (record.material.type != retailSkyBoxMaterialType)
+                    throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591: a sky box SMaterial of type " +
+                                           std::to_string(record.material.type) + " (the sky pipeline is type 28's).");
+                CitySurface surface{};
+                surface.texture = textureNameOf(record.material.textures[0]);
+                surface.material = record.material.state;
+                surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
+                place(vertexCommand(record, surface, skyPipeline, true), 2);
+            } else {
+                // The sun glow's drawVertexPrimitiveList is batched (option 0x80 set by the world load and restored by
+                // the batch grid's render): it is submitted at the next flush.
+                flushPendingGlow();
+                pendingGlow = call.index;
+            }
+            break;
+        }
+        case Kind::bulletTraceDraw:
+            expect(call.kind, call.index, bulletDraws.size(), "bullet trace draws");
+            throw std::logic_error("BulletTraceManager::render 0x2f09c5: its drawVertexPrimitiveList records "
+                                   "(RetailBulletTraceDraw) have no consumer on the switch-on 3D frame yet; their owner "
+                                   "is the bullet trace consumer (OG-286c).");
+        }
+    }
+    // CCommonGLDriver::endScene 0x2c5308 flushes (vt+0x1d8) before glFlush: a glow still batched is submitted there,
+    // after every 3D draw of the frame.
+    flushPendingGlow();
+    if (next[0] != batchDraws.size() || next[1] != vertexDraws.size() || next[2] != meshDraws.size() ||
+        next[3] != bulletDraws.size())
+        throw std::logic_error("RetailVideoDriverState::callOrder does not name every record taken this frame (the "
+                               "switch-on 3D frame would drop records).");
+
+    // This frame's dynamic vertices and u16 indices.
+    const auto dynamicVertexBytes = dynamicVertices.size() * sizeof(CityVertex);
+    const auto dynamicBytes = std::max<VkDeviceSize>(dynamicVertexBytes + dynamicIndices.size() * sizeof(uint16_t), 4);
+    if (dynamicBytes > dynamicCapacity) {
+        if (dynamic) VK_CALL(vkDestroyBuffer)(vk.device, dynamic, nullptr);
+        if (dynamicMemory) VK_CALL(vkFreeMemory)(vk.device, dynamicMemory, nullptr);
+        dynamic = VK_NULL_HANDLE;
+        dynamicMemory = VK_NULL_HANDLE;
+        buffer(dynamic, dynamicMemory, dynamicBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        dynamicCapacity = dynamicBytes;
+    }
+    void* mapped = nullptr;
+    check(VK_CALL(vkMapMemory)(vk.device, dynamicMemory, 0, dynamicBytes, 0, &mapped), "vkMapMemory (session frame)");
+    std::memcpy(mapped, dynamicVertices.data(), dynamicVertexBytes);
+    std::memcpy(static_cast<char*>(mapped) + dynamicVertexBytes, dynamicIndices.data(),
+                dynamicIndices.size() * sizeof(uint16_t));
+    VK_CALL(vkUnmapMemory)(vk.device, dynamicMemory);
+    for (const auto& [first, count] : posedRanges) {
+        sessionFrameDigest(digest, &first, sizeof first);
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& v = vertices[first + i];
+            sessionFrameDigest(digest, v.position.data(), sizeof v.position);
+            sessionFrameDigest(digest, v.normal.data(), sizeof v.normal);
+            sessionFrameDigest(digest, v.reflectionNormal.data(), sizeof v.reflectionNormal);
+        }
+    }
+
+    // The pass: _Draw's clear, then the commands in call order.
+    check(VK_CALL(vkResetCommandPool)(vk.device, vk.pool, 0), "vkResetCommandPool (session frame)");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(VK_CALL(vkBeginCommandBuffer)(vk.command, &begin), "vkBeginCommandBuffer (session frame)");
+    VkClearValue clear[2]{};
+    clear[0].color = {{0.f, 0.f, 0.f, 1.f}};
+    clear[1].depthStencil = {1.f, 0};
+    VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    pass.renderPass = renderPass;
+    pass.framebuffer = frames.at(0);
+    pass.renderArea = {{0, 0}, extent};
+    pass.clearValueCount = 2;
+    pass.pClearValues = clear;
+    VK_CALL(vkCmdBeginRenderPass)(vk.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    VkPipeline bound = VK_NULL_HANDLE;
+    std::optional<size_t> boundCamera;
+    for (const auto& command : commands) {
+        if (command.pipeline != bound) {
+            VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, command.pipeline);
+            bound = command.pipeline;
+        }
+        const VkViewport viewport{0, 0, float(extent.width), float(extent.height), command.zNear, command.zFar};
+        VK_CALL(vkCmdSetViewport)(vk.command, 0, 1, &viewport);
+        // The submitted command: its viewport depth range, camera rows, fragment constants and index range.
+        sessionFrameDigest(digest, &viewport.minDepth, sizeof viewport.minDepth);
+        sessionFrameDigest(digest, &viewport.maxDepth, sizeof viewport.maxDepth);
+        sessionFrameDigest(digest, cameras[command.camera].data(), sizeof(CityCameraMatrix));
+        sessionFrameDigest(digest, &command.fragment, sizeof command.fragment);
+        const uint8_t streams = (command.dynamicVertices ? 1 : 0) | (command.wideIndices ? 2 : 0);
+        sessionFrameDigest(digest, &streams, 1);
+        sessionFrameDigest(digest, &command.firstIndex, sizeof command.firstIndex);
+        sessionFrameDigest(digest, &command.indexCount, sizeof command.indexCount);
+        sessionFrameDigest(digest, &command.vertexOffset, sizeof command.vertexOffset);
+        if (boundCamera != command.camera) {
+            const auto& rows = cameras[command.camera];
+            const auto reflection = cityReflectionView(rows);
+            VK_CALL(vkCmdPushConstants)(vk.command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                        96, sizeof reflection, reflection.data());
+            VK_CALL(vkCmdPushConstants)(vk.command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                        0, sizeof rows, rows.data());
+            boundCamera = command.camera;
+        }
+        VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &command.descriptor,
+                                         0, nullptr);
+        VK_CALL(vkCmdPushConstants)(vk.command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    sizeof(CityCameraMatrix), sizeof command.fragment, &command.fragment);
+        const VkDeviceSize origin = 0;
+        VK_CALL(vkCmdBindVertexBuffers)(vk.command, 0, 1, command.dynamicVertices ? &dynamic : &geometry, &origin);
+        if (command.wideIndices)
+            VK_CALL(vkCmdBindIndexBuffer)(vk.command, geometry, indexOffset, VK_INDEX_TYPE_UINT32);
+        else
+            VK_CALL(vkCmdBindIndexBuffer)(vk.command, dynamic, dynamicVertexBytes, VK_INDEX_TYPE_UINT16);
+        VK_CALL(vkCmdDrawIndexed)(vk.command, command.indexCount, 1, command.firstIndex, command.vertexOffset, 0);
+    }
+    VK_CALL(vkCmdEndRenderPass)(vk.command);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {extent.width, extent.height, 1};
+    VK_CALL(vkCmdCopyImageToBuffer)(vk.command, color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
+    VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    host.srcQueueFamilyIndex = host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.buffer = readback;
+    host.size = VK_WHOLE_SIZE;
+    VK_CALL(vkCmdPipelineBarrier)(vk.command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr,
+                                  1, &host, 0, nullptr);
+    check(VK_CALL(vkEndCommandBuffer)(vk.command), "vkEndCommandBuffer (session frame)");
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &vk.command;
+    check(VK_CALL(vkQueueSubmit)(vk.queue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit (session frame)");
+    check(VK_CALL(vkQueueWaitIdle)(vk.queue), "vkQueueWaitIdle (session frame)");
+    check(VK_CALL(vkMapMemory)(vk.device, readbackMemory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory (session frame)");
+    std::memcpy(frame.bgra.data(), mapped, frame.bgra.size() * sizeof(uint32_t));
+    VK_CALL(vkUnmapMemory)(vk.device, readbackMemory);
+    // The original's EGL surface has no alpha channel: the later layers read the frame as opaque color.
+    for (auto& pixel : frame.bgra) pixel |= 0xff000000u;
+    result.drawn = true;
+    result.digest = digest;
+    return result;
+}
+
 // ---------------------------------------------------------------- OG-284: the application's world session
 // The run-time switch (STATE_MACHINE.md "OG-284"): `--retail-session` or OPENGANGSTAR_RETAIL_SESSION=1 replaces the
 // MainMenu Continue / New Game CityRender start with a production RetailWorldSession on the application
@@ -7500,7 +8241,7 @@ class ApplicationWorld {
   public:
     ApplicationWorld(RetailApplication& application, ResourceFileSystem& files, Win32TouchInput& touch,
                      MenuRuntime& menu, ApplicationHud& applicationHud, RetailRandom48& random48,
-                     RetailVirtualTimer& virtualTimer, bool gameContinue);
+                     RetailVirtualTimer& virtualTimer, bool gameContinue, RetailScenePoolTimer* deviceClock = nullptr);
     ~ApplicationWorld();
     // OG-385: Application::Quit 0x2d4cd0's popState loop (0x2d4d0a..0x2d4d1a) and the session's GS3DStuff::tearDown
     // 0x2d4d1c steps (~RetailWorldSession), with the bindings into the application's MenuRuntime / GS* menus ended
@@ -7714,7 +8455,7 @@ ApplicationHud::ApplicationHud(ResourceFileSystem& files) : sprite(readApplicati
 
 ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileSystem& assets, Win32TouchInput& screen,
                                    MenuRuntime& runtime, ApplicationHud& applicationHud, RetailRandom48& random48,
-                                   RetailVirtualTimer& deviceTimer, bool gameContinue)
+                                   RetailVirtualTimer& deviceTimer, bool gameContinue, RetailScenePoolTimer* deviceClock)
     : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets),
       hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
@@ -7753,7 +8494,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         app.orientation(),
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
-        app.stateMachine(), app.loadingScreen(), nullptr, app.drawAllWord(), &virtualTimer,
+        app.stateMachine(), app.loadingScreen(), deviceClock, app.drawAllWord(), &virtualTimer,
         &app.scriptManagerTutorials()});
     current = world.get();
     playerRespawn.owners.bind(*world);
@@ -8166,6 +8907,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // order.
     std::unique_ptr<MenuRuntime> menu;
     std::unique_ptr<ApplicationWorld> applicationWorld;
+    // OG-286b: the switch-on 3D frame of the ApplicationWorld's session (built at its first recorded draw, released
+    // before the world).
+    std::unique_ptr<SessionFrameRenderer> sessionFrame;
+    SessionFrameRenderer::Result sessionFrameResult;
     const auto drawState = [&] {
         if (!application) {
             machine.draw();
@@ -8185,20 +8930,25 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // RetailVideoDriverState; the first unported registration or render throws naming the original.
             if (application->drawAll())
                 session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost());
-            // OG-397: CColladaMeshSceneNode::render 0x2a2f5d's mesh draws (RetailVideoDriverMeshDraw, the city and actor
-            // mesh nodes) have no Vulkan consumer in this (2D only) frame: a frame that recorded any stops here, after
-            // its whole drawAll, instead of dropping them. The batch grid's and the OG-391 sky box / sun glow records
-            // (also unconsumed here, OG-381 / OG-391) are counted in the stop.
+            // OG-286b: the switch-on 3D frame. Every driver record this frame's drawAll (and anything before it since
+            // the last frame) made is taken and drawn in the driver's call order into the cleared frame, under the
+            // later _Draw layers; a record kind without a consumer yet throws naming its owner.
+            sessionFrameResult = {};
             {
                 const auto& driver = session.boundary().driver();
-                if (!driver.meshDraws.empty())
-                    throw std::logic_error(
-                        "CCustomSceneManager::drawAll 0x2d87a9 (Application::_Draw 0x2d5058): its " +
-                        std::to_string(driver.meshDraws.size()) + " CColladaMeshSceneNode::render 0x2a2f5d mesh draws "
-                        "(and " + std::to_string(driver.batchDraws.size()) + " batch / " +
-                        std::to_string(driver.vertexDraws.size()) + " vertex draws) on the session's video driver "
-                        "have no Vulkan consumer on the switch-on path; their owner is the switch-on 3D frame "
-                        "(OG-286 / OG-290).");
+                const bool recorded = !driver.callOrder.empty() || !driver.batchDraws.empty() ||
+                                      !driver.vertexDraws.empty() || !driver.meshDraws.empty();
+                if (recorded || (sessionFrame && &sessionFrame->owner() == &session)) {
+                    if (!sessionFrame || &sessionFrame->owner() != &session ||
+                        sessionFrame->size().width != frame.width || sessionFrame->size().height != frame.height) {
+                        sessionFrame.reset();
+                        sessionFrame = std::make_unique<SessionFrameRenderer>(vk, *assets, session,
+                                                                              VkExtent2D{frame.width, frame.height});
+                    }
+                    sessionFrameResult = sessionFrame->render(frame);
+                    // OPENGANGSTAR_FRAME_DUMP: the latest switch-on 3D frame, before the 2D layers (menu_session_3d.bmp).
+                    if (sessionFrameResult.drawn) dumpMenuImage(frame, "session_3d");
+                }
             }
             auto& loading = application->loadingScreen();
             const auto drawn = loading.completedDraws();
@@ -8260,6 +9010,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //   OG-398: the application's bindings into the menu runtime (bindMenu, bindSoundManager, bindPreferences) end
     //   before it dies on every path: the default path moved the runtime into cityRender (CityRender::menu).
     const auto quitApplication = [&] {
+        sessionFrame.reset(); // OG-286b: the switch-on 3D frame borrows the world's session
         if (applicationWorld) applicationWorld->quit();
         if (application) {
             application->bindMenu(nullptr, nullptr);
@@ -10666,7 +11417,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // production RetailWorldSession; the menu runtime stays the application's MenuManager.
                     applicationWorld = std::make_unique<ApplicationWorld>(*application, *assets, *touch, *menu,
                                                                           *applicationHud, gameRandom48,
-                                                                          *deviceVirtualTimer, continueGame);
+                                                                          *deviceVirtualTimer, continueGame,
+                                                                          // OG-286b: the smokes' simulated device
+                                                                          // clock (reproducible session frames); the
+                                                                          // application's is the steady_clock.
+                                                                          smokeTest || openingSmokeTest ? &smokeClock
+                                                                                                        : nullptr);
                     touch->clearMenuPointerEvents();
                     menu->enterGame();
                     applicationWorld->enterLoading();
@@ -11156,10 +11912,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 auto& session = applicationWorld->session();
                 std::string drawStop, updateStop;
                 int32_t updates = 0, switchedAt = -1, lastStep = -1;
+                // OG-286b: the switch-on 3D frames drawn (SessionFrameRenderer digests by update).
+                size_t sessionFrames = 0;
+                std::optional<uint64_t> sessionFrame37;
+                std::optional<std::pair<int32_t, uint64_t>> lastSessionFrame;
                 bool drawing = true;
                 const auto drawsBefore = application->loadingScreen().completedDraws();
                 for (; updates < 400; ++updates) {
                     bool switched = false;
+                    // OG-286b: the device clock advances with the 33 ms frames (getRealTime differences are what
+                    // GS3DStuff::update and the virtual timer read), so the session frames are reproducible.
+                    smokeClock.advance(33);
                     try {
                         switched = applicationWorld->update(33);
                     } catch (const std::exception& error) {
@@ -11177,6 +11940,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (drawing && !switched) {
                         try {
                             drawState();
+                            if (sessionFrameResult.drawn) {
+                                ++sessionFrames;
+                                lastSessionFrame = {updates + 1, sessionFrameResult.digest};
+                                if (updates + 1 == 37) sessionFrame37 = sessionFrameResult.digest;
+                                std::cout << "Retail session 3D frame at update " << updates + 1 << ": "
+                                          << sessionFrameResult.batchDraws << " batch, "
+                                          << sessionFrameResult.meshDraws << " mesh, "
+                                          << sessionFrameResult.vertexDraws << " vertex draws, digest 0x" << std::hex
+                                          << sessionFrameResult.digest << std::dec << ".\n" << std::flush;
+                            }
                         } catch (const std::exception& error) {
                             drawStop = error.what();
                             drawing = false;
@@ -11205,6 +11978,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                           << std::flush;
                 if (!drawStop.empty() || !updateStop.empty())
                     throw std::runtime_error("The retail session smoke stopped (see the recorded stops).");
+                // OG-286b: the switch-on 3D frames (SessionFrameRenderer's command digests): the first frame with the
+                // city mesh draws (update 37), the last frame and the count (updates 31 to 400 but the switch's 34).
+                constexpr uint64_t expectedSessionFrame37 = 0x19f2e91478d27796ull;
+                constexpr uint64_t expectedLastSessionFrame = 0x34cf3e141d84bb0eull;
+                constexpr size_t expectedSessionFrames = 369;
+                std::cout << "Retail session 3D frames: " << sessionFrames << ", update 37 digest 0x" << std::hex
+                          << sessionFrame37.value_or(0) << ", update "
+                          << std::dec << (lastSessionFrame ? lastSessionFrame->first : 0) << " digest 0x" << std::hex
+                          << (lastSessionFrame ? lastSessionFrame->second : 0) << std::dec << ".\n" << std::flush;
+                if (sessionFrames != expectedSessionFrames || sessionFrame37 != expectedSessionFrame37 ||
+                    !lastSessionFrame || lastSessionFrame->first != 400 ||
+                    lastSessionFrame->second != expectedLastSessionFrame)
+                    throw std::runtime_error("The retail session's switch-on 3D frames differ from the pinned digests.");
                 return;
             }
             if (openingSmokeTest) {

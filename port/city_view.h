@@ -828,6 +828,15 @@ public:
     // The City path's scene host (throws for a session-fed instance).
     const RetailVisibilityHost& cityVisibilityHost() const;
     bool sessionFed() const;
+    // OG-286b: the drawable billboard mesh node `node` (its graph identity) as build() appended it: the mesh, its
+    // vertex range (mesh-local until posed) and its surfaces, one per mesh buffer in buffer order. nullopt for any
+    // other node.
+    struct BillboardMeshRange {
+        const CityMesh* mesh = nullptr;
+        uint32_t firstVertex = 0;
+        size_t firstSurface = 0, surfaceCount = 0;
+    };
+    std::optional<BillboardMeshRange> billboardMesh(uint32_t node) const;
 
 private:
     struct State;
@@ -836,6 +845,19 @@ private:
     void build(const CityAssets& city, const RetailVisibilityWorld& world, const RetailBatchCityStream& stream,
                const RetailVisibilityOctTree& tree, CityDrawData& draw);
 };
+// OG-286b: the CitySurface of an SMaterial word image (RetailBatchMaterial, retail_batch_grid.h): the material type as
+// the city material mode (an unsupported one throws), the layer-0 / layer-1 textures by name (`textureName` of the
+// identity; a layer-2 / layer-3 texture throws), their texture matrices as texture transforms (a matrix beyond the
+// 2D rows CityTextureTransform holds throws), the alpha-reference cutoff and the colour / flag words as its
+// RetailMaterialState. The vertex streams, ranges and scene node are the caller's. CityStaticBatches' compiled batches
+// and the switch-on frame's mesh draws build their surfaces through it.
+struct RetailBatchMaterial;
+CitySurface cityBatchMaterialSurface(const RetailBatchMaterial& material,
+                                     const std::function<std::string(uint32_t)>& textureName);
+// OG-286b: a billboard mesh's vertices at a stored AbsoluteTransformation (CColladaMeshSceneNode::render's
+// setTransform(ETS_WORLD, +0x24)): positions, normals and reflection normals written to `vertices` (the range
+// CityStaticBatches::billboardMesh names). Both frames pose their billboard mesh draws through it.
+void poseCityBillboardMesh(const CityMesh& mesh, const std::array<float, 16>& absolute, CityVertex* vertices);
 void poseCityVehicleObjective(const CityOpening& opening, const CityVehiclePose* vehicle,
                               const std::vector<CityCheckpointMesh>& meshes, double elapsedMs,
                               CityVertex* vertices);

@@ -9007,7 +9007,8 @@
       ],
       "source": "OG-286 slice 1",
       "baseline": "pending",
-      "status": "BLOCKED"
+      "status": "DONE",
+      "notes": "Unblocked after OG-397: the --retail-session stop is now the switch-on frame having no Vulkan consumer for the session driver mesh/batch/vertex records (update 37). Landed BATCH88: SessionFrameRenderer consumes the session video driver mesh/batch/vertex records in call order (takeDriverCalls); CityMaterialPipelines shared with CityRender (switch-off frames byte-identical); camera from VIEW/PROJECTION, glDepthRangef remap; sun glow flushed at setTransform VIEW/PROJECTION, setDepthRange, batch, sky, endScene 0x2c5308. --retail-session: 400 updates, no stops, 369 frames, update 37 0x19f2e91478d27796, update 400 0x34cf3e141d84bb0e. Smoke-only simulated device clock (33 ms/update). Known limitation: offscreen render + CPU readback before 2D layers."
     },
     {
       "id": "OG-279b",
@@ -10112,8 +10113,14 @@
     },
     {
       "id": "OG-402",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "OG-397 remainder: session render of skin and particle nodes (0x2b26c9 / 0x2ab179) through the one 0x2a2f5d owner pattern; CGameFactory skin deformation pipeline (world_session.cpp ~104 composes it only for CCarFactory; pthug-mesh-skin stops the rig walk at entry 5); drawAll actor-material sorts 0x29f205 / 0x29f149 / 0x29f005 (need an SMaterial word image for a CMaterial); CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 batch branch; ReadOnlyMaterials +0x154 if reachable.",
+      "notes": ""
+    },
+    {
+      "id": "OG-286c",
+      "status": "AVAILABLE",
+      "description": "Switch-on 3D frame, remaining record kinds: actor mesh draws (0x2a2f5d, Source::actor) and actor skin draws (Source::actorSkin with skinBuffer, after OG-402), particle render 0x2ab179 when reachable, bullet traces BulletTraceManager::render 0x2f09c5; scene brightness (switch-off fade and mission-cover terms) has no switch-on owner; replace the offscreen CPU readback with GPU composition of the 2D layers; extract the glow flush-point order from vulkan.cpp so it is unit-tested; pre-existing switch-off validation messages (02684 render-pass incompatibility, frame-probe copy without outgoing dependency).",
       "notes": ""
     }
   ],

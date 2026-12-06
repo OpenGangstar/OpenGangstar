@@ -177,6 +177,8 @@ struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceHost {
         draw.indices = indices;
         draw.vertexCount = vertexCount;
         draw.primitiveCount = primitiveCount;
+        b.o.driver.callOrder.push_back(
+            {RetailVideoDriverCall::Kind::bulletTraceDraw, static_cast<std::uint32_t>(b.draws.size())});
         b.draws.push_back(draw);
     }
 };
@@ -273,6 +275,12 @@ struct RetailWorldSessionBoundary::CameraRenderNode final : RetailSceneRenderNod
                                    "0x256fbd (its pass-0 entry comes from that call).");
         b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::projection, b.cameraFrustum->projection);
         b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::view, b.cameraFrustum->view);
+        RetailVideoDriverCall projection{RetailVideoDriverCall::Kind::projection};
+        projection.matrix = b.cameraFrustum->projection;
+        b.o.driver.callOrder.push_back(projection);
+        RetailVideoDriverCall view{RetailVideoDriverCall::Kind::view};
+        view.matrix = b.cameraFrustum->view;
+        b.o.driver.callOrder.push_back(view);
     }
 };
 
@@ -326,6 +334,8 @@ struct RetailWorldSessionBoundary::BatchGridSceneNode final : RetailSceneRenderN
             record.material = grid.grid->bufferMaterial(draw.batch);
             record.indices = draw.indices;
             record.rebuilt = draw.rebuilt;
+            b.o.driver.callOrder.push_back(
+                {RetailVideoDriverCall::Kind::batchDraw, static_cast<std::uint32_t>(b.o.driver.batchDraws.size())});
             b.o.driver.batchDraws.push_back(std::move(record));
         }
         if (batching)
@@ -416,6 +426,8 @@ struct RetailWorldSessionBoundary::SkyBoxRenderNode final : RetailSceneRenderNod
         draw.vertices.assign(b.skyOwner->vertices().begin(), b.skyOwner->vertices().end());
         draw.indices.assign(b.skyOwner->indices().begin(), b.skyOwner->indices().end());
         draw.primitiveCount = retailSkyBoxPrimitiveCount;
+        driver.callOrder.push_back(
+            {RetailVideoDriverCall::Kind::vertexDraw, static_cast<std::uint32_t>(driver.vertexDraws.size())});
         driver.vertexDraws.push_back(std::move(draw));
         driver.dynamicBatch.flush(); // 0x2f96c6 vt+0x1d8
     }
@@ -501,6 +513,8 @@ struct RetailWorldSessionBoundary::SunGlowRenderNode final : RetailSceneRenderNo
         draw.vertices.assign(node.billboard.vertices().begin(), node.billboard.vertices().end());
         draw.indices.assign(node.billboard.indices().begin(), node.billboard.indices().end());
         draw.primitiveCount = 2;
+        driver.callOrder.push_back(
+            {RetailVideoDriverCall::Kind::vertexDraw, static_cast<std::uint32_t>(driver.vertexDraws.size())});
         driver.vertexDraws.push_back(std::move(draw));
     }
 };
@@ -594,6 +608,7 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
         range.zNear = zNear;
         range.zFar = zFar;
         ++range.calls;
+        b.o.driver.callOrder.push_back({RetailVideoDriverCall::Kind::depthRange, 0, zNear, zFar});
     }
     void setOption(std::uint32_t option, bool value) override {
         // CCommonGLDriver::setOption 0x2c5a51 (vt+0x1d4) on the application's option word.
@@ -860,6 +875,8 @@ struct RetailWorldSessionBoundary::ActorMeshDriver final : RetailActorSceneRende
         draw.buffer = buffer;
         draw.world = *world;
         draw.actorMaterial = material;
+        b.o.driver.callOrder.push_back(
+            {RetailVideoDriverCall::Kind::meshDraw, static_cast<std::uint32_t>(b.o.driver.meshDraws.size())});
         b.o.driver.meshDraws.push_back(std::move(draw));
     }
 };
@@ -888,6 +905,7 @@ RetailWorldSessionBoundary::~RetailWorldSessionBoundary() {
     // OG-397 review: the mesh draw records borrow this session's nodes, meshes and materials, and the driver they sit
     // on is the application's (it outlives the session): untaken records leave with the session, not dangling.
     o.driver.meshDraws.clear();
+    o.driver.callOrder.clear(); // OG-286b: it indexes the session's bullet trace draws too
 }
 
 RetailWorldSessionBoundary::RootChild &RetailWorldSessionBoundary::addRootChild(RetailSessionRootChild kind,
@@ -1142,6 +1160,12 @@ std::vector<RetailVideoDriverMeshDraw> RetailWorldSessionBoundary::takeMeshDraws
     return out;
 }
 
+std::vector<RetailVideoDriverCall> RetailWorldSessionBoundary::takeDriverCalls() {
+    std::vector<RetailVideoDriverCall> out;
+    out.swap(o.driver.callOrder);
+    return out;
+}
+
 void RetailWorldSessionBoundary::sunGlowOnRegisterSceneNode(std::uint32_t identity, std::size_t i) {
     // irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 (the renderable entry is s_sunGlow + 4, so its
     // vt+0x10 is the thunk 0x2521dc, which calls 0x2521f1 on the node).
@@ -1384,6 +1408,8 @@ struct RetailWorldSessionBoundary::CityMeshRenderNode final : RetailSceneRenderN
             draw.buffer = buffer;
             draw.world = *world;
             draw.material = material;
+            n.b.o.driver.callOrder.push_back(
+                {RetailVideoDriverCall::Kind::meshDraw, static_cast<std::uint32_t>(n.b.o.driver.meshDraws.size())});
             n.b.o.driver.meshDraws.push_back(std::move(draw));
         }
     };

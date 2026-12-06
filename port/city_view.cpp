@@ -3829,23 +3829,11 @@ void CityStaticBatches::build(const CityAssets& city, const RetailVisibilityWorl
         const bool twoStage = mode == CityMaterialMode::lightmap || mode == CityMaterialMode::reflection ||
                               mode == CityMaterialMode::transparentReflection;
         if (twoStage && m.texture[1] && !buffer.tex[1].offset) ++summary.missingSecondCoordinates;
-        CitySurface surface{0, 0, textureName(m.texture[0]),
-                            {1, 1, 1, mode == CityMaterialMode::alphaReference ? 0.5f : 0.f}, 0, UINT32_MAX, false};
-        surface.materialMode = mode;
-        RetailMaterialState material;
-        material.vertexColorControl = m.word0;
-        material.flags = m.flags;
-        material.ambient = m.ambient;
-        material.emissive = m.emissive;
-        material.specular = m.specular;
-        material.diffuse = m.diffuse;
-        material.dirtyFlags = m.dirty;
-        surface.material = material;
+        auto surface = cityBatchMaterialSurface(m, textureName);
         surface.primaryStreamPresent = buffer.color0.offset.has_value();
         // The grid node is a scene-root child at the origin; transparent registrations sort
         // with its position (BATCH_GRID.md).
         surface.node = origin;
-        if (m.texture[1]) surface.additionalTextures = {textureName(m.texture[1])};
         const auto capacity = static_cast<uint32_t>(batch.retainedIndices.size());
         s.batches.push_back({draw.surfaces.size(), first, s.indexCapacity, capacity, b < grid.opaqueBatchCount()});
         s.indexCapacity += capacity;
@@ -3951,6 +3939,60 @@ const std::array<float, 3>& CityStaticBatches::cameraStoredPosition() const
     return state->cameraStored;
 }
 
+CitySurface cityBatchMaterialSurface(const RetailBatchMaterial& m, const std::function<std::string(uint32_t)>& textureName)
+{
+    const auto mode = static_cast<CityMaterialMode>(m.type);
+    if (!cityMaterialModeSupported(mode))
+        throw std::runtime_error("Unsupported SMaterial type " + std::to_string(m.type) + " for a city surface.");
+    if (m.texture[2] || m.texture[3] || m.textureMatrix[2] || m.textureMatrix[3])
+        throw std::logic_error("An SMaterial with layer 2 / 3 textures has no city surface stage.");
+    CitySurface surface{0, 0, textureName(m.texture[0]),
+                        {1, 1, 1, mode == CityMaterialMode::alphaReference ? 0.5f : 0.f}, 0, UINT32_MAX, false};
+    surface.materialMode = mode;
+    RetailMaterialState material;
+    material.vertexColorControl = m.word0;
+    material.flags = m.flags;
+    material.ambient = m.ambient;
+    material.emissive = m.emissive;
+    material.specular = m.specular;
+    material.diffuse = m.diffuse;
+    material.dirtyFlags = m.dirty;
+    surface.material = material;
+    if (m.texture[1]) surface.additionalTextures = {textureName(m.texture[1])};
+    for (size_t t = 0; t < 2; ++t) {
+        if (!m.textureMatrix[t]) continue;
+        // retailCityMeshMaterialWords' packing of a CityTextureTransform: rows 0..2 of columns 0 and 1.
+        const auto& a = m.textureMatrix[t]->m;
+        if (a[2] != 0 || a[3] != 0 || a[6] != 0 || a[7] != 0 || a[10] != 1 || a[11] != 0 || a[12] != 0 ||
+            a[13] != 0 || a[14] != 0 || a[15] != 1)
+            throw std::logic_error("An SMaterial texture matrix beyond the 2D texture transform of a city surface.");
+        surface.textureTransforms[t] = {a[0], a[4], a[8], a[1], a[5], a[9]};
+    }
+    return surface;
+}
+
+std::optional<CityStaticBatches::BillboardMeshRange> CityStaticBatches::billboardMesh(uint32_t node) const
+{
+    const auto& s = *state;
+    if (node >= s.billboardMeshOf.size() || s.billboardMeshOf[node] < 0) return std::nullopt;
+    const auto& record = s.billboardMeshes[static_cast<size_t>(s.billboardMeshOf[node])];
+    return BillboardMeshRange{record.mesh.get(), record.firstVertex, record.firstSurface, record.surfaceCount};
+}
+
+void poseCityBillboardMesh(const CityMesh& mesh, const std::array<float, 16>& absolute, CityVertex* vertices)
+{
+    const auto transform = affine(absolute);
+    const auto normals = normalTransform(transform);
+    for (size_t i = 0; i < mesh.positions.size(); ++i) {
+        auto& v = vertices[i];
+        v.position = point(transform, mesh.positions[i]);
+        if (!mesh.normals.empty()) {
+            v.normal = direction(normals, mesh.normals[i]);
+            setReflectionNormal(v, direction(transform, mesh.normals[i]), mesh.floatNormals ? 1.f : 0.f);
+        }
+    }
+}
+
 const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibilityCamera& camera, uint32_t tick,
                                                           uint32_t elapsedMs, CityVertex* vertices)
 {
@@ -4030,17 +4072,7 @@ const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFr
         cityDigestBytes(billboardDigest, &record.node, sizeof record.node);
         cityDigestBytes(billboardDigest, A.data(), sizeof(float) * A.size());
         if (vertices) {
-            const auto transform = affine(A);
-            const auto normals = normalTransform(transform);
-            for (size_t i = 0; i < record.mesh->positions.size(); ++i) {
-                auto& v = vertices[record.firstVertex + i];
-                v.position = point(transform, record.mesh->positions[i]);
-                if (!record.mesh->normals.empty()) {
-                    v.normal = direction(normals, record.mesh->normals[i]);
-                    setReflectionNormal(v, direction(transform, record.mesh->normals[i]),
-                                        record.mesh->floatNormals ? 1.f : 0.f);
-                }
-            }
+            poseCityBillboardMesh(*record.mesh, A, vertices + record.firstVertex);
             s.frame.posedVertices.push_back({record.firstVertex, static_cast<uint32_t>(record.mesh->positions.size())});
             // The words the pose writes: position, normal and reflectionNormal.
             for (size_t i = 0; i < record.mesh->positions.size(); ++i) {
