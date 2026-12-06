@@ -10046,9 +10046,9 @@
     },
     {
       "id": "OG-391",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "OnRegisterSceneNode for the remaining renderable classes OG-387 leaves strict: CLightSceneNode 0x259335 (doLightRecalc, +0x174 light list), the visible sun glow 0x2521f1 (SMaterial owner, getTransformedBoundingBox 0x272b05), and the sky box render 0x2f9591 through a Vulkan consumer. After OG-390.",
-      "notes": ""
+      "notes": "Landed BATCH80: sun glow OnRegisterSceneNode 0x2521f1 / render 0x252759, sky box render 0x2f9591 through RetailSkyBox::render, doLightRecalc 0x259150 / light OnRegisterSceneNode 0x259335 / light pass 0x21978c with the +0x174 list; retail-session draw stop moves to city light 0 (entry 16 of 18). Review: exact walk stops (CGameFactory skin deformation gap documented), sun-glow test seam replaces const_cast, batch-branch rule documented."
     },
     {
       "id": "OG-392",
@@ -10070,8 +10070,26 @@
     },
     {
       "id": "OG-395",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Options volume screen: Menus::OptionVolumes::GotFocus 0x2e8cc1, Widgets::Volumes::Show 0x2f01c5 and UpdateLocalization 0x2ef415, plus a production owner for Preferences::SampleAndSave 0x3438e5 on MenuRuntime (RetailWorldPreferences exists but is not instantiated in production). After OG-392 (menu_runtime_fx).",
+      "notes": ""
+    },
+    {
+      "id": "OG-396",
+      "status": "IN_PROGRESS",
+      "description": "City light decode: keep the database SLight row's kind (+8) and the fields doLightRecalc 0x259150 needs (radius etc.) in the city decode (today CityScene::lightUids keeps only the UID), so the session's city lights (santa_monica.bdae: Direct01-light kind 3 directional, ambient-environment-light kind 0) register through the ported OnRegisterSceneNode 0x259335. Next retail-session draw stop after OG-391 (renderable entry 16). After OG-391 lands.",
+      "notes": ""
+    },
+    {
+      "id": "OG-397",
+      "status": "AVAILABLE",
+      "description": "drawAll render of actor entries: CColladaMeshSceneNode::render 0x2a2f5d (and skin/particle render 0x2b26c9 / 0x2ab179, drawAll actor-material sorts 0x29f205 / 0x29f149 / 0x29f005) with driver records consumed by Vulkan; plus the skin deformation pipeline gap for the test session's pthug skin node (entry 5). After OG-396. OG-391 review: production composes a deformation pipeline only for CCarFactory scenes (world_session.cpp ~104), never for CGameFactory skins (pthug-mesh-skin stops the test-rig walk at entry 5); also the CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 batch branch (option 0x80 set at load step 1) for the recorded sky/glow/bullet-trace draws needs a consumer.",
+      "notes": ""
+    },
+    {
+      "id": "OG-398",
+      "status": "AVAILABLE",
+      "description": "Reach the options screens from the game: Menus::MainMenu::Notify 0x2ea5be and Menus::Map::Notify 0x2e794e (callers of Options/OptionVolumes), an application-lifetime owner for ScriptManager +0x4e and CHudManager so a main-menu preferences save works, and retire vulkan.cpp's main-menu stand-in sound page. After OG-395.",
       "notes": ""
     }
   ],

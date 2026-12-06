@@ -13,6 +13,7 @@
 // drawnAttribute() after each drawAll instead of in sequence.
 #include "retail_scene_manager.h"
 
+#include "retail_billboard.h"
 #include "retail_material_renderer.h"
 #include "retail_virtual_timer.h"
 #include "retail_visibility.h"
@@ -68,6 +69,13 @@ struct CulledRow {
 const CulledRow culledRows[] = {
 #include "retail_scene_manager_culled_original.inc"
 };
+
+// OG-391: og391_scene_nodes.py (port/build/reviews/OG-391) runs the original irr::scene::CBillboardSceneNode ctor
+// 0x25250d, setSize 0x252291, OnRegisterSceneNode 0x2521f1, ISceneNode::getTransformedBoundingBox 0x272b05 and render
+// 0x252759, CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc 0x259150, the real collada::CLightSceneNode
+// vtable) and SDistanceNodeEntry::SDistanceNodeEntry 0x2173d1 under unicorn; the scene manager, driver and camera are
+// recording endpoints.
+#include "retail_scene_manager_og391_original.inc"
 
 void require(bool value, const std::string &message) {
     if (!value)
@@ -531,6 +539,128 @@ std::size_t culledReplay() {
     return count;
 }
 
+// ---------------------------------------------------------------- OG-391
+float fromBits(std::uint32_t v) {
+    float f;
+    std::memcpy(&f, &v, 4);
+    return f;
+}
+RetailSceneMatrix matrixOf(const std::uint32_t (&words)[16]) {
+    RetailSceneMatrix m{};
+    for (int i = 0; i < 16; ++i)
+        m[i] = fromBits(words[i]);
+    return m;
+}
+RetailBatchVector vectorOf(const std::uint32_t *words) {
+    return {fromBits(words[0]), fromBits(words[1]), fromBits(words[2])};
+}
+
+// The light as the manager's registered node: getAbsoluteTransformation words 12..14 and getBoundingBox 0x258c55 (&BBox).
+struct LightNode : RetailSceneRenderNode {
+    RetailLightSceneNodeState &light;
+    RetailSceneMatrix absolute;
+    LightNode(RetailLightSceneNodeState &l, const RetailSceneMatrix &m) : light(l), absolute(m) {}
+    std::int32_t automaticCulling() override { return light.automaticCulling; }
+    RetailBatchVector absoluteTranslation() override { return {absolute[12], absolute[13], absolute[14]}; }
+    RetailBatchBox boundingBox() override { return light.box; }
+    float cameraOffset() override { return 0; }
+    std::int32_t renderingLayer() override { return 0; }
+    void render(void *) override { throw std::logic_error("unexpected light render"); }
+    std::int32_t renderVertexCount(void *) override { throw std::logic_error("unexpected light vertex count"); }
+};
+
+std::size_t og391Replay() {
+    std::size_t count = 0;
+    // CBillboardSceneNode ctor 0x25250d: the ISceneNode words the scene manager reads.
+    require(og391GlowCtorWords[0] == 1 && og391GlowCtorWords[1] == 0 && og391GlowCtorWords[2] == 0,
+            "CBillboardSceneNode ctor: EAC_BOX, camera offset 0, layer 0");
+    require(og391GlowRegistration[1] == 1 &&
+                og391GlowRegistration[2] == static_cast<std::int32_t>(RetailIrrBillboard::renderPass),
+            "OnRegisterSceneNode 0x2521f1 registers (material, data 1, pass 3)");
+    RetailIrrBillboard glow({10.f, 10.f}, 0xffffffffu, 0xffffffffu);
+    glow.setSize({2048.f, 2048.f});
+    for (const auto &row : og391GlowBoxRows) {
+        const auto box = retailBillboardTransformedBox(matrixOf(row.matrix), glow.boundingBox());
+        for (int i = 0; i < 6; ++i)
+            require(bits(box[i / 3][i % 3]) == row.box[i],
+                    "getTransformedBoundingBox 0x272b05 row " + std::to_string(count) + " word " + std::to_string(i));
+        ++count;
+    }
+    for (const auto &row : og391GlowRenderRows) {
+        RetailIrrBillboard::RenderInput in;
+        in.position = vectorOf(row.position);
+        in.cameraPosition = vectorOf(row.eye);
+        in.cameraTarget = vectorOf(row.target);
+        in.cameraUp = {0.f, 0.f, 1.f};
+        in.draw = row.data != 0;
+        const auto result = glow.render(in);
+        require(result.ran && result.drawn == (row.data != 0), "render 0x252759 draws only with non-NULL data");
+        for (int v = 0; v < 4; ++v)
+            for (int c = 0; c < 3; ++c)
+                require(bits(glow.vertices()[v].position[c]) == row.vertices[v * 3 + c],
+                        "render 0x252759 row " + std::to_string(count) + " vertex " + std::to_string(v));
+        ++count;
+    }
+    // A render without a camera or driver returns before any call.
+    require(!glow.render({}, false).ran, "render 0x252759 without a camera or driver");
+    const RetailBatchVector camera{100.f, -250.f, 30.f};
+    for (const auto &row : og391LightRows) {
+        const float marker = fromBits(0x7fc00001u);
+        RetailLightSceneNodeState light;
+        light.visible = row.visible != 0;
+        light.automaticCulling = 5;
+        light.type = row.type;
+        light.radius = fromBits(row.radius);
+        light.position = {marker, marker, marker};
+        light.direction = {marker, marker, marker};
+        light.box.minimum = {marker, marker, marker};
+        light.box.maximum = {marker, marker, marker};
+        const auto absolute = matrixOf(row.matrix);
+        LightNode node(light, absolute);
+        RetailSceneManager manager;
+        manager.setCameraWorldPosition(camera);
+        const auto registered = retailLightOnRegisterSceneNode(light, absolute, row.identity != 0, manager, node);
+        const std::string at = "CLightSceneNode::OnRegisterSceneNode 0x259335 row " + std::to_string(count);
+        require(light.recalcTransform && *light.recalcTransform == absolute &&
+                    light.recalcIdentity == (row.identity != 0),
+                at + ": the +0x194 copy");
+        require(light.automaticCulling == row.culling, at + ": +0x120");
+        const float words[12] = {light.position[0],    light.position[1],    light.position[2],
+                                 light.direction[0],   light.direction[1],   light.direction[2],
+                                 light.box.minimum[0], light.box.minimum[1], light.box.minimum[2],
+                                 light.box.maximum[0], light.box.maximum[1], light.box.maximum[2]};
+        for (int i = 0; i < 12; ++i)
+            require(bits(words[i]) == row.words[i],
+                    at + " word " + std::to_string(i) + " " + hex(bits(words[i])) + " != " + hex(row.words[i]));
+        if (row.visible) {
+            require(registered == 1 && manager.lightList().size() == 1, at + ": ESNRP_LIGHT registration");
+            const auto &entry = manager.lightList().front();
+            const double expected =
+                retailDistanceNodeEntryDistance({absolute[12], absolute[13], absolute[14]}, camera, light.box);
+            require(entry.node == &node && entry.data == nullptr &&
+                        std::memcmp(&entry.distance, &expected, sizeof expected) == 0,
+                    at + ": SDistanceNodeEntry {node, NULL, distance}");
+            // drawAll never reads or clears +0x174: a second registration appends.
+            retailLightOnRegisterSceneNode(light, absolute, row.identity != 0, manager, node);
+            require(manager.lightList().size() == 2, at + ": the light list only grows");
+        } else {
+            require(registered == 0 && manager.lightList().empty(), at + ": a hidden light does not register");
+        }
+        ++count;
+    }
+    for (const auto &row : og391DistanceRows) {
+        RetailBatchBox box;
+        box.minimum = vectorOf(row.box);
+        box.maximum = vectorOf(row.box + 3);
+        const double d = retailDistanceNodeEntryDistance(vectorOf(row.translation), vectorOf(row.camera), box);
+        std::uint64_t dw;
+        std::memcpy(&dw, &d, 8);
+        require(dw == row.distance, "SDistanceNodeEntry 0x2173d1 row " + std::to_string(count));
+        ++count;
+    }
+    return count;
+}
+
 void contracts() {
     Scene sc("contracts");
     Camera cam(sc, "K", {0, 0, 0});
@@ -550,9 +680,11 @@ void contracts() {
                 "A camera without a native ViewArea is a strict stop");
     }
     auto *n = sc.node("light");
+    // OG-391: the light pass reads getBoundingBox (vt+0x30); a node without one is a strict stop.
     require(rejection([&] { sc.manager.registerNodeForRendering(*n, nullptr, nullptr, 1); })
-                    .find("pass 1 (0x21978c)") != std::string::npos,
-            "The light pass is a strict stop");
+                    .find("ISceneNode vt+0x30 getBoundingBox (SDistanceNodeEntry 0x2173d1)") != std::string::npos &&
+                sc.manager.lightList().empty(),
+            "The light pass without a native getBoundingBox is a strict stop");
     RetailSceneManager bare;
     RetailBatchMaterial material;
     require(rejection([&] { bare.registerNodeForRendering(*n, &material, nullptr, 3); }).find("pass 3 (0x2197e4)") !=
@@ -583,6 +715,7 @@ int main() {
         std::cout << matched << " original CSceneManager registration / drawAll rows matched\n";
         std::cout << updateReplay() << " original CCustomSceneManager::update / os::Timer rows matched\n";
         std::cout << culledReplay() << " original CSceneManager::isCulled rows matched\n";
+        std::cout << og391Replay() << " original sun glow / light / SDistanceNodeEntry rows matched\n";
         contracts();
         std::cout << "Scene manager contracts passed.\n";
         return 0;

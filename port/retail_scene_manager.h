@@ -8,7 +8,8 @@
 //   CSceneManager::registerNodeForRendering 0x2196fd: Stats 0x4b61bc [0]++ per accepted call, [0]++ and
 //     [1]++ per rejected call (return 0); a jump table on the pass (cmp #6, bhi: any other pass rejects):
 //       0 camera      (0x219750) rejected when the node is already listed; SUnsortedNodeEntry +0x160
-//       1 light       (0x21978c) SDistanceNodeEntry +0x174 (no ported node registers it; it throws here)
+//       1 light       (0x21978c) SDistanceNodeEntry 0x2173d1 +0x174, no isCulled (OG-391; drawAll never reads or
+//                     clears the list)
 //       2 sky box     (0x2197bc) SUnsortedNodeEntry +0x19c; no isCulled
 //       3 automatic   (0x2197d0) isCulled; a NULL material or a renderer that is not transparent:
 //                     SDefaultNodeEntry +0x1b0; else STransparentNodeEntry +0x1c4 (getMaterialRenderer
@@ -33,9 +34,11 @@
 // node's getRenderingLayer at registration.
 
 #include "retail_batch_grid.h"
+#include "retail_scene.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -68,6 +71,9 @@ class RetailSceneRenderNode {
     // OG-381: vt+0x34 getTransformedBoundingBox (isCulled's automatic culling 1, 2 and 8). A node that does not
     // override it has no native bounding box: the call throws.
     virtual RetailBatchBox transformedBoundingBox();
+    // OG-391: vt+0x30 getBoundingBox (untransformed), read by SDistanceNodeEntry 0x2173d1 (the light pass). A node that
+    // does not override it has no native box: the call throws.
+    virtual RetailBatchBox boundingBox();
 };
 
 // The scene manager's active camera (+0x22c, CSceneManager::setActiveCamera / getActiveCamera vt+0xac).
@@ -122,6 +128,20 @@ struct RetailSceneDefaultEntry {     // SDefaultNodeEntry {node, data, material}
     RetailBatchMaterial *material = nullptr;
     const RetailActorMaterial *actorMaterial = nullptr;
 };
+// OG-391: SDistanceNodeEntry {node +0, data +4, double distance +8} (16 bytes), the ESNRP_LIGHT list's entry.
+struct RetailSceneDistanceEntry {
+    RetailSceneRenderNode *node = nullptr;
+    void *data = nullptr;
+    double distance = 0;
+};
+// SDistanceNodeEntry::SDistanceNodeEntry(node, cameraPos, data) 0x2173d1: with t the node's absolute translation
+// (vt+0x38 words 12..14) and e = box.max - box.min of its getBoundingBox (vt+0x30, read after the translation),
+//   distance = (double)(((tx - cx)^2 + (ty - cy)^2) + (tz - cz)^2) + (double)((ex^2 + ey^2) + ez^2) * -0.5
+// (__aeabi_fsub / fmul / fadd in that order, __aeabi_f2d of each sum, __aeabi_dmul by -0.5 (literal 0xbfe00000),
+// __aeabi_dadd).
+double retailDistanceNodeEntryDistance(const RetailBatchVector &translation, const RetailBatchVector &cameraPosition,
+                                       const RetailBatchBox &box);
+
 struct RetailSceneTransparentEntry { // STransparentNodeEntry {node, data, distance, layer, material}
     RetailSceneRenderNode *node = nullptr;
     void *data = nullptr;
@@ -226,6 +246,10 @@ class RetailSceneManager {
     const std::vector<RetailSceneUnsortedEntry> &cameraList() const { return cameras; }     // +0x160
     const std::vector<RetailSceneUnsortedEntry> &skyBoxList() const { return skyBoxes; }    // +0x19c
     const std::vector<RetailSceneUnsortedEntry> &shadowList() const { return shadows; }     // +0x188
+    // OG-391: +0x174, the ESNRP_LIGHT list. CCustomSceneManager::drawAll 0x2d87a9 neither renders nor clears it (no
+    // reference to +0x174 in 0x2d87a9..0x2d8c40; the base CSceneManager::drawAll's light pass is not run), so every
+    // registered light stays, one entry per registration, for the manager's life, as in the original.
+    const std::vector<RetailSceneDistanceEntry> &lightList() const { return lights; }
     const std::vector<RetailSceneDefaultEntry> &solidList() const { return solids; }        // +0x1b0
     const std::vector<RetailSceneTransparentEntry> &transparentList() const { return transparents; } // +0x1c4
     bool solidSorted() const { return solidIsSorted; }             // +0x1bd
@@ -247,9 +271,47 @@ class RetailSceneManager {
     std::int32_t drawn = 0;
     std::uint32_t shadow = 0x96000000u;        // SColor(150, 0, 0, 0)
     std::vector<RetailSceneUnsortedEntry> cameras, skyBoxes, shadows;
+    std::vector<RetailSceneDistanceEntry> lights; // OG-391: +0x174
     std::vector<RetailSceneDefaultEntry> solids;
     std::vector<RetailSceneTransparentEntry> transparents;
     bool solidIsSorted = true, transparentIsSorted = true; // irr::core::array ctor: is_sorted = true
     std::uint32_t stats[2]{0, 0};
     float sceneTime = 0.0f;                    // +0x380
 };
+
+// ---------------------------------------------------------------- irr::scene::CLightSceneNode (OG-391)
+// The light node words OnRegisterSceneNode 0x259335 and doLightRecalc 0x259150 read and write. collada::
+// CLightSceneNode (vtable 0x49c0b0, address point +0x1c) keeps both: vt+0x10 0x259335, vt+0x1c render 0x2596e1,
+// vt+0x30 getBoundingBox 0x258c55 (&BBox), vt+0x38 getAbsoluteTransformation 0x272875, vt+0xb8 getAbsolutePosition
+// 0x273b3d. LightData.Type is irr::video::E_LIGHT_TYPE: 0 point, 1 spot, 2 directional.
+struct RetailLightSceneNodeState {
+    bool visible = true;                    // +0x12c (IsVisible)
+    std::int32_t automaticCulling = 1;      // +0x120 (the ISceneNode ctor's EAC_BOX)
+    std::int32_t type = 0;                  // +0x1f0 LightData.Type
+    float radius = 0;                       // +0x184 LightData.Radius
+    RetailBatchVector position{0, 0, 0};    // +0x1d8 LightData.Position
+    RetailBatchVector direction{0, 0, 0};   // +0x1e4 LightData.Direction
+    RetailBatchBox box;                     // +0x1f8 BBox (MinEdge; MaxEdge at +0x204)
+    // +0x194: doLightRecalc's memcpy(+0x194, &getAbsoluteTransformation(), 0x41): the 64 matrix bytes and the matrix's
+    // definitelyIdentity byte. Unset before the first doLightRecalc.
+    std::optional<RetailSceneMatrix> recalcTransform;
+    bool recalcIdentity = false;
+};
+// CLightSceneNode::doLightRecalc 0x259150 over the node's absolute transformation (+0x24; `identity` its
+// definitelyIdentity byte):
+//   +0x194 = the 0x41 bytes of the absolute transformation (0x259170);
+//   type 1 or 2 (0x25917e `subs #1; cmp #1; bls`): Direction = (0, 0, 1) (0x2591ce..0x2591ee), rotated by the absolute
+//     matrix (x' = (x*m0 + y*m4) + z*m8, y' = (x*m1 + y*m5) + z*m9, z' = (x*m2 + y*m6) + z*m10; fmul / fadd), then
+//     vector3d::normalize 0x20a2d1 (GOT +0x2278);
+//   type 0 or 1 (0x2592b0): r = (Radius * Radius) * 0.5; BBox.MaxEdge = (r, r, r), BBox.MinEdge = r with 0x80000000
+//     added (0x2592d8); setAutomaticCulling(EAC_BOX) (0x2592ee); Position = getAbsolutePosition() (vt+0xb8, 0x2592fc:
+//     the absolute translation);
+//   type 2 (0x25919e): BBox = 0 (MaxEdge, then MinEdge), setAutomaticCulling(EAC_OFF) (0x2591c8);
+//   any other type: the +0x194 copy only.
+void retailDoLightRecalc(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute, bool identity);
+// CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc (0x25933a); when +0x12c is set, the node's SceneManager
+// (+0x118) vt+0xbc registerNodeForRendering(this, NULL, NULL, ESNRP_LIGHT) (0x25935e); then ISceneNode::
+// OnRegisterSceneNode 0x272871 (`bx lr`). `node` is the light as the manager's registered node. Returns the
+// registration's result (0 when hidden: no call).
+std::uint32_t retailLightOnRegisterSceneNode(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute,
+                                             bool identity, RetailSceneManager &manager, RetailSceneRenderNode &node);

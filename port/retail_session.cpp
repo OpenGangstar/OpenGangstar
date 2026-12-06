@@ -197,6 +197,14 @@ void RetailSessionHost::createSunGlow(const char *texturePath) {
     o.boundary.attachSunGlow(*glow);
 }
 
+void RetailSessionHost::setSunGlowVisibleTestSeam(bool visible) {
+    // ISceneNode::setVisible 0x27305c (vt+0x50) on GS3DStuff::sunGlow's ISceneNode: +0x12c.
+    if (!glow)
+        throw std::logic_error("ISceneNode::setVisible 0x27305c on GS3DStuff::sunGlow before load step 8's "
+                               "createSunGlow.");
+    glow->visible = visible;
+}
+
 // ---------------------------------------------------------------- step 11: ScriptManager
 void RetailSessionHost::loadMissions(const char *path) {
     // ScriptManager::loadMissions 0x33e91d: only while +0x3c (the Mission) is NULL.

@@ -359,6 +359,8 @@ struct RetailWorldSessionBoundary::BatchGridSceneNode final : RetailSceneRenderN
 // OG-387: load step 7's CustomSkyBoxSceneNode (vtable 0x4aa988) as the scene manager's ESNRP_SKY_BOX node. Pass 2
 // (0x2197bc) calls neither isCulled nor the transparent entry's getters, and drawAll's sky pass only renders it.
 struct RetailWorldSessionBoundary::SkyBoxRenderNode final : RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    explicit SkyBoxRenderNode(RetailWorldSessionBoundary &boundary) : b(boundary) {}
     [[noreturn]] static void notCalled(const char *what) {
         throw std::logic_error(std::string(what) + " of the sky box: it registers only ESNRP_SKY_BOX "
                                                    "(CSceneManager::registerNodeForRendering 0x2197bc), which reads none.");
@@ -368,12 +370,166 @@ struct RetailWorldSessionBoundary::SkyBoxRenderNode final : RetailSceneRenderNod
     float cameraOffset() override { notCalled("getCameraOffset"); }
     std::int32_t renderingLayer() override { notCalled("getRenderingLayer"); }
     std::int32_t renderVertexCount(void *) override { notCalled("SDefaultNodeEntry::operator< 0x29f205"); }
-    [[noreturn]] void render(void *) override {
-        throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591 (CCustomSceneManager::drawAll 0x2d8b7e, the "
-                               "ESNRP_SKY_BOX pass): the sky box's draw has no native driver records (no Vulkan "
-                               "consumer, OG-286 / OG-290).");
+    // OG-391: CustomSkyBoxSceneNode::render 0x2f9591 (drawAll's ESNRP_SKY_BOX pass, 0x2d8b7e), through the one sky model
+    // (RetailSkyBox::render, OG-132; the switch-off CityRender's updateCitySky runs the same function):
+    //   SceneManager (+0x118) vt+0x1c getVideoDriver (the application's) and vt+0xac getActiveCamera; either NULL
+    //     returns (0x2f95be / 0x2f95c4);
+    //   world = getAbsoluteTransformation() with the camera's getAbsolutePosition (vt+0xb8) as translation;
+    //     setTransform(ETS_WORLD, world) (vt+0x3c, 0x2f9608);
+    //   the hidden sun: setPosition(normalize(anchor getPosition (vt+0xb0)) * 1000) (vt+0xb4), updateAbsolutePosition
+    //     (vt+0xd0) under the camera, render(NULL) (vt+0x1c: its vertices only);
+    //   setTransform(ETS_WORLD, world) (0x2f9680), setMaterial(+0x890) (vt+0x44, 0x2f968e), drawVertexPrimitiveList(
+    //     +0x208 vertices, +0x160 indices, 0, 46, 28, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT, NULL) (vt+0xa8, 0x2f96ba),
+    //     then the driver's flush (vt+0x1d8, 0x2f96c6: CCommonGLDriver::flush 0x2c5fa1, the dynamic batch's owner).
+    void render(void *) override {
+        if (!b.skyOwner || !b.sky)
+            throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591 before load step 7's sky box.");
+        auto *active = b.scene.activeCamera();
+        RetailSkyBox::RenderInput in;
+        in.cameraAndDriver = active != nullptr; // getVideoDriver is the application's (never NULL here)
+        if (in.cameraAndDriver) {
+            if (active != b.camera.get())
+                throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591 under an active camera other than the "
+                                       "CameraManager's (its getTarget / getUpVector have no native owner).");
+            if (!b.sky->absolute)
+                throw std::logic_error("CustomSkyBoxSceneNode::render 0x2f9591 (getAbsoluteTransformation): the sky "
+                                       "box's +0x24 before its first OnAnimate.");
+            in.absolute = *b.sky->absolute;
+            const auto camera = b.cameraAbsolutePosition("CustomSkyBoxSceneNode::render 0x2f95e4");
+            in.cameraPosition = {camera[0], camera[1], camera[2]};
+            const auto &node = b.o.camera.node;
+            in.cameraTarget = {node.target[0], node.target[1], node.target[2]}; // CCameraSceneNode::getTarget +0x150
+            in.cameraUp = {node.up[0], node.up[1], node.up[2]};                 // getUpVector
+            in.cameraAbsolute = *b.cameraStored;  // the sun's parent (the camera's +0x24)
+            in.anchorPosition = b.sunPosition(); // the step-4 sunNode's getPosition (vt+0xb0)
+        }
+        const auto result = b.skyOwner->render(in);
+        if (!result.ran)
+            return;
+        auto &driver = b.o.driver;
+        driver.transforms.setTransform(RetailVideoDriverTransforms::world, result.world); // 0x2f9608
+        driver.transforms.setTransform(RetailVideoDriverTransforms::world, result.world); // 0x2f9680
+        RetailVideoDriverVertexDraw draw;
+        draw.source = RetailVideoDriverVertexDraw::Source::skyBox;
+        draw.world = result.world;
+        draw.material = b.skyOwner->material();
+        draw.vertices.assign(b.skyOwner->vertices().begin(), b.skyOwner->vertices().end());
+        draw.indices.assign(b.skyOwner->indices().begin(), b.skyOwner->indices().end());
+        draw.primitiveCount = retailSkyBoxPrimitiveCount;
+        driver.vertexDraws.push_back(std::move(draw));
+        driver.dynamicBatch.flush(); // 0x2f96c6 vt+0x1d8
     }
 };
+
+// OG-391: load step 8's sun glow (irr::scene::CBillboardSceneNode, vtable 0x486fd0) as the scene manager's node: the
+// ISceneNode subobject at +4 that OnRegisterSceneNode 0x2521f1 registers (0x252218 `adds r5, r2, #4`). Its words:
+//   +0x120 getAutomaticCulling: the ISceneNode ctor's EAC_BOX (CBillboardSceneNode ctor 0x25250d -> ISceneNode ctor;
+//     neither addBillboardSceneNode 0x21895d nor GS3DStuff::load step 8 (0x2e006c..0x2e01a0) calls
+//     setAutomaticCulling 0x272a30; og391_scene_nodes.py reads 1 from the real ctor);
+//   vt+0x34 getTransformedBoundingBox: ISceneNode 0x272b05 (not overridden): while +0x128 has 0x200 (every
+//     updateAbsolutePosition recompute sets it) transformBoxEx(+0x24, getBoundingBox()) into the +0xd4 cache and 0x200
+//     cleared; the box (CBillboardSceneNode::getBoundingBox 0x251f41: setSize 0x252291's) never changes after step 8
+//     and the glow's +0x24 changes only at a recompute, so the cache is always that transform of the stored +0x24;
+//   vt+0x38 words 12..14, vt+0xe8 getCameraOffset (+0x140, the ctor's 0.0), vt+0xf0 getRenderingLayer (+0x144: step 8's
+//     setRenderingLayer(-1));
+//   vt+0x1c render: CBillboardSceneNode::render 0x252759 (through the thunk 0x252744);
+//   getRenderVertexCount: ISceneNode 0x2172fd (-1; not overridden).
+struct RetailWorldSessionBoundary::SunGlowRenderNode final : RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    explicit SunGlowRenderNode(RetailWorldSessionBoundary &boundary) : b(boundary) {}
+    const RetailSceneMatrix &absolute(const char *caller) const {
+        if (!b.glow.absolute)
+            throw std::logic_error(std::string(caller) + " on the sun glow before the camera's OnAnimate stored its "
+                                                         "+0x24 (AbsoluteTransformation).");
+        return *b.glow.absolute;
+    }
+    RetailSunGlow &glow(const char *caller) const {
+        if (!b.glowOwner)
+            throw std::logic_error(std::string(caller) + " on the sun glow before load step 8's createSunGlow.");
+        return *b.glowOwner;
+    }
+    std::int32_t automaticCulling() override { return 1; }
+    RetailBatchBox transformedBoundingBox() override {
+        const auto box = retailBillboardTransformedBox(absolute("ISceneNode::getTransformedBoundingBox 0x272b05"),
+                                                       glow("ISceneNode::getTransformedBoundingBox 0x272b05")
+                                                           .billboard.boundingBox());
+        RetailBatchBox out;
+        out.minimum = box[0];
+        out.maximum = box[1];
+        return out;
+    }
+    RetailBatchVector absoluteTranslation() override {
+        const auto &m = absolute("ISceneNode::getAbsoluteTransformation 0x272875");
+        return {m[12], m[13], m[14]};
+    }
+    float cameraOffset() override { return 0.f; }
+    std::int32_t renderingLayer() override { return glow("ISceneNode::getRenderingLayer 0x272ad5").renderingLayer; }
+    std::int32_t renderVertexCount(void *) override { return -1; }
+    // CBillboardSceneNode::render 0x252759: SceneManager vt+0x1c getVideoDriver (the application's), vt+0xac
+    // getActiveCamera; either NULL returns (0x25278e / 0x252796). The quad (RetailIrrBillboard::render, OG-139's oracle)
+    // from the node's getAbsolutePosition (vt+0xb8), the camera's getAbsolutePosition, getTarget and getUpVector and the
+    // node's relative rotation (the ISceneNode ctor's: nothing rotates the glow). With a non-NULL argument (0x252c92;
+    // drawAll passes the registration's data, 1): setTransform(ETS_WORLD, the GOT identity matrix) (vt+0x3c, 0x252ca4),
+    // setMaterial(+0x16c) (vt+0x44, 0x252cb2), drawVertexPrimitiveList(+0x1c8, +0x258, 0, 4, 2, EVT_STANDARD,
+    // EPT_TRIANGLES, EIT_16BIT, NULL) (vt+0xa8, 0x252ce0).
+    void render(void *data) override {
+        auto &node = glow("CBillboardSceneNode::render 0x252759");
+        auto *active = b.scene.activeCamera();
+        if (!active)
+            return;
+        if (active != b.camera.get())
+            throw std::logic_error("CBillboardSceneNode::render 0x252759 under an active camera other than the "
+                                   "CameraManager's (its getTarget / getUpVector have no native owner).");
+        const auto &m = absolute("CBillboardSceneNode::render 0x2527a2 (getAbsolutePosition)");
+        RetailIrrBillboard::RenderInput in;
+        in.position = {m[12], m[13], m[14]};
+        const auto camera = b.cameraAbsolutePosition("CBillboardSceneNode::render 0x252759");
+        in.cameraPosition = {camera[0], camera[1], camera[2]};
+        const auto &cameraNode = b.o.camera.node;
+        in.cameraTarget = {cameraNode.target[0], cameraNode.target[1], cameraNode.target[2]};
+        in.cameraUp = {cameraNode.up[0], cameraNode.up[1], cameraNode.up[2]};
+        in.draw = data != nullptr;
+        const auto result = node.billboard.render(in);
+        if (!result.drawn)
+            return;
+        auto &driver = b.o.driver;
+        driver.transforms.setTransform(RetailVideoDriverTransforms::world, retailSceneIdentity); // 0x252ca4
+        RetailVideoDriverVertexDraw draw;
+        draw.source = RetailVideoDriverVertexDraw::Source::sunGlow;
+        draw.world = retailSceneIdentity;
+        draw.material = node.billboard.material();
+        draw.vertices.assign(node.billboard.vertices().begin(), node.billboard.vertices().end());
+        draw.indices.assign(node.billboard.indices().begin(), node.billboard.indices().end());
+        draw.primitiveCount = 2;
+        driver.vertexDraws.push_back(std::move(draw));
+    }
+};
+
+namespace {
+// OG-391: the SMaterial words (RetailBatchMaterial, SMaterial::operator<'s image) of a node's SMaterial held as a
+// RetailBillboardMaterial: word0, the type, the four texture-layer words, flags +0x28, the colours and the hash dirty
+// mask; the other words keep the SMaterial ctor's values (RetailBatchMaterial's defaults: no texture matrices, +0x2c 3,
+// +0x40 1.0). The texture words are the driver's texture identities (RetailVideoDriverTextures), standing for the
+// original's ITexture pointers (allocation addresses), as OG-144's cityTransparentSortMaterial does.
+RetailBatchMaterial retailBillboardMaterialWords(const RetailBillboardMaterial &material) {
+    RetailBatchMaterial m;
+    m.word0 = material.state.vertexColorControl;
+    m.type = material.type;
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (material.textures[i] > 0xffffffffull)
+            throw std::logic_error("SMaterial texture layer " + std::to_string(i) +
+                                   ": a driver texture identity wider than the original's 32-bit ITexture pointer.");
+        m.texture[i] = static_cast<std::uint32_t>(material.textures[i]);
+    }
+    m.flags = material.state.flags;
+    m.ambient = material.state.ambient;
+    m.emissive = material.state.emissive;
+    m.specular = material.state.specular;
+    m.diffuse = material.state.diffuse;
+    m.dirty = material.state.dirtyFlags;
+    return m;
+}
+} // namespace
 
 // CCustomSceneManager::drawAll 0x2d87a9's calls outside the render lists, for the session's scene manager
 // (Application::_Draw 0x2d4fe1 calls drawAll when Application +0x68 is set; OG-377).
@@ -631,7 +787,8 @@ RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionB
     : o(owners), scene(owners.materialRenderers), bulletHost(std::make_unique<BulletHost>(*this)),
       bulletNode(std::make_unique<BulletSceneNode>(*this)), camera(std::make_unique<ActiveCamera>(*this)),
       drawAllHost(std::make_unique<SceneDrawAllHost>(*this)), cameraRender(std::make_unique<CameraRenderNode>(*this)),
-      gridRender(std::make_unique<BatchGridSceneNode>(*this)), skyRender(std::make_unique<SkyBoxRenderNode>()) {
+      gridRender(std::make_unique<BatchGridSceneNode>(*this)), skyRender(std::make_unique<SkyBoxRenderNode>(*this)),
+      glowRender(std::make_unique<SunGlowRenderNode>(*this)) {
     // OG-381: the scene manager's video driver (getVideoDriver vt+0x1c) is the application's; the owners lend its
     // material renderers (getMaterialRenderer vt+0x154) to the manager's pass-3 registrations.
     // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
@@ -846,6 +1003,63 @@ void RetailWorldSessionBoundary::skyBoxOnRegisterSceneNode(std::uint32_t identit
     registerNode(RenderNode::skyBox, identity, *skyRender, nullptr, nullptr, 2);
 }
 
+RetailSceneRenderNode &RetailWorldSessionBoundary::sunGlowRenderNode() { return *glowRender; }
+
+std::vector<RetailVideoDriverVertexDraw> RetailWorldSessionBoundary::takeVertexDraws() {
+    std::vector<RetailVideoDriverVertexDraw> out;
+    out.swap(o.driver.vertexDraws);
+    return out;
+}
+
+void RetailWorldSessionBoundary::sunGlowOnRegisterSceneNode(std::uint32_t identity, std::size_t i) {
+    // irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 (the renderable entry is s_sunGlow + 4, so its
+    // vt+0x10 is the thunk 0x2521dc, which calls 0x2521f1 on the node).
+    if (!glowOwner || !glow.glow)
+        throw std::logic_error("CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on a sun glow renderable entry "
+                               "before load step 8's createSunGlow.");
+    // 0x2521f2..0x2521fe: +0x130 (the +4 ISceneNode's +0x12c, IsVisible) clear: ISceneNode::OnRegisterSceneNode
+    // 0x272871 (`bx lr`) alone.
+    if (!glowOwner->visible)
+        return;
+    // 0x25220c..0x252228: SceneManager (+0x11c: the ISceneNode's +0x118) vt+0xbc registerNodeForRendering(this + 4,
+    // this + 0x16c (the ISceneNode-relative +0x168 SMaterial), 1, ESNRP_AUTOMATIC); then ISceneNode::OnRegisterSceneNode
+    // (0x252202). Pass 3 (0x2197d0): isCulled (EAC_BOX: the transformed box against the camera's ViewArea box), then
+    // getMaterialRenderer(type 13, EMT_TRANSPARENT_ADD_COLOR: transparent) gives an STransparentNodeEntry.
+    glowMaterial = retailBillboardMaterialWords(glowOwner->billboard.material());
+    try {
+        registerNode(RenderNode::sunGlow, identity, *glowRender, &*glowMaterial,
+                     reinterpret_cast<void *>(static_cast<std::uintptr_t>(1)), 3);
+    } catch (const std::exception &error) {
+        throw std::logic_error(std::string(error.what()) + " [CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the "
+                                                           "sun glow billboard, renderable entry " +
+                               std::to_string(i) + "]");
+    }
+}
+
+void RetailWorldSessionBoundary::cityLightOnRegisterSceneNode(std::size_t light, std::size_t i, std::size_t count) {
+    // collada::CLightSceneNode (vtable 0x49c0b0, address point +0x1c) vt+0x10: irr::scene::CLightSceneNode::
+    // OnRegisterSceneNode 0x259335 (retailLightOnRegisterSceneNode). Its first call, doLightRecalc 0x259150, copies the
+    // node's +0x24 (0x259170), then reads LightData.Type (+0x1f0) and, for a point or spot light, LightData.Radius
+    // (+0x184). The light's LightData is collada::CLightSceneNode::CLightSceneNode 0x2a00f1's: the SLight's kind (+8)
+    // selects the Type (0x2a01fc..0x2a020e, 0x2a0316: kind 1 -> 0 point, 2 -> 1 spot, 3 -> 2 directional, 0 -> 3; any
+    // other kind keeps the video::SLight ctor's), its colour bytes (+0xc..+0xf) are scaled by +0x10 / 255, and the spot
+    // parameters come from +0x14; setLightData 0x258e80 stores them and the ctor runs doLightRecalc. The city's 24-byte
+    // SLight rows are decoded for their UID only (CityScene::lightUids, city_assets.cpp), so the native light has no
+    // LightData.Type.
+    const std::string where = "load step 4's city light " + std::to_string(light) + " (renderable entry " +
+                              std::to_string(i) + " of " + std::to_string(count) + ")";
+    if (!city)
+        throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 on " + where +
+                               " without the session's city scene.");
+    if (!city->lightNode(light).absolute)
+        throw std::logic_error("irr::scene::CLightSceneNode::doLightRecalc 0x259150 (0x259170 getAbsoluteTransformation) "
+                               "on " + where + ": its +0x24 is not definitely known.");
+    throw std::logic_error("irr::scene::CLightSceneNode::doLightRecalc 0x259150 (CLightSceneNode::OnRegisterSceneNode "
+                           "0x259335) on " + where + ": LightData.Type (+0x1f0; Radius +0x184 too for a point or spot "
+                           "light) is collada::CLightSceneNode ctor 0x2a00f1's, from the database's SLight row (+8 kind), "
+                           "which the city decode keeps only as its UID (CityScene::lightUids).");
+}
+
 // OG-390: the session's scene manager as an actor node's SceneManager (+0x118).
 struct RetailWorldSessionBoundary::ActorRegistrationHost final : RetailActorRegistrationHost {
     RetailWorldSessionBoundary &b;
@@ -940,13 +1154,10 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
     // the last lightCount() entries are the step-4 lights (their identities are RetailVisibilityWorld::lights', not
     // graph indices).
     const std::size_t lights = city ? city->lightCount() : 0;
-    if (i + lights >= count)
-        throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 (collada::CLightSceneNode "
-                               "vtable 0x49c0b0 vt+0x10) on load step 4's city light " +
-                               std::to_string(i + lights - count) +
-                               " (renderable entry " + std::to_string(i) + "): doLightRecalc 0x259150 and its "
-                               "ESNRP_LIGHT registration (the +0x174 SDistanceNodeEntry 0x2173d1 list, which drawAll "
-                               "never clears) have no native light owner.");
+    if (i + lights >= count) {
+        cityLightOnRegisterSceneNode(i + lights - count, i, count);
+        return;
+    }
     const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;
     if (!nodes)
         throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: no K23 visibility host resolves "
@@ -987,17 +1198,8 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
         skyBoxOnRegisterSceneNode(id);
         return;
     case NodeClass::sunGlow:
-        // 0x2521f6..0x2521fe: +0x12c of the ISceneNode at +4 clear: ISceneNode::OnRegisterSceneNode 0x272871 alone.
-        if (!glow.glow)
-            throw std::logic_error("CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on a sun glow renderable entry "
-                                   "before load step 8's createSunGlow.");
-        if (!glow.glow->visible)
-            return;
-        throw std::logic_error("irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow "
-                               "billboard (renderable entry " + std::to_string(i) + "): its pass-3 registration "
-                               "(registerNodeForRendering(this, +0x168 SMaterial, 1, ESNRP_AUTOMATIC)) needs the glow's "
-                               "SMaterial as the scene manager's RetailBatchMaterial and its getTransformedBoundingBox "
-                               "0x272b05 for isCulled; neither is native.");
+        sunGlowOnRegisterSceneNode(id, i);
+        return;
     case NodeClass::trail: {
         // irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31: 0x259c3c..0x259c46 return while +0x12c is clear.
         const auto *trail = nodes->trailNode(id);
@@ -1137,6 +1339,7 @@ void RetailWorldSessionBoundary::attachSkyBox(RetailSkyBox &box) {
     // root addChild (vt+0x6c), setRotation(quaternion::set(-pi/2, 0, 0)), drop: the root keeps it.
     addRootChild(RetailSessionRootChild::skyBox, 0);
     sky = SkyBoxNode{&box, retailSkyBoxRelative()};
+    skyOwner = &box;
 }
 
 void RetailWorldSessionBoundary::addSunGlowBillboard() {
@@ -1146,10 +1349,11 @@ void RetailWorldSessionBoundary::addSunGlowBillboard() {
     glow.created = true; // parent NULL is the root
 }
 
-void RetailWorldSessionBoundary::attachSunGlow(const RetailSunGlow &value) {
+void RetailWorldSessionBoundary::attachSunGlow(RetailSunGlow &value) {
     if (!glow.created || glow.cameraChild)
         throw std::logic_error("Sun glow statements without step 8's addBillboardSceneNode.");
     glow.glow = &value;
+    glowOwner = &value;
     // The active camera's addChild (0x2e019e): child->remove() takes it out of the root's Children list; it is
     // the camera's child (RetailCameraManager's node holds no Children list: SunGlowNode::cameraChild).
     o.graph.removeRootChild(*sunGlowChild);

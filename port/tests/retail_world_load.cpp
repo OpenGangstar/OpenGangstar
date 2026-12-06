@@ -1651,7 +1651,7 @@ struct Boundary final : RetailSessionBoundary {
             c(name);
     }
     void addSunGlowBillboard() override { c("smgr.vt+0x58"); }
-    void attachSunGlow(const RetailSunGlow &glow) override {
+    void attachSunGlow(RetailSunGlow &glow) override {
         const auto &m = glow.billboard.material();
         c("_ZN3irr5scene10ISceneNode18setMaterialTextureEjPNS_5video8ITextureE");
         x("materialTexture 0 " + label(m.textures[0]));

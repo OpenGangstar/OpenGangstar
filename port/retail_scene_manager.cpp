@@ -5,6 +5,7 @@
 #include "retail_virtual_timer.h"
 #include "retail_visibility.h"
 
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -40,6 +41,67 @@ bool RetailSceneManager::isCulled(RetailSceneRenderNode &node) {
 RetailBatchBox RetailSceneRenderNode::transformedBoundingBox() {
     throw std::logic_error("ISceneNode vt+0x34 getTransformedBoundingBox (CSceneManager::isCulled 0x219d2d): this node "
                            "has no native bounding box.");
+}
+
+RetailBatchBox RetailSceneRenderNode::boundingBox() {
+    throw std::logic_error("ISceneNode vt+0x30 getBoundingBox (SDistanceNodeEntry 0x2173d1): this node has no native "
+                           "bounding box.");
+}
+
+double retailDistanceNodeEntryDistance(const RetailBatchVector &translation, const RetailBatchVector &cameraPosition,
+                                       const RetailBatchBox &box) {
+    // SDistanceNodeEntry::SDistanceNodeEntry 0x2173d1: 0x2173f6..0x21743c, then 0x217450..0x2174b2.
+    const float dx = translation[0] - cameraPosition[0];
+    const float dy = translation[1] - cameraPosition[1];
+    const float dz = translation[2] - cameraPosition[2];
+    const float squared = (dx * dx + dy * dy) + dz * dz;
+    const double distance = static_cast<double>(squared); // __aeabi_f2d, stored at +8
+    const float ex = box.maximum[0] - box.minimum[0];
+    const float ey = box.maximum[1] - box.minimum[1];
+    const float ez = box.maximum[2] - box.minimum[2];
+    const float extent = (ex * ex + ey * ey) + ez * ez;
+    return distance + static_cast<double>(extent) * -0.5; // __aeabi_dmul (0xbfe00000:00000000), __aeabi_dadd
+}
+
+void retailDoLightRecalc(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute, bool identity) {
+    // CLightSceneNode::doLightRecalc 0x259150.
+    light.recalcTransform = absolute; // 0x259170 memcpy(+0x194, getAbsoluteTransformation(), 0x41)
+    light.recalcIdentity = identity;
+    const std::int32_t type = light.type; // +0x1f0
+    if (static_cast<std::uint32_t>(type) - 1u <= 1u) { // 0x25917e: spot or directional
+        light.direction = {0.f, 0.f, 1.f};             // 0x2591ce..0x2591ee
+        const auto &m = absolute;                      // 0x2591f4 vt+0x38 again
+        const float x = light.direction[0], y = light.direction[1], z = light.direction[2];
+        light.direction = {(x * m[0] + y * m[4]) + z * m[8], (x * m[1] + y * m[5]) + z * m[9],
+                           (x * m[2] + y * m[6]) + z * m[10]};
+        light.direction = retailSceneNormalizeVector(light.direction); // 0x2592a4 GOT +0x2278: 0x20a2d1
+    }
+    if (static_cast<std::uint32_t>(light.type) <= 1u) { // 0x259186 / 0x2592aa: point or spot
+        const float r = (light.radius * light.radius) * 0.5f; // 0x2592b8, 0x2592be (0x3f000000)
+        light.box.maximum = {r, r, r};                        // +0x204, +0x208, +0x20c
+        std::uint32_t bits;
+        std::memcpy(&bits, &r, sizeof bits);
+        bits += 0x80000000u; // 0x2592d8 adds r0, r2 (r2 = 0x80000000)
+        float negated;
+        std::memcpy(&negated, &bits, sizeof negated);
+        light.box.minimum = {negated, negated, negated}; // +0x1f8, +0x1fc, +0x200
+        light.automaticCulling = 1;                       // 0x2592ee setAutomaticCulling(EAC_BOX)
+        light.position = {absolute[12], absolute[13], absolute[14]}; // 0x2592fc vt+0xb8 getAbsolutePosition
+    }
+    if (light.type == 2) { // 0x25918c cmp #2
+        light.box.maximum = {0.f, 0.f, 0.f}; // 0x25919e: +0x204, +0x208, +0x20c, then +0x1f8, +0x1fc, +0x200
+        light.box.minimum = {0.f, 0.f, 0.f};
+        light.automaticCulling = 0; // 0x2591c8 setAutomaticCulling(EAC_OFF)
+    }
+}
+
+std::uint32_t retailLightOnRegisterSceneNode(RetailLightSceneNodeState &light, const RetailSceneMatrix &absolute,
+                                             bool identity, RetailSceneManager &manager, RetailSceneRenderNode &node) {
+    // CLightSceneNode::OnRegisterSceneNode 0x259335.
+    retailDoLightRecalc(light, absolute, identity); // 0x25933a
+    if (!light.visible)                              // 0x259342 ldr [r5, #0x12c]
+        return 0;                                    // ISceneNode::OnRegisterSceneNode 0x272871: `bx lr`
+    return manager.registerNodeForRendering(node, nullptr, nullptr, 1); // 0x25935e vt+0xbc(this, 0, 0, 1)
 }
 
 const RetailVisibilityFrustum &RetailSceneActiveCamera::viewFrustum() {
@@ -96,10 +158,15 @@ std::uint32_t RetailSceneManager::registerEntry(RetailSceneRenderNode &node, Ret
                 return reject();
         cameras.push_back({&node, data});
         return accept();
-    case 1: // 0x21978c ESNRP_LIGHT
-        throw std::logic_error("CSceneManager::registerNodeForRendering 0x2196fd pass 1 (0x21978c): the light list "
-                               "+0x174 (SDistanceNodeEntry 0x2173d1) is not ported; no ported node registers a light "
-                               "and CCustomSceneManager::drawAll 0x2d87a9 never renders that list.");
+    case 1: { // 0x21978c ESNRP_LIGHT: no isCulled; SDistanceNodeEntry(node, +0x230, data) 0x2173d1, push_back +0x174
+        RetailSceneDistanceEntry entry;
+        entry.node = &node;
+        entry.data = data;
+        const auto translation = node.absoluteTranslation(); // vt+0x38 first
+        entry.distance = retailDistanceNodeEntryDistance(translation, cameraPosition, node.boundingBox()); // vt+0x30
+        lights.push_back(entry);
+        return accept(); // 0x2197ae
+    }
     case 2: // 0x2197bc ESNRP_SKY_BOX: no isCulled
         skyBoxes.push_back({&node, data});
         return accept();

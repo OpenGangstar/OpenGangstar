@@ -207,6 +207,24 @@ struct RetailVideoDriverBatchDraw {
     bool rebuilt = false;
 };
 
+// OG-391: one render's S3DVertex submission on the application's driver, recorded as the call's arguments: the world
+// transform the render set before it (setTransform(ETS_WORLD, ...)), setMaterial (vt+0x44) with the node's SMaterial and
+// drawVertexPrimitiveList (vt+0xa8, CCommonGLDriver 0x2c90f5) with EVT_STANDARD (0), EPT_TRIANGLES (6) and 16-bit
+// indices (0), vertexStart 0. The driver's own branch (the 0x2c9144 CBatchBuffer append while option 0x80 is set, or
+// the GL draw) is not run: these are driver records, like the batch grid's and the bullet traces'.
+struct RetailVideoDriverVertexDraw {
+    enum class Source : std::uint8_t {
+        sunGlow, // CBillboardSceneNode::render 0x252759 (0x252ce0: 4 vertices, 2 primitives)
+        skyBox,  // CustomSkyBoxSceneNode::render 0x2f9591 (0x2f96ba: 46 vertices, 28 primitives)
+    };
+    Source source = Source::sunGlow;
+    RetailSceneMatrix world = retailSceneIdentity;
+    RetailBillboardMaterial material;
+    std::vector<RetailBillboardVertex> vertices;
+    std::vector<std::uint16_t> indices;
+    std::uint32_t primitiveCount = 0;
+};
+
 // The application's video-driver state the session boundary uses (RetailVideoDriverOptions, the
 // option word, is K01's and separate).
 struct RetailVideoDriverState {
@@ -219,6 +237,9 @@ struct RetailVideoDriverState {
     RetailVideoDriverDynamicBatch dynamicBatch; // OG-381
     // OG-381: the batch grid's draws since the last take (no Vulkan consumer yet: OG-286 / OG-290).
     std::vector<RetailVideoDriverBatchDraw> batchDraws;
+    // OG-391: the sun glow's and the sky box's draws since the last take (no Vulkan consumer on the switch-on path yet:
+    // OG-286 / OG-290; the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).
+    std::vector<RetailVideoDriverVertexDraw> vertexDraws;
 };
 
 // ---------------------------------------------------------------- scene nodes the boundary owns
@@ -331,7 +352,7 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     RetailBillboardPoint sunPosition() override;
     void attachSkyBox(RetailSkyBox &) override;
     void addSunGlowBillboard() override;
-    void attachSunGlow(const RetailSunGlow &) override;
+    void attachSunGlow(RetailSunGlow &) override;
     // ---- step 11
     RetailScriptGameWorld &scriptGameWorld() override { return o.scriptGameWorld; }
     RetailMissionHost &missionHost() override { return o.missionHost; }
@@ -462,7 +483,9 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // unset for NULL) and the result (1 listed, 0 rejected).
     // OG-390: an actor node's registrations (RenderNode::actor) name the registering actor node and its CMaterial's
     // SMaterial (CMaterial::get 0x2a2625: the node's material) instead of a copied SMaterial image.
-    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox, actor };
+    // OG-391: the visible sun glow's (RenderNode::sunGlow: its SMaterial image) and the city lights'
+    // (RenderNode::cityLight: NULL material, pass 1).
+    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox, actor, sunGlow, cityLight };
     struct Registration {
         RenderNode node = RenderNode::batchGrid;
         std::uint32_t identity = 0;
@@ -477,6 +500,15 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     const std::vector<Registration> &registrations() const { return registered; }
     // OG-387: the step-7 CustomSkyBoxSceneNode as the scene manager's ESNRP_SKY_BOX node (render 0x2f9591).
     RetailSceneRenderNode &skyBoxRenderNode();
+    // OG-391: load step 8's sun glow (irr::scene::CBillboardSceneNode, the camera's child) as the scene manager's node:
+    // its ISceneNode subobject (this + 4), which OnRegisterSceneNode 0x2521f1 registers (pass 3) and drawAll renders
+    // (CBillboardSceneNode::render 0x252759).
+    RetailSceneRenderNode &sunGlowRenderNode();
+    // OG-391: the SMaterial image the glow's registration passes (the node's +0x168 SMaterial, ISceneNode-relative;
+    // rebuilt from the glow's RetailBillboardMaterial at each registration). Unset before the first one.
+    const std::optional<RetailBatchMaterial> &sunGlowMaterial() const { return glowMaterial; }
+    // OG-391: the S3DVertex draws (sun glow, sky box) recorded since the last take (driver().vertexDraws).
+    std::vector<RetailVideoDriverVertexDraw> takeVertexDraws();
     // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
     // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL
     // when it has none.
@@ -607,4 +639,16 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // pruneActorRenders (OG-390 review) drops the unlisted ones before each registerSceneNodes walk.
     void pruneActorRenders();
     std::map<const RetailActorSceneNode *, std::unique_ptr<RetailSceneRenderNode>> actorRenders;
+    // ---- OG-391
+    struct SunGlowRenderNode;
+    // The session's sky box and sun glow as the renders write them (attachSkyBox / attachSunGlow; the views above are
+    // the same objects).
+    RetailSkyBox *skyOwner = nullptr;
+    RetailSunGlow *glowOwner = nullptr;
+    std::unique_ptr<SunGlowRenderNode> glowRender;
+    std::optional<RetailBatchMaterial> glowMaterial; // the registration's SMaterial image (sunGlowMaterial)
+    // CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow, renderable entry `i` (`identity`).
+    void sunGlowOnRegisterSceneNode(std::uint32_t identity, std::size_t i);
+    // CLightSceneNode::OnRegisterSceneNode 0x259335 on load step 4's city light `light` (renderable entry `i` of `count`).
+    void cityLightOnRegisterSceneNode(std::size_t light, std::size_t i, std::size_t count);
 };

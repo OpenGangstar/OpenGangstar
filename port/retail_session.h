@@ -112,8 +112,9 @@ class RetailSessionBoundary {
     virtual void addSunGlowBillboard() = 0;
     // The glow node's material calls, setSize, the sun node's getPosition / normalize,
     // setPosition, setRenderingLayer, setVisible and the active camera's addChild, with the
-    // values retailCreateSunGlow computed.
-    virtual void attachSunGlow(const RetailSunGlow &) = 0;
+    // values retailCreateSunGlow computed. OG-391: the node is the session's glow (its render 0x252759 writes the
+    // billboard's vertices), so the boundary keeps it mutable.
+    virtual void attachSunGlow(RetailSunGlow &) = 0;
     // ---- step 11
     // OG-171: ScriptManager::loadGame 0x33ef25 / resetGame 0x33ed95 run in the session
     // (retailScriptManagerLoadGame over its ScriptManager, Mission and WantedLevelManager). Their
@@ -333,6 +334,13 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     const RetailSkyTextureState &skyTextureState() const { return skyTexture; }
     std::uint64_t skyBoxTexture() const { return skyBoxTextureValue; } // GS3DStuff::skyBoxTexture
     const std::optional<RetailSunGlow> &sunGlow() const { return glow; }
+    // OG-391 review: TEST SEAM, not an original call site. ISceneNode::setVisible 0x27305c (vt+0x50) on
+    // GS3DStuff::sunGlow (0x4b6990). The original never hides the glow in a session: the symbol's only GOT slot
+    // (0x4b29c0, offset 0x2978) is read from the literal pools at 0x2dde08 (GS3DStuff::updateVisibility, which pushes
+    // sunGlow + 4) and 0x2e0200 (GS3DStuff::load step 8, whose only setVisible is (true), 0x2e0186), and GS3DStuff has
+    // no sunGlow getter. Tests use this to reach CBillboardSceneNode::OnRegisterSceneNode 0x2521f1's hidden branch
+    // (0x2521fe) on the session's own glow. Throws before step 8.
+    void setSunGlowVisibleTestSeam(bool visible);
     bool scriptDebug() const { return debugOn; }
     RetailPlayerObject *scriptPlayer() const { return scriptPlayerTest; } // ScriptManager::s_playerTest
     const std::optional<RetailRace> &race() const { return raceObject; }

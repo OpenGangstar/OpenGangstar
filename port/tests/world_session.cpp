@@ -95,6 +95,18 @@ template <class F> std::string rejection(F f) {
     }
     return {};
 }
+// OG-391 review: the first post-switch registration walk of these sessions. The rig's camera stores +0x24 at
+// (0, 450, 150) (the smoke's is at the player, (-50752.6, -32711.9, 1002.01)), so entries 0..2 (collectible_glow-mesh,
+// armor_vest-mesh, the sun glow), 3 (sky box) and 4 register and entry 5, the CGameFactory pthug skin node, is not
+// culled: its CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering, and
+// no CGameFactory scene has a RetailActorDeformationPipeline in production (world_session.cpp composes CCarFactory
+// scenes only). The smoke's camera culls those three actor nodes and reaches the first light (entry 16).
+constexpr std::size_t retailWalkStopEntry = 5;
+const std::string retailWalkStop =
+    "irr::collada::CSkinnedMeshSceneNode's mesh onPrepareBufferForRendering (vt+0x2c, CColladaMeshSceneNode::"
+    "OnRegisterSceneNode 0x2a2ad6) on actor skin node 'pthug-mesh-skin': its scene has no active "
+    "RetailActorDeformationPipeline. [OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode "
+    "0x2d7a8a) of actor scene node 'daes' pthug-mesh-skin, renderable entry 5 of 18]";
 
 // ------------------------------------------------------------------ no assets
 struct EmptyFiles final : FileSystemBase {
@@ -1542,30 +1554,32 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     const auto firstDraw =
         rejection([&] { session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost()); });
     // OG-390 review: the walk is over the load loop's last pass's list (the K23 dynamicScene check runs after these
-    // rows): it stops at its first visible sun glow entry (CBillboardSceneNode 0x2521f1) or, before one, the first of
-    // the trailing step-4 lights (0x259335), naming that entry.
+    // rows). OG-391: the visible sun glow entry registers (CBillboardSceneNode::OnRegisterSceneNode 0x2521f1: pass 3,
+    // data 1, its type-13 SMaterial); OG-391 review: the walk then stops at renderable entry 5, the pthug skin node
+    // (retailWalkStop), ahead of the lights.
     {
         const auto *pass = session.visibilityPass();
         const auto *scene = session.cityScene();
         require(pass && scene && !pass->frame().renderables.empty(), "OG-387: the load loop's passes filled +0x3ac");
         const auto &list = pass->frame().renderables;
         const auto &host = session.visibilityHost();
-        std::size_t stop = list.size();
-        bool glow = false;
-        for (std::size_t i = 0; i < list.size() && stop == list.size(); ++i)
-            if (i + scene->lightCount() >= list.size())
-                stop = i;
-            else if (list[i] && host.nodeClass(*list[i]) == RetailWorldVisibilityHost::NodeClass::sunGlow &&
-                     session.boundary().sunGlowNode().glow->visible)
-                stop = i, glow = true;
-        std::cout << "OG-390 row 16 drawAll: stop at renderable entry " << stop << " of " << list.size() << ": "
-                  << firstDraw.substr(0, firstDraw.find(':')) << '\n';
-        require(stop < list.size() &&
-                    firstDraw.find(glow ? "CBillboardSceneNode::OnRegisterSceneNode 0x2521f1"
-                                        : "CLightSceneNode::OnRegisterSceneNode 0x259335") != std::string::npos &&
-                    firstDraw.find("(renderable entry " + std::to_string(stop) + ")") != std::string::npos,
-                "OG-381 / OG-387 / OG-390: the session's drawAll registers the batch grid and the renderable list's "
-                "actor entries, then stops at renderable entry " + std::to_string(stop) + ": " + firstDraw);
+        std::size_t glows = 0;
+        for (std::size_t i = 0; i < std::min(retailWalkStopEntry, list.size()); ++i)
+            glows += list[i] && host.nodeClass(*list[i]) == RetailWorldVisibilityHost::NodeClass::sunGlow;
+        std::size_t glowRegistrations = 0;
+        for (const auto &r : session.boundary().registrations())
+            if (r.node == RetailWorldSessionBoundary::RenderNode::sunGlow)
+                glowRegistrations += r.pass == 3 && r.data == 1 && r.material && r.material->type == 13;
+        std::cout << "OG-390 row 16 drawAll: stop at renderable entry " << retailWalkStopEntry << " of " << list.size()
+                  << " (" << glowRegistrations << " sun glow registration(s)): " << firstDraw.substr(0, firstDraw.find(':'))
+                  << '\n';
+        require(list.size() == 18 && scene->lightCount() == 2 && list[retailWalkStopEntry] &&
+                    host.nodeClass(*list[retailWalkStopEntry]) == RetailWorldVisibilityHost::NodeClass::actor &&
+                    session.boundary().sunGlowNode().glow->visible && glows == 1 && glowRegistrations == 1 &&
+                    firstDraw == retailWalkStop,
+                "OG-381 / OG-387 / OG-390 / OG-391: the session's drawAll registers the batch grid, the renderable "
+                "list's actor entries and the visible sun glow once, then stops at the pthug skin node (renderable "
+                "entry 5 of 18): " + firstDraw);
     }
     {
         // OG-381: the grid registered against this draw's ViewArea: the opaque group as one solid (NULL, NULL) entry
@@ -2080,13 +2094,11 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
             if (app->drawAll) {
                 const auto drawStop =
                     rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
-                // OG-390: the actor entries register through their own vt+0x10; the walk stops at the visible sun
-                // glow (0x2521f1) or the step-4 lights (0x259335).
-                require(switchedAt >= 0 ? (drawStop.find("0x2521f1") != std::string::npos ||
-                                           drawStop.find("0x259335") != std::string::npos)
-                                        : drawStop.empty(),
-                        "OG-372 / OG-387 / OG-390: the loaded-teardown session's load drawAll completes (after the "
-                        "switch, it passes the actor entries and stops at the sun glow or a light): " + drawStop);
+                // OG-390: the actor entries register through their own vt+0x10; OG-391: so does the visible sun
+                // glow; OG-391 review: the walk stops at the pthug skin node, renderable entry 5 (retailWalkStop).
+                require(switchedAt >= 0 ? drawStop == retailWalkStop : drawStop.empty(),
+                        "OG-372 / OG-387 / OG-390 / OG-391: the loaded-teardown session's load drawAll completes "
+                        "(after the switch, it passes the sun glow and stops at the pthug skin node): " + drawStop);
                 (void)session->boundary().takeBatchDraws();
             }
         }
@@ -2414,18 +2426,14 @@ void retail(const std::filesystem::path &directory) {
             rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
         const auto &registered = session->boundary().registrations();
         std::cout << "OG-387 drawAll over it: " << registered.size() << " registrations, stop: " << walkStop << '\n';
-        // OG-390: the walk stops at the first visible sun glow (CBillboardSceneNode 0x2521f1) or, past it, the first
-        // trailing light (CLightSceneNode 0x259335). Before it: the grid's registrations, then each actor entry's
-        // own (CColladaMeshSceneNode 0x2a2a09: data i + 1 in pass +0x174[i] ? 6 : 4 with the node's material i;
-        // CParticleSystemSceneNode 0x2a6261: data 0, pass 6, material 0), in list order.
-        std::size_t expectedStop = list.size();
-        for (std::size_t i = 0; i < list.size() && expectedStop == list.size(); ++i) {
-            if (i + scene->lightCount() >= list.size())
-                expectedStop = i;
-            else if (list[i] && host.nodeClass(*list[i]) == RetailWorldVisibilityHost::NodeClass::sunGlow &&
-                     session->boundary().sunGlowNode().glow->visible)
-                expectedStop = i;
-        }
+        // OG-390 / OG-391 review: the walk stops at renderable entry 5, the pthug skin node (retailWalkStop). Before
+        // it: the grid's registrations, then each actor entry's own (CColladaMeshSceneNode 0x2a2a09: data i + 1 in pass
+        // +0x174[i] ? 6 : 4 with the node's material i; CParticleSystemSceneNode 0x2a6261: data 0, pass 6, material 0)
+        // and the visible sun glow's (CBillboardSceneNode 0x2521f1: pass 3, data 1), in list order.
+        const std::size_t expectedStop = retailWalkStopEntry;
+        std::size_t expectedGlows = 0, glowRegistrations = 0;
+        for (std::size_t i = 0; i < std::min(expectedStop, list.size()); ++i)
+            expectedGlows += list[i] && host.nodeClass(*list[i]) == RetailWorldVisibilityHost::NodeClass::sunGlow;
         std::map<std::uint32_t, std::size_t> position;
         for (std::size_t i = 0; i < expectedStop; ++i)
             position.emplace(*list[i], i);
@@ -2435,6 +2443,14 @@ void retail(const std::filesystem::path &directory) {
         for (const auto &r : registered) {
             if (r.node == RetailWorldSessionBoundary::RenderNode::batchGrid) {
                 gridFirst = gridFirst && !seenActor;
+                continue;
+            }
+            if (r.node == RetailWorldSessionBoundary::RenderNode::sunGlow) {
+                bool listed = !r.accepted;
+                for (const auto &entry : manager.transparentList())
+                    listed = listed || (entry.node == &session->boundary().sunGlowRenderNode() && entry.material &&
+                                        entry.material->type == 13);
+                glowRegistrations += r.pass == 3 && r.data == 1 && listed;
                 continue;
             }
             if (r.node != RetailWorldSessionBoundary::RenderNode::actor)
@@ -2459,13 +2475,15 @@ void retail(const std::filesystem::path &directory) {
             actorsMatch = actorsMatch && (particle ? r.data == 0 : r.data >= 1) && r.pass == expectedPass &&
                           r.actorMaterial == actor->materialOwner(material).get() && renderNode && listed;
         }
-        std::cout << "OG-390: " << actorRegistrations << " actor registrations before renderable entry " << expectedStop
-                  << '\n';
-        require(expectedStop < list.size() && actorRegistrations > 0 && gridFirst && actorsOrdered && actorsMatch &&
-                    walkStop.find("renderable entry " + std::to_string(expectedStop)) != std::string::npos &&
-                    (walkStop.find("0x2521f1") != std::string::npos || walkStop.find("0x259335") != std::string::npos),
-                "OG-390: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 registers the grid, then each actor entry "
-                "through its own vt+0x10 in list order and pass, and stops at the sun glow or a light: " + walkStop);
+        std::cout << "OG-390: " << actorRegistrations << " actor registrations, " << glowRegistrations
+                  << " sun glow registration(s) before renderable entry " << expectedStop << '\n';
+        require(list.size() == 18 && host.nodeClass(*list[expectedStop]) == RetailWorldVisibilityHost::NodeClass::actor &&
+                    actorRegistrations > 0 && gridFirst && actorsOrdered && actorsMatch &&
+                    session->boundary().sunGlowNode().glow->visible && expectedGlows == 1 && glowRegistrations == 1 &&
+                    walkStop == retailWalkStop,
+                "OG-390 / OG-391: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 registers the grid, then each "
+                "actor entry and the visible sun glow through their own vt+0x10 in list order and pass, and stops at "
+                "the pthug skin node (renderable entry 5 of 18): " + walkStop);
         // OG-390 (OG-387 review coverage): lent lists. A city root (CRootSceneNode 0x29c495, +0x1d8 == 1) returns
         // without a registration; the trailing lightCount() entries are the step-4 lights whatever their identity
         // (0x259335 stops at the first of them).
@@ -2480,10 +2498,34 @@ void retail(const std::filesystem::path &directory) {
             std::vector<RetailVisibilityEntry> lent(3 + scene->lightCount(), *cityRoot);
             const auto lentStop = rejection([&] { session->boundary().registerRenderables(lent); });
             require(lentStop.find("CLightSceneNode::OnRegisterSceneNode 0x259335") != std::string::npos &&
-                        lentStop.find("city light 0 (renderable entry 3)") != std::string::npos &&
+                        lentStop.find("city light 0 (renderable entry 3 of ") != std::string::npos &&
                         manager.registrationCalls() == callsBefore,
                     "OG-390: the city root entries ahead of the lights return; the light-index check stops at the "
                     "first trailing entry: " + lentStop);
+            // OG-391: the sun glow entry. CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 tests +0x130 (IsVisible)
+            // first: hidden, it returns (0x2521fe) without a registration; visible, it registers once (pass 3). The
+            // original never hides the session's glow (load step 8's setVisible(true) is the only call), so the test
+            // hides it through its owner's documented test seam (RetailSessionHost::setSunGlowVisibleTestSeam).
+            std::optional<RetailVisibilityEntry> glowEntry;
+            for (const auto &entry : list)
+                if (!glowEntry && entry && host.nodeClass(*entry) == RetailWorldVisibilityHost::NodeClass::sunGlow)
+                    glowEntry = entry;
+            require(glowEntry && session->boundary().sunGlowNode().glow &&
+                        session->boundary().sunGlowNode().glow == &*session->host().sunGlow(),
+                    "OG-391: the walked list names the sun glow, the session host's");
+            std::vector<RetailVisibilityEntry> glowLent(1 + scene->lightCount(), *cityRoot);
+            glowLent[0] = *glowEntry;
+            const std::string lightStop = "city light 0 (renderable entry 1 of " + std::to_string(glowLent.size()) + ")";
+            session->host().setSunGlowVisibleTestSeam(false);
+            const auto hiddenCalls = manager.registrationCalls();
+            const auto hiddenStop = rejection([&] { session->boundary().registerRenderables(glowLent); });
+            session->host().setSunGlowVisibleTestSeam(true);
+            const auto visibleCalls = manager.registrationCalls();
+            const auto visibleStop = rejection([&] { session->boundary().registerRenderables(glowLent); });
+            require(hiddenStop.find(lightStop) != std::string::npos && hiddenCalls == visibleCalls &&
+                        visibleStop.find(lightStop) != std::string::npos &&
+                        manager.registrationCalls() == visibleCalls + 1,
+                    "OG-391: a hidden sun glow registers nothing; a visible one registers once: " + hiddenStop);
         }
         // The stopped drawAll leaves this draw's registrations listed (the clears follow the passes); the next
         // complete drawAll renders and clears them.

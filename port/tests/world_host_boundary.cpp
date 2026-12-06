@@ -463,7 +463,8 @@ void synthetic() {
     {
         // OG-387 (review): CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 (vtable 0x4aa988 vt+0x10) on its own
         // boundary (its entry stays listed: no drawAll follows here): registerNodeForRendering(this, NULL, NULL,
-        // ESNRP_SKY_BOX) (0x2f84ba), pass 2's +0x19c push (0x2197bc, no isCulled); render 0x2f9591 is the stop.
+        // ESNRP_SKY_BOX) (0x2f84ba), pass 2's +0x19c push (0x2197bc, no isCulled). OG-391: render 0x2f9591 reads the
+        // node's +0x24 (getAbsoluteTransformation), which no root walk stored yet: a strict stop before any driver call.
         MemoryFiles skyFiles;
         Owners sw(skyFiles);
         RetailWorldSessionBoundary sb(sw.owners());
@@ -481,12 +482,15 @@ void synthetic() {
                     !manager.skyBoxList()[0].data && manager.solidList().empty() && manager.transparentList().empty() &&
                     manager.cameraList().empty(),
                 "OG-387: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 registers (this, NULL, NULL, 2)");
-        require(rejection([&] { sb.skyBoxRenderNode().render(nullptr); }).find("CustomSkyBoxSceneNode::render 0x2f9591") !=
-                    std::string::npos,
-                "OG-387: the sky box's render 0x2f9591 is the stop");
+        const auto flushes = sw.driver.dynamicBatch.flushes;
+        require(rejection([&] { sb.skyBoxRenderNode().render(nullptr); })
+                        .find("CustomSkyBoxSceneNode::render 0x2f9591 (getAbsoluteTransformation)") != std::string::npos &&
+                    sb.takeVertexDraws().empty() && sw.driver.transforms.calls.empty() &&
+                    sw.driver.dynamicBatch.flushes == flushes,
+                "OG-391: CustomSkyBoxSceneNode::render 0x2f9591 before the sky box's first OnAnimate is a strict stop");
     }
     // Step 8.
-    const auto glow = retailCreateSunGlow(3, b.sunPosition());
+    auto glow = retailCreateSunGlow(3, b.sunPosition());
     require(!rejection([&] { b.attachSunGlow(glow); }).empty(), "Sun glow statements need addBillboardSceneNode");
     b.addSunGlowBillboard();
     require(b.rootChildren().size() == 2 && b.rootChildren()[1].first == RetailSessionRootChild::sunGlowBillboard,
@@ -638,6 +642,69 @@ void synthetic() {
                 *w.driver.transforms.matrices[2] == drawn.projection && *w.driver.transforms.matrices[0] == drawn.view,
             "OG-377: drawAll's driver rows: three setDepthRange calls ending at (0, 0.8), setOption(0x40, false), the "
             "camera's PROJECTION and VIEW transforms");
+    {
+        // OG-391: CustomSkyBoxSceneNode::render 0x2f9591 under the CameraManager camera (stored +0x24 at (4, 5, 6)):
+        // setTransform(ETS_WORLD, world) twice, setMaterial(+0x890), drawVertexPrimitiveList(46 vertices, 28
+        // triangles), then the driver's flush (vt+0x1d8).
+        auto world = *b.skyBoxNode()->absolute;
+        world[12] = 4.f;
+        world[13] = 5.f;
+        world[14] = 6.f;
+        const auto flushes = w.driver.dynamicBatch.flushes;
+        b.skyBoxRenderNode().render(nullptr);
+        auto draws = b.takeVertexDraws();
+        bool same = draws.size() == 1 && draws[0].vertices.size() == sky.vertices().size() &&
+                    draws[0].indices.size() == sky.indices().size();
+        for (std::size_t i = 0; same && i < sky.vertices().size(); ++i)
+            same = draws[0].vertices[i].position == sky.vertices()[i].position &&
+                   draws[0].vertices[i].color == sky.vertices()[i].color;
+        for (std::size_t i = 0; same && i < sky.indices().size(); ++i)
+            same = draws[0].indices[i] == sky.indices()[i];
+        require(same && draws[0].source == RetailVideoDriverVertexDraw::Source::skyBox && draws[0].world == world &&
+                    draws[0].primitiveCount == 28 && draws[0].material.type == sky.material().type &&
+                    draws[0].material.textures == sky.material().textures &&
+                    w.driver.transforms.calls == std::vector<std::int32_t>{2, 0, 1, 1} &&
+                    *w.driver.transforms.matrices[1] == world && w.driver.dynamicBatch.flushes == flushes + 1,
+                "OG-391: the sky box's render records its world transforms, its 46-vertex draw and the flush");
+        // OG-391: the sun glow's ISceneNode words (CBillboardSceneNode ctor 0x25250d, step 8's layer) and render
+        // 0x252759 under the same camera.
+        auto &glowNode = b.sunGlowRenderNode();
+        const auto &glowAbsolute = *b.sunGlowNode().absolute;
+        const auto glowBox = retailBillboardTransformedBox(glowAbsolute, glow.billboard.boundingBox());
+        const auto box = glowNode.transformedBoundingBox();
+        require(glowNode.automaticCulling() == 1 && glowNode.cameraOffset() == 0.f && glowNode.renderingLayer() == -1 &&
+                    glowNode.renderVertexCount(nullptr) == -1 &&
+                    glowNode.absoluteTranslation() ==
+                        RetailBatchVector{glowAbsolute[12], glowAbsolute[13], glowAbsolute[14]} &&
+                    box.minimum == glowBox[0] && box.maximum == glowBox[1],
+                "OG-391: the sun glow's EAC_BOX, camera offset 0, layer -1 and getTransformedBoundingBox 0x272b05");
+        RetailIrrBillboard expected = glow.billboard;
+        RetailIrrBillboard::RenderInput in;
+        in.position = {glowAbsolute[12], glowAbsolute[13], glowAbsolute[14]};
+        in.cameraPosition = {4.f, 5.f, 6.f};
+        in.cameraTarget = {w.camera.node.target[0], w.camera.node.target[1], w.camera.node.target[2]};
+        in.cameraUp = {w.camera.node.up[0], w.camera.node.up[1], w.camera.node.up[2]};
+        require(expected.render(in).drawn, "OG-391: the reference quad draws");
+        glowNode.render(nullptr);
+        require(b.takeVertexDraws().empty() && w.driver.transforms.calls.size() == 4,
+                "OG-391: CBillboardSceneNode::render 0x252759 with NULL data computes the quad only");
+        glowNode.render(reinterpret_cast<void *>(static_cast<std::uintptr_t>(1)));
+        draws = b.takeVertexDraws();
+        same = draws.size() == 1 && draws[0].vertices.size() == 4 && draws[0].indices.size() == 6;
+        for (std::size_t i = 0; same && i < 4; ++i)
+            same = draws[0].vertices[i].position == expected.vertices()[i].position &&
+                   draws[0].vertices[i].color == expected.vertices()[i].color &&
+                   draws[0].vertices[i].texture == expected.vertices()[i].texture;
+        for (std::size_t i = 0; same && i < 6; ++i)
+            same = draws[0].indices[i] == expected.indices()[i];
+        require(same && draws[0].source == RetailVideoDriverVertexDraw::Source::sunGlow &&
+                    draws[0].world == retailSceneIdentity && draws[0].primitiveCount == 2 &&
+                    draws[0].material.type == 13 && draws[0].material.textures == glow.billboard.material().textures &&
+                    w.driver.transforms.calls == std::vector<std::int32_t>{2, 0, 1, 1, 1} &&
+                    *w.driver.transforms.matrices[1] == retailSceneIdentity &&
+                    w.driver.dynamicBatch.flushes == flushes + 1,
+                "OG-391: the glow's render: setTransform(ETS_WORLD, identity), setMaterial(+0x16c), the 4-vertex quad");
+    }
     std::cout << "K02 synthetic checks passed\n";
 }
 

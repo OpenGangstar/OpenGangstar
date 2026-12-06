@@ -26,7 +26,7 @@ pass is rejected.
 | Pass | Case | Behaviour |
 | --- | --- | --- |
 | 0 camera | 0x219750 | Rejected if the node is already listed. Otherwise SUnsortedNodeEntry +0x160. |
-| 1 light | 0x21978c | SDistanceNodeEntry +0x174. No ported node registers a light and drawAll never renders the list: **throws**. |
+| 1 light | 0x21978c | No isCulled. SDistanceNodeEntry 0x2173d1 (`retailDistanceNodeEntryDistance`: the node's absolute translation (vt+0x38) against +0x230, plus -0.5 times the squared extent of its getBoundingBox (vt+0x30), in double) pushed to +0x174 (`lightList()`). drawAll never reads or clears +0x174, so the list only grows, as in the original (OG-391). |
 | 2 sky box | 0x2197bc | SUnsortedNodeEntry +0x19c. No isCulled. |
 | 3 automatic | 0x2197d0 | isCulled. A NULL material, a NULL renderer (the driver field +0x14c, getMaterialRenderer vt+0x154 of the type) or a renderer whose isTransparent (vt+0xc) is false gives a solid entry. Otherwise a transparent entry. |
 | 4 solid | 0x219832 | isCulled, then SDefaultNodeEntry +0x1b0. |
@@ -252,11 +252,11 @@ decoded: 0x2dfbd6, 0x2dfc06, 0x2dfc36, 0x2dfc6e, 0x2dfce2, 0x2dfe70, 0x2dff04, 0
 | Step | Node | Added at | OnAnimate (vt+0x14) | collectAllNodes | OnRegisterSceneNode (vt+0x10) |
 | --- | --- | --- | --- | --- | --- |
 | 3 | city node, CEmptySceneNode (vtable 0x48aa80) | first loadCityVisual whose constructScene is not NULL: loadCityPart's addEmptySceneNode(NULL, -1) 0x2df2c8 (`addCityNode`) | ISceneNode 0x273335 over the live city subtree (`RetailCityScene::animateCity`, below) | 'emty' not listed; its entry stands for the subtree's entries | **throws** |
-| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335 (`animateLight`) | 'lght' listed; its listable descendants too | CLightSceneNode 0x259335: **throws** |
+| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335 (`animateLight`) | 'lght' listed; its listable descendants too | CLightSceneNode 0x259335 (`retailLightOnRegisterSceneNode`, OG-391): the session's lights **throw** at doLightRecalc (no LightData.Type) |
 | 4 | each billboard root (CustomBillboardSceneNode, or a DefaultFactory collada::CSceneNode) | OctTreeAABB::BuildRootNodes 0x2dbbc9: setVisible(false) 0x2dbd64, root addChild 0x2dbda8, CleanParents(old parent) 0x2dbdb0, in its preorder, after the lights (`buildCityRoot`) | CustomBillboardSceneNode::OnAnimate 0x2f800d (`animateBillboardRoot`: RetailCustomBillboard, then CRootSceneNode::OnAnimate 0x29c541 over its subtree; visibility from updateVisibility's K23 host) | listed with its listable descendants | **throws** |
 | 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: stores +0x24 (`cameraAbsolute`), then its children: the sky-box sun (hidden) and the sun glow (stores its +0x24) | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: ported (`cameraOnRegisterSceneNode`, OG-377) |
-| 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: stores +0x24 | 'sky_' listed | 0x2f8495: **throws** |
-| 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** while a root child (no walk reaches it there) | 'bill' listed | 0x2521f1: **throws** |
+| 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: stores +0x24 | 'sky_' listed | 0x2f8495 (ported, OG-387); render 0x2f9591 ported (OG-391) |
+| 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** while a root child (no walk reaches it there) | 'bill' listed | 0x2521f1 and render 0x252759 ported (OG-391) |
 | 12 | BulletTraceManager (0x4a9d48) | root addChild 0x2e03a0, after its ctor's 8 impact scenes (actor scenes) | 0x2f064d (ported) | 'unkn' listed | 0x2f035d (ported) |
 | 12 | Trail mesh, CMeshSceneNode (0x48b4c0) | Trail::CreateMeshSceneNode 0x348cfd | ISceneNode 0x273335: returns while hidden (0x273340); visible: stores +0x24 | 'mesh' listed | 0x259c31: returns while hidden; visible: **throws** |
 
@@ -337,12 +337,16 @@ billboard, impacts, then the lights):
   vt+0x10 is ISceneNode's 0x272871 (no child recursion);
 * a city mesh ('daem'): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 **throws** (CMaterial::get, the
   mesh's vt+0x2c pass query and the +0x174 pass bytes have no owner); skin, LOD and light entries **throw**;
-* the lights (the pass's last `city->lightCount()` entries): CLightSceneNode::OnRegisterSceneNode 0x259335
-  **throws** (doLightRecalc 0x259150 and the +0x174 light list have no owner);
+* the lights (the pass's last `city->lightCount()` entries): CLightSceneNode::OnRegisterSceneNode 0x259335. Its
+  owner is `retailLightOnRegisterSceneNode` / `retailDoLightRecalc` (OG-391, below), but the session's lights
+  **throw** at doLightRecalc: LightData.Type (+0x1f0) and Radius (+0x184) come from collada::CLightSceneNode's ctor
+  0x2a00f1 over the database's SLight row (+8 kind), and the city decode keeps only the light's UID
+  (CityScene::lightUids);
 * the sky box: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 registers (this, NULL, NULL, 2) when visible; its
-  render 0x2f9591 **throws** (no driver records);
-* the sun glow: hidden, CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 returns (0x2521fe); visible, it **throws** (no RetailBatchMaterial for the glow's
-  SMaterial, no getTransformedBoundingBox 0x272b05);
+  render 0x2f9591 (OG-391) runs `RetailSkyBox::render`, the one sky model, and records the driver calls below;
+* the sun glow: hidden, CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 returns (0x2521fe); visible, it registers
+  (OG-391) its ISceneNode (`sunGlowRenderNode()`) with its SMaterial image (`sunGlowMaterial()`, type 13), data 1,
+  pass 3: isCulled on EAC_BOX with getTransformedBoundingBox 0x272b05, then a transparent entry at layer -1;
 * the bullet manager: BulletTraceManager's (below); a hidden trail returns (0x259c31), a visible one **throws**;
 * an actor node (OG-390): its own vt+0x10 through `retailActorOnRegisterSceneNode` (retail_actor_scene_draw.h), the
   ONE owner of actor registration, onto the session's scene manager (`ActorRegistrationHost`: getVideoDriver,
@@ -387,8 +391,15 @@ them over. OG-387: the load's drawAlls (updates 31 to 33) reach it; the first re
 
 The driver's dynamic CBatchBuffer (+0x4d8) has one owner, `RetailVideoDriverState::dynamicBatch`.
 CCommonGLDriver::flush 0x2c5fa1 runs from setDepthRange 0x2c50d9 and from setOption(0x80, false). It counts each
-call. It returns when nothing is batched, and **throws** when indices are held. No ported draw takes
-drawVertexPrimitiveList's batch branch (0x2c9144), so nothing is held.
+call. It returns when nothing is batched, and **throws** when indices are held. No ported draw models
+drawVertexPrimitiveList's batch branch (0x2c9144), so nothing is held. OG-391 review: that is a recorded gap, not
+the original's state. CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 takes the branch when getOption(0x80) is set
+(0x2c9118), `vertexEnd - vertexStart < +0x4e0` (0x2c9128; genericDriverInit stores 256 at 0x2c7dc6, setCurrentMaterial
+rewrites it at 0x2c8058), the primitive type is not 0, 10, 3 or 1 and the indices are 16-bit. The world load sets
+option 0x80 at step 1 and the batch grid's render restores it, so the bullet traces' (`RetailBulletTraceDraw`), the
+sky box's and the sun glow's (`RetailVideoDriverVertexDraw`) EPT_TRIANGLES draws would normally be appended to
++0x4d8 and submitted by a later flush (the sky box's own flush at 0x2f96c6 for the sky; the next flush for the glow).
+Those records stand for the call's arguments only; a consumer has to place them by that rule (+0x4e0 is not ported).
 
 Evidence: `og358_scene_update.py` (port/build/reviews/OG-358) runs the original 0x2d7179 and the os::Timer functions
 listed above unmodified under unicorn, over the real statics. gettimeofday and the root's vt+0x14 are captured.
@@ -399,10 +410,10 @@ retail load: OG-373: every update's root walk completes (34 updates to the GS3DS
 GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which stores the camera's ViewArea, (OG-381)
 registers the batch grid (the first drawAll's selection is `RetailBatchGrid::frame`'s at that TickCount, one solid
 grid entry) and, OG-387, completes over the empty +0x3ac; after the first GS3DStuff::update the list holds 18 entries
-(13 actor, the bullet manager, 2 lights, the sky box, the sun glow); OG-390: the drawAll registers the actor entries
-ahead of the visible sun glow (entries 0 and 1) and stops at the sun glow (entry 2); lent lists check that a city root
-returns and that the trailing lightCount() entries stop at 0x259335; row 16's drawAll stops exactly at the load loop's
-last list's first visible sun glow or first light entry (OG-390 review: the K23 dynamicScene check, which restarts the
+(13 actor, the bullet manager, 2 lights, the sky box, the sun glow); OG-390 / OG-391: the drawAll registers the actor
+entries, the visible sun glow (pass 3, data 1, type 13) and the sky box and stops at the first light (entry 16); lent
+lists check that a city root returns and that the trailing lightCount() entries stop at 0x259335; row 16's drawAll
+stops exactly at the load loop's last list's first light entry (OG-390 review: the K23 dynamicScene check, which restarts the
 host's dynamic identities, runs after the rows, so the walked list never names an identity the host no longer binds);
 the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
 moved it (no billboard root shown), and the row-16 pass after it shows billboard roots the next scene update walks. It also checks the boundary's root children after
@@ -418,20 +429,27 @@ manager's drawAll on the session's `RetailSceneManager` when Application +0x68 i
 (OG-284b). drawAll runs setDepthRange, setOption, the camera's registration and (OG-381) the batch grid's
 registration (above), then (OG-387) walks +0x3ac. The load's draws (updates 31 to 33) complete: grid only, one
 solid entry, its render's batch draws. The `--retail-session` smoke's draw stop is at update 36 (the second draw after
-the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac). OG-390: entries 0 and 1 (actor
-nodes, 'daem' collectible_glow-mesh first) register through their own vt+0x10; the stop is entry 2, the visible sun
-glow: `irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow billboard (renderable entry 2):
-its pass-3 registration (registerNodeForRendering(this, +0x168 SMaterial, 1, ESNRP_AUTOMATIC)) needs the glow's
-SMaterial as the scene manager's RetailBatchMaterial and its getTransformedBoundingBox 0x272b05 for isCulled; neither
-is native.` Blockers:
+the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac). OG-390 / OG-391: entries 0 to 15
+(2 actor nodes, the sun glow, the sky box, the bullet manager, 11 actor nodes) register through their own vt+0x10;
+the stop is entry 16, the first of the 2 step-4 lights: `irr::scene::CLightSceneNode::doLightRecalc 0x259150
+(CLightSceneNode::OnRegisterSceneNode 0x259335) on load step 4's city light 0 (renderable entry 16 of 18):
+LightData.Type (+0x1f0; Radius +0x184 too for a point or spot light) is collada::CLightSceneNode ctor 0x2a00f1's, from
+the database's SLight row (+8 kind), which the city decode keeps only as its UID (CityScene::lightUids).` Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the sun glow above (update 36).
-* The list's order is updateVisibility's push order: billboard subtrees, objects (2 actor entries here), the sun glow
-  (0x2521f1), the sky box (0x2f8495, ported), the bullet manager, the player / lock / impact actor entries, then the
-  lights (0x259335). After the sun glow, the player's skin nodes need their scene's deformation pipeline, and drawAll's
-  render of any actor entry stops at its render (no actor driver records).
+  update's root walk completes on each (OG-373, above). Its draw stop is the first light above (update 36).
+* The light needs the SLight row's kind (+8) on the city's light: santa_monica.bdae's two step-4 lights are
+  "Direct01-light" (kind 3: Type 2, directional) and "ambient-environment-light" (kind 0: Type 3), so neither reads
+  Radius; with the Type, both register pass 1 (directional: box 0, EAC_OFF; Type 3: the +0x194 copy only).
+* OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
+  OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
+  scene's `RetailActorDeformationPipeline`, and production composes one for CCarFactory scenes only
+  (world_session.cpp `RetailColladaSceneFactory`). The smoke's camera (+0x24 at (-50752.6, -32711.9, 1002.01)) culls
+  the three actor nodes near the origin; the test rigs' first post-switch walk (camera +0x24 at (0, 450, 150)) does
+  not, and stops at renderable entry 5 of 18, `pthug-mesh-skin` (tests/world_session.cpp `retailWalkStop`).
+* After the walk, drawAll's solid pass renders the actor entries first: CColladaMeshSceneNode::render 0x2a2f5d (and
+  the skin / particle renders) stop there (no actor driver records), before the sky box and the sun glow render.
 * The batch grid's render (IBatchSceneNode::render 0x2b7975) runs into driver records in the load's draws; no Vulkan
-  consumer reads them.
+  consumer reads them. Neither does one read the OG-391 sky box / sun glow records (`takeVertexDraws()`).
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.
 
@@ -442,3 +460,31 @@ writes it through `RetailSessionHost::setDrawAll`, over `RetailWorldSessionOwner
 
 With the switch off (the default), CityRender is unchanged: `flushTransparent` keeps its gate and sort,
 now through the shared helpers.
+
+## OG-391: sun glow, lights, sky box render
+
+From the ARM disassembly (`og391_scene_nodes.py`, port/build/reviews/OG-391, runs the original functions under
+unicorn; `tests/retail_scene_manager.cpp` replays its 48 rows: 13 box, 8 render, 17 light, 10 SDistanceNodeEntry):
+
+* **Sun glow** (irr::scene::CBillboardSceneNode, vtable 0x486fd0). The renderable entry is the node + 4 (its ISceneNode),
+  whose vt+0x10 thunk 0x2521dc calls OnRegisterSceneNode 0x2521f1: +0x130 (IsVisible) clear returns; otherwise
+  registerNodeForRendering(this + 4, this + 0x16c SMaterial, 1, ESNRP_AUTOMATIC). The ISceneNode ctor gives EAC_BOX
+  (+0x120 1), camera offset 0.0 (+0x140) and layer 0 (+0x144); step 8 sets layer -1 and type 13. isCulled reads
+  ISceneNode::getTransformedBoundingBox 0x272b05 (transformBoxEx of the setSize box by +0x24, cached while +0x128 &
+  0x200 is clear). render 0x252759: no driver (vt+0x1c) or camera (vt+0xac) returns; the quad is OG-139's
+  (`RetailIrrBillboard::render`); a non-NULL data then calls setTransform(ETS_WORLD, irr::core::IdentityMatrix
+  0x4b60d8), setMaterial(+0x16c), drawVertexPrimitiveList(+0x1c8, +0x258, 0, 4, 2, EVT_STANDARD, EPT_TRIANGLES,
+  EIT_16BIT, NULL).
+* **Lights** (collada::CLightSceneNode, vtable 0x49c0b0, address point 0x49c0cc). OnRegisterSceneNode 0x259335:
+  doLightRecalc 0x259150, then registerNodeForRendering(this, NULL, NULL, ESNRP_LIGHT) when visible. doLightRecalc
+  copies the absolute matrix and its identity byte to +0x194 (0x41 bytes); Type 1 / 2 set Direction to the rotated,
+  normalized (0, 0, 1); Type 0 / 1 set BBox to +-(Radius^2 * 0.5) (the minimum by adding the sign bit), EAC_BOX and
+  Position to the absolute translation; Type 2 zeroes BBox and sets EAC_OFF; other Types copy only. Owners:
+  `RetailLightSceneNodeState`, `retailDoLightRecalc`, `retailLightOnRegisterSceneNode`; pass 1 above.
+* **Sky box render** 0x2f9591 (`SkyBoxRenderNode::render`): `RetailSkyBox::render`, then setTransform(ETS_WORLD,
+  world) twice (0x2f9608, 0x2f9680), setMaterial(+0x890), drawVertexPrimitiveList(46 vertices, 28 triangles) and the
+  driver's flush (vt+0x1d8: `dynamicBatch.flush()`).
+* The draws are recorded as driver calls (`RetailVideoDriverVertexDraw`, `takeVertexDraws()`), as the batch grid's and
+  the bullet traces' are: CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5's own branch (the 0x2c9144 CBatchBuffer
+  append while option 0x80 is set and the count is under +0x4e0, which setMaterial's setCurrentMaterial 0x2c7ff0
+  rewrites) is not run. No Vulkan consumer reads them on the switch-on path (OG-286 / OG-290).
