@@ -535,18 +535,43 @@ From the ARM disassembly (`og396_light_ctor.py`, port/build/reviews/OG-396, runs
 * **No second light model.** The switch-off renderer (city_view / vulkan.cpp, shaders/city.frag) has no dynamic light:
   CommonGL disables GL_LIGHTING (BATCH_GRID.md), and nothing on either path calls CLightSceneNode::render 0x2596e1
   (addDynamicLight): drawAll never renders +0x174. So nothing else reads a light record.
-* **Not modelled: the compile drawAll's light registrations (OG-396 review).** compileBatch's drawAll 0x2d87a9 calls
-  this->OnRegisterSceneNode (vt+0x188, 0x2d8858) whatever +0x3ea, and CCustomSceneManager::OnRegisterSceneNode
-  0x2d7a59 walks the collectAllNodes snapshot (+0x3ac), which lists both step-4 lights (root children since
-  0x2dfd50). Each runs CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc, then pass 1 (no compile grab:
-  0x2d7b99 grabs passes 3 / 4 / 6 only), so in the original +0x174 holds 2 entries (and Stats [0] 2 more calls) before
-  the first session drawAll. The native compile is RetailBatchGrid's, which does not run on the session's
-  RetailSceneManager, so `lightList()` lacks those 2 leading entries. Their distance needs +0x230 at the compile
-  (drawAll's camera position: the active camera's getAbsolutePosition at load step 4, not modelled). The light words
-  are unaffected: every doLightRecalc rebuilds Direction, BBox, culling and the +0x194 copy from the same inputs, so
-  the session's first registration leaves them as the original's. No native code reads +0x174 or Stats (drawAll never
-  renders or clears +0x174; render 0x2596e1 throws), so the gap is not observable until a reader is ported; that
-  reader must model these entries first.
+* **The compile drawAll's light registrations (OG-396 review gap, modelled since OG-400).** compileBatch's drawAll
+  0x2d87a9 calls this->OnRegisterSceneNode (vt+0x188, 0x2d8858) whatever +0x3ea, and CCustomSceneManager::
+  OnRegisterSceneNode 0x2d7a59 walks the collectAllNodes snapshot (+0x3ac), which lists both step-4 lights (root
+  children since 0x2dfd50). Each runs CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc, then pass 1 (no
+  compile grab: 0x2d7b99 sends any pass but 3 / 4 / 6 to CSceneManager::registerNodeForRendering 0x2196fd, 0x2d7bb8..
+  0x2d7bcc), so +0x174 holds 2 entries (and Stats[0] 2 calls) before the first session drawAll; no drawAll clears it.
+  * **+0x230 at the compile is (0, 0, 0).** drawAll stores the literal 0 (0x2d8b14) into +0x230 / +0x234 / +0x238
+    (0x2d881c..0x2d8820), and overwrites it with the camera's getAbsolutePosition (vt+0xb8, 0x2d883e) only when +0x22c
+    (the active camera) is set (0x2d882a). At load step 4 it is NULL: the only camera that becomes active is the
+    CameraManager's (CSceneManager::addCameraSceneNode 0x218a45 calls setActiveCamera vt+0xb0 unconditionally at
+    0x218a9a), CameraManager::getInstance 0x332539 is the manager's only constructor caller, and its first caller on a
+    load is step 5's 0x2dfee6. The other getInstance callers (GS3DStuff::load 0x2dfb7e is step 13; PlayerTest, Script,
+    Mission, the GS* menus, MiniMap, CControlManager, Item, Checkpoint, CustomBillboardSceneNode::OnAnimate 0x2f8030)
+    run only in game or after step 5 (a visible billboard's OnAnimate: every city billboard is hidden until
+    BuildRootNodes, and no root walk runs between step 4's BuildRootNodes and compileBatch). The collada camera node
+    ctor 0x291964 never calls setActiveCamera.
+  * **Native.** `RetailWorldSessionBoundary::compileDrawAllRegisterLights` (world_session.cpp `buildCity`, after
+    `buildCityRoot` and the RetailBatchGrid compile, before `detachCompiled`): +0x230 = (0, 0, 0) (a logic_error if an
+    active camera exists), then the snapshot in order, each cityLight entry through `cityLightOnRegisterSceneNode`
+    (the one light path: retailLightOnRegisterSceneNode / retailDoLightRecalc / pass 1). The city part entries and
+    billboard roots are RetailBatchGrid's compile (BATCH_GRID.md); any other entry throws. The boundary no longer makes
+    its camera active at construction: `addCameraNode` (load step 5) does, as 0x218a9a.
+  * **Test.** tests/world_session.cpp `og400CompileLights` checks the manager right after load step 4: no active
+    camera, +0x230 (0, 0, 0), exactly 2 entries and 2 Stats[0] calls, each entry light i's node, data NULL and the
+    SDistanceNodeEntry 0x2173d1 distance against (0, 0, 0) bit for bit; the run first leaves a stale +0x230
+    (1, 2, 3) before step 4, which the prologue's literal 0 must overwrite. The world_host_player / npc /
+    side_mission_session rigs now tick the device's virtual timer before each Application::Update (appRun's
+    os::Timer::tick 0x1e0a00, OG-358) and run Application::_Draw's CCustomSceneManager::update(-123456.0f, false) on
+    each drawn load frame (as tests/world_session.cpp and ApplicationWorld), whose root walks store the lights' +0x24
+    that the compile reads; each rig checks the stored time (+0x380) is the ticked one's (> 0).
+  * The light words are unchanged by the extra recalculation: every doLightRecalc rebuilds Direction, BBox, culling
+    and the +0x194 copy from the same inputs. Still not modelled: the compile drawAll's driver calls
+    (setDepthRange / setOption / the "drawn" attribute) on the session's driver state, and Stats for the compile's mesh
+    registrations (RetailBatchGrid). Not traced: a second load in one process. CameraManager::clean 0x332011 deletes
+    the manager and its cameras but not its scene node (~CameraManager 0x331d74 only resets the vtable), so whether
+    +0x22c still names the previous world's camera at that load's step 4 depends on GS3DStuff::unload's scene clear,
+    which was not followed; the native boundary (and its +0x22c) is per session.
 * **The light's +0x24 definitelyIdentity byte** is not modelled for a city node (RetailCityScene::NodeState), so the
   session's doLightRecalc copies it as `std::nullopt` (`RetailVideoLight::transformIdentity`): explicitly unknown, never
   read natively (only tests read it).

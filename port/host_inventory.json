@@ -2480,11 +2480,11 @@
       "retail_actor_scene_draw.cpp:300 registerNodes",
       "retail_actor_scene_draw.h:16 ?",
       "retail_actor_scene_draw.h:114 RetailColladaMeshRegistration::?",
-      "world_host_boundary.cpp:973 ?",
-      "world_host_boundary.h:476 BatchGridNode::clearRenderableList",
-      "world_host_boundary.h:481 BatchGridNode::?",
-      "world_host_boundary.h:553 CityMeshNode::registerRenderables",
-      "world_host_boundary.h:586 SunGlowNode::batchRootSet"
+      "world_host_boundary.cpp:935 collectedNodes",
+      "world_host_boundary.cpp:1011 ?",
+      "world_host_boundary.h:454 CameraProjection::compileDrawAllRegisterLights",
+      "world_host_boundary.h:487 BatchGridNode::clearRenderableList",
+      "world_host_boundary.h:492 BatchGridNode::?"
      ]
     }
    ],
@@ -2975,7 +2975,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1289",
+     "at": "world_host_boundary.cpp:1327",
      "cls": "CityMeshRegistration",
      "kind": "real",
      "forwards_to": [
@@ -3035,7 +3035,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1290",
+     "at": "world_host_boundary.cpp:1328",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3080,7 +3080,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1291",
+     "at": "world_host_boundary.cpp:1329",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3164,7 +3164,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1292",
+     "at": "world_host_boundary.cpp:1330",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3209,7 +3209,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1293",
+     "at": "world_host_boundary.cpp:1331",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3267,7 +3267,7 @@
      ]
     },
     {
-     "at": "world_host_boundary.cpp:1294",
+     "at": "world_host_boundary.cpp:1332",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3315,7 +3315,7 @@
      ]
     },
     {
-     "at": "world_host_boundary.cpp:1295",
+     "at": "world_host_boundary.cpp:1333",
      "cls": "CityMeshRegistration",
      "kind": "mixed"
     }
@@ -3375,7 +3375,7 @@
      ]
     },
     {
-     "at": "world_host_boundary.cpp:1301",
+     "at": "world_host_boundary.cpp:1339",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3420,7 +3420,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1302",
+     "at": "world_host_boundary.cpp:1340",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3465,7 +3465,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1303",
+     "at": "world_host_boundary.cpp:1341",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3513,7 +3513,7 @@
       "world_host_boundary.cpp:197 automaticCulling",
       "world_host_boundary.cpp:293 automaticCulling",
       "world_host_boundary.cpp:525 city",
-      "world_host_boundary.cpp:1222 ?"
+      "world_host_boundary.cpp:1260 ?"
      ]
     },
     {
@@ -3540,7 +3540,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1308",
+     "at": "world_host_boundary.cpp:1346",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3585,7 +3585,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1309",
+     "at": "world_host_boundary.cpp:1347",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3629,8 +3629,8 @@
      "native_citations": [
       "retail_actor_scene_draw.cpp:427 prepareBuffer",
       "retail_actor_scene_draw.h:127 RetailColladaMeshRegistration::?",
-      "world_host_boundary.cpp:1171 rootScene",
-      "world_host_boundary.cpp:1176 uid"
+      "world_host_boundary.cpp:1209 rootScene",
+      "world_host_boundary.cpp:1214 uid"
      ]
     }
    ],
@@ -3645,7 +3645,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_boundary.cpp:1310",
+     "at": "world_host_boundary.cpp:1348",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3737,7 +3737,7 @@
      ]
     },
     {
-     "at": "world_host_boundary.cpp:1311",
+     "at": "world_host_boundary.cpp:1349",
      "cls": "CityMeshRegistration",
      "kind": "real"
     }
@@ -3782,7 +3782,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1144",
+     "at": "world_host_boundary.cpp:1182",
      "cls": "ActorRegistrationHost",
      "kind": "real"
     }
@@ -3845,7 +3845,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1145",
+     "at": "world_host_boundary.cpp:1183",
      "cls": "ActorRegistrationHost",
      "kind": "real"
     }
@@ -3912,7 +3912,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1146",
+     "at": "world_host_boundary.cpp:1184",
      "cls": "ActorRegistrationHost",
      "kind": "mixed"
     }
@@ -3979,7 +3979,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1152",
+     "at": "world_host_boundary.cpp:1190",
      "cls": "ActorRegistrationHost",
      "kind": "real"
     }
@@ -4025,7 +4025,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_boundary.cpp:1170",
+     "at": "world_host_boundary.cpp:1208",
      "cls": "ActorRegistrationHost",
      "kind": "mixed"
     }
@@ -66552,7 +66552,7 @@
       "world_host_boundary.cpp:462 absolute",
       "world_host_boundary.cpp:510 ?",
       "world_host_boundary.cpp:528 city",
-      "world_host_boundary.cpp:1262 absolute"
+      "world_host_boundary.cpp:1300 absolute"
      ]
     },
     {
@@ -72183,7 +72183,7 @@
       "retail_lock.cpp:38 constructScene",
       "retail_scene_pool.h:156 Pool::?",
       "retail_visibility.cpp:862 construct",
-      "world_host_boundary.cpp:1641 RetailActorLoadedResource::load",
+      "world_host_boundary.cpp:1679 RetailActorLoadedResource::load",
       "world_host_boundary.h:22 ?",
       "world_host_explosion.h:32 ?",
       "world_host_player.h:233 RetailWorldPlayerContext::constructContextScene"
@@ -72397,7 +72397,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "world_host_boundary.h:510 Registration::?",
+      "world_host_boundary.h:521 Registration::?",
       "world_host_player.h:258 RetailWorldPlayerContext::setContextCulling"
      ]
     },
@@ -72415,7 +72415,7 @@
       "world_host_boundary.cpp:106 std::logic_error",
       "world_host_boundary.cpp:198 setAutomaticCulling",
       "world_host_boundary.cpp:428 ?",
-      "world_host_boundary.h:511 Registration::?",
+      "world_host_boundary.h:522 Registration::?",
       "world_host_player.h:258 RetailWorldPlayerContext::setContextCulling",
       "world_host_player_context.cpp:163 setAutomaticCulling"
      ]
@@ -78416,7 +78416,7 @@
       "world_host_boundary.cpp:197 automaticCulling",
       "world_host_boundary.cpp:293 automaticCulling",
       "world_host_boundary.cpp:525 city",
-      "world_host_boundary.cpp:1222 ?"
+      "world_host_boundary.cpp:1260 ?"
      ]
     }
    ],
@@ -78461,7 +78461,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_boundary.cpp:1249",
+     "at": "world_host_boundary.cpp:1287",
      "cls": "CityMeshRenderNode",
      "kind": "real"
     }
@@ -78545,7 +78545,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_boundary.cpp:1261",
+     "at": "world_host_boundary.cpp:1299",
      "cls": "CityMeshRenderNode",
      "kind": "real"
     }
@@ -78641,7 +78641,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_boundary.cpp:1265",
+     "at": "world_host_boundary.cpp:1303",
      "cls": "CityMeshRenderNode",
      "kind": "real"
     }
@@ -78738,7 +78738,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_boundary.cpp:1266",
+     "at": "world_host_boundary.cpp:1304",
      "cls": "CityMeshRenderNode",
      "kind": "real"
     }
@@ -78821,7 +78821,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_boundary.cpp:1268",
+     "at": "world_host_boundary.cpp:1306",
      "cls": "CityMeshRenderNode",
      "kind": "mixed"
     }
@@ -78880,7 +78880,7 @@
       "retail_scene_manager.cpp:337 retailIrrHeapsort",
       "world_host_boundary.cpp:266 renderVertexCount",
       "world_host_boundary.cpp:372 renderVertexCount",
-      "world_host_boundary.cpp:1230 ?"
+      "world_host_boundary.cpp:1268 ?"
      ]
     },
     {
@@ -78895,7 +78895,7 @@
       "retail_scene_manager.cpp:337 retailIrrHeapsort",
       "world_host_boundary.cpp:266 renderVertexCount",
       "world_host_boundary.cpp:372 renderVertexCount",
-      "world_host_boundary.cpp:1230 ?"
+      "world_host_boundary.cpp:1268 ?"
      ]
     }
    ],
@@ -78940,7 +78940,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_boundary.cpp:1267",
+     "at": "world_host_boundary.cpp:1305",
      "cls": "CityMeshRenderNode",
      "kind": "real"
     }
@@ -79213,9 +79213,9 @@
      "source": "trailing",
      "native_citations": [
       "world_host_boundary.cpp:599 driverSetOption",
-      "world_host_boundary.cpp:1504 std::logic_error",
+      "world_host_boundary.cpp:1542 std::logic_error",
       "world_host_boundary.h:320 RetailWorldSessionBoundaryOwners::void",
-      "world_host_boundary.h:610 SunGlowNode::driverSetOption",
+      "world_host_boundary.h:621 SunGlowNode::driverSetOption",
       "world_session.cpp:53 std::logic_error",
       "world_session.h:11 ?",
       "world_session.h:244 RetailVideoDriverOptions::?"
@@ -79346,11 +79346,11 @@
       "retail_actor_scene_draw.cpp:300 registerNodes",
       "retail_actor_scene_draw.h:16 ?",
       "retail_actor_scene_draw.h:114 RetailColladaMeshRegistration::?",
-      "world_host_boundary.cpp:973 ?",
-      "world_host_boundary.h:476 BatchGridNode::clearRenderableList",
-      "world_host_boundary.h:481 BatchGridNode::?",
-      "world_host_boundary.h:553 CityMeshNode::registerRenderables",
-      "world_host_boundary.h:586 SunGlowNode::batchRootSet"
+      "world_host_boundary.cpp:935 collectedNodes",
+      "world_host_boundary.cpp:1011 ?",
+      "world_host_boundary.h:454 CameraProjection::compileDrawAllRegisterLights",
+      "world_host_boundary.h:487 BatchGridNode::clearRenderableList",
+      "world_host_boundary.h:492 BatchGridNode::?"
      ]
     }
    ],
@@ -79450,7 +79450,7 @@
      "native_citations": [
       "retail_virtual_timer.h:6 ?",
       "retail_virtual_timer.h:35 RetailVirtualTimer::getTime",
-      "world_host_boundary.cpp:1724 virtualTime",
+      "world_host_boundary.cpp:1762 virtualTime",
       "world_host_boundary.h:429 CameraProjection::updateScene",
       "world_session.h:542 RetailWorldSession::virtualTimer"
      ]
@@ -79463,7 +79463,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_boundary.cpp:1724 virtualTime"
+      "world_host_boundary.cpp:1762 virtualTime"
      ]
     },
     {
@@ -79478,7 +79478,7 @@
      "native_citations": [
       "retail_virtual_timer.h:6 ?",
       "retail_virtual_timer.h:35 RetailVirtualTimer::getTime",
-      "world_host_boundary.cpp:1724 virtualTime",
+      "world_host_boundary.cpp:1762 virtualTime",
       "world_host_boundary.h:429 CameraProjection::updateScene",
       "world_session.h:542 RetailWorldSession::virtualTimer"
      ]
@@ -79490,7 +79490,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1724",
+     "at": "world_host_boundary.cpp:1762",
      "cls": "SceneUpdateHost",
      "kind": "real"
     }
@@ -79558,7 +79558,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "world_host_boundary.cpp:1725 animateRoot"
+      "world_host_boundary.cpp:1763 animateRoot"
      ]
     }
    ],
@@ -79568,7 +79568,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1725",
+     "at": "world_host_boundary.cpp:1763",
      "cls": "SceneUpdateHost",
      "kind": "real"
     }
@@ -93790,7 +93790,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1535",
+     "at": "world_host_boundary.cpp:1573",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -93805,7 +93805,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "GS3DStuff sunNode before step 3's city parts (GS3DStuff::city is NULL).",
-   "strict_at": "world_host_boundary.cpp:1535",
+   "strict_at": "world_host_boundary.cpp:1573",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -93832,7 +93832,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1573",
+     "at": "world_host_boundary.cpp:1611",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -93847,7 +93847,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "GS3DStuff::load step 7 attached a second sky box.",
-   "strict_at": "world_host_boundary.cpp:1573",
+   "strict_at": "world_host_boundary.cpp:1611",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -93874,7 +93874,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1582",
+     "at": "world_host_boundary.cpp:1620",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -93889,7 +93889,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "GS3DStuff::load step 8 created a second sun glow billboard.",
-   "strict_at": "world_host_boundary.cpp:1582",
+   "strict_at": "world_host_boundary.cpp:1620",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -93935,7 +93935,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1589",
+     "at": "world_host_boundary.cpp:1627",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -93952,7 +93952,7 @@
     "0x2e019e"
    ],
    "strict_message": "Sun glow statements without step 8's addBillboardSceneNode.",
-   "strict_at": "world_host_boundary.cpp:1589",
+   "strict_at": "world_host_boundary.cpp:1627",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -94149,7 +94149,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1600",
+     "at": "world_host_boundary.cpp:1638",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -94166,7 +94166,7 @@
     "0x300dc9"
    ],
    "strict_message": "PlayerTest::GetPlayer() +428 before step 9 (PlayerTest::s_player is NULL).",
-   "strict_at": "world_host_boundary.cpp:1600 (address from the declaration comment)",
+   "strict_at": "world_host_boundary.cpp:1638 (address from the declaration comment)",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -94209,7 +94209,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1606",
+     "at": "world_host_boundary.cpp:1644",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -94226,7 +94226,7 @@
     "0x348e8e"
    ],
    "strict_message": "Trail::CreateMeshSceneNode ran twice for one Trail.",
-   "strict_at": "world_host_boundary.cpp:1606",
+   "strict_at": "world_host_boundary.cpp:1644",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -94253,7 +94253,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1622",
+     "at": "world_host_boundary.cpp:1660",
      "cls": "RetailWorldSessionBoundary",
      "kind": "real"
     }
@@ -94294,7 +94294,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1626",
+     "at": "world_host_boundary.cpp:1664",
      "cls": "RetailWorldSessionBoundary",
      "kind": "real"
     }
@@ -94389,7 +94389,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1631",
+     "at": "world_host_boundary.cpp:1669",
      "cls": "RetailWorldSessionBoundary",
      "kind": "throw"
     }
@@ -94406,7 +94406,7 @@
     "0x352f4d"
    ],
    "strict_message": "SoundManager::_getSoundData 0x352f4d(",
-   "strict_at": "world_host_boundary.cpp:1631",
+   "strict_at": "world_host_boundary.cpp:1669",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true,
    "gate_owner_tasks": [
@@ -94450,7 +94450,7 @@
       "retail_lock.cpp:38 constructScene",
       "retail_scene_pool.h:156 Pool::?",
       "retail_visibility.cpp:862 construct",
-      "world_host_boundary.cpp:1641 RetailActorLoadedResource::load",
+      "world_host_boundary.cpp:1679 RetailActorLoadedResource::load",
       "world_host_boundary.h:22 ?",
       "world_host_explosion.h:32 ?",
       "world_host_player.h:233 RetailWorldPlayerContext::constructContextScene"
@@ -94463,7 +94463,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1637",
+     "at": "world_host_boundary.cpp:1675",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -94482,7 +94482,7 @@
     "0x297c51"
    ],
    "strict_message": "BulletTraceManager() ran twice (GS3DStuff::s_bulletManager).",
-   "strict_at": "world_host_boundary.cpp:1637",
+   "strict_at": "world_host_boundary.cpp:1675",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -94509,7 +94509,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1656",
+     "at": "world_host_boundary.cpp:1694",
      "cls": "RetailWorldSessionBoundary",
      "kind": "real"
     }
@@ -94550,7 +94550,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_boundary.cpp:1751",
+     "at": "world_host_boundary.cpp:1789",
      "cls": "RetailWorldSessionBoundary",
      "kind": "mixed"
     }
@@ -94567,7 +94567,7 @@
     "0x2e03a0"
    ],
    "strict_message": "GS3DStuff::load step 12 attached a second BulletTraceManager.",
-   "strict_at": "world_host_boundary.cpp:1751",
+   "strict_at": "world_host_boundary.cpp:1789",
    "consolidation_target": "vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)",
    "session_reachable": true
   },
@@ -106326,7 +106326,7 @@
       "retail_lock.cpp:137 RetailLock::setBillboardVisible",
       "retail_session.cpp:201 std::logic_error",
       "retail_session.h:337 RetailSessionHost::setSunGlowVisibleTestSeam",
-      "world_host_boundary.cpp:989 collectedNodes",
+      "world_host_boundary.cpp:1027 collectedNodes",
       "world_host_kinds.cpp:261 RetailWorldKindsHost::showItemBillboard",
       "world_host_weapon.h:12 ?"
      ]
@@ -115435,7 +115435,7 @@
       "world_host_boundary.cpp:197 automaticCulling",
       "world_host_boundary.cpp:293 automaticCulling",
       "world_host_boundary.cpp:525 city",
-      "world_host_boundary.cpp:1222 ?"
+      "world_host_boundary.cpp:1260 ?"
      ]
     }
    ],
@@ -115491,7 +115491,7 @@
       "world_host_boundary.cpp:106 std::logic_error",
       "world_host_boundary.cpp:198 setAutomaticCulling",
       "world_host_boundary.cpp:428 ?",
-      "world_host_boundary.h:511 Registration::?",
+      "world_host_boundary.h:522 Registration::?",
       "world_host_player.h:258 RetailWorldPlayerContext::setContextCulling"
      ]
     }
@@ -115549,9 +115549,9 @@
       "retail_scene_manager.h:8 ?",
       "retail_scene_manager.h:203 RetailSceneManager::registerNodeForRendering",
       "world_host_boundary.cpp:201 registerNodeForRendering",
-      "world_host_boundary.cpp:1036 registerNodeForRendering",
-      "world_host_boundary.cpp:1107 std::to_string",
-      "world_host_boundary.cpp:1154 registerNodeForRendering"
+      "world_host_boundary.cpp:1074 registerNodeForRendering",
+      "world_host_boundary.cpp:1145 std::to_string",
+      "world_host_boundary.cpp:1192 registerNodeForRendering"
      ]
     }
    ],
@@ -116949,7 +116949,7 @@
      "source": "above",
      "native_citations": [
       "city_assets.h:1347 CitySpawnCar::readCityParticleClip",
-      "world_host_boundary.cpp:1641 RetailActorLoadedResource::load",
+      "world_host_boundary.cpp:1679 RetailActorLoadedResource::load",
       "world_host_boundary.h:23 ?",
       "world_host_explosion.cpp:203 what",
       "world_host_explosion.h:33 ?",
@@ -117053,7 +117053,7 @@
       "retail_lock.cpp:38 constructScene",
       "retail_scene_pool.h:156 Pool::?",
       "retail_visibility.cpp:862 construct",
-      "world_host_boundary.cpp:1641 RetailActorLoadedResource::load",
+      "world_host_boundary.cpp:1679 RetailActorLoadedResource::load",
       "world_host_boundary.h:22 ?",
       "world_host_explosion.h:32 ?",
       "world_host_player.h:233 RetailWorldPlayerContext::constructContextScene"
@@ -119097,7 +119097,7 @@
       "world_host_boundary.cpp:753 collectedNodes",
       "world_host_boundary.h:294 RetailBulletTraceDraw::?",
       "world_host_boundary.h:435 CameraProjection::addCityNode",
-      "world_host_boundary.h:510 Registration::?",
+      "world_host_boundary.h:521 Registration::?",
       "world_session.cpp:436 loadCityVisual"
      ]
     },
@@ -119193,8 +119193,8 @@
     "0x2dbda8",
     "0x2dfde4",
     "0x2dfdf4",
-    "0x2d7efd",
     "0x259335",
+    "0x2d7efd",
     "0x2d957e",
     "0x2dfe0a",
     "0x2dfe18",

@@ -771,6 +771,36 @@ retire. It differs from the production part in these ways:
 
 OG-202 does not edit city_view.cpp or vulkan.cpp.
 
+## Retail-session camera placement (OG-400)
+
+The `--retail-session` smoke camera at update 36, (-50752.6, -32711.9, 1002.01), about 60 km from the actors, is the
+original's opening-cinematic camera. The test rigs' (0, 450, 150) is the follow camera on a Player that nothing has
+placed yet. No camera code changed.
+
+- **Load step 11** (GS3DStuff.cpp `case 11`): `CameraManager::getInstance()->enterMode(0, playerTest, 0, 0)`.
+  FollowCamera::init puts the eye 450 behind GetFront at owner.Z + 150. The Player is at the origin:
+  `new PlayerTest(world)` (step 9) sets no position, and the original load never moves it. So the first frame after
+  the switch, in the smoke and in the rigs, is the follow pose (0, 450, 150) looking at (0, 0, 180).
+- **The first GS3DStuff::update** runs ScriptManager::update before CameraManager::update (0x2e0a40 / 0x2e0a4a).
+  Only the smoke runs the startup script. It issues two CamSets (Script::executeCommand case 12 0x33b5d6:
+  setSceneCamera(findObject(arg1)), `enterMode(3, 0, arg2 / 1000)`, setTouchScreenInputs(false)), traced natively:
+  - SceneCamera A, transition 0: position (-50753, -32712, 1002), look-at (-52441, -35747, 896)
+    (SceneCamera::Load 0x334fe9 over the level object's position and look-at words);
+  - SceneCamera B, transition 20 s: (-43260, -31545, 1119), look-at (-41832, -35302, 1159).
+  The 0 s transition writes A's pose in one frame. AnimatableType::Update 0x331df5 then pans linearly towards B.
+  At update 36 the node is at A plus the pan's first milliseconds. The pan moves about 0.4 units per smoke update,
+  which is about 1 ms of device time (GS3DStuff::update's elapsed is getRealTime() - lastTime, not the 33 ms the
+  smoke passes to Application::Update).
+- **Independent check.** The switch-off opening path decodes the same cinematic from city_assets (`opening.cameras`).
+  Its opening smoke reports the camera words (-50659.3, -32697.4, 1003.46) looking at (-52308.4, -35741.4, 899.29).
+  That point lies on the same A-to-B pan, later in the track.
+- The actors the smoke camera culls (x > -3100: pooled pickups and an unplaced pthug) are far from the cinematic's
+  city view, so culling them is the original's behaviour (SCENE_MANAGER.md, OG-396 review).
+- **Load step 4's camera.** No CameraManager camera exists before load step 5, so the compile drawAll's +0x230 is
+  (0, 0, 0). See SCENE_MANAGER.md "The compile drawAll's light registrations". With OG-400 the session boundary makes
+  the camera active in `addCameraNode` (load step 5's addCameraSceneNode 0x218a45, setActiveCamera at 0x218a9a)
+  rather than at construction.
+
 ## Limitations
 
 - The oracle's libm results (`sinf`, `cosf`, `acosf`, `sin`, `cos`) are

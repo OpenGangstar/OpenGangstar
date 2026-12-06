@@ -2131,6 +2131,37 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
               << ")\n";
 }
 
+// OG-400: the session's scene manager right after GS3DStuff::load step 4. compileBatch's drawAll (CCustomSceneManager::
+// drawAll 0x2d87a9 with +0x3ea set) wrote +0x230 = (0, 0, 0) (0x2d881c..0x2d8820: no active camera, +0x22c, before
+// load step 5's CameraManager::getInstance 0x2dfee6) and walked the collectAllNodes snapshot, so each step-4 light's
+// CLightSceneNode::OnRegisterSceneNode 0x259335 left one pass-1 SDistanceNodeEntry 0x2173d1 (node, data NULL, distance
+// against (0, 0, 0)) on +0x174, light order, and one Stats[0] call. No drawAll ran before (Application +0x68 is set at
+// step 13). Returns "" when the manager holds exactly that, else what differs.
+std::string og400CompileLights(RetailWorldSession &session) {
+    const auto &manager = session.boundary().sceneManager();
+    const auto *scene = session.cityScene();
+    if (!scene || scene->lightCount() != 2)
+        return "the city scene has no 2 step-4 lights";
+    if (manager.activeCamera())
+        return "an active camera at load step 4";
+    if (manager.cameraWorldPosition() != RetailBatchVector{0.f, 0.f, 0.f})
+        return "+0x230 is not (0, 0, 0)";
+    if (manager.lightList().size() != scene->lightCount() || manager.registrationCalls() != scene->lightCount() ||
+        manager.rejectedRegistrations() != 0)
+        return "+0x174 holds " + std::to_string(manager.lightList().size()) + " entries after " +
+               std::to_string(manager.registrationCalls()) + " registration calls";
+    for (std::size_t i = 0; i < scene->lightCount(); ++i) {
+        const auto &entry = manager.lightList()[i];
+        const auto &abs = *scene->lightNode(i).absolute;
+        const double expected = retailDistanceNodeEntryDistance({abs[12], abs[13], abs[14]}, {0.f, 0.f, 0.f},
+                                                                scene->lightState(i).box);
+        if (entry.node != &session.boundary().cityLightRenderNode(i) || entry.data != nullptr ||
+            std::memcmp(&entry.distance, &expected, sizeof expected) != 0)
+            return "+0x174 entry " + std::to_string(i) + " is not light " + std::to_string(i) + "'s against (0, 0, 0)";
+    }
+    return "";
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -2232,6 +2263,7 @@ void retail(const std::filesystem::path &directory) {
     // OG-335: the first GS3DStuff::update's elapsed time (`getRealTime() - lastTime`), read just before that update
     // (the one after the switch), and the frames since GS3DStuff::load step 1; -1 while not reached.
     std::int64_t firstElapsed = -1, firstElapsedFrames = -1;
+    std::string step4Lights = "load step 4 not reached";
     std::string sceneStop;
     std::int32_t sceneUpdates = 0, sceneStopStep = -1;
     float sceneStopTime = -1.0f;
@@ -2253,8 +2285,14 @@ void retail(const std::filesystem::path &directory) {
                 firstElapsed = app->clock.now - session->loader().lastTime();
                 firstElapsedFrames = updates - step1Frame;
             }
+            // OG-400 review: a stale +0x230 before load step 4 (as a previous drawAll would leave it): the compile
+            // drawAll's prologue stores the literal 0 (0x2d8b14) over it before any light registers.
+            if (before == 4)
+                session->boundary().sceneManager().setCameraWorldPosition({1.f, 2.f, 3.f});
             session->virtualTimer().tick(); // OG-358: appRun's os::Timer::tick before Application::Update
             const bool now = session->update(33.0);
+            if (before == 4 && session->loading().step() == 5)
+                step4Lights = og400CompileLights(*session);
             // OG-358: Application::_Draw's CCustomSceneManager::update(-123456.0f, false) on the session's scene
             // manager until its root walk stops (OG-373: it no longer stops during the load).
             if (sceneStop.empty() && !now) {
@@ -2342,6 +2380,8 @@ void retail(const std::filesystem::path &directory) {
     // bullet manager), so no update stops during the load.
     std::cout << "scene manager updates: " << sceneUpdates << ", stop at step " << sceneStopStep << ": " << sceneStop
               << '\n';
+    require(step4Lights.empty(), "OG-400: load step 4's compile drawAll leaves both lights' pass-1 entries on +0x174, "
+                                 "against +0x230 = (0, 0, 0) (no active camera before load step 5): " + step4Lights);
     require(sceneStop.empty() && sceneStopStep == -1 && sceneStopTime < 0.0f && sceneUpdates == updates - 1 &&
                 session->boundary().sceneManager().time() ==
                     static_cast<float>(session->virtualTimer().getTime()) &&

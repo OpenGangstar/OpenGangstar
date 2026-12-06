@@ -482,11 +482,11 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         s.boundaryHost->buildCityRoot(*s.cityScenePart, *s.visibilityHostPart);
         s.batches = std::make_unique<RetailBatchCityStream>(
             retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth));
+        // OG-400: compileBatch's drawAll also runs both step-4 lights' OnRegisterSceneNode 0x259335 (snapshot entries)
+        // on the session's scene manager, with +0x230 = (0, 0, 0) (no active camera before load step 5): their 2 pass-1
+        // entries stay on +0x174 (SCENE_MANAGER.md "OG-400").
+        s.boundaryHost->compileDrawAllRegisterLights();
         // compileBatch's drawAll releases every registered node: CleanParents 0x2d7efd on the live scene.
-        // OG-396 review: that drawAll also runs both step-4 lights' OnRegisterSceneNode 0x259335 (snapshot entries),
-        // which leave 2 pass-1 entries on +0x174 in the original; RetailBatchGrid's compile does not run on the
-        // session's scene manager, so lightList() lacks them (SCENE_MANAGER.md "Not modelled: the compile drawAll's
-        // light registrations"; nothing native reads +0x174).
         s.cityScenePart->detachCompiled(s.batches->registeredNodes);
         // OG-373: when the climb emptied the city node, remove() takes it off the root (the retail city keeps
         // children after the compile, so there it stays).

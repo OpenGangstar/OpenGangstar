@@ -336,6 +336,9 @@ struct Application {
     // OG-341: the session's device clock (RetailWorldSessionOwners::deviceClock, OG-335), stepped 33 ms per
     // StateMachine::update as tests/world_session.cpp's; before every owner that reads the device timer.
     session_test::SteppedClock clock;
+    // OG-400: the device's irr::os::Timer virtual timer (as tests/world_session.cpp), which Application::_Draw's
+    // CCustomSceneManager::update(-123456.0f) reads on each drawn load frame.
+    RetailVirtualTimer virtualTimer{clock};
     ResourceFileSystem files;
     Hosts hosts;
     StateMachine stateMachine;
@@ -422,7 +425,7 @@ struct Application {
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         stateMachine,
                                         loadingScreen,
-                                        &clock};
+                                        &clock, nullptr, &virtualTimer};
     }
 };
 
@@ -537,13 +540,26 @@ void retail(const std::filesystem::path &directory) {
     try {
         session->enterLoading();
         // OG-341: one 33 ms frame of the stepped device clock per StateMachine::update.
-        for (std::int32_t updates = 0; updates < 40 && !session->update(33.0); ++updates, app->clock.now += 33)
+        // OG-400 review: appRun's os::Timer::tick 0x1e0a00 precedes each Application::Update (OG-358, as
+        // ApplicationWorld::update and tests/world_session.cpp), so each drawn frame's scene update reads its time.
+        const auto frame = [&] {
+            session->virtualTimer().tick();
+            return session->update(33.0);
+        };
+        for (std::int32_t updates = 0; updates < 40 && !frame(); ++updates, app->clock.now += 33) {
             log.step = session->loading().step();
+            // OG-400: Application::_Draw's CCustomSceneManager::update(-123456.0f, false) (0x2d5048) on each drawn
+            // frame: its root walks store the step-3 city lights' +0x24, which load step 4's compile drawAll reads.
+            session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+        }
     } catch (const std::exception &e) {
         stop = e.what();
     }
     require(session->loading().step() == 5 && stop == "K21 AIManager::getInstance 0x2dbae9 (K22 spawn)",
             "GSLoading stops at step 5's K21 AIManager (K22 spawn pool): " + stop);
+    // OG-400 review: the drawn load frames' CCustomSceneManager::update stored the ticked virtual time (+0x380).
+    require(session->boundary().sceneManager().time() > 0.0f,
+            "OG-400 review: the load frames' scene updates read the ticked device timer (+0x380 > 0)");
     auto &f = session->frontier();
     try {
         f.createAllSpawnInstances(*session->loader().manager());

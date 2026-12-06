@@ -539,6 +539,9 @@ struct Application {
     // OG-341: the session's device clock (RetailWorldSessionOwners::deviceClock, OG-335), stepped 33 ms per
     // StateMachine::update as tests/world_session.cpp's; before every owner that reads the device timer.
     session_test::SteppedClock clock;
+    // OG-400: the device's irr::os::Timer virtual timer (as tests/world_session.cpp), which Application::_Draw's
+    // CCustomSceneManager::update(-123456.0f) reads on each drawn load frame.
+    RetailVirtualTimer virtualTimer{clock};
     ResourceFileSystem files;
     // OG-249: the application StateMachine (Application +0x40). OG-311: GSLoading's screen is the
     // application's production RetailApplicationLoadingScreen (m_background over ./splash.bsprite / ./splash.bmp).
@@ -637,7 +640,7 @@ struct Application {
                                         RetailWorldSessionMissionOwners{hudSprites,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
-                                        stateMachine, loadingScreen, &clock};
+                                        stateMachine, loadingScreen, &clock, nullptr, &virtualTimer};
     }
 };
 
@@ -681,7 +684,13 @@ void retail(const std::filesystem::path &directory) {
         while (!switched && updates < 40) {
             const auto before = session->loading().step();
             log.step = before;
+            // OG-400 review: appRun's os::Timer::tick 0x1e0a00 before Application::Update (OG-358).
+            session->virtualTimer().tick();
             switched = session->update(33.0);
+            // OG-400: Application::_Draw's CCustomSceneManager::update(-123456.0f, false) (0x2d5048) on each drawn
+            // frame: its root walks store the step-3 city lights' +0x24, which load step 4's compile drawAll reads.
+            if (!switched)
+                session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
             app->clock.now += 33; // OG-341: one 33 ms frame per StateMachine::update
             ++updates;
             if (before <= 13)
@@ -690,6 +699,9 @@ void retail(const std::filesystem::path &directory) {
     } catch (const std::exception &e) {
         stop = e.what();
     }
+    // OG-400 review: the drawn load frames' CCustomSceneManager::update stored the ticked virtual time (+0x380).
+    require(session->boundary().sceneManager().time() > 0.0f,
+            "OG-400 review: the load frames' scene updates read the ticked device timer (+0x380 > 0)");
     std::cout << "world session (K17 production host): updates=" << updates << " step=" << session->loading().step()
               << " completed=0.." << lastCompleted << "\nstop: " << stop << '\n';
     std::map<std::string, std::size_t> reached;

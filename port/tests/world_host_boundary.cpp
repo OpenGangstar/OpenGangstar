@@ -483,6 +483,13 @@ void synthetic() {
                     manager.cameraList().empty(),
                 "OG-387: CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 registers (this, NULL, NULL, 2)");
         const auto flushes = sw.driver.dynamicBatch.flushes;
+        // OG-400: no active camera (+0x22c NULL before load step 5's CameraManager): render returns at 0x2f95c4.
+        require(rejection([&] { sb.skyBoxRenderNode().render(nullptr); }).empty() && sb.takeVertexDraws().empty() &&
+                    sw.driver.transforms.calls.empty() && sw.driver.dynamicBatch.flushes == flushes &&
+                    !sb.sceneManager().activeCamera(),
+                "OG-400: CustomSkyBoxSceneNode::render 0x2f9591 without an active camera returns before any driver call");
+        sb.addCameraNode(); // step 5: addCameraSceneNode's setActiveCamera (0x218a9a)
+        require(sb.sceneManager().activeCamera() != nullptr, "OG-400: addCameraNode makes the camera active");
         require(rejection([&] { sb.skyBoxRenderNode().render(nullptr); })
                         .find("CustomSkyBoxSceneNode::render 0x2f9591 (getAbsoluteTransformation)") != std::string::npos &&
                     sb.takeVertexDraws().empty() && sw.driver.transforms.calls.empty() &&

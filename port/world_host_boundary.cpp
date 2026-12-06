@@ -844,9 +844,9 @@ RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionB
       glowRender(std::make_unique<SunGlowRenderNode>(*this)) {
     // OG-381: the scene manager's video driver (getVideoDriver vt+0x1c) is the application's; the owners lend its
     // material renderers (getMaterialRenderer vt+0x154) to the manager's pass-3 registrations.
-    // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
-    // before the world session exists (Application::Init).
-    scene.setActiveCamera(camera.get());
+    // OG-400: +0x22c (the active camera) is NULL until load step 5's first CameraManager::getInstance 0x2dfee6
+    // (addCameraNode): CameraManager::getInstance 0x332539 is the only constructor of the manager, and no caller of it
+    // runs before that one on a first load.
 }
 
 RetailWorldSessionBoundary::~RetailWorldSessionBoundary() {
@@ -920,6 +920,42 @@ bool RetailWorldSessionBoundary::releaseCompiledCity() {
     return o.graph.removeRootChild(*cityNode);
 }
 
+void RetailWorldSessionBoundary::compileDrawAllRegisterLights() {
+    const char *const where = "CCustomSceneManager::drawAll 0x2d87a9 (load step 4's compileBatch 0x2d94c5)";
+    if (!batchRoot || !city)
+        throw std::logic_error(std::string(where) + " before load step 4's setBatchRoot / collectAllNodes.");
+    if (renderableCleared)
+        throw std::logic_error(std::string(where) + " after load step 4's renderable clear (0x2dfe18).");
+    // 0x2d881c..0x2d8820: +0x230 = (0, 0, 0); 0x2d8826..0x2d882c: +0x22c NULL skips the camera's OnRegisterSceneNode
+    // (vt+0x10) and getAbsolutePosition (vt+0xb8).
+    if (scene.activeCamera())
+        throw std::logic_error(std::string(where) + ": an active camera (+0x22c) at load step 4; its OnRegisterSceneNode "
+                                                    "0x2d8832 during the compile is not ported.");
+    scene.setCameraWorldPosition({0.f, 0.f, 0.f});
+    // 0x2d8858 vt+0x188: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 skips +0x3d8 while compiling and walks
+    // +0x3ac (the collectAllNodes snapshot), rereading its count each iteration.
+    const auto &nodes = o.graph.collectedNodes();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        auto *child = dynamic_cast<RootChild *>(nodes[i]->rootChild());
+        if (!child)
+            throw std::logic_error(std::string(where) + ": collectAllNodes snapshot entry " + std::to_string(i) +
+                                   " is not a city node, light or billboard root; its OnRegisterSceneNode during the "
+                                   "compile is not ported.");
+        switch (child->kind) {
+        case RetailSessionRootChild::cityLight:
+            cityLightOnRegisterSceneNode(child->index, 0, i, nodes.size()); // 0x259335
+            break;
+        case RetailSessionRootChild::cityNode:      // the city parts' nodes: RetailBatchGrid's compile
+        case RetailSessionRootChild::cityBillboard: // the billboard subtrees: RetailBatchGrid's compile (none visible)
+            break;
+        default:
+            throw std::logic_error(std::string(where) + ": collectAllNodes snapshot entry " + std::to_string(i) +
+                                   " is a root child load step 4 does not add; its OnRegisterSceneNode during the "
+                                   "compile is not ported.");
+        }
+    }
+}
+
 void RetailWorldSessionBoundary::addCameraNode() {
     if (cameraNode)
         return; // CameraManager::getInstance after the first: the singleton exists, nothing is added
@@ -940,6 +976,8 @@ void RetailWorldSessionBoundary::addCameraNode() {
         throw std::logic_error(std::string(changed) + ": screen " + std::to_string(screen[0]) + "x" +
                                std::to_string(screen[1]) + " has no camera aspect.");
     cameraNode = &addRootChild(RetailSessionRootChild::camera, 0);
+    // OG-400: then setActiveCamera (vt+0xb0, 0x218a9a, unconditional): +0x22c is this camera from here on.
+    scene.setActiveCamera(camera.get());
     // CCameraSceneNode(int, position (0,0,0), lookat) 0x257270 (addCameraSceneNode 0x218a72, parentless): the
     // ISceneNode ctor's updateAbsolutePosition memcpy of the recomposed relative; the root addChild 0x218a7e
     // then sets 0x80. The value until the camera's first OnAnimate.

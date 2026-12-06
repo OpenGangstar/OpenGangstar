@@ -447,6 +447,17 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // climbs emptied the city node, the node's remove() (vt+0x78) took it out of the root's Children list (the
     // root's drop deletes it: GS3DStuff::city dangles). Returns whether it did.
     bool releaseCompiledCity();
+    // OG-400: load step 4's compileBatch 0x2d94c5 drawAll (CCustomSceneManager::drawAll 0x2d87a9 with +0x3ea set) on
+    // the session's scene manager, for the entries that land outside the compile: the prologue's +0x230 = (0, 0, 0)
+    // (0x2d881c..0x2d8820; +0x22c, the active camera, is NULL until load step 5's first CameraManager::getInstance
+    // 0x2dfee6, whose addCameraSceneNode 0x218a45 is the only setActiveCamera, vt+0xb0 at 0x218a9a), then
+    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59's walk of the collectAllNodes snapshot (+0x3ac): each step-4
+    // light's CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc, then pass 1, which 0x2d7b99 passes to
+    // CSceneManager::registerNodeForRendering 0x2196fd while compiling: an SDistanceNodeEntry against +0x230 on
+    // +0x174, which no drawAll clears, and Stats[0]). The snapshot's city part nodes and billboard roots are
+    // RetailBatchGrid's compile (BATCH_GRID.md); any other entry throws. After buildCityRoot, before
+    // clearRenderableList.
+    void compileDrawAllRegisterLights();
     // Step 5: the first CameraManager::getInstance 0x2dfee6 constructs the manager, whose addCameraSceneNode
     // (vt+0x44, parent NULL) 0x218a45 makes the camera a root child (0x218aa8). Later calls add nothing.
     void addCameraNode();
