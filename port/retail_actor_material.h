@@ -3,7 +3,9 @@
 #include "city_assets.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -109,3 +111,18 @@ void setRetailActorChildrenMaterialType(RetailActorSceneNode &, std::uint32_t ty
 // getMaterialRenderer, vt+0x154) and +0x155 = 0. Returns the cache registration reads.
 const RetailActorMaterialPasses &refreshRetailActorMaterialPasses(RetailActorSceneNode &,
                                                                   const RetailMaterialRendererRegistry &);
+// OG-399: CColladaMeshSceneNode::onMaterialChanged 0x2a2dd9 (vt+0xf4) over any CColladaMeshSceneNode's pass cache (an
+// actor mesh / skin node's, refreshRetailActorMaterialPasses; a city mesh node's, world_host_boundary.cpp): the one
+// implementation. +0x158 = +0x15c = 0 (0x2a2df8..0x2a2e04); +0x174 reallocate(getMeshBufferCount()), used = the count
+// (0x2a2e12..0x2a2e42; entries the loop does not reach keep their stored bytes); then for i < the CMaterial count
+// (+0x168): getMaterialRenderer(CMaterial::get(+0x160[i]) type) (driver vt+0x154) non-NULL and isTransparent() (vt+0xc):
+// byte 1 and +0x158++, otherwise byte 0 and +0x15c++. More CMaterials than buffers throws (0x2a2f3a: the original
+// writes past +0x174's used size). It does not touch +0x155 (OnRegisterSceneNode clears it, 0x2a2b72).
+void retailColladaMeshOnMaterialChanged(RetailActorMaterialPasses &passes, std::size_t meshBufferCount,
+                                        std::size_t materialCount,
+                                        const std::function<std::uint32_t(std::size_t)> &materialType,
+                                        const RetailMaterialRendererRegistry &registry);
+// OG-399: the node classes whose vt+0x9c is CColladaMeshSceneNode::notifyMaterialChanged 0x2a26c1 and whose vt+0xf4 is
+// onMaterialChanged 0x2a2dd9: an actor 'daem' / 'daes' node, and an 'emty' node over a mesh (CColladaMeshSceneNode::
+// getType 0x2a27b1 answers 'emty' for a database-path-filtered mesh node; its class, and so its vtable, is unchanged).
+bool retailActorColladaMeshClass(const RetailActorSceneNode &);

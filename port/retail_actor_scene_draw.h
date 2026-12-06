@@ -75,6 +75,40 @@ class RetailActorMaterial;
 class RetailActorScene;
 class RetailActorSceneNode;
 class RetailActorDeformationPipeline;
+struct RetailActorMaterialPasses;
+
+// OG-399: one CColladaMeshSceneNode (an actor scene's mesh / skin node or a city graph mesh node) as
+// CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 and onMaterialChanged 0x2a2dd9 read and write it, together with
+// its SceneManager (+0x118). retailColladaMeshOnRegisterSceneNode is the ONE implementation of 0x2a2a09: the actor
+// nodes (retailActorOnRegisterSceneNode) and the city mesh nodes (world_host_boundary.cpp) both reach it through this
+// interface; there is no second registration model.
+class RetailColladaMeshRegistration {
+  public:
+    virtual ~RetailColladaMeshRegistration() = default;
+    virtual bool isVisible() = 0; // +0x12c IsVisible (0x2a2a1a)
+    virtual bool hasMesh() = 0;   // +0x14c != NULL (0x2a2a2c)
+    // +0x155 (changed), +0x174 (pass bytes), +0x158 / +0x15c (counts): the node's pass cache.
+    virtual RetailActorMaterialPasses &materialPasses() = 0;
+    // onMaterialChanged 0x2a2dd9's reads: the CMaterial count (+0x168) and CMaterial::get(+0x160[i])'s SMaterial +4.
+    virtual std::size_t materialCount() = 0;
+    virtual std::uint32_t materialType(std::size_t material) = 0;
+    virtual bool hasVideoDriver() = 0; // SceneManager vt+0x1c getVideoDriver() != NULL (0x2a2a44)
+    virtual const RetailMaterialRendererRegistry &materialRenderers() = 0; // the driver's getMaterialRenderer (vt+0x154)
+    virtual bool isCulled() = 0;                  // SceneManager vt+0x174 isCulled(this) (0x2a2a5a)
+    virtual std::size_t meshBufferCount() = 0;    // mesh vt+0 getMeshBufferCount
+    virtual void setMeshBufferByte9(std::size_t buffer, std::uint8_t value) = 0; // mesh vt+4 / node vt+0x118, +9
+    // +0x120 (getAutomaticCulling 0x272a39); nullopt: the construction value is not modelled (throws at 0x2a2aa0).
+    virtual std::optional<std::int32_t> automaticCulling() = 0;
+    virtual void setAutomaticCulling(std::int32_t value) = 0;
+    // The mesh's vt+0x2c onPrepareBufferForRendering(0, driver, buffer) (0x2a2ad6).
+    virtual std::uint32_t prepareBuffer(std::size_t buffer) = 0;
+    // SceneManager vt+0xbc registerNodeForRendering(this, CMaterial::get(+0x160[buffer]) (0x2a2b1a), buffer + 1, pass)
+    // (0x2a2b48). `prepared` is native only: the step-0 result that led to the call.
+    virtual std::uint32_t registerBuffer(std::size_t buffer, std::int32_t pass, std::uint32_t prepared) = 0;
+};
+// CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (see RetailActorRegistrationHost below for the walk). While
+// +0x155 is set it runs onMaterialChanged 0x2a2dd9 (retailColladaMeshOnMaterialChanged, retail_actor_material.h).
+void retailColladaMeshOnRegisterSceneNode(RetailColladaMeshRegistration &);
 
 // OG-390: the ONE owner of an actor node's own OnRegisterSceneNode (vt+0x10), for both the session's scene manager
 // (CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over GS3DStuff's renderable list, world_host_boundary.cpp) and

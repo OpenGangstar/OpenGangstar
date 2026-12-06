@@ -335,8 +335,9 @@ billboard, impacts, then the lights):
 * a city root ('daer'), billboard root, container ('daen') and CEmptySceneNode ('emty'): CRootSceneNode::
   OnRegisterSceneNode 0x29c495 returns (+0x1d8 is 1 on every city root); collada::CSceneNode's and CEmptySceneNode's
   vt+0x10 is ISceneNode's 0x272871 (no child recursion);
-* a city mesh ('daem'): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 **throws** (CMaterial::get, the
-  mesh's vt+0x2c pass query and the +0x174 pass bytes have no owner); skin and LOD entries **throw**;
+* a city mesh ('daem', and an 'emty' mesh node: getType 0x2a27b1's database-path answer, same class): OG-399:
+  CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 through `retailColladaMeshOnRegisterSceneNode`, the one owner
+  actors use too (the boundary's `CityMeshNode`, `cityMeshRenderNode`); skin and LOD entries **throw**;
 * the lights (the pass's last `city->lightCount()` entries): CLightSceneNode::OnRegisterSceneNode 0x259335
   (`retailLightOnRegisterSceneNode` / `retailDoLightRecalc`, OG-391) over the light's node words
   (`RetailCityScene::lightState`, OG-396: collada::CLightSceneNode ctor 0x2a00f1 over its decoded SLight row), the
@@ -447,9 +448,13 @@ collectible_glow-mesh, armor_vest-mesh and shadow-mesh (EAC_BOX: their boxes lie
 replays those boxes and that ViewArea through isCulled against an independent computation. The draw stop moves to update 37: `irr::scene::CColladaMeshSceneNode::
 OnRegisterSceneNode 0x2a2a09 on billboard mesh node 598 (renderable entry 1): its per-buffer registration (CMaterial::
 get 0x2a2625 SMaterials, the mesh's vt+0x2c buffer kind, the +0x174 pass bytes) has no native RetailSceneRenderNode on
-the session's scene manager.` (a city billboard subtree's mesh, listed by updateVisibility). Blockers:
+the session's scene manager.` (a city billboard subtree's mesh, listed by updateVisibility). OG-399: city mesh nodes
+register (below), so update 37's walk completes and its drawAll stops in the solid pass at the first registered
+city mesh's render: `irr::scene::CColladaMeshSceneNode::render 0x2a2f5d (CCustomSceneManager::drawAll 0x2d87a9,
+render vt+0x1c) on city mesh node 492 (mesh buffer 0): its setTransform(WORLD) / setMaterial / drawMeshBuffer have
+no native video driver record on the session's scene manager.` Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the city billboard mesh above (update 37).
+  update's root walk completes on each (OG-373, above). Its draw stop is the city mesh render above (update 37).
 * OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
   OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
   scene's `RetailActorDeformationPipeline`, and production composes one for CCarFactory scenes only
@@ -470,6 +475,40 @@ writes it through `RetailSessionHost::setDrawAll`, over `RetailWorldSessionOwner
 
 With the switch off (the default), CityRender is unchanged: `flushTransparent` keeps its gate and sort,
 now through the shared helpers.
+
+## OG-399: city mesh node registration
+
+From the ARM disassembly (`og399_city_mesh_registration.py`, port/build/reviews/OG-399, runs the original
+CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 with the original onMaterialChanged 0x2a2dd9 (node vt+0xf4) and
+IColladaMesh::onPrepareBufferForRendering 0x2b2e11 (mesh vt+0x2c) under unicorn; `tests/retail_actor_scene_draw.cpp`
+`cityMeshRegistrationOracle` replays its 8 rows; the OG-399 review added row 8 and +0x120 2):
+
+* **One function.** `retailColladaMeshOnRegisterSceneNode` (retail_actor_scene_draw.h) is 0x2a2a09 over a
+  `RetailColladaMeshRegistration`: IsVisible +0x12c and mesh +0x14c return; +0x155 set runs onMaterialChanged
+  (`retailColladaMeshOnMaterialChanged`: per material CMaterial::get, getMaterialRenderer vt+0x154, isTransparent
+  vt+0xc; a NULL renderer counts solid) and clears it; getVideoDriver; isCulled over +0x120: culled writes byte9 = 0
+  from buffer 1 only; otherwise +0x120 = 0 while every buffer sets byte9 = 1 and registers CMaterial::get's SMaterial,
+  data i + 1, pass +0x174[i] ? 6 : 4 on a step-0 result of 4 or 16 (5 **throws**, mesh vt+0xc), then +0x120 is
+  restored. The actor path (`meshOnRegisterSceneNode`) and the session's city mesh nodes both call it.
+* **City mesh nodes.** `RetailWorldSessionBoundary::cityMeshOnRegisterSceneNode` keeps one `CityMeshNode` per graph
+  node (its binding's mesh, the +0x174 / +0x155 cache, +0x120 = 2: loadCityPart 0x2df1f5's SetCulling 0x2dc079
+  (node, EAC_FRUSTUM_BOX) at 0x2df28c over the whole part, over the ISceneNode ctor's 1; and one SMaterial image per
+  buffer) and a `CityMeshRenderNode` (getTransformedBoundingBox 0x272b05: the node's +0x24 over the mesh box;
+  rendering layer 0, camera offset 0). The images come from the city's one material owner: `resolveCityMaterial`
+  through `retailCityMeshMaterialWords` (retail_batch_grid.h), the block compileBatch's material words already used
+  (loadCityPart's SetMaterialFlag 2 / 4 / 16, SetMaterialTypeCondition, CMaterial::get's texture copy and dirty bit 1).
+  ITexture pointers are the compile stream's texture identities (`retailBatchCityTextureIdentity`).
+* **'emty' mesh nodes.** getType 0x2a27b1 answers 'emty' for a mesh whose database path names car_light,
+  light_park, light_street, stage_light or sign; the class keeps vt+0x10 0x2a2a09, so such nodes register like
+  'daem'. render 0x2a2f5d strstr's the same five strings and returns before getVideoDriver, so they draw nothing.
+  `retailActorColladaMeshClass` (retail_actor_material.h) now accepts them for the +0x155 notify and refresh (before
+  OG-399 only 'daem' / 'daes' did), and the switch-off draw list and the session actor render return for them.
+* **Byte 9** belongs to the mesh buffer, shared by every node over the same mesh (the last write stays): the
+  boundary keeps it per mesh (`cityMeshBufferByte9`).
+* **Not modelled:** a CMaterial shared between nodes of the same root library (each node / buffer owns an image);
+  ReadOnlyMaterials (+0x154, the ctor's 0) and a buffer without a node material **throw**; with a NULL driver the
+  original's onMaterialChanged dereferences NULL (the session always has one). The city mesh render 0x2a2f5d (its
+  setTransform / setMaterial / drawMeshBuffer driver records) is the new stop.
 
 ## OG-396: the city lights' SLight rows
 

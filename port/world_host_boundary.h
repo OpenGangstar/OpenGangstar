@@ -57,6 +57,7 @@
 
 #include "city_assets.h"
 #include "retail_actor_graph.h"
+#include "retail_actor_material.h"
 #include "retail_billboard.h"
 #include "retail_camera.h"
 #include "retail_collada_animator.h"
@@ -485,7 +486,9 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // SMaterial (CMaterial::get 0x2a2625: the node's material) instead of a copied SMaterial image.
     // OG-391: the visible sun glow's (RenderNode::sunGlow: its SMaterial image) and the city lights'
     // (RenderNode::cityLight: NULL material, pass 1).
-    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox, actor, sunGlow, cityLight };
+    // OG-399: a city graph CColladaMeshSceneNode's (RenderNode::cityMesh: its K23 identity, data i + 1, the SMaterial
+    // image copied into `material`, and `cityMaterial` the node's own image the scene manager entry points at).
+    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox, actor, sunGlow, cityLight, cityMesh };
     struct Registration {
         RenderNode node = RenderNode::batchGrid;
         std::uint32_t identity = 0;
@@ -495,7 +498,37 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
         std::uint32_t accepted = 0;
         const RetailActorSceneNode *actor = nullptr;            // RenderNode::actor
         const RetailActorMaterial *actorMaterial = nullptr;     // RenderNode::actor
+        const RetailBatchMaterial *cityMaterial = nullptr;      // RenderNode::cityMesh
     };
+    // OG-399: a city graph CColladaMeshSceneNode (a 'daem' mesh node, or an 'emty' one: getType 0x2a27b1's database-path
+    // filter; both keep CColladaMeshSceneNode's vtable) as CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 reads and
+    // writes it. Created at the node's first registration with the values it holds from construction and the load
+    // (nothing between the load and that registration writes them: no city CMaterial is changed after load step 4, and
+    // notifyMaterialChanged only sets +0x155 again), kept for the session:
+    //   +0x155 / +0x174: the ctor's 1 (0x2a2c38; prepareMaterial 0x2a2d0e's vt+0x9c again) and an empty pass array;
+    //   +0x120: 2 (EAC_FRUSTUM_BOX). The ISceneNode ctor stores 1 (0x274250 / 0x274338) and constructNode's geometry
+    //     branch 0x296b8c sets nothing, but loadCityPart 0x2df1f5 ends each part with GS3DStuff::SetCulling 0x2dc079
+    //     (node, 2) (0x2df28c), which setAutomaticCulling 0x272a31's every node of the part, recursively over
+    //     getChildren (0x2dc084..0x2dc09e), AddXRef's references included (0x2df25e runs first);
+    //   +0x160 (+0x168 = getMeshBufferCount, prepareMaterial 0x2a2d26): per mesh buffer i the CMaterial of the buffer's
+    //     library material, as the SMaterial words CMaterial::get 0x2a2625 answers (retailCityMeshMaterialWords over
+    //     resolveCityMaterial: the decode, loadCityPart's flags, SetMaterialTypeCondition's type). One image per
+    //     (node, buffer): the root library's sharing of one CMaterial between nodes is not modelled (operator<
+    //     compares the words; only its hash cache, recomputed from the same words, would be shared).
+    // The mesh buffers' byte 9 (shared by every node over one mesh) is `cityMeshBufferByte9`.
+    struct CityMeshNode {
+        std::uint32_t node = 0;                     // the K23 identity (exported graph index)
+        const CityMesh *mesh = nullptr;             // +0x14c
+        RetailActorMaterialPasses passes;           // +0x155 / +0x174 / +0x158 / +0x15c
+        std::int32_t automaticCulling = 2;          // +0x120 (loadCityPart's SetCulling(EAC_FRUSTUM_BOX))
+        std::vector<RetailBatchMaterial> materials; // +0x160[i]
+    };
+    // NULL before the city node `node`'s first registration.
+    const CityMeshNode *cityMeshNode(std::uint32_t node) const;
+    RetailSceneRenderNode *cityMeshRenderNode(std::uint32_t node) const;
+    // Byte 9 of each mesh buffer of `mesh` as 0x2a2a09 wrote it (nullopt: not written yet; the CColladaMeshBuffer ctor
+    // does not initialise it). Empty before a registration reached the mesh.
+    std::vector<std::optional<std::uint8_t>> cityMeshBufferByte9(const CityMesh &mesh) const;
     // The last registerSceneNodes' registrations (cleared when it starts).
     const std::vector<Registration> &registrations() const { return registered; }
     // OG-387: the step-7 CustomSkyBoxSceneNode as the scene manager's ESNRP_SKY_BOX node (render 0x2f9591).
@@ -660,4 +693,16 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     struct CityLightRenderNode;
     // The step-4 lights as the scene manager's nodes (buildCityRoot; the +0x174 entries point here), light order.
     std::vector<std::unique_ptr<CityLightRenderNode>> lightRenders;
+    // ---- OG-399
+    struct CityMeshRenderNode;
+    struct CityMeshRegistration;
+    // CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (retailColladaMeshOnRegisterSceneNode, the one owner) on the
+    // city graph mesh node `node` (renderable entry `i` of `count`), onto the session's scene manager.
+    void cityMeshOnRegisterSceneNode(std::uint32_t node, std::size_t i, std::size_t count);
+    // The city mesh nodes registered so far (their scene manager entries point at the render nodes), by identity.
+    std::map<std::uint32_t, std::unique_ptr<CityMeshNode>> cityMeshes;
+    std::map<std::uint32_t, std::unique_ptr<CityMeshRenderNode>> cityMeshRenders;
+    std::map<const CityMesh *, std::vector<std::optional<std::uint8_t>>> cityByte9;
+    // Texture identities past the compile stream's table (retailBatchCityTextureIdentity).
+    std::vector<std::string> cityTextureExtension;
 };

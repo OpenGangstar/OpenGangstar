@@ -2556,6 +2556,179 @@ void retail(const std::filesystem::path &directory) {
                         manager.registrationCalls() == visibleCalls + 1 + scene->lightCount(),
                     "OG-391: a hidden sun glow registers nothing; a visible one registers once: " + hiddenStop +
                         visibleStop);
+            // OG-399: city billboard mesh nodes run CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 through
+            // retailColladaMeshOnRegisterSceneNode: culled (isCulled over the node's +0x120 2, loadCityPart's SetCulling EAC_FRUSTUM_BOX) they register nothing
+            // and clear byte9 from buffer 1; otherwise each buffer registers data b + 1 in pass +0x174[b] ? 6 : 4, the
+            // pass byte being the material type's renderer transparency (onMaterialChanged), with the node's own
+            // SMaterial image (retailCityMeshMaterialWords over resolveCityMaterial), listed in the scene manager.
+            {
+                auto &k23 = session->visibilityHost();
+                const auto &world = k23.cityWorld();
+                // Every billboard root's subtree is shown through the K23 host (as updateVisibility's
+                // AddRenderables shows a returned root's subtree) and one scene update walks them (CustomBillboardSceneNode
+                // / CRootSceneNode OnAnimate, updateAbsolutePosition), so their mesh nodes' +0x24 is definitely known, as
+                // in the session where the walk precedes the drawAll. Their flags are restored after the check.
+                std::vector<std::uint32_t> subtree, ids;
+                std::function<void(std::uint32_t)> collectSubtree = [&](std::uint32_t id) {
+                    subtree.push_back(id);
+                    for (const auto child : k23.children(id))
+                        collectSubtree(child);
+                };
+                for (std::size_t r = 0; r < scene->billboardRootCount(); ++r)
+                    collectSubtree(scene->billboardRootNode(r));
+                std::vector<bool> shown;
+                for (const auto id : subtree) {
+                    shown.push_back(k23.visible(id));
+                    k23.setVisible(id, true);
+                }
+                session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+                for (const auto id : subtree)
+                    if (world.meshBindings.at(id).mesh && scene->exportedNode(id).absolute)
+                        ids.push_back(id);
+                // Byte 9 before the lend (earlier draws may have registered some of these meshes already).
+                std::map<const CityMesh *, std::vector<std::optional<std::uint8_t>>> byte9Expected;
+                for (const auto id : ids) {
+                    const auto *mesh = world.meshBindings.at(id).mesh;
+                    auto before = session->boundary().cityMeshBufferByte9(*mesh);
+                    before.resize(mesh->buffers.size());
+                    byte9Expected.emplace(mesh, std::move(before));
+                }
+                std::vector<RetailVisibilityEntry> meshLent(ids.begin(), ids.end());
+                meshLent.resize(ids.size() + scene->lightCount(), *cityRoot);
+                const auto meshStop = rejection([&] { session->boundary().registerRenderables(meshLent); });
+                for (std::size_t k = 0; k < subtree.size(); ++k)
+                    k23.setVisible(subtree[k], shown[k]);
+                // registerRenderables outside a drawAll keeps no Registration records (registerSceneNodes does): the
+                // node's entries are read from the scene manager's solid (pass 4) and transparent (pass 6) lists.
+                std::size_t registeredNodes = 0, culledNodes = 0, filtered = 0, multiBuffer = 0, transparentBytes = 0;
+                bool matches = meshStop.empty() && !ids.empty();
+                // Byte 9 belongs to the mesh buffers, which every node over the same mesh shares (the last
+                // registration's write stays): it is checked only for a mesh one listed node uses.
+                std::map<const void *, std::size_t> users;
+                for (const auto id : ids)
+                    ++users[world.meshBindings.at(id).mesh];
+                for (const auto id : ids) {
+                    const auto *node = session->boundary().cityMeshNode(id);
+                    auto *render = session->boundary().cityMeshRenderNode(id);
+                    const auto &binding = world.meshBindings.at(id);
+                    if (!node || !render || node->mesh != binding.mesh || node->passes.changed ||
+                        node->automaticCulling != 2 || node->materials.size() != binding.mesh->buffers.size()) {
+                        matches = false;
+                        continue;
+                    }
+                    filtered += k23.type(id) == retailVisibilityEmptyType;
+                    std::vector<std::pair<const void *, bool>> mine; // (data, transparent list)
+                    for (const auto &entry : manager.solidList())
+                        if (entry.node == render)
+                            mine.emplace_back(entry.data, false);
+                    for (const auto &entry : manager.transparentList())
+                        if (entry.node == render)
+                            mine.emplace_back(entry.data, true);
+                    const auto byte9 = session->boundary().cityMeshBufferByte9(*binding.mesh);
+                    const bool ownBytes = users[binding.mesh] == 1;
+                    // OG-399 review: every lent node (culled ones too) ran onMaterialChanged before isCulled, so its
+                    // CMaterial images and +0x174 pass bytes are checked whether or not it registered.
+                    matches = matches && node->passes.transparent.size() == binding.mesh->buffers.size();
+                    multiBuffer += binding.mesh->buffers.size() > 1;
+                    for (std::size_t b = 0; matches && b < node->materials.size(); ++b) {
+                        const auto material = resolveCityMaterial(*session->city(), *binding.scene, *binding.scene,
+                                                                  *binding.geometry, *binding.mesh, b);
+                        auto expected = retailCityMeshMaterialWords(
+                            material, [](const std::string &name) { return name.empty() ? 0u : 1u; });
+                        auto image = node->materials[b];
+                        bool textures = true;
+                        for (std::size_t t = 0; t < 4; ++t) {
+                            textures = textures && (image.texture[t] != 0) == (expected.texture[t] != 0);
+                            image.texture[t] = expected.texture[t] = 0;
+                        }
+                        const bool transparentByte = node->passes.transparent.at(b) != 0;
+                        transparentBytes += transparentByte;
+                        matches = matches && textures && std::memcmp(&image.word0, &expected.word0, 8) == 0 &&
+                                  image.flags == expected.flags && image.diffuse == expected.diffuse &&
+                                  image.dirty == expected.dirty &&
+                                  transparentByte == retailBatchRendererTransparent(node->materials[b].type);
+                    }
+                    // Byte 9 as 0x2a2a09 leaves it in registration order: culled, 0 from buffer 1; registered, 1.
+                    auto &expectedByte9 = byte9Expected[binding.mesh];
+                    expectedByte9.resize(binding.mesh->buffers.size());
+                    if (session->boundary().sceneManager().isCulled(*render)) {
+                        ++culledNodes;
+                        matches = matches && mine.empty();
+                        for (std::size_t b = 1; ownBytes && b < byte9.size(); ++b)
+                            matches = matches && byte9[b] == std::uint8_t{0};
+                        for (std::size_t b = 1; b < expectedByte9.size(); ++b)
+                            expectedByte9[b] = std::uint8_t{0};
+                        continue;
+                    }
+                    for (auto &value : expectedByte9)
+                        value = std::uint8_t{1};
+                    ++registeredNodes;
+                    matches = matches && mine.size() == node->materials.size();
+                    for (std::size_t b = 0; matches && b < node->materials.size(); ++b) {
+                        const bool transparent = node->passes.transparent.at(b) != 0;
+                        // Pass 6 lists on the transparent list, pass 4 on the solid list (registerNodeForRendering).
+                        const auto inList = [&](const auto &list) {
+                            for (const auto &entry : list)
+                                if (entry.node == render && entry.material == &node->materials[b] &&
+                                    entry.data == reinterpret_cast<void *>(b + 1))
+                                    return true;
+                            return false;
+                        };
+                        const bool listed = transparent ? inList(manager.transparentList()) : inList(manager.solidList());
+                        matches = matches && listed && (!ownBytes || byte9.at(b) == std::uint8_t{1});
+                    }
+                    // CColladaMeshSceneNode::render 0x2a2f5d: the database-path filter returns; any other draw stops.
+                    const auto renderStop = rejection([&] { render->render(reinterpret_cast<void *>(std::size_t{1})); });
+                    matches = matches && (k23.type(id) == retailVisibilityEmptyType
+                                              ? renderStop.empty()
+                                              : renderStop.find("CColladaMeshSceneNode::render 0x2a2f5d") !=
+                                                    std::string::npos);
+                }
+                for (const auto &[mesh, expected] : byte9Expected) {
+                    auto written = session->boundary().cityMeshBufferByte9(*mesh); // empty: no write reached the mesh
+                    written.resize(mesh->buffers.size());
+                    matches = matches && written == expected;
+                }
+                std::cout << "OG-399: " << ids.size() << " city billboard mesh nodes: " << registeredNodes
+                          << " registered, " << culledNodes << " culled, " << filtered << " 'emty'; "
+                          << multiBuffer << " over a multi-buffer mesh, " << transparentBytes
+                          << " transparent pass bytes, " << byte9Expected.size() << " meshes' byte 9 checked\n";
+                require(matches && registeredNodes + culledNodes == ids.size(),
+                        "OG-399: city mesh nodes register through 0x2a2a09 with their CMaterial images and pass "
+                        "bytes: " + meshStop);
+                // An 'emty' city mesh node (getType 0x2a27b1's database-path answer; no billboard subtree holds one)
+                // keeps its class's vt+0x10, 0x2a2a09: lent hidden, it returns at IsVisible (no isCulled, no entry),
+                // and its render 0x2a2f5d returns at the same filter.
+                std::optional<std::uint32_t> emptyMesh;
+                for (std::uint32_t id = 0; id < k23.cityNodes() && !emptyMesh; ++id)
+                    if (k23.nodeClass(id) == RetailWorldVisibilityHost::NodeClass::city &&
+                        k23.type(id) == retailVisibilityEmptyType && world.meshBindings.at(id).mesh)
+                        emptyMesh = id;
+                require(emptyMesh.has_value(), "OG-399: the retail city has an 'emty' (database-path) mesh node");
+                const bool emptyShown = k23.visible(*emptyMesh);
+                k23.setVisible(*emptyMesh, false);
+                std::vector<RetailVisibilityEntry> emptyLent(1 + scene->lightCount(), *cityRoot);
+                emptyLent[0] = *emptyMesh;
+                const auto emptyStop = rejection([&] { session->boundary().registerRenderables(emptyLent); });
+                k23.setVisible(*emptyMesh, emptyShown);
+                auto *emptyRender = session->boundary().cityMeshRenderNode(*emptyMesh);
+                bool emptyListed = false;
+                for (const auto &entry : manager.solidList())
+                    emptyListed = emptyListed || entry.node == emptyRender;
+                for (const auto &entry : manager.transparentList())
+                    emptyListed = emptyListed || entry.node == emptyRender;
+                const auto emptyRenderStop = emptyRender ? rejection([&] {
+                    emptyRender->render(reinterpret_cast<void *>(std::size_t{1}));
+                }) : std::string("no render node");
+                // Hidden, 0x2a2a1a returns before the +0x155 test: onMaterialChanged has not run (OG-399 review).
+                const auto *emptyNode = session->boundary().cityMeshNode(*emptyMesh);
+                require(emptyStop.empty() && emptyNode && emptyNode->passes.changed &&
+                            emptyNode->passes.transparent.empty() && !emptyListed && emptyRenderStop.empty(),
+                        "OG-399: an 'emty' city mesh node runs 0x2a2a09 and its render returns at the database-path "
+                        "filter: " + emptyStop + emptyRenderStop);
+                std::cout << "OG-399: 'emty' city mesh node " << *emptyMesh << " registers through 0x2a2a09; its "
+                          << "render returns\n";
+            }
         }
         // The stopped drawAll leaves this draw's registrations listed (the clears follow the passes); the next
         // complete drawAll renders and clears them.

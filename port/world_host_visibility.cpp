@@ -68,6 +68,16 @@ std::uint32_t RetailWorldVisibilityHost::cityNodes() const {
     return static_cast<std::uint32_t>(city->graph.size());
 }
 
+const RetailVisibilityWorld &RetailWorldVisibilityHost::cityWorld() const {
+    bindCity();
+    return *city;
+}
+
+const RetailBatchCityStream &RetailWorldVisibilityHost::cityStream() const {
+    bindCity();
+    return *o.stream();
+}
+
 std::uint32_t RetailWorldVisibilityHost::add(Kind kind, const void *object) const {
     dynamics.push_back({kind, object});
     return cityNodes() + static_cast<std::uint32_t>(dynamics.size());

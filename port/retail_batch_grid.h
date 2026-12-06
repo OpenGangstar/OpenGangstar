@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -30,6 +31,7 @@
 #include <vector>
 
 struct CityAssets;
+struct CityMaterial;
 struct RetailVisibilityWorld;
 struct RetailVisibilityFrustum;
 
@@ -387,6 +389,21 @@ struct RetailBatchCityStream {
 // that order. Flag 16 is GL_FOG (FOG.md). retailBatchCityStream applies it to each compile draw's
 // material; the billboard mesh surfaces CityStaticBatches resolves take it from here too.
 void retailLoadCityPartMaterialFlags(RetailMaterialState&);
+// OG-399: the one SMaterial word image of a city CColladaMeshSceneNode's CMaterial (CMaterial::get 0x2a2625 once the
+// load's material passes ran): the decoded CityMaterial (resolveCityMaterial of the node's mesh buffer: prepareMaterial
+// 0x2a2cb1 binds one CMaterial per mesh buffer, mesh vt+0 at 0x2a2d26, by the buffer's library material UID), with
+// loadCityPart's SetMaterialFlag 2 / 4 / 16, SetMaterialTypeCondition 0x2dc41d's type (dirty bit 0 when it changes),
+// the layer textures as identities from `texture` (dirty bit 1 for a textured layer 0: CMaterial::get's first-use
+// sync) and the non-identity texture matrices (`textureMatrices` counts them when not NULL). The compile's draws
+// (retailBatchCityStream) and the session's city mesh registrations (world_host_boundary.cpp) both use it.
+RetailBatchMaterial retailCityMeshMaterialWords(const CityMaterial&,
+                                                const std::function<std::uint32_t(const std::string&)>& texture,
+                                                std::uint32_t* textureMatrices = nullptr);
+// OG-399: the texture identity standing for an ITexture* (BATCH_GRID.md: SMaterial::operator< compares the pointers):
+// the compile stream's 0x0A000000 + 0x40 * k for its texture k, and the same numbering continued past the stream's
+// table for a texture the compile never bound (`extension`, the caller's table, grows in first-use order).
+std::uint32_t retailBatchCityTextureIdentity(const RetailBatchCityStream&, std::vector<std::string>& extension,
+                                             const std::string& name);
 
 // windowWidth is sWindowWidth at load step 4 (the GL surface width).
 RetailBatchCityStream retailBatchCityStream(const CityAssets&, const RetailVisibilityWorld&,

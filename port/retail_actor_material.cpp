@@ -20,6 +20,10 @@ bool recognized(const RetailActorSceneNode &node) {
     return node.type() == retailSceneMeshType || node.type() == retailSceneSkinnedMeshType;
 }
 } // namespace
+
+bool retailActorColladaMeshClass(const RetailActorSceneNode &node) {
+    return recognized(node) || (node.type() == retailSceneEmptyType && node.mesh());
+}
 void setRetailActorColor(RetailActorSceneNode &node, uint32_t color, uint32_t selector) {
     if (recognized(node)) {
         node.materialOwner(0)->state().setColor(color, selector);
@@ -90,8 +94,9 @@ void setRetailActorNodeMaterialType(RetailActorSceneNode &node, std::uint32_t ty
 
 void notifyRetailActorMaterialChanged(RetailActorSceneNode &node) {
     // Only the mesh classes override vt+0x9c (0x2a26c4: strb 1 at +0x155); the rest inherit the empty
-    // ISceneNode::notifyMaterialChanged 0x217305 (collada::CParticleSystemSceneNode included).
-    if (recognized(node))
+    // ISceneNode::notifyMaterialChanged 0x217305 (collada::CParticleSystemSceneNode included). OG-399: the vtable is the
+    // class's, so a database-path-filtered mesh node (getType 'emty') keeps 0x2a26c1.
+    if (retailActorColladaMeshClass(node))
         node.materialPasses().changed = true;
 }
 
@@ -113,9 +118,36 @@ void setRetailActorChildrenMaterialType(RetailActorSceneNode &node, std::uint32_
         setRetailActorChildrenMaterialType(*child, type);
 }
 
+void retailColladaMeshOnMaterialChanged(RetailActorMaterialPasses &passes, std::size_t meshBufferCount,
+                                        std::size_t materialCount,
+                                        const std::function<std::uint32_t(std::size_t)> &materialType,
+                                        const RetailMaterialRendererRegistry &registry) {
+    // 0x2a2df8..0x2a2e04: +0x158 = +0x15c = 0. 0x2a2e12..0x2a2e42: +0x174 reallocate(getMeshBufferCount()),
+    // used (+0x17c) = the count. Entries the loop below does not reach keep their stored bytes.
+    passes.transparentCount = passes.solidCount = 0;
+    passes.transparent.resize(meshBufferCount);
+    // ReadOnlyMaterials (+0x154) is 0 (ctor 0x2a2c30; no port caller sets it), so 0x2a2ed6: for i < the
+    // node's CMaterial count (+0x168): getMaterialRenderer(CMaterial::get(+0x160[i]) type) (driver
+    // vt+0x154); non-NULL and isTransparent() (vt+0xc): byte 1 and +0x158++; otherwise byte 0 and +0x15c++.
+    if (materialCount > passes.transparent.size())
+        throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2f3a: more node materials than mesh "
+                               "buffers (the original writes past +0x174's used size).");
+    for (std::size_t i = 0; i < materialCount; ++i) {
+        const auto *renderer = registry.getMaterialRenderer(materialType(i));
+        if (renderer && renderer->record().transparent) {
+            passes.transparent[i] = 1;
+            ++passes.transparentCount;
+        } else {
+            passes.transparent[i] = 0;
+            ++passes.solidCount;
+        }
+    }
+}
+
 const RetailActorMaterialPasses &refreshRetailActorMaterialPasses(RetailActorSceneNode &node,
                                                                   const RetailMaterialRendererRegistry &registry) {
-    if (!recognized(node))
+    // OG-399: every CColladaMeshSceneNode class (vt+0xf4), a database-path-filtered ('emty') mesh node included.
+    if (!retailActorColladaMeshClass(node))
         throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged on a node that is not a mesh or skin node.");
     auto &passes = node.materialPasses();
     // 0x2a2a32: ldrb +0x155; set: 0x2a2b68 vt+0xf4 onMaterialChanged, 0x2a2b72 strb 0 at +0x155.
@@ -125,27 +157,8 @@ const RetailActorMaterialPasses &refreshRetailActorMaterialPasses(RetailActorSce
     if (!mesh)
         throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2e12: getMeshBufferCount through a "
                                "NULL mesh (+0x14c).");
-    // 0x2a2df8..0x2a2e04: +0x158 = +0x15c = 0. 0x2a2e12..0x2a2e42: +0x174 reallocate(getMeshBufferCount()),
-    // used (+0x17c) = the count. Entries the loop below does not reach keep their stored bytes.
-    passes.transparentCount = passes.solidCount = 0;
-    passes.transparent.resize(mesh->geometry().buffers.size());
-    // ReadOnlyMaterials (+0x154) is 0 (ctor 0x2a2c30; no port caller sets it), so 0x2a2ed6: for i < the
-    // node's CMaterial count (+0x168): getMaterialRenderer(CMaterial::get(+0x160[i]) type) (driver
-    // vt+0x154); non-NULL and isTransparent() (vt+0xc): byte 1 and +0x158++; otherwise byte 0 and +0x15c++.
-    const auto count = node.materialCount();
-    if (count > passes.transparent.size())
-        throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2f3a: more node materials than mesh "
-                               "buffers (the original writes past +0x174's used size).");
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto *renderer = registry.getMaterialRenderer(node.materialOwner(i)->type());
-        if (renderer && renderer->record().transparent) {
-            passes.transparent[i] = 1;
-            ++passes.transparentCount;
-        } else {
-            passes.transparent[i] = 0;
-            ++passes.solidCount;
-        }
-    }
+    retailColladaMeshOnMaterialChanged(passes, mesh->geometry().buffers.size(), node.materialCount(),
+                                       [&node](std::size_t i) { return node.materialOwner(i)->type(); }, registry);
     passes.changed = false;
     return passes;
 }

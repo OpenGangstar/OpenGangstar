@@ -1217,6 +1217,161 @@ void RetailWorldSessionBoundary::actorOnRegisterSceneNode(RetailActorSceneNode &
     retailActorOnRegisterSceneNode(node, host);
 }
 
+// OG-399: a city graph CColladaMeshSceneNode as the scene manager's node (its SDefaultNodeEntry / STransparentNodeEntry
+// node word). Its words:
+//   +0x120 getAutomaticCulling 0x272a39: the node's (CityMeshNode::automaticCulling; 0 only inside 0x2a2a09's loop);
+//   vt+0x34 getTransformedBoundingBox: ISceneNode 0x272b05 (not overridden): while +0x128 has 0x200 (every
+//     updateAbsolutePosition recompute sets it) transformBoxEx(+0x24, getBoundingBox()) into the +0xd4 cache, 0x200
+//     cleared. getBoundingBox 0x2a2685 is the mesh's vt+0xc (the SMesh +20 box, CityMesh::rawBoundsCm), which never
+//     changes, and +0x24 changes only at a recompute, so the cache is that transform of the stored +0x24
+//     (RetailCityScene::exportedNode's, when definitely known);
+//   vt+0x38 words 12..14 of the same +0x24; vt+0xe8 getCameraOffset (+0x140) and vt+0xf0 getRenderingLayer (+0x144): the
+//     ISceneNode ctor's 0.0 (0x27436c) and 0 (0x274372: r6 = 0), which nothing sets on a city node;
+//   getRenderVertexCount 0x2a26cd (SDefaultNodeEntry::operator< 0x29f205): getMeshBuffer(data - 1) (mesh vt+4), its
+//     vt+0x24 CColladaMeshBuffer::getVertexCount 0x2a1679, the shared source stream's vertex count: the mesh's
+//     position count, as the compile's solid sort reads it (retailBatchCityStream);
+//   vt+0x1c render: CColladaMeshSceneNode::render 0x2a2f5d. Its database-path filter (0x2a2f6e..0x2a2fda: strstr against
+//     the strings getType 0x2a27b1 answers 'emty' for) returns before any driver call; any other node's draw
+//     (getVideoDriver, setTransform(WORLD, +0x24), setMaterial(CMaterial::get(+0x160[data - 1])), drawMeshBuffer) has
+//     no native driver record: it throws.
+struct RetailWorldSessionBoundary::CityMeshRenderNode final : RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    CityMeshNode &mesh;
+    CityMeshRenderNode(RetailWorldSessionBoundary &boundary, CityMeshNode &node) : b(boundary), mesh(node) {}
+    std::string where() const { return "city mesh node " + std::to_string(mesh.node); }
+    RetailSceneMatrix absolute(const char *caller) const {
+        const auto state = b.city ? b.city->exportedNode(mesh.node) : RetailCityScene::NodeState{};
+        if (!b.city || !state.absolute)
+            throw std::logic_error(std::string(caller) + " on " + where() +
+                                   ": its +0x24 (AbsoluteTransformation) is not definitely known.");
+        return *state.absolute;
+    }
+    std::int32_t automaticCulling() override { return mesh.automaticCulling; }
+    RetailBatchBox transformedBoundingBox() override {
+        if (!mesh.mesh->rawBoundsCm)
+            throw std::logic_error("CColladaMeshSceneNode::getBoundingBox 0x2a2685 on " + where() +
+                                   ": its mesh has no serialized SMesh box.");
+        const auto box = retailSceneTransformBoxEx(absolute("ISceneNode::getTransformedBoundingBox 0x272b05"),
+                                                   *mesh.mesh->rawBoundsCm);
+        RetailBatchBox out;
+        out.minimum = box[0];
+        out.maximum = box[1];
+        return out;
+    }
+    RetailBatchVector absoluteTranslation() override {
+        const auto m = absolute("ISceneNode::getAbsoluteTransformation 0x272875");
+        return {m[12], m[13], m[14]};
+    }
+    float cameraOffset() override { return 0.f; }
+    std::int32_t renderingLayer() override { return 0; }
+    std::int32_t renderVertexCount(void *) override { return static_cast<std::int32_t>(mesh.mesh->positions.size()); }
+    void render(void *data) override {
+        if (b.cityVisibility && b.cityVisibility->type(mesh.node) == retailVisibilityEmptyType)
+            return; // 0x2a2f8a: the database-path filter matched
+        throw std::logic_error("irr::scene::CColladaMeshSceneNode::render 0x2a2f5d (CCustomSceneManager::drawAll "
+                               "0x2d87a9, render vt+0x1c) on " + where() + " (mesh buffer " +
+                               std::to_string(reinterpret_cast<std::uintptr_t>(data) - 1) +
+                               "): its setTransform(WORLD) / setMaterial / drawMeshBuffer have no native video "
+                               "driver record on the session's scene manager.");
+    }
+};
+
+// OG-399: the city mesh node and the session's scene manager (its SceneManager, +0x118) as retailColladaMeshOn-
+// RegisterSceneNode reads them: IsVisible (+0x12c) is the K23 host's flag (updateVisibility's AddRenderables shows the
+// listed billboard subtree nodes), the mesh is the node's binding, the driver is the application's, isCulled is the
+// session manager's over CityMeshRenderNode, a plain IColladaMesh's onPrepareBufferForRendering returns 16 (0x2b2e11).
+struct RetailWorldSessionBoundary::CityMeshRegistration final : RetailColladaMeshRegistration {
+    RetailWorldSessionBoundary &b;
+    CityMeshNode &mesh;
+    CityMeshRenderNode &render;
+    CityMeshRegistration(RetailWorldSessionBoundary &boundary, CityMeshNode &node, CityMeshRenderNode &renderNode)
+        : b(boundary), mesh(node), render(renderNode) {}
+    bool isVisible() override { return b.cityVisibility->visible(mesh.node); }
+    bool hasMesh() override { return mesh.mesh != nullptr; }
+    RetailActorMaterialPasses &materialPasses() override { return mesh.passes; }
+    std::size_t materialCount() override { return mesh.materials.size(); }
+    std::uint32_t materialType(std::size_t i) override { return mesh.materials.at(i).type; }
+    bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
+    const RetailMaterialRendererRegistry &materialRenderers() override {
+        if (!b.scene.materialRenderers())
+            throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2dd9: the session's video driver has "
+                                   "no material renderer registry (getMaterialRenderer vt+0x154).");
+        return *b.scene.materialRenderers();
+    }
+    bool isCulled() override { return b.scene.isCulled(render); }
+    std::size_t meshBufferCount() override { return mesh.mesh->buffers.size(); }
+    void setMeshBufferByte9(std::size_t buffer, std::uint8_t value) override {
+        auto &bytes = b.cityByte9[mesh.mesh];
+        bytes.resize(mesh.mesh->buffers.size());
+        bytes.at(buffer) = value;
+    }
+    std::optional<std::int32_t> automaticCulling() override { return mesh.automaticCulling; }
+    void setAutomaticCulling(std::int32_t value) override { mesh.automaticCulling = value; }
+    std::uint32_t prepareBuffer(std::size_t) override { return 16; } // IColladaMesh 0x2b2e11
+    std::uint32_t registerBuffer(std::size_t buffer, std::int32_t pass, std::uint32_t) override {
+        auto &material = mesh.materials.at(buffer);
+        auto *data = reinterpret_cast<void *>(buffer + 1);
+        const auto accepted = b.registerNode(RenderNode::cityMesh, mesh.node, render, &material, data, pass);
+        if (b.registering)
+            b.registered.back().cityMaterial = &material;
+        return accepted;
+    }
+};
+
+void RetailWorldSessionBoundary::cityMeshOnRegisterSceneNode(std::uint32_t node, std::size_t i, std::size_t count) {
+    const std::string where = "city mesh node " + std::to_string(node) + " (renderable entry " + std::to_string(i) +
+                              " of " + std::to_string(count) + ")";
+    const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;
+    if (!city || !cityVisibility || !nodes)
+        throw std::logic_error("irr::scene::CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on " + where +
+                               " without the session's city scene and its K23 visibility host.");
+    auto &record = cityMeshes[node];
+    if (!record) {
+        const auto &world = nodes->cityWorld();
+        const auto &binding = world.meshBindings.at(node);
+        if (!binding.mesh || !binding.scene || !binding.geometry)
+            throw std::logic_error("irr::scene::CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on " + where +
+                                   ": the city graph binds no mesh to it.");
+        auto made = std::make_unique<CityMeshNode>();
+        made->node = node;
+        made->mesh = binding.mesh;
+        const auto &stream = nodes->cityStream();
+        const auto texture = [&](const std::string &name) {
+            return retailBatchCityTextureIdentity(stream, cityTextureExtension, name);
+        };
+        for (std::size_t b = 0; b < binding.mesh->buffers.size(); ++b)
+            made->materials.push_back(retailCityMeshMaterialWords(
+                resolveCityMaterial(*o.city, *binding.scene, *binding.scene, *binding.geometry, *binding.mesh, b),
+                texture));
+        record = std::move(made);
+    }
+    auto &render = cityMeshRenders[node];
+    if (!render)
+        render = std::make_unique<CityMeshRenderNode>(*this, *record);
+    CityMeshRegistration registration(*this, *record, *render);
+    try {
+        retailColladaMeshOnRegisterSceneNode(registration);
+    } catch (const std::exception &error) {
+        throw std::logic_error(std::string(error.what()) + " [CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on " +
+                               where + "]");
+    }
+}
+
+const RetailWorldSessionBoundary::CityMeshNode *RetailWorldSessionBoundary::cityMeshNode(std::uint32_t node) const {
+    const auto found = cityMeshes.find(node);
+    return found == cityMeshes.end() ? nullptr : found->second.get();
+}
+
+RetailSceneRenderNode *RetailWorldSessionBoundary::cityMeshRenderNode(std::uint32_t node) const {
+    const auto found = cityMeshRenders.find(node);
+    return found == cityMeshRenders.end() ? nullptr : found->second.get();
+}
+
+std::vector<std::optional<std::uint8_t>> RetailWorldSessionBoundary::cityMeshBufferByte9(const CityMesh &mesh) const {
+    const auto found = cityByte9.find(&mesh);
+    return found == cityByte9.end() ? std::vector<std::optional<std::uint8_t>>{} : found->second;
+}
+
 void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry &entry, std::size_t i,
                                                     std::size_t count) {
     // CCustomSceneManager::OnRegisterSceneNode 0x2d7a84..0x2d7a8a: list[i]->vt+0x10.
@@ -1245,15 +1400,22 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
         // +0x1d8 is 1 on every city root (the ctor's, 0x29d1ba; nothing clears it), so it runs ISceneNode::
         // OnRegisterSceneNode 0x272871 (`bx lr`) alone. collada::CSceneNode (vtable 0x4a06a8) and CEmptySceneNode
         // (vtable 0x48aa80, vt+0x10 at 0x48aaac) keep 0x272871.
+        // OG-399: a CColladaMeshSceneNode whose getType 0x2a27b1 answers 'emty' (its mesh's database path matches the
+        // render() filter) keeps its class's vt+0x10, 0x2a2a09: the class, not the type, selects the function.
+        const bool meshNode = (type == retailVisibilityMeshType || type == retailVisibilityEmptyType) &&
+                              nodes->cityWorld().meshBindings.at(id).mesh;
+        if (meshNode) {
+            // CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (retailColladaMeshOnRegisterSceneNode).
+            cityMeshOnRegisterSceneNode(id, i, count);
+            return;
+        }
         if (type == retailVisibilityRootType || type == retailVisibilityBillboardType ||
             type == retailVisibilityContainerType || type == retailVisibilityEmptyType)
             return;
         if (type == retailVisibilityMeshType)
-            throw std::logic_error("irr::scene::CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on billboard mesh "
+            throw std::logic_error("irr::scene::CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on city mesh "
                                    "node " + std::to_string(id) + " (renderable entry " + std::to_string(i) +
-                                   "): its per-buffer registration (CMaterial::get 0x2a2625 SMaterials, the mesh's "
-                                   "vt+0x2c buffer kind, the +0x174 pass bytes) has no native RetailSceneRenderNode "
-                                   "on the session's scene manager.");
+                                   "): the city graph binds no mesh to it.");
         if (type == retailVisibilitySkinType)
             throw std::logic_error("collada::CSkinnedMeshSceneNode OnRegisterSceneNode (vt+0x10) on city node " +
                                    std::to_string(id) + ": no skinned city mesh is reconstructed.");

@@ -112,6 +112,10 @@ class RetailWorldVisibilityHost final : public RetailVisibilityHost {
 
     std::uint32_t cityNodes() const; // N (throws before step 4)
     std::uint32_t bulletManagerNode() const { return cityNodes(); }
+    // OG-399: the step-4 city graph the identities [0, N) number (its mesh bindings) and the step-4 compile stream
+    // (its texture table); both throw before load step 4.
+    const RetailVisibilityWorld &cityWorld() const;
+    const RetailBatchCityStream &cityStream() const;
     // The RetailActorSceneNode of a dynamic identity (NULL for any other identity).
     RetailActorSceneNode *actorNode(std::uint32_t node) const;
     // OG-387: the scene node class behind an identity of the last pass (CCustomSceneManager::OnRegisterSceneNode

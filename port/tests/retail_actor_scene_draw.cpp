@@ -548,10 +548,155 @@ void actorRegistrationOracle() {
     std::cout << "OG-390 actor registration matches the original rows\n";
 }
 
+// ---- OG-399: retailColladaMeshOnRegisterSceneNode (the one 0x2a2a09) for a city-shaped node, against the original
+// rows of og399_city_mesh_registration.py (the real 0x2a2a09 with the real onMaterialChanged 0x2a2dd9 and the plain
+// IColladaMesh::onPrepareBufferForRendering 0x2b2e11). The node is what the session's city mesh nodes present
+// (world_host_boundary.cpp CityMeshRegistration): a plain mesh (step 0 answers 16), +0x120 2, one CMaterial per
+// buffer. "get i" stands for the original's CMaterial::get(+0x160[i]) + getMaterialRenderer(type) pair in
+// onMaterialChanged; "register i data pass culling" for vt+0xbc with the node's +0x120 at the call.
+struct CityShapedNode final : RetailColladaMeshRegistration {
+    const RetailMaterialRendererRegistry& registry;
+    std::vector<std::uint32_t> types;
+    RetailActorMaterialPasses passes;
+    bool visible = true, mesh = true, driver = true, culled = false;
+    std::int32_t culling = 2; // loadCityPart 0x2df1f5: SetCulling 0x2dc079(part, EAC_FRUSTUM_BOX)
+    std::size_t buffers;
+    std::vector<int> byte9;
+    std::vector<std::string> log;
+    CityShapedNode(const RetailMaterialRendererRegistry& r, std::vector<std::uint32_t> t)
+        : registry(r), types(std::move(t)), buffers(types.size()), byte9(types.size(), 7) {
+        // The oracle's setup writes +0x158 / +0x15c = 0xdead / 0xbeef: onMaterialChanged resets them (0x2a2df8..0x2a2e04).
+        passes.transparentCount = 0xdead;
+        passes.solidCount = 0xbeef;
+    }
+    bool isVisible() override { return visible; }
+    bool hasMesh() override { return mesh; }
+    RetailActorMaterialPasses& materialPasses() override { return passes; }
+    std::size_t materialCount() override { return types.size(); }
+    std::uint32_t materialType(std::size_t i) override {
+        log.push_back("get " + std::to_string(i) + " type " + std::to_string(types.at(i)));
+        return types.at(i);
+    }
+    bool hasVideoDriver() override { return driver; }
+    const RetailMaterialRendererRegistry& materialRenderers() override { return registry; }
+    bool isCulled() override {
+        log.push_back("isCulled " + std::to_string(culling));
+        return culled;
+    }
+    std::size_t meshBufferCount() override { return buffers; }
+    void setMeshBufferByte9(std::size_t buffer, std::uint8_t value) override { byte9.at(buffer) = value; }
+    std::optional<std::int32_t> automaticCulling() override { return culling; }
+    void setAutomaticCulling(std::int32_t value) override { culling = value; }
+    std::uint32_t prepareBuffer(std::size_t) override { return 16; } // IColladaMesh 0x2b2e11
+    std::uint32_t registerBuffer(std::size_t buffer, std::int32_t pass, std::uint32_t prepared) override {
+        require(prepared == 16, "a plain mesh's step-0 result is 16");
+        log.push_back("register " + std::to_string(buffer) + " " + std::to_string(buffer + 1) + " " +
+                      std::to_string(pass) + " " + std::to_string(culling));
+        return 1;
+    }
+};
+
+void cityMeshRegistrationOracle() {
+    const auto registry = builtIns();
+    using Log = std::vector<std::string>;
+    // Row 1: types solid / additive, +0x155 set (the ctor's).
+    CityShapedNode one(registry, {0, 13});
+    retailColladaMeshOnRegisterSceneNode(one);
+    require(one.log == Log{"get 0 type 0", "get 1 type 13", "isCulled 2", "register 0 1 4 0", "register 1 2 6 0"} &&
+                one.passes.transparent == std::vector<std::uint8_t>{0, 1} && one.passes.transparentCount == 1 &&
+                one.passes.solidCount == 1 && one.byte9 == std::vector<int>{1, 1} && !one.passes.changed &&
+                one.culling == 2,
+            "OG-399 oracle row 1: a city mesh's onMaterialChanged bytes 0 / 1 and its registrations pass 4 / 6");
+    // Row 2: a type with no renderer (40): byte 0, counted solid.
+    CityShapedNode two(registry, {13, 40, 0});
+    retailColladaMeshOnRegisterSceneNode(two);
+    require(two.log == Log{"get 0 type 13", "get 1 type 40", "get 2 type 0", "isCulled 2", "register 0 1 6 0",
+                           "register 1 2 4 0", "register 2 3 4 0"} &&
+                two.passes.transparent == std::vector<std::uint8_t>{1, 0, 0} && two.passes.transparentCount == 1 &&
+                two.passes.solidCount == 2 && two.byte9 == std::vector<int>{1, 1, 1} && two.culling == 2,
+            "OG-399 oracle row 2: getMaterialRenderer NULL leaves the pass byte 0");
+    // Row 3: +0x155 clear: the stored bytes (1, 0) decide; the counts are untouched.
+    CityShapedNode three(registry, {0, 13});
+    three.passes = {false, {1, 0}, 0xdead, 0xbeef};
+    retailColladaMeshOnRegisterSceneNode(three);
+    require(three.log == Log{"isCulled 2", "register 0 1 6 0", "register 1 2 4 0"} &&
+                three.passes.transparentCount == 0xdead && three.passes.solidCount == 0xbeef,
+            "OG-399 oracle row 3: with +0x155 clear the stale pass bytes decide");
+    // Row 4: culled: the refresh first, then byte9 = 0 from buffer 1 only.
+    CityShapedNode four(registry, {0, 13, 0});
+    four.culled = true;
+    retailColladaMeshOnRegisterSceneNode(four);
+    require(four.log == Log{"get 0 type 0", "get 1 type 13", "get 2 type 0", "isCulled 2"} &&
+                four.byte9 == std::vector<int>{7, 0, 0} && four.passes.transparent == std::vector<std::uint8_t>{0, 1, 0} &&
+                !four.passes.changed && four.culling == 2,
+            "OG-399 oracle row 4: a culled city mesh clears byte9 from buffer 1");
+    // Row 5: one buffer, culled: byte9 untouched.
+    CityShapedNode five(registry, {13});
+    five.culled = true;
+    retailColladaMeshOnRegisterSceneNode(five);
+    require(five.log == Log{"get 0 type 13", "isCulled 2"} && five.byte9 == std::vector<int>{7},
+            "OG-399 oracle row 5: a one-buffer culled node writes no byte9");
+    // Row 6: hidden, and no mesh: nothing, +0x155 kept.
+    CityShapedNode six(registry, {0, 13});
+    six.visible = false;
+    retailColladaMeshOnRegisterSceneNode(six);
+    CityShapedNode seven(registry, {0, 13});
+    seven.mesh = false;
+    retailColladaMeshOnRegisterSceneNode(seven);
+    require(six.log.empty() && six.passes.changed && seven.log.empty() && seven.passes.changed,
+            "OG-399 oracle row 6: a hidden or mesh-less node does nothing");
+    // Row 8 (OG-399 review): three mesh buffers, two CMaterials, culled, stale bytes (5, 5, 5): +0x174 is reallocated
+    // to the buffer count, the loop over the CMaterials writes bytes 0 / 1 and byte 2 keeps its 5.
+    CityShapedNode eight(registry, {0, 13});
+    eight.buffers = 3;
+    eight.byte9.assign(3, 7);
+    eight.culled = true;
+    eight.passes.transparent = {5, 5, 5};
+    retailColladaMeshOnRegisterSceneNode(eight);
+    require(eight.log == Log{"get 0 type 0", "get 1 type 13", "isCulled 2"} &&
+                eight.passes.transparent == std::vector<std::uint8_t>{0, 1, 5} && eight.passes.transparentCount == 1 &&
+                eight.passes.solidCount == 1 && eight.byte9 == std::vector<int>{7, 0, 0},
+            "OG-399 oracle row 8: +0x174 takes the mesh buffer count; bytes past the CMaterials keep their value");
+    // A node with fewer CMaterials than buffers stops at 0x2a2b18 (the original reads +0x160 past +0x168).
+    CityShapedNode short_(registry, {0, 13});
+    short_.passes.changed = false;
+    short_.passes.transparent = {0, 0};
+    short_.types.resize(1);
+    rejects([&] { retailColladaMeshOnRegisterSceneNode(short_); }, "a buffer past the CMaterial count");
+
+    // OG-399 (OG-390 review): an actor 'emty' mesh node (getType 0x2a27b1's database-path filter: car_light) keeps
+    // CColladaMeshSceneNode's vt+0x10 / vt+0x9c / vt+0xf4: it refreshes +0x174 (onMaterialChanged) and registers; its
+    // render 0x2a2f5d returns at the same filter. The switch-off list draws nothing for it: collectAllNodes 0x219535
+    // skips 'emty' nodes, so it never reaches the list's registration.
+    auto source = fixture(CityMaterialMode::additive);
+    source->model.path = "car_light_front.bdae";
+    auto filtered = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+    RetailActorSceneNode* light = nullptr;
+    for (const auto& live : filtered->nodes())
+        if (live->type() == retailSceneEmptyType && live->mesh()) light = live.get();
+    require(light && light->materialPasses().changed, "OG-399: the car_light database's mesh node is typed 'emty'");
+    RecordingHost host(registry);
+    retailActorOnRegisterSceneNode(*light, host);
+    require(host.log == std::vector<std::string>{"isCulled 1", "register m0 1 6 0"} && !light->materialPasses().changed &&
+                light->materialPasses().transparent == std::vector<std::uint8_t>{1},
+            "OG-399: an 'emty' mesh node registers through 0x2a2a09 with its onMaterialChanged pass byte");
+    notifyRetailActorMaterialChanged(*light);
+    require(light->materialPasses().changed, "OG-399: an 'emty' mesh node's notifyMaterialChanged is 0x2a26c1");
+    std::size_t drawn = 0;
+    const auto filteredPipeline = RetailActorDeformationPipeline::create(filtered);
+    for (const auto& r : retailActorSceneDrawList(*filtered, filteredPipeline.get(), registry).registrations)
+        drawn += r.node == light;
+    require(drawn == 0, "OG-399: collectAllNodes skips the 'emty' mesh node, so the switch-off list draws nothing for it");
+    RetailActorSceneRenderNode session(*light);
+    session.render(reinterpret_cast<void*>(std::size_t{1})); // returns: no driver call, nothing to record
+    std::cout << "OG-399 city mesh registration matches the original rows\n";
+}
+
 int main(int argc, char** argv) {
     try {
         contracts();
         actorRegistrationOracle();
+        cityMeshRegistrationOracle();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "RetailActorScene draw-list checks passed.\n";
         return 0;

@@ -327,6 +327,10 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
     {
         const auto value = reinterpret_cast<std::size_t>(data);
         builder.registerFlags = prepared.at({&node, value});
+        // OG-399: CColladaMeshSceneNode::render 0x2a2f6e..0x2a2fda: strstr of the mesh's database path against the five
+        // strings getType 0x2a27b1 answers 'emty' for (retailSceneMeshRuntimeType); a match returns before
+        // getVideoDriver, so a database-path-filtered mesh node registers (0x2a2a09) but draws nothing.
+        if (node.type() == retailSceneEmptyType) return;
         if (node.type() == retailActorParticleType)
             builder.particle(node);
         else if (node.type() == retailSceneSkinnedMeshType)
@@ -336,66 +340,117 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
     }
 };
 
+// OG-399: an actor mesh / skin node (or an 'emty' node over a mesh) and its RetailActorRegistrationHost as the
+// CColladaMeshSceneNode retailColladaMeshOnRegisterSceneNode walks.
+struct ActorMeshRegistration final : RetailColladaMeshRegistration {
+    RetailActorSceneNode& node;
+    RetailActorRegistrationHost& host;
+    RetailActorSceneMesh& mesh;
+    const bool skin;
+    const RetailActorDeformationPipeline* pipeline = nullptr;
+    ActorMeshRegistration(RetailActorSceneNode& n, RetailActorRegistrationHost& h, RetailActorSceneMesh& m)
+        : node(n), host(h), mesh(m), skin(n.type() == retailSceneSkinnedMeshType) {}
+
+    bool isVisible() override { return node.visible(); }
+    bool hasMesh() override { return true; } // the caller tests +0x14c
+    RetailActorMaterialPasses& materialPasses() override { return node.materialPasses(); }
+    std::size_t materialCount() override { return node.materialCount(); }
+    std::uint32_t materialType(std::size_t i) override { return node.materialOwner(i)->type(); }
+    bool hasVideoDriver() override { return host.hasVideoDriver(); }
+    const RetailMaterialRendererRegistry& materialRenderers() override { return host.materialRenderers(); }
+    bool isCulled() override { return host.isCulled(node); }
+    std::size_t meshBufferCount() override { return mesh.geometry().buffers.size(); }
+    void setMeshBufferByte9(std::size_t buffer, std::uint8_t value) override { mesh.setBufferByte9(buffer, value); }
+    std::optional<std::int32_t> automaticCulling() override { return node.automaticCulling(); }
+    void setAutomaticCulling(std::int32_t value) override { node.setAutomaticCulling(value); }
+    std::uint32_t prepareBuffer(std::size_t buffer) override
+    {
+        // A plain IColladaMesh returns 16 (0x2b2e11); a skin's vt+0x2c is its scene's deformation pipeline step 0.
+        if (!skin) return 16;
+        if (!pipeline) {
+            pipeline = &host.deformation(node);
+            if (pipeline->process(mesh).bufferCount() != meshBufferCount())
+                throw std::runtime_error("Actor skin process buffer count differs from its geometry.");
+        }
+        return pipeline->process(mesh).prepare(0, buffer);
+    }
+    std::uint32_t registerBuffer(std::size_t buffer, std::int32_t pass, std::uint32_t prepared) override
+    {
+        return host.registerNodeForRendering(node, *node.materialOwner(buffer), buffer + 1, pass, prepared);
+    }
+};
+
+} // namespace
+
 // CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (header).
-void meshOnRegisterSceneNode(RetailActorSceneNode& node, RetailActorRegistrationHost& host)
+void retailColladaMeshOnRegisterSceneNode(RetailColladaMeshRegistration& node)
 {
-    if (!node.visible()) return; // 0x2a2a1a ldr [this, #0x12c]
-    auto* mesh = node.mesh();
-    if (!mesh) return; // 0x2a2a2c ldr [this, #0x14c]
-    const bool skin = node.type() == retailSceneSkinnedMeshType;
-    if (!skin && mesh->morphRuntime())
-        throw std::runtime_error("Ordinary actor mesh node over a morph resource is not ported.");
+    if (!node.isVisible()) return; // 0x2a2a1a ldr [this, #0x12c]
+    if (!node.hasMesh()) return;   // 0x2a2a2c ldr [this, #0x14c]
     // 0x2a2a32..0x2a2a3a, 0x2a2b68..0x2a2b74: +0x155 set: onMaterialChanged 0x2a2dd9 (vt+0xf4) refills the +0x174 pass
     // cache from the live material types, then +0x155 = 0.
-    if (node.materialPasses().changed) refreshRetailActorMaterialPasses(node, host.materialRenderers());
-    if (!host.hasVideoDriver()) return; // 0x2a2a44 SceneManager vt+0x1c
-    const auto buffers = mesh->geometry().buffers.size(); // mesh vt+0 getMeshBufferCount
-    if (host.isCulled(node)) { // 0x2a2a5a SceneManager vt+0x174
-        // 0x2a2a6e..0x2a2a8a: from buffer 1 (`cmp r0, #1; bls`), getMeshBuffer (mesh vt+4) byte9 = 0.
-        for (size_t buffer = 1; buffer < buffers; ++buffer) mesh->setBufferByte9(buffer, 0);
+    auto& passes = node.materialPasses();
+    if (passes.changed) {
+        retailColladaMeshOnMaterialChanged(passes, node.meshBufferCount(), node.materialCount(),
+                                           [&node](std::size_t i) { return node.materialType(i); },
+                                           node.materialRenderers());
+        passes.changed = false;
+    }
+    if (!node.hasVideoDriver()) return; // 0x2a2a44 SceneManager vt+0x1c
+    if (node.isCulled()) {              // 0x2a2a5a SceneManager vt+0x174
+        // 0x2a2a60..0x2a2a8a: getMeshBufferCount (mesh vt+0), then from buffer 1 (`cmp r0, #1; bls`) getMeshBuffer
+        // (mesh vt+4) byte9 = 0.
+        const auto buffers = node.meshBufferCount();
+        for (size_t buffer = 1; buffer < buffers; ++buffer) node.setMeshBufferByte9(buffer, 0);
         return; // 0x2a2a8e ISceneNode::OnRegisterSceneNode 0x272871
     }
     // 0x2a2aa0..0x2a2aa6: +0x120 saved and set to isCulled's 0 (EAC_OFF) while the buffers register, so the pass-4/6
     // isCulled of each registration passes; 0x2a2b54..0x2a2b5a restore it.
     const auto saved = node.automaticCulling();
     if (!saved)
-        throw std::logic_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2aa0 saves +0x120: the actor node's "
+        throw std::logic_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2aa0 saves +0x120: the node's "
                                "construction culling value is not modelled.");
     node.setAutomaticCulling(0);
     struct Restore {
-        RetailActorSceneNode& node;
+        RetailColladaMeshRegistration& node;
         std::int32_t value;
         ~Restore() { node.setAutomaticCulling(value); }
     } restore{node, *saved};
-    const RetailActorDeformationPipeline* pipeline = nullptr;
+    const auto buffers = node.meshBufferCount(); // 0x2a2aa8..0x2a2ab0 mesh vt+0 getMeshBufferCount
     for (size_t buffer = 0; buffer < buffers; ++buffer) {
-        mesh->setBufferByte9(buffer, 1); // 0x2a2b04 (getMeshBuffer, node vt+0x118, is never NULL here)
+        node.setMeshBufferByte9(buffer, 1); // 0x2a2b04 (getMeshBuffer, node vt+0x118, is never NULL here)
         // 0x2a2b06..0x2a2b22: ReadOnlyMaterials (+0x154) is the ctor's 0 (0x2a2c30): CMaterial::get(+0x160[i]).
         if (buffer >= node.materialCount())
-            throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
-        const auto& material = *node.materialOwner(buffer);
-        // 0x2a2ad6: the mesh's onPrepareBufferForRendering(0, driver, i) (vt+0x2c); a plain IColladaMesh returns 16
-        // (0x2b2e11).
-        uint32_t flags = 16;
-        if (skin) {
-            if (!pipeline) {
-                pipeline = &host.deformation(node);
-                if (pipeline->process(*mesh).bufferCount() != buffers)
-                    throw std::runtime_error("Actor skin process buffer count differs from its geometry.");
-            }
-            flags = pipeline->process(*mesh).prepare(0, buffer);
-        }
+            throw std::runtime_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2b18: mesh buffer " +
+                                     std::to_string(buffer) + " has no node CMaterial (+0x160[i] past +0x168; "
+                                     "ReadOnlyMaterials is not modelled).");
+        // 0x2a2ad6: the mesh's onPrepareBufferForRendering(0, driver, i) (vt+0x2c).
+        const uint32_t flags = node.prepareBuffer(buffer);
         if (flags == 5)
-            throw std::runtime_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2b7c: actor mesh registration "
+            throw std::runtime_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2b7c: mesh registration "
                                      "result 5 (the mesh's vt+0xc) is not ported.");
         if (flags != 4 && flags != 16) continue;
         // 0x2a2b26..0x2a2b48: registerNodeForRendering(this, material, i + 1) in pass 6 when +0x174[i] is set, else 4.
         // The cache, not the live type: setChildrenMaterialType 0x2f7c71 changes a type without
         // notifyMaterialChanged, and a material shared with another node changes under that node's cache
         // (MATERIAL_RENDERERS.md "Material type setter").
-        const auto pass = node.materialPasses().transparent.at(buffer) ? 6 : 4;
-        host.registerNodeForRendering(node, material, buffer + 1, pass, flags);
+        const auto pass = passes.transparent.at(buffer) ? 6 : 4;
+        node.registerBuffer(buffer, pass, flags);
     }
+}
+
+namespace {
+
+// CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on an actor node (retailColladaMeshOnRegisterSceneNode).
+void meshOnRegisterSceneNode(RetailActorSceneNode& node, RetailActorRegistrationHost& host)
+{
+    if (!node.visible()) return; // 0x2a2a1a ldr [this, #0x12c]
+    auto* mesh = node.mesh();
+    if (!mesh) return; // 0x2a2a2c ldr [this, #0x14c]
+    if (node.type() != retailSceneSkinnedMeshType && mesh->morphRuntime())
+        throw std::runtime_error("Ordinary actor mesh node over a morph resource is not ported.");
+    ActorMeshRegistration registration{node, host, *mesh};
+    retailColladaMeshOnRegisterSceneNode(registration);
 }
 
 } // namespace
@@ -454,6 +509,9 @@ void RetailActorSceneRenderNode::render(void* data)
         return;
     }
     const auto type = actor->type();
+    // OG-399: CColladaMeshSceneNode::render 0x2a2f6e..0x2a2fda returns on a database-path-filtered ('emty') mesh node
+    // before any driver call (SwitchOffDraw::render above): nothing to record.
+    if (type == retailSceneEmptyType && actor->mesh()) return;
     const char* function = type == retailActorParticleType ? "collada::CParticleSystemSceneNode::render 0x2ab179"
         : type == retailSceneSkinnedMeshType               ? "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9"
                                                            : "CColladaMeshSceneNode::render 0x2a2f5d";

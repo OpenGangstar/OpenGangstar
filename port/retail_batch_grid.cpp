@@ -1109,6 +1109,58 @@ static CityMaterialMode placedCityMaterialType(const CityMaterial& material) {
     return material.mode;
 }
 
+RetailBatchMaterial retailCityMeshMaterialWords(const CityMaterial& material,
+                                                const std::function<std::uint32_t(const std::string&)>& texture,
+                                                std::uint32_t* textureMatrices) {
+    RetailBatchMaterial m;
+    // loadCityPart's SetMaterialFlag 2/4/16 (load step 3, before compileBatch).
+    auto state = material.state;
+    retailLoadCityPartMaterialFlags(state);
+    m.word0 = state.vertexColorControl;
+    m.type = static_cast<std::uint32_t>(material.mode);
+    m.flags = state.flags;
+    m.ambient = state.ambient;
+    m.emissive = state.emissive;
+    m.specular = state.specular;
+    m.diffuse = state.diffuse;
+    m.dirty = state.dirtyFlags;
+    // GS3DStuff::SetMaterialTypeCondition 0x2dc41d (MATERIAL_MODES.md), applied by loadCityPart,
+    // AddXRef and load step 4 before compileBatch: a changed type is stored and dirties bit 0.
+    if (const auto placed = static_cast<std::uint32_t>(placedCityMaterialType(material)); placed != m.type) {
+        m.type = placed;
+        m.dirty |= 1;
+    }
+    m.texture[0] = texture(material.texture);
+    // CMaterial::get 0x2a2625: the first get() copies the effect's layer-0 texture into
+    // the SMaterial and ORs dirty bit 1 (original execution: every textured material).
+    if (m.texture[0]) m.dirty |= 2;
+    for (std::size_t t = 0; t < material.additionalTextures.size() && t + 1 < 4; ++t)
+        m.texture[t + 1] = texture(material.additionalTextures[t]);
+    for (int t = 0; t < 2; ++t) {
+        const auto& tt = material.textureTransforms[t];
+        if (tt == cityIdentityTextureTransform) continue;
+        RetailBatchMatrix tm;
+        tm.m[0] = tt[0]; tm.m[4] = tt[1]; tm.m[8] = tt[2];
+        tm.m[1] = tt[3]; tm.m[5] = tt[4]; tm.m[9] = tt[5];
+        tm.identity = false;
+        m.textureMatrix[t] = tm;
+        if (textureMatrices) ++*textureMatrices;
+    }
+    return m;
+}
+
+std::uint32_t retailBatchCityTextureIdentity(const RetailBatchCityStream& stream, std::vector<std::string>& extension,
+                                             const std::string& name) {
+    if (name.empty()) return 0;
+    const auto at = [](std::size_t k) { return 0x0A000000u + 0x40u * static_cast<std::uint32_t>(k); };
+    for (std::size_t k = 0; k < stream.textures.size(); ++k)
+        if (stream.textures[k] == name) return at(k);
+    for (std::size_t k = 0; k < extension.size(); ++k)
+        if (extension[k] == name) return at(stream.textures.size() + k);
+    extension.push_back(name);
+    return at(stream.textures.size() + extension.size() - 1);
+}
+
 void retailLoadCityPartMaterialFlags(RetailMaterialState& state) {
     // SMaterial::setFlag through the shared RetailMaterialState leaf, in loadCityPart's order.
     state.setFlag(2, true);
@@ -1181,40 +1233,7 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
             draw.buffer = entry.buffer;
             for (int i = 0; i < 16; ++i) draw.world.m[i] = binding.absolute[i];
             draw.world.identity = false;
-            auto& m = draw.material;
-            // loadCityPart's SetMaterialFlag 2/4/16 (load step 3, before compileBatch).
-            auto state = material.state;
-            retailLoadCityPartMaterialFlags(state);
-            m.word0 = state.vertexColorControl;
-            m.type = static_cast<std::uint32_t>(material.mode);
-            m.flags = state.flags;
-            m.ambient = state.ambient;
-            m.emissive = state.emissive;
-            m.specular = state.specular;
-            m.diffuse = state.diffuse;
-            m.dirty = state.dirtyFlags;
-            // GS3DStuff::SetMaterialTypeCondition 0x2dc41d (MATERIAL_MODES.md), applied by loadCityPart,
-            // AddXRef and load step 4 before compileBatch: a changed type is stored and dirties bit 0.
-            if (const auto placed = static_cast<std::uint32_t>(placedCityMaterialType(material)); placed != m.type) {
-                m.type = placed;
-                m.dirty |= 1;
-            }
-            m.texture[0] = texture(material.texture);
-            // CMaterial::get 0x2a2625: the first get() copies the effect's layer-0 texture into
-            // the SMaterial and ORs dirty bit 1 (original execution: every textured material).
-            if (m.texture[0]) m.dirty |= 2;
-            for (std::size_t t = 0; t < material.additionalTextures.size() && t + 1 < 4; ++t)
-                m.texture[t + 1] = texture(material.additionalTextures[t]);
-            for (int t = 0; t < 2; ++t) {
-                const auto& tt = material.textureTransforms[t];
-                if (tt == cityIdentityTextureTransform) continue;
-                RetailBatchMatrix tm;
-                tm.m[0] = tt[0]; tm.m[4] = tt[1]; tm.m[8] = tt[2];
-                tm.m[1] = tt[3]; tm.m[5] = tt[4]; tm.m[9] = tt[5];
-                tm.identity = false;
-                m.textureMatrix[t] = tm;
-                ++out.assumptions.textureMatrices;
-            }
+            draw.material = retailCityMeshMaterialWords(material, texture, &out.assumptions.textureMatrices);
             ++out.assumptions.materialFromCityMaterial;
             auto& v = draw.vertices;
             v.bytes = std::shared_ptr<const std::vector<std::uint8_t>>(std::shared_ptr<void>(), &binding.scene->bytes);

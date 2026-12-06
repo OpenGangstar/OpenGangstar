@@ -10084,7 +10084,7 @@
       "id": "OG-397",
       "status": "AVAILABLE",
       "description": "drawAll render of actor entries: CColladaMeshSceneNode::render 0x2a2f5d (and skin/particle render 0x2b26c9 / 0x2ab179, drawAll actor-material sorts 0x29f205 / 0x29f149 / 0x29f005) with driver records consumed by Vulkan; plus the skin deformation pipeline gap for the test session's pthug skin node (entry 5). After OG-396. OG-391 review: production composes a deformation pipeline only for CCarFactory scenes (world_session.cpp ~104), never for CGameFactory skins (pthug-mesh-skin stops the test-rig walk at entry 5); also the CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 batch branch (option 0x80 set at load step 1) for the recorded sky/glow/bullet-trace draws needs a consumer.",
-      "notes": ""
+      "notes": "After OG-399: city mesh nodes now also stop at render 0x2a2f5d (node 492, buffer 0); one render owner should serve actor and city mesh nodes."
     },
     {
       "id": "OG-398",
@@ -10094,13 +10094,13 @@
     },
     {
       "id": "OG-399",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail-session draw stop after OG-396 (update 37): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on city billboard mesh node 598 (renderable entry 1) \u2014 per-buffer registration needs a native RetailSceneRenderNode for city (non-actor) mesh nodes. Share the actor path (retailActorOnRegisterSceneNode) rather than a second mesh registration model. After OG-396.",
-      "notes": ""
+      "notes": "Landed BATCH85: one CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (retailColladaMeshOnRegisterSceneNode) and one onMaterialChanged 0x2a2dd9 shared by actor and city mesh nodes; emty meshes routed; city mesh material words from the compile block (retailCityMeshMaterialWords); +0x120=2 per loadCityPart SetCulling 0x2df28c. Retail-session draw stop now CColladaMeshSceneNode::render 0x2a2f5d on city mesh node 492 (update 37). Open: shared CMaterial not modelled; texture identity numbering past compile table is a model."
     },
     {
       "id": "OG-400",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Retail-session camera placement: at update 36 the smoke camera sits at (-50752, -32712, 1002), ~60 km from the actors (x > -3100), and the test rigs' camera sits at (0, 450, 150) (OG-391 / OG-396 reviews). Establish where the original camera is after the GS3DStuff switch (CameraManager / player spawn / opening cinematic) and fix the port if either position is wrong. Also model the load-step-4 compile drawAll's two light registrations on +0x174 (needs the step-4 camera position).",
       "notes": ""
     },

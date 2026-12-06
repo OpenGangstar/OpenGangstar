@@ -110,6 +110,49 @@ RetailBatchCompileDraw quad(std::uint32_t node, float x, float y, std::uint32_t 
     return d;
 }
 
+// OG-399 review: retailCityMeshMaterialWords (compileBatch's material words, also the session city mesh nodes'
+// CMaterial images) and retailBatchCityTextureIdentity, against values written out from the rules they port:
+// loadCityPart's SetMaterialFlag 2 / 4 / 16, SetMaterialTypeCondition 0x2dc41d (props_alpha*.tga -> type 15, dirty
+// bit 0 on a change), CMaterial::get 0x2a2625's first-use texture copy (dirty bit 1 for a textured layer 0), the
+// layer textures and non-identity texture matrices; the compile stream's identities 0x0A000000 + 0x40 k continued
+// past its table in first-use order.
+void cityMeshMaterialWordsRows() {
+    RetailBatchCityStream stream;
+    stream.textures = {"x.tga", "y.tga"};
+    std::vector<std::string> extension;
+    const auto id = [&](const std::string& name) { return retailBatchCityTextureIdentity(stream, extension, name); };
+    require(id("") == 0 && id("y.tga") == 0x0A000040u && id("z.tga") == 0x0A000080u && id("w.tga") == 0x0A0000C0u &&
+                id("z.tga") == 0x0A000080u && id("x.tga") == 0x0A000000u &&
+                extension == std::vector<std::string>{"z.tga", "w.tga"},
+            "OG-399: city texture identities continue the compile stream's numbering past its table");
+    CityMaterial plain;
+    plain.mode = CityMaterialMode::additive;
+    auto base = plain.state;
+    retailLoadCityPartMaterialFlags(base);
+    std::uint32_t matrices = 0;
+    const auto a = retailCityMeshMaterialWords(plain, id, &matrices);
+    require(a.type == 13 && a.flags == base.flags && a.dirty == base.dirtyFlags && a.texture[0] == 0 &&
+                a.word0 == base.vertexColorControl && matrices == 0,
+            "OG-399: an untextured additive city material keeps its type and the loadCityPart flags");
+    CityMaterial alpha;
+    alpha.texture = "maps/props_alpha.tga";
+    alpha.additionalTextures = {"y.tga"};
+    alpha.textureTransforms[1] = {2, 3, 4, 5, 6, 7};
+    const auto b = retailCityMeshMaterialWords(alpha, id, &matrices);
+    require(b.type == 15 && b.dirty == (base.dirtyFlags | 3u) && b.texture[0] == id(alpha.texture) &&
+                b.texture[1] == 0x0A000040u && b.texture[2] == 0 && !b.textureMatrix[0] && b.textureMatrix[1] &&
+                b.textureMatrix[1]->m[0] == 2 && b.textureMatrix[1]->m[4] == 3 && b.textureMatrix[1]->m[8] == 4 &&
+                b.textureMatrix[1]->m[1] == 5 && b.textureMatrix[1]->m[5] == 6 && b.textureMatrix[1]->m[9] == 7 &&
+                matrices == 1,
+            "OG-399: SetMaterialTypeCondition's props_alpha type 15 dirties bit 0, the texture copy bit 1");
+    CityMaterial already;
+    already.texture = "props_alpha_01.tga";
+    already.mode = CityMaterialMode::alphaReference;
+    const auto c = retailCityMeshMaterialWords(already, id);
+    require(c.type == 15 && c.dirty == (base.dirtyFlags | 2u), "OG-399: an unchanged type leaves dirty bit 0 clear");
+    std::cout << "OG-399 city mesh material words checked\n";
+}
+
 void synthetic() {
     // Hash and matches.
     RetailBatchMaterial a, b;
@@ -573,6 +616,7 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
 int wmain(int argc, wchar_t** argv) {
     try {
         synthetic();
+        cityMeshMaterialWordsRows();
         std::cout << "Synthetic batch-grid checks passed.\n";
         std::filesystem::path assets, dump, scene;
         std::int32_t width = 480; // sWindowWidth at load step 4 (the production reference surface)
