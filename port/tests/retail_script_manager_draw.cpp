@@ -651,24 +651,23 @@ void retail(const std::filesystem::path &directory) {
                         drawStop = e.what();
                     }
                     // After the switch, the first GS3DStuff::update's updateVisibility filled +0x3ac: OG-390: the
-                    // walk registers its actor entries, OG-391: and the visible sun glow; OG-391 review: it stops at
-                    // renderable entry 5 of 18, the CGameFactory pthug skin node, which this rig's camera (+0x24 at
-                    // (0, 450, 150)) does not cull and whose scene has no RetailActorDeformationPipeline (production
-                    // composes CCarFactory scenes only; tests/world_session.cpp retailWalkStop).
-                    const std::string pthugStop =
-                        "irr::collada::CSkinnedMeshSceneNode's mesh onPrepareBufferForRendering (vt+0x2c, "
-                        "CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2ad6) on actor skin node 'pthug-mesh-skin': "
-                        "its scene has no active RetailActorDeformationPipeline. [OnRegisterSceneNode (vt+0x10, "
-                        "CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) of actor scene node 'daes' "
-                        "pthug-mesh-skin, renderable entry 5 of 18]";
+                    // walk registers its actor entries, OG-391: and the visible sun glow; OG-402: renderable entry 5
+                    // of 18, the player's pthug skin node, which this rig's camera (+0x24 at (0, 450, 150)) does not
+                    // cull, registers through its scene's DefaultFactory RetailActorDeformationPipeline and renders
+                    // one actor skin draw (CSkinnedMeshSceneNode::render 0x2b26c9): the drawAll completes.
                     std::size_t glowRegistrations = 0;
                     for (const auto &r : session->boundary().registrations())
                         glowRegistrations += r.node == RetailWorldSessionBoundary::RenderNode::sunGlow && r.pass == 3 &&
                                              r.data == 1;
-                    require(switchedAt < 0 ? drawStop.empty() && glowRegistrations == 0
-                                           : drawStop == pthugStop && glowRegistrations == 1,
-                            "OG-387 / OG-390 / OG-391: the session's load drawAll completes; after the switch it passes "
-                            "the sun glow and stops at the pthug skin node: " + drawStop);
+                    bool pthugDrawn = false;
+                    for (const auto &d : session->boundary().takeMeshDraws())
+                        pthugDrawn = pthugDrawn || (d.source == RetailVideoDriverMeshDraw::Source::actorSkin && d.actor &&
+                                                    d.actor->uid() == "pthug-mesh-skin" && d.skinBuffer &&
+                                                    d.world == retailSceneIdentity);
+                    require(drawStop.empty() && (switchedAt < 0 ? glowRegistrations == 0
+                                                                : glowRegistrations == 1 && pthugDrawn),
+                            "OG-387 / OG-390 / OG-391 / OG-402: the session's load drawAll completes; after the switch it "
+                            "registers the sun glow, renders the pthug skin node and completes: " + drawStop);
                     (void)session->boundary().takeBatchDraws();
                 }
             }

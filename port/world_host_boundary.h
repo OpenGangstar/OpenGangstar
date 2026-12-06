@@ -61,6 +61,7 @@
 #include "retail_billboard.h"
 #include "retail_camera.h"
 #include "retail_collada_animator.h"
+#include "retail_deformation.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
@@ -235,6 +236,10 @@ struct RetailVideoDriverMeshDraw {
     enum class Source : std::uint8_t {
         cityMesh,  // a city graph mesh node (RetailWorldSessionBoundary::cityMeshRenderNode)
         actorMesh, // an actor scene's 'daem' node (retailActorSceneNodeRender)
+        // OG-402: an actor scene's 'daes' skin node (CSkinnedMeshSceneNode::render 0x2b26c9, retailSkinnedMeshRender):
+        // the same setTransform / setMaterial / drawMeshBuffer driver calls; the buffer is the skin's CMeshBufferProxy
+        // (skinBuffer), world the identity unless skinning is disabled with no process buffers (+0x24 or +0x24 * bind).
+        actorSkin,
     };
     Source source = Source::cityMesh;
     std::uint32_t node = 0;                             // cityMesh: the K23 identity
@@ -243,7 +248,10 @@ struct RetailVideoDriverMeshDraw {
     std::size_t buffer = 0;                             // data - 1
     RetailSceneMatrix world = retailSceneIdentity;      // the setTransform(ETS_WORLD) matrix
     const RetailBatchMaterial *material = nullptr;      // cityMesh: the CMaterial's SMaterial image (borrowed)
-    const RetailActorMaterial *actorMaterial = nullptr; // actorMesh: the node's CMaterial (borrowed)
+    const RetailActorMaterial *actorMaterial = nullptr; // actorMesh / actorSkin: the node's CMaterial (borrowed)
+    // actorSkin: the drawn CMeshBufferProxy's current process streams at the call (retained storage; a persistent
+    // buffer is rewritten by the next preparation, so the taker consumes it within the frame). `mesh` is its geometry.
+    std::optional<RetailDeformationView> skinBuffer;
 };
 
 // OG-286b: the recorded driver calls in the order they were made, across the separate record lists, so that a frame

@@ -2,6 +2,7 @@
 
 #include "retail_actor_deformation.h"
 #include "retail_actor_scene.h"
+#include "retail_deformation.h"
 #include "retail_material.h"
 
 #include <cmath>
@@ -177,41 +178,46 @@ struct Builder {
         emit(node, geometry, buffer, material, base, 0, positions.size(), !normals.empty(), false, 0);
     }
 
-    // irr::collada::CSkinnedMeshSceneNode::render: the software-skinned current stream, WORLD = I.
-    void skinned(const RetailActorSceneNode& node, const RetailActorSceneMesh& mesh, size_t buffer)
+    // OG-402: irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9's drawMeshBuffer (retailSkinnedMeshRender through
+    // SwitchOffDraw's RetailActorMeshDriver): the skin buffer's current process stream under the setTransform(WORLD)
+    // and setMaterial before it. WORLD = IdentityMatrix (enabled skinning or present process buffers: the software
+    // stream already carries the joint absolute matrices) leaves the stream as is; the disabled branch's +0x24 (or
+    // +0x24 * bind shape) transforms it as an ordinary node's.
+    void skinned(const RetailActorSceneNode& node, const RetailActorSceneMesh& mesh, size_t buffer,
+                 const RetailDeformationView& view, const RetailSceneMatrix& world, bool worldIdentity,
+                 const RetailActorMaterial& material, uint32_t flags)
     {
-        auto& process = deformation->process(mesh);
         const auto& geometry = mesh.geometry();
-        {
-            const bool present = process.processBuffersPresent();
-            const bool enabled = process.skinningEnabled();
-            if (!enabled && !present)
-                throw std::runtime_error("Disabled actor skin without process buffers (render 0x2b27ca) is not ported.");
-            uint32_t flags = 0;
-            if (enabled && !present) flags = process.prepare(1, buffer);
-            const auto view = process.view(buffer);
-            if (!view.positionsPresent())
-                throw std::runtime_error("Actor skin render has no current process position stream.");
-            const auto streams = view.streams();
-            if (view.geometry().positions.size() != geometry.positions.size())
-                throw std::runtime_error("Actor skin process geometry differs from its node resource.");
-            const auto first = view.firstVertex(), end = view.endVertex();
-            if (first > end || end > streams.currentPositions.size())
-                throw std::runtime_error("Actor skin process vertex range exceeds its stream.");
-            const bool normals = !streams.currentNormals.empty();
-            const auto base = static_cast<uint32_t>(list.vertices.size());
-            for (size_t i = first; i < end; ++i) {
-                auto v = vertex(geometry, i);
+        if (!view.positionsPresent())
+            throw std::runtime_error("Actor skin render has no current process position stream.");
+        const auto streams = view.streams();
+        if (view.geometry().positions.size() != geometry.positions.size())
+            throw std::runtime_error("Actor skin process geometry differs from its node resource.");
+        const auto first = view.firstVertex(), end = view.endVertex();
+        if (first > end || end > streams.currentPositions.size())
+            throw std::runtime_error("Actor skin process vertex range exceeds its stream.");
+        const bool normals = !streams.currentNormals.empty();
+        const auto basis = normalBasis(world);
+        const auto base = static_cast<uint32_t>(list.vertices.size());
+        for (size_t i = first; i < end; ++i) {
+            auto v = vertex(geometry, i);
+            if (worldIdentity) {
                 v.position = streams.currentPositions[i];
                 if (normals) {
                     v.normal = streams.currentNormals.at(i);
                     v.reflectionNormal = {v.normal[0], v.normal[1], v.normal[2], streams.floatNormals ? 1.f : 0.f};
                 }
-                list.vertices.push_back(v);
+            } else {
+                v.position = point(world, streams.currentPositions[i]);
+                if (normals) {
+                    v.normal = apply(basis, streams.currentNormals.at(i));
+                    const auto raw = linear(world, streams.currentNormals.at(i));
+                    v.reflectionNormal = {raw[0], raw[1], raw[2], streams.floatNormals ? 1.f : 0.f};
+                }
             }
-            emit(node, geometry, buffer, nodeMaterial(node, buffer), base, first, end, normals, true, flags);
-            if (flags & 4) process.release(buffer);
+            list.vertices.push_back(v);
         }
+        emit(node, geometry, buffer, material, base, first, end, normals, worldIdentity, flags);
     }
 
     // collada::CParticleSystemSceneNode::render 0x2ab179 (OG-231): the PRenderDataBillboardModel
@@ -337,9 +343,8 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
         builder.registerFlags = prepared.at({&node, value});
         if (node.type() == retailActorParticleType)
             builder.particle(node);
-        else if (node.type() == retailSceneSkinnedMeshType)
-            builder.skinned(node, *node.mesh(), value - 1);
-        else // OG-397: 'daem', and 'emty' over a mesh (its database-path filter returns): the one 0x2a2f5d
+        else // OG-397: 'daem', and 'emty' over a mesh (its database-path filter returns): the one 0x2a2f5d; OG-402: 'daes'
+             // through the one 0x2b26c9
             retailActorSceneNodeRender(node, data, *this);
     }
 
@@ -355,6 +360,15 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
             throw std::logic_error("CColladaMeshSceneNode::render 0x2a3040 drawMeshBuffer before its setTransform / "
                                    "setMaterial.");
         builder.ordinary(node, *node.mesh(), buffer, *world, *material);
+    }
+    // OG-402: render 0x2b26c9's drawMeshBuffer (0x2b2772) of the skin's proxy buffer.
+    void drawSkinMeshBuffer(RetailActorSceneNode& node, std::size_t buffer, const RetailDeformationView& view,
+                            std::uint32_t flags) override
+    {
+        if (!world || !material)
+            throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b2772 drawMeshBuffer before its "
+                                   "setTransform / setMaterial.");
+        builder.skinned(node, *node.mesh(), buffer, view, *world, *world == retailSceneIdentity, *material, flags);
     }
 };
 
@@ -579,16 +593,124 @@ struct ActorMeshRender final : RetailColladaMeshRender {
 
 } // namespace
 
+// CSkinnedMeshSceneNode::render 0x2b26c9 (header).
+void retailSkinnedMeshRender(RetailSkinnedMeshRender& node, void* data)
+{
+    // 0x2b26d2..0x2b26e6: SceneManager (+0x118) vt+0x1c getVideoDriver, before the mesh is read.
+    const bool driver = node.hasVideoDriver();
+    if (!node.hasMesh()) return; // 0x2b26ee..0x2b26f4: +0x14c NULL returns
+    if (!driver) return;         // 0x2b26f6..0x2b26f8: a NULL driver returns
+    if (node.skinningEnabled() || node.processBuffersPresent()) {
+        node.setIdentityWorldTransform(); // 0x2b270a..0x2b2718 setTransform(ETS_WORLD, irr::core::IdentityMatrix)
+    } else if (node.meshType() != 2 || node.bindShapeIdentity()) {
+        node.setNodeWorldTransform(); // 0x2b27ca..0x2b27ea: getType != 2, or byte +0x26 set: setTransform(ETS_WORLD, +0x24)
+    } else {
+        node.setBindShapeWorldTransform(); // 0x2b27ee..0x2b280e: setTransform(ETS_WORLD, +0x24 * SSkin(+0x70)+4)
+    }
+    // 0x2b271a..0x2b2732 (re-read): byte +0x25 set and byte +0x24 clear prepare the buffer; byte +0x25 clear never does.
+    const bool prepare = node.skinningEnabled() && !node.processBuffersPresent();
+    // 0x2b2736..0x2b273a: data - 1 (unsigned).
+    const auto buffer = reinterpret_cast<std::uintptr_t>(data) - 1;
+    if (!node.hasMeshBuffer(buffer)) return; // 0x2b273c..0x2b2746 mesh vt+4 getMeshBuffer; NULL returns
+    bool release = false;
+    if (prepare) // 0x2b27b0..0x2b27c8: onPrepareBufferForRendering(1, driver, data - 1) & 4
+        release = (node.prepareBuffer(buffer) & 4u) != 0;
+    const bool readOnly = node.readOnlyMaterials(); // 0x2b274c..0x2b2754 ldrb +0x154
+    node.setMaterial(buffer, readOnly);             // 0x2b2756..0x2b275c / 0x2b2798..0x2b27aa, then 0x2b2766 vt+0x44
+    node.drawMeshBuffer(buffer);                    // 0x2b2768..0x2b2772 vt+0xe4
+    if (release)
+        node.releaseProcessBuffer(buffer); // 0x2b2778..0x2b2786 mesh vt+0x30 releaseProcessBuffer(driver, data - 1)
+}
+
+std::shared_ptr<RetailActorDeformationPipeline> retailActorNodeDeformation(const RetailActorSceneNode& node)
+{
+    for (const auto* at = &node; at; at = at->parent())
+        if (auto* scene = at->rootScene()) return scene->deformation();
+    return nullptr;
+}
+
+namespace {
+
+// OG-402: an actor 'daes' node as retailSkinnedMeshRender reads it: its +0x14c skin is the node's resource, whose
+// CColladaSkinnedMesh state (bytes +0x24 / +0x25, the proxy buffers, prepare / release) is its scene's deformation
+// composition's process; over `driver`.
+struct ActorSkinRender final : RetailSkinnedMeshRender {
+    RetailActorSceneNode& node;
+    RetailActorMeshDriver& driver;
+    RetailDeformationMesh* skin = nullptr;
+    std::uint32_t prepared = 0;
+    ActorSkinRender(RetailActorSceneNode& n, RetailActorMeshDriver& d) : node(n), driver(d) {}
+    RetailDeformationMesh& process()
+    {
+        if (!skin) {
+            const auto& pipeline = driver.deformation(node);
+            skin = &pipeline.process(*node.mesh());
+            if (skin->kind() != RetailDeformationMesh::Kind::skin)
+                throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 on actor node '" +
+                                       node.uid() + "': its +0x14c resource is not a CColladaSkinnedMesh process.");
+        }
+        return *skin;
+    }
+    bool hasVideoDriver() override { return true; } // the session's application driver, or the city render's
+    bool hasMesh() override { return node.mesh() != nullptr; }
+    bool skinningEnabled() override { return process().skinningEnabled(); }
+    bool processBuffersPresent() override { return process().processBuffersPresent(); }
+    // CColladaSkinnedMesh::getType 0x2b0de5 answers 2; the native skin resource is always that class (the modular skin
+    // class has no native node).
+    std::int32_t meshType() override { return 2; }
+    bool bindShapeIdentity() override { return node.mesh()->bindShapeIdentity(); }
+    void setIdentityWorldTransform() override { driver.setTransform(retailSceneIdentity); }
+    void setNodeWorldTransform() override { driver.setTransform(node.absolute()); }
+    void setBindShapeWorldTransform() override
+    {
+        // operator*(CMatrix4, SMatrix) 0x2b12e9: the result's +0x40 is 0; the left's definitelyIdentity byte set copies
+        // the SMatrix's 16 words (0x2b12fe..0x2b1304); otherwise rowMatrixProduct34 0x2b0e15 (GOT +0x498), whose
+        // affine arithmetic is retailSceneMultiply's (ACTOR_SCENE.md: the skin palette's same wrapper).
+        const auto* source = node.mesh()->skin();
+        if (!source)
+            throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b27f0 on actor node '" + node.uid() +
+                                   "': its +0x14c has no SSkin (+0x70).");
+        driver.setTransform(node.absoluteIdentityHint() ? source->bindShape
+                                                        : retailSceneMultiply(node.absolute(), source->bindShape));
+    }
+    bool hasMeshBuffer(std::size_t buffer) override
+    {
+        if (buffer >= process().bufferCount())
+            throw std::logic_error("CColladaSkinnedMesh::getMeshBuffer 0x2b0e0d (CSkinnedMeshSceneNode::render 0x2b2740) "
+                                   "on actor node '" + node.uid() + "': mesh buffer " + std::to_string(buffer) +
+                                   " is past its SBuffer array (unchecked in the original).");
+        return true; // every SBuffer holds its CMeshBufferProxy
+    }
+    std::uint32_t prepareBuffer(std::size_t buffer) override { return prepared = process().prepare(1, buffer); }
+    bool readOnlyMaterials() override { return false; } // +0x154: the ctor's 0 (0x2a2c30); nothing sets it
+    void setMaterial(std::size_t buffer, bool bufferMaterial) override
+    {
+        if (bufferMaterial)
+            throw std::logic_error("CMeshBufferProxy::getMaterial (CSkinnedMeshSceneNode::render 0x2b275c) on actor "
+                                   "node '" + node.uid() + "': ReadOnlyMaterials is not modelled.");
+        driver.setMaterial(Builder::nodeMaterial(node, buffer)); // 0x2b27aa CMaterial::get(+0x160[buffer])
+    }
+    void drawMeshBuffer(std::size_t buffer) override
+    {
+        driver.drawSkinMeshBuffer(node, buffer, process().view(buffer), prepared);
+    }
+    void releaseProcessBuffer(std::size_t buffer) override { process().release(buffer); }
+};
+
+} // namespace
+
 void retailActorSceneNodeRender(RetailActorSceneNode& node, void* data, RetailActorMeshDriver& driver)
 {
     const auto type = node.type();
-    if (type == retailActorParticleType || type == retailSceneSkinnedMeshType)
-        throw std::logic_error(std::string(type == retailActorParticleType
-                                               ? "collada::CParticleSystemSceneNode::render 0x2ab179"
-                                               : "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9") +
-                               " (CCustomSceneManager::drawAll 0x2d87a9, render vt+0x1c) on actor node '" + node.uid() +
-                               "': the session's video driver has no skin / particle draw records (the switch-off "
-                               "retailActorSceneDrawList draws them).");
+    if (type == retailSceneSkinnedMeshType) {
+        ActorSkinRender render{node, driver};
+        retailSkinnedMeshRender(render, data);
+        return;
+    }
+    if (type == retailActorParticleType)
+        throw std::logic_error("collada::CParticleSystemSceneNode::render 0x2ab179 (CCustomSceneManager::drawAll "
+                               "0x2d87a9, render vt+0x1c) on actor node '" + node.uid() + "': the session's video "
+                               "driver has no particle draw record (the switch-off retailActorSceneDrawList draws it).");
     if (type != retailSceneMeshType && !(type == retailSceneEmptyType && node.mesh()))
         throw std::logic_error("render vt+0x1c on actor node '" + node.uid() + "': its class registers no drawAll entry.");
     ActorMeshRender render{node, driver};

@@ -2,6 +2,7 @@
 #include "world_host_player.h"
 
 #include "FileSystemBase.h"
+#include "retail_actor_deformation.h"
 #include "retail_actor_physics.h"
 #include "retail_actor_resource.h"
 #include "retail_scene_pool.h"
@@ -101,8 +102,15 @@ std::shared_ptr<RetailActorScene> RetailWorldPlayerContext::constructContextScen
     } catch (const std::exception &e) {
         throw std::runtime_error("CColladaDatabase::constructScene(\"" + name + "\", DefaultFactory): " + e.what());
     }
-    constructions.push_back(Construction{scene, nullptr, nullptr});
-    return scene;
+    // OG-402: PlayerTest::switchContext 0x301cc0 passes CColladaDatabase::DefaultFactory: its createSkin 0x29d061 /
+    // createMorph 0x29d27d state is the scene's DefaultFactory deformation composition, which shares the scene's
+    // ownership (they die together); CSkinnedMeshSceneNode registration and render read it.
+    auto composition = RetailActorDeformationPipeline::create(scene, RetailColladaFactory::defaultFactory);
+    auto *raw = scene.get();
+    scene.reset();
+    std::shared_ptr<RetailActorScene> owned(composition, raw);
+    constructions.push_back(Construction{owned, nullptr, nullptr});
+    return owned;
 }
 
 RetailPlayerContextAnimation RetailWorldPlayerContext::bindContextAnimation(RetailActorScene &scene, const char *bone) {

@@ -858,7 +858,16 @@ struct RetailWorldSessionBoundary::ActorMeshDriver final : RetailActorSceneRende
     std::optional<RetailSceneMatrix> world;
     const RetailActorMaterial *material = nullptr;
     explicit ActorMeshDriver(RetailWorldSessionBoundary &boundary) : b(boundary) {}
-    void render(RetailActorSceneNode &node, void *data) override { retailActorSceneNodeRender(node, data, *this); }
+    void render(RetailActorSceneNode &node, void *data) override {
+        // OG-402 review: a skin render holds its scene's composition for that render only. This driver lives as long as
+        // the boundary: a reference kept past the render would hold the scene beyond its pool's SceneNodeManager::
+        // tearDown 0x3221ad (or its owner's release).
+        struct Release {
+            std::shared_ptr<RetailActorDeformationPipeline> &held;
+            ~Release() { held.reset(); }
+        } release{pipeline};
+        retailActorSceneNodeRender(node, data, *this);
+    }
     void setTransform(const RetailSceneMatrix &matrix) override {
         b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::world, matrix); // 0x2a3004
         world = matrix;
@@ -879,6 +888,36 @@ struct RetailWorldSessionBoundary::ActorMeshDriver final : RetailActorSceneRende
             {RetailVideoDriverCall::Kind::meshDraw, static_cast<std::uint32_t>(b.o.driver.meshDraws.size())});
         b.o.driver.meshDraws.push_back(std::move(draw));
     }
+    // OG-402: CSkinnedMeshSceneNode::render 0x2b26c9's drawMeshBuffer (0x2b2772) of the skin's proxy buffer.
+    void drawSkinMeshBuffer(RetailActorSceneNode &node, std::size_t buffer, const RetailDeformationView &view,
+                            std::uint32_t) override {
+        if (!world || !material)
+            throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b2772 drawMeshBuffer before its "
+                                   "setTransform / setMaterial.");
+        // OG-402 review: a proxy buffer with no current position stream (a disabled skin over a deferred, unprepared
+        // source) has nothing a consumer can draw; the switch-off list stops on it too (Builder::skinned).
+        if (!view.positionsPresent())
+            throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b2772 on actor skin node '" +
+                                   node.uid() + "': its CMeshBufferProxy has no current position stream.");
+        RetailVideoDriverMeshDraw draw;
+        draw.source = RetailVideoDriverMeshDraw::Source::actorSkin;
+        draw.actor = &node;
+        draw.mesh = &view.geometry();
+        draw.buffer = buffer;
+        draw.world = *world;
+        draw.actorMaterial = material;
+        draw.skinBuffer = view;
+        b.o.driver.meshDraws.push_back(std::move(draw));
+    }
+    const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) override {
+        // The skin's +0x14c CColladaSkinnedMesh: its scene's live composition, held for the render.
+        pipeline = retailActorNodeDeformation(node);
+        if (!pipeline)
+            throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 on actor skin node '" +
+                                   node.uid() + "': its scene has no active RetailActorDeformationPipeline.");
+        return *pipeline;
+    }
+    std::shared_ptr<RetailActorDeformationPipeline> pipeline;
 };
 
 // ---------------------------------------------------------------- the boundary
@@ -1269,8 +1308,8 @@ struct RetailWorldSessionBoundary::ActorRegistrationHost final : RetailActorRegi
     }
     const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) override {
         // The skin mesh's onPrepareBufferForRendering (vt+0x2c, 0x2a2ad6): the node's scene's live composition.
-        auto *owner = node.rootScene();
-        pipeline = owner ? owner->deformation() : nullptr;
+        // OG-402: the scene is the nearest root above the node (rootScene() is set on root nodes only).
+        pipeline = retailActorNodeDeformation(node);
         if (!pipeline)
             throw std::logic_error("irr::collada::CSkinnedMeshSceneNode's mesh onPrepareBufferForRendering (vt+0x2c, "
                                    "CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2ad6) on actor skin node '" +

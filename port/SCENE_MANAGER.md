@@ -367,8 +367,9 @@ billboard, impacts, then the lights):
   for that pointer as the original's entry node word does); its entries carry the CMaterial
   (`actorMaterial`). Its render: an ordinary 'daem' (or 'emty' over a mesh) node runs the one
   CColladaMeshSceneNode::render 0x2a2f5d (`retailColladaMeshRender`, OG-397) into the application driver's
-  `RetailVideoDriverMeshDraw` records; CSkinnedMeshSceneNode::render 0x2b26c9 and CParticleSystemSceneNode::render
-  0x2ab179 **throw** on the session path (no skin / particle driver records), and drawAll's
+  `RetailVideoDriverMeshDraw` records; a 'daes' skin node runs CSkinnedMeshSceneNode::render 0x2b26c9
+  (`retailSkinnedMeshRender`, OG-402) into the same records (`actorSkin`); CParticleSystemSceneNode::render
+  0x2ab179 **throws** on the session path (no particle driver records), and drawAll's
   sorts **throw** when they would compare a CMaterial SMaterial (SDefaultNodeEntry::operator< 0x29f205 / the
   STransparentNodeEntry heapsort 0x29f149: no native SMaterial word image). The +0x120 construction values are
   modelled: geometry mesh 1 (ISceneNode ctor 0x274338), controller mesh / skin 2 (constructNode 0x296c60), particle 1.
@@ -466,13 +467,14 @@ switch-on 3D frame consumes the records (below) and the check is gone: the smoke
   frame (updates 31 to 400 except the switch update 34).
 * OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
   OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
-  scene's `RetailActorDeformationPipeline`, and production composes one for CCarFactory scenes only
+  scene's `RetailActorDeformationPipeline`, and production composed one for CCarFactory scenes only
   (world_session.cpp `RetailColladaSceneFactory`). The smoke's camera (+0x24 at (-50752.6, -32711.9, 1002.01)) culls
   the three actor nodes near the origin; the test rigs' first post-switch walk (camera +0x24 at (0, 450, 150)) does
-  not, and stops at renderable entry 5 of 18, `pthug-mesh-skin` (tests/world_session.cpp `retailWalkStop`).
+  not, and stopped at renderable entry 5 of 18, `pthug-mesh-skin`. OG-402: CGameFactory and the player's scenes
+  compose the DefaultFactory pipeline (below), so the walk and the drawAll complete.
 * After the walk, drawAll's solid pass renders the actor entries first: an ordinary mesh node records its
-  CColladaMeshSceneNode::render 0x2a2f5d draw (OG-397); the skin / particle renders (0x2b26c9 / 0x2ab179) stop there
-  (no skin / particle driver records), before the sky box and the sun glow render. An actor entry also makes the
+  CColladaMeshSceneNode::render 0x2a2f5d draw (OG-397), a skin node its 0x2b26c9 draw (OG-402); the particle render
+  (0x2ab179) stops there (no particle driver records), before the sky box and the sun glow render. An actor entry also makes the
   sorts throw (0x29f205 / 0x29f149 compare its CMaterial SMaterial, which has no word image) once the window is wider
   than 800; the smoke's lists hold no actor entry, so its order does not depend on them.
 * OG-286b: the batch grid's, the city mesh nodes' and the OG-391 sky box / sun glow records are drawn by the
@@ -582,6 +584,56 @@ IColladaMesh::onPrepareBufferForRendering 0x2b2e11 (mesh vt+0x2c) under unicorn;
   ReadOnlyMaterials (+0x154, the ctor's 0) and a buffer without a node material **throw**; with a NULL driver the
   original's onMaterialChanged dereferences NULL (the session always has one). The city mesh render 0x2a2f5d (its
   setTransform / setMaterial / drawMeshBuffer driver records) is the new stop (OG-397: ported, below).
+
+## OG-402: CSkinnedMeshSceneNode::render and the CGameFactory deformation composition
+
+From the ARM disassembly (`og402_skinned_mesh_render.py`, port/build/reviews/OG-402, runs the original
+irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 and operator*(CMatrix4, SMatrix) 0x2b12e9 under unicorn with the
+driver / mesh / buffer vtables and CMaterial::get recorded; `tests/retail_actor_scene_draw.cpp`
+`skinnedMeshRenderOracle` replays its 13 rows):
+
+* **The function.** SceneManager (+0x118) vt+0x1c getVideoDriver, then +0x14c: NULL mesh or NULL driver returns.
+  Skin byte +0x25 (skinning) or +0x24 (process buffers) set: setTransform(ETS_WORLD, IdentityMatrix) (0x2b270a);
+  else getType (vt+0x24) != 2 or byte +0x26 (the ctor's isIdentity of IdentityMatrix * bindShape, 0x2b18f4) set:
+  setTransform(ETS_WORLD, +0x24) (0x2b27ca); else setTransform(ETS_WORLD, +0x24 * SSkin(+0x70)+4) (0x2b27ee).
+  getMeshBuffer(data - 1) (CColladaSkinnedMesh 0x2b0e0d: unchecked; NULL returns); +0x25 set and +0x24 clear:
+  onPrepareBufferForRendering(1, driver, data - 1) & 4 marks the release; the material as 0x2a2f5d (+0x154);
+  setMaterial (vt+0x44), drawMeshBuffer (vt+0xe4), then the marked releaseProcessBuffer (mesh vt+0x30).
+* **One owner.** `retailSkinnedMeshRender` over a `RetailSkinnedMeshRender` (retail_actor_scene_draw.h). The actor
+  adapter (`retailActorSceneNodeRender`, used by the session's actor render nodes and the switch-off list) takes the
+  skin's `RetailDeformationMesh` process from the node's scene composition: `prepareBuffer` is its
+  `prepare(1, buffer)`, `releaseProcessBuffer` its `release`, and the draw passes the proxy buffer's current
+  `RetailDeformationView` to `RetailActorMeshDriver::drawSkinMeshBuffer`. The switch-off list's skinned CityVertex
+  build no longer prepares or releases on its own.
+* **Records.** The session's skin draw is a `RetailVideoDriverMeshDraw` with `Source::actorSkin`: the original's
+  driver calls are the same three (setTransform, setMaterial, drawMeshBuffer), so no new record kind. Its `mesh` is
+  the view's geometry, `world` the setTransform matrix (identity for a software-skinned buffer), `actorMaterial` the
+  node's CMaterial, and `skinBuffer` the `RetailDeformationView` (the skinned positions / normals at the draw).
+* **The composition (the gap).** CGameFactory's vtable 0x4a8ae8 overrides only the destructors and createNode
+  0x2dbf59; createSkin / createSkinNode 0x29d061 and createMorph 0x29d27d are CColladaFactory's (vtable 0x4999d0),
+  so a CGameFactory scene's skins are the DefaultFactory deferred composition. PlayerTest::switchContext 0x301cc0
+  passes CColladaDatabase::DefaultFactory. Both `RetailColladaSceneFactory` (CGameFactory) and
+  `RetailWorldPlayerContext::constructContextScene` now create a DefaultFactory `RetailActorDeformationPipeline`
+  whose ownership the returned scene reference shares (CCarFactory's is unchanged and still the only registered
+  one). The boundary's actor driver finds it through `retailActorNodeDeformation` (the nearest scene root above the
+  node: `rootScene()` answers only on a root).
+* **Rigs.** tests/world_session.cpp row 16's drawAll completes over 18 entries (1 sun glow, 5 mesh draws, 1 actor
+  skin draw); the post-switch walk registers the pthug skin node and renders it in drawAll order with no stop
+  (OG-387 block); tests/retail_script_manager_draw.cpp requires the pthug actorSkin draw.
+* **Still throws (reachability).** CParticleSystemSceneNode::render 0x2ab179: no particle entry is registered on
+  the session paths (the rigs' and smokes' drawAll complete with no particle registration). The drawAll sorts
+  0x29f205 / 0x29f149 / 0x29f005: the rigs' window is 480 wide (sorts need sWindowWidth > 800) and the smokes'
+  lists hold no actor entry. ReadOnlyMaterials (+0x154): no caller of setReadOnlyMaterials 0x2a2699.
+* **Review.** The session's actor driver (a boundary member) holds a skin's scene composition for that render only,
+  so no scene outlives its owner's release (SceneNodeManager::tearDown 0x3221ad) through the driver. A proxy buffer
+  with no current position stream (a disabled skin over a deferred, unprepared source) stops the session record as it
+  stops the switch-off list. The switch-off list's skinned output is bit-identical to the pre-OG-402 build (48
+  draw lists, 46 of them over the actual assets; 90 skin registrations); the opening smoke never builds one (vulkan.cpp
+  `retailActors` has no production owner), so its digests do not cover skins. Tests added: the 0x2b27ca branch on the
+  switch-off list (transformed proxy stream), byte +0x26 from a near-identity bind shape (WORLD = +0x24 bit for bit),
+  a second mesh buffer's material, the pthug skin rendered disabled through the session driver, and the pthug
+  composition leaving with the session, and operator* 0x2b12e9's identity-hint copy (the byte reaches a skin's +0x24
+  through setRelativeTransformation(m, true) on its chain and an unparented root updated on flag 0x80 alone).
 
 ## OG-397: CColladaMeshSceneNode::render
 

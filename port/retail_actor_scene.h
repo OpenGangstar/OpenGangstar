@@ -168,6 +168,9 @@ public:
   void computeBoundingBox();
   bool skinCacheDirty() const { return dirty; }
   bool skinningEnabled() const { return enabled; }
+  // OG-402: the CColladaSkinnedMesh's byte +0x26, the ctor's isIdentity 0x243bb5 of IdentityMatrix * bindShape
+  // (0x2b18f4), read by CSkinnedMeshSceneNode::render 0x2b27d8.
+  bool bindShapeIdentity() const { return bindIdentity; }
   // Original byte37/40 state only. The process owner separately handles its
   // byte36-dependent current-stream restoration/clear after this operation.
   void setSkinningEnabled(bool);

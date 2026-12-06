@@ -2,8 +2,10 @@
 // render contract (synthetic) and against the existing city_view actor draw inputs (--assets).
 #include "retail_actor_scene_draw.h"
 #include "retail_actor_deformation.h"
+#include "retail_actor_graph.h"
 #include "retail_actor_material.h"
 #include "retail_actor_resource.h"
+#include "retail_deformation.h"
 #include "filesystem.h"
 
 #include <algorithm>
@@ -479,6 +481,22 @@ struct RecordingMeshDriver final : RetailActorMeshDriver, RetailActorSceneRender
         log.push_back("drawMeshBuffer " + std::to_string(buffer));
         node = &n;
     }
+    // OG-402: the skin node's drawMeshBuffer of its proxy buffer and its scene's composition.
+    const RetailActorDeformationPipeline* pipeline = nullptr;
+    std::optional<RetailDeformationView> view;
+    void drawSkinMeshBuffer(RetailActorSceneNode& n, std::size_t buffer, const RetailDeformationView& v,
+                            std::uint32_t prepared) override {
+        std::size_t index = 0;
+        while (index < n.materialCount() && n.materialOwner(index).get() != material) ++index;
+        if (!log.empty() && log.back() == "setMaterial") log.back() += " m" + std::to_string(index);
+        log.push_back("drawSkinMeshBuffer " + std::to_string(buffer) + " prepared " + std::to_string(prepared));
+        node = &n;
+        view = v;
+    }
+    const RetailActorDeformationPipeline& deformation(RetailActorSceneNode&) override {
+        if (!pipeline) throw std::logic_error("no deformation pipeline bound to the recording driver");
+        return *pipeline;
+    }
 };
 
 void actorRegistrationOracle() {
@@ -833,12 +851,13 @@ void colladaMeshRenderOracle() {
     require(stopText([&] { retailActorSceneNodeRender(*ordinary, data(buffers + 1), driver); })
                     .find("CColladaMesh::getMeshBuffer 0x2a0e81") != std::string::npos,
             "OG-397: getMeshBuffer past the mesh buffer array stops at 0x2a0e81");
-    // OG-397 review: a skin node's session render names 0x2b26c9; a render node with no driver stops.
+    // OG-402: a skin node's render runs the one 0x2b26c9 (skinnedMeshRenderOracle); without its scene's composition
+    // it stops; a render node with no driver stops.
     for (const auto& live : scene->nodes())
         if (live->type() == retailSceneSkinnedMeshType)
             require(stopText([&] { retailActorSceneNodeRender(*live, data(1), driver); })
-                            .find("CSkinnedMeshSceneNode::render 0x2b26c9") != std::string::npos,
-                    "OG-397: a skin node's session render stops naming 0x2b26c9");
+                            .find("no deformation pipeline") != std::string::npos,
+                    "OG-402: a skin node's render reads its scene's deformation composition");
     {
         RetailActorSceneRenderNode unbound(*ordinary);
         rejects([&] { unbound.render(data(1)); }, "an actor render node with no video driver");
@@ -897,12 +916,340 @@ void colladaMeshRenderOracle() {
     std::cout << "OG-397 CColladaMeshSceneNode::render matches the original rows\n";
 }
 
+// ---- OG-402: retailSkinnedMeshRender (the one CSkinnedMeshSceneNode::render 0x2b26c9) against the original rows of
+// og402_skinned_mesh_render.py (the real 0x2b26c9, operator* 0x2b12e9 and rowMatrixProduct34 0x2b0e15 under unicorn,
+// recording its driver / mesh calls). The fake node answers what the original reads; each interface call is logged under
+// the original call it stands for.
+struct OracleSkinNode final : RetailSkinnedMeshRender {
+    bool driver = true, mesh = true, enabled = true, present = false, bindIdentity = false, readOnly = false;
+    std::int32_t type = 2;
+    std::uint32_t prepared = 4;
+    std::set<std::size_t> nullBuffers;
+    std::vector<std::string> log;
+    bool hasVideoDriver() override {
+        log.push_back("getVideoDriver");
+        return driver;
+    }
+    bool hasMesh() override { return mesh; }
+    bool skinningEnabled() override { return enabled; }
+    bool processBuffersPresent() override { return present; }
+    std::int32_t meshType() override {
+        log.push_back("getType");
+        return type;
+    }
+    bool bindShapeIdentity() override { return bindIdentity; }
+    void setIdentityWorldTransform() override { log.push_back("setTransform 1 IdentityMatrix"); }
+    void setNodeWorldTransform() override { log.push_back("setTransform 1 node+0x24"); }
+    void setBindShapeWorldTransform() override { log.push_back("setTransform 1 product"); }
+    bool hasMeshBuffer(std::size_t buffer) override {
+        log.push_back("getMeshBuffer " + std::to_string(buffer));
+        return !nullBuffers.count(buffer);
+    }
+    std::uint32_t prepareBuffer(std::size_t buffer) override {
+        log.push_back("onPrepareBufferForRendering 1 " + std::to_string(buffer));
+        return prepared;
+    }
+    bool readOnlyMaterials() override { return readOnly; }
+    void setMaterial(std::size_t buffer, bool bufferMaterial) override {
+        const auto i = std::to_string(buffer);
+        log.push_back(bufferMaterial ? "getMaterial " + i : "CMaterial::get " + i);
+        log.push_back((bufferMaterial ? "setMaterial buffer " : "setMaterial node ") + i);
+    }
+    void drawMeshBuffer(std::size_t buffer) override { log.push_back("drawMeshBuffer " + std::to_string(buffer)); }
+    void releaseProcessBuffer(std::size_t buffer) override { log.push_back("releaseProcessBuffer " + std::to_string(buffer)); }
+};
+
+RetailSceneMatrix matrixWords(const std::array<std::uint32_t, 16>& words) {
+    RetailSceneMatrix m{};
+    std::memcpy(m.data(), words.data(), sizeof m);
+    return m;
+}
+
+void skinnedMeshRenderOracle() {
+    using Log = std::vector<std::string>;
+    const auto data = [](std::size_t value) { return reinterpret_cast<void*>(value); };
+    const Log identity{"getVideoDriver", "setTransform 1 IdentityMatrix"};
+    const auto with = [](Log head, Log tail) {
+        head.insert(head.end(), tail.begin(), tail.end());
+        return head;
+    };
+    // Row 1: enabled, absent: identity, prepare(1), flag 4: release after the draw.
+    OracleSkinNode one;
+    retailSkinnedMeshRender(one, data(1));
+    require(one.log == with(identity, {"getMeshBuffer 0", "onPrepareBufferForRendering 1 0", "CMaterial::get 0",
+                                       "setMaterial node 0", "drawMeshBuffer 0", "releaseProcessBuffer 0"}),
+            "OG-402 oracle row 1: identity WORLD, prepare(1), draw, release after flag 4");
+    // Row 2: prepare 16, data 3: no release.
+    OracleSkinNode two;
+    two.prepared = 16;
+    retailSkinnedMeshRender(two, data(3));
+    require(two.log == with(identity, {"getMeshBuffer 2", "onPrepareBufferForRendering 1 2", "CMaterial::get 2",
+                                       "setMaterial node 2", "drawMeshBuffer 2"}),
+            "OG-402 oracle row 2: no release without flag 4");
+    // Row 3: prepare 5 has flag 4.
+    OracleSkinNode five;
+    five.prepared = 5;
+    retailSkinnedMeshRender(five, data(2));
+    require(five.log.back() == "releaseProcessBuffer 1", "OG-402 oracle row 3: prepare result 5 releases");
+    // Rows 4 / 5: process buffers present (enabled or disabled): identity, no prepare.
+    for (const bool enabled : {true, false}) {
+        OracleSkinNode present;
+        present.enabled = enabled;
+        present.present = true;
+        retailSkinnedMeshRender(present, data(1));
+        require(present.log == with(identity, {"getMeshBuffer 0", "CMaterial::get 0", "setMaterial node 0",
+                                               "drawMeshBuffer 0"}),
+                "OG-402 oracle rows 4 / 5: present process buffers draw under the identity with no prepare");
+    }
+    // Rows 6 / 7: disabled, absent: getType; 2 with +0x26 set, or not 2: WORLD = +0x24.
+    for (const std::int32_t type : {2, 0}) {
+        OracleSkinNode disabled;
+        disabled.enabled = false;
+        disabled.bindIdentity = type == 2;
+        disabled.type = type;
+        retailSkinnedMeshRender(disabled, data(1));
+        require(disabled.log == Log{"getVideoDriver", "getType", "setTransform 1 node+0x24", "getMeshBuffer 0",
+                                    "CMaterial::get 0", "setMaterial node 0", "drawMeshBuffer 0"},
+                "OG-402 oracle rows 6 / 7: a disabled skin with no process buffers draws under +0x24");
+    }
+    // Rows 8 / 9: getType 2, bind shape not identity: WORLD = +0x24 * bind shape.
+    OracleSkinNode product;
+    product.enabled = false;
+    retailSkinnedMeshRender(product, data(1));
+    require(product.log == Log{"getVideoDriver", "getType", "setTransform 1 product", "getMeshBuffer 0",
+                               "CMaterial::get 0", "setMaterial node 0", "drawMeshBuffer 0"},
+            "OG-402 oracle row 8: the bind-shape product WORLD");
+    // The product's words: operator* 0x2b12e9 / rowMatrixProduct34 0x2b0e15 over the oracle's matrices, bit for bit.
+    const auto absolute = matrixWords({0x3f60a941, 0x3ef57744, 0x00000000, 0x00000000, 0xbef57744, 0x3f60a941,
+                                       0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x3fa00000, 0x00000000,
+                                       0xc746409a, 0xc6ff8fcd, 0x447a80a4, 0x3f800000});
+    const auto bind = matrixWords({0x3f7d70a4, 0x3c6703b0, 0xbdcccccd, 0x00000000, 0xbc4985f0, 0x3f8147ae, 0x3cf5c28f,
+                                   0x00000000, 0x3dcccccd, 0xbced9168, 0x3f7ae148, 0x00000000, 0x3fc00000, 0xc0100000,
+                                   0x42c24000, 0x3f800000});
+    const auto expected = matrixWords({0x3f5caf1b, 0x3ef958c0, 0xbe000000, 0x00000000, 0xbefd727b, 0x3f6165ed,
+                                       0x3d199999, 0x00000000, 0x3dd033f6, 0x3cb84288, 0x3f9ccccd, 0x00000000,
+                                       0xc7463e35, 0xc6ff9250, 0x448c6d52, 0x3f800000});
+    const auto multiplied = retailSceneMultiply(absolute, bind);
+    require(std::memcmp(multiplied.data(), expected.data(), sizeof expected) == 0,
+            "OG-402 oracle row 8: retailSceneMultiply(+0x24, bind shape) is rowMatrixProduct34's words");
+    // Rows 10 / 11: no driver or no mesh: getVideoDriver, return.
+    OracleSkinNode noDriver;
+    noDriver.driver = false;
+    retailSkinnedMeshRender(noDriver, data(1));
+    OracleSkinNode noMesh;
+    noMesh.mesh = false;
+    retailSkinnedMeshRender(noMesh, data(1));
+    require(noDriver.log == Log{"getVideoDriver"} && noMesh.log == Log{"getVideoDriver"},
+            "OG-402 oracle rows 10 / 11: getVideoDriver first, then a NULL driver or mesh returns");
+    // Row 12: getMeshBuffer NULL after setTransform, before any prepare.
+    OracleSkinNode nullBuffer;
+    nullBuffer.nullBuffers = {1};
+    retailSkinnedMeshRender(nullBuffer, data(2));
+    require(nullBuffer.log == with(identity, {"getMeshBuffer 1"}),
+            "OG-402 oracle row 12: a NULL mesh buffer returns after setTransform, before onPrepareBufferForRendering");
+    // Row 13: ReadOnlyMaterials: the buffer's getMaterial.
+    OracleSkinNode readOnly;
+    readOnly.present = true;
+    readOnly.readOnly = true;
+    retailSkinnedMeshRender(readOnly, data(2));
+    require(readOnly.log == with(identity, {"getMeshBuffer 1", "getMaterial 1", "setMaterial buffer 1",
+                                            "drawMeshBuffer 1"}),
+            "OG-402 oracle row 13: ReadOnlyMaterials draws with the buffer's material");
+
+    // The actor adapter (retailActorSceneNodeRender): the fixture's skin node over its scene's composition.
+    const auto registry = builtIns();
+    auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(fixture(CityMaterialMode::solid)));
+    const auto pipeline = RetailActorDeformationPipeline::create(scene);
+    RetailActorSceneNode* skinNode = nullptr;
+    for (const auto& live : scene->nodes())
+        if (live->type() == retailSceneSkinnedMeshType) skinNode = live.get();
+    require(skinNode && retailActorNodeDeformation(*skinNode) == pipeline,
+            "OG-402: the skin node's scene composition is found through its root (rootScene() of the nearest root)");
+    scene->root().setPosition({100, 200, 300});
+    scene->root().updateAbsolutePosition(true);
+    auto& process = pipeline->process(*skinNode->mesh());
+    RecordingMeshDriver driver;
+    driver.pipeline = pipeline.get();
+    retailActorSceneNodeRender(*skinNode, data(1), driver);
+    require(driver.log == Log{"setTransform", "setMaterial m0", "drawSkinMeshBuffer 0 prepared 4"} &&
+                driver.world == retailSceneIdentity && driver.material == skinNode->materialOwner(0).get() &&
+                driver.view && driver.view->positionsPresent() && !process.processBuffersPresent(),
+            "OG-402: an enabled skin draws its prepared proxy buffer under the identity, then releases it (flag 4)");
+    // The view outlives the release: it is the stream drawMeshBuffer received (base*0.75 + target0*0.25).
+    const auto streams = driver.view->streams();
+    // The root moved by (100, 200, 300): the palette carries the joint's absolute translation (WORLD stays identity).
+    require(std::abs(streams.currentPositions.at(2)[0] - (3 * .75f + 40 * .25f + 100)) < 1e-3f,
+            "OG-402: the drawn proxy buffer is the skin's current process stream");
+    // Disabled with no process buffers (0x2b27ca): the fixture's bind shape is the identity (+0x26 set): WORLD = +0x24.
+    process.setSkinningEnabled(false);
+    require(!process.processBuffersPresent() && skinNode->mesh()->bindShapeIdentity(), "OG-402: disabled, absent fixture");
+    RecordingMeshDriver disabled;
+    disabled.pipeline = pipeline.get();
+    retailActorSceneNodeRender(*skinNode, data(1), disabled);
+    require(disabled.log == Log{"setTransform", "setMaterial m0", "drawSkinMeshBuffer 0 prepared 0"} &&
+                disabled.world == skinNode->absolute(),
+            "OG-402: a disabled skin with no process buffers and an identity bind shape draws under +0x24, no prepare");
+    // A non-identity bind shape: WORLD = +0x24 * bind shape (the node's +0x24 identity hint is clear).
+    {
+        auto source = fixture(CityMaterialMode::solid);
+        source->skins[0].bindShape = bind;
+        // OG-402 review: over the ordinary base (not the deferred morph), so the disabled skin's proxy borrows a current
+        // source stream (RetailDeformationMesh::setSkinningEnabled(false)).
+        source->skins[0].sourceUid = "base";
+        auto bound = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+        const auto boundPipeline = RetailActorDeformationPipeline::create(bound);
+        RetailActorSceneNode* boundSkin = nullptr;
+        for (const auto& live : bound->nodes())
+            if (live->type() == retailSceneSkinnedMeshType) boundSkin = live.get();
+        bound->root().setPosition({100, 200, 300});
+        bound->root().updateAbsolutePosition(true);
+        boundPipeline->process(*boundSkin->mesh()).setSkinningEnabled(false);
+        require(!boundSkin->mesh()->bindShapeIdentity() && !boundSkin->absoluteIdentityHint(),
+                "OG-402: the bound fixture's +0x26 and +0x24 identity hint are clear");
+        RecordingMeshDriver product;
+        product.pipeline = boundPipeline.get();
+        retailActorSceneNodeRender(*boundSkin, data(1), product);
+        require(product.world == retailSceneMultiply(boundSkin->absolute(), bind),
+                "OG-402: a disabled skin with no process buffers draws under +0x24 * bind shape");
+        // OG-402 review: the switch-off list's drawMeshBuffer of the same branch transforms the drawn proxy stream by
+        // that WORLD as an ordinary node's (point / normal basis / raw linear reflection normal), with no preparation.
+        require(product.world && product.view, "OG-402 review: the product render recorded its WORLD and view");
+        const auto world = *product.world;
+        const auto drawnStreams = product.view->streams();
+        const auto offList = retailActorSceneDrawList(*bound, boundPipeline.get(), registry);
+        const RetailActorDrawList::Registration* off = nullptr;
+        for (const auto& r : offList.registrations)
+            if (r.node == boundSkin) off = &r;
+        require(off && !off->worldIdentity && off->prepareFlags == 0 && off->sourceEnd > off->sourceFirst &&
+                    !drawnStreams.currentNormals.empty(),
+                "OG-402 review: the switch-off disabled skin registers under its non-identity WORLD, unprepared");
+        const auto close3 = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            for (std::size_t c = 0; c < 3; ++c)
+                if (!(std::abs(a[c] - b[c]) <= 1e-3f * std::max(1.f, std::abs(b[c])))) return false;
+            return true;
+        };
+        const auto lin = [](const RetailSceneMatrix& m, const std::array<float, 3>& v) {
+            return std::array<float, 3>{m[0] * v[0] + m[4] * v[1] + m[8] * v[2], m[1] * v[0] + m[5] * v[1] + m[9] * v[2],
+                                        m[2] * v[0] + m[6] * v[1] + m[10] * v[2]};
+        };
+        // The inverse-transpose of WORLD's 3x3 (the ordinary path's normal basis), as a reference.
+        const std::array<float, 3> c0{world[0], world[1], world[2]}, c1{world[4], world[5], world[6]},
+            c2{world[8], world[9], world[10]};
+        const auto cross = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            return std::array<float, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        };
+        const auto x0 = cross(c1, c2), x1 = cross(c2, c0), x2 = cross(c0, c1);
+        const float det = c0[0] * x0[0] + c0[1] * x0[1] + c0[2] * x0[2];
+        bool transformed = true;
+        for (std::size_t i = off->sourceFirst; i < off->sourceEnd; ++i) {
+            const auto& v = offList.vertices.at(off->vertexBase + (i - off->sourceFirst));
+            const auto& p = drawnStreams.currentPositions.at(i);
+            const auto& n = drawnStreams.currentNormals.at(i);
+            auto expectedPosition = lin(world, p);
+            for (std::size_t c = 0; c < 3; ++c) expectedPosition[c] += world[12 + c];
+            std::array<float, 3> expectedNormal{};
+            for (std::size_t c = 0; c < 3; ++c) expectedNormal[c] = (x0[c] * n[0] + x1[c] * n[1] + x2[c] * n[2]) / det;
+            const auto raw = lin(world, n);
+            transformed = transformed && close3(v.position, expectedPosition) && close3(v.normal, expectedNormal) &&
+                          close3({v.reflectionNormal[0], v.reflectionNormal[1], v.reflectionNormal[2]}, raw) &&
+                          v.reflectionNormal[3] == (drawnStreams.floatNormals ? 1.f : 0.f) &&
+                          !close3(v.position, p);
+        }
+        require(transformed, "OG-402 review: the switch-off disabled skin's vertices are its proxy stream under WORLD");
+    }
+    // OG-402 review: byte +0x26 is the ctor's tolerant isIdentity of the bind shape, so a near-identity bind shape keeps
+    // WORLD = +0x24 bit for bit (0x2b27d8), never +0x24 * bind; and a second mesh buffer (data 2) draws with its own
+    // CMaterial::get(+0x160[1]) and getMeshBuffer(1).
+    {
+        auto source = fixture(CityMaterialMode::solid);
+        CityMaterial second;
+        second.mode = CityMaterialMode::solid;
+        second.texture = "other.tga";
+        source->model.materialCatalog.push_back({"material2", second});
+        source->model.meshes[0].buffers.push_back({"", {6, 7, 8}});
+        source->model.nodes[0].geometry[0].materials.push_back({{}, "material2", 1});
+        source->skins[0].sourceUid = "base";
+        auto nearIdentity = retailSceneIdentity;
+        nearIdentity[0] = 1.0000005f;
+        source->skins[0].bindShape = nearIdentity;
+        auto nearScene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+        const auto nearPipeline = RetailActorDeformationPipeline::create(nearScene);
+        RetailActorSceneNode* nearSkin = nullptr;
+        for (const auto& live : nearScene->nodes())
+            if (live->type() == retailSceneSkinnedMeshType) nearSkin = live.get();
+        require(nearSkin && nearSkin->mesh()->bindShapeIdentity() && nearSkin->materialCount() == 2 &&
+                    nearSkin->materialOwner(0) != nearSkin->materialOwner(1),
+                "OG-402 review: the near-identity bind fixture sets +0x26 and has two buffers' materials");
+        nearScene->root().setPosition({100, 200, 300});
+        nearScene->root().updateAbsolutePosition(true);
+        auto& nearProcess = nearPipeline->process(*nearSkin->mesh());
+        nearProcess.setSkinningEnabled(false);
+        RecordingMeshDriver nearDriver;
+        nearDriver.pipeline = nearPipeline.get();
+        retailActorSceneNodeRender(*nearSkin, data(1), nearDriver);
+        require(nearDriver.world && std::memcmp(nearDriver.world->data(), nearSkin->absolute().data(),
+                                                sizeof(RetailSceneMatrix)) == 0,
+                "OG-402 review: +0x26 set: WORLD is +0x24 bit for bit, not +0x24 * the near-identity bind shape");
+        nearProcess.setSkinningEnabled(true);
+        RecordingMeshDriver secondBuffer;
+        secondBuffer.pipeline = nearPipeline.get();
+        retailActorSceneNodeRender(*nearSkin, data(2), secondBuffer);
+        require(secondBuffer.log == Log{"setTransform", "setMaterial m1", "drawSkinMeshBuffer 1 prepared 4"} &&
+                    secondBuffer.material == nearSkin->materialOwner(1).get() && secondBuffer.view &&
+                    &secondBuffer.view->topology() == &secondBuffer.view->geometry().buffers.at(1),
+                "OG-402 review: data 2 draws mesh buffer 1 with CMaterial::get(+0x160[1])");
+    }
+    // OG-402 review: operator*(CMatrix4, SMatrix) 0x2b12e9 copies the SSkin bind shape's 16 words when +0x24's
+    // definitelyIdentity byte (+0x40) is set (oracle row "disabled, absent, absolute identity hint"). The byte reaches a
+    // skin node's absolute through setRelativeTransformation(m, true) (OG-282) on an unparented root whose update runs
+    // on flag 0x80 alone (setParent 0x273415, no recomposition) and a flagged relative on the skin node.
+    {
+        auto source = fixture(CityMaterialMode::solid);
+        source->skins[0].bindShape = bind;
+        source->skins[0].sourceUid = "base";
+        auto hinted = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+        const auto hintedPipeline = RetailActorDeformationPipeline::create(hinted);
+        RetailActorSceneNode* hintedSkin = nullptr;
+        for (const auto& live : hinted->nodes())
+            if (live->type() == retailSceneSkinnedMeshType) hintedSkin = live.get();
+        auto translated = retailSceneIdentity;
+        translated[12] = 7;
+        translated[13] = -3;
+        hinted->root().setRelativeTransformation(retailSceneIdentity, true);
+        for (auto* at = hintedSkin->parent(); at && at != &hinted->root(); at = at->parent())
+            at->setRelativeTransformation(at->relative(), true);
+        hintedSkin->setRelativeTransformation(translated, true);
+        RetailActorGraph graph;
+        graph.setParent(RetailActorGraph::reference(hinted), nullptr);
+        hinted->root().updateAbsolutePosition(true);
+        require(hintedSkin->absoluteIdentityHint() && hintedSkin->absolute() == translated &&
+                    !hintedSkin->mesh()->bindShapeIdentity(),
+                "OG-402 review: the skin node's absolute carries the definitelyIdentity byte over a translation");
+        hintedPipeline->process(*hintedSkin->mesh()).setSkinningEnabled(false);
+        RecordingMeshDriver hintedDriver;
+        hintedDriver.pipeline = hintedPipeline.get();
+        retailActorSceneNodeRender(*hintedSkin, data(1), hintedDriver);
+        require(hintedDriver.world && std::memcmp(hintedDriver.world->data(), bind.data(), sizeof bind) == 0,
+                "OG-402 review: a flagged +0x24 draws under the SSkin bind shape's words (operator* 0x2b12fe copy)");
+    }
+    // The switch-off list draws the skin through the same function: identity WORLD and the flag-4 release.
+    process.setSkinningEnabled(true);
+    const auto list = retailActorSceneDrawList(*scene, pipeline.get(), registry);
+    bool listed = false;
+    for (const auto& r : list.registrations)
+        listed = listed || (r.node == skinNode && r.worldIdentity && r.prepareFlags == 4);
+    require(listed && !process.processBuffersPresent(),
+            "OG-402: the switch-off draw list draws the skin through render 0x2b26c9");
+    std::cout << "OG-402 CSkinnedMeshSceneNode::render matches the original rows\n";
+}
+
 int main(int argc, char** argv) {
     try {
         contracts();
         actorRegistrationOracle();
         cityMeshRegistrationOracle();
         colladaMeshRenderOracle();
+        skinnedMeshRenderOracle();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "RetailActorScene draw-list checks passed.\n";
         return 0;

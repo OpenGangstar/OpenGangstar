@@ -95,14 +95,17 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructScene(cons
     // and CFloat emitter tracks (28..46) are RetailColladaAnimator classes; a track class that is still
     // unported throws from the construction (readCityAnimationLibrary / RetailColladaAnimator).
     animators.attachSceneAnimator(*scene, name);
-    if (factoryKind == Kind::gameFactory) {
-        built[scene.get()] = scene;
-        return scene;
-    }
-    // CCarFactory: the scene's CarFactory composition (createSkinNode 0x309359, createMorph
-    // 0x3092b5). The returned reference shares the composition's ownership of the scene.
-    auto composition = RetailActorDeformationPipeline::create(scene, RetailColladaFactory::carFactory);
-    bindings->registerComposition(composition);
+    // OG-402: the scene's deformation composition, the native owner of the CColladaSkinnedMesh / CMorphingMesh
+    // state constructScene() const built through the factory's createSkin (vt+0x3c) / createMorph (vt+0x1c).
+    // CGameFactory's vtable 0x4a8ae8 overrides only the destructors and createNode 0x2dbf59: createMorph
+    // 0x29d27d, createSkinNode and createSkin 0x29d061 are CColladaFactory's (vtable 0x4999d0), so its skins and
+    // morphs are the DefaultFactory deferred composition. CCarFactory (vtable 0x4ab2e8) overrides createMorph
+    // 0x3092b5 and createSkinNode 0x309359 (the eager CCarMorphingMesh, CustomSkinnedMeshSceneNode).
+    // The returned reference shares the composition's ownership of the scene: they die together.
+    auto composition = RetailActorDeformationPipeline::create(
+        scene, factoryKind == Kind::carFactory ? RetailColladaFactory::carFactory : RetailColladaFactory::defaultFactory);
+    if (factoryKind == Kind::carFactory)
+        bindings->registerComposition(composition);
     auto *raw = scene.get();
     scene.reset();
     std::shared_ptr<RetailActorScene> owned(composition, raw);
@@ -137,8 +140,14 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructNode(const
         return nullptr; // getNode found no such SNode: the original returns NULL.
     for (auto it = built.begin(); it != built.end();)
         it = it->second.expired() ? built.erase(it) : std::next(it);
-    built[root.get()] = root;
-    return root;
+    // OG-402: the subtree's skins and morphs come from the same CGameFactory createSkin / createMorph (CColladaFactory's,
+    // see constructScene): the DefaultFactory composition owns them, sharing the subtree root's ownership.
+    auto composition = RetailActorDeformationPipeline::create(root, RetailColladaFactory::defaultFactory);
+    auto *raw = root.get();
+    root.reset();
+    std::shared_ptr<RetailActorScene> owned(composition, raw);
+    built[raw] = owned;
+    return owned;
 }
 
 std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::owner(const RetailActorScene &scene) const {

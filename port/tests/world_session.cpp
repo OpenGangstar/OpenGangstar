@@ -29,6 +29,7 @@
 #include "retail_actor_deformation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
+#include "retail_actor_scene_draw.h"
 #include "IFileStream.h"
 #include "retail_save.h"
 #include "retail_loading_screen.h"
@@ -95,18 +96,32 @@ template <class F> std::string rejection(F f) {
     }
     return {};
 }
-// OG-391 review: the first post-switch registration walk of these sessions. The rig's camera stores +0x24 at
+// OG-391 review / OG-402: the first post-switch registration walk of these sessions. The rig's camera stores +0x24 at
 // (0, 450, 150) (the smoke's is at the player, (-50752.6, -32711.9, 1002.01)), so entries 0..2 (collectible_glow-mesh,
-// armor_vest-mesh, the sun glow), 3 (sky box) and 4 register and entry 5, the CGameFactory pthug skin node, is not
-// culled: its CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering, and
-// no CGameFactory scene has a RetailActorDeformationPipeline in production (world_session.cpp composes CCarFactory
-// scenes only). The smoke's camera culls those three actor nodes and reaches the first light (entry 16).
-constexpr std::size_t retailWalkStopEntry = 5;
-const std::string retailWalkStop =
-    "irr::collada::CSkinnedMeshSceneNode's mesh onPrepareBufferForRendering (vt+0x2c, CColladaMeshSceneNode::"
-    "OnRegisterSceneNode 0x2a2ad6) on actor skin node 'pthug-mesh-skin': its scene has no active "
-    "RetailActorDeformationPipeline. [OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode "
-    "0x2d7a8a) of actor scene node 'daes' pthug-mesh-skin, renderable entry 5 of 18]";
+// armor_vest-mesh, the sun glow), 3 (sky box) and 4 register and entry 5, the player's pthug skin node, is not culled.
+// Before OG-402 its CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2ad6 stopped the walk: no scene but a CCarFactory
+// one had a RetailActorDeformationPipeline. OG-402: PlayerTest::switchContext's DefaultFactory scene (and every
+// CGameFactory scene: CGameFactory overrides only createNode) owns its DefaultFactory composition, so the skin
+// registers and its CSkinnedMeshSceneNode::render 0x2b26c9 records an actor skin draw (setTransform(WORLD,
+// IdentityMatrix), the skin's proxy buffer): the drawAll completes. The smoke's camera culls those three actor nodes.
+constexpr std::size_t pthugSkinEntry = 5;
+const std::string pthugSkinUid = "pthug-mesh-skin";
+// OG-402: a drawAll's actor skin draws: each an identity-world draw of a present proxy buffer with the node's CMaterial;
+// returns how many there were and whether the pthug skin is one of them.
+std::pair<std::size_t, bool> actorSkinDraws(const std::vector<RetailVideoDriverMeshDraw> &draws, bool &valid) {
+    std::size_t count = 0;
+    bool pthug = false;
+    for (const auto &d : draws) {
+        if (d.source != RetailVideoDriverMeshDraw::Source::actorSkin)
+            continue;
+        ++count;
+        valid = valid && d.actor && d.skinBuffer && d.skinBuffer->positionsPresent() && d.world == retailSceneIdentity &&
+                d.mesh == &d.skinBuffer->geometry() && d.buffer < d.actor->materialCount() &&
+                d.actorMaterial == d.actor->materialOwner(d.buffer).get();
+        pthug = pthug || (d.actor && d.actor->uid() == pthugSkinUid);
+    }
+    return {count, pthug};
+}
 
 // ------------------------------------------------------------------ no assets
 struct EmptyFiles final : FileSystemBase {
@@ -1555,17 +1570,17 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     // loop). One more Application::_Draw drawAll: its active camera registers first (0x2d8832). OG-381: then the
     // +0x3d8 batch grid's CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 registers its visible batches (pass 3)
     // and (OG-387) the walk of the last updateVisibility's renderable list; OG-390: its actor entries register through
-    // their own vt+0x10, and the walk stops at the visible sun glow or the step-4 lights.
-    // A stopped drawAll never reaches its list clears: the earlier draws' entries stay listed.
+    // their own vt+0x10. OG-402: the walk registers every entry (the pthug skin through its scene's DefaultFactory
+    // composition) and the drawAll renders and clears its lists.
     const auto gridTick = session.virtualTimer().tickCount();
-    const auto solidBefore = session.boundary().sceneManager().solidList().size();
-    const auto transparentBefore = session.boundary().sceneManager().transparentList().size();
+    (void)session.boundary().takeMeshDraws();
     const auto firstDraw =
         rejection([&] { session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost()); });
+    const auto firstDraws = session.boundary().takeMeshDraws();
     // OG-390 review: the walk is over the load loop's last pass's list (the K23 dynamicScene check runs after these
     // rows). OG-391: the visible sun glow entry registers (CBillboardSceneNode::OnRegisterSceneNode 0x2521f1: pass 3,
-    // data 1, its type-13 SMaterial); OG-391 review: the walk then stops at renderable entry 5, the pthug skin node
-    // (retailWalkStop), ahead of the lights.
+    // data 1, its type-13 SMaterial); OG-402: renderable entry 5, the pthug skin node, registers and renders an actor
+    // skin draw, and the drawAll completes.
     {
         const auto *pass = session.visibilityPass();
         const auto *scene = session.cityScene();
@@ -1573,35 +1588,36 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
         const auto &list = pass->frame().renderables;
         const auto &host = session.visibilityHost();
         std::size_t glows = 0;
-        for (std::size_t i = 0; i < std::min(retailWalkStopEntry, list.size()); ++i)
+        for (std::size_t i = 0; i < list.size(); ++i)
             glows += list[i] && host.nodeClass(*list[i]) == RetailWorldVisibilityHost::NodeClass::sunGlow;
         std::size_t glowRegistrations = 0;
         for (const auto &r : session.boundary().registrations())
             if (r.node == RetailWorldSessionBoundary::RenderNode::sunGlow)
                 glowRegistrations += r.pass == 3 && r.data == 1 && r.material && r.material->type == 13;
-        std::cout << "OG-390 row 16 drawAll: stop at renderable entry " << retailWalkStopEntry << " of " << list.size()
-                  << " (" << glowRegistrations << " sun glow registration(s)): " << firstDraw.substr(0, firstDraw.find(':'))
-                  << '\n';
-        require(list.size() == 18 && scene->lightCount() == 2 && list[retailWalkStopEntry] &&
-                    host.nodeClass(*list[retailWalkStopEntry]) == RetailWorldVisibilityHost::NodeClass::actor &&
+        bool skinValid = true;
+        const auto [skins, pthug] = actorSkinDraws(firstDraws, skinValid);
+        std::cout << "OG-402 row 16 drawAll: " << (firstDraw.empty() ? std::string("completes") : "stop: " + firstDraw)
+                  << " over " << list.size() << " entries (" << glowRegistrations << " sun glow registration(s), "
+                  << firstDraws.size() << " mesh draws, " << skins << " actor skin draws)\n";
+        require(list.size() == 18 && scene->lightCount() == 2 && list[pthugSkinEntry] &&
+                    host.nodeClass(*list[pthugSkinEntry]) == RetailWorldVisibilityHost::NodeClass::actor &&
                     session.boundary().sunGlowNode().glow->visible && glows == 1 && glowRegistrations == 1 &&
-                    firstDraw == retailWalkStop,
-                "OG-381 / OG-387 / OG-390 / OG-391: the session's drawAll registers the batch grid, the renderable "
-                "list's actor entries and the visible sun glow once, then stops at the pthug skin node (renderable "
-                "entry 5 of 18): " + firstDraw);
+                    firstDraw.empty() && pthug && skinValid,
+                "OG-381 / OG-387 / OG-390 / OG-391 / OG-402: the session's drawAll registers the batch grid, the "
+                "renderable list's actor entries and the visible sun glow once, renders the pthug skin node "
+                "(renderable entry 5 of 18) and completes: " + firstDraw);
     }
     {
         // OG-381: the grid registered against this draw's ViewArea: the opaque group as one solid (NULL, NULL) entry
         // when any opaque segment is visible, each visible transparent batch (buffer material, b + 1) by its
-        // material renderer; culling re-enabled; the selection is RetailBatchGrid::frame's at the same tick.
+        // material renderer; culling re-enabled; the selection is RetailBatchGrid::frame's at the same tick. OG-402:
+        // the completed drawAll cleared its lists, so the grid's accepted registration records stand for its entries.
         auto &scene = session.boundary().sceneManager();
-        auto &gridNode = session.boundary().batchGridRenderNode();
         const auto &selected = session.batchGrid()->lastFrame();
         std::size_t solid = 0, transparent = 0;
-        for (std::size_t i = solidBefore; i < scene.solidList().size(); ++i)
-            solid += scene.solidList()[i].node == &gridNode && !scene.solidList()[i].data && !scene.solidList()[i].material;
-        for (std::size_t i = transparentBefore; i < scene.transparentList().size(); ++i)
-            transparent += scene.transparentList()[i].node == &gridNode;
+        for (const auto &r : session.boundary().registrations())
+            if (r.node == RetailWorldSessionBoundary::RenderNode::batchGrid && r.accepted)
+                (!r.data && !r.material ? solid : transparent) += 1;
         RetailBatchGrid reference(session.batchStream()->draws);
         const auto &expected = reference.frame(*session.boundary().cameraViewFrustum(), gridTick);
         std::cout << "OG-381 batch grid registration: " << selected.passedCells.size() << " cells, " << solid
@@ -1972,9 +1988,16 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
             "OG-286: the K02 sky box equals the renderer's (vertices, indices, band colors, box, material state)");
     const auto rendererGlow = retailCreateSunGlow(3, sunNode->translation);
     const auto &glow = *session.host().sunGlow();
+    // OG-402: the row-16 drawAll completes, so its transparent pass ran the glow's CBillboardSceneNode::render 0x252759,
+    // which rewrote the quad's positions and normals toward the camera (RetailIrrBillboard::render); the other vertex words are the
+    // ctor's.
     bool glowVertices = glow.billboard.vertices().size() == rendererGlow.billboard.vertices().size();
-    for (std::size_t i = 0; glowVertices && i < glow.billboard.vertices().size(); ++i)
-        glowVertices = glowVertices && sameSkyVertex(glow.billboard.vertices()[i], rendererGlow.billboard.vertices()[i]);
+    for (std::size_t i = 0; glowVertices && i < glow.billboard.vertices().size(); ++i) {
+        auto drawn = glow.billboard.vertices()[i];
+        drawn.position = rendererGlow.billboard.vertices()[i].position;
+        drawn.normal = rendererGlow.billboard.vertices()[i].normal;
+        glowVertices = glowVertices && sameSkyVertex(drawn, rendererGlow.billboard.vertices()[i]);
+    }
     require(glowVertices && glow.billboard.indices() == rendererGlow.billboard.indices() &&
                 glow.billboard.material().type == rendererGlow.billboard.material().type &&
                 std::memcmp(&glow.billboard.material().state, &rendererGlow.billboard.material().state,
@@ -2090,6 +2113,8 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
     app->hosts.bind(*session);
     session->enterLoading();
     std::int32_t updates = 0, switchedAt = -1;
+    bool skinDrawn = false, skinValid = true; // OG-402
+    std::weak_ptr<RetailActorDeformationPipeline> pthugComposition; // OG-402 review
     while (updates < 40 && !(switchedAt >= 0 && updates > switchedAt)) {
         session->virtualTimer().tick();
         const bool switched = session->update(33.0);
@@ -2097,18 +2122,29 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
         // with +0x68 set drawAll 0x2d87a9, whose camera registration stores the ViewArea the first GS3DStuff::update's
         // updateVisibility reads (OG-369; without it that read is the SViewFrustum ctor 0x25662c strict stop). The
         // drawAll registers the +0x3d8 batch grid; OG-387: +0x3ac is empty during the load, so it completes. After the
-        // switch GS3DStuff::update refills +0x3ac and the drawAll stops past its actor entries (retail() below).
+        // switch GS3DStuff::update refills +0x3ac and (OG-402) the drawAll walks and renders its actor entries.
         if (!switched) {
             session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
             if (app->drawAll) {
                 const auto drawStop =
                     rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
                 // OG-390: the actor entries register through their own vt+0x10; OG-391: so does the visible sun
-                // glow; OG-391 review: the walk stops at the pthug skin node, renderable entry 5 (retailWalkStop).
-                require(switchedAt >= 0 ? drawStop == retailWalkStop : drawStop.empty(),
-                        "OG-372 / OG-387 / OG-390 / OG-391: the loaded-teardown session's load drawAll completes "
-                        "(after the switch, it passes the sun glow and stops at the pthug skin node): " + drawStop);
+                // glow; OG-402: the pthug skin node (renderable entry 5) registers and renders: the drawAll completes.
+                require(drawStop.empty(),
+                        "OG-372 / OG-387 / OG-390 / OG-391 / OG-402: the loaded-teardown session's drawAlls complete "
+                        "(after the switch, over the pthug skin node): " + drawStop);
                 (void)session->boundary().takeBatchDraws();
+                if (switchedAt >= 0) {
+                    const auto draws = session->boundary().takeMeshDraws();
+                    skinDrawn = skinDrawn || actorSkinDraws(draws, skinValid).second;
+                    // OG-402 review: the pthug skin's scene and its DefaultFactory composition, watched past teardown.
+                    for (const auto &d : draws)
+                        if (d.source == RetailVideoDriverMeshDraw::Source::actorSkin && d.actor &&
+                            d.actor->uid() == pthugSkinUid) {
+                            pthugComposition = retailActorNodeDeformation(*d.actor);
+                        }
+                } else
+                    (void)session->boundary().takeMeshDraws();
             }
         }
         app->clock.now += 33;
@@ -2121,14 +2157,19 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
                 app->camera.follow.physics,
             "OG-372: the second application loaded its world (GS3DStuff live, GameObjectManager objects, the "
             "FollowCamera's attributes bound)");
+    require(skinDrawn && skinValid, "OG-402: the loaded-teardown session's post-switch drawAll renders the pthug skin");
     // OG-397 review: mesh draw records borrow the session's nodes, so untaken ones leave with it (the application
-    // driver outlives the session). This session's walk stops before any render, so one untaken record stands in.
+    // driver outlives the session). The loop took its draws, so one untaken record stands in.
     app->driver.meshDraws.emplace_back();
     const auto untakenMeshDraws = app->driver.meshDraws.size();
     session.reset();
     app->session = nullptr;
     require(untakenMeshDraws > 0 && app->driver.meshDraws.empty(),
             "OG-397 review: the session's untaken mesh draws leave with it (" + std::to_string(untakenMeshDraws) + ")");
+    // OG-402 review: the pthug scene's DefaultFactory composition shares the scene's ownership (the scene holds it only
+    // weakly, so there is no cycle) and no session driver keeps it past its render: it goes with the session.
+    require(skinDrawn && pthugComposition.expired(),
+            "OG-402 review: the pthug skin's scene and DefaultFactory composition leave with the session");
     auto &ai = app->ai.manager();
     require(ai.npcControllers().empty() && ai.vehicleControllers().empty() && !app->camera.follow.physics,
             "OG-372: the loaded teardown cleaned the AIManager lists and released the FollowCamera attributes");
@@ -2477,35 +2518,43 @@ void retail(const std::filesystem::path &directory) {
                     classes["light"] == scene->lightCount() && classes["actor"] > 0 && classes.count("NULL") == 0 &&
                     host.nodeClass(*list.front()) == RetailWorldVisibilityHost::NodeClass::actor,
                 "OG-387: the renderable list's entries classify as updateVisibility pushes them");
+        (void)session->boundary().takeMeshDraws();
+        // OG-402 review: the pthug skin's scene composition holders before the drawAll that renders it (renderable entry
+        // 5's actor node); the session's actor driver keeps no reference past the render.
+        const auto *pthugEntryNode = list.size() > pthugSkinEntry && list[pthugSkinEntry]
+                                         ? host.actorNode(*list[pthugSkinEntry])
+                                         : nullptr;
+        const auto pthugEntryComposition = pthugEntryNode ? retailActorNodeDeformation(*pthugEntryNode) : nullptr;
+        const auto pthugHoldersBefore = pthugEntryComposition.use_count();
         const auto walkStop =
             rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
+        const auto drawn = session->boundary().takeMeshDraws();
         const auto &registered = session->boundary().registrations();
-        std::cout << "OG-387 drawAll over it: " << registered.size() << " registrations, stop: " << walkStop << '\n';
-        // OG-390 / OG-391 review: the walk stops at renderable entry 5, the pthug skin node (retailWalkStop). Before
-        // it: the grid's registrations, then each actor entry's own (CColladaMeshSceneNode 0x2a2a09: data i + 1 in pass
+        std::cout << "OG-387 drawAll over it: " << registered.size() << " registrations, stop: "
+                  << (walkStop.empty() ? std::string("none") : walkStop) << '\n';
+        // OG-402: the walk registers every entry (before OG-402 it stopped at renderable entry 5, the pthug skin node):
+        // the grid's registrations, then each actor entry's own (CColladaMeshSceneNode 0x2a2a09: data i + 1 in pass
         // +0x174[i] ? 6 : 4 with the node's material i; CParticleSystemSceneNode 0x2a6261: data 0, pass 6, material 0)
-        // and the visible sun glow's (CBillboardSceneNode 0x2521f1: pass 3, data 1), in list order.
-        const std::size_t expectedStop = retailWalkStopEntry;
+        // and the visible sun glow's (CBillboardSceneNode 0x2521f1: pass 3, data 1), in list order. The drawAll then
+        // renders the solid list and the transparent list (unsorted: the rig's window is 480 wide) and clears them:
+        // each accepted actor registration is one actor mesh / skin draw in that order.
         std::size_t expectedGlows = 0, glowRegistrations = 0;
-        for (std::size_t i = 0; i < std::min(expectedStop, list.size()); ++i)
+        for (std::size_t i = 0; i < list.size(); ++i)
             expectedGlows += list[i] && host.nodeClass(*list[i]) == RetailWorldVisibilityHost::NodeClass::sunGlow;
         std::map<std::uint32_t, std::size_t> position;
-        for (std::size_t i = 0; i < expectedStop; ++i)
+        for (std::size_t i = 0; i + scene->lightCount() < list.size(); ++i)
             position.emplace(*list[i], i);
         bool gridFirst = true, actorsOrdered = true, actorsMatch = true, seenActor = false;
         std::size_t actorRegistrations = 0, lastPosition = 0;
         const auto &manager = session->boundary().sceneManager();
+        std::vector<const RetailWorldSessionBoundary::Registration *> solidActors, transparentActors;
         for (const auto &r : registered) {
             if (r.node == RetailWorldSessionBoundary::RenderNode::batchGrid) {
                 gridFirst = gridFirst && !seenActor;
                 continue;
             }
             if (r.node == RetailWorldSessionBoundary::RenderNode::sunGlow) {
-                bool listed = !r.accepted;
-                for (const auto &entry : manager.transparentList())
-                    listed = listed || (entry.node == &session->boundary().sunGlowRenderNode() && entry.material &&
-                                        entry.material->type == 13);
-                glowRegistrations += r.pass == 3 && r.data == 1 && listed;
+                glowRegistrations += r.pass == 3 && r.data == 1 && r.material && r.material->type == 13;
                 continue;
             }
             if (r.node != RetailWorldSessionBoundary::RenderNode::actor)
@@ -2522,16 +2571,37 @@ void retail(const std::filesystem::path &directory) {
             const std::size_t material = particle ? 0 : r.data - 1;
             const auto expectedPass = particle ? 6 : (actor->materialPasses().transparent.at(material) ? 6 : 4);
             const auto *renderNode = session->boundary().actorRenderNode(*actor);
-            bool listed = !r.accepted;
-            for (const auto &entry : manager.solidList())
-                listed = listed || (entry.node == renderNode && entry.actorMaterial == r.actorMaterial);
-            for (const auto &entry : manager.transparentList())
-                listed = listed || (entry.node == renderNode && entry.actorMaterial == r.actorMaterial);
             actorsMatch = actorsMatch && (particle ? r.data == 0 : r.data >= 1) && r.pass == expectedPass &&
-                          r.actorMaterial == actor->materialOwner(material).get() && renderNode && listed;
+                          r.actorMaterial == actor->materialOwner(material).get() && renderNode;
+            if (r.accepted)
+                (r.pass == 6 ? transparentActors : solidActors).push_back(&r);
         }
+        // The drawAll's actor draws, in its list order (solid, then transparent).
+        std::vector<const RetailVideoDriverMeshDraw *> actorDraws;
+        for (const auto &d : drawn)
+            if (d.source != RetailVideoDriverMeshDraw::Source::cityMesh)
+                actorDraws.push_back(&d);
+        auto expectedDraws = solidActors;
+        expectedDraws.insert(expectedDraws.end(), transparentActors.begin(), transparentActors.end());
+        bool drawsMatch = actorDraws.size() == expectedDraws.size();
+        std::size_t skinDraws = 0;
+        for (std::size_t i = 0; drawsMatch && i < actorDraws.size(); ++i) {
+            const auto &d = *actorDraws[i];
+            const auto &r = *expectedDraws[i];
+            const bool skin = r.actor->type() == retailSceneSkinnedMeshType;
+            skinDraws += skin;
+            drawsMatch = d.actor == r.actor && d.buffer == r.data - 1 && d.actorMaterial == r.actorMaterial &&
+                         d.source == (skin ? RetailVideoDriverMeshDraw::Source::actorSkin
+                                           : RetailVideoDriverMeshDraw::Source::actorMesh) &&
+                         d.world == (skin ? retailSceneIdentity : r.actor->absolute()) &&
+                         (skin ? d.skinBuffer && d.skinBuffer->positionsPresent() && d.mesh == &d.skinBuffer->geometry()
+                               : !d.skinBuffer && d.mesh == &r.actor->mesh()->geometry());
+        }
+        bool skinValid = true;
+        const auto pthugSkin = actorSkinDraws(drawn, skinValid).second;
         std::cout << "OG-390: " << actorRegistrations << " actor registrations, " << glowRegistrations
-                  << " sun glow registration(s) before renderable entry " << expectedStop << '\n';
+                  << " sun glow registration(s); OG-402: " << actorDraws.size() << " actor draws (" << skinDraws
+                  << " skin), drawAll order " << (drawsMatch ? "matches" : "differs") << '\n';
         // OG-397: an ordinary actor mesh entry's render (retailActorSceneNodeRender through the boundary's actor mesh
         // driver: the one CColladaMeshSceneNode::render 0x2a2f5d) records setTransform(ETS_WORLD, +0x24) and one actor
         // mesh draw with CMaterial::get(+0x160[data - 1]) and getMeshBuffer(data - 1).
@@ -2571,13 +2641,54 @@ void retail(const std::filesystem::path &directory) {
             require(actorDraws > 0 && actorDrawsMatch,
                     "OG-397: an actor mesh entry's render 0x2a2f5d records its world matrix, CMaterial and mesh buffer");
         }
-        require(list.size() == 18 && host.nodeClass(*list[expectedStop]) == RetailWorldVisibilityHost::NodeClass::actor &&
+        require(list.size() == 18 && host.nodeClass(*list[pthugSkinEntry]) == RetailWorldVisibilityHost::NodeClass::actor &&
                     actorRegistrations > 0 && gridFirst && actorsOrdered && actorsMatch &&
                     session->boundary().sunGlowNode().glow->visible && expectedGlows == 1 && glowRegistrations == 1 &&
-                    walkStop == retailWalkStop,
-                "OG-390 / OG-391: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 registers the grid, then each "
-                "actor entry and the visible sun glow through their own vt+0x10 in list order and pass, and stops at "
-                "the pthug skin node (renderable entry 5 of 18): " + walkStop);
+                    walkStop.empty() && drawsMatch && skinDraws > 0 && pthugSkin && skinValid,
+                "OG-390 / OG-391 / OG-402: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 registers the grid, then "
+                "each actor entry and the visible sun glow through their own vt+0x10 in list order and pass, and the "
+                "drawAll renders each accepted actor entry once (the pthug skin node through 0x2b26c9): " + walkStop);
+        // OG-402 review: the pthug skin's render node driven again through the session's actor driver with skinning
+        // disabled (render 0x2b27ca: no process buffers, so WORLD is +0x24, or +0x24 * the SSkin bind shape when byte
+        // +0x26 is clear) records that WORLD and the source stream the proxy borrows; the driver holds the scene's
+        // composition for the render only.
+        {
+            const RetailActorSceneNode *pthugNode = nullptr;
+            for (const auto &d : drawn)
+                if (d.source == RetailVideoDriverMeshDraw::Source::actorSkin && d.actor && d.actor->uid() == pthugSkinUid)
+                    pthugNode = d.actor;
+            require(pthugNode && pthugNode->mesh() && pthugNode->mesh()->skin(), "OG-402 review: the pthug skin node");
+            const auto composition = retailActorNodeDeformation(*pthugNode);
+            require(pthugNode == pthugEntryNode && composition == pthugEntryComposition &&
+                        composition.use_count() == pthugHoldersBefore + 1,
+                    "OG-402 review: renderable entry 5 is the pthug skin, and its drawAll render kept no reference to "
+                    "the scene's composition");
+            auto &process = composition->process(*pthugNode->mesh());
+            auto *renderNode = session->boundary().actorRenderNode(*pthugNode);
+            // PlayerTest::switchContext 0x301cc0 passes CColladaDatabase::DefaultFactory (GOT -> 0x4b6460).
+            require(renderNode && process.skinningEnabled() && !process.processBuffersPresent() &&
+                        composition->factory() == RetailColladaFactory::defaultFactory,
+                    "OG-402 review: the pthug skin's render node and DefaultFactory deferred process");
+            const auto holders = composition.use_count();
+            process.setSkinningEnabled(false);
+            (void)session->boundary().takeMeshDraws();
+            const auto disabledStop = rejection([&] { renderNode->render(reinterpret_cast<void *>(std::uintptr_t(1))); });
+            const auto disabledDraws = session->boundary().takeMeshDraws();
+            process.setSkinningEnabled(true);
+            const auto &mesh = *pthugNode->mesh();
+            const auto expectedWorld = mesh.bindShapeIdentity() ? pthugNode->absolute()
+                                                                : retailSceneMultiply(pthugNode->absolute(), mesh.skin()->bindShape);
+            require(disabledStop.empty() && disabledDraws.size() == 1 &&
+                        disabledDraws[0].source == RetailVideoDriverMeshDraw::Source::actorSkin &&
+                        disabledDraws[0].actor == pthugNode && disabledDraws[0].buffer == 0 &&
+                        disabledDraws[0].world == expectedWorld && !(expectedWorld == retailSceneIdentity) &&
+                        disabledDraws[0].skinBuffer && disabledDraws[0].skinBuffer->positionsPresent() &&
+                        disabledDraws[0].mesh == &disabledDraws[0].skinBuffer->geometry() &&
+                        disabledDraws[0].actorMaterial == pthugNode->materialOwner(0).get() &&
+                        composition.use_count() == holders,
+                    "OG-402 review: a disabled pthug skin records its +0x24 (* bind shape) WORLD and its source stream, "
+                    "and the session's driver keeps no composition reference: " + disabledStop);
+        }
         // OG-390 (OG-387 review coverage): lent lists. A city root (CRootSceneNode 0x29c495, +0x1d8 == 1) returns
         // without a registration; the trailing lightCount() entries are the step-4 lights whatever their identity.
         // OG-396: each light runs CLightSceneNode::OnRegisterSceneNode 0x259335 over its collada::CLightSceneNode ctor
@@ -2847,14 +2958,20 @@ void retail(const std::filesystem::path &directory) {
                           << "render returns\n";
             }
         }
-        // The stopped drawAll leaves this draw's registrations listed (the clears follow the passes); the next
-        // complete drawAll renders and clears them.
-        std::size_t listed = 0;
-        for (const auto &r : registered)
-            listed += r.accepted;
-        require(manager.solidList().size() + manager.transparentList().size() >= listed &&
-                    manager.currentRenderPass() == RetailSceneRenderPass::none,
-                "OG-387: a drawAll stopped in its registrations keeps them listed until a drawAll completes");
+        // OG-402: the drawAll completed, so its passes rendered and cleared this draw's registrations: no list names
+        // one of its actor entries (only the lent rows above registered since).
+        std::size_t stale = 0;
+        for (const auto &r : registered) {
+            if (r.node != RetailWorldSessionBoundary::RenderNode::actor || !r.accepted)
+                continue;
+            const auto *renderNode = session->boundary().actorRenderNode(*r.actor);
+            for (const auto &entry : manager.solidList())
+                stale += entry.node == renderNode;
+            for (const auto &entry : manager.transparentList())
+                stale += entry.node == renderNode;
+        }
+        require(stale == 0 && manager.currentRenderPass() == RetailSceneRenderPass::none,
+                "OG-387 / OG-402: the completed drawAll rendered and cleared its actor registrations");
         (void)session->boundary().takeBatchDraws();
     }
     require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,

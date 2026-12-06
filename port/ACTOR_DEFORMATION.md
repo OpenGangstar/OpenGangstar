@@ -119,8 +119,11 @@ metatypes and 21 placed district vehicles select CarFactory; together they
 reference exactly the 21 supplied `car_*.bdae` body models. NPC, Weapon,
 Transformation, Rocket, SceneCamera, Item and generic LevelObject loads pass
 CGameFactory; vehicle lights, cop lights and smoke/fire pools also use
-CGameFactory, door animators use DefaultFactory. None of those are composed
-here. Only three CarFactory slots differ from CColladaFactory: createMorph,
+CGameFactory, door animators use DefaultFactory. OG-402: CGameFactory (vtable
+0x4a8ae8) keeps CColladaFactory's createSkin / createSkinNode / createMorph, so
+its scenes (and PlayerTest::switchContext 0x301cc0's DefaultFactory scene)
+compose `RetailColladaFactory::defaultFactory` (world_session.cpp,
+world_host_player_context.cpp), unregistered. Only three CarFactory slots differ from CColladaFactory: createMorph,
 createNode and createSkinNode; createSkin 0x29d061 is inherited, so the skin
 process remains deferred and unchanged.
 

@@ -29,10 +29,11 @@
 //     `emty` type returns), getVideoDriver (NULL returns), setTransform(WORLD, AbsoluteTransformation),
 //     getMeshBuffer(data-1) (NULL returns), material = ReadOnlyMaterials (+0x154, ctor 0x2a2c30 stores 0) ? buffer
 //     material : node CMaterial::get, setMaterial, drawMeshBuffer.
-//   irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9: when the skin mesh's skinning byte37 or
-//     process byte36 is set: setTransform(WORLD, IdentityMatrix) (the software-skinned stream
-//     already carries the joint absolute matrices, root included). When skinning is enabled and
-//     the process buffers are absent: onPrepareBufferForRendering(1, driver, data-1) and, when that
+//   irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 (OG-402: retailSkinnedMeshRender, the one owner): when the
+//     skin mesh's skinning byte37 or process byte36 is set: setTransform(WORLD, IdentityMatrix) (the software-skinned
+//     stream already carries the joint absolute matrices, root included); else getType != 2 or bind-shape byte +0x26:
+//     setTransform(WORLD, AbsoluteTransformation); else AbsoluteTransformation * the SSkin bind shape. When skinning
+//     is enabled and the process buffers are absent: onPrepareBufferForRendering(1, driver, data-1) and, when that
 //     returned flag 4, releaseProcessBuffer after the draw. Material selection as above.
 //   CCustomSceneManager::drawAll 0x2d87a9: the solid list, then the transparent list, sorted only
 //     when sWindowWidth > 800 (vulkan.cpp flushTransparent, BATCH_GRID.md "drawAll list sorts").
@@ -55,10 +56,9 @@
 // onMaterialChanged 0x2a2dd9 at registration while +0x155 is set (construction, and every
 // notifyMaterialChanged of GS3DStuff::SetMaterialType 0x2dc0a5). The surface's material renderer
 // is the live type (RetailActorMaterial::type, the one SMaterial +4 word).
-// Unported branches throw: a skin whose skinning is disabled with no process buffers (the
-// node-absolute / type-2 transform branch at 0x2b27ca), an ordinary mesh node over a morph
-// resource, a material type whose registered renderer has no city Vulkan path, and a skin node
-// with no RetailActorDeformationPipeline.
+// Unported branches throw: an ordinary mesh node over a morph resource, a material type whose registered renderer has
+// no city Vulkan path, a skin node with no RetailActorDeformationPipeline, ReadOnlyMaterials (+0x154) and the particle
+// render 0x2ab179. OG-402: the skin's 0x2b27ca transform branches (skinning disabled, no process buffers) are ported.
 
 #include "city_view.h"
 #include "retail_material_renderer.h"
@@ -75,6 +75,7 @@ class RetailActorMaterial;
 class RetailActorScene;
 class RetailActorSceneNode;
 class RetailActorDeformationPipeline;
+class RetailDeformationView;
 struct RetailActorMaterialPasses;
 
 // OG-399: one CColladaMeshSceneNode (an actor scene's mesh / skin node or a city graph mesh node) as
@@ -136,21 +137,69 @@ class RetailColladaMeshRender {
 // runs the original under unicorn (tests/retail_actor_scene_draw.cpp colladaMeshRenderOracle replays its rows).
 void retailColladaMeshRender(RetailColladaMeshRender &, void *data);
 
+// OG-402: one irr::collada::CSkinnedMeshSceneNode (an actor scene's 'daes' skin node) as CSkinnedMeshSceneNode::render
+// 0x2b26c9 reads it, with its SceneManager's video driver and its +0x14c CColladaSkinnedMesh. retailSkinnedMeshRender is
+// the ONE implementation of 0x2b26c9: the session's actor skin nodes and the switch-off draw list both reach it through
+// retailActorSceneNodeRender.
+class RetailSkinnedMeshRender {
+  public:
+    virtual ~RetailSkinnedMeshRender() = default;
+    virtual bool hasVideoDriver() = 0;          // SceneManager (+0x118) vt+0x1c getVideoDriver (0x2b26e4, called first)
+    virtual bool hasMesh() = 0;                 // +0x14c != NULL (0x2b26ee)
+    virtual bool skinningEnabled() = 0;         // mesh byte +0x25 (0x2b26fc, re-read at 0x2b2722)
+    virtual bool processBuffersPresent() = 0;   // mesh byte +0x24 (0x2b2704, re-read at 0x2b272a)
+    virtual std::int32_t meshType() = 0;        // mesh vt+0x24 getType (0x2b27cc; CColladaSkinnedMesh 0x2b0de5: 2)
+    virtual bool bindShapeIdentity() = 0;       // mesh byte +0x26 (0x2b27d8; the ctor's isIdentity, 0x2b18f4)
+    // driver vt+0x3c setTransform(ETS_WORLD 1, ...): irr::core::IdentityMatrix (GOT +0x1fd4, 0x2b2718), this + 0x24
+    // (0x2b27ea), or operator*(+0x24, SSkin (+0x70) + 4) 0x2b12e9 (GOT +0x468c, 0x2b2806) in a stack CMatrix4 (0x2b280e).
+    virtual void setIdentityWorldTransform() = 0;
+    virtual void setNodeWorldTransform() = 0;
+    virtual void setBindShapeWorldTransform() = 0;
+    // mesh vt+4 getMeshBuffer(data - 1) != NULL (0x2b2740; CColladaSkinnedMesh::getMeshBuffer 0x2b0e0d indexes its
+    // SBuffer array unchecked).
+    virtual bool hasMeshBuffer(std::size_t buffer) = 0;
+    // mesh vt+0x2c onPrepareBufferForRendering(1, driver, data - 1) (0x2b27c0).
+    virtual std::uint32_t prepareBuffer(std::size_t buffer) = 0;
+    virtual bool readOnlyMaterials() = 0; // +0x154 (0x2b2750; the CColladaMeshSceneNode ctor's 0, 0x2a2c30)
+    // driver vt+0x44 setMaterial (0x2b2766): the buffer's getMaterial (vt+0x10, 0x2b275c) when `bufferMaterial`, else
+    // CMaterial::get(+0x160[buffer]) (GOT +0x1170, 0x2b27aa).
+    virtual void setMaterial(std::size_t buffer, bool bufferMaterial) = 0;
+    virtual void drawMeshBuffer(std::size_t buffer) = 0;        // driver vt+0xe4 drawMeshBuffer (0x2b2772)
+    virtual void releaseProcessBuffer(std::size_t buffer) = 0;  // mesh vt+0x30 releaseProcessBuffer(driver, data - 1)
+};
+// irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 with drawAll's `data` (mesh buffer data - 1).
+// og402_skinned_mesh_render.py runs the original under unicorn (tests/retail_actor_scene_draw.cpp
+// skinnedMeshRenderOracle replays its rows).
+void retailSkinnedMeshRender(RetailSkinnedMeshRender &, void *data);
+
 // OG-397: the video driver an actor mesh node's render 0x2a2f5d draws into: the session's application driver (its
 // records, world_host_boundary.cpp) or the switch-off draw list (its CityVertex streams). setTransform receives the
 // node's +0x24 (absolute()), setMaterial CMaterial::get(+0x160[buffer]) (the node's materialOwner(buffer)), and
 // drawMeshBuffer the mesh buffer getMeshBuffer(data - 1) answered, drawn under the last two.
+// OG-402: a skin node's render 0x2b26c9 makes the same three driver calls (setTransform vt+0x3c, setMaterial vt+0x44,
+// drawMeshBuffer vt+0xe4); its drawMeshBuffer receives the CColladaSkinnedMesh's buffer (the CMeshBufferProxy over the
+// skin's current process streams, RetailDeformationView) and goes to drawSkinMeshBuffer.
 class RetailActorMeshDriver {
   public:
     virtual ~RetailActorMeshDriver() = default;
     virtual void setTransform(const RetailSceneMatrix &world) = 0;           // vt+0x3c (ETS_WORLD)
     virtual void setMaterial(const RetailActorMaterial &material) = 0;      // vt+0x44
     virtual void drawMeshBuffer(RetailActorSceneNode &node, std::size_t buffer) = 0; // vt+0xe4
+    // OG-402: vt+0xe4 on a skin's mesh buffer `buffer`: `view` is the proxy's current streams at the call. `prepared` is
+    // native only: render's onPrepareBufferForRendering(1) result (0: not called).
+    virtual void drawSkinMeshBuffer(RetailActorSceneNode &node, std::size_t buffer, const RetailDeformationView &view,
+                                    std::uint32_t prepared) = 0;
+    // OG-402: the skin node's +0x14c owner: its scene's live RetailActorDeformationPipeline (retailActorNodeDeformation
+    // for the session; the switch-off list's own argument).
+    virtual const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) = 0;
 };
-// render vt+0x1c of an actor node the session's drawAll lists: an ordinary 'daem' (or 'emty' over a mesh) node runs
-// retailColladaMeshRender into `driver`; irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 and
-// collada::CParticleSystemSceneNode::render 0x2ab179 have no session driver records: they throw.
+// render vt+0x1c of an actor node a drawAll lists: an ordinary 'daem' (or 'emty' over a mesh) node runs
+// retailColladaMeshRender into `driver`; a 'daes' skin node (OG-402) runs retailSkinnedMeshRender into `driver`;
+// collada::CParticleSystemSceneNode::render 0x2ab179 has no session driver record: it throws.
 void retailActorSceneNodeRender(RetailActorSceneNode &, void *data, RetailActorMeshDriver &driver);
+// OG-402: the live deformation composition of the scene an actor node belongs to: the nearest root above it (or the node
+// itself) whose rootScene() is set; NULL when that scene has none.
+std::shared_ptr<RetailActorDeformationPipeline> retailActorNodeDeformation(const RetailActorSceneNode &);
 
 // OG-390: the ONE owner of an actor node's own OnRegisterSceneNode (vt+0x10), for both the session's scene manager
 // (CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over GS3DStuff's renderable list, world_host_boundary.cpp) and

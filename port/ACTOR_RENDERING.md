@@ -83,7 +83,20 @@ Vehicle exteriors cull back faces (`citySurfaceCullBackfaces`).
   * When skinning is enabled and the buffers are absent, it calls
     `onPrepareBufferForRendering(1, ...)` and, if flag 4 was returned,
     `releaseProcessBuffer` after the draw.
-  * When both bytes are clear, it takes the node-absolute or type-2 branch at 0x2b27ca.
+  * When both bytes are clear (0x2b27ca): `getType() != 2` or bind-shape byte +0x26 (the ctor's
+    `isIdentity` of the bind shape) set: `setTransform(WORLD, AbsoluteTransformation)`; otherwise
+    `AbsoluteTransformation * SSkin(+0x70)->bindShape` (operator* 0x2b12e9: the left's
+    definitelyIdentity byte copies the bind shape; else rowMatrixProduct34 0x2b0e15).
+  * Then `getMeshBuffer(data-1)` (NULL returns), the material as the ordinary node (+0x154), and
+    `setMaterial` / `drawMeshBuffer`.
+  * OG-402: `retailSkinnedMeshRender` (retail_actor_scene_draw.h) is the one owner, over a
+    `RetailSkinnedMeshRender`; the actor adapter reads the skin's process from its scene's
+    `RetailActorDeformationPipeline` (`retailActorNodeDeformation`: the nearest root scene above the
+    node) and draws the proxy buffer's `RetailDeformationView` through
+    `RetailActorMeshDriver::drawSkinMeshBuffer`. The session records it as a `RetailVideoDriverMeshDraw`
+    (`Source::actorSkin`, `skinBuffer`); the switch-off list builds its CityVertex stream.
+    `og402_skinned_mesh_render.py` (port/build/reviews/OG-402) runs the original under unicorn;
+    `tests/retail_actor_scene_draw.cpp` `skinnedMeshRenderOracle` replays its 13 rows.
 * **Draw order.** `CCustomSceneManager::drawAll` 0x2d87a9 draws the solid list, then the
   transparent list. Both are sorted only when `sWindowWidth` > 800 (BATCH_GRID.md).
 * **Materials.** The material type is the index into the driver's material-renderer registry

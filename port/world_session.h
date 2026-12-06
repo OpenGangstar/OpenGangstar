@@ -264,7 +264,10 @@ class RetailVideoDriverOptions {
 // CColladaDatabase::constructScene(name, factory) 0x297ddd over one CResFileManager load per
 // name (the shared RetailActorLoadedResource), one fresh RetailActorScene per call.
 //   * CGameFactory (getInstance 0x2db9a9) differs from DefaultFactory only in createNode 0x2dbf59:
-//     an SNode whose `billboard` property atoi's to 1 becomes a CustomBillboardSceneNode.
+//     an SNode whose `billboard` property atoi's to 1 becomes a CustomBillboardSceneNode. OG-402: its
+//     vtable 0x4a8ae8 keeps CColladaFactory's createSkin / createSkinNode / createMorph, so every
+//     scene gets the DefaultFactory RetailActorDeformationPipeline (unregistered), whose ownership
+//     the returned reference shares; skin registration and render 0x2b26c9 read it.
 //   * CCarFactory (getInstance 0x3081b5) composes the car skin / morph nodes: every scene gets
 //     the CarFactory RetailActorDeformationPipeline (the eager CCarMorphingMesh,
 //     ACTOR_DEFORMATION.md), registered with the session's RetailVehicleSceneBindings

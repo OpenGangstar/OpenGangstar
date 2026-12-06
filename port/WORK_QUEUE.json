@@ -10113,9 +10113,9 @@
     },
     {
       "id": "OG-402",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "OG-397 remainder: session render of skin and particle nodes (0x2b26c9 / 0x2ab179) through the one 0x2a2f5d owner pattern; CGameFactory skin deformation pipeline (world_session.cpp ~104 composes it only for CCarFactory; pthug-mesh-skin stops the rig walk at entry 5); drawAll actor-material sorts 0x29f205 / 0x29f149 / 0x29f005 (need an SMaterial word image for a CMaterial); CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 batch branch; ReadOnlyMaterials +0x154 if reachable.",
-      "notes": ""
+      "notes": "Landed BATCH89: CGameFactory scenes compose a DefaultFactory RetailActorDeformationPipeline (vtable 0x4a8ae8 inherits createSkin/createSkinNode/createMorph; PlayerTest::switchContext 0x301cc0 passes DefaultFactory); retailActorNodeDeformation nearest-root lookup; retailSkinnedMeshRender is the one CSkinnedMeshSceneNode render 0x2b26c9 owner for session and switch-off; skin draws are RetailVideoDriverMeshDraw Source::actorSkin with skinBuffer. Rigs drawAll completes all 18 entries. Retail-session with OG-286b: rc 0, digests unchanged. Strict stops kept: particle 0x2ab179, sorts 0x29f205/0x29f149/0x29f005, ReadOnlyMaterials 0x2a2699. Follow-ups in OG-286c (consume actorSkin); retail_mesh_collision.cpp:321 duplicates the nearest-root walk."
     },
     {
       "id": "OG-286c",

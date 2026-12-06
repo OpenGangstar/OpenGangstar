@@ -17,6 +17,7 @@
 // A missing resource is NULL in the original (CResFileManager::load) and throws natively, as constructScene
 // (WORLD_LOAD.md "Factory animator tail").
 #include "filesystem.h"
+#include "retail_actor_deformation.h"
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_collada_animator.h"
@@ -198,6 +199,17 @@ void retail(const std::string &directory) {
                                         (native.empty() ? std::string() : native.front()) + "\n  " + expected.front());
         // The same SNode under a whole-scene construction carries the same local TRS.
         const auto whole = game.constructScene(name);
+        // OG-402: CGameFactory's vtable 0x4a8ae8 keeps CColladaFactory's createSkin 0x29d061 / createMorph 0x29d27d,
+        // so both constructions carry the DefaultFactory deformation composition over the returned scene, which owns
+        // it (the returned reference shares its ownership: still the caller's only one).
+        {
+            const auto subtree = root->deformation();
+            const auto scene = whole->deformation();
+            require(subtree && &subtree->scene() == root.get() &&
+                        subtree->factory() == RetailColladaFactory::defaultFactory && scene &&
+                        &scene->scene() == whole.get() && scene->factory() == RetailColladaFactory::defaultFactory,
+                    c.tag + ": the CGameFactory constructions compose the DefaultFactory deformation pipeline");
+        }
         require(whole->postLoaded() && whole->root().findUid(c.node) &&
                     whole->root().findUid(c.node)->position() == top.position() &&
                     whole->root().findUid(c.node)->rotation() == top.rotation(),
