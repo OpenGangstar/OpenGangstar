@@ -5403,6 +5403,14 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     playback.openingMissionsPaid[0] = true;
     playback.elapsedMs = opening.durationMs;
     playback.nextDialogue = opening.dialogue.size();
+    // OG-410: the opening script's stages are all past. Its movement tutorials (ShowTutorial 47 0x33abb8,
+    // city_assets' opening tutorials) push the in-game Tutorial state only while that script runs, and
+    // LoadAndApply restores no menu state: it runs ScriptManager::resetGame 0x33ed95 (every Checkpoint hidden
+    // and off the minimap) and then setState(2) for the saved scripts only. So the walking checkpoint is
+    // reached (timeAfterCheckpointMs past the vehicle tutorial), WaitEscape has passed (payphoneActive) and
+    // the payphone checkpoint is reached, as at the end of a played opening.
+    if (opening.checkpoint) playback.timeAfterCheckpointMs = opening.checkpoint->nextTutorial.startMs;
+    playback.payphoneActive = true;
     playback.payphoneReached = true;
     playback.enteredVehicle = true;
     playback.payphoneOpponentDisabled = true;
@@ -12522,6 +12530,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->playback.openingMissionsPaid[1] != postLc ||
                         (postLc && (cityRender->playback.vehicle || !cityRender->weaponShopUnlocked)))
                         throw std::runtime_error("Continue restored the wrong opening mission handoff.");
+                    {
+                        // OG-410: LoadAndApply (resetGame, then setState(2) for the saved scripts) restores no
+                        // Tutorial state, so a Continue shows no opening movement tutorial and no tutorial at all;
+                        // the objective is the restored handoff's own (script 32's after script 20, else none).
+                        const auto shown = selectCityCaptions(*cityRender);
+                        const auto& next = *cityRender->opening.payphone->postFight.nextCheckpoint;
+                        const auto* objective = postScript20 && !postScript32 ? &next.script32Objective : nullptr;
+                        std::cout << "Continue caption: " << (shown.objective ? *shown.objective : std::string("none"))
+                                  << ".\n" << std::flush;
+                        if (shown.caption || shown.tutorial || shown.dialogue || shown.objective != objective)
+                            throw std::runtime_error("Continue did not select the restored handoff's caption "
+                                                     "(an opening movement tutorial is shown or the objective differs).");
+                    }
                     if (!postLc) {
                         // OG-295: script 18 (the LC mission, mission title 1) through the live frame path: 16 ms
                         // frames with a screen press every 320 ms to the intro scene's end, then the parked
@@ -12645,6 +12666,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 400 && !render.weaponShopTutorialVisible; ++step) update(16);
                         if (!render.weaponShopTutorialVisible)
                             throw std::runtime_error("Script 18 shop approach did not show the weapon shop tutorial.");
+                        // OG-410: after a Continue the shown caption is that tutorial, not an opening movement one.
+                        if (const auto shown = selectCityCaptions(render);
+                            shown.tutorial != &render.weaponShopTutorial || shown.caption)
+                            throw std::runtime_error("Script 18 shop approach did not select the weapon shop tutorial caption.");
                         // ShowTutorial (47) stays up until HideTutorial (147); ShopUnlock (77) and the entrance's
                         // WaitCheckpoint (146) run under it. Its first run is Shop::trigger(false).
                         for (int step = 0; step < 400 && !render.weaponShopUnlocked; ++step) update(16, step % 20 == 0);
@@ -12780,6 +12805,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                      render.camera.manager.target != CityCameraWorld::vehicle)))
                             throw std::runtime_error("Script 25 seat did not record the Hummer as the last used vehicle "
                                                      "or enter the vehicle camera.");
+                        // OG-410: after a Continue the drive shows its route objective, not an opening movement caption.
+                        if (const auto shown = selectCityCaptions(render);
+                            shown.objective != &mission.postLcDriveObjective || shown.caption || shown.tutorial)
+                            throw std::runtime_error("Script 25 drive did not select its route objective caption.");
                         {
                             const auto ground = render.terrain.groundContact(mission.postLcDriveCheckpoint->position,
                                                                              std::nullopt, 300, 300);
@@ -12854,6 +12883,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             }
                             if (!citySpyGaugeShown(render))
                                 throw std::runtime_error("Script 25 hid the spy gauge during the tail.");
+                            // OG-410: outside its tutorial and dialogue the tail shows its tailing objective.
+                            if (const auto shown = selectCityCaptions(render); shown.caption || shown.tutorial ||
+                                (!shown.dialogue && shown.objective != &mission.postLcAmbushObjective))
+                                throw std::runtime_error("Script 25 tail did not select its tailing objective caption.");
                             update(16, tailFrames % 20 == 0);
                         }
                         if (render.postLcTailMs || playback.missionFailure || !tailStart || !tailMiddle ||
@@ -13298,6 +13331,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-331: the shown caption is the one Tutorial state on the Script VM's MenuManager stack.
                         if (cityScriptMenuDepth(render) != 1)
                             throw std::runtime_error("Script 28 ShowTutorial did not leave one Tutorial menu state.");
+                        // OG-410: after a Continue the shown caption is that tutorial, not an opening movement one.
+                        if (const auto shown = selectCityCaptions(render);
+                            shown.tutorial != &render.basketballTutorial || shown.caption)
+                            throw std::runtime_error("Script 28 did not select the basketball tutorial caption.");
                         // OG-331: 57 Wait(2000) (0x33ad06) ends only once its countdown is negative (`blt`), as the
                         // first Wait(1000) above: 46 and the three 85 TagForKill run on the tick past 2000 ms.
                         update(1000);
@@ -13478,6 +13515,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.repairTutorialVisible || !render.repairTutorial.descriptor || !car.occupied ||
                             !render.repairShopMarker || !render.repairShopFirstSurface || render.checkpointMeshes[17].empty())
                             throw std::runtime_error("Script 29 did not show the retail repair tutorial.");
+                        // OG-410: after a Continue the shown caption is that tutorial, not an opening movement one.
+                        if (const auto shown = selectCityCaptions(render);
+                            shown.tutorial != &render.repairTutorial || shown.caption)
+                            throw std::runtime_error("Script 29 did not select the repair tutorial caption.");
                         const auto& shop = *route.repairShopEntrance;
                         const auto shopGround = render.terrain.groundContact(shop.position);
                         if (!shopGround) throw std::runtime_error("Missing repair shop ground.");
@@ -15349,6 +15390,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (render.playback.playerCash != 250 || render.playback.playerArmor != 75 ||
                     !render.playback.openingMissionsPaid[0] || !render.nextMissionMarker)
                     throw std::runtime_error("Opening checkpoint did not restore the next mission marker and player.");
+                // OG-410: LoadAndApply restores no Tutorial state; no opening movement caption, walking or route marker.
+                if (const auto shown = selectCityCaptions(render); shown.caption || shown.tutorial ||
+                    !render.playback.timeAfterCheckpointMs || !render.playback.payphoneActive)
+                    throw std::runtime_error("Opening checkpoint restore left an opening movement stage active.");
                 std::cout << "Restored the opening checkpoint and presented the next objective through Vulkan.\n"
                           << std::flush;
                 std::cout << "Mission host callees without a production backend:";

@@ -10168,9 +10168,9 @@
     },
     {
       "id": "OG-410",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "User-facing: on every checkpoint Continue, selectCityCaptions keeps choosing an opening movement caption because the restore leaves payphoneActive false, hiding the route objective and non-blocking tutorials (shop, repair, basketball). Fix the restore / caption selection faithfully (OG-409 review).",
-      "notes": ""
+      "notes": "Done: restoreOpeningCheckpoint finishes the opening playback (timeAfterCheckpointMs, payphoneActive) as resetGame 0x33ed95 does on load; every checkpoint Continue asserts no movement caption. Reviewed, BATCH97."
     },
     {
       "id": "OG-411",
