@@ -614,9 +614,50 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   401 and its _Draw run with `RetailWorldSessionBoundary::setActorCullingProbe` set (actor registration answers
   isCulled false; diagnostic only, cleared again), so the switch-on frame draws the player's actor mesh and skin
   records through Vulkan: 19 batch, 8 city mesh, 1 actor mesh, 1 actor skin and 2 vertex draws, digest
-  0xd8bcb33fbba38a3c, required by the smoke. Bullet traces have no such probe (they need a shot).
+  0xd8bcb33fbba38a3c, required by the smoke. Bullet traces have no such probe (they need a shot). OG-405: the
+  culling is the original's, and the smoke then runs to update 481, its first natural actor frame (below).
 * **Still open.** CParticleSystemSceneNode::render 0x2ab179 (no particle driver record; it stops in drawAll). The
   drawAll sorts with an actor entry (window wider than 800). The readback (above) is still a CPU round trip.
+
+## OG-405: the smoke's actor culling is the original's
+
+The OG-286c review asked why the `--retail-session` smoke culls every actor node, the Player's included. The answer is
+the opening cinematic: the original culls them too.
+
+* **Where the actors are.** The Player (pthug-mesh-skin, EAC_FRUSTUM_BOX, and its shadow-mesh, EAC_BOX) stays at
+  (0, 0, 94.24) through the 400 pinned updates. Load step 9's `new PlayerTest` sets no position, the startup script 94
+  never moves it, and script 17's command 6, MoveTo(Marker_C2M0_P, Player), runs only at update 685 (CAMERA.md
+  "When the Player is placed"). The pooled pickups (collectible_glow, armor_vest) sit within about 3.4 km of the origin.
+* **Where the camera looks.** Script 94's CamSets put the camera on SceneCamera_C2M0_08 and pan it to
+  SceneCamera_C2M0_07 over 20 s, (-50728, -32708, 1002) at update 37 to (-46240, -32009, 1072) at update 400, looking
+  away from the origin (about 45 to 50 km away). Every actor box near the origin lies outside the ViewArea box
+  (EAC_BOX) and wholly in front of a frustum plane (EAC_FRUSTUM_BOX).
+* **Original execution.** `og405_actor_culling.py` (port/build/reviews/OG-405) runs the original CSceneManager::
+  isCulled 0x219d2d, and for ordinary actor mesh nodes ISceneNode::getTransformedBoundingBox 0x272b05 (transformBoxEx
+  0x243cad on +0x24), under unicorn over the smoke's own isCulled calls, recorded by a temporary instrumented build
+  (reverted): each node's +0x120, local box, absolute matrix, +0x128 flags and transformed box, and the camera's
+  SViewFrustum. 36 rows at updates 37, 400, 481, 685 and 686: all 36 original results equal the port's, and every
+  recorded transformed box equals the original getter's recomputed box. tests/retail_scene_manager.cpp
+  `og405SmokeActorCulling` replays them (`retail_scene_manager_og405_original.inc`): the Player's skin is culled at
+  37, 400 and 481 and kept at 685 and 686.
+* **The +0x120 words** are the ones OG-390 established (geometry mesh 1, controller skin 2, from the ISceneNode ctor
+  and constructNode 0x296c60); the frustum is OG-377's / OG-382's camera.
+* **The natural actor frame.** At update 481 the cinematic pan reaches a SpawnPoint car: its four wheels and its
+  shadow pass isCulled and render (5 actor mesh draws through the switch-on frame; its CSkinnedMeshSceneNode body
+  stays culled, EAC_FRUSTUM_BOX). The smoke now runs on after the actor probe frame (updates 402 to 481, culling as
+  always) and requires update 481 to be the first frame with actor draws: 17 batch, 4 city mesh, 5 actor mesh,
+  0 actor skin, 2 vertex, digest 0xefc4d7260c38a8e7 (the same digest as a run without the probe frame, so the probe
+  leaves no state behind).
+* **Why the probe stays.** The first natural actor skin draws come later: the car body at update 665 and the Player
+  after its MoveTo (update 685: 4 actor mesh and 2 actor skin draws, then 11 and 2). Those frames are past two HUD
+  draw stops that appear when script 94 hands off to script 17 (update 587): Cash::drawCash 0x327a71's
+  StringManager::formatAmount 0x34b3c5 (the session's RetailWorldHudInput has no Application +0x44 StringManager
+  bound) and then the switch-on HUD's Map::draw 0x328c49 drawables. Until the HUD owner removes them, the actor probe
+  frame (update 401) remains the smoke's only actor skin check.
+* **Still open.** At update 685 the Player's shadow-mesh is still culled: its +0x24 absolute matrix is still the
+  origin's (its +0x128 has no 0x200, so 0x272b05 returns the cache, as in the original). The shadow's local position is
+  set by Character::updatePosition (ACTOR_SHADOW.md), which ran in update 685 before the script pass's MoveTo, so the
+  update-685 walk has nothing new to apply; update 686's updatePosition moves it, and at 686 it renders.
 
 ## OG-399: city mesh node registration
 

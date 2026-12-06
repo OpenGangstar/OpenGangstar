@@ -790,12 +790,24 @@ placed yet. No camera code changed.
   The 0 s transition writes A's pose in one frame. AnimatableType::Update 0x331df5 then pans linearly towards B.
   At update 36 the node is at A plus the pan's first milliseconds. The pan moves about 0.4 units per smoke update,
   which is about 1 ms of device time (GS3DStuff::update's elapsed is getRealTime() - lastTime, not the 33 ms the
-  smoke passes to Application::Update).
+  smoke passes to Application::Update). OG-405: since OG-286b the smoke's device clock advances 33 ms per update, so
+  the pan now moves about 12.5 units per update: the camera is at (-50728.3, -32708.2, 1002.4) at update 37 and
+  (-46240.3, -32009.2, 1072.5) at update 400.
+- **When the Player is placed (OG-405).** The startup script 94 never moves the Player (its 15 commands: the two
+  CamSets, PlaySfx, FadeIn, Waits of 2000, 5000 and 7000 ms, SetDecal, FadeOut, StopSfx, the startup cinematic end
+  and UnlockScript(17)). Script 17 starts with FadeOut, MissionStart (which waits for the mission title), the
+  cinematic start and LimitToWeapon, PlayMusic, Enable(Juan_00), then **command 6, MoveTo(Marker_C2M0_P, Player)**,
+  and CamSet(SceneCamera_C2M0_06) / CamSet(SceneCamera_C2M0_03, 4 s). In the smoke (33 ms per update) script 94 hands
+  off at update 587 and the MoveTo runs at update 685: the Player goes to (-42632, -36816, 611) and the camera to
+  (-43986.6, -32440.0, 1929.9), and the Player's skin is no longer culled. So (0, 0, 94.24) for the 400 pinned updates
+  is the original's (traced natively with a temporary build, port/build/reviews/OG-405). See SCENE_MANAGER.md
+  "OG-405".
 - **Independent check.** The switch-off opening path decodes the same cinematic from city_assets (`opening.cameras`).
   Its opening smoke reports the camera words (-50659.3, -32697.4, 1003.46) looking at (-52308.4, -35741.4, 899.29).
   That point lies on the same A-to-B pan, later in the track.
 - The actors the smoke camera culls (x > -3100: pooled pickups and an unplaced pthug) are far from the cinematic's
-  city view, so culling them is the original's behaviour (SCENE_MANAGER.md, OG-396 review).
+  city view, so culling them is the original's behaviour (SCENE_MANAGER.md, OG-396 review; OG-405 runs the original
+  isCulled on the smoke's own rows).
 - **Load step 4's camera.** No CameraManager camera exists before load step 5, so the compile drawAll's +0x230 is
   (0, 0, 0). See SCENE_MANAGER.md "The compile drawAll's light registrations". With OG-400 the session boundary makes
   the camera active in `addCameraNode` (load step 5's addCameraSceneNode 0x218a45, setActiveCamera at 0x218a9a)

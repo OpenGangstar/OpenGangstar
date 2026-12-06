@@ -10138,14 +10138,20 @@
     },
     {
       "id": "OG-405",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail-session smoke camera culls the player's own actor nodes (OG-286c review; the actor probe frame works around it). Establish whether the original culls them at that camera/pose (isCulled / getTransformedBoundingBox / culling mode per node) or whether the port has a culling or bounding-box defect; fix faithfully.",
-      "notes": ""
+      "notes": "Landed BATCH93: verdict (a), the original culls every actor node in the pinned frames (opening cinematic camera 45-50 km from the city; Player placed only at update 685 by script 17 command 6 MoveTo(Marker_C2M0_P, Player); script 94 hands off at 587). Unicorn oracle over original isCulled 0x219d2d / getTransformedBoundingBox 0x272b05 / transformBoxEx 0x243cad: 36 rows equal the port; og405PlayerCullingMargin pins the Player still culled at 25x box. Smoke extended to update 481: first natural actor frame 0xefc4d7260c38a8e7. Probe stays until OG-407 (HUD stops at 587) lets the smoke reach 686. CAMERA.md pan 12.5 units/update under the 33 ms clock."
     },
     {
       "id": "OG-406",
       "status": "AVAILABLE",
       "description": "Test temp leak: many stale %TEMP%/OpenGangstar-jump-child-<tick> directories, probably from retail_jump_surface child-process runs; trace and clean them up on every exit path (OG-403 review).",
+      "notes": ""
+    },
+    {
+      "id": "OG-407",
+      "status": "AVAILABLE",
+      "description": "Retail-session HUD draw stops from update 587 (OG-405): Cash::drawCash 0x327a71 -> StringManager::formatAmount 0x34b3c5 with no StringManager bound on the session RetailWorldHudInput (production never calls bindStrings); then the switch-on HUD Map::draw 0x328c49 drawable is not rasterised. Fix both through the HUD owner, then extend the retail-session smoke to update 686, pin the natural Player skin frame and retire the actor culling probe.",
       "notes": ""
     }
   ],

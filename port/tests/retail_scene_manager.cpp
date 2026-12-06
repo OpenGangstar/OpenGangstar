@@ -15,6 +15,7 @@
 
 #include "retail_billboard.h"
 #include "retail_material_renderer.h"
+#include "retail_scene.h"
 #include "retail_virtual_timer.h"
 #include "retail_visibility.h"
 #include "retail_weapon_effects.h"
@@ -81,6 +82,25 @@ const CulledRow culledRows[] = {
 // irr::scene::CLightSceneNode ctor 0x25936c, SLight::SLight 0x258ef1, setLightData 0x258e80 and doLightRecalc 0x259150)
 // under unicorn over synthetic SLight rows and the two retail santa_monica.bdae rows (rows 0 and 1).
 #include "retail_scene_manager_og396_original.inc"
+
+// OG-405: og405_actor_culling.py (port/build/reviews/OG-405) runs the original CSceneManager::isCulled 0x219d2d and,
+// for ordinary actor mesh nodes, the original ISceneNode::getTransformedBoundingBox 0x272b05 (CMatrix4::transformBoxEx
+// 0x243cad on the +0x24 absolute matrix) over the `--retail-session` smoke's own actor isCulled calls (recorded by a
+// temporary instrumented build): updates 37 and 400 (the cinematic camera, the Player still unplaced at the origin),
+// 481 (a SpawnPoint car in the cinematic's view), 685 (script 17 command 6, MoveTo(Marker_C2M0_P, Player), and
+// CamSet(SceneCamera_C2M0_06)) and 686.
+struct Og405Row {
+    int update;
+    const char *uid;
+    std::int32_t culling;
+    int skin;
+    std::uint32_t flags;
+    std::uint32_t box[6], local[6], absolute[16], planes[24], frustumBox[6], recomputed[6];
+    int culled;
+};
+const Og405Row og405Rows[] = {
+#include "retail_scene_manager_og405_original.inc"
+};
 
 void require(bool value, const std::string &message) {
     if (!value)
@@ -602,6 +622,118 @@ std::size_t og396SmokeCulled() {
     return count;
 }
 
+float og405Float(std::uint32_t v) {
+    float f;
+    std::memcpy(&f, &v, 4);
+    return f;
+}
+
+// OG-405: the smoke's actor culling against the original. Every row's isCulled result is the original's; an ordinary
+// node's transformed box is the original 0x272b05 / transformBoxEx box of its local box and absolute matrix (the
+// node's cache equals it in every recorded row). The Player's nodes (pthug-mesh-skin, its shadow-mesh) are culled at
+// updates 37, 400 and 481 (the opening cinematic's SceneCameras, about 45 to 50 km away) and pthug-mesh-skin is kept
+// from update 685, when script 17 has moved the Player to Marker_C2M0_P in front of SceneCamera_C2M0_06.
+std::size_t og405SmokeActorCulling() {
+    std::size_t count = 0, playerCulled = 0, playerKept = 0, kept = 0;
+    for (const Og405Row &row : og405Rows) {
+        const std::string where = "OG-405 update " + std::to_string(row.update) + " " + row.uid;
+        CulledCamera camera;
+        for (int p = 0; p < 6; ++p)
+            for (int k = 0; k < 4; ++k)
+                camera.frustum.planes[p][k] = og405Float(row.planes[4 * p + k]);
+        for (int k = 0; k < 3; ++k) {
+            camera.frustum.boundingBox.minimum[k] = og405Float(row.frustumBox[k]);
+            camera.frustum.boundingBox.maximum[k] = og405Float(row.frustumBox[3 + k]);
+        }
+        CulledNode node;
+        node.type = row.culling;
+        for (int k = 0; k < 3; ++k) {
+            node.box.minimum[k] = og405Float(row.box[k]);
+            node.box.maximum[k] = og405Float(row.box[3 + k]);
+        }
+        if (!row.skin) {
+            RetailSceneMatrix absolute{};
+            for (int k = 0; k < 16; ++k)
+                absolute[k] = og405Float(row.absolute[k]);
+            std::array<std::array<float, 3>, 2> local{};
+            for (int k = 0; k < 3; ++k) {
+                local[0][k] = og405Float(row.local[k]);
+                local[1][k] = og405Float(row.local[3 + k]);
+            }
+            const auto box = retailSceneTransformBoxEx(absolute, local);
+            for (int k = 0; k < 6; ++k) {
+                require(bits(box[k / 3][k % 3]) == row.recomputed[k],
+                        where + ": transformBoxEx word " + std::to_string(k) + " native " + hex(bits(box[k / 3][k % 3])) +
+                            ", original " + hex(row.recomputed[k]));
+                require(row.box[k] == row.recomputed[k], where + ": the recorded cache is the recomputed box");
+            }
+        }
+        RetailSceneManager manager;
+        manager.setActiveCamera(&camera);
+        const bool culled = manager.isCulled(node);
+        require(culled == (row.culled != 0), where + ": isCulled original " + std::to_string(row.culled) + ", native " +
+                                                  std::to_string(culled ? 1 : 0));
+        if (std::string(row.uid) == "pthug-mesh-skin") {
+            require(culled == (row.update < 685), where + ": the Player's skin is culled exactly before its MoveTo");
+            ++(culled ? playerCulled : playerKept);
+        }
+        kept += culled ? 0 : 1;
+        ++count;
+    }
+    require(playerCulled == 3 && playerKept == 2 && kept > 0 && count == 36,
+            "OG-405: the recorded rows cover the Player's culled and kept frames");
+    return count;
+}
+
+// OG-405 review: the Player's culling before its MoveTo does not hang on its skin box. The skin rows' box is the
+// port's (the oracle's CSkinnedMeshSceneNode 0x2b2565 endpoint returns it), so a skin bounding-box defect could not
+// show in og405SmokeActorCulling. The review's oracle (port/build/reviews/OG-405/review/scripts/review_oracle.py)
+// ran the original isCulled 0x219d2d with each recorded frustum on cubes around the Player's recorded skin-box centre:
+// a cube of half-size 30000 is culled (EAC_FRUSTUM_BOX and EAC_BOX) at updates 37, 400 and 481, and one of 55000 is
+// kept.
+std::size_t og405PlayerCullingMargin() {
+    struct Margin {
+        int update;
+        float half;
+        int frustumBoxCulled, boxCulled;
+    };
+    const Margin margins[] = {{37, 30000.f, 1, 1},  {37, 55000.f, 0, 0},  {400, 30000.f, 1, 1},
+                              {400, 55000.f, 0, 0}, {481, 30000.f, 1, 1}, {481, 55000.f, 0, 0}};
+    std::size_t count = 0;
+    for (const Margin &margin : margins) {
+        const Og405Row *player = nullptr;
+        for (const Og405Row &row : og405Rows)
+            if (row.update == margin.update && std::string(row.uid) == "pthug-mesh-skin")
+                player = &row;
+        require(player != nullptr, "OG-405 margin: no Player skin row at update " + std::to_string(margin.update));
+        CulledCamera camera;
+        for (int p = 0; p < 6; ++p)
+            for (int k = 0; k < 4; ++k)
+                camera.frustum.planes[p][k] = og405Float(player->planes[4 * p + k]);
+        for (int k = 0; k < 3; ++k) {
+            camera.frustum.boundingBox.minimum[k] = og405Float(player->frustumBox[k]);
+            camera.frustum.boundingBox.maximum[k] = og405Float(player->frustumBox[3 + k]);
+        }
+        RetailSceneManager manager;
+        manager.setActiveCamera(&camera);
+        for (const std::int32_t culling : {2, 1}) {
+            CulledNode node;
+            node.type = culling;
+            for (int k = 0; k < 3; ++k) {
+                const float centre = (og405Float(player->box[k]) + og405Float(player->box[3 + k])) / 2;
+                node.box.minimum[k] = centre - margin.half;
+                node.box.maximum[k] = centre + margin.half;
+            }
+            const bool expected = (culling == 2 ? margin.frustumBoxCulled : margin.boxCulled) != 0;
+            require(manager.isCulled(node) == expected,
+                    "OG-405 margin: update " + std::to_string(margin.update) + " culling " + std::to_string(culling) +
+                        " half-size " + std::to_string(margin.half) + ": the original's result differs");
+            ++count;
+        }
+    }
+    return count;
+}
+
 // ---------------------------------------------------------------- OG-391
 float fromBits(std::uint32_t v) {
     float f;
@@ -887,6 +1019,8 @@ int main() {
         std::cout << og391Replay() << " original sun glow / light / SDistanceNodeEntry rows matched\n";
         std::cout << og396Replay() << " original / synthetic collada::CLightSceneNode ctor rows matched\n";
         std::cout << og396SmokeCulled() << " smoke update-36 actor boxes culled by the smoke camera\n";
+        std::cout << og405SmokeActorCulling() << " original smoke actor isCulled rows matched\n";
+        std::cout << og405PlayerCullingMargin() << " original Player culling margin cubes matched\n";
         contracts();
         std::cout << "Scene manager contracts passed.\n";
         return 0;

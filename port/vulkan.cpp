@@ -12208,6 +12208,39 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << " bullet trace draws, digest 0x" << std::hex << actorProbe->digest << std::dec
                                   << ".\n" << std::flush;
                 }
+                // OG-405: the natural actor frame. The pinned frames' actor nodes are culled by the original too (the
+                // opening cinematic's SceneCameras look at the city about 45 to 50 km from the Player, which script 17
+                // places only at update 685; SCENE_MANAGER.md "OG-405"). The frames after the probe (updates 402 to
+                // 481, actor culling answered by isCulled as always) run on until the first frame whose drawAll renders
+                // actor nodes on its own: a SpawnPoint car the cinematic pan reaches at update 481 (its 4 wheels and
+                // its shadow; its CSkinnedMeshSceneNode body stays culled, EAC_FRUSTUM_BOX).
+                std::optional<std::pair<int32_t, SessionFrameRenderer::Result>> naturalActorFrame;
+                if (actorProbe && drawStop.empty() && updateStop.empty()) {
+                    for (int32_t update = 402; update <= 481; ++update) {
+                        try {
+                            smokeClock.advance(33);
+                            if (applicationWorld->update(33))
+                                throw std::logic_error("the update switched states");
+                            drawState();
+                        } catch (const std::exception& error) {
+                            drawStop = "update " + std::to_string(update) + " after the actor probe frame: " +
+                                       error.what();
+                            break;
+                        }
+                        if (!sessionFrameResult.drawn) continue;
+                        if (!naturalActorFrame && (sessionFrameResult.actorMeshDraws || sessionFrameResult.actorSkinDraws))
+                            naturalActorFrame = {update, sessionFrameResult};
+                    }
+                    if (naturalActorFrame) {
+                        const auto& frame = naturalActorFrame->second;
+                        std::cout << "Retail session natural actor frame at update " << naturalActorFrame->first << ": "
+                                  << frame.batchDraws << " batch, " << frame.cityMeshDraws << " city mesh, "
+                                  << frame.actorMeshDraws << " actor mesh, " << frame.actorSkinDraws << " actor skin, "
+                                  << frame.vertexDraws << " vertex, " << frame.bulletTraceDraws
+                                  << " bullet trace draws, digest 0x" << std::hex << frame.digest << std::dec << ".\n"
+                                  << std::flush;
+                    }
+                }
                 std::cout << "Retail session smoke: " << updates << " updates, GSLoading step "
                           << session.loading().step() << ", percent " << session.loading().percent()
                           << ", switched to GS3DStuff at update " << switchedAt << ", GSLoading draws completed "
@@ -12247,6 +12280,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     actorProbe->digest != expectedActorProbe)
                     throw std::runtime_error("The retail session's actor probe frame drew no actor mesh and skin "
                                              "records or differs from its pinned digest.");
+                // OG-405: the first natural actor frame is update 481's (no actor draw in updates 402 to 480): 5 actor
+                // mesh draws, no skin draw.
+                constexpr uint64_t expectedNaturalActorFrame = 0xefc4d7260c38a8e7ull;
+                if (!naturalActorFrame || naturalActorFrame->first != 481 ||
+                    naturalActorFrame->second.actorMeshDraws != 5 || naturalActorFrame->second.actorSkinDraws ||
+                    naturalActorFrame->second.digest != expectedNaturalActorFrame)
+                    throw std::runtime_error("The retail session's first natural actor frame is not update 481's pinned "
+                                             "frame (5 actor mesh draws).");
                 return;
             }
             if (openingSmokeTest) {
