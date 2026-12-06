@@ -10082,9 +10082,9 @@
     },
     {
       "id": "OG-397",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "drawAll render of actor entries: CColladaMeshSceneNode::render 0x2a2f5d (and skin/particle render 0x2b26c9 / 0x2ab179, drawAll actor-material sorts 0x29f205 / 0x29f149 / 0x29f005) with driver records consumed by Vulkan; plus the skin deformation pipeline gap for the test session's pthug skin node (entry 5). After OG-396. OG-391 review: production composes a deformation pipeline only for CCarFactory scenes (world_session.cpp ~104), never for CGameFactory skins (pthug-mesh-skin stops the test-rig walk at entry 5); also the CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 batch branch (option 0x80 set at load step 1) for the recorded sky/glow/bullet-trace draws needs a consumer.",
-      "notes": "After OG-399: city mesh nodes now also stop at render 0x2a2f5d (node 492, buffer 0); one render owner should serve actor and city mesh nodes."
+      "notes": "After OG-399: city mesh nodes now also stop at render 0x2a2f5d (node 492, buffer 0); one render owner should serve actor and city mesh nodes. Landed BATCH87 (first slice): retailColladaMeshRender is the one CColladaMeshSceneNode::render 0x2a2f5d owner for city, session-actor and switch-off nodes; RetailVideoDriverMeshDraw records via takeMeshDraws(), cleared in ~RetailWorldSessionBoundary. Retail-session stop now: update 37 drawAll mesh/batch/vertex records have no Vulkan consumer on the switch-on path (OG-286/OG-290); only reachable with --retail-session. Remaining as OG-402: skin/particle session render 0x2b26c9/0x2ab179, CGameFactory skin deformation, actor-material sorts 0x29f205/0x29f149/0x29f005, drawVertexPrimitiveList 0x2c90f5 batch branch, ReadOnlyMaterials +0x154."
     },
     {
       "id": "OG-398",
@@ -10108,6 +10108,12 @@
       "id": "OG-401",
       "status": "AVAILABLE",
       "description": "When Widgets::Achievement::UpdateLocalization (0x2ede8c reads +0x14, -1 from its ctor, unguarded) is ported, route it through RetailMenuWidget::localizedString so -1 is a strict stop (OG-394 review). Port the Achievement widget and its callers.",
+      "notes": ""
+    },
+    {
+      "id": "OG-402",
+      "status": "AVAILABLE",
+      "description": "OG-397 remainder: session render of skin and particle nodes (0x2b26c9 / 0x2ab179) through the one 0x2a2f5d owner pattern; CGameFactory skin deformation pipeline (world_session.cpp ~104 composes it only for CCarFactory; pthug-mesh-skin stops the rig walk at entry 5); drawAll actor-material sorts 0x29f205 / 0x29f149 / 0x29f005 (need an SMaterial word image for a CMaterial); CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5 batch branch; ReadOnlyMaterials +0x154 if reachable.",
       "notes": ""
     }
   ],

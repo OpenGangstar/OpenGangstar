@@ -835,13 +835,42 @@ void RetailWorldSessionBoundary::RootChild::cameraOnAnimate(std::uint32_t timeMs
     }
 }
 
+// OG-397: the application's video driver as an actor node's SceneManager driver: CColladaMeshSceneNode::render 0x2a2f5d
+// (retailActorSceneNodeRender over retailColladaMeshRender) records setTransform(ETS_WORLD, +0x24) into the driver's
+// transforms, and its setMaterial / drawMeshBuffer pair as one RetailVideoDriverMeshDraw.
+struct RetailWorldSessionBoundary::ActorMeshDriver final : RetailActorSceneRenderNode::Renderer, RetailActorMeshDriver {
+    RetailWorldSessionBoundary &b;
+    std::optional<RetailSceneMatrix> world;
+    const RetailActorMaterial *material = nullptr;
+    explicit ActorMeshDriver(RetailWorldSessionBoundary &boundary) : b(boundary) {}
+    void render(RetailActorSceneNode &node, void *data) override { retailActorSceneNodeRender(node, data, *this); }
+    void setTransform(const RetailSceneMatrix &matrix) override {
+        b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::world, matrix); // 0x2a3004
+        world = matrix;
+    }
+    void setMaterial(const RetailActorMaterial &value) override { material = &value; } // 0x2a3034
+    void drawMeshBuffer(RetailActorSceneNode &node, std::size_t buffer) override {      // 0x2a3040
+        if (!world || !material)
+            throw std::logic_error("CColladaMeshSceneNode::render 0x2a3040 drawMeshBuffer before its setTransform / "
+                                   "setMaterial.");
+        RetailVideoDriverMeshDraw draw;
+        draw.source = RetailVideoDriverMeshDraw::Source::actorMesh;
+        draw.actor = &node;
+        draw.mesh = &node.mesh()->geometry();
+        draw.buffer = buffer;
+        draw.world = *world;
+        draw.actorMaterial = material;
+        b.o.driver.meshDraws.push_back(std::move(draw));
+    }
+};
+
 // ---------------------------------------------------------------- the boundary
 RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &owners)
     : o(owners), scene(owners.materialRenderers), bulletHost(std::make_unique<BulletHost>(*this)),
       bulletNode(std::make_unique<BulletSceneNode>(*this)), camera(std::make_unique<ActiveCamera>(*this)),
       drawAllHost(std::make_unique<SceneDrawAllHost>(*this)), cameraRender(std::make_unique<CameraRenderNode>(*this)),
       gridRender(std::make_unique<BatchGridSceneNode>(*this)), skyRender(std::make_unique<SkyBoxRenderNode>(*this)),
-      glowRender(std::make_unique<SunGlowRenderNode>(*this)) {
+      glowRender(std::make_unique<SunGlowRenderNode>(*this)), actorDriver(std::make_unique<ActorMeshDriver>(*this)) {
     // OG-381: the scene manager's video driver (getVideoDriver vt+0x1c) is the application's; the owners lend its
     // material renderers (getMaterialRenderer vt+0x154) to the manager's pass-3 registrations.
     // OG-400: +0x22c (the active camera) is NULL until load step 5's first CameraManager::getInstance 0x2dfee6
@@ -856,6 +885,9 @@ RetailWorldSessionBoundary::~RetailWorldSessionBoundary() {
     // OG-382: the camera's projection owner (addCameraNode) leaves with the session.
     if (cameraNode)
         o.camera.node.recalculateProjectionMatrix = nullptr;
+    // OG-397 review: the mesh draw records borrow this session's nodes, meshes and materials, and the driver they sit
+    // on is the application's (it outlives the session): untaken records leave with the session, not dangling.
+    o.driver.meshDraws.clear();
 }
 
 RetailWorldSessionBoundary::RootChild &RetailWorldSessionBoundary::addRootChild(RetailSessionRootChild kind,
@@ -1104,6 +1136,12 @@ std::vector<RetailVideoDriverVertexDraw> RetailWorldSessionBoundary::takeVertexD
     return out;
 }
 
+std::vector<RetailVideoDriverMeshDraw> RetailWorldSessionBoundary::takeMeshDraws() {
+    std::vector<RetailVideoDriverMeshDraw> out;
+    out.swap(o.driver.meshDraws);
+    return out;
+}
+
 void RetailWorldSessionBoundary::sunGlowOnRegisterSceneNode(std::uint32_t identity, std::size_t i) {
     // irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 (the renderable entry is s_sunGlow + 4, so its
     // vt+0x10 is the thunk 0x2521dc, which calls 0x2521f1 on the node).
@@ -1220,7 +1258,7 @@ struct RetailWorldSessionBoundary::ActorRegistrationHost final : RetailActorRegi
 RetailSceneRenderNode &RetailWorldSessionBoundary::actorRender(RetailActorSceneNode &node) {
     auto &found = actorRenders[&node];
     if (!found)
-        found = std::make_unique<RetailActorSceneRenderNode>(node);
+        found = std::make_unique<RetailActorSceneRenderNode>(node, actorDriver.get());
     return *found;
 }
 
@@ -1270,8 +1308,8 @@ void RetailWorldSessionBoundary::actorOnRegisterSceneNode(RetailActorSceneNode &
 //     position count, as the compile's solid sort reads it (retailBatchCityStream);
 //   vt+0x1c render: CColladaMeshSceneNode::render 0x2a2f5d. Its database-path filter (0x2a2f6e..0x2a2fda: strstr against
 //     the strings getType 0x2a27b1 answers 'emty' for) returns before any driver call; any other node's draw
-//     (getVideoDriver, setTransform(WORLD, +0x24), setMaterial(CMaterial::get(+0x160[data - 1])), drawMeshBuffer) has
-//     no native driver record: it throws.
+//     (getVideoDriver, setTransform(WORLD, +0x24), setMaterial(CMaterial::get(+0x160[data - 1])), drawMeshBuffer) is
+//     recorded on the application driver (OG-397: retailColladaMeshRender, RetailVideoDriverMeshDraw).
 struct RetailWorldSessionBoundary::CityMeshRenderNode final : RetailSceneRenderNode {
     RetailWorldSessionBoundary &b;
     CityMeshNode &mesh;
@@ -1303,14 +1341,55 @@ struct RetailWorldSessionBoundary::CityMeshRenderNode final : RetailSceneRenderN
     float cameraOffset() override { return 0.f; }
     std::int32_t renderingLayer() override { return 0; }
     std::int32_t renderVertexCount(void *) override { return static_cast<std::int32_t>(mesh.mesh->positions.size()); }
+    // OG-397: CColladaMeshSceneNode::render 0x2a2f5d through retailColladaMeshRender (the one owner, shared with the
+    // actor mesh nodes) into the application driver: setTransform(ETS_WORLD, +0x24) into its transforms, then one
+    // RetailVideoDriverMeshDraw (the CMaterial's SMaterial image, the mesh buffer).
+    struct Render final : RetailColladaMeshRender {
+        CityMeshRenderNode &n;
+        std::optional<RetailSceneMatrix> world;
+        const RetailBatchMaterial *material = nullptr;
+        explicit Render(CityMeshRenderNode &node) : n(node) {}
+        bool hasMesh() override { return n.mesh.mesh != nullptr; }
+        // getType 0x2a27b1's 'emty' answer is the same five strstr matches on the same path (K23's node type).
+        bool databasePathFiltered() override {
+            if (!n.b.cityVisibility)
+                throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f6e on " + n.where() +
+                                       " without the session's K23 visibility host (its mesh database path).");
+            return n.b.cityVisibility->type(n.mesh.node) == retailVisibilityEmptyType;
+        }
+        bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
+        void setWorldTransform() override {
+            world = n.absolute("CColladaMeshSceneNode::render 0x2a3004 (setTransform(ETS_WORLD, +0x24))");
+            n.b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::world, *world);
+        }
+        bool hasMeshBuffer(std::size_t buffer) override {
+            if (buffer >= n.mesh.mesh->buffers.size())
+                throw std::logic_error("CColladaMesh::getMeshBuffer 0x2a0e81 (CColladaMeshSceneNode::render 0x2a3014) "
+                                       "on " + n.where() + ": mesh buffer " + std::to_string(buffer) +
+                                       " is past its array (unchecked in the original).");
+            return true; // a CColladaMesh's buffer array holds no NULL
+        }
+        bool readOnlyMaterials() override { return false; } // +0x154: the ctor's 0 (0x2a2c30); nothing sets it
+        void setMaterial(std::size_t buffer, bool bufferMaterial) override {
+            if (bufferMaterial)
+                throw std::logic_error("CColladaMeshBuffer::getMaterial (CColladaMeshSceneNode::render 0x2a302a) on " +
+                                       n.where() + ": ReadOnlyMaterials is not modelled.");
+            material = &n.mesh.materials.at(buffer); // 0x2a3054 CMaterial::get(+0x160[buffer])
+        }
+        void drawMeshBuffer(std::size_t buffer) override {
+            RetailVideoDriverMeshDraw draw;
+            draw.source = RetailVideoDriverMeshDraw::Source::cityMesh;
+            draw.node = n.mesh.node;
+            draw.mesh = n.mesh.mesh;
+            draw.buffer = buffer;
+            draw.world = *world;
+            draw.material = material;
+            n.b.o.driver.meshDraws.push_back(std::move(draw));
+        }
+    };
     void render(void *data) override {
-        if (b.cityVisibility && b.cityVisibility->type(mesh.node) == retailVisibilityEmptyType)
-            return; // 0x2a2f8a: the database-path filter matched
-        throw std::logic_error("irr::scene::CColladaMeshSceneNode::render 0x2a2f5d (CCustomSceneManager::drawAll "
-                               "0x2d87a9, render vt+0x1c) on " + where() + " (mesh buffer " +
-                               std::to_string(reinterpret_cast<std::uintptr_t>(data) - 1) +
-                               "): its setTransform(WORLD) / setMaterial / drawMeshBuffer have no native video "
-                               "driver record on the session's scene manager.");
+        Render render(*this);
+        retailColladaMeshRender(render, data);
     }
 };
 

@@ -74,22 +74,27 @@ struct Builder {
     // Null: the caller gave no active-camera information (particle draws throw).
     const std::optional<RetailSceneMatrix>* cameraView = nullptr;
 
-    // The node material's renderer and its city surface fields (registry selection by type id).
-    CitySurface surface(const RetailActorSceneNode& node, const CityMesh& geometry, size_t buffer,
+    // CMaterial::get(+0x160[buffer]): the node's material for a mesh buffer.
+    static const RetailActorMaterial& nodeMaterial(const RetailActorSceneNode& node, size_t buffer)
+    {
+        if (buffer >= node.materialCount())
+            throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
+        return *node.materialOwner(buffer);
+    }
+    // The material's renderer and its city surface fields (registry selection by type id).
+    CitySurface surface(const RetailActorSceneNode& node, const CityMesh& geometry, const RetailActorMaterial& owner,
                         uint32_t firstIndex, uint32_t indexCount, bool normalsPresent)
     {
-        return surface(node, &geometry, buffer, firstIndex, indexCount, normalsPresent, !geometry.colors.empty());
+        return surface(node, &geometry, owner, firstIndex, indexCount, normalsPresent, !geometry.colors.empty());
     }
     // geometry is null for a particle node (CPSQuadMeshBuffer: positions, normals, one UV set and
     // a vertex color stream, which getRenderData always writes).
-    CitySurface surface(const RetailActorSceneNode& node, const CityMesh* mesh, size_t buffer, uint32_t firstIndex,
-                        uint32_t indexCount, bool normalsPresent, bool primaryStream)
+    CitySurface surface(const RetailActorSceneNode& node, const CityMesh* mesh, const RetailActorMaterial& owner,
+                        uint32_t firstIndex, uint32_t indexCount, bool normalsPresent, bool primaryStream)
     {
         static const CityMesh noGeometry{};
         const auto& geometry = mesh ? *mesh : noGeometry;
-        if (buffer >= node.materialCount())
-            throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
-        const auto& material = node.materialOwner(buffer)->current();
+        const auto& material = owner.current();
         const auto type = static_cast<uint32_t>(material.mode);
         if (retailSelectVulkanMaterial(registry, type) != RetailVulkanMaterialPath::cityMaterial)
             throw std::runtime_error("Actor material type " + std::to_string(type) +
@@ -129,8 +134,9 @@ struct Builder {
         return result;
     }
 
-    void emit(const RetailActorSceneNode& node, const CityMesh& geometry, size_t buffer, uint32_t base,
-              size_t firstVertex, size_t endVertex, bool normalsPresent, bool worldIdentity, uint32_t flags)
+    void emit(const RetailActorSceneNode& node, const CityMesh& geometry, size_t buffer,
+              const RetailActorMaterial& material, uint32_t base, size_t firstVertex, size_t endVertex,
+              bool normalsPresent, bool worldIdentity, uint32_t flags)
     {
         const auto& indices = geometry.buffers.at(buffer).indices;
         const auto firstIndex = static_cast<uint32_t>(list.indices.size());
@@ -138,15 +144,17 @@ struct Builder {
         // SKINNING.md "Zero-weight vertices"), the same one city_view's appendScene applies.
         const auto count = cityAppendDrawnTriangles(list.indices, indices, base, firstVertex, endVertex,
             [&](size_t index) -> const Vec3& { return list.vertices.at(base + (index - firstVertex)).position; });
-        auto drawn = surface(node, geometry, buffer, firstIndex, count, normalsPresent);
+        auto drawn = surface(node, geometry, material, firstIndex, count, normalsPresent);
         if (reflectionMode(drawn.materialMode) && !normalsPresent)
             throw std::runtime_error("Actor reflection material without a current normal stream is unresolved.");
         list.surfaces.push_back(std::move(drawn));
         list.registrations.push_back({&node, buffer, worldIdentity, registerFlags, flags, base, firstVertex, endVertex, transparentList});
     }
 
-    // CColladaMeshSceneNode::render: WORLD = node absolute over the resource's current streams.
-    void ordinary(const RetailActorSceneNode& node, const RetailActorSceneMesh& mesh, size_t buffer)
+    // OG-397: CColladaMeshSceneNode::render 0x2a2f5d's drawMeshBuffer (retailColladaMeshRender through SwitchOffDraw's
+    // RetailActorMeshDriver): the resource's current streams under the setTransform(WORLD) and setMaterial before it.
+    void ordinary(const RetailActorSceneNode& node, const RetailActorSceneMesh& mesh, size_t buffer,
+                  const RetailSceneMatrix& world, const RetailActorMaterial& material)
     {
         const auto& geometry = mesh.geometry();
         const auto& loaded = mesh.loadedSourceStreams();
@@ -154,7 +162,6 @@ struct Builder {
         const auto& normals = loaded ? loaded->normals : geometry.normals;
         if (positions.size() != geometry.positions.size() || (!normals.empty() && normals.size() != positions.size()))
             throw std::runtime_error("Actor ordinary mesh current streams do not match its geometry.");
-        const auto& world = node.absolute();
         const auto basis = normalBasis(world);
         const auto base = static_cast<uint32_t>(list.vertices.size());
         for (size_t i = 0; i < positions.size(); ++i) {
@@ -167,7 +174,7 @@ struct Builder {
             }
             list.vertices.push_back(v);
         }
-        emit(node, geometry, buffer, base, 0, positions.size(), !normals.empty(), false, 0);
+        emit(node, geometry, buffer, material, base, 0, positions.size(), !normals.empty(), false, 0);
     }
 
     // irr::collada::CSkinnedMeshSceneNode::render: the software-skinned current stream, WORLD = I.
@@ -202,7 +209,7 @@ struct Builder {
                 }
                 list.vertices.push_back(v);
             }
-            emit(node, geometry, buffer, base, first, end, normals, true, flags);
+            emit(node, geometry, buffer, nodeMaterial(node, buffer), base, first, end, normals, true, flags);
             if (flags & 4) process.release(buffer);
         }
     }
@@ -230,7 +237,8 @@ struct Builder {
         }
         const auto firstIndex = static_cast<uint32_t>(list.indices.size());
         for (const auto index : quadIndices) list.indices.push_back(base + index);
-        auto drawn = surface(node, nullptr, 0, firstIndex, static_cast<uint32_t>(quadIndices.size()), true, true);
+        auto drawn = surface(node, nullptr, nodeMaterial(node, 0), firstIndex,
+                             static_cast<uint32_t>(quadIndices.size()), true, true);
         if (reflectionMode(drawn.materialMode))
             throw std::runtime_error("Actor particle reflection material is not ported.");
         list.surfaces.push_back(std::move(drawn));
@@ -244,7 +252,7 @@ struct Builder {
 // OG-390: the switch-off draw list's scene manager side. Registration goes through the one
 // retailActorOnRegisterSceneNode onto `manager` (a RetailSceneManager over the registry with no active camera); the
 // render phase is drawAll's list order over that manager's lists, each entry's render(data) building the draw list.
-struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRenderNode::Renderer {
+struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRenderNode::Renderer, RetailActorMeshDriver {
     Builder& builder;
     RetailSceneManager manager;
     std::vector<std::unique_ptr<RetailActorSceneRenderNode>> renderNodes;
@@ -327,16 +335,26 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
     {
         const auto value = reinterpret_cast<std::size_t>(data);
         builder.registerFlags = prepared.at({&node, value});
-        // OG-399: CColladaMeshSceneNode::render 0x2a2f6e..0x2a2fda: strstr of the mesh's database path against the five
-        // strings getType 0x2a27b1 answers 'emty' for (retailSceneMeshRuntimeType); a match returns before
-        // getVideoDriver, so a database-path-filtered mesh node registers (0x2a2a09) but draws nothing.
-        if (node.type() == retailSceneEmptyType) return;
         if (node.type() == retailActorParticleType)
             builder.particle(node);
         else if (node.type() == retailSceneSkinnedMeshType)
             builder.skinned(node, *node.mesh(), value - 1);
-        else
-            builder.ordinary(node, *node.mesh(), value - 1);
+        else // OG-397: 'daem', and 'emty' over a mesh (its database-path filter returns): the one 0x2a2f5d
+            retailActorSceneNodeRender(node, data, *this);
+    }
+
+    // OG-397: render 0x2a2f5d's driver calls into the draw list: the last setTransform(WORLD) and setMaterial are the
+    // drawMeshBuffer's world matrix and material.
+    std::optional<RetailSceneMatrix> world;
+    const RetailActorMaterial* material = nullptr;
+    void setTransform(const RetailSceneMatrix& matrix) override { world = matrix; }
+    void setMaterial(const RetailActorMaterial& value) override { material = &value; }
+    void drawMeshBuffer(RetailActorSceneNode& node, std::size_t buffer) override
+    {
+        if (!world || !material)
+            throw std::logic_error("CColladaMeshSceneNode::render 0x2a3040 drawMeshBuffer before its setTransform / "
+                                   "setMaterial.");
+        builder.ordinary(node, *node.mesh(), buffer, *world, *material);
     }
 };
 
@@ -504,21 +522,77 @@ std::int32_t RetailActorSceneRenderNode::renderingLayer() { return actor->render
 
 void RetailActorSceneRenderNode::render(void* data)
 {
-    if (drawer) {
-        drawer->render(*actor, data);
-        return;
+    if (!drawer)
+        throw std::logic_error("render vt+0x1c (CCustomSceneManager::drawAll 0x2d87a9) on actor node '" + actor->uid() +
+                               "': no video driver is bound to its scene manager node.");
+    drawer->render(*actor, data);
+}
+
+// CColladaMeshSceneNode::render 0x2a2f5d (header).
+void retailColladaMeshRender(RetailColladaMeshRender& node, void* data)
+{
+    // 0x2a2f64..0x2a2f6e: +0x14c's +8 is read before any test (the NULL test at 0x2a2ff2 is never reached with NULL).
+    if (!node.hasMesh())
+        throw std::logic_error("CColladaMeshSceneNode::render 0x2a2f6e on a node without a mesh (+0x14c NULL): the "
+                               "original reads the mesh's database (+8) through NULL.");
+    if (node.databasePathFiltered()) return; // 0x2a2f88 / 0x2a2fa2..0x2a2fda: a strstr match returns
+    if (!node.hasVideoDriver()) return;      // 0x2a2fe6 SceneManager vt+0x1c; 0x2a2ff8 NULL returns
+    node.setWorldTransform();                // 0x2a2ffa..0x2a3004 setTransform(ETS_WORLD 1, this + 0x24)
+    // 0x2a300a: data - 1 (an unsigned subtraction: data 0 indexes the array at -1, which no registration passes).
+    const auto buffer = reinterpret_cast<std::uintptr_t>(data) - 1;
+    if (!node.hasMeshBuffer(buffer)) return; // 0x2a3014 mesh vt+4 getMeshBuffer; 0x2a301a NULL returns
+    const bool readOnly = node.readOnlyMaterials(); // 0x2a3020 ldrb +0x154
+    node.setMaterial(buffer, readOnly);             // 0x2a302a / 0x2a3054, then 0x2a3034 vt+0x44
+    node.drawMeshBuffer(buffer);                    // 0x2a3040 vt+0xe4
+}
+
+namespace {
+
+// OG-397: an actor 'daem' / 'emty' node as retailColladaMeshRender reads it (RetailActorSceneNode's runtime type is
+// getType 0x2a27b1's database-path answer, so 'emty' over a mesh is the filter's match), over `driver`.
+struct ActorMeshRender final : RetailColladaMeshRender {
+    RetailActorSceneNode& node;
+    RetailActorMeshDriver& driver;
+    ActorMeshRender(RetailActorSceneNode& n, RetailActorMeshDriver& d) : node(n), driver(d) {}
+    bool hasMesh() override { return node.mesh() != nullptr; }
+    bool databasePathFiltered() override { return node.type() == retailSceneEmptyType; }
+    bool hasVideoDriver() override { return true; } // the session's application driver, or the city render's
+    void setWorldTransform() override { driver.setTransform(node.absolute()); }
+    bool hasMeshBuffer(std::size_t buffer) override
+    {
+        if (buffer >= node.mesh()->geometry().buffers.size())
+            throw std::logic_error("CColladaMesh::getMeshBuffer 0x2a0e81 (CColladaMeshSceneNode::render 0x2a3014) on "
+                                   "actor node '" + node.uid() + "': mesh buffer " + std::to_string(buffer) +
+                                   " is past its array (unchecked in the original).");
+        return true; // a CColladaMesh's buffer array holds no NULL
     }
-    const auto type = actor->type();
-    // OG-399: CColladaMeshSceneNode::render 0x2a2f6e..0x2a2fda returns on a database-path-filtered ('emty') mesh node
-    // before any driver call (SwitchOffDraw::render above): nothing to record.
-    if (type == retailSceneEmptyType && actor->mesh()) return;
-    const char* function = type == retailActorParticleType ? "collada::CParticleSystemSceneNode::render 0x2ab179"
-        : type == retailSceneSkinnedMeshType               ? "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9"
-                                                           : "CColladaMeshSceneNode::render 0x2a2f5d";
-    throw std::logic_error(std::string(function) + " (CCustomSceneManager::drawAll 0x2d87a9, render vt+0x1c) on actor "
-                           "node '" + actor->uid() + "': the session's video driver has no actor draw records "
-                           "(setTransform / setMaterial / drawMeshBuffer); actor nodes are drawn only by the switch-off "
-                           "retailActorSceneDrawList.");
+    bool readOnlyMaterials() override { return false; } // +0x154: the ctor's 0 (0x2a2c30); nothing sets it
+    void setMaterial(std::size_t buffer, bool bufferMaterial) override
+    {
+        if (bufferMaterial)
+            throw std::logic_error("CColladaMeshBuffer::getMaterial (CColladaMeshSceneNode::render 0x2a302a) on actor "
+                                   "node '" + node.uid() + "': ReadOnlyMaterials is not modelled.");
+        driver.setMaterial(Builder::nodeMaterial(node, buffer)); // 0x2a3054 CMaterial::get(+0x160[buffer])
+    }
+    void drawMeshBuffer(std::size_t buffer) override { driver.drawMeshBuffer(node, buffer); }
+};
+
+} // namespace
+
+void retailActorSceneNodeRender(RetailActorSceneNode& node, void* data, RetailActorMeshDriver& driver)
+{
+    const auto type = node.type();
+    if (type == retailActorParticleType || type == retailSceneSkinnedMeshType)
+        throw std::logic_error(std::string(type == retailActorParticleType
+                                               ? "collada::CParticleSystemSceneNode::render 0x2ab179"
+                                               : "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9") +
+                               " (CCustomSceneManager::drawAll 0x2d87a9, render vt+0x1c) on actor node '" + node.uid() +
+                               "': the session's video driver has no skin / particle draw records (the switch-off "
+                               "retailActorSceneDrawList draws them).");
+    if (type != retailSceneMeshType && !(type == retailSceneEmptyType && node.mesh()))
+        throw std::logic_error("render vt+0x1c on actor node '" + node.uid() + "': its class registers no drawAll entry.");
+    ActorMeshRender render{node, driver};
+    retailColladaMeshRender(render, data);
 }
 
 std::int32_t RetailActorSceneRenderNode::renderVertexCount(void*)

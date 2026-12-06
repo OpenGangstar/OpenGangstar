@@ -66,7 +66,9 @@ Vehicle exteriors cull back faces (`citySurfaceCullBackfaces`).
   `getMaterialRenderer(type)->isTransparent()`, and registration refreshes it first while the
   dirty byte +0x155 is set. The step-0 preparation is what evaluates the CarFactory eager morph
   (the `CCarMorphingMesh` gate).
-* **Render, ordinary node.** `CColladaMeshSceneNode::render` 0x2a2f5d:
+* **Render, ordinary node.** `CColladaMeshSceneNode::render` 0x2a2f5d (OG-397: `retailColladaMeshRender`, the one
+  owner for actor and city mesh nodes; the switch-off list draws through it as a `RetailActorMeshDriver`,
+  SCENE_MANAGER.md "OG-397"):
   1. Applies a database-path `strstr` filter (`emty`).
   2. Calls `setTransform(WORLD, AbsoluteTransformation)`.
   3. Calls `getMeshBuffer(data-1)`.

@@ -456,6 +456,31 @@ struct RecordingHost final : RetailActorRegistrationHost {
     }
 };
 
+// OG-397: an actor mesh node's video driver as the oracle's recording stubs (setTransform, setMaterial with the
+// CMaterial index, drawMeshBuffer with the buffer).
+struct RecordingMeshDriver final : RetailActorMeshDriver, RetailActorSceneRenderNode::Renderer {
+    std::vector<std::string> log;
+    std::optional<RetailSceneMatrix> world;
+    const RetailActorMaterial* material = nullptr;
+    const RetailActorSceneNode* node = nullptr;
+    void render(RetailActorSceneNode& n, void* data) override { retailActorSceneNodeRender(n, data, *this); }
+    void setTransform(const RetailSceneMatrix& matrix) override {
+        log.push_back("setTransform");
+        world = matrix;
+    }
+    void setMaterial(const RetailActorMaterial& value) override {
+        material = &value;
+        log.push_back("setMaterial");
+    }
+    void drawMeshBuffer(RetailActorSceneNode& n, std::size_t buffer) override {
+        std::size_t index = 0;
+        while (index < n.materialCount() && n.materialOwner(index).get() != material) ++index;
+        if (!log.empty() && log.back() == "setMaterial") log.back() += " m" + std::to_string(index);
+        log.push_back("drawMeshBuffer " + std::to_string(buffer));
+        node = &n;
+    }
+};
+
 void actorRegistrationOracle() {
     const auto registry = builtIns();
     // One geometry mesh node over three buffers with materials solid / additive (transparent) / solid: the +0x174
@@ -687,9 +712,189 @@ void cityMeshRegistrationOracle() {
     for (const auto& r : retailActorSceneDrawList(*filtered, filteredPipeline.get(), registry).registrations)
         drawn += r.node == light;
     require(drawn == 0, "OG-399: collectAllNodes skips the 'emty' mesh node, so the switch-off list draws nothing for it");
-    RetailActorSceneRenderNode session(*light);
-    session.render(reinterpret_cast<void*>(std::size_t{1})); // returns: no driver call, nothing to record
+    // OG-397: its render 0x2a2f5d (retailActorSceneNodeRender) returns at the filter: no driver call.
+    RecordingMeshDriver driver;
+    RetailActorSceneRenderNode session(*light, &driver);
+    session.render(reinterpret_cast<void*>(std::size_t{1}));
+    require(driver.log.empty(), "OG-399 / OG-397: an 'emty' actor mesh node's render makes no driver call");
     std::cout << "OG-399 city mesh registration matches the original rows\n";
+}
+
+// ---- OG-397: retailColladaMeshRender (the one CColladaMeshSceneNode::render 0x2a2f5d) against the original rows of
+// og397_collada_mesh_render.py (the real 0x2a2f5d under unicorn, recording its strstr / driver / mesh calls). The fake
+// node answers what the original reads; each interface call is logged under the original call it stands for.
+struct OracleMeshNode final : RetailColladaMeshRender {
+    std::string path = "./data/city/santa_monica_block_12.bdae";
+    bool driver = true, readOnly = false, mesh = true;
+    std::set<std::size_t> nullBuffers;
+    std::vector<std::string> log;
+    bool hasMesh() override { return mesh; }
+    bool databasePathFiltered() override {
+        for (const char* s : {"car_light", "light_park", "light_street", "stage_light", "sign"}) {
+            log.push_back(std::string("strstr ") + s);
+            if (path.find(s) != std::string::npos) return true;
+        }
+        return false;
+    }
+    bool hasVideoDriver() override {
+        log.push_back("getVideoDriver");
+        return driver;
+    }
+    void setWorldTransform() override { log.push_back("setTransform 1 node+0x24"); }
+    bool hasMeshBuffer(std::size_t buffer) override {
+        log.push_back("getMeshBuffer " + std::to_string(buffer));
+        return !nullBuffers.count(buffer);
+    }
+    bool readOnlyMaterials() override { return readOnly; }
+    void setMaterial(std::size_t buffer, bool bufferMaterial) override {
+        const auto i = std::to_string(buffer);
+        log.push_back(bufferMaterial ? "getMaterial " + i : "CMaterial::get " + i);
+        log.push_back((bufferMaterial ? "setMaterial buffer " : "setMaterial node ") + i);
+    }
+    void drawMeshBuffer(std::size_t buffer) override { log.push_back("drawMeshBuffer " + std::to_string(buffer)); }
+};
+
+void colladaMeshRenderOracle() {
+    using Log = std::vector<std::string>;
+    const Log misses{"strstr car_light", "strstr light_park", "strstr light_street", "strstr stage_light", "strstr sign"};
+    const auto with = [&](Log tail) {
+        Log out = misses;
+        out.insert(out.end(), tail.begin(), tail.end());
+        return out;
+    };
+    const auto data = [](std::size_t value) { return reinterpret_cast<void*>(value); };
+    // Rows 1 / 2: a plain mesh, data 1 and 3.
+    OracleMeshNode one;
+    retailColladaMeshRender(one, data(1));
+    require(one.log == with({"getVideoDriver", "setTransform 1 node+0x24", "getMeshBuffer 0", "CMaterial::get 0",
+                             "setMaterial node 0", "drawMeshBuffer 0"}),
+            "OG-397 oracle row 1: setTransform(WORLD, +0x24), CMaterial::get(+0x160[0]), setMaterial, drawMeshBuffer");
+    OracleMeshNode two;
+    retailColladaMeshRender(two, data(3));
+    require(two.log == with({"getVideoDriver", "setTransform 1 node+0x24", "getMeshBuffer 2", "CMaterial::get 2",
+                             "setMaterial node 2", "drawMeshBuffer 2"}),
+            "OG-397 oracle row 2: data 3 draws mesh buffer 2 with +0x160[2]");
+    // Rows 3..7: each filter string stops the strstr chain and returns before getVideoDriver.
+    std::size_t k = 0;
+    for (const char* s : {"car_light", "light_park", "light_street", "stage_light", "sign"}) {
+        OracleMeshNode filtered;
+        filtered.path = std::string("./data/props/") + s + "_01.bdae";
+        retailColladaMeshRender(filtered, data(1));
+        require(filtered.log == Log(misses.begin(), misses.begin() + static_cast<std::ptrdiff_t>(++k)),
+                std::string("OG-397 oracle: the database-path filter returns on ") + s);
+    }
+    // Row 8: no video driver.
+    OracleMeshNode noDriver;
+    noDriver.driver = false;
+    retailColladaMeshRender(noDriver, data(1));
+    require(noDriver.log == with({"getVideoDriver"}), "OG-397 oracle row 8: a NULL driver returns before setTransform");
+    // Row 9: getMeshBuffer NULL after setTransform.
+    OracleMeshNode nullBuffer;
+    nullBuffer.nullBuffers = {1};
+    retailColladaMeshRender(nullBuffer, data(2));
+    require(nullBuffer.log == with({"getVideoDriver", "setTransform 1 node+0x24", "getMeshBuffer 1"}),
+            "OG-397 oracle row 9: a NULL mesh buffer returns after setTransform");
+    // Row 10: ReadOnlyMaterials: the buffer's getMaterial.
+    OracleMeshNode readOnly;
+    readOnly.readOnly = true;
+    retailColladaMeshRender(readOnly, data(2));
+    require(readOnly.log == with({"getVideoDriver", "setTransform 1 node+0x24", "getMeshBuffer 1", "getMaterial 1",
+                                  "setMaterial buffer 1", "drawMeshBuffer 1"}),
+            "OG-397 oracle row 10: ReadOnlyMaterials draws with the buffer's material");
+    // Row 11 (the original faults: strstr(NULL) on a NULL mesh database) and a NULL mesh (+0x14c read through NULL)
+    // are undefined in the original; the port stops on a mesh-less node.
+    OracleMeshNode meshless;
+    meshless.mesh = false;
+    rejects([&] { retailColladaMeshRender(meshless, data(1)); }, "render 0x2a2f6e on a node without a mesh");
+    require(meshless.log.empty(), "OG-397: a mesh-less render makes no call");
+
+    // The actor adapter (retailActorSceneNodeRender): an ordinary 'daem' node of a fixture scene draws mesh buffer 0
+    // under its +0x24 with its CMaterial 0; a skin / particle node and an out-of-range buffer stop.
+    const auto registry = builtIns();
+    auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(fixture(CityMaterialMode::solid)));
+    RetailActorSceneNode* ordinary = nullptr;
+    for (const auto& live : scene->nodes())
+        if (live->type() == retailSceneMeshType && live->mesh()) ordinary = live.get();
+    require(ordinary != nullptr, "OG-397: the fixture has an ordinary mesh node");
+    scene->root().setPosition({100, 200, 300});
+    scene->root().updateAbsolutePosition(true);
+    require(ordinary->absolute() != retailSceneIdentity, "OG-397: the ordinary node's +0x24 is not the identity");
+    RecordingMeshDriver driver;
+    retailActorSceneNodeRender(*ordinary, data(1), driver);
+    require(driver.log == Log{"setTransform", "setMaterial m0", "drawMeshBuffer 0"} &&
+                driver.world == ordinary->absolute() && driver.material == ordinary->materialOwner(0).get(),
+            "OG-397: an actor mesh node's render 0x2a2f5d sets WORLD = +0x24 and CMaterial::get(+0x160[0])");
+    const auto buffers = ordinary->mesh()->geometry().buffers.size();
+    // OG-397 review: the stop is the getMeshBuffer bound itself (buffer == the array's size), not a later lookup.
+    const auto stopText = [](auto action) {
+        try { action(); } catch (const std::logic_error& error) { return std::string(error.what()); }
+        return std::string();
+    };
+    require(stopText([&] { retailActorSceneNodeRender(*ordinary, data(buffers + 1), driver); })
+                    .find("CColladaMesh::getMeshBuffer 0x2a0e81") != std::string::npos,
+            "OG-397: getMeshBuffer past the mesh buffer array stops at 0x2a0e81");
+    // OG-397 review: a skin node's session render names 0x2b26c9; a render node with no driver stops.
+    for (const auto& live : scene->nodes())
+        if (live->type() == retailSceneSkinnedMeshType)
+            require(stopText([&] { retailActorSceneNodeRender(*live, data(1), driver); })
+                            .find("CSkinnedMeshSceneNode::render 0x2b26c9") != std::string::npos,
+                    "OG-397: a skin node's session render stops naming 0x2b26c9");
+    {
+        RetailActorSceneRenderNode unbound(*ordinary);
+        rejects([&] { unbound.render(data(1)); }, "an actor render node with no video driver");
+    }
+    // OG-397 review: a three-buffer node (solid / additive / solid): data 3 draws buffer 2 with CMaterial::get(+0x160[2]),
+    // and the switch-off list's buffer 1 surface is its additive CMaterial 1 (setMaterial's, not material 0).
+    {
+        auto source = std::make_shared<RetailActorSceneSource>();
+        auto& model = source->model;
+        model.path = "render.bdae";
+        for (const auto mode : {CityMaterialMode::solid, CityMaterialMode::additive, CityMaterialMode::solid}) {
+            CityMaterial material; material.mode = mode; material.texture = "t.tga";
+            model.materialCatalog.push_back({"material" + std::to_string(model.materialCatalog.size()), material});
+        }
+        CityMesh mesh; mesh.name = "mesh"; mesh.floatNormals = true;
+        for (unsigned i = 0; i < 4; ++i) { mesh.positions.push_back({float(i), 0, 0}); mesh.texCoords.push_back({0, 0}); }
+        for (int b = 0; b < 3; ++b) mesh.buffers.push_back({"", {0, 1, 2}});
+        mesh.rawBoundsCm = RetailSkinBoundingBox{{{0, 0, 0}, {3, 0, 0}}};
+        model.meshes.push_back(std::move(mesh));
+        model.nodes = {node("mesh-node")};
+        model.nodes[0].geometry.push_back({{}, "mesh", {{{}, "material0", 0}, {{}, "material1", 1}, {{}, "material2", 2}}});
+        model.nodes[0].instances.push_back({3, 0, {}, "mesh", false});
+        model.visualScenes.push_back({"visual", "visual", 0, model.nodes.size()});
+        auto multi = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+        auto* meshNode = multi->root().findUid("mesh");
+        require(meshNode && meshNode->type() == retailSceneMeshType && meshNode->materialCount() == 3,
+                "OG-397: the three-buffer fixture node");
+        RecordingMeshDriver three;
+        retailActorSceneNodeRender(*meshNode, data(3), three);
+        require(three.log == Log{"setTransform", "setMaterial m2", "drawMeshBuffer 2"} &&
+                    three.material == meshNode->materialOwner(2).get(),
+                "OG-397: data 3 draws mesh buffer 2 with CMaterial::get(+0x160[2])");
+        const auto multiPipeline = RetailActorDeformationPipeline::create(multi);
+        const auto multiList = retailActorSceneDrawList(*multi, multiPipeline.get(), registry);
+        bool additive = false;
+        for (std::size_t i = 0; i < multiList.registrations.size(); ++i)
+            if (multiList.registrations[i].node == meshNode && multiList.registrations[i].buffer == 1)
+                additive = multiList.surfaces.at(i).materialMode == CityMaterialMode::additive;
+        require(additive, "OG-397: the switch-off list draws buffer 1 with its setMaterial (CMaterial 1, additive)");
+    }
+    // The switch-off list draws the same node through the same function: its registration's surface uses that
+    // CMaterial, its vertices are the node's +0x24 over the mesh positions.
+    const auto pipeline = RetailActorDeformationPipeline::create(scene);
+    const auto list = retailActorSceneDrawList(*scene, pipeline.get(), registry);
+    bool listed = false;
+    for (std::size_t i = 0; i < list.registrations.size(); ++i)
+        if (list.registrations[i].node == ordinary && list.registrations[i].buffer == 0) {
+            const auto& r = list.registrations[i];
+            const auto& p = ordinary->mesh()->geometry().positions.at(0);
+            const auto& m = ordinary->absolute();
+            const auto& v = list.vertices.at(r.vertexBase);
+            listed = !r.worldIdentity && v.position[0] == m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12] &&
+                     list.surfaces[i].materialMode == ordinary->materialOwner(0)->current().mode;
+        }
+    require(listed, "OG-397: the switch-off draw list draws the ordinary node through render 0x2a2f5d");
+    std::cout << "OG-397 CColladaMeshSceneNode::render matches the original rows\n";
 }
 
 int main(int argc, char** argv) {
@@ -697,6 +902,7 @@ int main(int argc, char** argv) {
         contracts();
         actorRegistrationOracle();
         cityMeshRegistrationOracle();
+        colladaMeshRenderOracle();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "RetailActorScene draw-list checks passed.\n";
         return 0;

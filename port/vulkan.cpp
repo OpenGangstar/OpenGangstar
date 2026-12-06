@@ -8185,6 +8185,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // RetailVideoDriverState; the first unported registration or render throws naming the original.
             if (application->drawAll())
                 session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost());
+            // OG-397: CColladaMeshSceneNode::render 0x2a2f5d's mesh draws (RetailVideoDriverMeshDraw, the city and actor
+            // mesh nodes) have no Vulkan consumer in this (2D only) frame: a frame that recorded any stops here, after
+            // its whole drawAll, instead of dropping them. The batch grid's and the OG-391 sky box / sun glow records
+            // (also unconsumed here, OG-381 / OG-391) are counted in the stop.
+            {
+                const auto& driver = session.boundary().driver();
+                if (!driver.meshDraws.empty())
+                    throw std::logic_error(
+                        "CCustomSceneManager::drawAll 0x2d87a9 (Application::_Draw 0x2d5058): its " +
+                        std::to_string(driver.meshDraws.size()) + " CColladaMeshSceneNode::render 0x2a2f5d mesh draws "
+                        "(and " + std::to_string(driver.batchDraws.size()) + " batch / " +
+                        std::to_string(driver.vertexDraws.size()) + " vertex draws) on the session's video driver "
+                        "have no Vulkan consumer on the switch-on path; their owner is the switch-on 3D frame "
+                        "(OG-286 / OG-290).");
+            }
             auto& loading = application->loadingScreen();
             const auto drawn = loading.completedDraws();
             machine.draw();

@@ -226,6 +226,26 @@ struct RetailVideoDriverVertexDraw {
     std::uint32_t primitiveCount = 0;
 };
 
+// OG-397: one CColladaMeshSceneNode::render 0x2a2f5d submission on the application's driver (retailColladaMeshRender,
+// the one owner), recorded as the calls' arguments: setTransform(ETS_WORLD, +0x24) (vt+0x3c, also in `transforms`),
+// setMaterial (vt+0x44) with CMaterial::get(+0x160[data - 1]) and drawMeshBuffer (vt+0xe4) with getMeshBuffer(data - 1).
+// CCommonGLDriver::drawMeshBuffer itself (its vertex / index stream submission) is not run: these are driver records,
+// like the batch grid's and the OG-391 vertex draws.
+struct RetailVideoDriverMeshDraw {
+    enum class Source : std::uint8_t {
+        cityMesh,  // a city graph mesh node (RetailWorldSessionBoundary::cityMeshRenderNode)
+        actorMesh, // an actor scene's 'daem' node (retailActorSceneNodeRender)
+    };
+    Source source = Source::cityMesh;
+    std::uint32_t node = 0;                             // cityMesh: the K23 identity
+    const RetailActorSceneNode *actor = nullptr;        // actorMesh: the node (borrowed)
+    const CityMesh *mesh = nullptr;                     // the mesh whose buffer `buffer` is drawn (borrowed)
+    std::size_t buffer = 0;                             // data - 1
+    RetailSceneMatrix world = retailSceneIdentity;      // the setTransform(ETS_WORLD) matrix
+    const RetailBatchMaterial *material = nullptr;      // cityMesh: the CMaterial's SMaterial image (borrowed)
+    const RetailActorMaterial *actorMaterial = nullptr; // actorMesh: the node's CMaterial (borrowed)
+};
+
 // The application's video-driver state the session boundary uses (RetailVideoDriverOptions, the
 // option word, is K01's and separate).
 struct RetailVideoDriverState {
@@ -241,6 +261,11 @@ struct RetailVideoDriverState {
     // OG-391: the sun glow's and the sky box's draws since the last take (no Vulkan consumer on the switch-on path yet:
     // OG-286 / OG-290; the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).
     std::vector<RetailVideoDriverVertexDraw> vertexDraws;
+    // OG-397: the CColladaMeshSceneNode renders' draws since the last take (no Vulkan consumer on the switch-on path
+    // yet: OG-286 / OG-290; the switch-off CityRender draws the same meshes through city_view / retailActorSceneDrawList).
+    // The records borrow the session's nodes, meshes and materials: a taker takes them within the frame that drew them
+    // (an actor scene may be destroyed before the next one), and ~RetailWorldSessionBoundary drops untaken ones.
+    std::vector<RetailVideoDriverMeshDraw> meshDraws;
 };
 
 // ---------------------------------------------------------------- scene nodes the boundary owns
@@ -557,6 +582,9 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     const std::optional<RetailBatchMaterial> &sunGlowMaterial() const { return glowMaterial; }
     // OG-391: the S3DVertex draws (sun glow, sky box) recorded since the last take (driver().vertexDraws).
     std::vector<RetailVideoDriverVertexDraw> takeVertexDraws();
+    // OG-397: the CColladaMeshSceneNode::render 0x2a2f5d draws (city and actor mesh nodes) recorded since the last take
+    // (driver().meshDraws).
+    std::vector<RetailVideoDriverMeshDraw> takeMeshDraws();
     // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
     // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL
     // when it has none.
@@ -687,6 +715,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // pruneActorRenders (OG-390 review) drops the unlisted ones before each registerSceneNodes walk.
     void pruneActorRenders();
     std::map<const RetailActorSceneNode *, std::unique_ptr<RetailSceneRenderNode>> actorRenders;
+    // OG-397: the application driver as the actor render nodes' renderer (retailActorSceneNodeRender: render 0x2a2f5d's
+    // setTransform / setMaterial / drawMeshBuffer into driver().meshDraws).
+    struct ActorMeshDriver;
+    std::unique_ptr<ActorMeshDriver> actorDriver;
     // ---- OG-391
     struct SunGlowRenderNode;
     // The session's sky box and sun glow as the renders write them (attachSkyBox / attachSunGlow; the views above are

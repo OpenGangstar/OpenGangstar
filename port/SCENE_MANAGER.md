@@ -365,8 +365,10 @@ billboard, impacts, then the lights):
   is a `RetailActorSceneRenderNode` the boundary keeps (`actorRenderNode`) while a scene manager list names it
   (registerSceneNodes drops the others first; the wrapper holds only the node pointer it is keyed by, so it stands
   for that pointer as the original's entry node word does); its entries carry the CMaterial
-  (`actorMaterial`). Its render (CColladaMeshSceneNode::render 0x2a2f5d, CSkinnedMeshSceneNode::render 0x2b26c9,
-  CParticleSystemSceneNode::render 0x2ab179) **throws** on the session path (no actor driver records), and drawAll's
+  (`actorMaterial`). Its render: an ordinary 'daem' (or 'emty' over a mesh) node runs the one
+  CColladaMeshSceneNode::render 0x2a2f5d (`retailColladaMeshRender`, OG-397) into the application driver's
+  `RetailVideoDriverMeshDraw` records; CSkinnedMeshSceneNode::render 0x2b26c9 and CParticleSystemSceneNode::render
+  0x2ab179 **throw** on the session path (no skin / particle driver records), and drawAll's
   sorts **throw** when they would compare a CMaterial SMaterial (SDefaultNodeEntry::operator< 0x29f205 / the
   STransparentNodeEntry heapsort 0x29f149: no native SMaterial word image). The +0x120 construction values are
   modelled: geometry mesh 1 (ISceneNode ctor 0x274338), controller mesh / skin 2 (constructNode 0x296c60), particle 1.
@@ -452,17 +454,25 @@ the session's scene manager.` (a city billboard subtree's mesh, listed by update
 register (below), so update 37's walk completes and its drawAll stops in the solid pass at the first registered
 city mesh's render: `irr::scene::CColladaMeshSceneNode::render 0x2a2f5d (CCustomSceneManager::drawAll 0x2d87a9,
 render vt+0x1c) on city mesh node 492 (mesh buffer 0): its setTransform(WORLD) / setMaterial / drawMeshBuffer have
-no native video driver record on the session's scene manager.` Blockers:
+no native video driver record on the session's scene manager.` OG-397: that render records driver rows (below), so
+update 37's drawAll completes (11 city mesh draws, 50 batch draws and 4 vertex draws recorded by then) and the draw
+stop is the frame's missing consumer: `CCustomSceneManager::drawAll 0x2d87a9 (Application::_Draw 0x2d5058): its 11
+CColladaMeshSceneNode::render 0x2a2f5d mesh draws (and 50 batch / 4 vertex draws) on the session's video driver have
+no Vulkan consumer on the switch-on path; their owner is the switch-on 3D frame (OG-286 / OG-290).` (vulkan.cpp
+drawState; with that check removed, a diagnostic run draws all 400 updates with no other stop.) Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the city mesh render above (update 37).
+  update's root walk completes on each (OG-373, above). Its draw stop is the missing 3D consumer above (update 37).
 * OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
   OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
   scene's `RetailActorDeformationPipeline`, and production composes one for CCarFactory scenes only
   (world_session.cpp `RetailColladaSceneFactory`). The smoke's camera (+0x24 at (-50752.6, -32711.9, 1002.01)) culls
   the three actor nodes near the origin; the test rigs' first post-switch walk (camera +0x24 at (0, 450, 150)) does
   not, and stops at renderable entry 5 of 18, `pthug-mesh-skin` (tests/world_session.cpp `retailWalkStop`).
-* After the walk, drawAll's solid pass renders the actor entries first: CColladaMeshSceneNode::render 0x2a2f5d (and
-  the skin / particle renders) stop there (no actor driver records), before the sky box and the sun glow render.
+* After the walk, drawAll's solid pass renders the actor entries first: an ordinary mesh node records its
+  CColladaMeshSceneNode::render 0x2a2f5d draw (OG-397); the skin / particle renders (0x2b26c9 / 0x2ab179) stop there
+  (no skin / particle driver records), before the sky box and the sun glow render. An actor entry also makes the
+  sorts throw (0x29f205 / 0x29f149 compare its CMaterial SMaterial, which has no word image) once the window is wider
+  than 800; the smoke's lists hold no actor entry, so its order does not depend on them.
 * The batch grid's render (IBatchSceneNode::render 0x2b7975) runs into driver records in the load's draws; no Vulkan
   consumer reads them. Neither does one read the OG-391 sky box / sun glow records (`takeVertexDraws()`).
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
@@ -508,7 +518,41 @@ IColladaMesh::onPrepareBufferForRendering 0x2b2e11 (mesh vt+0x2c) under unicorn;
 * **Not modelled:** a CMaterial shared between nodes of the same root library (each node / buffer owns an image);
   ReadOnlyMaterials (+0x154, the ctor's 0) and a buffer without a node material **throw**; with a NULL driver the
   original's onMaterialChanged dereferences NULL (the session always has one). The city mesh render 0x2a2f5d (its
-  setTransform / setMaterial / drawMeshBuffer driver records) is the new stop.
+  setTransform / setMaterial / drawMeshBuffer driver records) is the new stop (OG-397: ported, below).
+
+## OG-397: CColladaMeshSceneNode::render
+
+From the ARM disassembly (`og397_collada_mesh_render.py`, port/build/reviews/OG-397, runs the original
+CColladaMeshSceneNode::render 0x2a2f5d under unicorn with strstr, CMaterial::get and the driver / mesh / buffer vtables
+recorded; `tests/retail_actor_scene_draw.cpp` `colladaMeshRenderOracle` replays its 11 rows):
+
+* **The function.** +0x14c's database (+8) path (+0x10) is strstr'd against car_light, light_park, light_street,
+  stage_light, sign in that order (0x2a2f6e..0x2a2fda; the mesh is read before any NULL test, and a NULL database makes
+  strstr(NULL) fault); a match returns. SceneManager (+0x118) vt+0x1c getVideoDriver: NULL returns (0x2a2ff8; the
+  +0x14c test at 0x2a2ff2 is unreachable with NULL). setTransform(ETS_WORLD 1, this + 0x24) (vt+0x3c, 0x2a3004);
+  mesh vt+4 getMeshBuffer(data - 1) (CColladaMesh 0x2a0e81 indexes its array unchecked): NULL returns. The material:
+  +0x154 ReadOnlyMaterials set: the buffer's getMaterial (vt+0x10); else CMaterial::get(+0x160[data - 1]) (GOT
+  +0x1170 = 0x2a2625). setMaterial (vt+0x44), drawMeshBuffer(buffer) (vt+0xe4).
+* **One owner.** `retailColladaMeshRender` (retail_actor_scene_draw.h) over a `RetailColladaMeshRender`. Its users:
+  the session's city mesh nodes (`CityMeshRenderNode::render`, world_host_boundary.cpp), the session's actor mesh
+  nodes (`retailActorSceneNodeRender` through the boundary's `ActorMeshDriver`, the actor render nodes' Renderer) and
+  the switch-off `retailActorSceneDrawList` (SwitchOffDraw as a `RetailActorMeshDriver`: drawMeshBuffer builds the
+  ordinary node's CityVertex stream under the setTransform / setMaterial before it). The 'emty' returns that OG-399
+  kept in SwitchOffDraw::render and RetailActorSceneRenderNode::render are retired into the owner's filter.
+* **Records.** The session's draws are `RetailVideoDriverMeshDraw` rows on the application driver (`meshDraws`,
+  `takeMeshDraws()`): source (city / actor), the node, the mesh and buffer drawMeshBuffer draws, the world matrix
+  (also written to `transforms`) and the SMaterial image (city: the CMaterial's `RetailBatchMaterial`; actor: the
+  node's `RetailActorMaterial`). CCommonGLDriver::drawMeshBuffer itself is not run. tests/world_session.cpp consumes
+  them (every buffer of each of the 801 lent billboard mesh nodes, 1108 draws: world = the node's +0x24, material =
+  its +0x160[i]; and the walk's 2 ordinary actor entries: world, CMaterial, mesh buffer);
+  on the switch-on path vulkan.cpp has no 3D consumer and stops the frame on them (above). The records borrow the
+  session's nodes, meshes and materials, so a taker takes them within the frame that drew them, and
+  ~RetailWorldSessionBoundary drops untaken ones (OG-397 review: the driver is the application's and outlives the
+  session). The vulkan.cpp check is reached only with an application world session (`--retail-session` /
+  OPENGANGSTAR_RETAIL_SESSION=1); the default launcher Play path, the opening smoke and `--smoke-test` run the
+  switch-off CityRender and never reach it.
+* **Not modelled:** ReadOnlyMaterials (+0x154: the ctor's 0; no game code calls setReadOnlyMaterials 0x2a2699) and a
+  buffer index past the mesh's array **throw**; a mesh-less node **throws** (the original faults).
 
 ## OG-396: the city lights' SLight rows
 

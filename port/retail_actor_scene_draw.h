@@ -25,10 +25,10 @@
 //     vt+0xc (unported: throws); other results do not register. The collada skin node class
 //     (irr::collada::CSkinnedMeshSceneNode) does not override it. The step-0 preparation is what
 //     evaluates the CarFactory eager morph (CCarMorphingMesh gate).
-//   CColladaMeshSceneNode::render 0x2a2f5d: database-path filter (the `emty` type returns),
-//     setTransform(WORLD, AbsoluteTransformation), getMeshBuffer(data-1), material =
-//     ReadOnlyMaterials (+0x154, ctor 0x2a2c30 stores 0) ? buffer material : node CMaterial::get,
-//     setMaterial, drawMeshBuffer.
+//   CColladaMeshSceneNode::render 0x2a2f5d (OG-397: retailColladaMeshRender, the one owner): database-path filter (the
+//     `emty` type returns), getVideoDriver (NULL returns), setTransform(WORLD, AbsoluteTransformation),
+//     getMeshBuffer(data-1) (NULL returns), material = ReadOnlyMaterials (+0x154, ctor 0x2a2c30 stores 0) ? buffer
+//     material : node CMaterial::get, setMaterial, drawMeshBuffer.
 //   irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9: when the skin mesh's skinning byte37 or
 //     process byte36 is set: setTransform(WORLD, IdentityMatrix) (the software-skinned stream
 //     already carries the joint absolute matrices, root included). When skinning is enabled and
@@ -110,6 +110,48 @@ class RetailColladaMeshRegistration {
 // +0x155 is set it runs onMaterialChanged 0x2a2dd9 (retailColladaMeshOnMaterialChanged, retail_actor_material.h).
 void retailColladaMeshOnRegisterSceneNode(RetailColladaMeshRegistration &);
 
+// OG-397: one CColladaMeshSceneNode (an actor scene's 'daem' / 'emty' mesh node or a city graph mesh node) as
+// CColladaMeshSceneNode::render 0x2a2f5d reads it, with its SceneManager's video driver. retailColladaMeshRender is the
+// ONE implementation of 0x2a2f5d: the session's city mesh nodes (world_host_boundary.cpp), the session's actor mesh
+// nodes and the switch-off draw list (retailActorSceneNodeRender below) all reach it through this interface.
+class RetailColladaMeshRender {
+  public:
+    virtual ~RetailColladaMeshRender() = default;
+    virtual bool hasMesh() = 0; // +0x14c != NULL (0x2a2f68 reads it before any test: NULL faults at 0x2a2f6e)
+    // 0x2a2f6e..0x2a2fda: strstr of the mesh's database path (+0x14c -> +8 -> +0x10) against car_light, light_park,
+    // light_street, stage_light and sign, in that order (getType 0x2a27b1's 'emty' strings).
+    virtual bool databasePathFiltered() = 0;
+    virtual bool hasVideoDriver() = 0;    // SceneManager (+0x118) vt+0x1c getVideoDriver() != NULL (0x2a2fe6)
+    virtual void setWorldTransform() = 0; // driver vt+0x3c setTransform(ETS_WORLD, this + 0x24) (0x2a3004)
+    // mesh vt+4 getMeshBuffer(data - 1) != NULL (0x2a3014; CColladaMesh::getMeshBuffer 0x2a0e81 indexes its array
+    // unchecked).
+    virtual bool hasMeshBuffer(std::size_t buffer) = 0;
+    virtual bool readOnlyMaterials() = 0; // +0x154 (0x2a3020; the ctor's 0, 0x2a2c30)
+    // driver vt+0x44 setMaterial (0x2a3034): the buffer's getMaterial (vt+0x10, 0x2a302a) when `bufferMaterial`
+    // (ReadOnlyMaterials), else CMaterial::get(+0x160[buffer]) (GOT +0x1170, 0x2a3054).
+    virtual void setMaterial(std::size_t buffer, bool bufferMaterial) = 0;
+    virtual void drawMeshBuffer(std::size_t buffer) = 0; // driver vt+0xe4 drawMeshBuffer(getMeshBuffer's) (0x2a3040)
+};
+// CColladaMeshSceneNode::render 0x2a2f5d with drawAll's `data` (mesh buffer data - 1). og397_collada_mesh_render.py
+// runs the original under unicorn (tests/retail_actor_scene_draw.cpp colladaMeshRenderOracle replays its rows).
+void retailColladaMeshRender(RetailColladaMeshRender &, void *data);
+
+// OG-397: the video driver an actor mesh node's render 0x2a2f5d draws into: the session's application driver (its
+// records, world_host_boundary.cpp) or the switch-off draw list (its CityVertex streams). setTransform receives the
+// node's +0x24 (absolute()), setMaterial CMaterial::get(+0x160[buffer]) (the node's materialOwner(buffer)), and
+// drawMeshBuffer the mesh buffer getMeshBuffer(data - 1) answered, drawn under the last two.
+class RetailActorMeshDriver {
+  public:
+    virtual ~RetailActorMeshDriver() = default;
+    virtual void setTransform(const RetailSceneMatrix &world) = 0;           // vt+0x3c (ETS_WORLD)
+    virtual void setMaterial(const RetailActorMaterial &material) = 0;      // vt+0x44
+    virtual void drawMeshBuffer(RetailActorSceneNode &node, std::size_t buffer) = 0; // vt+0xe4
+};
+// render vt+0x1c of an actor node the session's drawAll lists: an ordinary 'daem' (or 'emty' over a mesh) node runs
+// retailColladaMeshRender into `driver`; irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9 and
+// collada::CParticleSystemSceneNode::render 0x2ab179 have no session driver records: they throw.
+void retailActorSceneNodeRender(RetailActorSceneNode &, void *data, RetailActorMeshDriver &driver);
+
 // OG-390: the ONE owner of an actor node's own OnRegisterSceneNode (vt+0x10), for both the session's scene manager
 // (CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over GS3DStuff's renderable list, world_host_boundary.cpp) and
 // the switch-off draw list below (its own RetailSceneManager: the registrations land in a scene manager's lists in
@@ -155,9 +197,8 @@ class RetailActorRegistrationHost {
 void retailActorOnRegisterSceneNode(RetailActorSceneNode &, RetailActorRegistrationHost &);
 
 // OG-390: the ISceneNode calls the scene manager makes on a registered actor node (RetailSceneManager's entries point
-// at it). render(data) belongs to a bound Renderer (the switch-off draw list); without one it throws: the session's
-// drawAll has no actor draw records (CColladaMeshSceneNode::render 0x2a2f5d, irr::collada::CSkinnedMeshSceneNode::
-// render 0x2b26c9, collada::CParticleSystemSceneNode::render 0x2ab179 have no video-driver owner there).
+// at it). render(data) belongs to a bound Renderer: the switch-off draw list's, or the session's (OG-397:
+// retailActorSceneNodeRender into the application driver's records). A node with none throws.
 class RetailActorSceneRenderNode final : public RetailSceneRenderNode {
   public:
     class Renderer {

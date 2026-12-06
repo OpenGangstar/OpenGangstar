@@ -2121,8 +2121,14 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
                 app->camera.follow.physics,
             "OG-372: the second application loaded its world (GS3DStuff live, GameObjectManager objects, the "
             "FollowCamera's attributes bound)");
+    // OG-397 review: mesh draw records borrow the session's nodes, so untaken ones leave with it (the application
+    // driver outlives the session). This session's walk stops before any render, so one untaken record stands in.
+    app->driver.meshDraws.emplace_back();
+    const auto untakenMeshDraws = app->driver.meshDraws.size();
     session.reset();
     app->session = nullptr;
+    require(untakenMeshDraws > 0 && app->driver.meshDraws.empty(),
+            "OG-397 review: the session's untaken mesh draws leave with it (" + std::to_string(untakenMeshDraws) + ")");
     auto &ai = app->ai.manager();
     require(ai.npcControllers().empty() && ai.vehicleControllers().empty() && !app->camera.follow.physics,
             "OG-372: the loaded teardown cleaned the AIManager lists and released the FollowCamera attributes");
@@ -2526,6 +2532,45 @@ void retail(const std::filesystem::path &directory) {
         }
         std::cout << "OG-390: " << actorRegistrations << " actor registrations, " << glowRegistrations
                   << " sun glow registration(s) before renderable entry " << expectedStop << '\n';
+        // OG-397: an ordinary actor mesh entry's render (retailActorSceneNodeRender through the boundary's actor mesh
+        // driver: the one CColladaMeshSceneNode::render 0x2a2f5d) records setTransform(ETS_WORLD, +0x24) and one actor
+        // mesh draw with CMaterial::get(+0x160[data - 1]) and getMeshBuffer(data - 1).
+        {
+            std::size_t actorDraws = 0, actorOtherBuffers = 0;
+            bool actorDrawsMatch = true;
+            session->boundary().takeMeshDraws();
+            for (const auto &r : registered) {
+                if (r.node != RetailWorldSessionBoundary::RenderNode::actor || r.actor->type() != retailSceneMeshType)
+                    continue;
+                auto *renderNode = session->boundary().actorRenderNode(*r.actor);
+                const auto stop = renderNode ? rejection([&] { renderNode->render(reinterpret_cast<void *>(r.data)); })
+                                             : std::string("no render node");
+                const auto draws = session->boundary().takeMeshDraws();
+                const auto &world = session->boundary().driver().transforms.matrices[RetailVideoDriverTransforms::world];
+                actorDrawsMatch = actorDrawsMatch && stop.empty() && draws.size() == 1 &&
+                                  draws[0].source == RetailVideoDriverMeshDraw::Source::actorMesh &&
+                                  draws[0].actor == r.actor && draws[0].buffer == r.data - 1 &&
+                                  draws[0].actorMaterial == r.actorMaterial && draws[0].world == r.actor->absolute() &&
+                                  world && *world == r.actor->absolute() &&
+                                  draws[0].mesh == &r.actor->mesh()->geometry();
+                // OG-397 review: every other buffer of the node (data b + 1) draws buffer b with its CMaterial b.
+                const auto buffers = r.actor->mesh()->geometry().buffers.size();
+                for (std::size_t b = 0; renderNode && b < buffers && b < r.actor->materialCount(); ++b) {
+                    if (b + 1 == r.data)
+                        continue;
+                    const auto other = rejection([&] { renderNode->render(reinterpret_cast<void *>(b + 1)); });
+                    const auto drawn = session->boundary().takeMeshDraws();
+                    actorDrawsMatch = actorDrawsMatch && other.empty() && drawn.size() == 1 && drawn[0].buffer == b &&
+                                      drawn[0].actorMaterial == r.actor->materialOwner(b).get();
+                    ++actorOtherBuffers;
+                }
+                ++actorDraws;
+            }
+            std::cout << "OG-397: " << actorDraws << " actor mesh entries rendered into actor mesh draws (" << actorOtherBuffers
+                      << " other buffers)\n";
+            require(actorDraws > 0 && actorDrawsMatch,
+                    "OG-397: an actor mesh entry's render 0x2a2f5d records its world matrix, CMaterial and mesh buffer");
+        }
         require(list.size() == 18 && host.nodeClass(*list[expectedStop]) == RetailWorldVisibilityHost::NodeClass::actor &&
                     actorRegistrations > 0 && gridFirst && actorsOrdered && actorsMatch &&
                     session->boundary().sunGlowNode().glow->visible && expectedGlows == 1 && glowRegistrations == 1 &&
@@ -2641,6 +2686,7 @@ void retail(const std::filesystem::path &directory) {
                 // registerRenderables outside a drawAll keeps no Registration records (registerSceneNodes does): the
                 // node's entries are read from the scene manager's solid (pass 4) and transparent (pass 6) lists.
                 std::size_t registeredNodes = 0, culledNodes = 0, filtered = 0, multiBuffer = 0, transparentBytes = 0;
+                std::size_t meshDraws = 0; // OG-397
                 bool matches = meshStop.empty() && !ids.empty();
                 // Byte 9 belongs to the mesh buffers, which every node over the same mesh shares (the last
                 // registration's write stays): it is checked only for a mesh one listed node uses.
@@ -2688,6 +2734,38 @@ void retail(const std::filesystem::path &directory) {
                                   image.dirty == expected.dirty &&
                                   transparentByte == retailBatchRendererTransparent(node->materials[b].type);
                     }
+                    // CColladaMeshSceneNode::render 0x2a2f5d (OG-397: retailColladaMeshRender), called directly on every
+                    // lent node (culled ones too: render reads no registration state) for each mesh buffer's data:
+                    // the database-path filter returns; any other node records setTransform(ETS_WORLD, +0x24) and one
+                    // mesh draw (CMaterial::get(+0x160[data - 1])'s SMaterial image, getMeshBuffer(data - 1)).
+                    session->boundary().takeMeshDraws();
+                    for (std::size_t b = 0; matches && b < node->materials.size(); ++b) {
+                        const auto renderStop =
+                            rejection([&] { render->render(reinterpret_cast<void *>(std::size_t{b + 1})); });
+                        const auto draws = session->boundary().takeMeshDraws();
+                        if (k23.type(id) == retailVisibilityEmptyType) {
+                            matches = matches && renderStop.empty() && draws.empty();
+                            continue;
+                        }
+                        const auto absolute = scene->exportedNode(id).absolute;
+                        const auto &world =
+                            session->boundary().driver().transforms.matrices[RetailVideoDriverTransforms::world];
+                        matches = matches && renderStop.empty() && draws.size() == 1 && absolute &&
+                                  draws[0].source == RetailVideoDriverMeshDraw::Source::cityMesh &&
+                                  draws[0].node == id && draws[0].mesh == binding.mesh && draws[0].buffer == b &&
+                                  draws[0].world == *absolute && world && *world == *absolute &&
+                                  draws[0].material == &node->materials[b];
+                        ++meshDraws;
+                    }
+                    // OG-397 review: data past the mesh's buffer array stops at getMeshBuffer's bound (0x2a0e81) itself,
+                    // with no draw recorded.
+                    if (matches && k23.type(id) != retailVisibilityEmptyType) {
+                        const auto pastStop = rejection([&] {
+                            render->render(reinterpret_cast<void *>(binding.mesh->buffers.size() + 1));
+                        });
+                        matches = pastStop.find("CColladaMesh::getMeshBuffer 0x2a0e81") != std::string::npos &&
+                                  session->boundary().takeMeshDraws().empty();
+                    }
                     // Byte 9 as 0x2a2a09 leaves it in registration order: culled, 0 from buffer 1; registered, 1.
                     auto &expectedByte9 = byte9Expected[binding.mesh];
                     expectedByte9.resize(binding.mesh->buffers.size());
@@ -2717,12 +2795,6 @@ void retail(const std::filesystem::path &directory) {
                         const bool listed = transparent ? inList(manager.transparentList()) : inList(manager.solidList());
                         matches = matches && listed && (!ownBytes || byte9.at(b) == std::uint8_t{1});
                     }
-                    // CColladaMeshSceneNode::render 0x2a2f5d: the database-path filter returns; any other draw stops.
-                    const auto renderStop = rejection([&] { render->render(reinterpret_cast<void *>(std::size_t{1})); });
-                    matches = matches && (k23.type(id) == retailVisibilityEmptyType
-                                              ? renderStop.empty()
-                                              : renderStop.find("CColladaMeshSceneNode::render 0x2a2f5d") !=
-                                                    std::string::npos);
                 }
                 for (const auto &[mesh, expected] : byte9Expected) {
                     auto written = session->boundary().cityMeshBufferByte9(*mesh); // empty: no write reached the mesh
@@ -2732,8 +2804,10 @@ void retail(const std::filesystem::path &directory) {
                 std::cout << "OG-399: " << ids.size() << " city billboard mesh nodes: " << registeredNodes
                           << " registered, " << culledNodes << " culled, " << filtered << " 'emty'; "
                           << multiBuffer << " over a multi-buffer mesh, " << transparentBytes
-                          << " transparent pass bytes, " << byte9Expected.size() << " meshes' byte 9 checked\n";
-                require(matches && registeredNodes + culledNodes == ids.size(),
+                          << " transparent pass bytes, " << byte9Expected.size() << " meshes' byte 9 checked, " << meshDraws
+                          << " mesh draws recorded (OG-397)\n";
+                require(matches && registeredNodes + culledNodes == ids.size() &&
+                            meshDraws >= registeredNodes + culledNodes,
                         "OG-399: city mesh nodes register through 0x2a2a09 with their CMaterial images and pass "
                         "bytes: " + meshStop);
                 // An 'emty' city mesh node (getType 0x2a27b1's database-path answer; no billboard subtree holds one)
@@ -2757,13 +2831,16 @@ void retail(const std::filesystem::path &directory) {
                     emptyListed = emptyListed || entry.node == emptyRender;
                 for (const auto &entry : manager.transparentList())
                     emptyListed = emptyListed || entry.node == emptyRender;
+                session->boundary().takeMeshDraws();
                 const auto emptyRenderStop = emptyRender ? rejection([&] {
                     emptyRender->render(reinterpret_cast<void *>(std::size_t{1}));
                 }) : std::string("no render node");
+                const bool emptyDrew = !session->boundary().takeMeshDraws().empty(); // OG-397: the filter records none
                 // Hidden, 0x2a2a1a returns before the +0x155 test: onMaterialChanged has not run (OG-399 review).
                 const auto *emptyNode = session->boundary().cityMeshNode(*emptyMesh);
                 require(emptyStop.empty() && emptyNode && emptyNode->passes.changed &&
-                            emptyNode->passes.transparent.empty() && !emptyListed && emptyRenderStop.empty(),
+                            emptyNode->passes.transparent.empty() && !emptyListed && emptyRenderStop.empty() &&
+                            !emptyDrew,
                         "OG-399: an 'emty' city mesh node runs 0x2a2a09 and its render returns at the database-path "
                         "filter: " + emptyStop + emptyRenderStop);
                 std::cout << "OG-399: 'emty' city mesh node " << *emptyMesh << " registers through 0x2a2a09; its "
