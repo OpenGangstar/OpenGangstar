@@ -2684,3 +2684,17 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_video_rect COMMAND retail_video_rect_test)
 endif()
+
+# OG-445: gangstar-wch.exe under VK_LAYER_KHRONOS_validation (tests/vulkan_validation.cmake): the startup smoke and
+# the opening smoke (the city material proof and the switch-off city frames) must log no validation error. Skipped
+# when the layer is not installed; needs a Vulkan GPU and a desktop session, as the smokes do.
+if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+    foreach(mode smoke-test opening-smoke-test)
+        add_test(NAME vulkan_validation_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/${mode}"
+            "-DMODE=--${mode}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(vulkan_validation_${mode} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
+endif()

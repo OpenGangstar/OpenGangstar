@@ -509,6 +509,28 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   that glDepthRangef becomes the viewport's depth range. The shared steps are `reserveCityMaterial`,
   `loadCityMaterialTexture`, `prepareCityMaterialTextures`, `prepareCityTargets`, `prepareCityPipeline`
   (`CityPipelineOptions`), `cityMaterialDescriptor`, `citySkyFragment` and `cityReflectionView`.
+* **Render pass compatibility (OG-445).** A pipeline may only draw inside a render pass compatible with the one it
+  was created against, and compatibility requires identical subpass dependencies (VUID-vkCmdDraw-renderPass-02684).
+  `citySubpassDependencies(finalLayout)` is the one definition: one incoming dependency (external to subpass 0, color
+  output and early fragment tests), plus an outgoing one to the transfer stage when the color target ends in
+  TRANSFER_SRC_OPTIMAL (the session frame's readback). `prepareCityTargets` builds its pass from it and records the
+  layout in `CityMaterialPipelines::targetLayout`. The opening smoke's material pixel proof
+  (`verifyCityMaterialPixels`) draws with the swapchain pass's pipelines into its own offscreen pass; before OG-445
+  that pass had no dependencies, so every proof draw (64 per opening-smoke run, every matrix checkpoint included)
+  raised 02684. It now takes the swapchain pass's dependencies (`city.targetLayout`) and keeps its explicit barrier
+  before the readback copy. Since the OG-445 review that barrier also does the transition to TRANSFER_SRC_OPTIMAL
+  (the proof pass ends in COLOR_ATTACHMENT_OPTIMAL; attachment layouts do not affect compatibility): a final layout
+  transition runs in the pass's implicit outgoing dependency (BOTTOM_OF_PIPE), which the barrier's
+  COLOR_ATTACHMENT_OUTPUT scope does not chain with, and synchronization validation reported a
+  SYNC-HAZARD-READ-AFTER-WRITE on each of the 52 readback copies. Dependencies only order work, so rendering is
+  unchanged: the 52 proof pixel checks, the
+  opening digest 0x51cf5fe1673f877f, the retail-session pins and every matrix checkpoint log are byte-identical before
+  and after. With VK_LAYER_KHRONOS_validation (SDK 1.4.363, message limit off) `--smoke-test`, the opening smoke,
+  `--retail-session` and checkpoints 18..37 now log no validation error or warning, synchronization validation
+  included. CTest
+  `vulkan_validation_smoke-test` and `vulkan_validation_opening-smoke-test` (tests/vulkan_validation.cmake, defined
+  when OPENGANGSTAR_RETAIL_ASSETS is set) run those smokes under the layer and fail on any `Validation Error`; they
+  are skipped when the layer is not installed (the layer neither announces nor creates its log file).
 * **Geometry.** The batch vertices and the billboard mesh ranges come from the session-fed `CityStaticBatches` over the
   step-4 objects (one CityDrawData per renderer). A batch draw is drawn with its recorded u16 indices over the batch's
   compiled vertices; the grid node's +0x24 must be the identity (the compiled vertices are world space). A city mesh

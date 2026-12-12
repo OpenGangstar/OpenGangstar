@@ -521,6 +521,9 @@ struct CityMaterialPipelines {
 
     Vulkan& context;
     VkRenderPass renderPass = VK_NULL_HANDLE;
+    // OG-445: renderPass's color final layout (prepareCityTargets), which selects its subpass dependencies
+    // (citySubpassDependencies). Another pass that draws with these pipelines must use the same dependencies.
+    VkImageLayout targetLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipeline captionPipeline = VK_NULL_HANDLE;
@@ -2548,6 +2551,32 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     city.surfaces = draw.surfaces;
 }
 
+// OG-445: the city render pass's subpass dependencies for a color target whose layout after the pass is
+// `finalLayout`; returns their count. Render pass compatibility (Vulkan 1.0 "Render Pass Compatibility",
+// VUID-vkCmdDraw-renderPass-02684) requires identical dependencies, so every pass that draws with the city pipelines
+// takes them from here with the pipelines' own render pass layout (CityMaterialPipelines::targetLayout).
+uint32_t citySubpassDependencies(VkImageLayout finalLayout, std::array<VkSubpassDependency, 2>& dependencies)
+{
+    dependencies = {};
+    dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[0].dstSubpass = 0;
+    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    // OG-286b review: a transfer-source target (the session frame's readback) is copied after the pass; the outgoing
+    // dependency orders the color writes and the final layout transition before that copy (the swapchain pass keeps
+    // its single dependency: presentation waits on the submission's semaphore).
+    if (finalLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) return 1;
+    dependencies[1].srcSubpass = 0;
+    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    return 2;
+}
+
 // OG-286b: the depth image, the render pass and one framebuffer per color image (`finalLayout` is the color
 // attachment's layout after the pass: the swapchain's present layout, or the session frame's transfer source).
 void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D size, const std::vector<VkImage>& images,
@@ -2589,30 +2618,16 @@ void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D 
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &colorRef;
     subpass.pDepthStencilAttachment = &depthRef;
-    VkSubpassDependency dependency{};
-    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-    dependency.dstSubpass = 0;
-    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    // OG-286b review: a transfer-source target (the session frame's readback) is copied after the pass; the outgoing
-    // dependency orders the color writes and the final layout transition before that copy (the swapchain pass keeps
-    // its single dependency: presentation waits on the submission's semaphore).
-    VkSubpassDependency dependencies[2]{dependency, {}};
-    dependencies[1].srcSubpass = 0;
-    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    std::array<VkSubpassDependency, 2> dependencies{};
     VkRenderPassCreateInfo passInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     passInfo.attachmentCount = 2;
     passInfo.pAttachments = attachments;
     passInfo.subpassCount = 1;
     passInfo.pSubpasses = &subpass;
-    passInfo.dependencyCount = finalLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ? 2 : 1;
-    passInfo.pDependencies = dependencies;
+    passInfo.dependencyCount = citySubpassDependencies(finalLayout, dependencies);
+    passInfo.pDependencies = dependencies.data();
     check(VK_CALL(vkCreateRenderPass)(vk.device, &passInfo, nullptr, &city.renderPass), "vkCreateRenderPass");
+    city.targetLayout = finalLayout;
 
     city.colorViews.reserve(images.size());
     city.frames.reserve(images.size());
@@ -2907,7 +2922,7 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
     const VkAttachmentDescription attachments[]{
         {0, colorFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
-         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
+         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
         {0, city.depthFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
@@ -2924,6 +2939,11 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
     pass.pAttachments = attachments;
     pass.subpassCount = 1;
     pass.pSubpasses = &subpass;
+    // OG-445: the proof draws with the swapchain pass's pipelines, so it takes that pass's dependencies (it had none:
+    // VUID-vkCmdDraw-renderPass-02684 on every proof draw). Its copy after the pass keeps its own barrier below.
+    std::array<VkSubpassDependency, 2> dependencies{};
+    pass.dependencyCount = citySubpassDependencies(city.targetLayout, dependencies);
+    pass.pDependencies = dependencies.data();
     check(VK_CALL(vkCreateRenderPass)(vk.device, &pass, nullptr, &proof.pass), "vkCreateRenderPass (material proof)");
     const VkImageView views[]{proof.view, city.depthView};
     VkFramebufferCreateInfo frame{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -3175,7 +3195,11 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
         VkImageMemoryBarrier imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         imageBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         imageBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        imageBarrier.oldLayout = imageBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        // OG-445 review: this barrier performs the transition to the copy's layout. A render pass final layout
+        // transition would run in the implicit outgoing dependency (dstStage BOTTOM_OF_PIPE), which this barrier's
+        // COLOR_ATTACHMENT_OUTPUT scope does not chain with (SYNC-HAZARD-READ-AFTER-WRITE on every readback).
+        imageBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        imageBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         imageBarrier.srcQueueFamilyIndex = imageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         imageBarrier.image = proof.image;
         imageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};

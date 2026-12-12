@@ -10372,9 +10372,9 @@
     },
     {
       "id": "OG-445",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Pre-existing Vulkan validation error: 128 VUID-vkCmdDraw-renderPass-02684 (render pass dependencyCount 0 vs 1) on every run including --smoke-test with no fight. Fix the render pass compatibility.",
-      "notes": "From the OG-431 review."
+      "notes": "From the OG-431 review. Done: verifyCityMaterialPixels' proof pass now shares citySubpassDependencies with the swapchain pass (VUID-vkCmdDraw-renderPass-02684, 64 per opening smoke and checkpoint, gone); reviewer fixed the readback barrier (52 SYNC-HAZARD-READ-AFTER-WRITE per run, pre-existing) by ending the pass in COLOR_ATTACHMENT_OPTIMAL and transitioning in the barrier. 0 errors / 0 warnings in all 17 runs with sync validation. New ctests vulkan_validation_smoke-test / vulkan_validation_opening-smoke-test (skip without the layer). Reviewed, BATCH115 with the full matrix."
     },
     {
       "id": "OG-446",
