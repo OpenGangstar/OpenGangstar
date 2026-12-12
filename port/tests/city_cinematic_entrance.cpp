@@ -475,6 +475,83 @@ void testRetail(const char* root)
         std::cout << "script 27 arrival WaitForStop(LC_00) at " << wait.timeMs << " ms, walk ends at " << walkEnd
                   << " ms, scene " << arrival.durationMs << " ms\n";
     }
+    // OG-416: every WaitForStop (opcode 5, 0x33b6be) a route scene reads is bound: the scene holds nothing
+    // while the actor's walk still runs, and the command after the wait (after any Waits) starts when the walk
+    // ends. The retail route's waits are scripts 27 46; 29 49; 30 48; 31 129, 131, 139, 222; 32 18; 33 48
+    // (the Player); 36 86, 126. Script 37's four (25, 28, 29, 72) are in commands the port does not read.
+    {
+        std::set<std::pair<uint32_t, uint32_t>> bound;
+        for (const auto& [name, member] : routeScenes()) {
+            const auto& scene = route.*member;
+            uint32_t delay = 0;
+            for (const auto& wait : scene.stopWaits) {
+                const std::string where = std::string(name) + " WaitForStop(" + wait.actor + ") script " +
+                                          std::to_string(wait.script) + " command " + std::to_string(wait.command);
+                require(wait.script < scripts.size() && wait.command < scripts[wait.script].size() &&
+                            scripts[wait.script][wait.command].opcode == 5 &&
+                            scripts[wait.script][wait.command].text(1) == wait.actor,
+                        where + ": not a retail WaitForStop");
+                require(wait.motions <= scene.motions.size(), where + ": no motions");
+                bound.insert({wait.script, wait.command});
+                const uint32_t at = wait.timeMs + delay;
+                uint32_t walkEnd = 0;
+                for (size_t i = 0; i < wait.motions; ++i)
+                    if (scene.motions[i].travel.actor == wait.actor)
+                        walkEnd = scene.motions[i].travel.startMs + scene.motions[i].travel.durationMs;
+                require(walkEnd > at, where + ": the actor's walk does not outlast the wait");
+                // Nothing starts while the actor still walks (entries read before the wait are at or before it).
+                std::vector<uint32_t> starts;
+                for (const auto& camera : scene.cameras) starts.push_back(camera.startMs);
+                for (const auto& fade : scene.fades) starts.push_back(fade.startMs);
+                for (const auto& line : scene.dialogue) starts.push_back(line.startMs);
+                for (const auto& cue : scene.audio) starts.push_back(cue.timeMs);
+                for (const auto& cue : scene.placements) starts.push_back(cue.timeMs);
+                for (const auto& disable : scene.deferredDisables) starts.push_back(disable.first);
+                for (const auto& [actor, animations] : scene.actorAnimations)
+                    for (const auto& animation : animations) starts.push_back(animation.startMs);
+                for (size_t i = wait.motions; i < scene.motions.size(); ++i) starts.push_back(scene.motions[i].travel.startMs);
+                if (scene.followCameraMs) starts.push_back(*scene.followCameraMs);
+                if (scene.missionOverMs) starts.push_back(*scene.missionOverMs);
+                for (const auto start : starts)
+                    require(start <= at || start >= walkEnd, where + ": an entry starts at " + std::to_string(start) +
+                                                                 " ms while the walk runs to " + std::to_string(walkEnd) + " ms");
+                // The first command after the wait (past further WaitForStops of the same time and its Waits).
+                const auto& commands = scripts[wait.script];
+                uint32_t gap = 0;
+                size_t next = wait.command + 1;
+                bool laterWait = false; // a further WaitForStop owns the entries after it
+                for (; next < commands.size() && (commands[next].opcode == 57 || commands[next].opcode == 5); ++next) {
+                    if (commands[next].opcode == 57) gap += static_cast<uint32_t>(commands[next].number(1));
+                    else laterWait = true;
+                }
+                if (next < commands.size() && !laterWait) {
+                    require(std::find(starts.begin(), starts.end(), walkEnd + gap) != starts.end(),
+                            where + ": command " + std::to_string(next) + " does not start " + std::to_string(gap) +
+                                " ms after the walk ends at " + std::to_string(walkEnd) + " ms");
+                }
+                std::cout << name << " WaitForStop(" << wait.actor << ") script " << wait.script << ' ' << wait.command
+                          << " at " << at << " ms, walk ends at " << walkEnd << " ms, next entry +" << gap << " ms\n";
+                delay += walkEnd - at;
+            }
+            if (!scene.stopWaits.empty())
+                std::cout << name << " scene " << scene.durationMs << " ms\n";
+        }
+        const std::set<std::pair<uint32_t, uint32_t>> retail = {
+            {27, 46}, {29, 49}, {30, 48}, {31, 129}, {31, 131}, {31, 139}, {31, 222}, {32, 18}, {33, 48}, {36, 86}, {36, 126}};
+        require(bound == retail, "the route scenes' WaitForStop commands changed");
+        // Every opcode 5 in the route's scripts (18-20, 25-33, 36) is one of them; script 37's are past its
+        // checkpoint, the only command of it the port reads.
+        for (const uint32_t script : {18u, 19u, 20u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 36u, 37u})
+            for (uint32_t i = 0; i < scripts[script].size(); ++i)
+                if (scripts[script][i].opcode == 5)
+                    require(retail.count({script, i}) || (script == 37 && i > 0),
+                            "unbound route WaitForStop script " + std::to_string(script) + " command " + std::to_string(i));
+        // Script 31's 142 ActorEnterCar(Player, aVan_00) follows the handshake's three waits.
+        require(route.vanHandshakeEntryMs && *route.vanHandshakeEntryMs < route.vanHandshake.durationMs &&
+                    *route.vanHandshakeEntryMs >= route.vanHandshake.motions.back().travel.startMs +
+                                                      route.vanHandshake.motions.back().travel.durationMs,
+                "vanHandshake's 142 ActorEnterCar(Player, aVan_00) does not follow WaitForStop(Juan_00)");
+    }
     std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
 }
 } // namespace

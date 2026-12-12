@@ -10198,9 +10198,9 @@
     },
     {
       "id": "OG-416",
-      "status": "TODO",
+      "status": "DONE",
       "description": "WaitForStop (opcode 5) is still silently dropped by the timeline reader in scenes other than cooperNextArrival (scripts 29, 30, 31, 32, 33, 37 on the matrix route; list in port/build/reviews/OG-413/notes.md). Bind each with bindCityStopWaits and a live-frame check.",
-      "notes": ""
+      "notes": "Done: all 11 route WaitForStop commands bound in 8 scenes (27/46, 29/49, 30/48, 31/129,131,139, 31/222, 32/18, 33/48, 36/86,126); Player case ported (PlayerTest::walkToLocation 0x301535 / Update 0x304ec9 / Stop 0x301a3d); same-time entries after the wait move with it. Walk ends ignore the 100 cm arrival radius (OG-420). Reviewed, BATCH102."
     },
     {
       "id": "OG-417",
@@ -10219,6 +10219,12 @@
       "status": "TODO",
       "description": "Vehicle depenetration on spawn: Box2D pushes a body that starts overlapping a static Plane out; the port only refuses steps into the face. 7 of 182 parked points overlap (182..185 by the basketball court, 175, 189, 2746). Part of the unported Vehicle::UpdatePhysic 0x30d6c9. Low priority.",
       "notes": "From the OG-417 review."
+    },
+    {
+      "id": "OG-420",
+      "status": "TODO",
+      "description": "Scripted walks end at the 100 cm arrival radius (setDestination(..., 100); NPC::Update 0x300558, PlayerTest::Update 0x305192 XY test), not the exact destination. Fix the shared walk model (bindMotions): duration and end position. Route waits currently run 233-1697 ms long per scene.",
+      "notes": "From the OG-416 review."
     }
   ],
   "orchestrator_resources": [

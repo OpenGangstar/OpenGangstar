@@ -794,12 +794,24 @@ struct CityMissionCinematic {
     // which NPC::walkToLocation 0x2fd7c5 clears and NPC::Update sets at 0x300848 when the walk ends) or a
     // vehicle (speed 0). timeMs is the wait's time as read; motions counts the motions read before it;
     // entryAtTime is set when a command other than Wait (57) or another WaitForStop follows it at the
-    // same time. bindCityStopWaits delays every later timed entry to the end of the actor's walk.
+    // same time (OG-416: those entries are counted in `after` and move with the wait). bindCityStopWaits
+    // delays every later timed entry to the end of the actor's walk.
     struct StopWait {
         uint32_t timeMs;
         std::string actor;
         size_t motions;
         bool entryAtTime = false;
+        // OG-416: the retail script and command index of the WaitForStop (a child script's own when the
+        // scene plays it through PlayScript).
+        uint32_t script = 0, command = 0;
+        // OG-416: the timed entries read after the wait at its own time, by kind (animations by actor);
+        // bindCityStopWaits moves them with the wait. Motions read after it are found by `motions`.
+        struct AtTime {
+            uint32_t cameras = 0, fades = 0, dialogue = 0, audio = 0, placements = 0, drives = 0, disables = 0,
+                     tutorials = 0, followCamera = 0, missionOver = 0;
+            std::map<std::string, uint32_t, std::less<>> animations;
+        };
+        AtTime after;
     };
     std::vector<StopWait> stopWaits;
     struct BlockingTutorial {

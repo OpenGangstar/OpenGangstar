@@ -884,7 +884,7 @@ Stops found and ported:
 Recorded, not changed:
 
 - WaitForStop in other timeline scenes is still dropped by the timeline
-  reader (stored in `stopWaits`, not bound). Scripts on the matrix route that
+  reader (stored in `stopWaits`, not bound; bound by OG-416, below). Scripts on the matrix route that
   contain it: 29 (49), 30 (48), 31 (129, 131, 139, 222), 32 (18), 33 (48),
   37 (25, 28, 29, 72); others: 0, 1, 2, 4, 5, 17, 34-36, 38, 39, 41, 42, 45,
   47-49, 51-66, 75. Each needs its own bind and live-frame check.
@@ -1009,3 +1009,104 @@ Recorded, not changed:
   (`h.stop(player)`, 0x33a8fe) both stop the seated car (as at script 27).
 - 53 HideTutorial is folded into the closing at the 52 FadeOut's end
   (`basketballTutorialHideMs`, OG-331), a direct flag write there.
+
+## OG-416: WaitForStop in every route timeline scene
+
+Script::executeCommand case 5 (WaitForStop, 0x33b6be) holds the script until
+the named object has stopped. OG-413 bound it for script 27's arrival only;
+every other timeline scene still dropped it. The retail scripts hold 151
+WaitForStop commands (110 on NPCs, 39 on the Player, 2 on vehicles; the full
+table is in the OG-416 review notes). Eleven are in scenes the port reads,
+and all of them are now bound:
+
+| script | command | actor | walk before it | scene | wait, walk end | scene length |
+|---|---|---|---|---|---|---|
+| 27 | 46 | LC_00 (NPC) | 40 ActorWalkTo | cooperNextArrival | 1250, 4325 ms (OG-413) | 9750 ms |
+| 29 | 49 | Loco_00 (NPC) | 44 ActorRunTo | postBasketballAmbush | 5800, 7530 ms | 10050 -> 11780 ms |
+| 30 | 48 | Loco_01 (NPC) | 46 ActorWalkTo | elToroArrival | 5650, 11792 ms | 12150 -> 18292 ms |
+| 31 | 129 | YakuzaB_00 (NPC) | 122 ActorRunTo | vanHandshake | 1600, 3064 ms | 5700 -> 11941 ms |
+| 31 | 131 | Juan_00 (NPC) | 130 ActorWalkTo | vanHandshake | 3064, 5717 ms | (same scene) |
+| 31 | 139 | Juan_00 (NPC) | 138 ActorWalkTo | vanHandshake | 8717, 10841 ms | (same scene) |
+| 31 | 222 | Latisha_00 (NPC) | 207 ActorWalkTo | vanFourthArrival | 4500, 9879 ms | 11150 -> 16529 ms |
+| 32 | 18 | Latisha_00 (NPC) | 17 ActorWalkTo | script32Intro | 3800, 5441 ms | 13350 -> 14991 ms |
+| 33 | 48 | Player | 42 ActorWalkTo | script33Intro | 10200, 12011 ms | 19100 -> 20911 ms |
+| 36 | 86 | YakuzaA_00 (NPC) | 80 ActorWalkTo | script36Arrival | 1500, 4477 ms | 11450 -> 16731 ms |
+| 36 | 126 | YakuzaA_00 (NPC) | 125 ActorRunTo | script36Arrival | 12377, 14681 ms | (same scene) |
+
+The times are after the earlier waits of the same scene. Script 37's four
+(25 Latisha_00, 28 Player, 29 Juan_00, 72 aPickup_00) are after its
+checkpoint, the only command of script 37 the port reads (the cp37 step
+stops at the marker). Scripts 0-5, 17, 34, 35, 38-66 and 75 are not read by
+the port's timeline reader at all.
+
+The player's case (script 33). PlayerTest::walkToLocation 0x301535 sets
++0xf0 |= 0x8000 and calls Character::walkToLocation 0x2f400d, which stores
+the walking state 2 in the low byte of Character +0xec (PlayerTest +0xf0, the
+word case 5 tests & 0xfe at 0x33bf78..0x33bf7e). PlayerTest::Update 0x304ec9
+tests 0x8000 (0x305112). Once the squared distance to the destination is
+below +0x7c (0x305192), it clears the bit (0x30565e, mask 0xffff7fff) and
+calls vt+0xc. That slot is PlayerTest::Stop 0x301a3d (vtable 0x4aaf30 + 8 +
+0xc), whose Character::Stop 0x2f1d3d stores the idle state 1. So the
+player's wait also ends when the walk ends, as an NPC's does, and the same
+bind applies.
+
+Changes (city_assets):
+
+- `StopWait` records its script and command index (`CityScriptMap::commandAt`)
+  and `after`: the timed entries read after the wait at the wait's own time,
+  by kind (cameras, fades, dialogue, audio, placements, drives, deferred
+  disables, blocking tutorials, follow camera, MissionOver; animations by
+  actor). The reader counts them for every wait at that time.
+- `bindCityStopWaits` used to throw for an entry at the wait's own time. It
+  now moves such entries with the wait. It first checks that every entry of
+  that kind at that time is one read after the wait, and throws if not (an
+  entry read before the wait at the same time would keep its order only by
+  chance). Motions read after the wait always move. Earlier, a motion at the
+  wait's own time (script 31 130 ActorWalkTo(Juan_00)) did not move.
+  `extras` moves route times taken from the scene's commands: script 31's 142
+  ActorEnterCar(Player, aVan_00) (`vanHandshakeEntryMs`).
+- The seven scenes above are bound after their cameras are resolved, next to
+  OG-413's bind.
+
+Strict stops that remain are all inside `bindCityStopWaits`, and no scene the
+port reads reaches them (the retail load passes):
+
+- no walk motion before the wait (the stopped state of an actor never told to
+  walk is not established);
+- a driven vehicle (vehicle speed == 0, 0x33b6fe..0x33b704, is not modelled
+  for cinematic drives);
+- a wait in a scene with WaitPathEnded;
+- an entry of a moved kind at the wait's time read before the wait;
+- a route time at the wait's own time.
+
+The only vehicle waits are script 1 49 (aCadillac_00, after 44 CarDriveTo)
+and script 37 72 (aPickup_00, after 70 Enable and 71 opcode 53, with no
+drive). The only wait with no earlier move is script 66 1 (Player). None of
+them is read.
+
+Checks: `city_cinematic_entrance_test` checks every route scene's waits.
+
+- Each is a retail WaitForStop, and its actor's walk outlasts it.
+- No entry starts while the walk runs.
+- The command after the wait, past its Waits, starts at the walk's end plus
+  those Waits.
+- The set of bound commands is exactly the eleven above.
+- No other opcode 5 is in the route's scripts, except script 37 past its
+  checkpoint.
+- Script 31's van entry follows the handshake's last walk.
+
+Removing any one bind call fails the test, and so do the `after` shift, the
+motion shift at the wait's own time, the van-entry extra, half shifts and a
+dropped carried delay (mutation record in the OG-416 review notes).
+
+Recorded, not changed:
+
+- The walk's length is bindMotions' model: distance times clip length over
+  stride, to the destination. The original stops at the arrival radius
+  (+0x78, 100 cm squared for NPC walks; +0x7c for the player), so each wait
+  can end up to about one stride earlier than the port's.
+- Script 30's 46 ActorWalkTo(Loco_01) is 6142 ms in that model, the longest
+  of these walks.
+- The checkpoint steps of scripts 29-36 still run their scenes on coarse
+  frames; they play the longer scenes unchanged. Live-frame checks of each
+  scene are per-mission work.

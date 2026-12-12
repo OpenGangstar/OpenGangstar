@@ -12264,14 +12264,14 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3828 record",
-      "city_assets.h:823 BlockingTutorial::?",
+      "city_assets.cpp:311 bindCityStopWaits",
+      "city_assets.cpp:3918 record",
+      "city_assets.h:835 BlockingTutorial::?",
       "city_view.cpp:2672 std::sqrt",
       "retail_mission.cpp:215 t",
       "retail_mission.h:121 RetailTravelHooks::void",
       "retail_player_object.cpp:444 stop",
-      "retail_player_object.h:292 RetailPlayerObject::stop",
-      "vulkan.cpp:5245 ?"
+      "retail_player_object.h:292 RetailPlayerObject::stop"
      ]
     }
    ],
@@ -16141,8 +16141,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3208 retailVehicleEnterAnimIsLow",
-      "city_assets.h:1376 CityBresTexture::loadCitySpawnCars",
+      "city_assets.cpp:3266 retailVehicleEnterAnimIsLow",
+      "city_assets.h:1388 CityBresTexture::loadCitySpawnCars",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:11 retailVehicleIsLow",
       "retail_player.h:54 RetailPlayerVehicleFields::retailVehicleEnterAnimIsLow",
@@ -17732,6 +17732,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:308 ?",
       "retail_character.h:216 RetailCharacter::characterWalkToLocation",
       "retail_mission.cpp:337 walkToLocation",
       "retail_player_object.cpp:456 walkTo",
@@ -26297,7 +26298,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:822 BlockingTutorial::?",
+      "city_assets.h:834 BlockingTutorial::?",
       "city_view.cpp:2820 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -27252,8 +27253,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3208 retailVehicleEnterAnimIsLow",
-      "city_assets.h:1376 CityBresTexture::loadCitySpawnCars",
+      "city_assets.cpp:3266 retailVehicleEnterAnimIsLow",
+      "city_assets.h:1388 CityBresTexture::loadCitySpawnCars",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:11 retailVehicleIsLow",
       "retail_player.h:54 RetailPlayerVehicleFields::retailVehicleEnterAnimIsLow",
@@ -30596,7 +30597,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:822 BlockingTutorial::?",
+      "city_assets.h:834 BlockingTutorial::?",
       "city_view.cpp:2820 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -33421,8 +33422,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1372 CityBresTexture::?",
-      "city_assets.h:1439 CityAnimationLibraries::loadCityDoorClips",
+      "city_assets.h:1384 CityBresTexture::?",
+      "city_assets.h:1451 CityAnimationLibraries::loadCityDoorClips",
       "city_view.h:195 CitySurfaceNode::?",
       "retail_vehicle.cpp:1833 RetailVehicle::loadUnpooledScene",
       "retail_vehicle.h:496 RetailVehicle::load",
@@ -33456,10 +33457,10 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3160 bindCityVehicleRecord",
-      "city_assets.cpp:3235 readCityVehicleDefinition",
+      "city_assets.cpp:3218 bindCityVehicleRecord",
+      "city_assets.cpp:3293 readCityVehicleDefinition",
       "city_assets.h:418 CityMetatypeCatalog::readCityVehicleDefinition",
-      "city_assets.h:1372 CityBresTexture::?",
+      "city_assets.h:1384 CityBresTexture::?",
       "retail_game_object_manager.h:24 RetailVehicleRecord::?",
       "retail_game_object_manager.h:41 RetailVehicleRecord::?",
       "retail_player.h:55 RetailPlayerVehicleFields::retailVehicleEnterAnimIsLow",
@@ -33982,7 +33983,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3966 signedInteger",
+      "city_assets.cpp:4056 signedInteger",
       "city_assets.h:722 CityCinematicPlacement::?",
       "city_assets.h:732 CityCinematicPlacement::cityTransformationTriangle",
       "city_view.cpp:2690 ?",
@@ -38596,14 +38597,14 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3828 record",
-      "city_assets.h:823 BlockingTutorial::?",
+      "city_assets.cpp:311 bindCityStopWaits",
+      "city_assets.cpp:3918 record",
+      "city_assets.h:835 BlockingTutorial::?",
       "city_view.cpp:2672 std::sqrt",
       "retail_mission.cpp:215 t",
       "retail_mission.h:121 RetailTravelHooks::void",
       "retail_player_object.cpp:444 stop",
-      "retail_player_object.h:292 RetailPlayerObject::stop",
-      "vulkan.cpp:5245 ?"
+      "retail_player_object.h:292 RetailPlayerObject::stop"
      ]
     }
    ],
@@ -40701,14 +40702,14 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3828 record",
-      "city_assets.h:823 BlockingTutorial::?",
+      "city_assets.cpp:311 bindCityStopWaits",
+      "city_assets.cpp:3918 record",
+      "city_assets.h:835 BlockingTutorial::?",
       "city_view.cpp:2672 std::sqrt",
       "retail_mission.cpp:215 t",
       "retail_mission.h:121 RetailTravelHooks::void",
       "retail_player_object.cpp:444 stop",
-      "retail_player_object.h:292 RetailPlayerObject::stop",
-      "vulkan.cpp:5245 ?"
+      "retail_player_object.h:292 RetailPlayerObject::stop"
      ]
     }
    ],
@@ -61898,7 +61899,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1413 ?",
+      "city_assets.h:1425 ?",
       "retail_character.h:40 RetailCharacterGlobals::?",
       "retail_character.h:226 RetailCharacter::attachAnimation",
       "retail_npc.cpp:182 RetailNpc::bindAnimation",
@@ -73984,7 +73985,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1413 ?",
+      "city_assets.h:1425 ?",
       "retail_character.h:40 RetailCharacterGlobals::?",
       "retail_character.h:226 RetailCharacter::attachAnimation",
       "retail_npc.cpp:182 RetailNpc::bindAnimation",
@@ -83562,14 +83563,14 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3828 record",
-      "city_assets.h:823 BlockingTutorial::?",
+      "city_assets.cpp:311 bindCityStopWaits",
+      "city_assets.cpp:3918 record",
+      "city_assets.h:835 BlockingTutorial::?",
       "city_view.cpp:2672 std::sqrt",
       "retail_application.cpp:276 rows",
       "retail_mission.cpp:215 t",
       "retail_mission.h:121 RetailTravelHooks::void",
-      "retail_player_object.cpp:444 stop",
-      "retail_player_object.h:292 RetailPlayerObject::stop"
+      "retail_player_object.cpp:444 stop"
      ]
     }
    ],
@@ -84757,6 +84758,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
+      "city_assets.cpp:308 ?",
       "retail_character.h:216 RetailCharacter::characterWalkToLocation",
       "retail_mission.cpp:337 walkToLocation",
       "retail_player_object.cpp:456 walkTo",
@@ -88621,7 +88623,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:822 BlockingTutorial::?",
+      "city_assets.h:834 BlockingTutorial::?",
       "city_view.cpp:2820 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -93872,7 +93874,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:5829 std::runtime_error",
+      "city_assets.cpp:5919 std::runtime_error",
       "city_assets.h:718 CityCinematicPlacement::?",
       "city_assets.h:725 CityCinematicPlacement::?",
       "retail_player.cpp:388 stopDriving",
@@ -104887,14 +104889,14 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
+      "city_assets.cpp:309 ?",
       "city_view.cpp:2818 ?",
       "city_view.h:586 CityPlayback::updatePlayerFloor",
       "retail_player.cpp:72 RetailPlayer::updateCarInteraction",
       "retail_player.h:235 Owned::update",
       "retail_player_object.cpp:783 RetailPlayerObject::update",
       "retail_player_object.h:231 RetailPlayerObject::update",
-      "vulkan.cpp:9488 updatePlayerFloor",
-      "world_host_kinds.cpp:56 ShopView"
+      "vulkan.cpp:9488 updatePlayerFloor"
      ]
     },
     {
@@ -107382,8 +107384,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1372 CityBresTexture::?",
-      "city_assets.h:1439 CityAnimationLibraries::loadCityDoorClips",
+      "city_assets.h:1384 CityBresTexture::?",
+      "city_assets.h:1451 CityAnimationLibraries::loadCityDoorClips",
       "city_view.h:195 CitySurfaceNode::?",
       "retail_vehicle.cpp:1833 RetailVehicle::loadUnpooledScene",
       "retail_vehicle.h:496 RetailVehicle::load",
@@ -107536,10 +107538,10 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2353 require",
-      "city_assets.h:1414 ?",
-      "city_assets.h:1419 ?",
-      "city_assets.h:1440 CityAnimationLibraries::loadCityDoorClips",
+      "city_assets.cpp:2411 require",
+      "city_assets.h:1426 ?",
+      "city_assets.h:1431 ?",
+      "city_assets.h:1452 CityAnimationLibraries::loadCityDoorClips",
       "retail_collada_animator.h:18 ?",
       "retail_collada_animator.h:158 Binding::?",
       "retail_vehicle.cpp:1758 construction"
@@ -112276,7 +112278,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:822 BlockingTutorial::?",
+      "city_assets.h:834 BlockingTutorial::?",
       "city_view.cpp:2820 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -118696,7 +118698,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1387 CitySpawnCar::readCityParticleClip",
+      "city_assets.h:1399 CitySpawnCar::readCityParticleClip",
       "world_host_boundary.cpp:1829 RetailActorLoadedResource::load",
       "world_host_boundary.h:23 ?",
       "world_host_explosion.cpp:203 what",
@@ -118772,7 +118774,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1386 CitySpawnCar::readCityParticleClip",
+      "city_assets.h:1398 CitySpawnCar::readCityParticleClip",
       "retail_collada_animator.h:178 RetailColladaAnimatorDatabase::?",
       "retail_lock.cpp:38 constructScene",
       "retail_lock.h:54 RetailLock::?",
@@ -121223,7 +121225,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:1334 CityMissionDefinition::loadCityNavigation",
+      "city_assets.h:1346 CityMissionDefinition::loadCityNavigation",
       "city_view.cpp:2725 ?",
       "city_view.h:108 VehicleFootprint::bindHeightmap",
       "retail_physic_material_types.h:4 ?",
@@ -143854,7 +143856,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:822 BlockingTutorial::?",
+      "city_assets.h:834 BlockingTutorial::?",
       "city_view.cpp:2820 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
