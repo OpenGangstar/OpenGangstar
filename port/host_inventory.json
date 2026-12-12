@@ -37532,7 +37532,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14692 std::runtime_error",
+      "vulkan.cpp:14893 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -53470,7 +53470,7 @@
       "vulkan.cpp:3350 blinkCityHud",
       "vulkan.cpp:8659 bound",
       "vulkan.cpp:11058 blinkCityHud",
-      "vulkan.cpp:15310 payphoneLockProgram",
+      "vulkan.cpp:15511 payphoneLockProgram",
       "world_host_hud.cpp:191 retailHudBlink",
       "world_host_hud.h:263 RetailWorldHud::blink"
      ]
@@ -74601,7 +74601,7 @@
       "retail_save.h:135 RetailSaveWeaponState::~RetailSaveSource",
       "retail_save.h:229 RetailPersistenceReader::retailSampleAndSave",
       "retail_weapon_manager.h:419 RetailPlayerWeaponHost::RetailWeaponSaveSource",
-      "vulkan.cpp:14691 std::runtime_error",
+      "vulkan.cpp:14892 std::runtime_error",
       "world_host_mission.h:11 ?",
       "world_host_player_frame.h:41 ?",
       "world_host_save.h:6 ?",
@@ -90593,7 +90593,7 @@
       "vulkan.cpp:3350 blinkCityHud",
       "vulkan.cpp:8659 bound",
       "vulkan.cpp:11058 blinkCityHud",
-      "vulkan.cpp:15310 payphoneLockProgram",
+      "vulkan.cpp:15511 payphoneLockProgram",
       "world_host_hud.cpp:191 retailHudBlink",
       "world_host_hud.h:263 RetailWorldHud::blink"
      ]
@@ -92994,7 +92994,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14692 std::runtime_error",
+      "vulkan.cpp:14893 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -93270,7 +93270,7 @@
      "native_citations": [
       "retail_mission.cpp:861 end",
       "vulkan.cpp:3886 completeOpeningMission",
-      "vulkan.cpp:14711 stat",
+      "vulkan.cpp:14912 stat",
       "world_host_script_flow.cpp:362 end",
       "world_host_script_flow.h:26 ?"
      ]
@@ -94071,7 +94071,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14692 std::runtime_error",
+      "vulkan.cpp:14893 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -95340,7 +95340,7 @@
       "retail_save.h:96 RetailAudioPreferences::windowsCheckpointHandoff",
       "retail_save.h:231 RetailPersistenceReader::retailLoadAndApply",
       "retail_weapon_manager.h:432 RetailWeaponSaveSource::RetailWeaponSaveTarget",
-      "vulkan.cpp:14691 std::runtime_error",
+      "vulkan.cpp:14892 std::runtime_error",
       "world_host_script_game.cpp:38 SaveWorld",
       "world_host_script_game.h:30 ?"
      ]
@@ -95359,7 +95359,7 @@
       "retail_save.h:96 RetailAudioPreferences::windowsCheckpointHandoff",
       "retail_save.h:231 RetailPersistenceReader::retailLoadAndApply",
       "retail_weapon_manager.h:432 RetailWeaponSaveSource::RetailWeaponSaveTarget",
-      "vulkan.cpp:14691 std::runtime_error",
+      "vulkan.cpp:14892 std::runtime_error",
       "world_host_script_game.cpp:38 SaveWorld",
       "world_host_script_game.h:30 ?"
      ]
@@ -95804,7 +95804,7 @@
      "source": "above",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14692 std::runtime_error",
+      "vulkan.cpp:14893 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -137409,7 +137409,7 @@
       "retail_save.h:135 RetailSaveWeaponState::~RetailSaveSource",
       "retail_save.h:229 RetailPersistenceReader::retailSampleAndSave",
       "retail_weapon_manager.h:419 RetailPlayerWeaponHost::RetailWeaponSaveSource",
-      "vulkan.cpp:14691 std::runtime_error",
+      "vulkan.cpp:14892 std::runtime_error",
       "world_host_mission.h:11 ?",
       "world_host_player_frame.h:41 ?",
       "world_host_save.h:6 ?",

@@ -911,3 +911,101 @@ Recorded, not changed:
 - 70 Release(aHummer_00) marks the Hummer for removal
   (`hummerRemovalPending`); script 28 keeps the released Hummer while it is
   the player's last used vehicle (OG-320).
+
+## OG-417: script 28 (the basketball-court guards) in live frames
+
+The cp28:5 Continue smoke step, and the script 28 part of cp25:2, cp26:3
+and cp27:4, run all of script 28 in 16 ms frames with presses (vulkan.cpp,
+`postLc && !postBasketball` branch): the marker, FadeOut 400 and title (0-2),
+the intro (3-20: PlayScript 101 / 93, MissionObjective), the drive (21
+WaitCheckpoint(CheckpointDrive_bball), 22 StopObject(Player)), the arrival
+scene (23-43: FadeOut 300, Wait 300, Enable LocoGuard_00..02, three cameras,
+two lines, CamDefault, MissionObjective), the fight (44-51: Wait 1000,
+ShowTutorial, Wait 2000, opcode 46, TagForKill x3, the tagged-kill wait 91),
+the closing scene (52-76: FadeOut 1000, HideTutorial, Wait 600, two cameras,
+three lines, Release(LocoGuard_00..02), MissionOver, FadeIn 600), the reward
+and the script 29 marker (77 unlocks script 29). The player enters a car
+with a real E key message, drives it with W (or S, when the parked car's
+nose is blocked) held, leaves it with E after the arrival scene and fights
+the three guards with Q (lock) and F (punch, pressed again as each punch clip
+ends) through `touch->message`. The earlier step's 250 to 4000 ms frames,
+direct `health = 0` / `health = 1` writes on the guards and direct
+`punchLocoOpponent` calls are gone. Before the marker the player restocks
+at the unlocked weapon shop, as at script 27 (OG-413). The step teleports the
+player to the shop entrance, the marker, the checkpoint, beside the car and
+next to each guard, and the car onto CheckpointDrive_bball, as the other
+checkpoint steps do; it sets no script state.
+
+Checked per command: title only after the 400 ms fade; the intro played for
+at least its timeline; 21 holds 30 frames with the player on foot inside the
+radius (message 0x3023) and 60 or 120 frames while the car drives away from
+the checkpoint; the checkpoint releases with the car on it and 22 leaves it
+stopped and occupied; the arrival scene is the authored one (opening FadeOut
+300 at 0 ms, 3 cameras, 2 lines) and plays at least its timeline; the three
+guards spawn idle, alive and untagged; the tutorial appears on the tick past
+1000 ms (63 frames, one Tutorial menu state, the selected caption) and the
+tags on the tick past the following 2000 ms (126 frames); every live guard
+stays tagged and unreleased and each kill clears its tag within 2 frames;
+the closing starts in the kill's command run with the tutorial still shown,
+the fallen guards not yet released and no cash paid; HideTutorial runs after
+the 1000 ms FadeOut (63 frames from the last kill); no guard is released
+before the closing's Release time and all three are released by its end;
++500 is paid once at MissionOver, `openingMissionsPaid[5]`, reward index 5,
+stat 49 = 6, the next marker.
+
+Stops found:
+
+- No exception, no unbound host, no command stuck where the original
+  continues, and no silently dropped command. Script 28 (78 commands) and its
+  children 101 (4) and 93 (8) have no WaitForStop (opcode 5) and no
+  WaitPathEnded (49), so neither `bindCityStopWaits` nor `bindCityPathWaits`
+  applies; the timeline reader's motion and animation slots are null for the
+  arrival and closing scenes, which hold no 6 / 7 / 25 / 26 / 34 / 35.
+- The step's own drive: the parked SpawnPoint car a Continue enters (OG-332)
+  did not move with W held (CityPlayback::drive's car-footprint wall test,
+  `crossesWallInCar`, refused every forward step and reset the speed to 0),
+  as a player in a nose-in parked car would find; the step now reverses (S)
+  when W leaves the car where it was. The kept Hummer of a chain through
+  script 27 drives forward. Review finding: this is the level data. The car
+  is PorscheBlack (metatype 116) at SpawnParkedCar_30, (-20746, -33071),
+  rotation (0, 0, -175). SpawnPoint::Load 0x306b10 passes the record's three
+  rotation ints to SpawnPoint::SetRotation 0x306475 (degrees to radians, Euler
+  quaternion), and SpawnPoint::spawn 0x3067d5 applies it with vt+0x48 before
+  SetPosition, so the port's yaw -175 is the retail heading. The nose faces
+  a raised island: the ground steps from -56 to -4 cm 210..340 cm ahead, and
+  its Plane collision outline (walls 25648..25659, z -67..33) crosses the
+  car's axis 216 cm ahead. The footprint (front 259 cm, rear 280 cm, half
+  width 115.8 cm) is the shape Vehicle::CreateBody 0x30fac8 gives the Box2D
+  chassis: a box of half width MaxX / 100 between MinY + MaxX and MaxY - MaxX
+  of the model's bounding box (0x30fb62..0x30fc0a), plus end circles. So the
+  front circle starts 41.8 cm into the island, and forward is blocked in the
+  original too. Of the 182 parked SpawnPoints, 175 start clear of every wall
+  at their record heading. The other 7 include three more points of this lot
+  (scheduler indices 182, 183 and 185; this car is 184). Not ported: the original's Box2D would push the overlapping car
+  out (about 42 cm back) where the port only refuses a step towards the
+  face. That is the unported vehicle physics (STATUS.md).
+
+Recorded, not changed:
+
+- 72-74 Release(LocoGuard_00..02) (0x33b322, LevelObject +4 |= 0x400) are
+  the closing scene's deferred disables: the fallen guards become
+  `disablePending` and are removed once out of the camera frustum. The
+  original's GS3DStuff::checkForDespawn 0x2dd0c1 takes a dead NPC (vt+0x54)
+  to the common test: despawn at once when +4 has 0x800, else when its
+  squared distance from SpawnPoint::s_outterCenterCiv reaches 9e6 (3000 cm;
+  0x2dd10e..0x2dd194, `retailGs3dCheckForDespawn`). This frustum rule is
+  every CityRender fight opponent's (scripts 25-27, 29 onward), so it needs
+  its own task with an adapter from CityFightOpponent to RetailGs3dWorld.
+- The guards cost the same 288 vitals as script 27's Locos (the
+  `pursueMeleeTarget` cadence, OG-413 / OG-415). A cp28:5 Continue starts
+  with 300 (health, no armor) and the chain through script 27 with 212, which
+  cannot survive the fight; hence the shop restock (500). The step prints the
+  vitals before the shop.
+- The player's car exit after the arrival takes about 146 to 157 frames
+  (door clip) before the player is on foot; the guards do not attack a player
+  who has not hit them (`CityFightOpponent::attacking`), as at scripts 26 /
+  27, so the fight starts after the tags with the player on foot.
+- 22 StopObject(Player) and WaitCheckpoint's own Checkpoint +96 stop
+  (`h.stop(player)`, 0x33a8fe) both stop the seated car (as at script 27).
+- 53 HideTutorial is folded into the closing at the 52 FadeOut's end
+  (`basketballTutorialHideMs`, OG-331), a direct flag write there.

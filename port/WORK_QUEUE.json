@@ -10201,6 +10201,24 @@
       "status": "TODO",
       "description": "WaitForStop (opcode 5) is still silently dropped by the timeline reader in scenes other than cooperNextArrival (scripts 29, 30, 31, 32, 33, 37 on the matrix route; list in port/build/reviews/OG-413/notes.md). Bind each with bindCityStopWaits and a live-frame check.",
       "notes": ""
+    },
+    {
+      "id": "OG-417",
+      "status": "DONE",
+      "description": "Script 28 (cp28:5) in live frames.",
+      "notes": "Reviewed, BATCH101."
+    },
+    {
+      "id": "OG-418",
+      "status": "TODO",
+      "description": "Fallen fight opponents are removed when they leave the camera frustum, not by GS3DStuff::checkForDespawn 0x2dd0c1 (immediate on +4 & 0x800, else 3000 cm from s_outterCenterCiv). Wire them to the ported retailGs3dCheckForDespawn for every fight.",
+      "notes": "From the OG-417 review."
+    },
+    {
+      "id": "OG-419",
+      "status": "TODO",
+      "description": "Vehicle depenetration on spawn: Box2D pushes a body that starts overlapping a static Plane out; the port only refuses steps into the face. 7 of 182 parked points overlap (182..185 by the basketball court, 175, 189, 2746). Part of the unported Vehicle::UpdatePhysic 0x30d6c9. Low priority.",
+      "notes": "From the OG-417 review."
     }
   ],
   "orchestrator_resources": [

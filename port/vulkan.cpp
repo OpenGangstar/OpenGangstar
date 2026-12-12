@@ -13423,23 +13423,76 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << " gate frames, " << closingFrames << " closing frames).\n" << std::flush;
                     }
                     if (postLc && !postBasketball) {
+                        // OG-417: script 28 (the basketball-court guards, mission title 5) from its marker to
+                        // MissionOver in live 16 ms frames with presses (a screen press every 320 ms during scenes,
+                        // real key messages through touch->message): the marker, fade and title (0-2), the intro
+                        // (3-20: PlayScript 101 / 93, MissionObjective), the drive (21 WaitCheckpoint
+                        // (CheckpointDrive_bball), 22 StopObject(Player)), the arrival scene (23-43: FadeOut 300,
+                        // Wait 300, Enable LocoGuard_00..02, MissionObjective), the fight (44-51: Wait 1000,
+                        // ShowTutorial, Wait 2000, clear attacks, TagForKill x3, the tagged-kill wait) and the
+                        // closing scene (52-77: FadeOut 1000, HideTutorial, Release x3, MissionOver, FadeIn, unlock
+                        // 29). The step teleports the player to the weapon shop entrance, the marker, the
+                        // checkpoint, a parked car (or the kept Hummer) and beside each guard, and the car onto
+                        // the checkpoint, as the other checkpoint steps do; it sets no script state.
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+                        const auto pressKey = [&](WPARAM key) {
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, key, 0);
+                        };
+                        // The player restocks at the unlocked weapon shop before the mission, as for script 27
+                        // (MISSIONS.md OG-413 / OG-417): three guards cost more vitals than a chain through
+                        // scripts 25-27 leaves the player.
+                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
+                            throw std::runtime_error("Script 28 checkpoint has no unlocked weapon shop.");
+                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
+                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
+                        update(16);
+                        pressKey('E');
+                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
+                            throw std::runtime_error("Script 28 weapon shop did not open on its entrance press.");
+                        for (int service = 0; service < 2; ++service) {
+                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
+                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
+                            if (full) continue;
+                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
+                            const auto cashBeforeService = playback.playerCash;
+                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
+                            pressKey(VK_RETURN);
+                            pressKey(VK_RETURN);
+                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
+                                playback.playerCash != cashBeforeService - price ||
+                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
+                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
+                                throw std::runtime_error("Script 28 weapon shop did not sell its service " +
+                                                         std::to_string(service) + " for " + std::to_string(price) +
+                                                         " (cash " + std::to_string(cashBeforeService) + ").");
+                        }
+                        pressKey(VK_ESCAPE);
+                        if (render.weaponShopOpen) throw std::runtime_error("Script 28 weapon shop did not close.");
                         placeSmokePlayer(render, route.marker.position);
-                        update(0);
+                        update(16);
                         if (render.missionTitleIndex != 5 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 28 did not start at the retail LC checkpoint.");
-                        update(route.brawlNextFadeMs);
-                        if (!missionTitleActive(render) || cityMissionTitleText(render, 5).empty())
-                            throw std::runtime_error("Script 28 did not present its retail title.");
-                        update(4000);
-                        if (render.activeMissionCinematic != &route.brawlNextIntro || !render.postFightCinematic)
-                            throw std::runtime_error("Script 28 did not play its opening scene.");
-                        for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
-                        update(0);
+                        // 1 FadeOut 400 runs before 2 MissionStart(12) shows the title and the intro starts.
+                        bool sawTitle = false;
+                        int titleFrames = 0;
+                        for (; titleFrames < 1000 && !render.postFightCinematic; ++titleFrames) {
+                            update(16);
+                            sawTitle |= missionTitleActive(render) && !cityMissionTitleText(render, 5).empty();
+                        }
+                        if (!sawTitle || render.activeMissionCinematic != &route.brawlNextIntro || !render.postFightCinematic ||
+                            route.brawlNextFadeMs != 400 || titleFrames * 16 < static_cast<int>(route.brawlNextFadeMs))
+                            throw std::runtime_error("Script 28 title did not start its opening scene.");
+                        int introFrames = 0;
+                        for (; introFrames < 12000 && render.postFightCinematic; ++introFrames)
+                            update(16, introFrames % 20 == 0);
+                        for (int step = 0; step < 60 && !render.basketballRouteScript; ++step) update(16);
                         if (render.postFightCinematic || !render.basketballRouteScript || !render.basketballMarker ||
-                            render.opening.payphone->postFight.nextCheckpoint->brawlNextObjective.empty() || !render.basketballFirstSurface)
+                            route.brawlNextObjective.empty() || !render.basketballFirstSurface ||
+                            introFrames * 16 < static_cast<int>(route.brawlNextIntro.durationMs) || playback.missionFailure)
                             throw std::runtime_error("Script 28 did not activate its basketball checkpoint.");
                         // OG-316: script 28 21 WaitCheckpoint(CheckpointDrive_bball): level record metatype 23,
                         // radius 450. For metatype 23 WaitCheckpoint (0x33a9f2 -> 0x33c08c) requires PlayerTest
@@ -13447,7 +13500,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // (ScriptManager::message -> Mission::message) and keeps waiting with the checkpoint
                         // shown. Only a player who drives in releases it.
                         placeSmokePlayer(render, route.basketballCheckpoint->position);
-                        update(0);
+                        for (int step = 0; step < 30; ++step) update(16);
                         if (!render.basketballRouteScript || !render.basketballMarker || render.pendingHummerCinematic ||
                             render.scriptMissionText.hud.textId != 0x3023)
                             throw std::runtime_error("Script 28 admitted the player on foot to its drive checkpoint.");
@@ -13523,40 +13576,100 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Script 28 drive checkpoint: the player is still seated in the kept car.");
                             placeSmokePlayer(render, playback.vehicle->position);
                         }
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressKey('E');
                         if (!playback.vehicle || (spawnCarEntry && !render.spawnPlaybackCar))
                             throw std::runtime_error("Script 28 enter press did not take the world car (OG-332).");
                         auto& car = *playback.vehicle;
-                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
-                        if (!car.occupied) throw std::runtime_error("Could not enter a car for the basketball checkpoint.");
-                        car.position = route.basketballCheckpoint->position;
-                        const auto bballGround = render.terrain.groundContact(car.position, std::nullopt, 300, 300);
-                        if (!bballGround) throw std::runtime_error("Script 28 checkpoint ground is missing.");
-                        car.position[2] = bballGround->height;
-                        car.groundTriangle = bballGround->triangle;
-                        car.airborne = false;
-                        update(0);
+                        int entryFrames = 0;
+                        for (; entryFrames < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++entryFrames)
+                            update(16);
+                        if (!car.occupied || !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
+                            throw std::runtime_error("Could not enter a car for the basketball checkpoint.");
+                        // 21 WaitCheckpoint holds the program until the car reaches CheckpointDrive_bball. The player
+                        // drives (W held) meanwhile, away from it, so the car is moving when it reaches the checkpoint.
+                        // A parked car can face a wall or kerb: the player then reverses (S) instead.
+                        const auto driveStart = car.position;
+                        float driveTopSpeed = 0;
+                        WPARAM driveKey = 'W';
+                        touch->message(window, WM_KEYDOWN, driveKey, 0);
+                        for (int step = 0; step < 60; ++step) {
+                            update(16);
+                            driveTopSpeed = std::max(driveTopSpeed, std::abs(car.speed));
+                        }
+                        if (car.position == driveStart) {
+                            touch->message(window, WM_KEYUP, driveKey, 0);
+                            driveKey = 'S';
+                            touch->message(window, WM_KEYDOWN, driveKey, 0);
+                            for (int step = 0; step < 60; ++step) {
+                                update(16);
+                                driveTopSpeed = std::max(driveTopSpeed, std::abs(car.speed));
+                            }
+                        }
+                        if (!render.basketballRouteScript || !render.basketballMarker || car.speed == 0 ||
+                            render.pendingHummerCinematic)
+                            throw std::runtime_error("Script 28 released its drive checkpoint away from it, or the car did not drive (route " +
+                                                     std::to_string(render.basketballRouteScript.has_value()) + ", marker " +
+                                                     std::to_string(render.basketballMarker.has_value()) + ", speed " +
+                                                     std::to_string(car.speed) + ", pending " +
+                                                     std::to_string(render.pendingHummerCinematic != nullptr) + ", spawn " +
+                                                     std::to_string(spawnCarEntry) + ", top " + std::to_string(driveTopSpeed) + ", moved " +
+                                                     std::to_string(std::hypot(car.position[0] - driveStart[0], car.position[1] - driveStart[1])) +
+                                                     ", occupied " + std::to_string(car.occupied) + ", entry " + std::to_string(entryFrames) + ").");
+                        {
+                            const auto ground = render.terrain.groundContact(route.basketballCheckpoint->position,
+                                                                             std::nullopt, 300, 300);
+                            if (!ground) throw std::runtime_error("Script 28 checkpoint ground is missing.");
+                            car.position = route.basketballCheckpoint->position;
+                            car.position[2] = ground->height;
+                            car.groundTriangle = ground->triangle;
+                            car.airborne = false;
+                        }
+                        update(16);
+                        touch->message(window, WM_KEYUP, driveKey, 0);
                         // 21 WaitCheckpoint, 22 StopObject(Player): PlayerTest::Stop stops the seated player's car.
                         if (render.basketballMarker || render.basketballRouteScript || !car.occupied || car.speed != 0 ||
-                            render.pendingHummerCinematic != &route.basketballArrival)
-                            throw std::runtime_error("Script 28 did not release the basketball marker.");
-                        update(0);
-                        if (render.activeMissionCinematic != &route.basketballArrival || !render.postFightCinematic)
-                            throw std::runtime_error("Script 28 did not start the basketball cutscene.");
-                        for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || !render.taggedFightScript ||
-                            render.opening.payphone->postFight.nextCheckpoint->basketballFightObjective.empty() || playback.locoOpponents.size() != 3)
+                            (render.pendingHummerCinematic != &route.basketballArrival &&
+                             render.activeMissionCinematic != &route.basketballArrival))
+                            throw std::runtime_error("Script 28 did not release the basketball marker and stop the car.");
+                        int startFrames = 0;
+                        for (; startFrames < 60 && render.activeMissionCinematic != &route.basketballArrival; ++startFrames)
+                            update(16);
+                        // 23 FadeOut 300 and 24 Wait 300 open the arrival scene before 25 starts its cinematic.
+                        const auto& arrival = route.basketballArrival;
+                        if (render.activeMissionCinematic != &arrival || !render.postFightCinematic ||
+                            arrival.fades.empty() || arrival.fades.front().startMs != 0 || arrival.fades.front().fadeIn ||
+                            arrival.fades.front().durationMs != 300 || arrival.cameras.size() != 3 || arrival.dialogue.size() != 2)
+                            throw std::runtime_error("Script 28 did not start the authored basketball arrival scene.");
+                        int arrivalFrames = 0;
+                        for (; arrivalFrames < 12000 && render.postFightCinematic; ++arrivalFrames)
+                            update(16, arrivalFrames % 20 == 0);
+                        if (render.postFightCinematic || !render.taggedFightScript || route.basketballFightObjective.empty() ||
+                            arrivalFrames * 16 < static_cast<int>(arrival.durationMs) || playback.missionFailure ||
+                            playback.locoOpponents.size() != 3)
                             throw std::runtime_error("Script 28 did not spawn the basketball fight opponents.");
-                        update(0);
-                        update(1000);
-                        if (render.basketballTutorialVisible)
-                            throw std::runtime_error("Script 28 showed the basketball tutorial before the first wait expired.");
-                        update(1);
+                        // 26-28 Enable(LocoGuard_00..02) at their authored markers; untagged and idle until 47 / 48-50.
+                        for (const auto& name : route.basketballFightTargets) {
+                            const auto found = playback.locoOpponents.find(name);
+                            if (found == playback.locoOpponents.end() || found->second.taggedForKill ||
+                                found->second.health <= 0 || found->second.disabled || found->second.attacking)
+                                throw std::runtime_error("Script 28 did not enable its guard " + name + " idle and untagged.");
+                        }
+                        // OG-331: the player is still seated (22 StopObject(Player) only stops the car and the arrival
+                        // scene has no MoveTo(Player)). They leave the car by input (the exit press) to fight on foot.
+                        if (!car.occupied) throw std::runtime_error("Script 28 arrival took the player out of the car.");
+                        pressKey('E');
+                        int fightFrames = 1, exitFrames = 0;
+                        // 44 Wait 1000 (0x33ad06 ends only once its countdown is negative), then 45 ShowTutorial.
+                        int tutorialFrames = 1;
+                        for (; tutorialFrames < 200 && !render.basketballTutorialVisible; ++tutorialFrames) {
+                            update(16);
+                            if (!car.occupied && !car.doorAction && !exitFrames) exitFrames = tutorialFrames;
+                        }
                         if (!render.basketballTutorialVisible || !render.basketballTutorial.descriptor ||
+                            tutorialFrames * 16 <= 1000 || tutorialFrames * 16 > 1000 + 2 * 16 ||
                             playback.locoOpponents.at("LocoGuard_00").taggedForKill)
-                            throw std::runtime_error("Script 28 did not show its tutorial before tagging the guards.");
+                            throw std::runtime_error("Script 28 did not show its tutorial after its 1000 ms wait (" +
+                                                     std::to_string(tutorialFrames) + " frames).");
                         // OG-331: the shown caption is the one Tutorial state on the Script VM's MenuManager stack.
                         if (cityScriptMenuDepth(render) != 1)
                             throw std::runtime_error("Script 28 ShowTutorial did not leave one Tutorial menu state.");
@@ -13564,61 +13677,149 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (const auto shown = selectCityCaptions(render);
                             shown.tutorial != &render.basketballTutorial || shown.caption)
                             throw std::runtime_error("Script 28 did not select the basketball tutorial caption.");
-                        // OG-331: 57 Wait(2000) (0x33ad06) ends only once its countdown is negative (`blt`), as the
-                        // first Wait(1000) above: 46 and the three 85 TagForKill run on the tick past 2000 ms.
-                        update(1000);
-                        update(1000);
-                        if (playback.locoOpponents.at("LocoGuard_00").taggedForKill)
-                            throw std::runtime_error("Script 28 tagged the guards before its 2000 ms wait expired.");
-                        update(1);
-                        auto& lastGuard = playback.locoOpponents.at("LocoGuard_02");
-                        for (auto& [name, guard] : playback.locoOpponents) {
-                            if (!guard.taggedForKill || guard.disabled || guard.health <= 0)
-                                throw std::runtime_error("Script 28 did not tag each authored guard.");
-                            if (&guard != &lastGuard) guard.health = 0;
+                        // 46 Wait 2000, then 47 (clear attacks) and 48-50 TagForKill on the tick past 2000 ms.
+                        int tagFrames = 0;
+                        for (; tagFrames < 300 && !playback.locoOpponents.at("LocoGuard_00").taggedForKill; ++tagFrames) {
+                            update(16);
+                            if (!car.occupied && !car.doorAction && !exitFrames) exitFrames = tutorialFrames + tagFrames;
                         }
-                        update(16);
-                        if (!render.taggedFightScript || !lastGuard.taggedForKill)
-                            throw std::runtime_error("Script 28 cleared the fight before the last guard fell.");
-                        // OG-331: the player is still seated (22 StopObject(Player) only stops the car and the arrival
-                        // scene has no MoveTo(Player)). They leave the car by input (the exit press) to fight on foot.
-                        if (!car.occupied) throw std::runtime_error("Script 28 arrival took the player out of the car.");
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
-                        for (int step = 0; step < 400 && (car.occupied || car.doorAction ||
-                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
-                        if (car.occupied || car.doorAction)
+                        if (tagFrames * 16 <= 2000 || tagFrames * 16 > 2000 + 2 * 16)
+                            throw std::runtime_error("Script 28 did not tag the guards after its 2000 ms wait (" +
+                                                     std::to_string(tagFrames) + " frames).");
+                        for (; exitFrames == 0 && fightFrames < 400; ++fightFrames) {
+                            update(16);
+                            if (!car.occupied && !car.doorAction) exitFrames = tutorialFrames + tagFrames + fightFrames;
+                        }
+                        if (car.occupied || car.doorAction || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
                             throw std::runtime_error("Script 28 player could not leave the car for the guard fight.");
-                        if (!render.taggedFightScript || !lastGuard.taggedForKill)
-                            throw std::runtime_error("Script 28 cleared the fight while the player left the car.");
-                        placeSmokePlayer(render, lastGuard.pose.position);
-                        lastGuard.health = 1;
-                        playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
-                        for (int step = 0; step < 20 && lastGuard.health > 0; ++step)
-                            playback.punchLocoOpponent(render.opening, render.terrain, 50, false, false);
-                        if (lastGuard.health != 0) throw std::runtime_error("Script 28 last guard survived lethal damage.");
-                        update(0);
-                        if (render.taggedFightScript || lastGuard.taggedForKill ||
-                            render.pendingHummerCinematic != &route.basketballClosing)
-                            throw std::runtime_error("Script 28 did not clear the tags and queue its closing scene.");
-                        const auto cashBeforeClosing = playback.playerCash;
-                        update(0);
-                        if (render.activeMissionCinematic != &route.basketballClosing ||
-                            !render.basketballTutorialVisible || playback.playerCash != cashBeforeClosing ||
-                            route.basketballClosing.cameras.size() != 2 ||
-                            route.basketballClosing.dialogue.size() != 3 || route.basketballUnlockedScript != 29)
+                        for (const auto& [name, guard] : playback.locoOpponents)
+                            if (!guard.taggedForKill || guard.disabled || guard.disablePending || guard.health <= 0)
+                                throw std::runtime_error("Script 28 did not tag each authored guard.");
+                        if (!render.taggedFightScript || !render.basketballTutorialVisible)
+                            throw std::runtime_error("Script 28 left its fight before a guard fell.");
+                        // The fight (51 wait for the tagged kills): the player locks (Q) the nearest guard and
+                        // punches (F) it, next to it, until it falls, then the next. Each death clears that guard's
+                        // tag (ScriptManager::taggedKilled) and the program holds until the last.
+                        const auto fightStartVitals = playback.playerHealth + playback.playerArmor;
+                        int kills = 0;
+                        fightFrames = 0;
+                        std::optional<std::string> locked;
+                        for (; fightFrames < 9000 && kills < 3 && !playback.missionFailure; ++fightFrames) {
+                            CityFightOpponent* target = nullptr;
+                            std::string targetName;
+                            float nearest = std::numeric_limits<float>::max();
+                            for (auto& [name, opponent] : playback.locoOpponents) {
+                                if (opponent.health <= 0) continue;
+                                const float d = std::hypot(opponent.pose.position[0] - playback.player->position[0],
+                                                           opponent.pose.position[1] - playback.player->position[1]);
+                                if (d < nearest) nearest = d, target = &opponent, targetName = name;
+                            }
+                            if (!target) break;
+                            if (nearest > 150) {
+                                placeSmokePlayer(render, {target->pose.position[0] + 80, target->pose.position[1],
+                                                          target->pose.position[2]});
+                                nearest = 80;
+                            }
+                            if (locked != targetName || playback.locoLockTarget != targetName) {
+                                if (playback.locoLockTarget) pressKey('Q'); // unlock the fallen or other target
+                                pressKey('Q');
+                                if (playback.locoLockTarget != targetName)
+                                    throw std::runtime_error("Script 28 Q did not lock the nearest guard.");
+                                locked = targetName;
+                            }
+                            // F again as soon as the previous punch ends (PlayerTest's punch clip), as at script 27.
+                            if (!playback.playerPunchMs) pressKey('F');
+                            else update(16);
+                            int dead = 0;
+                            for (const auto& [name, opponent] : playback.locoOpponents) {
+                                if (opponent.health > 0) {
+                                    if (!opponent.taggedForKill || opponent.disabled || opponent.disablePending)
+                                        throw std::runtime_error("Script 28 untagged or released a live guard.");
+                                    continue;
+                                }
+                                ++dead;
+                            }
+                            if (dead > kills) {
+                                kills = dead;
+                                for (int step = 0; step < 2; ++step) update(16);
+                                for (const auto& [name, opponent] : playback.locoOpponents)
+                                    if (opponent.health <= 0 && opponent.taggedForKill)
+                                        throw std::runtime_error("Script 28 did not clear a fallen guard's tag.");
+                                if (kills < 3 && (!render.taggedFightScript || render.pendingHummerCinematic ||
+                                                  !render.basketballTutorialVisible))
+                                    throw std::runtime_error("Script 28 released the fight while a guard was alive.");
+                            }
+                        }
+                        if (kills != 3 || playback.missionFailure) {
+                            std::string state;
+                            for (const auto& [name, opponent] : playback.locoOpponents)
+                                state += " " + name + " " + std::to_string(opponent.health);
+                            throw std::runtime_error("Script 28 guards did not fall to the player's punches (" +
+                                                     std::to_string(kills) + " kills in " + std::to_string(fightFrames) +
+                                                     " frames, player " + std::to_string(playback.playerHealth) + "/" +
+                                                     std::to_string(playback.playerArmor) + " from " +
+                                                     std::to_string(fightStartVitals) + " vitals," + state + ").");
+                        }
+                        const auto fightVitalsLost = fightStartVitals - playback.playerHealth - playback.playerArmor;
+                        // 51 passes in the kill's command run; 52 FadeOut 1000 opens the closing scene, whose 53
+                        // HideTutorial runs once the fade ends.
+                        int sinceKill = 2; // the two frames after the last kill above
+                        for (; sinceKill < 6 && render.activeMissionCinematic != &route.basketballClosing; ++sinceKill)
+                            update(16);
+                        const auto& closing = route.basketballClosing;
+                        if (render.taggedFightScript || render.activeMissionCinematic != &closing ||
+                            !render.postFightCinematic || !render.basketballTutorialVisible ||
+                            closing.cameras.size() != 2 || closing.dialogue.size() != 3 ||
+                            route.basketballTutorialHideMs != 1000 || route.basketballUnlockedScript != 29 ||
+                            playback.openingMissionsPaid[5])
                             throw std::runtime_error("Script 28 did not start the authored basketball closing scene.");
-                        for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
-                        update(0);
+                        // 72-74 Release(LocoGuard_00..02) come after the closing's dialogue: the fallen guards stay
+                        // until then.
+                        for (const auto& [name, guard] : playback.locoOpponents)
+                            if (guard.disabled || guard.disablePending || guard.health > 0)
+                                throw std::runtime_error("Script 28 released its guard " + name + " before its closing Release.");
+                        if (closing.deferredDisables.size() != 3 || closing.deferredDisables.front().first < closing.dialogue.back().startMs)
+                            throw std::runtime_error("Script 28 closing does not hold 72-74 Release(LocoGuard_00..02) after its dialogue.");
+                        const auto cashBeforeClosing = playback.playerCash;
+                        int hideFrames = 0;
+                        for (; hideFrames < 400 && render.basketballTutorialVisible; ++hideFrames) update(16);
+                        hideFrames += sinceKill;
+                        if (render.basketballTutorialVisible || hideFrames * 16 < static_cast<int>(route.basketballTutorialHideMs) ||
+                            hideFrames * 16 > static_cast<int>(route.basketballTutorialHideMs) + 3 * 16 ||
+                            cityScriptMenuDepth(render) != 0)
+                            throw std::runtime_error("Script 28 HideTutorial did not follow its 1000 ms FadeOut (" +
+                                                     std::to_string(hideFrames) + " frames).");
+                        int closingFrames = hideFrames - sinceKill;
+                        for (; closingFrames < 12000 && render.postFightCinematic; ++closingFrames) {
+                            if (playback.playerCash != cashBeforeClosing && !playback.openingMissionsPaid[5])
+                                throw std::runtime_error("Script 28 paid before its MissionOver.");
+                            if (render.postFightCinematic->elapsedMs() < closing.deferredDisables.front().first)
+                                for (const auto& [name, guard] : playback.locoOpponents)
+                                    if (guard.disabled || guard.disablePending)
+                                        throw std::runtime_error("Script 28 released its guard " + name + " early in its closing.");
+                            update(16, closingFrames % 20 == 0);
+                        }
+                        for (int step = 0; step < 60 && !playback.openingMissionsPaid[5]; ++step) update(16);
+                        // 72-74 Release(LocoGuard_00..02) before 75 MissionOver.
+                        for (const auto& [name, guard] : playback.locoOpponents)
+                            if (!guard.disabled && !guard.disablePending)
+                                throw std::runtime_error("Script 28 did not release its guard " + name + ".");
                         if (render.postFightCinematic || render.basketballTutorialVisible ||
+                            closingFrames * 16 < static_cast<int>(closing.durationMs) ||
                             !playback.openingMissionsPaid[5] || playback.playerCash != cashBeforeClosing + 500 ||
                             !render.nextMissionScript || !render.nextMissionMarker ||
-                            !render.missionRewardCash[5].descriptor ||
-                            render.missionRewardIndex != 5 || (render.achievements && render.achievements->stat(49) != 6))
+                            !render.missionRewardCash[5].descriptor || !render.reward.active ||
+                            render.missionRewardIndex != 5 || (render.achievements && render.achievements->stat(49) != 6) ||
+                            playback.missionFailure)
                             throw std::runtime_error("Script 28 did not clear the tutorial and award its retail payout once.");
-                        if (cityScriptMenuDepth(render) != 0)
-                            throw std::runtime_error("Script 28 HideTutorial left a Tutorial menu state.");
+                        std::cout << "Verified Script 28's intro, drive, arrival, guard fight, and closing in live frames ("
+                                  << vitalsBeforeShop << " vitals before the shop, " << titleFrames << " title frames, "
+                                  << introFrames << " intro frames, " << entryFrames << " entry frames, "
+                                  << arrivalFrames << " arrival frames, " << tutorialFrames << " tutorial frames, "
+                                  << tagFrames << " tag frames, exit at frame " << exitFrames << ", " << fightFrames
+                                  << " fight frames with " << fightVitalsLost << " of " << fightStartVitals
+                                  << " vitals lost, " << hideFrames << " frames from the last kill to HideTutorial, "
+                                  << closingFrames << " closing frames).\n" << std::flush;
                     }
                     if (postBasketball && !postDelivery) {
                         auto& render = *cityRender;
