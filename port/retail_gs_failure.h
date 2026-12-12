@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 class RetailLevelObject;
 struct RetailFailureCutsceneStatics; // world_host_script_game.h: GSFailure::s_bCutscene* 0x4b6dbc..0x4b6dbe
@@ -174,6 +175,22 @@ class RetailGSFailure final : public StateBase {
     // alpha > 0), colour = (alpha & 0xff) << 24 | (failureCause bit 1 ? red 0xff0000 : blue 0xff).
     static std::int32_t overlayAlpha(std::int32_t timer);
     static std::uint32_t overlayColor(std::int32_t alpha, bool causeBit1);
+    // OG-458: draw2d's rectangle as one value, for a presenter that has failureCause and +8 at hand (the City Play
+    // path): the SColor of draw2DRectangle when failureCause & 6 (0x2e1e3a) and overlayAlpha(timer) > 0
+    // (0x2e1e54), else nullopt. A death (s_failure 5) is blue, busted (s_failure 2) red.
+    static std::optional<std::uint32_t> overlayRectangle(std::int32_t failureCause, std::int32_t timer);
+
+    // OG-458: draw2d's MenuManager texts once the animation is over (0x2e1eb2..0x2e1f44). Text 4 is deathCaption
+    // for failureCause bit 2 (0x2e1eb6, a death: s_failure 5), else arrestCaption for bit 1 (0x2e1f1a), else
+    // missionCaption; text 5 (the reason, Mission::failureCause) is set only with missionCaption, -1 otherwise.
+    // Text 6 is pressPrompt while +8 < 0 and +8 bit 9 is set (0x2e1ee0 / 0x2e1f02), else -1.
+    static constexpr std::int32_t deathCaption = 0x305a;
+    static constexpr std::int32_t arrestCaption = 0x305d;
+    static constexpr std::int32_t missionCaption = 0x304d;
+    static constexpr std::int32_t pressPrompt = 0x5001;
+    static std::int32_t captionText(std::int32_t failureCause);
+    static bool captionHasReason(std::int32_t failureCause) { return captionText(failureCause) == missionCaption; }
+    static bool promptShown(std::int32_t timer) { return timer < 0 && (static_cast<std::uint32_t>(timer) & 0x200u); }
 
     // Field views.
     bool hasAnimation() const { return animation; } // +4 != NULL

@@ -95,6 +95,7 @@ int wmain(int argc, wchar_t** argv)
         verifyStayWithin();
         verifyMissionConditions();
         verifyMissionConditionOrder();
+        verifyLostRaceFailure();
         verifyVehicleCamera();
         if (argc == 2) poseRetailDoor(argv[1]);
     } catch (const std::exception& error) {

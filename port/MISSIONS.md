@@ -1827,6 +1827,135 @@ Open:
 
 - draw2d's texts and rectangle on the Play path. presentCity draws `failureTitle` (0x304d) and the 0x5001 prompt for
   every failure, so a death should show 0x305a and no reason. The blue (death) and red (busted) fade rectangle is not
-  drawn.
-- Respawn's vehicle-branch statements other than the ambient loop are left to the playback rebuild.
+  drawn. Done by OG-458.
+- Respawn's vehicle-branch statements other than the ambient loop are left to the playback rebuild. Done by OG-458,
+  except exitCar's camera.
 - The busted mapping waits for a player arrest (above).
+
+## OG-458: the failure screen on the default Play path
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in
+`port/build/reviews/OG-458/disasm/`):
+
+- **draw2d's texts.** GSFailure::draw2d 0x2e1e15 sets the MenuManager texts once AnimObject::IsAnimOver
+  (0x2e1ea2). Text 4 is 0x305a when getFailureCause has bit 2 (`lsls #0x1d` at 0x2e1eb6, a death: s_failure 5),
+  else 0x305d with bit 1 (`lsls #0x1e` at 0x2e1f1a, busted: s_failure 2), else 0x304d. Text 5 is -1 for the first
+  two and Mission::failureCause (0x2e1f2e) for 0x304d, so a death has no reason line. Text 6 is 0x5001 while
+  +8 < 0 (0x2e1ee0) and +8 bit 9 is set (`lsls #0x16` at 0x2e1f02), else -1.
+- **The rectangle.** Before the animation, while getFailureCause & 6 (0x2e1e3a): alpha = +8 <= 0 ? 0x80 :
+  0x80 - (+8 << 7) / 1000 (`__aeabi_idiv` at 0x2e1e4c), drawn only while alpha > 0 (0x2e1e54), as
+  IVideoDriver vt+0xc8 draw2DRectangle(SColor, rect(0, 0, width, height), NULL). The SColor bytes are blue,
+  green, red, alpha: 0xff at +2 (red) when cause bit 1 is set (`lsls #0x1e` at 0x2e1e68), else at +0 (blue). A
+  death is blue, busted red (RetailGSFailure::overlayColor, OG-256).
+- **The timer.** GSFailure::ctor stores +8 = 1000 (0x2e2030). GSFailure::update 0x2e20dd stores +8 =
+  d2iz(i2d(+8) - getTimeStamp()) (0x2e210c) first, every frame. StateMachine::update 0x2d6369 updates only the
+  top state, and Application::Update skips `_Draw` in the frame whose `_Update` changed the top state
+  (STATE_MACHINE.md), so the ctor's frame neither updates nor draws the GSFailure; its first draw follows its
+  first update (+8 = 1000 - frame time). The alpha therefore ramps from 0 to 0x80 over the 1000 ms input lock.
+- **A lost race.** Script 33's wait race end (opcode 104, 0x339f64): while Race::evaluate 0x338891 is true it
+  waits; then, unless Race::isPlayerWinner 0x338639 (+0x14 == 1), MenuManager::setText(12, -1), Race::reset
+  0x3386c9 and ScriptManager::missionFail 0x33e8ad (0x33c580..0x33c5a0), and the command returns false (r5 = 0),
+  so the script stays on it. Race::reset stores +4 (the player path) = 0, +0x14 = 0 and +0x18 = 0, so the next
+  tick's evaluate returns false at once (0x3388a2 -> 0x3388ce) and isPlayerWinner false: the command runs
+  setText / reset / missionFail again on every tick. ScriptManager::missionFail calls Mission::fail 0x335d8d when
+  Mission +0x3c is set. Mission::fail clears bIsInCutscene, then only for +4 >= 0 and state 4 (0x335da2..0x335da8)
+  zeroes +8 / +0xc, increments +0xec, sets state 6, setTextToPrint(-1), clearConditions, clearPhotoTargets and
+  resetWantedLevel; on every path nativeUnloadAllSounds (0x335daa). State 6 is ScriptManager::update's s_failure 1
+  (GSFailure: FAILED, 0x304d). In any other Mission state nothing but the sound unload happens, every tick: no
+  GSFailure, no failure screen and no retry; the script never leaves command 104.
+- **PlayerTest::Respawn 0x3049e5** (with OG-275's world-session port, RetailPlayerObject::respawn): flags240
+  (+0xf0, Character +0xec) = 0 at 0x304a2e, then with the Character vehicle word (+0xc0, 0x304a5e) +324 = 0
+  (0x304a6a), CControlManager::exitCar(true) (0x304a70), vt+0x10 setVehicle(NULL) (0x304a7c; PlayerTest::setVehicle
+  0x301f01 returns on NULL after Character's store), +316 = 0 (0x304a82), +372 = 0 (0x304a8a), ResetPlayerTest(false)
+  0x3013bd (0x304a8e: GetFront into the facing, camera offset (0, 1, 0), setAnimation(165), resetCollisions), then
+  the ambient playEx (OG-456).
+- **The ambient loop.** PlayerTest::stopDriving 0x304701 plays getAmbientSound() looped (0x304750) and
+  PlayerTest::startDriving 0x303ab9 stops it (0x303ae0); every car interaction of the original goes through them.
+
+Port:
+
+- `RetailGSFailure` (retail_gs_failure.h) now exports draw2d's selections as one source for both presenters:
+  `overlayRectangle(cause, timer)` (overlayAlpha and overlayColor, the existing OG-256 pieces), `captionText`,
+  `captionHasReason`, `promptShown` and the four text ids. draw2d keeps its own host calls (the original's call
+  sequence is compared with unicorn rows) and uses the same constants and `promptShown`; tests/retail_gs_failure.cpp
+  (`failureDrawSelection`) runs draw2d for causes 0..7 and 14 timers and requires the helpers to give the same
+  rectangle and texts 4 / 5 / 6.
+- **Texts.** loadCityOpening loads 0x305a ("YOU BEEN MURKED") and 0x305d beside 0x304d
+  (`VehicleProtection::deathTitle` / `arrestTitle`); presentCity rasterises all three (`CityRender::failureTitles`)
+  and draws `failureTitles[failureTitleIndex(captionText(s_failure))]`, s_failure being the Play path's
+  `RetailMissionManager::failure()` (5 for a death, 1 for a failed Mission, 2 for busted). The reason line (text 5)
+  is still not drawn on the Play path for 0x304d (open). The prompt is `promptShown(+8)`, which replaces the old
+  `fmod(t - 1000, 1024) < 512` window (the original's (0, 512] ms, off by one at the edges).
+- **The rectangle.** presentCity draws `overlayRectangle(s_failure, +8)` before the caption through the existing
+  overlay path: a 1x1 white texture (`CityRender::failureRectangle`, one more descriptor set) on the full-screen
+  overlay quad, with city.frag's -2 tint mode carrying the SColor's red, green and blue, `diffuseAlpha` its alpha,
+  brightness 1, through `captionPipeline` (alpha blended). No new pipeline. The overlay lambda's draw body is now
+  `drawOverlay`, shared by `overlay` and the rectangle.
+- **The timer.** `CityRender::failureTimerMs` is GSFailure +8: CityMissionHost::enterFailure stores 1000, and the
+  failure branch of presentImages lowers it by `retailD2iz(+8 - delta)` from the frame after the entry
+  (`failureTimerEntryFrame`). The rectangle, the caption animation clock (1000 - +8: the AnimObject advances from
+  the state's first update) and the prompt read it. The press gate stays `CityPlayback::failureElapsedMs >= 1000`
+  (OG-456; its clock starts at the entry frame, so it opens with +8 <= 16 rather than <= 0: the existing one-update
+  difference). The entry frame itself draws with +8 = 1000 (alpha 0, the caption's first step), where the original
+  skips that frame's draw.
+- **No port-only failure screen.** presentCity draws GSFailure only while `failureStateEntered`, and
+  `CityRender::failureCaption` no longer falls back to FAILED. The press reaches `acknowledgeFailure` only while
+  `failureStateEntered` (only GSFailure::update asks checkScreenPress). In the failure frame before enterFailure (one
+  game update) nothing of GSFailure is drawn.
+- **The lost race.** `CityPlayback::failLostRace` is command 104's lost branch, run every frame while script 33's
+  race is finished and lost and no failure is pending: Mission::fail through the Mission host. A running Mission
+  (state 4) fails (state 6): failLostRace reports the failure (missionFailure -1, the attempt count), and the next
+  ScriptManager::update's s_failure 1 enters GSFailure with FAILED as before. Any other state gets only
+  Mission::fail's unload (`RetailAudio::stopAll`) every frame, with no failure screen and no retry, as in the
+  original. The race block no longer sets `missionFailure` itself, and the frame tail no longer calls Mission::fail
+  for a lost race. MenuManager::setText(12, -1) and Race::reset have no further Play-path effect (the race text
+  slot is not drawn; the rival's path ends with `race.finished`).
+- **Respawn's other statements.** `cityRespawnPlayerTest` runs on the native PlayerTest (`CityRender::
+  scriptPlayerCar`, with the player car clips) at the death retry, after the rebuild: flags240 = 0, the door feed
+  back on foot (`RetailPlayerDoorFeed::respawned`), and with the vehicle word +324 = 0, Character +188 = NULL
+  (setVehicle(NULL)), +316 = 0 (`scriptPlayerLastUsedVehicle`, read by GS3DStuff::checkForDespawn), +372 = 0 and
+  ResetPlayerTest's setAnimation(165). The facing and camera offset are the rebuilt CityPlayback's (there is no
+  player pose yet to read GetFront from); resetCollisions has no production body; exitCar(true)'s camera
+  (enterMode(0, player, 0.3, 0)) is not run: the rebuilt playback has no player pose for the camera, and the
+  rewound opening's camera takes over, as GSFailure::update's own camera call after Respawn is not ported either
+  (open).
+
+  Before, the door feed was still in its seated phase after the retry, so its next frame fed an exit press:
+  PlayerTest::stopDriving on the dead car's word (which the rebuild left), which played 101 a second time and ran
+  the exit's lock / showMesh callees, a port-only exit. The playback rebuild had covered only the feed's
+  car-removed reset (carState, door, vehicle, the seat bit), and only when the car was gone.
+- **No-clips ambient loop.** Without the player car clips (no native PlayerTest), `cityNoClipsAmbientSound`
+  makes CityPlayback::drive's seat stop 101 (startDriving's stop) and its exit play 101 looped (stopDriving's
+  playEx). A Respawn loop started for such a car now ends at the next seat, as with the clips.
+
+`--opening-retry-smoke-test` now checks:
+
+- the entry frame: +8 = 1000, s_failure 5, no rectangle and no text drawn;
+- the first GSFailure update (+8 984): the blue rectangle at alpha 3 (0x030000ff);
+- the touches every 256 ms in 16 ms frames (was every 250 ms in one frame, which drew one frame per touch): every
+  GSFailure frame draws `overlayRectangle(5, +8)`, blue, from 0x050000ff at +8 968 to 0x800000ff at +8 <= 0; text
+  0x305a is drawn once the END animation is over, and the prompt blinks while +8 < 0 (the press gate is unchanged;
+  with touches 256 ms apart the smoke reports touch 5);
+- after the press: PlayerTest::Respawn's flags240, door, vehicle word, +316 and +372 are clear and the native
+  PlayerTest's animation is 165.
+
+Mutations (Release build, `--opening-retry-smoke-test` or the unit tests; source restored and byte-compared):
+| Mutation | Check that failed |
+| --- | --- |
+| `overlayRectangle` takes the colour from cause bit 2 (red for a death) | retail_gs_failure: overlayRectangle differs from draw2d's rectangle (cause 2, timer 999) |
+| `captionText` tests bit 1 before bit 2 | retail_gs_failure: captionText differs from draw2d's text 4 (cause 6, timer 1000) |
+| `failLostRace` reports a failure without a Mission::fail state change | city_collision: A lost race failed an idle Mission. |
+| presentCity draws 0x304d for every failure | retry smoke: did not draw text 0x305a and the blinking prompt |
+| +8 also lowered in GSFailure's entry frame | retry smoke: GSFailure's entry frame drew its rectangle or texts |
+| the retry does not run `cityRespawnPlayerTest` | retry smoke: did not run PlayerTest::Respawn's vehicle branch |
+
+Open:
+
+- Text 5 (Mission::failureCause, the reason line of a 0x304d failure) is not drawn on the Play path.
+- exitCar(true)'s camera and GSFailure::update's camera call after Respawn (enterMode(0 / 2, ...), 0x2e21c4) are
+  not run at the retry; the rewound opening's camera owns the view.
+- Respawn's other statements (EvPlayer(22, 11), +0x1a8, _SetTarget, the wanted level, the nearest metatype-125
+  teleport, the weapon) stay the playback rebuild's and the press branch's.
+- The no-clips seat and exit of scripted paths (moveObject's seat, the van handshake, teleportTo) do not play or
+  stop 101; only CityPlayback::drive's press seat and exit do.
+- The busted mapping still waits for a player arrest (OG-456).

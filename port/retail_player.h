@@ -293,6 +293,10 @@ public:
     // exit-press one; the caller must also end the native door animation (teleportTo stores
     // +372 = 0), so the next frame observes the player on foot.
     void teleport(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerTeleportTarget& destination);
+    // OG-458: PlayerTest::Respawn 0x3049e5 leaves a seated player on foot without an exit (flags240 = 0, then with
+    // the vehicle word setVehicle(NULL) and +372 = 0): the caller has stored those, and the next frame observes the
+    // player on foot, so no exit-press stopDriving is fed.
+    void respawned() { fed = RetailPlayerDoorPhase::onFoot; }
     RetailPlayerDoorPhase phase() const { return fed; }
 
 private:

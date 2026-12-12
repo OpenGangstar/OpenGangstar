@@ -1281,7 +1281,9 @@ struct CityOpening {
         uint32_t startMs;
         std::string target;
         int32_t failureCause;
-        std::string failureTitle;
+        std::string failureTitle;  // 0x304d (RetailGSFailure::missionCaption)
+        std::string deathTitle;    // OG-458: 0x305a (RetailGSFailure::deathCaption)
+        std::string arrestTitle;   // OG-458: 0x305d (RetailGSFailure::arrestCaption)
         std::string failurePrompt;
     };
     size_t district = 0;

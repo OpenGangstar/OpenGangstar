@@ -145,7 +145,7 @@ public:
     bool screenPressed() override { return false; }
     bool blockingCommandsSkipped() override { return false; }
     bool inCinematic() override { return false; }
-    void unloadAllSounds() override {}
+    void unloadAllSounds() override { ++unloadedSounds; } // OG-458: Mission::fail's nativeUnloadAllSounds
     void clearPhotoTargets() override {}
     void addCash(int32_t, int32_t) override {}
     void recordMissionCash(int32_t) override {}
@@ -168,6 +168,7 @@ public:
     RetailMissionTextState text;
     RetailMission mission;
     int32_t presented = 0;
+    int32_t unloadedSounds = 0;
     TestSpyGauge spyGauge;
 };
 
@@ -411,6 +412,7 @@ void verifyStayBetween();
 void verifyStayWithin();
 void verifyMissionConditions();
 void verifyMissionConditionOrder();
+void verifyLostRaceFailure();
 
 // city_collision_fight.cpp: the NPC melee and armed fight AI.
 void verifyMeleeAi();

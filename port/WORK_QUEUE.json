@@ -10450,15 +10450,21 @@
     },
     {
       "id": "OG-458",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Failure screen follow-ups: the failure texts (title 0x305a and no reason line for a death, 0x305d for busted, instead of 0x304d for all); the coloured fade rectangle (death blue, busted red: cause bit 1 at 0x2e1e68, as RetailGSFailure::overlayColor) on the Play path; a lost race (Mission not in state 4) with no failure screen or press-gated retry, then drop the FAILED fallback; Respawn's other vehicle steps (exitCar, setVehicle(NULL), +316/+372, ResetPlayerTest); no-clips cars and the ambient 101 play/stop; a loop-flag query so the smoke can check 101 loops.",
-      "notes": "From the OG-456 review."
+      "notes": "From the OG-456 review. Done: shared RetailGSFailure selection (GSFailure::draw2d 0x2e1e15: rectangle while cause & 6, alpha 0x80 - (+8<<7)/1000, bit 1 red else blue; title 0x305a / 0x305d / 0x304d; reason only with 0x304d; prompt 0x5001); the Play path draws the death title and blue fade through captionPipeline; the failure timer skips the entry frame; the FAILED fallback is removed; a lost race runs command 104 (Mission::fail every tick, only state 4 fails); cityRespawnPlayerTest ports Respawn's vehicle branch (0x3049e5, ResetPlayerTest 0x3013bd); no-clips cars play and stop ambient 101. Reviewed, BATCH124 with the full matrix."
     },
     {
       "id": "OG-459",
       "status": "TODO",
       "description": "Debug stack in production: loadCityOpening has a 432.6 KiB Debug frame (city_collision_assets overflows at 512 KiB); split poseRetailDoor (1,860 lines) into opening / payphone / retry phases with a shared context; move projectRows into the vehicles TU.",
       "notes": "From the OG-448 review."
+    },
+    {
+      "id": "OG-460",
+      "status": "TODO",
+      "description": "Failure tests and polish: a cp33 lost-race smoke step on the live race (the OG-458 reviewer's experiment is a template); check the drawn rectangle alpha in the retry smoke (opaque mutation survives); present nothing new on the GSFailure entry frame as Application::Update 0x2d50f1 skips _Draw; draw the text 5 reason line for 0x304d failures; Respawn's remaining steps (EvPlayer, +0x1a8, _SetTarget, wanted level, metatype-125 teleport, weapon) and exitCar(true)'s camera; scripted seats and exits of no-clips cars and ambient 101.",
+      "notes": "From the OG-458 review."
     }
   ],
   "orchestrator_resources": [

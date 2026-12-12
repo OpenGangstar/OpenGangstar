@@ -5511,6 +5511,17 @@ bool CityPlayback::acknowledgeFailure(const CityOpening& opening, double deltaMs
     return true;
 }
 
+bool CityPlayback::failLostRace(RetailMission& mission, RetailMissionHost& missionHost)
+{
+    if (!script33Race || !script33Race->finished || script33Race->rank == 1 || missionFailure) return false;
+    const auto failures = mission.failureCount();
+    mission.fail(missionHost);
+    if (mission.failureCount() == failures) return false;
+    missionFailure = -1;
+    ++missionFailureCount;
+    return true;
+}
+
 void CityPlayback::advance(const CityOpening& opening, double deltaMs, bool pressed)
 {
     // Gameplay continues after the opening sequence. Camera handoffs use this

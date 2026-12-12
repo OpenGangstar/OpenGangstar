@@ -1267,4 +1267,57 @@ void verifyMissionConditionOrder()
             "Mission timeout did not return the default failure cause and clear its HUD values.");
 }
 
+// OG-458: script 33's wait race end (104, 0x339f64) after a lost race (CityPlayback::failLostRace): setText(12, -1),
+// Race::reset and ScriptManager::missionFail every tick. Mission::fail 0x335d8d fails only a running Mission
+// (state 4 -> 6, failures + 1; the next ScriptManager::update's s_failure 1 pushes GSFailure); in any other state
+// it only unloads the sounds (0x335daa), so no failure (and no failure screen or retry) follows, every tick.
+void verifyLostRaceFailure()
+{
+    const auto opening = heapOpening([] { return CityOpening{}; });
+    const auto lost = [](CityPlayback& playback, int rank) {
+        playback.script33Race.emplace(CityVehiclePose{});
+        playback.script33Race->finished = true;
+        playback.script33Race->rank = rank;
+    };
+    {
+        // A running Mission: the first tick fails it (state 6) and reports the failure; later ticks see the
+        // failure (the GSFailure pauses the ScriptManager) and do nothing.
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        mission->play();
+        lost(*playback, 2);
+        require(playback->failLostRace(mission->mission, *mission) && playback->missionFailure == -1 &&
+                    playback->missionFailureCount == 1 && mission->mission.getState() == 6 &&
+                    mission->mission.failureCount() == 1 && mission->unloadedSounds == 1,
+                "A lost race did not fail the running Mission.");
+        require(!playback->failLostRace(mission->mission, *mission) && mission->unloadedSounds == 1 &&
+                    playback->missionFailureCount == 1,
+                "A lost race failed the Mission again after its failure.");
+    }
+    {
+        // An idle Mission (not in state 4): Mission::fail unloads the sounds and changes nothing else, every tick.
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        lost(*playback, 2);
+        for (int tick = 0; tick < 3; ++tick)
+            require(!playback->failLostRace(mission->mission, *mission), "A lost race failed an idle Mission.");
+        require(!playback->missionFailure && playback->missionFailureCount == 0 && mission->mission.getState() == 0 &&
+                    mission->mission.failureCount() == 0 && mission->unloadedSounds == 3,
+                "A lost race with an idle Mission did not only unload the sounds on every tick.");
+    }
+    {
+        // A won race and a race still running do not reach the failing branch.
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        mission->play();
+        lost(*playback, 1);
+        require(!playback->failLostRace(mission->mission, *mission), "A won race failed the Mission.");
+        playback->script33Race->rank = 2;
+        playback->script33Race->finished = false;
+        require(!playback->failLostRace(mission->mission, *mission) && mission->unloadedSounds == 0 &&
+                    mission->mission.getState() == 4,
+                "A race still running failed the Mission.");
+    }
+}
+
 } // namespace city_collision

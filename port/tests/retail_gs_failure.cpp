@@ -14,6 +14,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -630,6 +631,74 @@ void failureDraw() {
             "overlay colours");
 }
 
+// OG-458: the shared selections the City Play path draws GSFailure::draw2d with (overlayRectangle, captionText,
+// captionHasReason, promptShown) agree with draw2d itself (the original-checked body above) for every cause bit
+// combination and timers across the fade, the input lock and the prompt's blink: the rectangle's SColor, text 4,
+// text 5 (set only with the 0x304d caption) and text 6.
+void failureDrawSelection() {
+    const std::int32_t timers[] = {1000, 999, 984, 500, 1, 0, -1, -511, -512, -513, -1023, -1024, -1025, -1536};
+    for (std::int32_t cause = 0; cause < 8; ++cause) {
+        for (const auto timer : timers) {
+            Trace t;
+            FailureConfig config;
+            config.causes = {cause};
+            config.missionCause = 7;
+            FailureHost host(t, config);
+            StateMachine sm;
+            sm._pushState(new Below(t));
+            host.machine = &sm;
+            bool alive = true;
+            auto &state = retailPushGSFailure(sm, host, [&t, &alive] {
+                t.leave("GSFailure");
+                alive = false;
+            });
+            t.live.push_back("GSFailure");
+            host.c.animOver = {false};
+            host.c.press = false;
+            sm.update(1000.0 - static_cast<double>(timer));
+            require(state.timer() == timer, "the selection timer setup");
+            t.take();
+            host.c.animOver = {true};
+            state.draw2d(&sm);
+            std::optional<std::uint32_t> rectangle;
+            std::map<std::int32_t, std::int32_t> texts;
+            for (const auto &line : t.take()) {
+                unsigned long long colour = 0;
+                long long slot = 0, id = 0;
+                if (std::sscanf(line.c_str(), "IVideoDriver::draw2DRectangle(0x%llx", &colour) == 1)
+                    rectangle = static_cast<std::uint32_t>(colour);
+                else if (std::sscanf(line.c_str(), "MenuManager::setText(%lld, %lld)", &slot, &id) == 2)
+                    texts[static_cast<std::int32_t>(slot)] = static_cast<std::int32_t>(id);
+            }
+            const auto where = format(" (cause %lld, timer %lld)", cause, timer);
+            require(rectangle == RetailGSFailure::overlayRectangle(cause, timer),
+                    "overlayRectangle differs from draw2d's rectangle" + where);
+            require(texts.size() == 3 && texts[4] == RetailGSFailure::captionText(cause),
+                    "captionText differs from draw2d's text 4" + where);
+            require(texts[5] == (RetailGSFailure::captionHasReason(cause) ? 7 : -1),
+                    "captionHasReason differs from draw2d's text 5" + where);
+            require(texts[6] == (RetailGSFailure::promptShown(timer) ? RetailGSFailure::pressPrompt : -1),
+                    "promptShown differs from draw2d's text 6" + where);
+            sm.popState();
+            require(!alive, "the selection GSFailure was deleted");
+        }
+    }
+    // A death (s_failure 5) is 0x305a with no reason and a blue rectangle; busted (2) 0x305d and red; a plain
+    // failure (1) 0x304d with its reason and no rectangle. The blue ramps 0 -> 0x80 over the 1000 ms timer.
+    require(RetailGSFailure::captionText(5) == 0x305a && !RetailGSFailure::captionHasReason(5) &&
+                RetailGSFailure::captionText(2) == 0x305d && !RetailGSFailure::captionHasReason(2) &&
+                RetailGSFailure::captionText(1) == 0x304d && RetailGSFailure::captionHasReason(1),
+            "the death / busted / failure captions");
+    require(!RetailGSFailure::overlayRectangle(5, 1000) && RetailGSFailure::overlayRectangle(5, 984) == 0x030000ffu &&
+                RetailGSFailure::overlayRectangle(5, 500) == 0x400000ffu &&
+                RetailGSFailure::overlayRectangle(5, -40) == 0x800000ffu &&
+                RetailGSFailure::overlayRectangle(2, 0) == 0x80ff0000u && !RetailGSFailure::overlayRectangle(1, 0),
+            "the death / busted / failure rectangles");
+    require(!RetailGSFailure::promptShown(0) && RetailGSFailure::promptShown(-1) && RetailGSFailure::promptShown(-512) &&
+                !RetailGSFailure::promptShown(-513) && RetailGSFailure::promptShown(-1025),
+            "the prompt's blink");
+}
+
 // Exceptions: an exception of the pause of the state below leaves nothing pushed and nothing leaked;
 // an exception inside ctor leaves the state pushed and owned by the machine.
 void refusals() {
@@ -715,6 +784,7 @@ int main() {
         failureCtor();
         failureUpdate();
         failureDraw();
+        failureDrawSelection();
         refusals();
         allCompared();
         std::cout << "retail_gs_failure_test passed (" << compared.size() << " sections)\n";

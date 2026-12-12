@@ -6,14 +6,6 @@
 #include <stdexcept>
 #include <utility>
 
-namespace {
-// GSFailure::update 0x2e2128..0x2e2142 / draw2d: the Mission::failureCause text ids.
-constexpr std::int32_t deathCaption = 0x305a;   // failureCause bit 2
-constexpr std::int32_t arrestCaption = 0x305d;  // failureCause bit 1
-constexpr std::int32_t missionCaption = 0x304d; // otherwise, with Mission::failureCause in slot 5
-constexpr std::int32_t pressPrompt = 0x5001;    // slot 6 while +8 < 0 and +8 bit 9 is set
-} // namespace
-
 RetailGSFailure::RetailGSFailure(RetailGSFailureHost &h, std::function<void()> released)
     : host(h), releasedCallback(std::move(released)) {}
 
@@ -115,6 +107,23 @@ std::uint32_t RetailGSFailure::overlayColor(std::int32_t alpha, bool causeBit1) 
     return (static_cast<std::uint32_t>(alpha) & 0xffu) << 24 | (causeBit1 ? 0x00ff0000u : 0x000000ffu);
 }
 
+std::optional<std::uint32_t> RetailGSFailure::overlayRectangle(std::int32_t failureCause, std::int32_t timer) {
+    if (!(failureCause & 6))
+        return std::nullopt;
+    const auto alpha = overlayAlpha(timer);
+    if (alpha <= 0)
+        return std::nullopt;
+    return overlayColor(alpha, (failureCause & 2) != 0);
+}
+
+std::int32_t RetailGSFailure::captionText(std::int32_t failureCause) {
+    if (failureCause & 4)
+        return deathCaption;
+    if (failureCause & 2)
+        return arrestCaption;
+    return missionCaption;
+}
+
 void RetailGSFailure::draw2d(const StateMachine *) {
     const auto size = host.screenDimensions();
     host.bindVideoDriver();
@@ -143,7 +152,7 @@ void RetailGSFailure::draw2d(const StateMachine *) {
     }
     host.setText(4, caption);
     host.setText(5, detail);
-    host.setText(6, timerMs < 0 && (static_cast<std::uint32_t>(timerMs) & 0x200u) ? pressPrompt : -1);
+    host.setText(6, promptShown(timerMs) ? pressPrompt : -1);
 }
 
 RetailGSFailure &retailPushGSFailure(StateMachine &machine, RetailGSFailureHost &host, std::function<void()> released,

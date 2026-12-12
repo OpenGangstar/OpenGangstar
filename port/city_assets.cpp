@@ -6178,8 +6178,11 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         !opening.actors[*opening.vehicleActor].vehicleHealth))
         throw std::runtime_error("Missing opening mission vehicle " + opening.vehicleProtection->target);
     if (opening.vehicleProtection) {
-        // GSFailure::draw2d uses string ID 0x304d for a mission failure.
+        // GSFailure::draw2d's text 4 (RetailGSFailure::captionText, OG-458): 0x305a for a death, 0x305d for an
+        // arrest, 0x304d for any other failure.
         if (const char* title = strings.getString(0x304d)) opening.vehicleProtection->failureTitle = title;
+        if (const char* title = strings.getString(0x305a)) opening.vehicleProtection->deathTitle = title;
+        if (const char* title = strings.getString(0x305d)) opening.vehicleProtection->arrestTitle = title;
         // The failure screen's input prompt is string ID 0x5001.
         if (const char* prompt = strings.getString(0x5001)) opening.vehicleProtection->failurePrompt = prompt;
     }

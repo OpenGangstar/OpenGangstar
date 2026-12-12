@@ -898,20 +898,20 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGs3dWorld::playerMoveToTarget` (world_host_gs3d.h:86) | routed | frame | PlayerTest +368 | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerFlags240` (world_host_gs3d.h:87) | routed | frame | PlayerTest +240 (Character +236) | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerHasVehicle` (world_host_gs3d.h:88) | routed | frame | `Character::getVehicle` 0x2f1459 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:6752 | recorded 1 |  |
+| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:6843 | recorded 1 |  |
 | `RetailGs3dWorld::outerCenterCivilian` (world_host_gs3d.h:92) | routed | frame | `SpawnPoint::s_outterCenterCiv` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::outerCenterCar` (world_host_gs3d.h:93) | routed | frame | `SpawnPoint::s_outterCenterCar` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::despawn` (world_host_gs3d.h:94) | routed | frame | `GameObjectManager::despawn` 0x316579; `GS3DStuff::gom` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::vehicleCount` (world_host_gs3d.h:96) | routed | frame | `GS3DStuff::update` 0x2e078d | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:6774 | real 1 |  |
+| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:6865 | real 1 |  |
 | `RetailGs3dWorld::pickableCount` (world_host_gs3d.h:98) | routed | frame | (no comment) | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:6776 | real 1 |  |
+| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:6867 | real 1 |  |
 | `RetailGs3dWorld::isDoorClear` (world_host_gs3d.h:102) | routed | frame | `Vehicle::isDoorClear` 0x30a731; `GS3DStuff::playerTest` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudIsNearShop` (world_host_gs3d.h:103) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNearCar` (world_host_gs3d.h:104) | routed | frame | `CHudManager::nearCar` 0x323aa5 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNotNearCar` (world_host_gs3d.h:105) | routed | frame | `CHudManager::notNearCar` 0x323a8d | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::isInCinematic` (world_host_gs3d.h:106) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d; `ScriptManager::getInstance` 0x33d361 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:6782 | recorded 1 |  |
+| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:6873 | recorded 1 |  |
 | `RetailWorldMissionSession::inCinematic` (world_host_mission.h:120) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::blockingCommandsSkipped` (world_host_mission.h:121) | routed | frame | `ScriptManager::areBlockingCommandsSkipped` 0x33d03d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::resetWantedLevel` (world_host_mission.h:122) | routed | frame | `WantedLevelManager::resetWantedLevel` 0x342f7d; `WantedLevelManager::getInstance` 0x2dba05 | RetailWorldMissionSessionBinding | real 1 |  |
@@ -1271,7 +1271,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:9507 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:9632 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -2777,7 +2777,7 @@ same interface over the city playback (OG-151; method-by-method analysis in MISS
 | `RetailMissionHost::screenPressed` (retail_mission_lifecycle.h:51) | routed | frame | `ScriptManager::checkScreenPress` 0x33f4c9 | RetailWorldMissionHost | notReached 3; real 9; recorded 1 | prod impl: RetailWorldMissionHost:real (checkScreenPress body over TouchScreenBase); CityMissionHost (vulkan.cpp duplicate, OG-151) |
 | `RetailMissionHost::blockingCommandsSkipped` (retail_mission_lifecycle.h:52) | routed | frame | `ScriptManager::areBlockingCommandsSkipped` 0x33d03d | RetailWorldMissionHost | notReached 3; real 9; recorded 1 | prod impl: RetailWorldMissionHost:real (RetailScriptVm::areBlockingCommandsSkipped (session)); CityMissionHost (vulkan.cpp duplicate, OG-151) |
 | `RetailMissionHost::inCinematic` (retail_mission_lifecycle.h:53) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldMissionHost | notReached 3; real 9; recorded 1 | prod impl: RetailWorldMissionHost:real (RetailSessionHost::inCinematic); CityMissionHost (vulkan.cpp duplicate, OG-151) |
-| `RetailMissionHost::unloadAllSounds` (retail_mission_lifecycle.h:54) | routed | frame | `nativeUnloadAllSounds` 0x2d232d | RetailWorldMissionHost | empty 1; notReached 2; real 6; recorded 4 | prod impl: RetailWorldMissionHost:real (K12 RetailWorldSound, OG-199); CityMissionHost (vulkan.cpp duplicate, OG-151) |
+| `RetailMissionHost::unloadAllSounds` (retail_mission_lifecycle.h:54) | routed | frame | `nativeUnloadAllSounds` 0x2d232d | RetailWorldMissionHost | notReached 2; real 7; recorded 4 | prod impl: RetailWorldMissionHost:real (K12 RetailWorldSound, OG-199); CityMissionHost (vulkan.cpp duplicate, OG-151) |
 | `RetailMissionHost::clearPhotoTargets` (retail_mission_lifecycle.h:55) | routed | frame | `PlayerTest::clearPhotoTargets` 0x301061 | RetailWorldMissionHost | empty 1; notReached 2; real 6; recorded 4 | prod impl: RetailWorldMissionHost:real (PlayerTest +0x1e4 clear body); CityMissionHost (vulkan.cpp duplicate, OG-151) |
 | `RetailMissionHost::addCash` (retail_mission_lifecycle.h:56) | routed | frame | `PlayerTest::addCash` 0x301389 | RetailWorldMissionHost | empty 1; notReached 2; real 5; recorded 4; throw 1 | prod impl: RetailWorldMissionHost:real (PlayerTest::addCash body, RetailReward::setMessage (K31 host)); CityMissionHost (vulkan.cpp duplicate, OG-151) |
 | `RetailMissionHost::recordMissionCash` (retail_mission_lifecycle.h:57) | routed | frame | `AchievementManager::recordMissionCash` 0x345b65 | RetailWorldMissionHost | empty 1; notReached 2; real 5; recorded 4; throw 1 | prod impl: RetailWorldMissionHost:real (K13 RetailAchievementState); CityMissionHost (vulkan.cpp duplicate, OG-151) |
@@ -2816,55 +2816,55 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailGSBustedMenuHost::subPlayerCash` (retail_gs_busted_menu.h:50) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::subCash` 0x30189d | BustedMenuStateHost | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::clearPlayerContextArmor` (retail_gs_busted_menu.h:51) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9 | 0x300dc9 at world_session.cpp:1149 | empty 1; real 2 |  |
 | `RetailGSBustedMenuHost::popApplicationState` (retail_gs_busted_menu.h:54) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | BustedMenuStateHost | empty 1; real 2 |  |
-| `RetailGSFailureHost::clearTouchScreen` (retail_gs_failure.h:52) | routed | frame | `TouchScreenBase::clear` 0x34c399 | FailureStateHost | mixed 1; real 1 |  |
-| `RetailGSFailureHost::hideHud` (retail_gs_failure.h:53) | routed | frame | `CHudManager::hide` 0x323d69 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::showHud` (retail_gs_failure.h:54) | routed | frame | `CHudManager::show` 0x3235b1 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::pauseScripts` (retail_gs_failure.h:55) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::pause` 0x33d105 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::resumeScripts` (retail_gs_failure.h:56) | routed | frame | `ScriptManager::resume` 0x33cffd; `ScriptManager::getInstance` 0x33d361 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::createAnimation` (retail_gs_failure.h:58) | partial | frame | `AnimObject::AnimObject` 0x349375 | 0x2e1ff4 at world_session.cpp:990 | real 2 |  |
-| `RetailGSFailureHost::setAnimationSprite` (retail_gs_failure.h:59) | routed | frame | `ScriptManager::getCinematicsHudSprite` 0x33d0a5 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::setAnimationPosition` (retail_gs_failure.h:60) | routed | frame | `AnimObject::SetPosition` 0x3493c1 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::setAnimation` (retail_gs_failure.h:61) | routed | frame | `AnimObject::SetAnim` 0x349401 | FailureStateHost | real 1; recorded 1 |  |
-| `RetailGSFailureHost::animationOver` (retail_gs_failure.h:62) | routed | frame | `AnimObject::IsAnimOver` 0x349445 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::updateAnimation` (retail_gs_failure.h:63) | routed | frame | `AnimObject::Update` 0x349639 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::drawAnimation` (retail_gs_failure.h:64) | routed | frame | `AnimObject::Draw` 0x34950d | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::deleteAnimation` (retail_gs_failure.h:65) | routed | frame | `AnimObject::~AnimObject` 0x3493a1 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::setCameraTouchScreenInputs` (retail_gs_failure.h:67) | routed | frame | `CameraManager::getInstance` 0x332539; `CameraManager::setTouchScreenInputs` 0x331de5 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::cameraFollowVehicle` (retail_gs_failure.h:70) | routed | frame | `PlayerTest::getVehicle` 0x301231; `CameraManager::enterMode` 0x3322bd | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::cameraFollowPlayer` (retail_gs_failure.h:72) | routed | frame | `CameraManager::enterMode` 0x3322bd; `CameraManager::enterMode` 0x3322bd | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::missionState` (retail_gs_failure.h:74) | routed | frame | `ScriptManager::getMission` 0x33d08d; `Mission::getState` 0x335c99 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::missionIdle` (retail_gs_failure.h:75) | routed | frame | `ScriptManager::missionIdle` 0x33d2e1 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::missionFail` (retail_gs_failure.h:76) | routed | frame | `ScriptManager::missionFail` 0x33e8ad | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::missionFailureCause` (retail_gs_failure.h:77) | routed | frame | `Mission::failureCause` 0x335c9d; `ScriptManager::getMission` 0x33d08d | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::failureCause` (retail_gs_failure.h:78) | routed | frame | `ScriptManager::getFailureCause` 0x33d091 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::screenPressed` (retail_gs_failure.h:79) | routed | frame | `ScriptManager::checkScreenPress` 0x33f4c9; `ScriptManager::getInstance` 0x33d361 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::scriptState` (retail_gs_failure.h:80) | routed | frame | `Script::getState` 0x3390e1; `ScriptManager::findScript` 0x33d021 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::startScript` (retail_gs_failure.h:81) | routed | frame | `Script::setState` 0x33922d | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::respawnFromBustedOrDie` (retail_gs_failure.h:82) | routed | frame | `ScriptManager::respawnFromBustedOrDie` 0x33e7ed | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::cutscenes` (retail_gs_failure.h:83) | routed | frame | `GSFailure::s_bCutsceneDie` | FailureStateHost | real 1; throw 1 |  |
-| `RetailGSFailureHost::beginCutsceneSound` (retail_gs_failure.h:85) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::beginCutscene` 0x3533b9 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::endCutsceneSound` (retail_gs_failure.h:86) | routed | frame | `SoundManager::endCutscene` 0x352a55 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::stopSound` (retail_gs_failure.h:87) | routed | frame | `SoundManager::stop` 0x353375 | FailureStateHost | real 1; throw 1 |  |
-| `RetailGSFailureHost::playPriorityAudio` (retail_gs_failure.h:88) | routed | frame | `SoundManager::playPriorityAudio` 0x3537cd | FailureStateHost | real 1; recorded 1 |  |
-| `RetailGSFailureHost::playerDead` (retail_gs_failure.h:90) | routed | frame | `Character::isDead` 0x2f1f1d | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::playerArrested` (retail_gs_failure.h:91) | routed | frame | byte +424 (+0x1a8) | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::playerFlags240` (retail_gs_failure.h:92) | routed | frame | +0xf0 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::playerHasVehicle` (retail_gs_failure.h:93) | routed | frame | `PlayerTest::getVehicle` 0x301231 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::respawnPlayer` (retail_gs_failure.h:94) | partial | frame | `PlayerTest::Respawn` 0x3049e5 | 0x3049e5 at world_host_player_context.cpp:241 | real 2 |  |
-| `RetailGSFailureHost::stopPlayer` (retail_gs_failure.h:95) | routed | frame | `PlayerTest::Stop` 0x301a3d | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::minimapFollowPlayer` (retail_gs_failure.h:98) | routed | frame | Application +0x4c CHudManager +0x88 MiniMap: when not NULL,  | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::unlockControls` (retail_gs_failure.h:99) | routed | frame | `CControlManager::unlock` 0x32d445 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::recordNbArrests` (retail_gs_failure.h:101) | routed | frame | `AchievementManager::recordNbArrests` 0x345a69 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::achievementCompleted` (retail_gs_failure.h:102) | routed | frame | `AchievementManager::IsAchievementCompleted` 0x344ed5 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::firstGameObject` (retail_gs_failure.h:104) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::nextGameObject` (retail_gs_failure.h:105) | routed | frame | the entry's +0xc | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::gameObjectFlags` (retail_gs_failure.h:106) | routed | frame | the entry's +4 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::despawn` (retail_gs_failure.h:107) | routed | frame | `GameObjectManager::despawn` 0x316579 | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::screenDimensions` (retail_gs_failure.h:110) | partial | frame | `Application::GetScreenDimensions` 0x2d483d | 0x2d483d at world_session.cpp:1106 | real 2 |  |
-| `RetailGSFailureHost::bindVideoDriver` (retail_gs_failure.h:111) | documented-noop | frame | Application +0x24 device vt+0x18 (getVideoDriver) | FailureStateHost: empty body (commented) | real 2 |  |
-| `RetailGSFailureHost::drawRectangle` (retail_gs_failure.h:113) | routed | frame | IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect<s32> | FailureStateHost | real 2 |  |
-| `RetailGSFailureHost::setText` (retail_gs_failure.h:114) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:1122 | real 1; recorded 1 |  |
-| `RetailGSFailureHost::popApplicationState` (retail_gs_failure.h:117) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::clearTouchScreen` (retail_gs_failure.h:53) | routed | frame | `TouchScreenBase::clear` 0x34c399 | FailureStateHost | mixed 1; real 1 |  |
+| `RetailGSFailureHost::hideHud` (retail_gs_failure.h:54) | routed | frame | `CHudManager::hide` 0x323d69 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::showHud` (retail_gs_failure.h:55) | routed | frame | `CHudManager::show` 0x3235b1 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::pauseScripts` (retail_gs_failure.h:56) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::pause` 0x33d105 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::resumeScripts` (retail_gs_failure.h:57) | routed | frame | `ScriptManager::resume` 0x33cffd; `ScriptManager::getInstance` 0x33d361 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::createAnimation` (retail_gs_failure.h:59) | partial | frame | `AnimObject::AnimObject` 0x349375 | 0x2e1ff4 at world_session.cpp:990 | real 2 |  |
+| `RetailGSFailureHost::setAnimationSprite` (retail_gs_failure.h:60) | routed | frame | `ScriptManager::getCinematicsHudSprite` 0x33d0a5 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::setAnimationPosition` (retail_gs_failure.h:61) | routed | frame | `AnimObject::SetPosition` 0x3493c1 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::setAnimation` (retail_gs_failure.h:62) | routed | frame | `AnimObject::SetAnim` 0x349401 | FailureStateHost | real 1; recorded 1 |  |
+| `RetailGSFailureHost::animationOver` (retail_gs_failure.h:63) | routed | frame | `AnimObject::IsAnimOver` 0x349445 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::updateAnimation` (retail_gs_failure.h:64) | routed | frame | `AnimObject::Update` 0x349639 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::drawAnimation` (retail_gs_failure.h:65) | routed | frame | `AnimObject::Draw` 0x34950d | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::deleteAnimation` (retail_gs_failure.h:66) | routed | frame | `AnimObject::~AnimObject` 0x3493a1 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::setCameraTouchScreenInputs` (retail_gs_failure.h:68) | routed | frame | `CameraManager::getInstance` 0x332539; `CameraManager::setTouchScreenInputs` 0x331de5 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::cameraFollowVehicle` (retail_gs_failure.h:71) | routed | frame | `PlayerTest::getVehicle` 0x301231; `CameraManager::enterMode` 0x3322bd | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::cameraFollowPlayer` (retail_gs_failure.h:73) | routed | frame | `CameraManager::enterMode` 0x3322bd; `CameraManager::enterMode` 0x3322bd | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::missionState` (retail_gs_failure.h:75) | routed | frame | `ScriptManager::getMission` 0x33d08d; `Mission::getState` 0x335c99 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::missionIdle` (retail_gs_failure.h:76) | routed | frame | `ScriptManager::missionIdle` 0x33d2e1 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::missionFail` (retail_gs_failure.h:77) | routed | frame | `ScriptManager::missionFail` 0x33e8ad | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::missionFailureCause` (retail_gs_failure.h:78) | routed | frame | `Mission::failureCause` 0x335c9d; `ScriptManager::getMission` 0x33d08d | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::failureCause` (retail_gs_failure.h:79) | routed | frame | `ScriptManager::getFailureCause` 0x33d091 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::screenPressed` (retail_gs_failure.h:80) | routed | frame | `ScriptManager::checkScreenPress` 0x33f4c9; `ScriptManager::getInstance` 0x33d361 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::scriptState` (retail_gs_failure.h:81) | routed | frame | `Script::getState` 0x3390e1; `ScriptManager::findScript` 0x33d021 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::startScript` (retail_gs_failure.h:82) | routed | frame | `Script::setState` 0x33922d | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::respawnFromBustedOrDie` (retail_gs_failure.h:83) | routed | frame | `ScriptManager::respawnFromBustedOrDie` 0x33e7ed | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::cutscenes` (retail_gs_failure.h:84) | routed | frame | `GSFailure::s_bCutsceneDie` | FailureStateHost | real 1; throw 1 |  |
+| `RetailGSFailureHost::beginCutsceneSound` (retail_gs_failure.h:86) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::beginCutscene` 0x3533b9 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::endCutsceneSound` (retail_gs_failure.h:87) | routed | frame | `SoundManager::endCutscene` 0x352a55 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::stopSound` (retail_gs_failure.h:88) | routed | frame | `SoundManager::stop` 0x353375 | FailureStateHost | real 1; throw 1 |  |
+| `RetailGSFailureHost::playPriorityAudio` (retail_gs_failure.h:89) | routed | frame | `SoundManager::playPriorityAudio` 0x3537cd | FailureStateHost | real 1; recorded 1 |  |
+| `RetailGSFailureHost::playerDead` (retail_gs_failure.h:91) | routed | frame | `Character::isDead` 0x2f1f1d | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::playerArrested` (retail_gs_failure.h:92) | routed | frame | byte +424 (+0x1a8) | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::playerFlags240` (retail_gs_failure.h:93) | routed | frame | +0xf0 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::playerHasVehicle` (retail_gs_failure.h:94) | routed | frame | `PlayerTest::getVehicle` 0x301231 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::respawnPlayer` (retail_gs_failure.h:95) | partial | frame | `PlayerTest::Respawn` 0x3049e5 | 0x3049e5 at world_host_player_context.cpp:241 | real 2 |  |
+| `RetailGSFailureHost::stopPlayer` (retail_gs_failure.h:96) | routed | frame | `PlayerTest::Stop` 0x301a3d | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::minimapFollowPlayer` (retail_gs_failure.h:99) | routed | frame | Application +0x4c CHudManager +0x88 MiniMap: when not NULL,  | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::unlockControls` (retail_gs_failure.h:100) | routed | frame | `CControlManager::unlock` 0x32d445 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::recordNbArrests` (retail_gs_failure.h:102) | routed | frame | `AchievementManager::recordNbArrests` 0x345a69 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::achievementCompleted` (retail_gs_failure.h:103) | routed | frame | `AchievementManager::IsAchievementCompleted` 0x344ed5 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::firstGameObject` (retail_gs_failure.h:105) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::nextGameObject` (retail_gs_failure.h:106) | routed | frame | the entry's +0xc | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::gameObjectFlags` (retail_gs_failure.h:107) | routed | frame | the entry's +4 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::despawn` (retail_gs_failure.h:108) | routed | frame | `GameObjectManager::despawn` 0x316579 | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::screenDimensions` (retail_gs_failure.h:111) | partial | frame | `Application::GetScreenDimensions` 0x2d483d | 0x2d483d at world_session.cpp:1106 | real 2 |  |
+| `RetailGSFailureHost::bindVideoDriver` (retail_gs_failure.h:112) | documented-noop | frame | Application +0x24 device vt+0x18 (getVideoDriver) | FailureStateHost: empty body (commented) | real 2 |  |
+| `RetailGSFailureHost::drawRectangle` (retail_gs_failure.h:114) | routed | frame | IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect<s32> | FailureStateHost | real 2 |  |
+| `RetailGSFailureHost::setText` (retail_gs_failure.h:115) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:1122 | real 1; recorded 1 |  |
+| `RetailGSFailureHost::popApplicationState` (retail_gs_failure.h:118) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | FailureStateHost | real 2 |  |
 | `RetailRewardHost::inCinematic` (retail_mission_lifecycle.h:221) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldRewardHost | real 3; throw 1 |  |
 | `RetailRewardHost::setAnimation` (retail_mission_lifecycle.h:222) | routed | frame | `AnimObject::SetAnim` 0x3493d9 | RetailWorldRewardHost | real 4 |  |
 | `RetailRewardHost::updateAnimation` (retail_mission_lifecycle.h:223) | routed | frame | animation->Update (AnimObject vt+0) | RetailWorldRewardHost | real 3; throw 1 |  |
@@ -2882,7 +2882,7 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailReviveHost::clearContextArmor` (retail_mission_lifecycle.h:258) | routed | frame | `PlayerTest::setContextArmor` | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::skipButtonVisible` (retail_mission_lifecycle.h:259) | routed | frame | `ScriptManager::isSkipButtonVisible` 0x33d071 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::hideSkipButton` (retail_mission_lifecycle.h:260) | routed | frame | `ScriptManager::hideSkipButton` 0x33d195 | RetailWorldReviveHost | real 1 |  |
-| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:3859 | real 1 |  |
+| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:3896 | real 1 |  |
 | `RetailReviveHost::lockSwitchWeapon` (retail_mission_lifecycle.h:262) | routed | frame | `PlayerTest::lockSwitchWeapon` 0x300e6d | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::unlockSwitchWeapon` (retail_mission_lifecycle.h:263) | routed | frame | `PlayerTest::unlockSwitchWeapon` 0x300e79 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::switchHudWeapon` (retail_mission_lifecycle.h:264) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldReviveHost | real 1 |  |
@@ -3619,10 +3619,10 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::playerAmbientSound` (retail_application.h:101) | routed | frame | `PlayerTest::getAmbientSound` 0x300e0d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::subPlayerCash` (retail_application.h:102) | routed | frame | `PlayerTest::subCash` 0x30189d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::stopVehicle` (retail_application.h:103) | routed | frame | `Vehicle::Stop` 0x309ead | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:104) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:9121 | recorded 1 |  |
+| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:104) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:9246 | recorded 1 |  |
 | `RetailApplicationWorldRows::updateCarSounds` (retail_application.h:105) | routed | frame | `Vehicle::UpdateCarSounds` 0x30822d | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:106) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:9127 | recorded 1 |  |
-| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:107) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:9128 | recorded 1 |  |
+| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:106) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:9252 | recorded 1 |  |
+| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:107) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:9253 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:108) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:173) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:174) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:189 | notReached 3; real 7 |  |

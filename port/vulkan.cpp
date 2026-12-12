@@ -25,6 +25,7 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_mission_production.h"
 #include "retail_gs_failure.h" // OG-455: retailGSFailureEnterCutscene
+#include "retail_libgcc.h"     // OG-458: retailD2iz (GSFailure::update's +8)
 #include "retail_radio.h"
 #include "retail_save.h"
 #include "startup_logo.h"
@@ -755,7 +756,8 @@ struct CityRender : CityMaterialPipelines {
             for (const auto& texture : gauge.layers) destroyTexture(texture);
         for (const auto& texture : wantedStars) destroyTexture(texture);
         for (const auto& texture : cashGlyphs) destroyTexture(texture);
-        destroyTexture(failureTitle);
+        for (const auto& title : failureTitles) destroyTexture(title);
+        destroyTexture(failureRectangle);
         destroyTexture(menuTextLayer);
         for (const auto& texture : missionRewardCash) destroyTexture(texture);
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
@@ -976,19 +978,30 @@ struct CityRender : CityMaterialPipelines {
     std::vector<CityTexture> missionRewardFrames;
     std::array<CityTexture, 13> missionRewardCash;
     size_t missionRewardIndex = 0; // the title whose PlayerTest::addCash the reward shows
-    CityTexture failureTitle;
+    // OG-458: GSFailure::draw2d's text 4, by RetailGSFailure::captionText: [0] deathCaption 0x305a, [1] arrestCaption
+    // 0x305d, [2] missionCaption 0x304d (failureTitleIndex).
+    std::array<CityTexture, 3> failureTitles;
     CityTexture failurePrompt;
+    // OG-458: a 1x1 white texture under GSFailure::draw2d's draw2DRectangle (the colour is the draw's tint).
+    CityTexture failureRectangle;
+    static size_t failureTitleIndex(int32_t textId)
+    {
+        switch (textId) {
+        case RetailGSFailure::deathCaption: return 0;
+        case RetailGSFailure::arrestCaption: return 1;
+        case RetailGSFailure::missionCaption: return 2;
+        default: throw std::logic_error("GSFailure::draw2d selected a text other than 0x305a, 0x305d or 0x304d.");
+        }
+    }
     int32_t retailFrameRate = 30;
     bool restoreVehicleGeometry = false;
     // OG-456: the caption GSFailure::draw2d 0x2e1e15 draws (AnimObject::Draw at 0x2e1e9c): the animation
-    // GSFailure::ctor's SetAnim selected (failureCaptionAnimation: END 4 for a death, BUSTED 6, FAILED 5). A failure
-    // that no ScriptManager::update turned into GSFailure yet (the failure frame itself, or a failure while the
-    // Mission is not in state 4) has no GSFailure in the original; the port still shows its failure screen
-    // with FAILED, as before OG-456.
+    // GSFailure::ctor's SetAnim selected (failureCaptionAnimation: END 4 for a death, BUSTED 6, FAILED 5). OG-458: only
+    // a GSFailure (failureStateEntered) draws it; the failure frame before CityMissionHost::enterFailure has none.
     const HudAnimation& failureCaption() const
     {
-        const auto animation = failureStateEntered ? failureCaptionAnimation : firstFailureCaptionAnimation + 1;
-        const auto index = animation - firstFailureCaptionAnimation;
+        if (!failureStateEntered) throw std::logic_error("GSFailure::draw2d without a GSFailure.");
+        const auto index = failureCaptionAnimation - firstFailureCaptionAnimation;
         if (index < 0 || index >= static_cast<int32_t>(failureCaptions.size()))
             throw std::logic_error("GSFailure selected a caption animation other than END, FAILED or BUSTED.");
         return failureCaptions[static_cast<size_t>(index)];
@@ -1152,6 +1165,17 @@ struct CityRender : CityMaterialPipelines {
     // OG-455: GSFailure::ctor's AnimObject::SetAnim(4 END / 5 FAILED / 6 BUSTED of cinematics_hud.bsprite) for
     // this failure (store; presentCity draws it, CityRender::failureCaption, OG-456).
     int32_t failureCaptionAnimation = -1;
+    // OG-458: GSFailure +8 (1000 from GSFailure::ctor 0x2e2030), which GSFailure::update 0x2e20dd lowers by each
+    // later frame's time (0x2e210c: d2iz(i2d(+8) - timestamp)); draw2d's rectangle alpha, caption clock and prompt
+    // read it. The ctor's frame does not update it (failureTimerEntryFrame): Application::Update skips that frame's
+    // draw, and the state's first update is the next frame's. The press gate stays CityPlayback::failureElapsedMs.
+    int32_t failureTimerMs = 0;
+    bool failureTimerEntryFrame = false;
+    // OG-458: what this frame's GSFailure::draw2d drew (presentCity; the smokes read them): the rectangle's SColor
+    // (nullopt: none) and text 4's id once the caption animation is over (nullopt: not yet, or no GSFailure).
+    std::optional<uint32_t> drawnFailureRectangle;
+    std::optional<int32_t> drawnFailureTitle;
+    bool drawnFailurePrompt = false;
     RetailReward reward{13};
     RetailAnimObject rewardAnimation;  // Reward::animation over huds.bsprite
     struct HudCash {                   // a Cash widget: SetCash/GetCash and show/hide
@@ -2184,8 +2208,15 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     city.missionTitleSources = titles;
     // ScriptManager::loadMissions: Mission::load over Missions.gmap (loadCityMissions, OG-119).
     city.mission.load(loadCityMissions(assets));
-    const bool hasFailureTitle = city.opening.vehicleProtection &&
-                                 !city.opening.vehicleProtection->failureTitle.empty();
+    // OG-458: GSFailure::draw2d's three text-4 strings (CityRender::failureTitles) and the rectangle's white texture.
+    const std::array<const std::string*, 3> failureTitleTexts = city.opening.vehicleProtection
+        ? std::array<const std::string*, 3>{&city.opening.vehicleProtection->deathTitle,
+                                            &city.opening.vehicleProtection->arrestTitle,
+                                            &city.opening.vehicleProtection->failureTitle}
+        : std::array<const std::string*, 3>{};
+    const auto failureTitleCount = static_cast<size_t>(std::count_if(failureTitleTexts.begin(), failureTitleTexts.end(),
+        [](const std::string* text) { return text && !text->empty(); }));
+    const bool hasFailureRectangle = city.opening.vehicleProtection.has_value();
     const bool hasFailurePrompt = city.opening.vehicleProtection &&
                                   !city.opening.vehicleProtection->failurePrompt.empty();
     if (city.opening.vehicleProtection) {
@@ -2294,7 +2325,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              (statusHud ? statusHud->gauges.size() * statusHud->gauges.front().layers.size() +
                                                           statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
-                                             failure[0].size() + failure[1].size() + failure[2].size() + hasFailureTitle + hasFailurePrompt +
+                                             failure[0].size() + failure[1].size() + failure[2].size() + failureTitleCount + hasFailurePrompt +
+                                             hasFailureRectangle +
                                              rewardFrames.size() + cashLabels + 1 +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
@@ -2387,8 +2419,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             animation.frameEnds.push_back(end);
         }
     }
-    if (hasFailureTitle)
-        upload(city.failureTitle, rasterCaption({0, 0, {}, city.opening.vehicleProtection->failureTitle}, true));
+    for (size_t i = 0; i < failureTitleTexts.size(); ++i)
+        if (failureTitleTexts[i] && !failureTitleTexts[i]->empty())
+            upload(city.failureTitles[i], rasterCaption({0, 0, {}, *failureTitleTexts[i]}, true));
+    if (hasFailureRectangle) upload(city.failureRectangle, Image{1, 1, std::vector<uint32_t>{0xffffffffu}});
     if (hasFailurePrompt)
         upload(city.failurePrompt, rasterCaption({0, 0, {}, city.opening.vehicleProtection->failurePrompt}));
     if (hasBars) {
@@ -3797,6 +3831,9 @@ public:
         // 0x12, or priority sound 0x16. SoundManager::beginCutscene is audio only (the radio track stop,
         // bIsInCutscene, s_soundsPlaying, the flag-16 mute pass): no letterbox, input lock or camera.
         city.failureStateEntered = true;
+        // OG-458: GSFailure::ctor's +8 = 1000 (0x2e2030), first lowered by the next frame's GSFailure::update.
+        city.failureTimerMs = 1000;
+        city.failureTimerEntryFrame = true;
         CityFailureCutsceneHost cutscene{city};
         retailGSFailureEnterCutscene(cutscene);
     }
@@ -5280,6 +5317,60 @@ bool cityPlayerHoldsVehicleWord(const CityRender& city)
 {
     if (!city.opening.vehicleCharacterClips) return city.playback.vehicle && city.playback.vehicle->occupied;
     return static_cast<bool>(city.scriptPlayerCar.vehicle);
+}
+
+// OG-458: the player's ambient loop without the player car clips. With them the native PlayerTest plays it:
+// PlayerTest::stopDriving 0x304701 plays getAmbientSound() looped (0x304750, RetailPlayer::stopDriving) and
+// PlayerTest::startDriving 0x303ab9 stops it (0x303ae0, RetailPlayer::startDriving), so the loop PlayerTest::Respawn
+// starts at a retry (0x304abe) ends at the next seat. Without the clips there is no native PlayerTest, and
+// CityPlayback::drive's seat at the enter press and its exit are the whole car interaction: they stand for
+// startDriving's stop and stopDriving's play here, so a Respawn loop of a car without clips also ends at the seat.
+// `car` / `seatedBefore`: the CityPlayback car and its occupancy before this frame's drive.
+void cityNoClipsAmbientSound(CityRender& city, const CityVehiclePose* car, bool seatedBefore)
+{
+    if (city.opening.vehicleCharacterClips || !car || !city.playback.vehicle || car != &*city.playback.vehicle) return;
+    const bool seated = car->occupied;
+    if (seated == seatedBefore) return;
+    if (!city.missionHost) return;
+    const auto sound = city.missionHost->ambientSound(); // PlayerTest::getAmbientSound 0x300e0d, context 0: 101
+    if (seated) city.missionHost->soundStop(sound);
+    else city.missionHost->playSound(sound, true);
+}
+
+// OG-458: PlayerTest::Respawn 0x3049e5 on the native PlayerTest, run by the retry press after
+// CityPlayback::acknowledgeFailure rebuilt the playback (no car, no player pose yet). Respawn stores flags240 = 0
+// (+0xf0, Character +0xec, at 0x304a2e: the dead driver's seat bit 0x400 and death bit 0x4000 go). Its other
+// statements before the vehicle test (EvPlayer(22, 11), +0x1a8 = 0, _SetTarget, the wanted level, the health) are
+// the rebuild's and the press branch's. Then, with the Character vehicle word set (`vehicleWord`,
+// cityPlayerHoldsVehicleWord, read before the rebuild), the branch before its ambient playEx (0x304a66..0x304a8e):
+//   +324 (door) = 0 (0x304a6a);
+//   CControlManager::exitCar(true) (0x304a70): restoreWalkingCamera's enterMode(0, player, 0.3, 0). The rebuilt
+//     playback has no player pose for the camera to follow; the rewound opening's camera takes over (open);
+//   vt+0x10 setVehicle(NULL) (0x304a7c): PlayerTest::setVehicle 0x301f01 stores Character +188 = NULL and returns
+//     on NULL before the +316 bookkeeping (CityPlayerCarHost::setVehicle);
+//   +316 (lastUsedVehicle) = 0 (0x304a82): a plain store (CityRender::scriptPlayerLastUsedVehicle), which
+//     GS3DStuff::checkForDespawn reads;
+//   +372 (the car state) = 0 (0x304a8a);
+//   ResetPlayerTest(false) 0x3013bd (0x304a8e, RetailPlayer::resetPlayerTest): GetFront into the facing and the
+//     (0, 1, 0) camera offset are the rebuilt CityPlayback's own values (no pose to read the front from),
+//     Character::setAnimation(165) reaches the native PlayerTest, and resetCollisions has no production body.
+// Without the player car clips there is no native PlayerTest: the rebuild removes the car whose occupancy is the
+// word (cityPlayerHoldsVehicleWord).
+void cityRespawnPlayerTest(CityRender& city, bool vehicleWord)
+{
+    if (!city.opening.vehicleCharacterClips) return;
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    auto& player = city.scriptPlayerCar;
+    auto& host = *city.scriptPlayerCarHost;
+    player.flags240 = 0;
+    city.scriptPlayerDoorFeed.respawned();
+    if (!vehicleWord) return;
+    player.door = RetailPlayerDoor::none;
+    player.vehicle.reset();
+    host.setVehicle(RetailPlayerObjectWord{});
+    city.scriptPlayerLastUsedVehicle.reset();
+    player.carState = RetailPlayerCarState::none;
+    host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
 }
 
 // OG-424: the CityRender LevelObjects Explosion::applyExplosionDamage 0x32f769 can reach, other than the exploding
@@ -7893,12 +7984,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         batchIndicesBound = false;
     }
     const auto* dialogueLine = captions.dialogue;
-    const auto overlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen,
-                             uint32_t firstVertex, uint32_t vertexCount, VkPipeline pipeline = VK_NULL_HANDLE,
-                             float shade = -1, float clipLeft = 0, float alpha = 1) {
-        CityFragmentConstants fragment{{clipLeft, 1, 1, clipLeft > 0 ? -3.f : -1.f},
-                                       shade < 0 ? brightness : shade};
-        fragment.diffuseAlpha = alpha; // the primary colour's alpha (city.frag: tint.a * diffuseAlpha)
+    const auto drawOverlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen, uint32_t firstVertex,
+                                 uint32_t vertexCount, VkPipeline pipeline, const CityFragmentConstants& fragment) {
         VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline ? pipeline : city.captionPipeline);
         VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout, 0, 1,
                                          &descriptor, 0, nullptr);
@@ -7907,6 +7994,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, sizeof screen,
                                     sizeof fragment, &fragment);
         VK_CALL(vkCmdDraw)(vk.command, vertexCount, 1, firstVertex, 0);
+    };
+    const auto overlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen,
+                             uint32_t firstVertex, uint32_t vertexCount, VkPipeline pipeline = VK_NULL_HANDLE,
+                             float shade = -1, float clipLeft = 0, float alpha = 1) {
+        CityFragmentConstants fragment{{clipLeft, 1, 1, clipLeft > 0 ? -3.f : -1.f},
+                                       shade < 0 ? brightness : shade};
+        fragment.diffuseAlpha = alpha; // the primary colour's alpha (city.frag: tint.a * diffuseAlpha)
+        drawOverlay(descriptor, screen, firstVertex, vertexCount, pipeline, fragment);
     };
     constexpr CityCameraMatrix screen{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     if (city.payphoneGameplayMs && !city.payphoneRevealMs && !postFightMs && !failed && !city.weaponShopOpen) {
@@ -7995,6 +8090,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     }
     const auto currentMission = city.mission.fields().currentMissionId;
     const auto currentTitle = missionTitleIndexOf(city, currentMission);
+    city.drawnFailureRectangle.reset();
+    city.drawnFailureTitle.reset();
+    city.drawnFailurePrompt = false;
     if (city.missionDraw.introFrame && currentTitle) {
         // OG-147: Mission::draw state 2's introAnimation.Draw (the AFrame of the intro animation,
         // whose steps are this title's textures). The title text (Mission field28) is MenuManager
@@ -8004,23 +8102,50 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (frame >= title.textures.size()) throw std::logic_error("Mission intro AFrame outside the title steps.");
         overlay(title.textures[frame].descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     } else if (failed) {
-        // AnimObject advances by half a sprite tick per retail game update.
-        const auto failureTime = city.playback.failureElapsedMs;
-        const double tick = failureTime * city.retailFrameRate / 2000;
-        // OG-456: GSFailure::draw2d's AnimObject::Draw (0x2e1e9c) of the caption GSFailure::ctor selected (END 4 for
-        // a death, FAILED 5, BUSTED 6: CityRender::failureCaption).
-        const auto& caption = city.failureCaption();
-        if (!caption.textures.empty()) {
-            const auto frame = std::upper_bound(caption.frameEnds.begin(), caption.frameEnds.end(), tick);
-            const auto index = std::min<size_t>(frame - caption.frameEnds.begin(), caption.textures.size() - 1);
-            overlay(caption.textures[index].descriptor, screen, city.cinematicBarsVertex, 6);
-        }
-        if (city.failureAnimationFinished(failureTime)) {
-            if (city.failureTitle.descriptor)
-                overlay(city.failureTitle.descriptor, screen, city.failureTitleVertex, 6);
-            if (city.failurePrompt.descriptor && failureTime >= 1000 &&
-                std::fmod(failureTime - 1000, 1024) < 512)
-                overlay(city.failurePrompt.descriptor, screen, city.failurePromptVertex, 6);
+        // OG-458: the failure frame before CityMissionHost::enterFailure (one game update) has no GSFailure in the
+        // original, so nothing of GSFailure::draw2d 0x2e1e15 is drawn until it is entered.
+        if (city.failureStateEntered) {
+            const auto timer = city.failureTimerMs; // GSFailure +8
+            const auto cause = city.missionManager.failure(); // ScriptManager::getFailureCause 0x33d091 (s_failure)
+            // OG-458: draw2DRectangle(SColor, rect(0, 0, width, height)) before the animation (0x2e1e3a..0x2e1e98):
+            // blue for a death (s_failure 5), red for busted (s_failure 2), alpha 128 - +8 * 128 / 1000. The
+            // IVideoDriver 2D quad is the overlay path's: the white 1x1 texture tinted by the SColor (city.frag's
+            // -2 tint mode), alpha blended, at full brightness.
+            if (const auto colour = RetailGSFailure::overlayRectangle(cause, timer)) {
+                CityFragmentConstants fragment{{((*colour >> 16) & 0xffu) / 255.f, ((*colour >> 8) & 0xffu) / 255.f,
+                                                (*colour & 0xffu) / 255.f, -2.f}, 1.f};
+                fragment.diffuseAlpha = (*colour >> 24) / 255.f;
+                if (city.failureRectangle.descriptor)
+                    drawOverlay(city.failureRectangle.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE,
+                                fragment);
+                city.drawnFailureRectangle = *colour;
+            }
+            // AnimObject advances by half a sprite tick per retail game update; GSFailure::update (0x2e212c) updates
+            // it from the state's first update on, the frames that lower +8 from 1000.
+            const double failureTime = 1000.0 - timer;
+            const double tick = failureTime * city.retailFrameRate / 2000;
+            // OG-456: GSFailure::draw2d's AnimObject::Draw (0x2e1e9c) of the caption GSFailure::ctor selected (END 4
+            // for a death, FAILED 5, BUSTED 6: CityRender::failureCaption).
+            const auto& caption = city.failureCaption();
+            if (!caption.textures.empty()) {
+                const auto frame = std::upper_bound(caption.frameEnds.begin(), caption.frameEnds.end(), tick);
+                const auto index = std::min<size_t>(frame - caption.frameEnds.begin(), caption.textures.size() - 1);
+                overlay(caption.textures[index].descriptor, screen, city.cinematicBarsVertex, 6);
+            }
+            if (city.failureAnimationFinished(failureTime)) {
+                // OG-458: text 4 by the cause (RetailGSFailure::captionText: 0x305a for a death, 0x305d busted, else
+                // 0x304d). Text 5, Mission::failureCause for 0x304d, is not drawn on the Play path (open).
+                const auto title = RetailGSFailure::captionText(cause);
+                const auto& texture = city.failureTitles[CityRender::failureTitleIndex(title)];
+                if (texture.descriptor) overlay(texture.descriptor, screen, city.failureTitleVertex, 6);
+                city.drawnFailureTitle = title;
+                // Text 6: the 0x5001 prompt while +8 < 0 and +8 bit 9 is set.
+                if (RetailGSFailure::promptShown(timer)) {
+                    if (city.failurePrompt.descriptor)
+                        overlay(city.failurePrompt.descriptor, screen, city.failurePromptVertex, 6);
+                    city.drawnFailurePrompt = true;
+                }
+            }
         }
     } else {
         const bool postFightBars = postFightMs && !missionScene->cameras.empty() &&
@@ -10092,8 +10217,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-456: PlayerTest::Respawn's vehicle-word test, read before the retry rebuilds the playback.
                 const bool respawnFromVehicle = cityPlayerHoldsVehicleWord(*cityRender);
                 bindCityMission(*cityRender);
-                if (playback.acknowledgeFailure(opening, delta, pressed, cityRender->mission,
-                                                *cityRender->missionHost)) {
+                // OG-458: GSFailure::update 0x2e20dd's first statement, +8 = d2iz(i2d(+8) - timestamp) (0x2e210c), from
+                // the frame after GSFailure::ctor's (CityMissionHost::enterFailure) on.
+                if (cityRender->failureStateEntered && !std::exchange(cityRender->failureTimerEntryFrame, false))
+                    cityRender->failureTimerMs = retailD2iz(static_cast<double>(cityRender->failureTimerMs) - delta);
+                // OG-458: only GSFailure::update asks ScriptManager::checkScreenPress (0x2e2154), so a failure that no
+                // ScriptManager::update turned into GSFailure yet (the failure frame) takes no press.
+                if (playback.acknowledgeFailure(opening, delta, pressed && cityRender->failureStateEntered,
+                                                cityRender->mission, *cityRender->missionHost)) {
                     // OG-455: GSFailure::update's first statement on the press is SoundManager::endCutscene 0x352a55
                     // (0x2e2164), closing GSFailure::ctor's beginCutscene (CityMissionHost::enterFailure). The cutscene
                     // level of the ctor's playPriorityAudio stays open (its soundEndCallback never runs on Android).
@@ -10114,8 +10245,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // GSFailure::update's PlayerTest::Respawn (0x2e226a). OG-456: with the Character vehicle word
                         // set (0x304a5e) it loops the player's ambient sound: SoundManager +140 = 1, playEx(GetPlayer()->
                         // getAmbientSound() 0x300e0d, NULL, true, 1.0f, 0, true, 1.0f, NULL) at 0x304abe, +140 = 0, which
-                        // is RetailAudio::play (CityMissionHost::playSound). That branch's other statements (exitCar,
-                        // setVehicle(NULL), ResetPlayerTest) are the playback rebuild's. Then Factions::init (0x304ba0).
+                        // is RetailAudio::play (CityMissionHost::playSound). OG-458: that branch's other statements (door,
+                        // exitCar, setVehicle(NULL), +316, +372, ResetPlayerTest) run first. Then Factions::init (0x304ba0).
+                        // OG-458: Respawn's flags240 = 0 and the vehicle branch's statements before the playEx
+                        // (0x304a66..0x304a8e) on the native PlayerTest (cityRespawnPlayerTest).
+                        cityRespawnPlayerTest(*cityRender, respawnFromVehicle);
                         if (respawnFromVehicle)
                             cityRender->missionHost->playSound(cityRender->missionHost->ambientSound(), true);
                         cityRender->factions.init();
@@ -11212,11 +11346,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.playerEvent = [render = cityRender.get()](int32_t state) {
                     render->wanted.onEvent({retailWantedEvPlayer, state, 0});
                 };
+                const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
+                const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
                 const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunching() &&
                     !cityBlockingTutorialShown(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
+                cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
                 // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
                 // first step (a scene's Disable of the player's car leaves the player on foot).
@@ -12289,8 +12426,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // OG-149: a Mission::fail this frame (failures + 1) that no production failure source
             // reported is Mission::update's failing condition (lastFailureCause = cause()) or a
             // script's MissionFail; the production failure screen presents it with failureCause.
-            const bool missionFailedItself =
-                playback.presentMissionFailure(cityRender->mission, cityRender->missionFailuresPresented);
+            playback.presentMissionFailure(cityRender->mission, cityRender->missionFailuresPresented);
             if (!postFight && playback.script33Race && !playback.script33Race->finished && !playback.missionFailure) {
                 auto& race = *playback.script33Race;
                 const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
@@ -12323,12 +12459,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         stopSeatedPlayerBefore(*cityRender, &route.script33Closing);
                         clearCityMissionConditions(*cityRender);
                         cityRender->pendingHummerCinematic = &route.script33Closing;
-                    } else {
-                        playback.missionFailure = -1;
-                        ++playback.missionFailureCount;
                     }
+                    // OG-458: a lost race is script 33's wait race end (104) failing the Mission itself
+                    // (CityPlayback::failLostRace, below), not a failure source of its own.
                 }
             }
+            // OG-458: script 33 104 after a lost race, every tick: ScriptManager::missionFail. A running Mission (state 4)
+            // fails (state 6, s_failure 1 at the next ScriptManager::update: GSFailure); in any other state Mission::fail
+            // only unloads the sounds, and the script stays on the command (the original has no failure screen then).
+            if (cityRender->missionHost) playback.failLostRace(cityRender->mission, *cityRender->missionHost);
             if (cityRender->postFightCinematic && playback.script33Race) {
                 const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                 if (cityRender->activeMissionCinematic == &route.script33Closing &&
@@ -12396,12 +12535,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->playerDeathFailure = true;
             }
             if (!missionAlreadyFailed && playback.missionFailure) {
-                // OG-147: a lost race fails the running Mission (Mission::fail 0x335d8d: state 4 -> 6,
-                // failures + 1), which the next ScriptManager::update turns into the s_failure 1 path.
-                // A death takes the s_failure 5 path instead. OG-149: a failing condition already ran
-                // Mission::fail inside Mission::update (missionFailedItself).
-                if (!cityRender->playerDeathFailure && !missionFailedItself && cityRender->missionHost)
-                    cityRender->mission.fail(*cityRender->missionHost);
+                // OG-147: a death takes ScriptManager::update's s_failure 5 path. OG-149: a failing condition already
+                // ran Mission::fail inside Mission::update (presentMissionFailure); OG-458: a lost race ran it from
+                // script 33's wait race end (CityPlayback::failLostRace). Either is the s_failure 1 path.
                 if (cityRender->radio) cityRender->radio->stop();
                 // OG-455: the failure sound is GSFailure::ctor's (CityMissionHost::enterFailure, after Mission::fail's
                 // nativeUnloadAllSounds): priority 0x12 for a death, priority 0x16 otherwise. Played here, before
@@ -12564,7 +12700,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->hudMessageVertex = appendOverlay(-1, 1, -1, 1);
                     render->cinematicSkipVertex = appendOverlay(2.f * skipLeft / 480 - 1, 1, -1,
                                                                 2.f * skipHeight / 320 - 1);
-                    if (opening.vehicleProtection && !opening.vehicleProtection->failureTitle.empty())
+                    if (opening.vehicleProtection && (!opening.vehicleProtection->failureTitle.empty() ||
+                                                      !opening.vehicleProtection->deathTitle.empty() ||
+                                                      !opening.vehicleProtection->arrestTitle.empty()))
                         render->failureTitleVertex = appendOverlay(-0.9f, 0.9f, -0.2125f, 0.2125f);
                     if (opening.vehicleProtection && !opening.vehicleProtection->failurePrompt.empty())
                         render->failurePromptVertex = appendOverlay(-0.9f, 0.9f, 0.5125f, 0.9375f);
@@ -16591,6 +16729,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-455: GSFailure::ctor's entry: cutscene depth " << depthBefore << " -> "
                                   << entryDepth << ", caption animation " << render.failureCaptionAnimation << ".\n"
                                   << std::flush;
+                        // OG-458: the entry frame draws GSFailure::draw2d with +8 = 1000: alpha 0, so no rectangle, and
+                        // the caption animation is not over, so no text. The cause is the death's s_failure 5.
+                        if (render.failureTimerMs != 1000 || render.missionManager.failure() != 5 ||
+                            render.drawnFailureRectangle || render.drawnFailureTitle || render.drawnFailurePrompt)
+                            throw std::runtime_error("Opening retry smoke: GSFailure's entry frame drew its rectangle or "
+                                                     "texts, or the death is not s_failure 5.");
                     }
                     {
                         // GSFailure: the touches. GSFailure::update's +8 timer holds the press for the first second (OG-456:
@@ -16599,13 +16743,49 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(16);
                         if (!playback.missionFailure)
                             throw std::runtime_error("Opening retry smoke: the failure screen took a press within its first second.");
+                        // OG-458: GSFailure::update lowered +8 by the frame (984), and draw2d's rectangle is the death's
+                        // blue at alpha 128 - 984 * 128 / 1000 = 3 (RetailGSFailure::overlayRectangle).
+                        if (render.failureTimerMs != 984 || render.drawnFailureRectangle != 0x030000ffu)
+                            throw std::runtime_error("Opening retry smoke: GSFailure's first update did not draw the death's "
+                                                     "blue rectangle at alpha 3 (+8 984).");
+                        std::vector<std::pair<int32_t, std::optional<uint32_t>>> rectangles; // +8, the drawn SColor
+                        std::optional<int32_t> deathTitle;
+                        bool prompt = false;
                         const bool death = render.playerDeathFailure;
                         int touches = 0;
+                        // A touch every 256 ms, in 16 ms frames (each frame's GSFailure::draw2d is recorded).
                         for (; touches < 80 && playback.missionFailure; ++touches) {
                             pressSounds = playingSounds();
                             tapScreen();
-                            update(250);
+                            for (int frame = 0; frame < 16 && playback.missionFailure; ++frame) {
+                                update(16);
+                                if (!playback.missionFailure) break;
+                                rectangles.emplace_back(render.failureTimerMs, render.drawnFailureRectangle);
+                                if (render.drawnFailureTitle) deathTitle = render.drawnFailureTitle;
+                                prompt |= render.drawnFailurePrompt;
+                            }
                         }
+                        // OG-458: draw2d's rectangle is drawn on every GSFailure frame with failureCause & 6, blue (cause
+                        // bit 1 clear), its alpha the +8 ramp, 128 once +8 <= 0; text 4 is 0x305a (a death: no reason
+                        // line); the 0x5001 prompt blinks only while +8 < 0.
+                        bool rampHeld = true;
+                        for (const auto& [timer, colour] : rectangles)
+                            rampHeld &= colour == RetailGSFailure::overlayRectangle(5, timer) && colour &&
+                                        (*colour & 0x00ffffffu) == 0xffu;
+                        if (!rampHeld || rectangles.empty() || rectangles.back().first > 0 ||
+                            rectangles.back().second != 0x800000ffu || rectangles.front().second != 0x050000ffu)
+                            throw std::runtime_error("Opening retry smoke: the death's failure screen did not fade in "
+                                                     "GSFailure::draw2d's blue rectangle to alpha 128.");
+                        if (deathTitle != RetailGSFailure::deathCaption || !prompt ||
+                            !render.failureTitles[0].descriptor || opening.vehicleProtection->deathTitle.empty())
+                            throw std::runtime_error("Opening retry smoke: the death's failure screen did not draw text "
+                                                     "0x305a and the blinking prompt.");
+                        std::cout << "OG-458: GSFailure::draw2d of the death: blue rectangle 0x" << std::hex
+                                  << *rectangles.front().second << " at +8 " << std::dec << rectangles.front().first
+                                  << " to 0x" << std::hex << *rectangles.back().second << std::dec << " at +8 "
+                                  << rectangles.back().first << ", text 0x" << std::hex << *deathTitle << std::dec
+                                  << " \"" << opening.vehicleProtection->deathTitle << "\", prompt " << prompt << ".\n"
+                                  << std::flush;
                         retrySounds = playingSounds();
                         pressDepth = render.audio->cutsceneDepth();
                         if (playback.missionFailure || render.playerDeathFailure)
@@ -16619,6 +16799,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                      "spy gauge binding kept.");
                         if (death && !render.revive)
                             throw std::runtime_error("Opening retry smoke: the driver's death did not start the Revive.");
+                        // OG-458: PlayerTest::Respawn's vehicle branch (0x304a66..0x304a8e) on the native PlayerTest:
+                        // door +324, Character +188 (setVehicle(NULL)), +316 and +372 cleared, Character::setAnimation(165).
+                        const auto& respawned = render.scriptPlayerCar;
+                        if (respawned.vehicle || respawned.flags240 || respawned.door != RetailPlayerDoor::none ||
+                            respawned.carState != RetailPlayerCarState::none || render.scriptPlayerLastUsedVehicle ||
+                            respawned.currentAnimation != 165)
+                            throw std::runtime_error("Opening retry smoke: the retry did not run PlayerTest::Respawn's vehicle "
+                                                     "branch (door, vehicle word, +316, +372, ResetPlayerTest's animation).");
                         std::cout << "OG-452: the failure screen took touch " << touches << "; revive "
                                   << render.revive.has_value() << ".\n" << std::flush;
                     }

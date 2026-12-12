@@ -2,6 +2,15 @@
 #include "city_collision_fixture.h"
 
 namespace city_collision {
+// OG-458: GSFailure::draw2d's text 4 for a death (0x305a) and an arrest (0x305d) beside 0x304d, which presentCity
+// draws by RetailGSFailure::captionText.
+void verifyFailureTitles(const CityOpening::VehicleProtection& protection)
+{
+    require(protection.deathTitle == "YOU BEEN MURKED" && !protection.arrestTitle.empty() &&
+            protection.arrestTitle != protection.deathTitle && protection.arrestTitle != protection.failureTitle,
+            "Opening failure did not load GSFailure's death and arrest titles (0x305a, 0x305d).");
+}
+
 void poseRetailDoor(const std::filesystem::path& root)
 {
     ResourceFileSystem assets(root);
@@ -843,6 +852,7 @@ void poseRetailDoor(const std::filesystem::path& root)
             "Opening protection did not select its retail title and empty reason.");
     require(opening.vehicleProtection->failurePrompt == "Touch the screen to continue",
             "Opening failure selected the wrong retail input prompt.");
+    verifyFailureTitles(*opening.vehicleProtection);
     // OG-456: GSFailure::update's gate is the 1000 ms +8 timer alone (the caption animation is not waited for).
     require(!protectedCar.acknowledgeFailure(opening, 999, true, protectedMission.mission, protectedMission) &&
             !protectedCar.acknowledgeFailure(opening, 1, false, protectedMission.mission, protectedMission),

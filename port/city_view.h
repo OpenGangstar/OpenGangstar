@@ -862,6 +862,15 @@ struct CityPlayback {
     // or a script's MissionFail. It becomes missionFailure = Mission::failureCause. Returns true
     // when it did; `presentedFailures` becomes the Mission's count.
     bool presentMissionFailure(const RetailMission& mission, int32_t& presentedFailures);
+    // OG-458: script 33's wait race end (104, 0x339f64) once the race is lost (finished, rank != 1): MenuManager::
+    // setText(12, -1), Race::reset 0x3386c9, ScriptManager::missionFail 0x33e8ad (Mission::fail 0x335d8d), and the
+    // command returns false, so the script repeats it every tick (Race::reset leaves Race::evaluate false and
+    // isPlayerWinner false, +0x14 = 0). Mission::fail moves only a running Mission (+4 >= 0, state 4) to state 6
+    // (failures + 1), which the next ScriptManager::update's s_failure 1 turns into GSFailure: missionFailure = -1 then,
+    // and true is returned. Any other Mission state gets only Mission::fail's nativeUnloadAllSounds (and the
+    // bIsInCutscene clear), every tick: no failure screen and no retry. Nothing once missionFailure is set (the
+    // GSFailure pauses the ScriptManager; the retry's rewind ends the race).
+    bool failLostRace(RetailMission& mission, RetailMissionHost& missionHost);
     std::optional<float> payphoneBearing(const CityOpening& opening) const;
     std::optional<std::array<float, 3>> vehicleObjectivePosition(const CityOpening& opening) const;
 };
