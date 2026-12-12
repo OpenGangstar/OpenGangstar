@@ -311,5 +311,13 @@ advance and switchAnim at 0x2fff0c, triggerCombatSFX and NPC::attackTarget() at 
 `retailNpcAttackTarget` (NPC::attackTarget(obj) 0x2fe339) and `retailNpcAttackCurrentTarget`
 (0x2ff5d1). The adapter is `MeleeNpc` in city_view.cpp; it is not the world session's
 `RetailAiNpcBinding`, and the AIManager does not own these opponents. COMBAT.md (OG-415) lists the
-original logic and the deviations (unarmed opponents, opcode 46's clear semantics, the
-nearest-hostile target choice).
+original logic and the deviations (opcode 46's clear semantics, the nearest-hostile target choice).
+
+OG-422: the opponents are armed as in the original. NPC +392 is the record's weapon (field 10) or
+the value an NPCWeapon (82) set this session (`CityPlayback::npcWeaponTypes`, applied by
+`CityPlayback::setNpcWeapon` where the script runs it). NPC::attackTarget(obj) equips that weapon
+at once, NPC::attackTarget() switches to Fists inside 150 cm and back to the gun beyond, and shoots
+in the 800..1200 cm band through Character::shoot, LevelObject::CastRay and Character::shooted.
+COMBAT.md (OG-422) lists who is armed in each scripted fight and the remaining gaps (nothing drawn
+for the gun, flash, traces or hit warning; no car body in the ray world). GuardController's 0x80 and
+CopController's 0x40000 are not modelled: these opponents are not AIManager controllers (OG-423).

@@ -385,6 +385,8 @@ struct CityWeaponMetatype {
     std::string muzzle;
     bool doubleWeapon, twoHanded;
     int32_t range, shootFrequency, weaponType;
+    // OG-422: the record's GameObjectBasic scene (Weapon::Load's sceneName; the gun the hand node carries).
+    std::string model;
 };
 
 // Original indexed metatypeData/metatypeSizes backing. Keep every encoded
@@ -676,7 +678,11 @@ inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
     {91, "combat_hand_kick_02"}, {92, "combat_hand_leftpunch"}, {93, "combat_hand_righthook"},
     {94, "combat_hand_rightpunch"}, {95, "combat_hand_rightuppercut"}, {143, "idle_to_combat_hand"},
     {144, "idle_to_combat_hand_rightpunch"}, {162, "move_hurt_flinch"}, {164, "move_hurt_to_idle"},
-    {165, "move_idle"}, {175, "move_idle_to_dead"}, {188, "move_run"}, {202, "move_walk"}};
+    {165, "move_idle"}, {175, "move_idle_to_dead"}, {188, "move_run"}, {202, "move_walk"},
+    // OG-422: the armed NPC's one-handed gun clips (Beretta, weapon type 1, a non-cop NPC): goToCombatIdle 50,
+    // ready 140, shoot 53 (type 5's 52), the reload 51 and the return to idle 54.
+    {50, "combat_gun_1handed_idle"}, {51, "combat_gun_1handed_reload"}, {52, "combat_gun_1handed_shoot2"},
+    {53, "combat_gun_1handed_shoot"}, {54, "combat_gun_1handed_to_idle"}, {140, "idle_to_combat_gun_1handed"}};
 
 struct CityActor {
     std::string name;
@@ -1163,6 +1169,8 @@ struct CityPostFightScene : CityMissionCinematic {
         std::optional<CityCinematicPlacement> locoGuardPlacement;
         std::vector<std::pair<uint32_t, std::vector<uint8_t>>> locoGuardCommands;
         std::vector<std::pair<uint32_t, std::vector<uint8_t>>> postLcFightCommands;
+        // OG-422: script 25 228 / 229 NPCWeapon(Loco_00 / Loco_01, 0) (0x33a616), before the fight's commands.
+        std::map<std::string, int32_t, std::less<>> postLcFightWeapons;
         std::vector<std::pair<uint32_t, std::vector<uint8_t>>> postLcTailConditions;
         std::optional<std::array<CityVehicleCharacterClips, 2>> vehicleCharacterClips;
         std::optional<CityAnimationClip> vehicleSeated;
@@ -1195,6 +1203,20 @@ struct CityPayphoneRoute {
     float handRangeCm = 0;
     int32_t handDamage = 0;
     int32_t handConeDegrees = 0; // OG-415: the Fists metatype cone (Weapon +0x44)
+    // OG-422: the weapon metatypes (metatypes.gmap type-4 records by metatype id) WeaponManager::createWeapon
+    // 0x33172d builds an NPC's weapon from (weapon type -> metatype {50, 8, 41, 0, 128, 155, 42, 123, 130, 11}),
+    // and per metatype id the gun model's flash_dummy_gun-node (the node Weapon::loadWeaponFlash 0x3305c9 parents
+    // the muzzle flash to; Weapon::shoot's PlayBulletTrace start is its absolute position) and whether the muzzle
+    // flash scene has an animator (getAnimators 0x272915: the timeline drawMuzzleFlash restarts).
+    struct WeaponModel {
+        std::optional<CityNode> flashDummy;
+        bool muzzleTimeline = false;
+    };
+    std::map<uint32_t, CityWeaponMetatype> weaponMetatypes;
+    std::map<uint32_t, WeaponModel> weaponModels;
+    // OG-422: script 17's NPCWeapon (82, 0x33a616) before its ActorAttack: NPC::SetWeapon 0x2fda11 (+392) and
+    // NPC::equipWeapon(false, false) on the payphone attacker.
+    std::map<std::string, int32_t, std::less<>> npcWeapons;
     CityPostFightScene postFight;
 };
 

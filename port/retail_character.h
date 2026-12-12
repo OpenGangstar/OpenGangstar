@@ -583,6 +583,29 @@ class RetailCharacterPunchedVictim {
 void retailCharacterPunched(RetailCharacterPunchedVictim &, std::int32_t animation, std::int32_t damage,
                             RetailLevelObject *attacker); // 0x2f6c45
 
+// OG-422: Character::shooted 0x2f6b31 over the Character it hits (RetailCharacter::shooted and the CityPlayback
+// victims of an armed NPC share this one body, as retailCharacterPunched above). The order is the original's:
+// isDying 0x2f15a1, isCurrentAnimation(164) (+0x7c == 0xa4), isDead vt+0x54, +236 bit 0x10000 (0x2f6b62); then
+// applyDamage vt+0x84(amount, source, false) (0x2f6b7c); a non-player selects 162 when isDown, else lrand48 & 1 ?
+// 85 : 84; the player plays sound 129 (0x2f6bd0); the Lock billboard when the player's Lock targets this Character.
+class RetailCharacterShootedVictim {
+  public:
+    virtual ~RetailCharacterShootedVictim() = default;
+    virtual bool isDying() = 0;                                    // 0x2f15a1: 86 or 175
+    virtual std::int32_t currentAnimation() = 0;                   // +0x7c
+    virtual bool isDead() = 0;                                     // vt+0x54
+    virtual std::uint32_t movementFlags() = 0;                     // +236 (0x10000: no damage)
+    virtual void applyDamage(std::int32_t amount, RetailLevelObject *source, bool flag) = 0; // vt+0x84
+    virtual bool isPlayer() = 0;                                   // Character::isPlayer 0x2f1999
+    virtual bool isDown() = 0;                                     // 0x2f1581
+    virtual std::int32_t lrand48() = 0;
+    virtual void setAnimation(std::int32_t id) = 0;                // vt+0xa0(id, 1.0f, false, false, false)
+    virtual void playSound(std::int32_t id) = 0;                   // SoundManager playEx
+    virtual bool lockTargetsSelf() = 0;                            // Lock::getInstance()->+4 == this
+    virtual void activateLockBillboard() = 0;                      // Lock +8 billboard byte +0x1fc = 1
+};
+void retailCharacterShooted(RetailCharacterShootedVictim &, std::int32_t amount, RetailLevelObject *source); // 0x2f6b31
+
 // Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn on the
 // Player, tests/world_host_player_script_seat.inc, and on an NPC, tests/world_host_npc_combat_binding_seat.inc).
 // OG-326: the one definition of the seat rotation / position: the K07 Player body (RetailWorldPlayerScript::

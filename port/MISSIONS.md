@@ -765,8 +765,9 @@ Recorded, not changed:
   are dropped by the timeline reader (city_assets readCinematic), as in the
   other missions' scenes. Their effect is the HUD weapon switch
   (hudLimitToWeapon, CHudManager), HUD code that OG-407 owns.
-- Fight 228 / 229 NPCWeapon(Loco_00 / Loco_01, 0) are validated and not run:
-  weapon 0 is the fists every CityRender fight opponent already uses.
+- Fight 228 / 229 NPCWeapon(Loco_00 / Loco_01, 0) are validated by the reader and, since OG-422,
+  run at the fight handoff (`postLcFightWeapons`, `CityPlayback::setNpcWeapon`): both Locos keep
+  Fists (their record weapon is the Beretta), and keep +392 = 0 into script 27 in a chain.
 - Confrontation 120 / 122 StopObject(Loco_00 / Loco_01) are dropped by the
   timeline reader; the next commands (121 / 123 MoveTo) place both Locos.
 - While a GSBlockingTutorial caption is up, CityRender holds the player,
@@ -903,7 +904,10 @@ Recorded, not changed:
   approximation (back to back, contact at half the clip), not NPC::Update's
   melee AI; OG-415 replaced it with the ported melee AI and removed the
   restock. The player cannot fire a bought weapon at CityRender opponents
-  (pre-existing).
+  (pre-existing). OG-422 arms the Locos with their record Beretta (in a
+  chain Loco_00 / Loco_01 keep script 25's NPCWeapon 0); the step's vitals
+  and its 0 NPC shots are unchanged (COMBAT.md OG-422), so the restock stays
+  removed.
 - The shop is the two-service panel (OG-404 deviation), not
   GSWeaponShopMenu.
 - 22 StopObject(aHummer_00) and WaitCheckpointCar's own stop (Checkpoint +96
@@ -1002,7 +1006,11 @@ Recorded, not changed:
   `pursueMeleeTarget` cadence, OG-413 / OG-415). A cp28:5 Continue starts
   with 300 (health, no armor) and the chain through script 27 with 212, which
   cannot survive the fight; hence the shop restock (500), which OG-415
-  removed. The step prints the vitals at the start.
+  removed. The step prints the vitals at the start. OG-422 arms the guards
+  (record Beretta); the fight's vitals (24 lost) and its 0 NPC shots are
+  unchanged, so the restock stays removed. The script 26, 27 and 28 lines
+  now also print the playback's armed NPC shot count; the script 26 step
+  drives one armed shot of the guard from 1000 cm (COMBAT.md OG-422).
 - The player's car exit after the arrival takes about 146 to 157 frames
   (door clip) before the player is on foot; the guards do not attack a player
   who has not hit them (`CityFightOpponent::attacking`), as at scripts 26 /

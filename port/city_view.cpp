@@ -11,12 +11,17 @@
 #include "retail_fog.h"
 #include "retail_height.h"
 #include "retail_material.h"
+#include "retail_physics.h"
 #include "retail_random48.h"
+#include "retail_raycast.h"
 #include "retail_scene.h"
 #include "retail_script_vm.h"
+#include "retail_skin_bounds.h"
 #include "retail_skinning.h"
 #include "retail_vehicle.h"
 #include "retail_visibility.h"
+#include "retail_weapon_effects.h"
+#include "retail_weapon_manager.h"
 #include "retail_world_load.h"
 
 #include <algorithm>
@@ -2887,6 +2892,43 @@ const RetailHeightController* CityPlayback::playerPhysicAttributesController() c
 // isTargetInRange(Fists range, Fists cone) (0x2f72f8), the victim test, then the victim's Character::punched
 // (0x2f73c2). Deviations and open items: COMBAT.md OG-415.
 // ===========================================================================
+// OG-422: GS3DStuff::s_bulletManager in CityPlayback: BulletTraceManager's records (RetailBulletTraceManager), its
+// lrand48 the application stream (PlayBulletTrace 0x2f083d draws one per trace). The impact scenes record where they
+// were last shown; CityRender draws neither the traces nor the impacts (COMBAT.md OG-422 open item).
+struct CityBulletTraces final : RetailBulletTraceHost {
+    CityBulletTraces() : manager(*this) {}
+    CityBulletTraces(const CityBulletTraces&) = delete;
+    CityBulletTraces& operator=(const CityBulletTraces&) = delete;
+
+    std::int32_t traceRand48() override
+    {
+        if (!random) throw std::logic_error("BulletTraceManager::PlayBulletTrace 0x2f083d: no application lrand48.");
+        return static_cast<std::int32_t>(random->lrand48());
+    }
+    void impactSetVisible(std::size_t, bool) override {}
+    void impactSetPosition(std::size_t i, const RetailEffectPoint& position) override { impacts.at(i) = position; }
+    void impactSetRotation(std::size_t, const RetailActorHeadingQuaternion&) override {}
+    void impactUpdateAbsolutePosition(std::size_t, bool) override {}
+    bool impactRestartTimeline(std::size_t) override { return true; }
+    RetailEffectPoint cameraAbsolutePosition() override { unrendered(); }
+    void setMaterialAndIdentity() override { unrendered(); }
+    void drawTriangles(const std::array<RetailBulletTraceVertex, 24>&, const std::array<std::uint16_t, 24>&,
+                       std::uint32_t, std::uint32_t) override
+    {
+        unrendered();
+    }
+
+    RetailRandom48* random = nullptr;
+    std::array<std::optional<RetailEffectPoint>, 8> impacts;
+    RetailBulletTraceManager manager;
+
+private:
+    [[noreturn]] static void unrendered()
+    {
+        throw std::logic_error("BulletTraceManager::render 0x2f09c5 has no CityRender consumer.");
+    }
+};
+
 namespace {
 using MeleeObject = RetailCombatObject;
 
@@ -3009,10 +3051,226 @@ private:
     const CityPayphoneRoute& route;
 };
 
+// OG-422: the skeleton a melee body shows (CityRender's clip for it: the melee clock's, held while down, else the
+// rest pose; the player's clock carries only its punched reactions) and its world placement (actorTransform).
+struct MeleePose {
+    std::vector<Transform> joints;
+    Transform world;
+};
+MeleePose meleeBodyPose(const MeleeBody& body)
+{
+    const auto& actor = *body.actor;
+    MeleePose pose;
+    pose.world = actorTransform(actor, body.pose);
+    const auto [clip, time] = cityMeleeClip(actor, *body.melee);
+    pose.joints = clip ? animatedSkeleton(actor.model, *clip, time, clip->name == "move_walk") : restSkeleton(actor.model);
+    return pose;
+}
+
+std::optional<size_t> meleeNodeIndex(const CityActor& actor, std::string_view name)
+{
+    const auto& nodes = actor.model.nodes;
+    const auto node = std::find_if(nodes.begin(), nodes.end(), [&](const CityNode& entry) { return entry.name == name; });
+    if (node == nodes.end()) return std::nullopt;
+    return static_cast<size_t>(node - nodes.begin());
+}
+
+// The absolute transformation of a body's scene node (the hand weapon nodes NPC +324 / +328 the gun hangs from).
+Transform meleeNodeWorld(const MeleeBody& body, std::string_view name)
+{
+    const auto index = meleeNodeIndex(*body.actor, name);
+    if (!index) throw std::logic_error("CityPlayback melee AI: " + body.name + " has no " + std::string(name) + ".");
+    const auto pose = meleeBodyPose(body);
+    return compose(pose.world, pose.joints.at(*index));
+}
+
+// OG-422: PhysicsBodyData +4's transformedBoundingBox Z of a Character body (Character::getSkinMesh's skinned node,
+// whose box is CColladaSkinnedMesh's joint-box computation over the live joint absolutes: computeRetailSkinBounds),
+// the box CastRay 0x3179d5 tests the hit height against.
+RetailPhysicsZBounds meleeBodyBounds(const MeleeBody& body)
+{
+    const auto& actor = *body.actor;
+    if (actor.skins.empty()) throw std::logic_error("CityPlayback melee AI: " + body.name + " has no skinned mesh.");
+    const auto& skin = actor.skins.front();
+    const auto pose = meleeBodyPose(body);
+    std::vector<RetailSkinBoundsMatrix> matrices;
+    matrices.reserve(skin.joints.size());
+    for (const auto& joint : skin.joints) matrices.push_back(sceneMatrix(compose(pose.world, pose.joints.at(joint.node))));
+    std::vector<RetailSkinBoundsJoint> live;
+    live.reserve(matrices.size());
+    for (const auto& matrix : matrices) live.push_back({&matrix, false});
+    const auto box = computeRetailSkinBounds(live, skin.jointBoundsCm);
+    return {box[0][2], box[1][2]};
+}
+
+// OG-422: an armed NPC's Weapon (WeaponManager::createWeapon(type) 0x33172d, Weapon::Load 0x330665) over its
+// CityMeleeState::Weapon words. Every Weapon function runs the ported Weapon.cpp (RetailWeaponState) on a state
+// loaded from the retail metatype and restored from those words (clip, +0x58 flags, +0x5c last shot), which it
+// writes back. The gun scene hangs from the right hand's r_h_weapon-node (NPC::equipWeapon 0x2fe269, the second gun
+// of a double weapon from l_h_weapon-node); its LevelObject::GetPosition is that node's absolute position, and the
+// muzzle flash's parent is the gun's flash_dummy_gun-node, whose absolute position starts Weapon::shoot's bullet
+// trace. The flash and the gun are not drawn by CityRender (open item): drawMuzzleFlash records the flash origin.
+class MeleeGun final : public RetailCombatWeapon,
+                       private RetailWeaponSelf,
+                       private RetailWeaponHost,
+                       private RetailWeaponObjects {
+public:
+    MeleeGun(CityPlayback& playback, const CityPayphoneRoute& route, const MeleeBody& owner)
+        : playback(playback), route(route), owner(owner)
+    {
+    }
+
+    // WeaponManager::createWeapon(type) then Weapon::Load: a new Weapon (clip = clipSize, last shot 0).
+    void create(int32_t type)
+    {
+        if (type < 0 || type >= int32_t(retailWeaponTypeMetatypes.size()))
+            throw RetailWeaponError("WeaponManager::createWeapon 0x33172d: weapon type " + std::to_string(type) +
+                                    " outside its 10-entry metatype list.");
+        auto& words = owner.melee->weapon;
+        words = {};
+        words.type = type;
+        words.metatype = static_cast<uint32_t>(retailWeaponTypeMetatypes[size_t(type)]); // retail_weapon_manager.h
+        if (type == 0) return; // Fists (MeleeFists)
+        RetailWeaponState state(*this, *this, *this);
+        state.loadScalars(definition());
+        words.clip = state.clip();
+        words.flags = state.flags();
+        words.lastShot = state.lastShot();
+    }
+
+    const CityWeaponMetatype& definition() const
+    {
+        const auto found = route.weaponMetatypes.find(owner.melee->weapon.metatype);
+        if (found == route.weaponMetatypes.end())
+            throw std::runtime_error("Missing retail weapon metatype " + std::to_string(owner.melee->weapon.metatype));
+        return found->second;
+    }
+
+    std::int32_t weaponType() override { return owner.melee->weapon.type; }
+    std::int32_t clip() override { return owner.melee->weapon.clip; }
+    std::int32_t range() override { return definition().range; }
+    std::int32_t cone() override { return definition().cone; }
+    std::int32_t damage() override { return definition().damage; }
+    bool isDouble() override { return definition().doubleWeapon; }
+    bool isReady(bool ignoreClip) override
+    {
+        return run([&](RetailWeaponState& state) { return state.isReady(ignoreClip); });
+    }
+    RetailCombatPoint position() override { return meleeNodeWorld(owner, "r_h_weapon-node")[3]; }
+    void shoot(bool flag, const RetailCombatPoint& target, RetailCombatPoint& normal) override
+    {
+        run([&](RetailWeaponState& state) {
+            state.shoot(flag, target, normal);
+            return true;
+        });
+    }
+    void shootProjectile(const RetailCombatPoint&) override { meleeUnported("Weapon::shootProjectile 0x330fc5"); }
+    void reloadRocket() override { meleeUnported("Weapon::reloadRocket 0x330581"); }
+    void* sceneNode() override { return &mainGun; }
+    void* secondaryNode() override { return isDouble() ? &secondGun : nullptr; }
+    std::uint32_t flags4() override { meleeUnported("Weapon LevelObject +4 of an NPC gun (NPC::die drop)"); }
+    std::int32_t metatype() override { return static_cast<std::int32_t>(owner.melee->weapon.metatype); }
+
+private:
+    template <class F> bool run(F&& body)
+    {
+        auto& words = owner.melee->weapon;
+        RetailWeaponState state(*this, *this, *this);
+        state.loadScalars(definition());
+        state.setClip(words.clip);
+        state.setFlags(words.flags);
+        state.setLastShot(words.lastShot);
+        const auto model = route.weaponModels.find(words.metatype);
+        const bool timeline = model != route.weaponModels.end() && model->second.muzzleTimeline;
+        if (!definition().muzzle.empty()) {
+            // Weapon::loadWeaponFlash 0x3305c9: the flash scene and its first animator's timeline.
+            state.nodes().muzzle = &mainMuzzle;
+            if (timeline) state.nodes().timeline = &mainMuzzle;
+            if (isDouble()) {
+                state.nodes().second = &secondGun;
+                state.nodes().secondMuzzle = &secondMuzzle;
+                if (timeline) state.nodes().secondTimeline = &secondMuzzle;
+            }
+        }
+        const bool result = body(state);
+        words.clip = state.clip();
+        words.flags = state.flags();
+        words.lastShot = state.lastShot();
+        return result;
+    }
+
+    // ---- RetailWeaponSelf (sceneNode and flags4 are RetailCombatWeapon's above: the same LevelObject words)
+    RetailLevelObject* levelObject() override { return nullptr; }
+
+    // ---- RetailWeaponHost
+    std::uint32_t realTime() override { return playback.meleeRealTimeMs; }
+    void playSound(std::int32_t id) override { playback.meleeSounds.push_back(id); }
+    void recordWeapon(std::int32_t, bool) override { meleeUnported("AchievementManager::recordWeapon (an NPC gun)"); }
+    void toggleWeaponSelector(bool) override { meleeUnported("CHudManager::toggleWeaponSelector (an NPC gun)"); }
+    void launchRocket(RetailLevelObject*, const RetailWeaponPoint&) override { meleeUnported("Rocket::launch"); }
+    void playBulletTrace(const RetailWeaponPoint& start, const RetailWeaponPoint& target, bool flag,
+                         const RetailWeaponPoint& impact) override
+    {
+        if (!playback.bulletTraces) playback.bulletTraces = std::make_shared<CityBulletTraces>();
+        playback.bulletTraces->random = playback.random48;
+        playback.bulletTraces->manager.playBulletTrace(start, target, flag, impact);
+        ++playback.npcShots;
+    }
+    RetailWeaponPoint muzzleOrigin(RetailWeaponNode muzzle) override
+    {
+        // muzzle->getParent()->getAbsolutePosition(): the gun's flash_dummy_gun-node under its hand node.
+        const auto model = route.weaponModels.find(owner.melee->weapon.metatype);
+        if (model == route.weaponModels.end() || !model->second.flashDummy)
+            throw std::logic_error("Weapon::loadWeaponFlash: the gun scene has no flash_dummy_gun-node.");
+        const auto hand = meleeNodeWorld(owner, muzzle == &secondMuzzle ? "l_h_weapon-node" : "r_h_weapon-node");
+        return compose(hand, nodeTransform(*model->second.flashDummy))[3];
+    }
+    void setPhotoTaken() override { meleeUnported("Weapon::photo (an NPC gun)"); }
+    void setVisible(RetailWeaponNode node, bool visible) override
+    {
+        if (visible && (node == &mainMuzzle || node == &secondMuzzle)) playback.muzzleFlash = muzzleOrigin(node);
+    }
+    void addChild(RetailWeaponNode, RetailWeaponNode) override { meleeUnported("ISceneNode::addChild (Weapon)"); }
+    void removeAll(RetailWeaponNode) override { meleeUnported("ISceneNode::removeAll (Weapon)"); }
+    void remove(RetailWeaponNode) override { meleeUnported("ISceneNode::remove (Weapon)"); }
+    void updateAbsolutePosition(RetailWeaponNode, bool) override { meleeUnported("updateAbsolutePosition (Weapon)"); }
+    void drop(RetailWeaponNode) override { meleeUnported("IReferenceCounted::drop (Weapon)"); }
+    RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view) override
+    {
+        meleeUnported("getSceneNodeFromUID (Weapon)");
+    }
+    std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override
+    {
+        meleeUnported("getAnimators (Weapon)");
+    }
+    // drawMuzzleFlash's restart of the flash timeline (WepaonAnimCallback hides the flash at its end).
+    void setLoop(RetailWeaponTimeline, bool) override {}
+    void jumpToStart(RetailWeaponTimeline) override {}
+    void jumpToEnd(RetailWeaponTimeline) override { meleeUnported("ITimelineController::jumpTo end (Weapon)"); }
+    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override {}
+    RetailWeaponNode constructFlash(const std::string&) override { meleeUnported("constructScene (Weapon flash)"); }
+    RetailWeaponNode constructSecondary(const std::string&) override { meleeUnported("constructScene (second gun)"); }
+    void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override { meleeUnported("SetMaterialFlag (Weapon)"); }
+    void addToRoot(RetailWeaponNode) override { meleeUnported("addToRoot (Weapon)"); }
+
+    // ---- RetailWeaponObjects
+    RetailWeaponState* createWeapon(std::int32_t) override { meleeUnported("CreateGameObjectFromMetatype (Weapon)"); }
+    RetailLevelObject* createRocket() override { meleeUnported("CreateGameObjectFromMetatype(126)"); }
+    void addGameObjectOfType(RetailLevelObject*) override { meleeUnported("AddGameObjectOfType (Weapon)"); }
+    void destroyWeapon(RetailWeaponState&) override { meleeUnported("~Weapon (WeaponManager::clean)"); }
+
+    CityPlayback& playback;
+    const CityPayphoneRoute& route;
+    MeleeBody owner;
+    // Scene node identities: the gun scenes and their muzzle flashes.
+    char mainGun = 0, secondGun = 0, mainMuzzle = 0, secondMuzzle = 0;
+};
+
 class MeleeNpc final : public RetailNpcCombat, public RetailNpcCombatHost, public RetailAiNpcCore {
 public:
     MeleeNpc(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, MeleeBody self)
-        : playback(playback), opening(opening), terrain(terrain), self(std::move(self)), fists(*opening.payphone)
+        : playback(playback), opening(opening), terrain(terrain), self(std::move(self)), fists(*opening.payphone),
+          gun(playback, *opening.payphone, this->self)
     {
         // Character::s_fistsCombatSequence as the first Character::bindAnimation 0x2f23fd stores it (the player's
         // world-load bind; retail_actor_animation.cpp retainAnimatorTimeline).
@@ -3020,6 +3278,12 @@ public:
     }
 
     RetailNpcCombatContext context() { return {*this, *this, characterGlobals, combatGlobals}; }
+    // OG-422: NPC +388, the equipped Weapon: Fists (type 0) or the gun createWeapon built.
+    RetailCombatWeapon& weapon()
+    {
+        if (self.melee->weapon.type == 0) return fists;
+        return gun;
+    }
 
     // ---- bodies
     std::optional<MeleeBody> body(MeleeObject object)
@@ -3093,8 +3357,12 @@ public:
     {
         return meleeSetAnimation(self, id, speed, loop, root, directional);
     }
-    bool combatShoot(float, bool) override { meleeUnported("Character::shoot 0x2f55d1 (an armed NPC)"); }
-    RetailCombatWeapon* combatWeaponOrNull() override { return &fists; }
+    // OG-422: Character::shoot 0x2f55d1 (retailCharacterShoot), the armed NPC's shot.
+    bool combatShoot(float speed, bool pressed) override
+    {
+        return retailCharacterShoot(context().characterContext(), speed, pressed);
+    }
+    RetailCombatWeapon* combatWeaponOrNull() override { return &weapon(); }
     RetailCombatPoint combatPosition() override { return self.pose->position; }
     RetailCombatPoint combatFront() override { return meleeFront(meleeRotation(self.pose->yaw)); }
     RetailCombatPoint combatRight() override { return meleeRight(meleeRotation(self.pose->yaw)); }
@@ -3103,12 +3371,16 @@ public:
     std::int32_t combatSpecificAnimation(std::int32_t request) override
     {
         struct Specific final : RetailSpecificAnimationHost {
+            MeleeNpc& npc;
             std::int32_t context;
-            explicit Specific(std::int32_t c) : context(c) {}
+            Specific(MeleeNpc& n, std::int32_t c) : npc(n), context(c) {}
             std::int32_t animationContext() override { return context; }
-            std::int32_t weaponType() override { return 0; }
-            bool weaponTwoHanded() override { return false; }
-        } host{record().fields[1]};
+            std::int32_t weaponType() override { return npc.weapon().weaponType(); }
+            bool weaponTwoHanded() override // Weapon::isTwoHanded 0x330391 (Fists: false)
+            {
+                return npc.self.melee->weapon.type != 0 && npc.gun.definition().twoHanded;
+            }
+        } host{*this, record().fields[1]};
         return retailCharacterSpecificAnimation(request, host);
     }
     bool combatIsPlayer() override { return false; }
@@ -3148,19 +3420,26 @@ public:
 
     // ---- RetailNpcCombat (self)
     std::uint32_t& npcFlags356() override { return self.melee->flags356; }
-    RetailCombatWeapon* npcWeaponField() override { return &fists; }
-    void npcRemoveAndDestroyWeapon() override {}
-    void npcCreateWeapon(std::int32_t type) override
+    RetailCombatWeapon* npcWeaponField() override { return &weapon(); }
+    // NPC::removeAndDestroyWeapon: the hands' gun scenes go with the Weapon (no Weapon is left: Fists words).
+    void npcRemoveAndDestroyWeapon() override { self.melee->weapon = {}; }
+    // OG-422: WeaponManager::createWeapon 0x33172d (NPC::equipWeapon 0x2fe269 at 0x2fe302).
+    void npcCreateWeapon(std::int32_t type) override { gun.create(type); }
+    // OG-422: NPC +392: NPC::SetWeapon 0x2fda11's value from an NPCWeapon this session, else NPC::Load's record word.
+    std::int32_t npcWeaponType() override
     {
-        if (type != 0) meleeUnported("WeaponManager::createWeapon 0x33172d of an armed NPC");
+        if (const auto set = playback.npcWeaponTypes.find(self.name); set != playback.npcWeaponTypes.end())
+            return set->second;
+        return record().fields[10];
     }
-    // Deviation (COMBAT.md OG-415): the record's +392 weapon type (1, the Beretta, for every Loco and LocoGuard) is
-    // not equipped; CityRender fight opponents stay unarmed, as before.
-    std::int32_t npcWeaponType() override { return 0; }
-    void* npcLeftHand() override { return nullptr; }
-    void* npcRightHand() override { return nullptr; }
-    MeleeObject npcRememberedTarget() override { return nullptr; }
-    void npcSetRememberedTarget(MeleeObject) override { meleeUnported("NPC +316 remembered target (a vehicle target)"); }
+    // NPC +324 / +328: the model's l_h_weapon-node / r_h_weapon-node (NPC::Load's getSceneNodeFromName).
+    void* npcLeftHand() override { return meleeNodeIndex(*self.actor, "l_h_weapon-node") ? &leftHand : nullptr; }
+    void* npcRightHand() override { return meleeNodeIndex(*self.actor, "r_h_weapon-node") ? &rightHand : nullptr; }
+    MeleeObject npcRememberedTarget() override { return tokenOf(self.melee->rememberedTarget); }
+    void npcSetRememberedTarget(MeleeObject object) override
+    {
+        self.melee->rememberedTarget = object ? std::optional<std::string>{need(object).name} : std::nullopt;
+    }
     MeleeObject npcTargetingCharacter() override { return nullptr; }
     std::int32_t& npcAttackTime() override { return self.melee->attackTime; }
     std::int32_t& npcAttackDelay() override { return self.melee->attackDelay; }
@@ -3254,22 +3533,35 @@ public:
     {
         meleeUnported("Vehicle applyDamage from a punch (a category-3 target)");
     }
-    void objectShooted(MeleeObject, std::int32_t, MeleeObject) override { meleeUnported("Character::shooted"); }
-    bool castRay(MeleeObject, const RetailCombatPoint&, const RetailCombatPoint&, RetailCombatPoint&, RetailCombatPoint&,
-                 MeleeObject&) override
-    {
-        meleeUnported("LevelObject::CastRay 0x3179d5");
-    }
+    void objectShooted(MeleeObject object, std::int32_t amount, MeleeObject source) override;
+    bool castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
+                 RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object) override;
     MeleeObject playerObject() override { return playback.player ? meleeToken(playback.playerCombat) : nullptr; }
-    MeleeObject playerVehicle() override { meleeUnported("PlayerTest getVehicle (shoot)"); }
+    // OG-422: PlayerTest::getVehicle 0x301231: the occupied CityPlayback car (no LevelObject of its own here: an
+    // identity Character::shoot compares the hit with).
+    MeleeObject playerVehicle() override
+    {
+        return playback.vehicle && playback.vehicle->occupied ? reinterpret_cast<MeleeObject>(&*playback.vehicle)
+                                                              : nullptr;
+    }
     // PlayerTest +372: the door animation of the player's car entry or exit (feedCityPlayerDoorAnimation).
     std::int32_t playerUnknown372() override { return playback.vehicle && playback.vehicle->doorAction ? 1 : 0; }
     std::uint32_t playerFlags240() override { meleeUnported("PlayerTest +240 (seat completion)"); }
     void playerClearHitByCar() override { meleeUnported("PlayerTest hit-by-car clear"); }
     const RetailFactions& factions() override { meleeUnported("Factions::s_factions (shoot)"); }
-    RetailCombatPoint cameraPosition() override { meleeUnported("CameraManager::getPosition (shoot)"); }
-    RetailCombatPoint cameraLookAt() override { meleeUnported("CameraManager::getLookAt (shoot)"); }
-    void hitWarning(std::int32_t) override { meleeUnported("CHudManager hit warning (shoot)"); }
+    // OG-422: CameraManager::getPosition 0x331ff1 / getLookAt 0x332001 (the renderer's last camera update).
+    RetailCombatPoint cameraPosition() override
+    {
+        if (!playback.cameraPosition) meleeUnported("CameraManager::getPosition without a camera update");
+        return *playback.cameraPosition;
+    }
+    RetailCombatPoint cameraLookAt() override
+    {
+        if (!playback.cameraLookAt) meleeUnported("CameraManager::getLookAt without a camera update");
+        return *playback.cameraLookAt;
+    }
+    // CHudManager's hit warning (the side the shot came from): recorded, CityRender draws no HUD warning (open item).
+    void hitWarning(std::int32_t side) override { playback.hitWarning = side; }
     void controlUnlock() override { meleeUnported("ControlManager::unlock"); }
     void addNpcAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(NPC*) 0x340455"); }
     void addVehicleAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(Vehicle*) 0x340305"); }
@@ -3285,8 +3577,9 @@ public:
     void updateNodeAbsolutePosition(void*, bool) override {}
     bool restartBloodSplashTimeline(void*) override { return false; }
     MeleeObject attackableTarget(MeleeObject npc) override;
+    // The hand nodes' gun scenes (NPC::attachWeaponToHand 0x2fe1f5): CityRender draws no gun (open item).
     void handRemoveAll(void*) override {}
-    void handAddChild(void*, void*) override { meleeUnported("NPC hand addChild (an armed NPC)"); }
+    void handAddChild(void*, void*) override {}
     std::int32_t unarmedRange() override { return fists.range(); }
     std::int32_t objectHealth(MeleeObject object) override { return *need(object).health; }
     MeleeObject objectVehicle(MeleeObject object) override
@@ -3321,6 +3614,8 @@ public:
     const CityTerrain& terrain;
     MeleeBody self;
     MeleeFists fists;
+    MeleeGun gun;
+    char leftHand = 0, rightHand = 0; // NPC +324 / +328 scene node identities
     RetailCharacterGlobals characterGlobals;
     RetailCharacterCombatGlobals combatGlobals;
 };
@@ -3378,6 +3673,177 @@ void meleePunched(MeleeNpc& world, MeleeBody victim, int32_t animation, int32_t 
 void MeleeNpc::objectPunched(MeleeObject object, std::int32_t animation, std::int32_t damage, MeleeObject attacker)
 {
     meleePunched(*this, need(object), animation, damage, attacker);
+}
+
+// OG-422: Character::shooted 0x2f6b31 (retailCharacterShooted) on a victim body: the player (PlayerTest::applyDamage
+// 0x30142d, armour first, then sound 129; no player animation) or a fight opponent (NPC::applyDamage, then 162 when
+// down, else 84 / 85 by lrand48 & 1).
+void meleeShooted(MeleeNpc& world, MeleeBody victim, int32_t amount, MeleeObject source)
+{
+    struct Victim final : RetailCharacterShootedVictim {
+        MeleeNpc& world;
+        MeleeBody& v;
+        Victim(MeleeNpc& w, MeleeBody& b) : world(w), v(b) {}
+        bool isDying() override { return v.melee->clock.animation == 86 || v.melee->clock.animation == 175; }
+        std::int32_t currentAnimation() override { return world.objectAnimationOf(v); }
+        bool isDead() override { return *v.health <= 0; }
+        std::uint32_t movementFlags() override
+        {
+            // Character +236 bit 0x10000: the player seated in its car.
+            auto& playback = world.playback;
+            if (v.player) return playback.vehicle && playback.vehicle->occupied ? 0x10000u : 0u;
+            return v.melee->movementFlags;
+        }
+        void applyDamage(std::int32_t amount, RetailLevelObject* source, bool) override
+        {
+            if (v.player) {
+                world.playback.damagePlayer(amount); // PlayerTest::applyDamage 0x30142d (armour first)
+                return;
+            }
+            // NPC::applyDamage: only with LevelObject +4 bit 2, then notifyAttacked (SetTarget(source), EvNPC 9).
+            const auto flags4 = v.melee->flags4 | (v.opponent && v.opponent->taggedForKill ? 4u : 0u);
+            if (!(flags4 & 4u)) return;
+            *v.health -= std::clamp(amount, 0, std::max(*v.health, 0));
+            if (source) {
+                MeleeNpc victim(world.playback, world.opening, world.terrain, v);
+                victim.npcSetTarget(source);
+            }
+        }
+        bool isPlayer() override { return v.player; }
+        bool isDown() override
+        {
+            return (v.melee->clock.animation == -1 && v.melee->lastAnimation != -1) || v.melee->clock.animation == 162;
+        }
+        std::int32_t lrand48() override { return world.combatRand48(); }
+        void setAnimation(std::int32_t id) override { meleeSetAnimation(v, id, 1.f, false, false, false); }
+        void playSound(std::int32_t id) override { world.playback.meleeSounds.push_back(id); }
+        // The lock billboard (HUD) is not drawn by CityRender's lock (open item).
+        bool lockTargetsSelf() override { return false; }
+        void activateLockBillboard() override {}
+    } shooted{world, victim};
+    retailCharacterShooted(shooted, amount, source);
+}
+
+void MeleeNpc::objectShooted(MeleeObject object, std::int32_t amount, MeleeObject source)
+{
+    meleeShooted(*this, need(object), amount, source);
+}
+
+// OG-422: LevelObject::CastRay 0x3179d5 (retailLevelObjectCastRay, detailed false: Character::shoot 0x2f5b0a) in
+// PhysicAttributes::s_world. The Characters' Box2D bodies are the original's (Character::initPhysics: a 0.5 m circle,
+// category 2 for the player and 4 otherwise, its node the skinned mesh box), made for this one ray for the player on
+// foot and every live fight Character, and destroyed after it: CityPlayback keeps no Character body between frames.
+// The shooter's PhysicAttributes slot 0 is a one-slot controller selected (initializeSelected) on the shooter's
+// ground triangle for IntersectSegmentWithHeightMap; no edge bodies are refreshed for it. The player's car has no
+// body here (a shot at a seated player meets only the height map: open item).
+bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
+                       RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object)
+{
+    if (!terrain.heightmap) meleeUnported("LevelObject::CastRay 0x3179d5 without PhysicAttributes::s_heightmap");
+    auto& context = *terrain.heightmap;
+    auto& world = context.physicAttributesWorld();
+    struct Body {
+        MeleeObject object = nullptr;
+        RetailPhysicsOwnerState owner{};
+        std::unique_ptr<RetailPhysicsBodyData> data;
+        b2Body* body = nullptr;
+    };
+    struct Bodies {
+        b2World& world;
+        std::vector<std::unique_ptr<Body>> entries;
+        ~Bodies()
+        {
+            for (auto& entry : entries)
+                if (entry->body) world.DestroyBody(entry->body);
+        }
+    } bodies{world, {}};
+    const auto add = [&](MeleeObject token) {
+        const auto b = need(token);
+        auto entry = std::make_unique<Body>();
+        entry->object = token;
+        entry->owner = {b.player ? 8 : 5, b.pose->position[2], 0, 0};
+        entry->data = std::make_unique<RetailPhysicsBodyData>(
+            RetailPhysicsBodyData{&entry->owner, meleeBodyBounds(b), {0, 0, 0, 0}, false});
+        b2BodyDef definition;
+        definition.position.Set(b.pose->position[0] / 100.f, b.pose->position[1] / 100.f);
+        definition.allowSleep = false;
+        entry->body = world.CreateBody(&definition);
+        if (!entry->body) throw std::runtime_error("CastRay: could not allocate a Character body.");
+        b2CircleDef circle;
+        circle.localPosition.Set(0, 0);
+        circle.radius = .5f;
+        circle.density = 1.f;
+        circle.friction = .3f;
+        circle.restitution = 0.f;
+        circle.isSensor = false;
+        circle.filter.categoryBits = b.player ? 2 : 4;
+        circle.filter.maskBits = 0xffff;
+        circle.filter.groupIndex = static_cast<int16>(b.player && playback.playerPhysicAttributesController()
+                                                          ? playback.playerPhysicAttributesController()->groupIndex()
+                                                          : 0);
+        if (!entry->body->CreateShape(&circle)) throw std::runtime_error("CastRay: could not allocate a circle.");
+        entry->body->SetUserData(entry->data.get());
+        bodies.entries.push_back(std::move(entry));
+    };
+    if (playback.player && playback.playerHealth > 0 && !(playback.vehicle && playback.vehicle->occupied))
+        add(playerObject());
+    for (auto& [name, opponent] : playback.locoOpponents)
+        if (!opponent.disabled && opponent.health > 0 && meleeActorNamed(opening, name)) add(meleeToken(opponent.melee));
+    if (playback.payphonePursuer && playback.payphoneAttack && playback.payphoneOpponentHealth > 0)
+        add(meleeToken(playback.payphoneMelee));
+
+    const auto shooterBody = need(shooter);
+    RetailHeightController attributes(context.heightTerrain(), world, 1, nullptr);
+    if (shooterBody.pose->groundTriangle)
+        attributes.initializeSelected(0, terrain.groundNavigation.at(*shooterBody.pose->groundTriangle),
+                                      shooterBody.pose->position);
+    struct Host final : RetailRaycastHost {
+        MeleeNpc& npc;
+        b2World& physics;
+        Bodies& bodies;
+        MeleeObject shooter;
+        RetailHeightController& attributes;
+        Host(MeleeNpc& n, b2World& w, Bodies& b, MeleeObject s, RetailHeightController& a)
+            : npc(n), physics(w), bodies(b), shooter(s), attributes(a)
+        {
+        }
+        static MeleeObject token(RetailRayObject object)
+        {
+            return reinterpret_cast<MeleeObject>(const_cast<void*>(object));
+        }
+        b2World& world() override { return physics; }
+        RetailHeightPoint position(RetailRayObject object) override { return npc.objectPosition(token(object)); }
+        std::int32_t category(RetailRayObject object) override { return npc.objectCategory(token(object)); }
+        RetailHeightController& physicAttributes(RetailRayObject object) override
+        {
+            if (token(object) != shooter) meleeUnported("CastRay: PhysicAttributes of another Character");
+            return attributes;
+        }
+        const RetailPhysicsOwnerState* ownerIdentity(RetailRayObject object) override
+        {
+            for (const auto& entry : bodies.entries)
+                if (entry->object == token(object)) return &entry->owner;
+            return nullptr;
+        }
+        RetailRayObject ownerObject(const RetailPhysicsOwnerState& owner) override
+        {
+            for (const auto& entry : bodies.entries)
+                if (&entry->owner == &owner) return entry->object;
+            throw std::logic_error("CastRay: a body owner that is no fight Character.");
+        }
+        RetailRayObject vehicleDriver(RetailRayObject) override { meleeUnported("CastRay Vehicle::getDriver"); }
+        RetailRayObject player() override { return npc.playerObject(); }
+        RetailRayObject playerVehicle() override { return npc.playerVehicle(); }
+        RetailRayObject lockTarget() override
+        {
+            const auto& lock = npc.playback.locoLockTarget;
+            return lock ? npc.tokenOf(lock) : nullptr;
+        }
+    } host{*this, world, bodies, shooter, attributes};
+    RetailRayObject hit = nullptr;
+    const bool clear = retailLevelObjectCastRay(host, shooter, start, direction, point, normal, hit, false);
+    object = Host::token(hit);
+    return clear;
 }
 
 // GameObjectManager::getAttackableTarget 0x3160d9 (NPC::acquireTarget). Deviation (COMBAT.md OG-415): CityPlayback
@@ -3551,6 +4017,18 @@ std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor
                                             : std::min(double(melee.clock.cursor), duration)};
 }
 
+std::vector<CityBulletTraceRecord> cityBulletTraces(const CityPlayback& playback)
+{
+    std::vector<CityBulletTraceRecord> result;
+    if (!playback.bulletTraces) return result;
+    const auto& manager = playback.bulletTraces->manager;
+    for (int32_t i = 0; i < manager.active(); ++i) {
+        const auto& trace = manager.traces()[size_t(i)];
+        result.push_back({trace.start, trace.target, trace.showImpact});
+    }
+    return result;
+}
+
 bool CityPlayback::playerReactionLocked() const
 {
     const auto animation = playerCombat.clock.animation;
@@ -3602,6 +4080,23 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
     locoOpponents.insert_or_assign(placement.actor, std::move(opponent));
 }
 
+void CityPlayback::setNpcWeapon(const CityOpening& opening, const CityTerrain& terrain, std::string_view name,
+                                int32_t type)
+{
+    npcWeaponTypes.insert_or_assign(std::string(name), type);
+    std::optional<MeleeBody> body;
+    if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end())
+        body = MeleeBody{&opponent->second.melee, &opponent->second.pose, &opponent->second.health,
+                         meleeActorNamed(opening, name), &opponent->second, std::string(name), false};
+    else if (payphoneAttack && payphoneAttack->attacker == name && payphonePursuer)
+        body = MeleeBody{&payphoneMelee, &*payphonePursuer, &payphoneOpponentHealth, meleeActorNamed(opening, name),
+                         nullptr, std::string(name), false};
+    if (!body || !body->actor || !body->actor->npcRecord || !opening.payphone) return;
+    MeleeNpc npc(*this, opening, terrain, *body);
+    if (npc.weapon().weaponType() != 0) npc.gun.create(0); // SetWeapon: RemoveAndDestroy(weapon), createWeapon(0)
+    retailNpcEquipWeapon(npc.context(), false, false);
+}
+
 std::optional<int32_t> CityPlayback::npcFaction(const CityOpening& opening, std::string_view name) const
 {
     if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end() && opponent->second.faction)
@@ -3635,6 +4130,8 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
                 MeleeBody body{&payphoneMelee, &*payphonePursuer, &payphoneOpponentHealth, actor, nullptr,
                                payphoneAttack->attacker, false};
                 if (!payphoneMelee.attackIssued) {
+                    // OG-422: script 17's NPCWeapon (Loco_00, 0) runs before its ActorAttack.
+                    for (const auto& [name, type] : route.npcWeapons) setNpcWeapon(opening, terrain, name, type);
                     payphoneMelee.flags4 = actor->npcRecord->flags4;
                     payphoneMelee.clock.nextAnimation = -1;
                     meleeAttackTarget(*this, opening, terrain, body, true);
@@ -3721,6 +4218,8 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
         }
         updateMeleeNpc(*this, opening, terrain, body, elapsed);
     }
+    // OG-422: BulletTraceManager::OnAnimate 0x2f064d (the scene's animate pass after the frame's updates).
+    if (bulletTraces) bulletTraces->manager.onAnimate();
 }
 
 // PlayerTest's punch (half-clip contact; PlayerTest::attack is unported). OG-415: the contact is the victim's

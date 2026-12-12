@@ -3729,6 +3729,12 @@ CityAnimationClip meleeTestClip(int32_t id, const char* name)
     case 162: duration = 500; break;
     case 164: duration = 700; break;
     case 143: duration = 300; break;
+    case 50: duration = 1000; break; // OG-422: the gun clips' anim_ingame lengths
+    case 51: duration = 866; break;
+    case 52: duration = 100; break;
+    case 53: duration = 200; break;
+    case 54: duration = 267; break;
+    case 140: duration = 134; break;
     default: break;
     }
     const int32_t start = id * 10000;
@@ -3751,10 +3757,11 @@ std::map<int32_t, CityAnimationClip> meleeTestClips()
     return clips;
 }
 
-// Loco_00's record words (shared_gameplay.gmap): +4 0x244, category 6, context 1, delay 500..1500.
-CityNpcRecord meleeTestRecord(uint32_t flags4 = 0x244)
+// Loco_00's record words (shared_gameplay.gmap): +4 0x244, category 6, context 1, delay 500..1500, +392 weapon 1
+// (the Beretta). OG-422: the unarmed tests below give the NPC weapon 0 (an NPCWeapon(Loco_00, 0)).
+CityNpcRecord meleeTestRecord(uint32_t flags4 = 0x244, int32_t weapon = 0)
 {
-    return {flags4, {6, 1, 69, 1, 2, 0, 100, 1500, 500, 4000000, 1}};
+    return {flags4, {6, 1, 69, 1, 2, 0, 100, 1500, 500, 4000000, weapon}};
 }
 
 CityOpening meleeTestOpening(float attackerYaw)
@@ -3938,6 +3945,232 @@ void verifyMeleeAi()
     }
     std::cout << "Melee AI pursues, faces, punches on its own frame after the attack delay, cycles the fists, knocks "
                  "down and gets up.\n";
+}
+
+// OG-422: the armed NPC (NPC::attackTarget() 0x2ff5d1's gun branch, NPC::equipWeapon 0x2fe269, Character::shoot
+// 0x2f55d1, LevelObject::CastRay 0x3179d5, Character::shooted 0x2f6b31, PlayerTest::applyDamage 0x30142d). The
+// Characters have a synthetic skeleton: the weapon nodes 120 cm up, a skinned box from -10 to 180 cm.
+CityScene armedTestModel()
+{
+    CityScene model;
+    const auto node = [&](const char* name, int32_t parent, std::array<float, 3> translation) {
+        CityNode entry{};
+        entry.name = name;
+        entry.parent = parent;
+        entry.translation = translation;
+        entry.rotation = {0, 0, 0, 1};
+        entry.scale = {1, 1, 1};
+        model.nodes.push_back(entry);
+    };
+    node("Bip01-node", -1, {0, 0, 0});
+    node("r_h_weapon-node", 0, {20, 0, 120});
+    node("l_h_weapon-node", 0, {-20, 0, 120});
+    node("head-node", 0, {0, 0, 170});
+    return model;
+}
+
+CitySkin armedTestSkin()
+{
+    CitySkin skin{};
+    for (const size_t joint : {size_t(0), size_t(3)}) skin.joints.push_back({joint, retailSceneIdentity, ""});
+    skin.jointBoundsCm = std::vector<std::array<std::array<float, 3>, 2>>{{{{-30, -30, -10}, {30, 30, 10}}},
+                                                                          {{{-15, -15, -10}, {15, 15, 10}}}};
+    return skin;
+}
+
+// The flat ground's heightmap (buffer 2's two triangles), as the teleport test binds it.
+CityTerrain armedTestTerrain()
+{
+    auto terrain = flatTerrain();
+    terrain.groundNavigation = {{2, 0}, {2, 3}};
+    const std::array<float, 3> translation{0, 0, 0};
+    CityMesh heightmap;
+    for (const auto& corner : std::vector<std::array<float, 3>>{{-2000, -2000, 0}, {2000, -2000, 0}, {2000, 2000, 0}, {-2000, 2000, 0}})
+        heightmap.positions.push_back(corner);
+    heightmap.buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
+    CityNavigation arrays;
+    arrays.buffers.resize(3);
+    for (auto& buffer : arrays.buffers) {
+        const auto count = &buffer == &arrays.buffers[2] ? 2u : 0u;
+        buffer.roadFlags.assign(count, 0);
+        for (size_t lane = 0; lane < buffer.neighbors.size(); ++lane)
+            buffer.neighbors[lane].assign(count, lane < 6 ? UINT16_MAX : 0);
+        buffer.overlaps.resize(count);
+    }
+    arrays.cliffVertexKeys.assign(heightmap.positions.size() * 2, 0);
+    terrain.bindHeightmap(heightmap, arrays, translation);
+    return terrain;
+}
+
+CityOpening armedTestOpening(float attackerYaw)
+{
+    auto opening = meleeTestOpening(attackerYaw);
+    auto& route = *opening.payphone;
+    // metatypes.gmap: Fists (50) and the Beretta (8): range 2000, cone 35, damage 40, 3 shots/s, clip 12.
+    route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+    route.weaponMetatypes[8] = CityWeaponMetatype{"Beretta", 1, 12, 35, 40, 1, "beretta_flash.bdae", false, false,
+                                                  2000, 3, 1, "gun_beretta.bdae"};
+    CityNode dummy{};
+    dummy.name = "flash_dummy_gun-node";
+    dummy.parent = -1;
+    dummy.translation = {25, 0, 6.5f};
+    dummy.rotation = {0, 0, 0, 1};
+    dummy.scale = {1, 1, 1};
+    route.weaponModels[8] = {dummy, true};
+    for (auto& actor : opening.actors) {
+        actor.model = armedTestModel();
+        actor.skins = {armedTestSkin()};
+        actor.scale = {1, 1, 1};
+    }
+    opening.actors.front().npcRecord = meleeTestRecord(0x244, 1);
+    return opening;
+}
+
+void verifyArmedNpc()
+{
+    const auto terrain = armedTestTerrain();
+    RetailRandom48 random;
+    const auto armed = [&](CityPlayback& playback) {
+        playback.random48 = &random;
+        playback.cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+        playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+    };
+    {
+        // The range switch: out of Fists range the NPC equips its +392 Beretta (equipWeapon, goToCombatIdle 50);
+        // at 150 cm or less it goes back to Fists (equipWeapon(true), 89); out of range again, the gun again.
+        auto opening = armedTestOpening(0);
+        CityPlayback playback;
+        armed(playback);
+        playback.player = CityPlayerPose{{0, -1000, 0}, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        const auto& melee = playback.payphoneMelee;
+        // NPC::attackTarget(obj) 0x2fe339's equipWeapon(false, false) creates the record's Beretta at once; the
+        // first NPC::attackTarget() goes to its gun combat idle (50) without attacking.
+        require(melee.weapon.type == 1 && melee.weapon.metatype == 8 && melee.weapon.clip == 12 && melee.weapon.lastShot == 0,
+                "NPC::attackTarget(obj) did not equip the record weapon (WeaponManager::createWeapon(1)).");
+        require(melee.clock.animation == 50 && melee.attackTime == 0 && (melee.movementFlags & 0x4000000u),
+                "The armed NPC did not go to its gun combat idle (50).");
+        playback.player->position = {0, -100, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        // equipWeapon(true) and goToCombatIdle (89), then (the attack delay is still 0: NPC::attackTarget(obj)
+        // equipped the gun at once, so no attack ran at 1000 cm) the first punch (94).
+        require(melee.weapon.type == 0 && melee.clock.animation == 94 && melee.attackCount == 1,
+                "At 150 cm or less the armed NPC did not switch to Fists (equipWeapon(true), combat idle 89).");
+        // The punch ends in combat idle (switchCombatAnimation clears its 0x10000000); out of Fists range again the
+        // NPC equips a new gun.
+        for (int frame = 0; frame < 60 && melee.clock.animation != 89; ++frame) playback.updateLocoFight(opening, terrain, 16);
+        require(melee.clock.animation == 89 && melee.weapon.type == 0, "The punch did not end in Fists combat idle.");
+        playback.player->position = {0, -1000, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        require(melee.weapon.type == 1 && melee.weapon.clip == 12 && melee.clock.animation == 50,
+                "Out of Fists range again, no new gun.");
+        // NPCWeapon(Loco_00, 0) (NPC +392 = 0): the NPC stays on Fists and runs to the player.
+        playback.setNpcWeapon(opening, terrain, "Loco_00", 0);
+        require(melee.weapon.type == 0 && playback.npcWeaponTypes.at("Loco_00") == 0,
+                "NPCWeapon(0) did not replace the gun by Fists.");
+        for (int frame = 0; frame < 60 && melee.clock.animation != 39; ++frame) {
+            playback.updateLocoFight(opening, terrain, 16);
+            require(melee.weapon.type == 0, "The +392 0 NPC equipped a gun.");
+        }
+        require(melee.clock.animation == 39, "The +392 0 NPC did not run to the player once its punch ended.");
+    }
+    {
+        // The cadence, the hit test and the damage: in the 800..1200 band the NPC turns, then fires one shot per
+        // attack delay (lrand48 % 1000 + 1500 ms) at the end of its 53 clip (200 ms); each hit deals the Beretta's 40,
+        // the armour first (PlayerTest::applyDamage), plays 129 and the HUD hit warning; each shot plays 270 and
+        // starts a bullet trace from the gun's flash dummy.
+        auto opening = armedTestOpening(0);
+        CityPlayback playback;
+        armed(playback);
+        playback.player = CityPlayerPose{{0, -1000, 0}, 0};
+        playback.playerHealth = 10000; // every hit counted (no death)
+        playback.playerArmor = 30;
+        const auto& melee = playback.payphoneMelee;
+        std::vector<uint32_t> shotTimes;
+        int hits = 0, misses = 0;
+        bool armourHit = false, traceExpired = false;
+        for (int frame = 0; frame < 3000 && shotTimes.size() < 12; ++frame) {
+            const auto shots = playback.npcShots;
+            const auto health = playback.playerHealth, armor = playback.playerArmor;
+            const auto before = melee;
+            playback.meleeSounds.clear();
+            playback.hitWarning.reset();
+            playback.updateLocoFight(opening, terrain, 16);
+            require(playback.payphonePursuer && playback.payphonePursuer->position[1] == 0,
+                    "The armed NPC moved while in its firing band.");
+            if (playback.npcShots == shots) {
+                require(playback.playerHealth == health && playback.playerArmor == armor, "Damage without a shot.");
+                if (cityBulletTraces(playback).empty() && !shotTimes.empty())
+                    traceExpired = true;
+                continue;
+            }
+            require(playback.npcShots == shots + 1 && before.clock.animation == 53 && melee.clock.animation == 50,
+                    "A shot did not fire at the end of the 53 clip (switchCombatAnimation shootThen(50)).");
+            require(std::count(playback.meleeSounds.begin(), playback.meleeSounds.end(), 270) == 1,
+                    "A Beretta shot did not play sound 270 (Weapon::playShootSound).");
+            require(melee.weapon.clip == before.weapon.clip - 1 && melee.weapon.lastShot == playback.meleeRealTimeMs,
+                    "Weapon::shoot did not take a round and stamp the shot time.");
+            const auto traces = cityBulletTraces(playback);
+            require(!traces.empty(), "A shot left no bullet trace.");
+            const auto trace = traces.back();
+            require(trace.start[2] == 126.5f, "The bullet trace does not start at the gun's flash_dummy_gun-node.");
+            require(playback.muzzleFlash && (*playback.muzzleFlash)[2] == 126.5f,
+                    "Weapon::drawMuzzleFlash did not show the flash at the gun's muzzle.");
+            if (!shotTimes.empty())
+                require(playback.meleeRealTimeMs - shotTimes.back() >= 1500 &&
+                            playback.meleeRealTimeMs - shotTimes.back() <= 2500 + 32,
+                        "Shots are not one per attack delay (lrand48 % 1000 + 1500 ms).");
+            shotTimes.push_back(playback.meleeRealTimeMs);
+            const auto lost = (health - playback.playerHealth) + (armor - playback.playerArmor);
+            if (lost) {
+                ++hits;
+                require(lost == 40, "A hit did not deal the Beretta's 40.");
+                if (armor > 0) {
+                    armourHit = true;
+                    require(playback.playerArmor == std::max(0, armor - 40) &&
+                                playback.playerHealth == health - std::max(0, 40 - armor),
+                            "A hit did not take the armour first (PlayerTest::applyDamage).");
+                }
+                require(std::count(playback.meleeSounds.begin(), playback.meleeSounds.end(), 129) == 1 &&
+                            playback.hitWarning && *playback.hitWarning >= 0 && *playback.hitWarning <= 3,
+                        "A hit did not play 129 (Character::shooted) and raise the HUD hit warning.");
+                require(!trace.showImpact, "A hit's bullet trace shows an impact (Weapon::shoot(true)).");
+            } else {
+                ++misses;
+                require(!playback.hitWarning, "A miss raised the hit warning.");
+            }
+        }
+        require(shotTimes.size() == 12 && hits >= 3 && misses >= 1 && armourHit && traceExpired,
+                "The armed NPC did not fire twelve shots, some hitting (40, armour first), some missing, traces "
+                "expiring (BulletTraceManager::OnAnimate).");
+        require(melee.weapon.clip == 0, "Twelve shots did not empty the clip (NPC isReady ignores the clip).");
+        std::cout << "Armed NPC: " << hits << " of " << shotTimes.size() << " shots hit at 1000 cm.\n";
+    }
+    {
+        // The NPC shot by another NPC (Character::shooted on a fight opponent): an NPC between the shooter and the
+        // player takes the shot (CastRay's nearest body) unless it is of the shooter's faction.
+        auto opening = armedTestOpening(0);
+        auto& other = opening.actors.emplace_back(opening.actors.front());
+        other.name = "Juan_00";
+        other.npcRecord = meleeTestRecord(0x244, 0);
+        other.npcRecord->fields[4] = 1;
+        CityPlayback playback;
+        armed(playback);
+        playback.player = CityPlayerPose{{0, -1000, 0}, 0};
+        playback.spawnFightOpponent(opening, terrain, {0, "Juan_00", {0, -900, 0}, {0, 0, 0}, true}, false);
+        auto& juan = playback.locoOpponents.at("Juan_00");
+        juan.health = 100000;
+        juan.taggedForKill = true;
+        for (int frame = 0; frame < 3000 && playback.npcShots < 6; ++frame) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.npcShots == 6 && juan.health < 100000 && playback.playerHealth == 300,
+                "Shots through a fight NPC did not hit that NPC first (CastRay's nearest accepted body).");
+        require(juan.melee.clock.animation == 84 || juan.melee.clock.animation == 85 || juan.melee.lastAnimation == 84 ||
+                    juan.melee.lastAnimation == 85,
+                "The shot NPC did not take Character::shooted's 84 / 85 reaction.");
+    }
+    std::cout << "Armed NPC equips its gun out of Fists range, fists up close, fires per attack delay, hits through "
+                 "CastRay, damages armour first.\n";
 }
 
 void verifyDoorSounds()
@@ -5373,6 +5606,7 @@ int wmain(int argc, wchar_t** argv)
         verifyWaitStolen();
         verifyDoorSounds();
         verifyMeleeAi();
+        verifyArmedNpc();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();

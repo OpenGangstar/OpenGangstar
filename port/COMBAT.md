@@ -265,10 +265,7 @@ Loco_00..07 and LocoGuard_00..03 carry +4 0x244, delay 500..1500, health 100 and
 
 Deviations (documented, not original):
 
-* Weapons. The original Locos and guards equip their Beretta (range 2000, cone 35, damage 40) on
-  NPC::attackTarget(obj), so they shoot from up to 2000 cm and punch only inside 150 cm.
-  flags356 0x40000 (force unarmed) is written only by CopController and GuardController. The
-  CityPlayback adapter reports weapon type 0, so the opponents stay unarmed as before.
+* Weapons: superseded by OG-422 below (the opponents now equip their record weapon and shoot).
 * Opcode 46 (0x33ac02) and ActorAttack 0x33b186 call NPC::attackTarget for every faction 1 / 2
   NPC; the port keeps `clearActorAttacks` (stop) and the once-hit `attacking` trigger. In
   script 27 Juan_00 is enabled during the fight and would join in the original.
@@ -294,3 +291,149 @@ punch with and without +4 bit 2, and an NPC get-up 2999 ms after going down. The
 facing test or replace the uppercut knockdown fail it. Character::punch's range and cone query
 cannot fail behind NPC::attackTarget()'s own 3D range test and its 0.99 facing test, so those two
 mutations pass it and fail `retail_combat_test`'s original cases instead (notes.md).
+
+## CityPlayback armed NPCs (OG-422)
+
+The CityPlayback fight opponents and the payphone attacker now equip their NPC record weapon and shoot
+through the ported armed path. `MeleeNpc` (city_view.cpp) gained the Weapon (`MeleeGun`), the shot
+(`retailCharacterShoot`), the ray (`retailLevelObjectCastRay`) and the hit (`retailCharacterShooted`);
+nothing in the AI decides on its own any more whether an NPC is armed.
+
+Original logic (ARM, llvm-objdump `--mcpu=arm1136jf-s`):
+
+* NPC::attackTarget(obj) 0x2fe339 calls NPC::equipWeapon(false, false) 0x2fe269, which destroys the
+  current Weapon and calls WeaponManager::createWeapon(+392) at 0x2fe302 (createWeapon(0), Fists,
+  when flags356 has 0x40000 and the NPC is alive). So an NPC whose +392 is a gun has the gun as soon
+  as the attack is issued, at any distance. createWeapon maps weapon type to metatype
+  {50, 8, 41, 0, 128, 155, 42, 123, 130, 11}; Weapon::Load sets clip = clipSize, the last shot
+  time is 0.
+* NPC::attackTarget() 0x2ff5d1 (`retailNpcAttackCurrentTarget`): with Fists, a gun +392, more than
+  unarmedRange (150) away and no flags356 0x80, it equips the gun and goes to combat idle. Past the
+  gun's range (2000) it runs to the target. Within 150 cm it equips Fists (equipWeapon(true)) and
+  goes to combat idle (89). In the band 0.4..0.6 range (800..1200 cm) every frame sets count 0,
+  limit `lrand48 % 5` and accuracy 16. While count <= limit it needs combat idle (movement
+  0x4000000, not running), turns turnStep a frame until isFacingTarget, and once
+  `now > attackTime + attackDelay` calls Character::attack (a gun: Character::shoot) and sets the
+  delay to `lrand48 % 1000 + 1500`. Past the limit it runs closer from beyond 800 (accuracy 0) or
+  backs off to 1000 from inside 1200 (turnStep 10, accuracy 100), with a 1% count reset.
+* Combat idle for the Beretta (type 1) is 50 (55 for a cop, +428 == 3). Character::shoot 0x2f55d1
+  from 50 sets 0x10000000 and selects 53 (combat_gun_1handed_shoot, 200 ms) without firing. At 53's
+  end Character::switchCombatAnimation runs shootThen(50): Character::shoot again, which fires.
+  isReady (0x2f562e, Weapon::isReady 0x330a49 with ignoreClip for category 5) needs
+  `now - lastShot >= 1000 / shootFrequency` (333 ms); the NPC ignores its clip and never reloads.
+* The shot: three `(lrand48 % 100 - 50) / 50` noise values scaled by `200 - 2 * accuracy` (168 cm
+  at accuracy 16) added to the target position; the ray starts at the shooter's position with the
+  weapon's z (Weapon LevelObject::GetPosition: the gun scene under r_h_weapon-node) and runs
+  `range` cm; LevelObject::CastRay 0x3179d5 at 0x2f5b0a with detailed = false. A hit that is not
+  the player, not the player's car and has no +4 bit 2 blocks the shot; a same-faction NPC blocks
+  it. A Character hit shows the blood splash and Weapon::shoot 0x331021 traces 7500 cm along the
+  direction without an impact; Weapon::shoot draws the muzzle flash, takes a round, plays the
+  bullet trace from the flash dummy (BulletTraceManager::PlayBulletTrace 0x2f083d: one lrand48),
+  stamps the time and plays 270. An unblocked hit on the player (PlayerTest +372 == 0) or an NPC
+  calls Character::shooted with the weapon damage (40), and a player hit raises the HUD hit warning
+  from the camera's position and look-at.
+* Character::shooted 0x2f6b31 (`retailCharacterShooted`, now shared by RetailCharacter::shooted
+  and CityPlayback over `RetailCharacterShootedVictim`): returns while dying (86 / 175), at 164,
+  dead or with movement 0x10000; vt+0x84 applyDamage(amount, source, false); a non-player takes 162
+  when down, else 84 or 85 by `lrand48 & 1`; the player plays 129 (no player animation).
+* PlayerTest::applyDamage 0x30142d: armour first (`armor -= amount; amount -= old armor`, floored at
+  0), then health. `CityPlayback::damagePlayer` keeps armour and health at 0 or more, which deals
+  the same damage.
+
+Who is armed (scripts, NPC records, `build/reviews/OG-422/logs/script_*.txt`):
+
+| Fight | NPCs | +392 at the fight | Armed |
+| --- | --- | --- | --- |
+| Script 17 payphone | Loco_00 | 61 NPCWeapon(Loco_00, 0) before 105 ActorAttack | no |
+| Script 25 fight | Loco_00, Loco_01 | 228 / 229 NPCWeapon(.., 0) | no |
+| Script 26 guard | LocoGuard_00 | record 1 (no NPCWeapon) | Beretta |
+| Script 27 fight | Loco_00, Loco_01, Loco_02 | record 1; in a chain Loco_00 / Loco_01 keep 0 from script 25 | Beretta (chain: Loco_02 only) |
+| Script 28 guards | LocoGuard_00..02 | record 1 | Beretta |
+| Script 36 first fight | Juan_00, Loco_01, Loco_02 | NPCWeapon(.., 0) | no |
+| Script 36 reinforcements | YakuzaA_00 | NPCWeapon(YakuzaA_00, 2) | DoubleBeretta (OG-327 scripted ranged path, unchanged) |
+
++392 is written only by NPC::Load (the record) and NPC::SetWeapon 0x2fda11 (opcode 82); NPC::enable
+keeps it, and the NPC objects outlive their scripts, so a chain keeps the NPCWeapon values
+(`CityPlayback::npcWeaponTypes`). flags356 0x40000 (forced Fists) is set only by CopController
+state 8 at wanted level 1 or less; GuardController's ctor clears it and its state 3 sets 0x80 (no
+gun switch on distance), but the CityPlayback guards are not AIManager guards (OG-423) and have
+neither bit.
+
+Port (city_view.cpp, vulkan.cpp, city_assets.cpp):
+
+* `MeleeNpc::npcWeaponType` is +392: `CityPlayback::npcWeaponTypes` (NPCWeapon this session) or
+  the record's field 10. `npcCreateWeapon` is `MeleeGun::create` over `CityMeleeState::weapon`
+  (type, metatype, clip, +0x58 flags, +0x5c last shot). Each Weapon call runs the ported
+  `RetailWeaponState` (isReady, shoot, playShootSound, drawMuzzleFlash) loaded from the retail
+  metatype (`CityPayphoneRoute::weaponMetatypes`) and restored from those words.
+* Opcode 82 is applied where its script runs: script 17's before the payphone ActorAttack
+  (`CityPayphoneRoute::npcWeapons`), script 25's 228 / 229 at the fight handoff
+  (`postLcFightWeapons`), every other cinematic's `npcWeapons` at its end
+  (`CityPlayback::setNpcWeapon`: SetWeapon, then equipWeapon on a live opponent).
+* Weapon position and muzzle: the hand weapon nodes and the gun's flash_dummy_gun-node
+  (`weaponModels`) over the skeleton CityRender shows the NPC with (`meleeBodyPose`).
+* CastRay: the Characters' original bodies (0.5 m circles, category 2 / 4, the node box from the
+  skinned mesh's joint boxes, `computeRetailSkinBounds`) are made in PhysicAttributes::s_world for
+  the ray and destroyed after it; the shooter's PhysicAttributes is a one-slot controller selected
+  on its ground triangle for the height-map test.
+* The hit: `meleeShooted` (Character::shooted) on the player (damagePlayer, 129) or an opponent
+  (NPC::applyDamage with +4 bit 2, notifyAttacked; 84 / 85 / 162). The HUD hit warning side is
+  recorded (`CityPlayback::hitWarning`) from the renderer's camera (`cameraPosition` /
+  `cameraLookAt`).
+* GS3DStuff's BulletTraceManager is `CityPlayback::bulletTraces` (OnAnimate each fight update).
+
+Vitals (the live-frame Continue chains, `build/reviews/OG-422/review/matrix`; health plus armour,
+the fight's 419 frames; no shop restock):
+
+| Chain | Script 26 guard lost | Script 27 start / lost | Script 28 start / lost | NPC shots |
+| --- | ---: | ---: | ---: | ---: |
+| cp25:2 | 0 | 288 / 36 | 252 / 24 | 1 (script 26, missed) |
+| cp26:3 | 0 | 300 / 36 | 264 / 24 | 1 (script 26, missed) |
+| cp27:4 | - | 300 / 36 | 264 / 24 | 0 |
+| cp28:5 | - | - | 300 / 24 | 0 |
+
+The script 26 step fires one armed shot in live frames (OG-422 review): once the guard attacks and
+has taken a punch, the player stands 1000 cm from it (the 800..1200 cm band) with no input until the
+guard's Beretta fires (Character::shoot, Weapon::shoot: the shot count, the muzzle flash origin and
+a bullet trace are checked), then goes back to punching. The other steps keep the player within
+80 cm of the opponent it punches, and an opponent attacks only once hit (the once-hit trigger;
+OG-423 makes them all join), so every armed opponent there is inside Fists range when it attacks and
+switches to Fists (equipWeapon(true)) before its first attack delay passes: script 27 and 28's
+numbers are OG-415's. The OG-413 shop restock stays removed, but OG-423 must re-judge it: in the
+original, opcode 46 sets the guards attacking before the player reaches them, so they shoot during
+the approach. A player who stands in the firing band takes a shot per attack delay per armed
+opponent; at 1000 cm with accuracy 16, 3 of 12 shots hit in `verifyArmedNpc` (40 each), about 90
+vitals over a 419-frame fight against three guards: survivable from 240.
+
+Deviations and open items:
+
+* CityRender draws no gun in the hand, no muzzle flash, no bullet trace or impact and no HUD hit
+  warning: their positions and state are recorded only (`muzzleFlash`, `cityBulletTraces`,
+  `hitWarning`). The traces draw lrand48 as in the original.
+* The player's car has no body in the ray world, so a shot at a seated player meets only the height
+  map (in the original it hits the car: Vehicle::shooted). Dead Characters have no body.
+  (OG-422 review) Nor do the Characters that are not fight bodies (Juan_00 out of a fight, the
+  Cooper driver, pedestrians) or any other car: in the original their s_world bodies can stop a
+  shot. The per-ray bodies are an adapter (CityPlayback's s_world is never stepped, so no contact
+  forms; they are static and destroyed with the ray), with the original's shape and category; an
+  NPC's group index is 0 instead of its PhysicAttributes group, which CastRay reads only for a
+  player-side shooter.
+* The shooter's PhysicAttributes refreshes no cliff edge bodies; the player's own edge bodies are in
+  the world and can stop a shot, as other controllers' would in the original.
+* The node box uses the clip CityRender shows the body with (the player: its rest pose, as its
+  clock carries only the punched reactions).
+* Other weapon types (2 / 6 duals, 3 / 4 two-handed, 5 Uzi, 7 / 8) load and fire through the same
+  Weapon code, but only the one-handed gun clips (50..54, 140) are bound: no current CityPlayback
+  melee opponent uses another type, and a missing clip throws.
+* Script 20 / 31 / 36's reinforcements keep the OG-327 scripted ranged approximation
+  (`scriptedRangedWeapon`, city_assets.cpp calls metatype 41 the "shotgun"; it is the
+  DoubleBeretta).
+
+Tests: `city_collision_test` `verifyArmedNpc` covers the gun drawn at NPC::attackTarget(obj), the
+switch to Fists inside 150 cm and back to a new gun, NPCWeapon(0), twelve shots each at the end of
+the 53 clip one attack delay apart (1500..2500 ms), sound 270, the clip count and shot time, the
+trace start at the flash dummy and its expiry, hits of 40 taking the armour first with sound 129 and
+the hit warning, misses, and a fight NPC in the line of fire taking the shot (84 / 85). The unarmed
+`verifyMeleeAi` cases now give the NPC weapon 0. The mutations in `build/reviews/OG-422/scripts/
+mutate.py` (no record gun, a 5 cm body circle, armour bypassed, no OnAnimate, the armed delay at
+500, no Fists switch, no shooted reaction, no fight bodies in the ray) all fail it.

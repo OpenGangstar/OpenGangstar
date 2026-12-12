@@ -10228,9 +10228,9 @@
     },
     {
       "id": "OG-422",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityPlayback armed NPC opponents: NPC::attackTarget(obj) 0x2fe339 equips the record weapon (Loco Beretta: range 2000, damage 40); port Character::shoot and the player shooted path, then re-measure the scripts 25-28 and 36 fights and whether the cp27/cp28 restock is needed.",
-      "notes": "From the OG-415 review."
+      "notes": "From the OG-415 review. Done: NPC::attackTarget(obj) 0x2fe339 equips the record weapon (equipWeapon 0x2fe269); attackTarget() 0x2ff5d1 range switch (gun beyond Fists range unless flags356 0x80, Fists inside), armed delay lrand48%1000+1500; Character::shoot 0x2f55d1 with three lrand48 noise draws and LevelObject::CastRay 0x3179d5; Weapon::shoot 0x331021; shared retailCharacterShooted. Script 26 guard step drives a real shot from the firing band. Restock stays removed; re-judge at OG-423. Reviewed, BATCH108 with the full matrix."
     },
     {
       "id": "OG-423",
@@ -10285,6 +10285,24 @@
       "status": "TODO",
       "description": "Rewind ladder after paid[12] (scripts 37/43) and a failure inside script 32's own cutscene; port ScriptManager::rewindRunningScripts 0x33ec05 instead of the ladder approximation.",
       "notes": "From the OG-426 review."
+    },
+    {
+      "id": "OG-431",
+      "status": "TODO",
+      "description": "Draw the recorded armed-combat state on CityRender through the existing Vulkan owners: gun in hand, muzzle flash, bullet traces and impacts, hit warning.",
+      "notes": "From the OG-422 review."
+    },
+    {
+      "id": "OG-432",
+      "status": "TODO",
+      "description": "Ray world for NPC shots: add the player car body (Vehicle::shooted hits the car of a seated player; today the shot meets only the ground and the seated player is invulnerable), non-fight Characters and other Characters' cliff bodies.",
+      "notes": "From the OG-422 review."
+    },
+    {
+      "id": "OG-433",
+      "status": "TODO",
+      "description": "OG-422 test gaps: NPCWeapon setting a gun, and a shot at an NPC without +4 bit 2 (two surviving mutations).",
+      "notes": "From the OG-422 review."
     }
   ],
   "orchestrator_resources": [

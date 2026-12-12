@@ -599,24 +599,49 @@ void RetailCharacter::die(bool animate) {
     owners.host.recordDeath(*this);
 }
 
-void RetailCharacter::shooted(std::int32_t amount, RetailLevelObject *source) {
-    if (isDying() || isCurrentAnimation(164) || isDead() || (movement.movementFlags & 0x10000))
+void retailCharacterShooted(RetailCharacterShootedVictim &v, std::int32_t amount, RetailLevelObject *source) {
+    if (v.isDying() || v.currentAnimation() == 164 || v.isDead() || (v.movementFlags() & 0x10000))
         return;
-    applyDamage(amount, source, false);
-    if (!isPlayer()) {
-        if (isDown())
-            setAnimation(162, 1.f, false, false, false);
-        else if (!(owners.random.lrand48() & 1))
-            setAnimation(84, 1.f, false, false, false);
+    v.applyDamage(amount, source, false);
+    if (!v.isPlayer()) {
+        if (v.isDown())
+            v.setAnimation(162);
+        else if (!(v.lrand48() & 1))
+            v.setAnimation(84);
         else
-            setAnimation(85, 1.f, false, false, false);
+            v.setAnimation(85);
     }
-    if (isPlayer())
-        owners.host.playSound(129);
-    if (!lock().targets(*this))
+    if (v.isPlayer())
+        v.playSound(129);
+    if (!v.lockTargetsSelf())
         return;
-    lock();
-    owners.host.activateLockBillboard();
+    v.activateLockBillboard();
+}
+
+void RetailCharacter::shooted(std::int32_t amount, RetailLevelObject *source) {
+    // Character::shooted 0x2f6b31 over this Character (OG-422: the body is retailCharacterShooted).
+    struct Victim final : RetailCharacterShootedVictim {
+        RetailCharacter &c;
+        explicit Victim(RetailCharacter &character) : c(character) {}
+        bool isDying() override { return c.isDying(); }
+        std::int32_t currentAnimation() override { return c.currentAnimationId(); }
+        bool isDead() override { return c.isDead(); }
+        std::uint32_t movementFlags() override { return c.movement.movementFlags; }
+        void applyDamage(std::int32_t amount, RetailLevelObject *source, bool flag) override {
+            c.applyDamage(amount, source, flag);
+        }
+        bool isPlayer() override { return c.isPlayer(); }
+        bool isDown() override { return c.isDown(); }
+        std::int32_t lrand48() override { return c.owners.random.lrand48(); }
+        void setAnimation(std::int32_t id) override { c.setAnimation(id, 1.f, false, false, false); }
+        void playSound(std::int32_t id) override { c.owners.host.playSound(id); }
+        bool lockTargetsSelf() override { return c.lock().targets(c); }
+        void activateLockBillboard() override {
+            c.lock();
+            c.owners.host.activateLockBillboard();
+        }
+    } victim{*this};
+    retailCharacterShooted(victim, amount, source);
 }
 
 void retailCharacterPunched(RetailCharacterPunchedVictim &v, std::int32_t animation, std::int32_t damage,

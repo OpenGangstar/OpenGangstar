@@ -742,6 +742,7 @@ void bindSpawnGroups(FileSystemBase& assets, CityAssets& city)
             weapon.range = record.signedInteger();
             weapon.shootFrequency = record.signedInteger();
             weapon.weaponType = record.signedInteger();
+            weapon.model = basic.model; // OG-422: Weapon::Load's sceneName
             record.finish();
             // The catalogue loader bounds its indexed domain to256 entries.
             city.weaponMetatypes.emplace(static_cast<uint32_t>(id), std::move(weapon));
@@ -3763,6 +3764,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     std::vector<uint8_t> fightBlinkPayload;
     std::vector<uint8_t> fightLockPayload;
     std::vector<uint8_t> fightAttackPayload;
+    std::map<std::string, int32_t, std::less<>> payphoneNpcWeapons; // OG-422: script 17's 82 NPCWeapon
     std::vector<uint8_t> fightKilledPayload;
     std::vector<uint8_t> fightDisablePayload;
     const auto readPayphoneCinematic = [&](CityDataReader& stream, uint32_t remaining) {
@@ -3858,6 +3860,12 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                                             cue.textId, cue.speaker});
             } else if (opcode >= 60 && opcode <= 63) {
                 payphoneAudio.push_back(readAudioCommand(command, opcode, cinematicMs));
+            } else if (opcode == 82) {
+                // OG-422: NPCWeapon 0x33a616 (Structs::NPCWeapon::Read 0x33d8f5: the object, the weapon type).
+                auto actor = command.string();
+                const auto weaponType = command.signedInteger();
+                command.finish();
+                payphoneNpcWeapons.insert_or_assign(std::move(actor), weaponType);
             }
             if (duration > UINT32_MAX - cinematicMs)
                 throw std::runtime_error("Retail payphone cinematic timeline overflow.");
@@ -4212,6 +4220,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             opening.payphone->blinkCommandPayload = std::move(fightBlinkPayload);
             opening.payphone->lockCommandPayload = std::move(fightLockPayload);
             opening.payphone->attackCommandPayload = std::move(fightAttackPayload);
+            opening.payphone->npcWeapons = std::move(payphoneNpcWeapons);
             opening.payphone->killedCommandPayload = std::move(fightKilledPayload);
             opening.payphone->disableCommandPayload = std::move(fightDisablePayload);
             postFight.dialogue = resolveDialogue(postFightDialogue);
@@ -4505,6 +4514,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     if (weapon.integer() != 82 || weapon.string() != expectedActor || weapon.integer() != 0)
                         throw std::runtime_error("Invalid retail Loco fight weapon cue.");
                     weapon.finish();
+                    route.postLcFightWeapons.insert_or_assign(expectedActor, 0);
                 }
                 for (const auto expected : {29u, 29u, 101u, 23u, 101u, 23u, 99u, 67u}) {
                     auto cue = postLc.record();
@@ -5978,6 +5988,21 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             opening.payphone->handRangeCm = static_cast<float>(fists->second.range);
             opening.payphone->handDamage = fists->second.damage;
             opening.payphone->handConeDegrees = fists->second.cone; // OG-415: Weapon +0x44, punch's isTargetInRange
+            // OG-422: the weapons an NPC's WeaponManager::createWeapon builds, and each gun model's
+            // flash_dummy_gun-node (Weapon::loadWeaponFlash parents the muzzle flash to it).
+            opening.payphone->weaponMetatypes = city.weaponMetatypes;
+            for (const auto metatype : {8u, 41u, 0u, 128u, 155u, 42u, 123u, 130u, 11u}) {
+                const auto weapon = city.weaponMetatypes.find(metatype);
+                if (weapon == city.weaponMetatypes.end() || weapon->second.model.empty()) continue;
+                CityPayphoneRoute::WeaponModel model;
+                const auto gun = loadScene(assets, weapon->second.model, true, false);
+                const auto dummy = std::find_if(gun.nodes.begin(), gun.nodes.end(),
+                                                [](const CityNode& node) { return node.name == "flash_dummy_gun-node"; });
+                if (dummy != gun.nodes.end()) model.flashDummy = *dummy;
+                if (!weapon->second.muzzle.empty())
+                    model.muzzleTimeline = loadScene(assets, weapon->second.muzzle, true, true).hasSceneAnimations;
+                opening.payphone->weaponModels.emplace(metatype, std::move(model));
+            }
             const auto resolvePlacements = [&](const auto& commands, auto& placements) {
                 for (const auto& [timeMs, cue] : commands) {
                     // OG-179: ScriptManager::moveObject 0x33f0f9 returns at once for an object that

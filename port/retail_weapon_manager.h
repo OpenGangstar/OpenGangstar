@@ -300,6 +300,10 @@ class RetailWeaponManagerHost {
     virtual RetailWeaponNode characterSceneNode(const void *character) = 0;
 };
 
+// WeaponManager::createWeapon 0x33172d / init 0x3312cd: weapon type -> metatype (the one table; OG-422's
+// CityPlayback NPC guns read it too).
+inline constexpr std::array<std::int32_t, 10> retailWeaponTypeMetatypes{50, 8, 41, 0, 128, 155, 42, 123, 130, 11};
+
 class RetailWeaponManager {
   public:
     using Weapons = std::array<RetailWeaponState *, 10>;

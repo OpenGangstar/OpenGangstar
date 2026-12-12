@@ -29,6 +29,7 @@ struct CityCheckpoint;
 struct CityOpening;
 struct CityAnimationClip;
 struct CityHeightmapContext;
+struct CityBulletTraces; // OG-422
 struct CityPlayerPhysicAttributes;
 class RetailHeightController;
 using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
@@ -481,7 +482,26 @@ struct CityMeleeState {
     // Port bookkeeping: NPC::attackTarget(LevelObject*) 0x2fe339 was issued for the current attack trigger
     // (ActorAttack, opcode 46's scripted fights, or the once-hit trigger).
     bool attackIssued = false;
+    // OG-422: the NPC's Weapon (NPC +388), the WeaponManager::createWeapon 0x33172d object NPC::equipWeapon
+    // 0x2fe269 builds: its type (+0x34, 0 Fists), metatype, clip (+0x3c), flag word (+0x58) and last shot time
+    // (+0x5c). Each equipWeapon makes a new Weapon (clip = clipSize, lastShot 0, flags from Load).
+    struct Weapon {
+        int32_t type = 0;
+        uint32_t metatype = 50;
+        int32_t clip = 0;
+        uint32_t flags = 0;
+        uint32_t lastShot = 0;
+    };
+    Weapon weapon;
+    std::optional<std::string> rememberedTarget; // NPC +316 (the seated target attackTarget() remembers)
 };
+
+// OG-422: the active BulletTraceManager records (0 .. activeTraces - 1) of a playback's armed NPC shots.
+struct CityBulletTraceRecord {
+    std::array<float, 3> start, target;
+    bool showImpact = false;
+};
+std::vector<CityBulletTraceRecord> cityBulletTraces(const struct CityPlayback& playback);
 
 // OG-415: the clip and time a melee clock shows (its held last clip while down); no clip before its first selection.
 std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor, const CityMeleeState& melee);
@@ -554,6 +574,20 @@ struct CityPlayback {
     std::vector<int32_t> meleeSounds;
     int32_t combatSfxTimer = 0;
     std::optional<std::array<float, 3>> bloodSplash;
+    // OG-422: NPC +392 (the weapon type NPC::equipWeapon creates) of the NPCs an NPCWeapon (82, 0x33a616:
+    // NPC::SetWeapon 0x2fda11) set this session, by name; any other NPC keeps NPC::Load's record value. The NPC
+    // objects outlive their scripts, so the value carries through a chain of scenes.
+    std::map<std::string, int32_t, std::less<>> npcWeaponTypes;
+    // OG-422: the armed NPCs' Character::shoot 0x2f55d1 output: GS3DStuff's BulletTraceManager (PlayBulletTrace
+    // 0x2f083d draws lrand48; OnAnimate 0x2f064d each fight update; not drawn by CityRender: open item), the shots
+    // Weapon::shoot fired, the last CHudManager hit warning side and the last Weapon::drawMuzzleFlash origin.
+    std::shared_ptr<CityBulletTraces> bulletTraces;
+    uint32_t npcShots = 0;
+    std::optional<int32_t> hitWarning;
+    std::optional<std::array<float, 3>> muzzleFlash;
+    // OG-422: CameraManager::getPosition 0x331ff1 / getLookAt 0x332001 of the renderer's last camera update (the
+    // CHudManager hit warning Character::shoot raises when it hits the player); bound by the renderer each frame.
+    std::optional<std::array<float, 3>> cameraPosition, cameraLookAt;
     // The player's punched reaction in progress blocks the walk and a new punch while it is one Character::
     // setAnimation 0x2f1d91 does not interrupt (86, 164: retailAnimationCanBeInterrupted).
     bool playerReactionLocked() const;
@@ -649,6 +683,9 @@ struct CityPlayback {
     std::shared_ptr<CityPlayerPhysicAttributes> playerPhysicAttributes;
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
+    // OG-422: NPCWeapon (82, 0x33a616) on a named NPC: NPC::SetWeapon 0x2fda11 (+392 = type, a gun gives way to
+    // Fists) and NPC::equipWeapon(false, false) 0x2fe269 on its live fight Character, if any.
+    void setNpcWeapon(const CityOpening& opening, const CityTerrain& terrain, std::string_view name, int32_t type);
     // OG-181: NPC +424 of a named NPC: a spawned fight opponent's live word (AttackAsGood/Bad
     // rewrite it), else the actor's NPC::Load word; nullopt for an object without one.
     std::optional<int32_t> npcFaction(const CityOpening& opening, std::string_view name) const;

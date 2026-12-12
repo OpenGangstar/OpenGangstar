@@ -25,8 +25,8 @@ constexpr char leftWeaponUid[] = "l_h_weapon-node";
 constexpr char rightWeaponUid[] = "r_h_weapon-node";
 constexpr char flashNodeUid[] = "flash_dummy_gun-node";
 
-// WeaponManager::createWeapon / init: weapon type -> metatype.
-constexpr std::array<std::int32_t, 10> weaponMetatypes{50, 8, 41, 0, 128, 155, 42, 123, 130, 11};
+// WeaponManager::createWeapon / init: weapon type -> metatype (retail_weapon_manager.h).
+constexpr const auto& weaponMetatypes = retailWeaponTypeMetatypes;
 } // namespace
 
 // ---- Weapon ---------------------------------------------------------------------------------

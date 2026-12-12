@@ -10284,6 +10284,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (finished) {
                     cityRender->postFightCinematic.reset();
                     cityRender->activeMissionCinematic = nullptr;
+                    // OG-422: the scene's NPCWeapon commands (82, 0x33a616): NPC +392 and equipWeapon.
+                    for (const auto& [name, type] : scene.npcWeapons)
+                        playback.setNpcWeapon(cityRender->opening, cityRender->terrain, name, type);
                     if (&scene == &handoff && handoff.nextCheckpoint) {
                         activateNextMissionCheckpoint(*cityRender);
                         if (!smokeTest && playback.openingMissionsPaid[0] &&
@@ -10814,6 +10817,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             program.front().push_back({opcode, payload});
                         cityRender->locoCooperScript.emplace(std::move(program)).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->postLcFightIntro) {
+                        // OG-422: 228 / 229 NPCWeapon(Loco_00 / Loco_01, 0) precede the fight's commands.
+                        for (const auto& [name, type] : handoff.nextCheckpoint->postLcFightWeapons)
+                            playback.setNpcWeapon(cityRender->opening, cityRender->terrain, name, type);
                         CityScriptProgram program(1);
                         for (const auto& [opcode, payload] : handoff.nextCheckpoint->postLcFightCommands)
                             program.front().push_back({opcode, payload});
@@ -10880,6 +10886,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!sceneEnded) {
                     // OG-415: the melee AI draws from the application lrand48 stream and plays through SoundManager.
                     playback.random48 = cityRender->random48;
+                    // OG-422: CameraManager::getPosition / getLookAt for Character::shoot's hit warning (the last
+                    // camera update's values).
+                    if (cityRender->cameraLoaded) {
+                        playback.cameraPosition = cityRender->camera.manager.position();
+                        playback.cameraLookAt = cityRender->camera.manager.lookAt();
+                    }
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed);
@@ -13297,8 +13309,51 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (playback.locoLockTarget != route.locoGuardPlacement->actor)
                             throw std::runtime_error("Script 26 Q did not lock the guard.");
                         int guardFrames = 0;
+                        // OG-422 review: one armed shot in live frames. Once the guard attacks (the once-hit
+                        // trigger) and has taken a punch, the player stands 1000 cm from it (the 800..1200 cm band
+                        // of NPC::attackTarget() 0x2ff5d1, a teleport as the other placements) and waits, with no
+                        // input, until the guard's Beretta fires through Character::shoot / Weapon::shoot.
+                        bool shotPhase = false, shotDone = false, shotHit = false;
+                        uint32_t shotsBefore = 0;
+                        int shotFrames = 0, shotVitals = 0, shotClip = 0;
                         for (; guardFrames < 3000 && guard.health > 0 && render.locoGuardScript && !playback.missionFailure;
                              ++guardFrames) {
+                            if (!shotDone && !shotPhase && guard.attacking && guard.health < 100) {
+                                const auto at = guard.pose.position;
+                                bool placed = false;
+                                for (int direction = 0; direction < 16 && !placed; ++direction) {
+                                    const float angle = direction * 3.14159265f / 8;
+                                    const std::array<float, 3> band{at[0] + 1000 * std::cos(angle),
+                                                                    at[1] + 1000 * std::sin(angle), at[2]};
+                                    const auto ground = render.terrain.groundContact(band, std::nullopt, 300, 300);
+                                    placed = ground && ground->triangle < render.terrain.groundNavigation.size();
+                                    if (placed) placeSmokePlayer(render, band);
+                                }
+                                if (!placed) throw std::runtime_error("Script 26 guard has no ground 1000 cm away.");
+                                shotPhase = true;
+                                shotsBefore = playback.npcShots;
+                                shotVitals = playback.playerHealth + playback.playerArmor;
+                            }
+                            if (shotPhase) {
+                                shotClip = guard.melee.weapon.clip; // the frame's Weapon::shoot takes one round
+                                update(16);
+                                ++shotFrames;
+                                if (playback.npcShots > shotsBefore) {
+                                    // npcShots counts PlayBulletTrace; a short trace can expire in the same frame's
+                                    // BulletTraceManager::OnAnimate, so the trace list is not checked.
+                                    if (guard.melee.weapon.type != 1 || guard.melee.weapon.clip != shotClip - 1 ||
+                                        !playback.muzzleFlash)
+                                        throw std::runtime_error("Script 26 guard's shot did not take a Beretta round "
+                                                                 "and draw its muzzle flash (Weapon::shoot).");
+                                    shotHit = playback.playerHealth + playback.playerArmor < shotVitals;
+                                    shotPhase = false;
+                                    shotDone = true;
+                                } else if (shotFrames > 600) {
+                                    throw std::runtime_error("Script 26 guard did not shoot the player standing 1000 cm "
+                                                             "away (NPC::attackTarget() 0x2ff5d1's gun band).");
+                                }
+                                continue;
+                            }
                             const auto& player = playback.player->position;
                             if (std::hypot(player[0] - guard.pose.position[0], player[1] - guard.pose.position[1]) > 150)
                                 placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
@@ -13308,6 +13363,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         if (guard.health != 0 || !guard.attacking || playback.missionFailure || !render.locoGuardScript)
                             throw std::runtime_error("Script 26 guard did not fall to the player's punches.");
+                        if (!shotDone) throw std::runtime_error("Script 26 guard fell before its armed shot.");
                         const auto guardVitalsLost = guardStartVitals - playback.playerHealth - playback.playerArmor;
                         // 33 Wait 500 holds the program after WaitKilled; 34 StopObject(Player) and the Cooper
                         // scene's cinematic start follow it.
@@ -13392,7 +13448,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << introFrames << " intro frames, " << guardFrames << " guard frames with "
                                   << guardVitalsLost << " vitals lost, "
                                   << gateFrames << " gate frames, " << cooperFrames << " Cooper scene frames, "
-                                  << escapeFrames << " escape frames).\n" << std::flush;
+                                  << escapeFrames << " escape frames; OG-422: the guard's armed shot "
+                                  << (shotHit ? "hit" : "missed") << " after " << shotFrames
+                                  << " frames at 1000 cm, " << playback.npcShots << " armed NPC shots so far).\n"
+                                  << std::flush;
                     }
                     if (postLc && !postBrawl) {
                         // OG-413: script 27 (the Hummer drive and three-Loco fight, mission title 4) from its marker
@@ -13611,7 +13670,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << vitalsAtStart << " vitals at the start, " << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
                                   << " fade frames, " << arrivalFrames << " arrival frames, " << fightFrames
                                   << " fight frames with " << fightVitalsLost << " of " << fightStartVitals << " vitals lost, " << gateFrames
-                                  << " gate frames, " << closingFrames << " closing frames).\n" << std::flush;
+                                  << " gate frames, " << closingFrames << " closing frames; OG-422: " << playback.npcShots
+                                  << " armed NPC shots so far).\n" << std::flush;
                     }
                     if (postLc && !postBasketball) {
                         // OG-417: script 28 (the basketball-court guards, mission title 5) from its marker to
@@ -13984,7 +14044,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << tagFrames << " tag frames, exit at frame " << exitFrames << ", " << fightFrames
                                   << " fight frames with " << fightVitalsLost << " of " << fightStartVitals
                                   << " vitals lost, " << hideFrames << " frames from the last kill to HideTutorial, "
-                                  << closingFrames << " closing frames).\n" << std::flush;
+                                  << closingFrames << " closing frames; OG-422: " << playback.npcShots
+                                  << " armed NPC shots so far).\n" << std::flush;
                     }
                     if (postBasketball && !postDelivery) {
                         auto& render = *cityRender;
