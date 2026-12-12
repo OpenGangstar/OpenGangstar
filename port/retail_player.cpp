@@ -458,9 +458,7 @@ void RetailPlayerDoorFeed::teleport(RetailPlayer& player, RetailPlayerHost& host
 void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed)
 {
     using Phase = RetailPlayerDoorPhase;
-    // PlayerTest::Update: the +372 dispatch precedes updateAnim.
-    player.update(host);
-    if (!observed.vehicle && fed != Phase::onFoot) {
+    const auto carRemoved = [&] {
         // The native car was removed (the playback was replaced): no original transition leaves a
         // car this way. The fields return to what PlayerTest::teleportTo 0x304895 leaves: +372 = 0,
         // +324 = 0, no vehicle, flag 0x400 clear, vehicleVisibleInCinematic set.
@@ -470,7 +468,14 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
         player.flags240 &= ~RetailPlayer::inVehicleFlag;
         player.vehicleVisibleInCinematic = true;
         fed = Phase::onFoot;
-    }
+    };
+    // OG-460: a car removed in the middle of a door interaction (+372 != 0; a mission failure's playback rebuild
+    // during an exit, as a lost race left by the exit press) is gone before this frame's +372 dispatch, which
+    // would otherwise act on it (updateCarInteraction case 6: Vehicle::immobilize on the removed car).
+    if (!observed.vehicle && fed != Phase::onFoot && player.carState != RetailPlayerCarState::none) carRemoved();
+    // PlayerTest::Update: the +372 dispatch precedes updateAnim.
+    player.update(host);
+    if (!observed.vehicle && fed != Phase::onFoot) carRemoved();
     for (bool first = true; fed != observed.phase; first = false) {
         if (!first) player.update(host); // the next original frame
         step(player, host, observed);

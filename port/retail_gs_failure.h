@@ -190,6 +190,10 @@ class RetailGSFailure final : public StateBase {
     static constexpr std::int32_t pressPrompt = 0x5001;
     static std::int32_t captionText(std::int32_t failureCause);
     static bool captionHasReason(std::int32_t failureCause) { return captionText(failureCause) == missionCaption; }
+    // OG-460: text 5's id, Mission::failureCause (0x2e1f2e) with missionCaption, else -1 (0x2e1ed8).
+    static std::int32_t reasonText(std::int32_t failureCause, std::int32_t missionFailureCause) {
+        return captionHasReason(failureCause) ? missionFailureCause : -1;
+    }
     static bool promptShown(std::int32_t timer) { return timer < 0 && (static_cast<std::uint32_t>(timer) & 0x200u); }
 
     // Field views.

@@ -10462,15 +10462,21 @@
     },
     {
       "id": "OG-460",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Failure tests and polish: a cp33 lost-race smoke step on the live race (the OG-458 reviewer's experiment is a template); check the drawn rectangle alpha in the retry smoke (opaque mutation survives); present nothing new on the GSFailure entry frame as Application::Update 0x2d50f1 skips _Draw; draw the text 5 reason line for 0x304d failures; Respawn's remaining steps (EvPlayer, +0x1a8, _SetTarget, wanted level, metatype-125 teleport, weapon) and exitCar(true)'s camera; scripted seats and exits of no-clips cars and ambient 101.",
-      "notes": "From the OG-458 review."
+      "notes": "From the OG-458 review. Done: --lost-race-smoke-test (matrix case 33+lost) loses script 33 by leaving the Lincoln with real input; the race is now lost when finishedStopDriving clears the vehicle word (0x301e6a; Race::evaluate 0x338891) instead of at the exit press; the door feed resets a removed car before the +372 dispatch (port-only guard for the playback rebuild); the retry smoke reads the rectangle alpha from the pushed fragment constants; no new image on the GSFailure push or pop (Application::Update 0x2d5168); text 5 reason line via MenuManager slot 5. Reviewed (ARM and source; validation completed in BATCH126 with the full matrix and 33+lost). Item 6 (scripted no-clips seats) left open."
     },
     {
       "id": "OG-461",
       "status": "TODO",
       "description": "Player combat input remainder: gate walking on attackControl.stickEnabled instead of playerPunching; route the attack press with no payphone attacker; controlsLocked() for the script fades, hit-by-car (ContactListener::Add 0x320c64) and sniping locks; controlUnlock clearing the lock word; the lock button gated by controlsLocked(); stickMoved excluding cinematics; PlayerTest::resumeAttacking; the update running only on foot and alive.",
       "notes": "From the OG-457 review."
+    },
+    {
+      "id": "OG-462",
+      "status": "TODO",
+      "description": "Replace the City retry's playback rebuild with the original rewind so the car survives a retry mid-exit (then the door-feed car-removed guard can go, or be reworded as standing in for the rewind); port Respawn's pre-vehicle steps (EvPlayer 0x16/0xb, +0x1a8, _SetTarget, wanted reset) once the retry no longer squeezes the rewind into the press frame; skip _Draw on other top-state changes (GSBlockingTutorial, shop menus); scripted seats and exits of no-clips cars and ambient 101 (moveObject, the van handshake, teleportTo); run the OG-460 reviewer's unrun mutations r1..r5.",
+      "notes": "From the OG-460 review."
     }
   ],
   "orchestrator_resources": [

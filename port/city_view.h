@@ -600,6 +600,7 @@ struct CityVehicleBody {
 struct CityRace {
     explicit CityRace(const CityVehiclePose& initial) : rival(initial) {}
     // OG-435: a held rival (rivalBody) does not move along its path; the race still checks the player's waypoints.
+    // OG-460: `player` is the car of PlayerTest::getVehicle (the vehicle word), NULL when the player holds none.
     bool update(const CityPostFightScene::MissionCheckpoint& route, const CityTerrain& terrain,
                 const CityVehiclePose* player, double deltaMs, bool rivalHeld = false);
 

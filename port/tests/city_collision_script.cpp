@@ -1320,4 +1320,37 @@ void verifyLostRaceFailure()
     }
 }
 
+// OG-460: GSFailure::draw2d's text 5 is Mission::failureCause 0x335c9d (+232) for a 0x304d failure
+// (RetailGSFailure::reasonText, which presentCity hands to MenuManager slot 5). Mission::update's failing condition
+// stores the condition's cause before Mission::fail; Mission::start clears it to -1, and Mission::fail itself (a
+// lost race's ScriptManager::missionFail) stores none, so a lost race after a MissionStart has no reason line.
+void verifyFailureReason()
+{
+    const auto opening = heapOpening([] { return CityOpening{}; });
+    {
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        playback->player = CityPlayerPose{{0, 0, 0}, 0}; // the conditions' frame needs a player position
+        mission->play();
+        require(mission->mission.failureCause() == -1, "Mission::start did not clear the failure cause.");
+        require(retailMissionRegisterCondition(mission->mission, playback->missionConditions,
+                                               RetailBeQuick(16), "", 0x3051),
+                "Could not register the failing timer condition.");
+        for (int step = 0; step < 4 && mission->mission.getState() == 4; ++step) mission->update(16);
+        require(mission->mission.getState() == 6 && mission->mission.failureCause() == 0x3051 &&
+                    playback->missionFailure == 0x3051,
+                "A failing condition did not leave its cause as Mission::failureCause.");
+        // The retry's MissionStart clears it again; the lost race then fails with no cause.
+        mission->retry();
+        require(mission->mission.failureCause() == -1, "The retry's Mission::start kept the old failure cause.");
+        playback->missionFailure.reset();
+        playback->script33Race.emplace(CityVehiclePose{});
+        playback->script33Race->finished = true;
+        playback->script33Race->rank = 0;
+        require(playback->failLostRace(mission->mission, *mission) && mission->mission.getState() == 6 &&
+                    mission->mission.failureCause() == -1,
+                "A lost race stored a failure cause.");
+    }
+}
+
 } // namespace city_collision

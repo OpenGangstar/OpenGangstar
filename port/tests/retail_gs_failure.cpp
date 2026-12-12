@@ -677,6 +677,8 @@ void failureDrawSelection() {
                     "captionText differs from draw2d's text 4" + where);
             require(texts[5] == (RetailGSFailure::captionHasReason(cause) ? 7 : -1),
                     "captionHasReason differs from draw2d's text 5" + where);
+            require(texts[5] == RetailGSFailure::reasonText(cause, 7),
+                    "reasonText differs from draw2d's text 5" + where);
             require(texts[6] == (RetailGSFailure::promptShown(timer) ? RetailGSFailure::pressPrompt : -1),
                     "promptShown differs from draw2d's text 6" + where);
             sm.popState();

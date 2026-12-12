@@ -5851,7 +5851,10 @@ bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const 
         finished = true;
         return false;
     }
-    if (!player || !player->occupied || rank > 0) {
+    // Race::evaluate 0x338891 (0x3388b8..0x3388c6): PlayerTest::getVehicle 0x301231 (Character +0xc0, the vehicle
+    // word) NULL loses. OG-460: `player` is that word's car (the caller passes NULL without it), so an exit press
+    // loses once PlayerTest's exit ends (finishedStopDriving clears the word), not at the press.
+    if (!player || rank > 0) {
         rank = 0;
         finished = true;
         return false;

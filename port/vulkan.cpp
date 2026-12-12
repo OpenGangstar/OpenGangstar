@@ -476,6 +476,17 @@ struct CityFragmentConstants {
     uint32_t stageState = 0;
 };
 
+// OG-460: the 8-bit SColor (alpha << 24 | red << 16 | green << 8 | blue) a -2 tint-mode draw carries: city.frag's
+// tint.rgb and diffuseAlpha, each rounded back to its byte.
+inline uint32_t cityFragmentColour(const CityFragmentConstants& fragment)
+{
+    const auto byte = [](float value) {
+        return static_cast<uint32_t>(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
+    };
+    return byte(fragment.diffuseAlpha) << 24 | byte(fragment.tintAndCutoff[0]) << 16 |
+           byte(fragment.tintAndCutoff[1]) << 8 | byte(fragment.tintAndCutoff[2]);
+}
+
 // OG-237: city.frag stageState bit for GL_FOG (setBasicRenderStates from flags40 & 0x10).
 constexpr uint32_t cityFogStageBit = 64u;
 // The stageState bits cityFragment derives from the material; the draw paths add the texture bits.
@@ -946,7 +957,7 @@ struct CityRender : CityMaterialPipelines {
     // layer after the HUD.
     std::unique_ptr<MenuRuntime> menu;
     // The slot 2, 9 and 11 requests last given to MenuManager::setText.
-    std::array<std::optional<RetailHudText>, 3> menuSlots;
+    std::array<std::optional<RetailHudText>, 4> menuSlots; // slots 2, 9, 11 and (OG-460) 5
     std::optional<bool> menuDialogArrow;   // the dialogArrow visibility last given to the menu
     CityTexture menuTextLayer;
     bool menuTextLayerVisible = false;
@@ -1176,6 +1187,15 @@ struct CityRender : CityMaterialPipelines {
     std::optional<uint32_t> drawnFailureRectangle;
     std::optional<int32_t> drawnFailureTitle;
     bool drawnFailurePrompt = false;
+    // OG-460: the id syncCityMenuTexts set in MenuManager slot 5 this frame for text 5 once the caption animation is over
+    // (RetailGSFailure::reasonText: Mission::failureCause for 0x304d, else -1), nullopt while draw2d sets no texts.
+    std::optional<int32_t> drawnFailureReason;
+    // OG-460: Application::Update 0x2d50f1 compares the top state before (0x2d5152) and after (0x2d5168) _Update and
+    // runs _Draw (0x2d51ce) only when it is unchanged. Set by the GSFailure push (CityMissionHost::enterFailure:
+    // _pushState 0x2d65dd stores the new top at once) and by the press's popState (0x2e2206: 0x2d63f9 lowers the
+    // stack end at once); presentCity then presents nothing new (failureDrawSkipped) and clears it.
+    bool stateMachineTopChanged = false;
+    bool failureDrawSkipped = false;
     RetailReward reward{13};
     RetailAnimObject rewardAnimation;  // Reward::animation over huds.bsprite
     struct HudCash {                   // a Cash widget: SetCash/GetCash and show/hide
@@ -3834,6 +3854,7 @@ public:
         // OG-458: GSFailure::ctor's +8 = 1000 (0x2e2030), first lowered by the next frame's GSFailure::update.
         city.failureTimerMs = 1000;
         city.failureTimerEntryFrame = true;
+        city.stateMachineTopChanged = true; // OG-460: StateMachine::pushState<GSFailure> 0x33e775
         CityFailureCutsceneHost cutscene{city};
         retailGSFailureEnterCutscene(cutscene);
     }
@@ -4313,17 +4334,27 @@ CityCaptionSelection selectCityCaptions(const CityRender& city)
 // rasterised into the layer presentCity draws after the HUD.
 void syncCityMenuTexts(CityRender& city, const CityCaptionSelection& captions)
 {
+    city.drawnFailureReason.reset();
     if (!city.menu) return;
     const auto request = [&](int32_t slot) {
         const auto found = city.menuTexts.slots.find(slot);
         return found != city.menuTexts.slots.end() ? found->second : RetailHudText{slot, true, -1, std::nullopt};
     };
-    std::array<RetailHudText, 3> requests{request(2), request(9), request(11)};
+    // OG-460: slot 5 is GSFailure's text 5. draw2d 0x2e1e15 sets it once the caption animation is over (0x2e1ed8:
+    // RetailGSFailure::reasonText, Mission::failureCause 0x2e1f2e for 0x304d, else -1), and GSFailure::dtor 0x2e1f65
+    // sets it to -1 (0x2e1f84). The slot is left untouched until the first GSFailure sets it.
+    std::array<RetailHudText, 4> requests{request(2), request(9), request(11), RetailHudText{5, true, -1, std::nullopt}};
+    const bool reasonSet = city.failureStateEntered && city.failureAnimationFinished(1000.0 - city.failureTimerMs);
+    if (reasonSet) {
+        requests[3].id = RetailGSFailure::reasonText(city.missionManager.failure(), city.mission.failureCause());
+        city.drawnFailureReason = requests[3].id;
+    }
     if (captions.dialogue) requests[0] = {2, false, -1, captions.dialogue->text};
     const bool messageShown = requests[1].byId ? requests[1].id != -1 : requests[1].text.has_value();
     if (!messageShown && captions.objective) requests[1] = {9, false, -1, *captions.objective};
     bool changed = false;
     for (size_t i = 0; i < requests.size(); ++i) {
+        if (i == 3 && !city.menuSlots[3] && !reasonSet) continue;
         if (city.menuSlots[i] && *city.menuSlots[i] == requests[i]) continue;
         city.menuSlots[i] = requests[i];
         city.menu->setText(requests[i]);
@@ -4339,7 +4370,7 @@ void syncCityMenuTexts(CityRender& city, const CityCaptionSelection& captions)
     }
     if (!changed) return;
     city.menuTextLayerVisible = city.menu->textVisible(2) || city.menu->textVisible(9) ||
-        city.menu->textVisible(11) || city.menu->dialogArrowVisible();
+        city.menu->textVisible(11) || city.menu->textVisible(5) || city.menu->dialogArrowVisible();
     if (!city.menuTextLayerVisible) return;
     auto& vk = city.context;
     check(VK_CALL(vkDeviceWaitIdle)(vk.device), "vkDeviceWaitIdle (menu texts)");
@@ -7570,6 +7601,17 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     // OG-147: Mission::draw 0x33620d. States 1 and 3 draw the black screen rectangle with alpha
     // unknown8 * 255 / unknown12 (inverted while fading to black), state 2 the opaque rectangle and
     // the intro animation, state 5 sets text slot 10, and the other states draw the conditions.
+    // OG-460: Application::Update 0x2d50f1 runs _Draw 0x2d4fe1 (StateMachine draw2d, ScriptManager::draw with
+    // Mission::draw, MenuManager::draw, the frame's end) only when _Update left the top state unchanged (0x2d5168 ->
+    // 0x2d51ce). After a GSFailure push or pop this frame presents nothing new: the swapchain keeps the last image.
+    // GS3DStuff::update's parts above (CameraManager::update, the spawns, checkForDespawn) still ran.
+    city.failureDrawSkipped = std::exchange(city.stateMachineTopChanged, false);
+    if (city.failureDrawSkipped) {
+        city.drawnFailureRectangle.reset();
+        city.drawnFailureTitle.reset();
+        city.drawnFailurePrompt = false;
+        return false;
+    }
     city.missionDraw = {};
     if (city.missionHost) {
         city.missionConditionSlots.beginDraw();
@@ -8115,10 +8157,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 CityFragmentConstants fragment{{((*colour >> 16) & 0xffu) / 255.f, ((*colour >> 8) & 0xffu) / 255.f,
                                                 (*colour & 0xffu) / 255.f, -2.f}, 1.f};
                 fragment.diffuseAlpha = (*colour >> 24) / 255.f;
-                if (city.failureRectangle.descriptor)
+                if (city.failureRectangle.descriptor) {
                     drawOverlay(city.failureRectangle.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE,
                                 fragment);
-                city.drawnFailureRectangle = *colour;
+                    // OG-460: the SColor the draw carried, read back from its fragment constants (city.frag's -2
+                    // tint: red, green, blue, and diffuseAlpha), so a wrong alpha or colour in the draw shows.
+                    city.drawnFailureRectangle = cityFragmentColour(fragment);
+                }
             }
             // AnimObject advances by half a sprite tick per retail game update; GSFailure::update (0x2e212c) updates
             // it from the state's first update on, the frames that lower +8 from 1000.
@@ -8134,11 +8179,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
             if (city.failureAnimationFinished(failureTime)) {
                 // OG-458: text 4 by the cause (RetailGSFailure::captionText: 0x305a for a death, 0x305d busted, else
-                // 0x304d). Text 5, Mission::failureCause for 0x304d, is not drawn on the Play path (open).
+                // 0x304d).
                 const auto title = RetailGSFailure::captionText(cause);
                 const auto& texture = city.failureTitles[CityRender::failureTitleIndex(title)];
                 if (texture.descriptor) overlay(texture.descriptor, screen, city.failureTitleVertex, 6);
                 city.drawnFailureTitle = title;
+                // OG-460: text 5 (RetailGSFailure::reasonText) is MenuManager slot 5, set by syncCityMenuTexts and
+                // drawn with the Texts layer (CityRender::drawnFailureReason).
                 // Text 6: the 0x5001 prompt while +8 < 0 and +8 bit 9 is set.
                 if (RetailGSFailure::promptShown(timer)) {
                     if (city.failurePrompt.descriptor)
@@ -9679,7 +9726,8 @@ RetailWorldHudControlBinding& ApplicationWorld::HudControls::bound(const char* c
 void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, const Image& image, bool smokeTest,
                    const SplashFrames* splash = nullptr, Win32TouchInput* touch = nullptr,
                    ResourceFileSystem* assets = nullptr, RetailLanguage language = RetailLanguage::english,
-                   bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false)
+                   bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
+                   bool lostRaceTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -10230,6 +10278,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // level of the ctor's playPriorityAudio stays open (its soundEndCallback never runs on Android).
                     if (cityRender->failureStateEntered) {
                         cityRender->failureStateEntered = false;
+                        // OG-460: GSFailure::update's popState (0x2e2206) changes the top state in this _Update.
+                        cityRender->stateMachineTopChanged = true;
                         cityMissionAudio(*cityRender, [](RetailAudio& audio) { audio.endCutscene(); });
                     }
                     // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
@@ -12447,7 +12497,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (!postFight && playback.script33Race && !playback.script33Race->finished && !playback.missionFailure) {
                 auto& race = *playback.script33Race;
                 const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
-                const auto* car = playback.vehicle && !playback.vehicle->exploded ? &*playback.vehicle : nullptr;
+                // OG-460: Race::evaluate reads PlayerTest::getVehicle 0x301231 (the vehicle word, Character +0xc0):
+                // the native PlayerTest's with the player car clips, else the car's occupancy.
+                const auto* car = playback.vehicle && !playback.vehicle->exploded && cityPlayerHoldsVehicleWord(*cityRender)
+                    ? &*playback.vehicle : nullptr;
                 // OG-435: the rival is a Vehicle of the player car's world that follows the race path
                 // (CityVehicleBody); held, it brakes alone and the path waits.
                 auto& rival = race.rival;
@@ -13315,6 +13368,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (openingSmokeTest) {
                 if (openingRetryTest && menu->canContinue())
                     throw std::runtime_error("The opening retry smoke test starts a New Game: use a fresh save directory.");
+                if (lostRaceTest && !menu->canContinue())
+                    throw std::runtime_error("The lost-race smoke test continues a script 33 checkpoint: none was found.");
                 if (menu->canContinue()) {
                     const auto checkpoint = readWindowsOpeningCheckpoint(
                         *assets, static_cast<int32_t>(loadCityScriptProgram(*assets).size()));
@@ -13346,6 +13401,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool postCooper = postBrawl || script == windowsPostCooperCheckpointScript;
                     const bool postLoco = postCooper || script == windowsPostLocoCheckpointScript;
                     const bool postLc = postLoco || script == windowsPostLcCheckpointScript;
+                    if (lostRaceTest && (!postScript32 || postScript33))
+                        throw std::runtime_error("The lost-race smoke test needs the script 33 checkpoint (matrix case 33).");
                     if (cityRender->playback.openingMissionsPaid[12] != postScript36 ||
                         cityRender->playback.openingMissionsPaid[11] != postScript33 ||
                         cityRender->playback.openingMissionsPaid[10] != postScript32 ||
@@ -15956,6 +16013,122 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(250);
                         if (activeRace.rival.position == rivalBefore || activeRace.finished)
                             throw std::runtime_error("Script 33's rival did not follow the race route.");
+                        if (lostRaceTest) {
+                            // OG-460 (--lost-race-smoke-test): script 33's race lost on the live race with real input.
+                            // The player leaves the Lincoln (the E key): Race::evaluate 0x338891 returns 0 with
+                            // +0x14 = 0 when the player has no vehicle (0x3388c4; CityRace::update's NULL car, rank
+                            // 0), so the loss does not depend on the rival's driving (OG-441). Then script 33's wait
+                            // race end (104, 0x339f64) runs ScriptManager::missionFail: Mission::fail 0x335d8d takes the
+                            // running Mission (state 4) to state 6, the next ScriptManager::update's s_failure 1 pushes
+                            // GSFailure (FAILED, text 0x304d, no rectangle: failureCause & 6 is 0), and the screen
+                            // touch (WM_LBUTTONDOWN / WM_LBUTTONUP) retries. Application::Update 0x2d50f1 skips _Draw
+                            // (0x2d51ce) in the frames whose _Update pushed or popped GSFailure.
+                            const auto tapScreen = [&] {
+                                RECT client{};
+                                if (!GetClientRect(window, &client))
+                                    throw std::runtime_error("Could not locate the screen centre for the lost-race smoke.");
+                                const auto position = MAKELPARAM(client.right / 2, client.bottom / 2);
+                                SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, position);
+                                SendMessageW(window, WM_LBUTTONUP, 0, position);
+                            };
+                            const auto failuresBefore = render.mission.failureCount();
+                            const auto attemptsBefore = playback.missionFailureCount;
+                            if (render.mission.getState() != 4 || playback.missionFailure || render.failureStateEntered ||
+                                render.mission.failureCause() != -1)
+                                throw std::runtime_error("Lost-race smoke: script 33's race did not run inside a running "
+                                                         "Mission (state 4) with no failure cause.");
+                            touch->message(window, WM_KEYDOWN, 'E', 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, 'E', 0);
+                            int frames = 1;
+                            for (; frames < 400 && !playback.missionFailure; ++frames) {
+                                if (activeRace.finished && render.mission.getState() == 4)
+                                    throw std::runtime_error("Lost-race smoke: the lost race left the Mission running.");
+                                // The race is lost only once the exit has cleared PlayerTest's vehicle word.
+                                if (activeRace.finished != !cityPlayerHoldsVehicleWord(render))
+                                    throw std::runtime_error("Lost-race smoke: the race did not end exactly when "
+                                                             "PlayerTest::getVehicle became NULL.");
+                                update(16);
+                            }
+                            if (!playback.missionFailure || !activeRace.finished || activeRace.rank != 0 || frames < 2 ||
+                                car.occupied || cityPlayerHoldsVehicleWord(render) || render.mission.getState() != 6 ||
+                                render.mission.failureCount() != failuresBefore + 1 ||
+                                playback.missionFailureCount != attemptsBefore + 1 || render.failureStateEntered ||
+                                render.playerDeathFailure)
+                                throw std::runtime_error("Lost-race smoke: leaving the Lincoln did not lose the race and "
+                                                         "fail the running Mission (state 4 -> 6) in one frame.");
+                            std::cout << "OG-460: the player left the Lincoln; script 33's race was lost when the exit "
+                                         "cleared the vehicle word, " << frames * 16
+                                      << " ms after the press, and Mission::fail took the Mission from state 4 to 6 (failures "
+                                      << render.mission.failureCount() << ").\n" << std::flush;
+                            // The next ScriptManager::update: s_failure 1, GSFailure::ctor (FAILED, +8 = 1000). The
+                            // entry frame presents nothing (Application::Update skips _Draw after the push).
+                            const auto presentedBeforeEntry = render.probe.presented;
+                            update(16);
+                            if (!render.failureStateEntered || render.missionManager.failure() != 1 ||
+                                render.failureCaptionAnimation != 5 || render.failureTimerMs != 1000 ||
+                                &render.failureCaption() != &render.failureCaptions[1])
+                                throw std::runtime_error("Lost-race smoke: the failed Mission did not enter GSFailure with "
+                                                         "s_failure 1 and the FAILED caption.");
+                            if (render.probe.presented != presentedBeforeEntry || !render.failureDrawSkipped)
+                                throw std::runtime_error("Lost-race smoke: GSFailure's entry frame presented an image "
+                                                         "(Application::Update skips _Draw after the push).");
+                            // GSFailure: a touch every 256 ms in 16 ms frames. Every frame draws no rectangle
+                            // (failureCause 1 & 6 == 0), text 4 is 0x304d once FAILED is over, and text 5 is
+                            // Mission::failureCause (-1: Mission::fail sets no cause; Mission::start cleared it).
+                            bool rectangle = false, title = false, reason = false, prompt = false;
+                            int touches = 0;
+                            uint32_t pressPresented = 0;
+                            for (; touches < 80 && playback.missionFailure; ++touches) {
+                                tapScreen();
+                                for (int frame = 0; frame < 16 && playback.missionFailure; ++frame) {
+                                    pressPresented = render.probe.presented;
+                                    update(16);
+                                    if (!playback.missionFailure) break;
+                                    rectangle |= render.drawnFailureRectangle.has_value();
+                                    if (render.drawnFailureTitle) {
+                                        if (*render.drawnFailureTitle != RetailGSFailure::missionCaption)
+                                            throw std::runtime_error("Lost-race smoke: the failure screen drew a death or "
+                                                                     "arrest title for s_failure 1.");
+                                        title = true;
+                                        if (render.drawnFailureReason != -1)
+                                            throw std::runtime_error("Lost-race smoke: the failure screen did not set "
+                                                                     "text 5 to Mission::failureCause (-1).");
+                                        reason = true;
+                                    } else if (render.drawnFailureReason) {
+                                        throw std::runtime_error("Lost-race smoke: text 5 was set before the FAILED "
+                                                                 "animation was over.");
+                                    }
+                                    prompt |= render.drawnFailurePrompt;
+                                }
+                            }
+                            if (playback.missionFailure || rectangle || !title || !reason || !prompt)
+                                throw std::runtime_error("Lost-race smoke: the failure screen did not draw FAILED's text "
+                                                         "0x304d and the prompt without a rectangle, or took no touch.");
+                            if (render.probe.presented != pressPresented || !render.failureDrawSkipped ||
+                                render.failureStateEntered)
+                                throw std::runtime_error("Lost-race smoke: the press frame presented an image "
+                                                         "(Application::Update skips _Draw after the pop).");
+                            std::cout << "OG-460: GSFailure of the lost race: FAILED, text 0x" << std::hex
+                                      << RetailGSFailure::missionCaption << std::dec
+                                      << ", no rectangle, text 5 -1; took touch " << touches << ".\n" << std::flush;
+                            // The retry: no second failure. The rebuilt playback has no race, so script 33's 104 no
+                            // longer calls ScriptManager::missionFail.
+                            const auto failuresAfter = render.mission.failureCount();
+                            for (int step = 0; step < 1500; ++step) {
+                                update(16);
+                                if (playback.missionFailure || render.failureStateEntered ||
+                                    render.mission.failureCount() != failuresAfter ||
+                                    playback.missionFailureCount != attemptsBefore + 1)
+                                    throw std::runtime_error("Lost-race smoke: a second failure followed the retry.");
+                            }
+                            if (playback.script33Race || failuresAfter != failuresBefore + 1)
+                                throw std::runtime_error("Lost-race smoke: the retry kept the lost race.");
+                            std::cout << "OG-460: no second failure in the 24 s after the retry (Mission state "
+                                      << render.mission.getState() << ", failures " << render.mission.failureCount()
+                                      << ").\n" << std::flush;
+                            return;
+                        }
                         auto loss = activeRace;
                         for (int step = 0; step < 1000 && !loss.finished; ++step)
                             loss.update(route, render.terrain, &car, 1000);
@@ -16725,7 +16898,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // sound 110, then beginCutscene and, for the dead driver, stop(0x77) and priority sound 0x12
                         // (two cutscene levels: the ctor's and playPriorityAudio's), with the END caption animation.
                         const int depthBefore = render.audio->cutsceneDepth();
-                        for (int frame = 0; frame < 10 && !render.failureStateEntered; ++frame) update(16);
+                        uint32_t entryPresented = 0;
+                        for (int frame = 0; frame < 10 && !render.failureStateEntered; ++frame) {
+                            entryPresented = render.probe.presented;
+                            update(16);
+                        }
                         entrySounds = playingSounds();
                         entryDepth = render.audio->cutsceneDepth();
                         if (!render.failureStateEntered || entrySounds != std::vector<unsigned>{0x12} ||
@@ -16746,12 +16923,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-455: GSFailure::ctor's entry: cutscene depth " << depthBefore << " -> "
                                   << entryDepth << ", caption animation " << render.failureCaptionAnimation << ".\n"
                                   << std::flush;
-                        // OG-458: the entry frame draws GSFailure::draw2d with +8 = 1000: alpha 0, so no rectangle, and
-                        // the caption animation is not over, so no text. The cause is the death's s_failure 5.
+                        // OG-458: the entry frame has +8 = 1000 and the death's s_failure 5. OG-460: it presents nothing
+                        // new (Application::Update 0x2d50f1 skips _Draw after the push), so draw2d draws nothing.
                         if (render.failureTimerMs != 1000 || render.missionManager.failure() != 5 ||
                             render.drawnFailureRectangle || render.drawnFailureTitle || render.drawnFailurePrompt)
                             throw std::runtime_error("Opening retry smoke: GSFailure's entry frame drew its rectangle or "
                                                      "texts, or the death is not s_failure 5.");
+                        if (!render.failureDrawSkipped || render.probe.presented != entryPresented)
+                            throw std::runtime_error("Opening retry smoke: GSFailure's entry frame presented an image "
+                                                     "(Application::Update skips _Draw after the push).");
                     }
                     {
                         // GSFailure: the touches. GSFailure::update's +8 timer holds the press for the first second (OG-456:
@@ -16770,15 +16950,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         bool prompt = false;
                         const bool death = render.playerDeathFailure;
                         int touches = 0;
+                        uint32_t pressPresented = 0;
                         // A touch every 256 ms, in 16 ms frames (each frame's GSFailure::draw2d is recorded).
                         for (; touches < 80 && playback.missionFailure; ++touches) {
                             pressSounds = playingSounds();
                             tapScreen();
                             for (int frame = 0; frame < 16 && playback.missionFailure; ++frame) {
+                                pressPresented = render.probe.presented;
                                 update(16);
                                 if (!playback.missionFailure) break;
                                 rectangles.emplace_back(render.failureTimerMs, render.drawnFailureRectangle);
                                 if (render.drawnFailureTitle) deathTitle = render.drawnFailureTitle;
+                                // OG-460: a death has no reason line: text 5 is -1 with 0x305a, and unset before.
+                                if (render.drawnFailureReason != (render.drawnFailureTitle ? std::optional<int32_t>{-1}
+                                                                                           : std::nullopt))
+                                    throw std::runtime_error("Opening retry smoke: the death's failure screen set text 5 "
+                                                             "to a reason (GSFailure::draw2d sets -1 with 0x305a).");
                                 prompt |= render.drawnFailurePrompt;
                             }
                         }
@@ -16807,6 +16994,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         pressDepth = render.audio->cutsceneDepth();
                         if (playback.missionFailure || render.playerDeathFailure)
                             throw std::runtime_error("Opening retry smoke: the failure screen did not take the touch.");
+                        // OG-460: the press frame's popState (0x2e2206) changed the top state: no image is presented.
+                        if (!render.failureDrawSkipped || render.probe.presented != pressPresented)
+                            throw std::runtime_error("Opening retry smoke: the press frame presented an image "
+                                                     "(Application::Update skips _Draw after the pop).");
                         // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);
                         // the rebuilt playback keeps the list's CHudManager binding (OG-443).
                         if (playback.missionConditions.spyGaugeHud() != &*render.hud || playback.missionConditions.size() ||
@@ -17407,10 +17598,10 @@ void presentImage(HWND window, const Image& image, bool smokeTest)
 
 void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, const SplashFrames& splash,
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
-                    bool openingSmokeTest, bool retailSession, bool openingRetryTest)
+                    bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
-                  retailSession, openingRetryTest);
+                  retailSession, openingRetryTest, lostRaceTest);
 }
 
 bool retailSessionRequested()

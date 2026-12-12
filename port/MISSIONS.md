@@ -1951,7 +1951,7 @@ Mutations (Release build, `--opening-retry-smoke-test` or the unit tests; source
 
 Open:
 
-- Text 5 (Mission::failureCause, the reason line of a 0x304d failure) is not drawn on the Play path.
+- Text 5 (Mission::failureCause, the reason line of a 0x304d failure) is not drawn on the Play path. Done by OG-460.
 - exitCar(true)'s camera and GSFailure::update's camera call after Respawn (enterMode(0 / 2, ...), 0x2e21c4) are
   not run at the retry; the rewound opening's camera owns the view.
 - Respawn's other statements (EvPlayer(22, 11), +0x1a8, _SetTarget, the wanted level, the nearest metatype-125
@@ -1959,3 +1959,103 @@ Open:
 - The no-clips seat and exit of scripted paths (moveObject's seat, the van handshake, teleportTo) do not play or
   stop 101; only CityPlayback::drive's press seat and exit do.
 - The busted mapping still waits for a player arrest (OG-456).
+
+## OG-460: failure-screen tests and polish on the default Play path
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in
+`port/build/reviews/OG-460/disasm/`):
+
+- **Application::Update 0x2d50f1.** It loads the top state (`[[this+0x40]+0x10] - 4`, 0x2d514c..0x2d5158) into r8
+  before `_Update` (0x2d515c) and compares it with the top after (0x2d5160..0x2d5168). Only when they are equal does it
+  call `_Draw` 0x2d4fe1 (0x2d51ce), which runs the states' draw2d, ScriptManager::draw (Mission::draw), MenuManager::draw
+  and the frame's end. StateMachine::_pushState 0x2d65dd stores the new top at once (0x2d65fc..0x2d6602), and so does
+  popState 0x2d63f9 (0x2d642e). So the frame whose update pushes GSFailure (ScriptManager::update's s_failure block,
+  pushState<GSFailure> 0x33e775) and the frame whose update pops it (GSFailure::update's press, popState at 0x2e2206,
+  reached by every press path) present nothing new.
+- **GSFailure::draw2d 0x2e1e15 text 5.** Once AnimObject::IsAnimOver (0x2e1ea2), MenuManager::setText(5, id) (0x2e1ed8):
+  Mission::failureCause 0x335c9d (0x2e1f2e) when text 4 is 0x304d, else -1. GSFailure::dtor 0x2e1f65 sets texts 4, 5 and 6
+  to -1 (0x2e1f74 / 0x2e1f84 / 0x2e1f94). Mission::failureCause is +232: Mission::start clears it to -1, Mission::update's
+  failing condition stores the condition's cause before Mission::fail (state 4), and Mission::fail itself stores none.
+- **Race::evaluate 0x338891.** A NULL PlayerTest::getVehicle (vt+0x1c, 0x301231: Character +0xc0 outside cinematics)
+  loses (0x3388b8..0x3388c6 -> 0x3388ce: +0x14 = 0, +0x18 = 3, return 0). The vehicle word is cleared by the exit's
+  finishedStopDriving, at the end of the exit animation, not at the exit press.
+- **PlayerTest::Respawn 0x3049e5** (statements before the OG-458 vehicle branch): EventManager::raise(EvPlayer: id 0x16,
+  state 0xb) (0x304a1c); flags240 (+0xf0) = 0 (0x304a2e); byte +0x1a8 (424, the arrest flag) = 0 (0x304a36);
+  _SetTarget(NULL, false) (0x304a3c); WantedLevelManager +8 = 0 and _processWantedLevel 0x342e05 (0x304a48 / 0x304a4a);
+  +0xe0 (health) = vt+0x4c (0x304a5c). After the vehicle branch: the nearest object of metatype 125 (0x304af2) is the
+  teleportTo 0x304895 target (0x304b7a), then vt+0x20, Weapon::show, switchWeapon(true), CControlManager::unlock,
+  clearPhotoTargets, Factions::init (0x304ba0) and the animation reset.
+
+Port:
+
+- **The lost race in live frames** (`--lost-race-smoke-test`, matrix case `33+lost` / cp33_lost). With a script 33
+  checkpoint the opening smoke's Continue runs script 33's steps as matrix case 33 does up to the live race (the
+  output of case 33 itself is unchanged). Then the player leaves the Lincoln with the E key (real input, no staged
+  state). The loss does not depend on the rival's driving (OG-441): Race::evaluate loses on the NULL vehicle word. The
+  step checks: the race ends exactly in the frame the exit clears PlayerTest's vehicle word (2368 ms after the press);
+  in that frame Mission::fail takes the running Mission from state 4 to 6 (failures + 1, the attempt count + 1);
+  the next frame enters GSFailure with s_failure 1, FAILED (animation 5), +8 = 1000 and presents no image; every
+  GSFailure frame draws no rectangle, text 4 is 0x304d once FAILED is over, text 5 is -1 (Mission::failureCause after
+  Mission::start) and the prompt blinks; a touch every 256 ms is accepted at the 5th; the press frame presents no
+  image; and in the 24 s (1500 frames) after the retry no second failure follows (the rebuilt playback has no race).
+- **The race's vehicle word.** CityRace::update took a car whose `occupied` was false as lost. CityPlayback::drive clears
+  `occupied` at the exit press, so an exit lost the race at the press, 2.3 s before the original. The race block now
+  passes the car only while the player holds the vehicle word (`cityPlayerHoldsVehicleWord`: the native PlayerTest's
+  with the player car clips, else the occupancy), and CityRace::update loses on a NULL car only.
+- **A car removed during an exit.** The lost-race retry rebuilds the playback (no car) while the native PlayerTest was
+  still exiting (+372 6). The door feed's car-removed reset ran after the frame's PlayerTest::Update, whose
+  updateCarInteraction case 6 called Vehicle::immobilize on the removed car and stopped the game ("unbound host:
+  Vehicle::immobilize 0x0030a231 (aLincoln_00 is not the production car)"). The reset now also runs before
+  PlayerTest::Update when a car interaction is in progress (+372 != 0). The reset itself is unchanged, and it still
+  runs after the update for a seated player, so finishedStopDriving after a cinematic Disable still runs.
+  `testDoorFeedCarRemovedDuringExit` (tests/retail_player.cpp) checks that nothing acts on the removed car. With the
+  race's vehicle-word fix (above) the lost-race step itself no longer retries during the exit, so it no longer reaches
+  this path; the unit test is what fails without the change (mutations m5 / m5b).
+- **The drawn rectangle.** `CityRender::drawnFailureRectangle` is now read back from the fragment constants the draw
+  pushed (`cityFragmentColour`: city.frag's -2 tint red, green and blue and diffuseAlpha, each rounded to a byte), and
+  only when the draw is issued. A rectangle drawn opaque now fails the retry smoke (OG-458 review m8).
+- **The entry and press frames.** `CityRender::stateMachineTopChanged` is set by CityMissionHost::enterFailure (the
+  push) and by the press branch that leaves GSFailure (the pop). presentCity then returns before Mission::draw and the
+  frame's command buffer (`failureDrawSkipped`): no image is acquired or presented, so the swapchain keeps the last
+  one. The steps before that point are GS3DStuff::update's (CameraManager::update, the spawns, checkForDespawn) and
+  still run. The retry smoke and the lost-race step check that `CityRender::probe.presented` does not change in either
+  frame.
+- **Text 5.** `RetailGSFailure::reasonText(failureCause, missionFailureCause)` is draw2d's text 5 selection
+  (tests/retail_gs_failure.cpp `failureDrawSelection` requires it to equal draw2d's setText(5) for causes 0..7 and 14
+  timers). syncCityMenuTexts sets MenuManager slot 5 to it while GSFailure is entered and its caption animation is over,
+  and to -1 afterwards (the dtor's setText(5, -1)). The text is drawn by the existing Texts layer (the original's
+  newmenu.swf field). The slot is not touched before the first GSFailure, so no other output changes.
+  `CityRender::drawnFailureReason` records the id. tests/city_collision_script.cpp `verifyFailureReason` checks
+  Mission::failureCause: a failing condition's cause, -1 after the retry's Mission::start, and none from a lost race.
+  The retry smoke checks that a death's text 5 is -1.
+Mutations (Release; sources restored and byte-compared; `port/build/reviews/OG-460/scripts/mutate.py`):
+
+| Mutation | Check that failed |
+| --- | --- |
+| the rectangle drawn opaque (`diffuseAlpha = 1`) | retry smoke: first update did not draw the blue rectangle at alpha 3 |
+| no draw skip after a push or pop | retry smoke: GSFailure's entry frame presented an image |
+| the press does not mark the pop | retry smoke: the press frame presented an image |
+| `reasonText` ignores the caption | retail_gs_failure: reasonText differs from draw2d's text 5 |
+| the door feed's early car-removed reset dropped | retail_player: the frame after the car's removal acted on it (the lost-race smoke passes: see above) |
+| CityRace loses on `!occupied` again | lost-race smoke: the race did not end with the vehicle word / state 4 -> 6 |
+| text 5 set before the caption animation is over | lost-race smoke: text 5 was set before the FAILED animation was over |
+| a lost race stores a failure cause | city_collision: A lost race stored a failure cause |
+
+Open:
+
+- Other top-state changes (GSBlockingTutorial, the shop menus, GSFailure's paths outside the Play path) do not skip
+  the frame's draw yet; only the GSFailure push and pop do.
+- Respawn's EvPlayer(22, 11) and wanted-level reset (WantedLevelManager +8 = 0, _processWantedLevel): not observable on
+  the Play path. The retry runs the rewound MissionStart in the press frame (beginMissionTitle), and Mission::start
+  0x3363d1 calls WantedLevelManager::resetWantedLevel (0x33651c), so a wanted level staged on the failure screen is 0
+  after the press with or without them (tried and reverted: the mutation survived). In the original the MissionStart
+  follows later, so the window between the press and MissionStart is the only difference.
+- Respawn's other statements: +0x1a8 (the arrest flag; production has no arrest, so it is always clear), _SetTarget
+  (the rebuilt playback has no lock target), +0xe0 (the rebuild's full health), the metatype-125 teleport and the
+  weapon steps (the rewound opening places and arms the player), and exitCar(true)'s and GSFailure::update's camera
+  (the rewound opening's camera owns the view). None has an observable Play-path effect apart from the rebuild's own
+  values.
+- The no-clips seat and exit of scripted paths (moveObject's seat, the van handshake, teleportTo) still do not play or
+  stop 101.
+- After the lost-race retry the playback is rebuilt from the opening handoff (the port's rewind stand-in), so script 33
+  does not replay its own MissionStart in this step. That is the existing retry rebuild, not changed here.

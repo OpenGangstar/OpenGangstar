@@ -1304,6 +1304,27 @@ void testDoorFeedTransitions()
     require(jump.player.carState == 0 && (jump.player.flags240 & RetailPlayer::inVehicleFlag), "one-frame entry seats");
 }
 
+// OG-460: the native car removed during the exit (a mission failure's playback rebuild after a lost race left by the
+// exit press). The feed's car-removed reset runs before the frame's +372 dispatch, so updateCarInteraction case 6
+// (Vehicle::immobilize, openDoorFromInside) never runs on the removed car; the player is on foot afterwards.
+void testDoorFeedCarRemovedDuringExit()
+{
+    auto w = std::make_unique<DoorWorld>();
+    for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
+        w->frame(phase);
+    w->frame(Phase::exiting);
+    require(w->player.carState == RetailPlayerCarState::exitDoor && w->player.vehicle,
+            "car-removed fixture did not start the exit (+372 6)");
+    w->host.log.clear();
+    w->feed.frame(w->player, w->host, {Phase::onFoot, RetailPlayerObjectWord{}, RetailPlayerDoor::left, false});
+    for (const auto& call : w->host.log)
+        require(call.find("(car") == std::string::npos, "the frame after the car's removal acted on it: " + call);
+    require(w->feed.phase() == Phase::onFoot && w->player.carState == 0 && !w->player.vehicle &&
+                w->player.door == RetailPlayerDoor::none && !(w->player.flags240 & RetailPlayer::inVehicleFlag) &&
+                w->player.vehicleVisibleInCinematic,
+            "the car's removal during the exit did not leave the player on foot");
+}
+
 void testDoorFeedTeleport()
 {
     // OG-179: a MoveTo(Player) teleport while seated leaves the car through teleportTo, not through
@@ -1496,6 +1517,7 @@ int main()
         testTeleportCases();
         testDoorFeedTransitions();
         testDoorFeedTeleport();
+        testDoorFeedCarRemovedDuringExit();
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();
     } catch (const std::exception& error) {
