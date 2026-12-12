@@ -237,6 +237,64 @@ The following are not forwarded:
 `releaseAll` (WM_KILLFOCUS) returns the releases of the forwarded keys and lifts
 every key and gamepad finger at the next `frame`.
 
+### Steering sign (OG-421)
+
+The table above is the `--retail-session` path. The default Play path (switch
+off, CityRender) does not use the HUD controls to drive. vulkan.cpp passes
+`Win32TouchInput::movement(true)` to `CityPlayback::drive`. That vector is
+(D/Right − A/Left, or the gamepad left stick X; W/Up − S/Down, or RT − LT), so a
+positive x means screen right.
+
+Screen right is `cross(forward, +Z)`. `cityCameraMatrix` uses it, as does the
+original `CMatrix4::buildCameraLookAtMatrix` 0x2563f5 (x = normalize(z × up)).
+The original turns towards screen right for a right control:
+
+1. A finger right of its first point raises `EvWheelTurn` or
+   `EvLeftRightStickMove` with +8 positive = 1. `Wheel::processTouch` 0x32cfcd
+   stores 1 when `x − firstX > 0`, and AnalogStick sets `positiveX = dx > 0`.
+2. `Vehicle::turn` 0x307d61 stores the positive flag at +336 and the amount at
+   +340, and sets +344 |= 4.
+3. `Vehicle::UpdatePhysic` 0x30d6c9 picks the sign +1.0 (0x30e3a4) when +336 is
+   set, otherwise −1.0 (0x30f468). It then calls `b2Body::SetXForm(pivot,
+   atan2(R.col1.y, R.col1.x) − turn)` (0x30e0bc..0x30e10a). So a right control
+   turns the body clockwise, seen from +Z.
+
+`RetailVehicle::turn` and its UpdatePhysic port follow the same chain, so the
+`--retail-session` path already turned the right way. Its `turnLeft` member is
+the original's positive flag.
+
+`CityPlayback::drive` is native scaffolding from 8a11bb3. Its heading is
+`(sin yaw, −cos yaw)`. It added `input[0]` to the yaw and to
+`CityVehiclePose::steering`, which turned the car and its steered wheels
+counter-clockwise for D, so to screen left. That is the same handedness mistake
+OG-101 (ce3ca50) fixed for on-foot movement in `CityPlayback::walk`. Since
+OG-421, drive takes `clockwise = −input[0]` for both the yaw rate and the wheel
+steering. The keyboard and the gamepad share `movement()`, so both are fixed.
+The default path has no accelerometer or HUD steering input.
+
+`tests/city_vehicle_steering.cpp` holds D, Right, A, Left and the gamepad stick
+at ±32767 through a real `Win32TouchInput`. It drives the car with W or RT at
+five headings under the chase camera. It requires the last frame's motion
+projected on the rendered right row to have the control's sign, and the steered
+wheels to lean the same way. It repeats D, A and the stick with S or LT held,
+reversing, and then requires the nose (the opposite of the motion) to turn to
+the control's side.
+
+Reversing (OG-421 review): the original turns the body by
+`limit · steer · sign · (1 − speed/max · factor) · scale` whatever the direction
+of travel. `CDrivingControlHandler::onEvent` passes the event's positive flag and
+amount straight to `Vehicle::turn` (0x32db4a..0x32db50). UpdatePhysic takes the
+sign only from +336. +976 is stored from `sqrt` in `Vehicle::Update`
+(0x313f9e..0x31403c), so it is never negative. A right control therefore turns
+the nose clockwise in reverse too, unlike a real car. The scaffold scaled the
+yaw rate by `clamp(speed / 320, −1, 1)`, which turned the nose the other way in
+reverse. It now uses `clamp(|speed| / 320, 0, 1)`.
+
+Still open: the original also turns at rest (the factor is 1 at speed 0) and
+applies the 1.618 power curve to an analog amount. The scaffold needs speed to
+turn, and its steering is linear. The rest of its drive model also differs from
+UpdatePhysic.
+
 ## Integration contract
 
 Owners: the player integration (vulkan.cpp, city_view, PlayerTest) and the

@@ -10243,6 +10243,18 @@
       "status": "TODO",
       "description": "cp36 stops at \"unbound host: Vehicle::explode 0x003130a1 (aPickup_00)\" (pre-existing, confirmed on 7fdd9b4). Port Vehicle::explode for the script 36 pickup and add cp36 to the matrix.",
       "notes": "From the OG-415 review."
+    },
+    {
+      "id": "OG-421",
+      "status": "DONE",
+      "description": "User report: left and right steering inverted while driving on the default Play path.",
+      "notes": "Done: CityPlayback::drive turned counter-clockwise for a right control (same handedness slip OG-101 fixed in walk); now clockwise = -input[0] for yaw and wheels, and the turn factor uses |speed| so reversing steers the same way (Vehicle::UpdatePhysic 0x30d6c9 sign from +336 only, +976 from sqrt). tests/city_vehicle_steering.cpp. Turning at rest and the 1.618 analog curve remain (OG-425). Reviewed, BATCH105 with the full matrix."
+    },
+    {
+      "id": "OG-425",
+      "status": "TODO",
+      "description": "Default-path driving model vs Vehicle::UpdatePhysic 0x30d6c9: the original turns at rest and applies powf(amount, 1.618034) (0x30f246) to analog steering; the CityPlayback scaffold needs speed to turn and steers linearly, and the rest of its drive model differs. Port the original vehicle physics for the player car.",
+      "notes": "From the OG-421 review."
     }
   ],
   "orchestrator_resources": [

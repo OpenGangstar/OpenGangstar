@@ -2111,14 +2111,14 @@ Files: `port/world_host_npc_combat_binding.h`, `port/world_host_npc_combat_bindi
 | `RetailCharacterVehicleTransition::doorAbsolute` (retail_character_vehicle.h:116) | partial | frame | door dummy +316 / +320 vt+0x38 getAbsoluteTransformation | 0x2f3850 at world_host_npc_combat_binding.cpp:688 | recorded 1 |  |
 | `RetailNpcCombatHost::attackableTarget` (retail_npc.h:404) | routed | frame | `GameObjectManager::getAttackableTarget` 0x3160d9; `GameObjectManager::getAttackableTarget0x3160d9` | RetailWorldNpcCombat | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207: getAttackableTarget 0x3160d9 ported; isVisibleOnScreen 0x31696d routed by OG-363: getSkinMesh owners and the session view frustum) |
 | `RetailNpcCombatHost::handRemoveAll` (retail_npc.h:405) | partial | frame | `ISceneNode::removeAll` 0x273b4d | 0x273b4d at world_host_npc_combat_binding.cpp:209 | real 1; recorded 2; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
-| `RetailNpcCombatHost::handAddChild` (retail_npc.h:406) | partial | frame | `ISceneNode::addChild` 0x273479 | 0x273479 at city_view.cpp:3277 | real 1; recorded 2; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
+| `RetailNpcCombatHost::handAddChild` (retail_npc.h:406) | partial | frame | `ISceneNode::addChild` 0x273479 | 0x273479 at city_view.cpp:3289 | real 1; recorded 2; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::unarmedRange` (retail_npc.h:408) | partial | frame | `WeaponManager::getWeaponInList` 0x3314d5; `WeaponManager::getWeaponInList0x3314d5` | 0x2ffab6 at world_host_npc_combat_binding.cpp:259 | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::objectHealth` (retail_npc.h:409) | routed | frame | vt+0x50 getHealth | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::objectVehicle` (retail_npc.h:410) | routed | frame | `Character::getVehicle` 0x2f1459 | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::objectMovementFlags` (retail_npc.h:411) | routed | frame | Character+236 | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
-| `RetailNpcCombatHost::vehicleDriver` (retail_npc.h:412) | partial | frame | `Vehicle::getDriver` | no address at city_view.cpp:3291 | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
+| `RetailNpcCombatHost::vehicleDriver` (retail_npc.h:412) | partial | frame | `Vehicle::getDriver` | no address at city_view.cpp:3303 | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::raiseNpcDeath` (retail_npc.h:413) | routed | frame | EvNPCDeath (17) | RetailWorldNpcCombat | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207); owner: EventManager |
-| `RetailNpcCombatHost::dropItem` (retail_npc.h:414) | partial | frame | `Item::drop` 0x2fc851; `Item::drop0x2fc851` | 0x2fc851 at city_view.cpp:3293 | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207 review: Item::drop 0x2fc851 ported; RetailItem::storeAmount +104) |
+| `RetailNpcCombatHost::dropItem` (retail_npc.h:414) | partial | frame | `Item::drop` 0x2fc851; `Item::drop0x2fc851` | 0x2fc851 at city_view.cpp:3305 | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207 review: Item::drop 0x2fc851 ported; RetailItem::storeAmount +104) |
 | `RetailNpcCombatHost::playerUnknown417` (retail_npc.h:416) | routed | frame | `NPC::_arrest` 0x2fd6c1; `NPC::_arrest0x2fd6c1` | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207); callee: `NPC::_arrest` 0x2fd6c1; `NPC::_arrest0x2fd6c1`; `PlayerTest::GetPlayer` 0x300dc9 |
 | `RetailNpcCombatHost::setPlayerUnknown424` (retail_npc.h:417) | routed | frame | (no comment) | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::playerClearTarget` (retail_npc.h:418) | routed | frame | `PlayerTest::_SetTarget` 0x301261; `PlayerTest::_SetTarget0x301261` | RetailWorldNpcCombat | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
@@ -5460,9 +5460,9 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailAnimationPoseEvaluator::evaluate` | partial | RetailActorPose:mixed | no address at retail_actor_pose.cpp:55 |
 | `RetailMediaBackend::pump` | partial | WaveOutMediaBackend:mixed | no address at retail_audio.cpp:952 |
 | `RetailCharacterCombat::combatTarget` | partial | MeleeNpc:real; RetailNpcCombatBinding:mixed; Self:mixed | no address at retail_npc.cpp:1328 |
-| `RetailCharacterCombat::combatShadowSetVisible` | partial | MeleeNpc:throw; RetailNpcCombatBinding:mixed; Self:mixed | no address at city_view.cpp:3128 |
+| `RetailCharacterCombat::combatShadowSetVisible` | partial | MeleeNpc:throw; RetailNpcCombatBinding:mixed; Self:mixed | no address at city_view.cpp:3140 |
 | `RetailCharacterCombat::combatPositionInVehicle` | partial | MeleeNpc:throw; RetailNpcCombatBinding:real; Self:real | 0x2f4a79 at world_host_npc_combat_binding.cpp:505 |
-| `RetailCharacterPunchedVictim::driverBehavior` | partial | Victim:mixed | no address at city_view.cpp:3348 |
+| `RetailCharacterPunchedVictim::driverBehavior` | partial | Victim:mixed | no address at city_view.cpp:3360 |
 | `RetailControlHandler::deactivate` | partial | RetailDrivingControlHandler:mixed; RetailOnFootControlHandler:mixed; RetailSniperControlHandler:mixed | no address at retail_controls.cpp:557 |
 | `RetailGameObjectListEntity::metatype` | partial | CityReleasedCarObject:throw; RetailLevelObject:mixed | 0x315a41 at retail_level_object.cpp:277 |
 | `RetailGameObjectLifetime::preflightDestroy` | partial | RetailGameObjectManager:mixed | no address at retail_game_object_manager.cpp:315 |

@@ -502,6 +502,14 @@ if(BUILD_TESTING)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
     add_test(NAME city_collision COMMAND city_collision_test)
 
+    # OG-421: keyboard and gamepad steering through Win32TouchInput and CityPlayback::drive.
+    add_executable(city_vehicle_steering_test tests/city_vehicle_steering.cpp city_view.cpp win32_touch.cpp
+        "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
+    target_compile_definitions(city_vehicle_steering_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_include_directories(city_vehicle_steering_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
+    target_link_libraries(city_vehicle_steering_test PRIVATE opengangstar_assets opengangstar_physics user32 xinput9_1_0)
+    add_test(NAME city_vehicle_steering COMMAND city_vehicle_steering_test)
+
     add_executable(texture_ppm_test tests/texture_ppm.cpp)
     target_link_libraries(texture_ppm_test PRIVATE opengangstar_assets)
     if(MSVC)

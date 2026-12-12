@@ -2263,7 +2263,14 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
     }
     car.updateLights(input[1] < 0, deltaMs);
     const auto seconds = static_cast<float>(std::clamp(deltaMs, 0., 50.) * 0.001);
-    car.steering = input[0] * 25.f;
+    // OG-421: input[0] > 0 is screen right (D, Right, the stick deflected right), and screen right is
+    // cross(forward, +Z) (cityCameraMatrix, CMatrix4::buildCameraLookAtMatrix 0x2563f5). The original turns
+    // the body clockwise seen from +Z for it: Vehicle::turn 0x307d61 stores the event's positive at +336
+    // and Vehicle::UpdatePhysic 0x30d6c9 calls SetXForm(pivot, angle - turn) with the turn's sign +1.0 for
+    // it (0x30e006..0x30e10a). The heading below is (sin yaw, -cos yaw), so clockwise is a falling yaw,
+    // and a steering wheel turns counter-clockwise for a positive steering: both take the negated input.
+    const float clockwise = -input[0];
+    car.steering = clockwise * 25.f;
     const auto coast = std::exp(-3.2f * seconds);
     if (input[1] == 0) {
         car.speed *= coast;
@@ -2289,7 +2296,12 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
         else
             car.speed = std::clamp(nextSpeed, -350.f, std::max(car.speed, 1050.f));
     }
-    const auto yaw = car.yaw + input[0] * std::clamp(car.speed / 320, -1.f, 1.f) * 72 * seconds;
+    // OG-421 review: the turn does not depend on the direction of travel. CDrivingControlHandler::onEvent passes
+    // the event's positive and amount straight to Vehicle::turn (0x32db4a..0x32db50), UpdatePhysic takes the turn's
+    // sign only from +336, and its speed factor reads +976, which Vehicle::Update stores from sqrt (0x313f9e..
+    // 0x31403c), so it is never negative. Reversing therefore turns the body the same way as driving forward.
+    // Deviation (open): the original also turns at rest; this scaffold still needs speed to turn.
+    const auto yaw = car.yaw + clockwise * std::clamp(std::abs(car.speed) / 320, 0.f, 1.f) * 72 * seconds;
     const float angle = yaw * radians;
     const auto distance = car.speed * seconds;
     auto next = add(car.position, {std::sin(angle) * distance, -std::cos(angle) * distance, 0});
