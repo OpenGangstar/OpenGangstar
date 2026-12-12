@@ -1285,6 +1285,15 @@ constexpr std::uint32_t white = 0xffffffffu;
 constexpr std::uint32_t burned = 0xff231919u; // SColor(255, 35, 25, 25)
 } // namespace
 
+// OG-425: gear_profiles::profiles read for the CityRender vehicle tests (the same captured rodata words).
+std::uint32_t retailVehicleGearCount(std::int32_t profile) { return gearProfileAt(profile).gearCount; }
+float retailVehicleGearAcceleration(std::int32_t profile, std::uint32_t index) {
+    return gearFloat(gearProfileAt(profile).accelerationFactors, index);
+}
+std::uint32_t retailVehicleGearShiftKmh(std::int32_t profile, std::uint32_t index) {
+    return gearWord(gearProfileAt(profile).shiftSpeeds, index);
+}
+
 RetailVehicleState RetailVehicle::state() const {
     RetailVehicleState s = vehicleState;
     s.driveForce = driveForce;

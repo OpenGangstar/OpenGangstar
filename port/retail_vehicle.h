@@ -476,6 +476,12 @@ class RetailVehicleExplosionStage {
     bool attached = false;    // sceneNode->addAnimator(+952) by explode
 };
 
+// OG-425: gameloft::vehicle::gear_profiles::profiles (Vehicle.cpp static initializer 0x30b59d) as Vehicle::Update
+// and _shiftGears read them: a profile's gear count, accelerationFactors[index] and shiftSpeeds[index] (km/h).
+std::uint32_t retailVehicleGearCount(std::int32_t profile);
+float retailVehicleGearAcceleration(std::int32_t profile, std::uint32_t index);
+std::uint32_t retailVehicleGearShiftKmh(std::int32_t profile, std::uint32_t index);
+
 // Original Box2D user data: Box2DUserInfo{owner, skin node, heights, flags} is
 // the existing RetailPhysicsBodyData, so the shared ContactFilter reads it.
 // The live owner/node reads are this vehicle's GetPosition and skin bounds.

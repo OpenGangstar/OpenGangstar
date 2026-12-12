@@ -1,6 +1,7 @@
 #include "city_assets.h"
 #include "city_particles.h"
 #include "city_view.h"
+#include "city_vehicle_fixture.h"
 #include "filesystem.h"
 #include "retail_animation.h"
 #include "retail_events.h"
@@ -1673,6 +1674,37 @@ void verifyWaitStolen()
             "Skipping WaitStolen activated a vehicle marker or did not move the player.");
 }
 
+// OG-425 review: CityVehiclePose::updateLights (the brake / reverse light pairs Vehicle::UpdatePhysic selects) stays
+// the default path's light owner; its checks move here from the removed scaffold drive test (driveAndReverse).
+void verifyVehicleLights()
+{
+    CityVehiclePose vehicle{{0, 0, 0}, 0};
+    vehicle.speed = 100;
+    vehicle.updateLights(true);
+    require(vehicle.lightEffects == std::array{true, false}, "Forward braking did not select the first pair of lights.");
+    require(vehicle.lightTimeMs == 0, "Selecting a light pair did not restart its timeline.");
+    vehicle.speed = 0;
+    vehicle.updateLights(true, 20);
+    require(vehicle.lightEffects == std::array{true, false},
+            "Holding the brake at rest did not retain the selected light pair.");
+    require(vehicle.lightTimeMs == 20, "A retained light pair did not advance its timeline.");
+    vehicle.updateLights(false, 20);
+    require(vehicle.lightEffects == std::array{false, false}, "Releasing the brake did not hide both pairs of lights.");
+    require(vehicle.lightTimeMs == 0, "Brake release did not reset the light timeline.");
+    vehicle.speed = -100;
+    vehicle.updateLights(true);
+    require(vehicle.lightEffects == std::array{false, true},
+            "Reversing with the brake held did not select the second pair of lights.");
+    vehicle.rearDeformation = 1.f;
+    vehicle.speed = 100;
+    vehicle.updateLights(true);
+    require(vehicle.lightEffects == std::array{false, true}, "The rear deformation gate did not retain the previous pair.");
+    vehicle.updateLights(false);
+    vehicle.updateLights(true);
+    require(vehicle.lightEffects == std::array{false, false},
+            "A deformed rear activated a light pair after brake release.");
+}
+
 void walkAndSlide()
 {
     CityOpening world;
@@ -1700,116 +1732,6 @@ void walkAndSlide()
         for (auto& vertex : wall) vertex[2] -= 250;
     for (int i = 0; i < 40; ++i) playback.walk(world, terrain, {-1, 0}, 20, {0, -1, 0});
     require(playback.player->position[0] > 0, "Obstacle below the deck blocked movement.");
-}
-
-void driveAndReverse(CityTerrain::VehicleFootprint footprint = {}, float damageScale = 0.3f)
-{
-    CityOpening world;
-    world.checkpoint.emplace();
-    world.vehicleActor = 0;
-    CityActor car{};
-    car.position = {0, 500, 0};
-    car.vehicleHealth = 500;
-    car.collisionDamageScale = damageScale;
-    car.gearProfile = 1;
-    world.actors.push_back(car);
-    auto terrain = flatTerrain();
-    terrain.vehicleFootprint = footprint;
-    terrain.walls = {
-        {{{-2000, 0, 0}, {2000, 0, 0}, {2000, 0, 200}}},
-        {{{-2000, 0, 0}, {2000, 0, 200}, {-2000, 0, 200}}}
-    };
-
-    CityPlayback playback;
-    playback.player = CityPlayerPose{{0, 600, 0}, 0};
-    playback.timeAfterCheckpointMs = 0;
-    playback.drive(world, terrain, {}, 20, true);
-    playback.drive(world, terrain, {0, 1}, 20, false);
-    playback.drive(world, terrain, {0, -1}, 20, false);
-    require(playback.vehicle->lightEffects == std::array{true, false},
-            "Forward braking did not select the first pair of lights.");
-    require(playback.vehicle->lightTimeMs == 0, "Selecting a light pair did not restart its timeline.");
-    playback.drive(world, terrain, {0, -1}, 20, false);
-    require(playback.vehicle->lightEffects == std::array{true, false},
-            "Holding the brake at rest did not retain the selected light pair.");
-    require(playback.vehicle->lightTimeMs == 20, "A retained light pair did not advance its timeline.");
-    for (int i = 0; i < 100; ++i) playback.drive(world, terrain, {0, 1}, 20, false);
-    require(playback.vehicle->lightEffects == std::array{false, false},
-            "Releasing the brake did not hide both pairs of lights.");
-    require(playback.vehicle->lightTimeMs == 0, "Brake release did not reset the light timeline.");
-    const auto atWall = playback.vehicle->position;
-    const auto bumper = footprint.longitudinalCenters.back() + footprint.radius;
-    require(atWall[1] >= bumper && atWall[1] < bumper + 16,
-            "Car bumper crossed or stopped too far from a wall.");
-    require(playback.vehicle->speed == 0, "Collision did not stop the car.");
-    require(playback.vehicle->health < 500, "Hard wall impact did not reduce vehicle health.");
-    require(playback.vehicle->peakCollisionDamage == 500 - playback.vehicle->health,
-            "The first wall hit did not record its applied health loss.");
-    auto unoccupied = *playback.vehicle;
-    unoccupied.occupied = false;
-    unoccupied.peakCollisionDamage = 0;
-    unoccupied.applyWallImpact({10, 0, 0});
-    require(unoccupied.peakCollisionDamage == 0, "An unoccupied collision was recorded for the player.");
-    require(playback.vehicle->rearDeformation == 0, "A front wall impact deformed the rear.");
-    require(playback.vehicle->frontDeformation > 0, "A damaging front impact did not deform the front.");
-    const auto healthAtWall = playback.vehicle->health;
-    for (int i = 0; i < 10; ++i) playback.drive(world, terrain, {0, 1}, 20, false);
-    require(playback.vehicle->health == healthAtWall, "Low-speed wall contact caused repeated damage.");
-    const auto travelAtWall = playback.vehicle->wheelTravel;
-    playback.drive(world, terrain, {0, 0}, 20, false);
-    require(playback.vehicle->wheelTravel == travelAtWall, "Stopped vehicle accumulated wheel travel.");
-    for (int i = 0; i < 25; ++i) playback.drive(world, terrain, {0, -1}, 20, false);
-    require(playback.vehicle->lightEffects == std::array{false, true},
-            "Reversing with the brake held did not select the second pair of lights.");
-    require(playback.vehicle->position[1] > atWall[1] + 40, "Car could not reverse away from a wall.");
-    require(playback.vehicle->wheelTravel < travelAtWall, "Reversing did not roll the wheels backward.");
-    require(playback.vehicle->gear == -1, "Retail gearbox did not select reverse when driving backward.");
-
-    auto& vehicle = *playback.vehicle;
-    const float rearWall = vehicle.position[1] - footprint.longitudinalCenters.front() + footprint.radius + 250;
-    terrain.walls = {
-        {{{-2000, rearWall, 0}, {2000, rearWall, 0}, {2000, rearWall, 200}}},
-        {{{-2000, rearWall, 0}, {2000, rearWall, 200}, {-2000, rearWall, 200}}}
-    };
-    for (int i = 0; i < 100; ++i) playback.drive(world, terrain, {0, -1}, 20, false);
-    const float firstDeformation = 0.126f * damageScale;
-    require(vehicle.speed == 0 && std::abs(vehicle.rearDeformation - firstDeformation) < 0.0001f,
-            "The reverse wall impact did not use the retail velocity conversion.");
-    vehicle.speed = -800;
-    playback.drive(world, terrain, {}, 20, false);
-    const float expectedDeformation = firstDeformation + 0.288f * std::exp(-3.2f * 0.02f) * damageScale;
-    require(vehicle.speed == 0 && std::abs(vehicle.rearDeformation - expectedDeformation) < 0.0001f,
-            "A damaging rear wall impact did not accumulate the projected deformation.");
-
-    vehicle.applyWallImpact({0, 1000, 0});
-    require(vehicle.rearDeformation == 1.f, "Retail rear deformation did not saturate at one.");
-    vehicle.lightEffects = {false, true};
-    vehicle.speed = 100;
-    vehicle.updateLights(true);
-    require(vehicle.lightEffects == std::array{false, true},
-            "The rear deformation gate did not retain the previous pair.");
-    vehicle.updateLights(false);
-    vehicle.updateLights(true);
-    require(vehicle.lightEffects == std::array{false, false},
-            "A deformed rear activated a light pair after brake release.");
-
-    vehicle.speed = -100;
-    vehicle.shiftGears(1);
-    vehicle.speed = 0;
-    vehicle.shiftGears(1);
-    require(vehicle.gear == 1, "Retail gearbox did not return to first from reverse.");
-    vehicle.speed = 1249;
-    vehicle.shiftGears(1);
-    require(vehicle.gear == 1, "Lincoln shifted below its retail 45 km/h threshold.");
-    vehicle.speed = 1250;
-    vehicle.shiftGears(1);
-    require(vehicle.gear == 2, "Lincoln did not shift at its retail 45 km/h threshold.");
-    vehicle.speed = 3000;
-    vehicle.shiftGears(1);
-    require(vehicle.gear == 3, "Retail gearbox skipped a gear in one update.");
-    vehicle.speed = 1249;
-    vehicle.shiftGears(1);
-    require(vehicle.gear == 2, "Retail gearbox did not downshift one gear in one update.");
 }
 
 void poseRetailDoor(const std::filesystem::path& root)
@@ -2534,74 +2456,8 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(actor.drive && actor.drive->massKg == 1700 && actor.drive->forwardForce == 5000 &&
             actor.drive->reverseForce == 25000 && actor.drive->topSpeedKmh == 130,
             "Lincoln drivetrain settings did not decode.");
-    CityOpening driveWorld;
-    driveWorld.checkpoint.emplace();
-    driveWorld.vehicleActor = 0;
-    CityActor driveActor{};
-    driveActor.gearProfile = actor.gearProfile;
-    driveActor.drive = actor.drive;
-    driveActor.vehicleHealth = actor.vehicleHealth;
-    driveActor.vehicleMaxHealth = actor.vehicleMaxHealth;
-    driveWorld.actors.push_back(driveActor);
-    auto straight = flatTerrain();
-    for (auto& triangle : straight.ground)
-        for (auto& vertex : triangle) vertex[1] *= 50;
-
-    CityPlayback driver;
-    driver.player = CityPlayerPose{{0, 100, 0}, 0};
-    driver.timeAfterCheckpointMs = 0;
-    driver.drive(driveWorld, straight, {}, 20, true);
-    driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(driver.vehicle && std::abs(driver.vehicle->speed - 28'000.f / 1700) < 0.001f,
-            "Lincoln did not accelerate using its first gear power.");
-    for (int i = 0; i < 100; ++i) driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(driver.vehicle->gear == 2, "Lincoln did not shift into second gear under throttle.");
-    for (int i = 0; i < 600; ++i) driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    const float topSpeed = 130.f * (1000.f / 36.f);
-    require(std::abs(driver.vehicle->speed - topSpeed) < 0.001f && driver.vehicle->gear == 5,
-            "Lincoln did not reach authored top speed in its final gear.");
-    require(driver.highestVehicleSpeedKmh == 130, "Driving did not record the highest whole km/h.");
-    driver.drivenCentimeters = 99'995;
-    driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(driver.drivenKilometers == 1 && driver.drivenCentimeters == 0,
-            "Distance stat did not increment and reset at one kilometer.");
-    const float fullBrake = 100'000.f / 1700;
-    driver.drive(driveWorld, straight, {0, -0.5f}, 20, false);
-    require(std::abs(driver.vehicle->speed - (topSpeed - fullBrake * 0.5f)) < 0.001f,
-            "Half brake input did not apply half the Lincoln's authored force.");
-    driver.drive(driveWorld, straight, {0, -1}, 20, false);
-    require(std::abs(driver.vehicle->speed - (topSpeed - fullBrake * 1.5f)) < 0.001f,
-            "Full brake input did not apply the Lincoln's authored force.");
-    driver.vehicle->speed = 5;
-    driver.drive(driveWorld, straight, {0, -1}, 20, false);
-    require(driver.vehicle->speed == 0 && driver.vehicle->lightEffects == std::array{true, false},
-            "Braking crossed zero before reverse drive was applied.");
-    driver.drive(driveWorld, straight, {0, -1}, 20, false);
-    require(std::abs(driver.vehicle->speed + 100'000.f / 1700) < 0.001f && driver.vehicle->gear == -1,
-            "Lincoln did not accelerate using its authored reverse force.");
-    driver.drive(driveWorld, straight, {0, -1}, 20, false);
-    require(driver.vehicle->lightEffects == std::array{false, true},
-            "Reverse drive did not select the reverse light pair.");
-    driver.vehicle->speed = -100;
-    driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(std::abs(driver.vehicle->speed - (-100 + fullBrake)) < 0.001f,
-            "Forward input did not brake reverse motion with authored force.");
-    driver.vehicle->speed = -5;
-    driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(driver.vehicle->speed == 0 && driver.vehicle->gear == 1,
-            "Forward input crossed zero before reverse motion stopped.");
-    driver.vehicle->speed = topSpeed;
-    driver.vehicle->health = driver.vehicle->maxHealth / 4;
-    driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(driver.vehicle->speed < topSpeed && driver.vehicle->speed > topSpeed * 0.5f,
-            "A reduced speed limit did not let an overspeed Lincoln coast down.");
-    for (int i = 0; i < 30; ++i) driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(std::abs(driver.vehicle->speed - topSpeed * 0.5f) < 0.001f,
-            "Quarter health did not halve the Lincoln's forward speed limit.");
-    driver.vehicle->health = driver.vehicle->maxHealth / 10;
-    for (int i = 0; i < 30; ++i) driver.drive(driveWorld, straight, {0, 1}, 20, false);
-    require(std::abs(driver.vehicle->speed - topSpeed * 0.3f) < 0.001f,
-            "Low health did not retain the minimum forward speed limit.");
+    // OG-425: the Lincoln's drive (acceleration, gears, braking, top speed, steering) runs through its retail Vehicle
+    // record: city_vehicle_steering_test checks it.
     require(actor.v6EngineSpeedRange == 130, "Lincoln did not select its retail V6 engine sound profile.");
     CityVehiclePose engine{{}, 0};
     require(engine.v6EngineRpm(1, 130) == 1000, "Lincoln V6 idle RPM is incorrect.");
@@ -2632,9 +2488,7 @@ void poseRetailDoor(const std::filesystem::path& root)
             "Vehicle camera eye or center did not follow the retail offsets at 90 degrees.");
     require(actor.collisionDamageScale == 19660.f / 65536,
             "Lincoln impact multiplier did not decode from the retail record.");
-    driveAndReverse(footprint, actor.collisionDamageScale);
-    std::cout << "Retail vehicle footprint " << width << " x " << length
-              << " cm passed the isolated wall and reverse checks.\n";
+    std::cout << "Retail vehicle footprint " << width << " x " << length << " cm.\n";
     require(opening.vehicleProtection && opening.vehicleProtection->target == actor.name &&
             opening.vehicleProtection->startMs >= opening.handoffMs && actor.vehicleHealth == 500 &&
             actor.vehicleMaxHealth == 500 && actor.vehicleDamageEnabled,
@@ -3187,7 +3041,9 @@ void poseRetailDoor(const std::filesystem::path& root)
             CityPlayback driver;
             driver.timeAfterCheckpointMs = 0;
             driver.player = CityPlayerPose{{100, 0, 0}, 0};
-            const auto terrain = flatTerrain();
+            RetailRandom48 random48;
+            driver.random48 = &random48;
+            const auto terrain = cityVehicleFlatTerrain();
             driver.drive(world, terrain, {}, 0, true);
             require(driver.vehicle && driver.vehicle->occupied &&
                     driver.vehicle->health == *hummer.vehicleHealth,
@@ -4173,7 +4029,7 @@ void verifyArmedNpc()
                  "CastRay, damages armour first.\n";
 }
 
-void verifyDoorSounds()
+void verifyDoorSounds(const CityActor& retailCar)
 {
     CityOpening world;
     world.checkpoint.emplace();
@@ -4181,7 +4037,10 @@ void verifyDoorSounds()
     world.followCameraMs = 0;
     const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
     world.cameras.push_back({initial, initial, 0, 0});
-    CityActor car{};
+    // OG-425: the retail opening car (its Vehicle needs the Structs::Car record) with the fixture's door clip lengths.
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
     for (auto& side : car.doorClips)
         side = {{"car_open_door", 500, {}}, {"car_close_door", 750, {}}, {"car_exit_car", 1000, {}}};
     world.actors.push_back(std::move(car));
@@ -4189,8 +4048,10 @@ void verifyDoorSounds()
     player.name = "Player";
     player.scale = {1, 1, 1};
     world.actors.push_back(std::move(player));
-    const auto terrain = flatTerrain();
+    const auto terrain = cityVehicleFlatTerrain();
     CityPlayback playback;
+    RetailRandom48 random48;
+    playback.random48 = &random48;
     playback.player = CityPlayerPose{{100, 0, 0}, 0};
     playback.timeAfterCheckpointMs = 0;
     const auto check = [&](double delta, bool interact, bool expectOpening, bool expectClosed) {
@@ -4214,16 +4075,19 @@ void verifyDoorSounds()
     auto& route = world.payphone.emplace();
     route.departure = {0, 1000, 0};
     route.departureRadius = 500;
+    // OG-425: the car moves under its own Vehicle (the throttle); nothing else sets its speed.
+    for (int i = 0; i < 10 && playback.vehicle->speed <= 0; ++i) playback.drive(world, terrain, {0, 1}, 16, false);
+    const auto moving = playback.vehicle->speed;
+    require(moving > 0, "The door fixture car did not move under the throttle.");
     route.destination.position = playback.vehicle->position;
     route.destination.radius = 200;
-    playback.vehicle->speed = 500;
     PlaybackMission payphoneMission(playback, world);
     playback.advancePayphone(world, 0, payphoneMission.mission, payphoneMission);
     // OG-176: the payphone checkpoint is followed by StopObject(Player) (99, PlayerTest::Stop): the
     // player stays seated; there is no exit animation. OG-180: the stop itself is the caller's, through
     // the bound travel.stopObject (vulkan.cpp stopCityObject); advancePayphone keeps no copy of it.
     require(playback.payphoneReached && !playback.scriptedVehicleExit && playback.vehicle->occupied &&
-            playback.vehicle->speed == 500 && !playback.vehicle->doorAction,
+            playback.vehicle->speed == moving && !playback.vehicle->doorAction,
             "Payphone checkpoint must be reached without an exit or a second StopObject copy.");
     check(0, false, false, false);
     require(playback.vehicle->occupied && !playback.vehicle->doorAction,
@@ -4243,6 +4107,9 @@ void verifyDoorSounds()
     seat.targetMaterial = 2; // the Transformation's authored GetMatID / GetTriID
     seat.targetTriangle = 3;
     auto navigated = terrain;
+    // OG-425: the car's heightmap stays the fixture's; this terrain starts without one, on the +-2000 cm ground.
+    navigated.heightmap.reset();
+    navigated.ground = flatTerrain().ground;
     navigated.groundNavigation = {{2, 0}, {2, 3}};
     const auto target = cityTeleportTarget(seat);
     require(target.material == 2 && target.triangle == 3 && target.position == seat.position &&
@@ -4823,7 +4690,7 @@ void verifyGameplayMovementAxes()
             "After a camera drag, right input did not follow the rendered camera right axis.");
 }
 
-void verifyVehicleCameraAfterOpening()
+void verifyVehicleCameraAfterOpening(const CityActor& retailCar)
 {
     CityOpening world;
     world.durationMs = 1000;
@@ -4832,16 +4699,21 @@ void verifyVehicleCameraAfterOpening()
     world.vehicleActor = 0;
     const CityCamera shot{{0, 450, 150}, {0, 0, 0}, 2000, 60, 1};
     world.cameras.push_back({shot, shot, 0, 0});
-    CityActor car{};
-    car.scale = {1, 1, 1};
+    // OG-425: the retail opening car (its Vehicle needs the Structs::Car record) with the fixture's chase camera.
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
     car.vehicleCamera = CityVehicleCamera{450, 200, 0, 0, 450};
+    car.doorClips = {}; // no entry animation: the player is seated at the first frame
     world.actors.push_back(car);
     CityActor actor{};
     actor.name = "Player";
     actor.scale = {1, 1, 1};
     world.actors.push_back(actor);
-    const auto terrain = flatTerrain();
+    const auto terrain = cityVehicleFlatTerrain();
     CityPlayback playback;
+    RetailRandom48 random48;
+    playback.random48 = &random48;
     CityCameraWorld camera;
     const CityCameraScene scene{world, terrain, playback};
     playback.elapsedMs = world.durationMs;
@@ -5394,6 +5266,8 @@ static void checkStaticPlane()
     mesh.name = "wall";
     mesh.positions = {{0, 0, 0}, {0, 100, 0}, {0, 100, 200}, {0, 0, 200}};
     mesh.buffers = {{"", {0, 1, 2, 0, 2, 3}}};
+    // OG-425: the SMesh box GS3DStuff::CreateStaticBodies reads (the decoded BRES mesh's bounds).
+    mesh.rawBoundsCm = std::array<std::array<float, 3>, 2>{{{0, 0, 0}, {0, 100, 200}}};
     scene.meshes.push_back(mesh);
     CityNode visual{};
     visual.parent = -1;
@@ -5422,48 +5296,12 @@ static void checkStaticPlane()
             "External model Plane was duplicated or lost its composed placement.");
     city.geometryLibraries.at("building").meshes.front().positions =
         {{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}};
+    city.geometryLibraries.at("building").meshes.front().rawBoundsCm =
+        std::array<std::array<float, 3>, 2>{{{0, 0, 0}, {100, 100, 0}}};
     const auto planar = prepareCityView(city, CityOpening{});
     require(planar.terrain.walls.size() == 8 &&
             planar.terrain.walls.front()[0] == std::array<float, 3>{500, 500, -100},
             "Horizontal Plane did not create exactly four perimeter walls.");
-}
-
-static void checkJumpRamp()
-{
-    CityOpening world;
-    world.checkpoint.emplace();
-    world.vehicleActor = 0;
-    CityActor car{};
-    car.position = {0, 40, 0};
-    world.actors.push_back(car);
-    auto terrain = flatTerrain();
-    const CityTriangle west{{{-200, 0, 0}, {200, 0, 0}, {200, -200, 100}}};
-    const CityTriangle east{{{-200, 0, 0}, {200, -200, 100}, {-200, -200, 100}}};
-    terrain.jumpRamps.push_back({west, east});
-    CityPlayback driver;
-    driver.player = CityPlayerPose{{0, 140, 0}, 0};
-    driver.timeAfterCheckpointMs = 0;
-    driver.drive(world, terrain, {}, 20, true);
-    require(driver.vehicle && driver.vehicle->occupied, "Could not initialize the ramp fixture vehicle.");
-    bool climbed = false;
-    bool launched = false;
-    for (int i = 0; i < 150; ++i) {
-        driver.drive(world, terrain, {0, 1}, 20, false);
-        const auto& pose = *driver.vehicle;
-        if (pose.onRamp) require(driver.visitedJumpRamps == 1, "Ramp contact did not set its achievement bit.");
-        climbed |= pose.onRamp && pose.position[2] >= 50;
-        launched |= pose.airborne && pose.position[2] >= 100;
-        if (pose.airborne)
-            require(pose.jumpDistanceCm > 0 && driver.longestJumpMeters == 0,
-                    "Jump distance was missing or recorded before landing.");
-        if (launched && !pose.airborne) break;
-    }
-    const auto& landed = *driver.vehicle;
-    require(climbed && launched && !landed.airborne && !landed.onRamp && landed.verticalSpeed == 0 &&
-            landed.position[2] == 0 && landed.position[1] < -200,
-            "Vehicle did not climb, leave, and land beyond the ramp.");
-    require(landed.jumpDistanceCm == 0 && driver.longestJumpMeters > 0,
-            "Landing did not record and reset the accumulated jump distance.");
 }
 
 static void checkReflectionMetadata()
@@ -5550,18 +5388,34 @@ static void checkCityFrustum()
 
 int wmain(int argc, wchar_t** argv)
 {
+    // OG-425: --vehicles <data> runs only the fixtures that drive the retail opening car's Vehicle (the player car
+    // needs its Structs::Car record), so ctest can run them without the rest of the retail-data checks.
+    if (argc == 3 && std::wstring(argv[1]) == L"--vehicles") {
+        try {
+            ResourceFileSystem files{std::filesystem::path(argv[2])};
+            const auto city = loadCityAssets(files);
+            CityAnimationLibraries libraries(files);
+            const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
+            const auto& retailCar = cityRetailVehicleActor(opening);
+            verifyDoorSounds(retailCar);
+            verifyVehicleCameraAfterOpening(retailCar);
+            std::cout << "city_collision vehicle fixtures passed\n";
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     if (argc > 2) {
-        std::cerr << "Usage: city_collision_test [extracted game data directory]\n";
+        std::cerr << "Usage: city_collision_test [extracted game data directory] | --vehicles <data directory>\n";
         return 2;
     }
     try {
         verifyGameplayMovementAxes();
-        verifyVehicleCameraAfterOpening();
         checkCityFrustum();
         checkNodeProperties();
         checkReflectionMetadata();
         checkStaticPlane();
-        checkJumpRamp();
         checkNavigationWaypoint();
         checkNavigationRestrictions();
         checkNavigationScoring();
@@ -5573,8 +5427,8 @@ int wmain(int argc, wchar_t** argv)
         checkSpawnScheduler();
         checkAmbientPedestrianWalk();
         checkAmbientVehicleDrive();
+        verifyVehicleLights();
         walkAndSlide();
-        driveAndReverse();
         simulateParticles();
         verifyVehiclePursuit();
         verifyTaggedKillTargets();
@@ -5604,7 +5458,6 @@ int wmain(int argc, wchar_t** argv)
         verifyMissionStart();
         verifyScriptDialogueAndWeaponHud();
         verifyWaitStolen();
-        verifyDoorSounds();
         verifyMeleeAi();
         verifyArmedNpc();
         verifyExplosionCameraShake();

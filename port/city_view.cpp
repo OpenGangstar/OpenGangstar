@@ -55,21 +55,6 @@ constexpr std::array<VehicleGearProfile, 4> gearProfiles{{
     {5, {40, 75, 110, 130}, {1.3f, 1.3f, 1.f, 0.8f, 0.4f}}
 }};
 
-float forwardAcceleration(const CityVehicleDrive& drive, unsigned profile, int gear, float speed)
-{
-    const auto& settings = gearProfiles.at(profile);
-    const auto index = std::clamp(gear, 1, settings.gearCount) - 1;
-    float power = settings.power.at(index);
-    if (index + 1 < settings.gearCount) {
-        const float lower = index == 0 ? 0.f : settings.shiftSpeeds.at(index - 1);
-        const float upper = settings.shiftSpeeds.at(index);
-        const float fraction = std::clamp((speed * 0.036f - lower) / (upper - lower), 0.f, 1.f);
-        power += (settings.power.at(index + 1) - power) * fraction;
-    }
-    // Approximate the retail rear wheel force at the chassis in cm/s^2.
-    return 200.f * drive.forwardForce * power / drive.massKg;
-}
-
 unsigned vehicleSpeedKmh(float cmPerSecond)
 {
     return static_cast<unsigned>(std::abs(cmPerSecond) / 100000 * 3600);
@@ -516,13 +501,38 @@ void appendJumpRamp(CityTerrain& terrain, const CityMesh& mesh, const Transform&
         ramp[i / 3][i % 3] = point(transform, mesh.positions[indices[i]]);
 }
 
+const CityMesh* localMesh(const CityScene& model, const CityNode& node)
+{
+    for (const auto& reference : node.geometry) {
+        if (!reference.sourcePath.empty()) continue;
+        const auto mesh = std::find_if(model.meshes.begin(), model.meshes.end(),
+            [&](const CityMesh& candidate) { return candidate.name == reference.meshName; });
+        if (mesh != model.meshes.end()) return &*mesh;
+    }
+    return nullptr;
+}
+
 void appendModelCollision(CityTerrain& terrain, const CityScene& model, const Transform& placement)
 {
     std::vector<Transform> transforms;
     transforms.reserve(model.nodes.size());
     for (const auto& node : model.nodes) {
         const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : placement;
-        const auto& transform = transforms.emplace_back(compose(parent, nodeTransform(node)));
+        transforms.emplace_back(compose(parent, nodeTransform(node)));
+    }
+    const auto marker = [](const CityNode& node) {
+        return node.name.find("Jump") != std::string::npos || node.name.find("Plane") != std::string::npos;
+    };
+    // OG-425: GS3DStuff::AddXRef's FindAMesh 0x2dc175 (the first mesh node in preorder whose UID has neither
+    // "Plane" nor "Jump") is CreateStaticBodies' transform node: its absolute transformation and
+    // getTransformedBoundingBox (transformBoxEx of its SMesh box) are the body branch's placement values.
+    std::optional<size_t> transformNode;
+    for (size_t n = 0; n < model.nodes.size() && !transformNode; ++n)
+        if (!marker(model.nodes[n]) && localMesh(model, model.nodes[n])) transformNode = n;
+    const auto owner = model.path + "#" + std::to_string(terrain.staticBodies.size());
+    for (size_t n = 0; n < model.nodes.size(); ++n) {
+        const auto& node = model.nodes[n];
+        const auto& transform = transforms[n];
         const bool jump = node.name.find("Jump") != std::string::npos;
         if (!jump && node.name.find("Plane") == std::string::npos) continue;
         for (const auto& reference : node.geometry) {
@@ -532,6 +542,32 @@ void appendModelCollision(CityTerrain& terrain, const CityScene& model, const Tr
             if (mesh == model.meshes.end()) continue;
             if (jump) appendJumpRamp(terrain, *mesh, transform);
             else appendStaticPlane(terrain, *mesh, transform);
+            // OG-425: the body branch (a four-vertex mesh buffer 0) of CreateStaticBodies 0x2ddf79.
+            if (mesh->positions.size() != 4 || mesh->buffers.empty()) continue;
+            if (!transformNode)
+                throw std::runtime_error("GS3DStuff::CreateStaticBodies 0x2ddf79: " + model.path +
+                                         " has a marker but no FindAMesh transform node (original NULL dereference).");
+            const auto* placementMesh = localMesh(model, model.nodes[*transformNode]);
+            CityStaticBodySource source;
+            source.jump = jump;
+            source.identity = owner + "/" + std::to_string(n) + "/" + mesh->name;
+            source.ownerIdentity = owner;
+            source.uid = jump ? node.name : mesh->name;
+            for (size_t k = 0; k < 4; ++k) source.verticesCm[k] = mesh->positions[k];
+            source.current = sceneMatrix(transform);
+            source.placement = sceneMatrix(transforms[*transformNode]);
+            if (!jump) {
+                const auto& indices = mesh->buffers.front().indices;
+                if (indices.size() < 6)
+                    throw std::runtime_error("GS3DStuff::CreateStaticBodies 0x2de456..0x2de4c2 reads getIndices()[3..5] "
+                                             "past the index buffer of Plane marker " + source.identity + ".");
+                source.indices345 = {indices[3], indices[4], indices[5]};
+                if (!placementMesh->rawBoundsCm)
+                    throw std::runtime_error("CreateStaticBodies Plane transform node of " + model.path +
+                                             " has no SMesh box for getTransformedBoundingBox.");
+                source.placementBox = retailSceneTransformBoxEx(source.placement, *placementMesh->rawBoundsCm);
+            }
+            terrain.staticBodies.push_back(std::move(source));
         }
     }
 }
@@ -2187,7 +2223,6 @@ bool CityPlayback::spawnVehicle(const CityActor& actor, const CityTerrain& terra
     vehicle->health = actor.vehicleHealth.value_or(0);
     vehicle->maxHealth = actor.vehicleMaxHealth;
     vehicle->damageEnabled = actor.vehicleDamageEnabled;
-    vehicle->collisionDamageScale = actor.collisionDamageScale;
     return true;
 }
 
@@ -2245,7 +2280,12 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
         }
         return sounds;
     }
-    if (!car.occupied) return sounds;
+    if (!car.occupied) {
+        // OG-425: GS3DStuff::update steps every eligible Vehicle, driven or not: a parked car the player left
+        // keeps its Vehicle (coasting, Vehicle::Update's stop below 0.1 m/s).
+        if (car.physics) stepVehiclePhysics(actor, terrain, car, {0, 0}, deltaMs);
+        return sounds;
+    }
     car.seatedMs += deltaMs;
     if (!car.airborne && (scriptedVehicleExit || (interact && std::abs(car.speed) < 90))) {
         const auto angle = car.yaw * radians;
@@ -2267,116 +2307,15 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
         }
     }
     car.updateLights(input[1] < 0, deltaMs);
-    const auto seconds = static_cast<float>(std::clamp(deltaMs, 0., 50.) * 0.001);
-    // OG-421: input[0] > 0 is screen right (D, Right, the stick deflected right), and screen right is
-    // cross(forward, +Z) (cityCameraMatrix, CMatrix4::buildCameraLookAtMatrix 0x2563f5). The original turns
-    // the body clockwise seen from +Z for it: Vehicle::turn 0x307d61 stores the event's positive at +336
-    // and Vehicle::UpdatePhysic 0x30d6c9 calls SetXForm(pivot, angle - turn) with the turn's sign +1.0 for
-    // it (0x30e006..0x30e10a). The heading below is (sin yaw, -cos yaw), so clockwise is a falling yaw,
-    // and a steering wheel turns counter-clockwise for a positive steering: both take the negated input.
-    const float clockwise = -input[0];
-    car.steering = clockwise * 25.f;
-    const auto coast = std::exp(-3.2f * seconds);
-    if (input[1] == 0) {
-        car.speed *= coast;
-    } else if (input[1] > 0 && car.speed >= 0 && actor.drive && actor.gearProfile) {
-        const auto acceleration = forwardAcceleration(*actor.drive, *actor.gearProfile, car.gear, car.speed);
-        // Vehicle::UpdatePhysic reduces the force cutoff at or below half health.
-        auto topSpeed = actor.drive->topSpeedKmh * (1000.f / 36.f);
-        if (car.maxHealth > 0) {
-            const auto healthRatio = static_cast<float>(car.health) / car.maxHealth;
-            if (healthRatio <= 0.5f) topSpeed *= 2.f * std::max(healthRatio, 0.15f);
-        }
-        // Let the chassis coast to a newly lowered limit after a damaging hit.
-        car.speed = car.speed > topSpeed ? std::max(topSpeed, car.speed * coast)
-            : std::min(car.speed + input[1] * acceleration * seconds, topSpeed);
-    } else {
-        const bool braking = input[1] * car.speed < 0;
-        // Vehicle::Update applies the reverse force against existing motion for opposite input.
-        const float acceleration = actor.drive && actor.drive->reverseForce > 0
-            ? 200.f * actor.drive->reverseForce / actor.drive->massKg : 520.f;
-        const float nextSpeed = car.speed + input[1] * acceleration * seconds;
-        if (actor.drive && braking)
-            car.speed = car.speed > 0 ? std::max(0.f, nextSpeed) : std::min(0.f, nextSpeed);
-        else
-            car.speed = std::clamp(nextSpeed, -350.f, std::max(car.speed, 1050.f));
-    }
-    // OG-421 review: the turn does not depend on the direction of travel. CDrivingControlHandler::onEvent passes
-    // the event's positive and amount straight to Vehicle::turn (0x32db4a..0x32db50), UpdatePhysic takes the turn's
-    // sign only from +336, and its speed factor reads +976, which Vehicle::Update stores from sqrt (0x313f9e..
-    // 0x31403c), so it is never negative. Reversing therefore turns the body the same way as driving forward.
-    // Deviation (open): the original also turns at rest; this scaffold still needs speed to turn.
-    const auto yaw = car.yaw + clockwise * std::clamp(std::abs(car.speed) / 320, 0.f, 1.f) * 72 * seconds;
-    const float angle = yaw * radians;
-    const auto distance = car.speed * seconds;
-    auto next = add(car.position, {std::sin(angle) * distance, -std::cos(angle) * distance, 0});
-    auto hit = terrain.groundContact(next, car.groundTriangle, 70, 100);
-    auto ramp = car.airborne ? std::nullopt : terrain.rampContact(next, 70, 100);
-    if (ramp && hit && ramp->height < hit->height) ramp.reset();
-    float verticalSpeed = 0;
-    bool airborne = false;
-    if (ramp) {
-        next[2] = ramp->height;
-        if (seconds > 0) verticalSpeed = (next[2] - car.position[2]) / seconds;
-    } else if (car.airborne || (car.onRamp && (car.verticalSpeed > 0 || !hit))) {
-        constexpr float gravity = 980.f;
-        verticalSpeed = car.verticalSpeed - gravity * seconds;
-        next[2] += (car.verticalSpeed + verticalSpeed) * 0.5f * seconds;
-        const auto descent = car.position[2] - next[2];
-        hit = descent >= 0 ? terrain.groundContact({next[0], next[1], car.position[2]},
-                                                   car.groundTriangle, 0, descent) : std::nullopt;
-        airborne = !hit;
-    }
-    if (ramp || hit || airborne) {
-        if (!ramp && hit) {
-            next[2] = hit->height;
-            verticalSpeed = 0;
-        }
-        Vec3 normalTravel{};
-        if (!crossesWallInCar(terrain, terrain.vehicleFootprint, car.position, car.yaw, next, yaw, normalTravel)) {
-            const auto travel = add(next, scale(car.position, -1));
-            const auto traveledCm = static_cast<int32_t>(std::sqrt(dot(travel, travel)));
-            drivenCentimeters += traveledCm;
-            if (drivenCentimeters >= 100000) {
-                ++drivenKilometers;
-                drivenCentimeters = 0;
-            }
-            highestVehicleSpeedKmh = std::max(highestVehicleSpeedKmh, vehicleSpeedKmh(car.speed));
-            if (airborne) {
-                car.jumpDistanceCm += traveledCm;
-            } else if (car.airborne) {
-                longestJumpMeters = std::max(longestJumpMeters, car.jumpDistanceCm / 100);
-                car.jumpDistanceCm = 0;
-            }
-            car.position = next;
-            car.groundTriangle = !ramp && hit ? std::optional<size_t>{hit->triangle} : std::nullopt;
-            car.verticalSpeed = verticalSpeed;
-            if (ramp && ramp->ramp < 32) visitedJumpRamps |= uint32_t{1} << ramp->ramp;
-            car.onRamp = ramp.has_value();
-            car.airborne = airborne;
-            car.yaw = std::remainder(yaw, 360.f);
-            car.wheelTravel += distance;
-            if (actor.gearProfile) car.shiftGears(*actor.gearProfile);
-            return sounds;
-        }
-        if (seconds > 0) car.applyWallImpact(scale(normalTravel, 0.01f / seconds));
-    }
-    car.speed = 0;
-    if (actor.gearProfile) car.shiftGears(*actor.gearProfile);
+    // OG-425: the original Vehicle drives the car (CityPlayback::stepVehiclePhysics). OG-421: input[0] > 0 is
+    // screen right (D, Right, the stick deflected right), and screen right is cross(forward, +Z) (cityCameraMatrix,
+    // CMatrix4::buildCameraLookAtMatrix 0x2563f5). CDrivingControlHandler::onEvent passes the event's positive and
+    // amount straight to Vehicle::turn 0x307d61 (0x32db4a..0x32db50), which stores the positive at +336; Vehicle::
+    // UpdatePhysic 0x30d6c9 then calls SetXForm(pivot, angle - turn) with the turn's sign +1.0 for it (0x30e006..
+    // 0x30e10a): the body turns clockwise seen from +Z, forwards, in reverse and at rest (the speed factor reads
+    // +976, which Vehicle::Update stores from sqrt, 0x313f9e..0x31403c, so it is never negative).
+    stepVehiclePhysics(actor, terrain, car, input, deltaMs);
     return sounds;
-}
-
-void CityVehiclePose::shiftGears(unsigned profile)
-{
-    if (speed < -0.001f) {
-        gear = -1;
-        return;
-    }
-    if (gear == -1) gear = 1;
-    const auto& settings = gearProfiles.at(profile);
-    const auto kmh = vehicleSpeedKmh(speed);
-    if (gear < settings.gearCount && kmh >= settings.shiftSpeeds.at(gear - 1)) ++gear;
-    else if (gear > 1 && kmh < settings.shiftSpeeds.at(gear - 2)) --gear;
 }
 
 int CityVehiclePose::v6EngineRpm(unsigned profile, float speedRange) const
@@ -2418,22 +2357,6 @@ void CityVehiclePose::applyDamage(int32_t amount)
     if (!damageEnabled && !occupied) return;
     health = static_cast<int32_t>(std::clamp(int64_t(health) - amount,
         int64_t(std::numeric_limits<int32_t>::min()), int64_t(std::numeric_limits<int32_t>::max())));
-}
-
-void CityVehiclePose::applyWallImpact(const Vec3& normalVelocity)
-{
-    // ContactListener::Add passes the projected contact velocity to Vehicle::collision.
-    const float impact = std::sqrt(dot(normalVelocity, normalVelocity)) / 1000 * 3600;
-    if (impact <= 10) return;
-    const float damage = (impact / 100) * collisionDamageScale;
-    const auto healthLoss = static_cast<int32_t>(damage * 90);
-    health -= healthLoss;
-    // Vehicle::collision forwards the applied hit to recordDamage for the player car.
-    if (occupied) peakCollisionDamage = std::max(peakCollisionDamage, healthLoss);
-    const auto angle = yaw * radians;
-    const Vec3 front{std::sin(angle), -std::cos(angle), 0};
-    auto& deformation = dot(normalVelocity, front) < 0 ? rearDeformation : frontDeformation;
-    deformation = std::min(1.f, deformation + damage);
 }
 
 void CityVehiclePose::updateExplosion(double deltaMs)
@@ -2753,6 +2676,9 @@ struct CityHeightmapContext {
     std::array<float, 3> absoluteTranslationCm{};
     std::unique_ptr<RetailPhysicAttributesWorld> world;
     std::unique_ptr<RetailHeightTerrain> terrain;
+    // OG-425: PhysicAttributes::InitWorld 0x31a951's ContactListener / ContactFilter and the CreateStaticBodies
+    // bodies of the player car's world (declared after `world`: destroyed first, while the world lives).
+    std::unique_ptr<CityVehicleWorld> vehicles;
 
     // OG-340: both accessors create the pair, so neither depends on the other having run first. The
     // PhysicAttributes ctor reads both in one argument list, whose evaluation order is unspecified: MSVC
@@ -2768,16 +2694,116 @@ struct CityHeightmapContext {
         create();
         return world->world();
     }
+    CityVehicleWorld& vehicleWorld()
+    {
+        create();
+        return *vehicles;
+    }
 
   private:
     void create()
     {
         if (!terrain) {
             world = std::make_unique<RetailPhysicAttributesWorld>();
+            // OG-425: InitWorld before the world's first body (the ground), as GS3DStuff::load does.
+            vehicles = std::make_unique<CityVehicleWorld>();
+            world->initWorld(vehicles->listener(), vehicles->filter());
             terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation, absoluteTranslationCm);
         }
     }
 };
+
+// OG-425: the CityPlayback car's original Vehicle. The pose words drive() wrote last frame tell another owner's
+// changes apart: a moved pose is a placement (SetRotation / SetPosition / Stop / PhysicAttributes::Init), a zeroed
+// speed Vehicle::Stop 0x309ead, a changed health or deformation another owner's damage or repair.
+void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
+                                      std::array<float, 2> input, double deltaMs)
+{
+    if (!terrain.heightmap)
+        throw std::runtime_error("unbound: Vehicle::UpdatePhysic 0x30d6c9 (the terrain has no retail heightmap: "
+                                 "PhysicAttributes::s_world / s_heightmap)");
+    if (!actor.vehicleRecord)
+        throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 (the vehicle actor " + actor.name +
+                                 " has no Structs::Car record)");
+    auto& context = *terrain.heightmap;
+    const auto ground = [&]() -> std::optional<CityNavigation::TriangleRef> {
+        if (car.groundTriangle && *car.groundTriangle < terrain.groundNavigation.size())
+            return terrain.groundNavigation[*car.groundTriangle];
+        return std::nullopt;
+    };
+    if (!car.physics || car.physicsContext != terrain.heightmap) {
+        car.physics.reset();
+        auto& world = context.physicAttributesWorld();
+        context.vehicleWorld().createStaticBodies(world, terrain.staticBodies);
+        car.physicsContext = terrain.heightmap;
+        car.physics = std::make_shared<CityVehiclePhysics>(actor, *actor.vehicleRecord, context.heightTerrain(),
+                                                           context.navigation, world,
+                                                           context.vehicleWorld(), car.position, car.yaw, ground(),
+                                                           car.health);
+        car.physics->setDeformation({car.frontDeformation, car.rearDeformation});
+    } else if (car.physicsSync) {
+        const auto& sync = *car.physicsSync;
+        if (car.position != sync.position || car.yaw != sync.yaw)
+            car.physics->teleport(car.position, car.yaw, ground());
+        else if (car.speed == 0 && sync.speed != 0)
+            car.physics->stop();
+        else if (car.speed != sync.speed)
+            throw std::logic_error("OG-425: another owner set the player car's speed to " + std::to_string(car.speed) +
+                                   " cm/s; the original Vehicle has no speed setter (only Stop).");
+        if (car.health != sync.health) car.physics->setHealth(car.health);
+        if (car.frontDeformation != sync.frontDeformation || car.rearDeformation != sync.rearDeformation)
+            car.physics->setDeformation({car.frontDeformation, car.rearDeformation});
+    }
+    auto& physics = *car.physics;
+    physics.setDriving(car.occupied);
+    CityVehicleStatistics statistics;
+    statistics.distanceDriven = drivenCentimeters;
+    statistics.driftDistance = driftDistance;
+    statistics.jumpDistance = jumpDistance;
+    statistics.longestJumpMeters = longestJumpMeters;
+    statistics.jumpMask = visitedJumpRamps;
+    statistics.highestSpeedKmh = highestVehicleSpeedKmh;
+    statistics.peakDamage = car.peakCollisionDamage;
+    CityVehicleCallees callees;
+    callees.random48 = random48;
+    callees.audio = audio;
+    // Vehicle::Update's death water / the explosion effects: PlayerTest::GetPlayer()->health = 0 (the driver; the
+    // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
+    callees.killPlayer = [this] { playerHealth = 0; };
+    const auto frame = physics.advance(deltaMs, car.occupied ? input[1] : 0.f, car.occupied ? input[0] : 0.f,
+                                       callees, statistics);
+    drivenCentimeters = statistics.distanceDriven;
+    drivenKilometers += statistics.kilometers;
+    driftDistance = statistics.driftDistance;
+    jumpDistance = statistics.jumpDistance;
+    longestJumpMeters = statistics.longestJumpMeters;
+    finishedDrifts.insert(finishedDrifts.end(), statistics.drifts.begin(), statistics.drifts.end());
+    visitedJumpRamps = statistics.jumpMask;
+    highestVehicleSpeedKmh = statistics.highestSpeedKmh;
+    car.peakCollisionDamage = statistics.peakDamage;
+    destroyedVehicles += statistics.destroyedVehicles;
+    // The wheel meshes roll with the travel, backwards in reverse (frame.speed is signed by getVelDirec).
+    car.wheelTravel += frame.speed * std::clamp(deltaMs, 0., 250.) * 0.001;
+    car.position = frame.position;
+    car.yaw = frame.yawDegrees;
+    car.speed = frame.speed;
+    car.steering = frame.steeringDegrees;
+    car.gear = frame.gear;
+    car.health = frame.health;
+    car.airborne = frame.airborne;
+    if (const auto selected = physics.groundTriangle()) {
+        const auto& index = terrain.groundNavigation;
+        const auto found = std::find_if(index.begin(), index.end(), [&](const CityNavigation::TriangleRef& ref) {
+            return ref.buffer == selected->buffer && ref.indexOffset == selected->indexOffset;
+        });
+        if (found != index.end()) car.groundTriangle = static_cast<size_t>(found - index.begin());
+    }
+    const auto deformation = physics.deformation();
+    car.frontDeformation = deformation[0];
+    car.rearDeformation = deformation[1];
+    car.physicsSync = CityVehiclePose::PhysicsSync{car.position, car.yaw, car.speed, car.health,
+                                                   car.frontDeformation, car.rearDeformation};
+}
 
 // The player's PhysicAttributes: one PhysicInfo, no supplied body and no jump composition (the
 // RetailActorPhysics owned controller's construction). It keeps its heightmap context alive.

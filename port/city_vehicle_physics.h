@@ -1,0 +1,160 @@
+#pragma once
+
+// OG-425: the CityRender (default Play path) player car as the original drives it. The car is a
+// RetailVehicle (retail_vehicle.h: Vehicle::Load 0x30ff41, CreateBody 0x30fac9, Update 0x313b01,
+// UpdatePhysic 0x30d6c9, stepPhysic 0x3116dd, step 0x30c035, collision 0x313385), the same
+// implementation the retail session runs, stepped by RetailWorldUpdate (GS3DStuff::update's fixed
+// 1/60 s loop) in its own Box2D world: PhysicAttributes::s_world of the CityTerrain's heightmap
+// context, initialised by PhysicAttributes::InitWorld 0x31a951 with the game's ContactListener /
+// ContactFilter (retail_contacts.h / retail_physics.h) and holding GS3DStuff::CreateStaticBodies
+// 0x2ddf79's Plane and Jump bodies. CityPlayback::drive (city_view.cpp) maps the drive input to
+// Vehicle::accelerate 0x307d31 / brake 0x307d49 / turn 0x307d61 as CDrivingControlHandler does and
+// reads the pose back. See VEHICLE.md "OG-425".
+//
+// This file has no CityRender types: the playback passes its words in and reads them back.
+
+#include "city_assets.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+class b2ContactFilter;
+class b2ContactListener;
+class b2World;
+class RetailAudio;
+class RetailHeightTerrain;
+class RetailRandom48;
+class RetailVehicle;
+
+// One GS3DStuff::CreateStaticBodies 0x2ddf79 body branch the default path's scene walk reached (a Plane or
+// Jump mesh node with four vertices in an AddXRef'd scene), with the values that branch reads.
+struct CityStaticBodySource {
+    bool jump = false;
+    std::string identity;      // a unique name for errors
+    std::string ownerIdentity; // the CollisionBodyDef owner (one per AddXRef'd scene instance)
+    std::string uid;           // the marker node's mesh UID
+    std::array<std::array<float, 3>, 4> verticesCm{}; // getMeshBuffer(0)->getPosition(0..3), mesh-local
+    std::array<std::uint16_t, 3> indices345{};        // getIndices()[3..5] (Plane branch)
+    // RetailSceneMatrix words (retail_scene.h; this header stays free of Box2D for city_view.h's users).
+    std::array<float, 16> current{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};   // the marker's getAbsoluteTransformation
+    std::array<float, 16> placement{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; // the transform node's (FindAMesh) absolute transformation
+    std::array<std::array<float, 3>, 2> placementBox{}; // the transform node's getTransformedBoundingBox
+};
+
+// The world part: PhysicAttributes::InitWorld's ContactListener / ContactFilter over the default path's
+// one vehicle, and the static bodies. Owned by the CityTerrain heightmap context, created before its
+// b2World's first body (InitWorld requires an empty world).
+class CityVehicleWorld {
+  public:
+    CityVehicleWorld();
+    ~CityVehicleWorld();
+    CityVehicleWorld(const CityVehicleWorld &) = delete;
+    CityVehicleWorld &operator=(const CityVehicleWorld &) = delete;
+
+    b2ContactListener &listener();
+    b2ContactFilter &filter();
+    // GS3DStuff::CreateStaticBodies' CollisionBodyDef definitions of `sources` for `world`, once per world
+    // (later calls with the same world return). No body exists until updateActive.
+    void createStaticBodies(b2World &world, const std::vector<CityStaticBodySource> &sources);
+    // GS3DStuff::updateVisibility 0x2dd7e1's body half: the bodies of each CollisionBodyDef exist while it is
+    // visible. Deviation (VEHICLE.md OG-425): the default path has no GS3DStuff visibility octree; a
+    // CollisionBodyDef counts as visible while its bodies' box meets the square of `halfExtentCm` around
+    // `center` (the car), which CityVehiclePhysics::advance sizes from the camera's far plane (GS3DStuff::load
+    // 9000) and calls each frame before the physics loop.
+    void updateActive(const std::array<float, 3> &center, float halfExtentCm);
+    std::size_t staticBodies() const;
+
+    struct Impl;
+    Impl &impl() { return *state; }
+
+  private:
+    std::unique_ptr<Impl> state;
+};
+
+// The playback words a frame reads and writes (CityVehiclePose and CityPlayback's statistics).
+struct CityVehicleFrame {
+    std::array<float, 3> position{}; // cm, LevelObject::GetPosition
+    float yawDegrees = 0;            // CityRender heading (sin yaw, -cos yaw) = the body's front, -R.col2
+    float speed = 0;                 // cm/s, +976 signed by the travel direction (getVelDirec)
+    float steeringDegrees = 0;       // the steering joint angle (Vehicle::Update's front wheel rotation)
+    std::int32_t gear = 1;           // +368, -1 while reversing (the playback's gear word)
+    std::int32_t health = 0;         // Vehicle +health after Vehicle::collision
+    bool airborne = false;           // unknown505
+    std::int32_t physicsSteps = 0;   // the frame's fixed 1/60 s UpdatePhysic / b2World::Step iterations
+};
+
+// PlayerTest's statistics and the AchievementManager calls the Vehicle reaches (the playback words).
+struct CityVehicleStatistics {
+    std::int32_t distanceDriven = 0;  // PlayerTest +472
+    std::int32_t driftDistance = 0;   // PlayerTest +476
+    std::int32_t jumpDistance = 0;    // PlayerTest +480
+    std::uint32_t kilometers = 0;     // AchievementManager::recordKmDriven count
+    std::int32_t longestJumpMeters = 0;  // AchievementManager::recordJump (setMaxStat 16)
+    std::vector<std::int32_t> drifts;    // AchievementManager::recordDrift(metres), one per finished drift
+    std::uint32_t jumpMask = 0;          // AchievementManager::recordOnJump (updateMaskStat 41)
+    unsigned highestSpeedKmh = 0;        // AchievementManager::recordVehicleSpeed
+    std::int32_t peakDamage = 0;         // AchievementManager::recordDamage
+    std::uint32_t destroyedVehicles = 0; // AchievementManager::recordDestroyedVehicle calls (death water)
+};
+
+// The CityRender callees of the Vehicle (the application lrand48 stream and SoundManager).
+struct CityVehicleCallees {
+    RetailRandom48 *random48 = nullptr; // libc lrand48 (impact sounds); required when reached
+    RetailAudio *audio = nullptr;       // SoundManager; null: CityRender has no audio device, nothing plays
+    std::function<void()> killPlayer;   // PlayerTest::GetPlayer()->health = 0; required when reached
+};
+
+class CityVehiclePhysics {
+  public:
+    // Vehicle(int) + Vehicle::Load 0x30ff41 of the car's Structs::Car record (objectType 3) over the actor's
+    // model and skins, CreateBody in `heightmap`'s world, then the pose: SetRotation / SetPosition and
+    // PhysicAttributes::Init 0x3200f9 on the ground triangle. `navigation` is the heightmap's nav_mesh_arrays.bin:
+    // its materialBuffers are PhysicAttributes::MATERIAL_TYPE_* after LoadArrays 0x319ed5 (the values UpdatePhysic's
+    // water / cliff and Update's death-water tests read), not the pre-LoadArrays .data image.
+    CityVehiclePhysics(const CityActor &actor, const CityVehicleDefinition &record, RetailHeightTerrain &terrain,
+                       const CityNavigation &navigation,
+                       b2World &world, CityVehicleWorld &contacts, const std::array<float, 3> &position,
+                       float yawDegrees, std::optional<CityNavigation::TriangleRef> ground, std::int32_t health);
+    ~CityVehiclePhysics();
+    CityVehiclePhysics(const CityVehiclePhysics &) = delete;
+    CityVehiclePhysics &operator=(const CityVehiclePhysics &) = delete;
+
+    // A pose another owner placed (a script MoveTo / teleport, a staging): SetRotation, SetPosition (Vehicle::
+    // SetPosition 0x30bc4d resets the bodies), Stop 0x309ead and PhysicAttributes::Init on the ground triangle.
+    void teleport(const std::array<float, 3> &position, float yawDegrees,
+                  std::optional<CityNavigation::TriangleRef> ground);
+    void stop();                       // Vehicle::Stop 0x309ead
+    void setHealth(std::int32_t value); // Vehicle +health (another owner's damage)
+    // Vehicle::setDriver(player) + startDriving 0x311149 / stopDriving 0x309189.
+    void setDriving(bool driving);
+    bool driving() const { return isDriving; }
+    // One game frame: the drive input (CDrivingControlHandler: throttle > 0 accelerate, < 0 brake; steer
+    // turn(steer > 0, |steer|)), RetailWorldUpdate::advance (Update, then the fixed UpdatePhysic / Step /
+    // stepPhysic loop) and step.
+    CityVehicleFrame advance(double deltaMs, float throttle, float steer, const CityVehicleCallees &callees,
+                             CityVehicleStatistics &statistics);
+    // The CityVehiclePose deformation words the collisions of the last advance raised (Vehicle::collision's
+    // repairVisualState branch 0x3134c0: front target 0 when the impact faces the front, else rear 1).
+    std::array<float, 2> deformation() const;
+    void setDeformation(const std::array<float, 2> &frontRear);
+    std::uint32_t collisions() const; // Vehicle::collision calls so far (ContactListener::Add dispatches)
+    // PhysicInfo[0]'s selected s_heightmap triangle (none before the first selection).
+    std::optional<CityNavigation::TriangleRef> groundTriangle() const;
+
+    RetailVehicle &vehicle();
+    const RetailVehicle &vehicle() const;
+
+    struct Impl;
+
+  private:
+    std::unique_ptr<Impl> state;
+    bool isDriving = false;
+};
+
+// CityRender heading of a body angle (radians): the body's front -R.col2 = (sin a, -cos a).
+float cityVehicleYawDegrees(float bodyAngle);

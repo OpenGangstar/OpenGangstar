@@ -263,37 +263,33 @@ The original turns towards screen right for a right control:
 `--retail-session` path already turned the right way. Its `turnLeft` member is
 the original's positive flag.
 
-`CityPlayback::drive` is native scaffolding from 8a11bb3. Its heading is
-`(sin yaw, −cos yaw)`. It added `input[0]` to the yaw and to
-`CityVehiclePose::steering`, which turned the car and its steered wheels
-counter-clockwise for D, so to screen left. That is the same handedness mistake
-OG-101 (ce3ca50) fixed for on-foot movement in `CityPlayback::walk`. Since
-OG-421, drive takes `clockwise = −input[0]` for both the yaw rate and the wheel
-steering. The keyboard and the gamepad share `movement()`, so both are fixed.
-The default path has no accelerometer or HUD steering input.
+`CityPlayback::drive` was native scaffolding from 8a11bb3. Its yaw rate turned D to screen left, the
+handedness mistake OG-101 (ce3ca50) fixed for walking; OG-421 flipped it. Since OG-425 the scaffold is gone:
+drive hands the input to the car's original Vehicle (`CityVehiclePhysics` over `RetailVehicle`, VEHICLE.md
+"OG-425"). It does what `CDrivingControlHandler` does: throttle > 0 calls `accelerate(throttle)`, < 0 calls
+`brake(−throttle)`, and steer ≠ 0 calls `turn(steer > 0, |steer|)`. Screen right is the positive flag. The
+keyboard and the gamepad share `movement()`. The default path has no accelerometer or HUD steering input.
 
-`tests/city_vehicle_steering.cpp` holds D, Right, A, Left and the gamepad stick
-at ±32767 through a real `Win32TouchInput`. It drives the car with W or RT at
-five headings under the chase camera. It requires the last frame's motion
-projected on the rendered right row to have the control's sign, and the steered
-wheels to lean the same way. It repeats D, A and the stick with S or LT held,
-reversing, and then requires the nose (the opposite of the motion) to turn to
-the control's side.
+What the player sees is the original's:
+- The steered front wheels turn at rest, and the car does not.
+- An analog amount follows the 1.618 power curve, and the angle falls with speed.
+- Forwards, the car's path bends towards the control.
+- UpdatePhysic turns the front wheel body, not the chassis. In reverse the path (rear first) still bends
+  towards the control, and the nose swings the other way, as a car's steered front wheels push it. The wheels
+  lean to the control's side in both directions.
+- S reverses a stopped car only after `Vehicle::Update`'s 200 ms stop latch.
 
-Reversing (OG-421 review): the original turns the body by
-`limit · steer · sign · (1 − speed/max · factor) · scale` whatever the direction
-of travel. `CDrivingControlHandler::onEvent` passes the event's positive flag and
-amount straight to `Vehicle::turn` (0x32db4a..0x32db50). UpdatePhysic takes the
-sign only from +336. +976 is stored from `sqrt` in `Vehicle::Update`
-(0x313f9e..0x31403c), so it is never negative. A right control therefore turns
-the nose clockwise in reverse too, unlike a real car. The scaffold scaled the
-yaw rate by `clamp(speed / 320, −1, 1)`, which turned the nose the other way in
-reverse. It now uses `clamp(|speed| / 320, 0, 1)`.
-
-Still open: the original also turns at rest (the factor is 1 at speed 0) and
-applies the 1.618 power curve to an analog amount. The scaffold needs speed to
-turn, and its steering is linear. The rest of its drive model also differs from
-UpdatePhysic.
+`tests/city_vehicle_steering.cpp` (`--assets`, the retail opening car on a flat heightmap) holds D, Right, A,
+Left and the gamepad stick at ±32767 through a real `Win32TouchInput`. It drives the car with W or RT at five
+headings under the chase camera, then repeats D, A and the stick with S or LT held, reversing.
+- It requires the change of the travel direction over the hold, projected on the camera's right row, to have
+  the control's sign. The camera swings while the car reverses, so the change is measured, not the last
+  direction.
+- It requires the steered wheels to lean to the control's side.
+- The reversing cases asserted the nose turning to the control's side before OG-425. That held only for the
+  scaffold, which turned the chassis itself. They now assert the path and the wheels.
+- The same test checks turning at rest, the steering curve, the acceleration, the brake and the top speed
+  against the retail record.
 
 ## Integration contract
 

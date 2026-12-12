@@ -1331,7 +1331,8 @@ scene (a Released YakuzaA_00 before its despawn) are no victims; the pedestrian,
 player and live-NPC victims stop.
 
 OG-424 review. In play the pickup can only lose health to wall impacts while the player drives it
-(CityVehiclePose::applyWallImpact is CityRender's one vehicle-damage source), so the explosion 5000 ms
+(Vehicle::collision is CityRender's one vehicle-damage source; OG-425: the car's own RetailVehicle, before it
+CityVehiclePose::applyWallImpact), so the explosion 5000 ms
 later finds the player either still seated or on foot beside it:
 
 * On foot within 437 cm the 800-point explosion kills the 300-health player (the armor is skipped).
@@ -1412,16 +1413,22 @@ Now ported (vulkan.cpp CityMissionCarExplosion, retail_mission_car_explosion.h):
   ScriptManager::rewindRunningScripts 0x33ec05 would rewind the running mission script to is chosen from the paid
   flags and script32Unlocked.
 
-The cp36 step now runs script 36 to WaitKilled(aPickup_00) twice. First the player gets into the pickup (E),
-drives it (W) into the wall 22 m ahead (the first impact takes 10), gets out and back in beside it (E, E), and
-rams the wall (W, S to back off, W) through CityVehiclePose::applyWallImpact until it is wrecked. Each ram loses
-5, so the pickup's 500 health would take some 90 rams: it is staged at 12 before the rams, which take the rest
-(3 impacts, 12 -> -3). 5000 ms later (312 frames of 16 ms) it explodes with the player seated: the driver's
-health is 0, the mission fails as a death, the body 211 cm from the car is in the query, so the car's health
-is -559 and stat 18 goes 10 -> 559 (800 * (700 - 211) / 700). The press rewinds to the C3M2 marker with health
-300, no car, the PlayerTest on foot and stat 18 kept; the second run is the OG-424 step (the player on foot
-650 cm away) to the closing payout. A scratch probe in cp28 (script 28's car wrecked seated) gave the same
-death, failure and rewind.
+The cp36 step now runs script 36 to WaitKilled(aPickup_00) twice.
+1. The player gets into the pickup (E) and drives it (W) into the wall 22 m ahead. OG-425: that hit is at
+   61.6 km/h and takes 10.
+2. The player gets out and back in beside it (E, E).
+3. The player rams the wall (W, S to back off, W) until it is wrecked. Since OG-425 the rams go through the
+   pickup's own Vehicle::collision. OG-428: the run-ups after backing off hit at 20-25 km/h and lose 3-4
+   each, so the pickup's 500 health would take some 125-170 of them. A full-speed ram (135 km/h) loses 24,
+   which is 21 rams. The pickup is staged at 12 before the rams, which take the rest (4 impacts, 12 -> -2).
+4. 5000 ms later it explodes with the player seated. The driver's health is 0 and the mission fails as a
+   death. The body 318 cm from the car is in the query, so stat 18 goes 10 -> 437
+   (800 * (700 - 318) / 700).
+5. The press rewinds to the C3M2 marker with health 300, no car, the PlayerTest on foot and stat 18 kept.
+6. The second run is the OG-424 step (the player on foot 650 cm away) to the closing payout.
+
+A scratch probe in cp28 (script 28's car wrecked seated) gave the same death, failure and rewind before
+OG-425.
 
 Open items: CityRender keeps no PlayerTest body, so the seated body is the enter press position, not the door
 dummy plus the entry clip's root motion (within the enter press's 350 cm); the race rival, Cooper's car and
@@ -1431,3 +1438,24 @@ rewind after a failure inside script 32's own cinematic (after its wait triggere
 checkpoint, and after script 36's completion (openingMissionsPaid[12]) the ladder would bring back the C3M2
 wait; no current failure source reaches either (script 36's closing drops the CityPlayback car, and script 32's
 cinematic has no damage).
+
+## OG-425: the player car's original Vehicle in the checkpoint steps
+
+The CityRender player car is the ported Vehicle (VEHICLE.md "OG-425"). The checkpoint steps still drive it
+with the real keys. Two steps needed changes:
+- cp31. The step wrote `vehicle->speed = 300` before StopObject(aVan_00). The Vehicle has no speed setter, so
+  the playback now throws on such a write.
+  - W is held through the wait's last second, as two 500 ms frames: Vehicle::Update stores the speed at a
+    frame's start, and a car at rest gets no ground force at its first step. The step's 7 s are unchanged.
+  - The step then requires the van to move, StopObject to zero it, and the briefing to queue.
+  - The random-state pin moved from Randomizer 0x2a54c4e5, lrand48 0x831bc4101596 to 0x4a8de8d,
+    0x923dae607142. The van draws lrand48 itself for its sound picks (two draws on this path), and it moves
+    differently from the scaffold, so the spawns around it draw differently. Two runs gave the same states.
+- cp36. The rams' "stopped against the wall" test was an unchanged position. The Vehicle's bodies settle
+  without an exact rest, so the test is now |speed| < 30 cm/s for 10 frames.
+  - Each key is held at least 30 frames. Toggling W/S every frame never released Vehicle::Update's 200 ms
+    stop latch, so S never reversed.
+  - Each ram prints its speed and health loss ("OG-428 ram").
+
+Every other step passes unchanged: cp18, 19, 20, 25:2 (the Hummer drive), 26:3, 27:4, 28:5, 29:6, 30:7, 32,
+33 and 37, the opening smoke and the retail session.

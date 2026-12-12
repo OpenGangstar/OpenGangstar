@@ -138,13 +138,16 @@ mission playthroughs for discovery or verification.
   IsPositionOnJump and complete actor/vehicle jump behavior remain incomplete.
   See JUMP_PHYSICS.md.
 - [ ] Port physics, including collision, vehicle dynamics, rigid bodies,
-  and camera obstruction. Current movement uses the retail height mesh and
-  approximate collision against vertical scene triangles. The vehicle wall
-  test derives its footprint from the retail mesh and approximates it with
-  three circles. Wall contact estimates normal impact speed from the swept
-  bumper and applies the game's collision threshold and damage multiplier
-  from the vehicle record. The model's four wheel meshes roll with accepted travel, and
-  the front wheels steer with the current input. The vehicle camera reads
+  and camera obstruction. On-foot movement uses the retail height mesh and
+  approximate collision against vertical scene triangles. OG-425: the default
+  path's player car is the ported original Vehicle (RetailVehicle: Load,
+  CreateBody, Update, UpdatePhysic, collision) in its own Box2D world with the
+  game's contact listener and filter and GS3DStuff::CreateStaticBodies' Plane
+  and Jump bodies around the car (VEHICLE.md "OG-425"). Its drive, steering,
+  gears and wall damage are the original's. Other CityRender cars (race rival,
+  Cooper's car, ambient traffic) are not bodies in that world yet. The model's
+  four wheel meshes roll with accepted travel, and the front wheels show the
+  Vehicle's steering angle. The vehicle camera reads
   its rear setback, eye height, and target offsets from the retail car
   record. The occupied camera retains its previous eye and applies the retail
   setback bounds and steering rules against the port's vehicle pose and speed.

@@ -705,6 +705,10 @@ struct CityActor {
     std::optional<CityVehicleSuspension> suspension;
     std::optional<unsigned> gearProfile;
     std::optional<CityVehicleDrive> drive;
+    // OG-425: the Structs::Car record Vehicle::Load 0x30ff41 reads (RetailVehicle, city_vehicle_physics.h) and the
+    // record's metatype index (GetMetatypeFromName of its name).
+    std::optional<CityVehicleDefinition> vehicleRecord;
+    std::optional<int32_t> vehicleMetatype;
     std::optional<float> v6EngineSpeedRange;
     bool payphoneOnly = false;
     std::optional<CityAnimationClip> pursuitWalk;

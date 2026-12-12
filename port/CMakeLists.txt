@@ -501,14 +501,21 @@ if(BUILD_TESTING)
     add_executable(city_collision_test tests/city_collision.cpp city_view.cpp)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
     add_test(NAME city_collision COMMAND city_collision_test)
+    # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME city_collision_vehicles COMMAND city_collision_test --vehicles "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 
-    # OG-421: keyboard and gamepad steering through Win32TouchInput and CityPlayback::drive.
+    # OG-421: keyboard and gamepad steering through Win32TouchInput and CityPlayback::drive. OG-425: the drive model
+    # (turn at rest, steering curve, acceleration, braking, top speed) of the retail opening car.
     add_executable(city_vehicle_steering_test tests/city_vehicle_steering.cpp city_view.cpp win32_touch.cpp
         "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
     target_compile_definitions(city_vehicle_steering_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_include_directories(city_vehicle_steering_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
     target_link_libraries(city_vehicle_steering_test PRIVATE opengangstar_assets opengangstar_physics user32 xinput9_1_0)
-    add_test(NAME city_vehicle_steering COMMAND city_vehicle_steering_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME city_vehicle_steering_assets COMMAND city_vehicle_steering_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 
     add_executable(texture_ppm_test tests/texture_ppm.cpp)
     target_link_libraries(texture_ppm_test PRIVATE opengangstar_assets)
@@ -705,6 +712,8 @@ target_sources(opengangstar_physics PRIVATE retail_vehicle.cpp)
 # OG-356: Vehicle::explode 0x3130a1's driver (retailExplodeStageVehicle), shared by RetailVehicle and the
 # CityRender mission car.
 target_sources(opengangstar_physics PRIVATE retail_vehicle_explosion.cpp)
+# OG-425: the CityRender (default Play path) player car over RetailVehicle (city_vehicle_physics.h).
+target_sources(opengangstar_physics PRIVATE city_vehicle_physics.cpp)
 if(BUILD_TESTING)
     add_executable(retail_vehicle_test tests/retail_vehicle.cpp)
     target_link_libraries(retail_vehicle_test PRIVATE opengangstar_physics opengangstar_assets)

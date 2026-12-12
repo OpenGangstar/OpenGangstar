@@ -1031,3 +1031,164 @@ state, EventManager, ScriptManager state (five TagForKill commands for +0x60) an
 the ScriptManager rows over the retail Script table. Not replayable natively: the oracle's negative +0x60
 row (no command lowers the count below 0) and the non-zero `GetSpeed` rows (+976 is the Vehicle's Update
 state; the rows are checked against `getSpeedKmh`'s expression).
+
+# The CityRender player car through the original Vehicle (OG-425, OG-428)
+
+Before OG-425 the default Play path (CityRender, switch off) drove its car with `CityPlayback::drive`'s native
+scaffold: a yaw rate, a speed integrator over the decoded drive words, `CityVehiclePose::shiftGears` and
+`applyWallImpact` against `CityTerrain::walls`. The scaffold is gone. The car is now a `RetailVehicle`, the
+same port the retail session runs (sections above), and `city_vehicle_physics.{h,cpp}` binds it to CityRender.
+There is one vehicle physics implementation.
+
+## The original model
+
+All addresses are in `libsanangeles.so` (sha256 b322b642…86ea8a). The ARM checks used
+`llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-425/scripts/arm_dump.sh`, dumps in `logs/`).
+
+- Input. `CDrivingControlHandler::onEvent` (0x32db4a..0x32db50) passes the throttle and steering events to:
+  - `Vehicle::accelerate` 0x307d30: str +0x164, +344 |= 1, &= ~2.
+  - `Vehicle::brake` 0x307d48: str +0x168, +344 |= 2, &= ~1.
+  - `Vehicle::turn` 0x307d60: strb +0x150 (the positive flag), str +0x154 (the amount), +344 |= 4.
+  - `Vehicle::step` 0x30c035 clears the flags after each frame.
+- Bodies. `Vehicle::CreateBody` 0x30fac9 makes three dynamic bodies, none with damping:
+  - the chassis;
+  - a front (steered) body on a revolute joint with no limit and no motor;
+  - a rear body on a prismatic joint whose translation is locked at 0.
+  - Each wheel body weighs mass / 3.
+- `Vehicle::Update` 0x313b01 runs once per frame:
+  - It stores +976 = |v| from `sqrt` (0x313f9e).
+  - Accelerating forward, the drive force is forwardForce × lerp(accelerationFactors[gear − 1],
+    accelerationFactors[gear], the fraction of the current gear's speed band) × amount
+    (`gear_profiles::profiles`, Vehicle.cpp 0x30b59d).
+  - Accelerating in reverse uses reverseForce × amount.
+  - Braking a forward-moving car uses −reverseForce × amount; other braking uses −brakeForce × amount.
+  - When a forward car comes to rest it is stopped and latched (+344 |= 0x60). The brake stays off for 200 ms
+    of `realTime` before S reverses.
+- `Vehicle::UpdatePhysic` 0x30d6c9 runs at each fixed 1/60 s step (`GS3DStuff::update`'s loop, 0x2e09a6):
+  - It applies front × 2 × driveForce to the rear body while any wheel touches the ground.
+  - The force is cut while speed >= maximum, which is maxSpeed for a healthy car. In the player branch this
+    cuts a brake force too, so a car held at top speed does not slow under the brake until coasting drag
+    (coastDrag) takes it below maxSpeed. The AI branch keeps negative forces.
+  - It applies the lateral friction impulses.
+  - Steering (0x30dff2..0x30e10a):
+    - turn = steeringLimit° × a′ × sign × (1 − speed / maxSpeed × steerSpeedFactor) × steerScale.
+    - a′ = a^1.618034 (`powf` 0x30f246). The power is skipped when a is 0 or 1 (`fcmpeq` 0x30f236).
+    - sign = +1.0 (0x30e3a4) for the positive flag, −1.0 (0x30f468) otherwise.
+    - It then calls `b2Body::SetXForm(pivot, atan2(R.col1.y, R.col1.x) − turn)` on the front body. So the
+      wheels turn at rest (the factor is 1 at speed 0). The chassis turns only through the joint and the
+      wheels' impulses, so a car at rest does not turn.
+- `Vehicle::collision` 0x313385 is reached through `ContactListener::Add`:
+  - impactKmh = |projected contact velocity| × 3.6.
+  - Above 10 km/h it applies damage = (int)(damageFactor × impactKmh / 100 × 90).
+  - It updates the front or rear damage morph and calls `recordDamage`. The impact sound draws `lrand48`.
+- Static bodies. `GS3DStuff::CreateStaticBodies` 0x2ddf79 builds one CollisionBodyDef per AddXRef'd scene
+  instance: its four-vertex Plane and Jump mesh nodes. The transform node is FindAMesh's first mesh node
+  without Plane or Jump in its UID. `GS3DStuff::updateVisibility` 0x2dd7e1 creates and destroys a
+  definition's bodies as it becomes visible or hidden. District Plane nodes outside AddXRef'd scenes get no
+  bodies in the original either. The default path still uses them as `CityTerrain::walls`, for walking only.
+
+## The port
+
+- `CityVehiclePhysics` (one per `CityVehiclePose`):
+  - `Vehicle(int)` plus `Vehicle::Load` of the actor's Structs::Car record (objectType 3) over the actor's
+    model and skins, built with CCarFactory node classes.
+  - CreateBody in the CityTerrain heightmap context's `PhysicAttributes::s_world`. `InitWorld` 0x31a951 runs
+    with the game's ContactListener and ContactFilter.
+  - `advance` applies the input as `CDrivingControlHandler` does, then:
+    - `CityVehicleWorld::updateActive`;
+    - `RetailWorldUpdate::advance` (Update, then the fixed UpdatePhysic / Step / stepPhysic loop);
+    - `step`, then the trail manager update.
+  - It reads the pose back: position, yaw = the chassis angle, speed signed by `getVelDirec`, the gear, the
+    health, the steering angle, airborne.
+- `CityPlayback::stepVehiclePhysics` (city_view.cpp) creates the Vehicle at the car's first frame. It then
+  reconciles other owners' writes to the pose:
+  - a moved pose is a teleport (SetRotation / SetPosition / Stop / PhysicAttributes::Init);
+  - a speed set to 0 is `Vehicle::Stop` 0x309ead;
+  - a health or deformation change is another owner's damage or repair;
+  - any other speed write throws, because the original has no speed setter.
+- The statistics callees (distance, drift, jump, km, speed, damage) go to the playback words. vulkan.cpp
+  passes the finished drifts to `AchievementManager::recordDrift`.
+- `retailVehicleGearCount` / `retailVehicleGearAcceleration` / `retailVehicleGearShiftKmh` expose the
+  captured gear-profile words to the tests.
+- Removed scaffold: `CityVehiclePose::shiftGears`, `applyWallImpact`, `onRamp`, `verticalSpeed` and
+  `collisionDamageScale`. The pose's `v6EngineRpm` and `updateLights` stay.
+
+Host callees are bound only where CityRender owns the state. Anything else throws `logic_error`
+("OG-425: … is not reached …"); the default path never reaches those callees.
+- Sounds go through `RetailAudio` (null: no device, nothing plays).
+- `lrand48` is the application stream.
+- The material types (water, cliff, death water) are the heightmap's nav_mesh_arrays.bin buffers, as
+  `PhysicAttributes::LoadArrays` leaves them (retail: road 1, sidewalk 0, park 5, building 2, intersection 4,
+  cliff 3, water 6, death water 7), not the pre-LoadArrays .data image (the review found park treated as cliff).
+- `killPlayer` (death water, explosion effects) sets the playback's player health to 0, and
+  `recordDestroyedVehicle` reaches `AchievementManager::recordDestroyedVehicle` through the renderer. The city's
+  79 death-water triangles border its water and cliff triangles, so a car can reach them. After death water
+  CityPlayback::updateMission's CityVehiclePose::updateExplosion can still explode the zero-health pose 5000 ms
+  later; the original sets explosionFinished and does not explode the car (open).
+- `realTime` is the playback clock.
+- The doors come from the Vehicle's own words.
+- `hasLightMounts` is false and there is no timeline. `constructAnimator` returns NULL (loadExplosion
+  accepts it).
+- The radio and car-sound hooks are documented no-ops: CityRender's own radio and V6 engine own those.
+- `~Vehicle`'s EvVehicleDestroyed has no CityRender listener. `playerMoveTarget` is NULL, because CityRender's
+  PlayerTest names the car by its object word.
+
+Deviations (documented, not fabricated):
+- The car loads unpooled: the record's +4 & 0x200 is cleared, because the default path has no scene pools.
+- The car loads enabled (+4 |= 1). CityRender holds a pose only for a car its scripts enabled (Enable
+  0x33b490 / OnSpawn). Vehicle::enable's repair and shadow belong to the pose.
+- There is no visibility octree for static bodies. A CollisionBodyDef has bodies while the box of its bodies'
+  polygons (world space) meets the 9000 cm square around the car (the camera far plane, GS3DStuff::load), tested
+  each frame before the physics loop. The original keeps only the definitions in the camera's view, so behind the
+  camera the port holds bodies the original does not. (Review: the box first held only the body positions, but
+  the largest Plane reaches 98 m from its body, beyond the square.) Creating all 1455 Plane and 11 Jump
+  bodies at once overflows Box2D's 1024 broad-phase proxies, which throws.
+- The steering angle the pose shows is the revolute joint angle wrapped to (−180°, 180°]. SetXForm writes an
+  atan2 angle while the chassis keeps SetRotation's, so the two can differ by a full turn.
+
+## Behaviour now (all of it the original's)
+
+- At rest the wheels steer to the full angle (Lincoln: 45° × 1.25 = 56.25°) and the car stays put.
+- An analog amount follows the 1.618 power curve. The angle falls with speed to (1 − 0.5) of full at top speed.
+- Forwards, the path bends towards the control. In reverse, the path (rear first) still bends towards the
+  control and the nose swings the other way, as front wheels push it. The wheels always lean to the control's
+  side. The OG-421 sign is kept: a right control still turns the steered body clockwise.
+- The Lincoln reaches 130 km/h in gear 5. It brakes at reverseForce. S reverses only after the 200 ms stop
+  latch.
+- The car collides with the Plane and Jump bodies around it. `CityTerrain::walls` no longer stop the car.
+
+OG-419 (Box2D depenetration of the player car) was not chased. The car is a Box2D body against Box2D static
+bodies with the original position correction now, and no CityRender code pushes it out of walls.
+
+## OG-428: pickup rams
+
+`tests/city_vehicle_steering.cpp` rams a static Plane at full speed. The loss matches
+`(int)(damageFactor × impactKmh / 100 × 90)`:
+- The Lincoln at 130.07 km/h loses 35 of 500 health (damageFactor 0.3): 15 rams.
+- aPickup_00 at 135.12 km/h loses 24 of 500 (damageFactor 0.2): 21 rams.
+
+The original formula gives the same 24, so 21 full-speed rams wreck the pickup.
+
+In the cp36 step:
+- The 22 m run from rest hits at 61.6 km/h and loses 10.
+- The short run-ups after backing off hit at 20–25 km/h and lose 3–4 each, which would be some 125–170 rams
+  from 500 health.
+
+The scaffold took about 90 rams of 5 at that wall.
+
+## Evidence
+
+`city_vehicle_steering_test --assets` (ctest `city_vehicle_steering_assets`) runs on the retail opening car (the
+Lincoln) and on a flat synthetic heightmap. Every expected value comes from the record's tuning and the gear
+profiles:
+- turn at rest (±1, 0.5);
+- the steering curve at six speeds;
+- one first-gear frame's gain (forwardForce × lerp(f0, f1) × 2 / the bodies' mass per step, 2 %);
+- the top speed and the last gear;
+- the inert brake at top speed;
+- a full brake frame below it (reverseForce × 2 / mass per step, 3 %);
+- the full-speed ram for the Lincoln and the pickup;
+- the OG-421 controls (10 controls × 5 headings: the path's turn and the wheels' lean).
+
+`city_collision_test --vehicles` (ctest `city_collision_vehicles`) runs the door-sound and vehicle-camera
+fixtures on the same car.

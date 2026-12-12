@@ -1,0 +1,761 @@
+// OG-425: the CityRender player car over RetailVehicle (city_vehicle_physics.h, VEHICLE.md "OG-425").
+#include "city_vehicle_physics.h"
+
+#include "retail_actor_graph.h"
+#include "retail_actor_resource.h"
+#include "retail_actor_scene.h"
+#include "retail_audio.h"
+#include "retail_contacts.h"
+#include "retail_game_object_list.h"
+#include "retail_height.h"
+#include "retail_jump_surface.h"
+#include "retail_level_object.h"
+#include "retail_libgcc.h"
+#include "retail_physic_material_types.h"
+#include "retail_physics.h"
+#include "retail_random48.h"
+#include "retail_scene.h"
+#include "retail_scene_pool.h"
+#include "retail_trail.h"
+#include "retail_vehicle.h"
+#include "retail_world.h"
+#include "world_host_vehicle_attributes.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+#include <string>
+
+namespace {
+// A callee of the Vehicle that the CityRender player car does not reach: the original object it would
+// touch has no owner on the default path (VEHICLE.md OG-425 lists them). Reaching one is a port error.
+[[noreturn]] void unreachable(const char *callee) {
+    throw std::logic_error(std::string("OG-425: ") + callee +
+                           " is not reached by the CityRender player car (no default-path owner).");
+}
+
+struct NoLock final : RetailLevelObjectLock {
+    void setTarget(const std::shared_ptr<RetailTargetEntity> &value) override {
+        if (value)
+            unreachable("Lock::setTarget of the player car (Lock::getInstance 0x2fd1cd)");
+    }
+    bool targets(const RetailTargetEntity &) override { return false; } // the CityRender lock never names the car
+};
+
+struct Targets final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
+    NoLock lockOwner;
+    RetailCharacterTarget &player() override { unreachable("PlayerTest::GetPlayer +264 (the Character target)"); }
+    RetailLevelObjectLock &lock() override { return lockOwner; }
+    void removeChild(RetailActorScene &, RetailActorScene &) override {
+        unreachable("LevelObject highlight removeChild (showHighlight)");
+    }
+};
+
+struct Lifetime final : RetailGameObjectLifetime {
+    void preflightDestroy(RetailGameObjectListEntity &) override {}
+    void destroy(RetailGameObjectListEntity &) noexcept override {}
+    RetailGameObjectListEntity *createFromMetatype(std::int32_t) override {
+        unreachable("GameObjectManager::CreateGameObjectFromMetatype");
+    }
+};
+
+struct Clock final : RetailScenePoolTimer {
+    std::uint32_t now = 0;
+    std::uint32_t getRealTime() override { return now; }
+};
+
+// CCarFactory's construction of the car's own scene (Vehicle::Load 0x30ff41 Step 3, LevelObject::Load
+// constructScene): the actor's decoded model and skins, which the default path already loaded.
+// CCarFactory's node classes (CCarFactory::createNode 0x30a6a1) over one loaded resource of that model.
+struct Factory final : RetailLevelObjectFactory {
+    std::shared_ptr<RetailActorLoadedResource> resource;
+    std::string model;
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
+        if (name != model)
+            unreachable(("CColladaDatabase::constructScene(\"" + name + "\") of another resource").c_str());
+        return std::make_shared<RetailActorScene>(resource, RetailActorNodeFactory::carFactory);
+    }
+    std::shared_ptr<RetailActorScene> constructNode(const std::string &, const std::string &) override {
+        unreachable("CColladaDatabase::constructNode (a car record with a node name)");
+    }
+};
+
+struct NoSoundCallbacks final : CarSoundCallbacks {
+    // CarSounds::Init calls none; CarSounds::Update is reached only through updateCarSounds, which the default
+    // path's engine owner (CityRender's V6 engine voice, vulkan.cpp updateV6Engine) replaces.
+    bool isSoundPlaying(int, int) override { unreachable("CarSounds::s_SoundCallbacks isSoundPlaying"); }
+    int play(int, bool, float, float) override { unreachable("CarSounds::s_SoundCallbacks play"); }
+    void stop(int, int) override { unreachable("CarSounds::s_SoundCallbacks stop"); }
+    void setPitch(int, int, float) override { unreachable("CarSounds::s_SoundCallbacks setPitch"); }
+    void setVolume(int, int, float) override { unreachable("CarSounds::s_SoundCallbacks setVolume"); }
+};
+
+} // namespace
+
+float cityVehicleYawDegrees(float bodyAngle) {
+    // front = -R.col2 = (sin a, -cos a); CityRender heading (sin yaw, -cos yaw): yaw = a.
+    return std::remainder(bodyAngle * 57.29577951308232f, 360.f);
+}
+
+// ---------------------------------------------------------------- the car
+struct CityVehiclePhysics::Impl final : RetailVehicleHost {
+    CityVehicleWorld &contacts;
+    b2World &world;
+    RetailHeightTerrain &terrain;
+    RetailActorGraph graph;
+    Clock clock;
+    RetailScenePoolManager pools{graph, clock};
+    RetailLevelObjectTables tables;
+    CityMetatypeCatalog metatypes;
+    Targets targets;
+    Lifetime lifetime;
+    RetailGameObjectManagerLists gom{lifetime};
+    RetailLevelObjectWorld level{tables, metatypes, gom, pools, graph, targets, targets};
+    Factory factory;
+    NoSoundCallbacks soundCallbacks;
+    RetailTrailManager trails;
+    RetailWorldVehicleAttributes attributes;
+    // PhysicAttributes::MATERIAL_TYPE_* as LoadArrays 0x319ed5 freads them from nav_mesh_arrays.bin (the heightmap's
+    // CityNavigation::materialBuffers; retail: road 1, sidewalk 0, park 5, building 2, intersection 4, cliff 3,
+    // water 6, death water 7). The Vehicle's water, cliff and death-water tests compare triangle buffers with them.
+    RetailPhysicMaterialTypes materials;
+    std::shared_ptr<RetailLevelObject> playerObject; // PlayerTest::GetPlayer's Character identity
+    RetailPhysicsOwnerState playerOwner{5, 0, 0, 0}; // its Box2DUserInfo owner (category 5)
+    std::shared_ptr<RetailVehicle> car;
+    bool driving = false;
+    RetailWorldStepState step;
+    RetailWorldUpdate update{world, step};
+    double clockMs = 0;
+    std::uint32_t lastMs = 0;
+    // The frame's callees and statistics (advance's arguments).
+    const CityVehicleCallees *callees = nullptr;
+    CityVehicleStatistics *statistics = nullptr;
+    std::array<float, 2> deformationWords{};
+    std::uint32_t collisionCount = 0;
+    RetailVehiclePoint shadowPosition{};
+    RetailSceneQuaternion shadowRotation{0, 0, 0, 1};
+
+    Impl(CityVehicleWorld &c, b2World &w, RetailHeightTerrain &t)
+        : contacts(c), world(w), terrain(t),
+          attributes(RetailWorldVehicleAttributesOwners{[this]() -> RetailHeightTerrain * { return &terrain; }, world}) {
+        tables.setup();
+        retailLoadGs3dTrailManager(trails);
+    }
+
+    RetailVehicle &vehicle() { return *car; }
+
+    // ---- RetailVehicleHost
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &v, int count,
+                                                                          b2Body &body) override {
+        return attributes.createPhysicAttributes(v, count, body);
+    }
+    const RetailLevelObject *player() override { return playerObject.get(); }
+    RetailVehicle *playerVehicle() override { return driving ? car.get() : nullptr; }
+    // PlayerTest::driftFinished 0x301821 / jumpFinished 0x3017ed / addDistanceDriven 0x301855 /
+    // addCurrentDriftDistance 0x300e2d / addCurrentJumpDistance 0x300e4d on the playback's words.
+    CityVehicleStatistics &stats(const char *callee) {
+        if (!statistics)
+            throw std::logic_error(std::string(callee) + " outside CityVehiclePhysics::advance");
+        return *statistics;
+    }
+    void driftFinished() override {
+        auto &s = stats("PlayerTest::driftFinished 0x301821");
+        const auto value = s.driftDistance / 100; // __aeabi_idiv(+476, 100)
+        if (value > 0)
+            s.drifts.push_back(value); // AchievementManager::recordDrift 0x345a31
+        s.driftDistance = 0;
+    }
+    void jumpFinished() override {
+        auto &s = stats("PlayerTest::jumpFinished 0x3017ed");
+        const auto value = s.jumpDistance / 100;
+        if (value > 0)
+            s.longestJumpMeters = std::max(s.longestJumpMeters, value); // AchievementManager::recordJump 0x345871
+        s.jumpDistance = 0;
+    }
+    void addDistanceDriven(float d) override {
+        auto &s = stats("PlayerTest::addDistanceDriven 0x301855");
+        s.distanceDriven = retailF2iz(static_cast<float>(s.distanceDriven) + d);
+        if (s.distanceDriven > 99999) {
+            s.distanceDriven = 0;
+            ++s.kilometers; // AchievementManager::recordKmDriven 0x345ab5
+        }
+    }
+    void addCurrentDriftDistance(float d) override {
+        auto &s = stats("PlayerTest::addCurrentDriftDistance 0x300e2d");
+        s.driftDistance = retailF2iz(static_cast<float>(s.driftDistance) + d);
+    }
+    void addCurrentJumpDistance(float d) override {
+        auto &s = stats("PlayerTest::addCurrentJumpDistance 0x300e4d");
+        s.jumpDistance = retailF2iz(static_cast<float>(s.jumpDistance) + d);
+    }
+    void recordOnJump(std::int32_t bit) override {
+        // AchievementManager::recordOnJump 0x345905: updateMaskStat(41, bit), Thumb LSLS (shift >= 32: 0).
+        const auto shift = static_cast<std::uint32_t>(bit) & 0xffu;
+        stats("AchievementManager::recordOnJump 0x345905").jumpMask |= shift < 32 ? 1u << shift : 0u;
+    }
+    // Lights: the CityVehiclePose brake / reverse light words (CityVehiclePose::updateLights) are the default
+    // path's light owner; the car has no sceneData848 / 852 light mounts.
+    bool hasLightMounts(RetailVehicle &) override { return false; }
+    float rearDamage(RetailVehicle &) override { unreachable("repairVisualState rear damage (no light mounts)"); }
+    std::array<RetailVehiclePoint, 2> lightMountOffsets(RetailVehicle &) override {
+        unreachable("Vehicle light mount offsets (no light mounts)");
+    }
+    void setLightMounts(RetailVehicle &, const RetailVehiclePoint &, const RetailVehiclePoint &) override {
+        unreachable("Vehicle light mounts (no light mounts)");
+    }
+    void selectLights(RetailVehicle &, std::int32_t) override { unreachable("Vehicle selectLights (no light mounts)"); }
+    void lightsOff(RetailVehicle &) override { unreachable("Vehicle lightsOff (no light mounts)"); }
+    void siren(RetailVehicle &, bool) override { unreachable("Vehicle siren lights (cop_lights pool node)"); }
+    void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
+        // Vehicle::Load's loadUnpooledScene block (0x31016a..0x310394): +324 skin, +676..+688 wheels, +692 exterior.
+        auto &root = scene.root();
+        v.bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
+                         {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
+                          root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
+                         root.findUid("car_body-node"));
+    }
+    void finishLoadScene(RetailVehicle &, RetailActorScene &) override {
+        // enableSkinning(false) / enableBackfaceCulling / toggleInterior(false) / the shadow addChild: the
+        // CityRender car draws from its own actor (vehicleTransform), not this scene.
+    }
+    // The car's explosion is CityRender's (CityVehiclePose::updateExplosion, updateCityMissionCarExplosion):
+    // constructAnimator answers NULL (the Collada animator database has no CityRender owner), so
+    // explosionAnimator stays NULL as for a missing resource.
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &) override { return nullptr; }
+    const void *animatorTimeline(RetailActorSceneAnimator &) override { unreachable("explosion animator timeline"); }
+    const void *texture(const std::string &) override { unreachable("Vehicle::setupSceneNode (pooled scene)"); }
+    void *rootRecord(RetailActorScene &) override { unreachable("Vehicle::setupSceneNode (pooled scene)"); }
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &) override {
+        unreachable("Vehicle::setupSceneNode (pooled scene)");
+    }
+    RetailScenePoolFactory &gameFactory() override { unreachable("CGameFactory smoke / fire pools"); }
+    CarSoundCallbacks &carSoundCallbacks() override { return soundCallbacks; }
+    // Nodes: the CityRender car is drawn from its actor; the Vehicle's repair glass / light / material, shadow,
+    // interior and siren nodes are not built here, so every presence test answers false and the damage
+    // effects stay with CityVehiclePose (damageEffect, updateExplosion: Vehicle::Update's death timer).
+    bool hasNode(RetailVehicle &, RetailVehicleNode) override { return false; }
+    void setVisible(RetailVehicle &, RetailVehicleNode node, bool) override {
+        if (node == RetailVehicleNode::shadow) return; // +672 vt+0x50: the shadow is CityRender's
+        unreachable("ISceneNode::setVisible of a Vehicle node");
+    }
+    void setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t) override { unreachable("GS3DStuff::SetMaterialType"); }
+    void setMaterialFlag(RetailVehicle &, RetailVehicleNode, std::int32_t, bool) override { unreachable("GS3DStuff::SetMaterialFlag"); }
+    void setAlpha(RetailVehicle &, RetailVehicleNode, std::uint8_t, std::int32_t) override { unreachable("GS3DStuff::SetAlpha"); }
+    void setColor(RetailVehicle &, RetailVehicleNode, std::uint32_t, std::int32_t) override { unreachable("GS3DStuff::SetColor"); }
+    void setMaterialFiltering(RetailVehicle &, RetailVehicleNode, bool, bool) override { unreachable("GS3DStuff::SetMaterialFiltering"); }
+    void setBodyTexture(RetailVehicle &, bool) override { unreachable("Vehicle body texture"); }
+    void resetTransform(RetailVehicle &, RetailVehicleNode) override { unreachable("ISceneNode::resetTransform"); }
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) override { return std::nullopt; }
+    void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t) override { unreachable("ITimelineController::jumpTo"); }
+    void setTimelineScale(RetailVehicle &, RetailVehicleNode, float) override { unreachable("ITimelineController::setScale"); }
+    void enableSkinning(RetailVehicle &, bool) override { unreachable("Vehicle::enableSkinning 0x309171"); }
+    void toggleInterior(RetailVehicle &, bool) override { unreachable("Vehicle::toggleInterior 0x307e2d"); }
+    void enableBackfaceCulling(RetailVehicle &, bool) override { unreachable("Vehicle::enableBackfaceCulling 0x308045"); }
+    void startExplosionAnimation(RetailVehicle &) override { unreachable("Vehicle explosion animation"); }
+    void removeExplosionAnimation(RetailVehicle &) override { unreachable("Vehicle explosion animation"); }
+    void resetLights(RetailVehicle &) override { unreachable("Vehicle::_resetLights 0x30805d"); }
+    void setWheelsVisible(RetailVehicle &, bool) override { unreachable("Vehicle::showWheels / hideWheels"); }
+    void setDoorSoundSuppression(RetailVehicle &, std::int32_t) override { unreachable("Vehicle door sound suppression"); }
+    // The doors: CityPlayback::drive's door animation (CityVehiclePose::doorAction) plays the door clips and
+    // closes them; the Vehicle's own door words stay closed (no door animators), as isDoorOpened reads them.
+    bool isDoorOpened(RetailVehicle &v, bool left) override { return v.isDoorOpened(left); }
+    bool doorInTransition(RetailVehicle &v, bool left) override { return v.doorInTransition(left); }
+    void closeDoor(RetailVehicle &, bool) override { unreachable("Vehicle::closeDoor 0x30a58d (an open Vehicle door)"); }
+    // SoundManager (playEx / isSoundPlaying / stop) and the application lrand48 stream.
+    bool isSoundPlaying(std::int32_t id) override {
+        auto *audio = callees ? callees->audio : nullptr;
+        return audio && audio->isSoundPlaying(id);
+    }
+    std::int32_t playSound(std::int32_t id, bool loop, bool) override {
+        if (auto *audio = callees ? callees->audio : nullptr) {
+            audio->setUnknown140(true);
+            audio->play(static_cast<unsigned>(id), loop);
+            audio->setUnknown140(false);
+        }
+        return 0;
+    }
+    void stopSound(std::int32_t id) override {
+        if (auto *audio = callees ? callees->audio : nullptr)
+            audio->stop(static_cast<unsigned>(id));
+    }
+    std::int32_t lrand48() override {
+        auto *random = callees ? callees->random48 : nullptr;
+        if (!random)
+            throw std::logic_error("OG-425: libc lrand48 reached by the player car without the application stream.");
+        return static_cast<std::int32_t>(random->lrand48());
+    }
+    // The radio: CityRender's RadioPlayback stops at the exit (vulkan.cpp, the occupied change).
+    void saveAndStopRadio(RetailVehicle &) override {}
+    // CarSounds: carSoundMode stays 0 (CarSounds::Update is not driven); the engine voice is CityRender's
+    // V6 engine (vulkan.cpp updateV6Engine over CityVehiclePose::v6EngineRpm), which follows the seat.
+    std::int32_t carSoundMode(RetailVehicle &) override { return 0; }
+    void stopCarSounds(RetailVehicle &) override {}
+    void updateCarSounds(RetailVehicle &, float, std::uint32_t) override {} // cleanupSounds' fade-out: the V6 engine stops with the seat
+    void startCarSounds(RetailVehicle &) override {}
+    // device->getTimer()->getRealTime(): the integer milliseconds of the accumulated frame time.
+    std::uint32_t realTime() override { return lastMs; }
+    // Vehicle::Update's death water (the car on MATERIAL_TYPE_DEATH_WATER with all four wheels down: the city's
+    // 79 death-water triangles border its water and cliff ones, so the default path can reach it) and the
+    // explosion's effects: PlayerTest::GetPlayer()->health = 0 for the player's car, the playback's player health.
+    void killPlayer() override {
+        if (!callees || !callees->killPlayer)
+            unreachable("PlayerTest::GetPlayer()->health = 0 outside CityVehiclePhysics::advance");
+        callees->killPlayer();
+    }
+    // ~Vehicle 0x311499 (the playback replacing or dropping its car): EventManager::raise(EvVehicleDestroyed),
+    // whose receivers are the AI vehicle controllers (retail_ai); no CityRender controller drives or follows
+    // this car, so the raise reaches no listener.
+    void vehicleDestroyed(RetailVehicle &) override {}
+    void raiseVehicleEvent(RetailVehicle &, std::int32_t) override { unreachable("EventManager::raise(EvNPCVehicle)"); }
+    void displayOnMinimap(RetailVehicle &, bool, bool) override { unreachable("ScriptManager::displayOnMinimap 0x33e975"); }
+    void taggedKilled() override { unreachable("ScriptManager::taggedKilled 0x33cfed"); }
+    void recordVehicleSpeed(std::int32_t kph) override {
+        auto &s = stats("AchievementManager::recordVehicleSpeed 0x3458c5");
+        if (kph > 0)
+            s.highestSpeedKmh = std::max(s.highestSpeedKmh, static_cast<unsigned>(kph));
+    }
+    void recordDamage(std::int32_t damage) override {
+        auto &s = stats("AchievementManager::recordDamage 0x345881");
+        s.peakDamage = std::max(s.peakDamage, damage);
+    }
+    // AchievementManager::recordDestroyedVehicle 0x345ae5 (incrementStat(12, 1); the Vehicle is unread).
+    void recordDestroyedVehicle(RetailVehicle &) override {
+        ++stats("AchievementManager::recordDestroyedVehicle 0x345ae5").destroyedVehicles;
+    }
+    bool blockingCommandsSkipped() override { return false; } // ScriptManager +0x14: no skipped commands
+    void drawExplosion(const RetailVehiclePoint &, const RetailVehiclePoint &) override { unreachable("Explosion::drawExplosion"); }
+    void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float, std::int32_t) override {
+        unreachable("Explosion::applyExplosionDamage");
+    }
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override { unreachable("Character +196 lastHitVehicle"); }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { unreachable("PlayerTest +196 lastHitVehicle"); }
+    // PlayerTest +368 (moveToTarget): the CityRender PlayerTest (RetailPlayer, vulkan.cpp) names the playback car
+    // by its object word, never this Vehicle identity.
+    const RetailVehicle *playerMoveTarget() override { return nullptr; }
+    // ~Vehicle of the driven car (the playback dropping the pose while seated): the seat is CityVehiclePose::
+    // occupied, which goes with the dropped pose.
+    void playerLeaveDestroyedVehicle() override {}
+    void playerStopMovingTo() override { unreachable("PlayerTest::initMoveTo(0)"); }
+    void destroyCarSounds(RetailVehicle &) override {} // ~Vehicle: delete carSounds (the RetailCarSounds it owns)
+    void dropExplosionAnimator(RetailVehicle &) override {} // ~Vehicle: the NULL explosion animator
+    void removeShadow(RetailVehicle &) override { unreachable("root removeChild(shadow)"); }
+    void vehicleDeactivated(RetailVehicle &) override { unreachable("EventManager::raise(EvVehicleDeactivated)"); }
+    void setNodePosition(RetailVehicle &, RetailVehicleNode node, const RetailVehiclePoint &p) override {
+        if (node != RetailVehicleNode::shadow)
+            unreachable("ISceneNode::setPosition of a Vehicle node other than the shadow");
+        shadowPosition = p; // Vehicle::step's shadow pose (the CityRender shadow follows CityVehiclePose)
+    }
+    void setNodeRotation(RetailVehicle &, RetailVehicleNode node, const RetailSceneQuaternion &q) override {
+        if (node != RetailVehicleNode::shadow)
+            unreachable("ISceneNode::setRotation of a Vehicle node other than the shadow");
+        shadowRotation = q;
+    }
+    void stopSoundChannel(std::int32_t, std::int32_t, std::int32_t) override { unreachable("SoundManager::stop(channel)"); }
+    void setSoundSourcePosition(std::int32_t, std::int32_t, const RetailVehiclePoint &) override {
+        unreachable("SoundManager::setSourcePos 0x35294d");
+    }
+    bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &, RetailVehiclePoint &) override {
+        unreachable("LevelObject::canSeeLevelObject 0x317381");
+    }
+    float objectSpeed(RetailLevelObject &) override { unreachable("LevelObject::GetSpeed of an AI target"); }
+    std::int32_t randomizerRand() override { unreachable("irr::os::Randomizer::rand 0x1e07ed (vehicle AI)"); }
+    const RetailLevelObject *playerUnknown312() override { unreachable("PlayerTest +312"); }
+    bool playerUnknown372() override { unreachable("PlayerTest +372"); }
+    RetailTrailManager &trailManager() override { return trails; }
+    void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool) override { unreachable("ITimelineController::setLoop"); }
+    void addPooledChild(RetailVehicle &, RetailActorSceneNode &, RetailActorScene &) override {
+        unreachable("ISceneNode::addChild of a pooled light");
+    }
+
+    // ContactListener::Add's Vehicle::collision (vt dispatch with the projected contact velocity, m/s).
+    void collide(const RetailVehiclePoint &impact, std::int32_t category) {
+        ++collisionCount;
+        auto &v = vehicle();
+        const auto before = v.state().health;
+        v.collision(impact, category);
+        // The repairVisualState branch (0x3134c0..0x3134f8) as CityVehiclePose's front / rear deformation: the
+        // CityRender car's morph weights. Taken only when Vehicle::collision applied a hit (impactSpeed > 10
+        // and a type other than 5 / 8).
+        const float impactSpeed = std::sqrt(impact[0] * impact[0] + impact[1] * impact[1] + impact[2] * impact[2]) /
+                                  1000.0f * 3600.0f;
+        if (!(impactSpeed > 10.0f) || category == 5 || category == 8)
+            return;
+        (void)before;
+        const float amount = v.tuning().damageFactor * (impactSpeed / 100.0f);
+        const auto front = v.getFront();
+        const float inverse = 1.0f / impactSpeed;
+        const float frontDot =
+            impact[0] * inverse * front[0] + impact[1] * inverse * front[1] + impact[2] * inverse * front[2];
+        auto &value = deformationWords[frontDot >= 0.0f ? 0 : 1];
+        value = std::min(1.0f, amount + value);
+    }
+};
+
+// ---------------------------------------------------------------- the world part
+struct CityVehicleWorld::Impl final : RetailContactHost {
+    RetailContactListener contactListener{*this};
+    RetailContactFilter contactFilter{[this]() -> const RetailPhysicsOwnerState * { return playerOwner(); },
+                                      [this](RetailPhysicsOwnerState &owner, b2Shape &shape) {
+                                          jumpShape(owner, shape);
+                                      }};
+    CityVehiclePhysics::Impl *car = nullptr; // the one registered car (the CityPlayback car)
+    RetailPhysicsOwnerState noPlayer{5, 0, 0, 0};
+    b2World *staticWorld = nullptr;
+    RetailJumpSurfaceSequence sequence; // GS3DStuff's function-local jump ID (one per heightmap context)
+    // One CollisionBodyDef: an AddXRef'd scene instance's Plane definitions and Jump catalog, the bodies of
+    // its active state and the cm box of its bodies' polygons (the activation test). OG-425 review: the box holds
+    // the polygon vertices in world space, not only the body positions: a Plane's vertices lie up to 98 m from its
+    // body (the retail city's largest), more than the 90 m activation half-extent.
+    struct Owner {
+        std::vector<std::unique_ptr<RetailJumpSurfaceDefinition>> planes;
+        std::vector<b2Body *> bodies;
+        std::unique_ptr<RetailJumpSurfaceCatalog> jumps;
+        std::array<float, 2> minimum{1e30f, 1e30f}, maximum{-1e30f, -1e30f};
+        bool active = false;
+        void include(const b2Vec2 &p) {
+            minimum = {std::min(minimum[0], p.x * 100.f), std::min(minimum[1], p.y * 100.f)};
+            maximum = {std::max(maximum[0], p.x * 100.f), std::max(maximum[1], p.y * 100.f)};
+        }
+        void include(const RetailJumpSurfaceDefinition &definition) {
+            const b2XForm pose(definition.body.position, b2Mat22(definition.body.angle));
+            include(definition.body.position);
+            for (int32 k = 0; k < definition.polygon.vertexCount; ++k)
+                include(b2Mul(pose, definition.polygon.vertices[k]));
+        }
+    };
+    std::vector<Owner> owners;
+    std::map<std::string, std::size_t> ownerIndex;
+
+    void deactivate(Owner &owner) {
+        for (auto *body : owner.bodies)
+            staticWorld->DestroyBody(body);
+        owner.bodies.clear();
+        if (owner.jumps)
+            owner.jumps->deactivate();
+        owner.active = false;
+    }
+    void activate(Owner &owner) {
+        // GS3DStuff::updateVisibility 0x2ddd3c / 0x2ddd48: CreateBody, then CreateShape (no SetMassFromShapes).
+        for (const auto &plane : owner.planes) {
+            auto *body = staticWorld->CreateBody(&plane->body);
+            if (!body)
+                throw std::runtime_error("b2World::CreateBody returned NULL for Plane " + plane->identity);
+            owner.bodies.push_back(body);
+            if (!body->CreateShape(&plane->polygon))
+                throw std::runtime_error("b2Body::CreateShape failed for Plane " + plane->identity);
+        }
+        if (owner.jumps)
+            owner.jumps->activate(*staticWorld);
+        owner.active = true;
+    }
+    ~Impl() {
+        if (staticWorld)
+            for (auto &owner : owners)
+                if (owner.active)
+                    deactivate(owner);
+    }
+    void jumpShape(RetailPhysicsOwnerState &owner, b2Shape &shape) {
+        // ContactFilter::ShouldCollide's owner->+24->SetCurrentJumpShape 0x31ccf1.
+        if (!car || !car->attributes.setCurrentJumpShape(owner, shape))
+            unreachable("ContactFilter SetCurrentJumpShape of an owner other than the player car");
+    }
+    RetailVehicle &owned(RetailPhysicsOwnerState &owner, const char *callee) {
+        if (!car || !car->car || &owner != &car->car->ownerIdentity())
+            unreachable(callee);
+        return *car->car;
+    }
+    RetailContactNpcState &npc(RetailPhysicsOwnerState &) override { unreachable("ContactListener NPC record"); }
+    RetailContactVehicleState &vehicle(RetailPhysicsOwnerState &o) override {
+        return owned(o, "ContactListener vehicle record of another vehicle").contactState();
+    }
+    RetailContactRocketState &rocket(RetailPhysicsOwnerState &) override { unreachable("ContactListener rocket record"); }
+    RetailContactCharacterState &character(RetailPhysicsOwnerState &) override {
+        unreachable("ContactListener character record");
+    }
+    RetailPhysicsOwnerState *playerOwner() override { return car ? &car->playerOwner : &noPlayer; }
+    RetailPhysicsOwnerState *playerVehicle() override {
+        return car && car->driving && car->car ? &car->car->ownerIdentity() : nullptr;
+    }
+    RetailContactVector position(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetPosition"); }
+    RetailContactVector front(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetFront"); }
+    RetailContactVector right(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetRight"); }
+    float speed(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetSpeed"); }
+    bool dead(RetailPhysicsOwnerState &o) override { return owned(o, "ContactListener isDead").isDead(); }
+    bool dying(RetailPhysicsOwnerState &) override { unreachable("ContactListener isDying"); }
+    std::int32_t health(RetailPhysicsOwnerState &) override { unreachable("ContactListener getHealth"); }
+    std::int32_t metatype(RetailPhysicsOwnerState &o) override { return owned(o, "ContactListener GetMetatype").metatype(); }
+    RetailContactVector destination(RetailPhysicsOwnerState &) override { unreachable("ContactListener destination"); }
+    void setDestination(RetailPhysicsOwnerState &, RetailContactVector, int) override {
+        unreachable("ContactListener setDestination");
+    }
+    void runToLocationBase(RetailPhysicsOwnerState &, RetailContactVector) override { unreachable("ContactListener runToLocation"); }
+    void setTarget(RetailPhysicsOwnerState &, RetailPhysicsOwnerState &) override { unreachable("ContactListener setTarget"); }
+    void hitByCar(RetailPhysicsOwnerState &, int, float, RetailPhysicsOwnerState &) override {
+        unreachable("ContactListener hitByCar");
+    }
+    void lockPlayerControls() override { unreachable("ContactListener lockPlayerControls"); }
+    void playerOnObjectKilled(RetailPhysicsOwnerState &) override { unreachable("ContactListener onObjectKilled"); }
+    void playHorn(RetailPhysicsOwnerState &) override { unreachable("ContactListener Vehicle::playHorn"); }
+    void explode(RetailPhysicsOwnerState &, bool) override { unreachable("ContactListener explode"); }
+    void collision(RetailPhysicsOwnerState &o, RetailContactVector impact, int category) override {
+        owned(o, "ContactListener Vehicle::collision of another vehicle");
+        car->collide({impact.x, impact.y, impact.z}, category);
+    }
+    void raisePlayerEvent4() override { unreachable("ContactListener EvPlayer 4"); }
+};
+
+CityVehicleWorld::CityVehicleWorld() : state(std::make_unique<Impl>()) {}
+CityVehicleWorld::~CityVehicleWorld() = default;
+b2ContactListener &CityVehicleWorld::listener() { return state->contactListener; }
+b2ContactFilter &CityVehicleWorld::filter() { return state->contactFilter; }
+std::size_t CityVehicleWorld::staticBodies() const {
+    std::size_t count = 0;
+    for (const auto &owner : state->owners)
+        count += owner.bodies.size() + (owner.jumps ? owner.jumps->bodies().size() : 0);
+    return count;
+}
+
+void CityVehicleWorld::createStaticBodies(b2World &world, const std::vector<CityStaticBodySource> &sources) {
+    auto &s = *state;
+    if (s.staticWorld) {
+        if (s.staticWorld != &world)
+            throw std::logic_error("GS3DStuff::CreateStaticBodies' bodies belong to one PhysicAttributes::s_world.");
+        return;
+    }
+    s.staticWorld = &world;
+    for (const auto &source : sources) {
+        auto [found, inserted] = s.ownerIndex.try_emplace(source.ownerIdentity, s.owners.size());
+        if (inserted)
+            s.owners.emplace_back();
+        auto &owner = s.owners[found->second];
+        if (source.jump) {
+            if (!owner.jumps)
+                owner.jumps = std::make_unique<RetailJumpSurfaceCatalog>(s.sequence);
+            RetailJumpSurfaceSource jump;
+            jump.identity = source.identity;
+            jump.ownerIdentity = source.ownerIdentity;
+            jump.uid = source.uid;
+            jump.verticesCm.assign(source.verticesCm.begin(), source.verticesCm.end());
+            jump.currentAbsolute = source.current;
+            jump.placementAbsolute = source.placement;
+            if (!owner.jumps->append(jump))
+                throw std::logic_error("RetailJumpSurfaceCatalog rejected the CreateStaticBodies Jump marker " +
+                                       source.identity);
+            owner.include(owner.jumps->definition(owner.jumps->size() - 1));
+        } else {
+            RetailStaticPlaneSource plane;
+            plane.identity = source.identity;
+            plane.verticesCm = source.verticesCm;
+            plane.indices345 = source.indices345;
+            plane.currentAbsolute = source.current;
+            plane.placementBox = source.placementBox;
+            owner.planes.push_back(retailStaticPlaneDefinition(plane));
+            owner.include(*owner.planes.back());
+        }
+    }
+}
+
+void CityVehicleWorld::updateActive(const std::array<float, 3> &center, float halfExtentCm) {
+    auto &s = *state;
+    if (!s.staticWorld)
+        throw std::logic_error("CityVehicleWorld::updateActive before createStaticBodies.");
+    // Deactivate first, so the broad phase never holds both sets.
+    const auto inside = [&](const Impl::Owner &owner) {
+        return owner.maximum[0] >= center[0] - halfExtentCm && owner.minimum[0] <= center[0] + halfExtentCm &&
+               owner.maximum[1] >= center[1] - halfExtentCm && owner.minimum[1] <= center[1] + halfExtentCm;
+    };
+    for (auto &owner : s.owners)
+        if (owner.active && !inside(owner))
+            s.deactivate(owner);
+    for (auto &owner : s.owners)
+        if (!owner.active && inside(owner)) {
+            const auto needed = owner.planes.size() + (owner.jumps ? owner.jumps->size() : 0);
+            if (s.staticWorld->GetProxyCount() + static_cast<int32>(needed) >= b2_maxProxies)
+                throw std::runtime_error("OG-425: the CollisionBodyDefs around the player car exceed the Box2D broad-phase "
+                                         "capacity (" + std::to_string(b2_maxProxies) + " proxies).");
+            s.activate(owner);
+        }
+}
+
+// ---------------------------------------------------------------- CityVehiclePhysics
+namespace {
+RetailSceneQuaternion yawRotation(float yawDegrees) {
+    // Vehicle::resetBodyPosition 0x309dd1: body angle = rotation Z (toEulerDegree) * -0.017453292: the scene
+    // rotation Z of a CityRender heading yaw is -yaw.
+    return retailSceneEulerQuaternion(0.0f, 0.0f, -yawDegrees * 0.017453292f);
+}
+} // namespace
+
+CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicleDefinition &record,
+                                       RetailHeightTerrain &terrain, const CityNavigation &navigation, b2World &world,
+                                       CityVehicleWorld &contacts,
+                                       const std::array<float, 3> &position, float yawDegrees,
+                                       std::optional<CityNavigation::TriangleRef> ground, std::int32_t health)
+    : state(std::make_unique<Impl>(contacts, world, terrain)) {
+    auto &s = *state;
+    if (contacts.impl().car)
+        throw std::logic_error("OG-425: the CityRender heightmap world drives one player car at a time.");
+    auto source = std::make_shared<RetailActorSceneSource>();
+    source->model = actor.model;
+    source->skins = actor.skins;
+    s.factory.resource = RetailActorLoadedResource::create(std::move(source));
+    s.factory.model = record.model;
+    // GetMetatypeFromName over a catalog that names the car.
+    if (!actor.vehicleMetatype)
+        throw std::runtime_error("OG-425: the player car " + record.name + " has no metatype (GetMetatypeFromName).");
+    const auto metatype = *actor.vehicleMetatype;
+    s.metatypes.records.resize(static_cast<std::size_t>(metatype) + 1);
+    auto &entry = s.metatypes.records[static_cast<std::size_t>(metatype)];
+    entry.type = 3;
+    entry.name = record.name;
+    entry.sourceNameLength = static_cast<std::uint32_t>(record.name.size());
+    s.playerObject = std::make_shared<RetailLevelObject>(s.level);
+    s.car = std::make_shared<RetailVehicle>(s.level, world, s);
+    for (std::size_t i = 0; i < s.materials.value.size(); ++i)
+        s.materials.value[i] = static_cast<std::int32_t>(navigation.materialBuffers[i]);
+    s.car->bindMaterialTypes(s.materials);
+    contacts.impl().car = &s;
+    try {
+        // Deviation (VEHICLE.md OG-425): the car loads unpooled (its own scene) even when its record's flags
+        // ask for the GameObjectManager scene pool (+4 & 0x200): the default path has no pooled scenes.
+        // The record's +4 & 1 (LevelObject::isEnabled) is the Load-time state; CityRender holds a car pose only for a
+        // car its scripts have enabled (Enable 0x33b490 / OnSpawn), so the car loads enabled and Load's CreateBody
+        // 0x30fac9 runs (Vehicle::enable's other effects, repair and the shadow, belong to CityRender's pose).
+        auto unpooled = record;
+        unpooled.objectFields[0] &= ~0x200;
+        unpooled.objectFields[0] |= 1;
+        s.car->load(unpooled, 3, s.factory);
+        if (!s.car->body())
+            throw std::runtime_error("OG-425: the player car's Vehicle::Load created no body (disabled record).");
+        s.car->setHealth(health);
+        teleport(position, yawDegrees, ground);
+    } catch (...) {
+        contacts.impl().car = nullptr;
+        throw;
+    }
+}
+
+CityVehiclePhysics::~CityVehiclePhysics() {
+    auto &s = *state;
+    if (s.contacts.impl().car == &s)
+        s.contacts.impl().car = nullptr;
+    s.car.reset();
+}
+
+RetailVehicle &CityVehiclePhysics::vehicle() { return *state->car; }
+const RetailVehicle &CityVehiclePhysics::vehicle() const { return *state->car; }
+std::array<float, 2> CityVehiclePhysics::deformation() const { return state->deformationWords; }
+void CityVehiclePhysics::setDeformation(const std::array<float, 2> &value) { state->deformationWords = value; }
+std::uint32_t CityVehiclePhysics::collisions() const { return state->collisionCount; }
+
+std::optional<CityNavigation::TriangleRef> CityVehiclePhysics::groundTriangle() const {
+    auto *attributes = state->car->physicAttributesObject();
+    if (!attributes)
+        return std::nullopt;
+    const auto triangle = state->attributes.heightController(*attributes).state(0).triangle;
+    if (triangle.buffer == UINT16_MAX)
+        return std::nullopt;
+    return triangle;
+}
+
+void CityVehiclePhysics::teleport(const std::array<float, 3> &position, float yawDegrees,
+                                  std::optional<CityNavigation::TriangleRef> ground) {
+    auto &v = vehicle();
+    v.setRotation(yawRotation(yawDegrees));
+    v.setPosition(position); // Vehicle::SetPosition 0x30bc4d: the scene position, then resetBodyPosition
+    v.stop();
+    for (auto *body : {v.body(), v.frontWheelBody(), v.rearWheelBody()})
+        if (body)
+            body->WakeUp();
+    if (ground) {
+        // PhysicAttributes::Init 0x3200f9(material, triangle, position) on PhysicInfo[0].
+        auto *attributes = v.physicAttributesObject();
+        if (!attributes)
+            throw std::logic_error("Vehicle PhysicAttributes +24 is NULL at PhysicAttributes::Init.");
+        state->attributes.heightController(*attributes).init(ground->buffer, ground->indexOffset, position);
+    }
+}
+
+void CityVehiclePhysics::stop() { vehicle().stop(); }
+void CityVehiclePhysics::setHealth(std::int32_t value) { vehicle().setHealth(value); }
+
+void CityVehiclePhysics::setDriving(bool value) {
+    if (value == isDriving)
+        return;
+    auto &s = *state;
+    auto &v = vehicle();
+    if (value) {
+        v.setDriver(s.playerObject.get(), &s.playerOwner); // Vehicle::setDriver 0x308e49 (the Player)
+        s.driving = true;
+        v.startDriving();
+    } else {
+        v.stopDriving();
+        s.driving = false;
+    }
+    isDriving = value;
+}
+
+CityVehicleFrame CityVehiclePhysics::advance(double deltaMs, float throttle, float steer,
+                                             const CityVehicleCallees &callees, CityVehicleStatistics &statistics) {
+    auto &s = *state;
+    auto &v = vehicle();
+    s.callees = &callees;
+    s.statistics = &statistics;
+    struct Reset {
+        Impl &s;
+        ~Reset() {
+            s.callees = nullptr;
+            s.statistics = nullptr;
+        }
+    } reset{s};
+    // The integer device milliseconds of the playback clock (RetailWorldUpdate's elapsed is their difference).
+    s.clockMs += std::max(0.0, deltaMs);
+    const auto now = static_cast<std::uint32_t>(std::floor(s.clockMs));
+    const auto elapsed = now - s.lastMs;
+    s.lastMs = now;
+    s.clock.now = now;
+    if (isDriving) {
+        // CDrivingControlHandler::onEvent (0x32db4a..): the throttle event's positive is accelerate(amount), its
+        // negative brake(amount); the steering event is turn(positive, amount), positive = screen right (OG-421).
+        if (throttle > 0)
+            v.accelerate(throttle);
+        else if (throttle < 0)
+            v.brake(-throttle);
+        if (steer != 0)
+            v.turn(steer > 0, std::abs(steer));
+    }
+    struct Vehicles final : RetailWorldVehicles {
+        RetailVehicle &v;
+        explicit Vehicles(RetailVehicle &x) : v(x) {}
+        std::size_t size() const override { return 1; }
+        void updateFrame(std::size_t, std::int32_t ms) override { v.update(ms); }
+        void updatePhysics(std::size_t, float seconds) override { v.updatePhysic(seconds); }
+        void synchronizePhysics(std::size_t) override { v.stepPhysic(); }
+    } vehicles{v};
+    // GS3DStuff::update's updateVisibility (the CollisionBodyDef bodies around the car; GS3DStuff::load's far plane
+    // 9000 cm, see CityVehicleWorld::updateActive) before the fixed physics loop.
+    constexpr float collisionVisibilityCm = 9000;
+    const auto here = v.getPosition();
+    s.contacts.updateActive({here[0], here[1], here[2]}, collisionVisibilityCm);
+    s.update.advance(elapsed, vehicles);
+    v.step();      // GS3DStuff::update calls step after the fixed physics loop
+    s.trails.update(); // GS3DStuff::update's s_TrailMgr->Update()
+    CityVehicleFrame frame;
+    const auto position = v.getPosition();
+    frame.position = {position[0], position[1], position[2]};
+    frame.yawDegrees = cityVehicleYawDegrees(v.body()->GetAngle());
+    const auto st = v.state();
+    frame.speed = st.speed * 100.0f * (st.direction == 3 ? -1.0f : 1.0f);
+    // b2RevoluteJoint::GetJointAngle is the bodies' unwrapped angle difference: UpdatePhysic's SetXForm writes
+    // atan2(...) - turn (in (-pi, pi]) to the steered body while the chassis keeps SetRotation's angle, so the
+    // two can differ by a whole turn; the wheel angle is the difference within (-180, 180].
+    frame.steeringDegrees = static_cast<float>(
+        std::remainder(static_cast<double>(static_cast<b2RevoluteJoint *>(v.steeringJoint())->GetJointAngle()),
+                       6.283185307179586) * 57.29577951308232);
+    frame.gear = st.direction == 3 ? -1 : static_cast<std::int32_t>(st.gear);
+    frame.health = st.health;
+    frame.airborne = v.airborne();
+    frame.physicsSteps = s.step.completedSteps;
+    return frame;
+}

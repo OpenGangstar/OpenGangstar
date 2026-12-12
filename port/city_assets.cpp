@@ -3279,6 +3279,8 @@ std::vector<CityMissionDefinition> loadCityMissions(FileSystemBase& assets)
 // placement's car, OG-332 a SpawnPoint car metatype's).
 void bindCityVehicleRecord(CityActor& placed, const CityVehicleDefinition& vehicle, CityAnimationLibraries& libraries)
 {
+    // OG-425: the record RetailVehicle loads for the CityRender player car (CityPlayback::drive).
+    placed.vehicleRecord = vehicle;
     // Vehicle::Load copies the signed word at offset 128 into health.
     placed.vehicleHealth = vehicle.vehicleWords[(128 - 72) / 4];
     placed.vehicleMaxHealth = vehicle.vehicleWords[(156 - 72) / 4];
@@ -3356,6 +3358,7 @@ std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const 
         car.actor = *spawnActor;
         car.actor.radioStation = vehicle.radioStation;
         bindCityVehicleRecord(car.actor, vehicle, libraries);
+        car.actor.vehicleMetatype = id; // OG-425: GetMetatypeFromName of the record's name
         bindCityVehiclePlayerClips(library, vehicle, playerModel, car.seated, car.clips);
     }
     return cars;
@@ -6115,7 +6118,12 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     }
     const auto bindVehicle = [&](CityActor& placed, const PlacementObject& definition) {
         placed.radioStation = definition.radioStation;
-        if (definition.vehicle) bindCityVehicleRecord(placed, *definition.vehicle, libraries);
+        if (definition.vehicle) {
+            bindCityVehicleRecord(placed, *definition.vehicle, libraries);
+            // OG-425: LevelObject::GetMetatype 0x316a51 of the placed car (GetMetatypeFromName of its name).
+            const auto metatype = city.metatypes.find(definition.vehicle->name);
+            if (metatype >= 0) placed.vehicleMetatype = metatype;
+        }
     };
     const CityVehicleDefinition* openingVehicle = nullptr;
     for (const auto& placement : placements) {

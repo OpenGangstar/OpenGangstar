@@ -2,6 +2,7 @@
 
 #include "city_assets.h"
 #include "city_particles.h"
+#include "city_vehicle_physics.h"
 #include "retail_animation.h"
 #include "retail_camera.h"
 #include "retail_mission.h"
@@ -117,6 +118,9 @@ struct CityTerrain {
                        const std::array<float, 3>& absoluteTranslationCm);
     std::vector<CityTriangle> walls;
     std::vector<std::array<CityTriangle, 2>> jumpRamps;
+    // OG-425: GS3DStuff::CreateStaticBodies 0x2ddf79's Plane / Jump body sources of the AddXRef'd scenes, in
+    // the scene walk's order; the player car's PhysicAttributes::s_world holds their bodies.
+    std::vector<CityStaticBodySource> staticBodies;
     VehicleFootprint vehicleFootprint;
 
     struct GroundContact {
@@ -411,8 +415,6 @@ struct CityVehiclePose {
     size_t entrySide = 0;
     double seatedMs = 0;
     double wheelTravel = 0;
-    float verticalSpeed = 0;
-    bool onRamp = false;
     bool airborne = false;
     int32_t jumpDistanceCm = 0;
     float steering = 0;
@@ -423,7 +425,6 @@ struct CityVehiclePose {
     double lightTimeMs = 0;
     bool damageEnabled = false;
     double destroyedMs = 0;
-    float collisionDamageScale = 0;
     int32_t peakCollisionDamage = 0;
     float rearDeformation = 0;
     float frontDeformation = 0;
@@ -434,11 +435,21 @@ struct CityVehiclePose {
     std::vector<WheelSuspension> suspension;
     std::array<float, 2> chassisTilt{};
     std::optional<size_t> groundTriangle;
+    // OG-425: the original Vehicle (RetailVehicle over Box2D) CityPlayback::drive steps for this car, created at
+    // the first drive frame, and the pose words drive() last wrote from it: a difference at the next frame is
+    // another owner's placement (teleport), Stop (speed 0) or damage (health).
+    std::shared_ptr<CityHeightmapContext> physicsContext; // the world `physics` lives in (declared first: outlives it)
+    std::shared_ptr<CityVehiclePhysics> physics;
+    struct PhysicsSync {
+        std::array<float, 3> position;
+        float yaw, speed;
+        int32_t health;
+        float frontDeformation, rearDeformation;
+    };
+    std::optional<PhysicsSync> physicsSync;
     void updateLights(bool braking, double deltaMs = 0);
-    void shiftGears(unsigned profile);
     int v6EngineRpm(unsigned profile, float speedRange) const;
     void applyDamage(int32_t amount);
-    void applyWallImpact(const std::array<float, 3>& normalVelocity);
     void updateExplosion(double deltaMs);
     DamageEffect damageEffect() const;
 };
@@ -621,6 +632,14 @@ struct CityPlayback {
     unsigned highestVehicleSpeedKmh = 0;
     int32_t drivenCentimeters = 0;
     uint32_t drivenKilometers = 0;
+    // OG-425: PlayerTest +476 / +480 (current drift / jump distance) and the finished drifts.
+    int32_t driftDistance = 0;
+    int32_t jumpDistance = 0;
+    std::vector<int32_t> finishedDrifts; // AchievementManager::recordDrift arguments, drained by the renderer
+    uint32_t destroyedVehicles = 0;      // AchievementManager::recordDestroyedVehicle calls, drained by the renderer
+    // OG-425: SoundManager for the player car's Vehicle sounds (bound by the renderer each frame; null without
+    // an audio device).
+    RetailAudio* audio = nullptr;
     double failureElapsedMs = 0;
 
     // OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions
@@ -639,6 +658,10 @@ struct CityPlayback {
     void damagePlayer(int32_t amount, bool bypassArmor = false);
     CityDoorSounds drive(const CityOpening& opening, const CityTerrain& terrain,
                          std::array<float, 2> input, double deltaMs, bool interact);
+    // OG-425: one game frame of the car's original Vehicle (CityVehiclePhysics) with the drive input (throttle
+    // input[1], screen-right steering input[0]; zero for an empty car), and the pose / statistics it writes.
+    void stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
+                            std::array<float, 2> input, double deltaMs);
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                       std::array<float, 3> position, float yaw);
     // OG-295: the opening vehicle actor's car (the mission's Vehicle LevelObject, aHummer_00) at its

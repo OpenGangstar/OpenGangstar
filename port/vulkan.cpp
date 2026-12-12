@@ -10874,6 +10874,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs && !cityBlockingTutorialShown(*cityRender) &&
                     interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
+                // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
+                // SoundManager (Vehicle::collision / playDriveSfx).
+                playback.random48 = cityRender->random48;
+                playback.audio = cityRender->audio.get();
                 const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !cityBlockingTutorialShown(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
@@ -11338,7 +11342,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->achievements->recordVehicleSpeed(playback.highestVehicleSpeedKmh);
                     if (playback.drivenKilometers > previousDistance)
                         cityRender->achievements->recordKilometerDriven();
+                    for (const auto drift : playback.finishedDrifts) cityRender->achievements->recordDrift(drift);
+                    for (uint32_t i = 0; i < playback.destroyedVehicles; ++i)
+                        cityRender->achievements->recordDestroyedVehicle();
                 }
+                playback.finishedDrifts.clear();
+                playback.destroyedVehicles = 0;
                 if (playback.vehicle && !sceneEnded) {
                     if (cityRender->achievements)
                         cityRender->achievements->recordDamage(playback.vehicle->peakCollisionDamage);
@@ -14434,10 +14443,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!playback.vehicle->occupied || !playback.nextMissionVehicleAcquired || !render.vanAcquisitionScript)
                             throw std::runtime_error("Script 31 did not accept entry to its van.");
-                        for (int step = 0; step < 7; ++step) update(1000);
+                        // OG-425: the van moves under its own Vehicle (W held through the wait's last second, two
+                        // frames: Vehicle::Update stores the speed at a frame's start) before StopObject stops it; the
+                        // car has no speed setter another owner could write.
+                        for (int step = 0; step < 6; ++step) update(1000);
+                        touch->message(window, WM_KEYDOWN, 'W', 0);
+                        update(500);
+                        update(500);
+                        touch->message(window, WM_KEYUP, 'W', 0);
                         if (!render.vanAcquisitionScript || playback.scriptedVehicleExit || render.pendingHummerCinematic)
                             throw std::runtime_error("Script 31 skipped the authored van wait.");
-                        playback.vehicle->speed = 300;
+                        if (playback.vehicle->speed <= 0)
+                            throw std::runtime_error("Script 31's van did not move under the throttle.");
                         update(1);
                         // OG-174: StopObject(aVan_00) (opcode 99) stops the van and does not exit it.
                         if (render.vanAcquisitionScript || playback.scriptedVehicleExit || playback.vehicle->speed != 0 ||
@@ -14743,9 +14760,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto lrand48State = render.random48 ? render.random48->state() : 0;
                         std::cout << "Checkpoint 31 random streams: Randomizer 0x" << std::hex << randomizerState
                                   << ", lrand48 0x" << lrand48State << std::dec << ".\n" << std::flush;
-                        if (randomizerState != 0x2a54c4e5u || lrand48State != 0x831bc4101596ull)
+                        // OG-425 re-pin (was Randomizer 0x2a54c4e5, lrand48 0x831bc4101596): the van is the original
+                        // Vehicle now. It draws lrand48 itself for its sound picks (Vehicle::playDriveSfx's landing sound,
+                        // Vehicle::collision's impact sound; two draws on this path), and it moves differently from the
+                        // scaffold, so the spawns drawn around it (SpawnPoint's Randomizer and lrand48 rolls) differ.
+                        // Both states are deterministic across runs.
+                        if (randomizerState != 0x4a8de8du || lrand48State != 0x923dae607142ull)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x2a54c4e5, lrand48 0x831bc4101596).");
+                                                     "(Randomizer 0x4a8de8d, lrand48 0x923dae607142).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
@@ -15418,8 +15440,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         reachPickup();
                         {
                             // OG-426: the player gets into the pickup (E) and drives it into walls (W held; S backs
-                            // it off a wall it is stopped against) until CityVehiclePose::applyWallImpact
-                            // (Vehicle::collision, CityRender's one source of vehicle damage) wrecks it, then stays
+                            // it off a wall it is stopped against) until Vehicle::collision 0x313385 (OG-425: the
+                            // player car's RetailVehicle, CityRender's one source of vehicle damage) wrecks it, then stays
                             // seated through Vehicle::Update's 5000 ms timer. Vehicle::explode's effects kill the
                             // driver (0x31333e: PlayerTest +0xe0 = 0) and applyExplosionDamage reaches the
                             // PlayerTest body where the player got in: PlayerTest::applyDamage's seated branch
@@ -15446,8 +15468,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             int frames = 0, impacts = 0;
                             for (; frames < 1000 && !impacts; ++frames) {
                                 const auto before = pickup.health;
+                                const auto speedBefore = pickup.speed;
                                 update(16);
-                                if (pickup.health < before) ++impacts;
+                                if (pickup.health < before) {
+                                    ++impacts;
+                                    // OG-428: the ram's speed and Vehicle::collision's health loss.
+                                    std::cout << "OG-428 ram: " << frames + 1 << " frames from rest, "
+                                              << speedBefore * 0.036f << " km/h, health " << before << " -> "
+                                              << pickup.health << ".\n" << std::flush;
+                                }
                             }
                             touch->message(window, WM_KEYUP, key, 0);
                             for (int step = 0; step < 200 && pickup.speed != 0; ++step) update(16);
@@ -15464,29 +15493,39 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // Nothing moves the PlayerTest body while the player drives: it stays where they got in.
                             const auto body = playback.player->position;
                             const auto healthAtEntry = pickup.health;
-                            // The pickup's 500 health would take some 90 rams at this wall (each loses 5 from the run-up
-                            // the backing off allows; the 22 m run took 10): it is staged near its end, and the rams
-                            // below take the rest through CityVehiclePose::applyWallImpact.
+                            // The pickup's 500 health would take many rams at this wall (OG-428: the run-up the backing
+                            // off allows loses little; VEHICLE.md): it is staged near its end, and the rams below take
+                            // the rest through the Vehicle's own Vehicle::collision.
                             pickup.health = std::min(pickup.health, 12);
                             key = 'W';
                             touch->message(window, WM_KEYDOWN, key, 0);
-                            int still = 0, reversing = 0;
+                            int still = 0, held = 0;
                             impacts = 0;
-                            auto last = pickup.position;
                             for (frames = 0; frames < 6000 && pickup.health > 0; ++frames) {
                                 const auto before = pickup.health;
+                                const auto speedBefore = pickup.speed;
                                 update(16);
-                                if (pickup.health < before) ++impacts;
+                                if (pickup.health < before) {
+                                    ++impacts;
+                                    std::cout << "OG-428 ram: " << speedBefore * 0.036f << " km/h, health " << before
+                                              << " -> " << pickup.health << ".\n" << std::flush;
+                                }
                                 if (!seated() || playback.missionFailure)
                                     throw std::runtime_error("Script 36's pickup drive left the seat or failed the mission.");
-                                still = pickup.position == last ? still + 1 : 0;
-                                last = pickup.position;
-                                if (key == 'W' && still >= 10) {
+                                // OG-425: the Vehicle's bodies settle against the wall without coming to an exact rest;
+                                // the car counts as stopped below 0.3 m/s (Vehicle::Update stops a coasting car below
+                                // 0.1 m/s, 0x313f9e).
+                                still = std::abs(pickup.speed) < 30 ? still + 1 : 0;
+                                // Each key is held at least 30 frames: Vehicle::Update's stop latch (+344 & 0x40) holds
+                                // the brake off for 200 ms after the car stops, before S reverses (0x313b01).
+                                ++held;
+                                if (key == 'W' && held >= 30 && still >= 10) {
                                     touch->message(window, WM_KEYUP, key, 0);
                                     key = 'S';
                                     touch->message(window, WM_KEYDOWN, key, 0);
-                                    reversing = 0;
-                                } else if (key == 'S' && (++reversing >= 90 || still >= 10)) {
+                                    held = 0;
+                                } else if (key == 'S' && (held >= 90 || (held >= 30 && still >= 10))) {
+                                    held = 0;
                                     touch->message(window, WM_KEYUP, key, 0);
                                     key = 'W';
                                     touch->message(window, WM_KEYDOWN, key, 0);

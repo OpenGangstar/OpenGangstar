@@ -10252,9 +10252,9 @@
     },
     {
       "id": "OG-425",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Default-path driving model vs Vehicle::UpdatePhysic 0x30d6c9: the original turns at rest and applies powf(amount, 1.618034) (0x30f246) to analog steering; the CityPlayback scaffold needs speed to turn and steers linearly, and the rest of its drive model differs. Port the original vehicle physics for the player car.",
-      "notes": "From the OG-421 review."
+      "notes": "From the OG-421 review. Done in OG-425: the default-path player car runs RetailVehicle (Vehicle::Update 0x313b01 / UpdatePhysic 0x30d6c9) through city_vehicle_physics; scaffold drive removed. Steering powf(a,1.618034) 0x30f246, turn at rest, gear profiles, brake cut at top speed (0x30ed64), collision damage (int)(factor*kmh/100*90): pickup full-speed ram 24 (21 rams). Reviewer fixed the navigation material table, death water, long-wall activation, light tests and the displayed heading. cp31 re-pinned to Randomizer 0x4a8de8d / lrand48 0x923dae607142 (van playDriveSfx 0x312da2 and collision draws). BATCH109 with the full matrix."
     },
     {
       "id": "OG-426",
@@ -10270,9 +10270,9 @@
     },
     {
       "id": "OG-428",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Pickup destructibility on CityRender: Vehicle::collision damage formula matches, but the port speed model gives 5-10 damage per wall ram, so aPickup_00 (500 health) takes 50-100 rams. Check contact speed and damage factor against the original, and whether weapon fire can damage the pickup.",
-      "notes": "From the OG-426 review."
+      "notes": "From the OG-426 review. Done in OG-425: the default-path player car runs RetailVehicle (Vehicle::Update 0x313b01 / UpdatePhysic 0x30d6c9) through city_vehicle_physics; scaffold drive removed. Steering powf(a,1.618034) 0x30f246, turn at rest, gear profiles, brake cut at top speed (0x30ed64), collision damage (int)(factor*kmh/100*90): pickup full-speed ram 24 (21 rams). Reviewer fixed the navigation material table, death water, long-wall activation, light tests and the displayed heading. cp31 re-pinned to Randomizer 0x4a8de8d / lrand48 0x923dae607142 (van playDriveSfx 0x312da2 and collision draws). BATCH109 with the full matrix."
     },
     {
       "id": "OG-429",
@@ -10303,6 +10303,24 @@
       "status": "TODO",
       "description": "OG-422 test gaps: NPCWeapon setting a gun, and a shot at an NPC without +4 bit 2 (two surviving mutations).",
       "notes": "From the OG-422 review."
+    },
+    {
+      "id": "OG-434",
+      "status": "TODO",
+      "description": "Death water on the default path: after killPlayer the CityRender pose still explodes 5000 ms later; the original does not. Match Vehicle::Update's death-water branch.",
+      "notes": "From the OG-425 review."
+    },
+    {
+      "id": "OG-435",
+      "status": "TODO",
+      "description": "Other CityRender cars (race rival, Cooper's car, ambient traffic) are not bodies in the player car's Box2D world, so the player car drives through them. Port the original car-car contacts.",
+      "notes": "From the OG-425 review."
+    },
+    {
+      "id": "OG-436",
+      "status": "TODO",
+      "description": "Drivable-route wall coverage probe for the default-path car (Plane/Jump bodies only, faithful to CreateStaticBodies) and remove the now-unused CityActor::collisionDamageScale decode.",
+      "notes": "From the OG-425 review."
     }
   ],
   "orchestrator_resources": [
