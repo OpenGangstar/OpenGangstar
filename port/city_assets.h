@@ -1173,6 +1173,10 @@ struct CityPostFightScene : CityMissionCinematic {
         std::vector<std::string> basketballFightTargets;
         std::vector<std::pair<uint32_t, std::vector<uint8_t>>> basketballFightCommands;
         std::vector<std::string> cooperFightTargets;
+        // OG-438: the NPCs script 27's C2M501 arrival enables (21) and leaves enabled at its end whose faction (NPC +424,
+        // NPC::Load) is 1 or 2 and that are not kill targets: opcode 46 (75) sends them into the fight too (LC_00 and
+        // Juan_00, faction 1, Fists), in the scene's placement order.
+        std::vector<std::string> cooperFightAllies;
         std::vector<std::pair<uint32_t, std::vector<uint8_t>>> cooperFightCommands;
         std::vector<std::pair<uint32_t, std::vector<uint8_t>>> cooperNextDriveCommands;
         std::optional<CityCinematicPlacement> locoGuardPlacement;

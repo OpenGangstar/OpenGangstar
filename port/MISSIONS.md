@@ -1476,7 +1476,7 @@ AI.md OG-423). In the route:
   before any hit. Then the punch and lock as before. The OG-422 order (punch first, back off, wait for a
   shot) cannot happen: with Fists equipped up close, the guard's 0x80 blocks the gun switch on distance.
 - Script 27 (75, opcode 46): Loco_00..02 attack the player from the fight's start (0x40,
-  attackIssued). Juan_00 and LC_00 are reached by opcode 46 too but are not CityPlayback fight bodies.
+  attackIssued). Juan_00 and LC_00 are reached by opcode 46 too (OG-438: now as fight bodies, below).
 - Script 28 (47, opcode 46): LocoGuard_00..02 arrive under their GuardController (state 3 or 8 with
   0x80) and, from 47, attack.
 - Script 36 (142, 215, opcode 46): the Locos and YakuzaA_00 aim at the player (Juan_00's +4 0x240 is not

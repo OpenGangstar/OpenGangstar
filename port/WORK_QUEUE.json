@@ -10330,9 +10330,9 @@
     },
     {
       "id": "OG-438",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Script 27 allies: Juan_00 and LC_00 are reached by opcode 46 but are not fight bodies (LC_00 never prepared); in the original they help kill the Locos. Make them fight participants through MeleeNpc.",
-      "notes": "From the OG-423 review."
+      "notes": "From the OG-423 review. Done in OG-438: Juan_00 and LC_00 (script 27 commands 39-42, Fists, +4 0x240, faction 1) are fight bodies from the arrival handoff until script 93 disables them; Locos never pick them (bit 2, 0x315f6a) and their punches never land (0x2f71cc), but turn on an ally who hits them (notifyAttacked). OG-444: EvNPC 26 cone test, CityPlayback::detachedCopy (own fight AI and bullet traces; reviewer fix), one restockAtWeaponShop helper; updateMeleeNpc/RetailNpc::update unification planned only. Reviewed, BATCH114 with the full matrix."
     },
     {
       "id": "OG-439",
@@ -10366,9 +10366,9 @@
     },
     {
       "id": "OG-444",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Fight AI test and cleanup: an EvNPC 26 case with the target inside the cone between range and 2x range (surviving mutation); stop the script 36 harness copies sharing fightAi with the real playback; merge the two restock blocks into one helper; plan unifying updateMeleeNpc with RetailNpc::update.",
-      "notes": "From the OG-439 review."
+      "notes": "From the OG-439 review. Done in OG-438: Juan_00 and LC_00 (script 27 commands 39-42, Fists, +4 0x240, faction 1) are fight bodies from the arrival handoff until script 93 disables them; Locos never pick them (bit 2, 0x315f6a) and their punches never land (0x2f71cc), but turn on an ally who hits them (notifyAttacked). OG-444: EvNPC 26 cone test, CityPlayback::detachedCopy (own fight AI and bullet traces; reviewer fix), one restockAtWeaponShop helper; updateMeleeNpc/RetailNpc::update unification planned only. Reviewed, BATCH114 with the full matrix."
     },
     {
       "id": "OG-445",
@@ -10381,6 +10381,18 @@
       "status": "TODO",
       "description": "Combat draw follow-ups: weapon drop on NPC::die; guns for the OG-327 scripted ranged reinforcements; flash and impact timelines keep animating through cinematics as the original; bound CityPlayback::hitWarnings when no HUD; split tests/city_collision.cpp (about 6k lines, now /bigobj) into a combat test file.",
       "notes": "From the OG-431 review."
+    },
+    {
+      "id": "OG-447",
+      "status": "TODO",
+      "description": "Player lock and punch filter: port PlayerTest::getAttackableTarget 0x303315 (on-screen check; hostility test unless on Fists) and send the player punch through Character::punch's target filter (bit 2 and category 5/3). Today a locked ally flinches with sound and EvNPC 8, and the lock can pick an ally with a gun.",
+      "notes": "From the OG-438 review."
+    },
+    {
+      "id": "OG-448",
+      "status": "TODO",
+      "description": "city_collision Debug stack: verifyFightAi (645 KiB frame), verifyMeleeAi (399 KiB) and verifyArmedNpc (320 KiB) approach the 1 MiB stack. Split by case or set /STACK; fold into the OG-446 test-file split.",
+      "notes": "From the OG-438 review."
     }
   ],
   "orchestrator_resources": [

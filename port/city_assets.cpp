@@ -6414,6 +6414,30 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     prepareFightActor(attack.attacker);
                 }
                 for (const auto& target : next.cooperFightTargets) prepareFightActor(target);
+                // OG-438: opcode 46 0x33ac02 (script 27 75) walks GameObjectManager list 0 and sends every enabled NPC
+                // of faction 1 or 2 into the fight, not only the kill targets: the NPCs the C2M501 arrival enabled (21)
+                // and did not disable again by its end (LC_00 at 39, Juan_00 at 41; their Disable 87 / 91 come after
+                // the fight).
+                next.cooperFightAllies.clear();
+                for (const auto& cue : next.cooperNextArrival.placements) {
+                    const auto& name = cue.actor;
+                    if (name == "Player" ||
+                        std::find(next.cooperFightTargets.begin(), next.cooperFightTargets.end(), name) !=
+                            next.cooperFightTargets.end() ||
+                        std::find(next.cooperFightAllies.begin(), next.cooperFightAllies.end(), name) !=
+                            next.cooperFightAllies.end())
+                        continue;
+                    const auto last = std::find_if(next.cooperNextArrival.placements.rbegin(),
+                        next.cooperNextArrival.placements.rend(), [&](const auto& entry) { return entry.actor == name; });
+                    if (!last->visible) continue;
+                    const auto definition = findObject(name);
+                    if (definition.type != 5 || !definition.npcFaction ||
+                        (*definition.npcFaction != 1 && *definition.npcFaction != 2))
+                        continue;
+                    loadCinematicActor(*last);
+                    prepareFightActor(name);
+                    next.cooperFightAllies.push_back(name);
+                }
                 for (const auto& target : next.basketballFightTargets) prepareFightActor(target);
                 for (const auto& target : next.postBasketballAmbushTargets) prepareFightActor(target);
                 for (const auto& target : next.elToroSecondFightTargets) prepareFightActor(target);

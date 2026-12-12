@@ -4001,6 +4001,8 @@ void verifyArmedNpc()
                     "Weapon::shoot did not take a round and stamp the shot time.");
             const auto traces = cityBulletTraces(playback);
             require(!traces.empty(), "A shot left no bullet trace.");
+            if (shotTimes.empty()) // OG-438 review: a detachedCopy starts without the playback's BulletTraceManager
+                require(cityBulletTraces(playback.detachedCopy()).empty(), "detachedCopy shared the bullet traces.");
             const auto trace = traces.back();
             require(trace.start[2] == 126.5f, "The bullet trace does not start at the gun's flash_dummy_gun-node.");
             require(playback.muzzleFlash && (*playback.muzzleFlash)[2] == 126.5f,
@@ -4085,6 +4087,103 @@ void verifyArmedNpc()
     }
     std::cout << "Armed NPC equips its gun out of Fists range, fists up close, fires per attack delay, hits through "
                  "CastRay, damages armour first.\n";
+}
+
+// OG-438 / OG-444: verifyFightAi's script 27 ally and EvNPC 26 range cases, in their own frame (verifyFightAi's
+// Debug frame no longer fits the default 1 MB stack with them).
+void verifyFightAllyAndSearchRange()
+{
+    const auto terrain = armedTestTerrain();
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    const auto prepare = [&](CityPlayback& playback, std::array<float, 3> player) {
+        playback.random48 = &random;
+        playback.factions = &factions;
+        playback.cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+        playback.player = CityPlayerPose{player, 0};
+    };
+    const auto record = [](int32_t category, uint32_t flags4, int32_t faction, int32_t weapon) {
+        auto value = meleeTestRecord(flags4, weapon);
+        value.fields[0] = category;
+        value.fields[4] = faction;
+        return value;
+    };
+    const auto addActor = [](CityOpening& opening, const std::string& name, const CityNpcRecord& value) {
+        auto& actor = opening.actors.emplace_back(opening.actors.front());
+        actor.name = name;
+        actor.npcRecord = value;
+        actor.npcFaction = value.fields[4];
+    };
+    const auto spawn = [&](CityPlayback& playback, const CityOpening& opening, const std::string& name,
+                           std::array<float, 3> position, float yaw) -> CityFightOpponent& {
+        playback.spawnFightOpponent(opening, terrain, {0, name, position, {0, 0, yaw}, true}, false);
+        return playback.locoOpponents.at(name);
+    };
+    {
+        // OG-438: script 27's ally (Juan_00 / LC_00: faction 1, +4 0x240, Fists). After opcode 46 the Loco goes for
+        // the player and the ally for the Loco. The ally's punches hurt the Loco (+4 0x244), whose
+        // NPC::notifyAttacked (SetTarget(source)) turns it on the ally; the Loco's punches never reach the ally
+        // (Character::punch 0x2f710d: a non-player target needs +4 bit 2, 0x2f71cc, then category 5 or 3), so
+        // he neither flinches nor loses health. The ally keeps punching below 25 health (the
+        // health test is for a faction 2 attacker: 0x31607e, NPC::attackCurrentTarget), and once the Loco is dead finds
+        // no other target: goToIdle, 0x40 cleared.
+        auto opening = armedTestOpening(180);
+        opening.actors.front().npcRecord = record(6, 0x244, 2, 0);
+        addActor(opening, "Juan_00", record(6, 0x240, 1, 0));
+        CityPlayback playback;
+        prepare(playback, {0, 600, 0});
+        playback.playerHealth = 100000;
+        auto& loco = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        auto& juan = spawn(playback, opening, "Juan_00", {0, -300, 0}, 180);
+        playback.factionsAttack(opening, terrain);
+        require(loco.melee.target == std::optional<std::string>("Player") &&
+                    juan.melee.target == std::optional<std::string>("Loco_00") && juan.melee.weapon.type == 0,
+                "Opcode 46 did not aim the Loco at the player and the ally (Fists) at the Loco.");
+        int frames = 0;
+        for (; frames < 3000 && loco.health == 100; ++frames) playback.updateLocoFight(opening, terrain, 16);
+        require(loco.health < 100 && loco.melee.target == std::optional<std::string>("Juan_00"),
+                "The ally's punch did not hurt the Loco and turn it on the ally (NPC::notifyAttacked).");
+        bool flinched = false;
+        for (frames = 0; frames < 6000 && loco.health > 0; ++frames) {
+            playback.updateLocoFight(opening, terrain, 16);
+            const auto a = juan.melee.clock.animation;
+            flinched |= a == 84 || a == 85 || a == 86 || a == 162;
+            require(juan.health == 100, "The Loco's punch hurt the ally (+4 0x240).");
+            if (loco.health > 0 && loco.health <= 25)
+                require(juan.melee.target == std::optional<std::string>("Loco_00") && (juan.melee.flags356 & 0x40u),
+                        "The faction 1 ally stopped attacking a Loco at or below 25 health.");
+        }
+        require(loco.health == 0 && !flinched, "The ally did not finish the Loco, or the Loco's punch reached him.");
+        for (frames = 0; frames < 10; ++frames) playback.updateLocoFight(opening, terrain, 16);
+        require(!juan.melee.target && !(juan.melee.flags356 & 0x40u),
+                "The ally did not give up the fight once no faction 2 NPC was left (acquireTarget found none).");
+    }
+    {
+        // OG-444: EvNPC 26's range is twice the weapon's (0x3003a0..0x3003b8: getRange << 1, i2f, then
+        // Character::isTargetInRange). An armed guard outside its search radius whose target is inside its cone,
+        // beyond the Beretta's 2000 cm but within 4000 cm, takes no EvNPC 26 (no wait, not state 2). NPC::_detect then
+        // loses the target (beyond its 2000 cm radius: EvNPC 19, state 10).
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, 1);
+        CityPlayback playback;
+        prepare(playback, {0, -1000, 0});
+        playback.playerHealth = 10000;
+        auto& guard = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8) && guard.melee.weapon.type == 1,
+                "The guard did not detect the player with its Beretta.");
+        guard.pose.position = {1500, 1500, 0}; // 2121 cm from its search origin
+        guard.pose.yaw = 0;                    // its front is -Y
+        playback.player->position = {1500, 1500 - 3000, 0}; // straight ahead, 3000 cm: range < d < 2 * range
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(10) && !(guard.melee.flags356 & 8u) &&
+                    guard.melee.waitDuration != 5,
+                "EvNPC 26 was raised for a target in the cone within twice the weapon range.");
+    }
+    std::cout << "Opcode 46's faction 1 ally fights a Loco unhurt and keeps on below 25 health; no EvNPC 26 within "
+                 "twice the weapon range.\n";
 }
 
 // OG-423: opcode 46 0x33ac02 (NPC::attackTarget(NULL) on every faction 1 / 2 NPC, the target from the ported
@@ -4365,6 +4464,25 @@ void verifyFightAi()
         spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
         require(playback.fightAi && playback.fightAiState("Loco_00") == std::optional<uint32_t>(3),
                 "A guard spawned after the clear did not get a fresh GuardController in state 3.");
+        // OG-444: a test step's copy (detachedCopy) never shares the AIManager: one holding a controller cannot be
+        // copied (refused), and a copy of one without controllers gets its own.
+        bool refused = false;
+        try {
+            (void)playback.detachedCopy();
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused, "detachedCopy shared or copied an AIManager that holds a GuardController.");
+        opening.actors.front().npcRecord = record(6, 0x244, 2, 0);
+        spawn(playback, opening, "Loco_00", {0, 0, 0}, 0); // the respawn drops the controller (removeAI), adds none
+        require(playback.fightAi && !playback.fightAiState("Loco_00"), "The +428 6 respawn kept its controller.");
+        // OG-438 review: nor the renderer's impact-scene consumer (a sentinel: detachedCopy never dereferences it).
+        playback.bulletTraceView = reinterpret_cast<RetailBulletTraceHost*>(&playback);
+        auto copy = playback.detachedCopy();
+        playback.bulletTraceView = nullptr;
+        require(copy.fightAi && copy.fightAi != playback.fightAi && copy.locoOpponents.count("Loco_00"),
+                "detachedCopy shared the playback's AIManager.");
+        require(!copy.bulletTraceView && !copy.bulletTraces, "detachedCopy shared the bullet traces or their view.");
     }
     std::cout << "Opcode 46 aims the faction 1 / 2 NPCs (getAttackableTarget) at once; a GuardController detects, "
                  "loses and re-detects the player, answers a hit, gives up after " << waitFrames
@@ -5803,6 +5921,7 @@ int wmain(int argc, wchar_t** argv)
         verifyMeleeAi();
         verifyArmedNpc();
         verifyFightAi();
+        verifyFightAllyAndSearchRange();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();

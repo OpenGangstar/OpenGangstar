@@ -393,3 +393,8 @@ that these opponents are not AIManager controllers; see below.)
   arrest test (bit 31) never passes. ScriptManager::isInCinematic answers false: updateLocoFight runs
   only outside the cinematics.
 * Opcode 46 0x33ac02 is `CityPlayback::factionsAttack` (COMBAT.md OG-423).
+* OG-438: script 27's allies LC_00 and Juan_00 (+428 6) are CityPlayback fight bodies with no controller (Enable
+  adds none for 6); opcode 46 and NPC::Update's attack branch drive them (COMBAT.md "Script 27's allies").
+* OG-444: `CityPlayback::detachedCopy` gives a test step's copy (the script 36 harness's `isolatedFight` and
+  `secondFight`) its own AIManager, so the copy's updates cannot reach this playback's controllers. A RetailAiManager
+  is not copyable, so a playback whose AIManager holds a controller is refused (logic_error) rather than shared.

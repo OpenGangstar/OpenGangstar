@@ -4590,6 +4590,23 @@ std::optional<uint32_t> CityPlayback::fightAiState(std::string_view name) const
     return fightAi ? fightAi->state(name) : std::nullopt;
 }
 
+CityPlayback CityPlayback::detachedCopy() const
+{
+    CityPlayback copy = *this;
+    if (fightAi) {
+        if (!fightAi->manager.npcControllers().empty() || !fightAi->manager.vehicleControllers().empty())
+            throw std::logic_error("CityPlayback::detachedCopy: the AIManager holds a controller (not copyable).");
+        // An AIManager without controllers: EvNPC 16 reaches no receiver (it attaches 17, 18, 20 and 21 only).
+        copy.fightAi = std::make_shared<CityFightAi>();
+    }
+    // OG-438 review: nor the BulletTraceManager (not copyable) and the renderer's impact scenes (OG-431
+    // bulletTraceView): the copy's first armed shot creates its own manager, so its shots and its OnAnimate
+    // cannot reach this playback's traces or CityRender's CityCombatDraw.
+    copy.bulletTraces.reset();
+    copy.bulletTraceView = nullptr;
+    return copy;
+}
+
 void CityPlayback::clearFightOpponents()
 {
     locoOpponents.clear();

@@ -10430,6 +10430,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *handoff.nextCheckpoint;
                         completeOpeningMission(*cityRender, 4, *route.cooperNextTitle);
                         clearCityMissionConditions(*cityRender);
+                        // OG-438: the closing takes the allies out of the fight. 87 / 91 Disable and 88 / 92
+                        // Enable(Marker_C2M5LC02 / Marker_C2M5J02) re-place them for the scene, and its 105
+                        // PlayScript(84) runs 93, whose Disable(Juan_00, LC_00, ElToro_00, Latisha_00) moves them to
+                        // list 2 (LevelObject::disable 0x316e81): each ally's last closing placement is that Disable.
+                        // (The cinematic does not run updateLocoFight, so the Disable takes effect at its end.)
+                        for (const auto& ally : route.cooperFightAllies) {
+                            const auto& closing = route.cooperNextClosing.placements;
+                            const auto last = std::find_if(closing.rbegin(), closing.rend(),
+                                [&](const auto& cue) { return cue.actor == ally; });
+                            const auto body = playback.locoOpponents.find(ally);
+                            if (body == playback.locoOpponents.end()) continue;
+                            if (last == closing.rend() || last->visible)
+                                throw std::logic_error("unported: script 27's closing leaves the ally " + ally +
+                                                       " enabled (no Disable at its end).");
+                            body->second.disabled = true;
+                        }
                         if (route.brawlUnlockedScript == windowsPostBrawlCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostBrawlCheckpointScript);
@@ -10876,6 +10892,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
                             }
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
+                        }
+                        // OG-438: script 27's allies (LC_00, Juan_00: enabled by the C2M501 arrival, 39 / 41, and still
+                        // enabled at its end) are fight bodies too, where their 40 / 42 ActorWalkTo left them, so that
+                        // opcode 46 (75) reaches them as it reaches the Locos (CityPlayback::factionsAttack).
+                        if (&scene == &route.cooperNextArrival) {
+                            for (const auto& ally : route.cooperFightAllies) {
+                                const auto origin = std::find_if(scene.placements.rbegin(), scene.placements.rend(),
+                                    [&](const auto& cue) { return cue.actor == ally; });
+                                if (origin == scene.placements.rend() || !origin->visible)
+                                    throw std::logic_error("Missing retail script 27 ally placement.");
+                                auto placement = *origin;
+                                if (const auto* motion = cityCinematicMotion(scene, ally, scene.durationMs))
+                                    placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                                playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
+                            }
                         }
                         CityScriptProgram program(1);
                         for (const auto& [opcode, payload] : commands)
@@ -13607,6 +13638,53 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << " frames at 1000 cm, " << playback.npcShots << " armed NPC shots so far).\n"
                                   << std::flush;
                     }
+                    // OG-437: the player restocks at the unlocked weapon shop before scripts 27 and 28 (OG-413's
+                    // restock, restored), as a player facing three armed Locos or guards would: E at its entrance,
+                    // then each of its two services (health, vest) that is not full is selected (Down), confirmed and
+                    // bought (Enter, Enter) with the cash the chain earned, and Escape leaves. Real key messages only;
+                    // the shop code sells, charges and heals. Without it the chains passed only on the missed shots
+                    // of the pinned lrand48 stream: with every guard shot hitting, cp26:3 died in script 28 and cp25:2
+                    // ended it with 4 vitals (MISSIONS.md OG-437). OG-444: the one helper of both steps (it was two
+                    // copies); the same key messages, checks and messages. Returns the vitals before the shop.
+                    const auto restockAtWeaponShop = [&](int script) {
+                        auto& render = *cityRender;
+                        auto& playback = render.playback;
+                        const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+                        const auto pressKey = [&](WPARAM key) {
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, key, 0);
+                        };
+                        const auto step = "Script " + std::to_string(script);
+                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
+                            throw std::runtime_error(step + " checkpoint has no unlocked weapon shop.");
+                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
+                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
+                        update(16);
+                        pressKey('E');
+                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
+                            throw std::runtime_error(step + " weapon shop did not open on its entrance press.");
+                        for (int service = 0; service < 2; ++service) {
+                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
+                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
+                            if (full) continue;
+                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
+                            const auto cashBeforeService = playback.playerCash;
+                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
+                            pressKey(VK_RETURN);
+                            pressKey(VK_RETURN);
+                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
+                                playback.playerCash != cashBeforeService - price ||
+                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
+                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
+                                throw std::runtime_error(step + " weapon shop did not sell its service " +
+                                                         std::to_string(service) + " for " + std::to_string(price) +
+                                                         " (cash " + std::to_string(cashBeforeService) + ").");
+                        }
+                        pressKey(VK_ESCAPE);
+                        if (render.weaponShopOpen) throw std::runtime_error(step + " weapon shop did not close.");
+                        return vitalsBeforeShop;
+                    };
                     if (postLc && !postBrawl) {
                         // OG-413: script 27 (the Hummer drive and three-Loco fight, mission title 4) from its marker
                         // to MissionOver in live 16 ms frames with presses (a screen press every 320 ms during
@@ -13626,40 +13704,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        // OG-437: the player restocks at the unlocked weapon shop before the mission (OG-413's restock,
-                        // restored), as a player facing three armed Locos would: E at its entrance, then each of its two
-                        // services (health, vest) that is not full is selected (Down), confirmed and bought (Enter,
-                        // Enter) with the cash the chain earned, and Escape leaves. Real key messages only; the shop
-                        // code sells, charges and heals. Without it the chains passed only on the missed shots of the
-                        // pinned lrand48 stream: with every guard shot hitting, cp26:3 died in script 28 and cp25:2
-                        // ended it with 4 vitals (MISSIONS.md OG-437).
-                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
-                            throw std::runtime_error("Script 27 checkpoint has no unlocked weapon shop.");
-                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
-                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
-                        update(16);
-                        pressKey('E');
-                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
-                            throw std::runtime_error("Script 27 weapon shop did not open on its entrance press.");
-                        for (int service = 0; service < 2; ++service) {
-                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
-                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
-                            if (full) continue;
-                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
-                            const auto cashBeforeService = playback.playerCash;
-                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
-                            pressKey(VK_RETURN);
-                            pressKey(VK_RETURN);
-                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
-                                playback.playerCash != cashBeforeService - price ||
-                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
-                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
-                                throw std::runtime_error("Script 27 weapon shop did not sell its service " +
-                                                         std::to_string(service) + " for " + std::to_string(price) +
-                                                         " (cash " + std::to_string(cashBeforeService) + ").");
-                        }
-                        pressKey(VK_ESCAPE);
-                        if (render.weaponShopOpen) throw std::runtime_error("Script 27 weapon shop did not close.");
+                        // OG-437 restock (OG-444: one helper for scripts 27 and 28).
+                        const auto vitalsBeforeShop = restockAtWeaponShop(27);
                         const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.marker.position);
                         update(16);
@@ -13756,35 +13802,65 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.missionFailure || (playback.vehicle && playback.vehicle->occupied) ||
                             (playback.vehicle && !render.hummerRemovalPending))
                             throw std::runtime_error("Script 27 did not reach the fight objective after C2M501.");
-                        if (playback.locoOpponents.size() != 3)
-                            throw std::runtime_error("Script 27 did not spawn all three kill targets.");
+                        // OG-438: the three kill targets and the two allies (LC_00, Juan_00) are the fight bodies.
+                        const auto isTarget = [&](std::string_view name) {
+                            return std::find(route.cooperFightTargets.begin(), route.cooperFightTargets.end(), name) !=
+                                route.cooperFightTargets.end();
+                        };
+                        if (route.cooperFightTargets.size() != 3 ||
+                            route.cooperFightAllies != std::vector<std::string>{"LC_00", "Juan_00"} ||
+                            playback.locoOpponents.size() != 5 ||
+                            !std::all_of(route.cooperFightTargets.begin(), route.cooperFightTargets.end(),
+                                         [&](const auto& name) { return playback.locoOpponents.count(name) != 0; }))
+                            throw std::runtime_error("Script 27 did not spawn all three kill targets and both allies.");
                         // OG-423: 75 (opcode 46, before 76-78 TagForKill) issued NPC::attackTarget(NULL) on every
                         // faction 2 Loco: they attack from the start (getAttackableTarget: the player).
+                        // OG-438: and on the faction 1 allies (Fists, never tagged): getAttackableTarget gives each the
+                        // nearest Loco (+4 0x244); no Loco takes an ally (their +4 0x240 lacks bit 2, 0x315f6a).
                         for (const auto& [name, opponent] : playback.locoOpponents) {
-                            if (!opponent.taggedForKill || opponent.health <= 0 || opponent.disabled ||
+                            const bool target = isTarget(name);
+                            if (target != opponent.taggedForKill || opponent.health <= 0 || opponent.disabled ||
                                 opponent.disablePending || !opponent.attacking || !opponent.melee.attackIssued ||
-                                !(opponent.melee.flags356 & 0x40u))
-                                throw std::runtime_error("Script 27 did not tag an active, attacking fight target.");
+                                !(opponent.melee.flags356 & 0x40u) || !opponent.melee.target ||
+                                (target ? *opponent.melee.target != "Player" : !isTarget(*opponent.melee.target)) ||
+                                (!target && opponent.melee.weapon.type != 0))
+                                throw std::runtime_error("Script 27 did not set " + name + " attacking its opcode 46 target.");
                         }
                         // The fight (79 wait for the tagged kills): the player locks (Q) the nearest Loco and
                         // punches (F) it, next to it, until it falls, then the next. Each death clears that Loco's
-                        // tag (ScriptManager::taggedKilled) and the program holds until the last.
+                        // tag (ScriptManager::taggedKilled) and the program holds until the last. OG-438: the allies
+                        // fight the Locos meanwhile; a Loco one of them hits turns on it (NPC::notifyAttacked's
+                        // SetTarget(source)), but their punches cannot hurt an ally (no +4 bit 2).
                         const auto fightStartVitals = playback.playerHealth + playback.playerArmor;
                         int fightFrames = 0, kills = 0;
                         std::optional<std::string> locked;
+                        std::set<std::string> locosOnAllies;
                         for (; fightFrames < 9000 && kills < 3 && !playback.missionFailure; ++fightFrames) {
                             CityFightOpponent* target = nullptr;
                             std::string targetName;
                             float nearest = std::numeric_limits<float>::max();
                             for (auto& [name, opponent] : playback.locoOpponents) {
-                                if (opponent.health <= 0) continue;
+                                if (!isTarget(name) || opponent.health <= 0) continue;
                                 const float d = std::hypot(opponent.pose.position[0] - playback.player->position[0],
                                                            opponent.pose.position[1] - playback.player->position[1]);
                                 if (d < nearest) nearest = d, target = &opponent, targetName = name;
                             }
                             if (!target) break;
                             if (nearest > 150) {
-                                placeSmokePlayer(render, {target->pose.position[0] + 80, target->pose.position[1],
+                                // OG-438: beside the Loco on the side away from the nearest ally, so that the Loco is
+                                // the nearest Character the Q lock can take (an ally is one too: with Fists,
+                                // PlayerTest::getAttackableTarget 0x303315 takes any visible NPC, 0x30333c).
+                                std::array<float, 2> away{1, 0};
+                                float allyDistance = std::numeric_limits<float>::max();
+                                for (const auto& ally : route.cooperFightAllies) {
+                                    const auto& position = playback.locoOpponents.at(ally).pose.position;
+                                    const float dx = target->pose.position[0] - position[0];
+                                    const float dy = target->pose.position[1] - position[1];
+                                    const float d = std::hypot(dx, dy);
+                                    if (d > 0 && d < allyDistance) allyDistance = d, away = {dx / d, dy / d};
+                                }
+                                placeSmokePlayer(render, {target->pose.position[0] + 80 * away[0],
+                                                          target->pose.position[1] + 80 * away[1],
                                                           target->pose.position[2]});
                                 nearest = 80;
                             }
@@ -13801,9 +13877,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             else update(16);
                             int dead = 0;
                             for (const auto& [name, opponent] : playback.locoOpponents) {
+                                if (!isTarget(name)) {
+                                    if (opponent.health != 100 || opponent.disabled || opponent.disablePending ||
+                                        opponent.taggedForKill)
+                                        throw std::runtime_error("Script 27 hurt, tagged or released the ally " + name + ".");
+                                    continue;
+                                }
                                 if (opponent.health > 0) {
                                     if (!opponent.taggedForKill || opponent.disabled || opponent.disablePending)
                                         throw std::runtime_error("Script 27 untagged or released a live fight target.");
+                                    if (opponent.melee.target && !isTarget(*opponent.melee.target) &&
+                                        *opponent.melee.target != "Player")
+                                        locosOnAllies.insert(name);
                                     continue;
                                 }
                                 ++dead;
@@ -13832,7 +13917,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // 80-82 Release(Loco_00..02) follow the last kill in the same command run; 83 Wait 3000 then
                         // holds the program before 84 FadeOut and the closing scene.
                         for (const auto& [name, opponent] : playback.locoOpponents)
-                            if (!opponent.disablePending && !opponent.disabled)
+                            if (isTarget(name) && !opponent.disablePending && !opponent.disabled)
                                 throw std::runtime_error("Script 27 did not release its fallen Locos.");
                         int gateFrames = 2; // the two frames after the last kill above
                         for (; gateFrames < 400 && render.taggedFightScript; ++gateFrames) update(16);
@@ -13854,13 +13939,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.reward.active || render.missionRewardIndex != 4 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 5) || playback.missionFailure)
                             throw std::runtime_error("Script 27 did not award its retail payout once and hand off to script 28.");
+                        // OG-438: the closing's 105 PlayScript(84) -> 93 Disable(Juan_00, LC_00, ...) leaves the allies
+                        // disabled (list 2) after the mission, as its last placements say.
+                        for (const auto& ally : route.cooperFightAllies) {
+                            const auto body = playback.locoOpponents.find(ally);
+                            const auto last = std::find_if(route.cooperNextClosing.placements.rbegin(),
+                                route.cooperNextClosing.placements.rend(), [&](const auto& cue) { return cue.actor == ally; });
+                            if (body == playback.locoOpponents.end() || last == route.cooperNextClosing.placements.rend() ||
+                                last->visible || !body->second.disabled || body->second.health != 100)
+                                throw std::runtime_error("Script 27's closing did not disable the ally " + ally + ".");
+                        }
                         std::cout << "Verified Script 27's intro, Hummer drive, C2M501 scene, fight, and closing in live frames ("
                                   << vitalsBeforeShop << " vitals before the shop, " << vitalsAtStart
                                   << " vitals at the start, " << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
                                   << " fade frames, " << arrivalFrames << " arrival frames, " << fightFrames
                                   << " fight frames with " << fightVitalsLost << " of " << fightStartVitals << " vitals lost, " << gateFrames
                                   << " gate frames, " << closingFrames << " closing frames; OG-422: " << playback.npcShots
-                                  << " armed NPC shots so far).\n" << std::flush;
+                                  << " armed NPC shots so far; OG-438: " << locosOnAllies.size()
+                                  << " Locos turned on an ally).\n" << std::flush;
                     }
                     if (postLc && !postBasketball) {
                         // OG-417: script 28 (the basketball-court guards, mission title 5) from its marker to
@@ -13882,40 +13978,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        // OG-437: the player restocks at the unlocked weapon shop before the mission (OG-413's restock,
-                        // restored), as a player facing three armed guards would: E at its entrance, then each of its two
-                        // services (health, vest) that is not full is selected (Down), confirmed and bought (Enter,
-                        // Enter) with the cash the chain earned, and Escape leaves. Real key messages only; the shop
-                        // code sells, charges and heals. Without it the chains passed only on the missed shots of the
-                        // pinned lrand48 stream: with every guard shot hitting, cp26:3 died in script 28 and cp25:2
-                        // ended it with 4 vitals (MISSIONS.md OG-437).
-                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
-                            throw std::runtime_error("Script 28 checkpoint has no unlocked weapon shop.");
-                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
-                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
-                        update(16);
-                        pressKey('E');
-                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
-                            throw std::runtime_error("Script 28 weapon shop did not open on its entrance press.");
-                        for (int service = 0; service < 2; ++service) {
-                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
-                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
-                            if (full) continue;
-                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
-                            const auto cashBeforeService = playback.playerCash;
-                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
-                            pressKey(VK_RETURN);
-                            pressKey(VK_RETURN);
-                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
-                                playback.playerCash != cashBeforeService - price ||
-                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
-                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
-                                throw std::runtime_error("Script 28 weapon shop did not sell its service " +
-                                                         std::to_string(service) + " for " + std::to_string(price) +
-                                                         " (cash " + std::to_string(cashBeforeService) + ").");
-                        }
-                        pressKey(VK_ESCAPE);
-                        if (render.weaponShopOpen) throw std::runtime_error("Script 28 weapon shop did not close.");
+                        // OG-437 restock (OG-444: one helper for scripts 27 and 28).
+                        const auto vitalsBeforeShop = restockAtWeaponShop(28);
                         const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.marker.position);
                         update(16);
@@ -15586,7 +15650,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (!first.taggedForKill || !second.taggedForKill || !first.scriptedMelee ||
                                 !second.scriptedMelee || !juan.scriptedMelee || juan.taggedForKill)
                                 throw std::runtime_error("Script 36 did not activate its unarmed teams and kill targets.");
-                            auto isolatedFight = playback;
+                            auto isolatedFight = playback.detachedCopy(); // OG-444: its own AIManager
                             auto& testJuan = isolatedFight.locoOpponents.at("Juan_00");
                             // (OG-415, superseded by OG-423 below) under the ported melee AI the check is that the
                             // enemies attack Juan, not that
@@ -15931,7 +15995,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 36 did not equip and tag the second wave.");
                         std::cout << "OG-423: script 36 second fight starts with "
                                   << playback.playerHealth + playback.playerArmor << " vitals.\n";
-                        auto secondFight = playback;
+                        auto secondFight = playback.detachedCopy(); // OG-444: its own AIManager
                         auto& targetJuan = secondFight.locoOpponents.at("Juan_00");
                         secondFight.locoOpponents.at("YakuzaA_00").pose.position = targetJuan.pose.position;
                         secondFight.player->position[0] += 20000;

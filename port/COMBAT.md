@@ -270,7 +270,7 @@ Deviations (documented, not original):
 * (Superseded by OG-423 below.) Opcode 46 (0x33ac02) and ActorAttack 0x33b186 call
   NPC::attackTarget for every faction 1 / 2 NPC; the port kept `clearActorAttacks` (stop) and the
   once-hit `attacking` trigger. In script 27 Juan_00 is enabled during the fight and would join in
-  the original (still open, OG-423).
+  the original (OG-438 below: LC_00 and Juan_00 now join).
 * (Superseded by OG-423: the ported getAttackableTarget; EvNPC reaches the guards' AIManager.)
   getAttackableTarget was the port's nearest-hostile choice (Side) with the health > 25 test, and
   EvNPC events had no consumer. npcGoToVehicle holds. The blood splash records its position but
@@ -534,7 +534,7 @@ AttackAsBad):
 | 5:260, 5:289 | MafiaA_00, MafiaB_01, YakuzaA_00 (2); Juan_00, LC_00 (1); 289 adds YakuzaB_01, YakuzaA_01, MafiaC_00, MafiaB_00 | no |
 | 19:51, 19:79, 19:97 | Loco_00, Loco_01; then Loco_00..04; then Loco_00..04 and LocoGuard_00..03 (2) | script 19 fights |
 | 20:93, 20:144 | Juan_00, ElToro_00, LC_00 (1); Loco_00..03 (2) | script 20 fights |
-| 27:75 | Loco_00..02 (2); LC_00, Juan_00 (1) | script 27 fight (only the Locos are fight bodies) |
+| 27:75 | Loco_00..02 (2); LC_00, Juan_00 (1) | script 27 fight (OG-438: the allies are fight bodies too) |
 | 28:47 | LocoGuard_00..02 (2, +428 5) | script 28 guards |
 | 30:81, 30:115 | Loco_00, Loco_01; then Loco_00..02 (2) | script 30 fights |
 | 36:142, 36:215 | Latisha_00, Juan_00 (1); Loco_01, Loco_02 (2); 215 adds YakuzaA_00 (2) | script 36 fights |
@@ -600,3 +600,37 @@ the sequence; in short, a player who gets more than 2000 cm from an attacking gu
 * Deviation: CheckDestination (a Box2D ray) is not modelled; the adjusted destination is the destination.
 * `CityPlayback::clearFightOpponents` clears the opponents and drops the playback's AIManager (the
   OG-423 review's recommendation).
+
+## Script 27's allies (OG-438)
+
+Opcode 46 (script 27 75) reaches LC_00 and Juan_00 as well as Loco_00..02: the C2M501 arrival enables them (39
+Enable(Marker_C2M5LC00, LC_00), 41 Enable(Marker_C2M5J00, Juan_00)), walks them to Marker_C2M5LC01 / J01 (40 / 42
+ActorWalkTo) and leaves them enabled, so they are in GameObjectManager list 0 when 75 runs. They are now CityPlayback
+fight bodies (`CityPlayback::locoOpponents`) through the existing MeleeNpc / updateMeleeNpc pieces:
+
+* Records (shared_gameplay.gmap, `build/reviews/OG-423/logs/npc_records.txt`): +428 6 (Enable adds no controller:
+  0x33bd96), +4 0x240 (no bit 2), faction 1, health 100, weapon 0 (Fists). Script 27 has no NPCWeapon; script 18 73
+  NPCWeapon(LC_00, 0) also leaves LC_00 on Fists. Juan_00 was already prepared; LC_00 now is too
+  (`cooperFightAllies`, city_assets.cpp: the arrival's NPCs still visible at its end, faction 1 or 2, not kill targets).
+* The fight bodies spawn where the walks end (vulkan.cpp, the cooperNextArrival handoff), before the fight program's
+  75. `CityPlayback::factionsAttack` issues NPC::attackTarget(NULL) on them: getAttackableTarget 0x3160d9 gives each
+  the nearest Loco. For a faction 1 attacker and a faction 2 target there is no health test (0x316068 -> 0x3160b6:
+  attacker faction 1 -> distance); the `getHealth > 25` test (0x316074..0x31607e) applies to a faction 2 attacker (a
+  faction 1 target, 0x31606c / 0x316070, or a target hostile to it, 0x3160a8). NPC::attackCurrentTarget's drop of a
+  target at or below 25 health (0x2ff5d1, `retailNpcAttackCurrentTarget`) is also faction 2 only, so an ally keeps
+  punching a weakened Loco.
+* No Loco takes an ally through getAttackableTarget (+4 0x240 fails 0x315f6a). A Loco an ally hits turns on him
+  (NPC::notifyAttacked 0x2fed45: SetTarget(source)) and keeps him as target: his health never falls to 25. Its
+  punches never reach him: for a target that is not the player (category 8, 0x2f71c6), Character::punch 0x2f710d
+  calls Character::punched only if its +4 has bit 2 (0x2f71cc) and its category is 5 (0x2f71d2) or 3 (0x2f71d8), so
+  he neither flinches nor loses health.
+* Kills by an ally count for 79 (WaitKilled on the tags): the kill test is the Loco's health.
+* The player's Q lock is unchanged (nearest opponent not on Side::friendly). With Fists the original's
+  PlayerTest::getAttackableTarget 0x303315 also takes any visible NPC (0x30333c sets the flag that skips the
+  isHostileTo test), so an ally can be locked in both.
+* The closing ends their part: its 105 PlayScript(84) runs 93, whose Disable(Juan_00, LC_00, ElToro_00, Latisha_00)
+  moves them to list 2 (the closing's last placements); the port marks both fight bodies disabled when the closing
+  ends (updateLocoFight does not run during the cinematic). Script 28's opcode 46 therefore does not reach them, in
+  the original as in the port.
+* Deviation (unchanged pattern): the bodies spawn with the Enable marker's yaw, not the walk's final heading; the
+  attack turns them at once.

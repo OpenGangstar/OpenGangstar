@@ -664,8 +664,13 @@ struct CityPlayback {
     // GameObjectManager::getAttackableTarget 0x3160d9 and NPC::isHostileTo 0x2fe0e9; bound by the renderer.
     const RetailFactions* factions = nullptr;
     // OG-423: the AIManager (EventManager, controllers) of the fight NPCs Enable gave a controller (city_view.cpp);
-    // created at the first one. Copies of this playback share it.
+    // created at the first one. Copies of this playback share it (detachedCopy does not).
     std::shared_ptr<CityFightAi> fightAi;
+    // OG-444: a copy for a test step to update on its own (the script 36 harness): its own AIManager instead of this
+    // playback's, so its updates cannot move this playback's controllers. A RetailAiManager cannot be copied, so a
+    // playback whose AIManager holds a controller is refused (logic_error) rather than shared. The copy also starts
+    // without bullet traces and without bulletTraceView (OG-438 review). playerPhysicAttributes stays shared.
+    CityPlayback detachedCopy() const;
     // OG-423: opcode 46 0x33ac02: setNextAnimation(-1) and NPC::attackTarget(NULL) on every faction 1 / 2 NPC.
     void factionsAttack(const CityOpening& opening, const CityTerrain& terrain);
     // OG-439: the fight NPCs go (each NPC::clean 0x2fd869 calls AIManager::removeAI 0x3407e5): the opponents and this
