@@ -2581,12 +2581,21 @@ void poseRetailDoor(const std::filesystem::path& root)
             protectedCar.elapsedMs == opening.handoffMs && !protectedCar.vehicle &&
             !protectedCar.protectionRegistered && !protectedCar.missionFailure,
             "Opening retry did not restore the authored script handoff.");
+    // OG-443: the retry's playback rebuild keeps the CHudManager binding, and ~MissionConditionProtectCar
+    // 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323811).
+    auto& protectedGauge = protectedMission.spyGauge.gauge;
+    require(protectedCar.missionConditions.spyGaugeHud() == &protectedMission.spyGauge &&
+                protectedGauge.fillFrame == protectedGauge.spyFrame,
+            "Opening retry lost the CHudManager spy gauge binding.");
     protectedMission.retry();
     protectedCar.elapsedMs = opening.vehicleProtection->startMs;
     protectedCar.updateMission(opening, 16, protectedMission.mission);
     require(protectedCar.protectionRegistered && !protectedCar.missionFailure &&
                 protectedMission.mission.registeredConditions() == 1,
             "Opening retry reused the failed car's state.");
+    // MissionConditionProtectCar ctor 0x337718: CHudManager::useDriveBadBGInSpyGauge 0x323820 on the same HUD.
+    require(protectedGauge.fillFrame == protectedGauge.driveBadFrame,
+            "The retried ProtectCar did not select the DriveBad spy gauge background.");
     require(protectedCar.missionFailureCount == 1, "Opening retry lost the mission failure count.");
     protectedCar.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
     protectedCar.updateMission(opening, 5000, protectedMission.mission);

@@ -1707,7 +1707,8 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
 
 // OG-264: Application::GetInstance()->GetHudManager() as the condition objects of CityPlayback::
 // missionConditions reach it: CityRender::hud. Run when the HUD is created and after every rebuild of
-// city.playback (the binding is a pointer into this CityRender).
+// city.playback (the binding is a pointer into this CityRender). OG-443: CityPlayback::acknowledgeFailure's
+// retry rebuild keeps the binding itself.
 void bindCitySpyGauge(CityRender& city)
 {
     if (!city.hud) throw std::logic_error("CityPlayback::missionConditions bound before CHudManager was loaded.");

@@ -727,7 +727,8 @@ struct CityPlayback {
     double failureElapsedMs = 0;
 
     // OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions
-    // (retailMissionClearConditions is the only clear).
+    // (retailMissionClearConditions is the only clear). OG-443: a retry that rebuilds the playback keeps
+    // missionConditions' CHudManager and PlayerTest bindings (the Application owns both).
     bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed, bool animationFinished,
                             RetailMission& mission, RetailMissionHost& missionHost);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);

@@ -5313,7 +5313,15 @@ bool CityPlayback::acknowledgeFailure(const CityOpening& opening, double deltaMs
         return true;
     }
     const auto failures = missionFailureCount;
+    // OG-443: the condition objects reach Application::GetInstance()->GetHudManager() (Application +0x4c),
+    // which the retry does not rebuild: the replayed MissionConditionProtectCar ctor 0x337718 calls
+    // CHudManager::useDriveBadBGInSpyGauge 0x323820 on the same HUD. Rebuilding the playback keeps the
+    // list's CHudManager and PlayerTest bindings (bindSpyGauge / bindPlayer).
+    auto* const spyGauge = missionConditions.spyGaugeHud();
+    auto* const missionPlayer = missionConditions.boundPlayer();
     *this = CityPlayback{};
+    missionConditions.bindSpyGauge(spyGauge);
+    missionConditions.bindPlayer(missionPlayer);
     missionFailureCount = failures;
     elapsedMs = opening.handoffMs;
     nextDialogue = std::lower_bound(opening.dialogue.begin(), opening.dialogue.end(), elapsedMs,
@@ -5499,7 +5507,9 @@ sampleCinematicTravel(const CityCinematicWalk& travel, double elapsedMs)
         total += std::hypot(point[0] - previous[0], point[1] - previous[1]);
         previous = point;
     }
-    auto remaining = fraction * total;
+    // OG-443: a finished walk is at `to`, where arriveCityCinematicWalk stopped it (Stop() keeps the position);
+    // re-summing the legs in float would leave it a rounding error short of the last waypoint.
+    auto remaining = fraction < 1.f ? fraction * total : std::numeric_limits<float>::infinity();
     previous = travel.from;
     std::array<float, 3> direction{};
     for (const auto& point : travel.waypoints) {

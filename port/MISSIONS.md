@@ -370,6 +370,18 @@ pieces are in `retail_mission_production.h/.cpp`, which
     - the payphone route's MissionClearConditions;
     - the failure retry (`acknowledgeFailure`);
     - the 20 route resets (`clearCityMissionConditions`).
+  - OG-443: the failure retry rebuilds the playback (`*this = CityPlayback{}`)
+    but keeps the list's CHudManager and PlayerTest bindings, because the
+    condition objects reach `Application::GetInstance()->GetHudManager()`
+    (Application +0x4c) and the retry does not rebuild it. A retried opening
+    ProtectCar runs its ctor 0x337718 again, which calls
+    `CHudManager::useDriveBadBGInSpyGauge` 0x323820. That function loads the
+    +0x98 SpyGauge and calls `SpyGauge::useDriveBadBG` 0x32b90c (+0x54 = +0x60),
+    so `CityRender::hud` shows the DriveBad background. Before this fix the
+    rebuilt list was unbound, and the retry stopped with `unbound host:
+    CHudManager::useDriveBadBGInSpyGauge 0x00323821`. That happened in the Play
+    path and in `city_collision_test <assets>`. CTest runs that mode as
+    `city_collision_assets` when `OPENGANGSTAR_RETAIL_ASSETS` is set.
   - Both helpers throw `RetailMissionError` if the Mission count and the list
     ever disagree. No production site edits the list directly.
   - OG-166: the Script VM's opcode 72 (DriveWell) registers a
@@ -524,7 +536,7 @@ These are stores with no production reader:
   the original.
 - **The opening smoke test does not reach a condition.** Its fixtures register
   none (one clear, with a count of 0, in state 4), so conditions are covered by
-  CTest: `city_collision` over the retail opening, and
+  CTest: `city_collision_assets` over the retail opening, and
   `retail_mission_production`.
 - **Smoke probes.** Three checks in the Continue walkthrough (Script 20 ally
   protection) copy `missionConditions` and call `RetailMissionConditions::update`
@@ -1210,6 +1222,11 @@ The change (city_assets, vulkan.cpp):
   (OG-413/416), the WaitPathEnded binds (OG-409), the next walk's start
   (`prior->travel` in bindMotions), and every scene-end placement
   (`cityCinematicTravelPosition(..., durationMs)`).
+- OG-443: a path walk sampled at or after its end is exactly `to` (the last
+  walked waypoint), the point where the actor stopped. Before OG-443 the
+  sampler summed the legs again in float and stopped a rounding error short
+  of it. For Script 25's Loco_00 path the z value was 0.116132 instead of
+  0.116131, and the `city_collision_test <assets>` endpoint check failed.
 
 Frame quantisation: the original ends the walk on the first update whose
 position is inside the radius, so the stop is up to one frame of travel

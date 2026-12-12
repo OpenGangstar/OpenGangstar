@@ -10360,9 +10360,9 @@
     },
     {
       "id": "OG-443",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Make city_collision_test plain asset mode pass (bind CHudManager::useDriveBadBGInSpyGauge in RetailMissionConditions::bindSpyGauge or otherwise) and add it to ctest.",
-      "notes": "From the OG-439 review."
+      "notes": "From the OG-439 review. Done: CityPlayback::acknowledgeFailure kept wiping the condition list's CHudManager binding, so retrying the opening ProtectCar threw at CHudManager::useDriveBadBGInSpyGauge 0x323820 (ctor 0x337718); the rebuild now keeps the spy gauge and PlayerTest bindings (the original retry keeps the HUD). A finished cinematic path walk returns exactly its last waypoint. city_collision_test plain asset mode passes and runs in ctest as city_collision_assets. Reviewed, BATCH117 with the full matrix."
     },
     {
       "id": "OG-444",
@@ -10411,6 +10411,12 @@
       "status": "TODO",
       "description": "Remove the no-lock nearest-opponent punch fallback in punchLocoOpponent (Character::punch hits nothing without a target, 0x2f71b4); adjust the harness steps with real input and re-measure the vitals and all-hits worst case.",
       "notes": "From the OG-447 review."
+    },
+    {
+      "id": "OG-452",
+      "status": "TODO",
+      "description": "Step-level failure-retry test: explode the opening Lincoln, press past the failure gates, require DriveBad on CityRender::hud, then continue to the payphone handoff (exercises vulkan.cpp acknowledgeFailure: Respawn, revive, resume, audio stopAll).",
+      "notes": "From the OG-443 review."
     }
   ],
   "orchestrator_resources": [

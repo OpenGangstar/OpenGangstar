@@ -509,6 +509,8 @@ if(BUILD_TESTING)
     # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME city_collision_vehicles COMMAND city_collision_test --vehicles "${OPENGANGSTAR_RETAIL_ASSETS}")
+        # OG-443: the plain asset mode runs every fixture, then the retail-data checks (poseRetailDoor).
+        add_test(NAME city_collision_assets COMMAND city_collision_test "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 
     # OG-421: keyboard and gamepad steering through Win32TouchInput and CityPlayback::drive. OG-425: the drive model
