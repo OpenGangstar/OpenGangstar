@@ -44739,7 +44739,7 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/city_collision.cpp:TestSpyGauge",
+     "tests/city_collision_fixture.h:TestSpyGauge",
      "tests/retail_asset_audit.cpp:SpyGauge",
      "tests/retail_mission_bomb.cpp:Hud",
      "tests/retail_mission_production.cpp:SiteSpyGauge",
@@ -44803,7 +44803,7 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/city_collision.cpp:TestSpyGauge",
+     "tests/city_collision_fixture.h:TestSpyGauge",
      "tests/retail_asset_audit.cpp:SpyGauge",
      "tests/retail_mission_bomb.cpp:Hud",
      "tests/retail_mission_production.cpp:SiteSpyGauge",
@@ -44866,7 +44866,7 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/city_collision.cpp:TestSpyGauge",
+     "tests/city_collision_fixture.h:TestSpyGauge",
      "tests/retail_asset_audit.cpp:SpyGauge",
      "tests/retail_mission_bomb.cpp:Hud",
      "tests/retail_mission_production.cpp:SiteSpyGauge",
@@ -44925,7 +44925,7 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/city_collision.cpp:TestSpyGauge",
+     "tests/city_collision_fixture.h:TestSpyGauge",
      "tests/retail_asset_audit.cpp:SpyGauge",
      "tests/retail_mission_bomb.cpp:Hud",
      "tests/retail_mission_production.cpp:SiteSpyGauge",
@@ -44991,7 +44991,7 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/city_collision.cpp:TestSpyGauge",
+     "tests/city_collision_fixture.h:TestSpyGauge",
      "tests/retail_asset_audit.cpp:SpyGauge",
      "tests/retail_mission_bomb.cpp:Hud",
      "tests/retail_mission_production.cpp:SiteSpyGauge",
@@ -45038,7 +45038,7 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/city_collision.cpp:TestSpyGauge",
+     "tests/city_collision_fixture.h:TestSpyGauge",
      "tests/retail_asset_audit.cpp:SpyGauge",
      "tests/retail_mission_bomb.cpp:Hud",
      "tests/retail_mission_production.cpp:SiteSpyGauge",
@@ -56919,7 +56919,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -56999,7 +56999,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57082,7 +57082,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_world_load.cpp:MissionWorld"
     ],
@@ -57164,7 +57164,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57231,7 +57231,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57320,7 +57320,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57397,7 +57397,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57466,7 +57466,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -57545,7 +57545,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -57624,7 +57624,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57707,7 +57707,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57790,7 +57790,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57873,7 +57873,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -57956,7 +57956,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -58039,7 +58039,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -58115,7 +58115,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -58198,7 +58198,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [
@@ -58278,7 +58278,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -58364,7 +58364,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -58445,7 +58445,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -58526,7 +58526,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -58598,7 +58598,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -58679,7 +58679,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -58762,7 +58762,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -58842,7 +58842,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -58920,7 +58920,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission"
+     "tests/city_collision_fixture.h:PlaybackMission"
     ],
     "notReached": [
      "tests/retail_world_load.cpp:MissionWorld",
@@ -59009,7 +59009,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/mid_mission_save.cpp:RecordingMissionHost",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
@@ -59087,7 +59087,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -59164,7 +59164,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -59243,7 +59243,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -59310,7 +59310,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -59392,7 +59392,7 @@
      "tests/world_host_script_facade.cpp:MissionHost"
     ],
     "real": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_lifecycle.cpp:Recorder",
      "tests/retail_mission_production.cpp:DriveWellMissionHost",
      "tests/retail_mission_production.cpp:SlotHost",
@@ -59465,7 +59465,7 @@
    ],
    "test_implementations": {
     "empty": [
-     "tests/city_collision.cpp:PlaybackMission",
+     "tests/city_collision_fixture.h:PlaybackMission",
      "tests/retail_mission_production.cpp:DriveWellMissionHost"
     ],
     "notReached": [

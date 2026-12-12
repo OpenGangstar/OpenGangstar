@@ -10390,9 +10390,9 @@
     },
     {
       "id": "OG-448",
-      "status": "TODO",
+      "status": "DONE",
       "description": "city_collision Debug stack: verifyFightAi (645 KiB frame), verifyMeleeAi (399 KiB) and verifyArmedNpc (320 KiB) approach the 1 MiB stack. Split by case or set /STACK; fold into the OG-446 test-file split.",
-      "notes": "From the OG-438 review."
+      "notes": "From the OG-438 review. Done with the OG-446 test split: tests/city_collision.cpp split into a driver plus city_collision_fixture.h and _world/_script/_fight/_lock/_camera/_vehicles/_assets TUs (67 suites, same call order, byte-identical output in all three modes); fight cases run as lambda cases and CityOpening fixtures live on the heap, so the largest Debug frame drops from 645.5 KiB to 109.4 KiB; /bigobj removed. Reviewed, BATCH123."
     },
     {
       "id": "OG-449",
@@ -10453,6 +10453,12 @@
       "status": "TODO",
       "description": "Failure screen follow-ups: the failure texts (title 0x305a and no reason line for a death, 0x305d for busted, instead of 0x304d for all); the coloured fade rectangle (death blue, busted red: cause bit 1 at 0x2e1e68, as RetailGSFailure::overlayColor) on the Play path; a lost race (Mission not in state 4) with no failure screen or press-gated retry, then drop the FAILED fallback; Respawn's other vehicle steps (exitCar, setVehicle(NULL), +316/+372, ResetPlayerTest); no-clips cars and the ambient 101 play/stop; a loop-flag query so the smoke can check 101 loops.",
       "notes": "From the OG-456 review."
+    },
+    {
+      "id": "OG-459",
+      "status": "TODO",
+      "description": "Debug stack in production: loadCityOpening has a 432.6 KiB Debug frame (city_collision_assets overflows at 512 KiB); split poseRetailDoor (1,860 lines) into opening / payphone / retry phases with a shared context; move projectRows into the vehicles TU.",
+      "notes": "From the OG-448 review."
     }
   ],
   "orchestrator_resources": [

@@ -1,0 +1,1270 @@
+// city_collision_test (OG-448 split): the Script VM, its commands, and the mission and its conditions.
+#include "city_collision_fixture.h"
+
+namespace city_collision {
+namespace {
+// name -> record type; metatype n is the n-th entry and s_type[n] its record type.
+RetailScriptObjectIndex scriptObjects(std::initializer_list<std::pair<std::string, int32_t>> objects)
+{
+    RetailScriptObjectIndex index;
+    index.category.fill(-1);
+    int32_t metatype = 0;
+    for (const auto& [name, tag] : objects) {
+        RetailScriptObjectRecord record;
+        record.tag = tag;
+        record.metatype = metatype;
+        if (tag == 6 || tag == 13) record.checkpoint = RetailScriptCheckpointFields{100, -1, -1, false};
+        index.category[metatype++] = tag;
+        index.objects.emplace(name, record);
+    }
+    return index;
+}
+
+std::string unboundMessage(const std::function<void()>& body)
+{
+    try {
+        body();
+    } catch (const RetailScriptError& error) {
+        return error.what();
+    }
+    return {};
+}
+
+// A cinematic (state 2) without a mission, for ScriptManager::skipCutscene.
+void bindSkippableCinematic(RetailMissionHooks& mission)
+{
+    mission.cinematicPhase = [] { return RetailCinematicPhase::mission; };
+    mission.missionState = [] { return 0; };
+}
+
+} // namespace
+
+void verifyVehiclePursuit()
+{
+    auto terrain = flatTerrain();
+    CityVehiclePose vehicle{{0, 0, 0}, 0};
+    pursueCityVehicle(vehicle, terrain, {1000, 0, 0}, 1, 50);
+    require(std::abs(vehicle.position[0] - 50) < 0.01f && vehicle.wheelTravel == 50,
+            "Vehicle pursuit did not advance toward its live target.");
+    for (int step = 0; step < 20; ++step)
+        pursueCityVehicle(vehicle, terrain, {1000, 0, 0}, 1, 50);
+    require(std::abs(vehicle.position[0] - 650) < 0.01f && vehicle.wheelTravel == 650,
+            "Vehicle pursuit did not stop at the following distance.");
+    terrain.walls.push_back({{{700, -2000, 0}, {700, 2000, 0}, {700, -2000, 500}}});
+    const auto before = vehicle.position;
+    pursueCityVehicle(vehicle, terrain, {1500, 0, 0}, 1, 50);
+    require(vehicle.position == before, "Vehicle pursuit drove into an impassable wall.");
+}
+
+void verifyTaggedKillTargets()
+{
+    // NPC::tagForKill sets one flag bit while TagForKill counts every command, and NPC death
+    // calls taggedKilled once: a target tagged twice keeps the wait open (retail behavior).
+    const CityScriptCommand first{85, scriptText("A")};
+    const CityScriptCommand second{85, scriptText("B")};
+    const auto objects = scriptObjects({{"A", 5}, {"B", 5}});
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    std::vector<std::string> tagged, cleared;
+    std::set<std::string, std::less<>> dead;
+    size_t clears = 0;
+    RetailMissionHooks mission;
+    mission.factionsAttack = [&] { ++clears; };
+    mission.tagKillTarget = [&](std::string_view target) { tagged.emplace_back(target); };
+    mission.actorKilled = [&](std::string_view target) { return dead.count(target) != 0; };
+    mission.clearKilledTarget = [&](std::string_view target) { cleared.emplace_back(target); };
+    RetailScriptExecution twice({{{46, {}}, first, second, first, {91, {}}}});
+    twice.unlock(0, 0, 0);
+    const auto tick = [&](RetailScriptExecution& script) {
+        script.execute(0, 0, 0, noDispatch, [] {}, [] {}, false, &travel, {}, &mission);
+    };
+    tick(twice);
+    require(clears == 1 && tagged == std::vector<std::string>{"A", "B", "A"} && cleared.empty(),
+            "Tagged kill target commands did not run in script order.");
+    dead = {"A", "B"};
+    tick(twice);
+    require(twice.state(0) == RetailScriptState::active && cleared == std::vector<std::string>{"A", "B"} &&
+            twice.vm().manager().taggedCount == 1,
+            "A doubly tagged target must leave one retail tag count after both deaths.");
+    tagged.clear();
+    cleared.clear();
+    dead.clear();
+    RetailScriptExecution once({{first, second, {91, {}}}});
+    once.unlock(0, 0, 0);
+    tick(once);
+    require(once.state(0) == RetailScriptState::active && tagged.size() == 2, "Tagged kill wait passed early.");
+    dead.insert("A");
+    tick(once);
+    require(once.state(0) == RetailScriptState::active, "Tagged kill wait passed with a surviving target.");
+    dead.insert("B");
+    tick(once);
+    require(once.state(0) == RetailScriptState::locked && cleared == std::vector<std::string>{"A", "B"},
+            "Tagged kill wait did not clear completed tags.");
+}
+
+void verifyScriptExecution()
+{
+    RetailScriptExecution execution({
+        {{1, scriptWord(1)}, {3, scriptWord(2)}, {66, scriptWord(0x4010)}},
+        {{60, scriptWord(4)}},
+        {{60, scriptWord(5)}}
+    });
+    using State = RetailScriptState;
+    execution.unlock(0, 1, 0);
+    require(execution.state(0) == State::frozen, "Script ignored its requested player context.");
+    execution.unlock(0, -1, 0);
+    int refreshes = 0, saves = 0;
+    std::vector<uint32_t> sounds, objectives;
+    RetailMissionHooks mission;
+    mission.showObjective = [&](uint32_t id) { objectives.push_back(id); };
+    const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue& cue) { sounds.push_back(cue.soundId); };
+    RetailMissionTextState missionText;
+    RetailTravelHooks travel;
+    travel.missionText = &missionText;
+    const auto refresh = [&] { ++refreshes; };
+    const auto save = [&] { ++saves; };
+    bool dispatched = false;
+    const auto step = [&](uint32_t id) {
+        execution.execute(id, 16, 0, [&](const CityScriptCommand&, int32_t) { return dispatched = true; },
+                          refresh, save, false, &travel, audio, &mission);
+    };
+    step(0);
+    require(execution.state(0) == State::waitingForChild && execution.state(1) == State::active &&
+            refreshes == 1 && saves == 0, "PlayScript did not suspend the parent.");
+    step(1);
+    require(execution.state(1) == State::locked && execution.state(0) == State::active &&
+            sounds == std::vector<uint32_t>{4} && refreshes == 2 && saves == 0,
+            "Child completion did not resume its parent.");
+    step(0);
+    require(execution.state(2) == State::active && objectives == std::vector<uint32_t>{0x4010} &&
+            sounds == std::vector<uint32_t>{4, 224} && missionText.lastObjectiveText == 0x4010 &&
+            execution.state(0) == State::locked && refreshes == 4 && saves == 1,
+            "UnlockScript, MissionObjective or root completion changed.");
+    execution.unlock(0, 0, 0);
+    step(0);
+    require(execution.state(1) == State::active && !dispatched,
+            "Completed script did not rewind, or the retired dispatcher was called.");
+}
+
+void verifyScriptChapterCommands()
+{
+    RetailScriptExecution scripts({{{106, scriptText("Car")},
+                                     {47, {0, 0, 0x30, 0x67, 0, 0, 0x30, 0x66}},
+                                     {111, scriptWord(4)},
+                                     {99, scriptText("Player")},
+                                     {48, {}}, {113, {}}}});
+    RetailAchievements catalog;
+    catalog.stats.resize(25);
+    RetailAchievementState achievements(std::move(catalog));
+    RetailMissionHooks mission;
+    RetailTravelHooks travel;
+    std::string car;
+    unsigned blinks = 0, saves = 0, shown = 0, hidden = 0, stops = 0;
+    int32_t depth = 0;
+    bool tutorials = false;
+    mission.explodeVehicle = [&](std::string_view name) { car = name; };
+    mission.tutorialsEnabled = [&] { return tutorials; };
+    mission.menuDepth = [&] { return depth; };
+    mission.showTutorial = [&](const CityScriptTutorial& tutorial) {
+        require(tutorial.title == 0x3066 && tutorial.text == 0x3067, "Script tutorial IDs were reversed.");
+        ++shown;
+        depth = 1;
+    };
+    travel.stopObject = [&](std::string_view actor) {
+        require(actor == "Player", "StopObject did not decode the named actor.");
+        ++stops;
+    };
+    mission.hideTutorial = [&] {
+        require(stops == 2 && depth == 1, "HideTutorial ran before StopObject or without a tutorial.");
+        ++hidden;
+        depth = 0;
+    };
+    mission.blinkHud = [&](int32_t target) {
+        require(target == 4, "HUD blink target did not decode.");
+        ++blinks;
+    };
+    mission.recordChapterEnd = [&] { achievements.recordChapterEnd(); };
+    const auto run = [&] {
+        scripts.unlock(0, 0, 0);
+        scripts.execute(0, 16, 0, noDispatch, [] {}, [&] { ++saves; }, false, &travel, {}, &mission);
+    };
+    run();
+    require(car == "Car" && blinks == 0 && shown == 0 && hidden == 0 && stops == 1 &&
+            achievements.stat(24) == 1 && saves == 1,
+            "Vehicle explosion or chapter end did not dispatch with tutorials disabled.");
+    tutorials = true;
+    run();
+    require(blinks == 1 && shown == 1 && hidden == 1 && stops == 2 && achievements.stat(24) == 2 && saves == 2,
+            "Tutorial, HUD blink or HideTutorial (MenuManager::popTo) changed.");
+}
+
+// OG-331: ShowTutorial 0x33abb8 pops an already shown Tutorial state (getState("Tutorial")->GetDepth
+// non-zero -> MenuManager::popAll(true)) before pushing the next; HideTutorial 0x33ab78 pops only at a
+// positive MenuManager::getDepth. Without a menuDepth owner ShowTutorial stops at MenuState::GetDepth.
+void verifyScriptTutorialMenuStack()
+{
+    const std::vector<uint8_t> first{0, 0, 0x30, 0x67, 0, 0, 0x30, 0x66};
+    const std::vector<uint8_t> second{0, 0, 0x30, 0x69, 0, 0, 0x30, 0x68};
+    const CityScriptProgram program{{{47, first}, {47, second}, {48, {}}, {48, {}}}};
+    RetailScriptExecution scripts(program);
+    RetailMissionHooks mission;
+    RetailTravelHooks travel;
+    std::vector<std::string> calls;
+    int32_t depth = 0;
+    mission.tutorialsEnabled = [] { return true; };
+    mission.menuDepth = [&] { return depth; };
+    mission.showTutorial = [&](const CityScriptTutorial& tutorial) {
+        calls.push_back("show " + std::to_string(tutorial.title));
+        depth = 1;
+    };
+    mission.hideTutorial = [&] {
+        calls.push_back("hide");
+        depth = 0;
+    };
+    scripts.unlock(0, 0, 0);
+    scripts.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false,
+                    &travel, {}, &mission);
+    require(calls == std::vector<std::string>{"show 12390", "hide", "show 12392", "hide"} && depth == 0 &&
+                scripts.state(0) == RetailScriptState::locked,
+            "ShowTutorial over a shown Tutorial (popAll, push) or HideTutorial at depth 0 changed.");
+
+    RetailScriptExecution unbound(program);
+    RetailMissionHooks fight;
+    fight.tutorialsEnabled = [] { return true; };
+    fight.showTutorial = [](const CityScriptTutorial&) {};
+    unbound.unlock(0, 0, 0);
+    bool threw = false;
+    try {
+        unbound.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false,
+                        &travel, {}, &fight);
+    } catch (const std::exception& error) {
+        threw = std::string(error.what()).find("MenuState::GetDepth 0x002e7351 (menuDepth)") != std::string::npos;
+    }
+    require(threw, "ShowTutorial without a menuDepth owner did not stop at MenuState::GetDepth.");
+}
+
+void verifyActorMovement()
+{
+    using Action = CityScriptActorMovement::Action;
+    constexpr std::array<uint32_t, 4> opcodes{25, 26, 34, 35};
+    constexpr std::array actions{Action::walkTo, Action::runTo, Action::walkPath, Action::runPath};
+    const std::vector<uint8_t> names{0, 0, 0, 1, 'P', 0, 0, 0, 1, 'Q'};
+    const std::vector<uint8_t> terminated{0, 0, 0, 2, 'P', 0, 0, 0, 0, 2, 'Q', 0};
+    auto trailing = names;
+    trailing.push_back(0);
+    const std::vector<std::vector<uint8_t>> malformed{
+        {}, {0, 0, 0}, {0, 0, 0, 2, 'P'}, {0, 0, 0, 1, 'P'},
+        {0, 0, 0, 1, 'P', 0, 0, 0, 2, 'Q'},
+        {0, 0, 0, 0, 0, 0, 0, 1, 'Q'}, {0, 0, 0, 1, 'P', 0, 0, 0, 0},
+        {0, 0, 0, 3, 'P', 0, 'X', 0, 0, 0, 1, 'Q'},
+        {0, 0, 0, 1, 'P', 0, 0, 0, 3, 'Q', 0, 'X'}, trailing
+    };
+    for (size_t i = 0; i < opcodes.size(); ++i) {
+        for (const auto& payload : {names, terminated}) {
+            const auto cue = decodeCityScriptActorMovement({opcodes[i], payload});
+            require(cue.action == actions[i] && cue.actor == "P" && cue.target == "Q",
+                    "Actor movement reversed its names, changed string framing, or selected the wrong action.");
+        }
+        for (const auto& payload : malformed) {
+            bool rejected = false;
+            try { decodeCityScriptActorMovement({opcodes[i], payload}); }
+            catch (const std::runtime_error&) { rejected = true; }
+            require(rejected, "Actor movement accepted an empty name or malformed payload.");
+        }
+    }
+    for (const uint32_t opcode : {24u, 33u, 36u}) {
+        bool rejected = false;
+        try { decodeCityScriptActorMovement({opcode, names}); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "Actor movement accepted a different original command opcode.");
+    }
+
+    RetailScriptExecution scripts({{{25, names}, {5, {0, 0, 0, 1, 'P'}},
+                                    {26, names}, {35, names}, {34, names}}});
+    std::vector<Action> moved;
+    unsigned relocated = 0, refreshed = 0, saved = 0;
+    bool moving = true;
+    RetailMissionHooks mission;
+    mission.actorMove = [&](const CityScriptActorMovement& cue) {
+        require(cue.actor == "P" && cue.target == "Q", "Actor movement dispatched different object names.");
+        moved.push_back(cue.action);
+    };
+    mission.placeActor = [&](const CityScriptActorPlacement& cue) {
+        require(cue.action == CityScriptActorAction::moveTo && cue.actor == "P" && cue.marker == "Q" && moved.empty(),
+                "Skipped movement did not use moveObject placement before the following paths.");
+        ++relocated;
+    };
+    mission.objectMotion = [&](std::string_view actor) {
+        require(actor == "P", "Movement completion queried a different actor.");
+        return RetailScriptObjectMotion{1, moving ? 2u : 1u, 0, false};
+    };
+    const auto step = [&](bool skip = false) {
+        scripts.execute(0, 16, 0, [](const auto&, int32_t) -> bool {
+            throw std::runtime_error("Bound actor movement reached the fallback dispatcher.");
+        }, [&] { ++refreshed; }, [&] { ++saved; }, skip, nullptr, {}, &mission);
+    };
+    scripts.unlock(0, 0, 0);
+    step();
+    step();
+    require(moved == std::vector{Action::walkTo} && relocated == 0 && refreshed == 1 && saved == 0,
+            "Movement was replayed while WaitForStop blocked or a later command ran early.");
+    moving = false;
+    step();
+    require(moved == std::vector{Action::walkTo, Action::runTo, Action::runPath, Action::walkPath} &&
+            relocated == 0 && refreshed == 5 && saved == 1 && scripts.state(0) == RetailScriptState::locked,
+            "Actor movement did not resume once in original command order (34 walks, 35 runs).");
+    moved.clear();
+    refreshed = saved = 0;
+    moving = true;
+    bindSkippableCinematic(mission);
+    scripts.unlock(0, 0, 0);
+    step(true);
+    require(moved == std::vector{Action::runPath, Action::walkPath} && relocated == 2 &&
+            moving && refreshed == 5 && saved == 1,
+            "Skipping destination movement must relocate, while both path commands must still run.");
+
+    for (const auto opcode : opcodes) {
+        for (const bool skip : {false, true}) {
+            const bool relocate = skip && (opcode == 25 || opcode == 26);
+            RetailMissionHooks host;
+            if (skip) bindSkippableCinematic(host);
+            const auto unrelated = [] { throw std::runtime_error("Movement used an unrelated host hook."); };
+            if (relocate) host.actorMove = [&](const auto&) { unrelated(); };
+            else host.placeActor = [&](const auto&) { unrelated(); };
+            RetailScriptExecution unbound({{{opcode, names}}});
+            unsigned applied = 0, saves = 0;
+            unbound.unlock(0, 0, 0);
+            const auto tick = [&] {
+                unbound.execute(0, 16, 0, noDispatch, [] {}, [&] { ++saves; }, skip, nullptr, {}, &host);
+            };
+            require(unboundMessage(tick).rfind("unbound host: ", 0) == 0 && saves == 0 &&
+                        unbound.state(0) == RetailScriptState::active,
+                    "Actor movement without its required binding did not report an unbound host.");
+            if (relocate) host.placeActor = [&](const auto&) { ++applied; };
+            else host.actorMove = [&](const auto&) { ++applied; };
+            tick();
+            require(applied == 1 && saves == 1 && unbound.state(0) == RetailScriptState::locked,
+                    "Actor movement did not resume after its missing host binding became available.");
+        }
+    }
+
+    // The VM ignores record tails like ScriptManager::loadScript; the native hook decoder rejects them.
+    RetailScriptExecution malformedScript({{{25, trailing}}});
+    malformedScript.unlock(0, 0, 0);
+    bool rejected = false;
+    try {
+        malformedScript.execute(0, 16, 0, noDispatch, [] {}, [] {}, false, nullptr, {}, &mission);
+    } catch (const std::runtime_error&) { rejected = true; }
+    require(rejected && moved == std::vector{Action::runPath, Action::walkPath} && relocated == 2,
+            "Malformed movement changed native host state before payload validation.");
+}
+
+void verifyStopObject()
+{
+    for (const bool player : {false, true}) {
+        const int32_t category = player ? 5 : 1;
+        require(RetailScriptObjectMotion{category, 0xffffff01, 100, player}.stopped(),
+                "StopObject used unrelated flags or speed for a player/category-1 object.");
+        for (uint32_t bit = 2; bit <= 0x80; bit <<= 1)
+            require(!RetailScriptObjectMotion{category, bit, 0, player}.stopped(),
+                    "StopObject ignored a player/category-1 movement flag.");
+    }
+    for (const int32_t category : {2, 3}) {
+        for (const float speed : {0.f, -0.f})
+            require(RetailScriptObjectMotion{category, UINT32_MAX, speed, false}.stopped(),
+                    "StopObject must accept either sign of zero from GetSpeed().");
+        for (const float speed : {1.f, -1.f, std::numeric_limits<float>::denorm_min(),
+                                  std::numeric_limits<float>::infinity(),
+                                  -std::numeric_limits<float>::infinity(),
+                                  std::numeric_limits<float>::quiet_NaN()})
+            require(!RetailScriptObjectMotion{category, 0, speed, false}.stopped(),
+                    "StopObject replaced the original exact zero-speed comparison.");
+    }
+    require(RetailScriptObjectMotion{5, 0x4000, 100, false}.stopped() &&
+            !RetailScriptObjectMotion{5, 0xffffbfff, 0, false}.stopped(),
+            "StopObject must wait for the NPC's completion bit to be set.");
+    for (const int32_t category : {-1, 0, 4, 6})
+        require(RetailScriptObjectMotion{category, UINT32_MAX, 100, false}.stopped(),
+                "StopObject incorrectly blocked an unhandled original object category.");
+
+    const CityScriptCommand playerStop{5, {0, 0, 0, 1, 'P'}};
+    const CityScriptCommand npcStop{5, {0, 0, 0, 3, 'N', 'P', 'C'}};
+    require(decodeCityWaitForStop(playerStop) == "P" &&
+            decodeCityWaitForStop({5, {0, 0, 0, 2, 'P', 0}}) == "P",
+            "WaitForStop did not preserve the original string framing.");
+    for (const CityScriptCommand invalid : {
+            CityScriptCommand{6, playerStop.payload}, {5, {}}, {5, {0, 0, 0, 2, 'P'}},
+            {5, {0, 0, 0, 0}}, {5, {0, 0, 0, 3, 'P', 0, 'Q'}},
+            {5, {0, 0, 0, 1, 'P', 0}}}) {
+        bool rejected = false;
+        try { decodeCityWaitForStop(invalid); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "WaitForStop accepted an invalid opcode or malformed object payload.");
+    }
+    // OG-176: opcode 99 is StopObject (LevelObject::Stop), not ActorGetOut (39).
+    require(decodeCityStopObject({99, {0, 0, 0, 7, 'P', 'l', 'a', 'y', 'e', 'r', 0}}) == "Player",
+            "StopObject (99) did not decode its object.");
+    for (const CityScriptCommand invalid : {
+            CityScriptCommand{39, {0, 0, 0, 7, 'P', 'l', 'a', 'y', 'e', 'r', 0}},
+            CityScriptCommand{5, {0, 0, 0, 7, 'P', 'l', 'a', 'y', 'e', 'r', 0}}, {99, {}}}) {
+        bool rejected = false;
+        try { decodeCityStopObject(invalid); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "StopObject (99) accepted ActorGetOut, WaitForStop or an empty payload.");
+    }
+
+    RetailScriptExecution scripts({{{5, scriptText("Player")}, {48, {}}, npcStop, {48, {}}}});
+    RetailScriptObjectMotion player{8, 2, 100, true}, npc{5, 0, 0, false};
+    unsigned hidden = 0, refreshed = 0, saved = 0;
+    RetailMissionHooks mission;
+    mission.objectMotion = [&](std::string_view name) {
+        require(name == "Player" || name == "NPC", "WaitForStop resolved the wrong object name.");
+        return name == "Player" ? player : npc;
+    };
+    mission.menuDepth = [] { return 1; };
+    mission.hideTutorial = [&] { ++hidden; };
+    const auto step = [&](int32_t elapsedMs) {
+        scripts.execute(0, elapsedMs, 0, [](const auto&, int32_t) -> bool {
+            throw std::runtime_error("Bound WaitForStop reached the fallback dispatcher.");
+        }, [&] { ++refreshed; }, [&] { ++saved; }, false, nullptr, {}, &mission);
+    };
+    scripts.unlock(0, 0, 0);
+    step(0);
+    step(100000);
+    require(hidden == 0 && refreshed == 0 && saved == 0 && player.flags == 2,
+            "WaitForStop cancelled movement or advanced while its player was moving.");
+    player.flags = 1;
+    step(16);
+    require(hidden == 1 && refreshed == 2 && saved == 0 &&
+            scripts.state(0) == RetailScriptState::active && npc.flags == 0,
+            "WaitForStop did not resume in order and wait for the NPC completion bit.");
+    npc.flags = 0x4000;
+    step(16);
+    require(hidden == 2 && refreshed == 4 && saved == 1 && scripts.state(0) == RetailScriptState::locked,
+            "WaitForStop failed to requery a blocked object or finish after it stopped.");
+
+    RetailScriptExecution unbound({{{5, scriptText("Player")}}});
+    RetailMissionHooks unboundMission;
+    unbound.unlock(0, 0, 0);
+    require(unboundMessage([&] {
+                unbound.execute(0, 16, 0, noDispatch, [] {}, [] {}, false, nullptr, {}, &unboundMission);
+            }).rfind("unbound host: PlayerTest flags240", 0) == 0 &&
+                unbound.state(0) == RetailScriptState::active,
+            "WaitForStop silently advanced without an object-state binding.");
+}
+
+void verifyWaitForLock()
+{
+    RetailScriptExecution scripts({{{108, scriptText("Loco_00")}, {29, scriptArgs({scriptText("Loco_00"), scriptText("Player")})}}});
+    RetailMissionHooks mission;
+    bool locked = false, killed = false, marked = false;
+    unsigned saves = 0, attacks = 0;
+    mission.actorLocked = [&](std::string_view target) { return locked && target == "Loco_00"; };
+    mission.actorKilled = [&](std::string_view target) { return killed && target == "Loco_00"; };
+    mission.markLockTarget = [&](std::string_view target, bool visible) {
+        require(target == "Loco_00", "WaitForLock marked the wrong actor.");
+        marked = visible;
+    };
+    mission.actorAttack = [&](const CityActorAttack& attack) {
+        require(!marked && attack.attacker == "Loco_00" && attack.target == "Player",
+                "ActorAttack dispatched before the marker cleared or reversed its actors.");
+        ++attacks;
+    };
+    // OG-181: ActorAttack on the Player writes Factions::s_factions with Loco_00's +424 word.
+    RetailFactions factions;
+    factions.init();
+    RetailTravelHooks travel;
+    travel.factions = &factions;
+    travel.npcFaction = [](std::string_view) { return 2; };
+    const auto step = [&] { scripts.execute(0, 16, 0, noDispatch, [] {}, [&] { ++saves; }, false, &travel, {}, &mission); };
+    scripts.unlock(0, 0, 0);
+    step();
+    require(marked && saves == 0 && attacks == 0, "WaitForLock did not mark and wait for the actor.");
+    locked = true;
+    step();
+    require(!marked && saves == 1 && attacks == 1, "Target lock did not clear the mark and release ActorAttack.");
+    locked = false;
+    scripts.unlock(0, 0, 0);
+    step();
+    require(marked && saves == 1, "WaitForLock did not mark the actor again.");
+    killed = true;
+    step();
+    require(!marked && saves == 2 && attacks == 2, "WaitForLock did not release after the actor died.");
+}
+
+// OG-181: ActorAttack 29 (0x0033b186) of an NPC on the Player reads the NPC +424 word
+// (0x0033c8da `movs r3, #0xd4; lsls r3, r3, #1; ldr r0, [r5, r3]`) and calls
+// Factions::setFactionAsEnemy 0x002fbfcd (0x0033c8e0) on the ONE application table; on another
+// target it leaves the table alone. Without the table or the word the call is unbound.
+void verifyActorAttackFactions()
+{
+    RetailMissionHooks mission;
+    unsigned attacks = 0, reads = 0;
+    mission.actorAttack = [&](const CityActorAttack&) { ++attacks; };
+    const auto run = [&](const char* target, RetailTravelHooks& travel) {
+        RetailScriptExecution scripts({{{29, scriptArgs({scriptText("Loco_00"), scriptText(target)})}}});
+        scripts.unlock(0, 0, 0);
+        scripts.execute(0, 16, 0, noDispatch, [] {}, [] {}, false, &travel, {}, &mission);
+    };
+    RetailFactions factions;
+    factions.init();
+    RetailTravelHooks travel;
+    travel.factions = &factions;
+    travel.npcFaction = [&](std::string_view npc) {
+        require(npc == "Loco_00", "ActorAttack read the faction of the wrong NPC.");
+        ++reads;
+        return 4;
+    };
+    run("Player", travel);
+    require(attacks == 1 && reads == 1 &&
+                (factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 2, 0}),
+            "ActorAttack on the Player did not make the attacker's faction an enemy.");
+    run("Loco_01", travel);
+    require(attacks == 2 && reads == 1 &&
+                (factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 2, 0}),
+            "ActorAttack on a non-Player target touched Factions::s_factions.");
+    travel.npcFaction = [](std::string_view) { return 6; };
+    bool outside = false;
+    try {
+        run("Player", travel);
+    } catch (const std::out_of_range&) {
+        outside = true;
+    }
+    require(outside, "setFactionAsEnemy accepted an NPC +424 word outside s_factions[0..5].");
+    travel.npcFaction = nullptr;
+    require(unboundMessage([&] { run("Player", travel); }).rfind("unbound host: NPC +424 faction", 0) == 0,
+            "ActorAttack on the Player ran without the NPC +424 word.");
+    travel.npcFaction = [](std::string_view) { return 3; };
+    travel.factions = nullptr;
+    require(unboundMessage([&] { run("Player", travel); }).rfind("unbound host: Factions::setFactionAsEnemy", 0) == 0,
+            "ActorAttack on the Player dropped the Factions::setFactionAsEnemy write.");
+    require(attacks == 2 && (factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 2, 0}),
+            "A failed ActorAttack attacked or changed Factions::s_factions.");
+}
+
+void verifyWaitKilled()
+{
+    const auto loco = scriptText("Loco_00");
+    RetailScriptExecution scripts({{{87, loco}, {48, {}}, {23, loco}}});
+    const auto objects = scriptObjects({{"Loco_00", 5}});
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    RetailMissionHooks mission;
+    unsigned cleared = 0, hidden = 0, saves = 0;
+    std::vector<bool> immediateDisables;
+    bool killed = false, marked = false, cinematic = false;
+    mission.actorKilled = [&](std::string_view target) {
+        require(target == "Loco_00", "WaitKilled did not resolve its named actor.");
+        return killed;
+    };
+    mission.markLockTarget = [&](std::string_view, bool visible) { marked = visible; };
+    mission.clearKilledTarget = [&](std::string_view target) {
+        require(target == "Loco_00", "WaitKilled cleared the wrong target.");
+        ++cleared;
+        marked = false;
+    };
+    mission.menuDepth = [] { return 1; };
+    mission.hideTutorial = [&] {
+        require(cleared == hidden + 1, "WaitKilled did not clear the target before resuming.");
+        ++hidden;
+    };
+    mission.disableActor = [&](std::string_view target, bool immediate) {
+        require(target == "Loco_00" && hidden == immediateDisables.size() + 1,
+                "Actor cleanup used the wrong target or ran before the tutorial was cleared.");
+        immediateDisables.push_back(immediate);
+    };
+    mission.cinematicPhase = [&] { return cinematic ? RetailCinematicPhase::mission : RetailCinematicPhase::gameplay; };
+    mission.missionState = [] { return 0; };
+    const auto step = [&](bool skip) {
+        scripts.execute(0, 16, 0, noDispatch, [] {}, [&] { ++saves; }, skip, &travel, {}, &mission);
+    };
+    scripts.unlock(0, 0, 0);
+    step(false);
+    step(false);
+    require(cleared == 0 && hidden == 0 && saves == 0 && marked, "WaitKilled advanced while its actor was alive.");
+    killed = true;
+    step(false);
+    require(cleared == 1 && hidden == 1 && saves == 1 && !marked, "WaitKilled did not resume after the actor died.");
+    scripts.unlock(0, 0, 0);
+    killed = false;
+    cinematic = true;
+    step(true);
+    require(cleared == 2 && hidden == 2 && saves == 2, "WaitKilled skip failed to clear the target.");
+    require(immediateDisables == std::vector<bool>{false, true},
+            "Release did not distinguish normal playback (flag 0x400) from skip (disable).");
+}
+
+void verifyScriptWait()
+{
+    // OG-114 oracle: the first Wait call only loads the counter; it completes below zero.
+    RetailScriptExecution execution({
+        {{57, scriptWord(32)}, {2, scriptWord(1)}},
+        {{57, scriptWord(32)}}
+    });
+    using State = RetailScriptState;
+    int refreshes = 0, saves = 0;
+    bool cinematic = false;
+    RetailMissionHooks mission;
+    mission.cinematicPhase = [&] { return cinematic ? RetailCinematicPhase::mission : RetailCinematicPhase::gameplay; };
+    mission.missionState = [] { return 0; };
+    const auto dispatch = [](const CityScriptCommand&, int32_t) -> bool {
+        throw std::runtime_error("Native script command reached the host dispatcher.");
+    };
+    const auto step = [&](uint32_t id, int32_t elapsed, bool skip = false) {
+        execution.execute(id, elapsed, 0, dispatch, [&] { ++refreshes; }, [&] { ++saves; }, skip, nullptr, {}, &mission);
+    };
+    execution.unlock(0, -1, 0);
+    execution.unlock(1, -1, 0);
+    step(0, 16);
+    step(1, 16);
+    step(0, 16);
+    step(0, 16);
+    require(execution.state(0) == State::active && execution.vm().counter(0) == 0 && refreshes == 0,
+            "Retail Wait advanced when its counter reached exactly zero.");
+    step(0, 1);
+    require(execution.state(0) == State::locked && execution.state(1) == State::locked &&
+            refreshes == 2 && saves == 1, "Wait completion or LockScript state changed.");
+    execution.unlock(1, -1, 0);
+    step(1, 16);
+    require(execution.state(1) == State::active && execution.vm().counter(1) == 16 && refreshes == 2,
+            "LockScript lost the blocked script's remaining time.");
+    step(1, 16);
+    step(1, 16);
+    require(execution.state(1) == State::locked && refreshes == 3 && saves == 2, "Resumed Wait did not complete.");
+    execution.unlock(1, -1, 0);
+    step(1, 16);
+    require(execution.state(1) == State::active && execution.vm().counter(1) == 32 && refreshes == 3,
+            "Completed Wait did not reset its duration.");
+    cinematic = true;
+    step(1, 0, true);
+    require(execution.state(1) == State::locked && refreshes == 4 && saves == 3,
+            "Cutscene skip did not release the blocked Wait.");
+}
+
+void verifyScriptCheckpoints()
+{
+    auto objects = scriptObjects({{"Gate", 6}, {"Car", 3}});
+    RetailScriptExecution execution({
+        {{105, scriptArgs({scriptText("Gate"), scriptText("Car")})}},
+        {{2, scriptWord(0)}},
+        {{64, scriptText("Gate")}}
+    });
+    using State = RetailScriptState;
+    int active = 0, inactive = 0, saves = 0;
+    std::array<float, 3> player{1000, 0, 0};
+    RetailTravelHooks hooks;
+    hooks.objects = &objects;
+    hooks.setActive = [&](std::string_view name, bool enabled) {
+        require(name == "Gate", "Wrong checkpoint bound to script.");
+        if (enabled) ++active;
+        else ++inactive;
+    };
+    hooks.occupiedVehicle = [] { return std::string_view{}; };
+    hooks.objectPosition = [&](std::string_view name) -> std::optional<std::array<float, 3>> {
+        if (name == "Player") return player;
+        return std::nullopt;
+    };
+    RetailMissionTextState missionText;
+    RetailPlayerScriptState playerState;
+    hooks.missionText = &missionText;
+    hooks.player = &playerState;
+    hooks.playerCarState = [] { return std::optional<int32_t>(0); };
+    RetailMissionHooks mission;
+    mission.wantedLevel = [] { return 0; };
+    const auto step = [&](uint32_t id) {
+        execution.execute(id, 16, 0, noDispatch, [] {}, [&] { ++saves; }, false, &hooks, {}, &mission);
+    };
+    execution.unlock(0, -1, 0);
+    step(0);
+    step(0);
+    require(active == 1 && inactive == 0 && saves == 0 && execution.state(0) == State::active,
+            "Waiting outside the checkpoint reactivated or consumed it.");
+    execution.unlock(1, -1, 0);
+    step(1);
+    require(execution.state(0) == State::locked && inactive == 1 && saves == 1,
+            "LockScript did not release the target's checkpoint.");
+    execution.unlock(2, -1, 0);
+    step(2);
+    require(active == 2 && execution.state(2) == State::active, "WaitCheckpoint did not activate its marker.");
+    // Inside the radius the checkpoint completes end to end: marker released, Mission::message(-1)
+    // and the PlayerTest +312/+368 stores, then the script ends.
+    player = {50, 0, 0};
+    step(2);
+    require(inactive == 2 && execution.state(2) == State::locked && saves == 2 &&
+                missionText.currentMessage == -1 && missionText.hud.textId == -1 && missionText.hudRequests == 1,
+            "Checkpoint completion did not release the marker, clear the mission message and finish.");
+}
+
+void verifyScriptEscape()
+{
+    const CityScriptCommand command{101, scriptArgs({scriptText("Gate"), scriptWord(5)})};
+    RetailScriptExecution execution(CityScriptProgram{{command}});
+    auto objects = scriptObjects({{"Gate", 10}});
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    execution.unlock(0, -1, 0);
+    // WaitEscape reads the target's scene-node visibility and shows a minimap marker; no
+    // native backend exists for either yet.
+    require(unboundMessage([&] {
+                execution.execute(0, 16, 0, noDispatch, [] {}, [] {}, false, &travel);
+            }) == "unbound host: ISceneNode::isVisible (LevelObject +20) [script 0 opcode 101 record 0]" &&
+                execution.state(0) == RetailScriptState::active,
+            "WaitEscape did not report its unbound scene-node visibility.");
+}
+
+void verifyScriptAudio()
+{
+    const std::vector<CityScriptCommand> commands{
+        {60, {0, 0, 1, 16}}, {61, {0, 0, 1, 16}}, {62, {0, 0, 0, 7}}, {63, {0, 0, 0, 7}}
+    };
+    RetailScriptExecution execution({commands});
+    std::vector<std::pair<CityAudioAction, uint32_t>> audio;
+    RetailMissionHooks mission;
+    bindSkippableCinematic(mission);
+    const auto run = [&](bool skip) {
+        execution.unlock(0, -1, 0);
+        execution.execute(0, 16, 0, noDispatch, [] {}, [] {}, skip, nullptr,
+                          [&](const CityAudioCue& cue) { audio.emplace_back(cue.action, cue.soundId); }, &mission);
+    };
+    using Action = CityAudioAction;
+    run(false);
+    require(audio == decltype(audio){{Action::playOnce, 272}, {Action::stop, 272},
+                                     {Action::playPriorityLoop, 7}, {Action::stop, 7}},
+            "Retail sound opcodes lost their playback mode, order, or sound ID.");
+    audio.clear();
+    run(true);
+    require(audio == decltype(audio){{Action::stop, 272}, {Action::stop, 7}},
+            "Skipping a retail cutscene suppressed stop commands or started audio.");
+}
+
+void verifyScriptConditions()
+{
+    RetailScriptExecution execution({
+        {{70, {0, 0, 0, 3, 'C', 'a', 'r', 0, 0, 0, 10}}, {57, {0, 0, 0, 0}},
+         {68, {}}, {66, {0, 0, 0x40, 0x10}}}
+    });
+    auto objects = scriptObjects({{"Car", 3}});
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    RetailMissionTextState missionText;
+    travel.missionText = &missionText;
+    std::vector<uint32_t> sounds;
+    const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue& cue) { sounds.push_back(cue.soundId); };
+    RetailMissionConditions conditions;
+    TestSpyGauge spyGauge; // OG-264: the script's ProtectCar / StayBetween reach a CHudManager
+    conditions.bindSpyGauge(&spyGauge);
+    std::optional<uint32_t> objective;
+    const RetailMissionHooks mission{&conditions, [&](uint32_t textId) { objective = textId; }};
+    execution.unlock(0, -1, 0);
+    const auto step = [&](int32_t elapsed) {
+        execution.execute(0, elapsed, 0, noDispatch, [] {}, [] {}, false, &travel, audio, &mission);
+    };
+    int lookups = 0;
+    const auto update = [&] {
+        return conditions.update(16, false, {}, [&](std::string_view name) {
+            require(name == "Car", "Wrong protection target dispatched.");
+            ++lookups;
+            return std::optional{RetailMissionTargetState{{}, false, false}};
+        });
+    };
+    step(0);
+    update();
+    require(lookups == 1 && !objective, "Interpreter advanced past Wait while registering ProtectCar.");
+    step(1);
+    update();
+    require(lookups == 1 && execution.state(0) == RetailScriptState::locked,
+            "MissionClearConditions did not remove the registered condition.");
+    require(objective == 0x4010 && missionText.lastObjectiveText == 0x4010 && missionText.hud.textId == 0x4010 &&
+                sounds == std::vector<uint32_t>{224},
+            "MissionObjective did not dispatch the packed retail text ID through Mission::objective/message.");
+}
+
+void verifyMissionCompletion()
+{
+    RetailScriptExecution execution({{{67, {}}}, {{60, scriptWord(1)}}, {{60, scriptWord(1)}}, {{60, scriptWord(1)}}});
+    using State = RetailScriptState;
+    execution.restoreUnlocks({{0, int32_t{0}}, {15, SavePair{1, 1}},
+                              {12, int32_t{1}}, {15, SavePair{2, 0}},
+                              {0, int32_t{3}}, {0, int32_t{100}}}, 0);
+    require(execution.state(0) == State::active && execution.state(1) == State::frozen &&
+            execution.state(2) == State::frozen && execution.state(3) == State::active,
+            "Saved scripts did not respect the ordered player context.");
+    int finishes = 0, saves = 0;
+    const RetailMissionHooks mission{nullptr, {}, [&] {
+        require(execution.state(1) == State::frozen, "Script woke before the mission completion callback.");
+        ++finishes;
+    }};
+    execution.execute(0, 16, 1, noDispatch, [] {}, [&] { ++saves; }, false, nullptr, {}, &mission);
+    require(finishes == 1 && saves == 1 && execution.state(1) == State::active &&
+            execution.state(2) == State::frozen, "MissionOver did not release the matching frozen scripts.");
+    execution.unlockFrozenScripts(0);
+    require(execution.state(2) == State::active, "Frozen script could not resume in its saved context.");
+}
+
+void verifyScriptReset()
+{
+    RetailScriptExecution execution({{{4, {}}, {57, {0, 0, 0, 10}}}, {{60, scriptWord(1)}}, {{4, {}}}});
+    using State = RetailScriptState;
+    int refreshes = 0, saves = 0;
+    const auto step = [&](uint32_t id, int32_t elapsed) {
+        execution.execute(id, elapsed, 0, noDispatch, [&] { ++refreshes; }, [&] { ++saves; });
+    };
+    require(execution.reset(0, false) == 2, "New game reset did not count its two opcode-4 startup scripts.");
+    require(execution.state(0) == State::active && execution.state(1) == State::locked &&
+            execution.state(2) == State::active, "New game did not select all opcode-4 startup scripts.");
+    step(0, 9);
+    require(refreshes == 1 && saves == 0 && execution.vm().counter(0) == 10,
+            "Startup marker did not advance to the timer.");
+    execution.reset(0, false);
+    step(0, 2);
+    require(refreshes == 2 && saves == 0 && execution.vm().counter(0) == 10,
+            "Game reset preserved the previous command or timer.");
+    require(execution.reset(0, true) == 0, "Save loading counted startup scripts.");
+    require(execution.state(0) == State::locked && execution.state(2) == State::locked,
+            "Save loading activated default new-game startup scripts.");
+    require(execution.reset(0, true, 1) == 0, "Explicit startup counted its selected script.");
+    require(execution.state(0) == State::locked && execution.state(1) == State::active &&
+            execution.state(2) == State::locked, "Explicit startup did not activate just its selected script.");
+    require(execution.reset(0, false, 1) == 0, "Explicit new-game startup counted opcode-4 scripts.");
+    bool outside = false;
+    try { execution.reset(0, false, 3); } catch (const std::out_of_range&) { outside = true; }
+    require(outside, "Reset accepted a startup script outside the loaded scripts.");
+}
+
+void verifyScriptTick()
+{
+    RetailScriptExecution execution({
+        {{60, scriptWord(0)}},
+        {{3, scriptWord(0)}, {1, scriptWord(2)}, {60, scriptWord(1)}},
+        {{60, scriptWord(2)}}
+    });
+    using State = RetailScriptState;
+    std::vector<uint32_t> visited;
+    int saves = 0, refreshes = 0;
+    const auto tick = [&] {
+        execution.tick(16, 0, noDispatch, [&] { ++refreshes; }, [&] { ++saves; }, false, nullptr,
+                       [&](const CityAudioCue& cue) { visited.push_back(cue.soundId); });
+    };
+    execution.unlock(1, -1, 0);
+    tick();
+    require(visited == std::vector<uint32_t>{2} && refreshes == 3 && saves == 0 &&
+            execution.state(0) == State::active && execution.state(1) == State::active,
+            "Script tick missed a newly active later script or reran an earlier index.");
+    tick();
+    require(visited == std::vector<uint32_t>{2, 0, 1} && saves == 2 && refreshes == 5,
+            "Script tick did not finish the earlier script and resume the parent in index order.");
+}
+
+void verifyWantedEscape()
+{
+    RetailWantedState wanted;
+    RetailWantedTestHost host;
+    wanted.bindHost(&host);
+    wanted.setLevel(2);
+    wanted.setPursuers(1);
+    if (wanted.update(20000) || wanted.escaping())
+        throw std::runtime_error("Wanted level dropped during active pursuit.");
+    wanted.setPursuers(0);
+    wanted.update(0);
+    wanted.update(10000);
+    if (wanted.escaping() || wanted.update(0) || !wanted.escaping())
+        throw std::runtime_error("Wanted level did not begin blinking on the retail tick.");
+    wanted.setPursuers(1);
+    if (wanted.update(5000) || wanted.escaping() || wanted.level() != 2)
+        throw std::runtime_error("Renewed pursuit did not reset the wanted timer.");
+    wanted.setPursuers(0);
+    for (int32_t expected = 1; expected >= 0; --expected) {
+        wanted.update(0);
+        wanted.update(10000);
+        wanted.update(0);
+        if (!wanted.escaping() || wanted.update(5000) || !wanted.update(0) ||
+            wanted.level() != expected || wanted.escaping())
+            throw std::runtime_error("Wanted level did not drop one star after the retail escape delay.");
+    }
+}
+
+void verifyCinematicCommands()
+{
+    RetailScriptExecution execution({{{15, {}}, {16, {}}, {17, {}}, {18, {}}}});
+    using Phase = RetailCinematicPhase;
+    auto phase = Phase::gameplay;
+    std::vector<Phase> requests;
+    int refreshes = 0, saves = 0;
+    RetailMissionHooks mission{nullptr, {}, {}, [&] { return phase; },
+        [&](Phase requested, bool skip) {
+            requests.push_back(requested);
+            phase = skip && requested == Phase::leavingStartup ? Phase::gameplay : requested;
+        }};
+    mission.menuDepth = [] { return 0; };
+    mission.missionState = [] { return 0; };
+    mission.playerScriptedMovement = [] { return false; };
+    RetailTravelHooks travel;
+    travel.occupiedVehicle = [] { return std::string_view{}; };
+    const auto tick = [&](bool skip = false) {
+        execution.tick(16, 0, noDispatch, [&] { ++refreshes; }, [&] { ++saves; }, skip, &travel, {}, &mission);
+    };
+    execution.unlock(0, -1, 0);
+    tick();
+    tick();
+    require(requests == std::vector{Phase::enteringMission} && refreshes == 0,
+            "Cinematic entry advanced before the transition or requested it twice.");
+    phase = Phase::mission;
+    tick();
+    require(requests.back() == Phase::leavingMission && refreshes == 1 && saves == 0,
+            "Cinematic exit did not wait for gameplay.");
+    phase = Phase::gameplay;
+    tick(true);
+    require(requests.back() == Phase::enteringStartup && refreshes == 2 && saves == 0,
+            "A skip request outside a cinematic changed the startup entry.");
+    phase = Phase::startup;
+    tick(true);
+    require(requests == std::vector{Phase::enteringMission, Phase::leavingMission, Phase::enteringStartup,
+                                    Phase::leavingStartup, Phase::gameplay} &&
+            phase == Phase::gameplay && refreshes == 4 && saves == 1 &&
+            !execution.vm().areBlockingCommandsSkipped(),
+            "Skipping the startup cinematic did not leave through states 6 and 0 and resume blocking commands.");
+}
+
+void verifyScriptCameras()
+{
+    RetailScriptExecution execution({{{12, {0, 0, 0, 3, 'C', 'a', 'm', 0, 0, 1, 244}},
+                                      {13, {0, 0, 3, 232}}}});
+    std::vector<CityScriptCamera> cameras;
+    RetailMissionHooks mission{};
+    bool cinematic = false;
+    mission.selectCamera = [&](const CityScriptCamera& camera) { cameras.push_back(camera); };
+    mission.cinematicPhase = [&] { return cinematic ? RetailCinematicPhase::mission : RetailCinematicPhase::gameplay; };
+    mission.missionState = [] { return 0; };
+    RetailTravelHooks travel;
+    travel.occupiedVehicle = [] { return std::string_view{}; };
+    const auto run = [&](bool skip) {
+        cinematic = skip;
+        execution.unlock(0, -1, 0);
+        execution.tick(16, 0, noDispatch, [] {}, [] {}, skip, &travel, {}, &mission);
+    };
+    run(false);
+    run(true);
+    require(cameras.size() == 4 && cameras[0].scene == "Cam" && cameras[0].transitionMs == 500 &&
+            !cameras[1].scene && cameras[1].transitionMs == 1000 &&
+            cameras[2].scene == "Cam" && cameras[2].transitionMs == 0 &&
+            !cameras[3].scene && cameras[3].transitionMs == 1000,
+            "Script camera selection, blend timing, or skip behavior changed.");
+}
+
+void verifyScriptFades()
+{
+    require(retailMissionRevealBrightness(0) == 0 && retailMissionRevealBrightness(500) == 128.f / 255 &&
+            retailMissionRevealBrightness(1000) == 1 && retailMissionRevealBrightness(1500) == 1,
+            "Mission reveal did not preserve its one-second duration or integer alpha.");
+    RetailScriptExecution execution({{{41, {0, 0, 0, 10}}, {42, {0, 0, 0, 10}}}});
+    std::vector<uint8_t> opacity;
+    RetailMissionHooks mission{};
+    mission.setFadeOpacity = [&](uint8_t alpha) { opacity.push_back(alpha); };
+    // In a cinematic the fades only lock controls (never unlock), which the native already has.
+    bindSkippableCinematic(mission);
+    mission.controlsLocked = [] { return true; };
+    int saves = 0;
+    const auto tick = [&](int32_t elapsed, bool skip = false) {
+        execution.tick(elapsed, 0, noDispatch, [] {}, [&] { ++saves; }, skip, nullptr, {}, &mission);
+    };
+    execution.unlock(0, -1, 0);
+    tick(8);
+    tick(5);
+    tick(10);
+    require(opacity == std::vector<uint8_t>{255, 127, 0} && saves == 0,
+            "FadeIn consumed its entry tick, rounded alpha incorrectly, or advanced early.");
+    tick(0);
+    require(opacity == std::vector<uint8_t>{255, 127, 0, 0} && execution.worldFields().missionSkipFade == false,
+            "FadeOut did not start transparent after FadeIn completed.");
+    tick(5);
+    require(opacity.back() == 128 && saves == 0, "FadeOut half opacity or timing changed.");
+    tick(0, true);
+    require(opacity.back() == 255 && saves == 1 && execution.worldFields().missionSkipFade,
+            "Skipping FadeOut did not finish opaque.");
+}
+
+void verifyScriptActors()
+{
+    const std::vector<uint8_t> markerAndActor{0, 0, 0, 4, 'G', 'a', 't', 'e', 0, 0, 0, 1, 'P'};
+    RetailScriptExecution execution({{{21, markerAndActor}, {24, markerAndActor},
+        {6, {0, 0, 0, 1, 'A', 0, 0, 0, 1, 'P'}},
+        {7, {0, 0, 0, 1, 'A', 0, 0, 0, 1, 'B', 0, 0, 0, 1, 'P'}},
+        {22, {0, 0, 0, 1, 'P'}}}});
+    auto objects = scriptObjects({{"Gate", 10}, {"P", 5}});
+    objects.objects.at("Gate").position = {0, 0, 0};
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    travel.objectPosition = [](std::string_view name) -> std::optional<std::array<float, 3>> {
+        if (name == "P") return std::array<float, 3>{500, 0, 0};
+        return std::nullopt;
+    };
+    using Action = CityScriptActorAction;
+    std::vector<Action> placements;
+    std::vector<std::optional<std::string>> loops;
+    RetailMissionHooks mission{};
+    mission.placeActor = [&](const CityScriptActorPlacement& placement) {
+        require(placement.actor == "P" && placement.marker == (placement.action == Action::disable ? "" : "Gate"),
+                "Actor command decoded its marker and actor in the wrong order.");
+        placements.push_back(placement.action);
+    };
+    mission.animateActor = [&](const CityScriptActorAnimation& animation) {
+        require(animation.actor == "P" && animation.first == "A" && placements.size() == 2,
+                "Script animation decoded incorrectly or ran before actor placement.");
+        loops.push_back(animation.loop);
+    };
+    execution.unlock(0, -1, 0);
+    execution.tick(16, 0, noDispatch, [] {}, [] {}, false, &travel, {}, &mission);
+    require(placements == decltype(placements){Action::enable, Action::moveTo, Action::disable} &&
+            loops == decltype(loops){std::nullopt, std::string("B")} &&
+            execution.state(0) == RetailScriptState::locked,
+            "Script actor placement and animation commands did not all dispatch.");
+}
+
+void verifyMissionStart()
+{
+    RetailScriptExecution scripts({
+        {{64, {0, 0, 0, 4, 'G', 'a', 't', 'e'}}},
+        {{65, {0, 0, 0, 7}}, {67, {}}},
+        {{57, {0, 0, 0, 20}}}
+    });
+    using State = RetailScriptState;
+    auto objects = scriptObjects({{"Gate", 6}});
+    unsigned activated = 0, released = 0, finished = 0;
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    travel.setActive = [&](std::string_view name, bool enabled) {
+        require(name == "Gate", "MissionStart released the wrong checkpoint.");
+        if (enabled) ++activated;
+        else ++released;
+    };
+    travel.occupiedVehicle = [] { return std::string_view{}; };
+    travel.objectPosition = [](std::string_view name) -> std::optional<std::array<float, 3>> {
+        if (name == "Player") return std::array<float, 3>{1000, 0, 0};
+        return std::nullopt;
+    };
+    int32_t phase = 0;
+    bool cinematic = false;
+    std::vector<int32_t> durations;
+    RetailMissionHooks mission{};
+    mission.missionState = [&] { return phase; };
+    mission.menuDepth = [] { return 0; };
+    mission.wantedLevel = [] { return 0; };
+    mission.cinematicPhase = [&] { return cinematic ? RetailCinematicPhase::mission : RetailCinematicPhase::gameplay; };
+    mission.startMission = [&](uint32_t id, int32_t duration) {
+        require(id == 7, "MissionStart decoded the wrong mission index.");
+        durations.push_back(duration);
+        phase = 1;
+    };
+    mission.finishMission = [&] { ++finished; phase = 0; };
+    const auto step = [&](uint32_t id, int32_t context, bool skip = false) {
+        scripts.execute(id, 16, context, noDispatch, [] {}, [] {}, skip, &travel, {}, &mission);
+    };
+    scripts.unlock(0, -1, 0);
+    scripts.unlock(1, -1, 0);
+    scripts.unlock(2, -1, 1);
+    step(0, 0);
+    step(1, 0);
+    step(1, 0);
+    require(activated == 1 && released == 1 && durations == std::vector<int32_t>{-1} &&
+            scripts.state(0) == State::frozen && scripts.state(1) == State::active &&
+            scripts.state(2) == State::active && finished == 0,
+            "MissionStart repeated, advanced early, or froze the wrong scripts.");
+    phase = 3;
+    step(1, 0);
+    require(scripts.state(0) == State::active && scripts.state(1) == State::locked && finished == 1,
+            "Mission aborted its transition or failed to resume the checkpoint script.");
+    scripts.unlock(1, -1, 0);
+    cinematic = true;
+    step(1, 0, true);
+    require(durations == std::vector<int32_t>{-1, 0} && finished == 2,
+            "Skipped MissionStart did not use a zero-duration title and advance.");
+}
+
+void verifyScriptDialogueAndWeaponHud()
+{
+    RetailScriptExecution scripts({{{80, {0, 0, 0, 0}},
+        {56, {0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0x40, 2}}, {81, {}}}});
+    unsigned cleared = 0, saved = 0;
+    int32_t weaponManagerLimit = 0;
+    std::vector<int32_t> hudLimits;
+    bool cinematic = false;
+    RetailMissionHooks mission{};
+    mission.clearDialogue = [&] { ++cleared; };
+    mission.limitHudWeapon = [&](int32_t limit) { hudLimits.push_back(limit); };
+    mission.weaponManagerLimit = [&] { return weaponManagerLimit; };
+    mission.cinematicPhase = [&] { return cinematic ? RetailCinematicPhase::mission : RetailCinematicPhase::gameplay; };
+    mission.missionState = [] { return 0; };
+    const auto tick = [&](bool skip = false) {
+        scripts.tick(16, 0, noDispatch, [] {}, [&] { ++saved; }, skip, nullptr, {}, &mission);
+    };
+    scripts.unlock(0, -1, 0);
+    // A played Dialog reads the MenuManager dialog text slot and layout, which no native hook backs.
+    require(unboundMessage([&] { tick(); }) ==
+                "unbound host: MenuManager::getTextId 0x002e3f31 [script 0 opcode 56 record 1]" &&
+                hudLimits == std::vector<int32_t>{0} && saved == 0,
+            "Dialog did not report its unbound MenuManager text slot.");
+    cinematic = true;
+    tick(true);
+    require(cleared == 1 && saved == 1 && hudLimits == std::vector<int32_t>{0, -1},
+            "Skipped Dialog did not clear, or the weapon HUD limit was not released.");
+    weaponManagerLimit = -1;
+    scripts.unlock(0, -1, 0);
+    tick(true);
+    require(cleared == 2 && saved == 2 && hudLimits == std::vector<int32_t>{0, -1, 0},
+            "Skipped Dialog or an already-unlimited weapon HUD changed.");
+}
+
+void verifyWaitStolen()
+{
+    const CityScriptCommand wait{89, {0, 0, 0, 4, 'C', 'a', 'r', 's'}};
+    RetailScriptExecution scripts(CityScriptProgram{{wait}});
+    auto objects = scriptObjects({{"Cars", 3}});
+    std::string occupied;
+    std::vector<bool> tracking;
+    unsigned moved = 0;
+    bool cinematic = false;
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    travel.occupiedVehicle = [&]() -> std::string_view { return occupied; };
+    travel.trackVehicle = [&](std::string_view name, bool visible) {
+        require(name == "Cars", "WaitStolen highlighted the wrong vehicle.");
+        tracking.push_back(visible);
+    };
+    travel.vehicleExploding = [](std::string_view) { return false; };
+    RetailMissionHooks mission;
+    mission.placeActor = [&](const CityScriptActorPlacement& placement) {
+        require(placement.action == CityScriptActorAction::moveTo && placement.actor == "Player" &&
+                placement.marker == "Cars", "Skipped WaitStolen did not move the player to the vehicle.");
+        ++moved;
+    };
+    mission.cinematicPhase = [&] { return cinematic ? RetailCinematicPhase::mission : RetailCinematicPhase::gameplay; };
+    mission.missionState = [] { return 0; };
+    const auto tick = [&](bool skip = false) {
+        scripts.tick(16, 0, noDispatch, [] {}, [] {}, skip, &travel, {}, &mission);
+    };
+    scripts.unlock(0, -1, 0);
+    tick();
+    occupied = "cars";
+    tick();
+    require(tracking == std::vector<bool>{true} && scripts.state(0) == RetailScriptState::active,
+            "WaitStolen accepted the wrong vehicle or republished the marker.");
+    occupied = "Cars";
+    tick();
+    require(tracking == std::vector<bool>{true, false} && scripts.state(0) == RetailScriptState::locked,
+            "Entering the named vehicle did not clear WaitStolen.");
+    scripts.unlock(0, -1, 0);
+    occupied.clear();
+    cinematic = true;
+    tick(true);
+    require(tracking.size() == 2 && moved == 1 && scripts.state(0) == RetailScriptState::locked,
+            "Skipping WaitStolen activated a vehicle marker or did not move the player.");
+}
+
+void verifyStayBetween()
+{
+    RetailMissionConditions conditions;
+    TestSpyGauge hud;
+    conditions.bindSpyGauge(&hud);
+    const CityMissionConditionCommand command{25, 0, CityMissionConditionType::stayBetween, "Loco_00", 2000, -1, 200};
+    const auto lookup = [](std::string_view name) -> std::optional<RetailMissionTargetState> {
+        if (name == "Loco_00") return RetailMissionTargetState{{0, 0, 0}};
+        return std::nullopt;
+    };
+    require(conditions.add(command) && hud.gauge.isVisible(), "Could not register StayBetween.");
+    // OG-264: the gauge value reaches Gauge::setPercentage: fillRight = (int)(100 - 100 * p).
+    const auto fillRight = [&](std::array<float, 3> player) {
+        return conditions.update(0, false, player, lookup).failureCause ? -2 : hud.gauge.fillRight;
+    };
+    require(fillRight({0, 0, 200}) == 100 && fillRight({1100, 0, 0}) == 50 && fillRight({0, 2000, 0}) == 0,
+            "StayBetween lost its inclusive 3D range or normalized gauge.");
+    require(conditions.update(0, false, {0, 2001, 0}, lookup).failureCause == -1 && !hud.gauge.isVisible(),
+            "StayBetween did not fail immediately outside the maximum.");
+    conditions.add(command);
+    require(conditions.update(0, false, {0, 0, 199}, lookup).failureCause == -1,
+            "StayBetween did not fail immediately inside the minimum.");
+    conditions.add(command);
+    conditions.targetRemoved("Another actor");
+    require(fillRight({0, 0, 200}) == 100, "StayBetween reacted to an unrelated actor-removal event.");
+    conditions.targetRemoved("Loco_00");
+    require(conditions.update(0, false, {0, 0, 200}, lookup).failureCause == -1,
+            "StayBetween did not latch its target-removal event.");
+}
+
+void verifyStayWithin()
+{
+    RetailStayWithin condition(375, 12367);
+    const std::array<float, 3> target{10, 20, 30};
+    require(condition.evaluate({325, 20, 30}, target, 1000) && !condition.warningText() &&
+            condition.remainingMs() == 10000, "StayWithin lost the retail rounded distance threshold.");
+    require(condition.evaluate({10, 20, 347}, target, 9000) && condition.warningText() == 12367 &&
+            condition.remainingMs() == 1000, "StayWithin did not count vertical distance or show its warning.");
+    require(condition.evaluate(target, target, 2000) && !condition.warningText() &&
+            condition.remainingMs() == 10000, "StayWithin did not reset when the player returned.");
+    require(!condition.evaluate({10, 20, 347}, target, 10000) && condition.remainingMs() == 0,
+            "StayWithin did not fail at zero.");
+}
+
+void verifyMissionConditions()
+{
+    RetailBeQuick timer(1500);
+    auto state = timer.evaluate(700, false);
+    require(state.passes && state.timerMs == 1500, "Mission timer did not report the value before the update.");
+    state = timer.evaluate(12000, true);
+    require(state.passes && !state.timerMs, "Mission timer did not pause and hide during a cinematic.");
+    state = timer.evaluate(800, false);
+    require(state.passes && state.timerMs == 800 && !timer.evaluate(0, false).passes,
+            "Mission timer failed at the wrong update.");
+
+    RetailPhotographQuickly photograph(300);
+    require(photograph.evaluate(300, false).timerMs == 300, "Photo timer was not displayed.");
+    state = photograph.evaluate(0, true);
+    require(state.passes && !state.timerMs && state.clearPhotoTargets,
+            "Photo condition did not accept a photograph before checking expiry.");
+    state = photograph.evaluate(5000, false);
+    require(state.passes && !state.timerMs && !state.clearPhotoTargets,
+            "Photo condition did not latch success.");
+    RetailPhotographQuickly missed(0);
+    require(!missed.evaluate(0, false).passes, "Photo condition did not fail without a photograph.");
+
+    using Target = RetailProtectionTarget;
+    require(retailProtectionPasses(Target::character, false, false) &&
+            !retailProtectionPasses(Target::character, true, false), "NPC protection used the wrong death rule.");
+    require(retailProtectionPasses(Target::vehicle, true, false) &&
+            !retailProtectionPasses(Target::vehicle, true, true), "Vehicle protection used the wrong explosion rule.");
+    require(formatRetailMissionTimer(62199) == "01:02:1" && formatRetailMissionTimer(0) == "00:00:0",
+            "Mission timer lost its retail format.");
+}
+
+void verifyMissionConditionOrder()
+{
+    RetailMissionConditions conditions;
+    TestSpyGauge hud;
+    conditions.bindSpyGauge(&hud);
+    require(conditions.add(RetailProtectionTarget::vehicle, "car", 81), "Could not register vehicle protection.");
+    require(conditions.add(RetailProtectionTarget::character, "contact", 82), "Could not register NPC protection.");
+    require(conditions.add(RetailPhotographQuickly(500), "camera"), "Could not register photo condition.");
+    std::vector<std::string> queried;
+    const auto findTarget = [&](std::string_view name) -> std::optional<RetailMissionTargetState> {
+        queried.emplace_back(name);
+        return RetailMissionTargetState{{}, true, name == "car", false};
+    };
+    const auto failed = conditions.update(16, false, {}, findTarget);
+    require(failed.failureCause == 81 && queried == std::vector<std::string>{"car"},
+            "Mission conditions did not stop at the first failure.");
+    const auto cleared = conditions.update(16, false, {}, findTarget);
+    require(!cleared.failureCause && queried.size() == 1, "Mission failure did not clear active conditions.");
+
+    for (size_t i = 0; i < 8; ++i)
+        require(conditions.add(RetailBeQuick(1000)), "Mission rejected a condition below capacity.");
+    require(!conditions.add(RetailBeQuick(1000)), "Mission accepted more than eight conditions.");
+    conditions.clear();
+    require(conditions.add(RetailStayWithin(300, 12367), "marker"), "Could not register StayWithin.");
+    const auto warning = conditions.update(1000, false, {600, 0, 0}, findTarget);
+    require(!warning.failureCause && warning.timerMs == 9000 && warning.warningText == 12367 &&
+            queried.back() == "marker", "Mission did not return the StayWithin timer and warning.");
+    const auto timedOut = conditions.update(9000, false, {600, 0, 0}, findTarget);
+    require(timedOut.failureCause == -1 && !timedOut.timerMs && !timedOut.warningText,
+            "Mission timeout did not return the default failure cause and clear its HUD values.");
+}
+
+} // namespace city_collision
