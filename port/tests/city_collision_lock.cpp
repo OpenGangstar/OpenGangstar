@@ -121,16 +121,34 @@ struct PunchFixture {
         fighter.payphoneMelee.clock.animation = 36;
         fighter.payphoneMelee.clock.loop = true;
     }
-    void press() { fighter.punchPayphoneOpponent(opening, terrain, 0, true, locked); }
-    void release() { fighter.punchPayphoneOpponent(opening, terrain, 0, false, locked, true); }
+    // OG-457: the buffered press's acquireTarget (the caller's acquirePayphoneLock), empty for none.
+    std::function<bool()> acquire;
+    void frame(bool pressed, bool released, bool stick)
+    {
+        fighter.punchPayphoneOpponent(opening, terrain, 0, pressed, locked, released, stick, acquire);
+    }
+    void press() { frame(true, false, false); }
+    void release() { frame(false, true, false); }
+    void stick() { frame(false, false, true); } // OG-457: a stick move (EvStickMove, magnitude above 0)
     void advance(int ms)
     {
         for (int time = 0; time < ms; time += 10) {
-            fighter.punchPayphoneOpponent(opening, terrain, 10, false, locked);
+            fighter.punchPayphoneOpponent(opening, terrain, 10, false, locked, false, false, acquire);
             fighter.updateLocoFight(opening, terrain, 10);
         }
     }
     int32_t clip() const { return fighter.playerCombat.clock.animation; }
+    // OG-457: a clip on the player's clock from its start (the synthetic interval of meleeTestClip: rate 1).
+    void playerClip(int32_t animation, int32_t durationMs, bool loop = false)
+    {
+        auto& clock = fighter.playerCombat.clock;
+        clock.animation = animation;
+        clock.startMs = 0;
+        clock.endMs = durationMs;
+        clock.cursor = 0;
+        clock.rate = 1;
+        clock.loop = loop;
+    }
 };
 
 } // namespace
@@ -674,7 +692,8 @@ void verifyPlayerPunchSwing()
                     again.fighter.playerCombat.clock.cursor == 0,
                 "A press past the window during a punch did not go to the idle and punch again.");
     }
-    // A knocked-down player (86: a ControlManager lock) neither draws nor punches.
+    // A knocked-down player (86) neither draws nor punches: Character::punch runs only from 89 or the idle, and
+    // goToIdle's 165 does not interrupt 86 (OG-457: 86 is no CControlManager lock; the press reaches the handler).
     {
         auto fOwner = std::make_unique<PunchFixture>(true);
         auto& f = *fOwner;
@@ -687,6 +706,279 @@ void verifyPlayerPunchSwing()
     }
     std::cout << "The player's punch: Character::punch's clip from 89 / the idle, the lrand48 % 3 swing sound before "
                  "the target test, Character::punched after it, the 500 ms attack window and the buffered press.\n";
+}
+
+// OG-457: the rest of COnFootControlHandler / CControlManager on the player's attack button and the player's clock:
+// a stick move closes the 500 ms window (handleStickMove 0x32e615: resetStickState, unknown28[2] = 0 at 0x32e63c)
+// while the stick is enabled (unknown12); during a CControlManager lock (the car door action) onEvent 0x32ed5d passes
+// no event, but a punched reaction is no lock; CControlManager::update's 5000 ms combat exit (exitCombat 0x32d1ec,
+// Character::goFromCombatToIdle 0x2f27c9: 89 -> 96 -> the idle 165) with no target held; the payphone's buffered
+// press runs acquireTarget again; the player's clip ends through PlayerTest::switchAnim 0x303bb9 /
+// Character::switchCombatAnimation 0x2f517d (86 / 162 -> -1 -> 164 with health, 164 -> the idle, a deferred
+// animation first); the clip CityRender draws; the camera tap's goToCombatIdle; the player as category 8.
+// Each fixture lives on the heap (PunchFixture, TapLockFixture: a CityOpening each).
+void verifyPlayerCombatInput()
+{
+    // A stick move with the stick enabled closes the window: the press after it goes to the idle first (144, not 94).
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        require(!f.fighter.attackControl.stickEnabled, "handleAttackPressed did not clear unknown12 (0x32e7cc).");
+        f.advance(620);
+        require(f.clip() == 89 && f.fighter.attackControl.stickEnabled,
+                "CControlManager::update did not set unknown12 once the punch clip ended (0x32d856).");
+        f.release();
+        require(f.fighter.attackControl.releaseMs.has_value(), "The release did not stamp unknown28[2].");
+        f.stick();
+        require(!f.fighter.attackControl.releaseMs && !f.fighter.attackControl.combo,
+                "A stick move did not reset unknown28[2] (resetStickState) and close the window.");
+        f.press();
+        require(f.clip() == 144, "A press after a stick move ran in the 500 ms window (attack(false) from 89: 94).");
+    }
+    // During the punch clip the stick is disabled (unknown12 clear since the press): a stick move keeps the window.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        f.release();
+        f.stick();
+        require(f.fighter.attackControl.releaseMs == std::optional<uint32_t>(0u),
+                "A stick move with unknown12 clear reached handleStickMove.");
+    }
+    // A CControlManager lock (the car door action): the release, the press and the stick move reach no handler; its
+    // end sets unknown12 (CControlManager::unlock 0x32d445).
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        f.advance(620);
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, false, 0};
+        require(f.fighter.controlsLocked(), "The car door action is no CControlManager lock.");
+        f.release();
+        require(!f.fighter.attackControl.releaseMs && f.fighter.attackControl.combatMs == std::optional<uint32_t>(0u),
+                "A release during a CControlManager lock stamped unknown28[2] or combatTimestamp.");
+        f.press();
+        require(drawsTo(f.random.state()) == 1 && f.clip() == 89 && f.fighter.attackControl.stickEnabled,
+                "A press during a CControlManager lock reached handleAttackPressed.");
+        f.fighter.attackControl.stickEnabled = false;
+        f.advance(10); // CControlManager::update with the stick disabled and no punch: unknown12 = 1 there anyway
+        // A buffered press already raised (unknown44): the update then raises Released and does not set unknown12, so
+        // only CControlManager::unlock does.
+        f.fighter.attackControl.stickEnabled = false;
+        f.fighter.attackControl.buffered = f.fighter.attackControl.autoPressed = true;
+        f.fighter.vehicle->doorAction.reset();
+        f.frame(false, false, false);
+        require(f.fighter.attackControl.stickEnabled && !f.fighter.attackControl.locked,
+                "The lock's end did not set unknown12 (CControlManager::unlock).");
+        f.release();
+        require(f.fighter.attackControl.releaseMs.has_value(), "A release after the lock did not stamp unknown28[2].");
+    }
+    // Review (OG-457): during the lock onEvent also drops the stick move (unknown28[2] stays) and the update's own
+    // Released raise (the buffered press stays), while CControlManager::update's 5000 ms combat exit (0x32d778, before
+    // any event) still runs.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        f.advance(620);
+        f.release();
+        const auto stamp = f.fighter.attackControl.releaseMs;
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, false, 0};
+        f.stick();
+        require(stamp && f.fighter.attackControl.releaseMs == stamp,
+                "A stick move during a CControlManager lock reached handleStickMove.");
+        f.fighter.attackControl.buffered = f.fighter.attackControl.autoPressed = true;
+        f.frame(false, false, false);
+        require(f.fighter.attackControl.buffered && f.fighter.attackControl.autoPressed,
+                "CControlManager::update's Released raise during a CControlManager lock reached handleAttackReleased.");
+        f.fighter.attackControl.buffered = f.fighter.attackControl.autoPressed = false;
+        f.advance(5100);
+        require(f.clip() == 96 && !f.fighter.attackControl.combatMode,
+                "CControlManager::update's 5000 ms combat exit did not run during a CControlManager lock.");
+    }
+    // A punched reaction is no lock: during 86 the release stamps, and the press runs (enterCombat) without a swing.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.playerClip(86, 800);
+        f.advance(100);
+        f.release();
+        require(f.fighter.attackControl.releaseMs == std::optional<uint32_t>(f.fighter.meleeRealTimeMs) &&
+                    f.fighter.attackControl.combatMs == std::optional<uint32_t>(f.fighter.meleeRealTimeMs),
+                "A release during the punched 86 did not reach handleAttackReleased.");
+        f.press();
+        require(drawsTo(f.random.state()) == 0 && f.clip() == 86 && f.fighter.attackControl.combatMode,
+                "A press during the punched 86 swung or did not reach handleAttackPressed (enterCombat).");
+    }
+    // The 5000 ms combat exit: with no target held, 5000 ms after the last press or release, exitCombat and
+    // goFromCombatToIdle: 89 -> 96 (+240 &= 0xf3ffffff); 96's end selects the idle 165 (the clock's -1).
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        f.release();
+        require(f.fighter.attackControl.combatMode && f.fighter.attackControl.combatMs == std::optional<uint32_t>(0u),
+                "The press did not enter combat (CControlManager::enterCombat) or stamp combatTimestamp.");
+        f.advance(4900);
+        require(f.clip() == 89 && f.fighter.attackControl.combatMode, "The player left combat before 5000 ms.");
+        f.advance(200);
+        require(f.clip() == 96 && !f.fighter.attackControl.combatMode &&
+                    !(f.fighter.playerCombat.movementFlags & 0x0c000000u),
+                "5000 ms after the release the player did not leave combat (exitCombat, goFromCombatToIdle: 96).");
+        f.advance(700);
+        require(f.clip() == -1 && !f.fighter.playerPunching(),
+                "96's end did not select the idle 165 (switchCombatAnimation; the player's clock shows it as -1).");
+        require(!cityPlayerCombatClip(f.opening.actors.back(), f.fighter).first,
+                "The idle player still draws 96's held last frame (review, OG-457).");
+        // Each press or release restarts the 5000 ms: a release at 3000 ms keeps the player in 89 at 6000 ms.
+        auto gOwner = std::make_unique<PunchFixture>(false);
+        auto& g = *gOwner;
+        g.press();
+        g.advance(3000);
+        g.release();
+        g.advance(3000);
+        require(g.clip() == 89 && g.fighter.attackControl.combatMode, "A release did not restamp combatTimestamp.");
+    }
+    // A held target (PlayerTest +0x162) keeps the player in combat.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(true);
+        auto& f = *fOwner;
+        f.press();
+        f.release();
+        f.advance(6000);
+        require(f.clip() == 89 && f.fighter.attackControl.combatMode, "The player left combat with a target held.");
+    }
+    // The lock button with a target held zeroes combatTimestamp (handleLockPressed 0x32e5b2): the exit comes at once.
+    [] {
+        TapLockFixture f({{"Loco_00", {0, -80, 0}}});
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, true, false);
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, false, false, true);
+        for (int time = 0; time < 700; time += 10) {
+            f.playback.punchLocoOpponent(f.opening, f.terrain, 10, false, false);
+            f.playback.updateLocoFight(f.opening, f.terrain, 10);
+        }
+        require(f.playback.locoLockTarget && f.playback.playerCombat.clock.animation == 89,
+                "The punch press did not lock the Loco and leave the player in 89.");
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, false, true);
+        require(!f.playback.locoLockTarget && f.playback.playerCombat.clock.animation == 96 &&
+                    !f.playback.attackControl.combatMode,
+                "The lock button's release did not reset combatTimestamp (the exit at the next update).");
+    }();
+    // The payphone's buffered press runs acquireTarget again (the presses the caller sees take the lock there).
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        int acquires = 0;
+        f.acquire = [&] {
+            ++acquires;
+            f.locked = true;
+            return true;
+        };
+        f.press();
+        f.release();
+        f.advance(100);
+        f.press();
+        require(acquires == 0 && f.fighter.attackControl.buffered && f.fighter.payphoneOpponentHealth == 100,
+                "The presses the caller saw ran its acquire, or the press during the clip was not buffered.");
+        f.advance(520);
+        require(acquires == 1 && f.fighter.payphoneOpponentHealth == 88 && f.fighter.payphoneMelee.clock.animation == 83,
+                "The buffered press did not run acquireTarget and punch the target it took.");
+        f.advance(700);
+        require(acquires == 1, "The update's Released raise or a later update ran acquireTarget.");
+    }
+    // Clip ends: 86 moves +240 0x2000 to 0x4000 and ends down (-1), which with health selects 164 at once
+    // (PlayerTest::Update 0x305444); 164 ends in the idle with +240 &= ~0x80000000 and CControlManager::unlock.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.playerClip(86, 800);
+        f.fighter.playerCombat.movementFlags |= 0x80002000u;
+        f.advance(810);
+        require(f.clip() == 164 && (f.fighter.playerCombat.movementFlags & 0x6000u) == 0x4000u,
+                "86's end did not move +240 0x2000 to 0x4000 and select 164 (switchCombatAnimation, -1 with health).");
+        // The clock alone (no attack-button update, which would set unknown12 itself): only the unlock sets it.
+        f.fighter.attackControl.stickEnabled = false;
+        for (int time = 0; time < 710; time += 10) f.fighter.updateLocoFight(f.opening, f.terrain, 10);
+        require(f.clip() == -1 && !(f.fighter.playerCombat.movementFlags & 0x80000000u) &&
+                    f.fighter.attackControl.stickEnabled,
+                "164's end did not select the idle, clear +240 bit 31 or unlock the CControlManager (unknown12).");
+        f.playerClip(162, 500);
+        f.advance(510);
+        require(f.clip() == 164, "162's end did not end down and select 164.");
+        // A deferred animation (setNextAnimation over 164) goes first, looped with root motion.
+        f.playerClip(164, 700);
+        f.fighter.playerCombat.clock.nextAnimation = 86;
+        f.advance(710);
+        require(f.clip() == 86 && f.fighter.playerCombat.clock.loop && f.fighter.playerCombat.clock.nextAnimation == -1,
+                "164's end did not select the deferred 86 (PlayerTest::switchAnim 0x303bce).");
+        // Review (OG-457): with no health 86 ends down and stays there (PlayerTest::Update selects 164 only with
+        // health, 0x305428..0x30542e).
+        f.playerClip(86, 800);
+        f.fighter.playerHealth = 0;
+        for (int time = 0; time < 810; time += 10) f.fighter.updateLocoFight(f.opening, f.terrain, 10);
+        require(f.clip() == -1, "A dead player's 86 end selected the get-up 164.");
+    }
+    // The run (PlayerTest::move 0x3026b9) replaces any clip Character::setAnimation may interrupt: a flinch, 96, 89.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.opening.runSpeed = 400;
+        for (const int32_t animation : {83, 96, 89}) {
+            f.playerClip(animation, 400, animation == 89);
+            f.fighter.walk(f.opening, f.terrain, {0, 1}, 20, {0, -1, 0});
+            require(f.fighter.player->walking && f.clip() == -1, "The run did not replace an interruptible clip.");
+        }
+        // Review (OG-457): PlayerTest::move returns over 86 / 164 (canAnimationBeInterrupted 0x2f148d): the clip stays.
+        for (const int32_t animation : {86, 164}) {
+            f.playerClip(animation, 400);
+            f.fighter.walk(f.opening, f.terrain, {0, 1}, 20, {0, -1, 0});
+            require(f.clip() == animation, "The run replaced a clip Character::setAnimation may not interrupt.");
+        }
+    }
+    // CityRender draws the clock's clip: a reaction, 89 and 96; none at -1.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        const auto& actor = f.opening.actors.back();
+        require(!cityPlayerCombatClip(actor, f.fighter).first, "The idle player (-1) drew a combat clip.");
+        f.playerClip(86, 800);
+        f.advance(300);
+        const auto [clip, time] = cityPlayerCombatClip(actor, f.fighter);
+        require(clip == &actor.combatClips.at(86) && time == 300, "The punched 86 is not the clip the player is drawn with.");
+        for (const int32_t animation : {89, 96, 162, 164}) {
+            f.playerClip(animation, 400, animation == 89);
+            require(cityPlayerCombatClip(actor, f.fighter).first == &actor.combatClips.at(animation),
+                    "A clip on the player's clock is not the one it is drawn with.");
+        }
+    }
+    // The camera tap's lock is _SetTarget(hit, true), which ends in Character::goToCombatIdle (0x3012c4): 89.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        const auto [action, tap] = f.touch(f.body("Loco_00"), 10000);
+        require(tap.action == CityCameraTapAction::locked && f.playback.playerCombat.clock.animation == 89 &&
+                    (f.playback.playerCombat.movementFlags & 0x04000000u),
+                "The camera tap's lock did not take the player to the combat idle 89 (+240 |= 0x04000000).");
+    }();
+    // The player is category 8 (LevelObject::s_type): an NPC's punch passes Character::punch's filter on the player
+    // only while PlayerTest +372 is 0 (0x2f73d0); a category 5 body would need LevelObject +4 bit 2 instead.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        f.fighter.payphonePursuer = CityPlayerPose{{0, -80, 0}, 180};
+        f.fighter.payphoneMelee.clock = RetailAnimationClock{}; // the attacker's AI selects its own clips
+        f.fighter.player = CityPlayerPose{{0, 0, 0}, 0};
+        const auto health = f.fighter.playerHealth;
+        for (int time = 0; time < 4000 && f.fighter.playerHealth == health; time += 10)
+            f.fighter.updateLocoFight(f.opening, f.terrain, 10);
+        require(f.fighter.playerHealth < health, "The payphone attacker's punch never landed on the player (category 8).");
+    }
+    std::cout << "The player's attack button and clock: the stick move closes the window, a CControlManager lock drops "
+                 "the button, the 5000 ms combat exit (89 -> 96 -> idle), the payphone's buffered acquire, the reaction "
+                 "clip ends, the drawn clip, the tap's combat idle and the player's category 8.\n";
 }
 
 } // namespace city_collision

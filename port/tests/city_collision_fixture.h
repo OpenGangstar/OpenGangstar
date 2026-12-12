@@ -425,6 +425,7 @@ void verifyPlayerLock();
 void verifyCameraTapLock();
 void verifyNoLockPunch();
 void verifyPlayerPunchSwing();
+void verifyPlayerCombatInput(); // OG-457
 
 // city_collision_camera.cpp: the production CameraManager and the gameplay movement axes.
 void verifyProductionCameraManager();

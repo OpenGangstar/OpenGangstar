@@ -10444,9 +10444,9 @@
     },
     {
       "id": "OG-457",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Player combat input follow-ups: a stick move closes the combo window (handleStickMove 0x32e615, resetStickState); a release during a ControlManager lock reaches no handler; the 5000 ms combat exit (goFromCombatToIdle); the payphone buffered press re-running the acquire; draw the player reaction clips and the 86/162/164 clip ends; tests for the surviving mutations (player category 8, camera tap goToCombatIdle, player 165 guard).",
-      "notes": "From the OG-453 review."
+      "notes": "From the OG-453 review. Done: a stick move closes the combo window while unknown12 is set (handleStickMove 0x32e615, str 0 at 0x32e63c; press clears 0x32e7cc, update sets 0x32d856, unlock 0x32d445); the punched reaction is not a ControlManager lock (13 lock callers, none on that path) and the real lock is the car door (CityPlayback::controlsLocked); 5000 ms combat exit (CControlManager::update 0x32d72d, exitCombat 0x32d1ec, goFromCombatToIdle 0x2f27c9, clip 96 combat_hand_to_idle); the payphone buffered press reacquires; reaction clips are drawn and end through PlayerTest::switchAnim 0x303bb9 / switchCombatAnimation; walking replaces interruptible clips. Worst case 260 of 500 left. Reviewed with reviewer test additions, BATCH125 with the full matrix."
     },
     {
       "id": "OG-458",
@@ -10465,6 +10465,12 @@
       "status": "TODO",
       "description": "Failure tests and polish: a cp33 lost-race smoke step on the live race (the OG-458 reviewer's experiment is a template); check the drawn rectangle alpha in the retry smoke (opaque mutation survives); present nothing new on the GSFailure entry frame as Application::Update 0x2d50f1 skips _Draw; draw the text 5 reason line for 0x304d failures; Respawn's remaining steps (EvPlayer, +0x1a8, _SetTarget, wanted level, metatype-125 teleport, weapon) and exitCar(true)'s camera; scripted seats and exits of no-clips cars and ambient 101.",
       "notes": "From the OG-458 review."
+    },
+    {
+      "id": "OG-461",
+      "status": "TODO",
+      "description": "Player combat input remainder: gate walking on attackControl.stickEnabled instead of playerPunching; route the attack press with no payphone attacker; controlsLocked() for the script fades, hit-by-car (ContactListener::Add 0x320c64) and sniping locks; controlUnlock clearing the lock word; the lock button gated by controlsLocked(); stickMoved excluding cinematics; PlayerTest::resumeAttacking; the update running only on foot and alive.",
+      "notes": "From the OG-457 review."
     }
   ],
   "orchestrator_resources": [

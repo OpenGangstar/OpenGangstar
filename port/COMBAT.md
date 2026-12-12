@@ -752,13 +752,70 @@ knockdown, 94) and kick downed targets. Script 26 to 28's fights take longer (se
 
 Deviations and open items:
 * The orientTowards stand-in facing (OG-447) is kept.
-* The 5000 ms combat exit (goFromCombatToIdle) is not modelled; it does not touch the punch.
+* The 5000 ms combat exit (goFromCombatToIdle): ported by OG-457 (below).
 * The old wall test is dropped: Character::punch has none.
-* The payphone's buffered press does not re-run the acquire.
-* Walking ends 89 only; the walk / flinch interplay is unchanged. 86 / 162 / 164 ends keep the old handling.
+* The payphone's buffered press re-runs the acquire since OG-457.
+* Walking, the 86 / 162 / 164 ends and the drawn reaction clips: OG-457 (below).
 * The release stamp: the CControlManager ctor 0x32d235 zeroes unknown28[2] (+0x24), which against the device's real
   time never opens the window; the port's stamp is unset until the first release (review fix: a 0 stamp against the
   playback's clock, which starts at 0, opened the window for the first 500 ms).
-* Not modelled: COnFootControlHandler::handleStickMove 0x32e615 (a stick move) clears unknown28[2] (resetStickState,
-  str 0 at 0x32e63c), closing the window; a released attack button during a ControlManager lock reaches no handler
-  (onEvent returns), but the port stamps it.
+* OG-457 ports COnFootControlHandler::handleStickMove 0x32e615's resetStickState and the CControlManager lock (below).
+  The "ControlManager lock" this section and the code called the punched 86 / 164 was not one: no Character::punched
+  path calls CControlManager::lock.
+
+## The rest of the player's attack button and clock (OG-457)
+
+Checked in the ARM build (`llvm-objdump --mcpu=arm1136jf-s`, listings in port/build/reviews/OG-457/logs) against the
+matched sources (COnFootControlHandler.cpp, CControlManager.cpp, Character.cpp, PlayerTest.cpp):
+
+* **The stick closes the window.** COnFootControlHandler::onEvent 0x32ed5d passes EvStickMove (7) to
+  handleStickMove 0x32e615 only while unknown12 (handler +0xc) is set. With a magnitude above 0 (`__aeabi_fcmpgt`
+  0x32e620) it calls PlayerTest::move, sets unknown13 (+0xd) and stores 0 in CControlManager +0x24, unknown28[2]
+  (resetStickState, 0x32e63c). A 0 against the device's real time closes the 500 ms window. unknown12: the ctor sets
+  it, handleAttackPressed clears it (0x32e7cc), CControlManager::update sets it when no punch clip runs and no press
+  is buffered (0x32d856), CControlManager::unlock 0x32d445 sets it. On the default Play path the on-foot WASD /
+  gamepad stick movement (`Win32TouchInput::movement`) is the virtual stick: a frame with a non-zero movement is a
+  stick move (vulkan.cpp passes it as `stickMoved`; not while seated or under a blocking tutorial).
+* **The CControlManager lock.** onEvent returns while CControlManager +0x14 is set (or in a cinematic): no stick
+  move, press or release reaches a handler, and CControlManager::update's own Pressed / Released raises are dropped
+  (the update still sets unknown44 before its Pressed raise). The lock's callers (every `bl CControlManager::lock`
+  in the library): GS3DStuff::unload 0x2de92a, Character::openVehicleDoor 0x2f508c / 0x2f50be,
+  PlayerTest::updateCarInteraction 0x3041a2, PlayerTest::stopDriving 0x3047c6, ContactListener::Add 0x320c64 (a car
+  hits the player), CControlManager::exitSniping 0x32d470, COnFootControlHandler::onEvent 0x32eeca (sniping),
+  Script::executeCommand's fades 0x33ae90 / 0x33aeea / 0x33c9ac / 0x33c9f2 and ScriptManager::setState 0x33f288. No
+  Character::punched path locks: the punched 86 / 162 / 164 is no lock, and a press or release during it reaches the
+  handlers (the press's goToIdle and Character::punch refuse; nothing swings). On this path `controlsLocked()` is the
+  player's car door action; the fades and cinematics already keep the attack button from the playback.
+* **The 5000 ms combat exit.** CControlManager +0x18 combatTimestamp is stamped by every attack press (0x32e7ae) and
+  release (0x32e6ba), zeroed by the ctor (0x32d24e) and by the lock button when a target is held (handleLockPressed
+  0x32e5b2). Each press ends in CControlManager::enterCombat 0x32d4cc: combatTimestamp = now when 5000 ms old (never,
+  right after the press's stamp), PlayerTest +0x164 combatMode = 1. CControlManager::update 0x32d72d, before its Fists
+  part: `!targetLocked (+0x162) && combatMode && now >= combatTimestamp + 5000` (literal 0x1388 at 0x32d8ac) ->
+  exitCombat 0x32d1ec (combatMode = 0) and Character::goFromCombatToIdle 0x2f27c9 (0x32d79e): +240 &= 0xf3ffffff,
+  then 89 selects 96 (combat_hand_to_idle, anim_ingame clip 96), any other animation getSpecificAnimation(165).
+  96's end goes through Character::switchCombatAnimation to the idle 165 (PlayerTest::switchAnim's own case 96 is
+  never reached: switchCombatAnimation returns true for it first).
+* **The payphone's buffered press** is one more PlayerTest::attack, so its acquireTarget runs again with no lock
+  (`acquireLock`, vulkan.cpp's acquirePayphoneLock as at a seen press).
+* **Clip ends** (PlayerTest::updateAnim -> PlayerTest::switchAnim 0x303bb9): a deferred animation (+0xf8) goes first
+  (setAnimation(next, 1.0f, true, true, false), next = -1, 0x303bce..0x303bec); else Character::switchCombatAnimation
+  0x2f517d (retailCharacterSwitchCombatAnimation) for every clip on the player's clock: 86 (and 175) move +240 0x2000
+  to 0x4000, then 86 / 87 / 88 / 162 / 175 clear the animation; 164 selects the idle with +240 &= ~0x80000000, the
+  hit-by-car clear and CControlManager::unlock; 96 the idle. Then PlayerTest::Update (0x3053f6..0x305444, after
+  updateAnim): isCurrentAnimation(-1) with health selects 164.
+* **Drawn**: CityRender draws the player with any clip on its clock (`cityPlayerCombatClip`): the reactions 83..86,
+  162, 164, the punch / kick clips, 89 and 96. The camera's root height follows the same clip.
+* **Walking**: PlayerTest::move 0x3026b9 returns over an animation canAnimationBeInterrupted refuses (86, 164) and
+  otherwise selects its run, so the walk replaces any other clip on the player's clock (it was 89 only).
+* **The player's category 8** is one fact (`meleeCategory`) for the player's own Character, another Character's view
+  of it and Character::punched's victim test.
+
+Deviations and open items:
+* The press and release are routed only where the playback runs the attack button (the fights, the payphone fight);
+  with no payphone attacker the stick move and the update (the combat exit) still run, and the attack button does
+  nothing (the original would swing).
+* The script fades and the hit-by-car lock are not CityPlayback states; `controlsLocked()` is the car door action
+  only. CControlManager::update runs only while the player is on foot and alive (the original's runs while dead too).
+* The walk is still blocked while a punch clip runs (`playerPunching`), the port's stand-in for unknown12 on movement.
+* PlayerTest::resumeAttacking (handleStickReleased with combatMode) is not modelled: its +attackState is read by no
+  ported path.

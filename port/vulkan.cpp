@@ -10418,7 +10418,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // takes none (its +0x161 flip is read nowhere). The attack button's PlayerTest::attack 0x305a1d
                     // runs acquireTarget 0x3035d1 before the punch: with no target, getAttackableTarget 0x303315
                     // becomes the lock, which WaitForLock (108) waits on (script 17 blinks the attack button for it).
-                    if (lockPressed && cityRender->payphoneTargetLocked) cityRender->payphoneTargetLocked = false;
+                    // OG-457: handleLockPressed 0x32e59d zeroes combatTimestamp first when a target is held (0x32e5b2).
+                    if (lockPressed && cityRender->payphoneTargetLocked) {
+                        cityRender->payphoneTargetLocked = false;
+                        playback.attackControl.combatMs.reset();
+                    }
                     if (punchPressed && !cityRender->payphoneTargetLocked) {
                         cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
                             cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
@@ -11369,12 +11373,25 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.cameraPosition = cityRender->camera.manager.position();
                         playback.cameraLookAt = cityRender->camera.manager.lookAt();
                     }
+                    // OG-457: the on-foot WASD / gamepad stick movement is the original's virtual stick: a move this
+                    // frame is an EvStickMove with a magnitude above 0 (COnFootControlHandler::handleStickMove 0x32e615).
+                    const bool stickMoved = !occupied && !cityBlockingTutorialShown(*cityRender) &&
+                        (input[0] != 0.f || input[1] != 0.f);
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed,
-                                                   punchReleased);
+                                                   punchReleased, stickMoved);
                     else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
-                                                       punchPressed, cityRender->payphoneTargetLocked, punchReleased);
+                                                       punchPressed, cityRender->payphoneTargetLocked, punchReleased,
+                                                       stickMoved, [&] {
+                        // OG-457: the buffered press's acquireTarget, as at the press above (WaitForLock's attacker).
+                        if (!cityRender->payphoneLockTarget || cityRender->payphoneRevealMs) return false;
+                        cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
+                            cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
+                        if (cityRender->payphoneTargetLocked)
+                            playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
+                        return cityRender->payphoneTargetLocked;
+                    });
                     playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
                     if (cityRender->audio)
                         for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);

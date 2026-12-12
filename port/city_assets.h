@@ -681,7 +681,9 @@ inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
     {83, "combat_hand_flinch_00"}, {84, "combat_hand_flinch_01"}, {85, "combat_hand_flinch_02"},
     {86, "combat_hand_flinch_03_to_hurt"}, {89, "combat_hand_idle"}, {90, "combat_hand_kick_01"},
     {91, "combat_hand_kick_02"}, {92, "combat_hand_leftpunch"}, {93, "combat_hand_righthook"},
-    {94, "combat_hand_rightpunch"}, {95, "combat_hand_rightuppercut"}, {143, "idle_to_combat_hand"},
+    {94, "combat_hand_rightpunch"}, {95, "combat_hand_rightuppercut"},
+    // OG-457: Character::goFromCombatToIdle 0x2f27c9 selects 96 from 89 (anim_ingame clip 96).
+    {96, "combat_hand_to_idle"}, {143, "idle_to_combat_hand"},
     {144, "idle_to_combat_hand_rightpunch"}, {162, "move_hurt_flinch"}, {164, "move_hurt_to_idle"},
     {165, "move_idle"}, {175, "move_idle_to_dead"}, {188, "move_run"}, {202, "move_walk"},
     // OG-422: the armed NPC's one-handed gun clips (Beretta, weapon type 1, a non-cop NPC): goToCombatIdle 50,

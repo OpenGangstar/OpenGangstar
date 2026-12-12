@@ -546,6 +546,11 @@ struct CityArmedHand {
 
 // OG-415: the clip and time a melee clock shows (its held last clip while down); no clip before its first selection.
 std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor, const CityMeleeState& melee);
+// OG-457: the clip and time CityRender draws the player with from its Character clock (playerCombat): any clip there
+// (the punched reactions 83..86 / 162 / 164, Character::punch / kick's 90..95 / 144, the combat idle 89 and 96, its
+// way back to the idle); none at -1 (PlayerTest's own animations: the idle 165, the run) or without the clip.
+std::pair<const CityAnimationClip*, double> cityPlayerCombatClip(const CityActor& actor,
+                                                                 const struct CityPlayback& playback);
 
 
 struct CityFightOpponent {
@@ -680,9 +685,19 @@ struct CityPlayback {
     // OG-423: the state of the controller AIManager::addAI(NPC*, 0) 0x340455 gave a fight NPC at its Enable
     // (a GuardController for NPC +428 == 5); nullopt without one (+428 6 or -1).
     std::optional<uint32_t> fightAiState(std::string_view name) const;
-    // The player's punched reaction in progress blocks the walk and a new punch while it is one Character::
-    // setAnimation 0x2f1d91 does not interrupt (86, 164: retailAnimationCanBeInterrupted).
+    // The player's punched reaction in progress blocks the walk while it is one Character::setAnimation 0x2f1d91 does
+    // not interrupt (86, 164: retailAnimationCanBeInterrupted; PlayerTest::move 0x3026b9 returns over it). OG-457: it
+    // is no CControlManager lock (no Character::punched path calls CControlManager::lock 0x32d1bd), so the attack
+    // button's press and release still reach COnFootControlHandler during it (controlsLocked).
     bool playerReactionLocked() const;
+    // OG-457: the CControlManager lock (+0x14, CControlManager::lock 0x32d1bd / unlock 0x32d445) on this path: the
+    // player's car door action (Character::openVehicleDoor 0x2f508c / 0x2f50be, PlayerTest::updateCarInteraction
+    // 0x3041a2, PlayerTest::stopDriving 0x3047c6 lock it). While it holds, COnFootControlHandler::onEvent 0x32ed5d
+    // returns: no stick move, attack press or release reaches a handler.
+    bool controlsLocked() const;
+    // OG-457: Character::goFromCombatToIdle 0x2f27c9 on the player (retailCharacterGoFromCombatToIdle): +240 &=
+    // 0xf3ffffff, then 89 selects 96 (combat_hand_to_idle), any other animation the idle 165.
+    void playerGoFromCombatToIdle(const CityOpening& opening, const CityTerrain& terrain);
     // OG-453: the player's Character::punch 0x2f710d / kick 0x2f6fb9 clip in progress (90..95, 144 on the player's
     // clock, playerCombat.clock): it blocks the walk; Character::punch / kick run only from 89 or the idle 165.
     bool playerPunching() const;
@@ -700,6 +715,19 @@ struct CityPlayback {
         bool combo = false;
         bool buffered = false;
         bool autoPressed = false;
+        // OG-457: CControlManager +0x18 combatTimestamp, stamped by every attack press (0x32e7ae) and release
+        // (0x32e6ba) and zeroed by the lock button when a target is held (handleLockPressed 0x32e5b2). Unset is the
+        // ctor's 0 (0x32d24e), which against the device's real time is more than 5000 ms ago.
+        std::optional<uint32_t> combatMs;
+        // OG-457: PlayerTest +0x164 combatMode: CControlManager::enterCombat 0x32d4cc (after each attack press) sets
+        // it; CControlManager::update's 5000 ms exit (exitCombat 0x32d1ec) clears it.
+        bool combatMode = false;
+        // OG-457: COnFootControlHandler +0xc unknown12, the stick enable (onEvent passes a stick move only while it is
+        // set): the ctor sets it, handleAttackPressed clears it (0x32e7cc), CControlManager::update sets it when no
+        // punch clip runs and no press is buffered (0x32d856), CControlManager::unlock sets it.
+        bool stickEnabled = true;
+        // OG-457: controlsLocked() at the last update (its end is CControlManager::unlock's unknown12 = true).
+        bool locked = false;
     };
     AttackControl attackControl;
     static constexpr int32_t playerMaxHealth = 300;
@@ -818,8 +846,12 @@ struct CityPlayback {
     // becomes the lock), then the punch. PlayerTest::Update 0x304ec9 lets a dead, hidden (disabled) or near-vertical
     // (more than cos 15 degrees off the horizontal) target go.
     // OG-453: `released` is the attack button's release (COnFootControlHandler::handleAttackReleased 0x32e69d).
+    // OG-457: `stickMoved` is a stick move this frame (the on-foot WASD / gamepad stick movement, EvStickMove with a
+    // magnitude above 0): COnFootControlHandler::handleStickMove 0x32e615's resetStickState (unknown28[2] = 0 at
+    // 0x32e63c) closes the 500 ms combo window. Each call also runs CControlManager::update's attack part, with its
+    // 5000 ms combat exit (0x32d778..0x32d79e).
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
-                          double deltaMs, bool pressed, bool lockPressed, bool released = false);
+                          double deltaMs, bool pressed, bool lockPressed, bool released = false, bool stickMoved = false);
     // OG-447: PlayerTest::getAttackableTarget(this, Fists, NULL) 0x303315 (the ported retailPlayerGetAttackableTarget)
     // over the enabled fight Characters (locoOpponents in name order, then the payphone attacker: its body once
     // ActorAttack made one, else `payphoneLock`'s placement) and the Player: an NPC with LevelObject +4 bit 2, alive,
@@ -846,8 +878,13 @@ struct CityPlayback {
     // OG-415: one frame of the melee AI: the player's punched reaction, the payphone attacker and every fight
     // opponent (NPC::Update's attack branch over the ported NPC::attackTarget()).
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
+    // The payphone fight's attack button (`locked`: the caller's payphone lock). OG-457: `stickMoved` as for
+    // punchLocoOpponent; `acquireLock` is PlayerTest::attack's acquireTarget 0x3035d1 for a press the caller did not
+    // see, CControlManager::update's buffered press (EvVirtualButton Pressed): with no lock it runs and returns the
+    // lock state (empty: no acquire).
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
-                               double deltaMs, bool pressed, bool locked, bool released = false);
+                               double deltaMs, bool pressed, bool locked, bool released = false, bool stickMoved = false,
+                               const std::function<bool()>& acquireLock = {});
     // The vehicle explosion and the opening's ProtectCar registration (Mission::registerCondition
     // through retailMissionRegisterCondition). The conditions are evaluated by Mission::update
     // state 4 only (OG-149), over missionConditionFrame.
