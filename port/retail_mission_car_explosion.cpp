@@ -49,11 +49,8 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
                 stop(victim, "a Vehicle, whose Box2D bodies (Vehicle::CreateBody) CityRender does not keep");
             continue;
         }
-        if (victim.kind == Victim::Kind::player && victim.seated) {
-            if (nearBox(victim.position, position, radius, 50.0f))
-                stop(victim, "the seated player, whose Box2D body while driving CityRender does not keep");
-            continue;
-        }
+        // OG-426: a seated player's circle stays in the broad phase where it got in (Character::removeCollisions
+        // only clears the filter, b2World::Query ignores filters): it is queried like an on-foot one.
         owners[i].levelCategory = victim.kind == Victim::Kind::player ? 8 : 5;
         b2BodyDef definition;
         definition.position.Set(victim.position[0] / 100.0f, victim.position[1] / 100.0f);
@@ -111,6 +108,11 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
     retailCityExplosionPreflight(victims, sourcePosition, radius);
     if (!receivers.wantedLevelManager || !receivers.stayBetween)
         throw std::logic_error("Explosion::applyExplosionDamage: the EvNPC receivers are not bound.");
+    if (!receivers.vehicleApplyDamage || !receivers.recordDamage)
+        for (const auto index : retailCityExplosionQuery(victims, sourcePosition, radius))
+            if (victims[index].kind == Victim::Kind::player && victims[index].seated)
+                throw std::logic_error("Explosion::applyExplosionDamage: the seated player's Vehicle::applyDamage / "
+                                       "AchievementManager::recordDamage are not bound.");
 
     // The source (the exploding car) is its own token: it is never a victim (Vehicles have no scratch body).
     static const char sourceIdentity = 0;
@@ -159,8 +161,17 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
             switch (v.kind) {
             case Victim::Kind::player:
                 // PlayerTest::applyDamage 0x30142d: exitSniping returns (no SniperControlHandler is ever current
-                // in production); +382 is PlayerTest(b2World*)'s 0; on foot (preflight); the bool argument is 1,
-                // so the armor is skipped (0x301488 cmp r8, #0) and +0xe0 -= amount (0x301496..0x30149c).
+                // in production); +382 is PlayerTest(b2World*)'s 0.
+                if (v.seated) {
+                    // OG-426: seated (+0xf0 bit 0x400, 0x30146e; +0xc0 non-NULL, 0x3014ac): the vehicle's
+                    // applyDamage vt+0x84 with (amount, source, bool) (0x3014b0..0x3014bc), then
+                    // AchievementManager::recordDamage(amount) (0x3014c6). +0xe0 is not written.
+                    receivers.vehicleApplyDamage(amount);
+                    receivers.recordDamage(amount);
+                    return;
+                }
+                // On foot: the bool argument is 1, so the armor is skipped (0x301488 cmp r8, #0) and
+                // +0xe0 -= amount (0x301496..0x30149c).
                 subtract(v, amount);
                 return;
             case Victim::Kind::npc:

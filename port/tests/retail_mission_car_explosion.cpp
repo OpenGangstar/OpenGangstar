@@ -9,6 +9,8 @@
 //    0, 1)) and applyDamage vt+0x84 (amount, NULL, true) at 0x32f81c.
 //  * PlayerTest::applyDamage 0x30142d: with the bool argument 1 the armor is skipped, +0xe0 -= amount (no clamp).
 //  * NPC::applyDamage 0x2fed91: +4 bit 2 -> +0xdc -= amount, notifyAttacked 0x2fed45: EvNPC {16, 9, this}.
+//  * OG-426: PlayerTest::applyDamage's seated branch 0x3014a8..0x3014c6: +0xc0 vt+0x84 (Vehicle::applyDamage
+//    0x30a2e1) and AchievementManager::recordDamage 0x345881, no +0xe0 store.
 // The cp36 case is the scene the opening smoke's Continue from script 36 explodes the pickup in (OG-424 notes:
 // the positions logged at the explode frame).
 #include "retail_mission_car_explosion.h"
@@ -174,15 +176,66 @@ void playerVictim()
     retailCityApplyExplosionDamage(corner, events.receivers(), car, 700.f, 800);
     require(edge == 300, "beyond the radius: applyDamage(0) changes nothing");
 
-    // Seated: no CityRender body; stops only when it could be in the box.
-    int32_t seated = 300;
-    std::vector<Victim> driving{player({300.f, 0.f, 0.f}, seated, true)};
-    const auto error = scriptError([&] { retailCityApplyExplosionDamage(driving, events.receivers(), car, 700.f, 800); });
-    require(error.find("unbound host: Explosion::applyExplosionDamage 0x0032f769 (Player: the seated player") == 0,
-            "a seated player in reach stops: " + error);
-    require(seated == 300, "the stop applies nothing");
-    std::vector<Victim> farDriving{player({5000.f, 0.f, 0.f}, seated, true)};
-    require(retailCityExplosionQuery(farDriving, car, 700.f).empty(), "a seated player out of reach is no victim");
+}
+
+// OG-426: PlayerTest::applyDamage's seated branch (0x30146a..0x3014c6): +0xf0 bit 0x400 with +0xc0 passes the
+// amount to the vehicle's applyDamage (vt+0x84, Vehicle::applyDamage 0x30a2e1) and to
+// AchievementManager::recordDamage 0x345881, and writes no +0xe0. The body is queried where it stays while the
+// player drives (Character::removeCollisions only clears the filter).
+void seatedPlayer()
+{
+    const Point car{0.f, 0.f, 0.f};
+    struct Seated : Events {
+        std::vector<int32_t> vehicle, recorded;
+        RetailCityExplosionReceivers receivers()
+        {
+            auto r = Events::receivers();
+            r.vehicleApplyDamage = [this](int32_t amount) { vehicle.push_back(amount); };
+            r.recordDamage = [this](int32_t amount) { recorded.push_back(amount); };
+            return r;
+        }
+    };
+    // The body 300 cm from the car (where the player got in): (int)(800 * 400/700) = 457.
+    int32_t health = 0; // the effects' +0xe0 = 0 already ran (0x31333e)
+    std::vector<Victim> driving{player({300.f, 0.f, 0.f}, health, true)};
+    driving[0].zeroIsDead = true;
+    require(retailCityExplosionQuery(driving, car, 700.f).size() == 1, "the seated player's circle is in the query");
+    Seated seated;
+    retailCityApplyExplosionDamage(driving, seated.receivers(), car, 700.f, 800);
+    require(seated.vehicle == std::vector<int32_t>{457} && seated.recorded == std::vector<int32_t>{457},
+            "the seated branch: Vehicle::applyDamage(457), then recordDamage(457)");
+    require(health == 0, "the seated branch writes no +0xe0");
+    require(seated.wanted.empty() && seated.stayBetween.empty(), "the player raises no EvNPC");
+    // The seated branch takes no armor and no clamp: a live seated player's +0xe0 is untouched.
+    int32_t alive = 250;
+    std::vector<Victim> liveDriving{player({300.f, 0.f, 0.f}, alive, true)};
+    Seated live;
+    retailCityApplyExplosionDamage(liveDriving, live.receivers(), car, 700.f, 800);
+    require(alive == 250 && live.vehicle.size() == 1 && live.recorded.size() == 1, "seated: +0xe0 untouched");
+    // Beyond the radius in the box: the branch still runs, with amount 0 (setMaxStat(18, 0) keeps the maximum).
+    std::vector<Victim> corner{player({650.f, 650.f, 0.f}, health, true)};
+    Seated cornered;
+    retailCityApplyExplosionDamage(corner, cornered.receivers(), car, 700.f, 800);
+    require(cornered.vehicle == std::vector<int32_t>{0} && cornered.recorded == std::vector<int32_t>{0},
+            "seated in the box past the radius: amount 0");
+    // The body where the player got in, far from where the car exploded: not in the query, nothing called.
+    std::vector<Victim> farDriving{player({5000.f, 0.f, 0.f}, health, true)};
+    Seated far;
+    require(retailCityExplosionQuery(farDriving, car, 700.f).empty(), "a seated body out of reach is no victim");
+    retailCityApplyExplosionDamage(farDriving, far.receivers(), car, 700.f, 800);
+    require(far.vehicle.empty() && far.recorded.empty(), "out of reach: neither callee");
+    // Without the seated callees bound, a seated player in the query is a logic error before anything is applied.
+    Events unbound;
+    bool threw = false;
+    try {
+        retailCityApplyExplosionDamage(driving, unbound.receivers(), car, 700.f, 800);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "a seated player needs Vehicle::applyDamage and recordDamage");
+    // The seated player does not stop the explosion any more (OG-424's strict stop).
+    require(scriptError([&] { retailCityApplyExplosionDamage(driving, seated.receivers(), car, 700.f, 800); }).empty(),
+            "no unbound-host stop for a seated player");
 }
 
 void strictVictims()
@@ -227,6 +280,7 @@ int main()
         vehicleWord();
         cp36();
         playerVictim();
+        seatedPlayer();
         strictVictims();
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_car_explosion: " << error.what() << '\n';

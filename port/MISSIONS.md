@@ -1286,7 +1286,8 @@ Now owned (vulkan.cpp `CityMissionCarExplosion`, retail_mission_car_explosion.h)
   PlayerTest::applyDamage 0x30142d (bool argument 1: no armor) and NPC::applyDamage 0x2fed91 (+4
   bit 2) with notifyAttacked's EvNPC 9 to WantedLevelManager::onEvent and the StayBetween conditions.
   Stops, before anything is applied (the preflight runs in `owns`): a Vehicle within 10 m of the box
-  or a seated player in reach (no CityRender Box2D bodies for either), an ambient pedestrian in the
+  or a seated player in reach (no CityRender Box2D bodies for either; OG-426: the seated player is no
+  longer a stop, see below), an ambient pedestrian in the
   box (no CityRender health word), a live NPC with +4 bit 2 (its NPCController, which the melee AI
   does not keep) and an NPC in a vehicle (the dead-in-vehicle branch).
 - EventManager::raise of EvVehicleDestroyed: its one receiver is AIManager (AIManager() attaches 17
@@ -1343,3 +1344,82 @@ later finds the player either still seated or on foot beside it:
   within 10 m of it (vehicles). Standing beside the pickup's staged spot for 180 s the nearest
   pedestrian stayed 21.8 m (box distance) away and the nearest vehicle 20.5 m, so none was reached
   there; a pickup wrecked on a busy street can still reach them.
+
+## OG-426: the seated driver's pickup explosion (Vehicle::explode with the player in the car)
+
+On CityRender the pickup only loses health to wall impacts while the player drives it, so when Vehicle::Update's
+5000 ms timer explodes it the player is usually still seated. The explode then stopped with `unbound host:
+Explosion::applyExplosionDamage 0x0032f769 (Player: the seated player, ...)`, on the default Play path. Any
+CityPlayback car wrecked with the player inside took the same timer, owner and stop (CityMissionCarExplosion
+serves whichever car is the CityPlayback car).
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`; PlayerTest vtable 0x4aaf30 read from the ELF):
+
+- Vehicle::explode's effects: 0x3131e2..0x3131e8 health (+0x398) = 0, then 0x3131ec..0x3131fa
+  `PlayerTest::GetPlayer()->vt+0x1c` (PlayerTest::getVehicle 0x301231: +0xc0, NULL in a cinematic while +376
+  is clear) `== this` -> 0x31333e..0x313346 PlayerTest +0xe0 = 0. Then playEx(110), drawExplosion and
+  applyExplosionDamage (0x31325a), and only then Vehicle::stopDriving (0x313260, setDriver(0) and +4 |= 4; it
+  does not move the player).
+- PlayerTest::applyDamage 0x30142d's seated branch: +0xf0 bit 0x400 (0x30146e) with +0xc0 (0x3014ac) ->
+  +0xc0's vt+0x84 (0x3014b0..0x3014bc, Vehicle::applyDamage 0x30a2e1: +4 bit 2 or driver == player ->
+  health -= amount, unclamped) and AchievementManager::recordDamage 0x345881 (0x3014c6: setMaxStat(18, amount)
+  between two Stat::getValue reads). No +0xe0 store.
+- The body: Character::removeCollisions 0x2f2b69 only zeroes the shape filters and Refilters (Box2D 2.0.1's
+  RefilterProxy recreates the proxy; b2World::Query ignores filters), so the circle stays queryable. Its
+  position is written only by the door placement (+372 1), positionInVehicle (entry anims 2 / 4 and the
+  exits) and the exits' SetXForm; PlayerTest::Update 0x304ec9 skips updateAnim while hideMesh's +0xf0 0x800 is
+  set. The body stays where the player got in.
+- After the explosion: PlayerTest::Update sees +0xe0 <= 0 and calls die(false) for a seated player (flags240
+  0x4000, no death animation; Character::die), ScriptManager::update's death test (0x4000 without 0x2000) sets
+  s_failure 5 whatever the script, GSFailure, and PlayerTest::Respawn clears flags240, leaves the car
+  (setVehicle(0), exitCar) and teleports to the nearest respawn point.
+
+Now ported (vulkan.cpp CityMissionCarExplosion, retail_mission_car_explosion.h):
+
+- The effects' driver death: `CityMissionCarExplosion::call(effects)` stores the car's health = 0 and, when
+  `cityPlayerVehicleIsPlaybackCar` (RetailPlayer::getVehicle of city.scriptPlayerCar, the native PlayerTest's
+  +0xc0, or the car's occupancy without the player car clips), CityPlayback::playerHealth = 0. +0xc0 still names
+  the car while the player climbs out, so the exit animation does not save the driver either.
+- The seated branch: `cityExplosionVictims` marks the player seated with PlayerTest::applyDamage's test
+  (`cityPlayerSeatedInPlaybackCar`: flags240 0x400 with +0xc0) and puts its circle where the body stays,
+  CityPlayback::player (the walking pose CityPlayback::drive leaves where the enter press found the player).
+  `retailCityApplyExplosionDamage` passes a seated player's amount to `RetailCityExplosionReceivers::
+  vehicleApplyDamage` (CityVehiclePose::applyDamage of the CityPlayback car, which the player still drives
+  there) and `recordDamage` (CityRender::achievements, RetailAchievementState::recordDamage = setMaxStat(18);
+  captured into the save with the other stats). The seated preflight stop is gone; the explode's owns() names
+  applyExplosionDamage only if a seated player is in reach without an AchievementManager.
+- The death: a player killed while the CityPlayback car has exploded fails the mission as a death
+  (`missionFailure = -1`, `playerDeathFailure`) in every script, not only script 36 (ScriptManager::update's
+  death test is script independent; outside the fight scripts the exploded car is the damage source). The
+  failure press then runs the existing rewind (health restored, the car dropped, the native PlayerTest on foot).
+- The rewind's checkpoint after scripts 32 and 33 (`activatePostLcCheckpoint`): script 36's entrance wait
+  (CheckpointMission_C3M2) after script 33, script 33's after script 32, as a Continue from their saves picks
+  them. Before, a death in script 36 brought back script 19's checkpoint, and the C3M2 marker never returned.
+  OG-426 review: while script 32's start checkpoint waits (CityRender::script32Unlocked, from script 20's closing
+  until the wait triggers) the rewind selects script 32's wait (as a Continue from the post-script-20 save does and
+  as the travel hooks' currentCheckpoint already did). Before, a seated explosion death in that free roam (the
+  script 20 car is still the CityPlayback car) brought back script 20's El Toro wait while the marker showed at
+  script 32's checkpoint, which then never triggered (review probe in cp20: 'script 32 marker triggers 0'; with
+  the fix 1). Deviation (port-side): CityRender runs no ScriptManager for these scripts, so the start that
+  ScriptManager::rewindRunningScripts 0x33ec05 would rewind the running mission script to is chosen from the paid
+  flags and script32Unlocked.
+
+The cp36 step now runs script 36 to WaitKilled(aPickup_00) twice. First the player gets into the pickup (E),
+drives it (W) into the wall 22 m ahead (the first impact takes 10), gets out and back in beside it (E, E), and
+rams the wall (W, S to back off, W) through CityVehiclePose::applyWallImpact until it is wrecked. Each ram loses
+5, so the pickup's 500 health would take some 90 rams: it is staged at 12 before the rams, which take the rest
+(3 impacts, 12 -> -3). 5000 ms later (312 frames of 16 ms) it explodes with the player seated: the driver's
+health is 0, the mission fails as a death, the body 211 cm from the car is in the query, so the car's health
+is -559 and stat 18 goes 10 -> 559 (800 * (700 - 211) / 700). The press rewinds to the C3M2 marker with health
+300, no car, the PlayerTest on foot and stat 18 kept; the second run is the OG-424 step (the player on foot
+650 cm away) to the closing payout. A scratch probe in cp28 (script 28's car wrecked seated) gave the same
+death, failure and rewind.
+
+Open items: CityRender keeps no PlayerTest body, so the seated body is the enter press position, not the door
+dummy plus the entry clip's root motion (within the enter press's 350 cm); the race rival, Cooper's car and
+ambient pedestrians and traffic in reach still stop strictly (OG-427 for the ambient ones); Character::die's
+AchievementManager::recordDeath is not run on the CityRender death path (any death, not only this one); the
+rewind after a failure inside script 32's own cinematic (after its wait triggered) would still select script 19's
+checkpoint, and after script 36's completion (openingMissionsPaid[12]) the ladder would bring back the C3M2
+wait; no current failure source reaches either (script 36's closing drops the CityPlayback car, and script 32's
+cinematic has no damage).

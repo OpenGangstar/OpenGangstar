@@ -26,7 +26,7 @@ disassembly settled the details it leaves open (see "Findings from the disassemb
 | `NPC::equipWeapon` 0x2fe269 with `attachWeaponToHand` 0x2fd4bd, `acquireTarget` 0x2fd839, `_arrest` 0x2fd6c1 | `retailNpcEquipWeapon`, `retailNpcAttachWeaponToHand`, `retailNpcAcquireTarget`, `retailNpcArrest` |
 | `NPC::freeze` 0x2fe999, `flee(point)` 0x2fea79, `flee()` 0x2feb49, `NPC::die` 0x2ff01d | `retailNpcFreeze`, `retailNpcFlee`, `retailNpcFleeDefault`, `retailNpcDie` |
 | `Rocket::launch` 0x330015, `Update` 0x32fde9, `explode` 0x32fbd5, `Rocket(int)` 0x32fd91 and `~Rocket` 0x32fd15 (state), `Load` 0x32fb19 (value copy) | `RetailRocket`, `RetailRocketValues::fromRecord` |
-| `Explosion::applyExplosionDamage` 0x32f769, `drawExplosion` (body) | `retailApplyExplosionDamage`, `retailDrawExplosion` (OG-424: also over the CityRender victims, `retailCityApplyExplosionDamage`) |
+| `Explosion::applyExplosionDamage` 0x32f769, `drawExplosion` (body) | `retailApplyExplosionDamage`, `retailDrawExplosion` (OG-424: also over the CityRender victims, `retailCityApplyExplosionDamage`; OG-426: with `PlayerTest::applyDamage` 0x30142d's seated branch, the car's `applyDamage` and `AchievementManager::recordDamage` through `RetailCityExplosionReceivers`) |
 | `BulletTraceManager::PlayBulletTrace` 0x2f083d, `OnAnimate` 0x2f064d, `render` 0x2f09c5, `OnRegisterSceneNode` 0x2f035d (its test), and the constructor 0x2f0f89 (state) | `RetailBulletTraceManager` |
 
 Each Character and NPC function is a free function over two interfaces: the Character as its

@@ -10258,15 +10258,33 @@
     },
     {
       "id": "OG-426",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Seated-driver car explosion (the likeliest script 36 outcome) stops at unbound host Explosion::applyExplosionDamage 0x32f769 (seated player). Port the effects-branch driver kill (0x3131ec / 0x31333e: GetPlayer()->vt+0x1c == this sets +0xe0 = 0), where PlayerTest keeps its body while driving, PlayerTest::applyDamage seated branch (car applyDamage) and AchievementManager::recordDamage (stat 18).",
-      "notes": "From the OG-424 review."
+      "notes": "From the OG-424 review. Done: Vehicle::explode kills the seated driver (getVehicle 0x301231 == this, +0xe0 = 0 at 0x313346) before applyExplosionDamage; PlayerTest::applyDamage seated branch (car Vehicle::applyDamage 0x30a2e1, AchievementManager::recordDamage stat 18); death test also fires on an exploded CityPlayback car in any script; rewind ladder picks scripts 36/33/32 checkpoints (reviewer fixed the script 32 soft lock; ladder labelled as an approximation of rewindRunningScripts 0x33ec05). Reviewed, BATCH107 with the full matrix."
     },
     {
       "id": "OG-427",
       "status": "TODO",
       "description": "Ambient pedestrian and traffic vehicles as car-explosion victims: CityRender has no ambient NPC health / NPC::applyDamage or traffic vehicle damage, so a wreck in a busy street stops strictly. The 10 m vehicle margin is a conservative stand-in.",
       "notes": "From the OG-424 review."
+    },
+    {
+      "id": "OG-428",
+      "status": "TODO",
+      "description": "Pickup destructibility on CityRender: Vehicle::collision damage formula matches, but the port speed model gives 5-10 damage per wall ram, so aPickup_00 (500 health) takes 50-100 rams. Check contact speed and damage factor against the original, and whether weapon fire can damage the pickup.",
+      "notes": "From the OG-426 review."
+    },
+    {
+      "id": "OG-429",
+      "status": "TODO",
+      "description": "Automated smoke case for a player death beside or inside an exploded CityPlayback car outside script 36 (the broadened death test; mutation narrowdeath survives today).",
+      "notes": "From the OG-426 review."
+    },
+    {
+      "id": "OG-430",
+      "status": "TODO",
+      "description": "Rewind ladder after paid[12] (scripts 37/43) and a failure inside script 32's own cutscene; port ScriptManager::rewindRunningScripts 0x33ec05 instead of the ladder approximation.",
+      "notes": "From the OG-426 review."
     }
   ],
   "orchestrator_resources": [

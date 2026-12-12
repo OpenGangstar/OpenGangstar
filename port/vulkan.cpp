@@ -3315,7 +3315,19 @@ void activatePostLcCheckpoint(CityRender& city)
     city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
     city.weaponShopUnlocked = true;
     const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
-    const auto& wait = city.playback.openingMissionsPaid[9] ? route.script19UnlockedWait :
+    // OG-426: after scripts 32 and 33 the checkpoint is the next mission's entrance, as a Continue from their saves
+    // selects it (activateScript33Checkpoint / activateScript36Checkpoint): the rewind after a death in script 36
+    // (ScriptManager::rewindRunningScripts restarts the mission script at its entrance wait) brings back the
+    // CheckpointMission_C3M2 marker, not script 19's.
+    // OG-426 review: while script 32's start checkpoint waits (script32Unlocked, set by script 20's closing and
+    // cleared when the wait triggers), the rewind restarts script 32 at that wait, as a Continue from the
+    // post-script-20 save does (activateScript32Checkpoint), the same ladder as the travel hooks' currentCheckpoint.
+    // Deviation (port-side): CityRender runs no ScriptManager for these scripts, so the rewound script's start is
+    // chosen from the paid flags rather than by rewinding each running script.
+    const auto& wait = city.playback.openingMissionsPaid[11] ? route.script36EntranceWait :
+        city.playback.openingMissionsPaid[10] ? route.script33CheckpointWait :
+        city.script32Unlocked ? route.script32CheckpointWait :
+        city.playback.openingMissionsPaid[9] ? route.script19UnlockedWait :
         city.playback.openingMissionsPaid[8] ? route.vanUnlockedWait :
         city.playback.openingMissionsPaid[7] ? route.vanEntranceWait :
         city.playback.openingMissionsPaid[6] ? route.elToroCheckpointWait :
@@ -5024,10 +5036,41 @@ static RetailMissionCarMarks& cityMissionCarMarks(CityRender& city, std::string_
 
 bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot);
 
+// OG-426: PlayerTest::GetPlayer()->getVehicle() (vt+0x1c, PlayerTest::getVehicle 0x301231) is the CityPlayback car.
+// With the player car clips the native PlayerTest (city.scriptPlayerCar) holds +0xc0: PlayerTest::startDriving
+// 0x303ab9 stores it when the entry seats the player and finishedStopDriving 0x301df9 clears it after the exit
+// animation (so it still names the car while the player climbs out); RetailPlayer::getVehicle applies the
+// cinematic test. Without the clips there is no native PlayerTest: the car's occupancy is the whole state
+// (bindRetailScriptWorld's Character::getVehicle).
+bool cityPlayerVehicleIsPlaybackCar(CityRender& city)
+{
+    if (!city.playback.vehicle || !city.opening.vehicleActor) return false;
+    if (!city.opening.vehicleCharacterClips) return city.playback.vehicle->occupied;
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    const auto vehicle = city.scriptPlayerCar.getVehicle(*city.scriptPlayerCarHost);
+    return vehicle && vehicle == cityPlayerObjectWord(city, city.opening.actors.at(*city.opening.vehicleActor).name);
+}
+
+// OG-426: PlayerTest::applyDamage 0x30142d's seated test, +0xf0 bit 0x400 (0x30146e) with +0xc0 (0x3014ac, the
+// Character::vehicle word, not getVehicle). Its applyDamage target is that vehicle: on CityRender the player only
+// ever drives the CityPlayback car; another word has no Vehicle::applyDamage owner.
+bool cityPlayerSeatedInPlaybackCar(CityRender& city)
+{
+    if (!city.playback.vehicle || !city.opening.vehicleActor) return false;
+    if (!city.opening.vehicleCharacterClips) return city.playback.vehicle->occupied;
+    const auto& player = city.scriptPlayerCar;
+    if (!(player.flags240 & RetailPlayer::inVehicleFlag) || !player.vehicle) return false;
+    if (player.vehicle != cityPlayerObjectWord(city, city.opening.actors.at(*city.opening.vehicleActor).name))
+        throw RetailScriptError("unbound host: Vehicle::applyDamage 0x0030a2e1 of " +
+                                cityPlayerObjectName(city, player.vehicle, "Character::vehicle") +
+                                " (the seated player's vehicle is not the CityPlayback car)");
+    return true;
+}
+
 // OG-424: the CityRender LevelObjects Explosion::applyExplosionDamage 0x32f769 can reach, other than the exploding
-// CityPlayback car (the source): the player (PlayerTest +0xe0 is CityPlayback::playerHealth; seated when the
-// CityPlayback car is occupied), every enabled fight opponent (a disabled one has no body: Character::disable ->
-// clean -> cleanPhysic 0x2f2fe1 destroys it), Cooper's car, the race rival and the SpawnPoint objects (type 5 a
+// CityPlayback car (the source): the player (PlayerTest +0xe0 is CityPlayback::playerHealth; OG-426: seated by
+// PlayerTest::applyDamage's test, its body where it got in), every enabled fight opponent (a disabled one has no
+// body: Character::disable -> clean -> cleanPhysic 0x2f2fe1 destroys it), Cooper's car, the race rival and the SpawnPoint objects (type 5 a
 // pedestrian, any other a Vehicle; the slot bound as the CityPlayback car is the source). An opponent's +4 is
 // the melee AI's (CityMeleeState::flags4 with NPC::tagForKill's bit 2, as Character::punched's victim reads it).
 std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
@@ -5039,8 +5082,13 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
         Victim player;
         player.kind = Victim::Kind::player;
         player.name = "Player";
-        player.seated = playback.vehicle && playback.vehicle->occupied;
-        player.position = player.seated ? playback.vehicle->position : playback.player->position;
+        // OG-426: seated with PlayerTest::applyDamage's test; the body stays where the player got in
+        // (retail_mission_car_explosion.h). CityRender keeps no PlayerTest body: its stand-in is the walking pose
+        // CityPlayback::player, which CityPlayback::drive leaves where the enter press found the player while the
+        // car moves (the original's body sits at the door dummy plus the entry clip's root motion, both within
+        // the 350 cm the enter press allows).
+        player.seated = cityPlayerSeatedInPlaybackCar(city);
+        player.position = playback.player->position;
         player.health = &playback.playerHealth;
         player.zeroIsDead = true;
         victims.push_back(std::move(player));
@@ -5137,7 +5185,13 @@ bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
     case RetailStageExplodeCallee::exploded: return city.playback.vehicle && city.playback.vehicle->exploded;
     case RetailStageExplodeCallee::applyExplosionDamage: { // OG-424
         if (!city.playback.vehicle) return false;
-        retailCityExplosionPreflight(cityExplosionVictims(city), city.playback.vehicle->position, 700.0f);
+        const auto victims = cityExplosionVictims(city);
+        retailCityExplosionPreflight(victims, city.playback.vehicle->position, 700.0f);
+        // OG-426: a seated player in the query reaches AchievementManager::recordDamage 0x345881, whose production
+        // owner is CityRender::achievements (the seated branch's Vehicle::applyDamage is the car's own).
+        if (!city.achievements)
+            for (const auto index : retailCityExplosionQuery(victims, city.playback.vehicle->position, 700.0f))
+                if (victims[index].kind == RetailCityExplosionVictim::Kind::player && victims[index].seated) return false;
         return true;
     }
     case RetailStageExplodeCallee::raiseVehicleDestroyed: return true; // OG-424: AIManager holds no controller
@@ -5165,6 +5219,15 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
         }
         return;
     case RetailStageExplodeCallee::effects:
+        // The wreck material, damage morph and texture, playEx(110) and drawExplosion are applied by
+        // CityVehiclePose::updateExplosion's reactions to exploded (owns: already set). OG-426: then
+        // 0x3131e2..0x3131e8 health (+0x398) = 0 (a wall impact can leave the dead car below 0) and
+        // 0x3131ec..0x3131fa / 0x31333e..0x313346: PlayerTest::GetPlayer()->getVehicle() (vt+0x1c, PlayerTest::
+        // getVehicle 0x301231) == this -> PlayerTest +0xe0 = 0, the driver's death (PlayerTest::Update 0x304ec9 then
+        // calls die(false) for a seated player: flags240 0x4000, ScriptManager::update's s_failure 5).
+        city.playback.vehicle->health = 0;
+        if (cityPlayerVehicleIsPlaybackCar(city)) city.playback.playerHealth = 0;
+        return;
     case RetailStageExplodeCallee::stopDriving:
     case RetailStageExplodeCallee::exploded:
         return; // applied by CityVehiclePose::updateExplosion's reactions to exploded (owns: already set)
@@ -5176,6 +5239,13 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
         };
         receivers.stayBetween = [this](std::string_view npc) {
             city.playback.missionConditions.targetRemoved(npc); // MissionConditionStayBetween::onEvent 0x337d5c
+        };
+        // OG-426: PlayerTest::applyDamage's seated branch. +0xc0 is the CityPlayback car (cityPlayerSeatedInPlaybackCar),
+        // whose Vehicle::applyDamage 0x30a2e1 is CityVehiclePose::applyDamage: the player still drives it here
+        // (Vehicle::stopDriving runs after applyExplosionDamage, 0x313260), so health -= amount below the effects' 0.
+        receivers.vehicleApplyDamage = [this](std::int32_t amount) { city.playback.vehicle->applyDamage(amount); };
+        receivers.recordDamage = [this](std::int32_t amount) {
+            city.achievements->recordDamage(amount); // AchievementManager::recordDamage 0x345881 (owns)
         };
         retailCityApplyExplosionDamage(victims, receivers, city.playback.vehicle->position, 700.0f, 800);
         return;
@@ -11884,7 +11954,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                  // player on foot within 437 cm (300 health, armor skipped). ScriptManager::update's death test
                  // (flags240 0x4000 without 0x2000 -> s_failure 5) does not depend on the script, so a death
                  // during WaitKilled(aPickup_00) fails the mission like one in the fights.
-                 cityRender->script36PickupScript) &&
+                 cityRender->script36PickupScript ||
+                 // OG-426: Vehicle::explode kills the CityPlayback car's driver (0x31333e: +0xe0 = 0) and its
+                 // applyExplosionDamage reaches a player on foot beside it, wherever the car is wrecked; the death
+                 // test does not depend on the script, so a player dead beside or inside the exploded car fails
+                 // the mission as a death in any script.
+                 (playback.vehicle && playback.vehicle->exploded)) &&
                 !playback.missionFailure &&
                 playback.playerHealth == 0) {
                 playback.missionFailure = -1;
@@ -15150,130 +15225,286 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.nextMissionMarker || render.pendingHummerCinematic)
                             throw std::runtime_error("The parallel race marker triggered Script 36.");
-                        placeSmokePlayer(render, route.script33UnlockedCheckpoints[0]->position);
-                        update(0);
-                        if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script36Intro)
-                            throw std::runtime_error("Script 36 did not trigger at CheckpointMission_C3M2.");
-                        update(499);
-                        if (missionTitleActive(render)) throw std::runtime_error("Script 36 skipped its entrance fade.");
-                        update(1);
-                        if (render.missionTitleIndex != 12 || !missionTitleActive(render) ||
-                            route.script36Title->id != 20 || cityMissionTitleText(render, 12).empty())
-                            throw std::runtime_error("Script 36 did not present its retail title.");
-                        update(4000);
-                        const auto& intro = route.script36Intro;
-                        if (!render.postFightCinematic || render.activeMissionCinematic != &intro ||
-                            intro.dialogue.size() != 7 || intro.cameras.size() != 6 || intro.motions.size() != 2 ||
-                            !render.missionCaptionBases.count(&intro))
-                            throw std::runtime_error("Script 36 did not stage its retail opening.");
-                        for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || !render.script36Travel || !render.nextMissionMarker ||
-                            render.opening.payphone->postFight.nextCheckpoint->script36TravelObjective.empty() || render.checkpointMeshes[35].empty() ||
-                            route.script36TravelCheckpoint->name != "Checkpoint_C3M2_01")
-                            throw std::runtime_error("Script 36 did not show its first travel objective.");
-                        placeSmokePlayer(render, route.script36TravelCheckpoint->position);
-                        update(0);
-                        if (render.script36Travel || render.nextMissionMarker ||
-                            render.pendingHummerCinematic != &route.script36Arrival)
-                            throw std::runtime_error("Script 36 did not queue its arrival scene at the travel checkpoint.");
-                        update(route.script36ArrivalFadeMs);
-                        const auto& arrival = route.script36Arrival;
-                        if (!render.postFightCinematic || render.activeMissionCinematic != &arrival ||
-                            arrival.dialogue.size() != 4 || arrival.cameras.size() != 7 || arrival.motions.size() != 5 ||
-                            !render.missionCaptionBases.count(&arrival))
-                            throw std::runtime_error("Script 36 did not stage its retail arrival.");
-                        for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || !render.taggedFightScript ||
-                            render.opening.payphone->postFight.nextCheckpoint->script36FightObjective.empty() || playback.locoOpponents.size() != 3)
-                            throw std::runtime_error("Script 36 did not stage the first fight.");
+                        // OG-426: script 36 from its marker to WaitKilled(aPickup_00), run twice: first the pickup is
+                        // wrecked with the player seated in it (the driver's death, the failure and the rewind), then
+                        // again from the marker the rewind brings back.
+                        const auto reachPickup = [&] {
+                            placeSmokePlayer(render, route.script33UnlockedCheckpoints[0]->position);
+                            update(0);
+                            if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script36Intro)
+                                throw std::runtime_error("Script 36 did not trigger at CheckpointMission_C3M2.");
+                            update(499);
+                            if (missionTitleActive(render)) throw std::runtime_error("Script 36 skipped its entrance fade.");
+                            update(1);
+                            if (render.missionTitleIndex != 12 || !missionTitleActive(render) ||
+                                route.script36Title->id != 20 || cityMissionTitleText(render, 12).empty())
+                                throw std::runtime_error("Script 36 did not present its retail title.");
+                            update(4000);
+                            const auto& intro = route.script36Intro;
+                            if (!render.postFightCinematic || render.activeMissionCinematic != &intro ||
+                                intro.dialogue.size() != 7 || intro.cameras.size() != 6 || intro.motions.size() != 2 ||
+                                !render.missionCaptionBases.count(&intro))
+                                throw std::runtime_error("Script 36 did not stage its retail opening.");
+                            for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
+                            if (render.postFightCinematic || !render.script36Travel || !render.nextMissionMarker ||
+                                render.opening.payphone->postFight.nextCheckpoint->script36TravelObjective.empty() || render.checkpointMeshes[35].empty() ||
+                                route.script36TravelCheckpoint->name != "Checkpoint_C3M2_01")
+                                throw std::runtime_error("Script 36 did not show its first travel objective.");
+                            placeSmokePlayer(render, route.script36TravelCheckpoint->position);
+                            update(0);
+                            if (render.script36Travel || render.nextMissionMarker ||
+                                render.pendingHummerCinematic != &route.script36Arrival)
+                                throw std::runtime_error("Script 36 did not queue its arrival scene at the travel checkpoint.");
+                            update(route.script36ArrivalFadeMs);
+                            const auto& arrival = route.script36Arrival;
+                            if (!render.postFightCinematic || render.activeMissionCinematic != &arrival ||
+                                arrival.dialogue.size() != 4 || arrival.cameras.size() != 7 || arrival.motions.size() != 5 ||
+                                !render.missionCaptionBases.count(&arrival))
+                                throw std::runtime_error("Script 36 did not stage its retail arrival.");
+                            for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
+                            if (render.postFightCinematic || !render.taggedFightScript ||
+                                render.opening.payphone->postFight.nextCheckpoint->script36FightObjective.empty() || playback.locoOpponents.size() != 3)
+                                throw std::runtime_error("Script 36 did not stage the first fight.");
+                            auto& juan = playback.locoOpponents.at("Juan_00");
+                            auto& first = playback.locoOpponents.at("Loco_01");
+                            auto& second = playback.locoOpponents.at("Loco_02");
+                            // OG-297: the fight program took its first steps in the arrival scene's last frame.
+                            if (playback.missionConditions.wouldFail(false, playback.player->position,
+                                    [](std::string_view actor) -> std::optional<RetailMissionTargetState> {
+                                        return RetailMissionTargetState{{}, actor == "Juan_00"};
+                                    }) != -1)
+                                throw std::runtime_error("Script 36 did not register Juan's protection.");
+                            update(1000);
+                            update(1000);
+                            if (first.taggedForKill || first.scriptedMelee || juan.scriptedMelee)
+                                throw std::runtime_error("Script 36 activated the fight before the retail delay.");
+                            update(1);
+                            if (!first.taggedForKill || !second.taggedForKill || !first.scriptedMelee ||
+                                !second.scriptedMelee || !juan.scriptedMelee || juan.taggedForKill)
+                                throw std::runtime_error("Script 36 did not activate its unarmed teams and kill targets.");
+                            auto isolatedFight = playback;
+                            auto& testJuan = isolatedFight.locoOpponents.at("Juan_00");
+                            // OG-415: under the ported melee AI the check is that the enemies attack Juan, not that
+                            // they hurt him. Character::punch 0x2f710d hits a non-player target only when its LevelObject
+                            // +4 has bit 2 (or category 3); Juan_00's +4 is 0x240, so an unarmed Loco's punch never
+                            // reaches Character::punched on him. (The original Locos also equip their record Beretta,
+                            // which the CityPlayback melee AI does not model; COMBAT.md OG-415.) Loco_01 stands 100 cm
+                            // from Juan, inside Fists range: at Juan's exact position the direction is zero and
+                            // Character::isFacingTarget never passes. 80 frames cover the turn and a 500 to 1500 ms delay.
+                            auto& testLoco = isolatedFight.locoOpponents.at("Loco_01");
+                            testLoco.pose.position = testJuan.pose.position;
+                            testLoco.pose.position[0] += 100;
+                            isolatedFight.player->position[0] += 20000;
+                            const auto attacked = [&] {
+                                return testLoco.melee.target == std::optional<std::string>("Juan_00") &&
+                                       testLoco.melee.attackTime != 0;
+                            };
+                            for (int step = 0; step < 80 && !attacked(); ++step)
+                                isolatedFight.updateLocoFight(render.opening, render.terrain, 50);
+                            if (!attacked())
+                                throw std::runtime_error("Script 36's enemies could not strike Juan.");
+                            first.health = 0;
+                            update(0);
+                            if (!render.taggedFightScript || !second.taggedForKill)
+                                throw std::runtime_error("Script 36 did not wait for both attackers.");
+                            second.health = 0;
+                            // OG-261: the frame that sees the kill runs WaitTagged (91) and Wait(1000)'s first
+                            // call, which only loads the counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
+                            update(0);
+                            update(1000);
+                            if (!render.taggedFightScript)
+                                throw std::runtime_error("Script 36 skipped its 1000 ms post-fight wait.");
+                            update(1);
+                            if (render.taggedFightScript || playback.missionFailure || juan.scriptedMelee)
+                                throw std::runtime_error("Script 36 did not release the fight wait.");
+                            if (render.pendingHummerCinematic != &route.script36Debrief)
+                                throw std::runtime_error("Script 36 did not queue Juan's debrief.");
+                            const auto playerStart = playback.player->position;
+                            const auto juanStart = juan.pose.position;
+                            update(0);
+                            if (!render.postFightCinematic || !render.script36Debrief ||
+                                render.activeMissionCinematic != &*render.script36Debrief ||
+                                render.script36Debrief->dialogue.size() != 4 ||
+                                render.script36Debrief->motions.size() != 4 ||
+                                render.script36Debrief->motions[0].travel.from != playerStart ||
+                                render.script36Debrief->motions[0].travel.destinations !=
+                                    std::vector<std::array<float, 3>>{juanStart} ||
+                                // OG-420: the walk stops inside Juan's 100 cm arrival radius, not on him.
+                                !(std::hypot(render.script36Debrief->motions[0].travel.to[0] - juanStart[0],
+                                             render.script36Debrief->motions[0].travel.to[1] - juanStart[1]) <
+                                  cityCinematicArrivalRadius))
+                                throw std::runtime_error("Script 36 did not stage the debrief from the live poses.");
+                            for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
+                            if (render.postFightCinematic || !render.script36PickupScript || !playback.vehicle ||
+                                render.opening.payphone->postFight.nextCheckpoint->script36PickupObjective.empty() ||
+                                render.opening.actors.at(*render.opening.vehicleActor).name != "aPickup_00")
+                                throw std::runtime_error("Script 36 did not activate the retail pickup objective.");
+                            // OG-261: script 36 178-184: Wait(1000), MoveTo Juan, objective, Wait(3000),
+                            // WaitKilled(aPickup_00), StopObject(Player), Wait(1000). Each Wait's first call only
+                            // loads its counter and it ends once the counter drops below zero (Wait 0x33ad06;
+                            // SCRIPT_VM.md, Wait 57). The program took its first step in the debrief's last frame (OG-297).
+                            update(1000);
+                            update(1);
+                            update(3000);
+                            update(1);
+                            update(1000);
+                            update(1000);
+                            update(1000);
+                            update(1000);
+                            if (!render.script36PickupScript || playback.vehicle->health <= 0)
+                                throw std::runtime_error("Script 36 skipped the pickup destruction wait.");
+                        };
+                        reachPickup();
+                        {
+                            // OG-426: the player gets into the pickup (E) and drives it into walls (W held; S backs
+                            // it off a wall it is stopped against) until CityVehiclePose::applyWallImpact
+                            // (Vehicle::collision, CityRender's one source of vehicle damage) wrecks it, then stays
+                            // seated through Vehicle::Update's 5000 ms timer. Vehicle::explode's effects kill the
+                            // driver (0x31333e: PlayerTest +0xe0 = 0) and applyExplosionDamage reaches the
+                            // PlayerTest body where the player got in: PlayerTest::applyDamage's seated branch
+                            // passes the amount to the car's applyDamage and AchievementManager::recordDamage
+                            // (stat 18). ScriptManager::update's death test fails the mission (s_failure 5).
+                            const auto pressKey = [&](WPARAM key) {
+                                touch->message(window, WM_KEYDOWN, key, 0);
+                                update(16);
+                                touch->message(window, WM_KEYUP, key, 0);
+                            };
+                            auto& pickup = *playback.vehicle;
+                            const auto seated = [&] {
+                                return pickup.occupied && (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) &&
+                                       render.scriptPlayerCar.vehicle;
+                            };
+                            placeSmokePlayer(render, pickup.position);
+                            pressKey('E');
+                            for (int step = 0; step < 400 && !seated(); ++step) update(16);
+                            if (!seated()) throw std::runtime_error("Script 36's pickup could not be entered.");
+                            // The pickup drives (W) from its staged spot into the wall 22 m ahead, stops, and the player
+                            // gets out (E) and back in (E) beside it.
+                            WPARAM key = 'W';
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            int frames = 0, impacts = 0;
+                            for (; frames < 1000 && !impacts; ++frames) {
+                                const auto before = pickup.health;
+                                update(16);
+                                if (pickup.health < before) ++impacts;
+                            }
+                            touch->message(window, WM_KEYUP, key, 0);
+                            for (int step = 0; step < 200 && pickup.speed != 0; ++step) update(16);
+                            if (!impacts || !seated() || std::abs(pickup.speed) >= 90)
+                                throw std::runtime_error("Script 36's pickup did not reach a wall.");
+                            pressKey('E');
+                            for (int step = 0; step < 400 && (pickup.occupied || pickup.doorAction || render.scriptPlayerCar.vehicle); ++step)
+                                update(16);
+                            if (pickup.occupied || pickup.doorAction || render.scriptPlayerCar.vehicle)
+                                throw std::runtime_error("Script 36's pickup could not be left at the wall.");
+                            pressKey('E');
+                            for (int step = 0; step < 400 && !seated(); ++step) update(16);
+                            if (!seated()) throw std::runtime_error("Script 36's pickup could not be entered at the wall.");
+                            // Nothing moves the PlayerTest body while the player drives: it stays where they got in.
+                            const auto body = playback.player->position;
+                            const auto healthAtEntry = pickup.health;
+                            // The pickup's 500 health would take some 90 rams at this wall (each loses 5 from the run-up
+                            // the backing off allows; the 22 m run took 10): it is staged near its end, and the rams
+                            // below take the rest through CityVehiclePose::applyWallImpact.
+                            pickup.health = std::min(pickup.health, 12);
+                            key = 'W';
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            int still = 0, reversing = 0;
+                            impacts = 0;
+                            auto last = pickup.position;
+                            for (frames = 0; frames < 6000 && pickup.health > 0; ++frames) {
+                                const auto before = pickup.health;
+                                update(16);
+                                if (pickup.health < before) ++impacts;
+                                if (!seated() || playback.missionFailure)
+                                    throw std::runtime_error("Script 36's pickup drive left the seat or failed the mission.");
+                                still = pickup.position == last ? still + 1 : 0;
+                                last = pickup.position;
+                                if (key == 'W' && still >= 10) {
+                                    touch->message(window, WM_KEYUP, key, 0);
+                                    key = 'S';
+                                    touch->message(window, WM_KEYDOWN, key, 0);
+                                    reversing = 0;
+                                } else if (key == 'S' && (++reversing >= 90 || still >= 10)) {
+                                    touch->message(window, WM_KEYUP, key, 0);
+                                    key = 'W';
+                                    touch->message(window, WM_KEYDOWN, key, 0);
+                                }
+                            }
+                            touch->message(window, WM_KEYUP, key, 0);
+                            std::cout << "OG-426 seated: " << frames << " frames, " << impacts << " wall impacts, health "
+                                      << healthAtEntry << " -> " << pickup.health << ", car (" << pickup.position[0] << ", "
+                                      << pickup.position[1] << ", " << pickup.position[2] << "), body (" << body[0] << ", "
+                                      << body[1] << ", " << body[2] << ").\n" << std::flush;
+                            if (pickup.health > 0 || impacts == 0)
+                                throw std::runtime_error("Script 36's pickup was not wrecked against the walls.");
+                            if (playback.playerHealth <= 0 || pickup.exploded)
+                                throw std::runtime_error("Script 36's wrecked pickup exploded or hurt the driver early.");
+                            int32_t statBefore = render.achievements->stat(18);
+                            auto carBefore = pickup.position;
+                            int timerFrames = 0;
+                            for (; timerFrames < 400 && !pickup.exploded; ++timerFrames) {
+                                statBefore = render.achievements->stat(18);
+                                carBefore = pickup.position;
+                                update(16);
+                                if (!pickup.exploded && (!seated() || playback.playerHealth <= 0 || playback.missionFailure))
+                                    throw std::runtime_error("Script 36's dead pickup lost its driver before the explosion.");
+                            }
+                            if (!pickup.exploded || timerFrames * 16 < 5000 - 16)
+                                throw std::runtime_error("Script 36's dead pickup did not explode at Vehicle::Update's 5000 ms.");
+                            // Explosion::applyExplosionDamage 0x32f769's query over the body's 0.5 m circle, and its amount
+                            // in single precision (0x32f7ee..0x32f80a) from the car's position.
+                            RetailCityExplosionVictim bodyVictim;
+                            bodyVictim.kind = RetailCityExplosionVictim::Kind::player;
+                            bodyVictim.position = body;
+                            const bool reached = !retailCityExplosionQuery({bodyVictim}, pickup.position, 700.f).empty();
+                            const float dx = body[0] - pickup.position[0], dy = body[1] - pickup.position[1],
+                                        dz = body[2] - pickup.position[2];
+                            const auto amount = static_cast<int32_t>(
+                                800.f * std::clamp((700.f - std::sqrt(dx * dx + dy * dy + dz * dz)) / 700.f, 0.f, 1.f));
+                            std::cout << "OG-426 seated explosion: body " << (reached ? "in" : "out of") << " the query, amount "
+                                      << amount << ", stat 18 " << statBefore << " -> " << render.achievements->stat(18)
+                                      << ", car health " << pickup.health << ", moved "
+                                      << std::hypot(pickup.position[0] - carBefore[0], pickup.position[1] - carBefore[1])
+                                      << ".\n" << std::flush;
+                            if (playback.playerHealth != 0)
+                                throw std::runtime_error("Script 36's pickup explosion did not kill its driver (health " +
+                                                         std::to_string(playback.playerHealth) + ").");
+                            if (!playback.missionFailure || !render.playerDeathFailure)
+                                throw std::runtime_error("The driver's death in Script 36's pickup did not fail the mission as a death.");
+                            if (!reached)
+                                throw std::runtime_error("Script 36's seated case did not put the body in the explosion's query.");
+                            if (pickup.health != -amount || render.achievements->stat(18) != std::max(statBefore, amount))
+                                throw std::runtime_error("Script 36's pickup explosion did not run PlayerTest::applyDamage's "
+                                                         "seated branch (car health " + std::to_string(pickup.health) +
+                                                         ", stat 18 " + std::to_string(render.achievements->stat(18)) +
+                                                         ", amount " + std::to_string(amount) + ").");
+                            const auto stat18 = render.achievements->stat(18);
+                            // GSFailure: the press after one second and the failure animation, then the Revive and the
+                            // rewind to the checkpoint (missionTitleIndex >= 4: activatePostLcCheckpoint).
+                            int failureFrames = 0;
+                            for (; failureFrames < 80 && playback.missionFailure; ++failureFrames) update(250, true);
+                            if (playback.missionFailure || render.playerDeathFailure)
+                                throw std::runtime_error("Script 36's driver death was not acknowledged.");
+                            for (int step = 0; step < 400 && (render.revive || !render.nextMissionMarker); ++step) update(100);
+                            if (render.revive || !render.nextMissionMarker || render.script36PickupScript ||
+                                playback.playerHealth != CityPlayback::playerMaxHealth || playback.vehicle ||
+                                !playback.player || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
+                                render.scriptPlayerCar.vehicle)
+                                throw std::runtime_error("Script 36's driver death did not rewind to its marker on foot (revive " +
+                                                         std::to_string(render.revive.has_value()) + ", marker " +
+                                                         std::to_string(render.nextMissionMarker.has_value()) + ", health " +
+                                                         std::to_string(playback.playerHealth) + ", flags240 " +
+                                                         std::to_string(render.scriptPlayerCar.flags240) + ").");
+                            if (render.achievements->stat(18) != stat18)
+                                throw std::runtime_error("The rewind lost AchievementManager stat 18.");
+                            std::cout << "Verified Script 36's seated pickup explosion: the driver's death, the failure and "
+                                         "the rewind.\n" << std::flush;
+                        }
+                        reachPickup();
                         auto& juan = playback.locoOpponents.at("Juan_00");
                         auto& first = playback.locoOpponents.at("Loco_01");
                         auto& second = playback.locoOpponents.at("Loco_02");
-                        // OG-297: the fight program took its first steps in the arrival scene's last frame.
-                        if (playback.missionConditions.wouldFail(false, playback.player->position,
-                                [](std::string_view actor) -> std::optional<RetailMissionTargetState> {
-                                    return RetailMissionTargetState{{}, actor == "Juan_00"};
-                                }) != -1)
-                            throw std::runtime_error("Script 36 did not register Juan's protection.");
-                        update(1000);
-                        update(1000);
-                        if (first.taggedForKill || first.scriptedMelee || juan.scriptedMelee)
-                            throw std::runtime_error("Script 36 activated the fight before the retail delay.");
-                        update(1);
-                        if (!first.taggedForKill || !second.taggedForKill || !first.scriptedMelee ||
-                            !second.scriptedMelee || !juan.scriptedMelee || juan.taggedForKill)
-                            throw std::runtime_error("Script 36 did not activate its unarmed teams and kill targets.");
-                        auto isolatedFight = playback;
-                        auto& testJuan = isolatedFight.locoOpponents.at("Juan_00");
-                        // OG-415: under the ported melee AI the check is that the enemies attack Juan, not that
-                        // they hurt him. Character::punch 0x2f710d hits a non-player target only when its LevelObject
-                        // +4 has bit 2 (or category 3); Juan_00's +4 is 0x240, so an unarmed Loco's punch never
-                        // reaches Character::punched on him. (The original Locos also equip their record Beretta,
-                        // which the CityPlayback melee AI does not model; COMBAT.md OG-415.) Loco_01 stands 100 cm
-                        // from Juan, inside Fists range: at Juan's exact position the direction is zero and
-                        // Character::isFacingTarget never passes. 80 frames cover the turn and a 500 to 1500 ms delay.
-                        auto& testLoco = isolatedFight.locoOpponents.at("Loco_01");
-                        testLoco.pose.position = testJuan.pose.position;
-                        testLoco.pose.position[0] += 100;
-                        isolatedFight.player->position[0] += 20000;
-                        const auto attacked = [&] {
-                            return testLoco.melee.target == std::optional<std::string>("Juan_00") &&
-                                   testLoco.melee.attackTime != 0;
-                        };
-                        for (int step = 0; step < 80 && !attacked(); ++step)
-                            isolatedFight.updateLocoFight(render.opening, render.terrain, 50);
-                        if (!attacked())
-                            throw std::runtime_error("Script 36's enemies could not strike Juan.");
-                        first.health = 0;
-                        update(0);
-                        if (!render.taggedFightScript || !second.taggedForKill)
-                            throw std::runtime_error("Script 36 did not wait for both attackers.");
-                        second.health = 0;
-                        // OG-261: the frame that sees the kill runs WaitTagged (91) and Wait(1000)'s first
-                        // call, which only loads the counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
-                        update(0);
-                        update(1000);
-                        if (!render.taggedFightScript)
-                            throw std::runtime_error("Script 36 skipped its 1000 ms post-fight wait.");
-                        update(1);
-                        if (render.taggedFightScript || playback.missionFailure || juan.scriptedMelee)
-                            throw std::runtime_error("Script 36 did not release the fight wait.");
-                        if (render.pendingHummerCinematic != &route.script36Debrief)
-                            throw std::runtime_error("Script 36 did not queue Juan's debrief.");
-                        const auto playerStart = playback.player->position;
-                        const auto juanStart = juan.pose.position;
-                        update(0);
-                        if (!render.postFightCinematic || !render.script36Debrief ||
-                            render.activeMissionCinematic != &*render.script36Debrief ||
-                            render.script36Debrief->dialogue.size() != 4 ||
-                            render.script36Debrief->motions.size() != 4 ||
-                            render.script36Debrief->motions[0].travel.from != playerStart ||
-                            render.script36Debrief->motions[0].travel.destinations !=
-                                std::vector<std::array<float, 3>>{juanStart} ||
-                            // OG-420: the walk stops inside Juan's 100 cm arrival radius, not on him.
-                            !(std::hypot(render.script36Debrief->motions[0].travel.to[0] - juanStart[0],
-                                         render.script36Debrief->motions[0].travel.to[1] - juanStart[1]) <
-                              cityCinematicArrivalRadius))
-                            throw std::runtime_error("Script 36 did not stage the debrief from the live poses.");
-                        for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || !render.script36PickupScript || !playback.vehicle ||
-                            render.opening.payphone->postFight.nextCheckpoint->script36PickupObjective.empty() ||
-                            render.opening.actors.at(*render.opening.vehicleActor).name != "aPickup_00")
-                            throw std::runtime_error("Script 36 did not activate the retail pickup objective.");
-                        // OG-261: script 36 178-184: Wait(1000), MoveTo Juan, objective, Wait(3000),
-                        // WaitKilled(aPickup_00), StopObject(Player), Wait(1000). Each Wait's first call only
-                        // loads its counter and it ends once the counter drops below zero (Wait 0x33ad06;
-                        // SCRIPT_VM.md, Wait 57). The program took its first step in the debrief's last frame (OG-297).
-                        update(1000);
-                        update(1);
-                        update(3000);
-                        update(1);
-                        update(1000);
-                        update(1000);
-                        update(1000);
-                        update(1000);
-                        if (!render.script36PickupScript || playback.vehicle->health <= 0)
-                            throw std::runtime_error("Script 36 skipped the pickup destruction wait.");
                         // OG-306: WaitKilled's showHighlight(aPickup_00, 0) / displayOnMinimap(true, true): +44 is
                         // s_highlightsIcons[0] of ./Highlights.array, +20 held, +4 bit 0x20 and the MiniMap entry.
                         const auto& highlightTables = render.levelObjectHighlights->tables;

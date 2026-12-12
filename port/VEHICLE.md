@@ -255,6 +255,11 @@ switch the mode through `startCarSounds`/`stopCarSounds`
   (retail_mission_car_explosion.h: the CityRender LevelObjects as victims, a scratch
   PhysicAttributes::s_world for the query) and EvVehicleDestroyed, whose one receiver (AIManager)
   holds no controller of a CityPlayback car. MISSIONS.md "OG-424".
+  OG-426: with the player in the car the timer's explode runs the effects' driver death (health = 0, then
+  PlayerTest::getVehicle 0x301231 == this -> PlayerTest +0xe0 = 0, 0x3131e2..0x313346; `cityPlayerVehicleIsPlaybackCar`)
+  and PlayerTest::applyDamage's seated branch for the body where the player got in: the car's own
+  `applyDamage` 0x30a2e1 (`CityVehiclePose::applyDamage`, health below the effects' 0, before stopDriving) and
+  AchievementManager::recordDamage (stat 18). The death fails the mission in any script. MISSIONS.md "OG-426".
 * `repair`: fade timer -5000, alphas/material types, explosion animation
   removal, flags, weights to 0, `health = maxHealth`, texture/filtering/
   colours, glass/light materials, lights, wheels, door suppression and closes,

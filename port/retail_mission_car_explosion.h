@@ -21,6 +21,20 @@
 //    the current handler is the SniperControlHandler, +0 == +0xc); the +382 byte (written only by
 //    PlayerTest(b2World*) 0x3037d4..0x3037de); seated (+0xf0 bit 0x400 with +0xc0) the vehicle's applyDamage
 //    and AchievementManager::recordDamage; else the armor (only when the bool argument is 0) and +0xe0 -= amount.
+//    OG-426: the seated branch is 0x30146a..0x301470 (`ldr r3, [r5, #0xf0]; lsls r2, r3, #0x15; bmi`), then
+//    0x3014a8..0x3014ae (+0xc0 NULL -> the on-foot branch), 0x3014b0..0x3014bc (+0xc0's vt+0x84 with (amount,
+//    source, bool): Vehicle::applyDamage 0x30a2e1, the Vehicle vtable's +0x84) and 0x3014be..0x3014c6
+//    (AchievementManager::recordDamage 0x345881(amount): Stat::getValue, setMaxStat(18, amount), getValue). No
+//    store to +0xe0 on this branch.
+//  * Vehicle::applyDamage 0x30a2e1: +4 bit 2 (0x30a2e8 lsls #0x1d) or the driver (+0x2b8) == PlayerTest::GetPlayer()
+//    + 4 (0x30a2f8..0x30a30a) -> health (+0x398) -= amount, unclamped.
+//  * The seated PlayerTest's body (OG-426): Character::removeCollisions 0x2f2b69 only zeroes the shapes' filters
+//    (Refilter), so the circle stays in the broad phase and b2World::Query (which ignores filters) still returns
+//    it. Nothing moves it while the player drives: SetPosition / SetXForm run only at the door placement
+//    (updateCarInteraction +372 1), positionInVehicle (the entry's anims 2 / 4 and the exits) and the exits'
+//    SetXForm (+372 9 / 14), and PlayerTest::Update 0x304ec9 skips updateAnim (the body's root-motion
+//    velocity) while +0xf0 bit 0x800 (hideMesh, set by PlayerTest::startDriving 0x303ab9) is set. The body
+//    stays where the player got in.
 //  * NPC::applyDamage 0x2fed91: +4 bit 2 -> +0xdc -= amount, NPC::notifyAttacked 0x2fed45: SetTarget (vt+0xdc)
 //    only for a non-NULL source, then EventManager::raise 0x35494d of EvNPC {id 0x10, +8 = 9, +12 = this}.
 //  * EvNPC (16) receivers (every EventManager::attach call site, 39 in all): WantedLevelManager() (onEvent
@@ -59,12 +73,16 @@ struct RetailCityExplosionVictim {
     };
     Kind kind = Kind::npc;
     std::string name;
+    // The body's position (its circle's centre * 100). OG-426: for a seated player, where its body stays while
+    // it drives (where it got in, not the vehicle's position).
     std::array<float, 3> position{};
     std::int32_t* health = nullptr; // player: PlayerTest +0xe0; npc: Character +0xdc
     std::uint32_t flags4 = 0;       // npc: LevelObject +4
     std::uint32_t flags240 = 0;     // npc: Character +236
     std::int32_t npcCategory = 0;   // npc: NPC +428
-    bool seated = false;            // player: Character +0xf0 bit 0x400 with a vehicle (+0xc0)
+    // player: PlayerTest +0xf0 bit 0x400 with a vehicle (+0xc0): PlayerTest::applyDamage's seated branch (OG-426:
+    // the receivers' vehicleApplyDamage and recordDamage, no +0xe0 store).
+    bool seated = false;
     // The health word holds a dead object as 0 (CityPlayback's representation: CityPlayback::playerHealth and
     // CityFightOpponent::health are written clamped at 0 by every writer and read as dead at == 0). The
     // original's unclamped store (+0xe0 / +0xdc -= amount) is then written as max(health - amount, 0): the same
@@ -72,12 +90,18 @@ struct RetailCityExplosionVictim {
     bool zeroIsDead = false;
 };
 
-// The EvNPC (16) receivers that exist on the CityRender path.
+// The EvNPC (16) receivers that exist on the CityRender path, and (OG-426) the callees of PlayerTest::applyDamage's
+// seated branch.
 struct RetailCityExplosionReceivers {
     // WantedLevelManager::onEvent 0x343141 with EvNPC (+8 word, the NPC's +428 category).
     std::function<void(std::int32_t word8, std::int32_t npcCategory)> wantedLevelManager;
     // MissionConditionStayBetween::onEvent 0x337d5c for the NPC (RetailMissionConditions::targetRemoved).
     std::function<void(std::string_view npc)> stayBetween;
+    // OG-426: the seated player's vehicle (PlayerTest +0xc0) vt+0x84, Vehicle::applyDamage 0x30a2e1, with
+    // (amount, NULL, true). Needed only when the query returns a seated player.
+    std::function<void(std::int32_t amount)> vehicleApplyDamage;
+    // OG-426: AchievementManager::recordDamage 0x345881 (setMaxStat(18, amount)). Needed only with a seated player.
+    std::function<void(std::int32_t amount)> recordDamage;
 };
 
 // The margin around the query box inside which a Vehicle victim stops the explosion: a Vehicle's Box2D bodies
@@ -87,8 +111,8 @@ inline constexpr float retailCityExplosionVehicleReachCm = 1000.0f;
 
 // b2World::Query 0x32f7e4 of Explosion::applyExplosionDamage over the victims' Character circles. Returns the
 // victims the query returns, in query order. Throws RetailScriptError "unbound host: Explosion::
-// applyExplosionDamage 0x0032f769 (...)" for a Vehicle within reach or a seated player within reach (no
-// CityRender body for either).
+// applyExplosionDamage 0x0032f769 (...)" for a Vehicle within reach (no CityRender body). OG-426: a seated
+// player's circle is at its body's position like any other Character's.
 std::vector<std::size_t> retailCityExplosionQuery(const std::vector<RetailCityExplosionVictim>& victims,
                                                   const std::array<float, 3>& position, float radius);
 
@@ -103,7 +127,8 @@ void retailCityExplosionPreflight(const std::vector<RetailCityExplosionVictim>& 
                                   const std::array<float, 3>& position, float radius);
 
 // Explosion::applyExplosionDamage 0x32f769 (retailApplyExplosionDamage) of a source at sourcePosition over the
-// victims, after retailCityExplosionPreflight (run here first).
+// victims, after retailCityExplosionPreflight (run here first). A seated player in the query needs the
+// receivers' vehicleApplyDamage and recordDamage (std::logic_error before anything is applied otherwise).
 void retailCityApplyExplosionDamage(std::vector<RetailCityExplosionVictim>& victims,
                                     const RetailCityExplosionReceivers& receivers,
                                     const std::array<float, 3>& sourcePosition, float radius, std::int32_t damage);
