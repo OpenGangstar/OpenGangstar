@@ -348,9 +348,40 @@ that these opponents are not AIManager controllers; see below.)
   setHitByCar's 21. NPC::Update runs _detect while +356 has 0x80 (NPC.md step 6), before the animation
   step and the attack branch (`updateMeleeNpc`).
 * The transitions that matter (`retail_ai::guard`): 3, 10, 2 and 1 go to 8 on EvNPC 9 or 18; 8 goes to
-  10 on 19 and to 2 on 26; 10 goes to 2 on 1; 2 goes to 1 on 5; 1 goes to 3 on 1. EvNPC 26 (NPC::Update
-  step 3, isOutsideSearchRadius), 1 (a walk's end) and 5 are not raised by the CityPlayback melee AI,
-  so states 2 and 1 are not reached (open item).
+  10 on 19 and to 2 on 26; 10 goes to 2 on 1; 2 goes to 1 on 5; 1 goes to 3 on 1. OG-439: EvNPC 26, 1 and 5
+  are raised by `updateMeleeNpc` as NPC::Update raises them, so states 2 and 1 are reached (below).
+* OG-439, the guard's give-up. `build/reviews/OG-439/scripts/evnpc_raisers.py` lists every EvNPC
+  construction in libsanangeles.so (the GOT slot 0x4b06f8 of the EvNPC vtable 0x4aa120): 26 only at
+  0x3003e4 (NPC::Update step 3), 5 only at 0x30027c (the wait branch), 1 at 0x300848..0x300874 (the
+  movement branch's arrival) and in Character::exitVehicle 0x2f612a (category428 <= 2 only, never a
+  guard). In `updateMeleeNpc` (NPC.md Update steps):
+  * step 3 (0x2ffe94): NPC::isOutsideSearchRadius 0x2fd565 (+428 5, the NPC farther than sqrt(+388) =
+    2000 cm from its +360 origin) with a typed weapon whose Character::isTargetInRange 0x2f3d41
+    (float(range * 2), float(cone)) fails raises 26 (state 8 to 2);
+  * the movement branch (0x300504, +356 & 3): turnToward(the destination), +149 = 1, and within the
+    setDestination limit squared (+0x78, 100 cm): +356 &= ~3, NPC::Stop 0x2fd821 (Character::Stop
+    0x2f1d3d: mode byte 1, getSpecificAnimation(212), 41 civil_man_walk_to_idle in context 1) unless
+    0x400000, +356 |= 0x4000, EvNPC 1 (10 to 2, 1 to 3), Character::startTurn(8) (a fight NPC's +272
+    direction is zero: no turn);
+  * the wait branch (0x30022a, +356 & 8): +352 += elapsed; +352 / 1000 > +348 raises 5 (2 to 1), then
+    +356 &= ~8.
+  * `CityFightAi::Npc::wait` is NPC::wait 0x2fd735 (alive: setAnimation(165 specific, loop), +352 = 0,
+    +348 = duration, +356 = (+356 & ~0x17) | 8). 0x40 survives it, so a guard sent to state 2 by EvNPC
+    26 keeps attacking in place (the attack branch has precedence) until NPC::_detect's 19 clears 0x240.
+  * The give-up in play: a player who gets more than 2000 cm from an attacking guard is lost (19, state
+    10: run to where the player was); at that spot EvNPC 1 (state 2, wait 5 s, 6000 ms by the integer
+    division), then 5 (state 1: run back to +360, +356 |= 0x80000), then 1 at the post (state 3:
+    clearOnAlert, goToIdle, target the player, 0x80). NPC::_detect keeps running (0x80 is never
+    cleared), so the player in sight again re-acquires the guard (18, state 8) from 2, 1 or 3.
+  * GuardController::onEvent 0x341f31 calls NPCController::onEvent first (bl at 0x341f38), so its EvNPC 1
+    test `state == 1` (SetRotation(+372), clear 0x80000) runs after the 1 to 3 transition and never
+    passes; `rotation372` stays unported.
+  * Deviation: NPC::Update step 4's CheckDestination (LevelObject::canGoToPoint, a Box2D ray) has no
+    Box2D world in CityPlayback; the adjusted destination is the destination, as step 4 sets it in a
+    cinematic. The root motion still stops at walls (crossesWall).
+  * `CityPlayback::clearFightOpponents` replaces every `locoOpponents.clear()` (vulkan.cpp): the
+    opponents and the playback's AIManager go together (NPC::clean 0x2fd869 calls removeAI), so no
+    stale controller is kept.
 * GuardController's 0x80 blocks only NPC::attackTarget()'s distance gun switch after a switch to Fists.
   NPC::attackTarget(obj) (state 8, opcode 46, ActorAttack) always calls equipWeapon(false, false),
   which draws the record gun. So an armed guard draws its Beretta when state 8 starts and shoots while

@@ -1911,6 +1911,20 @@ void poseRetailDoor(const std::filesystem::path& root)
             "Retail interactive running and cinematic walking do not retain their distinct original clips/speeds.");
     std::cout << "Player locomotion: run " << opening.runSpeed << " cm/s, cinematic walk "
               << opening.walkSpeed << " cm/s.\n";
+    {
+        // OG-439: the melee AI's Character animation ids are anim_ingame.bdae clip indices (41
+        // civil_man_walk_to_idle is NPC::Stop's getSpecificAnimation(212) in context 1).
+        const auto fighter = std::find_if(opening.actors.begin(), opening.actors.end(), [](const CityActor& actor) {
+            return actor.payphoneOnly && actor.npcRecord && !actor.combatClips.empty();
+        });
+        require(fighter != opening.actors.end(), "No retail fight NPC carries the melee clips.");
+        for (const auto& [id, name] : cityMeleeClipNames) {
+            const auto clip = fighter->combatClips.find(id);
+            require(clip != fighter->combatClips.end() && clip->second.source &&
+                        clip->second.source->index == uint32_t(id) && clip->second.name == name,
+                    "A melee clip is not the anim_ingame.bdae clip of its Character animation id.");
+        }
+    }
     require(opening.heightMap.meshes.size() == 1, "Retail opening heightmap mesh changed.");
     const auto& heightMesh = opening.heightMap.meshes.front();
     const auto& openingPoints = city.districts.at(opening.district).spawnPoints;
@@ -3849,13 +3863,15 @@ CitySkin armedTestSkin()
 }
 
 // The flat ground's heightmap (buffer 2's two triangles), as the teleport test binds it.
-CityTerrain armedTestTerrain()
+CityTerrain armedTestTerrain(float extent = 2000)
 {
     auto terrain = flatTerrain();
+    const float e = extent;
+    terrain.ground = {{{{-e, -e, 0}, {e, -e, 0}, {e, e, 0}}}, {{{-e, -e, 0}, {e, e, 0}, {-e, e, 0}}}};
     terrain.groundNavigation = {{2, 0}, {2, 3}};
     const std::array<float, 3> translation{0, 0, 0};
     CityMesh heightmap;
-    for (const auto& corner : std::vector<std::array<float, 3>>{{-2000, -2000, 0}, {2000, -2000, 0}, {2000, 2000, 0}, {-2000, 2000, 0}})
+    for (const auto& corner : std::vector<std::array<float, 3>>{{-extent, -extent, 0}, {extent, -extent, 0}, {extent, extent, 0}, {-extent, extent, 0}})
         heightmap.positions.push_back(corner);
     heightmap.buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
     CityNavigation arrays;
@@ -4213,8 +4229,118 @@ void verifyFightAi()
                     playback.fightAiState("Loco_00") == std::optional<uint32_t>(8),
                 "The armed guard did not shoot the approaching player before any hit.");
     }
+    int waitFrames = 0;
+    {
+        // OG-439: the guard gives up. The player runs beyond the search radius (2000 cm): NPC::_detect's EvNPC 19
+        // (state 10: runToLocation to where the player was); NPC::Update's movement branch steers the run and, within
+        // the setDestination limit (100 cm), NPC::Stop and EvNPC 1 (state 2: wait(5)); the wait branch raises EvNPC 5
+        // once +352 / 1000 exceeds 5 (6000 ms; state 1: runToLocation(+360), +356 |= 0x80000); the arrival's EvNPC 1
+        // returns the guard to state 3 (goToIdle, SetTarget(Player), 0x80) at its search origin; a player in sight
+        // again is re-acquired (EvNPC 18, state 8).
+        const auto wide = armedTestTerrain(8000);
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, 0);
+        CityPlayback playback;
+        prepare(playback, {0, -1000, 0});
+        auto& guard = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        const auto state = [&] { return playback.fightAiState("Loco_00"); };
+        const auto distanceTo = [&](std::array<float, 3> point) {
+            return std::hypot(guard.pose.position[0] - point[0], guard.pose.position[1] - point[1]);
+        };
+        playback.updateLocoFight(opening, wide, 16);
+        require(state() == std::optional<uint32_t>(8) && attackIssued(guard), "The guard did not detect the player.");
+        playback.player->position = {0, -2600, 0};
+        playback.updateLocoFight(opening, wide, 16);
+        require(state() == std::optional<uint32_t>(10) && !(guard.melee.flags356 & 0x40u) &&
+                    (guard.melee.flags356 & 2u) && guard.melee.destination[1] == -2600 &&
+                    guard.melee.destinationLimitSquared == 10000,
+                "The guard did not run after the player it lost (state 10, runToLocation, limit 100 cm).");
+        playback.player->position = {0, -7000, 0}; // the player keeps running
+        int runFrames = 0;
+        for (; runFrames < 1000 && state() == std::optional<uint32_t>(10); ++runFrames)
+            playback.updateLocoFight(opening, wide, 16);
+        require(state() == std::optional<uint32_t>(2) && distanceTo({0, -2600, 0}) < 100 &&
+                    (guard.melee.flags356 & 0x4008u) == 0x4008u && !(guard.melee.flags356 & 0x43u) &&
+                    guard.melee.waitDuration == 5 && guard.melee.waitElapsed == 0 &&
+                    guard.melee.clock.animation == 36 && (guard.melee.movementFlags & 0xffu) == 1 &&
+                    playback.playerHealth == 300,
+                "The guard's run did not end in NPC::Stop (mode byte 1) and EvNPC 1 (state 2: wait(5), idle 36).");
+        for (; waitFrames < 1000 && state() == std::optional<uint32_t>(2); ++waitFrames)
+            playback.updateLocoFight(opening, wide, 16);
+        require(waitFrames == 375 && state() == std::optional<uint32_t>(1) && !(guard.melee.flags356 & 8u) &&
+                    (guard.melee.flags356 & 0x80002u) == 0x80002u && guard.melee.destination[0] == 0 &&
+                    guard.melee.destination[1] == 0 && guard.melee.clock.animation == 39,
+                "The wait did not raise EvNPC 5 after 6000 ms (state 1: runToLocation(+360), 0x80000).");
+        int homeFrames = 0;
+        for (; homeFrames < 1000 && state() == std::optional<uint32_t>(1); ++homeFrames)
+            playback.updateLocoFight(opening, wide, 16);
+        require(state() == std::optional<uint32_t>(3) && distanceTo({0, 0, 0}) < 100 &&
+                    (guard.melee.flags356 & 0x80u) && !(guard.melee.flags356 & 0x43u) &&
+                    guard.melee.target == std::optional<std::string>("Player") && guard.melee.clock.animation == 36,
+                "The guard did not return to its search origin and state 3 (idle, the Player, 0x80).");
+        for (int frame = 0; frame < 120; ++frame) playback.updateLocoFight(opening, wide, 16);
+        require(state() == std::optional<uint32_t>(3) && distanceTo({0, 0, 0}) < 100,
+                "The idle guard left state 3 or its post with the player out of sight.");
+        playback.player->position = {guard.pose.position[0], guard.pose.position[1] - 400, 0};
+        playback.updateLocoFight(opening, wide, 16);
+        require(state() == std::optional<uint32_t>(8) && attackIssued(guard),
+                "The guard back at its post did not re-acquire the player (EvNPC 18, state 8).");
+        std::cout << "Guard give-up: " << runFrames << " run frames, " << waitFrames << " wait frames, " << homeFrames
+                  << " frames back to the post.\n";
+    }
+    for (const int32_t weapon : {1, 0}) {
+        // OG-439: EvNPC 26 (NPC::Update step 3): an armed guard in state 8 farther than 2000 cm from its search origin
+        // whose target is not in Character::isTargetInRange(2 * range, cone) goes to state 2 (wait(5): 8 set; 0x40
+        // stays, so the attack branch keeps precedence). Not inside the radius, and not with Fists (type 0).
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, weapon);
+        CityPlayback playback;
+        prepare(playback, {0, -1000, 0});
+        playback.playerHealth = 10000;
+        auto& guard = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8) && guard.melee.weapon.type == weapon,
+                "The guard did not detect the player with its record weapon.");
+        guard.pose.yaw = 0;
+        playback.player->position = {0, 800, 0}; // behind the guard (its front is -Y), in its search radius
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8),
+                "EvNPC 26 was raised inside the search radius.");
+        guard.pose.position = {1500, 1500, 0};
+        guard.pose.yaw = 0;
+        guard.melee.flags356 |= 0x15u; // movement / path / freeze bits NPC::wait clears (0x17)
+        playback.player->position = {1500, 1900, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        if (weapon != 0)
+            require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(2) && (guard.melee.flags356 & 0x48u) == 0x48u &&
+                        !(guard.melee.flags356 & 0x17u) && guard.melee.waitDuration == 5,
+                    "The armed guard outside its search radius without the target in range did not take EvNPC 26 to "
+                    "state 2.");
+        else
+            require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8),
+                    "EvNPC 26 was raised for a guard with Fists (weapon type 0).");
+    }
+    {
+        // OG-439: the opponents' clear drops their AIManager (NPC::clean's removeAI): no stale controller, and a new
+        // spawn gets a fresh GuardController in state 3.
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, 0);
+        CityPlayback playback;
+        prepare(playback, {0, -1000, 0});
+        spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8), "The guard did not detect the player.");
+        playback.clearFightOpponents();
+        require(playback.locoOpponents.empty() && !playback.fightAi && !playback.fightAiState("Loco_00"),
+                "Clearing the fight opponents kept their AIManager controllers.");
+        playback.player->position = {1900, 1900, 0};
+        spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        require(playback.fightAi && playback.fightAiState("Loco_00") == std::optional<uint32_t>(3),
+                "A guard spawned after the clear did not get a fresh GuardController in state 3.");
+    }
     std::cout << "Opcode 46 aims the faction 1 / 2 NPCs (getAttackableTarget) at once; a GuardController detects, "
-                 "loses and re-detects the player, answers a hit; no hit starts an attack.\n";
+                 "loses and re-detects the player, answers a hit, gives up after " << waitFrames
+              << " wait frames and returns to its post; no hit starts an attack.\n";
 }
 
 void verifyDoorSounds(const CityActor& retailCar)

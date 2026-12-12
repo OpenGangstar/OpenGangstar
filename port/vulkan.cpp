@@ -3304,7 +3304,7 @@ void activateLocoGuard(CityRender& city)
 {
     const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
     auto& playback = city.playback;
-    playback.locoOpponents.clear();
+    playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     playback.playerPunchMs.reset();
     playback.spawnFightOpponent(city.opening, city.terrain, *route.locoGuardPlacement, false);
@@ -5742,7 +5742,7 @@ void stagePostBasketballVehicle(CityRender& city)
     playback.nextMissionVehicleAcquired = false;
     playback.postLcVehicleActive = true;
     clearCityMissionConditions(city);
-    playback.locoOpponents.clear();
+    playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     for (const auto& cue : route.postBasketballApproach) {
         if (cue.actor != actor.name) playback.spawnFightOpponent(city.opening, city.terrain, cue, false);
@@ -5808,7 +5808,7 @@ void activatePostLcDrive(CityRender& city)
     city.postLcAmbushFinished = false;
     city.postLcWalkScript.reset();
     city.postLcFightScript.reset();
-    playback.locoOpponents.clear();
+    playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     city.postLcWalkMarker.reset();
     city.postLcTailMs.reset();
@@ -9954,7 +9954,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->repairShopMarker.reset();
                         cityRender->taggedFightScript.reset();
                         cityRender->taggedFightNextScene = nullptr;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         playback.playerPunchMs.reset();
                         cityRender->pendingHummerCinematic = nullptr;
@@ -9966,7 +9966,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (cityRender->locoGuardScript) {
                         cityRender->locoGuardScript.reset();
                         cityRender->locoGuardMarked = false; // the rewind's showHighlight(-1) of WaitKilled's action
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         playback.playerPunchMs.reset();
                         playback.postLcVehicleActive = false;
@@ -10416,7 +10416,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->postBasketballAmbush) {
                         const auto& targets = handoff.nextCheckpoint->postBasketballAmbushTargets;
                         const auto time = scene.followCameraMs.value_or(scene.durationMs);
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         playback.playerPunchMs.reset();
                         for (const auto& target : targets) {
@@ -10476,7 +10476,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *handoff.nextCheckpoint;
                         const bool first = &scene == &route.script20Arrival;
                         if (first) {
-                            playback.locoOpponents.clear();
+                            playback.clearFightOpponents();
                             clearCityMissionConditions(*cityRender);
                         }
                         playback.locoLockTarget.reset();
@@ -10512,7 +10512,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->taggedFightScript.emplace(std::move(program)).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script20Retreat) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         CityScriptProgram program(1);
                         for (const auto& [opcode, payload] : route.script20RetreatCommands) {
@@ -10537,7 +10537,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const bool second = &scene == &route.script36Reinforcements;
                         cityRender->script36SecondFight = second;
                         if (!second) {
-                            playback.locoOpponents.clear();
+                            playback.clearFightOpponents();
                             clearCityMissionConditions(*cityRender);
                         }
                         playback.locoLockTarget.reset();
@@ -10577,7 +10577,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script36Closing) {
                         const auto& route = *handoff.nextCheckpoint;
                         clearCityMissionConditions(*cityRender);
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         playback.vehicle.reset();
                         playback.postLcVehicleActive = false;
@@ -10623,14 +10623,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script20Closing) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         if (route.script20UnlockedScript == windowsPostScript20CheckpointScript) {
                             activateScript32Checkpoint(*cityRender);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript20CheckpointScript);
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19Arrival) {
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         for (auto placement : scene.placements) {
                             if (!placement.visible) continue;
@@ -10647,7 +10647,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->script19FightObjectiveActive = true;
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19Interlude) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         for (const auto& placement : route.script19SecondFightPlacements)
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
@@ -10660,7 +10660,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (route.script19SecondFightFadeMs) cityRender->script19FightFadeMs = 0;
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19SecondDebrief) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         for (const auto& placement : route.script19ThirdFightPlacements)
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
@@ -10705,7 +10705,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         vehicle.yaw = staged->yaw;
                         vehicle.groundTriangle = staged->groundTriangle;
                         vehicle.speed = 0;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         playback.nextMissionVehicleAcquired = false;
                         cityRender->vanReentryScript.emplace(CityScriptProgram{{{89, route.vanFinalEntryWait}}})
@@ -10731,7 +10731,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->vanHandshakeScript.emplace(std::move(program)).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanSecondArrival) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         for (const auto& placement : route.vanProtectionApproach.placements)
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
@@ -10799,7 +10799,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-148: the production seats the player outside a script command.
                         cityCameraEnterMode(cityRender->camera, cityCameraScene(*cityRender), 2,
                                             CityCameraWorld::vehicle, 0.0f, 0);
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         clearCityMissionConditions(*cityRender);
                         registerCityMissionCondition(*cityRender, {70, route.elToroCooperProtection});
@@ -10835,7 +10835,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& commands = secondFight ? route.elToroSecondFightCommands :
                             elToro ? route.elToroFightCommands :
                             basketball ? route.basketballFightCommands : route.cooperFightCommands;
-                        playback.locoOpponents.clear();
+                        playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         playback.playerPunchMs.reset();
                         for (const auto& target : targets) {
@@ -13593,9 +13593,40 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        // OG-415: no weapon shop restock. Under the ported NPC melee AI the fight costs a
-                        // fraction of what the old punch cadence did, and the cp25:2 / cp26:3 chains survive it
-                        // with the vitals they bring (MISSIONS.md OG-415).
+                        // OG-437: the player restocks at the unlocked weapon shop before the mission (OG-413's restock,
+                        // restored), as a player facing three armed Locos would: E at its entrance, then each of its two
+                        // services (health, vest) that is not full is selected (Down), confirmed and bought (Enter,
+                        // Enter) with the cash the chain earned, and Escape leaves. Real key messages only; the shop
+                        // code sells, charges and heals. Without it the chains passed only on the missed shots of the
+                        // pinned lrand48 stream: with every guard shot hitting, cp26:3 died in script 28 and cp25:2
+                        // ended it with 4 vitals (MISSIONS.md OG-437).
+                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
+                            throw std::runtime_error("Script 27 checkpoint has no unlocked weapon shop.");
+                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
+                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
+                        update(16);
+                        pressKey('E');
+                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
+                            throw std::runtime_error("Script 27 weapon shop did not open on its entrance press.");
+                        for (int service = 0; service < 2; ++service) {
+                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
+                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
+                            if (full) continue;
+                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
+                            const auto cashBeforeService = playback.playerCash;
+                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
+                            pressKey(VK_RETURN);
+                            pressKey(VK_RETURN);
+                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
+                                playback.playerCash != cashBeforeService - price ||
+                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
+                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
+                                throw std::runtime_error("Script 27 weapon shop did not sell its service " +
+                                                         std::to_string(service) + " for " + std::to_string(price) +
+                                                         " (cash " + std::to_string(cashBeforeService) + ").");
+                        }
+                        pressKey(VK_ESCAPE);
+                        if (render.weaponShopOpen) throw std::runtime_error("Script 27 weapon shop did not close.");
                         const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.marker.position);
                         update(16);
@@ -13791,7 +13822,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             (render.achievements && render.achievements->stat(49) != 5) || playback.missionFailure)
                             throw std::runtime_error("Script 27 did not award its retail payout once and hand off to script 28.");
                         std::cout << "Verified Script 27's intro, Hummer drive, C2M501 scene, fight, and closing in live frames ("
-                                  << vitalsAtStart << " vitals at the start, " << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
+                                  << vitalsBeforeShop << " vitals before the shop, " << vitalsAtStart
+                                  << " vitals at the start, " << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
                                   << " fade frames, " << arrivalFrames << " arrival frames, " << fightFrames
                                   << " fight frames with " << fightVitalsLost << " of " << fightStartVitals << " vitals lost, " << gateFrames
                                   << " gate frames, " << closingFrames << " closing frames; OG-422: " << playback.npcShots
@@ -13817,9 +13849,40 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        // OG-415: no weapon shop restock. Under the ported NPC melee AI the fight costs a
-                        // fraction of what the old punch cadence did, and the cp25:2 / cp26:3 chains survive it
-                        // with the vitals they bring (MISSIONS.md OG-415).
+                        // OG-437: the player restocks at the unlocked weapon shop before the mission (OG-413's restock,
+                        // restored), as a player facing three armed guards would: E at its entrance, then each of its two
+                        // services (health, vest) that is not full is selected (Down), confirmed and bought (Enter,
+                        // Enter) with the cash the chain earned, and Escape leaves. Real key messages only; the shop
+                        // code sells, charges and heals. Without it the chains passed only on the missed shots of the
+                        // pinned lrand48 stream: with every guard shot hitting, cp26:3 died in script 28 and cp25:2
+                        // ended it with 4 vitals (MISSIONS.md OG-437).
+                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
+                            throw std::runtime_error("Script 28 checkpoint has no unlocked weapon shop.");
+                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
+                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
+                        update(16);
+                        pressKey('E');
+                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
+                            throw std::runtime_error("Script 28 weapon shop did not open on its entrance press.");
+                        for (int service = 0; service < 2; ++service) {
+                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
+                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
+                            if (full) continue;
+                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
+                            const auto cashBeforeService = playback.playerCash;
+                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
+                            pressKey(VK_RETURN);
+                            pressKey(VK_RETURN);
+                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
+                                playback.playerCash != cashBeforeService - price ||
+                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
+                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
+                                throw std::runtime_error("Script 28 weapon shop did not sell its service " +
+                                                         std::to_string(service) + " for " + std::to_string(price) +
+                                                         " (cash " + std::to_string(cashBeforeService) + ").");
+                        }
+                        pressKey(VK_ESCAPE);
+                        if (render.weaponShopOpen) throw std::runtime_error("Script 28 weapon shop did not close.");
                         const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.marker.position);
                         update(16);
@@ -14168,7 +14231,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.missionFailure)
                             throw std::runtime_error("Script 28 did not clear the tutorial and award its retail payout once.");
                         std::cout << "Verified Script 28's intro, drive, arrival, guard fight, and closing in live frames ("
-                                  << vitalsAtStart << " vitals at the start, " << titleFrames << " title frames, "
+                                  << vitalsBeforeShop << " vitals before the shop, " << vitalsAtStart
+                                  << " vitals at the start, " << titleFrames << " title frames, "
                                   << introFrames << " intro frames, " << entryFrames << " entry frames, "
                                   << arrivalFrames << " arrival frames, " << tutorialFrames << " tutorial frames, "
                                   << tagFrames << " tag frames, exit at frame " << exitFrames << ", " << fightFrames

@@ -1503,7 +1503,7 @@ are deterministic (pinned lrand48) but owe part of their margin to missed shots.
 script 28 with 4 vitals, cp27:4 with 24, cp28:5 with 140, and cp26:3 dies in script 28 (132 vitals at its
 start: the script 26 guard's shot and both script 27 shots hit). So without the restock the chains do not
 survive the worst case; with OG-413's restock (500 at each anchor) they should, by the same arithmetic
-(not run). Script 36 keeps 300 vitals
+(not run; OG-437 below restores the restock and measures it). Script 36 keeps 300 vitals
 through the first fight and 243 through the second. Those script 36 numbers say little: the step ends
 both fights by writing the opponents' health to 0 (`first.health = 0` and the rest in vulkan.cpp), as it
 has since OG-415. That write is a harness shortcut of the test step, not game logic: no game code path
@@ -1526,3 +1526,33 @@ the retail session. No step input changed.
   drive steps hold 3 to 5 at once: the player's car, the rival in cp33, and the SpawnPoint cars around the player.
   No step reached a car-car Vehicle::collision. The steps' routes do not cross the spawned cars. The ram cases are
   covered by `city_vehicle_steering_test` (VEHICLE.md "Evidence (OG-435)").
+
+## OG-437: the weapon-shop restock before scripts 27 and 28
+
+The script 27 and 28 steps again restock at the unlocked weapon shop before their marker, as OG-413 did
+(OG-415 had removed it): the player is placed at the shop entrance, presses E, buys each service that is
+not full (Down, Enter, Enter) with the cash the chain earned, and leaves with Escape. The shop code sells,
+charges and heals; the step only checks the price came off the cash and the service is full. A restock is
+what a player facing three armed opponents does, so it is kept rather than splitting the chains: the
+chains still play scripts 25 / 26 / 27 / 28 from one Continue, carrying the cash and the script state.
+Each step prints the vitals before the shop and at the start.
+
+Vitals (health + armour) on aa75501 + OG-439 (the same on 0309fbd + OG-439), `build/reviews/OG-439/scripts/vitals.py`. The all-hits
+build is review-only (`scripts/allhits_variant.py`: in Character::shoot every shot whose target is the
+player takes hit = target, blocked = false; reverted, never in the patch):
+
+| Chain | Build | Script 26 shot | Script 27 shop / start / lost | Script 28 shop / start / lost | Least left |
+| --- | --- | --- | --- | --- | --- |
+| cp25:2 | normal | missed | 288 / 500 / 96 | 404 / 500 / 80 | 404 |
+| cp25:2 | all hits | hit, -40 | 248 / 500 / 96 | 404 / 500 / 160 | 340 |
+| cp26:3 | normal | missed | 300 / 500 / 48 | 452 / 500 / 200 | 300 |
+| cp26:3 | all hits | hit, -40 | 260 / 500 / 128 | 372 / 500 / 200 | 300 |
+| cp27:4 | normal | - | 300 / 500 / 116 | 384 / 500 / 120 | 380 |
+| cp27:4 | all hits | - | 300 / 500 / 156 | 344 / 500 / 160 | 340 |
+| cp28:5 | normal | - | - | 300 / 500 / 120 | 380 |
+| cp28:5 | all hits | - | - | 300 / 500 / 120 | 380 |
+
+Without the restock the same all-hits build (OG-423 review) left cp25:2 4 vitals and killed the player in
+cp26:3's script 28. With it every chain keeps at least 300 of 500 even when every guard shot hits, so a
+change in the lrand48 consumption can no longer turn these steps red through the shots. The normal runs
+equal the OG-423 restock-variant measurements.

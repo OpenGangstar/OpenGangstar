@@ -10324,9 +10324,9 @@
     },
     {
       "id": "OG-437",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Fight chain robustness: with every guard shot hitting, cp26:3 dies in script 28 (cp25:2 4 left, cp27:4 24 left). Restore the OG-413 real-input shop restock in the script 27/28 chain steps, or split the chains, so a change in lrand48 consumption cannot turn the matrix red. Document the numbers.",
-      "notes": "From the OG-423 review."
+      "notes": "From the OG-423 review. Done in OG-439: EvNPC 26 (0x3003e4, outside search radius, armed, target not in range x2), EvNPC 5 (wait branch 0x30027c; GuardController wait(5) = 6000 ms) and EvNPC 1 (movement arrival 0x300874) raised in updateMeleeNpc; NPC::wait 0x2fd735 and NPC::Stop 0x2fd821 ported; clearFightOpponents resets fightAi. OG-437: OG-413 real-input shop restock restored before scripts 27/28; all-hits worst case keeps >= 300 of 500 in every chain. Reviewed, BATCH112 with the full matrix."
     },
     {
       "id": "OG-438",
@@ -10336,9 +10336,9 @@
     },
     {
       "id": "OG-439",
-      "status": "TODO",
+      "status": "DONE",
       "description": "GuardController give-up: EvNPC 26, 1 and 5 are never raised, so guard states 2 and 1 are unreachable and a guard never gives up when the player runs more than 2000 cm away. Port the raisers; reset fightAi when the opponent list is cleared.",
-      "notes": "From the OG-423 review."
+      "notes": "From the OG-423 review. Done in OG-439: EvNPC 26 (0x3003e4, outside search radius, armed, target not in range x2), EvNPC 5 (wait branch 0x30027c; GuardController wait(5) = 6000 ms) and EvNPC 1 (movement arrival 0x300874) raised in updateMeleeNpc; NPC::wait 0x2fd735 and NPC::Stop 0x2fd821 ported; clearFightOpponents resets fightAi. OG-437: OG-413 real-input shop restock restored before scripts 27/28; all-hits worst case keeps >= 300 of 500 in every chain. Reviewed, BATCH112 with the full matrix."
     },
     {
       "id": "OG-440",
@@ -10357,6 +10357,18 @@
       "status": "TODO",
       "description": "Pedestrians as Box2D bodies that take car hits through the NPC branch of ContactListener::Add.",
       "notes": "From the OG-435 review."
+    },
+    {
+      "id": "OG-443",
+      "status": "TODO",
+      "description": "Make city_collision_test plain asset mode pass (bind CHudManager::useDriveBadBGInSpyGauge in RetailMissionConditions::bindSpyGauge or otherwise) and add it to ctest.",
+      "notes": "From the OG-439 review."
+    },
+    {
+      "id": "OG-444",
+      "status": "TODO",
+      "description": "Fight AI test and cleanup: an EvNPC 26 case with the target inside the cone between range and 2x range (surviving mutation); stop the script 36 harness copies sharing fightAi with the real playback; merge the two restock blocks into one helper; plan unifying updateMeleeNpc with RetailNpc::update.",
+      "notes": "From the OG-439 review."
     }
   ],
   "orchestrator_resources": [

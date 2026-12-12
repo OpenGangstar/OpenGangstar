@@ -673,6 +673,8 @@ struct CityMeleeClipName {
 inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
     // Character::getSpecificAnimation 0x2f1a31 context 1 (NPC::Load unknown72[1]): 165 -> 36, 188 -> 39, 202 -> 40.
     {36, "civil_man_idle"}, {39, "civil_man_run"}, {40, "civil_man_walk"},
+    // OG-439: 212 -> 41, the clip NPC::Stop 0x2fd821 (Character::Stop 0x2f1d3d) selects at a run's arrival.
+    {41, "civil_man_walk_to_idle"},
     {83, "combat_hand_flinch_00"}, {84, "combat_hand_flinch_01"}, {85, "combat_hand_flinch_02"},
     {86, "combat_hand_flinch_03_to_hurt"}, {89, "combat_hand_idle"}, {90, "combat_hand_kick_01"},
     {91, "combat_hand_kick_02"}, {92, "combat_hand_leftpunch"}, {93, "combat_hand_righthook"},

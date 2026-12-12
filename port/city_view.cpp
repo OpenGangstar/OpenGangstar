@@ -3589,7 +3589,30 @@ public:
         return (dx * dx + dy * dy) + dz * dz > static_cast<float>(record().fields[9]);
     }
     void npcCharacterDie(bool) override { meleeUnported("Character::die 0x2f2d95"); }
-    void npcSetDestination(const RetailCombatPoint& point, std::int32_t) override { self.melee->destination = point; }
+    void npcSetDestination(const RetailCombatPoint& point, std::int32_t limit) override // Character::setDestination
+    {
+        self.melee->destination = point;
+        self.melee->destinationLimitSquared = limit * limit;
+    }
+    // OG-439: NPC::wait 0x2fd735 (GuardController state 2): alive, setAnimation(getSpecificAnimation(165), 1, loop),
+    // +352 = 0, +348 = duration, +356 = (+356 & ~0x17) | 8. 0x40 stays: NPC::Update's attack branch keeps precedence
+    // over the wait branch until something clears it.
+    void npcWait(std::int32_t duration)
+    {
+        if (combatIsDead()) return;
+        combatSetAnimation(combatSpecificAnimation(165), 1.f, true, false, false);
+        self.melee->waitElapsed = 0;
+        self.melee->waitDuration = duration;
+        self.melee->flags356 = (self.melee->flags356 & ~0x17u) | 8u;
+    }
+    // OG-439: NPC::Stop 0x2fd821: Character::Stop 0x2f1d3d (LevelObject::Stop is empty; the +236 mode byte becomes 1;
+    // setAnimation(getSpecificAnimation(212), 1, no loop): context 1 gives 41 civil_man_walk_to_idle), then +356 &= ~3.
+    void npcStop()
+    {
+        self.melee->movementFlags = (self.melee->movementFlags & 0xffffff00u) | 1u;
+        combatSetAnimation(combatSpecificAnimation(212), 1.f, false, false, false);
+        self.melee->flags356 &= ~3u;
+    }
     void npcCharacterRunToLocation(const RetailCombatPoint& point) override // Character::runToLocation 0x2f3fa5
     {
         const auto animation = self.melee->clock.animation;
@@ -4143,6 +4166,17 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     const auto isDown = [&] {
         return (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
     };
+    // OG-439: NPC::Update step 3 (0x2ffe94, NPC.md): NPC::isOutsideSearchRadius 0x2fd565 (+428 5 only: the NPC more
+    // than sqrt(+388) from its +360 search origin) with a typed weapon (vt+0xd8 getWeapon, getWeaponType != 0) whose
+    // Character::isTargetInRange 0x2f3d41 (float(getRange() * 2), float(getCone())) fails raises EvNPC 26 (0x3003e4).
+    // The only raiser of 26 (scripts/evnpc_raisers.py); GuardController takes it from state 8 to 2.
+    if (npc.npcIsOutsideSearchRadius()) {
+        auto& current = npc.weapon();
+        if (current.weaponType() != 0 &&
+            !retailCharacterIsTargetInRange(cc, static_cast<float>(current.range() * 2),
+                                            static_cast<float>(current.cone())))
+            npc.raiseNpcEvent(26, npc.combatSelf());
+    }
     // OG-423: NPC::Update step 6 (NPC.md): alive, NPC::_detect when +356 has 0x80 (GuardController state 3).
     if (*self.health > 0 && (melee.flags356 & 0x80u)) meleeDetect(npc);
     // 0x2ffeb8: down with health, 164 (get up) once +448 passes 2999 ms.
@@ -4188,9 +4222,9 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
             }
         }
     }
-    // 0x300206: the attack branch.
-    if (!(melee.flags356 & 0x400u) && (melee.flags356 & 0x840u) == 0x40u && !(melee.movementFlags & 0x30000u) &&
-        !(melee.flags356 & 0x2000u)) {
+    // 0x300206: without +356 0x400, the attack branch, else the movement, wait and frozen branches.
+    if (melee.flags356 & 0x400u) return;
+    if ((melee.flags356 & 0x840u) == 0x40u && !(melee.movementFlags & 0x30000u) && !(melee.flags356 & 0x2000u)) {
         if (!melee.attackState452 && !isDown()) {
             RetailAiGlobals globals{playback.combatSfxTimer};
             MeleeSfxHost sfx(npc);
@@ -4198,7 +4232,41 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
             playback.combatSfxTimer = globals.combatSfxTimer;
         }
         retailNpcAttackCurrentTarget(npc.context());
+    } else if (melee.flags356 & 3u) {
+        // OG-439: the movement branch (0x300504; a walkToLocation / runToLocation in progress, GuardController states
+        // 10 and 1): Character::turnToward(the adjusted destination), Character+149 = 1 (the clip's root motion), and
+        // the arrival when the squared XY distance to the destination is below the setDestination limit squared
+        // (fcmplt at 0x300558): +356 &= ~3, NPC::Stop (vt+0x70) unless +356 has 0x400000, then +356 |= 0x4000, EvNPC 1
+        // (0x300874; GuardController 10 -> 2 and 1 -> 3) and Character::startTurn(8) (0x30087c).
+        // Deviation: NPC::Update step 4's CheckDestination (LevelObject::canGoToPoint's Box2D ray) has no Box2D world
+        // in CityPlayback, so the adjusted destination is the destination (as step 4 sets it in a cinematic); the
+        // root motion still stops at walls (crossesWall above).
+        npc.npcTurnToward(melee.destination);
+        melee.clock.rootMotion = true;
+        const float dx = melee.destination[0] - pose.position[0], dy = melee.destination[1] - pose.position[1];
+        if (dx * dx + dy * dy < static_cast<float>(melee.destinationLimitSquared)) {
+            melee.flags356 &= ~3u;
+            if (!(melee.flags356 & 0x400000u)) npc.npcStop();
+            // 0x800 / 0x2000 (a vehicle entry at the arrival) are set only by NPC::goToVehicle and the follow
+            // re-entries, which no CityPlayback fight NPC reaches.
+            if (melee.flags356 & 0x2800u) meleeUnported("NPC::Update's vehicle entry at a destination (+356 0x800 / 0x2000)");
+            melee.flags356 |= 0x4000u;
+            npc.raiseNpcEvent(1, npc.combatSelf());
+            // Character::startTurn 0x2f1781 turns only toward a non-zero Character +272 direction, which only
+            // Character::setTurnDirection 0x2f2119 (a script's, unbound for CityPlayback: RetailMissionHooks) writes;
+            // a fight NPC's stays zero, so the call changes nothing.
+        }
+    } else if (melee.flags356 & 8u) {
+        // OG-439: the wait branch (0x30022a, NPC::wait's 8: GuardController state 2): the body's velocity zeroed (a
+        // CityPlayback fight NPC has no Box2D body), +352 += elapsed, and once +352 / 1000 (__aeabi_idiv) exceeds the
+        // +348 seconds, EvNPC 5 (0x300280; GuardController 2 -> 1) and +356 &= ~8.
+        melee.waitElapsed += elapsed;
+        if (melee.waitElapsed / 1000 > melee.waitDuration) {
+            npc.raiseNpcEvent(5, npc.combatSelf());
+            melee.flags356 &= ~8u;
+        }
     }
+    // +356 0x10 (NPC::freeze) zeroes the body's velocity only; freeze is unported for the fight NPCs (CityFightAi).
 }
 
 // NPC::attackTarget(LevelObject*) 0x2fe339 on a body: the named Character ("Player" the player), or NULL
@@ -4313,9 +4381,15 @@ struct CityFightAi {
             if (!o.melee.searchOrigin) throw std::logic_error("NPC +360 of " + name + " was never stored.");
             return *o.melee.searchOrigin;
         }
+        // GuardController::onEvent 0x341f31 reads +372 for an EvNPC 1 in state 1 only after NPCController::onEvent
+        // (bl at 0x341f38) has taken the 1 -> 3 transition, so the guard never reaches it (OG-439).
         std::array<float, 4> rotation372() override { meleeUnported("NPC +372 (GuardController EvNPC 1)"); }
         void goToNextPoint(bool) override { meleeUnported("NPC::goToNextPoint 0x2fe085"); }
-        void wait(std::int32_t) override { meleeUnported("NPC::wait 0x2fd735"); }
+        // OG-439: GuardController state 2 (0x3420cc: wait(5)).
+        void wait(std::int32_t duration) override
+        {
+            ai.with(name, [&](MeleeNpc& n) { n.npcWait(duration); });
+        }
         void goToLocation(const RetailAiPoint&) override { meleeUnported("NPC::goToLocation 0x2fd479"); }
         void runToLocation(const RetailAiPoint& point) override
         {
@@ -4472,6 +4546,13 @@ void MeleeNpc::raiseNpcEvent(std::int32_t state, MeleeObject npc)
 std::optional<uint32_t> CityPlayback::fightAiState(std::string_view name) const
 {
     return fightAi ? fightAi->state(name) : std::nullopt;
+}
+
+void CityPlayback::clearFightOpponents()
+{
+    locoOpponents.clear();
+    // ~CityFightAi runs AIManager::clean 0x3406a9 once the last playback sharing it lets go.
+    fightAi.reset();
 }
 
 // OG-423: opcode 46 0x33ac02 (Script::executeCommand): GameObjectManager::GetFirst(0) 0x314ff5, and for every object of

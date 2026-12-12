@@ -538,3 +538,20 @@ Harness changes (vulkan.cpp), each still real input:
 * Script 27: after 75 (opcode 46) every Loco is checked attacking (0x40, attackIssued), not idle.
 * Script 36: the isolated check now expects opcode 46's aim: the Locos on the player (Juan_00's +4 0x240
   is not attackable), Juan on a Loco. The step prints the player's vitals at each fight's start and end.
+
+## The guard's give-up (OG-439)
+
+GuardController states 2 and 1 are now reached: `updateMeleeNpc` raises EvNPC 26 (NPC::Update step 3,
+0x3003e4), 1 (the movement branch's arrival, 0x300874) and 5 (the wait branch, 0x300280) as NPC::Update
+0x2ffe0d does, and `CityFightAi::Npc::wait` is NPC::wait 0x2fd735. AI.md (OG-439) has the evidence and
+the sequence; in short, a player who gets more than 2000 cm from an attacking guard is lost (19, state
+10), the guard runs to where the player was, waits 6000 ms there (state 2), runs back to its post (state
+1) and idles under its GuardController (state 3) until it sees the player again (18, state 8).
+
+* The movement branch also serves every other fight NPC whose run is no longer an attack (+356 & 3
+  without 0x40): it now steers to the destination and stops there (NPC::Stop: 212, 41
+  civil_man_walk_to_idle in context 1, added to `cityMeleeClipNames`), where before the run clip kept
+  carrying the NPC along its last heading. EvNPC 1 reaches only AIManager controllers (none for +428 6).
+* Deviation: CheckDestination (a Box2D ray) is not modelled; the adjusted destination is the destination.
+* `CityPlayback::clearFightOpponents` clears the opponents and drops the playback's AIManager (the
+  OG-423 review's recommendation).

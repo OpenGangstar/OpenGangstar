@@ -494,6 +494,9 @@ struct CityMeleeState {
     std::optional<std::string> target;
     std::optional<std::array<float, 3>> searchOrigin; // NPC +360 (Enable 0x33b490 stores it for +428 == 5)
     std::array<float, 3> destination{};               // Character destination (setDestination 0x2f2105)
+    int32_t destinationLimitSquared = 10000;          // Character +0x78 (setDestination's limit * limit)
+    // OG-439: NPC::wait 0x2fd735's +348 duration (seconds) and +352 elapsed time (ms); the NPC ctor sets 0 and -1.
+    int32_t waitDuration = 0, waitElapsed = -1;
     int32_t lastAnimation = -1; // the last selected clip (shown, held, while the NPC is down at -1)
     // Port bookkeeping: NPC::attackTarget(LevelObject*) 0x2fe339 was issued for the current attack trigger
     // (ActorAttack, opcode 46, or a GuardController's state 8: OG-423).
@@ -639,6 +642,9 @@ struct CityPlayback {
     std::shared_ptr<CityFightAi> fightAi;
     // OG-423: opcode 46 0x33ac02: setNextAnimation(-1) and NPC::attackTarget(NULL) on every faction 1 / 2 NPC.
     void factionsAttack(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-439: the fight NPCs go (each NPC::clean 0x2fd869 calls AIManager::removeAI 0x3407e5): the opponents and this
+    // playback's AIManager with their controllers, so no stale controller outlives its NPC.
+    void clearFightOpponents();
     // OG-423: the state of the controller AIManager::addAI(NPC*, 0) 0x340455 gave a fight NPC at its Enable
     // (a GuardController for NPC +428 == 5); nullopt without one (+428 6 or -1).
     std::optional<uint32_t> fightAiState(std::string_view name) const;
