@@ -655,6 +655,29 @@ struct CityVehicleDrive {
     float topSpeedKmh;
 };
 
+// OG-415: NPC::Load 0x2fe6c1's record words. fields[i] is unknown72[i]: 0 +428 category, 1 animation context,
+// 2 +416 cash, 3 +412 combat SFX type, 4 +424 faction, 5 Character +240 driver behaviour, 6 health, 7 +408 attack
+// delay maximum, 8 +404 minimum, 9 search radius squared, 10 +392 weapon type.
+struct CityNpcRecord {
+    uint32_t flags4 = 0;
+    std::array<int32_t, 11> fields{};
+};
+
+// OG-415: the Character animation ids (anim_ingame.bdae clip indices) the melee AI reaches, with their clip names.
+struct CityMeleeClipName {
+    int32_t id;
+    const char* name;
+};
+inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
+    // Character::getSpecificAnimation 0x2f1a31 context 1 (NPC::Load unknown72[1]): 165 -> 36, 188 -> 39, 202 -> 40.
+    {36, "civil_man_idle"}, {39, "civil_man_run"}, {40, "civil_man_walk"},
+    {83, "combat_hand_flinch_00"}, {84, "combat_hand_flinch_01"}, {85, "combat_hand_flinch_02"},
+    {86, "combat_hand_flinch_03_to_hurt"}, {89, "combat_hand_idle"}, {90, "combat_hand_kick_01"},
+    {91, "combat_hand_kick_02"}, {92, "combat_hand_leftpunch"}, {93, "combat_hand_righthook"},
+    {94, "combat_hand_rightpunch"}, {95, "combat_hand_rightuppercut"}, {143, "idle_to_combat_hand"},
+    {144, "idle_to_combat_hand_rightpunch"}, {162, "move_hurt_flinch"}, {164, "move_hurt_to_idle"},
+    {165, "move_idle"}, {175, "move_idle_to_dead"}, {188, "move_run"}, {202, "move_walk"}};
+
 struct CityActor {
     std::string name;
     CityScene model;
@@ -686,6 +709,11 @@ struct CityActor {
     std::optional<CityAnimationClip> scriptedAim;
     std::optional<std::array<CityAnimationClip, 2>> handPunches;
     std::optional<CityActorAnimation> defeatAnimation;
+    // OG-415: the NPC record NPC::Load 0x2fe6c1 reads (LevelObject +4 flags from objectFields[0]; unknown72[0..10]
+    // at record offset 72 + 4 i) and the anim_ingame clips the ported melee AI selects by Character animation id
+    // (CityMeleeClipNames), bound to this actor's model.
+    std::optional<CityNpcRecord> npcRecord;
+    std::map<int32_t, CityAnimationClip> combatClips;
 };
 
 struct CityDialogue {
@@ -1145,6 +1173,7 @@ struct CityPayphoneRoute {
     std::vector<uint8_t> disableCommandPayload;
     float handRangeCm = 0;
     int32_t handDamage = 0;
+    int32_t handConeDegrees = 0; // OG-415: the Fists metatype cone (Weapon +0x44)
     CityPostFightScene postFight;
 };
 

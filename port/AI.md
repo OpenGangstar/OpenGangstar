@@ -301,3 +301,15 @@ spawnNPCInVehicle(48, -1) end to end over the retail metatype catalogue (SpawnGa
 session's creators, OnSpawn before initInVehicle's seat calls, AddGameObjectOfType(s_type[48] = 5)
 after them, against the oracle's order) and stops at step 9's
 K13 `RetailWeaponHost::recordWeapon` (WeaponManager::init).
+
+## CityPlayback fight opponents (OG-415)
+
+The CityRender fight opponents and the payphone attacker run the NPC melee AI of this document's
+`RetailAiNpcCore` / `RetailNpcCombat` functions instead of the old `pursueMeleeTarget`
+approximation: NPC::Update 0x2ffe0d's combat subset (the get-up at 0x2ffeb8, the animation
+advance and switchAnim at 0x2fff0c, triggerCombatSFX and NPC::attackTarget() at 0x300206),
+`retailNpcAttackTarget` (NPC::attackTarget(obj) 0x2fe339) and `retailNpcAttackCurrentTarget`
+(0x2ff5d1). The adapter is `MeleeNpc` in city_view.cpp; it is not the world session's
+`RetailAiNpcBinding`, and the AIManager does not own these opponents. COMBAT.md (OG-415) lists the
+original logic and the deviations (unarmed opponents, opcode 46's clear semantics, the
+nearest-hostile target choice).

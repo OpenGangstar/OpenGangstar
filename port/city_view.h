@@ -2,6 +2,7 @@
 
 #include "city_assets.h"
 #include "city_particles.h"
+#include "retail_animation.h"
 #include "retail_camera.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
@@ -454,10 +455,41 @@ struct CityCameraPose {
 
 enum class CityShopService { health, vest };
 
+class RetailRandom48;
+
+// OG-415: one Character as the ported melee AI reaches it in CityPlayback (NPC::Update 0x2ffe0d's attack branch,
+// NPC::attackTarget() 0x2ff5d1, Character::attack / punch / kick / switchCombatAnimation and Character::punched,
+// retail_npc.cpp / retail_character.cpp). The fields are the original words; COMBAT.md OG-415 lists them.
+struct CityMeleeState {
+    RetailAnimationClock clock;        // Character +124.. (currentAnimation is clock.animation; -1 when none)
+    uint32_t movementFlags = 0;        // Character +236
+    uint32_t flags356 = 0;             // NPC +356 (0x40: attacking)
+    int32_t punchIndex = 0, punchLast = 0, kickIndex = 5; // Character +224 / +228 / +232
+    int32_t accuracy = 100;            // Character +252
+    int32_t attackTime = 0, attackDelay = 0;              // NPC +340 / +344 (ctor 0)
+    int32_t attackCount = 0, attackLimit = 0;             // NPC +396 / +400
+    float turnStep = 10;               // NPC +432 (ctor 10)
+    bool run436 = true;                // NPC +436 (ctor 1)
+    bool attackState452 = false;       // NPC +452
+    int32_t downMs = 0;                // NPC +448 (isDown time)
+    uint32_t flags4 = 0;               // LevelObject +4 (bit 2: NPC::applyDamage applies)
+    // Character +260: "Player", a locoOpponents name, or none.
+    std::optional<std::string> target;
+    std::optional<std::array<float, 3>> searchOrigin; // NPC +360 (Enable 0x33b490 stores it for +428 == 5)
+    std::array<float, 3> destination{};               // Character destination (setDestination 0x2f2105)
+    int32_t lastAnimation = -1; // the last selected clip (shown, held, while the NPC is down at -1)
+    // Port bookkeeping: NPC::attackTarget(LevelObject*) 0x2fe339 was issued for the current attack trigger
+    // (ActorAttack, opcode 46's scripted fights, or the once-hit trigger).
+    bool attackIssued = false;
+};
+
+// OG-415: the clip and time a melee clock shows (its held last clip while down); no clip before its first selection.
+std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor, const CityMeleeState& melee);
+
+
 struct CityFightOpponent {
     CityPlayerPose pose;
-    std::optional<double> punchMs;
-    size_t punchIndex = 0;
+    CityMeleeState melee; // OG-415: the melee AI's Character / NPC words
     int32_t health = 100;
     double defeatMs = 0;
     bool attacking = true;
@@ -509,8 +541,26 @@ struct CityPlayback {
     bool scriptedVehicleExit = false;
     std::optional<CityActorAttack> payphoneAttack;
     std::optional<CityPlayerPose> payphonePursuer;
-    std::optional<double> payphonePunchMs;
-    size_t payphonePunchIndex = 0;
+    CityMeleeState payphoneMelee; // OG-415: the payphone attacker's melee AI words
+    // OG-415: the player Character's animation words the melee AI reads and Character::punched writes (its punched
+    // reactions 83..86 / 162, -1 and 164; PlayerTest's other animations are not on this clock).
+    CityMeleeState playerCombat;
+    // OG-415: device->getTimer()->getRealTime() for the melee AI (the playback's accumulated frame time, ms),
+    // lrand48 (the application stream, bound by the renderer each frame), the sounds the AI played this frame
+    // (SoundManager playEx ids, drained by the renderer), NPC::triggerCombatSFX's s_combatSFXTimer and the
+    // Character::m_bloodSplash position last shown (not drawn: open item).
+    uint32_t meleeRealTimeMs = 0;
+    RetailRandom48* random48 = nullptr;
+    std::vector<int32_t> meleeSounds;
+    int32_t combatSfxTimer = 0;
+    std::optional<std::array<float, 3>> bloodSplash;
+    // The player's punched reaction in progress blocks the walk and a new punch while it is one Character::
+    // setAnimation 0x2f1d91 does not interrupt (86, 164: retailAnimationCanBeInterrupted).
+    bool playerReactionLocked() const;
+    // OG-415: Character::punched 0x2f6c45 on a fight opponent or the payphone attacker from the player's punch
+    // (animation 94 rightpunch or 92 leftpunch, the Fists damage).
+    void punchMeleeVictim(const CityOpening& opening, const CityTerrain& terrain, CityMeleeState& victim,
+                          int32_t animation);
     static constexpr int32_t playerMaxHealth = 300;
     static constexpr int32_t playerMaxArmor = 200;
     int32_t playerHealth = playerMaxHealth;
@@ -604,8 +654,9 @@ struct CityPlayback {
     std::optional<int32_t> npcFaction(const CityOpening& opening, std::string_view name) const;
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
                           double deltaMs, bool pressed, bool lockPressed);
+    // OG-415: one frame of the melee AI: the player's punched reaction, the payphone attacker and every fight
+    // opponent (NPC::Update's attack branch over the ported NPC::attackTarget()).
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
-    void pursuePayphoneTarget(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                double deltaMs, bool pressed, bool locked);
     // The vehicle explosion and the opening's ProtectCar registration (Mission::registerCondition

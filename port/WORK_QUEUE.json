@@ -10192,9 +10192,9 @@
     },
     {
       "id": "OG-415",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port NPC::Update melee AI and the retail punch collision query to replace pursueMeleeTarget (back-to-back punches, contact at half clip). Then rerun cp25:2/cp26:3/cp27:4 without the cp27 shop restock (noshop mutation) and drop the restock if the original fight is survivable; print pre-restock vitals in the step line.",
-      "notes": "From the OG-413 review: scripts 26+27 cost 420 vitals against 300 health."
+      "notes": "From the OG-413 review: scripts 26+27 cost 420 vitals against 300 health. Done: MeleeNpc drives the ported NPC melee AI (NPC::Update 0x2ffe0d get-up/switchAnim tail, NPC::attackTarget 0x2ff5d1, Character::punch 0x2f710d, Character::punched 0x2f6c45 shared via RetailCharacterPunchedVictim); pursueMeleeTarget/pursuePayphoneTarget removed; cp27/cp28 shop restock removed (fights cost 24-36). Fights still easier than the original: unarmed opponents (OG-422), once-hit trigger (OG-423), player half-clip punch. Reviewed, BATCH103."
     },
     {
       "id": "OG-416",
@@ -10225,6 +10225,24 @@
       "status": "TODO",
       "description": "Scripted walks end at the 100 cm arrival radius (setDestination(..., 100); NPC::Update 0x300558, PlayerTest::Update 0x305192 XY test), not the exact destination. Fix the shared walk model (bindMotions): duration and end position. Route waits currently run 233-1697 ms long per scene.",
       "notes": "From the OG-416 review."
+    },
+    {
+      "id": "OG-422",
+      "status": "TODO",
+      "description": "CityPlayback armed NPC opponents: NPC::attackTarget(obj) 0x2fe339 equips the record weapon (Loco Beretta: range 2000, damage 40); port Character::shoot and the player shooted path, then re-measure the scripts 25-28 and 36 fights and whether the cp27/cp28 restock is needed.",
+      "notes": "From the OG-415 review."
+    },
+    {
+      "id": "OG-423",
+      "status": "TODO",
+      "description": "Opcode 46 / ActorAttack sets every faction 1/2 NPC attacking in the original; replace the port's once-hit trigger (Juan_00 would join the script 27 fight). Also consider porting PlayerTest::attack so the player's flinch interrupts its punch.",
+      "notes": "From the OG-415 review."
+    },
+    {
+      "id": "OG-424",
+      "status": "TODO",
+      "description": "cp36 stops at \"unbound host: Vehicle::explode 0x003130a1 (aPickup_00)\" (pre-existing, confirmed on 7fdd9b4). Port Vehicle::explode for the script 36 pickup and add cp36 to the matrix.",
+      "notes": "From the OG-415 review."
     }
   ],
   "orchestrator_resources": [

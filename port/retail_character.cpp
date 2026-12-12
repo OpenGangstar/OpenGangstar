@@ -619,67 +619,92 @@ void RetailCharacter::shooted(std::int32_t amount, RetailLevelObject *source) {
     owners.host.activateLockBillboard();
 }
 
-void RetailCharacter::punched(std::int32_t animation, std::int32_t damage, RetailLevelObject *attacker) {
-    if (movement.movementFlags & 0x10000)
+void retailCharacterPunched(RetailCharacterPunchedVictim &v, std::int32_t animation, std::int32_t damage,
+                            RetailLevelObject *attacker) {
+    if (v.movementFlags() & 0x10000)
         return;
-    applyDamage(damage, attacker, true);
-    auto behavior = [&] {
-        if (!driverBehavior)
-            throw std::logic_error("Character driverBehavior (+240) read before any write.");
-        return *driverBehavior;
-    };
+    v.applyDamage(damage, attacker, true);
     std::int32_t voice = -1;
-    if (!isPlayer() && owners.random.lrand48() % 100 < 30) {
-        switch (owners.random.lrand48() % 3) {
-        case 0: voice = behavior() == 0 ? 245 : 242; break;
-        case 1: voice = behavior() == 0 ? 231 : 238; break;
-        case 2: voice = behavior() == 0 ? 240 : 237; break;
+    if (!v.isPlayer() && v.lrand48() % 100 < 30) {
+        switch (v.lrand48() % 3) {
+        case 0: voice = v.driverBehavior() == 0 ? 245 : 242; break;
+        case 1: voice = v.driverBehavior() == 0 ? 231 : 238; break;
+        case 2: voice = v.driverBehavior() == 0 ? 240 : 237; break;
         }
     }
-    auto play = [&](std::int32_t id) { owners.host.playSound(id); };
+    auto play = [&](std::int32_t id) { v.playSound(id); };
     switch (animation) {
     case 90:
     case 91:
-        setAnimation(162, 1.f, false, false, false);
-        if (isPlayer()) play(129);
+        v.setAnimation(162);
+        if (v.isPlayer()) play(129);
         break;
     case 92:
-        setAnimation(85, 1.f, false, false, false);
-        if (isPlayer()) play(129);
+        v.setAnimation(85);
+        if (v.isPlayer()) play(129);
         if (voice != -1) play(voice);
         break;
     case 93:
     case 94:
-        setAnimation(84, 1.f, false, false, false);
-        if (isPlayer()) play(151);
+        v.setAnimation(84);
+        if (v.isPlayer()) play(151);
         if (voice != -1) play(voice);
         break;
     case 95:
-        setAnimation(86, 1.f, false, false, false);
-        if (isPlayer()) play(129);
+        v.setAnimation(86);
+        if (v.isPlayer()) play(129);
         if (voice != -1) play(voice);
         break;
     case 144:
-        setAnimation(83, 1.f, false, false, false);
-        if (isPlayer()) play(151);
+        v.setAnimation(83);
+        if (v.isPlayer()) play(151);
         if (voice != -1) play(voice);
         break;
     }
-    switch (owners.random.lrand48() % 3) {
+    switch (v.lrand48() % 3) {
     case 0: play(152); break;
     case 1: play(128); break;
     case 2: play(139); break;
     }
-    if (tableCategory() == 5) {
-        owners.host.raiseNpcEvent(8, *this);
-        const auto category = npcCategory428();
+    if (v.tableCategory() == 5) {
+        v.raiseNpcEvent8();
+        const auto category = v.npcCategory428();
         if (category == 3)
-            owners.host.raisePlayerEvent(category);
+            v.raisePlayerEvent(category);
     }
-    if (lock().targets(*this)) {
-        lock();
-        owners.host.activateLockBillboard();
-    }
+    if (v.lockTargetsSelf())
+        v.activateLockBillboard();
+}
+
+void RetailCharacter::punched(std::int32_t animation, std::int32_t damage, RetailLevelObject *attacker) {
+    // Character::punched 0x2f6c45 over this Character (OG-415: the body is retailCharacterPunched).
+    struct Victim final : RetailCharacterPunchedVictim {
+        RetailCharacter &c;
+        explicit Victim(RetailCharacter &character) : c(character) {}
+        std::uint32_t movementFlags() override { return c.movement.movementFlags; }
+        void applyDamage(std::int32_t amount, RetailLevelObject *source, bool flag) override {
+            c.applyDamage(amount, source, flag);
+        }
+        bool isPlayer() override { return c.isPlayer(); }
+        std::int32_t lrand48() override { return c.owners.random.lrand48(); }
+        std::int32_t driverBehavior() override {
+            if (!c.driverBehavior)
+                throw std::logic_error("Character driverBehavior (+240) read before any write.");
+            return *c.driverBehavior;
+        }
+        void setAnimation(std::int32_t id) override { c.setAnimation(id, 1.f, false, false, false); }
+        void playSound(std::int32_t id) override { c.owners.host.playSound(id); }
+        std::int32_t tableCategory() override { return c.tableCategory(); }
+        void raiseNpcEvent8() override { c.owners.host.raiseNpcEvent(8, c); }
+        std::int32_t npcCategory428() override { return c.npcCategory428(); }
+        void raisePlayerEvent(std::int32_t category) override { c.owners.host.raisePlayerEvent(category); }
+        bool lockTargetsSelf() override { return c.lock().targets(c); }
+        void activateLockBillboard() override {
+            c.lock();
+            c.owners.host.activateLockBillboard();
+        }
+    } victim{*this};
+    retailCharacterPunched(victim, animation, damage, attacker);
 }
 
 void RetailCharacter::hitByCar(std::int32_t direction, float speed, RetailLevelObject *source) {

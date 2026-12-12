@@ -1795,6 +1795,14 @@ CityAnimationClip readClip(const CityAnimationLibrary& library, const CityScene*
     throw std::runtime_error("Missing or empty retail animation clip " + name);
 }
 
+// OG-415: the melee AI's clips (cityMeleeClipNames) bound to one actor's model, keyed by Character animation id.
+std::map<int32_t, CityAnimationClip> cityMeleeClips(const CityAnimationLibrary& library, const CityScene& model)
+{
+    std::map<int32_t, CityAnimationClip> clips;
+    for (const auto& [id, name] : cityMeleeClipNames) clips.emplace(id, readClip(library, &model, name));
+    return clips;
+}
+
 
 std::vector<CitySkin> readActorSkins(const CityScene& model)
 {
@@ -4024,6 +4032,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         std::optional<int32_t> npcHealth;
         std::optional<int32_t> npcFaction; // OG-181: NPC +424 (record offset 88)
         std::optional<int32_t> npcWeaponType;
+        std::optional<CityNpcRecord> npcRecord; // OG-415: type 5, NPC::Load's words
+        uint32_t flags4 = 0;                    // LevelObject +4 (objectFields[0])
         std::array<uint16_t, 2> transformationTriangle{}; // types 6 / 10 / 13: Transformation::Load
     };
     const auto findObject = [&](const std::string& name) -> PlacementObject {
@@ -4045,7 +4055,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 if (record.string() != name) continue;
                 PlacementObject object{};
                 object.type = type;
-                record.skip(16);
+                object.flags4 = record.integer(); // objectFields[0]: LevelObject::Load's +4 flags (OG-415)
+                record.skip(12);
                 object.model = record.string();
                 record.string();  // nodeName
                 record.skip(4);   // poolSize
@@ -4067,12 +4078,13 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 if (type == 5) {
                     // NPC::Load copies the seventh NPC field into current and maximum health.
                     // OG-181: the fifth (record offset 88, unknown72[4]) is the NPC +424 faction word.
-                    record.skip(4 * 4);
-                    object.npcFaction = record.signedInteger();
-                    record.skip(4);
-                    object.npcHealth = record.signedInteger();
-                    record.skip(3 * 4);
-                    object.npcWeaponType = record.signedInteger();
+                    // OG-415: all eleven words (NPC::Load 0x2fe6c1, unknown72[0..10]).
+                    CityNpcRecord npc{object.flags4};
+                    for (auto& field : npc.fields) field = record.signedInteger();
+                    object.npcFaction = npc.fields[4];
+                    object.npcHealth = npc.fields[6];
+                    object.npcWeaponType = npc.fields[10];
+                    object.npcRecord = npc;
                 }
                 if (type == 14) {
                     // Path::Load consumes a scalar count followed by signed XYZ triples.
@@ -5914,6 +5926,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 throw std::runtime_error("Missing retail Fists weapon range.");
             opening.payphone->handRangeCm = static_cast<float>(fists->second.range);
             opening.payphone->handDamage = fists->second.damage;
+            opening.payphone->handConeDegrees = fists->second.cone; // OG-415: Weapon +0x44, punch's isTargetInRange
             const auto resolvePlacements = [&](const auto& commands, auto& placements) {
                 for (const auto& [timeMs, cue] : commands) {
                     // OG-179: ScriptManager::moveObject 0x33f0f9 returns at once for an object that
@@ -6157,6 +6170,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 }
             }
             if (player != opening.actors.end()) {
+                player->combatClips = cityMeleeClips(library, player->model); // OG-415: punched reactions
                 player->handPunches = std::array{
                     readClip(library, &player->model, "combat_hand_rightpunch"),
                     readClip(library, &player->model, "combat_hand_leftpunch")};
@@ -6179,6 +6193,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 auto& actor = opening.actors.back();
                 actor.payphoneOnly = true;
                 if (cue.actor == "Loco_00") {
+                    // OG-415: the payphone attacker's record words and melee clips.
+                    actor.npcRecord = definition.npcRecord;
+                    if (!actor.npcRecord) throw std::runtime_error("Missing retail payphone attacker NPC record.");
+                    actor.combatClips = cityMeleeClips(library, actor.model);
                     actor.pursuitWalk = readClip(library, &actor.model, "move_walk");
                     actor.handPunches = std::array{
                         readClip(library, &actor.model, "combat_hand_rightpunch"),
@@ -6296,6 +6314,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     if (!actor->defeatAnimation) actor->defeatAnimation = CityActorAnimation{0,
                         readClip(library, &actor->model, "move_idle_to_dead"),
                         readClip(library, &actor->model, "move_dead_idle")};
+                    // OG-415: the melee AI's record words and clips.
+                    actor->npcRecord = fightDefinition.npcRecord;
+                    if (!actor->npcRecord) throw std::runtime_error("Missing retail fight actor NPC record.");
+                    if (actor->combatClips.empty()) actor->combatClips = cityMeleeClips(library, actor->model);
                 };
                 for (const auto& [opcode, payload] : next.postLcFightCommands) {
                     if (opcode != 29) continue;

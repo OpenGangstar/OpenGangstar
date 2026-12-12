@@ -561,6 +561,28 @@ void retailCharacterTurnTowardTarget(RetailCharacterCombatContext, float step); 
 bool retailCharacterIsTargetInRange(RetailCharacterCombatContext, float range, float degrees); // 0x2f3d41
 void retailCharacterRunToTarget(RetailCharacterCombatContext, std::int32_t distance); // 0x2f39e1
 
+// OG-415: Character::punched(int animation, int damage, LevelObject*) 0x2f6c45 over the victim as it reaches it, shared
+// by RetailCharacter::punched and the CityPlayback melee AI's victims (the player and the fight opponents).
+class RetailCharacterPunchedVictim {
+  public:
+    virtual ~RetailCharacterPunchedVictim() = default;
+    virtual std::uint32_t movementFlags() = 0;                     // +236 (0x10000: no reaction)
+    virtual void applyDamage(std::int32_t amount, RetailLevelObject *source, bool flag) = 0; // vt+0x84
+    virtual bool isPlayer() = 0;                                   // Character::isPlayer 0x2f1999
+    virtual std::int32_t lrand48() = 0;
+    virtual std::int32_t driverBehavior() = 0;                     // +240 (read only for a non-player voice draw)
+    virtual void setAnimation(std::int32_t id) = 0;                // vt+0xa0(id, 1.0f, false, false, false)
+    virtual void playSound(std::int32_t id) = 0;                   // SoundManager playEx
+    virtual std::int32_t tableCategory() = 0;                      // LevelObject::s_type[objectType]
+    virtual void raiseNpcEvent8() = 0;                             // EvNPC(8) (category 5)
+    virtual std::int32_t npcCategory428() = 0;                     // NPC +428 (category 5)
+    virtual void raisePlayerEvent(std::int32_t category) = 0;      // EvPlayer (NPC +428 == 3)
+    virtual bool lockTargetsSelf() = 0;                            // the player's Lock targets this Character
+    virtual void activateLockBillboard() = 0;
+};
+void retailCharacterPunched(RetailCharacterPunchedVictim &, std::int32_t animation, std::int32_t damage,
+                            RetailLevelObject *attacker); // 0x2f6c45
+
 // Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn on the
 // Player, tests/world_host_player_script_seat.inc, and on an NPC, tests/world_host_npc_combat_binding_seat.inc).
 // OG-326: the one definition of the seat rotation / position: the K07 Player body (RetailWorldPlayerScript::

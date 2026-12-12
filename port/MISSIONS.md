@@ -851,10 +851,11 @@ key message, drives it with W held, and fights the three Locos with Q (lock)
 and F (punch, pressed again as each punch clip ends) through `touch->message`.
 The earlier step's 250 to 1000 ms frames, `CityPlayback::drive` call, direct
 `health = 0` / `health = 1` writes and direct `punchLocoOpponent` calls are
-gone. Before the marker the player restocks at the unlocked weapon shop (E at
+gone. Before the marker the player restocked at the unlocked weapon shop (E at
 its entrance, Down / Enter / Enter for each of its two services, health and
-vest, that is not full, Escape), as a player facing three Locos unarmed would.
-The step teleports the player to the shop entrance, the marker, beside the
+vest, that is not full, Escape), as a player facing three Locos unarmed would;
+OG-415 removed that restock (see OG-415 below).
+The step teleports the player to the marker, beside the
 Hummer and next to each Loco, and the Hummer onto CheckpointDrive_C2M501, as
 the other checkpoint steps do; it sets no script state.
 
@@ -898,10 +899,11 @@ Recorded, not changed:
   (mission failed with the player at 0 health). The three Locos cost 288
   vitals: a cp27:4 Continue starts the fight with 300 (health, no armor) and
   the cp25:2 / cp26:3 chains with 168, which lost after one Loco. Hence the
-  shop restock (500). The NPC punch cadence is `pursueMeleeTarget`'s
+  shop restock (500). The NPC punch cadence was `pursueMeleeTarget`'s
   approximation (back to back, contact at half the clip), not NPC::Update's
-  melee AI, and the player cannot fire a bought weapon at CityRender
-  opponents; both are pre-existing.
+  melee AI; OG-415 replaced it with the ported melee AI and removed the
+  restock. The player cannot fire a bought weapon at CityRender opponents
+  (pre-existing).
 - The shop is the two-service panel (OG-404 deviation), not
   GSWeaponShopMenu.
 - 22 StopObject(aHummer_00) and WaitCheckpointCar's own stop (Checkpoint +96
@@ -930,9 +932,9 @@ nose is blocked) held, leaves it with E after the arrival scene and fights
 the three guards with Q (lock) and F (punch, pressed again as each punch clip
 ends) through `touch->message`. The earlier step's 250 to 4000 ms frames,
 direct `health = 0` / `health = 1` writes on the guards and direct
-`punchLocoOpponent` calls are gone. Before the marker the player restocks
-at the unlocked weapon shop, as at script 27 (OG-413). The step teleports the
-player to the shop entrance, the marker, the checkpoint, beside the car and
+`punchLocoOpponent` calls are gone. Before the marker the player restocked
+at the unlocked weapon shop, as at script 27 (OG-413), until OG-415 removed
+it. The step teleports the player to the marker, the checkpoint, beside the car and
 next to each guard, and the car onto CheckpointDrive_bball, as the other
 checkpoint steps do; it sets no script state.
 
@@ -999,8 +1001,8 @@ Recorded, not changed:
 - The guards cost the same 288 vitals as script 27's Locos (the
   `pursueMeleeTarget` cadence, OG-413 / OG-415). A cp28:5 Continue starts
   with 300 (health, no armor) and the chain through script 27 with 212, which
-  cannot survive the fight; hence the shop restock (500). The step prints the
-  vitals before the shop.
+  cannot survive the fight; hence the shop restock (500), which OG-415
+  removed. The step prints the vitals at the start.
 - The player's car exit after the arrival takes about 146 to 157 frames
   (door clip) before the player is on foot; the guards do not attack a player
   who has not hit them (`CityFightOpponent::attacking`), as at scripts 26 /
@@ -1110,3 +1112,24 @@ Recorded, not changed:
 - The checkpoint steps of scripts 29-36 still run their scenes on coarse
   frames; they play the longer scenes unchanged. Live-frame checks of each
   scene are per-mission work.
+
+## OG-415: the fights under the ported melee AI
+
+The CityRender fight opponents now run the original NPC melee AI (COMBAT.md OG-415) instead of
+`pursueMeleeTarget`: an NPC punches only from combat idle once its 500 to 1500 ms attack delay
+has passed, after turning to face the player, and the hit lands in the frame of the punch. The
+fights cost far fewer vitals than the old back-to-back cadence (288 for three opponents), so
+the cp27:4 and cp28:5 steps no longer restock at the weapon shop. Each step prints the vitals
+at its start. Measured with and without the restock (`build/reviews/OG-415/scripts/mutate.py`
+`noshop`, then with the restock removed):
+
+| Chain | Script 27 vitals at the start | Script 27 fight lost | Script 28 vitals at the start | Script 28 fight lost |
+| --- | ---: | ---: | ---: | ---: |
+| cp25:2 | 276 | 36 | 240 | 24 |
+| cp26:3 | 288 | 36 | 252 | 24 |
+| cp27:4 | 300 | 36 | 264 | 24 |
+| cp28:5 | - | - | 300 | 24 |
+
+With the restock (before OG-415 removed it) every fight started from 500 and lost the same 36
+and 24. The opponents stay unarmed: the original Locos and guards carry a Beretta (record
+weapon 1) that NPC::attackTarget equips, which the port does not model (COMBAT.md OG-415).

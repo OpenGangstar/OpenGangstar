@@ -216,3 +216,81 @@ Mutation checks failed the replay: changing attackTarget's `weaponType != 0` re-
 * `NPC::isHostileTo`, `notifyTargeted`, `PlayerTest::shoot` and the Player combat paths.
 * No production world constructs the combat bindings yet. The world must own one
   `RetailNpcCombatBinding` per NPC and one `RetailCombatWeaponBinding` per weapon object.
+
+## CityPlayback melee AI (OG-415)
+
+The opening, payphone and CityRender fight opponents (scripts 25-28 and onward) now punch through
+the original NPC melee code instead of the old `pursueMeleeTarget` / `pursuePayphoneTarget`
+approximation (walk to range, punch back to back, contact at half the clip). There is one
+implementation in city_view.cpp: `MeleeNpc` adapts a `CityMeleeState` to `RetailNpcCombat`,
+`RetailNpcCombatHost` and `RetailAiNpcCore`, and calls the ported functions below.
+
+Original logic (ARM, llvm-objdump `--mcpu=arm1136jf-s`):
+
+* NPC::Update 0x2ffe0d. At 0x2ffeb8 a downed NPC (animation -1 or 162) with health adds the frame
+  time to +448 and selects 164 (move_hurt_to_idle) once +448 passes 2999 ms. At 0x2fff0c it
+  advances the animation; at the clip's last frame switchAnim runs Character::switchAnimation and
+  then the NPC tail (83, 84 and 85 with flags356 & 0x40 go to combat idle, else with flags & 4 to
+  the specific 165; 96 goes to the specific 165). It returns while down (0x2fff40). At 0x300206,
+  when flags356 has 0x40 without 0x400, 0x800 or 0x2000 and the movement flags lack 0x30000, it
+  calls triggerCombatSFX (unless +452 is set or the NPC is down) and NPC::attackTarget().
+* NPC::attackTarget() 0x2ff5d1 is `retailNpcAttackCurrentTarget` (retail_npc.cpp). Out of range
+  the NPC runs (specific 188) toward the target. In range it turns `turnStep` degrees a frame
+  (10, then 5 after the first attack) until isFacingTarget (dot > 0.99), and from combat idle (89)
+  attacks once `now > attackTime + attackDelay`. The delay is `lrand48 % (max - min) + min` with
+  min = record[8] (500) and max = record[7] (1500); attackTime and the delay update even when the
+  punch misses.
+* NPC::attackTarget(obj) 0x2fe339 sets the target and flags356 0x40, and calls
+  equipWeapon(false, false), which creates the record's weapon (+392 = record[10], 0x2fe302).
+* Character::punch 0x2f710d takes the next clip of s_fistsCombatSequence {144, 94, 92, 93, 95,
+  90, 91} (the first Character::bindAnimation 0x2f23fd stores it) and hits in the same call:
+  isTargetInRange (call at 0x2f72f8; the weapon's range and cone), the victim test, then
+  Character::punched 0x2f73c2. There is no contact frame. At the punch clip's end
+  switchCombatAnimation selects 89.
+* Character::punched 0x2f6c45 is `retailCharacterPunched` (retail_character.cpp), now over a
+  `RetailCharacterPunchedVictim` so the CityPlayback player and NPCs share it with
+  RetailCharacter::punched: 93 and 94 give flinch 84, 92 gives 85, the kicks 90 / 91 give 162,
+  and 95 (the uppercut) gives the knockdown 86, which ends at -1 (down). A player at -1 with health selects 164 at once.
+* The specific animation for context 1 (record[1], every fight NPC) maps 165 to 36
+  civil_man_idle, 188 to 39 civil_man_run, 202 to 40 civil_man_walk and 212 to 41.
+* triggerCombatSFX (retail_ai.cpp) gates on a 5000 ms timer and plays the record's combat sound
+  through `CityPlayback::meleeSounds`.
+* Damage: NPC::applyDamage applies only with +4 bit 2 (or a TagForKill); Juan_00's +4 is 0x240,
+  so the player's punches do not hurt him. The player takes damagePlayer (armor first).
+
+Fight NPC records (shared_gameplay.gmap type 5, `build/reviews/OG-415/scripts/npc_records.py`):
+Loco_00..07 and LocoGuard_00..03 carry +4 0x244, delay 500..1500, health 100 and weapon 1
+(Beretta). Fists (metatype 50) have range 150, cone 25 and damage 12
+(`scripts/weapon_metatypes.py`).
+
+Deviations (documented, not original):
+
+* Weapons. The original Locos and guards equip their Beretta (range 2000, cone 35, damage 40) on
+  NPC::attackTarget(obj), so they shoot from up to 2000 cm and punch only inside 150 cm.
+  flags356 0x40000 (force unarmed) is written only by CopController and GuardController. The
+  CityPlayback adapter reports weapon type 0, so the opponents stay unarmed as before.
+* Opcode 46 (0x33ac02) and ActorAttack 0x33b186 call NPC::attackTarget for every faction 1 / 2
+  NPC; the port keeps `clearActorAttacks` (stop) and the once-hit `attacking` trigger. In
+  script 27 Juan_00 is enabled during the fight and would join in the original.
+* getAttackableTarget is the port's nearest-hostile choice (Side) with the health > 25 test.
+  npcGoToVehicle holds. EvNPC events have no consumer. The blood splash records its position but
+  is not drawn (Character +156 is taken as 0). The lock billboard is not drawn.
+* NPC::applyDamage 0x2fed91 subtracts the damage from +220 without a floor (a 100-health Loco ends at -8
+  after nine Fists hits). The port clamps the opponent's health at 0, as the old punch code did, because
+  the CityPlayback defeat and payphone checks test `health == 0` (OG-415 review).
+* Root motion uses the run / walk clips' Bip01 root speed along the NPC's front; punch root motion
+  is ignored.
+* The player's own punch (PlayerTest::attack) keeps the half-clip contact. The player's clock
+  tracks only the punched reactions, and input is held only during 86 and 164.
+* The real time is the playback's accumulated frame time; the SFX timer starts at 0, so there is
+  no combat sound in the first 5 s.
+* Unreached `RetailNpcCombat` / `RetailAiNpcCore` virtuals throw "unported in the CityPlayback
+  melee AI: <function>".
+
+Tests: `city_collision_test` `verifyMeleeAi` covers the run to range, facing, the punch hit in
+the frame it is thrown, the attack delay, the fists cycle, the knockdown and get-up, the player's
+punch with and without +4 bit 2, and an NPC get-up 2999 ms after going down. The mutations in
+`build/reviews/OG-415/scripts/mutate.py` that drop the attack delay, swap its bounds, skip the
+facing test or replace the uppercut knockdown fail it. Character::punch's range and cone query
+cannot fail behind NPC::attackTarget()'s own 3D range test and its 0.99 facing test, so those two
+mutations pass it and fail `retail_combat_test`'s original cases instead (notes.md).

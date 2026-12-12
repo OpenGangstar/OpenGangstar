@@ -10640,7 +10640,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
                 const bool reached = playback.timeAfterCheckpointMs.has_value();
                 if (!sceneEnded && !scriptedArrival && !cityBlockingTutorialShown(*cityRender) && !occupied &&
-                    playback.playerHealth > 0 && !playback.playerPunchMs &&
+                    playback.playerHealth > 0 && !playback.playerPunchMs && !playback.playerReactionLocked() &&
                     !(playback.vehicle && playback.vehicle->doorAction))
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
@@ -10677,13 +10677,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // first step (a scene's Disable of the player's car leaves the player on foot).
                 feedCityPlayerDoorAnimation(*cityRender, cinematic);
                 if (!sceneEnded) {
-                    playback.pursuePayphoneTarget(cityRender->opening, cityRender->terrain, delta);
+                    // OG-415: the melee AI draws from the application lrand48 stream and plays through SoundManager.
+                    playback.random48 = cityRender->random48;
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed);
                     else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
                                                        punchPressed, cityRender->payphoneTargetLocked);
                     playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
+                    if (cityRender->audio)
+                        for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
+                    playback.meleeSounds.clear();
                 }
                 if (cityRender->vanProtectionScript) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
@@ -10860,7 +10864,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     fight.clearActorAttacks = [&] {
                         for (auto& [name, opponent] : playback.locoOpponents) {
                             opponent.attacking = false;
-                            opponent.punchMs.reset();
+                            opponent.melee.flags356 &= ~0x40u; // OG-415: the melee AI stops (port clear semantics)
+                            opponent.melee.attackIssued = false;
+                            opponent.melee.target.reset();
                             opponent.rangedTarget.reset();
                             opponent.pose.walking = false;
                         }
@@ -10896,7 +10902,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (cityRender->missionTitleIndex == 12) {
                             for (auto& [name, opponent] : playback.locoOpponents) {
                                 opponent.scriptedMelee = false;
-                                opponent.punchMs.reset();
+                                opponent.melee.flags356 &= ~0x40u; // OG-415
+                                opponent.melee.attackIssued = false;
                                 opponent.pose.walking = false;
                             }
                         }
@@ -13184,7 +13191,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // WaitCheckpointCar, StopObject(aHummer_00), FadeOut 300), the C2M501 arrival scene
                         // (24-74, 70 Release(aHummer_00)), the fight (75-83: clear attacks, TagForKill x3, wait for
                         // the tagged kills, Release x3, Wait 3000) and the closing scene (84-106, MissionOver). The
-                        // step teleports the player to the weapon shop entrance, the marker, beside the Hummer and next
+                        // step teleports the player to the marker, beside the Hummer and next
                         // to each Loco, and the Hummer onto its drive checkpoint, as the other checkpoint steps do; it
                         // sets no script state.
                         auto& render = *cityRender;
@@ -13195,37 +13202,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        // The player restocks at the unlocked weapon shop before the mission, as a player facing
-                        // three Locos unarmed would: E at its entrance, then each of its two services (health,
-                        // vest) that is not full is selected (Down), confirmed and bought (Enter, Enter), and Escape
-                        // leaves. Each Loco costs about a third of the player's 300 + 200 vitals in this fight, and
-                        // a chain through scripts 25 and 26 reaches it with less (MISSIONS.md OG-413).
-                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
-                            throw std::runtime_error("Script 27 checkpoint has no unlocked weapon shop.");
-                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
-                        update(16);
-                        pressKey('E');
-                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
-                            throw std::runtime_error("Script 27 weapon shop did not open on its entrance press.");
-                        for (int service = 0; service < 2; ++service) {
-                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
-                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
-                            if (full) continue;
-                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
-                            const auto cashBeforeService = playback.playerCash;
-                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
-                            pressKey(VK_RETURN);
-                            pressKey(VK_RETURN);
-                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
-                                playback.playerCash != cashBeforeService - price ||
-                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
-                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
-                                throw std::runtime_error("Script 27 weapon shop did not sell its service " +
-                                                         std::to_string(service) + " for " + std::to_string(price) +
-                                                         " (cash " + std::to_string(cashBeforeService) + ").");
-                        }
-                        pressKey(VK_ESCAPE);
-                        if (render.weaponShopOpen) throw std::runtime_error("Script 27 weapon shop did not close.");
+                        // OG-415: no weapon shop restock. Under the ported NPC melee AI the fight costs a
+                        // fraction of what the old punch cadence did, and the cp25:2 / cp26:3 chains survive it
+                        // with the vitals they bring (MISSIONS.md OG-415).
+                        const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.marker.position);
                         update(16);
                         if (render.missionTitleIndex != 4 || !render.nextMissionFadeMs)
@@ -13417,7 +13397,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             (render.achievements && render.achievements->stat(49) != 5) || playback.missionFailure)
                             throw std::runtime_error("Script 27 did not award its retail payout once and hand off to script 28.");
                         std::cout << "Verified Script 27's intro, Hummer drive, C2M501 scene, fight, and closing in live frames ("
-                                  << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
+                                  << vitalsAtStart << " vitals at the start, " << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
                                   << " fade frames, " << arrivalFrames << " arrival frames, " << fightFrames
                                   << " fight frames with " << fightVitalsLost << " of " << fightStartVitals << " vitals lost, " << gateFrames
                                   << " gate frames, " << closingFrames << " closing frames).\n" << std::flush;
@@ -13431,7 +13411,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Wait 300, Enable LocoGuard_00..02, MissionObjective), the fight (44-51: Wait 1000,
                         // ShowTutorial, Wait 2000, clear attacks, TagForKill x3, the tagged-kill wait) and the
                         // closing scene (52-77: FadeOut 1000, HideTutorial, Release x3, MissionOver, FadeIn, unlock
-                        // 29). The step teleports the player to the weapon shop entrance, the marker, the
+                        // 29). The step teleports the player to the marker, the
                         // checkpoint, a parked car (or the kept Hummer) and beside each guard, and the car onto
                         // the checkpoint, as the other checkpoint steps do; it sets no script state.
                         auto& render = *cityRender;
@@ -13442,36 +13422,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        // The player restocks at the unlocked weapon shop before the mission, as for script 27
-                        // (MISSIONS.md OG-413 / OG-417): three guards cost more vitals than a chain through
-                        // scripts 25-27 leaves the player.
-                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
-                            throw std::runtime_error("Script 28 checkpoint has no unlocked weapon shop.");
-                        const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
-                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
-                        update(16);
-                        pressKey('E');
-                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
-                            throw std::runtime_error("Script 28 weapon shop did not open on its entrance press.");
-                        for (int service = 0; service < 2; ++service) {
-                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
-                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
-                            if (full) continue;
-                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
-                            const auto cashBeforeService = playback.playerCash;
-                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
-                            pressKey(VK_RETURN);
-                            pressKey(VK_RETURN);
-                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
-                                playback.playerCash != cashBeforeService - price ||
-                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
-                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
-                                throw std::runtime_error("Script 28 weapon shop did not sell its service " +
-                                                         std::to_string(service) + " for " + std::to_string(price) +
-                                                         " (cash " + std::to_string(cashBeforeService) + ").");
-                        }
-                        pressKey(VK_ESCAPE);
-                        if (render.weaponShopOpen) throw std::runtime_error("Script 28 weapon shop did not close.");
+                        // OG-415: no weapon shop restock. Under the ported NPC melee AI the fight costs a
+                        // fraction of what the old punch cadence did, and the cp25:2 / cp26:3 chains survive it
+                        // with the vitals they bring (MISSIONS.md OG-415).
+                        const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.marker.position);
                         update(16);
                         if (render.missionTitleIndex != 5 || !render.nextMissionFadeMs)
@@ -13813,7 +13767,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.missionFailure)
                             throw std::runtime_error("Script 28 did not clear the tutorial and award its retail payout once.");
                         std::cout << "Verified Script 28's intro, drive, arrival, guard fight, and closing in live frames ("
-                                  << vitalsBeforeShop << " vitals before the shop, " << titleFrames << " title frames, "
+                                  << vitalsAtStart << " vitals at the start, " << titleFrames << " title frames, "
                                   << introFrames << " intro frames, " << entryFrames << " entry frames, "
                                   << arrivalFrames << " arrival frames, " << tutorialFrames << " tutorial frames, "
                                   << tagFrames << " tag frames, exit at frame " << exitFrames << ", " << fightFrames
@@ -15115,12 +15069,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 36 did not activate its unarmed teams and kill targets.");
                         auto isolatedFight = playback;
                         auto& testJuan = isolatedFight.locoOpponents.at("Juan_00");
-                        isolatedFight.locoOpponents.at("Loco_01").pose.position = testJuan.pose.position;
+                        // OG-415: under the ported melee AI the check is that the enemies attack Juan, not that
+                        // they hurt him. Character::punch 0x2f710d hits a non-player target only when its LevelObject
+                        // +4 has bit 2 (or category 3); Juan_00's +4 is 0x240, so an unarmed Loco's punch never
+                        // reaches Character::punched on him. (The original Locos also equip their record Beretta,
+                        // which the CityPlayback melee AI does not model; COMBAT.md OG-415.) Loco_01 stands 100 cm
+                        // from Juan, inside Fists range: at Juan's exact position the direction is zero and
+                        // Character::isFacingTarget never passes. 80 frames cover the turn and a 500 to 1500 ms delay.
+                        auto& testLoco = isolatedFight.locoOpponents.at("Loco_01");
+                        testLoco.pose.position = testJuan.pose.position;
+                        testLoco.pose.position[0] += 100;
                         isolatedFight.player->position[0] += 20000;
-                        const auto juanHealth = testJuan.health;
-                        for (int step = 0; step < 40 && testJuan.health == juanHealth; ++step)
+                        const auto attacked = [&] {
+                            return testLoco.melee.target == std::optional<std::string>("Juan_00") &&
+                                   testLoco.melee.attackTime != 0;
+                        };
+                        for (int step = 0; step < 80 && !attacked(); ++step)
                             isolatedFight.updateLocoFight(render.opening, render.terrain, 50);
-                        if (testJuan.health == juanHealth)
+                        if (!attacked())
                             throw std::runtime_error("Script 36's enemies could not strike Juan.");
                         first.health = 0;
                         update(0);

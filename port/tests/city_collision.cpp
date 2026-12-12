@@ -3716,87 +3716,228 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(gestureStart != gestureMiddle, "Payphone gesture did not change the player skin pose.");
 }
 
-void verifyPayphonePursuit()
+// OG-415: the ported melee AI (NPC::attackTarget() 0x2ff5d1, Character::punch 0x2f710d, Character::punched 0x2f6c45,
+// NPC::Update 0x2ffe0d's get-up) over CityPlayback. Clips are synthetic: each id's interval is its own, a punch lasts
+// 600 ms, the run / walk roots move 400 cm/s.
+CityAnimationClip meleeTestClip(int32_t id, const char* name)
+{
+    uint32_t duration = 600;
+    switch (id) {
+    case 36: case 39: case 40: case 89: case 165: case 188: case 202: duration = 1000; break;
+    case 83: case 84: case 85: duration = 400; break;
+    case 86: case 175: duration = 800; break;
+    case 162: duration = 500; break;
+    case 164: duration = 700; break;
+    case 143: duration = 300; break;
+    default: break;
+    }
+    const int32_t start = id * 10000;
+    CityAnimationClip clip{name, duration, {}, CityAnimationSource{uint32_t(id), start, start + int32_t(duration)}};
+    if (id == 39 || id == 40 || id == 188 || id == 202) {
+        CityAnimationChannel root{};
+        root.transform = CityAnimationTransform::translation;
+        root.target = "Bip01-node";
+        root.clipStartMs = start;
+        root.keys = CityAnimationKeys{{start, {0, 0, 0, 0}}, {start + int32_t(duration), {0, 400, 0, 0}}};
+        clip.channels.push_back(root);
+    }
+    return clip;
+}
+
+std::map<int32_t, CityAnimationClip> meleeTestClips()
+{
+    std::map<int32_t, CityAnimationClip> clips;
+    for (const auto& [id, name] : cityMeleeClipNames) clips.emplace(id, meleeTestClip(id, name));
+    return clips;
+}
+
+// Loco_00's record words (shared_gameplay.gmap): +4 0x244, category 6, context 1, delay 500..1500.
+CityNpcRecord meleeTestRecord(uint32_t flags4 = 0x244)
+{
+    return {flags4, {6, 1, 69, 1, 2, 0, 100, 1500, 500, 4000000, 1}};
+}
+
+CityOpening meleeTestOpening(float attackerYaw)
 {
     CityOpening opening;
-    opening.walkSpeed = 400;
     auto& route = opening.payphone.emplace();
-    route.handRangeCm = 100;
+    route.handRangeCm = 150; // Fists (metatype 50): range 150, cone 25, damage 12
+    route.handConeDegrees = 25;
     route.handDamage = 12;
-    route.cinematicPlacements.push_back({0, "Loco_00", {0, 0, 0}, {}, true});
-    CityPlayback playback;
-    playback.player = CityPlayerPose{{0, -400, 0}, 0};
-    auto terrain = flatTerrain();
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(!playback.payphonePursuer, "Pursuit began before ActorAttack.");
-    playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
-    for (unsigned i = 0; i < 20; ++i) playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.payphonePursuer && playback.payphonePursuer->position[1] == -300 &&
-            !playback.payphonePursuer->walking,
-            "Pursuit did not stop at hand-combat range.");
+    route.cinematicPlacements.push_back({0, "Loco_00", {0, 0, 0}, {0, 0, attackerYaw}, true});
     auto& attacker = opening.actors.emplace_back();
     attacker.name = "Loco_00";
     attacker.payphoneOnly = true;
-    attacker.handPunches = std::array{CityAnimationClip{"right", 100, {}}, CityAnimationClip{"left", 200, {}}};
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.payphonePunchMs == 0 && playback.payphonePunchIndex == 0,
-            "NPC did not start the first punch in range.");
-    require(playback.playerHealth == 300, "Punch applied damage before contact.");
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.payphonePunchMs == 50 && playback.payphonePunchIndex == 0,
-            "NPC changed punch clips before the first one finished.");
-    require(playback.playerHealth == 288, "Punch missed its contact time.");
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.payphonePunchMs == 0 && playback.payphonePunchIndex == 1,
-            "NPC did not switch to the other punch after the first one finished.");
-    require(playback.playerHealth == 288, "Punch applied damage more than once.");
-    playback.player->position[1] -= 200;
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.playerHealth == 288, "Punch hit after the player moved out of reach.");
-    playback.player->position[1] += 200;
-    playback.playerHealth = 4;
-    playback.payphonePunchMs = 0;
-    playback.payphonePunchIndex = 0;
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.playerHealth == 0 && !playback.payphonePunchMs,
-            "Lethal damage did not clamp health or stop further punches.");
-    playback.playerHealth = 100;
-    playback.payphonePunchMs.reset();
-    playback.payphonePursuer.reset();
-    terrain.walls = {{{{-100, -40, 0}, {100, -40, 0}, {100, -40, 200}}},
-                     {{{-100, -40, 0}, {100, -40, 200}, {-100, -40, 200}}}};
-    for (unsigned i = 0; i < 20; ++i) playback.pursuePayphoneTarget(opening, terrain, 50);
-    require(playback.payphonePursuer->position[1] > -40, "Pursuit crossed a solid wall.");
-    require(!playback.payphonePunchMs, "NPC punched through a wall.");
-    CityPlayback fighter;
-    fighter.player = CityPlayerPose{{0, 0, 0}, 0};
-    fighter.payphonePursuer = CityPlayerPose{{0, 80, 0}, 0};
+    attacker.npcRecord = meleeTestRecord();
+    attacker.npcHealth = 100;
+    attacker.combatClips = meleeTestClips();
     auto& player = opening.actors.emplace_back();
     player.name = "Player";
-    player.handPunches = opening.actors.front().handPunches;
-    fighter.payphoneOpponentHealth = 20;
-    fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
-    require(fighter.payphoneOpponentHealth == 20, "Player punch landed before its impact time.");
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
-    require(fighter.payphoneOpponentHealth == 8, "Player punch did not apply exactly one hit.");
-    fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, false);
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, false);
-    require(fighter.payphoneOpponentHealth == 8, "Unlocked player punch damaged the opponent.");
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, false);
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, false);
-    fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
-    fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
-    require(fighter.payphoneOpponentHealth == 0 && fighter.payphoneDefeatMs == 0,
-            "Lethal punch did not start defeat at the impact time.");
-    fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
-    const auto defeatedPosition = fighter.payphonePursuer->position;
-    fighter.pursuePayphoneTarget(opening, terrain, 50);
-    require(fighter.payphoneDefeatMs == 50 && fighter.payphonePursuer->position == defeatedPosition &&
-            !fighter.payphonePunchMs, "Defeated NPC did not stay in place while its animation advanced.");
+    player.handPunches = std::array{CityAnimationClip{"right", 100, {}}, CityAnimationClip{"left", 200, {}}};
+    player.combatClips = meleeTestClips();
+    return opening;
+}
+
+void verifyMeleeAi()
+{
+    auto terrain = flatTerrain();
+    RetailRandom48 random;
+    {
+        // Pursuit and the punch contact (the payphone attacker, ActorAttack(Loco_00, Player)).
+        auto opening = meleeTestOpening(0); // facing (0, -1): the player
+        CityPlayback playback;
+        playback.random48 = &random;
+        playback.player = CityPlayerPose{{0, -400, 0}, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        require(!playback.payphonePursuer, "Pursuit began before ActorAttack.");
+        playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        const auto& melee = playback.payphoneMelee;
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.payphonePursuer && (melee.flags356 & 0x40u) && melee.target == std::optional<std::string>("Player"),
+                "ActorAttack did not issue NPC::attackTarget(Player).");
+        require(melee.clock.animation == 39 && melee.clock.rootMotion && melee.clock.loop,
+                "Out of range, the NPC did not run (context 1: civil_man_run, 39).");
+        int frames = 0;
+        for (; frames < 200 && melee.clock.animation != 89; ++frames) {
+            playback.updateLocoFight(opening, terrain, 16);
+            require(playback.playerHealth == 300, "The NPC hit the player while out of range.");
+        }
+        const auto distance = std::abs(playback.payphonePursuer->position[1] - playback.player->position[1]);
+        require(melee.clock.animation == 89 && distance <= 150 && distance > 150 - 6.5f,
+                "The NPC did not stop in Fists range at combat idle (89).");
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth == 288 && melee.clock.animation == 94 && melee.clock.cursor == 0,
+                "The first punch did not hit in the frame NPC::attackTarget() threw it (rightpunch 94).");
+        require(playback.playerCombat.clock.animation == 84 && melee.punchIndex == 2,
+                "The player did not take Character::punched's rightpunch reaction (84), or nextPunch did not run.");
+        require(melee.attackDelay >= 500 && melee.attackDelay < 1500 && melee.attackTime == int32_t(playback.meleeRealTimeMs),
+                "The attack delay is not lrand48 % (max - min) + min from the attack's time.");
+        // The cadence: a hit only from combat idle once the delay has passed; the fourth hit is the uppercut (95),
+        // a knockdown (86) the punches cannot hit, then 164 the NPC waits for.
+        std::vector<int32_t> hits{94};
+        bool sawKnockdown = false, sawGetUp = false;
+        for (int step = 0; step < 900; ++step) {
+            const auto before = melee;
+            const auto healthBefore = playback.playerHealth;
+            const auto reactionBefore = playback.playerCombat.clock.animation;
+            const auto reactionCursor = playback.playerCombat.clock.cursor;
+            playback.updateLocoFight(opening, terrain, 16);
+            if (melee.attackTime != before.attackTime)
+                require(melee.attackDelay >= 500 && melee.attackDelay < 1500, "An attack delay left [500, 1500).");
+            if (playback.playerHealth < healthBefore) {
+                require(healthBefore - playback.playerHealth == 12, "A punch did not deal the Fists damage.");
+                require(before.clock.animation == 89 &&
+                            playback.meleeRealTimeMs > uint32_t(before.attackTime + before.attackDelay),
+                        "A punch hit before the attack delay passed or outside combat idle.");
+                // The player's reaction updates first: a 164 that ends this frame leaves the player hittable.
+                require(reactionBefore != 86 && (reactionBefore != 164 || reactionCursor + 16 >= 700),
+                        "A punch hit the knocked-down player.");
+                hits.push_back(melee.clock.animation);
+            }
+            if (playback.playerCombat.clock.animation == 86) {
+                sawKnockdown = true;
+                require(playback.playerReactionLocked(), "The knockdown did not lock the player.");
+            }
+            if (playback.playerCombat.clock.animation == 164) sawGetUp = true;
+            if (sawGetUp && playback.playerCombat.clock.animation == -1 && hits.size() >= 5) break;
+        }
+        require(hits.size() >= 5 && hits[1] == 92 && hits[2] == 93 && hits[3] == 95 && hits[4] == 94,
+                "The punches did not cycle 94, 92, 93, 95 (s_fistsCombatSequence) on each hit.");
+        require(sawKnockdown && sawGetUp, "The uppercut did not knock the player down (86) and up (164).");
+        // Out of reach the NPC runs again instead of punching.
+        playback.player->position[1] -= 300;
+        const auto health = playback.playerHealth;
+        for (int step = 0; step < 3; ++step) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth == health && (melee.clock.animation == 39 || melee.clock.animation == 94 ||
+                                                    melee.clock.animation == 92 || melee.clock.animation == 93 ||
+                                                    melee.clock.animation == 95),
+                "The NPC punched a player out of reach.");
+    }
+    {
+        // Facing: an NPC in range facing away turns turnStep (10) degrees a frame before its first punch.
+        auto opening = meleeTestOpening(180); // facing (0, 1), away from the player
+        CityPlayback playback;
+        playback.random48 = &random;
+        playback.player = CityPlayerPose{{0, -100, 0}, 0};
+        playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        int frames = 0;
+        for (; frames < 40 && playback.playerHealth == 300; ++frames) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth == 288 && frames >= 15 && frames <= 22,
+                "The NPC did not turn to face the player (isFacingTarget, 10 degrees a frame) before punching.");
+    }
+    {
+        // OG-415 review: the run root motion stops short of a solid wall (crossesWall), as the old pursuit did.
+        auto opening = meleeTestOpening(0);
+        auto walled = flatTerrain();
+        walled.walls = {{{{-100, -40, 0}, {100, -40, 0}, {100, -40, 200}}},
+                        {{{-100, -40, 0}, {100, -40, 200}, {-100, -40, 200}}}};
+        CityPlayback playback;
+        playback.random48 = &random;
+        playback.player = CityPlayerPose{{0, -400, 0}, 0};
+        playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        for (int step = 0; step < 40; ++step) playback.updateLocoFight(opening, walled, 16);
+        require(playback.payphonePursuer && playback.payphonePursuer->position[1] > -40 &&
+                    playback.payphoneMelee.clock.animation == 39 && playback.playerHealth == 300,
+                "The NPC's run crossed a solid wall.");
+    }
+    {
+        // The player's punch: Character::punched on the NPC (rightpunch 94 -> flinch 84), damage only with +4 bit 2.
+        auto opening = meleeTestOpening(0);
+        for (const uint32_t flags4 : {0x244u, 0x240u}) {
+            opening.actors.front().npcRecord = meleeTestRecord(flags4);
+            CityPlayback fighter;
+            fighter.random48 = &random;
+            fighter.player = CityPlayerPose{{0, 0, 0}, 0};
+            fighter.payphonePursuer = CityPlayerPose{{0, 80, 0}, 0};
+            fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+            fighter.payphoneMelee.flags4 = flags4;
+            fighter.payphoneOpponentHealth = 20;
+            fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
+            require(fighter.payphoneOpponentHealth == 20, "Player punch landed before its impact time.");
+            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
+            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
+            require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20) && fighter.payphoneMelee.clock.animation == 84,
+                    "The player's punch did not apply Character::punched (NPC::applyDamage only with +4 bit 2).");
+            fighter.playerCombat.clock.animation = 86; // knocked down: no new punch
+            fighter.playerCombat.clock.loop = false;
+            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
+            fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
+            require(!fighter.playerPunchMs, "The knocked-down player started a punch.");
+        }
+    }
+    {
+        // NPC against NPC (opcode 46's scripted fights): the uppercut knocks the victim down (86, then -1) and
+        // NPC::Update selects 164 once +448 passes 2999 ms.
+        auto opening = meleeTestOpening(0);
+        auto& friendActor = opening.actors.emplace_back(opening.actors.front());
+        friendActor.name = "Juan_00";
+        CityPlayback playback;
+        playback.random48 = &random;
+        playback.player = CityPlayerPose{{20000, 0, 0}, 0};
+        playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+        playback.spawnFightOpponent(opening, terrain, {0, "Juan_00", {0, -120, 0}, {0, 0, 180}, true}, false);
+        auto& loco = playback.locoOpponents.at("Loco_00");
+        auto& juan = playback.locoOpponents.at("Juan_00");
+        loco.side = CityFightOpponent::Side::hostile;
+        juan.side = CityFightOpponent::Side::friendly;
+        loco.scriptedMelee = juan.scriptedMelee = true;
+        loco.health = juan.health = 1000;
+        int frames = 0;
+        for (; frames < 2000 && juan.melee.clock.animation != 86; ++frames) playback.updateLocoFight(opening, terrain, 16);
+        require(juan.melee.clock.animation == 86, "The scripted NPC fight did not reach an uppercut knockdown.");
+        for (frames = 0; frames < 200 && juan.melee.clock.animation == 86; ++frames)
+            playback.updateLocoFight(opening, terrain, 16);
+        require(juan.melee.clock.animation == -1 || juan.melee.clock.animation == 162, "The knockdown did not end down.");
+        int down = 0;
+        while (down < 400 && juan.melee.clock.animation != 164) {
+            playback.updateLocoFight(opening, terrain, 16);
+            ++down;
+        }
+        require(juan.melee.clock.animation == 164 && down == 188,
+                "The downed NPC did not get up (164) on the frame +448 passed 2999 ms.");
+    }
+    std::cout << "Melee AI pursues, faces, punches on its own frame after the attack delay, cycles the fists, knocks "
+                 "down and gets up.\n";
 }
 
 void verifyDoorSounds()
@@ -5231,7 +5372,7 @@ int wmain(int argc, wchar_t** argv)
         verifyScriptDialogueAndWeaponHud();
         verifyWaitStolen();
         verifyDoorSounds();
-        verifyPayphonePursuit();
+        verifyMeleeAi();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();
