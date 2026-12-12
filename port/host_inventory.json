@@ -7584,7 +7584,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     },
     {
@@ -9682,7 +9682,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -12309,7 +12309,7 @@
    "open": false,
    "backing": "app",
    "status": "routed",
-   "status_detail": "implemented (application implementation: ApplicationWorld::GSMenuRows vulkan.cpp:9032)",
+   "status_detail": "implemented (application implementation: ApplicationWorld::GSMenuRows vulkan.cpp:9034)",
    "phase": "frame",
    "reached_by_retail_load_rig": [],
    "load_evidence": null,
@@ -12339,7 +12339,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "vulkan.cpp:9032",
+     "at": "vulkan.cpp:9034",
      "cls": "GSMenuRows",
      "kind": "real"
     }
@@ -12425,7 +12425,7 @@
    "open": false,
    "backing": "app",
    "status": "routed",
-   "status_detail": "implemented (application implementation: ApplicationWorld::GSMenuRows vulkan.cpp:9039)",
+   "status_detail": "implemented (application implementation: ApplicationWorld::GSMenuRows vulkan.cpp:9041)",
    "phase": "frame",
    "reached_by_retail_load_rig": [],
    "load_evidence": null,
@@ -12438,7 +12438,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "vulkan.cpp:9042 require",
+      "vulkan.cpp:9044 require",
       "world_host_mission_flow.cpp:121 retailWorldPlayerSubCash",
       "world_host_mission_flow.cpp:124 playerWeaponWords",
       "world_host_mission_flow.h:19 ?",
@@ -12452,7 +12452,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "vulkan.cpp:9039",
+     "at": "vulkan.cpp:9041",
      "cls": "GSMenuRows",
      "kind": "real"
     }
@@ -12558,7 +12558,7 @@
       "retail_vehicle.h:766 Tuning::isDoorOpened",
       "retail_vehicle.h:879 Tuning::enable",
       "retail_vehicle.h:894 Tuning::?",
-      "vulkan.cpp:12596 std::runtime_error"
+      "vulkan.cpp:12604 std::runtime_error"
      ]
     }
    ],
@@ -12615,8 +12615,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:722 ?",
-      "retail_audio.h:282 Bank::?",
+      "retail_audio.cpp:723 ?",
+      "retail_audio.h:283 Bank::?",
       "world_host_sound.cpp:86 state",
       "world_host_sound.h:33 ?",
       "world_host_sound.h:75 RetailWorldSoundOwners::?",
@@ -12830,10 +12830,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::stop@50",
+   "id": "RetailSoundSlotHost::stop@51",
    "interface": "RetailSoundSlotHost",
    "method": "stop",
-   "header": "retail_audio.h:50",
+   "header": "retail_audio.h:51",
    "signature": "void stop(uint32_t sound, int fadeMs)",
    "role": "host",
    "open": true,
@@ -12850,7 +12850,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1048",
+     "at": "retail_audio.cpp:1055",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -12866,15 +12866,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "CSound vt+0x0c Stop",
-   "strict_at": "retail_audio.cpp:1048",
+   "strict_at": "retail_audio.cpp:1055",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::setVolume@51",
+   "id": "RetailSoundSlotHost::setVolume@52",
    "interface": "RetailSoundSlotHost",
    "method": "setVolume",
-   "header": "retail_audio.h:51",
+   "header": "retail_audio.h:52",
    "signature": "void setVolume(uint32_t sound, float volume)",
    "role": "host",
    "open": true,
@@ -12891,7 +12891,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1049",
+     "at": "retail_audio.cpp:1056",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -12909,15 +12909,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "CSound vt+0x20 SetVolume",
-   "strict_at": "retail_audio.cpp:1049",
+   "strict_at": "retail_audio.cpp:1056",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::update@52",
+   "id": "RetailSoundSlotHost::update@53",
    "interface": "RetailSoundSlotHost",
    "method": "update",
-   "header": "retail_audio.h:52",
+   "header": "retail_audio.h:53",
    "signature": "void update(uint32_t sound, int elapsedMs)",
    "role": "host",
    "open": true,
@@ -12934,7 +12934,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1050",
+     "at": "retail_audio.cpp:1057",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -12952,15 +12952,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "CSound vt+0x1c Update",
-   "strict_at": "retail_audio.cpp:1050",
+   "strict_at": "retail_audio.cpp:1057",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::destroy@53",
+   "id": "RetailSoundSlotHost::destroy@54",
    "interface": "RetailSoundSlotHost",
    "method": "destroy",
-   "header": "retail_audio.h:53",
+   "header": "retail_audio.h:54",
    "signature": "void destroy(uint32_t sound)",
    "role": "host",
    "open": true,
@@ -12977,7 +12977,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1051",
+     "at": "retail_audio.cpp:1058",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -12995,15 +12995,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "CSound vt+0x04 deleting destructor",
-   "strict_at": "retail_audio.cpp:1051",
+   "strict_at": "retail_audio.cpp:1058",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::resume@54",
+   "id": "RetailSoundSlotHost::resume@55",
    "interface": "RetailSoundSlotHost",
    "method": "resume",
-   "header": "retail_audio.h:54",
+   "header": "retail_audio.h:55",
    "signature": "void resume(uint32_t sound)",
    "role": "host",
    "open": true,
@@ -13020,7 +13020,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1052",
+     "at": "retail_audio.cpp:1059",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -13036,15 +13036,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "CSound vt+0x14 Resume",
-   "strict_at": "retail_audio.cpp:1052",
+   "strict_at": "retail_audio.cpp:1059",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::staticSound@55",
+   "id": "RetailSoundSlotHost::staticSound@56",
    "interface": "RetailSoundSlotHost",
    "method": "staticSound",
-   "header": "retail_audio.h:55",
+   "header": "retail_audio.h:56",
    "signature": "uint32_t staticSound(int id)",
    "role": "host",
    "open": true,
@@ -13065,7 +13065,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1053 staticSound"
+      "retail_audio.cpp:1060 staticSound"
      ]
     }
    ],
@@ -13075,7 +13075,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1053",
+     "at": "retail_audio.cpp:1060",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -13095,15 +13095,15 @@
     "0x353d0d"
    ],
    "strict_message": "CStaticSoundsPool::GetStaticSound 0x353d0d",
-   "strict_at": "retail_audio.cpp:1053",
+   "strict_at": "retail_audio.cpp:1060",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::streamingSound@56",
+   "id": "RetailSoundSlotHost::streamingSound@57",
    "interface": "RetailSoundSlotHost",
    "method": "streamingSound",
-   "header": "retail_audio.h:56",
+   "header": "retail_audio.h:57",
    "signature": "uint32_t streamingSound(int id)",
    "role": "host",
    "open": true,
@@ -13120,7 +13120,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1054",
+     "at": "retail_audio.cpp:1061",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -13140,15 +13140,15 @@
     "0x352f4d"
    ],
    "strict_message": "SoundManager::_getSoundData 0x352f4d + CStreamingPool::GetStreamingSound",
-   "strict_at": "retail_audio.cpp:1054",
+   "strict_at": "retail_audio.cpp:1061",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::releaseStatic@57",
+   "id": "RetailSoundSlotHost::releaseStatic@58",
    "interface": "RetailSoundSlotHost",
    "method": "releaseStatic",
-   "header": "retail_audio.h:57",
+   "header": "retail_audio.h:58",
    "signature": "void releaseStatic(uint32_t sound)",
    "role": "host",
    "open": true,
@@ -13169,7 +13169,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1058 releaseStatic"
+      "retail_audio.cpp:1065 releaseStatic"
      ]
     }
    ],
@@ -13179,7 +13179,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1058",
+     "at": "retail_audio.cpp:1065",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -13199,15 +13199,15 @@
     "0x353be5"
    ],
    "strict_message": "CStaticSoundsPool::ReleaseStaticSound 0x353be5",
-   "strict_at": "retail_audio.cpp:1058",
+   "strict_at": "retail_audio.cpp:1065",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::releaseStreaming@58",
+   "id": "RetailSoundSlotHost::releaseStreaming@59",
    "interface": "RetailSoundSlotHost",
    "method": "releaseStreaming",
-   "header": "retail_audio.h:58",
+   "header": "retail_audio.h:59",
    "signature": "void releaseStreaming(uint32_t sound)",
    "role": "host",
    "open": true,
@@ -13224,7 +13224,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1059",
+     "at": "retail_audio.cpp:1066",
      "cls": "SlotHost",
      "kind": "throw"
     }
@@ -13244,15 +13244,15 @@
     "0x350ab5"
    ],
    "strict_message": "CSoundDataPool::ReleaseSoundData 0x350ab5 + CStreamingPool::ReleaseStreamingSound",
-   "strict_at": "retail_audio.cpp:1059",
+   "strict_at": "retail_audio.cpp:1066",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailSoundSlotHost::playerVolume@59",
+   "id": "RetailSoundSlotHost::playerVolume@60",
    "interface": "RetailSoundSlotHost",
    "method": "playerVolume",
-   "header": "retail_audio.h:59",
+   "header": "retail_audio.h:60",
    "signature": "void playerVolume(int id, float volume)",
    "role": "host",
    "open": false,
@@ -13269,7 +13269,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1063",
+     "at": "retail_audio.cpp:1070",
      "cls": "SlotHost",
      "kind": "real"
     }
@@ -13291,10 +13291,10 @@
    "session_reachable": false
   },
   {
-   "id": "CarSoundCallbacks::isSoundPlaying@167",
+   "id": "CarSoundCallbacks::isSoundPlaying@168",
    "interface": "CarSoundCallbacks",
    "method": "isSoundPlaying",
-   "header": "retail_audio.h:167",
+   "header": "retail_audio.h:168",
    "signature": "bool isSoundPlaying(int id, int channel)",
    "role": "host",
    "open": false,
@@ -13313,7 +13313,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:989",
+     "at": "retail_audio.cpp:996",
      "cls": "Callbacks",
      "kind": "real"
     }
@@ -13345,10 +13345,10 @@
    "session_reachable": true
   },
   {
-   "id": "CarSoundCallbacks::play@168",
+   "id": "CarSoundCallbacks::play@169",
    "interface": "CarSoundCallbacks",
    "method": "play",
-   "header": "retail_audio.h:168",
+   "header": "retail_audio.h:169",
    "signature": "int play(int id, bool loop, float volume, float pitch)",
    "role": "host",
    "open": false,
@@ -13367,7 +13367,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:995",
+     "at": "retail_audio.cpp:1002",
      "cls": "Callbacks",
      "kind": "real"
     }
@@ -13399,10 +13399,10 @@
    "session_reachable": true
   },
   {
-   "id": "CarSoundCallbacks::stop@169",
+   "id": "CarSoundCallbacks::stop@170",
    "interface": "CarSoundCallbacks",
    "method": "stop",
-   "header": "retail_audio.h:169",
+   "header": "retail_audio.h:170",
    "signature": "void stop(int id, int channel)",
    "role": "host",
    "open": false,
@@ -13421,7 +13421,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1003",
+     "at": "retail_audio.cpp:1010",
      "cls": "Callbacks",
      "kind": "real"
     }
@@ -13455,10 +13455,10 @@
    "session_reachable": true
   },
   {
-   "id": "CarSoundCallbacks::setPitch@170",
+   "id": "CarSoundCallbacks::setPitch@171",
    "interface": "CarSoundCallbacks",
    "method": "setPitch",
-   "header": "retail_audio.h:170",
+   "header": "retail_audio.h:171",
    "signature": "void setPitch(int id, int channel, float pitch)",
    "role": "host",
    "open": false,
@@ -13477,7 +13477,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1009",
+     "at": "retail_audio.cpp:1016",
      "cls": "Callbacks",
      "kind": "real"
     }
@@ -13511,10 +13511,10 @@
    "session_reachable": true
   },
   {
-   "id": "CarSoundCallbacks::setVolume@171",
+   "id": "CarSoundCallbacks::setVolume@172",
    "interface": "CarSoundCallbacks",
    "method": "setVolume",
-   "header": "retail_audio.h:171",
+   "header": "retail_audio.h:172",
    "signature": "void setVolume(int id, int channel, float volume)",
    "role": "host",
    "open": false,
@@ -13533,7 +13533,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:1022",
+     "at": "retail_audio.cpp:1029",
      "cls": "Callbacks",
      "kind": "real"
     }
@@ -13567,10 +13567,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailMediaBackend::playBig@313",
+   "id": "RetailMediaBackend::playBig@314",
    "interface": "RetailMediaBackend",
    "method": "playBig",
-   "header": "retail_audio.h:313",
+   "header": "retail_audio.h:314",
    "signature": "void playBig(unsigned id, float volume, bool loop)",
    "role": "seam",
    "open": false,
@@ -13589,7 +13589,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:897",
+     "at": "retail_audio.cpp:899",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13631,10 +13631,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::setVolumeBig@314",
+   "id": "RetailMediaBackend::setVolumeBig@315",
    "interface": "RetailMediaBackend",
    "method": "setVolumeBig",
-   "header": "retail_audio.h:314",
+   "header": "retail_audio.h:315",
    "signature": "void setVolumeBig(unsigned id, float volume)",
    "role": "seam",
    "open": false,
@@ -13653,7 +13653,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:918",
+     "at": "retail_audio.cpp:920",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13693,10 +13693,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::stopBig@315",
+   "id": "RetailMediaBackend::stopBig@316",
    "interface": "RetailMediaBackend",
    "method": "stopBig",
-   "header": "retail_audio.h:315",
+   "header": "retail_audio.h:316",
    "signature": "void stopBig(unsigned id)",
    "role": "seam",
    "open": false,
@@ -13715,7 +13715,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:923",
+     "at": "retail_audio.cpp:925",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13757,10 +13757,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::stopAll@316",
+   "id": "RetailMediaBackend::stopAll@317",
    "interface": "RetailMediaBackend",
    "method": "stopAll",
-   "header": "retail_audio.h:316",
+   "header": "retail_audio.h:317",
    "signature": "void stopAll()",
    "role": "seam",
    "open": false,
@@ -13779,7 +13779,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:928",
+     "at": "retail_audio.cpp:930",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13819,10 +13819,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::setPitch@317",
+   "id": "RetailMediaBackend::setPitch@318",
    "interface": "RetailMediaBackend",
    "method": "setPitch",
-   "header": "retail_audio.h:317",
+   "header": "retail_audio.h:318",
    "signature": "void setPitch(unsigned id, float pitch)",
    "role": "seam",
    "open": false,
@@ -13841,7 +13841,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:939",
+     "at": "retail_audio.cpp:941",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13883,10 +13883,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::mediaPlaying@323",
+   "id": "RetailMediaBackend::mediaPlaying@324",
    "interface": "RetailMediaBackend",
    "method": "mediaPlaying",
-   "header": "retail_audio.h:323",
+   "header": "retail_audio.h:324",
    "signature": "bool mediaPlaying(int id) const",
    "role": "seam",
    "open": false,
@@ -13905,7 +13905,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:933",
+     "at": "retail_audio.cpp:935",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13939,10 +13939,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::playing@324",
+   "id": "RetailMediaBackend::playing@325",
    "interface": "RetailMediaBackend",
    "method": "playing",
-   "header": "retail_audio.h:324",
+   "header": "retail_audio.h:325",
    "signature": "bool playing(unsigned id) const",
    "role": "seam",
    "open": false,
@@ -13961,7 +13961,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:944",
+     "at": "retail_audio.cpp:946",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -13995,10 +13995,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::volume@325",
+   "id": "RetailMediaBackend::volume@326",
    "interface": "RetailMediaBackend",
    "method": "volume",
-   "header": "retail_audio.h:325",
+   "header": "retail_audio.h:326",
    "signature": "float volume(unsigned id) const",
    "role": "seam",
    "open": false,
@@ -14017,7 +14017,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:945",
+     "at": "retail_audio.cpp:947",
      "cls": "WaveOutMediaBackend",
      "kind": "real"
     }
@@ -14051,10 +14051,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMediaBackend::pump@326",
+   "id": "RetailMediaBackend::pump@327",
    "interface": "RetailMediaBackend",
    "method": "pump",
-   "header": "retail_audio.h:326",
+   "header": "retail_audio.h:327",
    "signature": "void pump()",
    "role": "seam",
    "open": false,
@@ -14073,7 +14073,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_audio.cpp:950",
+     "at": "retail_audio.cpp:952",
      "cls": "WaveOutMediaBackend",
      "kind": "mixed"
     }
@@ -14105,7 +14105,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": null,
-   "strict_at": "retail_audio.cpp:950",
+   "strict_at": "retail_audio.cpp:952",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -15843,8 +15843,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1222 RetailAudio::stopAll",
-      "retail_audio.h:369 RetailAudio::setListenerPos",
+      "retail_audio.cpp:1229 RetailAudio::stopAll",
+      "retail_audio.h:374 RetailAudio::setListenerPos",
       "retail_player_camera.h:38 ~RetailPlayerCameraWorld",
       "world_host_camera.h:42 ?",
       "world_host_camera.h:117 RetailWorldCamera::lrand48",
@@ -21651,7 +21651,7 @@
      "native_citations": [
       "retail_character.cpp:516 retailCharacterSeatRotation",
       "retail_character.h:564 RetailCharacterCombatContext::?",
-      "vulkan.cpp:9072 part",
+      "vulkan.cpp:9074 part",
       "world_host_controls_ui.cpp:67 target",
       "world_host_controls_ui.cpp:77 ?",
       "world_host_gs3d.cpp:11 ?",
@@ -23705,7 +23705,7 @@
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:716 setRetailActorMaterialFlag",
-      "vulkan.cpp:12051 batchSurface",
+      "vulkan.cpp:12059 batchSurface",
       "world_host_explosion.cpp:228 setRetailActorMaterialFlag",
       "world_host_explosion.h:34 ?"
      ]
@@ -25750,7 +25750,7 @@
       "retail_ai.h:240 RetailAiContext::?",
       "retail_ai.h:343 RetailCopVehicleController::RetailAiManager",
       "retail_ai.h:556 RetailAiBoundNpcHost::?",
-      "vulkan.cpp:8726 ?",
+      "vulkan.cpp:8728 ?",
       "world_host_ai.h:6 ?",
       "world_host_ai.h:305 RetailWorldAi::manager",
       "world_host_npc.h:212 RetailWorldNpcParts::?"
@@ -25828,7 +25828,7 @@
       "retail_ai.h:240 RetailAiContext::?",
       "retail_ai.h:343 RetailCopVehicleController::RetailAiManager",
       "retail_ai.h:556 RetailAiBoundNpcHost::?",
-      "vulkan.cpp:8726 ?",
+      "vulkan.cpp:8728 ?",
       "world_host_ai.h:6 ?",
       "world_host_ai.h:305 RetailWorldAi::manager",
       "world_host_npc.h:212 RetailWorldNpcParts::?"
@@ -26236,7 +26236,7 @@
      "native_citations": [
       "retail_character.cpp:516 retailCharacterSeatRotation",
       "retail_character.h:564 RetailCharacterCombatContext::?",
-      "vulkan.cpp:9072 part",
+      "vulkan.cpp:9074 part",
       "world_host_controls_ui.cpp:67 target",
       "world_host_controls_ui.cpp:77 ?",
       "world_host_gs3d.cpp:11 ?",
@@ -34448,8 +34448,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     },
     {
@@ -34464,7 +34464,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:61 scriptManager"
@@ -34528,7 +34528,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:66 scriptManager"
@@ -34550,8 +34550,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     }
    ],
@@ -35238,8 +35238,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     },
     {
@@ -35254,7 +35254,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:61 scriptManager"
@@ -35316,7 +35316,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:66 scriptManager"
@@ -35338,8 +35338,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     }
    ],
@@ -36169,7 +36169,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "vulkan.cpp:9042 require",
+      "vulkan.cpp:9044 require",
       "world_host_mission_flow.cpp:121 retailWorldPlayerSubCash",
       "world_host_mission_flow.cpp:124 playerWeaponWords",
       "world_host_mission_flow.h:19 ?",
@@ -36576,8 +36576,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     },
     {
@@ -36592,7 +36592,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:61 scriptManager"
@@ -36651,7 +36651,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:66 scriptManager"
@@ -36673,8 +36673,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     }
    ],
@@ -37187,7 +37187,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -37530,7 +37530,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14519 std::runtime_error",
+      "vulkan.cpp:14537 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -37786,8 +37786,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     }
    ],
@@ -37969,7 +37969,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "vulkan.cpp:9620 reset",
+      "vulkan.cpp:9628 reset",
       "world_host_mission_flow.h:42 ?",
       "world_host_mission_flow.h:401 RetailWorldMissionManagerHost::respawnFromBustedOrDie",
       "world_host_script_manager.h:21 ?",
@@ -38098,10 +38098,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:171 ?",
-      "retail_audio.cpp:1130 stopRadioTrack",
-      "retail_audio.h:77 RetailSoundSlots::muteForCutscene",
-      "retail_audio.h:345 RetailAudio::beginCutscene",
+      "retail_audio.cpp:172 ?",
+      "retail_audio.cpp:1137 stopRadioTrack",
+      "retail_audio.h:78 RetailSoundSlots::muteForCutscene",
+      "retail_audio.h:350 RetailAudio::beginCutscene",
       "world_host_sound.cpp:62 playPriority",
       "world_session.cpp:1074 beginCutsceneSound"
      ]
@@ -38155,10 +38155,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:183 ?",
-      "retail_audio.cpp:1144 restoreAfterCutscene",
-      "retail_audio.h:79 RetailSoundSlots::playing",
-      "retail_audio.h:346 RetailAudio::endCutscene",
+      "retail_audio.cpp:184 ?",
+      "retail_audio.cpp:1151 restoreAfterCutscene",
+      "retail_audio.h:80 RetailSoundSlots::playing",
+      "retail_audio.h:351 RetailAudio::endCutscene",
       "world_session.cpp:1075 endCutsceneSound"
      ]
     }
@@ -38213,8 +38213,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -38270,8 +38270,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1153 beginCutscene",
-      "retail_audio.h:343 RetailAudio::playPriority",
+      "retail_audio.cpp:1160 beginCutscene",
+      "retail_audio.h:348 RetailAudio::playPriority",
       "retail_mission.cpp:757 audio",
       "world_host_mission.h:26 ?",
       "world_host_script_ui.cpp:163 sound",
@@ -38531,7 +38531,7 @@
       "retail_player_object.cpp:342 RetailPlayerObject::respawn",
       "retail_player_object.h:274 RetailPlayerObject::?",
       "vulkan.cpp:8629 ?",
-      "vulkan.cpp:9082 require",
+      "vulkan.cpp:9084 require",
       "world_host_player.h:350 RetailWorldPlayerRespawn::respawn",
       "world_host_script_game.h:37 ?",
       "world_host_script_game.h:115 RetailWorldSessionScriptGameOwners::~RetailPlayerRespawn",
@@ -39506,7 +39506,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:61 scriptManager"
@@ -39564,7 +39564,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:66 scriptManager"
@@ -40475,8 +40475,8 @@
      "source": "trailing",
      "native_citations": [
       "retail_application.h:127 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_audio.cpp:1269 stopAll",
-      "retail_audio.h:383 RetailAudio::pauseAllSounds",
+      "retail_audio.cpp:1276 stopAll",
+      "retail_audio.h:388 RetailAudio::pauseAllSounds",
       "world_host_controls_ui.h:42 ?"
      ]
     }
@@ -40529,10 +40529,10 @@
      "source": "trailing",
      "native_citations": [
       "retail_application.h:128 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_audio.cpp:156 ?",
-      "retail_audio.cpp:1277 resumeAll",
-      "retail_audio.h:76 RetailSoundSlots::resumeAll",
-      "retail_audio.h:383 RetailAudio::pauseAllSounds"
+      "retail_audio.cpp:157 ?",
+      "retail_audio.cpp:1284 resumeAll",
+      "retail_audio.h:77 RetailSoundSlots::resumeAll",
+      "retail_audio.h:388 RetailAudio::pauseAllSounds"
      ]
     }
    ],
@@ -40873,7 +40873,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "vulkan.cpp:9042 require",
+      "vulkan.cpp:9044 require",
       "world_host_mission_flow.cpp:121 retailWorldPlayerSubCash",
       "world_host_mission_flow.cpp:124 playerWeaponWords",
       "world_host_mission_flow.h:19 ?",
@@ -40993,7 +40993,7 @@
       "retail_vehicle.h:766 Tuning::isDoorOpened",
       "retail_vehicle.h:879 Tuning::enable",
       "retail_vehicle.h:894 Tuning::?",
-      "vulkan.cpp:12596 std::runtime_error"
+      "vulkan.cpp:12604 std::runtime_error"
      ]
     }
    ],
@@ -41044,8 +41044,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:722 ?",
-      "retail_audio.h:282 Bank::?",
+      "retail_audio.cpp:723 ?",
+      "retail_audio.h:283 Bank::?",
       "world_host_sound.cpp:86 state",
       "world_host_sound.h:33 ?",
       "world_host_sound.h:75 RetailWorldSoundOwners::?",
@@ -41871,8 +41871,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1341 changeRadioStation",
-      "retail_audio.h:394 RetailAudio::lastRadioStation",
+      "retail_audio.cpp:1348 changeRadioStation",
+      "retail_audio.h:399 RetailAudio::lastRadioStation",
       "world_host_hud.h:108 RetailWorldHudControlBinding::?"
      ]
     }
@@ -41933,8 +41933,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1349 changeRadioStation",
-      "retail_audio.h:395 RetailAudio::nextRadioStation",
+      "retail_audio.cpp:1356 changeRadioStation",
+      "retail_audio.h:400 RetailAudio::nextRadioStation",
       "world_host_controls_drive.h:24 ?",
       "world_host_controls_drive.h:80 RetailWorldControlsDrive::nextRadioStation",
       "world_host_hud.h:109 RetailWorldHudControlBinding::?"
@@ -43963,7 +43963,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -44916,7 +44916,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -45200,7 +45200,7 @@
       "retail_level_object_kinds.h:270 RetailCheckpointObject::enable",
       "retail_mission_lifecycle.h:5 ?",
       "retail_mission_lifecycle.h:213 RetailCheckpoint::enable",
-      "vulkan.cpp:11035 std::logic_error",
+      "vulkan.cpp:11043 std::logic_error",
       "world_host_script_objects.cpp:376 enable",
       "world_host_script_objects.h:23 ?",
       "world_host_side_mission.h:45 ?",
@@ -45720,7 +45720,7 @@
       "retail_menu.h:514 RetailShopHost::retailShopTrigger",
       "retail_mission.h:126 RetailTravelHooks::void",
       "vulkan.cpp:1165 ?",
-      "vulkan.cpp:10645 startMenuPointer"
+      "vulkan.cpp:10653 startMenuPointer"
      ]
     }
    ],
@@ -46660,7 +46660,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_achievements.h:73 RetailAchievementState::recordShopWeapon",
-      "vulkan.cpp:10648 startMenuPointer",
+      "vulkan.cpp:10656 startMenuPointer",
       "world_host_achievements.h:14 ?",
       "world_host_achievements.h:71 RetailWorldAchievements::recordShopCarRental",
       "world_host_kinds.h:49 ?"
@@ -46791,7 +46791,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -48211,7 +48211,7 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:188 timeStamp",
-      "vulkan.cpp:8812 bindManagerOwners"
+      "vulkan.cpp:8814 bindManagerOwners"
      ]
     }
    ],
@@ -48726,8 +48726,8 @@
       "menu_runtime_fx.cpp:2303 x1a8",
       "menu_runtime_fx.h:16 ?",
       "menu_runtime_fx.h:126 Kind::isVisible",
-      "vulkan.cpp:8978 widgetCount",
-      "vulkan.cpp:8983 ?"
+      "vulkan.cpp:8980 widgetCount",
+      "vulkan.cpp:8985 ?"
      ]
     }
    ],
@@ -53467,8 +53467,8 @@
       "retail_hud.h:536 RetailSteeringFlags::retailHudBlink",
       "vulkan.cpp:3350 blinkCityHud",
       "vulkan.cpp:8659 bound",
-      "vulkan.cpp:11050 blinkCityHud",
-      "vulkan.cpp:15137 payphoneLockProgram",
+      "vulkan.cpp:11058 blinkCityHud",
+      "vulkan.cpp:15155 payphoneLockProgram",
       "world_host_hud.cpp:191 retailHudBlink",
       "world_host_hud.h:263 RetailWorldHud::blink"
      ]
@@ -53992,7 +53992,7 @@
      "native_citations": [
       "retail_lock.cpp:21 tuning",
       "retail_lock.h:120 RetailLock::retailLevelObjectHealth",
-      "vulkan.cpp:8906 npcVehicles",
+      "vulkan.cpp:8908 npcVehicles",
       "world_host_explosion.cpp:152 tuning",
       "world_host_explosion.h:24 ?",
       "world_host_kinds.cpp:192 RetailWorldKindsHost::vehicleHealth",
@@ -54012,7 +54012,7 @@
      "native_citations": [
       "retail_lock.cpp:21 tuning",
       "retail_lock.h:120 RetailLock::retailLevelObjectHealth",
-      "vulkan.cpp:8906 npcVehicles",
+      "vulkan.cpp:8908 npcVehicles",
       "world_host_explosion.cpp:152 tuning",
       "world_host_explosion.h:24 ?",
       "world_host_kinds.cpp:192 RetailWorldKindsHost::vehicleHealth",
@@ -55178,8 +55178,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -55259,8 +55259,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1153 beginCutscene",
-      "retail_audio.h:343 RetailAudio::playPriority",
+      "retail_audio.cpp:1160 beginCutscene",
+      "retail_audio.h:348 RetailAudio::playPriority",
       "retail_mission.cpp:757 audio",
       "world_host_mission.h:26 ?",
       "world_host_script_ui.cpp:163 sound",
@@ -57479,7 +57479,7 @@
      "native_citations": [
       "retail_vehicle.cpp:1530 RetailLevelObject::enable",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11035 std::logic_error",
+      "vulkan.cpp:11043 std::logic_error",
       "world_host_script_objects.h:23 ?"
      ]
     }
@@ -58661,7 +58661,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_application.cpp:285 rows",
-      "vulkan.cpp:9042 require",
+      "vulkan.cpp:9044 require",
       "world_host_mission_flow.cpp:121 retailWorldPlayerSubCash",
       "world_host_mission_flow.cpp:124 playerWeaponWords",
       "world_host_mission_flow.h:19 ?",
@@ -60246,7 +60246,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     },
     {
@@ -65079,7 +65079,7 @@
      "native_citations": [
       "retail_character.cpp:516 retailCharacterSeatRotation",
       "retail_character.h:564 RetailCharacterCombatContext::?",
-      "vulkan.cpp:9072 part",
+      "vulkan.cpp:9074 part",
       "world_host_controls_ui.cpp:67 target",
       "world_host_controls_ui.cpp:77 ?",
       "world_host_gs3d.cpp:11 ?",
@@ -66023,7 +66023,7 @@
       "retail_session.h:263 RetailSessionHost::inCinematic",
       "vulkan.cpp:3437 inCinematic",
       "vulkan.cpp:6330 isInCinematic",
-      "vulkan.cpp:8772 require"
+      "vulkan.cpp:8774 require"
      ]
     }
    ],
@@ -67210,8 +67210,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -67927,7 +67927,7 @@
      "native_citations": [
       "retail_character.cpp:516 retailCharacterSeatRotation",
       "retail_character.h:564 RetailCharacterCombatContext::?",
-      "vulkan.cpp:9072 part",
+      "vulkan.cpp:9074 part",
       "world_host_controls_ui.cpp:67 target",
       "world_host_controls_ui.cpp:77 ?",
       "world_host_gs3d.cpp:11 ?",
@@ -69178,7 +69178,7 @@
       "retail_player_object.h:307 RetailPlayerObject::setVehicleWord",
       "vulkan.cpp:4454 ?",
       "vulkan.cpp:4465 playbackCar",
-      "vulkan.cpp:10520 cityPlayerObjectWord",
+      "vulkan.cpp:10528 cityPlayerObjectWord",
       "world_host_player_frame.cpp:253 player",
       "world_host_player_frame.cpp:272 vehicle"
      ]
@@ -71782,7 +71782,7 @@
       "retail_menu.h:514 RetailShopHost::retailShopTrigger",
       "retail_mission.h:126 RetailTravelHooks::void",
       "vulkan.cpp:1165 ?",
-      "vulkan.cpp:10645 startMenuPointer"
+      "vulkan.cpp:10653 startMenuPointer"
      ]
     }
    ],
@@ -72701,7 +72701,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -73482,7 +73482,7 @@
       "retail_player_object.h:307 RetailPlayerObject::setVehicleWord",
       "vulkan.cpp:4454 ?",
       "vulkan.cpp:4465 playbackCar",
-      "vulkan.cpp:10520 cityPlayerObjectWord",
+      "vulkan.cpp:10528 cityPlayerObjectWord",
       "world_host_player_frame.cpp:253 player",
       "world_host_player_frame.cpp:272 vehicle"
      ]
@@ -73559,7 +73559,7 @@
       "vulkan.cpp:4457 setVehicle",
       "vulkan.cpp:4469 lrand48",
       "vulkan.cpp:5560 cityPlayerObjectWord",
-      "vulkan.cpp:10520 cityPlayerObjectWord",
+      "vulkan.cpp:10528 cityPlayerObjectWord",
       "world_host_player_frame.cpp:281 RetailWorldPlayerFrame::releaseRentedVehicle"
      ]
     }
@@ -73626,7 +73626,7 @@
       "retail_player_object.cpp:190 RetailPlayerObject::RetailPlayerObject",
       "retail_player_object.h:226 RetailPlayerObject::RetailPlayerObject",
       "vulkan.cpp:8608 TextureFiltering",
-      "vulkan.cpp:9052 setMaterialFiltering",
+      "vulkan.cpp:9054 setMaterialFiltering",
       "world_host_player.h:10 ?",
       "world_host_player.h:222 RetailWorldPlayerContext::realTime",
       "world_session.cpp:581 createPlayer"
@@ -74066,7 +74066,7 @@
      "source": "above",
      "native_citations": [
       "vulkan.cpp:8607 TextureFiltering",
-      "vulkan.cpp:9048 require",
+      "vulkan.cpp:9050 require",
       "world_host_player.h:182 RetailWorldPlayerPhysics::?",
       "world_host_player.h:245 RetailWorldPlayerContext::?",
       "world_host_player.h:254 RetailWorldPlayerContext::setMaterialFiltering",
@@ -74599,7 +74599,7 @@
       "retail_save.h:135 RetailSaveWeaponState::~RetailSaveSource",
       "retail_save.h:229 RetailPersistenceReader::retailSampleAndSave",
       "retail_weapon_manager.h:419 RetailPlayerWeaponHost::RetailWeaponSaveSource",
-      "vulkan.cpp:14518 std::runtime_error",
+      "vulkan.cpp:14536 std::runtime_error",
       "world_host_mission.h:11 ?",
       "world_host_player_frame.h:41 ?",
       "world_host_save.h:6 ?",
@@ -74749,7 +74749,7 @@
      "native_citations": [
       "retail_character.cpp:388 world",
       "retail_player_object.cpp:364 gameObjectLists",
-      "vulkan.cpp:8773 require",
+      "vulkan.cpp:8775 require",
       "world_host_ai.h:183 RetailWorldAiOwners::?",
       "world_host_contacts.h:78 RetailWorldContactCharacterOwners::?",
       "world_host_explosion.h:74 RetailWorldExplosionOwners::?",
@@ -75142,8 +75142,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:722 ?",
-      "retail_audio.h:282 Bank::?",
+      "retail_audio.cpp:723 ?",
+      "retail_audio.h:283 Bank::?",
       "world_host_sound.cpp:86 state",
       "world_host_sound.h:33 ?",
       "world_host_sound.h:75 RetailWorldSoundOwners::?",
@@ -75255,8 +75255,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1320 stopRadioTrack",
-      "retail_audio.h:392 RetailAudio::stopRadio",
+      "retail_audio.cpp:1327 stopRadioTrack",
+      "retail_audio.h:397 RetailAudio::stopRadio",
       "retail_radio.cpp:208 radioStationIndex",
       "retail_radio.h:102 RetailVehicleRadioHost::~RetailVehicleRadioAudio",
       "world_host_controls_drive.h:24 ?",
@@ -78404,7 +78404,7 @@
       "retail_player_object.cpp:342 RetailPlayerObject::respawn",
       "retail_player_object.h:274 RetailPlayerObject::?",
       "vulkan.cpp:8629 ?",
-      "vulkan.cpp:9082 require",
+      "vulkan.cpp:9084 require",
       "world_host_player.h:350 RetailWorldPlayerRespawn::respawn",
       "world_host_script_game.h:37 ?",
       "world_host_script_game.h:115 RetailWorldSessionScriptGameOwners::~RetailPlayerRespawn",
@@ -79969,8 +79969,8 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:280 setSfxVolume",
-      "retail_audio.cpp:1103 setVolumeBig",
-      "retail_audio.h:339 RetailAudio::setBusVolumes",
+      "retail_audio.cpp:1110 setVolumeBig",
+      "retail_audio.h:344 RetailAudio::setBusVolumes",
       "retail_menu.h:215 RetailMenuHost::setSfxVolume",
       "world_host_save.cpp:252 RetailWorldPreferences::setSfxVolume",
       "world_host_save.h:44 ?"
@@ -80027,8 +80027,8 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:280 setSfxVolume",
-      "retail_audio.cpp:1113 setVolumeBig",
-      "retail_audio.h:339 RetailAudio::setBusVolumes",
+      "retail_audio.cpp:1120 setVolumeBig",
+      "retail_audio.h:344 RetailAudio::setBusVolumes",
       "retail_menu.h:215 RetailMenuHost::setSfxVolume",
       "world_host_save.cpp:252 RetailWorldPreferences::setSfxVolume",
       "world_host_save.h:44 ?"
@@ -83092,7 +83092,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     }
    ],
@@ -83155,7 +83155,7 @@
      "native_citations": [
       "retail_vehicle.cpp:1530 RetailLevelObject::enable",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11035 std::logic_error",
+      "vulkan.cpp:11043 std::logic_error",
       "world_host_script_objects.h:23 ?"
      ]
     }
@@ -87412,7 +87412,7 @@
       "retail_lock.cpp:21 tuning",
       "retail_lock.h:120 RetailLock::retailLevelObjectHealth",
       "retail_mission.h:579 ?",
-      "vulkan.cpp:8906 npcVehicles",
+      "vulkan.cpp:8908 npcVehicles",
       "world_host_explosion.cpp:152 tuning",
       "world_host_explosion.h:24 ?",
       "world_host_kinds.cpp:192 RetailWorldKindsHost::vehicleHealth",
@@ -87882,7 +87882,7 @@
       "retail_menu.h:514 RetailShopHost::retailShopTrigger",
       "retail_mission.h:126 RetailTravelHooks::void",
       "vulkan.cpp:1165 ?",
-      "vulkan.cpp:10645 startMenuPointer"
+      "vulkan.cpp:10653 startMenuPointer"
      ]
     }
    ],
@@ -90590,8 +90590,8 @@
       "retail_hud.h:536 RetailSteeringFlags::retailHudBlink",
       "vulkan.cpp:3350 blinkCityHud",
       "vulkan.cpp:8659 bound",
-      "vulkan.cpp:11050 blinkCityHud",
-      "vulkan.cpp:15137 payphoneLockProgram",
+      "vulkan.cpp:11058 blinkCityHud",
+      "vulkan.cpp:15155 payphoneLockProgram",
       "world_host_hud.cpp:191 retailHudBlink",
       "world_host_hud.h:263 RetailWorldHud::blink"
      ]
@@ -91561,8 +91561,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -91744,8 +91744,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1153 beginCutscene",
-      "retail_audio.h:343 RetailAudio::playPriority",
+      "retail_audio.cpp:1160 beginCutscene",
+      "retail_audio.h:348 RetailAudio::playPriority",
       "retail_mission.cpp:757 audio",
       "world_host_mission.h:26 ?",
       "world_host_script_ui.cpp:163 sound",
@@ -92992,7 +92992,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14519 std::runtime_error",
+      "vulkan.cpp:14537 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -93268,7 +93268,7 @@
      "native_citations": [
       "retail_mission.cpp:861 end",
       "vulkan.cpp:3886 completeOpeningMission",
-      "vulkan.cpp:14538 stat",
+      "vulkan.cpp:14556 stat",
       "world_host_script_flow.cpp:362 end",
       "world_host_script_flow.h:26 ?"
      ]
@@ -94069,7 +94069,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14519 std::runtime_error",
+      "vulkan.cpp:14537 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -94145,7 +94145,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -95338,7 +95338,7 @@
       "retail_save.h:96 RetailAudioPreferences::windowsCheckpointHandoff",
       "retail_save.h:231 RetailPersistenceReader::retailLoadAndApply",
       "retail_weapon_manager.h:432 RetailWeaponSaveSource::RetailWeaponSaveTarget",
-      "vulkan.cpp:14518 std::runtime_error",
+      "vulkan.cpp:14536 std::runtime_error",
       "world_host_script_game.cpp:38 SaveWorld",
       "world_host_script_game.h:30 ?"
      ]
@@ -95357,7 +95357,7 @@
       "retail_save.h:96 RetailAudioPreferences::windowsCheckpointHandoff",
       "retail_save.h:231 RetailPersistenceReader::retailLoadAndApply",
       "retail_weapon_manager.h:432 RetailWeaponSaveSource::RetailWeaponSaveTarget",
-      "vulkan.cpp:14518 std::runtime_error",
+      "vulkan.cpp:14536 std::runtime_error",
       "world_host_script_game.cpp:38 SaveWorld",
       "world_host_script_game.h:30 ?"
      ]
@@ -95802,7 +95802,7 @@
      "source": "above",
      "native_citations": [
       "retail_session.cpp:82 missionIdle",
-      "vulkan.cpp:14519 std::runtime_error",
+      "vulkan.cpp:14537 std::runtime_error",
       "world_host_mission.h:6 ?",
       "world_host_script_flow.cpp:347 idle",
       "world_host_script_flow.h:26 ?",
@@ -96121,7 +96121,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1056 unreachable",
+      "retail_audio.cpp:1063 unreachable",
       "world_host_boundary.h:50 ?"
      ]
     }
@@ -96618,7 +96618,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:61 scriptManager"
@@ -96682,7 +96682,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:66 scriptManager"
@@ -99087,7 +99087,7 @@
       "retail_level_object_kinds.h:270 RetailCheckpointObject::enable",
       "retail_mission_lifecycle.h:5 ?",
       "retail_mission_lifecycle.h:213 RetailCheckpoint::enable",
-      "vulkan.cpp:11035 std::logic_error",
+      "vulkan.cpp:11043 std::logic_error",
       "world_host_script_objects.h:23 ?",
       "world_host_side_mission.h:45 ?",
       "world_host_side_mission_world.cpp:186 RetailWorldSideMissionWorld::enable"
@@ -99106,7 +99106,7 @@
       "retail_level_object_kinds.h:270 RetailCheckpointObject::enable",
       "retail_mission_lifecycle.h:5 ?",
       "retail_mission_lifecycle.h:213 RetailCheckpoint::enable",
-      "vulkan.cpp:11035 std::logic_error",
+      "vulkan.cpp:11043 std::logic_error",
       "world_host_script_objects.h:23 ?",
       "world_host_side_mission.h:45 ?",
       "world_host_side_mission_world.cpp:186 RetailWorldSideMissionWorld::enable"
@@ -101024,7 +101024,7 @@
       "retail_lock.cpp:21 tuning",
       "retail_lock.h:120 RetailLock::retailLevelObjectHealth",
       "retail_mission.h:579 ?",
-      "vulkan.cpp:8906 npcVehicles",
+      "vulkan.cpp:8908 npcVehicles",
       "world_host_explosion.cpp:152 tuning",
       "world_host_explosion.h:24 ?",
       "world_host_kinds.cpp:192 RetailWorldKindsHost::vehicleHealth",
@@ -101044,7 +101044,7 @@
       "retail_lock.cpp:21 tuning",
       "retail_lock.h:120 RetailLock::retailLevelObjectHealth",
       "retail_mission.h:579 ?",
-      "vulkan.cpp:8906 npcVehicles",
+      "vulkan.cpp:8908 npcVehicles",
       "world_host_explosion.cpp:152 tuning",
       "world_host_explosion.h:24 ?",
       "world_host_kinds.cpp:192 RetailWorldKindsHost::vehicleHealth",
@@ -101810,7 +101810,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     }
    ],
@@ -102073,7 +102073,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -102799,7 +102799,7 @@
       "retail_loading_screen.h:11 ?",
       "retail_loading_screen.h:40 ?",
       "retail_state_machine.h:120 RetailGSLoading::draw",
-      "vulkan.cpp:9198 ?"
+      "vulkan.cpp:9205 ?"
      ]
     }
    ],
@@ -104230,7 +104230,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -104275,7 +104275,7 @@
       "retail_player.h:280 RetailPlayerDoorObservation::?",
       "retail_state_machine.h:221 RetailGS3DStuff::?",
       "retail_trail.h:77 RetailTrailManager::retailLoadGs3dTrailManager",
-      "vulkan.cpp:8873 virtualTimer",
+      "vulkan.cpp:8875 virtualTimer",
       "world_host_gs3d.h:3 ?",
       "world_host_vehicle_attributes.h:118 RetailWorldVehicleAttributes::?",
       "world_session.cpp:788 doorVehicleSet",
@@ -104459,7 +104459,7 @@
      "native_citations": [
       "vulkan.cpp:5791 cityPlayerObjectWord",
       "vulkan.cpp:6222 ?",
-      "vulkan.cpp:10979 ?",
+      "vulkan.cpp:10987 ?",
       "world_host_gs3d.cpp:72 retailGs3dCheckForDespawn",
       "world_host_gs3d.h:6 ?",
       "world_host_vehicle_attributes.h:120 RetailWorldVehicleAttributes::?",
@@ -104891,7 +104891,7 @@
       "retail_player.h:235 Owned::update",
       "retail_player_object.cpp:783 RetailPlayerObject::update",
       "retail_player_object.h:231 RetailPlayerObject::update",
-      "vulkan.cpp:9480 updatePlayerFloor",
+      "vulkan.cpp:9488 updatePlayerFloor",
       "world_host_kinds.cpp:56 ShopView"
      ]
     },
@@ -105492,8 +105492,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     },
     {
@@ -105583,7 +105583,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     }
    ],
@@ -105637,7 +105637,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -107807,7 +107807,7 @@
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:716 setRetailActorMaterialFlag",
-      "vulkan.cpp:12051 batchSurface",
+      "vulkan.cpp:12059 batchSurface",
       "world_host_explosion.cpp:228 setRetailActorMaterialFlag",
       "world_host_explosion.h:34 ?"
      ]
@@ -107944,7 +107944,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_audio.h:433 RetailAudio::carSoundCallbacks",
+      "retail_audio.h:438 RetailAudio::carSoundCallbacks",
       "world_host_sound.h:39 ?"
      ]
     },
@@ -108215,7 +108215,7 @@
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:716 setRetailActorMaterialFlag",
-      "vulkan.cpp:12051 batchSurface",
+      "vulkan.cpp:12059 batchSurface",
       "world_host_explosion.cpp:228 setRetailActorMaterialFlag",
       "world_host_explosion.h:34 ?"
      ]
@@ -108401,7 +108401,7 @@
      "native_citations": [
       "retail_player_object.cpp:719 setContextMaterialFiltering",
       "vulkan.cpp:8607 TextureFiltering",
-      "vulkan.cpp:9048 require",
+      "vulkan.cpp:9050 require",
       "world_host_player.h:182 RetailWorldPlayerPhysics::?",
       "world_host_player.h:245 RetailWorldPlayerContext::?",
       "world_host_player.h:254 RetailWorldPlayerContext::setMaterialFiltering",
@@ -109817,8 +109817,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_audio.cpp:722 ?",
-      "retail_audio.h:282 Bank::?",
+      "retail_audio.cpp:723 ?",
+      "retail_audio.h:283 Bank::?",
       "world_host_sound.cpp:86 state",
       "world_host_sound.h:33 ?",
       "world_host_sound.h:75 RetailWorldSoundOwners::?",
@@ -111408,8 +111408,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -111472,8 +111472,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1212 slot",
-      "retail_audio.h:366 RetailAudio::setSourcePos",
+      "retail_audio.cpp:1219 slot",
+      "retail_audio.h:371 RetailAudio::setSourcePos",
       "world_host_sound.cpp:38 setSourcePos",
       "world_host_sound.h:27 ?"
      ]
@@ -111888,7 +111888,7 @@
       "retail_player.h:280 RetailPlayerDoorObservation::?",
       "retail_state_machine.h:221 RetailGS3DStuff::?",
       "retail_trail.h:77 RetailTrailManager::retailLoadGs3dTrailManager",
-      "vulkan.cpp:8873 virtualTimer",
+      "vulkan.cpp:8875 virtualTimer",
       "world_host_gs3d.h:3 ?",
       "world_host_vehicle_attributes.h:118 RetailWorldVehicleAttributes::?",
       "world_session.cpp:788 doorVehicleSet",
@@ -112519,7 +112519,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -112596,7 +112596,7 @@
       "retail_player_object.h:307 RetailPlayerObject::setVehicleWord",
       "vulkan.cpp:4454 ?",
       "vulkan.cpp:4465 playbackCar",
-      "vulkan.cpp:10520 cityPlayerObjectWord",
+      "vulkan.cpp:10528 cityPlayerObjectWord",
       "world_host_player_frame.cpp:253 player",
       "world_host_player_frame.cpp:272 vehicle"
      ]
@@ -112800,7 +112800,7 @@
       "retail_ai.h:240 RetailAiContext::?",
       "retail_ai.h:343 RetailCopVehicleController::RetailAiManager",
       "retail_ai.h:556 RetailAiBoundNpcHost::?",
-      "vulkan.cpp:8726 ?",
+      "vulkan.cpp:8728 ?",
       "world_host_ai.h:6 ?",
       "world_host_ai.h:305 RetailWorldAi::manager",
       "world_host_npc.h:212 RetailWorldNpcParts::?",
@@ -114576,7 +114576,7 @@
      "kind": "real"
     },
     {
-     "at": "vulkan.cpp:9056",
+     "at": "vulkan.cpp:9058",
      "cls": "ReloadSound",
      "kind": "real"
     }
@@ -115738,7 +115738,7 @@
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:716 setRetailActorMaterialFlag",
-      "vulkan.cpp:12051 batchSurface",
+      "vulkan.cpp:12059 batchSurface",
       "world_host_explosion.cpp:228 setRetailActorMaterialFlag",
       "world_host_explosion.h:34 ?"
      ]
@@ -118895,7 +118895,7 @@
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:716 setRetailActorMaterialFlag",
-      "vulkan.cpp:12051 batchSurface",
+      "vulkan.cpp:12059 batchSurface",
       "world_host_explosion.cpp:228 setRetailActorMaterialFlag",
       "world_host_explosion.h:34 ?"
      ]
@@ -121056,7 +121056,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -121574,7 +121574,7 @@
       "retail_player_object.cpp:190 RetailPlayerObject::RetailPlayerObject",
       "retail_player_object.h:226 RetailPlayerObject::RetailPlayerObject",
       "vulkan.cpp:8608 TextureFiltering",
-      "vulkan.cpp:9052 setMaterialFiltering",
+      "vulkan.cpp:9054 setMaterialFiltering",
       "world_host_player.h:10 ?",
       "world_host_player.h:222 RetailWorldPlayerContext::realTime",
       "world_session.cpp:581 createPlayer"
@@ -122395,7 +122395,7 @@
       "menu_runtime_fx.cpp:1814 ?",
       "retail_session.h:148 RetailSessionBoundary::?",
       "retail_session.h:240 RetailSessionHost::mainMenuGameContinue",
-      "vulkan.cpp:8706 ?"
+      "vulkan.cpp:8708 ?"
      ]
     },
     {
@@ -122546,7 +122546,7 @@
       "retail_world_resources.h:5 ?",
       "retail_world_resources.h:31 RetailLevelObjectHighlights::retailLoadHighlights",
       "vulkan.cpp:1134 LevelObjectHighlights",
-      "vulkan.cpp:11827 retailLoadHighlights"
+      "vulkan.cpp:11835 retailLoadHighlights"
      ]
     },
     {
@@ -123079,7 +123079,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -123143,7 +123143,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.h:25 retailSoundEntryType",
+      "retail_audio.h:26 retailSoundEntryType",
       "retail_session.cpp:279 soundSlots",
       "retail_session.h:262 RetailSessionHost::allocSoundBuffers"
      ]
@@ -123726,7 +123726,7 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime_fx.cpp:1005 RetailMenuWidget::volumesShow",
-      "retail_audio.h:405 RetailAudio::useIPodRadio",
+      "retail_audio.h:410 RetailAudio::useIPodRadio",
       "retail_menu.h:250 RetailMenuHost::initIPod"
      ]
     },
@@ -123800,8 +123800,8 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime_fx.cpp:1020 RetailMenuWidget::volumesHide",
-      "retail_audio.h:403 RetailAudio::?",
-      "retail_audio.h:405 RetailAudio::useIPodRadio",
+      "retail_audio.h:408 RetailAudio::?",
+      "retail_audio.h:410 RetailAudio::useIPodRadio",
       "retail_menu.h:251 RetailMenuHost::useIPodRadio"
      ]
     },
@@ -123875,8 +123875,8 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime_fx.cpp:1020 RetailMenuWidget::volumesHide",
-      "retail_audio.h:403 RetailAudio::?",
-      "retail_audio.h:406 RetailAudio::useIPodRadio",
+      "retail_audio.h:408 RetailAudio::?",
+      "retail_audio.h:411 RetailAudio::useIPodRadio",
       "retail_menu.h:253 RetailMenuHost::setPlaylist"
      ]
     },
@@ -124086,7 +124086,7 @@
       "menu_runtime_fx.cpp:1878 RetailMenuState::mainMenuUpdate",
       "retail_menu.h:285 RetailMenuHost::switchToLoading",
       "vulkan.cpp:8553 enterLoading",
-      "vulkan.cpp:11788 ?"
+      "vulkan.cpp:11796 ?"
      ]
     },
     {
@@ -125293,8 +125293,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1309 nextTrack",
-      "retail_audio.h:391 RetailAudio::playRadio",
+      "retail_audio.cpp:1316 nextTrack",
+      "retail_audio.h:396 RetailAudio::playRadio",
       "world_host_camera.h:23 ?",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:78 RetailWorldControlsDrive::playRadio"
@@ -125348,8 +125348,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1320 stopRadioTrack",
-      "retail_audio.h:392 RetailAudio::stopRadio",
+      "retail_audio.cpp:1327 stopRadioTrack",
+      "retail_audio.h:397 RetailAudio::stopRadio",
       "retail_radio.cpp:208 radioStationIndex",
       "retail_radio.h:102 RetailVehicleRadioHost::~RetailVehicleRadioAudio",
       "world_host_controls_drive.h:24 ?",
@@ -125406,8 +125406,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1349 changeRadioStation",
-      "retail_audio.h:395 RetailAudio::nextRadioStation",
+      "retail_audio.cpp:1356 changeRadioStation",
+      "retail_audio.h:400 RetailAudio::nextRadioStation",
       "world_host_controls_drive.h:24 ?",
       "world_host_controls_drive.h:80 RetailWorldControlsDrive::nextRadioStation",
       "world_host_hud.h:109 RetailWorldHudControlBinding::?"
@@ -126261,8 +126261,8 @@
      "source": "trailing",
      "native_citations": [
       "retail_application.h:127 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_audio.cpp:1269 stopAll",
-      "retail_audio.h:383 RetailAudio::pauseAllSounds",
+      "retail_audio.cpp:1276 stopAll",
+      "retail_audio.h:388 RetailAudio::pauseAllSounds",
       "world_host_controls_ui.h:42 ?"
      ]
     }
@@ -126661,8 +126661,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     },
     {
@@ -127063,7 +127063,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -128212,7 +128212,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "vulkan.cpp:10984 std::logic_error",
+      "vulkan.cpp:10992 std::logic_error",
       "world_host_gs3d.cpp:334 requireSpawnPoints"
      ]
     }
@@ -128405,7 +128405,7 @@
       "retail_player.h:280 RetailPlayerDoorObservation::?",
       "retail_state_machine.h:221 RetailGS3DStuff::?",
       "retail_trail.h:77 RetailTrailManager::retailLoadGs3dTrailManager",
-      "vulkan.cpp:8873 virtualTimer",
+      "vulkan.cpp:8875 virtualTimer",
       "world_host_gs3d.h:3 ?",
       "world_host_vehicle_attributes.h:118 RetailWorldVehicleAttributes::?",
       "world_session.cpp:788 doorVehicleSet",
@@ -128865,7 +128865,7 @@
       "retail_session.h:263 RetailSessionHost::inCinematic",
       "vulkan.cpp:3437 inCinematic",
       "vulkan.cpp:6330 isInCinematic",
-      "vulkan.cpp:8772 require"
+      "vulkan.cpp:8774 require"
      ]
     },
     {
@@ -128884,8 +128884,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     }
    ],
@@ -129512,7 +129512,7 @@
      "native_citations": [
       "retail_character.cpp:388 world",
       "retail_player_object.cpp:364 gameObjectLists",
-      "vulkan.cpp:8773 require",
+      "vulkan.cpp:8775 require",
       "world_host_ai.h:183 RetailWorldAiOwners::?",
       "world_host_contacts.h:78 RetailWorldContactCharacterOwners::?",
       "world_host_explosion.h:74 RetailWorldExplosionOwners::?",
@@ -129631,7 +129631,7 @@
      "native_citations": [
       "retail_character.cpp:516 retailCharacterSeatRotation",
       "retail_character.h:564 RetailCharacterCombatContext::?",
-      "vulkan.cpp:9072 part",
+      "vulkan.cpp:9074 part",
       "world_host_controls_ui.cpp:67 target",
       "world_host_controls_ui.cpp:77 ?",
       "world_host_gs3d.cpp:11 ?",
@@ -129760,7 +129760,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     }
    ],
@@ -130174,7 +130174,7 @@
       "retail_ai.h:240 RetailAiContext::?",
       "retail_ai.h:343 RetailCopVehicleController::RetailAiManager",
       "retail_ai.h:556 RetailAiBoundNpcHost::?",
-      "vulkan.cpp:8726 ?",
+      "vulkan.cpp:8728 ?",
       "world_host_ai.h:6 ?",
       "world_host_ai.h:305 RetailWorldAi::manager",
       "world_host_npc.h:212 RetailWorldNpcParts::?",
@@ -130449,7 +130449,7 @@
      "native_citations": [
       "retail_character.cpp:388 world",
       "retail_player_object.cpp:364 gameObjectLists",
-      "vulkan.cpp:8773 require",
+      "vulkan.cpp:8775 require",
       "world_host_ai.h:183 RetailWorldAiOwners::?",
       "world_host_contacts.h:78 RetailWorldContactCharacterOwners::?",
       "world_host_explosion.h:74 RetailWorldExplosionOwners::?",
@@ -131807,7 +131807,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -131962,7 +131962,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -132215,8 +132215,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -132274,8 +132274,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_audio.cpp:1153 beginCutscene",
-      "retail_audio.h:343 RetailAudio::playPriority",
+      "retail_audio.cpp:1160 beginCutscene",
+      "retail_audio.h:348 RetailAudio::playPriority",
       "retail_mission.cpp:757 audio",
       "world_host_mission.h:26 ?",
       "world_host_script_ui.cpp:163 sound",
@@ -132631,7 +132631,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -133001,8 +133001,8 @@
       "retail_menu.h:309 RetailMenuHost::missionState",
       "retail_session.h:295 RetailSessionHost::updateScripts",
       "retail_session.h:303 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8737 driver",
-      "vulkan.cpp:8805 host"
+      "vulkan.cpp:8739 driver",
+      "vulkan.cpp:8807 host"
      ]
     }
    ],
@@ -133209,7 +133209,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -134352,7 +134352,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:93 RetailWorldSideMissionHost::pauseScripts",
@@ -134414,7 +134414,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:96 RetailWorldSideMissionHost::resumeScripts",
@@ -134526,7 +134526,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "vulkan.cpp:9620 reset",
+      "vulkan.cpp:9628 reset",
       "world_host_mission_flow.h:42 ?",
       "world_host_mission_flow.h:401 RetailWorldMissionManagerHost::respawnFromBustedOrDie",
       "world_host_script_manager.h:21 ?",
@@ -135947,7 +135947,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     }
    ],
@@ -137407,7 +137407,7 @@
       "retail_save.h:135 RetailSaveWeaponState::~RetailSaveSource",
       "retail_save.h:229 RetailPersistenceReader::retailSampleAndSave",
       "retail_weapon_manager.h:419 RetailPlayerWeaponHost::RetailWeaponSaveSource",
-      "vulkan.cpp:14518 std::runtime_error",
+      "vulkan.cpp:14536 std::runtime_error",
       "world_host_mission.h:11 ?",
       "world_host_player_frame.h:41 ?",
       "world_host_save.h:6 ?",
@@ -138444,7 +138444,7 @@
       "retail_session.h:263 RetailSessionHost::inCinematic",
       "vulkan.cpp:3437 inCinematic",
       "vulkan.cpp:6330 isInCinematic",
-      "vulkan.cpp:8772 require"
+      "vulkan.cpp:8774 require"
      ]
     }
    ],
@@ -139105,7 +139105,7 @@
      "native_citations": [
       "retail_character.cpp:516 retailCharacterSeatRotation",
       "retail_character.h:564 RetailCharacterCombatContext::?",
-      "vulkan.cpp:9072 part",
+      "vulkan.cpp:9074 part",
       "world_host_controls_ui.cpp:67 target",
       "world_host_controls_ui.cpp:77 ?",
       "world_host_gs3d.cpp:11 ?",
@@ -139904,8 +139904,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -140281,7 +140281,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     }
    ],
@@ -140463,7 +140463,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     }
    ],
@@ -142332,7 +142332,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -142533,7 +142533,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     }
    ],
@@ -142847,7 +142847,7 @@
       "retail_vehicle.cpp:1472 tagForKill",
       "retail_vehicle.cpp:1529 enabled",
       "retail_vehicle.h:876 Tuning::enable",
-      "vulkan.cpp:11221 has_value"
+      "vulkan.cpp:11229 has_value"
      ]
     }
    ],
@@ -144376,7 +144376,7 @@
       "retail_player_object.h:307 RetailPlayerObject::setVehicleWord",
       "vulkan.cpp:4454 ?",
       "vulkan.cpp:4465 playbackCar",
-      "vulkan.cpp:10520 cityPlayerObjectWord",
+      "vulkan.cpp:10528 cityPlayerObjectWord",
       "world_host_player_frame.cpp:253 player",
       "world_host_player_frame.cpp:272 vehicle"
      ]
@@ -144702,7 +144702,7 @@
       "retail_session.h:283 RetailSessionHost::wantedInstance",
       "retail_session.h:290 RetailSessionHost::updateWantedLevel",
       "retail_session.h:324 RetailSessionHost::resetWantedLevel",
-      "vulkan.cpp:8767 require",
+      "vulkan.cpp:8769 require",
       "world_host_ai.h:176 RetailWorldAiOwners::void",
       "world_host_kinds.cpp:35 RetailWorldKindsSessionBinding::wantedLevel",
       "world_host_kinds.cpp:299 RetailWorldKindsHost::setWantedLevel",
@@ -145559,7 +145559,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "vulkan.cpp:9079",
+     "at": "vulkan.cpp:9081",
      "cls": "PlayerRespawn",
      "kind": "real"
     },
@@ -147214,7 +147214,7 @@
       "retail_ai.h:240 RetailAiContext::?",
       "retail_ai.h:343 RetailCopVehicleController::RetailAiManager",
       "retail_ai.h:556 RetailAiBoundNpcHost::?",
-      "vulkan.cpp:8726 ?",
+      "vulkan.cpp:8728 ?",
       "world_host_ai.h:6 ?",
       "world_host_ai.h:305 RetailWorldAi::manager",
       "world_host_npc.h:212 RetailWorldNpcParts::?"
@@ -147276,7 +147276,7 @@
       "retail_ai.h:532 RetailAiNpcBinding::?",
       "retail_npc.h:342 LoadedWords::rememberedTargetValue",
       "retail_npc.h:361 LoadedWords::?",
-      "vulkan.cpp:10762 at",
+      "vulkan.cpp:10770 at",
       "world_host_npc_combat_binding.cpp:548 Transition",
       "world_host_npc_combat_binding.cpp:627 owner",
       "world_host_npc_combat_binding.h:221 RetailWorldNpcCombatBindingOwners::?"
@@ -147522,7 +147522,7 @@
      "native_citations": [
       "retail_character.cpp:388 world",
       "retail_player_object.cpp:364 gameObjectLists",
-      "vulkan.cpp:8773 require",
+      "vulkan.cpp:8775 require",
       "world_host_ai.h:183 RetailWorldAiOwners::?",
       "world_host_contacts.h:78 RetailWorldContactCharacterOwners::?",
       "world_host_explosion.h:74 RetailWorldExplosionOwners::?",
@@ -147751,7 +147751,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -148252,7 +148252,7 @@
       "retail_level_object.h:241 RetailLevelObject::retailLevelObjectIsVisibleOnScreen",
       "retail_player_camera.h:82 RetailPlayerCameraHost::enterPlayerMode",
       "retail_visibility.h:42 RetailVisibilityBox::?",
-      "vulkan.cpp:8705 ?"
+      "vulkan.cpp:8707 ?"
      ]
     },
     {
@@ -149088,7 +149088,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:91 RetailMissionManager::pause",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:9485 cityBlockingTutorialShown",
+      "vulkan.cpp:9493 cityBlockingTutorialShown",
       "world_host_mission_flow.cpp:398 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:58 RetailWorldSideMissionSessionBinding::pause",
       "world_host_side_mission_ui.cpp:93 RetailWorldSideMissionHost::pauseScripts",
@@ -149107,7 +149107,7 @@
       "retail_mission.cpp:1277 reset",
       "retail_mission_production.h:92 RetailMissionManager::resume",
       "retail_session.h:305 RetailSessionHost::scriptManagerInstance",
-      "vulkan.cpp:8834 gsMenus",
+      "vulkan.cpp:8836 gsMenus",
       "world_host_mission_flow.cpp:399 RetailWorldScriptManagerInstanceBinding::pause",
       "world_host_side_mission_ui.cpp:64 RetailWorldSideMissionSessionBinding::resume",
       "world_host_side_mission_ui.cpp:66 scriptManager"
@@ -149307,7 +149307,7 @@
       "retail_ai.h:240 RetailAiContext::?",
       "retail_ai.h:343 RetailCopVehicleController::RetailAiManager",
       "retail_ai.h:556 RetailAiBoundNpcHost::?",
-      "vulkan.cpp:8726 ?",
+      "vulkan.cpp:8728 ?",
       "world_host_ai.h:6 ?",
       "world_host_ai.h:305 RetailWorldAi::manager",
       "world_host_npc.h:212 RetailWorldNpcParts::?"
@@ -149796,7 +149796,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "vulkan.cpp:9061",
+     "at": "vulkan.cpp:9063",
      "cls": "PlayerCombat",
      "kind": "mixed"
     },
@@ -149827,7 +149827,7 @@
     "0x2f4a79"
    ],
    "strict_message": "PlayerTest combat context (K05)",
-   "strict_at": "vulkan.cpp:9061",
+   "strict_at": "vulkan.cpp:9063",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -150034,7 +150034,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_audio.h:433 RetailAudio::carSoundCallbacks",
+      "retail_audio.h:438 RetailAudio::carSoundCallbacks",
       "world_host_sound.h:39 ?"
      ]
     },
@@ -150097,8 +150097,8 @@
      "native_citations": [
       "menu_runtime.cpp:321 stopSound",
       "menu_runtime_fx.cpp:1021 RetailMenuWidget::volumesHide",
-      "retail_audio.cpp:1303 RetailAudio::playRadio",
-      "retail_audio.h:354 RetailAudio::stop",
+      "retail_audio.cpp:1310 RetailAudio::playRadio",
+      "retail_audio.h:359 RetailAudio::stop",
       "retail_menu.h:259 RetailMenuHost::stopSound",
       "retail_menu.h:260 RetailMenuHost::stopSound",
       "retail_mission.cpp:745 audio",
@@ -150151,7 +150151,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "vulkan.cpp:9046",
+     "at": "vulkan.cpp:9048",
      "cls": "TextureFiltering",
      "kind": "mixed"
     },
@@ -152170,21 +152170,21 @@
    "open_methods": 9,
    "methods": [
     "RetailAiCombatSfxHost::playSound@406",
-    "RetailSoundSlotHost::stop@50",
-    "RetailSoundSlotHost::setVolume@51",
-    "RetailSoundSlotHost::update@52",
-    "RetailSoundSlotHost::destroy@53",
-    "RetailSoundSlotHost::resume@54",
-    "RetailSoundSlotHost::staticSound@55",
-    "RetailSoundSlotHost::streamingSound@56",
-    "RetailSoundSlotHost::releaseStatic@57",
-    "RetailSoundSlotHost::releaseStreaming@58",
-    "RetailSoundSlotHost::playerVolume@59",
-    "CarSoundCallbacks::isSoundPlaying@167",
-    "CarSoundCallbacks::play@168",
-    "CarSoundCallbacks::stop@169",
-    "CarSoundCallbacks::setPitch@170",
-    "CarSoundCallbacks::setVolume@171",
+    "RetailSoundSlotHost::stop@51",
+    "RetailSoundSlotHost::setVolume@52",
+    "RetailSoundSlotHost::update@53",
+    "RetailSoundSlotHost::destroy@54",
+    "RetailSoundSlotHost::resume@55",
+    "RetailSoundSlotHost::staticSound@56",
+    "RetailSoundSlotHost::streamingSound@57",
+    "RetailSoundSlotHost::releaseStatic@58",
+    "RetailSoundSlotHost::releaseStreaming@59",
+    "RetailSoundSlotHost::playerVolume@60",
+    "CarSoundCallbacks::isSoundPlaying@168",
+    "CarSoundCallbacks::play@169",
+    "CarSoundCallbacks::stop@170",
+    "CarSoundCallbacks::setPitch@171",
+    "CarSoundCallbacks::setVolume@172",
     "RetailCameraHost::setListener@126",
     "RetailCharacterHost::playSound@79",
     "RetailCharacterCombatHost::combatPlaySound@485",

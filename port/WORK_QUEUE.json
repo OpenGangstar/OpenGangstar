@@ -10174,9 +10174,9 @@
     },
     {
       "id": "OG-411",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Checkpoint 31 switch-off frame dumps are nondeterministic at ceef87c (runs differ from frame 251 or 638; frames 0..250 match). Find the source (timing, uninitialised state, real clock, threading) and make it deterministic without changing production behaviour (OG-407 review).",
-      "notes": ""
+      "notes": "Done: radio track ends (GLMediaPlayer wall clock) drew from the shared irr::os::Randomizer via _getRadioTrack 0x352e61; smokes now give RetailAudio a simulated media clock, production keeps steady_clock. cp31 pins Randomizer 0x2a54c4e5 / lrand48 0x831bc4101596; dumped cp31 frames byte-identical. Reviewed, BATCH99."
     },
     {
       "id": "OG-412",

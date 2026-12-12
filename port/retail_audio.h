@@ -11,6 +11,7 @@
 #include "retail_radio.h"
 
 class FileSystemBase;
+class RetailScenePoolTimer;
 struct CityAudioCue;
 
 std::string retailSoundPath(unsigned id);
@@ -329,7 +330,11 @@ public:
 // SoundManager (Android build) over the GLMediaPlayer backend.
 class RetailAudio {
 public:
-    explicit RetailAudio(FileSystemBase& assets);
+    // The WaveOut GLMediaPlayer backend. Its isMediaPlaying clock is System.currentTimeMillis, the process's
+    // wall clock (the steady_clock); OG-411: a non-NULL mediaClock replaces it (a smoke's simulated clock, so
+    // the radio's track ends, and SoundManager::update's Randomizer draws for the next track, are
+    // reproducible). It must outlive the RetailAudio.
+    explicit RetailAudio(FileSystemBase& assets, RetailScenePoolTimer* mediaClock = nullptr);
     // Res.array resource names in id order and an explicit media backend.
     RetailAudio(std::vector<std::string> resourceNames, std::unique_ptr<RetailMediaBackend> backend);
     ~RetailAudio();

@@ -6,6 +6,7 @@
 #include "FileSystemBase.h"
 #include "IFileStream.h"
 #include "retail_libgcc.h"
+#include "retail_scene_pool.h" // RetailScenePoolTimer (OG-411: the media clock seam)
 
 
 #include <algorithm>
@@ -893,7 +894,8 @@ struct Voice {
 // GLMediaPlayer.java semantics over WaveOut voices.
 class WaveOutMediaBackend final : public RetailMediaBackend {
 public:
-    explicit WaveOutMediaBackend(FileSystemBase& assets) : assets(assets) {}
+    WaveOutMediaBackend(FileSystemBase& assets, RetailScenePoolTimer* clockSource)
+        : assets(assets), clockSource(clockSource) {}
     void playBig(unsigned id, float volume, bool loop) override
     {
         // playSoundBig: a started or paused player takes the new volume and
@@ -965,8 +967,12 @@ private:
         long long begin = -1;     // beginPlay
         long long duration = -1;  // durationPlay
     };
-    static long long now()
+    // GLMediaPlayer's System.currentTimeMillis (isMediaPlaying, playSoundBig): the process's wall clock in
+    // milliseconds. OG-411: a non-NULL clockSource (a smoke's simulated clock) replaces it; beginPlay and
+    // durationPlay are only compared as differences, so its epoch does not matter.
+    long long now() const
     {
+        if (clockSource) return static_cast<long long>(clockSource->getRealTime());
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
     }
@@ -977,6 +983,7 @@ private:
         entry.begin = now();
     }
     FileSystemBase& assets;
+    RetailScenePoolTimer* clockSource;
     std::map<unsigned, std::unique_ptr<Voice>> voices;
     std::map<unsigned, Clock> clock;
 };
@@ -1081,8 +1088,8 @@ RetailAudio::RetailAudio(std::vector<std::string> resourceNames, std::unique_ptr
     if (!media) throw std::invalid_argument("RetailAudio needs a media backend.");
 }
 
-RetailAudio::RetailAudio(FileSystemBase& assets)
-    : RetailAudio(readRetailSoundIndex(assets), std::make_unique<WaveOutMediaBackend>(assets))
+RetailAudio::RetailAudio(FileSystemBase& assets, RetailScenePoolTimer* mediaClock)
+    : RetailAudio(readRetailSoundIndex(assets), std::make_unique<WaveOutMediaBackend>(assets, mediaClock))
 {
 }
 

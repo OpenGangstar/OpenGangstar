@@ -367,6 +367,21 @@ The oracle executes the real `rand` and checks the seed after every operation.
   `WaveOutMediaBackend::mediaPlaying` implements this with `steady_clock`
   milliseconds and `frames * 1000 / rate`.
 
+  `now` is `System.currentTimeMillis` (GLMediaPlayer.smali, `isMediaPlaying`
+  and `playSoundBig`), so a radio track ends on the wall clock, and
+  `SoundManager::update`'s pick of the next track draws from the shared
+  `irr::os::Randomizer` that `SpawnPoint` also draws from. OG-411: the smokes
+  replace the clock through `RetailAudio(assets, mediaClock)`:
+  * the default CityRender's `RetailAudio` reads `cityMediaClock`, which each
+    opening-smoke CityRender frame advances by its simulated milliseconds;
+  * the `ApplicationWorld` `RetailAudio` reads the smokes' device clock
+    (`smokeClock`).
+
+  Production passes no clock and keeps `steady_clock`. Before OG-411 a track
+  ended at a wall-clock moment, so checkpoint 31's spawns, and its frame dumps,
+  differed between runs. The checkpoint 31 smoke now pins both random streams
+  after the van closing.
+
 ### Evidence
 
 `port/build/reviews/OG-165/og165_oracle.py` uses `og165_base.py`, the OG-129

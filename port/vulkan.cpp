@@ -8701,6 +8701,8 @@ class ApplicationWorld {
     // the GameSWF render handler id 27) is the one MenuRuntime's renderer built (MenuRuntime::materialRenderers).
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer;
     // SoundManager (Application::startSoundThread's SoundManager::init), with Preferences::LoadAndApply's bus volumes.
+    // OG-411: GLMediaPlayer's System.currentTimeMillis reads the smokes' simulated device clock (deviceClock), the
+    // steady_clock otherwise.
     RetailAudio audio;
     RetailCameraManager camera; // CameraManager::getInstance 0x332539
     // Menus::MainMenu +0x68 (GameContinue 0x2e738d): Notify 0x2ea478 stores 1 for Continue (button 0) only.
@@ -8758,7 +8760,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                                    MenuRuntime& runtime, ApplicationHud& applicationHud, RetailRandom48& random48,
                                    RetailVirtualTimer& deviceTimer, bool gameContinue, RetailScenePoolTimer* deviceClock)
     : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
-      applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets),
+      applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets, deviceClock),
       hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
       hud(applicationHud.hud), random(random48),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
@@ -9167,6 +9169,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     RetailSimulatedClock smokeClock;
     RetailScenePoolTimer& deviceClock = smokeTest || openingSmokeTest ? static_cast<RetailScenePoolTimer&>(smokeClock)
                                                                       : wallClock;
+    // OG-411: the default CityRender's SoundManager reads GLMediaPlayer's System.currentTimeMillis (isMediaPlaying:
+    // a finished radio track makes SoundManager::update draw the next one from the shared irr::os::Randomizer, the
+    // stream SpawnPoint draws too). Production keeps the wall clock; the opening smoke's CityRender frames advance this
+    // clock by their simulated milliseconds, so the track ends, and the spawns after them, are reproducible.
+    RetailSimulatedClock cityMediaClock;
     std::optional<RetailVirtualTimer> deviceVirtualTimer;
     if (assets && touch) deviceVirtualTimer.emplace(deviceClock);
     std::optional<RetailApplication> application;
@@ -9404,6 +9411,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto delta = openingSmokeTest ? milliseconds :
                 std::chrono::duration<double, std::milli>(now - cityRender->lastTick).count();
             cityRender->lastTick = now;
+            if (openingSmokeTest) cityMediaClock.advance(static_cast<uint32_t>(milliseconds)); // OG-411
             // OG-148: one GS3DStuff::update; its CameraManager::update runs in this frame's
             // presentCity, after the player, vehicle and script updates below.
             cityRender->cameraUpdating = true;
@@ -11842,7 +11850,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
                     render->retailFrameRate = retailFrameRate;
                     const bool hasRadio = opening.vehicleActor && opening.actors[*opening.vehicleActor].radioStation;
-                    render->audio = std::make_unique<RetailAudio>(*assets);
+                    render->audio = std::make_unique<RetailAudio>(*assets, openingSmokeTest ? &cityMediaClock : nullptr);
                     try {
                         const std::unique_ptr<IFileStream> file(assets->openSavedFile(retailPreferencesFilename));
                         if (file) {
@@ -14146,6 +14154,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (playback.playerCash != beforeCash + route.vanMissionTitle->cashReward)
                             throw std::runtime_error("The van closing repeated its payout.");
                         std::cout << "Verified the van closing, payout, and Script 19 unlock.\n" << std::flush;
+                        // OG-411: the shared irr::os::Randomizer (SpawnPoint, the radio's track picks) and lrand48
+                        // streams after the checkpoint. A wall-clock read on this path (GLMediaPlayer's isMediaPlaying,
+                        // before cityMediaClock) moved them, and the spawns drawn from them, between runs.
+                        const auto randomizerState = static_cast<uint32_t>(retailApplicationRandomizer().state());
+                        const auto lrand48State = render.random48 ? render.random48->state() : 0;
+                        std::cout << "Checkpoint 31 random streams: Randomizer 0x" << std::hex << randomizerState
+                                  << ", lrand48 0x" << lrand48State << std::dec << ".\n" << std::flush;
+                        if (randomizerState != 0x2a54c4e5u || lrand48State != 0x831bc4101596ull)
+                            throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
+                                                     "(Randomizer 0x2a54c4e5, lrand48 0x831bc4101596).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
