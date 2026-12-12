@@ -1606,15 +1606,16 @@ while a dialogue line or a blocking tutorial waits, and the E and W keys.
    Vehicle::explode (OG-424 / OG-426: the driver is killed) and ScriptManager::update's death test (s_failure 5).
    The explosion 110 plays; the next ScriptManager::update's GSFailure entry ends it and plays priority sound 18
    (OG-455).
-4. GSFailure. A touch inside the first second is refused. The touches every 250 ms are refused until the
-   failure animation ends; the 4th is taken. acknowledgeFailure runs the retry: the Revive (a death), Factions::init
-   (PlayerTest::Respawn 0x3049e5's 0x304ba0), CHudManager::show (below), ScriptManager resume and the port's
-   `RetailAudio::stopAll` (no original counterpart, OG-455 review). Then:
+4. GSFailure. A touch inside the first second is refused. The touches every 250 ms are refused until
+   GSFailure::update's 1000 ms timer has run out (OG-456: the caption animation does not gate the press); the 4th
+   is taken. acknowledgeFailure runs the retry: the Revive (a death), PlayerTest::Respawn 0x3049e5's ambient loop
+   (OG-456) and Factions::init (0x304ba0), CHudManager::show (below) and ScriptManager resume. No sound is stopped
+   (OG-456 removed the port's `RetailAudio::stopAll`). Then:
    - the playback is rebuilt with the list still bound to `CityRender::hud` (OG-443), no condition, and the spy
      background that ~MissionConditionProtectCar 0x3378dc left (+0x54 == +0x64);
    - no car, no player pose, full health (300) and one failure;
-   - only MissionStart's priority sound 14 plays. Since OG-455 GSFailure's priority sound 18 is still playing at
-     the accepted touch, so the step observes the port's `RetailAudio::stopAll` (with it removed the step fails);
+   - GSFailure's priority sound 18, playing at the accepted touch, plays on beside MissionStart's priority sound 14
+     and Respawn's ambient loop 101 (OG-456; a stop added back to the press fails the step);
    - the Revive finishes.
 5. The rewound script plays its MissionStart and the handoff cue (sound 2, script 17's priority loop) again.
    ProtectCar registers again with DriveBad on `CityRender::hud`. The player is respawned with full health, walks
@@ -1690,11 +1691,12 @@ Port:
   the sound. Before, the port played 22 with `play` in the failure frame's tail, and enterFailure's unload cut
   it a game update later. A death now plays priority sound 18 after stop(119).
 - On the press, presentImages' acknowledgeFailure branch calls `RetailAudio::endCutscene` first, then the
-  Revive, Factions::init, CHudManager::show, ScriptManager resume and the port's `RetailAudio::stopAll`. It does
+  Revive, Factions::init, CHudManager::show and ScriptManager resume (OG-456: no longer `RetailAudio::stopAll`). It does
   so only when enterFailure ran (`CityRender::failureStateEntered`). A failure that no ScriptManager::update
   turned into GSFailure (a lost race while the Mission is not in state 4) has no cutscene to end, as the
   original has no GSFailure then.
-- The touch gate is unchanged. The press is refused in the first 1000 ms and until the failure animation ends.
+- The touch gate is unchanged. The press is refused in the first 1000 ms (OG-456: and no longer until the failure
+  animation ends, which never gated it in the original).
   `CityPlayback::failureElapsedMs` counts from the failure frame, one game update before GSFailure::ctor's +8 =
   1000. This is an existing difference of at most one game update.
 - `--opening-retry-smoke-test` (OG-452's step) now checks:
@@ -1703,7 +1705,8 @@ Port:
   - 18 is still playing at the accepted touch (simulated media clock);
   - after the press only MissionStart's 14 plays;
   - the depth after the press equals the entry's: endCutscene -1, MissionStart's playPriorityAudio(14) +1.
-  So the press's `audio->stopAll()` is observed. Without it, 18 is still playing after the press.
+  So the press's `audio->stopAll()` is observed. Without it, 18 is still playing after the press. (OG-456 replaced
+  the last two checks: see below.)
 - That `audio->stopAll()` (OG-452's "SoundManager stop") has no original counterpart. GSFailure::update 0x2e20dd,
   ScriptManager::respawnFromBustedOrDie 0x33e7ed, Revive, PlayerTest::Respawn 0x3049e5, ScriptManager::
   rewindRunningScripts 0x33ec05 and GSFailure::dtor 0x2e1f65 call no nativeStopAllSounds / nativeUnloadAllSounds
@@ -1711,7 +1714,7 @@ Port:
   pauseAllSounds / stopLowFpsMusic, Mission::fail and Mission::end). Mission::start 0x3363d1 stops only sound 25
   (stop(0x19)) before playPriorityAudio(14), and PlayerTest::Respawn plays the ambient loop. In the original,
   priority sound 18 therefore plays on over the retry until its 4996 ms end. The smoke pins the port's stop so
-  that removing it is a deliberate change (queue item).
+  that removing it is a deliberate change (queue item). OG-456 removed it.
 - The cutscene depth is never closed, as in the original: each failure and retry adds 2 (entry + 2, press - 1,
   MissionStart's playPriorityAudio(14) + 1), and the opening's priority sounds already left flag 16 set before the
   first failure (depth 2 at the entry), so the entry's mute pass and endCutscene's restore never run on the Play
@@ -1723,9 +1726,107 @@ Port:
 Open:
 
 - presentCity draws the FAILED steps (cinematics_hud.bsprite animation 5) for every failure kind. A death
-  selects END (4), as `failureCaptionAnimation` records.
+  selects END (4), as `failureCaptionAnimation` records. Done by OG-456.
 - bIsInCutscene has two port words on the Play path:
   - `RetailAudio::cutsceneFlag`, set by beginCutscene;
   - `CityRender::scriptInCutscene`, cleared by Mission::fail / CHudManager::show.
 
   Neither has a Play-path reader.
+
+## OG-456: the retry's sounds and the failure caption on the Play path
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; call graph by
+`port/build/reviews/OG-456/scripts/callgraph.py`):
+
+- **No stop on the retry.** GSFailure::update 0x2e20dd, GSFailure::dtor 0x2e1f65 (its player vt+0xc is
+  PlayerTest::Stop 0x301a3d, from _ZTV10PlayerTest 0x4aaf30), ScriptManager::respawnFromBustedOrDie 0x33e7ed (Revive),
+  PlayerTest::Respawn 0x3049e5 and ScriptManager::rewindRunningScripts 0x33ec05 reach, three calls deep, no
+  SoundManager::stop, nativeStopAllSounds, nativeStopSoundBig or nativeUnloadAllSounds. Their only sound calls are
+  update's SoundManager::endCutscene (0x2e2164) and Respawn's playEx (0x304abe). Mission::start 0x3363d1 stops only
+  sound 25 (stop(0x19) at 0x3364f4) before playPriorityAudio(14) (0x3364fe).
+- **MissionStart over a playing priority sound.** playPriorityAudio 0x3537cd is beginCutscene and playEx;
+  SoundManager::playEx 0x352b68 is nativePlaySoundBig(id, volume, loop) under flag 2 and stops nothing.
+  beginCutscene's mute pass does not run either: flag 16 is already set (OG-455). So sound 14 starts beside a
+  still-playing 18 (or 22), which plays on until its own end.
+- **Respawn's ambient loop.** With PlayerTest +0xc0 (Character +188, the vehicle word: `ldr [r6, #0xc0]` at
+  0x304a5e) set, Respawn runs door = 0, CControlManager::exitCar(true), setVehicle(NULL), +316 = 0, +372 = 0,
+  ResetPlayerTest(false), then SoundManager +140 = 1, playEx(GetPlayer()->getAmbientSound(), NULL, true, 1.0f, 0,
+  true, 1.0f, NULL), +140 = 0. GSFailure::update calls Respawn only for a dead or busted player (0x2e21a4 /
+  0x2e21b6 -> 0x2e220c .. 0x2e226a). A driver killed in his car still holds the word: Vehicle::explode 0x3130a1 only
+  calls Vehicle::stopDriving 0x309189 (_cleanupSounds and setDriver: the car's side) and zeroes the player's
+  +0xe0, and Character::die 0x2f2d95 does not touch +0xc0.
+- **The press gate.** GSFailure::update stores +8 = (int)(+8 - StateMachine::getTimeStamp()) (0x2e210c), then:
+  if AnimObject::IsAnimOver, +8 > 0 returns (0x2e211e); otherwise it runs the animation's update (vt+0) and +8 > 0
+  returns (0x2e2142). Either way +8 <= 0 reaches CameraManager::setTouchScreenInputs(true) and
+  ScriptManager::checkScreenPress (0x2e2154). The press waits for the 1000 ms timer only, not for the animation.
+- **The caption.** GSFailure::draw2d 0x2e1e15 draws the +4 AnimObject (AnimObject::Draw at 0x2e1e9c), the animation
+  GSFailure::ctor's SetAnim selected over ScriptManager::getCinematicsHudSprite (cinematics_hud.bsprite): END 4 for a
+  death, BUSTED 6, FAILED 5 otherwise. END, FAILED and BUSTED share AFrames 3..6 and the timing (3, 3, 3, 3, 1 ticks,
+  13 in all); only the last AFrame differs (7 / 8 / 9). Once the animation is over, draw2d sets the MenuManager
+  texts. Text 4 is 0x305a for a failure cause with bit 4 (a death), 0x305d with bit 2 (busted), else 0x304d.
+  Text 5 is -1, or Mission::failureCause for a plain failure. Text 6 is the 0x5001 prompt while +8 < 0 and
+  (+8 & 0x200). Before Draw, a death or busted cause (cause & 6) also fills the screen with draw2DRectangle: red
+  for cause bit 2 (busted), else blue, so blue for a death (ScriptManager::update's s_failure |= 5 at 0x33f5dc;
+  SColor bytes blue, green, red, alpha: 0xff at +0 or +2 by `lsls #0x1e` at 0x2e1e68, as
+  RetailGSFailure::overlayColor), alpha 128 - +8 * 128 / 1000 (128 once +8 <= 0).
+
+Port:
+
+- The press branch (presentImages' acknowledgeFailure) no longer calls `RetailAudio::stopAll`. GSFailure::ctor's
+  18 or 22 plays on beside the rewound MissionStart's 14. The car fire loop's tracker (`fireSoundActive`) is no
+  longer forced off: the rebuilt playback has no burning car, so the next fire update stops 119 as the car's sound,
+  a no-op after the entry's Mission::fail unload.
+- PlayerTest::Respawn's ambient loop: for a death with the vehicle word set (`cityPlayerHoldsVehicleWord`: the
+  native PlayerTest's `scriptPlayerCar.vehicle` with the player car clips, else the car's occupancy), the press
+  plays `ambientSound()` (101) looped through `CityMissionHost::playSound` (RetailAudio::play, the +140 bracket),
+  before Factions::init. The word is read before acknowledgeFailure rebuilds the playback. Respawn's other
+  vehicle-branch statements stay the playback rebuild's.
+- `CityPlayback::acknowledgeFailure` no longer takes `animationFinished`: the gate is `failureElapsedMs >= 1000`.
+  With the 13-tick animations (833 ms at the port's half tick per 16 ms update) this changes no timing; the retry
+  smoke still takes the 4th touch.
+- presentCity draws `CityRender::failureCaption()`: `failureCaptions[failureCaptionAnimation - 4]`, the END /
+  FAILED / BUSTED steps rasterised through the same rasterRetailSpriteAnimation path at load. The load checks that
+  animations 4..6 of cinematics_hud.bsprite are named END, FAILED, BUSTED. The failure frame before
+  CityMissionHost::enterFailure (one game update) and a failure that never reaches it (Mission not in state 4) have
+  no GSFailure in the original. The port still shows its failure screen there, with FAILED as before.
+  `failureAnimationFinished` (the title and prompt are drawn once it is over) reads the drawn animation's frame
+  ends.
+- No digest includes the caption. The opening smoke digest is the opening camera's batch draw list, and the
+  retail session digests are the world session's. Matrix case 36 (a death) draws END now; its .out/.err are
+  byte-identical to the base (orch b121), because it prints no caption, the three animations' timings are
+  identical and the press gate is the same 1000 ms. A press whose dead player still holds the vehicle word also
+  starts the ambient loop 101; case 36 prints no sound list, so that is not visible in its output.
+- Busted: the port has no player arrest (`CityFailureCutsceneHost::playerArrested` is false, PlayerTest +424 is
+  `playerUnknown424`), so BUSTED (6) is selected only by the shared body's world-session test. When an arrest
+  lands, map `playerArrested` to the +424 store and the BUSTED caption follows.
+
+`--opening-retry-smoke-test` now checks:
+
+- right after the accepted touch, exactly 14, 18 and 101 play;
+- 101 plays on through the Revive and the rewound opening;
+- once the player is seated in the Lincoln again, 101 no longer plays (PlayerTest::startDriving 0x303ab9 stops
+  getAmbientSound() at 0x303ae0, RetailPlayer::startDriving; OG-456 review), so the loop does not play on forever;
+- the death's screen draws END (`failureCaption` is `failureCaptions[0]`, 5 steps, frame ends 3, 6, 9, 12, 13, the
+  same for all three).
+
+18's own end is not checked. The WaveOut voice is decoded in wall-clock time, not on the simulated media clock.
+
+Mutations (all fail the smoke):
+
+- `stopAll` added back to the press;
+- `stop(0x12)` added to the press;
+- the Respawn playEx removed;
+- the caption fixed to FAILED;
+- startDriving's stop of the ambient sound removed (OG-456 review).
+
+Not caught: the Respawn loop played unlooped (raw_101.ogg lasts 36.7 s, longer than the observed window, and
+RetailAudio has no loop-flag query), and a press gate later than 1000 ms (the smoke counts touches without pinning
+the 4th; tests/city_collision.cpp's 999 / 1000 ms gate test fails instead).
+
+Open:
+
+- draw2d's texts and rectangle on the Play path. presentCity draws `failureTitle` (0x304d) and the 0x5001 prompt for
+  every failure, so a death should show 0x305a and no reason. The blue (death) and red (busted) fade rectangle is not
+  drawn.
+- Respawn's vehicle-branch statements other than the ambient loop are left to the playback rebuild.
+- The busted mapping waits for a player arrest (above).

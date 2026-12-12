@@ -737,7 +737,8 @@ struct CityRender : CityMaterialPipelines {
         };
         for (const auto& caption : captions) destroyTexture(caption);
         for (const auto& entry : portraits) destroyTexture(entry.second);
-        for (const auto& frame : failureTextures) destroyTexture(frame);
+        for (const auto& caption : failureCaptions)
+            for (const auto& frame : caption.textures) destroyTexture(frame);
         for (const auto& title : missionTitles) {
             for (const auto& frame : title.textures) destroyTexture(frame);
         }
@@ -788,11 +789,14 @@ struct CityRender : CityMaterialPipelines {
     VkSampler minimapSampler = VK_NULL_HANDLE;
     std::vector<CityTexture> captions;
     std::map<int32_t, CityTexture> portraits;
-    std::vector<CityTexture> failureTextures;
     struct HudAnimation {
         std::vector<CityTexture> textures;
         std::vector<uint32_t> frameEnds;
     };
+    // OG-456: the GSFailure +4 AnimObject's animations of cinematics_hud.bsprite (ScriptManager::
+    // getCinematicsHudSprite, GSFailure::ctor 0x2e2004): END 4, FAILED 5 and BUSTED 6, by animation - 4.
+    static constexpr int32_t firstFailureCaptionAnimation = 4;
+    std::array<HudAnimation, 3> failureCaptions;
     std::array<HudAnimation, 13> missionTitles;
     size_t missionTitleIndex = 0;
     std::optional<double> nextMissionFadeMs;
@@ -974,12 +978,28 @@ struct CityRender : CityMaterialPipelines {
     size_t missionRewardIndex = 0; // the title whose PlayerTest::addCash the reward shows
     CityTexture failureTitle;
     CityTexture failurePrompt;
-    std::vector<uint32_t> failureFrameEnds;
     int32_t retailFrameRate = 30;
     bool restoreVehicleGeometry = false;
+    // OG-456: the caption GSFailure::draw2d 0x2e1e15 draws (AnimObject::Draw at 0x2e1e9c): the animation
+    // GSFailure::ctor's SetAnim selected (failureCaptionAnimation: END 4 for a death, BUSTED 6, FAILED 5). A failure
+    // that no ScriptManager::update turned into GSFailure yet (the failure frame itself, or a failure while the
+    // Mission is not in state 4) has no GSFailure in the original; the port still shows its failure screen
+    // with FAILED, as before OG-456.
+    const HudAnimation& failureCaption() const
+    {
+        const auto animation = failureStateEntered ? failureCaptionAnimation : firstFailureCaptionAnimation + 1;
+        const auto index = animation - firstFailureCaptionAnimation;
+        if (index < 0 || index >= static_cast<int32_t>(failureCaptions.size()))
+            throw std::logic_error("GSFailure selected a caption animation other than END, FAILED or BUSTED.");
+        return failureCaptions[static_cast<size_t>(index)];
+    }
+    // AnimObject::IsAnimOver of the drawn caption: draw2d shows the failure texts (MenuManager::setText 4, 5, 6 at
+    // 0x2e1eca..0x2e1f10) only once it is over. GSFailure::update 0x2e20dd does not wait for it (CityPlayback::
+    // acknowledgeFailure): its press gate is the +8 timer alone.
     bool failureAnimationFinished(double elapsedMs) const
     {
-        return failureFrameEnds.empty() || elapsedMs * retailFrameRate / 2000 + 0.5 >= failureFrameEnds.back();
+        const auto& frameEnds = failureCaption().frameEnds;
+        return frameEnds.empty() || elapsedMs * retailFrameRate / 2000 + 0.5 >= frameEnds.back();
     }
     CityTexture cinematicBars;
     CityTexture cinematicSkip;
@@ -1130,7 +1150,7 @@ struct CityRender : CityMaterialPipelines {
     // failure press (GSFailure::update) leaves; its beginCutscene is closed by that press's endCutscene only.
     bool failureStateEntered = false;
     // OG-455: GSFailure::ctor's AnimObject::SetAnim(4 END / 5 FAILED / 6 BUSTED of cinematics_hud.bsprite) for
-    // this failure (store; presentCity draws the FAILED steps for every failure kind, MISSIONS.md "OG-455").
+    // this failure (store; presentCity draws it, CityRender::failureCaption, OG-456).
     int32_t failureCaptionAnimation = -1;
     RetailReward reward{13};
     RetailAnimObject rewardAnimation;  // Reward::animation over huds.bsprite
@@ -2124,7 +2144,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     if (ambushLines)
         for (const auto& dialogue : *ambushLines)
             if (dialogue.portrait >= 0) city.portraits.try_emplace(dialogue.portrait);
-    std::vector<RetailSpriteRasterStep> failure;
+    std::array<std::vector<RetailSpriteRasterStep>, 3> failure; // OG-456: END, FAILED, BUSTED (CityRender::failureCaptions)
     const auto* next = city.opening.payphone && city.opening.payphone->postFight.nextCheckpoint
         ? &city.opening.payphone->postFight.nextCheckpoint->title : nullptr;
     const auto* nextMission = next ? &*city.opening.payphone->postFight.nextCheckpoint : nullptr;
@@ -2169,9 +2189,22 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     const bool hasFailurePrompt = city.opening.vehicleProtection &&
                                   !city.opening.vehicleProtection->failurePrompt.empty();
     if (city.opening.vehicleProtection) {
+        // OG-456: GSFailure::ctor's SetAnim(4 / 5 / 6) selects one of three animations of cinematics_hud.bsprite.
+        // They share AFrames 3..6 and their timing (3, 3, 3, 3, 1 ticks); only the last AFrame differs (7 / 8 / 9).
         try {
-            failure = rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", "FAILED", 480, 320);
+            const std::unique_ptr<IFileStream> stream(assets.openResource("cinematics_hud.bsprite"));
+            if (!stream) throw std::runtime_error("Missing retail sprite cinematics_hud.bsprite");
+            const auto sprite = readRetailSprite(*stream);
+            static constexpr std::array<const char*, 3> names{"END", "FAILED", "BUSTED"};
+            for (size_t i = 0; i < names.size(); ++i) {
+                const auto animation = CityRender::firstFailureCaptionAnimation + i;
+                if (sprite.animations.size() <= animation || sprite.animations[animation].name != names[i])
+                    throw std::runtime_error(std::string("cinematics_hud.bsprite animation ") +
+                                             std::to_string(animation) + " is not " + names[i] + ".");
+                failure[i] = rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", names[i], 480, 320);
+            }
         } catch (const std::runtime_error& error) {
+            failure = {};
             std::cerr << "Could not load retail mission failure animation. " << error.what() << '\n';
         }
     }
@@ -2261,7 +2294,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              (statusHud ? statusHud->gauges.size() * statusHud->gauges.front().layers.size() +
                                                           statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
-                                             failure.size() + hasFailureTitle + hasFailurePrompt +
+                                             failure[0].size() + failure[1].size() + failure[2].size() + hasFailureTitle + hasFailurePrompt +
                                              rewardFrames.size() + cashLabels + 1 +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
@@ -2344,12 +2377,15 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             title.frameEnds.push_back(ticks);
         }
     }
-    city.failureTextures.resize(failure.size());
-    uint32_t end = 0;
-    for (size_t i = 0; i < failure.size(); ++i) {
-        upload(city.failureTextures[i], failure[i].image);
-        end += failure[i].duration;
-        city.failureFrameEnds.push_back(end);
+    for (size_t caption = 0; caption < failure.size(); ++caption) {
+        auto& animation = city.failureCaptions[caption];
+        animation.textures.resize(failure[caption].size());
+        uint32_t end = 0;
+        for (size_t i = 0; i < failure[caption].size(); ++i) {
+            upload(animation.textures[i], failure[caption][i].image);
+            end += failure[caption][i].duration;
+            animation.frameEnds.push_back(end);
+        }
     }
     if (hasFailureTitle)
         upload(city.failureTitle, rasterCaption({0, 0, {}, city.opening.vehicleProtection->failureTitle}, true));
@@ -5235,6 +5271,17 @@ bool cityPlayerSeatedInPlaybackCar(CityRender& city)
     return true;
 }
 
+// OG-456: PlayerTest::Respawn 0x3049e5's test of the Character vehicle word itself (ldr [this, #0xc0] at 0x304a5e,
+// Character +188; neither getVehicle nor the +0xf0 0x400 seat bit). Vehicle::explode 0x3130a1 does not clear it (its
+// Vehicle::stopDriving 0x309189 only releases the car's driver) and Character::die 0x2f2d95 does not either, so a
+// driver killed in the car still holds it at the retry press. With the player car clips the native PlayerTest's word
+// (city.scriptPlayerCar); without them the car's occupancy is the whole state (cityPlayerVehicleIsPlaybackCar).
+bool cityPlayerHoldsVehicleWord(const CityRender& city)
+{
+    if (!city.opening.vehicleCharacterClips) return city.playback.vehicle && city.playback.vehicle->occupied;
+    return static_cast<bool>(city.scriptPlayerCar.vehicle);
+}
+
 // OG-424: the CityRender LevelObjects Explosion::applyExplosionDamage 0x32f769 can reach, other than the exploding
 // CityPlayback car (the source): the player (PlayerTest +0xe0 is CityPlayback::playerHealth; OG-426: seated by
 // PlayerTest::applyDamage's test, its body where it got in), every enabled fight opponent (a disabled one has no
@@ -7960,10 +8007,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         // AnimObject advances by half a sprite tick per retail game update.
         const auto failureTime = city.playback.failureElapsedMs;
         const double tick = failureTime * city.retailFrameRate / 2000;
-        if (!city.failureTextures.empty()) {
-            const auto frame = std::upper_bound(city.failureFrameEnds.begin(), city.failureFrameEnds.end(), tick);
-            const auto index = std::min<size_t>(frame - city.failureFrameEnds.begin(), city.failureTextures.size() - 1);
-            overlay(city.failureTextures[index].descriptor, screen, city.cinematicBarsVertex, 6);
+        // OG-456: GSFailure::draw2d's AnimObject::Draw (0x2e1e9c) of the caption GSFailure::ctor selected (END 4 for
+        // a death, FAILED 5, BUSTED 6: CityRender::failureCaption).
+        const auto& caption = city.failureCaption();
+        if (!caption.textures.empty()) {
+            const auto frame = std::upper_bound(caption.frameEnds.begin(), caption.frameEnds.end(), tick);
+            const auto index = std::min<size_t>(frame - caption.frameEnds.begin(), caption.textures.size() - 1);
+            overlay(caption.textures[index].descriptor, screen, city.cinematicBarsVertex, 6);
         }
         if (city.failureAnimationFinished(failureTime)) {
             if (city.failureTitle.descriptor)
@@ -10039,9 +10089,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // Mission states 1 and 2: the blocking MissionStart holds the opening playback.
             } else if (playback.missionFailure) {
                 const auto& opening = cityRender->opening;
-                const bool animationFinished = cityRender->failureAnimationFinished(playback.failureElapsedMs + delta);
+                // OG-456: PlayerTest::Respawn's vehicle-word test, read before the retry rebuilds the playback.
+                const bool respawnFromVehicle = cityPlayerHoldsVehicleWord(*cityRender);
                 bindCityMission(*cityRender);
-                if (playback.acknowledgeFailure(opening, delta, pressed, animationFinished, cityRender->mission,
+                if (playback.acknowledgeFailure(opening, delta, pressed, cityRender->mission,
                                                 *cityRender->missionHost)) {
                     // OG-455: GSFailure::update's first statement on the press is SoundManager::endCutscene 0x352a55
                     // (0x2e2164), closing GSFailure::ctor's beginCutscene (CityMissionHost::enterFailure). The cutscene
@@ -10060,7 +10111,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->revive.reset();
                             cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, false);
                         }
-                        // GSFailure::update's PlayerTest::Respawn (0x2e226a): Factions::init (0x304ba0).
+                        // GSFailure::update's PlayerTest::Respawn (0x2e226a). OG-456: with the Character vehicle word
+                        // set (0x304a5e) it loops the player's ambient sound: SoundManager +140 = 1, playEx(GetPlayer()->
+                        // getAmbientSound() 0x300e0d, NULL, true, 1.0f, 0, true, 1.0f, NULL) at 0x304abe, +140 = 0, which
+                        // is RetailAudio::play (CityMissionHost::playSound). That branch's other statements (exitCar,
+                        // setVehicle(NULL), ResetPlayerTest) are the playback rebuild's. Then Factions::init (0x304ba0).
+                        if (respawnFromVehicle)
+                            cityRender->missionHost->playSound(cityRender->missionHost->ambientSound(), true);
                         cityRender->factions.init();
                         cityRender->playerDeathFailure = false;
                     }
@@ -10070,8 +10127,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // (Mission +hudWasVisible) and never showed it, so CHudManager +164 WantedMeter stayed off.
                     cityRender->missionHost->showHud();
                     cityRender->missionManager.resume();
-                    if (cityRender->audio) cityRender->audio->stopAll();
-                    cityRender->fireSoundActive = false;
+                    // OG-456: no sound is stopped here. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
+                    // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or
+                    // nativeUnloadAllSounds (MISSIONS.md "OG-456"): GSFailure::ctor's priority sound (18 or 22) plays
+                    // on over the retry until it ends, beside the rewound MissionStart's priority sound 14. The car's
+                    // fire loop 119 keeps its tracker (fireSoundActive): the rebuilt playback has no burning car, so
+                    // the next frame's fire update stops it as the car's sound (a no-op after the entry's unload).
                     if (cityRender->missionTitleIndex >= 4) {
                         cityRender->basketballTutorialVisible = false;
                         cityRender->basketballRouteScript.reset();
@@ -16082,7 +16143,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                          ", stat 18 " + std::to_string(render.achievements->stat(18)) +
                                                          ", amount " + std::to_string(amount) + ").");
                             const auto stat18 = render.achievements->stat(18);
-                            // GSFailure: the press after one second and the failure animation, then the Revive and the
+                            // GSFailure: the press after GSFailure::update's one-second timer, then the Revive and the
                             // rewind to the checkpoint (missionTitleIndex >= 4: activatePostLcCheckpoint).
                             // OG-455: GSFailure::ctor's entry for the dead driver (CityMissionHost::enterFailure): the END
                             // caption animation and priority sound 18 after stop(0x77), closed by the press's endCutscene.
@@ -16518,12 +16579,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 failureSounds.end())
                             throw std::runtime_error("Opening retry smoke: the failure entry did not end the explosion's "
                                                      "sound 110 and play GSFailure::ctor's priority sound 18 in a cutscene.");
+                        // OG-456: presentCity draws that animation's END steps (rasterised like FAILED and BUSTED), whose
+                        // 13 ticks end before the 1000 ms press gate.
+                        const auto& endCaption = render.failureCaptions[0];
+                        if (&render.failureCaption() != &endCaption || endCaption.textures.size() != 5 ||
+                            endCaption.frameEnds != std::vector<uint32_t>{3, 6, 9, 12, 13} ||
+                            std::any_of(render.failureCaptions.begin(), render.failureCaptions.end(),
+                                        [&](const auto& caption) { return caption.frameEnds != endCaption.frameEnds; }))
+                            throw std::runtime_error("Opening retry smoke: the death's failure screen does not draw "
+                                                     "cinematics_hud.bsprite's END animation.");
                         std::cout << "OG-455: GSFailure::ctor's entry: cutscene depth " << depthBefore << " -> "
                                   << entryDepth << ", caption animation " << render.failureCaptionAnimation << ".\n"
                                   << std::flush;
                     }
                     {
-                        // GSFailure: the touches. The first second and the failure animation hold the press.
+                        // GSFailure: the touches. GSFailure::update's +8 timer holds the press for the first second (OG-456:
+                        // the caption animation, 13 ticks = 833 ms, does not gate it).
                         tapScreen();
                         update(16);
                         if (!playback.missionFailure)
@@ -16551,18 +16622,25 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-452: the failure screen took touch " << touches << "; revive "
                                   << render.revive.has_value() << ".\n" << std::flush;
                     }
-                    for (int step = 0; step < 400 && render.revive; ++step) update(100);
+                    std::vector<std::vector<unsigned>> revivalSounds;
+                    for (int step = 0; step < 400 && render.revive; ++step) {
+                        update(100);
+                        revivalSounds.push_back(playingSounds());
+                    }
                     if (render.revive) throw std::runtime_error("Opening retry smoke: the Revive did not finish.");
                     {
-                        // OG-455: GSFailure::ctor's priority sound 18 (4996 ms, on the smoke's simulated media clock)
-                        // is still playing at the accepted touch, so the press's RetailAudio::stopAll is observed:
-                        // without it, 18 is still playing after the press. That stop has no original counterpart
-                        // (GSFailure::update, Respawn, rewindRunningScripts and Mission::start stop no sound but 25;
-                        // MISSIONS.md "OG-455"), so in the original 18 plays on over the retry; this step pins the
-                        // port's stop. The press frame plays only the rewound script's MissionStart (Mission::start:
-                        // playPriorityAudio(14), one cutscene level), so GSFailure::update's endCutscene (0x2e2164)
-                        // leaves the depth where the entry left it. The opening's handoff cue (script 17's priority
-                        // loop) plays again.
+                        // OG-456: the retry stops no sound. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
+                        // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or
+                        // nativeUnloadAllSounds, and Mission::start stops only sound 25 (MISSIONS.md "OG-456"). So
+                        // GSFailure::ctor's priority sound 18 (4996 ms, on the smoke's simulated media clock), playing at
+                        // the accepted touch, plays on after it beside the rewound MissionStart's playPriorityAudio(14)
+                        // (playEx 0x352b68 starts a sound and stops none) and PlayerTest::Respawn's ambient loop 101
+                        // (0x304abe: the dead driver still holds the Lincoln's vehicle word), which loops on (18's own end
+                        // is a WaveOut voice decoded in wall-clock time, so it is not checked). A stop added back to the
+                        // press removes 18 (and 101 with a stop of all); a missing
+                        // Respawn removes 101. MissionStart's playPriorityAudio(14) is one cutscene level, so
+                        // GSFailure::update's endCutscene (0x2e2164) leaves the depth where the entry left it. The
+                        // opening's handoff cue (script 17's priority loop) plays again.
                         const auto listed = [](const std::vector<unsigned>& ids) {
                             std::string text;
                             for (const auto id : ids) text += " " + std::to_string(id);
@@ -16572,10 +16650,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             [](const CityAudioCue& cue, uint32_t time) { return cue.timeMs < time; });
                         if (handoffCue == opening.audio.end())
                             throw std::runtime_error("Opening retry smoke: the opening has no audio cue after its handoff.");
-                        bool titleSound = false, cueSound = false;
+                        bool titleSound = false, cueSound = false, ambientLoop = true;
+                        for (const auto& sounds : revivalSounds)
+                            ambientLoop &= std::find(sounds.begin(), sounds.end(), 101u) != sounds.end();
+                        int retryFrames = 0;
                         playFrames(4000, [&] {
                             titleSound |= render.audio->playing(14);
                             cueSound |= render.audio->playing(handoffCue->soundId);
+                            ambientLoop &= render.audio->playing(101);
+                            ++retryFrames;
                             return playback.protectionRegistered;
                         });
                         std::cout << "OG-452: sounds playing at the failure:" << listed(failureSounds) << "; at the touch:"
@@ -16585,12 +16668,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-455: sounds after the failure entry:" << listed(entrySounds)
                                   << "; cutscene depth at the entry " << entryDepth << ", after the press " << pressDepth
                                   << ".\n" << std::flush;
+                        std::cout << "OG-456: after the press PlayerTest::Respawn's ambient loop 101 played throughout "
+                                  << ambientLoop
+                                  << " (Revive " << revivalSounds.size() << " x 100 ms, then " << retryFrames
+                                  << " x 16 ms).\n" << std::flush;
                         if (std::find(pressSounds.begin(), pressSounds.end(), 0x12u) == pressSounds.end())
                             throw std::runtime_error("Opening retry smoke: GSFailure::ctor's priority sound 18 ended before "
-                                                     "the accepted touch, so the press's RetailAudio::stopAll is not observed.");
-                        if (retrySounds != std::vector<unsigned>{14} || !titleSound || !cueSound)
-                            throw std::runtime_error("Opening retry smoke: the retry did not stop the failure's sounds "
-                                                     "(RetailAudio::stopAll) and play only the rewound opening's sounds.");
+                                                     "the accepted touch, so the retry's sounds are not observed.");
+                        if (retrySounds != std::vector<unsigned>{14, 0x12, 101})
+                            throw std::runtime_error("Opening retry smoke: the retry did not leave GSFailure's sound 18 playing "
+                                                     "beside MissionStart's 14 and PlayerTest::Respawn's ambient loop 101 (a "
+                                                     "port-only stop, or the Respawn's playEx missing).");
+                        if (!ambientLoop || !titleSound || !cueSound)
+                            throw std::runtime_error("Opening retry smoke: after the retry the ambient loop 101 did not play "
+                                                     "on, or the rewound opening's sounds did not play.");
                         if (pressDepth != entryDepth)
                             throw std::runtime_error("Opening retry smoke: the press did not end GSFailure::ctor's cutscene "
                                                      "(SoundManager::endCutscene 0x352a55).");
@@ -16604,9 +16695,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                  std::to_string(render.hudVisible) + ", failures " +
                                                  std::to_string(playback.missionFailureCount) + ", title " +
                                                  std::to_string(render.missionTitleIndex) + ").");
+                    // OG-456 review: PlayerTest::startDriving 0x303ab9 stops the ambient sound (SoundManager::stop(
+                    // GetPlayer()->getAmbientSound()) at 0x303ae0, RetailPlayer::startDriving), so the respawn's loop 101
+                    // ends when the player is seated in the Lincoln again; it does not play on forever.
+                    if (render.audio->playing(101))
+                        throw std::runtime_error("Opening retry smoke: PlayerTest::Respawn's ambient loop 101 still plays "
+                                                 "after the player is seated again (PlayerTest::startDriving's stop).");
                     std::cout << "OG-452: after the retry the player is respawned (health " << playback.playerHealth
                               << ") and seated, the HUD is shown and ProtectCar(aLincoln_00) is registered again with the "
-                                 "DriveBad spy gauge.\n" << std::flush;
+                                 "DriveBad spy gauge; the seat stopped the ambient loop 101.\n" << std::flush;
                     {
                         // The drive away: WaitEscape (3500 ms after the entry, 1600 cm from the start), then
                         // MissionClearConditions (~MissionConditionProtectCar: useSpyBGInSpyGauge).

@@ -2573,11 +2573,11 @@ void poseRetailDoor(const std::filesystem::path& root)
             "Opening protection did not select its retail title and empty reason.");
     require(opening.vehicleProtection->failurePrompt == "Touch the screen to continue",
             "Opening failure selected the wrong retail input prompt.");
-    require(!protectedCar.acknowledgeFailure(opening, 999, true, true, protectedMission.mission, protectedMission) &&
-            !protectedCar.acknowledgeFailure(opening, 1, true, false, protectedMission.mission, protectedMission) &&
-            !protectedCar.acknowledgeFailure(opening, 1, false, true, protectedMission.mission, protectedMission),
-            "Opening failure accepted input before both gates or without a press.");
-    require(protectedCar.acknowledgeFailure(opening, 0, true, true, protectedMission.mission, protectedMission) &&
+    // OG-456: GSFailure::update's gate is the 1000 ms +8 timer alone (the caption animation is not waited for).
+    require(!protectedCar.acknowledgeFailure(opening, 999, true, protectedMission.mission, protectedMission) &&
+            !protectedCar.acknowledgeFailure(opening, 1, false, protectedMission.mission, protectedMission),
+            "Opening failure accepted input before its 1000 ms timer or without a press.");
+    require(protectedCar.acknowledgeFailure(opening, 0, true, protectedMission.mission, protectedMission) &&
             protectedCar.elapsedMs == opening.handoffMs && !protectedCar.vehicle &&
             !protectedCar.protectionRegistered && !protectedCar.missionFailure,
             "Opening retry did not restore the authored script handoff.");
@@ -3090,7 +3090,7 @@ void poseRetailDoor(const std::filesystem::path& root)
             driverMission.update(16);
             require(driver.missionFailure == -1 && driver.missionFailureCount == 1,
                     "Live Hummer state did not trigger ProtectCar.");
-            require(driver.acknowledgeFailure(world, 1000, true, true, driverMission.mission, driverMission) &&
+            require(driver.acknowledgeFailure(world, 1000, true, driverMission.mission, driverMission) &&
                     driver.nextMissionVehicleActive && !driver.nextMissionVehicleAcquired && !driver.vehicle &&
                     !driver.missionFailure && driver.missionFailureCount == 1,
                     "Retry did not retain the active Hummer mission and reset the route.");

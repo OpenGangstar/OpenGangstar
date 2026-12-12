@@ -741,8 +741,10 @@ struct CityPlayback {
 
     // OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions
     // (retailMissionClearConditions is the only clear). OG-443: a retry that rebuilds the playback keeps
-    // missionConditions' CHudManager and PlayerTest bindings (the Application owns both).
-    bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed, bool animationFinished,
+    // missionConditions' CHudManager and PlayerTest bindings (the Application owns both). OG-456: the press is
+    // GSFailure::update 0x2e20dd's: taken once its +8 timer (1000 ms) has run out, whether or not the caption
+    // animation is over.
+    bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed,
                             RetailMission& mission, RetailMissionHost& missionHost);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);
     void advance(const std::vector<CityDialogue>& dialogue, uint32_t durationMs, double deltaMs, bool pressed);

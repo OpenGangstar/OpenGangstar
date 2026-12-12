@@ -10438,15 +10438,21 @@
     },
     {
       "id": "OG-456",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retry audio and caption: the City retry press calls audio->stopAll(), which has no original call (GSFailure::update/dtor, respawnFromBustedOrDie, Revive, rewindRunningScripts call no sound function; sound 18 plays on over the retry). Remove it, port PlayerTest::Respawn's ambient loop, update the retry smoke. Draw failureCaptionAnimation on the failure screen (END 4 for death, FAILED 5, BUSTED 6) instead of FAILED for all, keeping the press gate tied to the drawn animation's frame ends. Map playerArrested to the +424 flag once an arrest is ported.",
-      "notes": "From the OG-455 review."
+      "notes": "From the OG-455 review. Done: the City retry press no longer stops any sound (no original call on the GSFailure/Respawn/rewind path); PlayerTest::Respawn's ambient loop (sound 101, looped, when the dead player still holds a vehicle, 0x304a5e/0x304abe) is played and stopped again by startDriving (0x303ae0); the failure gate is the 1000 ms timer alone (0x2e2154); the failure screen draws END/FAILED/BUSTED from GSFailure's SetAnim. Reviewed with reviewer fixes, BATCH122 with the full matrix."
     },
     {
       "id": "OG-457",
       "status": "TODO",
       "description": "Player combat input follow-ups: a stick move closes the combo window (handleStickMove 0x32e615, resetStickState); a release during a ControlManager lock reaches no handler; the 5000 ms combat exit (goFromCombatToIdle); the payphone buffered press re-running the acquire; draw the player reaction clips and the 86/162/164 clip ends; tests for the surviving mutations (player category 8, camera tap goToCombatIdle, player 165 guard).",
       "notes": "From the OG-453 review."
+    },
+    {
+      "id": "OG-458",
+      "status": "TODO",
+      "description": "Failure screen follow-ups: the failure texts (title 0x305a and no reason line for a death, 0x305d for busted, instead of 0x304d for all); the coloured fade rectangle (death blue, busted red: cause bit 1 at 0x2e1e68, as RetailGSFailure::overlayColor) on the Play path; a lost race (Mission not in state 4) with no failure screen or press-gated retry, then drop the FAILED fallback; Respawn's other vehicle steps (exitCar, setVehicle(NULL), +316/+372, ResetPlayerTest); no-clips cars and the ambient 101 play/stop; a loop-flag query so the smoke can check 101 loops.",
+      "notes": "From the OG-456 review."
     }
   ],
   "orchestrator_resources": [

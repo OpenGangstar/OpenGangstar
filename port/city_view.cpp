@@ -5472,13 +5472,16 @@ std::optional<std::array<float, 3>> CityPlayback::vehicleObjectivePosition(const
 }
 
 bool CityPlayback::acknowledgeFailure(const CityOpening& opening, double deltaMs,
-                                      bool pressed, bool animationFinished, RetailMission& mission,
+                                      bool pressed, RetailMission& mission,
                                       RetailMissionHost& missionHost)
 {
     if (!missionFailure) return false;
     failureElapsedMs += deltaMs;
-    // GSFailure holds input for one second and waits for the cinematic.
-    if (!pressed || !animationFinished || failureElapsedMs < 1000) return false;
+    // OG-456: GSFailure::update 0x2e20dd: +8 (1000 from GSFailure::ctor) -= the frame time (0x2e210c); while +8 > 0
+    // it returns (0x2e211e / 0x2e2142) whether or not AnimObject::IsAnimOver; at +8 <= 0 it asks
+    // ScriptManager::checkScreenPress (0x2e2154), also before the caption animation is over (that animation
+    // only gates draw2d's texts).
+    if (!pressed || failureElapsedMs < 1000) return false;
     // OG-149: the retry deletes the failed attempt's conditions through the Mission (a no-op after
     // Mission::fail or Mission::idle, which already deleted them).
     retailMissionClearConditions(mission, missionHost, missionConditions);
