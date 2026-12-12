@@ -395,6 +395,13 @@ that these opponents are not AIManager controllers; see below.)
 * Opcode 46 0x33ac02 is `CityPlayback::factionsAttack` (COMBAT.md OG-423).
 * OG-438: script 27's allies LC_00 and Juan_00 (+428 6) are CityPlayback fight bodies with no controller (Enable
   adds none for 6); opcode 46 and NPC::Update's attack branch drive them (COMBAT.md "Script 27's allies").
+* OG-447: the player's lock is PlayerTest's: the punch press (PlayerTest::attack 0x305a1d -> acquireTarget 0x3035d1)
+  takes PlayerTest::getAttackableTarget 0x303315's choice (the shared `retailPlayerGetAttackableTarget`: s_type 5,
+  NPC::isTargetable, on screen through the camera frustum, NPC::isHostileTo unless Fists, Fists within twice the
+  range, the best front / distance score); the lock button (toggleLock 0x301359) only releases it. An ally (+4 0x240,
+  no bit 2) is never locked, and Character::punch's filter (`retailCharacterPunchTarget`, 0x2f71cc) keeps the
+  player's punch off him: the player's punch on an NPC raises NPC::notifyAttacked (its EvNPC 9 to a GuardController)
+  only through that filter (COMBAT.md "The player's lock and punch (OG-447)").
 * OG-444: `CityPlayback::detachedCopy` gives a test step's copy (the script 36 harness's `isolatedFight` and
   `secondFight`) its own AIManager, so the copy's updates cannot reach this playback's controllers. A RetailAiManager
   is not copyable, so a playback whose AIManager holds a controller is refused (logic_error) rather than shared.

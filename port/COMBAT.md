@@ -625,12 +625,93 @@ fight bodies (`CityPlayback::locoOpponents`) through the existing MeleeNpc / upd
   calls Character::punched only if its +4 has bit 2 (0x2f71cc) and its category is 5 (0x2f71d2) or 3 (0x2f71d8), so
   he neither flinches nor loses health.
 * Kills by an ally count for 79 (WaitKilled on the tags): the kill test is the Loco's health.
-* The player's Q lock is unchanged (nearest opponent not on Side::friendly). With Fists the original's
-  PlayerTest::getAttackableTarget 0x303315 also takes any visible NPC (0x30333c sets the flag that skips the
-  isHostileTo test), so an ally can be locked in both.
+* (Corrected by OG-447.) The player's lock never takes an ally: PlayerTest::getAttackableTarget 0x303315 skips
+  NPC::isHostileTo with Fists (0x30333c), but NPC::isTargetable (0x30338e) needs LevelObject +4 bit 2 (0x30120a),
+  which +4 0x240 lacks. See "The player's lock and punch (OG-447)".
 * The closing ends their part: its 105 PlayScript(84) runs 93, whose Disable(Juan_00, LC_00, ElToro_00, Latisha_00)
   moves them to list 2 (the closing's last placements); the port marks both fight bodies disabled when the closing
   ends (updateLocoFight does not run during the cinematic). Script 28's opcode 46 therefore does not reach them, in
   the original as in the port.
 * Deviation (unchanged pattern): the bodies spawn with the Enable marker's yaw, not the walk's final heading; the
   attack turns them at once.
+
+## The player's lock and punch (OG-447)
+
+The player's lock on the default Play path (`CityPlayback::punchLocoOpponent` for the fight bodies, vulkan.cpp's
+payphone block for the payphone Loco) is now the original's PlayerTest flow. Verified in the ARM build
+(`llvm-objdump --mcpu=arm1136jf-s`) against `src/game/ai/PlayerTest.cpp`:
+
+* **The lock button** is PlayerTest::toggleLock 0x301359. When targetLocked (+0x162) is set it calls
+  `_SetTarget(0, true)`. Otherwise it flips lockRequested (+0x161) and clears +0x163. A full sweep of the code finds
+  +0x161 stored only by `_SetTarget`, toggleLock, acquireTarget and the ctor, and read nowhere. So the lock button
+  releases a lock and never takes one. Before OG-447 the port's Q press locked the nearest opponent; that was not the
+  original. (The retail HUD does not even create a button of type 1: CHudManager::CHudManager 0x324c85 builds types
+  0, 2, 3, 4, 5, 6, 7, 8, 10 and 11 only, and 18 is the cinematic skip, so COnFootControlHandler::handleLockPressed
+  0x32e59d is unreachable on the touch HUD.)
+* **The original's explicit lock-on is the camera tap**, not a button: CameraManager::processTouchRelease 0x333095,
+  on foot, takes tappedTarget 0x332f95 (getClickedTarget 0x332cf5: enabled, visible, on screen, +4 bit 2, alive) and
+  calls `_SetTarget(hit, true)`, or `_SetTarget(0, true)` when the tap hits the held target or nothing; a double tap
+  releases. The port does not bind it yet (CAMERA.md "No touch release point"), so on the default Play path the punch
+  press is the only way to take a lock.
+* **The attack button** is PlayerTest::attack 0x305a1d. It always calls acquireTarget 0x3035d1 first. acquireTarget
+  returns when Character +260 (a target) is set. Otherwise it calls `getAttackableTarget(this + 4,
+  WeaponManager::getCurrentWeapon(), NULL)`, then `_SetTarget(t, true)` (notifyTargeted, camera mode 1,
+  goToCombatIdle, Lock::setTarget) and lockRequested = 1. So the first punch press takes the lock, and a held lock is
+  never switched by a punch. With a gun attack then shoots or readies (the gun aim uses isFacingTarget when locked).
+  With Fists it kicks a downed target or punches.
+* **PlayerTest::getAttackableTarget 0x303315** (static in effect: r0 source, r1 weapon, r2 fallback):
+  * melee = `getWeaponType() == 0` (0x303330 / 0x30333c).
+  * Candidates come from GameObjectManager::GetFirst(0) / +0xc. Each must be s_type 5 (0x303374), NPC::isTargetable
+    (0x30338e), LevelObject::isVisibleOnScreen 0x31696d (0x303396), and, unless melee, NPC::isHostileTo(source)
+    (0x3033a2..0x3033ae).
+  * range = (float)getRange, doubled for melee (0x3033d0). With melee a candidate with range² < d² is skipped
+    (0x303414, fcmplt). A gun has no distance filter.
+  * score = dot(normalize(cand - self), GetFront) × (1 - d²/range²) × (NPC +428 == 1 ? 0.6 : 1.0) (0x3034e8, literals
+    0x3f19999a / 0x3f800000). The first candidate is taken, and only a strictly greater score replaces it (0x303544,
+    fcmpgt). No candidate gives the fallback (NULL).
+  * NPC::isTargetable 0x3011e5: not isDead, not Character::isDying (86 / 175), LevelObject +4 bit 2 (0x30120a, `lsls
+    #0x1d`). Script 27's allies (+4 0x240) fail it, so the player never locks an ally, with Fists or a gun. OG-438's
+    note that Fists could lock an ally was wrong.
+* **PlayerTest::Update 0x304ec9's lock block** releases the lock when the target is dead (after onObjectKilled), when
+  its scene node is hidden (a disabled Character), or when |normalize(target - player).z| > cosf(0.2617994f).
+
+The port shares the retail function: `retailPlayerGetAttackableTarget` (world_host_player_attack.cpp, OG-276), with
+`retailNpcIsTargetable` and `retailWorldNpcIsHostileTo`. `CityPlayerLockWorld` (city_view.cpp) adapts it. It lists
+the enabled fight bodies (name order), then the payphone attacker, then the player (category 8, front from its yaw).
+Flags4 is the record word plus bit 2 for a tagged body (NPC::tagForKill). Health, dying, faction, +356, +260 and
++428 come from the fight bodies. isVisibleOnScreen is `retailBatchFrustumIntersects` of the camera's
+`RetailVisibilityFrustum` (`CityPlayback::viewFrustum`, set each frame by vulkan.cpp from the city camera node,
+fov, near, far and the swapchain aspect) against the body's skin-mesh box, as `retailLevelObjectIsVisibleOnScreen`
+(OG-350) does. A playback with no frustum refuses the call (logic_error). The weapon is the playback's
+`RetailWeaponState` for the player (`MeleeGun::withLoaded`): Fists on CityPlayback.
+
+* `CityPlayback::punchLocoOpponent`: Update's release tests, then the lock button (release only), then the punch
+  press's acquireTarget (`playerAttackableTarget`), then the punch on the locked body or, with no lock, the nearest
+  (as before).
+* The payphone (vulkan.cpp): the lock button releases `payphoneTargetLocked`. A punch press with no lock sets it
+  when `CityPlayback::acquirePayphoneLock` picks the payphone attacker. Before ActorAttack the attacker is still a
+  cinematic placement; it is a candidate with its record words and the rest-pose skin box. So script 17's 108
+  WaitForLock passes on the first punch press with the Loco on screen within 300 cm, as in the original (111
+  HudHighlight(3) blinks the attack button, not the lock button).
+
+**Character::punch's target filter on the player's punch.** `retailCharacterPunchTarget` (retail_character.cpp) is
+the filter Character::punch 0x2f710d applies (0x2f71b2..0x2f71dc, 0x2f73d0):
+* A category 8 target passes when PlayerTest +372 is 0. With +372 set it re-reads s_type and goes to the 5 / 3 tests,
+  skipping bit 2.
+* Any other target needs LevelObject +4 bit 2 (0x2f71cc).
+* Category 5 then gives punched (isTargetInRange, victimHittable); category 3 gives applyDamage(5).
+
+`retailCharacterPunch` (the NPC's punch) and `CityPlayback::punchMeleeVictim` (the player's punch) both call it. A
+body without bit 2 (an ally, +4 0x240) takes no flinch, damage, sound or NPC::notifyAttacked from the player's
+punch. Before OG-447 the player's punch flinched any body and only the damage tested bit 2.
+
+Deviations and open items:
+* Spawned ambient pedestrians are not candidates (they are not Characters on this path).
+* onObjectKilled (0x304c05) on a release by death is not ported: its lrand48 draw and killed-reaction sound (NPC +428
+  0 to 3; the city Locos are +428 6 and the LocoGuards +428 5, so no fight on this path draws one) and its EvPlayer(1 / 7 / 0) raise.
+* With no lock (no attackable NPC on screen within twice the Fists range) the port still punches the nearest
+  non-friendly opponent, as before OG-447. In the original Character::punch with Character +260 NULL lands on nothing
+  (0x2f71b4).
+* PlayerTest::Update's continuous orientTowards on the locked target is not ported. The punch still faces its body.
+* The city player has only Fists, so the gun branch (the hostility test, no distance filter) runs only in the shared
+  function and its tests (`verifyPlayerLock`, city_collision.cpp; world_host_player_attack tests).

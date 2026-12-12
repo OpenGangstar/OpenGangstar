@@ -1116,6 +1116,25 @@ bool retailCharacterKick(CCtx c) {
     return kicked;
 }
 
+// Character::punch 0x2f710d's target filter (OG-447: shared with the CityPlayback player's punch). The host reads
+// keep the earlier inline order: s_type, then PlayerTest +372 (the Player) or LevelObject +4 (0x2f71cc), then
+// s_type again for the 5 (0x2f71d2) and 3 (0x2f71d8) tests.
+RetailPunchTarget retailCharacterPunchTarget(RetailCharacterCombatHost &host, RetailCombatObject t) {
+    if (!t) // 0x2f71b4
+        return RetailPunchTarget::none;
+    if (host.objectCategory(t) == 8) { // 0x2f71c6
+        if (!host.playerUnknown372()) // 0x2f73d0
+            return RetailPunchTarget::character;
+    } else if (!(host.objectFlags4(t) & 4u)) { // 0x2f71cc lsls #0x1d / bpl
+        return RetailPunchTarget::none;
+    }
+    if (host.objectCategory(t) == 5) // 0x2f71d2
+        return RetailPunchTarget::character;
+    if (host.objectCategory(t) == 3) // 0x2f71d8
+        return RetailPunchTarget::vehicle;
+    return RetailPunchTarget::none;
+}
+
 bool retailCharacterPunch(CCtx c) {
     std::uint32_t &flags = c.self.combatFlags240();
     if (isCurrent(c, 89)) {
@@ -1141,15 +1160,8 @@ bool retailCharacterPunch(CCtx c) {
     }
     RetailCombatObject t = c.self.combatTarget();
     if (t) {
-        bool hitPath = false;
-        bool checkTypes = true;
-        if (c.host.objectCategory(t) == 8) {
-            if (!c.host.playerUnknown372())
-                hitPath = true;
-        } else if (!(c.host.objectFlags4(t) & 4u)) {
-            checkTypes = false;
-        }
-        if (checkTypes && (hitPath || c.host.objectCategory(t) == 5)) {
+        const RetailPunchTarget path = retailCharacterPunchTarget(c.host, t);
+        if (path == RetailPunchTarget::character) {
             if (retailCharacterIsTargetInRange(c, static_cast<float>(c.self.combatWeapon().range()),
                                                static_cast<float>(c.self.combatWeapon().cone()))) {
                 RetailCombatObject victim = c.self.combatTarget();
@@ -1165,7 +1177,7 @@ bool retailCharacterPunch(CCtx c) {
                     nextPunch(c);
                 }
             }
-        } else if (checkTypes && c.host.objectCategory(t) == 3) {
+        } else if (path == RetailPunchTarget::vehicle) {
             c.host.objectApplyDamage(t, 5, c.self.combatSelf(), true);
             nextPunch(c);
         }

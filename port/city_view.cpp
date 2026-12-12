@@ -26,6 +26,7 @@
 #include "retail_weapon_manager.h"
 #include "retail_world_load.h"
 #include "world_host_npc_combat_binding.h"
+#include "world_host_player_attack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -3231,10 +3232,10 @@ Transform meleeNodeWorld(const MeleeBody& body, std::string_view name)
     return compose(pose.world, pose.joints.at(*index));
 }
 
-// OG-422: PhysicsBodyData +4's transformedBoundingBox Z of a Character body (Character::getSkinMesh's skinned node,
-// whose box is CColladaSkinnedMesh's joint-box computation over the live joint absolutes: computeRetailSkinBounds),
-// the box CastRay 0x3179d5 tests the hit height against.
-RetailPhysicsZBounds meleeBodyBounds(const MeleeBody& body)
+// Character::getSkinMesh's (+172) transformed bounding box: CColladaSkinnedMesh's joint-box computation over the live
+// joint absolutes (computeRetailSkinBounds) of the skeleton CityRender draws the body with. OG-447: also the box
+// LevelObject::isVisibleOnScreen 0x31696d tests against the camera's SViewFrustum.
+RetailBatchBox meleeSkinBox(const MeleeBody& body)
 {
     const auto& actor = *body.actor;
     if (actor.skins.empty()) throw std::logic_error("CityPlayback melee AI: " + body.name + " has no skinned mesh.");
@@ -3247,7 +3248,15 @@ RetailPhysicsZBounds meleeBodyBounds(const MeleeBody& body)
     live.reserve(matrices.size());
     for (const auto& matrix : matrices) live.push_back({&matrix, false});
     const auto box = computeRetailSkinBounds(live, skin.jointBoundsCm);
-    return {box[0][2], box[1][2]};
+    return {box[0], box[1]};
+}
+
+// OG-422: PhysicsBodyData +4's transformedBoundingBox Z of a Character body (meleeSkinBox), the box CastRay 0x3179d5
+// tests the hit height against.
+RetailPhysicsZBounds meleeBodyBounds(const MeleeBody& body)
+{
+    const auto box = meleeSkinBox(body);
+    return {box.minimum[2], box.maximum[2]};
 }
 
 // OG-422: an armed NPC's Weapon (WeaponManager::createWeapon(type) 0x33172d, Weapon::Load 0x330665) over its
@@ -3317,6 +3326,15 @@ public:
     void* secondaryNode() override { return isDouble() ? &secondGun : nullptr; }
     std::uint32_t flags4() override { meleeUnported("Weapon LevelObject +4 of an NPC gun (NPC::die drop)"); }
     std::int32_t metatype() override { return static_cast<std::int32_t>(owner.melee->weapon.metatype); }
+
+    // OG-447: the Weapon object of these words (Fists included: metatype 50) as Weapon::Load leaves it, for the reads
+    // PlayerTest::getAttackableTarget 0x303315 makes (getWeaponType 0x303330, getRange 0x3033c0).
+    template <class F> auto withLoaded(F&& body)
+    {
+        RetailWeaponState state(*this, *this, *this);
+        state.loadScalars(definition());
+        return body(state);
+    }
 
 private:
     template <class F> bool run(F&& body)
@@ -4122,6 +4140,184 @@ MeleeObject MeleeNpc::attackableTarget(MeleeObject character)
     return retailGetAttackableTarget(targets, character);
 }
 
+// OG-447: one list-0 object PlayerTest::getAttackableTarget 0x303315 walks for the player's lock: a CityPlayback
+// Character (an enabled fight opponent, the payphone attacker) or the Player, the asker (s_type 8). The words are the
+// ones MeleeNpc's GameObjectManager::getAttackableTarget world reads, taken when the lock is asked for.
+struct CityLockObject {
+    std::string name;
+    bool player = false;               // s_type 8; every other object is an NPC (s_type 5)
+    RetailCombatPoint position{};      // vt+0x30 GetPosition
+    RetailCombatPoint front{};         // vt+0x3c GetFront (read on the asker only)
+    uint32_t flags4 = 0;               // LevelObject +4: bit 0 enabled, bit 2 the record's or NPC::tagForKill's
+    int32_t health = 0;                // vt+0x50 (vt+0x54 isDead: <= 0)
+    bool dying = false;                // Character::isDying 0x2f15a1: animation 86 or 175
+    int32_t category428 = 0;           // NPC +428
+    std::optional<int32_t> faction;    // NPC +424
+    uint32_t flags356 = 0;             // NPC +356
+    std::optional<std::string> target; // Character +260
+    MeleeBody body;                    // Character::getSkinMesh's skinned node (isVisibleOnScreen)
+};
+
+// The worlds the ported PlayerTest::getAttackableTarget (retailPlayerGetAttackableTarget, world_host_player_attack.cpp)
+// reads, over CityLockObjects: the K19 list (RetailAttackableTargetWorld), the K18 s_type read
+// (RetailCharacterCombatHost) and the attack world's isDying / GetFront / NPC +428 (RetailPlayerAttackWorld). Every
+// other callee is not on that function's path and throws.
+class CityPlayerLockWorld final : public RetailAttackableTargetWorld,
+                                  public RetailCharacterCombatHost,
+                                  public RetailPlayerAttackWorld {
+public:
+    CityPlayerLockWorld(std::vector<CityLockObject>& objects, const RetailFactions& factions,
+                        const RetailVisibilityFrustum* frustum)
+        : objects(objects), table(factions), frustum(frustum)
+    {
+    }
+    RetailCombatObject token(size_t index) { return reinterpret_cast<RetailCombatObject>(&objects.at(index)); }
+    CityLockObject& object(RetailCombatObject token)
+    {
+        for (auto& entry : objects)
+            if (reinterpret_cast<RetailCombatObject>(&entry) == token) return entry;
+        throw std::logic_error("PlayerTest::getAttackableTarget: a LevelObject that is no CityPlayback Character.");
+    }
+    RetailCombatObject named(const std::optional<std::string>& name)
+    {
+        if (!name) return nullptr;
+        for (auto& entry : objects)
+            if ((entry.player ? std::string("Player") : entry.name) == *name) return reinterpret_cast<RetailCombatObject>(&entry);
+        return nullptr; // a disabled Character (list 2) or one this lock does not hold
+    }
+    RetailCombatObject playerToken()
+    {
+        for (size_t i = 0; i < objects.size(); ++i)
+            if (objects[i].player) return token(i);
+        return nullptr;
+    }
+
+    // ---- RetailAttackableTargetWorld (GameObjectManager::s_gom list 0, in CityLockObject order)
+    RetailCombatObject firstObject() override { return objects.empty() ? nullptr : token(0); }
+    RetailCombatObject nextObject(RetailCombatObject current) override
+    {
+        for (size_t i = 0; i + 1 < objects.size(); ++i)
+            if (token(i) == current) return token(i + 1);
+        return nullptr;
+    }
+    std::int32_t category(RetailCombatObject o) override { return object(o).player ? 8 : 5; }
+    std::uint32_t flags4(RetailCombatObject o) override { return object(o).flags4; }
+    bool isDead(RetailCombatObject o) override { return object(o).health <= 0; }
+    std::int32_t health(RetailCombatObject o) override { return object(o).health; }
+    RetailCombatPoint position(RetailCombatObject o) override { return object(o).position; }
+    std::optional<std::int32_t> faction(RetailCombatObject o) override
+    {
+        if (object(o).player) meleeUnported("NPC +424 of the Player");
+        return object(o).faction;
+    }
+    std::uint32_t flags356(RetailCombatObject o) override { return object(o).flags356; }
+    RetailCombatObject target260(RetailCombatObject o) override { return named(object(o).target); }
+    std::int32_t weaponRange(RetailCombatObject) override { meleeUnported("getWeapon ->getRange (K19, the player lock)"); }
+    std::int32_t weaponType(RetailCombatObject) override { meleeUnported("getWeapon ->getWeaponType (K19, the player lock)"); }
+    RetailCombatObject player() override { return playerToken(); }
+    const RetailFactions& factions() override { return table; }
+    bool isVisibleOnScreen(RetailCombatObject o) override
+    {
+        // LevelObject::isVisibleOnScreen 0x31696d: getSkinMesh NULL -> false; else CameraManager's
+        // getCamera()->getViewFrustum() (read first), then the mesh's getTransformedBoundingBox, and
+        // SViewFrustum::intersects 0x2178cd (retailBatchFrustumIntersects, as retailLevelObjectIsVisibleOnScreen).
+        auto& entry = object(o);
+        if (!entry.body.actor || entry.body.actor->skins.empty()) return false;
+        if (!frustum)
+            throw std::logic_error("LevelObject::isVisibleOnScreen 0x31696d: CityPlayback has no camera view frustum "
+                                   "(CityPlayback::viewFrustum, bound by the renderer).");
+        return retailBatchFrustumIntersects(*frustum, meleeSkinBox(entry.body));
+    }
+
+    // ---- RetailCharacterCombatHost (only s_type is on getAttackableTarget's path: 0x303374)
+    std::int32_t combatRand48() override { meleeUnported("lrand48 (the player lock)"); }
+    void combatPlaySound(std::int32_t) override { meleeUnported("SoundManager::playEx (the player lock)"); }
+    std::uint32_t combatRealTime() override { meleeUnported("getRealTime (the player lock)"); }
+    std::int32_t objectCategory(RetailCombatObject o) override { return category(o); }
+    RetailCombatPoint objectPosition(RetailCombatObject o) override { return position(o); }
+    std::int32_t objectAnimation(RetailCombatObject) override { meleeUnported("Character +124 (the player lock)"); }
+    bool objectIsDead(RetailCombatObject o) override { return isDead(o); }
+    std::uint32_t objectFlags4(RetailCombatObject o) override { return flags4(o); }
+    std::int32_t objectFaction(RetailCombatObject) override { meleeUnported("NPC +424 (K18, the player lock)"); }
+    void objectPunched(RetailCombatObject, std::int32_t, std::int32_t, RetailCombatObject) override
+    {
+        meleeUnported("Character::punched (the player lock)");
+    }
+    void objectApplyDamage(RetailCombatObject, std::int32_t, RetailCombatObject, bool) override
+    {
+        meleeUnported("applyDamage (the player lock)");
+    }
+    void objectShooted(RetailCombatObject, std::int32_t, RetailCombatObject) override
+    {
+        meleeUnported("shooted (the player lock)");
+    }
+    bool castRay(RetailCombatObject, const RetailCombatPoint&, const RetailCombatPoint&, RetailCombatPoint&,
+                 RetailCombatPoint&, RetailCombatObject&) override
+    {
+        meleeUnported("LevelObject::CastRay (K18, the player lock)");
+    }
+    RetailCombatObject playerObject() override { return playerToken(); }
+    RetailCombatObject playerVehicle() override { meleeUnported("PlayerTest::getVehicle (the player lock)"); }
+    std::int32_t playerUnknown372() override { meleeUnported("PlayerTest +372 (the player lock)"); }
+    std::uint32_t playerFlags240() override { meleeUnported("PlayerTest +240 (the player lock)"); }
+    void playerClearHitByCar() override { meleeUnported("PlayerTest hit-by-car clear (the player lock)"); }
+    RetailCombatPoint cameraPosition() override { meleeUnported("CameraManager::getPosition (the player lock)"); }
+    RetailCombatPoint cameraLookAt() override { meleeUnported("CameraManager::getLookAt (the player lock)"); }
+    void hitWarning(std::int32_t) override { meleeUnported("CHudManager hit warning (the player lock)"); }
+    void controlUnlock() override { meleeUnported("ControlManager::unlock (the player lock)"); }
+    void addNpcAi(RetailCombatObject, std::int32_t) override { meleeUnported("AIManager::addAI (the player lock)"); }
+    void addVehicleAi(RetailCombatObject, std::int32_t) override { meleeUnported("AIManager::addAI (the player lock)"); }
+    void raiseNpcEvent(std::int32_t, RetailCombatObject) override { meleeUnported("EvNPC (the player lock)"); }
+    void raiseNpcDespawn(RetailCombatObject) override { meleeUnported("EvNPCDespawn (the player lock)"); }
+    void* grabBloodSplash(std::int32_t) override { meleeUnported("SceneNodeManager::grab (the player lock)"); }
+    void setMaterialFlag(void*, std::uint32_t, bool) override { meleeUnported("SetMaterialFlag (the player lock)"); }
+    void addToRoot(void*) override { meleeUnported("addChild (the player lock)"); }
+    void setNodeVisible(void*, bool) override { meleeUnported("setVisible (the player lock)"); }
+    void setNodePosition(void*, const RetailCombatPoint&) override { meleeUnported("setPosition (the player lock)"); }
+    void updateNodeAbsolutePosition(void*, bool) override { meleeUnported("updateAbsolutePosition (the player lock)"); }
+    bool restartBloodSplashTimeline(void*) override { meleeUnported("blood splash timeline (the player lock)"); }
+
+    // ---- RetailPlayerAttackWorld (isDying, NPC +428, GetFront are on getAttackableTarget's path)
+    RetailAttackableTargetWorld& targets() override { return *this; }
+    bool isDying(RetailCombatObject o) override { return object(o).dying; }
+    std::int32_t npcCategory428(RetailCombatObject o) override
+    {
+        if (object(o).player) meleeUnported("NPC +428 of the Player");
+        return object(o).category428;
+    }
+    RetailCombatPoint front(RetailCombatObject o) override { return object(o).front; }
+    bool isDown(RetailCombatObject) override { meleeUnported("Character::isDown (the player lock)"); }
+    void photographed(RetailCombatObject) override { meleeUnported("photographed (the player lock)"); }
+    bool isEnabled(RetailCombatObject o) override { return (flags4(o) & 1u) != 0; }
+    bool canSeeLevelObject(RetailCombatObject, RetailCombatObject, RetailCombatPoint&) override
+    {
+        meleeUnported("LevelObject::canSeeLevelObject (the player lock)");
+    }
+    bool castRay(RetailCombatObject, const RetailCombatPoint&, const RetailCombatPoint&, RetailCombatPoint&,
+                 RetailCombatPoint&, RetailCombatObject&, bool) override
+    {
+        meleeUnported("LevelObject::CastRay (the player lock)");
+    }
+    std::int32_t cameraMode() override { meleeUnported("CameraManager +0x10 (the player lock)"); }
+    std::int32_t cameraFov() override { meleeUnported("CameraManager::getFOV (the player lock)"); }
+    void hudMessage(std::int32_t, std::int32_t, std::int32_t) override { meleeUnported("Message::setMessage (the player lock)"); }
+    void onObjectKilled(RetailCombatObject) override { meleeUnported("PlayerTest::onObjectKilled (the player lock)"); }
+    RetailCombatObject lockTarget() override { meleeUnported("Lock::getInstance ->target (the player lock)"); }
+    void lockSetTarget(RetailCombatObject) override { meleeUnported("Lock::setTarget (the player lock)"); }
+    void raisePlayerEvent(std::int32_t) override { meleeUnported("EvPlayer (the player lock)"); }
+    RetailWeaponState* currentWeapon() override { meleeUnported("WeaponManager::getCurrentWeapon (the player lock)"); }
+    std::int32_t ammo(std::int32_t) override { meleeUnported("WeaponManager::getAmmo (the player lock)"); }
+    RetailWeaponAmmo& ammoStore() override { meleeUnported("the WeaponManager ammo store (the player lock)"); }
+    RetailWeaponState* characterWeapon(RetailCombatObject) override { meleeUnported("getWeapon (the player lock)"); }
+    std::int32_t characterAccuracy(RetailCombatObject) override { meleeUnported("Character +252 (the player lock)"); }
+    RetailCombatObject vehicleDriver(RetailCombatObject) override { meleeUnported("Vehicle +0x2b8 (the player lock)"); }
+
+private:
+    std::vector<CityLockObject>& objects;
+    const RetailFactions& table;
+    const RetailVisibilityFrustum* frustum;
+};
+
 class MeleeSfxNpc final : public RetailAiCombatNpc {
 public:
     explicit MeleeSfxNpc(CityMeleeState& melee) : melee(&melee) {}
@@ -4715,6 +4911,10 @@ void CityPlayback::punchMeleeVictim(const CityOpening& opening, const CityTerrai
     if (!body || !body->actor) throw std::logic_error("CityPlayback melee AI: the player's punch has no victim.");
     MeleeBody playerBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true};
     MeleeNpc world(*this, opening, terrain, playerBody);
+    // OG-447: Character::punch 0x2f710d's target filter (retailCharacterPunchTarget, the one retailCharacterPunch
+    // runs): the victim, an NPC, needs LevelObject +4 bit 2 (0x2f71cc) and s_type 5 (0x2f71d2) for punched; without
+    // bit 2 (the script 27 allies' 0x240) the punch lands on nothing: no reaction, sound or EvNPC.
+    if (retailCharacterPunchTarget(world, meleeToken(*body->melee)) != RetailPunchTarget::character) return;
     meleePunched(world, *body, animation, opening.payphone->handDamage, meleeToken(playerCombat));
 }
 
@@ -4962,9 +5162,28 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
         }
     }
     auto target = locoLockTarget ? locoOpponents.find(*locoLockTarget) : locoOpponents.end();
-    if (target != locoOpponents.end() && (target->second.disabled || target->second.health == 0))
-        target = locoOpponents.end();
-    if (lockPressed) target = target != locoOpponents.end() ? locoOpponents.end() : nearest;
+    // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target): a dead target (vt+0x54) is let go
+    // (onObjectKilled, then _SetTarget(0, ...)); so is one whose scene node is hidden (a disabled Character:
+    // LevelObject::disable's setVisible(false)); else, when the direction to it, normalised, has
+    // |dot(normal, (0, 0, 1))| > cosf(0.2617994f) (more than 75 degrees off the horizontal), _SetTarget(0, true).
+    if (target != locoOpponents.end()) {
+        const auto& locked = target->second;
+        bool keep = !locked.disabled && locked.health > 0;
+        if (keep) {
+            const auto normal = retailSceneNormalizeVector(add(locked.pose.position, scale(player->position, -1)));
+            keep = !(std::fabs(normal[2]) > std::cos(0.2617994f));
+        }
+        if (!keep) target = locoOpponents.end();
+    }
+    // The lock button: PlayerTest::toggleLock 0x301359. Locked: _SetTarget(0, true). Not locked: lockRequested
+    // (+0x161) ^= 1 and +0x163 = 0, and +0x161 is read by no function (only _SetTarget, toggleLock, acquireTarget and
+    // the ctor store it), so the button never takes a target.
+    if (lockPressed && target != locoOpponents.end()) target = locoOpponents.end();
+    // The attack button: PlayerTest::attack 0x305a1d calls acquireTarget 0x3035d1 before the punch: with no target
+    // (Character +260), getAttackableTarget(this + 4, WeaponManager::getCurrentWeapon(), NULL) becomes the lock
+    // (_SetTarget(target, true), lockRequested = 1).
+    if (pressed && target == locoOpponents.end())
+        if (const auto name = playerAttackableTarget(opening, terrain)) target = locoOpponents.find(*name);
     locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
     const bool locked = target != locoOpponents.end();
     if (!locked) target = nearest;
@@ -4976,6 +5195,85 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
     punchActor(*this, opening, terrain, opponent.pose.position, opponent.health, deltaMs, pressed, locked,
                [&](int32_t animation) { punchMeleeVictim(opening, terrain, opponent.melee, animation); });
     // OG-423: no once-hit trigger: the victim's NPC::notifyAttacked (meleeNotifyAttacked) raised EvNPC 9.
+}
+
+std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpening& opening, const CityTerrain&,
+                                                                const CityCinematicPlacement* payphoneLock)
+{
+    if (!opening.payphone || !player) return std::nullopt;
+    if (!factions) throw std::logic_error("PlayerTest::getAttackableTarget: CityPlayback has no Factions::s_factions.");
+    const auto lockObject = [&](const std::string& name, const MeleeBody& body) {
+        if (!body.actor || !body.actor->npcRecord)
+            throw std::logic_error("PlayerTest::getAttackableTarget: the fight NPC " + name + " has no NPC record.");
+        const auto& record = *body.actor->npcRecord;
+        CityLockObject object;
+        object.name = name;
+        object.position = body.pose->position;
+        // LevelObject +4 as MeleeNpc's getAttackableTarget world reads it: the record's word, bit 2 also for a
+        // tagged NPC (NPC::tagForKill), bit 0 for an enabled one (every object on this list is).
+        object.flags4 = body.melee->flags4 | (body.opponent && body.opponent->taggedForKill ? 4u : 0u) | 1u;
+        object.health = *body.health;
+        object.dying = body.melee->clock.animation == 86 || body.melee->clock.animation == 175;
+        object.category428 = record.fields[0];
+        object.faction = body.opponent && body.opponent->faction ? *body.opponent->faction : record.fields[4];
+        object.flags356 = body.melee->flags356;
+        object.target = body.melee->target;
+        object.body = body;
+        return object;
+    };
+    std::vector<CityLockObject> objects;
+    for (auto& [name, opponent] : locoOpponents) {
+        // A disabled Character is on list 2 (LevelObject::disable 0x316e81), not on list 0.
+        if (opponent.disabled) continue;
+        const auto* actor = meleeActorNamed(opening, name);
+        if (!actor) continue;
+        objects.push_back(lockObject(name, MeleeBody{&opponent.melee, &opponent.pose, &opponent.health, actor,
+                                                     &opponent, name, false}));
+    }
+    // The payphone attacker before its ActorAttack (29) stands at its WaitForLock placement with NPC::Load's words.
+    CityMeleeState lockMelee;
+    std::optional<CityPlayerPose> lockPose;
+    int32_t lockHealth = payphoneOpponentHealth;
+    if (payphonePursuer && payphoneAttack) {
+        if (!payphoneOpponentDisabled)
+            objects.push_back(lockObject(payphoneAttack->attacker,
+                                         MeleeBody{&payphoneMelee, &*payphonePursuer, &payphoneOpponentHealth,
+                                                   meleeActorNamed(opening, payphoneAttack->attacker), nullptr,
+                                                   payphoneAttack->attacker, false}));
+    } else if (payphoneLock && payphoneLock->visible && !payphoneOpponentDisabled) {
+        const auto* actor = meleeActorNamed(opening, payphoneLock->actor);
+        if (actor && actor->npcRecord) lockMelee.flags4 = actor->npcRecord->flags4;
+        lockPose = CityPlayerPose{payphoneLock->position, payphoneLock->rotationDegrees[2]};
+        objects.push_back(lockObject(payphoneLock->actor, MeleeBody{&lockMelee, &*lockPose, &lockHealth, actor, nullptr,
+                                                                    payphoneLock->actor, false}));
+    }
+    CityLockObject self;
+    self.name = "Player";
+    self.player = true;
+    self.position = player->position;
+    self.front = meleeFront(meleeRotation(player->yaw));
+    self.flags4 = 1u;
+    self.health = playerHealth;
+    self.body = MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true};
+    objects.push_back(std::move(self));
+    CityPlayerLockWorld world(objects, *factions, viewFrustum.get());
+    // The player's current Weapon (WeaponManager::getCurrentWeapon 0x3314b9): Fists on this path (Character +388's
+    // words, metatype 50), loaded as Weapon::Load leaves it.
+    MeleeGun weapon(*this, *opening.payphone, objects.back().body);
+    const auto found = weapon.withLoaded([&](RetailWeaponState& fists) {
+        return retailPlayerGetAttackableTarget(world, world, world.playerToken(), &fists, nullptr);
+    });
+    if (!found) return std::nullopt;
+    const auto& object = world.object(found);
+    if (object.player) throw std::logic_error("PlayerTest::getAttackableTarget took the Player (s_type 8).");
+    return object.name;
+}
+
+bool CityPlayback::acquirePayphoneLock(const CityOpening& opening, const CityTerrain& terrain,
+                                       const CityCinematicPlacement& lockTarget)
+{
+    const auto target = playerAttackableTarget(opening, terrain, &lockTarget);
+    return target && *target == lockTarget.actor;
 }
 
 std::optional<float> CityPlayback::payphoneBearing(const CityOpening& opening) const

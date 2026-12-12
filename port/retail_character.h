@@ -549,6 +549,13 @@ bool retailCharacterShoot(RetailCharacterCombatContext, float speed, bool presse
 bool retailCharacterAttack(RetailCharacterCombatContext);          // 0x2f7415
 bool retailCharacterKick(RetailCharacterCombatContext);            // 0x2f6fb9
 bool retailCharacterPunch(RetailCharacterCombatContext);           // 0x2f710d
+// Character::punch 0x2f710d's target filter on Character +260 (0x2f71b2..0x2f71dc, 0x2f73d0), shared by
+// retailCharacterPunch and the CityPlayback player's punch (OG-447): NULL -> none; the Player (s_type 8) ->
+// character unless PlayerTest +372 is set (none); any other target needs LevelObject +4 bit 2 (0x2f71cc, else
+// none), then s_type 5 -> character (isTargetInRange, then punched), s_type 3 -> vehicle (applyDamage(5)),
+// anything else -> none.
+enum class RetailPunchTarget { none, character, vehicle };
+RetailPunchTarget retailCharacterPunchTarget(RetailCharacterCombatHost &, RetailCombatObject target);
 void retailCharacterGoToCombatIdle(RetailCharacterCombatContext);  // 0x2f2581
 void retailCharacterReady(RetailCharacterCombatContext, float speed); // 0x2f26ad
 void retailCharacterSwitchAnimation(RetailCharacterCombatContext); // 0x2f6af1

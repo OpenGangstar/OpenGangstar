@@ -19,6 +19,7 @@
 #include "retail_save.h"
 #include "retail_scene.h"
 #include "retail_sprite.h"
+#include "retail_visibility.h"
 #include "texture.h"
 #include "world_host_ai.h" // OG-345: GameObjectManager::spawnNPC's metatype rolls
 
@@ -3759,9 +3760,10 @@ void verifyMeleeAi()
                 "The NPC's run crossed a solid wall.");
     }
     {
-        // The player's punch: Character::punched on the NPC (rightpunch 94 -> flinch 84), damage only with +4 bit 2.
+        // The player's punch: Character::punched on the NPC (rightpunch 94 -> flinch 84) with +4 bit 2.
         // OG-423: PlayerTest::attack 0x305a1d -> Character::punch 0x2f710d calls Character::punched in the same
         // call, so the flinch and the damage land in the frame of the press; the clip's later frames add nothing.
+        // OG-447: without bit 2 Character::punch's filter (0x2f71cc) reaches no punched: no flinch, no damage.
         auto opening = meleeTestOpening(0);
         for (const uint32_t flags4 : {0x244u, 0x240u}) {
             opening.actors.front().npcRecord = meleeTestRecord(flags4);
@@ -3773,9 +3775,10 @@ void verifyMeleeAi()
             fighter.payphoneMelee.flags4 = flags4;
             fighter.payphoneOpponentHealth = 20;
             fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
-            require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20) && fighter.payphoneMelee.clock.animation == 84,
-                    "The player's punch did not apply Character::punched in the frame of the press (NPC::applyDamage "
-                    "only with +4 bit 2).");
+            require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20) &&
+                        fighter.payphoneMelee.clock.animation == (flags4 & 4 ? 84 : -1),
+                    "The player's punch did not apply Character::punched in the frame of the press, or reached an "
+                    "NPC without +4 bit 2 (Character::punch's filter).");
             fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
             fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
             require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20),
@@ -4186,6 +4189,230 @@ void verifyFightAllyAndSearchRange()
                  "twice the weapon range.\n";
 }
 
+// OG-447: the player's lock and punch in a fight. The punch press is PlayerTest::attack 0x305a1d: acquireTarget
+// 0x3035d1 first (no target: PlayerTest::getAttackableTarget 0x303315, the ported retailPlayerGetAttackableTarget,
+// becomes the lock), then the punch, whose contact passes Character::punch 0x2f710d's target filter
+// (retailCharacterPunchTarget). The lock press is PlayerTest::toggleLock 0x301359: it lets a target go and takes none.
+// Each case runs in its own lambda (its own Debug frame).
+void verifyPlayerLock()
+{
+    const auto terrain = armedTestTerrain();
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    // CameraManager's camera SViewFrustum (LevelObject::isVisibleOnScreen 0x31696d).
+    const auto view = [](std::array<float, 3> eye, std::array<float, 3> target) {
+        RetailVisibilityCamera camera;
+        camera.position = eye;
+        camera.target = target;
+        camera.aspect = 1.5f;
+        return std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(camera));
+    };
+    // Behind the player (who faces -Y from the origin), looking past it: every body near it is on screen.
+    const auto behind = view({0, 500, 300}, {0, -100, 90});
+    const auto record = [](int32_t category, uint32_t flags4, int32_t faction) {
+        auto value = meleeTestRecord(flags4, 0);
+        value.fields[0] = category;
+        value.fields[4] = faction;
+        return value;
+    };
+    // Loco_00 / Loco_01 (faction 2, +4 0x244), Juan_00 (faction 1, +4 0x240: the script 27 allies' word).
+    const auto fightOpening = [&]() {
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(6, 0x244, 2);
+        for (const auto& [name, value] : {std::pair{"Loco_01", record(6, 0x244, 2)}, std::pair{"Juan_00", record(6, 0x240, 1)}}) {
+            auto& actor = opening.actors.emplace_back(opening.actors.front());
+            actor.name = name;
+            actor.npcRecord = value;
+            actor.npcFaction = value.fields[4];
+        }
+        return opening;
+    };
+    const auto prepare = [&](CityPlayback& playback, const CityOpening& opening,
+                             const std::vector<std::pair<std::string, std::array<float, 3>>>& bodies) {
+        playback.random48 = &random;
+        playback.factions = &factions;
+        playback.cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback.cameraLookAt = std::array<float, 3>{0, -100, 90};
+        playback.player = CityPlayerPose{{0, 0, 0}, 0}; // front (0, -1, 0)
+        playback.viewFrustum = behind;
+        for (const auto& [name, position] : bodies)
+            playback.spawnFightOpponent(opening, terrain, {0, name, position, {0, 0, 0}, true}, false);
+    };
+    // Scoring: (front . direction) * (1 - d2 / range2) (* 0.6 for NPC +428 1), not the nearest; with Fists only
+    // within twice the range (2 * 150 cm).
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -250, 0}}, {"Loco_01", {0, 120, 0}}});
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_00"),
+                "PlayerTest::getAttackableTarget took the nearer Loco behind the player over the one ahead "
+                "(front . direction scoring).");
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -301, 0};
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_01"),
+                "PlayerTest::getAttackableTarget took a Loco beyond twice the Fists range.");
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -100, 0};
+        playback.locoOpponents.at("Loco_01").pose.position = {0, -200, 0};
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_00"),
+                "PlayerTest::getAttackableTarget did not prefer the nearer Loco ahead (1 - d2 / range2).");
+    }();
+    [&] {
+        auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {0, -200, 0}}});
+        // Loco_00: NPC +428 1 (0.6), set after its Enable (an AIManager controller for +428 1 is not ported here).
+        opening.actors.front().npcRecord->fields[0] = 1;
+        // 0.6 * (1 - 10000 / 90000) = 0.533 < 1 - 40000 / 90000 = 0.556.
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_01"),
+                "PlayerTest::getAttackableTarget did not weigh an NPC +428 1 by 0.6.");
+    }();
+    // On screen: an NPC outside the camera's frustum is no candidate; no frustum is refused.
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {-200, -100, 0}}});
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_00"),
+                "PlayerTest::getAttackableTarget did not take the best Loco on screen.");
+        playback.viewFrustum = view({-200, 0, 150}, {-200, -100, 90}); // sees Loco_01 only
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_01"),
+                "PlayerTest::getAttackableTarget took a Loco off screen (LevelObject::isVisibleOnScreen).");
+        playback.viewFrustum = view({0, -500, 300}, {0, -1500, 90}); // looks away from both
+        require(!playback.playerAttackableTarget(opening, terrain),
+                "PlayerTest::getAttackableTarget took a Loco with none on screen.");
+        playback.punchLocoOpponent(opening, terrain, 0, true, false);
+        require(!playback.locoLockTarget && playback.locoOpponents.at("Loco_00").health == 100,
+                "The punch press locked or hurt a Loco off screen.");
+        playback.viewFrustum.reset();
+        bool refused = false;
+        try {
+            playback.playerAttackableTarget(opening, terrain);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused, "PlayerTest::getAttackableTarget ran without a camera view frustum.");
+    }();
+    // Hostility: with a gun only an NPC hostile to the player (NPC::isHostileTo: +356 0x40 and the player as +260
+    // or an enemy faction) is a candidate, at any distance; with Fists (0x30333c) any targetable NPC within twice the
+    // range. The ally (+4 0x240) is never one: NPC::isTargetable 0x3011e5 needs +4 bit 2.
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {0, -1500, 0}}, {"Juan_00", {0, -50, 0}}});
+        auto& far = playback.locoOpponents.at("Loco_01");
+        far.melee.flags356 |= 0x40u;
+        far.melee.target = "Player";
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_00"),
+                "With Fists PlayerTest::getAttackableTarget did not take the nearest targetable NPC ahead, hostile "
+                "or not (0x30333c), or took the ally.");
+        playback.playerCombat.weapon = {1, 8}; // the Beretta (range 2000)
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Loco_01"),
+                "With a gun PlayerTest::getAttackableTarget took an NPC not hostile to the player (0x3033a2).");
+        far.melee.flags356 &= ~0x40u;
+        require(!playback.playerAttackableTarget(opening, terrain),
+                "With a gun PlayerTest::getAttackableTarget took an NPC that is not attacking (NPC::isHostileTo).");
+        playback.playerCombat.weapon = {};
+        playback.locoOpponents.at("Loco_00").health = 0;
+        require(!playback.playerAttackableTarget(opening, terrain),
+                "PlayerTest::getAttackableTarget took the ally (+4 0x240) or a dead Loco.");
+        // NPC::tagForKill sets +4 bit 2, so a tagged body without it in its record becomes targetable (OG-447 review).
+        playback.locoOpponents.at("Juan_00").taggedForKill = true;
+        require(playback.playerAttackableTarget(opening, terrain) == std::optional<std::string>("Juan_00"),
+                "PlayerTest::getAttackableTarget did not take an NPC tagged for kill (NPC::tagForKill's +4 bit 2).");
+    }();
+    // The lock button takes no target and lets one go; the punch press takes one, which holds (no switching) until
+    // the button, its death or a near-vertical direction lets it go (PlayerTest::Update).
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {0, -280, 0}}});
+        playback.punchLocoOpponent(opening, terrain, 0, false, true);
+        require(!playback.locoLockTarget, "The lock button took a target (PlayerTest::toggleLock takes none).");
+        playback.punchLocoOpponent(opening, terrain, 0, true, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_00") &&
+                    playback.locoOpponents.at("Loco_00").health == 88,
+                "The punch press did not lock the best Loco and punch it in the same press.");
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -290, 0};
+        playback.locoOpponents.at("Loco_01").pose.position = {0, -60, 0};
+        playback.playerPunchMs.reset();
+        playback.punchLocoOpponent(opening, terrain, 0, true, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "The punch press switched the lock (acquireTarget returns while Character +260 is set).");
+        playback.punchLocoOpponent(opening, terrain, 0, false, true);
+        require(!playback.locoLockTarget, "The lock button did not let the target go (_SetTarget(0, true)).");
+        playback.playerPunchMs.reset();
+        playback.punchLocoOpponent(opening, terrain, 0, true, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_01"),
+                "The punch press after a release did not take the best Loco.");
+        playback.locoOpponents.at("Loco_01").health = 0;
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        require(!playback.locoLockTarget, "A dead target kept the lock (PlayerTest::Update).");
+        playback.locoLockTarget = "Loco_00";
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 200}; // 76 degrees above the horizontal
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        require(!playback.locoLockTarget, "A near-vertical target kept the lock (|n . Z| > cos 15 degrees).");
+        playback.locoLockTarget = "Loco_00";
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 150}; // 72 degrees: kept
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "A target under the vertical limit lost the lock.");
+        playback.locoOpponents.at("Loco_00").disabled = true; // LevelObject::disable: its scene node is hidden
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        require(!playback.locoLockTarget, "A hidden (disabled) target kept the lock (PlayerTest::Update).");
+    }();
+    // The payphone (script 17 108 WaitForLock): before ActorAttack the attacker is its cinematic placement; the punch
+    // press takes it once it is visible, on screen and within twice the Fists range (OG-447 review).
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {});
+        CityCinematicPlacement placement{};
+        placement.actor = "Loco_00";
+        placement.position = {0, -150, 0};
+        placement.visible = true;
+        require(playback.acquirePayphoneLock(opening, terrain, placement),
+                "The punch press did not lock the payphone attacker's placement on screen within range.");
+        placement.position = {0, -301, 0};
+        require(!playback.acquirePayphoneLock(opening, terrain, placement),
+                "The punch press locked the payphone attacker beyond twice the Fists range.");
+        placement.position = {0, -150, 0};
+        playback.viewFrustum = view({0, -500, 300}, {0, -1500, 90}); // looks away from it
+        require(!playback.acquirePayphoneLock(opening, terrain, placement),
+                "The punch press locked the payphone attacker off screen.");
+        playback.viewFrustum = behind;
+        placement.visible = false;
+        require(!playback.acquirePayphoneLock(opening, terrain, placement),
+                "The punch press locked a hidden payphone placement.");
+    }();
+    // Character::punch 0x2f710d's filter on the player's punch: a locked ally (+4 0x240) takes nothing (no flinch,
+    // sound, damage or NPC::notifyAttacked); a Loco (+4 0x244) flinches (84) and takes the Fists damage.
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Juan_00", {0, -80, 0}}});
+        auto& juan = playback.locoOpponents.at("Juan_00");
+        juan.attacking = false;
+        playback.locoLockTarget = "Juan_00"; // a lock the original cannot take: the filter alone guards the punch
+        playback.meleeSounds.clear();
+        playback.punchLocoOpponent(opening, terrain, 0, true, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Juan_00") && playback.playerPunchMs,
+                "The player did not punch the locked ally.");
+        require(juan.melee.clock.animation == -1 && juan.health == 100 && playback.meleeSounds.empty() &&
+                    !juan.melee.target,
+                "The player's punch reached the ally (Character::punch needs +4 bit 2 for a non-player target).");
+        CityPlayback loco;
+        prepare(loco, opening, {{"Loco_00", {0, -80, 0}}});
+        loco.locoLockTarget = "Loco_00";
+        loco.punchLocoOpponent(opening, terrain, 0, true, false);
+        const auto& victim = loco.locoOpponents.at("Loco_00");
+        require(victim.melee.clock.animation == 84 && victim.health == 88 &&
+                    victim.melee.target == std::optional<std::string>("Player"),
+                "The player's punch did not reach the Loco (Character::punched).");
+    }();
+    std::cout << "The player's lock: PlayerTest::getAttackableTarget's scoring, on-screen test, Fists / gun hostility "
+                 "and NPC::isTargetable; acquired by the punch press, let go by the lock button; Character::punch's "
+                 "filter keeps the player's punch off an ally.\n";
+}
+
 // OG-423: opcode 46 0x33ac02 (NPC::attackTarget(NULL) on every faction 1 / 2 NPC, the target from the ported
 // getAttackableTarget), the GuardController 0x3420cc that Enable's AIManager::addAI gives a +428 5 NPC (state 3,
 // NPC::_detect's EvNPC 18 / 19, NPC::notifyAttacked's EvNPC 9), and no once-hit trigger.
@@ -4272,7 +4499,10 @@ void verifyFightAi()
         for (int frame = 0; frame < 120; ++frame) playback.updateLocoFight(opening, terrain, 16);
         require(playback.playerHealth == 300 && idle(loco), "A fight NPC attacked with no attack trigger.");
         playback.player->position = {0, -80, 0};
-        playback.punchLocoOpponent(opening, terrain, 0, true, true);
+        // OG-447: the punch press takes the lock (PlayerTest::getAttackableTarget: the Loco on screen).
+        playback.viewFrustum = std::make_shared<const RetailVisibilityFrustum>(
+            retailVisibilityFrustum({{0, -500, 300}, {0, 0, 90}}));
+        playback.punchLocoOpponent(opening, terrain, 0, true, false);
         require(loco.health == 88 && loco.melee.target == std::optional<std::string>("Player"),
                 "The player's punch did not damage the NPC and give it the Player as target (notifyAttacked).");
         require(!loco.attacking && !(loco.melee.flags356 & 0x40u), "A hit started an attack (the once-hit trigger).");
@@ -5922,6 +6152,7 @@ int wmain(int argc, wchar_t** argv)
         verifyArmedNpc();
         verifyFightAi();
         verifyFightAllyAndSearchRange();
+        verifyPlayerLock();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();

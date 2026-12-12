@@ -785,8 +785,9 @@ the guard (31-34: Enable(LocoGuard_00), WaitKilled, Wait 500,
 StopObject(Player)), the Cooper scene (35-50), and the chase (51-57:
 Enable(Loco_00), VehicleChasePlayer(Loco_00, aCooper_00), WaitEscape(Loco_00,
 20000), Release x3, MissionOver), the reward and the script 27 marker (58
-unlocks script 27). The guard falls to real Q (lock) and F (punch) key
-messages through `touch->message`; the earlier step's 50 to 1000 ms frames
+unlocks script 27). The guard falls to real F (punch) key
+messages through `touch->message` (OG-447: the punch press takes the lock, as
+PlayerTest::attack does; Q only releases one); the earlier step's 50 to 1000 ms frames
 and direct `punchLocoOpponent` calls are gone. The step teleports the
 player to the marker, next to the guard, and 1 cm inside then 1 cm outside
 the 20000 cm escape distance from the Cooper (OG-346's 3D length) for
@@ -848,8 +849,8 @@ Enable / ProtectCar(aHummer_00), PlayScript 101 / 84, WaitStolen), the drive
 fight (75-83: opcode 46, TagForKill x3, the tagged-kill wait 91, Release x3,
 Wait 3000), the closing scene (84-106, MissionOver), the reward and the script
 28 marker (107 unlocks script 28). The player enters the Hummer with a real E
-key message, drives it with W held, and fights the three Locos with Q (lock)
-and F (punch, pressed again as each punch clip ends) through `touch->message`.
+key message, drives it with W held, and fights the three Locos with F (punch,
+pressed again as each punch clip ends; OG-447: the punch press takes the lock) through `touch->message`.
 The earlier step's 250 to 1000 ms frames, `CityPlayback::drive` call, direct
 `health = 0` / `health = 1` writes and direct `punchLocoOpponent` calls are
 gone. Before the marker the player restocked at the unlocked weapon shop (E at
@@ -935,8 +936,8 @@ three lines, Release(LocoGuard_00..02), MissionOver, FadeIn 600), the reward
 and the script 29 marker (77 unlocks script 29). The player enters a car
 with a real E key message, drives it with W (or S, when the parked car's
 nose is blocked) held, leaves it with E after the arrival scene and fights
-the three guards with Q (lock) and F (punch, pressed again as each punch clip
-ends) through `touch->message`. The earlier step's 250 to 4000 ms frames,
+the three guards with F (punch, pressed again as each punch clip
+ends; OG-447: the punch press takes the lock) through `touch->message`. The earlier step's 250 to 4000 ms frames,
 direct `health = 0` / `health = 1` writes on the guards and direct
 `punchLocoOpponent` calls are gone. Before the marker the player restocked
 at the unlocked weapon shop, as at script 27 (OG-413), until OG-415 removed

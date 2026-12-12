@@ -10384,15 +10384,33 @@
     },
     {
       "id": "OG-447",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Player lock and punch filter: port PlayerTest::getAttackableTarget 0x303315 (on-screen check; hostility test unless on Fists) and send the player punch through Character::punch's target filter (bit 2 and category 5/3). Today a locked ally flinches with sound and EvNPC 8, and the lock can pick an ally with a gun.",
-      "notes": "From the OG-438 review."
+      "notes": "From the OG-438 review. Done: the city lock runs the shared retailPlayerGetAttackableTarget (getAttackableTarget 0x303315: list 0, s_type 5, NPC::isTargetable 0x3011e5 with +4 bit 2, isVisibleOnScreen via the camera frustum, hostility unless Fists, score dot x (1 - d2/range2) x 0.6) through CityPlayerLockWorld; the attack press acquires (acquireTarget 0x3035d1), the lock key only releases (toggleLock 0x301359; the retail HUD has no type-1 lock button); Update release rules; shared retailCharacterPunchTarget filter for NPC and player punches, so allies can never be locked or hurt. Reviewed, BATCH116 with the full matrix."
     },
     {
       "id": "OG-448",
       "status": "TODO",
       "description": "city_collision Debug stack: verifyFightAi (645 KiB frame), verifyMeleeAi (399 KiB) and verifyArmedNpc (320 KiB) approach the 1 MiB stack. Split by case or set /STACK; fold into the OG-446 test-file split.",
       "notes": "From the OG-438 review."
+    },
+    {
+      "id": "OG-449",
+      "status": "TODO",
+      "description": "Camera tap lock on the default Play path: CameraManager::processTouchRelease 0x333095 -> tappedTarget 0x332f95 -> getClickedTarget 0x332cf5 -> _SetTarget(hit, true) with toggle-off, bound to the left-mouse release point.",
+      "notes": "From the OG-447 review."
+    },
+    {
+      "id": "OG-450",
+      "status": "TODO",
+      "description": "Lock follow-ups: onObjectKilled on a lock released by death (lrand48 for +428 0-3, sound, EvPlayer 1/7/0) before civilians or cops become lockable; ambient pedestrians and cops as lock candidates; Update's continuous orientTowards toward the locked target; a live harness step for script 17 WaitForLock driven by a real F press; consolidate the city lock into RetailPlayerObject / RetailWorldPlayerAttack (OG-151).",
+      "notes": "From the OG-447 review."
+    },
+    {
+      "id": "OG-451",
+      "status": "TODO",
+      "description": "Remove the no-lock nearest-opponent punch fallback in punchLocoOpponent (Character::punch hits nothing without a target, 0x2f71b4); adjust the harness steps with real input and re-measure the vitals and all-hits worst case.",
+      "notes": "From the OG-447 review."
     }
   ],
   "orchestrator_resources": [

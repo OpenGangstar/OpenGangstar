@@ -4992,6 +4992,16 @@ std::array<float, 3> placeSmokePlayer(CityRender& city, std::array<float, 3> pos
     return position;
 }
 
+// OG-447: the fight harness's facing after a placeSmokePlayer beside a target (not an original path): the walk the
+// placement stands in for ends facing the target (the player's front is (sin yaw, -cos yaw)), so the target is in
+// front of the following camera, where PlayerTest::getAttackableTarget's LevelObject::isVisibleOnScreen finds it.
+void faceSmokePlayer(CityRender& city, const std::array<float, 3>& target)
+{
+    auto& player = *city.playback.player;
+    const float dx = target[0] - player.position[0], dy = target[1] - player.position[1];
+    if (dx || dy) player.yaw = float(std::atan2(dx, -dy) * 57.29577951308232);
+}
+
 // OG-293: the LevelObjects WaitEscape (101, Script::executeCommand 0x33a0a2) reads and marks, as the
 // production playback holds them (it has no RetailLevelObject for them):
 // - a fight opponent (CityFightOpponent): enabled until Disable, on foot (no opponent is seated), dead at
@@ -9731,6 +9741,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // presentCity, after the player, vehicle and script updates below.
             cityRender->cameraUpdating = true;
             cityRender->cameraElapsedMs += delta;
+            // OG-447: LevelObject::isVisibleOnScreen 0x31696d (the player's PlayerTest::getAttackableTarget) reads
+            // CameraManager's camera SViewFrustum: the camera node as the last CameraManager::update left it (the
+            // attack and lock buttons are handled before this frame's GS3DStuff::update), with the device aspect.
+            if (cityRender->cameraLoaded && info.imageExtent.width && info.imageExtent.height) {
+                const auto& node = cityRender->camera.manager.node;
+                RetailVisibilityCamera camera;
+                camera.position = node.position;
+                camera.target = node.target;
+                camera.up = node.up;
+                camera.fovRadians = node.fov;
+                camera.nearValue = node.nearValue;
+                camera.farValue = node.farValue;
+                camera.aspect = float(info.imageExtent.width) / info.imageExtent.height;
+                cityRender->playback.viewFrustum =
+                    std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(camera));
+            }
             const bool pressed = touch->takePress() || scriptedPress;
             bool skip = touch->takeCutsceneSkip();
             const bool interact = touch->takeVehiclePress();
@@ -10103,8 +10129,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
             }
             if (cityRender->payphoneLockTarget && !cityRender->payphoneRevealMs) {
-                if (lockPressed && playback.playerHealth > 0 && !(playback.vehicle && playback.vehicle->occupied))
-                    cityRender->payphoneTargetLocked = !cityRender->payphoneTargetLocked;
+                if (playback.playerHealth > 0 && !(playback.vehicle && playback.vehicle->occupied)) {
+                    // OG-447: the lock button is PlayerTest::toggleLock 0x301359: it lets a locked target go and
+                    // takes none (its +0x161 flip is read nowhere). The attack button's PlayerTest::attack 0x305a1d
+                    // runs acquireTarget 0x3035d1 before the punch: with no target, getAttackableTarget 0x303315
+                    // becomes the lock, which WaitForLock (108) waits on (script 17 blinks the attack button for it).
+                    if (lockPressed && cityRender->payphoneTargetLocked) cityRender->payphoneTargetLocked = false;
+                    if (punchPressed && !cityRender->payphoneTargetLocked)
+                        cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
+                            cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
+                }
                 if (cityRender->payphoneLockScript) {
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
@@ -13408,25 +13442,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 25 did not hand off to the fight objective.");
                         // The fight (228-237): ActorAttack(Loco_00 / Loco_01, Player), then WaitEscape(Loco_00,
                         // 4000), Release, WaitEscape(Loco_01, 4000), Release, StopObject(Player), MissionOver.
-                        // WaitEscape passes once its NPC is dead or 4000 cm away. The player locks (Q) and
-                        // punches (F) the nearest Loco, next to it, until both sides have landed a hit; two
-                        // Locos outfight the unarmed player, so the player then escapes (a teleport 4500 cm
-                        // away from both, as a run would end) and both gates pass.
+                        // WaitEscape passes once its NPC is dead or 4000 cm away. The player punches (F) the
+                        // Loco it has locked, else Loco_00 while it stands, next to it, until both sides have landed
+                        // a hit; two Locos outfight the unarmed player, so the player then escapes (a teleport 4500
+                        // cm away from both, as a run would end) and both gates pass. OG-447: the punch press takes
+                        // the lock (PlayerTest::attack -> acquireTarget -> getAttackableTarget 0x303315: the best
+                        // visible Loco within twice the Fists range); the lock button (Q) takes none.
                         auto& firstLoco = playback.locoOpponents.at("Loco_00");
                         auto& secondLoco = playback.locoOpponents.at("Loco_01");
                         const auto startingVitals = playback.playerHealth + playback.playerArmor;
                         const auto startingLocoHealth = firstLoco.health + secondLoco.health;
                         const auto cashBeforeReward = playback.playerCash;
                         bool attacked = false, punched = false;
-                        pressKey('Q');
                         int fightFrames = 0;
                         for (; fightFrames < 600 && !(attacked && punched) && render.postLcFightScript &&
                                !playback.missionFailure; ++fightFrames) {
                             auto* target = firstLoco.health && !firstLoco.disabled ? &firstLoco : &secondLoco;
+                            if (playback.locoLockTarget) target = &playback.locoOpponents.at(*playback.locoLockTarget);
                             const auto& player = playback.player->position;
                             if (std::hypot(player[0] - target->pose.position[0], player[1] - target->pose.position[1]) > 150)
+                            {
                                 placeSmokePlayer(render, {target->pose.position[0] + 80, target->pose.position[1],
                                                           target->pose.position[2]});
+                                faceSmokePlayer(render, target->pose.position);
+                            }
                             if (fightFrames % 20 == 0) pressKey('F');
                             else update(16);
                             attacked |= playback.playerHealth + playback.playerArmor < startingVitals;
@@ -13554,25 +13593,33 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                          "its muzzle flash (Weapon::shoot) before any hit.");
                             shotHit = playback.playerHealth + playback.playerArmor < shotVitals;
                         }
-                        // The guard (WaitKilled(LocoGuard_00)): the player locks (Q) the guard and punches (F) it,
-                        // next to it, until it falls.
+                        // The guard (WaitKilled(LocoGuard_00)): the player punches (F) the guard, next to it and
+                        // facing it, until it falls. OG-447: a press with no lock takes one (PlayerTest::attack ->
+                        // acquireTarget -> getAttackableTarget 0x303315: the guard once it is on screen).
                         placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
                                                   guard.pose.position[2]});
-                        pressKey('Q');
-                        if (playback.locoLockTarget != route.locoGuardPlacement->actor)
-                            throw std::runtime_error("Script 26 Q did not lock the guard.");
+                        faceSmokePlayer(render, guard.pose.position);
                         int guardFrames = 0;
+                        bool guardLocked = false;
                         for (; guardFrames < 3000 && guard.health > 0 && render.locoGuardScript && !playback.missionFailure;
                              ++guardFrames) {
                             const auto& player = playback.player->position;
-                            if (std::hypot(player[0] - guard.pose.position[0], player[1] - guard.pose.position[1]) > 150)
+                            if (std::hypot(player[0] - guard.pose.position[0], player[1] - guard.pose.position[1]) > 150) {
                                 placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
                                                           guard.pose.position[2]});
+                                faceSmokePlayer(render, guard.pose.position);
+                            }
                             if (guardFrames % 20 == 0) pressKey('F');
                             else update(16);
+                            if (playback.locoLockTarget && *playback.locoLockTarget != route.locoGuardPlacement->actor)
+                                throw std::runtime_error("Script 26's punch press locked another NPC than the guard.");
+                            guardLocked |= playback.locoLockTarget == route.locoGuardPlacement->actor;
                         }
                         if (guard.health != 0 || !guard.attacking || playback.missionFailure || !render.locoGuardScript)
                             throw std::runtime_error("Script 26 guard did not fall to the player's punches.");
+                        if (!guardLocked)
+                            throw std::runtime_error("Script 26's punch press never locked the guard "
+                                                     "(PlayerTest::attack -> acquireTarget).");
                         const auto guardVitalsLost = guardStartVitals - playback.playerHealth - playback.playerArmor;
                         // 33 Wait 500 holds the program after WaitKilled; 34 StopObject(Player) and the Cooper
                         // scene's cinematic start follow it.
@@ -13850,14 +13897,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 (!target && opponent.melee.weapon.type != 0))
                                 throw std::runtime_error("Script 27 did not set " + name + " attacking its opcode 46 target.");
                         }
-                        // The fight (79 wait for the tagged kills): the player locks (Q) the nearest Loco and
-                        // punches (F) it, next to it, until it falls, then the next. Each death clears that Loco's
-                        // tag (ScriptManager::taggedKilled) and the program holds until the last. OG-438: the allies
-                        // fight the Locos meanwhile; a Loco one of them hits turns on it (NPC::notifyAttacked's
-                        // SetTarget(source)), but their punches cannot hurt an ally (no +4 bit 2).
+                        // The fight (79 wait for the tagged kills): the player punches (F) the Loco it has locked,
+                        // else the nearest Loco, next to it, until it falls, then the next. Each death clears that
+                        // Loco's tag (ScriptManager::taggedKilled) and the program holds until the last. OG-438: the
+                        // allies fight the Locos meanwhile; a Loco one of them hits turns on it (NPC::notifyAttacked's
+                        // SetTarget(source)), but their punches cannot hurt an ally (no +4 bit 2). OG-447: a punch
+                        // press with no lock takes one (PlayerTest::attack -> acquireTarget -> getAttackableTarget
+                        // 0x303315: the best visible attackable NPC within twice the Fists range); PlayerTest::Update
+                        // lets a fallen Loco go. An ally is never taken (+4 0x240 fails NPC::isTargetable 0x30120a).
                         const auto fightStartVitals = playback.playerHealth + playback.playerArmor;
                         int fightFrames = 0, kills = 0;
-                        std::optional<std::string> locked;
                         std::set<std::string> locosOnAllies;
                         for (; fightFrames < 9000 && kills < 3 && !playback.missionFailure; ++fightFrames) {
                             CityFightOpponent* target = nullptr;
@@ -13870,10 +13919,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (d < nearest) nearest = d, target = &opponent, targetName = name;
                             }
                             if (!target) break;
+                            if (const auto& lock = playback.locoLockTarget; lock && isTarget(*lock) &&
+                                playback.locoOpponents.at(*lock).health > 0) {
+                                targetName = *lock;
+                                target = &playback.locoOpponents.at(*lock);
+                                nearest = std::hypot(target->pose.position[0] - playback.player->position[0],
+                                                     target->pose.position[1] - playback.player->position[1]);
+                            }
                             if (nearest > 150) {
-                                // OG-438: beside the Loco on the side away from the nearest ally, so that the Loco is
-                                // the nearest Character the Q lock can take (an ally is one too: with Fists,
-                                // PlayerTest::getAttackableTarget 0x303315 takes any visible NPC, 0x30333c).
+                                // OG-438: beside the Loco on the side away from the nearest ally (OG-447: no longer
+                                // needed for the lock, which never takes an ally; kept so the steps stay the same).
                                 std::array<float, 2> away{1, 0};
                                 float allyDistance = std::numeric_limits<float>::max();
                                 for (const auto& ally : route.cooperFightAllies) {
@@ -13886,19 +13941,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 placeSmokePlayer(render, {target->pose.position[0] + 80 * away[0],
                                                           target->pose.position[1] + 80 * away[1],
                                                           target->pose.position[2]});
+                                faceSmokePlayer(render, target->pose.position);
                                 nearest = 80;
-                            }
-                            if (locked != targetName || playback.locoLockTarget != targetName) {
-                                if (playback.locoLockTarget) pressKey('Q'); // unlock the fallen or other target
-                                pressKey('Q');
-                                if (playback.locoLockTarget != targetName)
-                                    throw std::runtime_error("Script 27 Q did not lock the nearest Loco.");
-                                locked = targetName;
                             }
                             // F again as soon as the previous punch ends (PlayerTest's punch clip), as a player
                             // mashing the punch button would: one Loco punches back-to-back once hit.
                             if (!playback.playerPunchMs) pressKey('F');
                             else update(16);
+                            if (playback.locoLockTarget && !isTarget(*playback.locoLockTarget))
+                                throw std::runtime_error("Script 27's punch press locked the ally " +
+                                                         *playback.locoLockTarget + " (NPC::isTargetable).");
                             int dead = 0;
                             for (const auto& [name, opponent] : playback.locoOpponents) {
                                 if (!isTarget(name)) {
@@ -14236,13 +14288,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Script 28 did not tag each authored guard.");
                         if (!render.taggedFightScript || !render.basketballTutorialVisible)
                             throw std::runtime_error("Script 28 left its fight before a guard fell.");
-                        // The fight (51 wait for the tagged kills): the player locks (Q) the nearest guard and
-                        // punches (F) it, next to it, until it falls, then the next. Each death clears that guard's
-                        // tag (ScriptManager::taggedKilled) and the program holds until the last.
+                        // The fight (51 wait for the tagged kills): the player punches (F) the guard it has locked,
+                        // else the nearest guard, next to it, until it falls, then the next. Each death clears that
+                        // guard's tag (ScriptManager::taggedKilled) and the program holds until the last. OG-447: a
+                        // punch press with no lock takes one (PlayerTest::attack -> acquireTarget ->
+                        // getAttackableTarget 0x303315), as at script 27.
                         const auto fightStartVitals = playback.playerHealth + playback.playerArmor;
                         int kills = 0;
                         fightFrames = 0;
-                        std::optional<std::string> locked;
                         for (; fightFrames < 9000 && kills < 3 && !playback.missionFailure; ++fightFrames) {
                             CityFightOpponent* target = nullptr;
                             std::string targetName;
@@ -14254,17 +14307,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (d < nearest) nearest = d, target = &opponent, targetName = name;
                             }
                             if (!target) break;
+                            if (const auto& lock = playback.locoLockTarget;
+                                lock && playback.locoOpponents.at(*lock).health > 0) {
+                                targetName = *lock;
+                                target = &playback.locoOpponents.at(*lock);
+                                nearest = std::hypot(target->pose.position[0] - playback.player->position[0],
+                                                     target->pose.position[1] - playback.player->position[1]);
+                            }
                             if (nearest > 150) {
                                 placeSmokePlayer(render, {target->pose.position[0] + 80, target->pose.position[1],
                                                           target->pose.position[2]});
+                                faceSmokePlayer(render, target->pose.position);
                                 nearest = 80;
-                            }
-                            if (locked != targetName || playback.locoLockTarget != targetName) {
-                                if (playback.locoLockTarget) pressKey('Q'); // unlock the fallen or other target
-                                pressKey('Q');
-                                if (playback.locoLockTarget != targetName)
-                                    throw std::runtime_error("Script 28 Q did not lock the nearest guard.");
-                                locked = targetName;
                             }
                             // F again as soon as the previous punch ends (PlayerTest's punch clip), as at script 27.
                             if (!playback.playerPunchMs) pressKey('F');

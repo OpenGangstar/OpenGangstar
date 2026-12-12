@@ -319,8 +319,12 @@ mission playthroughs for discovery or verification.
   or skip.
   WaitForLock marks its named actor while waiting and clears the marker
   after lock, actor death, or skip. The payphone handoff runs the retail
-  lock command with a minimap marker. Q or gamepad X toggles lock on the
-  scripted actor. General target selection and world highlighting remain open.
+  lock command with a minimap marker. As in the original (PlayerTest::attack
+  0x305a1d), the punch press (F or gamepad Y) takes the lock through
+  PlayerTest::getAttackableTarget 0x303315; Q or gamepad X only releases it
+  (PlayerTest::toggleLock 0x301359, OG-447). The original's camera tap lock
+  (CameraManager::processTouchRelease 0x333095) is not bound yet, and world
+  highlighting remains open.
   ActorAttack dispatches the retail attacker and target after lock-on. The
   live payphone binding turns Loco toward the player and advances his retail
   walk animation over grounded, unobstructed steps. The port currently uses

@@ -24,6 +24,7 @@
 
 class RetailRandom48;
 struct CityAssets;
+struct RetailVisibilityFrustum;
 struct CityActor;
 struct CityVehicleCamera;
 struct CityCheckpoint;
@@ -795,8 +796,28 @@ struct CityPlayback {
     // OG-181: NPC +424 of a named NPC: a spawned fight opponent's live word (AttackAsGood/Bad
     // rewrite it), else the actor's NPC::Load word; nullopt for an object without one.
     std::optional<int32_t> npcFaction(const CityOpening& opening, std::string_view name) const;
+    // The player's lock and punch in a fight (OG-447). A lock press is PlayerTest::toggleLock 0x301359: a locked target
+    // is let go (_SetTarget(0, true)); with none it only flips +0x161, which nothing reads, so it locks nothing. A
+    // punch press is PlayerTest::attack 0x305a1d: acquireTarget 0x3035d1 first (no target: playerAttackableTarget
+    // becomes the lock), then the punch. PlayerTest::Update 0x304ec9 lets a dead, hidden (disabled) or near-vertical
+    // (more than cos 15 degrees off the horizontal) target go.
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
                           double deltaMs, bool pressed, bool lockPressed);
+    // OG-447: PlayerTest::getAttackableTarget(this, Fists, NULL) 0x303315 (the ported retailPlayerGetAttackableTarget)
+    // over the enabled fight Characters (locoOpponents in name order, then the payphone attacker: its body once
+    // ActorAttack made one, else `payphoneLock`'s placement) and the Player: an NPC with LevelObject +4 bit 2, alive,
+    // not dying and on screen (viewFrustum), hostile to the player unless the weapon is Fists (always, here); with
+    // Fists only within twice its range; the best (front . direction) * (1 - d2 / range2) (* 0.6 for NPC +428 1).
+    std::optional<std::string> playerAttackableTarget(const CityOpening& opening, const CityTerrain& terrain,
+                                                      const CityCinematicPlacement* payphoneLock = nullptr);
+    // OG-447: the payphone fight's PlayerTest::attack -> acquireTarget: whether playerAttackableTarget takes the
+    // attacker WaitForLock (108) waits on (`lockTarget`, its placement).
+    bool acquirePayphoneLock(const CityOpening& opening, const CityTerrain& terrain,
+                             const CityCinematicPlacement& lockTarget);
+    // OG-447: LevelObject::isVisibleOnScreen 0x31696d's CameraManager camera SViewFrustum (the camera node of the
+    // renderer's last CameraManager::update); bound by the renderer each frame. None: the lock throws. Held by
+    // pointer so that city_view.h does not pull retail_visibility.h (and Box2D) into every includer.
+    std::shared_ptr<const RetailVisibilityFrustum> viewFrustum;
     // OG-415: one frame of the melee AI: the player's punched reaction, the payphone attacker and every fight
     // opponent (NPC::Update's attack branch over the ported NPC::attackTarget()).
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
