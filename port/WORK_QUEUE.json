@@ -10186,8 +10186,20 @@
     },
     {
       "id": "OG-413",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Script 27 (cp27:4) in live frames: replace the coarse 250-1000 ms frames, direct health=0 writes and direct punchLocoOpponent calls with 16 ms frames and real input; find and fix any dropped or unbound commands, following the OG-409/OG-412 pattern.",
+      "notes": "Done: cp27:4 runs script 27 on 16 ms frames with real input; ported WaitForStop (opcode 5, case 0x33b6be) for the cooperNextArrival scene via stopWaits/bindCityStopWaits, strict throws for unsupported shapes. Step buys health/vest at the shop with real input because the chain loses 420 vitals (OG-415). WaitForStop still dropped in other timeline scenes (OG-416). Reviewed, BATCH100."
+    },
+    {
+      "id": "OG-415",
+      "status": "TODO",
+      "description": "Port NPC::Update melee AI and the retail punch collision query to replace pursueMeleeTarget (back-to-back punches, contact at half clip). Then rerun cp25:2/cp26:3/cp27:4 without the cp27 shop restock (noshop mutation) and drop the restock if the original fight is survivable; print pre-restock vitals in the step line.",
+      "notes": "From the OG-413 review: scripts 26+27 cost 420 vitals against 300 health."
+    },
+    {
+      "id": "OG-416",
+      "status": "TODO",
+      "description": "WaitForStop (opcode 5) is still silently dropped by the timeline reader in scenes other than cooperNextArrival (scripts 29, 30, 31, 32, 33, 37 on the matrix route; list in port/build/reviews/OG-413/notes.md). Bind each with bindCityStopWaits and a live-frame check.",
       "notes": ""
     }
   ],

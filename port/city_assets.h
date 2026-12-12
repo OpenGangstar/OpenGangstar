@@ -789,6 +789,19 @@ struct CityMissionCinematic {
         size_t motions, fades, audio, tutorials;
     };
     std::vector<PathWait> pathWaits;
+    // OG-413: WaitForStop (5, Script::executeCommand 0x33b6be) blocks until the named object has stopped:
+    // the player (playerFlags & 0xfe clear), a Character (+0xec & 0xfe clear), an NPC (+0x164 & 0x4000,
+    // which NPC::walkToLocation 0x2fd7c5 clears and NPC::Update sets at 0x300848 when the walk ends) or a
+    // vehicle (speed 0). timeMs is the wait's time as read; motions counts the motions read before it;
+    // entryAtTime is set when a command other than Wait (57) or another WaitForStop follows it at the
+    // same time. bindCityStopWaits delays every later timed entry to the end of the actor's walk.
+    struct StopWait {
+        uint32_t timeMs;
+        std::string actor;
+        size_t motions;
+        bool entryAtTime = false;
+    };
+    std::vector<StopWait> stopWaits;
     struct BlockingTutorial {
         uint32_t timeMs;
         uint32_t title, text;

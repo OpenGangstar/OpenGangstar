@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -426,6 +427,53 @@ void testRetail(const char* root)
         std::cout << "script 25 tail walks end at " << ends(tail.motions[2]) << " / " << ends(tail.motions[3])
                   << " ms\n";
         std::cout << "script 25 tail " << tail.durationMs << " ms, paths end at " << pathsEnd << " ms\n";
+    }
+    // OG-413: script 27's C2M501 arrival scene holds 46 WaitForStop(LC_00) (0x33b6be; NPC +0x164 & 0x4000, set by
+    // NPC::Update when the walk ends) after 40 ActorWalkTo(LC_00, Marker_C2M5LC01): every timed entry after the
+    // wait (47 Wait 400, then 48 SetAnim2(cut_gesture_pointFront, LC_00), the dialogue, cameras, 70 Release(aHummer_00)
+    // ...) starts when LC_00's walk ends.
+    {
+        require(scripts[27][40].opcode == 25 && scripts[27][40].text(1) == "LC_00" &&
+                    scripts[27][46].opcode == 5 && scripts[27][46].text(1) == "LC_00" && scripts[27][47].opcode == 57 &&
+                    scripts[27][47].number(1) == 400 && scripts[27][48].opcode == 7 &&
+                    scripts[27][48].text(1) == "cut_gesture_pointFront",
+                "script 27 40-48 are not ActorWalkTo(LC_00), WaitForStop(LC_00), Wait 400, SetAnim2(LC_00)");
+        const auto& arrival = route.cooperNextArrival;
+        require(arrival.stopWaits.size() == 1 && arrival.stopWaits[0].actor == "LC_00" &&
+                    !arrival.stopWaits[0].entryAtTime && arrival.pathWaits.empty(),
+                "cooperNextArrival does not hold script 27 46 WaitForStop(LC_00)");
+        const auto& wait = arrival.stopWaits[0];
+        const auto walk = std::find_if(arrival.motions.rbegin() +
+                                           static_cast<std::ptrdiff_t>(arrival.motions.size() - wait.motions),
+                                       arrival.motions.rend(),
+                                       [](const auto& motion) { return motion.travel.actor == "LC_00"; });
+        require(walk != arrival.motions.rend() && walk->travel.startMs == wait.timeMs,
+                "cooperNextArrival has no LC_00 walk starting at its WaitForStop");
+        const auto walkEnd = walk->travel.startMs + walk->travel.durationMs;
+        require(walkEnd > wait.timeMs, "cooperNextArrival's LC_00 walk does not outlast its WaitForStop");
+        uint32_t firstAfter = std::numeric_limits<uint32_t>::max();
+        const auto after = [&](uint32_t ms) {
+            if (ms > wait.timeMs) firstAfter = std::min(firstAfter, ms);
+        };
+        for (const auto& camera : arrival.cameras) after(camera.startMs);
+        for (const auto& line : arrival.dialogue) after(line.startMs);
+        for (const auto& cue : arrival.placements) after(cue.timeMs);
+        for (const auto& fade : arrival.fades) after(fade.startMs);
+        for (const auto& cue : arrival.audio) after(cue.timeMs);
+        for (const auto& disable : arrival.deferredDisables) after(disable.first);
+        for (const auto& [actor, animations] : arrival.actorAnimations)
+            for (const auto& animation : animations) after(animation.startMs);
+        const auto pointFront = std::find_if(arrival.actorAnimations.at("LC_00").begin(),
+                                             arrival.actorAnimations.at("LC_00").end(),
+                                             [&](const auto& animation) { return animation.startMs > wait.timeMs; });
+        require(firstAfter == walkEnd + 400 && pointFront != arrival.actorAnimations.at("LC_00").end() &&
+                    pointFront->startMs == walkEnd + 400,
+                "cooperNextArrival's entries after WaitForStop(LC_00) do not start 400 ms after LC_00's walk ends");
+        require(arrival.deferredDisables.size() == 1 && arrival.deferredDisables[0].second == "aHummer_00" &&
+                    arrival.deferredDisables[0].first > walkEnd,
+                "cooperNextArrival's 70 Release(aHummer_00) does not follow WaitForStop(LC_00)");
+        std::cout << "script 27 arrival WaitForStop(LC_00) at " << wait.timeMs << " ms, walk ends at " << walkEnd
+                  << " ms, scene " << arrival.durationMs << " ms\n";
     }
     std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
 }

@@ -13177,95 +13177,250 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << escapeFrames << " escape frames).\n" << std::flush;
                     }
                     if (postLc && !postBrawl) {
+                        // OG-413: script 27 (the Hummer drive and three-Loco fight, mission title 4) from its marker
+                        // to MissionOver in live 16 ms frames with presses (a screen press every 320 ms during
+                        // scenes, real key messages through touch->message): the marker, title and intro (0-19:
+                        // Enable / ProtectCar(aHummer_00), WaitStolen), the drive (20-23: MissionObjective,
+                        // WaitCheckpointCar, StopObject(aHummer_00), FadeOut 300), the C2M501 arrival scene
+                        // (24-74, 70 Release(aHummer_00)), the fight (75-83: clear attacks, TagForKill x3, wait for
+                        // the tagged kills, Release x3, Wait 3000) and the closing scene (84-106, MissionOver). The
+                        // step teleports the player to the weapon shop entrance, the marker, beside the Hummer and next
+                        // to each Loco, and the Hummer onto its drive checkpoint, as the other checkpoint steps do; it
+                        // sets no script state.
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+                        const auto pressKey = [&](WPARAM key) {
+                            touch->message(window, WM_KEYDOWN, key, 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, key, 0);
+                        };
+                        // The player restocks at the unlocked weapon shop before the mission, as a player facing
+                        // three Locos unarmed would: E at its entrance, then each of its two services (health,
+                        // vest) that is not full is selected (Down), confirmed and bought (Enter, Enter), and Escape
+                        // leaves. Each Loco costs about a third of the player's 300 + 200 vitals in this fight, and
+                        // a chain through scripts 25 and 26 reaches it with less (MISSIONS.md OG-413).
+                        if (!render.weaponShopUnlocked || !route.weaponShopEntranceMarker)
+                            throw std::runtime_error("Script 27 checkpoint has no unlocked weapon shop.");
+                        placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
+                        update(16);
+                        pressKey('E');
+                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
+                            throw std::runtime_error("Script 27 weapon shop did not open on its entrance press.");
+                        for (int service = 0; service < 2; ++service) {
+                            const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
+                                                           : playback.playerArmor >= CityPlayback::playerMaxArmor;
+                            if (full) continue;
+                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
+                            const auto cashBeforeService = playback.playerCash;
+                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
+                            pressKey(VK_RETURN);
+                            pressKey(VK_RETURN);
+                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
+                                playback.playerCash != cashBeforeService - price ||
+                                (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
+                                              : playback.playerArmor != CityPlayback::playerMaxArmor))
+                                throw std::runtime_error("Script 27 weapon shop did not sell its service " +
+                                                         std::to_string(service) + " for " + std::to_string(price) +
+                                                         " (cash " + std::to_string(cashBeforeService) + ").");
+                        }
+                        pressKey(VK_ESCAPE);
+                        if (render.weaponShopOpen) throw std::runtime_error("Script 27 weapon shop did not close.");
                         placeSmokePlayer(render, route.marker.position);
-                        update(0);
+                        update(16);
                         if (render.missionTitleIndex != 4 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 27 did not start at the LC checkpoint.");
-                        update(route.cooperNextFadeMs);
-                        if (!missionTitleActive(render) || cityMissionTitleText(render, 4).empty())
-                            throw std::runtime_error("Script 27 did not present its retail title.");
-                        update(4000);
-                        if (render.activeMissionCinematic != &route.cooperNextIntro || !render.postFightCinematic)
-                            throw std::runtime_error("Script 27 did not enter its opening cinematic.");
-                        for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(250, true);
-                        update(0);
-                        if (!render.hummerRouteScript || render.hummerRouteMarker || !playback.vehicle ||
-                            render.opening.payphone->postFight.nextCheckpoint->cooperNextDriveObjective.empty() || !render.cooperNextDriveFirstSurface)
+                        bool sawTitle = false;
+                        for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) {
+                            update(16);
+                            sawTitle |= missionTitleActive(render) && !cityMissionTitleText(render, 4).empty();
+                        }
+                        if (!sawTitle || render.activeMissionCinematic != &route.cooperNextIntro || !render.postFightCinematic)
+                            throw std::runtime_error("Script 27 title did not start its opening cinematic.");
+                        int introFrames = 0;
+                        for (; introFrames < 12000 && render.postFightCinematic; ++introFrames)
+                            update(16, introFrames % 20 == 0);
+                        for (int step = 0; step < 60 && !render.hummerRouteScript; ++step) update(16);
+                        if (render.postFightCinematic || !render.hummerRouteScript || render.hummerRouteMarker ||
+                            !playback.vehicle || playback.vehicle->occupied || route.cooperNextDriveObjective.empty() ||
+                            !render.cooperNextDriveFirstSurface || playback.missionFailure)
                             throw std::runtime_error("Script 27 did not wait for entry into the protected Hummer.");
+                        // 8 ProtectCar(aHummer_00, -1): the drive's one mission condition (the Hummer's destruction
+                        // fails the mission).
+                        if (render.mission.registeredConditions() != 1 || playback.missionConditions.size() != 1)
+                            throw std::runtime_error("Script 27 did not register its Hummer protection.");
+                        // 19 WaitStolen(aHummer_00) holds the program while the player is on foot.
+                        for (int step = 0; step < 30; ++step) update(16);
+                        if (!render.hummerRouteScript || render.hummerRouteMarker || playback.vehicle->occupied)
+                            throw std::runtime_error("Script 27 WaitStolen passed with the player on foot.");
+                        // The player enters the Hummer (E), beside it; PlayerTest::startDriving seats them at the
+                        // end of the native entry animation (OG-174), and WaitCheckpointCar (21) shows the checkpoint.
                         placeSmokePlayer(render, playback.vehicle->position);
-                        playback.drive(render.opening, render.terrain, {}, 0, true);
-                        update(0);
-                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
-                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
-                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
-                        if (!render.hummerRouteMarker)
-                            throw std::runtime_error("Script 27 did not activate its drive checkpoint upon Hummer entry.");
+                        pressKey('E');
+                        int entryFrames = 0;
+                        for (; entryFrames < 400 && !render.hummerRouteMarker; ++entryFrames) update(16);
                         auto& hummer = *playback.vehicle;
-                        hummer.position = route.cooperNextDriveCheckpoint->position;
-                        const auto ground = render.terrain.groundContact(hummer.position, std::nullopt, 300, 300);
-                        if (!ground) throw std::runtime_error("Script 27 checkpoint ground is missing.");
-                        hummer.position[2] = ground->height;
-                        hummer.groundTriangle = ground->triangle;
-                        hummer.airborne = false;
-                        update(0);
+                        if (!render.hummerRouteMarker || !render.hummerRouteScript || !hummer.occupied ||
+                            !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) || playback.missionFailure)
+                            throw std::runtime_error("Script 27 did not activate its drive checkpoint upon Hummer entry.");
+                        // 21 WaitCheckpointCar holds the program until the Hummer reaches CheckpointDrive_C2M501. The
+                        // player drives (W held) meanwhile, so the Hummer is moving when it reaches the checkpoint.
+                        touch->message(window, WM_KEYDOWN, 'W', 0);
+                        for (int step = 0; step < 60; ++step) update(16);
+                        if (!render.hummerRouteScript || !render.hummerRouteMarker || hummer.speed == 0)
+                            throw std::runtime_error("Script 27 released its drive checkpoint away from it, or the "
+                                                     "Hummer did not drive.");
+                        {
+                            const auto ground = render.terrain.groundContact(route.cooperNextDriveCheckpoint->position,
+                                                                             std::nullopt, 300, 300);
+                            if (!ground) throw std::runtime_error("Script 27 checkpoint ground is missing.");
+                            hummer.position = route.cooperNextDriveCheckpoint->position;
+                            hummer.position[2] = ground->height;
+                            hummer.groundTriangle = ground->triangle;
+                            hummer.airborne = false;
+                        }
+                        update(16);
+                        touch->message(window, WM_KEYUP, 'W', 0);
                         // OG-178: script 27 21-23: WaitCheckpointCar, StopObject(aHummer_00), FadeOut; the
-                        // scene's MoveTo(Marker_C2M5P00, Player) is the exit.
+                        // scene's MoveTo(Marker_C2M5P00, Player) is the exit. StopObject stops the driven Hummer.
                         if (render.hummerRouteScript || render.hummerRouteMarker || playback.scriptedVehicleExit ||
                             !hummer.occupied || hummer.speed != 0)
                             throw std::runtime_error("Script 27 did not release the drive checkpoint and stop the Hummer.");
-                        for (int step = 0; step < 600 && !render.hummerArrivalFadeMs; ++step) update(16);
-                        if (!render.hummerArrivalFadeMs || render.postFightCinematic || playback.scriptedVehicleExit)
-                            throw std::runtime_error("Script 27 did not start fading at the checkpoint.");
-                        update(route.cooperNextArrivalFadeMs);
-                        if (render.activeMissionCinematic != &route.cooperNextArrival || !render.postFightCinematic)
-                            throw std::runtime_error("Script 27 did not play the C2M501 arrival cinematic.");
-                        for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || !render.taggedFightScript ||
-                            render.opening.payphone->postFight.nextCheckpoint->cooperNextFightObjective.empty() || playback.missionFailure)
-                            throw std::runtime_error("Script 27 did not reach the next objective after C2M501.");
-                        update(0);
+                        int fadeFrames = 0;
+                        for (; fadeFrames < 2000 && render.activeMissionCinematic != &route.cooperNextArrival; ++fadeFrames)
+                            update(16);
+                        // 23 FadeOut 300 runs before the arrival scene starts.
+                        if (render.activeMissionCinematic != &route.cooperNextArrival || !render.postFightCinematic ||
+                            fadeFrames * 16 < static_cast<int>(route.cooperNextArrivalFadeMs) || route.cooperNextArrivalFadeMs != 300)
+                            throw std::runtime_error("Script 27 did not fade into the C2M501 arrival cinematic.");
+                        // OG-413: 46 WaitForStop(LC_00) holds the scene until LC_00's 40 ActorWalkTo ends; 48
+                        // SetAnim2(cut_gesture_pointFront, LC_00) follows 47 Wait 400.
+                        {
+                            const auto& arrival = route.cooperNextArrival;
+                            if (arrival.stopWaits.size() != 1 || arrival.stopWaits[0].actor != "LC_00")
+                                throw std::runtime_error("Script 27 arrival does not hold 46 WaitForStop(LC_00).");
+                            const auto& wait = arrival.stopWaits[0];
+                            uint32_t walkEnd = 0;
+                            for (size_t i = 0; i < wait.motions; ++i)
+                                if (arrival.motions[i].travel.actor == "LC_00")
+                                    walkEnd = arrival.motions[i].travel.startMs + arrival.motions[i].travel.durationMs;
+                            const auto& gestures = arrival.actorAnimations.at("LC_00");
+                            const auto pointFront = std::find_if(gestures.begin(), gestures.end(),
+                                [&](const auto& animation) { return animation.startMs > wait.timeMs; });
+                            if (walkEnd <= wait.timeMs || pointFront == gestures.end() || pointFront->startMs != walkEnd + 400)
+                                throw std::runtime_error("Script 27 arrival did not wait for LC_00 to stop walking.");
+                        }
+                        int arrivalFrames = 0;
+                        for (; arrivalFrames < 12000 && render.postFightCinematic; ++arrivalFrames)
+                            update(16, arrivalFrames % 20 == 0);
+                        for (int step = 0; step < 60 && !render.taggedFightScript; ++step) update(16);
+                        // 70 Release(aHummer_00) (the scene's deferred disable): the Hummer carries its released
+                        // flag or is gone; the player is on foot at Marker_C2M5P00 / P01.
+                        if (render.postFightCinematic || !render.taggedFightScript || route.cooperNextFightObjective.empty() ||
+                            arrivalFrames * 16 < static_cast<int>(route.cooperNextArrival.durationMs) ||
+                            playback.missionFailure || (playback.vehicle && playback.vehicle->occupied) ||
+                            (playback.vehicle && !render.hummerRemovalPending))
+                            throw std::runtime_error("Script 27 did not reach the fight objective after C2M501.");
                         if (playback.locoOpponents.size() != 3)
                             throw std::runtime_error("Script 27 did not spawn all three kill targets.");
                         for (const auto& [name, opponent] : playback.locoOpponents) {
-                            if (!opponent.taggedForKill || opponent.health <= 0 || opponent.disabled)
-                                throw std::runtime_error("Script 27 did not tag an active fight target.");
+                            if (!opponent.taggedForKill || opponent.health <= 0 || opponent.disabled ||
+                                opponent.disablePending || opponent.attacking)
+                                throw std::runtime_error("Script 27 did not tag an active, idle fight target.");
                         }
-                        playback.locoOpponents.at("Loco_00").health = 0;
-                        playback.locoOpponents.at("Loco_01").health = 0;
-                        auto& lastOpponent = playback.locoOpponents.at("Loco_02");
-                        update(1000);
-                        if (!render.taggedFightScript || !lastOpponent.taggedForKill ||
-                            lastOpponent.disablePending || lastOpponent.disabled)
-                            throw std::runtime_error("Script 27 released the fight while a target was alive.");
-                        placeSmokePlayer(render, lastOpponent.pose.position);
-                        lastOpponent.health = 1;
-                        playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
-                        for (int step = 0; step < 20 && lastOpponent.health > 0; ++step)
-                            playback.punchLocoOpponent(render.opening, render.terrain, 50, false, false);
-                        if (lastOpponent.health != 0) throw std::runtime_error("Script 27 last target survived lethal damage.");
-                        update(0);
-                        if (!render.taggedFightScript || lastOpponent.taggedForKill)
-                            throw std::runtime_error("Script 27 did not clear tags before its retail wait.");
-                        for (int step = 0; step < 3; ++step) update(1000);
-                        if (!render.taggedFightScript) throw std::runtime_error("Script 27 fight wait ended too early.");
-                        update(1);
-                        if (render.taggedFightScript) throw std::runtime_error("Script 27 fight did not finish its retail wait.");
+                        // The fight (79 wait for the tagged kills): the player locks (Q) the nearest Loco and
+                        // punches (F) it, next to it, until it falls, then the next. Each death clears that Loco's
+                        // tag (ScriptManager::taggedKilled) and the program holds until the last.
+                        const auto fightStartVitals = playback.playerHealth + playback.playerArmor;
+                        int fightFrames = 0, kills = 0;
+                        std::optional<std::string> locked;
+                        for (; fightFrames < 9000 && kills < 3 && !playback.missionFailure; ++fightFrames) {
+                            CityFightOpponent* target = nullptr;
+                            std::string targetName;
+                            float nearest = std::numeric_limits<float>::max();
+                            for (auto& [name, opponent] : playback.locoOpponents) {
+                                if (opponent.health <= 0) continue;
+                                const float d = std::hypot(opponent.pose.position[0] - playback.player->position[0],
+                                                           opponent.pose.position[1] - playback.player->position[1]);
+                                if (d < nearest) nearest = d, target = &opponent, targetName = name;
+                            }
+                            if (!target) break;
+                            if (nearest > 150) {
+                                placeSmokePlayer(render, {target->pose.position[0] + 80, target->pose.position[1],
+                                                          target->pose.position[2]});
+                                nearest = 80;
+                            }
+                            if (locked != targetName || playback.locoLockTarget != targetName) {
+                                if (playback.locoLockTarget) pressKey('Q'); // unlock the fallen or other target
+                                pressKey('Q');
+                                if (playback.locoLockTarget != targetName)
+                                    throw std::runtime_error("Script 27 Q did not lock the nearest Loco.");
+                                locked = targetName;
+                            }
+                            // F again as soon as the previous punch ends (PlayerTest's punch clip), as a player
+                            // mashing the punch button would: one Loco punches back-to-back once hit.
+                            if (!playback.playerPunchMs) pressKey('F');
+                            else update(16);
+                            int dead = 0;
+                            for (const auto& [name, opponent] : playback.locoOpponents) {
+                                if (opponent.health > 0) {
+                                    if (!opponent.taggedForKill || opponent.disabled || opponent.disablePending)
+                                        throw std::runtime_error("Script 27 untagged or released a live fight target.");
+                                    continue;
+                                }
+                                ++dead;
+                            }
+                            if (dead > kills) {
+                                kills = dead;
+                                for (int step = 0; step < 2; ++step) update(16);
+                                for (const auto& [name, opponent] : playback.locoOpponents)
+                                    if (opponent.health <= 0 && opponent.taggedForKill)
+                                        throw std::runtime_error("Script 27 did not clear a fallen Loco's tag.");
+                                if (kills < 3 && !render.taggedFightScript)
+                                    throw std::runtime_error("Script 27 released the fight while a target was alive.");
+                            }
+                        }
+                        if (kills != 3 || playback.missionFailure || !render.taggedFightScript) {
+                            std::string state;
+                            for (const auto& [name, opponent] : playback.locoOpponents)
+                                state += " " + name + " " + std::to_string(opponent.health);
+                            throw std::runtime_error("Script 27 Locos did not fall to the player's punches (" +
+                                                     std::to_string(kills) + " kills in " + std::to_string(fightFrames) +
+                                                     " frames, player " + std::to_string(playback.playerHealth) + "/" +
+                                                     std::to_string(playback.playerArmor) + " from " +
+                                                     std::to_string(fightStartVitals) + " vitals," + state + ").");
+                        }
+                        const auto fightVitalsLost = fightStartVitals - playback.playerHealth - playback.playerArmor;
+                        // 80-82 Release(Loco_00..02) follow the last kill in the same command run; 83 Wait 3000 then
+                        // holds the program before 84 FadeOut and the closing scene.
+                        for (const auto& [name, opponent] : playback.locoOpponents)
+                            if (!opponent.disablePending && !opponent.disabled)
+                                throw std::runtime_error("Script 27 did not release its fallen Locos.");
+                        int gateFrames = 2; // the two frames after the last kill above
+                        for (; gateFrames < 400 && render.taggedFightScript; ++gateFrames) update(16);
+                        if (render.taggedFightScript || gateFrames * 16 < 3000 || gateFrames * 16 > 3000 + 4 * 16)
+                            throw std::runtime_error("Script 27 fight did not hold its retail 3000 ms wait.");
                         const auto cashBeforeClosing = playback.playerCash;
-                        update(0);
+                        for (int step = 0; step < 2000 && render.activeMissionCinematic != &route.cooperNextClosing; ++step)
+                            update(16);
                         if (render.activeMissionCinematic != &route.cooperNextClosing || !render.postFightCinematic ||
-                            playback.playerCash != cashBeforeClosing)
+                            playback.playerCash != cashBeforeClosing || playback.openingMissionsPaid[4])
                             throw std::runtime_error("Script 27 did not start its closing cinematic after the fight.");
-                        for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
-                        update(0);
+                        int closingFrames = 0;
+                        for (; closingFrames < 12000 && render.postFightCinematic; ++closingFrames)
+                            update(16, closingFrames % 20 == 0);
+                        for (int step = 0; step < 60 && !playback.openingMissionsPaid[4]; ++step) update(16);
                         if (render.postFightCinematic || !playback.openingMissionsPaid[4] ||
                             playback.playerCash != cashBeforeClosing + 400 ||
                             !render.missionRewardCash[4].descriptor ||
                             !render.reward.active || render.missionRewardIndex != 4 || !render.nextMissionMarker ||
-                            (render.achievements && render.achievements->stat(49) != 5))
+                            (render.achievements && render.achievements->stat(49) != 5) || playback.missionFailure)
                             throw std::runtime_error("Script 27 did not award its retail payout once and hand off to script 28.");
+                        std::cout << "Verified Script 27's intro, Hummer drive, C2M501 scene, fight, and closing in live frames ("
+                                  << introFrames << " intro frames, " << entryFrames << " entry frames, " << fadeFrames
+                                  << " fade frames, " << arrivalFrames << " arrival frames, " << fightFrames
+                                  << " fight frames with " << fightVitalsLost << " of " << fightStartVitals << " vitals lost, " << gateFrames
+                                  << " gate frames, " << closingFrames << " closing frames).\n" << std::flush;
                     }
                     if (postLc && !postBasketball) {
                         auto& render = *cityRender;

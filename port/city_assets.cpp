@@ -295,6 +295,59 @@ static void bindCityPathWaits(CityMissionCinematic& scene)
     }
 }
 
+// OG-413: a timeline scene's WaitForStop (5, Script::executeCommand 0x33b6be) holds the script until the named
+// object stops. For an NPC the test is +0x164 & 0x4000 (0x33bbce..0x33bbd6): NPC::walkToLocation 0x2fd7c5 clears
+// it (+0x164 &= 0xffffbfe1, |= 1) and NPC::Update sets it (0x300848..0x30084e, with an EventManager event and
+// Character::startTurn) when the walk ends; for the player and a Character it is the movement flags' 0xfe bits.
+// The walk is the actor's last walk/run motion read before the wait (ActorWalkTo / ActorRunTo / paths, 25 / 26 /
+// 34 / 35); when it ends after the wait's time, every timed entry after the wait, and the scene's end, starts that
+// much later. Runs after the scene's motions, animations, placements, dialogue and cameras are bound. An actor
+// with no walk before the wait, a wait followed by an entry at its own time, or a wait in a scene with path waits
+// stops strictly (the stopped state of an actor never told to walk is not established here).
+static void bindCityStopWaits(CityMissionCinematic& scene)
+{
+    if (!scene.pathWaits.empty() && !scene.stopWaits.empty())
+        throw std::runtime_error("unported: WaitForStop 0x0033b6be in a scene with WaitPathEnded.");
+    uint32_t delay = 0;
+    for (const auto& wait : scene.stopWaits) {
+        if (wait.motions > scene.motions.size())
+            throw std::runtime_error("unported: WaitForStop 0x0033b6be for " + wait.actor +
+                                     " in a cinematic without actor motions.");
+        if (wait.entryAtTime)
+            throw std::runtime_error("unported: WaitForStop 0x0033b6be for " + wait.actor +
+                                     " followed by a cinematic entry at its own time.");
+        if (std::any_of(scene.vehicleDrives.begin(), scene.vehicleDrives.end(),
+                        [&](const auto& drive) { return drive.actor == wait.actor; }))
+            throw std::runtime_error("unported: WaitForStop 0x0033b6be for the driven vehicle " + wait.actor + ".");
+        const auto walk = std::find_if(scene.motions.rbegin() + static_cast<std::ptrdiff_t>(scene.motions.size() - wait.motions),
+            scene.motions.rend(), [&](const auto& motion) { return motion.travel.actor == wait.actor; });
+        if (walk == scene.motions.rend())
+            throw std::runtime_error("unported: WaitForStop 0x0033b6be for " + wait.actor + " without a walk motion.");
+        const uint32_t at = wait.timeMs + delay;
+        const uint32_t end = walk->travel.startMs + walk->travel.durationMs;
+        if (end <= at) continue;
+        const uint32_t extra = end - at;
+        const auto shift = [&](uint32_t& ms) {
+            if (ms > at) ms += extra;
+        };
+        for (auto& camera : scene.cameras) shift(camera.startMs);
+        for (auto& fade : scene.fades) shift(fade.startMs);
+        for (auto& line : scene.dialogue) shift(line.startMs);
+        for (auto& cue : scene.audio) shift(cue.timeMs);
+        for (auto& cue : scene.placements) shift(cue.timeMs);
+        for (auto& [actor, animations] : scene.actorAnimations)
+            for (auto& animation : animations) shift(animation.startMs);
+        for (size_t i = wait.motions; i < scene.motions.size(); ++i) shift(scene.motions[i].travel.startMs);
+        for (auto& drive : scene.vehicleDrives) shift(drive.startMs);
+        for (auto& disable : scene.deferredDisables) shift(disable.first);
+        for (auto& tutorial : scene.blockingTutorials) shift(tutorial.timeMs);
+        if (scene.followCameraMs) shift(*scene.followCameraMs);
+        if (scene.missionOverMs) shift(*scene.missionOverMs);
+        scene.durationMs += extra;
+        delay += extra;
+    }
+}
+
 CityScriptTutorial readScriptTutorial(CityDataReader& command)
 {
     const auto text = command.integer();
@@ -3405,6 +3458,11 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             const auto opcode = command.integer();
             const auto time = scene.durationMs;
             uint32_t duration = 0;
+            // OG-413: a command after a WaitForStop at the wait's own time (other than a Wait, another
+            // WaitForStop or a child script call, whose own commands are checked) would keep its pre-wait time.
+            if (!scene.stopWaits.empty() && scene.stopWaits.back().timeMs == time && opcode != 57 && opcode != 5 &&
+                opcode != 1)
+                scene.stopWaits.back().entryAtTime = true;
             if (opcode == 1) {
                 const auto script = command.integer();
                 command.finish();
@@ -3506,6 +3564,11 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("unported: WaitPathEnded 0x0033ab38 in a cinematic without actor motions.");
                 scene.pathWaits.push_back({time, readScriptObject(command), motions->size(), scene.fades.size(),
                                            scene.audio.size(), scene.blockingTutorials.size()});
+            } else if (opcode == 5) {
+                // OG-413: WaitForStop 0x33b6be (CityMissionCinematic::stopWaits). Only scenes that
+                // bindCityStopWaits binds hold it; see MISSIONS.md OG-413 for the others.
+                scene.stopWaits.push_back({time, readScriptObject(command),
+                                           motions ? motions->size() : std::numeric_limits<size_t>::max()});
             } else if (opcode == 112) {
                 // OG-409: blocking ShowTutorial 0x339dbc (CityMissionCinematic::blockingTutorials).
                 const auto tutorial = readScriptTutorial(command);
@@ -6679,6 +6742,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         for (const auto& move : basketballClosingMoves)
                             next->basketballClosing.cameras.push_back(
                                 {shots.at(move.first), shots.at(move.second), move.startMs, move.durationMs});
+                        // OG-413: script 27 46 WaitForStop(LC_00), after 40 ActorWalkTo(LC_00, Marker_C2M5LC01).
+                        bindCityStopWaits(next->cooperNextArrival);
                     }
                 }
                 opening.namedCameras = std::move(shots);

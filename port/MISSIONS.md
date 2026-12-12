@@ -835,3 +835,79 @@ Recorded, not changed:
   the Cooper leaves the frustum.
 - The guard, like every CityRender fight opponent, starts attacking only
   once hit (`CityFightOpponent::attacking`); script 26 has no ActorAttack.
+
+## OG-413: script 27 (the Hummer drive and three-Loco fight) in live frames
+
+The cp27:4 Continue smoke step, and the script 27 part of cp25:2 and cp26:3,
+run all of script 27 in 16 ms frames with presses (vulkan.cpp, `postLc &&
+!postBrawl` branch): the marker, fade and title (0-2), the intro (3-19:
+Enable / ProtectCar(aHummer_00), PlayScript 101 / 84, WaitStolen), the drive
+(20-23: MissionObjective, WaitCheckpointCar, StopObject(aHummer_00), FadeOut
+300), the C2M501 arrival scene (24-74, with 70 Release(aHummer_00)), the
+fight (75-83: opcode 46, TagForKill x3, the tagged-kill wait 91, Release x3,
+Wait 3000), the closing scene (84-106, MissionOver), the reward and the script
+28 marker (107 unlocks script 28). The player enters the Hummer with a real E
+key message, drives it with W held, and fights the three Locos with Q (lock)
+and F (punch, pressed again as each punch clip ends) through `touch->message`.
+The earlier step's 250 to 1000 ms frames, `CityPlayback::drive` call, direct
+`health = 0` / `health = 1` writes and direct `punchLocoOpponent` calls are
+gone. Before the marker the player restocks at the unlocked weapon shop (E at
+its entrance, Down / Enter / Enter for each of its two services, health and
+vest, that is not full, Escape), as a player facing three Locos unarmed would.
+The step teleports the player to the shop entrance, the marker, beside the
+Hummer and next to each Loco, and the Hummer onto CheckpointDrive_C2M501, as
+the other checkpoint steps do; it sets no script state.
+
+Stops found and ported:
+
+- None raised an exception or reached an unbound host, and no command stuck
+  where the original continues.
+- Silently dropped: arrival 46 WaitForStop(LC_00) (Script::executeCommand
+  case 5, 0x33b6be). For an NPC the wait passes when +0x164 & 0x4000
+  (0x33bbce..0x33bbd6); NPC::walkToLocation 0x2fd7c5 clears that bit (+0x164
+  &= 0xffffbfe1, |= 1) and NPC::Update sets it at 0x300848..0x30084e (with an
+  EventManager event and Character::startTurn) when the walk ends; the player
+  and a Character test the 0xfe movement bits, a vehicle its speed. The
+  timeline reader ignored opcode 5, so 47-74 (Wait 400, LC_00's
+  cut_gesture_pointFront, the dialogue, cameras, 70 Release(aHummer_00), the
+  fade-in) ran while LC_00 still walked 40 ActorWalkTo(LC_00, Marker_C2M5LC01).
+  The reader now keeps every WaitForStop (`CityMissionCinematic::stopWaits`)
+  and `bindCityStopWaits` delays every timed entry after the wait, and the
+  scene's end, to the end of the actor's last walk read before it: script 27's
+  arrival waits at 1250 ms for the walk ending at 4325 ms (scene 6675 ->
+  9750 ms). It throws `unported: WaitForStop 0x0033b6be ...` for an actor
+  without a walk before the wait (the stopped state of an actor never told to
+  walk is not established), a driven vehicle, a wait followed by a timed entry
+  at its own time, or a scene that also has WaitPathEnded. Only
+  `cooperNextArrival` is bound, so no other scene reaches those throws.
+
+Recorded, not changed:
+
+- WaitForStop in other timeline scenes is still dropped by the timeline
+  reader (stored in `stopWaits`, not bound). Scripts on the matrix route that
+  contain it: 29 (49), 30 (48), 31 (129, 131, 139, 222), 32 (18), 33 (48),
+  37 (25, 28, 29, 72); others: 0, 1, 2, 4, 5, 17, 34-36, 38, 39, 41, 42, 45,
+  47-49, 51-66, 75. Each needs its own bind and live-frame check.
+- 5 / 26 LimitToWeapon(0) and 69 / 84's release (80 / 81) are dropped by the
+  timeline reader, as in every other scene (HUD, OG-407; see OG-409).
+- The Locos, like every CityRender fight opponent, start attacking only once
+  hit (`CityFightOpponent::attacking`); script 27 has no ActorAttack, and 75
+  (opcode 46, 0x33ac02) clears faction 1 / 2 attacks (`clearActorAttacks`).
+  One Loco punches back to back once hit, so the step presses F as each of the
+  player's punch clips ends; a press every 320 ms lost to the third Loco
+  (mission failed with the player at 0 health). The three Locos cost 288
+  vitals: a cp27:4 Continue starts the fight with 300 (health, no armor) and
+  the cp25:2 / cp26:3 chains with 168, which lost after one Loco. Hence the
+  shop restock (500). The NPC punch cadence is `pursueMeleeTarget`'s
+  approximation (back to back, contact at half the clip), not NPC::Update's
+  melee AI, and the player cannot fire a bought weapon at CityRender
+  opponents; both are pre-existing.
+- The shop is the two-service panel (OG-404 deviation), not
+  GSWeaponShopMenu.
+- 22 StopObject(aHummer_00) and WaitCheckpointCar's own stop (Checkpoint +96
+  stops player: `h.stop(player)`, 0x33a8fe) both stop the seated Hummer; the
+  step fails only when both are removed (mutation record in the OG-413
+  review notes).
+- 70 Release(aHummer_00) marks the Hummer for removal
+  (`hummerRemovalPending`); script 28 keeps the released Hummer while it is
+  the player's last used vehicle (OG-320).
