@@ -22,6 +22,18 @@ struct MenuNavigation {
     int horizontal = 0;
 };
 
+// OG-449: one left-button touch on the camera (the finger outside the HUD) as CameraManager sees it: the
+// processTouch time (the touch's first frame), the release time, the last touch point in 480 x 320 units (the
+// point processTouch stores and tappedTarget casts its ray from) and the summed |displacement| per axis (the
+// processTouch +0xa4 / +0xa8 sums processTouchRelease tests against 9).
+struct CameraTouchRelease {
+    ULONGLONG touchMs = 0;
+    ULONGLONG releaseMs = 0;
+    short x = 0, y = 0;
+    std::array<int, 2> travel{};
+    unsigned sequence = 0;  // counts the left touches (1 for the first)
+};
+
 struct TouchIDList {
     std::array<long, 8> ids{};
     unsigned count = 0;
@@ -45,6 +57,8 @@ public:
     std::array<float, 2> takeCameraDrag();
     bool takeCameraRecenter();
     std::vector<ULONGLONG> takeCameraTaps();
+    std::vector<CameraTouchRelease> takeCameraTouchReleases();
+    unsigned cameraTouchSequence() const { return leftTouchCount; }  // the last left touch's `sequence` (0: none)
     std::array<float, 2> movement(bool driving = false) const;
     void pollGamepad(HWND window);
     void updateGamepad(const XINPUT_GAMEPAD& state);
@@ -73,6 +87,10 @@ private:
     ULONGLONG cameraDownMs = 0;
     std::array<float, 2> cameraTravel{};
     std::vector<ULONGLONG> cameraTaps;
+    std::vector<CameraTouchRelease> cameraTouchReleases;
+    CameraTouchRelease leftTouch;
+    Point2D<short> leftTouchLast{};
+    unsigned leftTouchCount = 0;
     std::array<float, 2> cameraDrag{};
     bool trackingLeave = false;
     std::vector<MenuPointerEvent> pointerEvents;

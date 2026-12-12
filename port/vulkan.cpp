@@ -1219,6 +1219,12 @@ struct CityRender : CityMaterialPipelines {
     double cameraElapsedMs = 0;      // the frame's elapsed time, consumed by the next update
     std::vector<CityScriptCamera> startupCameraCommands;  // the last startup frame's VM commands
     bool cameraDragHeld = false;     // a drag touch is down (cityCameraTouch since the release)
+    // OG-449: whether the last frame's CameraManager took touches (GSGameplay's CHudManager update ran, outside a
+    // cinematic and a GSBlockingTutorial), the last left touch begun before that frame, and the last left touch
+    // (CameraTouchRelease::sequence) begun before a frame that took none: it never reached CameraManager::
+    // processTouch, so its release is none.
+    bool cameraTouchOpen = false;
+    unsigned cameraTouchFrameSequence = 0, cameraTouchClosedSequence = 0;
     CityFrameProbe probe;
 };
 
@@ -5003,6 +5009,28 @@ void faceSmokePlayer(CityRender& city, const std::array<float, 3>& target)
     if (dx || dy) player.yaw = float(std::atan2(dx, -dy) * 57.29577951308232);
 }
 
+// OG-449: the fight harness's camera tap (real input): a left click, pressed and released at once, at the client
+// pixel `target` projects to through the camera frustum the next frame's tap ray uses (CityPlayback::viewFrustum,
+// the CMatrix4 row-vector transform: the inverse of getRayFromScreenCoordinates' dx / dy). A target outside the
+// inner 90% of the screen is not tapped (false).
+bool tapSmokeTarget(CityRender& city, Win32TouchInput& touch, HWND window, const std::array<float, 3>& target)
+{
+    if (!city.playback.viewFrustum) throw std::runtime_error("The harness tap has no camera view frustum.");
+    const auto& m = city.playback.viewFrustum->viewProjection;
+    const float x = m[0] * target[0] + m[4] * target[1] + m[8] * target[2] + m[12];
+    const float y = m[1] * target[0] + m[5] * target[1] + m[9] * target[2] + m[13];
+    const float w = m[3] * target[0] + m[7] * target[1] + m[11] * target[2] + m[15];
+    RECT client{};
+    if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
+        throw std::runtime_error("The harness tap's window has no client area.");
+    if (w <= 0 || std::fabs(x / w) > 0.9f || std::fabs(y / w) > 0.9f) return false;
+    const auto at = MAKELPARAM(int(std::lround((0.5f + 0.5f * x / w) * client.right)),
+                               int(std::lround((0.5f - 0.5f * y / w) * client.bottom)));
+    touch.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    touch.message(window, WM_LBUTTONUP, 0, at);
+    return true;
+}
+
 // OG-293: the LevelObjects WaitEscape (101, Script::executeCommand 0x33a0a2) reads and marks, as the
 // production playback holds them (it has no RetailLevelObject for them):
 // - a fight opponent (CityFightOpponent): enabled until Disable, on foot (no opponent is seated), dead at
@@ -6487,6 +6515,7 @@ void loadCityCamera(CityRender& city)
     city.cameraUpdating = false;
     city.cameraElapsedMs = 0;
     city.cameraDragHeld = false;
+    city.cameraTouchOpen = false;
     city.startupCameraCommands.clear();
     const bool inCinematic = city.startup.has_value();
     cityCameraLoad(city.camera, cityCameraScene(city), inCinematic);
@@ -9759,6 +9788,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(camera));
             }
             const bool pressed = touch->takePress() || scriptedPress;
+            // OG-449: a left touch that began while the last frame's CameraManager took no touch (a shop menu, a
+            // failure, a mission title, a cinematic, a GSBlockingTutorial caption the press dismissed) is not a camera touch.
+            if (!std::exchange(cityRender->cameraTouchOpen, false))
+                cityRender->cameraTouchClosedSequence = cityRender->cameraTouchFrameSequence;
+            cityRender->cameraTouchFrameSequence = touch->cameraTouchSequence();
             bool skip = touch->takeCutsceneSkip();
             const bool interact = touch->takeVehiclePress();
             using RepairShop = CityRender::RepairShop;
@@ -9823,6 +9857,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->takeRadioStep();
                 touch->takeCameraDrag();
                 touch->takeCameraTaps();
+                touch->takeCameraTouchReleases();
                 touch->takeCameraRecenter();
                 presentCity(*cityRender, info.imageExtent);
                 return false;
@@ -10085,6 +10120,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const int radioStep = touch->takeRadioStep();
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
+            const auto cameraTouchReleases = touch->takeCameraTouchReleases();
             const bool recenterCamera = touch->takeCameraRecenter();
             const auto movement = cityRender->opening.movementMs;
             // OG-176: script 17's payphone checkpoint is followed by StopObject(Player) (99, no exit),
@@ -11587,6 +11623,39 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     for (const auto tap : cameraTaps) {
                         cityCameraTouch(world, {}, static_cast<uint32_t>(tap), false, cameraCinematic);
                         release(static_cast<uint32_t>(tap));
+                    }
+                    // OG-449: the left button is the camera finger (TouchScreenWin32's left mouse; the Play path has
+                    // no HUD touch routing, so CHudManager's default receiver takes it). CameraManager::processTouch
+                    // at the touch's first frame stores its point (+0x9c) and sums |displacement| per axis; the
+                    // left drag does not turn the camera on this path (the right button does), so a release past
+                    // processTouchRelease's 9 per axis is a drag release and is dropped here. Otherwise the manager
+                    // classifies it (more than 499 ms: drag; a tap within 499 ms of the last: double tap) and a tap
+                    // runs tappedTarget (cityCameraTap): the target under the point is locked, tapped again let go.
+                    // GSBlockingTutorial is a pushed GameState: GSGameplay (CHudManager) does not see its press.
+                    cityRender->cameraTouchOpen = !cameraCinematic && !cityBlockingTutorialShown(*cityRender);
+                    for (const auto& touchRelease : cameraTouchReleases) {
+                        if (!cityRender->cameraTouchOpen ||
+                            touchRelease.sequence <= cityRender->cameraTouchClosedSequence)
+                            continue;
+                        if (touchRelease.travel[0] > 9 || touchRelease.travel[1] > 9) continue;
+                        const int touchWidth = touch->getRightBound() + 1, touchHeight = touch->getBottomBound() + 1;
+                        const std::array<int16_t, 2> point{
+                            static_cast<int16_t>(touchRelease.x * 480 / std::max(touchWidth, 1)),
+                            static_cast<int16_t>(touchRelease.y * 320 / std::max(touchHeight, 1))};
+                        cityCameraTouch(world, {}, static_cast<uint32_t>(touchRelease.touchMs), false, cameraCinematic,
+                                        point);
+                        const bool wasVehicle = world.manager.mode == 2;
+                        const auto action = cityCameraRelease(world, scene, static_cast<uint32_t>(touchRelease.releaseMs),
+                                                              false, cameraCinematic, flags240);
+                        if (action == RetailCameraReleaseAction::doubleTap) clearedTarget(wasVehicle);
+                        if (action != RetailCameraReleaseAction::tap) continue;
+                        const auto* payphoneLock = cityRender->payphoneLockTarget && !cityRender->payphoneRevealMs
+                                                       ? cityRender->payphoneLockTarget
+                                                       : nullptr;
+                        const auto tapped = cityCameraTap(world, scene, flags240, payphoneLock);
+                        if (tapped.action == CityCameraTapAction::released) cityRender->payphoneTargetLocked = false;
+                        if (tapped.action == CityCameraTapAction::locked)
+                            cityRender->payphoneTargetLocked = !playback.locoOpponents.count(*tapped.target);
                     }
                     if (recenterCamera && !cameraCinematic && world.manager.touchScreenInputs) {
                         const bool wasVehicle = world.manager.mode == 2;
@@ -13600,6 +13669,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
                                                   guard.pose.position[2]});
                         faceSmokePlayer(render, guard.pose.position);
+                        // OG-449: the player first taps the guard on screen (a left click on it: CameraManager::
+                        // processTouchRelease -> tappedTarget -> PlayerTest::_SetTarget(guard, true)), so the punches
+                        // land on a held lock. The camera follows the placement until the guard is on screen.
+                        bool guardTapped = false;
+                        for (int step = 0; step < 60 && !guardTapped; ++step) {
+                            update(16);
+                            guardTapped = tapSmokeTarget(render, *touch, window, {guard.pose.position[0],
+                                                         guard.pose.position[1], guard.pose.position[2] + 90});
+                        }
+                        update(16);
+                        if (playback.locoLockTarget != route.locoGuardPlacement->actor)
+                            throw std::runtime_error("Script 26's camera tap did not lock the guard (tappedTarget).");
                         int guardFrames = 0;
                         bool guardLocked = false;
                         for (; guardFrames < 3000 && guard.health > 0 && render.locoGuardScript && !playback.missionFailure;

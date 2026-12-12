@@ -322,9 +322,10 @@ mission playthroughs for discovery or verification.
   lock command with a minimap marker. As in the original (PlayerTest::attack
   0x305a1d), the punch press (F or gamepad Y) takes the lock through
   PlayerTest::getAttackableTarget 0x303315; Q or gamepad X only releases it
-  (PlayerTest::toggleLock 0x301359, OG-447). The original's camera tap lock
-  (CameraManager::processTouchRelease 0x333095) is not bound yet, and world
-  highlighting remains open.
+  (PlayerTest::toggleLock 0x301359, OG-447). A left click on a target locks
+  it and a click on it again releases it (the original's camera tap,
+  CameraManager::processTouchRelease 0x333095, OG-449). World highlighting
+  remains open.
   ActorAttack dispatches the retail attacker and target after lock-on. The
   live payphone binding turns Loco toward the player and advances his retail
   walk animation over grounded, unobstructed steps. The port currently uses

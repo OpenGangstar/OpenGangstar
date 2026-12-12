@@ -158,6 +158,24 @@ RetailVisibilityFrustum retailVisibilityFrustumFrom(const Vec& cameraPosition, c
     return f;
 }
 
+std::array<Vec, 2> retailVisibilityRayFromScreen(const RetailVisibilityFrustum& f, std::int32_t x, std::int32_t y,
+                                                 std::int32_t width, std::int32_t height) {
+    // CSceneCollisionManager::getRayFromScreenCoordinates 0x282681 (camera given, perspective).
+    const auto plane = [&](size_t i) { return Plane{{f.planes[i][0], f.planes[i][1], f.planes[i][2]}, f.planes[i][3]}; };
+    Vec farLeftUp{0, 0, 0}, farRightUp{0, 0, 0}, farLeftDown{0, 0, 0};
+    intersectionWithPlanes(plane(0), plane(5), plane(2), farLeftUp);   // 0x282700: (far, top, left)
+    intersectionWithPlanes(plane(0), plane(5), plane(3), farRightUp);  // 0x282712: (far, top, right)
+    const Vec leftToRight{farRightUp[0] - farLeftUp[0], farRightUp[1] - farLeftUp[1], farRightUp[2] - farLeftUp[2]};
+    intersectionWithPlanes(plane(0), plane(2), plane(4), farLeftDown); // 0x282742: (far, left, bottom)
+    const Vec upToDown{farLeftDown[0] - farLeftUp[0], farLeftDown[1] - farLeftUp[1], farLeftDown[2] - farLeftUp[2]};
+    const float dx = static_cast<float>(x) / static_cast<float>(width);  // 0x28278e
+    const float dy = static_cast<float>(y) / static_cast<float>(height); // 0x2827ac
+    std::array<Vec, 2> line{f.cameraPosition, Vec{}};                    // 0x2827c4: start = cameraPosition
+    for (size_t axis = 0; axis < 3; ++axis)                               // 0x2827d4..0x28284e
+        line[1][axis] = (leftToRight[axis] * dx + farLeftUp[axis]) + upToDown[axis] * dy;
+    return line;
+}
+
 void retailOrientation3DViewTransform(RetailSceneMatrix& m, std::int32_t orientation) {
     // CNullDriver::Orientation3DViewTransform 0x2c0d6d.
     const auto flip = [&](std::size_t i) { // ldr; adds r3, r3, #0x80000000; str

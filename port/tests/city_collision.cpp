@@ -4422,6 +4422,239 @@ void verifyPlayerLock()
                  "filter keeps the player's punch off an ally.\n";
 }
 
+// OG-449 / OG-451 fixtures: the OG-447 fight (Loco_00 / Loco_01 faction 2, +4 0x244; Juan_00 faction 1, +4 0x240)
+// seen by a camera behind the player, who stands at the origin facing -Y.
+struct TapLockFixture {
+    CityTerrain terrain = armedTestTerrain();
+    RetailRandom48 random;
+    RetailFactions factions;
+    CityOpening opening;
+    CityPlayback playback;
+    CityCameraWorld camera;
+    bool payphoneLocked = false;
+    static std::shared_ptr<const RetailVisibilityFrustum> view(std::array<float, 3> eye, std::array<float, 3> target)
+    {
+        RetailVisibilityCamera c;
+        c.position = eye;
+        c.target = target;
+        c.aspect = 1.5f;
+        return std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(c));
+    }
+    TapLockFixture(const std::vector<std::pair<std::string, std::array<float, 3>>>& bodies)
+    {
+        factions.init();
+        const auto record = [](int32_t category, uint32_t flags4, int32_t faction) {
+            auto value = meleeTestRecord(flags4, 0);
+            value.fields[0] = category;
+            value.fields[4] = faction;
+            return value;
+        };
+        opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(6, 0x244, 2);
+        for (const auto& [name, value] : {std::pair{"Loco_01", record(6, 0x244, 2)}, std::pair{"Juan_00", record(6, 0x240, 1)}}) {
+            auto& actor = opening.actors.emplace_back(opening.actors.front());
+            actor.name = name;
+            actor.npcRecord = value;
+            actor.npcFaction = value.fields[4];
+        }
+        camera.random = &random;
+        playback.random48 = &random;
+        playback.factions = &factions;
+        playback.cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback.cameraLookAt = std::array<float, 3>{0, -100, 90};
+        playback.player = CityPlayerPose{{0, 0, 0}, 0};
+        playback.viewFrustum = view({0, 500, 300}, {0, -100, 90});
+        for (const auto& [name, position] : bodies)
+            playback.spawnFightOpponent(opening, terrain, {0, name, position, {0, 0, 0}, true}, false);
+        cityCameraLoad(camera, scene(), false);
+    }
+    CityCameraScene scene() { return {opening, terrain, playback, payphoneLocked}; }
+    // The 480 x 320 point a world point projects to through the frustum (CMatrix4 row-vector transform, the
+    // inverse of getRayFromScreenCoordinates' dx / dy).
+    std::array<int16_t, 2> screen(std::array<float, 3> p) const
+    {
+        const auto& m = playback.viewFrustum->viewProjection;
+        const float x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+        const float y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+        const float w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+        return {static_cast<int16_t>(std::lround(240 + 240 * x / w)), static_cast<int16_t>(std::lround(160 - 160 * y / w))};
+    }
+    std::array<int16_t, 2> body(const std::string& name) const
+    {
+        const auto& p = playback.locoOpponents.at(name).pose.position;
+        return screen({p[0], p[1], p[2] + 90});
+    }
+    // One camera touch at `point`, `ms` long, released at `time`; a tap runs cityCameraTap.
+    std::pair<RetailCameraReleaseAction, CityCameraTap> touch(std::array<int16_t, 2> point, uint32_t time, uint32_t ms = 0)
+    {
+        cityCameraTouch(camera, {}, time - ms, false, false, point);
+        const auto action = cityCameraRelease(camera, scene(), time, false, false, 0);
+        CityCameraTap tap;
+        if (action == RetailCameraReleaseAction::tap) tap = cityCameraTap(camera, scene(), 0, nullptr);
+        return {action, tap};
+    }
+};
+
+// OG-449: CameraManager::processTouchRelease 0x333095's on-foot tap: tappedTarget 0x332f95 casts
+// getRayFromScreenCoordinates 0x282681 from the release point and takes getClickedTarget 0x332cf5's hit (on screen,
+// +4 bit 2, alive); it becomes the player's target, the same target tapped again or a miss lets it go. A drag
+// (more than 499 ms) locks nothing. Each case runs in its own lambda (its own Debug frame).
+void verifyCameraTapLock()
+{
+    // getRayFromScreenCoordinates: the screen centre looks down the camera axis; a point's ray ends where it projects.
+    [] {
+        TapLockFixture f({});
+        const auto& frustum = *f.playback.viewFrustum;
+        const auto centre = retailVisibilityRayFromScreen(frustum, 240, 160, 480, 320);
+        require(centre[0] == std::array<float, 3>{0, 500, 300}, "getRayFromScreenCoordinates did not start at the camera.");
+        const auto along = retailSceneNormalizeVector(
+            {centre[1][0] - centre[0][0], centre[1][1] - centre[0][1], centre[1][2] - centre[0][2]});
+        const auto axis = retailSceneNormalizeVector({0, -600, -210});
+        require(along[0] * axis[0] + along[1] * axis[1] + along[2] * axis[2] > 0.9999f,
+                "getRayFromScreenCoordinates' screen centre is not the camera axis.");
+        for (const auto& [x, y] : {std::pair{0, 0}, std::pair{480, 0}, std::pair{100, 300}}) {
+            const auto ray = retailVisibilityRayFromScreen(frustum, x, y, 480, 320);
+            const auto back = f.screen(ray[1]);
+            require(std::abs(back[0] - x) <= 1 && std::abs(back[1] - y) <= 1,
+                    "getRayFromScreenCoordinates' far point does not project back to its screen point "
+                    "(farLeftUp + leftToRight * dx + upToDown * dy).");
+        }
+        const auto left = retailVisibilityRayFromScreen(frustum, 0, 160, 480, 320);
+        require(left[1][0] > 0, "getRayFromScreenCoordinates' left edge is not the camera's left (+X seen from +Y).");
+    }();
+    // A tap on a Loco locks it; the same tap again lets it go; a tap on the other Loco switches; a miss lets go.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}, {"Loco_01", {-90, -200, 0}}});
+        auto [action, tap] = f.touch(f.body("Loco_00"), 10000);
+        require(action == RetailCameraReleaseAction::tap && tap.action == CityCameraTapAction::locked &&
+                    tap.target == std::optional<std::string>("Loco_00") &&
+                    f.playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "A tap on a Loco did not lock it (tappedTarget -> PlayerTest::_SetTarget(hit, true)).");
+        cityCameraTrackTarget(f.camera, f.scene(), 0);
+        require(f.camera.manager.mode == 1, "The tap lock did not enter the lock camera (mode 1).");
+        std::tie(action, tap) = f.touch(f.body("Loco_00"), 11000);
+        require(action == RetailCameraReleaseAction::tap && tap.action == CityCameraTapAction::released &&
+                    !f.playback.locoLockTarget && f.camera.manager.mode == 0,
+                "A tap on the locked Loco did not let it go (_SetTarget(0, true)).");
+        f.touch(f.body("Loco_00"), 12000);
+        std::tie(action, tap) = f.touch(f.body("Loco_01"), 13000);
+        require(tap.action == CityCameraTapAction::locked && f.playback.locoLockTarget == std::optional<std::string>("Loco_01"),
+                "A tap on another Loco did not take it as the target.");
+        std::tie(action, tap) = f.touch({470, 10}, 14000);
+        require(tap.action == CityCameraTapAction::released && !f.playback.locoLockTarget,
+                "A tap on nothing did not let the target go (0x3331f8).");
+        std::tie(action, tap) = f.touch({470, 10}, 15000);
+        require(action == RetailCameraReleaseAction::tap && tap.action == CityCameraTapAction::none,
+                "A tap on nothing with no target did something.");
+        // Two taps within 499 ms: the second is processTouchRelease's double tap, which lets the target go.
+        f.touch(f.body("Loco_00"), 16000);
+        std::tie(action, tap) = f.touch(f.body("Loco_00"), 16300);
+        require(action == RetailCameraReleaseAction::doubleTap && !f.playback.locoLockTarget,
+                "A double tap did not let the tapped target go.");
+    }();
+    // A drag (held more than 499 ms) is no tap: nothing is locked.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        const auto [action, tap] = f.touch(f.body("Loco_00"), 20000, 600);
+        require(action == RetailCameraReleaseAction::drag && tap.action == CityCameraTapAction::none &&
+                    !f.playback.locoLockTarget,
+                "A drag release locked the Loco under it.");
+        const auto [held, heldTap] = f.touch(f.body("Loco_00"), 22000, 499);
+        require(held == RetailCameraReleaseAction::tap && heldTap.action == CityCameraTapAction::locked,
+                "A 499 ms touch was not a tap (processTouchRelease: more than 499 ms is a drag).");
+    }();
+    // The ally (+4 0x240, no bit 2), a dead Loco and a Loco off screen are ignored.
+    [] {
+        TapLockFixture f({{"Juan_00", {60, -150, 0}}, {"Loco_00", {-90, -200, 0}}});
+        auto [action, tap] = f.touch(f.body("Juan_00"), 30000);
+        require(action == RetailCameraReleaseAction::tap && tap.action == CityCameraTapAction::none &&
+                    !f.playback.locoLockTarget,
+                "A tap on the ally locked it (getClickedTarget needs +4 bit 2).");
+        f.playback.locoOpponents.at("Juan_00").taggedForKill = true; // NPC::tagForKill sets bit 2
+        std::tie(action, tap) = f.touch(f.body("Juan_00"), 31000);
+        require(f.playback.locoLockTarget == std::optional<std::string>("Juan_00"),
+                "A tap on an NPC tagged for kill did not lock it (+4 bit 2).");
+        f.touch(f.body("Juan_00"), 32000);
+        const auto point = f.body("Loco_00");
+        f.playback.locoOpponents.at("Loco_00").health = 0;
+        std::tie(action, tap) = f.touch(point, 33000);
+        require(tap.action == CityCameraTapAction::none && !f.playback.locoLockTarget, "A tap locked a dead Loco.");
+        f.playback.locoOpponents.at("Loco_00").health = 100;
+        const auto ray = retailVisibilityRayFromScreen(*f.playback.viewFrustum, point[0], point[1], 480, 320);
+        require(f.playback.tappedTarget(f.opening, ray, 0) == std::optional<std::string>("Loco_00"),
+                "tappedTarget missed the Loco under the point.");
+        f.playback.viewFrustum = TapLockFixture::view({0, -500, 300}, {0, -1500, 90}); // looks away from it
+        require(!f.playback.tappedTarget(f.opening, ray, 0),
+                "tappedTarget took a Loco off screen (LevelObject::isVisibleOnScreen).");
+    }();
+    // The payphone attacker's placement (script 17, before ActorAttack) is a tap candidate; its lock is the caller's.
+    [] {
+        TapLockFixture f({});
+        CityCinematicPlacement placement{};
+        placement.actor = "Loco_00";
+        placement.position = {0, -250, 0};
+        placement.visible = true;
+        const auto point = f.screen({0, -250, 90});
+        cityCameraTouch(f.camera, {}, 40000, false, false, point);
+        require(cityCameraRelease(f.camera, f.scene(), 40000, false, false, 0) == RetailCameraReleaseAction::tap,
+                "The payphone tap was no tap.");
+        const auto tap = cityCameraTap(f.camera, f.scene(), 0, &placement);
+        require(tap.action == CityCameraTapAction::locked && tap.target == std::optional<std::string>("Loco_00") &&
+                    !f.playback.locoLockTarget,
+                "A tap on the payphone attacker's placement did not lock it.");
+        f.payphoneLocked = true;
+        cityCameraTouch(f.camera, {}, 41000, false, false, point);
+        cityCameraRelease(f.camera, f.scene(), 41000, false, false, 0);
+        require(cityCameraTap(f.camera, f.scene(), 0, &placement).action == CityCameraTapAction::released,
+                "A tap on the locked payphone attacker did not let it go.");
+    }();
+    // In a car (mode 2) the tap has no production Lock: nothing is locked.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        f.camera.manager.mode = 2;
+        cityCameraTouch(f.camera, {}, 50000, false, false, f.body("Loco_00"));
+        cityCameraRelease(f.camera, f.scene(), 50000, false, false, 0);
+        require(cityCameraTap(f.camera, f.scene(), 0, nullptr).action == CityCameraTapAction::none &&
+                    !f.playback.locoLockTarget,
+                "A tap in a car took a player target.");
+    }();
+    std::cout << "The camera tap lock: getRayFromScreenCoordinates from the release point, getClickedTarget's "
+                 "on-screen / +4 bit 2 / alive tests; a tap locks, the same tap or a miss releases, a drag or an ally "
+                 "tap does nothing.\n";
+}
+
+// OG-451: with no lock the player's punch hits nothing (Character::punch 0x2f71b4: +260 NULL lands on no body), and
+// still swings (its clip, lrand48 and sound come before the target test). There is no nearest-opponent stand-in.
+void verifyNoLockPunch()
+{
+    [] {
+        TapLockFixture f({{"Loco_00", {0, -80, 0}}});
+        f.playback.viewFrustum = TapLockFixture::view({0, -500, 300}, {0, -1500, 90}); // the Loco is off screen
+        f.playback.player->yaw = 90;
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, true, false);
+        const auto& loco = f.playback.locoOpponents.at("Loco_00");
+        require(!f.playback.locoLockTarget && f.playback.playerPunchMs && loco.health == 100 &&
+                    loco.melee.clock.animation == -1 && !loco.melee.target && f.playback.player->yaw == 90,
+                "The punch with no lock reached, faced or locked the Loco in reach (Character::punch +260 NULL).");
+    }();
+    [] {
+        // No opponent at all, then only the ally: the press still swings (no stand-in target gates it).
+        TapLockFixture f({});
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, true, false);
+        require(f.playback.playerPunchMs && !f.playback.locoLockTarget,
+                "The punch press with no target did not swing.");
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 16, false, false);
+        require(f.playback.playerPunchMs && *f.playback.playerPunchMs > 0, "The swing with no target was cut short.");
+        TapLockFixture ally({{"Juan_00", {0, -80, 0}}});
+        ally.playback.punchLocoOpponent(ally.opening, ally.terrain, 0, true, false);
+        const auto& juan = ally.playback.locoOpponents.at("Juan_00");
+        require(ally.playback.playerPunchMs && !ally.playback.locoLockTarget && juan.health == 100 &&
+                    juan.melee.clock.animation == -1,
+                "The punch with only the ally near locked or reached it.");
+    }();
+    std::cout << "The player's punch with no lock swings and hits nothing.\n";
+}
+
 // OG-423: opcode 46 0x33ac02 (NPC::attackTarget(NULL) on every faction 1 / 2 NPC, the target from the ported
 // getAttackableTarget), the GuardController 0x3420cc that Enable's AIManager::addAI gives a +428 5 NPC (state 3,
 // NPC::_detect's EvNPC 18 / 19, NPC::notifyAttacked's EvNPC 9), and no once-hit trigger.
@@ -6162,6 +6395,8 @@ int wmain(int argc, wchar_t** argv)
         verifyFightAi();
         verifyFightAllyAndSearchRange();
         verifyPlayerLock();
+        verifyCameraTapLock();
+        verifyNoLockPunch();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();

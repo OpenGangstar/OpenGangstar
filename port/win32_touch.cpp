@@ -113,6 +113,11 @@ std::vector<ULONGLONG> Win32TouchInput::takeCameraTaps()
     return std::exchange(cameraTaps, {});
 }
 
+std::vector<CameraTouchRelease> Win32TouchInput::takeCameraTouchReleases()
+{
+    return std::exchange(cameraTouchReleases, {});
+}
+
 void Win32TouchInput::startMenuPointer()
 {
     pointerEvents.reserve(16);
@@ -213,6 +218,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         punchPressed = false;
         radioStep = 0;
         cameraTaps.clear();
+        cameraTouchReleases.clear();
         cameraRecenter = false;
         cameraDrag = {};
     }
@@ -305,14 +311,31 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         touchBegan(point, mouseSlot);
         pressed = point.x >= 0 && point.x < width && point.y >= 0 && point.y < height;
         recordPointer({point.x, point.y, true, false});
+        leftTouch = {GetTickCount64(), 0, point.x, point.y, {}, ++leftTouchCount};
+        leftTouchLast = point;
     } else if (type == WM_LBUTTONUP) {
         touchEnded(point, mouseSlot);
         mouseSlot = -1;
+        // OG-449: outside a menu, the left button's touch is the camera finger's (CHudManager's default receiver,
+        // CameraManager::processTouch / processTouchRelease); the release is reported with its touch point.
+        if (!menuPointer && valid) {
+            leftTouch.travel[0] += std::abs(point.x - leftTouchLast.x);
+            leftTouch.travel[1] += std::abs(point.y - leftTouchLast.y);
+            leftTouch.releaseMs = GetTickCount64();
+            leftTouch.x = point.x;
+            leftTouch.y = point.y;
+            cameraTouchReleases.push_back(leftTouch);
+        }
         recordPointer({point.x, point.y, false, false});
         if (GetCapture() == window) ReleaseCapture();
     } else if (mouseSlot >= 0) {
         touchMoved(point, mouseSlot);
         recordPointer({point.x, point.y, true, true});
+        leftTouch.travel[0] += std::abs(point.x - leftTouchLast.x);
+        leftTouch.travel[1] += std::abs(point.y - leftTouchLast.y);
+        leftTouch.x = point.x;
+        leftTouch.y = point.y;
+        leftTouchLast = point;
     } else {
         recordPointer({point.x, point.y, false, true});
     }

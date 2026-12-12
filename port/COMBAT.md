@@ -651,8 +651,8 @@ payphone block for the payphone Loco) is now the original's PlayerTest flow. Ver
 * **The original's explicit lock-on is the camera tap**, not a button: CameraManager::processTouchRelease 0x333095,
   on foot, takes tappedTarget 0x332f95 (getClickedTarget 0x332cf5: enabled, visible, on screen, +4 bit 2, alive) and
   calls `_SetTarget(hit, true)`, or `_SetTarget(0, true)` when the tap hits the held target or nothing; a double tap
-  releases. The port does not bind it yet (CAMERA.md "No touch release point"), so on the default Play path the punch
-  press is the only way to take a lock.
+  releases. OG-449 binds it on the default Play path: a left click on a target locks it, a click on it again (or on
+  nothing) lets it go (CAMERA.md "Tap targeting (OG-449)").
 * **The attack button** is PlayerTest::attack 0x305a1d. It always calls acquireTarget 0x3035d1 first. acquireTarget
   returns when Character +260 (a target) is set. Otherwise it calls `getAttackableTarget(this + 4,
   WeaponManager::getCurrentWeapon(), NULL)`, then `_SetTarget(t, true)` (notifyTargeted, camera mode 1,
@@ -686,8 +686,9 @@ fov, near, far and the swapchain aspect) against the body's skin-mesh box, as `r
 `RetailWeaponState` for the player (`MeleeGun::withLoaded`): Fists on CityPlayback.
 
 * `CityPlayback::punchLocoOpponent`: Update's release tests, then the lock button (release only), then the punch
-  press's acquireTarget (`playerAttackableTarget`), then the punch on the locked body or, with no lock, the nearest
-  (as before).
+  press's acquireTarget (`playerAttackableTarget`), then the punch on the locked body. OG-451: with no lock the punch
+  still swings (Character::punch picks its clip, draws lrand48 and plays the swing before the target test) and lands
+  on nothing (0x2f71b4: +260 NULL goes to 0x2f71dc). The nearest-opponent stand-in is gone.
 * The payphone (vulkan.cpp): the lock button releases `payphoneTargetLocked`. A punch press with no lock sets it
   when `CityPlayback::acquirePayphoneLock` picks the payphone attacker. Before ActorAttack the attacker is still a
   cinematic placement; it is a candidate with its record words and the rest-pose skin box. So script 17's 108
@@ -709,9 +710,9 @@ Deviations and open items:
 * Spawned ambient pedestrians are not candidates (they are not Characters on this path).
 * onObjectKilled (0x304c05) on a release by death is not ported: its lrand48 draw and killed-reaction sound (NPC +428
   0 to 3; the city Locos are +428 6 and the LocoGuards +428 5, so no fight on this path draws one) and its EvPlayer(1 / 7 / 0) raise.
-* With no lock (no attackable NPC on screen within twice the Fists range) the port still punches the nearest
-  non-friendly opponent, as before OG-447. In the original Character::punch with Character +260 NULL lands on nothing
-  (0x2f71b4).
+* OG-451 removed the no-lock nearest-opponent punch. The swing with no target still draws no lrand48 and plays no
+  swing sound on this path: the player's punch has never modelled Character::punch's swing draw (0x2f716c) and sound,
+  with or without a target.
 * PlayerTest::Update's continuous orientTowards on the locked target is not ported. The punch still faces its body.
 * The city player has only Fists, so the gun branch (the hostility test, no distance filter) runs only in the shared
   function and its tests (`verifyPlayerLock`, city_collision.cpp; world_host_player_attack tests).

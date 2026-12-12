@@ -104,6 +104,14 @@ RetailSceneMatrix retailVisibilityLookAt(const RetailVisibilityVector& position,
 RetailSceneMatrix retailVisibilityRowProduct(const RetailSceneMatrix& a, const RetailSceneMatrix& b);
 RetailVisibilityFrustum retailVisibilityFrustumFrom(const RetailVisibilityVector& cameraPosition,
                                                     const RetailSceneMatrix& viewProjection);
+// OG-449: CSceneCollisionManager::getRayFromScreenCoordinates 0x282681, perspective branch (isOrthogonal vt+0x15c
+// false), over the camera's SViewFrustum (vt+0x150). farLeftUp, farRightUp and farLeftDown are the far plane's
+// getIntersectionWithPlanes 0x2558a9 with (top, left), (top, right) and (left, bottom); dx = (float)x / (float)width
+// and dy = (float)y / (float)height of the driver's viewport (vt+0xa4: LR - UL). The line is
+// {cameraPosition, (farLeftUp + leftToRight * dx) + upToDown * dy}, each axis in that order.
+std::array<RetailVisibilityVector, 2> retailVisibilityRayFromScreen(const RetailVisibilityFrustum& frustum,
+                                                                    std::int32_t x, std::int32_t y,
+                                                                    std::int32_t width, std::int32_t height);
 
 // ---------------------------------------------------------------------------
 // OctTreeAABB. A root is the original 36-byte RootNode: an optional scene node,

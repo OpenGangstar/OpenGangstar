@@ -799,7 +799,10 @@ Enable(Loco_00), VehicleChasePlayer(Loco_00, aCooper_00), WaitEscape(Loco_00,
 20000), Release x3, MissionOver), the reward and the script 27 marker (58
 unlocks script 27). The guard falls to real F (punch) key
 messages through `touch->message` (OG-447: the punch press takes the lock, as
-PlayerTest::attack does; Q only releases one); the earlier step's 50 to 1000 ms frames
+PlayerTest::attack does; Q only releases one). OG-449: before the punches the
+step taps the guard with a real left click at its screen point (once it is on
+screen), and requires that the tap locked it (CameraManager::processTouchRelease ->
+tappedTarget); the earlier step's 50 to 1000 ms frames
 and direct `punchLocoOpponent` calls are gone. The step teleports the
 player to the marker, next to the guard, and 1 cm inside then 1 cm outside
 the 20000 cm escape distance from the Cooper (OG-346's 3D length) for

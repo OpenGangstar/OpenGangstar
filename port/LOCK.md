@@ -149,7 +149,8 @@ targeted billboard through `retailActorSceneDrawList`: one type-14 surface in th
 `CityRender::payphoneLockTarget` / `payphoneLockMarker` / `payphoneTargetLocked` (toggled with the
 payphone fight, the marker drawn by presentCity), city_view `CityPlayback::locoLockTarget` (OG-447: both are
 taken by the punch press through PlayerTest::getAttackableTarget 0x303315 and released by the lock button, as
-PlayerTest::attack / toggleLock; COMBAT.md "The player's lock and punch (OG-447)"), and
+PlayerTest::attack / toggleLock; COMBAT.md "The player's lock and punch (OG-447)"; OG-449: also taken and released
+by the left-click camera tap, CAMERA.md "Tap targeting (OG-449)"), and
 `CityCameraWorld::lockTargetBase` / `lockTargets`. All of them become `RetailLockInstance` and its
 billboard when OG-151 composes the session.
 

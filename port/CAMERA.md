@@ -36,6 +36,8 @@ production meets it, and what remains unbound.
 | CameraManager::processTouch | 0x332bf1 | `processTouch` |
 | CameraManager::processTouchRelease | 0x333095 | `processTouchRelease` (returns the decision; see below) |
 | CameraManager::getClickedTarget | 0x332cf5 | `retailCameraClickedTarget` |
+| CameraManager::tappedTarget | 0x332f95 | `cityCameraTap` + `CityPlayback::tappedTarget` (city_view, OG-449) |
+| CSceneCollisionManager::getRayFromScreenCoordinates | 0x282681 | `retailVisibilityRayFromScreen` (retail_visibility, OG-449) |
 | aabbox3d::intersectsWithLine(line3d) and its (middle, vector, half) form | 0x27e441, 0x27e141 | `retailCameraBoxIntersectsLine` |
 | AnimatableType<vector3d<float>>::Update | 0x331df5 | `RetailCameraTransition::update` (all four modes) |
 | FollowCamera init / goBehind / updateAngles / update / updatePosition / getFacing | 0x333789 / 0x3339bd / 0x33321d / 0x333ab1 / 0x333451 / 0x3336ad | `RetailFollowCamera` |
@@ -438,6 +440,9 @@ callers.
       `locoLockTarget` and the payphone lock and returns to follow per the
       flags240 rule.
   - The gamepad right-stick click performs the double-tap action.
+  - OG-449: the left button is the camera finger. Its release is a touch
+    at its first frame with its point, then the release (see "Tap
+    targeting (OG-449)").
 - **Movement basis.** `CityPlayback::walk` takes `cityCameraMoveForward`:
   player − `CameraManager::getPosition()`, or target − player while the
   player has a target, as in `PlayerTest::move`. It moves along that forward
@@ -449,6 +454,83 @@ callers.
   four input directions all agree with the rendered right and forward axes.
   `verifyGameplayMovementAxes` also checks that after a drag, right input
   follows the rotated camera.
+
+### Tap targeting (OG-449)
+
+The original, on foot (ARM, `llvm-objdump --mcpu=arm1136jf-s`):
+
+1. **`CameraManager::processTouchRelease` 0x333095.**
+   - A release counts only with touch input on, no menu-consumed cursors
+     and no cinematic.
+   - It is a drag when more than 499 ms (literal 0x1f3, `bhi`) passed since
+     the first `processTouch`, or when a summed per-axis displacement
+     (+0xa4 / +0xa8) is above 9.
+   - Otherwise it is a double tap within 499 ms of the last tap (+0x24),
+     else a tap.
+   - A tap calls `tappedTarget(this + 0x9c, Camera::getPosition())`
+     (0x333160). Then:
+     - mode 2: `Lock::setTarget(hit)`;
+     - otherwise, only when the camera target (+0xc) is `PlayerTest + 4`:
+       - a hit equal to `_GetTarget` gives `_SetTarget(0, true)`;
+       - another hit gives `_SetTarget(hit, true)` (0x333194);
+       - a miss with a target gives `_SetTarget(0, true)` (0x3331f8).
+2. **`tappedTarget` 0x332f95.**
+   - It casts `getRayFromScreenCoordinates(touchPoint, getCamera())`. The
+     vector it normalizes is unused, and the position argument is never
+     read (r2 is overwritten at 0x332fa4).
+   - It tries `getClickedTarget(ray, true)`, then `(ray, false)`.
+   - It drops a hit whose vt+0x54 `isDead` is true.
+3. **`getClickedTarget` 0x332cf5** walks `GetFirst(0)` and needs, in this
+   order:
+   - s_type 5 when primary;
+   - `isEnabled`;
+   - a visible scene node;
+   - `isVisibleOnScreen`;
+   - +4 bit 2 (`lsls #0x1d`);
+   - not `isDead`;
+   - `getSkinMesh`.
+
+   It pads the mesh box by `d² / 40000`, doubled for s_type 5 with
+   `PlayerTest +240 & 0xfe`, and tests the line (`retailCameraClickedTarget`,
+   oracle-tested since OG-148).
+4. **`CSceneCollisionManager::getRayFromScreenCoordinates` 0x282681.**
+   - The far plane's `getIntersectionWithPlanes` with (top, left),
+     (top, right) and (left, bottom) gives farLeftUp, farRightUp and
+     farLeftDown.
+   - dx = x / viewport width and dy = y / viewport height. The device
+     viewport is the 480 x 320 touch space.
+   - The ray starts at the frustum's camera position and ends at
+     `(farLeftUp + leftToRight·dx) + upToDown·dy`.
+   - It is `retailVisibilityRayFromScreen` (retail_visibility.cpp).
+
+The port, on the default Play path:
+
+- **Input.** `Win32TouchInput` reports each left-button touch outside a menu
+  when it is released (`takeCameraTouchReleases`). The report holds the down
+  and up times, the last point in 480 x 320 units, and the summed |move|
+  per axis.
+- **Drag.** A release past 9 per axis is a drag and is dropped. The left drag
+  does not turn the camera on this path; the right button does.
+- **Closed frames.** A touch that began before a frame in which the camera took
+  no touch (a shop menu, a failure, a mission title, a cinematic, or a
+  GSBlockingTutorial caption, which is a pushed GameState) is dropped: GSGameplay's
+  CHudManager never passed it to `processTouch`. Each report carries a sequence
+  number for this test.
+- **Classification.** Otherwise vulkan.cpp calls `cityCameraTouch` with the
+  point at the down time, then `cityCameraRelease` at the up time. The manager
+  classifies the release as drag, tap or double tap.
+- **Tap.** `cityCameraTap` (city_view.cpp) runs the tap action:
+  - The ray comes from `CityPlayback::viewFrustum` (the frustum OG-447 binds
+    for `isVisibleOnScreen`).
+  - `CityPlayback::tappedTarget` builds the candidates: the same list-0
+    objects as `playerAttackableTarget`, each with the meleeSkinBox mesh box
+    (SKIN_BOUNDS.md: the skinned node's box has no node transform).
+  - A hit Loco becomes `locoLockTarget`. A hit payphone attacker sets
+    `payphoneTargetLocked`.
+  - A release clears the lock as the double tap does.
+  - `cityCameraTrackTarget` then enters the lock camera.
+- **Allies.** Script 27's allies (+4 0x240) cannot be tapped, as in the
+  original.
 
 ### Deviations eliminated
 
@@ -473,7 +555,8 @@ original code:
    `updateUpVector` would take effect. No production caller changes them yet;
    see below.
 8. **Lock and targeting.** LockCamera now runs for the production lock
-   targets. FPS mode and tap targeting are still unbound; see below.
+   targets. OG-449 binds on-foot tap targeting. FPS mode is still unbound;
+   see below.
 9. **Cinematic interpolation.** Shots interpolate from the current camera to
    the SceneCamera only.
 10. **Double tap.** The tap rule is unsigned `≤ 499 ms`, and the original
@@ -481,10 +564,14 @@ original code:
 
 ### Remaining and unbound
 
-- **No touch release point.** `tappedTarget` (getRayFromScreenCoordinates +
-  `retailCameraClickedTarget`) is not performed: the Windows input reports no
-  release position, and production objects have no GameObjectManager
-  candidate list. A tap only updates the tap time.
+- **Tap targeting in a car, and taps on other objects.** OG-449 binds the
+  on-foot tap (below). In a car (mode 2) the original's `Lock::setTarget(hit)`
+  has no production Lock, so a car tap targets nothing. The tap's candidates
+  are the fight Characters, the payphone attacker and the player. Vehicles,
+  ambient pedestrians and other list-0 objects are not candidates. The
+  original's non-primary pass could hit them when their +4 has bit 2.
+- **Right-button taps carry no point.** A right-button tap (the camera drag
+  button) still only feeds the tap and double-tap timing.
 - **FPSCamera (mode 4).** The production has no SniperControlHandler or
   CControlManager sniping, so nothing enters mode 4. The FPS host calls throw
   `std::logic_error` if reached.
@@ -823,7 +910,8 @@ placed yet. No camera code changed.
   +0x3a4..+0x3b4 ints (Vehicle.cpp) and derived +0x44/+0x50 from
   `Vehicle::_setYaw`; neither was executed.
 - `processTouchRelease`'s target actions, `tappedTarget`'s screen ray
-  (`getRayFromScreenCoordinates`), the FPS HUD and control side effects, and
+  (`retailVisibilityRayFromScreen`, checked by projection round trips, not by
+  an original execution), the FPS HUD and control side effects, and
   `PhysicAttributes::GetHeight` are host calls. They were not executed.
 - The production integration (OG-148) runs this component unchanged; its
   host answers are production state, not a live original game (see

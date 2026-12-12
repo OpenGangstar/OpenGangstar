@@ -815,6 +815,14 @@ struct CityPlayback {
     // attacker WaitForLock (108) waits on (`lockTarget`, its placement).
     bool acquirePayphoneLock(const CityOpening& opening, const CityTerrain& terrain,
                              const CityCinematicPlacement& lockTarget);
+    // OG-449: CameraManager::tappedTarget 0x332f95's hit for a screen ray (retailVisibilityRayFromScreen):
+    // getClickedTarget 0x332cf5 (the ported retailCameraClickedTarget) with primary set (s_type 5 only), then
+    // without, over the list-0 objects playerAttackableTarget walks (the same order); a dead hit (vt+0x54) is none.
+    // A candidate must be enabled, its scene node visible, on screen (viewFrustum), LevelObject +4 bit 2, alive and
+    // skinned; its box is the skin mesh box (meleeSkinBox), padded by d2 / 40000 (doubled for s_type 5 when
+    // `flags240 & 0xfe`). The name of the hit Character, or none.
+    std::optional<std::string> tappedTarget(const CityOpening& opening, const std::array<std::array<float, 3>, 2>& ray,
+                                            uint32_t flags240, const CityCinematicPlacement* payphoneLock = nullptr);
     // OG-447: LevelObject::isVisibleOnScreen 0x31696d's CameraManager camera SViewFrustum (the camera node of the
     // renderer's last CameraManager::update); bound by the renderer each frame. None: the lock throws. Held by
     // pointer so that city_view.h does not pull retail_visibility.h (and Box2D) into every includer.
@@ -1170,15 +1178,31 @@ void cityCameraDefault(CityCameraWorld& world, const CityCameraScene& scene, int
 void cityCameraTrackTarget(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240);
 // CameraManager::update(elapsed ms) with the poses after this frame's player/vehicle/script updates.
 void cityCameraUpdate(CityCameraWorld& world, const CityCameraScene& scene, double elapsedMs);
-// CameraManager::processTouch for the frame's camera drag (480x320 units), id 0.
+// CameraManager::processTouch for the frame's camera drag (480x320 units), id 0. `point` is
+// getTouchPoint(id) (480x320), which processTouch stores at +0x9c; none leaves it unchanged.
 void cityCameraTouch(CityCameraWorld& world, std::array<float, 2> drag, uint32_t realTimeMs,
-                     bool menuConsumedCursors, bool inCinematic);
-// processTouchRelease and the original's double-tap action. A tap's tappedTarget ray needs the
-// release point, which the production input does not report (CAMERA.md limitations).
+                     bool menuConsumedCursors, bool inCinematic,
+                     std::optional<std::array<int16_t, 2>> point = std::nullopt);
+// processTouchRelease and the original's double-tap action. A `tap` result is followed by
+// cityCameraTap (the caller runs it: it needs the payphone lock state).
 RetailCameraReleaseAction cityCameraRelease(CityCameraWorld& world, const CityCameraScene& scene,
                                             uint32_t realTimeMs, bool menuConsumedCursors, bool inCinematic,
                                             uint32_t flags240);
 void cityCameraDoubleTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240);
+// OG-449: CameraManager::processTouchRelease 0x333095's tap action (0x333152..0x33319a). tappedTarget 0x332f95
+// builds the ray from the stored touch point (+0x9c, 480x320: the device viewport) through the camera frustum
+// (retailVisibilityRayFromScreen over playback.viewFrustum) and takes CityPlayback::tappedTarget's hit. Then, on
+// foot (mode != 2) and only while the camera target (+0xc) is the player: a hit equal to PlayerTest::_GetTarget
+// is let go (_SetTarget(0, true), as the double tap does); another hit becomes the target (_SetTarget(hit, true):
+// locoLockTarget, or the payphone attacker, which the caller locks; cityCameraTrackTarget enters mode 1); a miss
+// lets an existing target go. In a car (mode 2) the original's Lock::setTarget(hit) has no production Lock: none.
+enum class CityCameraTapAction { none, locked, released };
+struct CityCameraTap {
+    CityCameraTapAction action = CityCameraTapAction::none;
+    std::optional<std::string> target;  // the locked Character (`locked`)
+};
+CityCameraTap cityCameraTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240,
+                            const CityCinematicPlacement* payphoneLock);
 // PlayerTest::move's horizontal basis: player - CameraManager::getPosition(), or target - player
 // while the player has a target. Zero when degenerate.
 std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const CityCameraScene& scene);

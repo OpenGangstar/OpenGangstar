@@ -5104,14 +5104,17 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
 // the contact lands in the frame of the press, before the clip plays (it was at half clip before OG-423). OG-415: the
 // contact is the victim's Character::punched (`contact`, with the clip's animation id: 94 rightpunch, 92 leftpunch);
 // a punched reaction Character::setAnimation does not interrupt (86, 164) refuses a new punch, as a punch in progress
-// does (Character::punch runs only from 89 or the idle 165).
+// does (Character::punch runs only from 89 or the idle 165). OG-451: `target` is the locked body (Character +260);
+// with none the punch still plays (its clip, lrand48 and swing sound come before the target test) and lands on
+// nothing (0x2f71b4: +260 NULL goes to 0x2f71dc).
 static void punchActor(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
-                       const std::array<float, 3>& target, int32_t health, double deltaMs, bool pressed, bool locked,
+                       const std::array<float, 3>* target, int32_t health, double deltaMs, bool pressed,
                        const std::function<void(int32_t)>& contact)
 {
     const auto& clips = openingPlayer(opening).handPunches;
     if (!clips) return;
-    const auto offset = add(target, scale(playback.player->position, -1));
+    const bool locked = target != nullptr;
+    const auto offset = locked ? add(*target, scale(playback.player->position, -1)) : std::array<float, 3>{};
     if (playback.playerPunchMs) {
         *playback.playerPunchMs += std::clamp(deltaMs, 0., 50.);
         const auto duration = (*clips)[playback.playerPunchIndex].durationMs;
@@ -5119,13 +5122,13 @@ static void punchActor(CityPlayback& playback, const CityOpening& opening, const
         playback.playerPunchMs.reset();
         playback.playerPunchIndex = (playback.playerPunchIndex + 1) % clips->size();
     }
-    if (pressed && health > 0 && !playback.playerReactionLocked()) {
+    if (pressed && (!locked || health > 0) && !playback.playerReactionLocked()) {
         if (locked && (offset[0] || offset[1])) playback.player->yaw = std::atan2(offset[0], -offset[1]) / radians;
         playback.player->walking = false;
         playback.playerPunchMs = 0;
         const auto& route = *opening.payphone;
         if (locked && dot(offset, offset) <= route.handRangeCm * route.handRangeCm &&
-            !crossesWall(terrain, playback.player->position, target, 28))
+            !crossesWall(terrain, playback.player->position, *target, 28))
             contact(playback.playerPunchIndex == 0 ? 94 : 92);
     }
 }
@@ -5138,8 +5141,8 @@ void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityT
         playerPunchMs.reset();
         return;
     }
-    punchActor(*this, opening, terrain, payphonePursuer->position, payphoneOpponentHealth, deltaMs, pressed, locked,
-               [&](int32_t animation) { punchMeleeVictim(opening, terrain, payphoneMelee, animation); });
+    punchActor(*this, opening, terrain, locked ? &payphonePursuer->position : nullptr, payphoneOpponentHealth, deltaMs,
+               pressed, [&](int32_t animation) { punchMeleeVictim(opening, terrain, payphoneMelee, animation); });
 }
 
 void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
@@ -5149,17 +5152,6 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
         playerPunchMs.reset();
         locoLockTarget.reset();
         return;
-    }
-    auto nearest = locoOpponents.end();
-    auto distanceSquared = std::numeric_limits<float>::max();
-    for (auto it = locoOpponents.begin(); it != locoOpponents.end(); ++it) {
-        if (it->second.disabled || it->second.health == 0 || it->second.side == CityFightOpponent::Side::friendly) continue;
-        const auto offset = add(it->second.pose.position, scale(player->position, -1));
-        const auto candidate = dot(offset, offset);
-        if (candidate < distanceSquared) {
-            distanceSquared = candidate;
-            nearest = it;
-        }
     }
     auto target = locoLockTarget ? locoOpponents.find(*locoLockTarget) : locoOpponents.end();
     // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target): a dead target (vt+0x54) is let go
@@ -5185,23 +5177,28 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
     if (pressed && target == locoOpponents.end())
         if (const auto name = playerAttackableTarget(opening, terrain)) target = locoOpponents.find(*name);
     locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
-    const bool locked = target != locoOpponents.end();
-    if (!locked) target = nearest;
+    // OG-451: the punch hits the locked body only. With no lock (nothing on screen to acquire) Character::punch
+    // still swings and lands on nothing (0x2f71b4); there is no nearest-opponent stand-in.
     if (target == locoOpponents.end()) {
-        playerPunchMs.reset();
+        punchActor(*this, opening, terrain, nullptr, 0, deltaMs, pressed, [](int32_t) {
+            throw std::logic_error("Character::punch with no target (+260 NULL) reached a victim.");
+        });
         return;
     }
     auto& opponent = target->second;
-    punchActor(*this, opening, terrain, opponent.pose.position, opponent.health, deltaMs, pressed, locked,
+    punchActor(*this, opening, terrain, &opponent.pose.position, opponent.health, deltaMs, pressed,
                [&](int32_t animation) { punchMeleeVictim(opening, terrain, opponent.melee, animation); });
     // OG-423: no once-hit trigger: the victim's NPC::notifyAttacked (meleeNotifyAttacked) raised EvNPC 9.
 }
 
-std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpening& opening, const CityTerrain&,
-                                                                const CityCinematicPlacement* payphoneLock)
+// OG-447 / OG-449: the list-0 objects PlayerTest::getAttackableTarget 0x303315 and CameraManager::getClickedTarget
+// 0x332cf5 walk, in list order (CityLockObject): the enabled fight Characters (locoOpponents in name order), then the
+// payphone attacker (its body once ActorAttack made one, else `payphoneLock`'s visible placement), then the Player.
+// `use` runs while the payphone placement's stand-in state is alive.
+template <class Use>
+static auto withCityLockObjects(CityPlayback& playback, const CityOpening& opening,
+                                const CityCinematicPlacement* payphoneLock, Use&& use)
 {
-    if (!opening.payphone || !player) return std::nullopt;
-    if (!factions) throw std::logic_error("PlayerTest::getAttackableTarget: CityPlayback has no Factions::s_factions.");
     const auto lockObject = [&](const std::string& name, const MeleeBody& body) {
         if (!body.actor || !body.actor->npcRecord)
             throw std::logic_error("PlayerTest::getAttackableTarget: the fight NPC " + name + " has no NPC record.");
@@ -5222,7 +5219,7 @@ std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpenin
         return object;
     };
     std::vector<CityLockObject> objects;
-    for (auto& [name, opponent] : locoOpponents) {
+    for (auto& [name, opponent] : playback.locoOpponents) {
         // A disabled Character is on list 2 (LevelObject::disable 0x316e81), not on list 0.
         if (opponent.disabled) continue;
         const auto* actor = meleeActorNamed(opening, name);
@@ -5233,14 +5230,15 @@ std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpenin
     // The payphone attacker before its ActorAttack (29) stands at its WaitForLock placement with NPC::Load's words.
     CityMeleeState lockMelee;
     std::optional<CityPlayerPose> lockPose;
-    int32_t lockHealth = payphoneOpponentHealth;
-    if (payphonePursuer && payphoneAttack) {
-        if (!payphoneOpponentDisabled)
-            objects.push_back(lockObject(payphoneAttack->attacker,
-                                         MeleeBody{&payphoneMelee, &*payphonePursuer, &payphoneOpponentHealth,
-                                                   meleeActorNamed(opening, payphoneAttack->attacker), nullptr,
-                                                   payphoneAttack->attacker, false}));
-    } else if (payphoneLock && payphoneLock->visible && !payphoneOpponentDisabled) {
+    int32_t lockHealth = playback.payphoneOpponentHealth;
+    if (playback.payphonePursuer && playback.payphoneAttack) {
+        if (!playback.payphoneOpponentDisabled)
+            objects.push_back(lockObject(playback.payphoneAttack->attacker,
+                                         MeleeBody{&playback.payphoneMelee, &*playback.payphonePursuer,
+                                                   &playback.payphoneOpponentHealth,
+                                                   meleeActorNamed(opening, playback.payphoneAttack->attacker), nullptr,
+                                                   playback.payphoneAttack->attacker, false}));
+    } else if (payphoneLock && payphoneLock->visible && !playback.payphoneOpponentDisabled) {
         const auto* actor = meleeActorNamed(opening, payphoneLock->actor);
         if (actor && actor->npcRecord) lockMelee.flags4 = actor->npcRecord->flags4;
         lockPose = CityPlayerPose{payphoneLock->position, payphoneLock->rotationDegrees[2]};
@@ -5250,23 +5248,80 @@ std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpenin
     CityLockObject self;
     self.name = "Player";
     self.player = true;
-    self.position = player->position;
-    self.front = meleeFront(meleeRotation(player->yaw));
+    self.position = playback.player->position;
+    self.front = meleeFront(meleeRotation(playback.player->yaw));
     self.flags4 = 1u;
-    self.health = playerHealth;
-    self.body = MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true};
+    self.health = playback.playerHealth;
+    self.body = MeleeBody{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening),
+                          nullptr, "Player", true};
     objects.push_back(std::move(self));
-    CityPlayerLockWorld world(objects, *factions, viewFrustum.get());
-    // The player's current Weapon (WeaponManager::getCurrentWeapon 0x3314b9): Fists on this path (Character +388's
-    // words, metatype 50), loaded as Weapon::Load leaves it.
-    MeleeGun weapon(*this, *opening.payphone, objects.back().body);
-    const auto found = weapon.withLoaded([&](RetailWeaponState& fists) {
-        return retailPlayerGetAttackableTarget(world, world, world.playerToken(), &fists, nullptr);
+    return use(objects);
+}
+
+std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpening& opening, const CityTerrain&,
+                                                                const CityCinematicPlacement* payphoneLock)
+{
+    if (!opening.payphone || !player) return std::nullopt;
+    if (!factions) throw std::logic_error("PlayerTest::getAttackableTarget: CityPlayback has no Factions::s_factions.");
+    return withCityLockObjects(*this, opening, payphoneLock, [&](std::vector<CityLockObject>& objects) {
+        CityPlayerLockWorld world(objects, *factions, viewFrustum.get());
+        // The player's current Weapon (WeaponManager::getCurrentWeapon 0x3314b9): Fists on this path (Character
+        // +388's words, metatype 50), loaded as Weapon::Load leaves it.
+        MeleeGun weapon(*this, *opening.payphone, objects.back().body);
+        const auto found = weapon.withLoaded([&](RetailWeaponState& fists) {
+            return retailPlayerGetAttackableTarget(world, world, world.playerToken(), &fists, nullptr);
+        });
+        if (!found) return std::optional<std::string>{};
+        const auto& object = world.object(found);
+        if (object.player) throw std::logic_error("PlayerTest::getAttackableTarget took the Player (s_type 8).");
+        return std::optional<std::string>{object.name};
     });
-    if (!found) return std::nullopt;
-    const auto& object = world.object(found);
-    if (object.player) throw std::logic_error("PlayerTest::getAttackableTarget took the Player (s_type 8).");
-    return object.name;
+}
+
+std::optional<std::string> CityPlayback::tappedTarget(const CityOpening& opening,
+                                                      const std::array<std::array<float, 3>, 2>& ray,
+                                                      uint32_t flags240, const CityCinematicPlacement* payphoneLock)
+{
+    if (!opening.payphone || !player) return std::nullopt;
+    return withCityLockObjects(*this, opening, payphoneLock, [&](std::vector<CityLockObject>& objects) {
+        // getClickedTarget 0x332cf5's reads of each list-0 object: isEnabled (0x332d48), the scene node's isVisible
+        // (+0x10, vt+0x48: a disabled Character is on list 2 and a payphone placement is listed only when visible),
+        // isVisibleOnScreen 0x31696d (0x332d62), +4 bit 2 (0x332d6c), vt+0x54 isDead (0x332d74), vt+0x5c getSkinMesh
+        // (0x332d80), vt+0x30 GetPosition (0x332d90) and the skin mesh's box: getBoundingBox (vt+0x30, s_type 5) or
+        // getTransformedBoundingBox (vt+0x34, s_type 3), both CSkinnedMeshSceneNode's mesh box (SKIN_BOUNDS.md:
+        // 0x2b2565 applies no node transform), meleeSkinBox. isVisibleOnScreen and the box are pure, so they are
+        // only computed for an object the other tests let through.
+        std::vector<RetailCameraClickCandidate> candidates;
+        candidates.reserve(objects.size());
+        for (size_t i = 0; i < objects.size(); ++i) {
+            const auto& object = objects[i];
+            RetailCameraClickCandidate candidate;
+            candidate.object = static_cast<RetailCameraObject>(i);
+            candidate.type = object.player ? 8 : 5;
+            candidate.enabled = (object.flags4 & 1u) != 0;
+            candidate.sceneNodeVisible = true;
+            candidate.clickable = (object.flags4 & 4u) != 0;
+            candidate.dead = object.health <= 0;
+            candidate.hasMesh = object.body.actor && !object.body.actor->skins.empty();
+            candidate.position = object.position;
+            if (candidate.enabled && candidate.clickable && !candidate.dead && candidate.hasMesh) {
+                if (!viewFrustum)
+                    throw std::logic_error("LevelObject::isVisibleOnScreen 0x31696d: CityPlayback has no camera view "
+                                           "frustum (CityPlayback::viewFrustum, bound by the renderer).");
+                const auto box = meleeSkinBox(object.body);
+                candidate.visibleOnScreen = retailBatchFrustumIntersects(*viewFrustum, box);
+                candidate.box = candidate.transformedBox = {box.minimum, box.maximum};
+            }
+            candidates.push_back(candidate);
+        }
+        // tappedTarget 0x332f95: primary first (0x33303c), then not (0x33307a); a dead hit is none (0x33304a).
+        auto hit = retailCameraClickedTarget(candidates, ray, true, flags240);
+        if (hit == retailCameraNull) hit = retailCameraClickedTarget(candidates, ray, false, flags240);
+        if (hit == retailCameraNull || candidates.at(static_cast<size_t>(hit)).dead) return std::optional<std::string>{};
+        const auto& object = objects.at(static_cast<size_t>(hit));
+        if (object.player) throw std::logic_error("CameraManager::getClickedTarget took the Player (no +4 bit 2).");
+        return std::optional<std::string>{object.name};
+    });
 }
 
 bool CityPlayback::acquirePayphoneLock(const CityOpening& opening, const CityTerrain& terrain,
@@ -6646,7 +6701,7 @@ void cityCameraUpdate(CityCameraWorld& world, const CityCameraScene& scene, doub
 }
 
 void cityCameraTouch(CityCameraWorld& world, std::array<float, 2> drag, uint32_t realTimeMs,
-                     bool menuConsumedCursors, bool inCinematic)
+                     bool menuConsumedCursors, bool inCinematic, std::optional<std::array<int16_t, 2>> point)
 {
     RetailCameraTouchInput input;
     input.id = 0;
@@ -6658,6 +6713,7 @@ void cityCameraTouch(CityCameraWorld& world, std::array<float, 2> drag, uint32_t
     };
     input.displacementX = clampShort(drag[0]);
     input.displacementY = clampShort(drag[1]);
+    if (point) input.touchPoint = RetailCameraTouchPoint{(*point)[0], (*point)[1]};
     world.manager.processTouch(input);
 }
 
@@ -6674,6 +6730,17 @@ RetailCameraReleaseAction cityCameraRelease(CityCameraWorld& world, const CityCa
     return action;
 }
 
+// PlayerTest::_SetTarget(0, true) from the camera's touch release: the player target is cleared (the caller also
+// drops the payphone attacker's lock), and the camera returns to follow in mode 1 or when flags240 & 0xfe is clear.
+static void clearCityPlayerTarget(CityCameraWorld& world, const CityCameraScene& scene, CityCameraHost& host,
+                                  uint32_t flags240)
+{
+    scene.playback.locoLockTarget.reset();
+    world.reportedTarget = retailCameraNull;
+    if (world.manager.mode == 1 || !(flags240 & 0xfeu))
+        world.manager.enterMode(host, 0, CityCameraWorld::player, 0.3f, 0);
+}
+
 void cityCameraDoubleTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240)
 {
     CityCameraHost host(world, scene);
@@ -6684,12 +6751,42 @@ void cityCameraDoubleTap(CityCameraWorld& world, const CityCameraScene& scene, u
             manager.enterMode(host, 2, CityCameraWorld::vehicle, 0.3f, 0);
         return;
     }
-    // PlayerTest::_SetTarget(0, true): the player target is cleared, and the camera returns to
-    // follow in mode 1 or when flags240 & 0xfe is clear.
-    scene.playback.locoLockTarget.reset();
-    world.reportedTarget = retailCameraNull;
-    if (manager.mode == 1 || !(flags240 & 0xfeu))
-        manager.enterMode(host, 0, CityCameraWorld::player, 0.3f, 0);
+    clearCityPlayerTarget(world, scene, host, flags240);
+}
+
+CityCameraTap cityCameraTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240,
+                            const CityCinematicPlacement* payphoneLock)
+{
+    auto& manager = world.manager;
+    auto& playback = scene.playback;
+    // tappedTarget has no side effect, so the mode tests come first here: Lock::setTarget(hit) in a car (0x3331ea)
+    // has no production Lock, and with a camera target other than the player (0x33317a) only the tap time is kept.
+    if (manager.mode == 2 || manager.target != CityCameraWorld::player) return {};
+    if (!playback.viewFrustum)
+        throw std::logic_error("CameraManager::tappedTarget 0x332f95: CityPlayback has no camera view frustum.");
+    // tappedTarget(this + 0x9c, ...): getRayFromScreenCoordinates(touchPoint, getCamera()) over the 480x320 device
+    // viewport. The camera position argument is unused (r2 is overwritten at 0x332fa4).
+    const auto ray = retailVisibilityRayFromScreen(*playback.viewFrustum, manager.touchPoint[0], manager.touchPoint[1],
+                                                   480, 320);
+    const auto hit = playback.tappedTarget(scene.opening, ray, flags240, payphoneLock);
+    // PlayerTest::_GetTarget: the loco lock, else the payphone attacker's lock.
+    std::optional<std::string> current;
+    if (playback.locoLockTarget && playback.locoOpponents.count(*playback.locoLockTarget))
+        current = playback.locoLockTarget;
+    else if (scene.payphoneTargetLocked)
+        current = playback.payphoneAttack ? playback.payphoneAttack->attacker
+                                          : payphoneLock ? payphoneLock->actor : std::string();
+    CityCameraHost host(world, scene);
+    // 0x33317c: a miss lets an existing target go (0x3331f8); 0x333188: the target tapped again is let go.
+    if (!hit || hit == current) {
+        if (!hit && !current) return {};
+        clearCityPlayerTarget(world, scene, host, flags240);
+        return {CityCameraTapAction::released, std::nullopt};
+    }
+    // 0x333194: PlayerTest::_SetTarget(hit, true).
+    if (playback.locoOpponents.count(*hit)) playback.locoLockTarget = *hit;
+    else playback.locoLockTarget.reset(); // the payphone attacker: the caller holds that lock
+    return {CityCameraTapAction::locked, hit};
 }
 
 std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const CityCameraScene& scene)

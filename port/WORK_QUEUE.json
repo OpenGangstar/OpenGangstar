@@ -10396,9 +10396,9 @@
     },
     {
       "id": "OG-449",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Camera tap lock on the default Play path: CameraManager::processTouchRelease 0x333095 -> tappedTarget 0x332f95 -> getClickedTarget 0x332cf5 -> _SetTarget(hit, true) with toggle-off, bound to the left-mouse release point.",
-      "notes": "From the OG-447 review."
+      "notes": "From the OG-447 review. Done in one patch: left-click release on the default Play path runs CameraManager::processTouchRelease 0x333095 (drag > 499 ms or axis sum > 9, double tap within 499 ms) -> tappedTarget 0x332f95 (two getClickedTarget passes, dead hits dropped) -> on-foot _SetTarget with toggle-off and miss-release, using the new retailVisibilityRayFromScreen (getRayFromScreenCoordinates 0x282681) and the existing retailCameraClickedTarget; clicks begun while a caption, menu, cinematic or failure screen holds input are dropped. The no-lock nearest-opponent punch fallback is gone (Character::punch 0x2f71b4 lands on nothing). Reviewed with a reviewer fix, BATCH118 with the full matrix."
     },
     {
       "id": "OG-450",
@@ -10408,15 +10408,27 @@
     },
     {
       "id": "OG-451",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Remove the no-lock nearest-opponent punch fallback in punchLocoOpponent (Character::punch hits nothing without a target, 0x2f71b4); adjust the harness steps with real input and re-measure the vitals and all-hits worst case.",
-      "notes": "From the OG-447 review."
+      "notes": "From the OG-447 review. Done in one patch: left-click release on the default Play path runs CameraManager::processTouchRelease 0x333095 (drag > 499 ms or axis sum > 9, double tap within 499 ms) -> tappedTarget 0x332f95 (two getClickedTarget passes, dead hits dropped) -> on-foot _SetTarget with toggle-off and miss-release, using the new retailVisibilityRayFromScreen (getRayFromScreenCoordinates 0x282681) and the existing retailCameraClickedTarget; clicks begun while a caption, menu, cinematic or failure screen holds input are dropped. The no-lock nearest-opponent punch fallback is gone (Character::punch 0x2f71b4 lands on nothing). Reviewed with a reviewer fix, BATCH118 with the full matrix."
     },
     {
       "id": "OG-452",
       "status": "TODO",
       "description": "Step-level failure-retry test: explode the opening Lincoln, press past the failure gates, require DriveBad on CityRender::hud, then continue to the payphone handoff (exercises vulkan.cpp acknowledgeFailure: Respawn, revive, resume, audio stopAll).",
       "notes": "From the OG-443 review."
+    },
+    {
+      "id": "OG-453",
+      "status": "TODO",
+      "description": "Player punch: model Character::punch 0x2f710d's lrand48 % 3 clip draw (0x2f716c) and swing sound (0x2f71a8) before the target test for the player; re-pin cp31 and re-measure vitals.",
+      "notes": "From the OG-449/451 review."
+    },
+    {
+      "id": "OG-454",
+      "status": "TODO",
+      "description": "Camera input follow-ups: apply the closed-frame rule (no touch begun under a caption, menu, cinematic or failure screen) to right-button camera taps and drags; a payphone no-lock punch test (surviving mutation); once the left drag turns the camera, pass its movement to the camera manager and drop the vulkan.cpp > 9 pre-filter; tap lock in a car once a production Lock exists; vehicles and other +4 bit 2 objects as second-pass tap candidates.",
+      "notes": "From the OG-449/451 review."
     }
   ],
   "orchestrator_resources": [

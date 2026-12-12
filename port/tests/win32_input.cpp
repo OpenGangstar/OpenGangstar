@@ -9,6 +9,39 @@ void require(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
 }
+
+// OG-449: the left button's camera touch (TouchScreenWin32's finger) is reported at its release with the touch
+// point in 480 x 320 units and the summed |displacement| per axis (CameraManager::processTouch's +0xa4 / +0xa8),
+// which the caller tests against processTouchRelease's 9; a menu's pointer reports none.
+void verifyCameraTouchReleases()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    Win32TouchInput input(480, 320);
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
+    input.message(window, WM_LBUTTONUP, 0, at(204, 102));
+    auto releases = input.takeCameraTouchReleases();
+    require(releases.size() == 1 && releases[0].x == 102 && releases[0].y == 51 && releases[0].travel[0] == 2 &&
+                releases[0].travel[1] == 1 && releases[0].releaseMs >= releases[0].touchMs &&
+                releases[0].sequence == 1 && input.cameraTouchSequence() == 1,
+            "A left click was not reported as one camera touch release at its 480 x 320 point.");
+    require(input.takeCameraTouchReleases().empty(), "A camera touch release was reported twice.");
+    // A drag: 30 units right, then back; the per-axis sum is 60 although the release is where it began.
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(260, 100));
+    input.message(window, WM_LBUTTONUP, 0, at(200, 100));
+    releases = input.takeCameraTouchReleases();
+    require(releases.size() == 1 && releases[0].travel[0] == 60 && releases[0].travel[1] == 0 && releases[0].x == 100 &&
+                releases[0].sequence == 2,
+            "A left drag did not sum its displacement per axis.");
+    input.startMenuPointer();
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
+    input.message(window, WM_LBUTTONUP, 0, at(200, 100));
+    require(input.takeCameraTouchReleases().empty(), "A menu click was reported as a camera touch.");
+    input.stopMenuPointer();
+    DestroyWindow(window);
+}
 }
 
 int main() try {
@@ -62,6 +95,7 @@ int main() try {
     input.message(nullptr, WM_KEYDOWN, VK_ESCAPE, 0);
     require(input.takeMenuNavigation().back && !input.takeCutsceneSkip(),
             "Menu escape leaked into cutscene input.");
+    verifyCameraTouchReleases();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
