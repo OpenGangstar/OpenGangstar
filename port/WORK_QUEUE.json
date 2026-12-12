@@ -10414,9 +10414,9 @@
     },
     {
       "id": "OG-452",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Step-level failure-retry test: explode the opening Lincoln, press past the failure gates, require DriveBad on CityRender::hud, then continue to the payphone handoff (exercises vulkan.cpp acknowledgeFailure: Respawn, revive, resume, audio stopAll).",
-      "notes": "From the OG-443 review."
+      "notes": "From the OG-443 review. Done: --opening-retry-smoke-test (real window input) fails the opening protection, retries through the failure screen and plays on to the payphone handoff; runs in ctest under validation. Found and fixed: the HUD stayed hidden after every retry; GSFailure::dtor 0x2e1f65 calls CHudManager::show at 0x2e1fb0 before ScriptManager::resume, now mirrored before missionManager.resume(). Reviewed with reviewer fixes, BATCH119 with the full matrix."
     },
     {
       "id": "OG-453",
@@ -10429,6 +10429,12 @@
       "status": "TODO",
       "description": "Camera input follow-ups: apply the closed-frame rule (no touch begun under a caption, menu, cinematic or failure screen) to right-button camera taps and drags; a payphone no-lock punch test (surviving mutation); once the left drag turns the camera, pass its movement to the camera manager and drop the vulkan.cpp > 9 pre-filter; tap lock in a car once a production Lock exists; vehicles and other +4 bit 2 objects as second-pass tap candidates.",
       "notes": "From the OG-449/451 review."
+    },
+    {
+      "id": "OG-455",
+      "status": "TODO",
+      "description": "Failure entry audio: GSFailure::ctor 0x2e1fd5 begins a cutscene and, for a dead player, stops 0x77 and plays priority sound 0x12 (busted: stop 0x77, SetAnim 6, sound 0x12; otherwise 0x16); GSFailure::update ends the cutscene at 0x2e2164. Port both together on the City retry branch; check that explosion sound 110 survives Mission::fail's nativeUnloadAllSounds; add a retry-smoke variant with a sound still playing at the touch so stopAll is tested.",
+      "notes": "From the OG-452 review."
     }
   ],
   "orchestrator_resources": [

@@ -537,7 +537,9 @@ These are stores with no production reader:
 - **The opening smoke test does not reach a condition.** Its fixtures register
   none (one clear, with a count of 0, in state 4), so conditions are covered by
   CTest: `city_collision_assets` over the retail opening, and
-  `retail_mission_production`.
+  `retail_mission_production`. OG-452: `--opening-retry-smoke-test` plays the
+  opening's ProtectCar in live frames, fails it, retries it and plays on to the
+  payphone handoff (see "OG-452" below).
 - **Smoke probes.** Three checks in the Continue walkthrough (Script 20 ally
   protection) copy `missionConditions` and call `RetailMissionConditions::update`
   on the copy. They read the list's verdict and do not fail the Mission. That
@@ -1577,3 +1579,73 @@ Without the restock the same all-hits build (OG-423 review) left cp25:2 4 vitals
 cp26:3's script 28. With it every chain keeps at least 300 of 500 even when every guard shot hits, so a
 change in the lrand48 consumption can no longer turn these steps red through the shots. The normal runs
 equal the OG-423 restock-variant measurements.
+
+## OG-452: the opening protection failure and retry in live frames
+
+`gangstar-wch.exe <assets> --save-dir <fresh> --opening-retry-smoke-test` (matrix case `retry`) is a separate
+smoke, so the opening smoke (`--opening-smoke-test`, digest 0x51cf5fe1673f877f) is unchanged. It starts the
+same New Game (Skip, the mission title, the first dialogue line), then plays the opening in live 16 ms frames
+over presentImages' Play-path branches. Input is the window's own messages: screen touches (WM_LBUTTONDOWN /
+WM_LBUTTONUP at the screen centre; the failure prompt is "Touch the screen to continue") on each 10th frame
+while a dialogue line or a blocking tutorial waits, and the E and W keys.
+
+1. Script 17's ProtectCar(aLincoln_00) registers at 25350 ms. MissionConditionProtectCar ctor 0x337718 calls
+   CHudManager::useDriveBadBGInSpyGauge 0x323820, so `CityRender::hud`'s SpyGauge shows DriveBad
+   (+0x54 == +0x60). The list is bound to that HUD, holds one condition, and the Mission counts one.
+2. The player reaches CheckpointWalk_c2m0 and the car (placeSmokePlayer, the harness shortcut every Continue
+   step uses for walks), presses E and is seated. The HUD is shown (CHudManager::isVisible).
+3. The wreck. Nothing within script 17's WaitEscape radius (1600 cm from the car's start) can wreck the
+   Lincoln: the nearest wall is 20 m ahead and the run-up to it leaves the radius first, which runs
+   MissionClearConditions (measured: the car crosses 16 m at 140 frames of W and meets the wall at 144); the
+   open road on the other sides has no static obstacle within the radius. WaitEscape's 3500 ms delay does not
+   open a window: the player is seated 1968 ms after the entry and full W first reaches 16 m at 4000 ms, so the
+   crossing frame itself clears the condition (OG-452 review: W, S, W+A, W+D, S+A, S+D and a ram-and-reverse
+   loop never lowered the Lincoln's 500 health). So, as script 36's WaitKilled step
+   does for its pickup, the step stages the car's health at 0 (a labelled harness shortcut). The rest is the
+   original path with the player seated: Vehicle::Update's 5000 ms timer (the car explodes 5008 ms later),
+   Vehicle::explode (OG-424 / OG-426: the driver is killed) and ScriptManager::update's death test (s_failure 5).
+   The failure sound 22 and the explosion 110 play.
+4. GSFailure. A touch inside the first second is refused. The touches every 250 ms are refused until the
+   failure animation ends; the 4th is taken. acknowledgeFailure runs the retry: the Revive (a death), Factions::init
+   (PlayerTest::Respawn 0x3049e5's 0x304ba0), CHudManager::show (below), ScriptManager resume and the SoundManager
+   stop. Then:
+   - the playback is rebuilt with the list still bound to `CityRender::hud` (OG-443), no condition, and the spy
+     background that ~MissionConditionProtectCar 0x3378dc left (+0x54 == +0x64);
+   - no car, no player pose, full health (300) and one failure;
+   - only MissionStart's priority sound 14 plays. The failed attempt's sounds (22, 110) have already ended at the
+     accepted touch, so the step does not observe the SoundManager stop (with it removed the step stays green);
+   - the Revive finishes.
+5. The rewound script plays its MissionStart and the handoff cue (sound 2, script 17's priority loop) again.
+   ProtectCar registers again with DriveBad on `CityRender::hud`. The player is respawned with full health, walks
+   to the car and is seated again; the HUD is shown and the failure count is still 1.
+6. The drive away: W until WaitEscape runs MissionClearConditions (no condition, the spy background again).
+   Then the car is moved to Checkpoint_payphone00 (a labelled harness shortcut, as script 18's drives are), and
+   the payphone scene plays with touches to the gameplay handoff (payphoneGameplayMs and the WaitForLock script).
+
+The step found one retry bug, now fixed:
+
+- **The HUD stayed hidden after a retry.** CityMissionHost::enterFailure hides the HUD, as GSFailure::ctor 0x2e1fd5
+  does (CHudManager::hide 0x323d69 at 0x2e1fe6). popState deletes the GSFailure, and GSFailure::dtor 0x2e1f65
+  calls CHudManager::show 0x3235b1 at 0x2e1fb0, before ScriptManager::resume at 0x2e1fb8. The Play path's retry did
+  not call it. The rewound MissionStart then saw the HUD hidden (Mission +hudWasVisible, retail_mission_lifecycle)
+  and never showed it, so the CHudManager +164 WantedMeter stayed off for the rest of the game. This happened after
+  every retry, including script 36's rewind. The acknowledgeFailure branch now calls `missionHost->showHud()` before
+  `missionManager.resume()`.
+
+The OG-443 bug is caught. With the OG-443 rebinding reverted in `CityPlayback::acknowledgeFailure`, the step fails
+right after the touch with "the retry did not rebuild the playback with the spy gauge binding kept". Without that
+check, the retried ProtectCar would stop the game with `unbound host: CHudManager::useDriveBadBGInSpyGauge
+0x00323821`. With the showHud call reverted, the step fails at "the seated player lost the ProtectCar or the HUD".
+
+Open (not retry bugs; the step does not depend on them):
+
+- The failure entry's sounds differ from GSFailure::ctor (0x2e2052..0x2e20be): the ctor runs
+  SoundManager::beginCutscene and then playPriorityAudio(0x12) after stop(0x77) for a dead player (and for a
+  busted one, PlayerTest +424, with SetAnim 6), or playPriorityAudio(0x16) otherwise. GSFailure::update 0x2e2164
+  calls SoundManager::endCutscene 0x352a55 on the press. The Play path plays sound 22 (0x16) with `play` for every
+  failure, so a death plays 22 where the original plays priority sound 18 (0x12), and it calls neither
+  beginCutscene nor endCutscene.
+- A death is not counted as a Mission failure, as in the original: ScriptManager::update's s_failure block
+  (0x33f5fe) runs Mission::idle 0x3365a5 (+4 = -1, state 0) before GSFailure::ctor's missionFail, and Mission::fail
+  0x335d8d only increments +0xec when +4 >= 0 and the state is 4. The step therefore checks the port's own
+  attempt counter, CityPlayback::missionFailureCount.

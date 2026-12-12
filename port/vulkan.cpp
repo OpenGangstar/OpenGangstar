@@ -9464,7 +9464,7 @@ RetailWorldHudControlBinding& ApplicationWorld::HudControls::bound(const char* c
 void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, const Image& image, bool smokeTest,
                    const SplashFrames* splash = nullptr, Win32TouchInput* touch = nullptr,
                    ResourceFileSystem* assets = nullptr, RetailLanguage language = RetailLanguage::english,
-                   bool openingSmokeTest = false, bool retailSession = false)
+                   bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -10016,6 +10016,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->factions.init();
                         cityRender->playerDeathFailure = false;
                     }
+                    // OG-452: popState deletes the GSFailure; GSFailure::dtor 0x2e1f65 calls CHudManager::show 0x3235b1
+                    // (0x2e1fb0), undoing its ctor's hide (CityMissionHost::enterFailure), before ScriptManager::resume
+                    // (0x2e1fb8). Without it the HUD stayed hidden after a retry: the rewound MissionStart saw it hidden
+                    // (Mission +hudWasVisible) and never showed it, so CHudManager +164 WantedMeter stayed off.
+                    cityRender->missionHost->showHud();
                     cityRender->missionManager.resume();
                     if (cityRender->audio) cityRender->audio->stopAll();
                     cityRender->fireSoundActive = false;
@@ -13044,6 +13049,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 return;
             }
             if (openingSmokeTest) {
+                if (openingRetryTest && menu->canContinue())
+                    throw std::runtime_error("The opening retry smoke test starts a New Game: use a fresh save directory.");
                 if (menu->canContinue()) {
                     const auto checkpoint = readWindowsOpeningCheckpoint(
                         *assets, static_cast<int32_t>(loadCityScriptProgram(*assets).size()));
@@ -16333,6 +16340,218 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening smoke test did not lay out the first dialogue line in slot 2.");
                 std::cout << "Laid out the first dialogue line through MenuManager::setText slot 2: "
                           << cityRender->menu->textGlyphs(2) << " glyphs, with the dialogArrow widget.\n" << std::flush;
+                if (openingRetryTest) {
+                    // OG-452 (--opening-retry-smoke-test): the opening's Lincoln protection failed, retried and played
+                    // on to the payphone handoff, in live 16 ms frames over the default Play path's presentImages
+                    // branches: the failure (ScriptManager::update's s_failure 5 / ProtectCar), GSFailure::update
+                    // 0x2e20dd's press (acknowledgeFailure, the Revive, PlayerTest::Respawn's Factions::init,
+                    // ScriptManager resume, SoundManager stop), the rewound script's MissionStart and ProtectCar
+                    // (MissionConditionProtectCar ctor 0x337718: CHudManager::useDriveBadBGInSpyGauge 0x323820 on
+                    // CityRender::hud), then the drive away (WaitEscape, MissionClearConditions) and the payphone.
+                    // Input is the window's own messages: screen touches (WM_LBUTTONDOWN/UP at the screen centre,
+                    // the failure prompt's "Touch the screen to continue") and the E / W keys. Harness shortcuts,
+                    // each labelled where it is taken: placeSmokePlayer for the walks (as every Continue step does),
+                    // the wreck's staged health and the drive to the payphone checkpoint (as script 18's drives).
+                    auto& render = *cityRender;
+                    auto& playback = render.playback;
+                    const auto& opening = render.opening;
+                    const auto& route = *opening.payphone;
+                    if (!opening.vehicleProtection || !opening.checkpoint || !opening.vehicleActor || !render.hud ||
+                        !render.audio)
+                        throw std::runtime_error("Opening retry smoke has no protection, checkpoint, Lincoln, HUD or audio.");
+                    auto& gauge = render.hud->spyGauge;
+                    const auto tapScreen = [&] {
+                        RECT client{};
+                        if (!GetClientRect(window, &client))
+                            throw std::runtime_error("Could not locate the screen centre for the opening retry smoke.");
+                        const auto position = MAKELPARAM(client.right / 2, client.bottom / 2);
+                        SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, position);
+                        SendMessageW(window, WM_LBUTTONUP, 0, position);
+                    };
+                    const auto pressKey = [&](WPARAM key) {
+                        SendMessageW(window, WM_KEYDOWN, key, 0);
+                        update(16);
+                        SendMessageW(window, WM_KEYUP, key, 0);
+                    };
+                    // A touch on each 10th frame while a dialogue line (the opening's or the payphone scene's) or a
+                    // blocking tutorial waits for one.
+                    const auto playFrames = [&](int frames, const auto& done) {
+                        for (int frame = 0; frame < frames && !done(); ++frame) {
+                            const bool waiting = playback.activeDialogue || cityBlockingTutorialShown(render) ||
+                                (render.payphoneCinematic && render.payphoneCinematic->activeDialogue());
+                            if (waiting && frame % 10 == 0) tapScreen();
+                            update(16);
+                        }
+                        return done();
+                    };
+                    const auto seated = [&] {
+                        return playback.vehicle && playback.vehicle->occupied &&
+                               (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag);
+                    };
+                    const auto conditionBound = [&] {
+                        return playback.missionConditions.spyGaugeHud() == &*render.hud &&
+                               playback.missionConditions.size() == 1 && render.mission.registeredConditions() == 1 &&
+                               playback.protectionRegistered;
+                    };
+                    // The opening to the Lincoln: script 17's ProtectCar at the movement start, the walking checkpoint
+                    // (CheckpointWalk_c2m0), the vehicle tutorial, then the enter press beside the car.
+                    const auto reachLincoln = [&](const char* attempt) {
+                        if (!playFrames(4000, [&] { return playback.protectionRegistered; }))
+                            throw std::runtime_error(std::string(attempt) + ": the opening did not register its ProtectCar.");
+                        if (!conditionBound() || gauge.fillFrame != gauge.driveBadFrame)
+                            throw std::runtime_error(std::string(attempt) + ": ProtectCar did not select the DriveBad spy "
+                                                     "gauge background on CityRender::hud (SpyGauge +0x54 != +0x60).");
+                        playFrames(400, [&] { return playback.elapsedMs >= opening.durationMs; });
+                        placeSmokePlayer(render, opening.checkpoint->position); // harness shortcut: the walk
+                        if (!playFrames(1000, [&] {
+                                return playback.timeAfterCheckpointMs &&
+                                       *playback.timeAfterCheckpointMs >= opening.checkpoint->nextTutorial.startMs;
+                            }))
+                            throw std::runtime_error(std::string(attempt) + ": the walking checkpoint was not reached.");
+                        placeSmokePlayer(render, playback.vehicle->position); // harness shortcut: the walk
+                        pressKey('E');
+                        if (!playFrames(400, seated))
+                            throw std::runtime_error(std::string(attempt) + ": the enter press did not seat the player.");
+                        if (!conditionBound() || playback.missionFailure || playback.payphoneActive || !render.hudVisible)
+                            throw std::runtime_error(std::string(attempt) + ": the seated player lost the ProtectCar or "
+                                                     "the HUD (CHudManager::isVisible).");
+                    };
+                    reachLincoln("Opening retry smoke");
+                    std::cout << "OG-452: the opening ProtectCar(aLincoln_00) is registered with the DriveBad spy gauge; "
+                                 "the player is seated.\n" << std::flush;
+                    const auto playingSounds = [&] {
+                        std::vector<unsigned> ids;
+                        for (unsigned id = 0; id < render.audio->soundSlots().size(); ++id)
+                            if (render.audio->playing(id)) ids.push_back(id);
+                        return ids;
+                    };
+                    std::vector<unsigned> failureSounds, pressSounds, retrySounds;
+                    {
+                        // The wreck. Harness shortcut: nothing within script 17's WaitEscape radius (1600 cm from the
+                        // car's start) can wreck the Lincoln: the nearest wall is 20 m ahead (the run-up meets it
+                        // after WaitEscape has run MissionClearConditions) and the open road around the start has
+                        // no static obstacle. As script 36's WaitKilled step does for its pickup, the car's health is
+                        // staged at 0; the rest is the original path with the player seated: Vehicle::Update's 5000 ms
+                        // timer, Vehicle::explode (OG-424 / OG-426: the driver is killed), ProtectCar's
+                        // isTargetDestroyed and ScriptManager::update's death test.
+                        auto& car = *playback.vehicle;
+                        car.health = 0;
+                        int frames = 0;
+                        for (; frames < 400 && !playback.missionFailure; ++frames) update(16);
+                        failureSounds = playingSounds();
+                        if (!playback.missionFailure || !car.exploded || playback.playerHealth != 0)
+                            throw std::runtime_error("Opening retry smoke: the wrecked Lincoln did not explode, kill its "
+                                                     "driver and fail the mission.");
+                        std::cout << "OG-452: the Lincoln exploded after " << frames * 16 << " ms; failure cause "
+                                  << *playback.missionFailure << ", death " << render.playerDeathFailure
+                                  << ", conditions " << playback.missionConditions.size() << ".\n" << std::flush;
+                    }
+                    {
+                        // GSFailure: the touches. The first second and the failure animation hold the press.
+                        tapScreen();
+                        update(16);
+                        if (!playback.missionFailure)
+                            throw std::runtime_error("Opening retry smoke: the failure screen took a press within its first second.");
+                        const bool death = render.playerDeathFailure;
+                        int touches = 0;
+                        for (; touches < 80 && playback.missionFailure; ++touches) {
+                            pressSounds = playingSounds();
+                            tapScreen();
+                            update(250);
+                        }
+                        retrySounds = playingSounds();
+                        if (playback.missionFailure || render.playerDeathFailure)
+                            throw std::runtime_error("Opening retry smoke: the failure screen did not take the touch.");
+                        // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);
+                        // the rebuilt playback keeps the list's CHudManager binding (OG-443).
+                        if (playback.missionConditions.spyGaugeHud() != &*render.hud || playback.missionConditions.size() ||
+                            gauge.fillFrame != gauge.spyFrame || playback.vehicle || playback.player ||
+                            playback.playerHealth != CityPlayback::playerMaxHealth || playback.missionFailureCount != 1)
+                            throw std::runtime_error("Opening retry smoke: the retry did not rebuild the playback with the "
+                                                     "spy gauge binding kept.");
+                        if (death && !render.revive)
+                            throw std::runtime_error("Opening retry smoke: the driver's death did not start the Revive.");
+                        std::cout << "OG-452: the failure screen took touch " << touches << "; revive "
+                                  << render.revive.has_value() << ".\n" << std::flush;
+                    }
+                    for (int step = 0; step < 400 && render.revive; ++step) update(100);
+                    if (render.revive) throw std::runtime_error("Opening retry smoke: the Revive did not finish.");
+                    {
+                        // The failed attempt's sounds (the failure sound 22 and the explosion 110) have ended before the
+                        // accepted touch, so this step does not observe the press's SoundManager stop
+                        // (RetailAudio::stopAll; removing it leaves the step green, OG-452 review). It checks that the
+                        // press frame plays only the rewound script's MissionStart (Mission::start:
+                        // playPriorityAudio(14)), and that the opening's handoff cue (script 17's priority loop) plays
+                        // again.
+                        const auto listed = [](const std::vector<unsigned>& ids) {
+                            std::string text;
+                            for (const auto id : ids) text += " " + std::to_string(id);
+                            return text.empty() ? std::string(" none") : text;
+                        };
+                        const auto handoffCue = std::lower_bound(opening.audio.begin(), opening.audio.end(), opening.handoffMs,
+                            [](const CityAudioCue& cue, uint32_t time) { return cue.timeMs < time; });
+                        if (handoffCue == opening.audio.end())
+                            throw std::runtime_error("Opening retry smoke: the opening has no audio cue after its handoff.");
+                        bool titleSound = false, cueSound = false;
+                        playFrames(4000, [&] {
+                            titleSound |= render.audio->playing(14);
+                            cueSound |= render.audio->playing(handoffCue->soundId);
+                            return playback.protectionRegistered;
+                        });
+                        std::cout << "OG-452: sounds playing at the failure:" << listed(failureSounds) << "; at the touch:"
+                                  << listed(pressSounds) << "; after it:" << listed(retrySounds)
+                                  << "; then MissionStart's sound 14 " << titleSound << ", the handoff cue's sound "
+                                  << handoffCue->soundId << " " << cueSound << ".\n" << std::flush;
+                        if (std::find(failureSounds.begin(), failureSounds.end(), 22u) == failureSounds.end() ||
+                            retrySounds != std::vector<unsigned>{14} || !titleSound || !cueSound)
+                            throw std::runtime_error("Opening retry smoke: the failure did not play sound 22, or the retry "
+                                                     "did not play only the rewound opening's sounds.");
+                    }
+                    reachLincoln("Opening retry smoke after the retry");
+                    if (!playback.player || playback.playerHealth != CityPlayback::playerMaxHealth || render.playerDeathFailure ||
+                        !render.hudVisible || playback.missionFailureCount != 1 || render.missionTitleIndex != 0)
+                        throw std::runtime_error("Opening retry smoke: the retried opening did not respawn the player with "
+                                                 "full health, show the HUD and keep one failure (health " +
+                                                 std::to_string(playback.playerHealth) + ", HUD " +
+                                                 std::to_string(render.hudVisible) + ", failures " +
+                                                 std::to_string(playback.missionFailureCount) + ", title " +
+                                                 std::to_string(render.missionTitleIndex) + ").");
+                    std::cout << "OG-452: after the retry the player is respawned (health " << playback.playerHealth
+                              << ") and seated, the HUD is shown and ProtectCar(aLincoln_00) is registered again with the "
+                                 "DriveBad spy gauge.\n" << std::flush;
+                    {
+                        // The drive away: WaitEscape (3500 ms after the entry, 1600 cm from the start), then
+                        // MissionClearConditions (~MissionConditionProtectCar: useSpyBGInSpyGauge).
+                        SendMessageW(window, WM_KEYDOWN, 'W', 0);
+                        for (int frame = 0; frame < 600 && !playback.payphoneActive; ++frame) update(16);
+                        SendMessageW(window, WM_KEYUP, 'W', 0);
+                        if (!playback.payphoneActive || playback.missionConditions.size() ||
+                            render.mission.registeredConditions() || gauge.fillFrame != gauge.spyFrame || playback.missionFailure)
+                            throw std::runtime_error("Opening retry smoke: the drive away did not clear the ProtectCar.");
+                        for (int frame = 0; frame < 300 && std::abs(playback.vehicle->speed) > 30; ++frame) update(16);
+                        // Harness shortcut: the drive to the payphone checkpoint (as script 18's drives to theirs).
+                        auto& car = *playback.vehicle;
+                        const auto ground = render.terrain.groundContact(route.destination.position, std::nullopt, 300, 300);
+                        if (!ground) throw std::runtime_error("Opening retry smoke: the payphone checkpoint has no ground.");
+                        car.position = route.destination.position;
+                        car.position[2] = ground->height;
+                        car.groundTriangle = ground->triangle;
+                        car.airborne = false;
+                        car.speed = 0;
+                        if (!playFrames(400, [&] { return render.payphoneCinematic.has_value(); }))
+                            throw std::runtime_error("Opening retry smoke: the payphone checkpoint did not start its cinematic.");
+                        if (!playFrames(6000, [&] { return render.payphoneGameplayMs.has_value(); }) ||
+                            render.payphoneCinematic || !render.payphoneLockScript || playback.missionFailure ||
+                            playback.missionFailureCount != 1)
+                            throw std::runtime_error("Opening retry smoke: the payphone cinematic did not hand off to the fight.");
+                    }
+                    std::cout << "OG-452: verified the opening protection failure, the touch retry and the run on to the "
+                                 "payphone gameplay handoff.\n" << std::flush;
+                    std::cout << "Mission host callees without a production backend:";
+                    for (const auto& [callee, calls] : render.missionUnboundCalls) std::cout << " " << callee << " x" << calls << ";";
+                    std::cout << "\n" << std::flush;
+                    return;
+                }
 
                 // Render a fixture in place without advancing the mission or sending movement input.
                 auto& render = *cityRender;
@@ -16798,10 +17017,10 @@ void presentImage(HWND window, const Image& image, bool smokeTest)
 
 void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, const SplashFrames& splash,
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
-                    bool openingSmokeTest, bool retailSession)
+                    bool openingSmokeTest, bool retailSession, bool openingRetryTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
-                  retailSession);
+                  retailSession, openingRetryTest);
 }
 
 bool retailSessionRequested()

@@ -123,13 +123,14 @@ int wmain(int argc, wchar_t** argv)
 {
     bool smokeTest = false;
     bool openingSmokeTest = false;
+    bool openingRetryTest = false; // OG-452: --opening-retry-smoke-test
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
     std::optional<RetailLanguage> language;
     if (argc < 2) {
         std::cerr << "Usage: gangstar-wch.exe <extracted game data folder> [--language <name>] [--save-dir <folder>] "
-                     "[--texture <file>] [--smoke-test | --opening-smoke-test] [--retail-session]\n";
+                     "[--texture <file>] [--smoke-test | --opening-smoke-test | --opening-retry-smoke-test] [--retail-session]\n";
         return 2;
     }
 
@@ -141,6 +142,12 @@ int wmain(int argc, wchar_t** argv)
             } else if (std::wcscmp(argv[i], L"--opening-smoke-test") == 0) {
                 smokeTest = true;
                 openingSmokeTest = true;
+            } else if (std::wcscmp(argv[i], L"--opening-retry-smoke-test") == 0) {
+                // OG-452: the opening smoke's New Game start, then the opening protection failed, retried and
+                // played on to the payphone handoff with real input (MISSIONS.md "OG-452").
+                smokeTest = true;
+                openingSmokeTest = true;
+                openingRetryTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -153,11 +160,13 @@ int wmain(int argc, wchar_t** argv)
                 saves = argv[++i];
             } else {
                 throw std::runtime_error("Expected --language <name>, --save-dir <folder>, --smoke-test, "
-                                         "--opening-smoke-test, --retail-session, or --texture <file>.");
+                                         "--opening-smoke-test, --opening-retry-smoke-test, --retail-session, or --texture <file>.");
             }
         }
         if (openingSmokeTest && !texture.empty())
             throw std::runtime_error("--opening-smoke-test requires the game startup path.");
+        if (openingRetryTest && retailSession)
+            throw std::runtime_error("--opening-retry-smoke-test runs the City path's New Game, not --retail-session.");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         ResourceFileSystem assets(argv[1], saves);
         if (!language) {
@@ -190,7 +199,7 @@ int wmain(int argc, wchar_t** argv)
             const auto resourceRoot = std::filesystem::u8path(assets.getResourcesPath());
             IntroMovie movie(resourceRoot / "intro.mp4");
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
-                           language.value_or(RetailLanguage::english), openingSmokeTest, retailSession);
+                           language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

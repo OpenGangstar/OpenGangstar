@@ -2689,9 +2689,11 @@ endif()
 
 # OG-445: gangstar-wch.exe under VK_LAYER_KHRONOS_validation (tests/vulkan_validation.cmake): the startup smoke and
 # the opening smoke (the city material proof and the switch-off city frames) must log no validation error. Skipped
-# when the layer is not installed; needs a Vulkan GPU and a desktop session, as the smokes do.
+# when the layer is not installed; needs a Vulkan GPU and a desktop session, as the smokes do. OG-452: the opening
+# retry smoke (the opening protection failed, retried and played to the payphone handoff) runs the same way; its exit
+# code is checked before the skip, so it still fails the test when the layer is missing.
 if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-    foreach(mode smoke-test opening-smoke-test)
+    foreach(mode smoke-test opening-smoke-test opening-retry-smoke-test)
         add_test(NAME vulkan_validation_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
             "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/${mode}"
