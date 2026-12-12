@@ -310,8 +310,8 @@ approximation: NPC::Update 0x2ffe0d's combat subset (the get-up at 0x2ffeb8, the
 advance and switchAnim at 0x2fff0c, triggerCombatSFX and NPC::attackTarget() at 0x300206),
 `retailNpcAttackTarget` (NPC::attackTarget(obj) 0x2fe339) and `retailNpcAttackCurrentTarget`
 (0x2ff5d1). The adapter is `MeleeNpc` in city_view.cpp; it is not the world session's
-`RetailAiNpcBinding`, and the AIManager does not own these opponents. COMBAT.md (OG-415) lists the
-original logic and the deviations (opcode 46's clear semantics, the nearest-hostile target choice).
+`RetailAiNpcBinding`. COMBAT.md (OG-415) lists the original logic and the deviations (OG-423 replaced
+opcode 46's clear semantics and the nearest-hostile target choice; the guards' AIManager is below).
 
 OG-422: the opponents are armed as in the original. NPC +392 is the record's weapon (field 10) or
 the value an NPCWeapon (82) set this session (`CityPlayback::npcWeaponTypes`, applied by
@@ -319,5 +319,46 @@ the value an NPCWeapon (82) set this session (`CityPlayback::npcWeaponTypes`, ap
 at once, NPC::attackTarget() switches to Fists inside 150 cm and back to the gun beyond, and shoots
 in the 800..1200 cm band through Character::shoot, LevelObject::CastRay and Character::shooted.
 COMBAT.md (OG-422) lists who is armed in each scripted fight and the remaining gaps (nothing drawn
-for the gun, flash, traces or hit warning; no car body in the ray world). GuardController's 0x80 and
-CopController's 0x40000 are not modelled: these opponents are not AIManager controllers (OG-423).
+for the gun, flash, traces or hit warning; no car body in the ray world). (OG-423 supersedes the note
+that these opponents are not AIManager controllers; see below.)
+
+### OG-423: the fight NPCs' AIManager and opcode 46
+
+* Enable 0x33b490 calls AIManager::addAI(NPC*, 0) 0x340455 for an NPC whose +428 is neither -1 nor 6
+  (addAI(NPC) call sites in Script::executeCommand: 0x33b0e2, 0x33b148, 0x33bdae, 0x33c87e, 0x33cc20,
+  0x33cdd4). The fight records give +428 6 (Loco_00..07, Juan_00, LC_00, the Yakuza and Mafia men: no
+  controller) or 5 (LocoGuard_00..03: a GuardController in state 3). `CityPlayback::spawnFightOpponent`
+  now does the same through `CityFightAi` (city_view.cpp): its own RetailEventManager, the production
+  `RetailAiEventManagerBinding`, a `RetailAiWorld` and the ported `RetailAiManager`, so the guards run
+  the ported `RetailGuardController` (retail_ai.cpp), not a copy. Each controller drives its NPC
+  through `CityFightAi::Npc`, a `RetailAiNpc` resolved by name in the playback that raised the event
+  (CityPlayback copies share the manager); the operations no fight NPC reaches throw (wait, flee,
+  freeze, goToVehicle and the rest). A respawn drops the NPC's earlier controller (removeAI 0x3407e5);
+  `~CityFightAi` runs AIManager::clean 0x3406a9.
+* GuardController::switchState 0x3420cc, state 3: clearOnAlert (0x3420ee), goToIdle (0x3420f4),
+  SetTarget(the player's vehicle when PlayerTest +0xf0 has 0x400 and getVehicle answers one, else the
+  player) through vt+0xdc, +356 |= 0x80. State 8: NPC::attackTarget(target) (0x3421d4). State 10:
+  +356 &= ~0x40, then runToLocation(player) unless the weapon type is 8. The ctor clears 0x40000,
+  attaches 16 and 22 and enters state 3.
+* The EvNPC raises of the fight bodies (`MeleeNpc::raiseNpcEvent`) reach the controllers:
+  NPC::notifyAttacked 0x2fed45 (SetTarget(source), then EvNPC 9; called by NPC::applyDamage 0x2fed91
+  from Character::punched / shooted), NPC::_detect 0x2ff181 (`retailNpcDetect`: EvNPC 18 for the target
+  in sight within the search radius, 4,000,000 cm^2, and inside the facing cone, acos <= 1.5 rad, or
+  within a quarter of the radius; 19 when it is lost), clearOnAlert's 19, Character::punched's 8 and
+  setHitByCar's 21. NPC::Update runs _detect while +356 has 0x80 (NPC.md step 6), before the animation
+  step and the attack branch (`updateMeleeNpc`).
+* The transitions that matter (`retail_ai::guard`): 3, 10, 2 and 1 go to 8 on EvNPC 9 or 18; 8 goes to
+  10 on 19 and to 2 on 26; 10 goes to 2 on 1; 2 goes to 1 on 5; 1 goes to 3 on 1. EvNPC 26 (NPC::Update
+  step 3, isOutsideSearchRadius), 1 (a walk's end) and 5 are not raised by the CityPlayback melee AI,
+  so states 2 and 1 are not reached (open item).
+* GuardController's 0x80 blocks only NPC::attackTarget()'s distance gun switch after a switch to Fists.
+  NPC::attackTarget(obj) (state 8, opcode 46, ActorAttack) always calls equipWeapon(false, false),
+  which draws the record gun. So an armed guard draws its Beretta when state 8 starts and shoots while
+  the player approaches through the 800..1200 cm band, but a guard that switched to Fists within
+  150 cm keeps Fists (and runs) until the next attackTarget(obj).
+* `CityFightAi::World`: the player's car has no LevelObject in CityPlayback, so getVehicle answers the
+  player (as MeleeNpc::objectVehicle does) and the riding target is the player either way. PlayerTest
+  +240 is the player's Character +236 word, which carries only the seat bit 0x400 here, so _detect's
+  arrest test (bit 31) never passes. ScriptManager::isInCinematic answers false: updateLocoFight runs
+  only outside the cinematics.
+* Opcode 46 0x33ac02 is `CityPlayback::factionsAttack` (COMBAT.md OG-423).

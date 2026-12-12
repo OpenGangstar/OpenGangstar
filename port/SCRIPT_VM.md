@@ -734,7 +734,8 @@ ctor (PlayerTest.cpp:2199).
 
 Fused commands: 6, 7, 21, 25, 26, 29, 34, 35 and 46 each map one hook
 (`animateActor`, `placeActor`, `actorMove`, `actorAttack`,
-`clearActorAttacks`) onto the whole command. The command's other world reads
+`factionsAttack`; OG-423 renamed `clearActorAttacks`: opcode 46 issues NPC::attackTarget(NULL) on every
+faction 1 / 2 NPC, it does not clear attacks) onto the whole command. The command's other world reads
 (position, front, rotation, flags, faction, NPC category) feed only that
 command's own writes, which the hook replaces. The adapter therefore answers
 them with neutral values (NaN vectors, 0) and runs the hook once per command.

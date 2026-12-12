@@ -102,8 +102,8 @@ public:
     {
         if (opcode() != 46) unbound("GameObjectManager::GetFirst 0x00314ff5");
         // Opcode 46 visits every faction 1/2 NPC with setNextAnimation(-1) and attackTarget(0):
-        // the native clearActorAttacks hook.
-        need(m().clearActorAttacks, "GameObjectManager::GetFirst 0x00314ff5 (opcode 46 clearActorAttacks)")();
+        // the native factionsAttack hook (OG-423).
+        need(m().factionsAttack, "GameObjectManager::GetFirst 0x00314ff5 (opcode 46 factionsAttack)")();
         return {};
     }
     int32_t objectCategory(Object object) override

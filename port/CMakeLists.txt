@@ -2425,6 +2425,12 @@ if(BUILD_TESTING)
         target_compile_options(world_host_npc_combat_binding_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_npc_combat_binding COMMAND world_host_npc_combat_binding_test)
+    # OG-423: city_view.cpp's NPC::acquireTarget calls the ported getAttackableTarget (this file), so every test
+    # that builds city_view.cpp links the session library.
+    foreach(city_view_test city_collision_test city_vehicle_steering_test retail_player_test retail_actor_scene_draw_test
+            retail_actor_scene_particles_test city_actor_canonical_test city_fog_producers_test)
+        target_link_libraries(${city_view_test} PRIVATE opengangstar_session)
+    endforeach()
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_npc_combat_binding_assets COMMAND world_host_npc_combat_binding_test
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")

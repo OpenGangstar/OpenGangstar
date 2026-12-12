@@ -31,7 +31,9 @@ struct CityOpening;
 struct CityAnimationClip;
 struct CityHeightmapContext;
 struct CityBulletTraces; // OG-422
+struct CityFightAi;      // OG-423
 struct CityPlayerPhysicAttributes;
+class RetailFactions;
 class RetailHeightController;
 using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
 using CityTriangle = std::array<std::array<float, 3>, 3>;
@@ -491,7 +493,7 @@ struct CityMeleeState {
     std::array<float, 3> destination{};               // Character destination (setDestination 0x2f2105)
     int32_t lastAnimation = -1; // the last selected clip (shown, held, while the NPC is down at -1)
     // Port bookkeeping: NPC::attackTarget(LevelObject*) 0x2fe339 was issued for the current attack trigger
-    // (ActorAttack, opcode 46's scripted fights, or the once-hit trigger).
+    // (ActorAttack, opcode 46, or a GuardController's state 8: OG-423).
     bool attackIssued = false;
     // OG-422: the NPC's Weapon (NPC +388), the WeaponManager::createWeapon 0x33172d object NPC::equipWeapon
     // 0x2fe269 builds: its type (+0x34, 0 Fists), metatype, clip (+0x3c), flag word (+0x58) and last shot time
@@ -523,6 +525,9 @@ struct CityFightOpponent {
     CityMeleeState melee; // OG-415: the melee AI's Character / NPC words
     int32_t health = 100;
     double defeatMs = 0;
+    // An NPC::attackTarget(LevelObject*) 0x2fe339 is due or was issued: ActorAttack (29, the first update issues
+    // it on the player), opcode 46 (0x33ac02) or a GuardController's state 8 (both issue it at once). OG-423: no
+    // hit sets it any more; NPC::notifyAttacked's EvNPC 9 reaches only an AIManager controller.
     bool attacking = true;
     bool taggedForKill = false;
     std::optional<std::string> rangedTarget;
@@ -599,6 +604,17 @@ struct CityPlayback {
     // OG-422: CameraManager::getPosition 0x331ff1 / getLookAt 0x332001 of the renderer's last camera update (the
     // CHudManager hit warning Character::shoot raises when it hits the player); bound by the renderer each frame.
     std::optional<std::array<float, 3>> cameraPosition, cameraLookAt;
+    // OG-423: Factions::s_factions (the renderer's one table, CityRender::factions), read by
+    // GameObjectManager::getAttackableTarget 0x3160d9 and NPC::isHostileTo 0x2fe0e9; bound by the renderer.
+    const RetailFactions* factions = nullptr;
+    // OG-423: the AIManager (EventManager, controllers) of the fight NPCs Enable gave a controller (city_view.cpp);
+    // created at the first one. Copies of this playback share it.
+    std::shared_ptr<CityFightAi> fightAi;
+    // OG-423: opcode 46 0x33ac02: setNextAnimation(-1) and NPC::attackTarget(NULL) on every faction 1 / 2 NPC.
+    void factionsAttack(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-423: the state of the controller AIManager::addAI(NPC*, 0) 0x340455 gave a fight NPC at its Enable
+    // (a GuardController for NPC +428 == 5); nullopt without one (+428 6 or -1).
+    std::optional<uint32_t> fightAiState(std::string_view name) const;
     // The player's punched reaction in progress blocks the walk and a new punch while it is one Character::
     // setAnimation 0x2f1d91 does not interrupt (86, 164: retailAnimationCanBeInterrupted).
     bool playerReactionLocked() const;

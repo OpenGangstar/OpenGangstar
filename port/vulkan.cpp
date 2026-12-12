@@ -10890,6 +10890,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!sceneEnded) {
                     // OG-415: the melee AI draws from the application lrand48 stream and plays through SoundManager.
                     playback.random48 = cityRender->random48;
+                    // OG-423: Factions::s_factions for getAttackableTarget / isHostileTo (the renderer's one table).
+                    playback.factions = &cityRender->factions;
                     // OG-422: CameraManager::getPosition / getLookAt for Character::shoot's hit warning (the last
                     // camera update's values).
                     if (cityRender->cameraLoaded) {
@@ -11078,15 +11080,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         opponent.scriptedMelee = !cityRender->script36SecondFight ||
                             !route.script36Reinforcements.npcWeapons.count(std::string(name));
                     };
-                    fight.clearActorAttacks = [&] {
-                        for (auto& [name, opponent] : playback.locoOpponents) {
-                            opponent.attacking = false;
-                            opponent.melee.flags356 &= ~0x40u; // OG-415: the melee AI stops (port clear semantics)
-                            opponent.melee.attackIssued = false;
-                            opponent.melee.target.reset();
-                            opponent.rangedTarget.reset();
-                            opponent.pose.walking = false;
-                        }
+                    // OG-423: opcode 46 0x33ac02, NPC::attackTarget(NULL) on every faction 1 / 2 NPC (it was a clear).
+                    fight.factionsAttack = [&] {
+                        playback.random48 = cityRender->random48;
+                        playback.factions = &cityRender->factions;
+                        playback.factionsAttack(cityRender->opening, cityRender->terrain);
                     };
                     fight.tagKillTarget = [&](std::string_view name) {
                         getOpponent(name).taggedForKill = true;
@@ -11121,6 +11119,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 opponent.scriptedMelee = false;
                                 opponent.melee.flags356 &= ~0x40u; // OG-415
                                 opponent.melee.attackIssued = false;
+                                opponent.attacking = false; // OG-423: no ActorAttack re-issue after opcode 46
+                                opponent.rangedTarget.reset();
                                 opponent.pose.walking = false;
                             }
                         }
@@ -13307,62 +13307,70 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !playback.vehicle || !playback.postLcVehicleActive || playback.missionFailure)
                             throw std::runtime_error("Script 26 did not hand off its authored Hummer and objective.");
                         auto& guard = playback.locoOpponents.at(route.locoGuardPlacement->actor);
-                        if (guard.health != 100 || guard.attacking || !render.locoGuardMarked)
-                            throw std::runtime_error("Script 26 guard did not start in its authored, marked state.");
+                        // OG-423: Enable's AIManager::addAI gave the +428 5 guard a GuardController: state 3
+                        // (SetTarget(Player), +356 0x80), or already state 8 if NPC::_detect saw the player.
+                        const auto guardState = playback.fightAiState(route.locoGuardPlacement->actor);
+                        if (guard.health != 100 || !render.locoGuardMarked || !(guard.melee.flags356 & 0x80u) ||
+                            guard.melee.target != std::optional<std::string>("Player") ||
+                            (guardState != std::optional<uint32_t>(3) && guardState != std::optional<uint32_t>(8)))
+                            throw std::runtime_error("Script 26 guard did not start in its authored, marked state "
+                                                     "under its GuardController.");
+                        const auto guardStartVitals = playback.playerHealth + playback.playerArmor;
+                        // OG-422 review / OG-423: one armed shot in live frames, during the approach. The player
+                        // stands 1000 cm in front of the guard (the 800..1200 cm band of NPC::attackTarget()
+                        // 0x2ff5d1, inside the 2000 cm search radius and NPC::_detect's facing cone; a teleport as
+                        // the other placements) and waits with no input: NPC::_detect raises EvNPC 18, the
+                        // GuardController's state 8 calls NPC::attackTarget(Player), whose equipWeapon draws the
+                        // record Beretta, and the guard fires through Character::shoot / Weapon::shoot before any
+                        // hit. (Once the guard has switched to Fists within 150 cm, its +356 0x80 blocks the gun
+                        // switch on distance, so the shot must come before the punches.)
+                        bool shotHit = false;
+                        int shotFrames = 0, shotClip = 0;
+                        {
+                            const auto at = guard.pose.position;
+                            const float yaw = guard.pose.yaw * 3.14159265f / 180;
+                            bool placed = false;
+                            for (const float turn : {0.f, 0.4f, -0.4f, 0.8f, -0.8f, 1.2f, -1.2f}) {
+                                const std::array<float, 3> band{at[0] + 1000 * std::sin(yaw + turn),
+                                                                at[1] - 1000 * std::cos(yaw + turn), at[2]};
+                                const auto ground = render.terrain.groundContact(band, std::nullopt, 300, 300);
+                                if (ground && ground->triangle < render.terrain.groundNavigation.size()) {
+                                    placeSmokePlayer(render, band);
+                                    placed = true;
+                                    break;
+                                }
+                            }
+                            if (!placed) throw std::runtime_error("Script 26 guard has no ground 1000 cm in front.");
+                            const auto shotsBefore = playback.npcShots;
+                            const auto shotVitals = playback.playerHealth + playback.playerArmor;
+                            for (; shotFrames <= 600 && playback.npcShots == shotsBefore && !playback.missionFailure;
+                                 ++shotFrames) {
+                                shotClip = guard.melee.weapon.clip; // the frame's Weapon::shoot takes one round
+                                update(16);
+                            }
+                            if (playback.npcShots == shotsBefore)
+                                throw std::runtime_error("Script 26 guard did not shoot the player approaching 1000 cm "
+                                                         "away (GuardController state 8, NPC::attackTarget() 0x2ff5d1's "
+                                                         "gun band).");
+                            // npcShots counts PlayBulletTrace; a short trace can expire in the same frame's
+                            // BulletTraceManager::OnAnimate, so the trace list is not checked.
+                            if (guard.health != 100 || playback.fightAiState(route.locoGuardPlacement->actor) !=
+                                    std::optional<uint32_t>(8) || guard.melee.weapon.type != 1 ||
+                                guard.melee.weapon.clip != shotClip - 1 || !playback.muzzleFlash)
+                                throw std::runtime_error("Script 26 guard's shot did not take a Beretta round and draw "
+                                                         "its muzzle flash (Weapon::shoot) before any hit.");
+                            shotHit = playback.playerHealth + playback.playerArmor < shotVitals;
+                        }
                         // The guard (WaitKilled(LocoGuard_00)): the player locks (Q) the guard and punches (F) it,
                         // next to it, until it falls.
-                        const auto guardStartVitals = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
                                                   guard.pose.position[2]});
                         pressKey('Q');
                         if (playback.locoLockTarget != route.locoGuardPlacement->actor)
                             throw std::runtime_error("Script 26 Q did not lock the guard.");
                         int guardFrames = 0;
-                        // OG-422 review: one armed shot in live frames. Once the guard attacks (the once-hit
-                        // trigger) and has taken a punch, the player stands 1000 cm from it (the 800..1200 cm band
-                        // of NPC::attackTarget() 0x2ff5d1, a teleport as the other placements) and waits, with no
-                        // input, until the guard's Beretta fires through Character::shoot / Weapon::shoot.
-                        bool shotPhase = false, shotDone = false, shotHit = false;
-                        uint32_t shotsBefore = 0;
-                        int shotFrames = 0, shotVitals = 0, shotClip = 0;
                         for (; guardFrames < 3000 && guard.health > 0 && render.locoGuardScript && !playback.missionFailure;
                              ++guardFrames) {
-                            if (!shotDone && !shotPhase && guard.attacking && guard.health < 100) {
-                                const auto at = guard.pose.position;
-                                bool placed = false;
-                                for (int direction = 0; direction < 16 && !placed; ++direction) {
-                                    const float angle = direction * 3.14159265f / 8;
-                                    const std::array<float, 3> band{at[0] + 1000 * std::cos(angle),
-                                                                    at[1] + 1000 * std::sin(angle), at[2]};
-                                    const auto ground = render.terrain.groundContact(band, std::nullopt, 300, 300);
-                                    placed = ground && ground->triangle < render.terrain.groundNavigation.size();
-                                    if (placed) placeSmokePlayer(render, band);
-                                }
-                                if (!placed) throw std::runtime_error("Script 26 guard has no ground 1000 cm away.");
-                                shotPhase = true;
-                                shotsBefore = playback.npcShots;
-                                shotVitals = playback.playerHealth + playback.playerArmor;
-                            }
-                            if (shotPhase) {
-                                shotClip = guard.melee.weapon.clip; // the frame's Weapon::shoot takes one round
-                                update(16);
-                                ++shotFrames;
-                                if (playback.npcShots > shotsBefore) {
-                                    // npcShots counts PlayBulletTrace; a short trace can expire in the same frame's
-                                    // BulletTraceManager::OnAnimate, so the trace list is not checked.
-                                    if (guard.melee.weapon.type != 1 || guard.melee.weapon.clip != shotClip - 1 ||
-                                        !playback.muzzleFlash)
-                                        throw std::runtime_error("Script 26 guard's shot did not take a Beretta round "
-                                                                 "and draw its muzzle flash (Weapon::shoot).");
-                                    shotHit = playback.playerHealth + playback.playerArmor < shotVitals;
-                                    shotPhase = false;
-                                    shotDone = true;
-                                } else if (shotFrames > 600) {
-                                    throw std::runtime_error("Script 26 guard did not shoot the player standing 1000 cm "
-                                                             "away (NPC::attackTarget() 0x2ff5d1's gun band).");
-                                }
-                                continue;
-                            }
                             const auto& player = playback.player->position;
                             if (std::hypot(player[0] - guard.pose.position[0], player[1] - guard.pose.position[1]) > 150)
                                 placeSmokePlayer(render, {guard.pose.position[0] + 80, guard.pose.position[1],
@@ -13372,7 +13380,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         if (guard.health != 0 || !guard.attacking || playback.missionFailure || !render.locoGuardScript)
                             throw std::runtime_error("Script 26 guard did not fall to the player's punches.");
-                        if (!shotDone) throw std::runtime_error("Script 26 guard fell before its armed shot.");
                         const auto guardVitalsLost = guardStartVitals - playback.playerHealth - playback.playerArmor;
                         // 33 Wait 500 holds the program after WaitKilled; 34 StopObject(Player) and the Cooper
                         // scene's cinematic start follow it.
@@ -13582,10 +13589,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 27 did not reach the fight objective after C2M501.");
                         if (playback.locoOpponents.size() != 3)
                             throw std::runtime_error("Script 27 did not spawn all three kill targets.");
+                        // OG-423: 75 (opcode 46, before 76-78 TagForKill) issued NPC::attackTarget(NULL) on every
+                        // faction 2 Loco: they attack from the start (getAttackableTarget: the player).
                         for (const auto& [name, opponent] : playback.locoOpponents) {
                             if (!opponent.taggedForKill || opponent.health <= 0 || opponent.disabled ||
-                                opponent.disablePending || opponent.attacking)
-                                throw std::runtime_error("Script 27 did not tag an active, idle fight target.");
+                                opponent.disablePending || !opponent.attacking || !opponent.melee.attackIssued ||
+                                !(opponent.melee.flags356 & 0x40u))
+                                throw std::runtime_error("Script 27 did not tag an active, attacking fight target.");
                         }
                         // The fight (79 wait for the tagged kills): the player locks (Q) the nearest Loco and
                         // punches (F) it, next to it, until it falls, then the next. Each death clears that Loco's
@@ -13884,9 +13894,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // 26-28 Enable(LocoGuard_00..02) at their authored markers; untagged and idle until 47 / 48-50.
                         for (const auto& name : route.basketballFightTargets) {
                             const auto found = playback.locoOpponents.find(name);
+                            // OG-423: each under its GuardController (state 3, +356 0x80; state 8 once NPC::_detect
+                            // saw the player).
+                            const auto state = playback.fightAiState(name);
                             if (found == playback.locoOpponents.end() || found->second.taggedForKill ||
-                                found->second.health <= 0 || found->second.disabled || found->second.attacking)
-                                throw std::runtime_error("Script 28 did not enable its guard " + name + " idle and untagged.");
+                                found->second.health <= 0 || found->second.disabled ||
+                                !(found->second.melee.flags356 & 0x80u) ||
+                                (state != std::optional<uint32_t>(3) && state != std::optional<uint32_t>(8)))
+                                throw std::runtime_error("Script 28 did not enable its guard " + name +
+                                                         " untagged under its GuardController.");
                         }
                         // OG-331: the player is still seated (22 StopObject(Player) only stops the car and the arrival
                         // scene has no MoveTo(Player)). They leave the car by input (the exit press) to fight on foot.
@@ -15351,6 +15367,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             auto& juan = playback.locoOpponents.at("Juan_00");
                             auto& first = playback.locoOpponents.at("Loco_01");
                             auto& second = playback.locoOpponents.at("Loco_02");
+                            // OG-423: the player's vitals over the fights (opcode 46 sets the Locos on the player).
+                            std::cout << "OG-423: script 36 first fight starts with "
+                                      << playback.playerHealth + playback.playerArmor << " vitals.\n";
                             // OG-297: the fight program took its first steps in the arrival scene's last frame.
                             if (playback.missionConditions.wouldFail(false, playback.player->position,
                                     [](std::string_view actor) -> std::optional<RetailMissionTargetState> {
@@ -15367,7 +15386,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Script 36 did not activate its unarmed teams and kill targets.");
                             auto isolatedFight = playback;
                             auto& testJuan = isolatedFight.locoOpponents.at("Juan_00");
-                            // OG-415: under the ported melee AI the check is that the enemies attack Juan, not that
+                            // (OG-415, superseded by OG-423 below) under the ported melee AI the check is that the
+                            // enemies attack Juan, not that
                             // they hurt him. Character::punch 0x2f710d hits a non-player target only when its LevelObject
                             // +4 has bit 2 (or category 3); Juan_00's +4 is 0x240, so an unarmed Loco's punch never
                             // reaches Character::punched on him. (The original Locos also equip their record Beretta,
@@ -15375,17 +15395,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // from Juan, inside Fists range: at Juan's exact position the direction is zero and
                             // Character::isFacingTarget never passes. 80 frames cover the turn and a 500 to 1500 ms delay.
                             auto& testLoco = isolatedFight.locoOpponents.at("Loco_01");
-                            testLoco.pose.position = testJuan.pose.position;
-                            testLoco.pose.position[0] += 100;
-                            isolatedFight.player->position[0] += 20000;
-                            const auto attacked = [&] {
-                                return testLoco.melee.target == std::optional<std::string>("Juan_00") &&
-                                       testLoco.melee.attackTime != 0;
-                            };
-                            for (int step = 0; step < 80 && !attacked(); ++step)
-                                isolatedFight.updateLocoFight(render.opening, render.terrain, 50);
-                            if (!attacked())
-                                throw std::runtime_error("Script 36's enemies could not strike Juan.");
+                            // OG-423: opcode 46 (142) aimed the Locos through getAttackableTarget, which skips Juan_00:
+                            // his +4 0x240 lacks bit 2 (GameObjectManager::getDistanceFromAttackableTarget 0x315f64).
+                            // They attack the player; Juan (faction 1) attacks the nearest Loco.
+                            if (testLoco.melee.target != std::optional<std::string>("Player") ||
+                                !(testLoco.melee.flags356 & 0x40u) || !testJuan.melee.target ||
+                                testJuan.melee.target->rfind("Loco_", 0) != 0 || !(testJuan.melee.flags356 & 0x40u))
+                                throw std::runtime_error("Script 36's opcode 46 did not aim the Locos at the player and "
+                                                         "Juan at a Loco.");
+                            // Harness shortcut (since OG-415, not game logic): the step ends the fight by writing
+                            // the opponents' health; the fight is not played to its end by input (MISSIONS.md OG-423).
                             first.health = 0;
                             update(0);
                             if (!render.taggedFightScript || !second.taggedForKill)
@@ -15402,6 +15421,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Script 36 did not release the fight wait.");
                             if (render.pendingHummerCinematic != &route.script36Debrief)
                                 throw std::runtime_error("Script 36 did not queue Juan's debrief.");
+                            std::cout << "OG-423: script 36 first fight ends with "
+                                      << playback.playerHealth + playback.playerArmor << " vitals.\n";
                             const auto playerStart = playback.player->position;
                             const auto juanStart = juan.pose.position;
                             update(0);
@@ -15706,6 +15727,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(1);
                         if (!leader.taggedForKill || leader.scriptedMelee || !first.scriptedMelee || !second.scriptedMelee)
                             throw std::runtime_error("Script 36 did not equip and tag the second wave.");
+                        std::cout << "OG-423: script 36 second fight starts with "
+                                  << playback.playerHealth + playback.playerArmor << " vitals.\n";
                         auto secondFight = playback;
                         auto& targetJuan = secondFight.locoOpponents.at("Juan_00");
                         secondFight.locoOpponents.at("YakuzaA_00").pose.position = targetJuan.pose.position;
@@ -15717,6 +15740,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.taggedFightScript || !leader.taggedForKill)
                             throw std::runtime_error("Script 36 did not wait for the surviving leader.");
+                        std::cout << "OG-423: script 36 second fight ends with "
+                                  << playback.playerHealth + playback.playerArmor << " vitals.\n";
                         const auto cashBeforeClosing = playback.playerCash;
                         const auto missionsBeforeClosing = render.achievements->stat(49);
                         leader.health = 0;

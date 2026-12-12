@@ -892,9 +892,11 @@ Recorded, not changed:
   47-49, 51-66, 75. Each needs its own bind and live-frame check.
 - 5 / 26 LimitToWeapon(0) and 69 / 84's release (80 / 81) are dropped by the
   timeline reader, as in every other scene (HUD, OG-407; see OG-409).
-- The Locos, like every CityRender fight opponent, start attacking only once
-  hit (`CityFightOpponent::attacking`); script 27 has no ActorAttack, and 75
-  (opcode 46, 0x33ac02) clears faction 1 / 2 attacks (`clearActorAttacks`).
+- (Superseded by OG-423: 75, opcode 46 0x33ac02, sets the three Locos attacking
+  the player at the fight's start, `factionsAttack`.) The Locos, like every
+  CityRender fight opponent, started attacking only once hit
+  (`CityFightOpponent::attacking`); script 27 has no ActorAttack, and the port
+  ran 75 as a clear of faction 1 / 2 attacks (`clearActorAttacks`).
   One Loco punches back to back once hit, so the step presses F as each of the
   player's punch clips ends; a press every 320 ms lost to the third Loco
   (mission failed with the player at 0 health). The three Locos cost 288
@@ -1012,9 +1014,11 @@ Recorded, not changed:
   now also print the playback's armed NPC shot count; the script 26 step
   drives one armed shot of the guard from 1000 cm (COMBAT.md OG-422).
 - The player's car exit after the arrival takes about 146 to 157 frames
-  (door clip) before the player is on foot; the guards do not attack a player
-  who has not hit them (`CityFightOpponent::attacking`), as at scripts 26 /
-  27, so the fight starts after the tags with the player on foot.
+  (door clip) before the player is on foot. (Superseded by OG-423: the guards
+  have their GuardController from 26-28 Enable, see NPC::_detect the player and
+  shoot; 47, opcode 46, sets them attacking.) Before OG-423 the guards did not
+  attack a player who had not hit them (`CityFightOpponent::attacking`), as at
+  scripts 26 / 27, so the fight started after the tags with the player on foot.
 - 22 StopObject(Player) and WaitCheckpoint's own Checkpoint +96 stop
   (`h.stop(player)`, 0x33a8fe) both stop the seated car (as at script 27).
 - 53 HideTutorial is folded into the closing at the 52 FadeOut's end
@@ -1459,3 +1463,49 @@ with the real keys. Two steps needed changes:
 
 Every other step passes unchanged: cp18, 19, 20, 25:2 (the Hummer drive), 26:3, 27:4, 28:5, 29:6, 30:7, 32,
 33 and 37, the opening smoke and the retail session.
+
+## OG-423: opcode 46 and the guards' GuardController in the route fights
+
+Opcode 46 (0x33ac02) sets every faction 1 / 2 NPC attacking (NPC::attackTarget(NULL), the target from
+getAttackableTarget), and the LocoGuards (+428 5) get their GuardController at Enable (COMBAT.md and
+AI.md OG-423). In the route:
+
+- Script 26 (no opcode 46): LocoGuard_00 starts in GuardController state 3 (+356 0x80, target the
+  player). The step now checks the armed shot during the approach: the player stands 1000 cm in front of
+  the guard, NPC::_detect raises EvNPC 18, state 8, and the guard fires its Beretta (clip - 1, muzzle flash)
+  before any hit. Then the punch and lock as before. The OG-422 order (punch first, back off, wait for a
+  shot) cannot happen: with Fists equipped up close, the guard's 0x80 blocks the gun switch on distance.
+- Script 27 (75, opcode 46): Loco_00..02 attack the player from the fight's start (0x40,
+  attackIssued). Juan_00 and LC_00 are reached by opcode 46 too but are not CityPlayback fight bodies.
+- Script 28 (47, opcode 46): LocoGuard_00..02 arrive under their GuardController (state 3 or 8 with
+  0x80) and, from 47, attack.
+- Script 36 (142, 215, opcode 46): the Locos and YakuzaA_00 aim at the player (Juan_00's +4 0x240 is not
+  attackable); Juan and Latisha (faction 1) aim at a Loco.
+
+Shop restock: not restored. Every chain survives from its Continue without OG-413's weapon-shop restock
+(measured on eed0e28, `build/reviews/OG-423/scripts/vitals.py`; vitals are health + armour, the
+restock variant from `scripts/restock_variant.py` buys health and armour at both OG-415 anchors):
+
+| Chain | Script 26 armed shot | Script 27 start / lost | Script 28 start / lost | NPC shots (cumulative) |
+| --- | --- | --- | --- | --- |
+| cp25:2, no restock | missed after 15 frames | 288 / 84 | 204 / 80 | 1 / 1 / 5 |
+| cp25:2, restock | missed after 15 frames | 500 / 96 | 500 / 80 | 1 / 1 / 5 |
+| cp26:3, no restock | missed after 162 frames | 300 / 48 | 252 / 160 | 1 / 3 / 7 |
+| cp26:3, restock | missed after 162 frames | 500 / 48 | 500 / 200 | 1 / 3 / 8 |
+| cp27:4, no restock | - | 300 / 116 | 184 / 80 | 3 / 6 |
+| cp27:4, restock | - | 500 / 116 | 500 / 120 | 3 / 7 |
+| cp28:5, no restock | - | - | 300 / 160 | 4 |
+| cp28:5, restock | - | - | 500 / 120 | 3 |
+
+The lowest margin is cp26:3 (252 at script 28's start, 160 lost, 92 left); cp27:4 keeps 104. These runs
+are deterministic (pinned lrand48) but owe part of their margin to missed shots. OG-423 review worst case
+(a review-only build in which every NPC shot at the player hits, same chains, no restock): cp25:2 ends
+script 28 with 4 vitals, cp27:4 with 24, cp28:5 with 140, and cp26:3 dies in script 28 (132 vitals at its
+start: the script 26 guard's shot and both script 27 shots hit). So without the restock the chains do not
+survive the worst case; with OG-413's restock (500 at each anchor) they should, by the same arithmetic
+(not run). Script 36 keeps 300 vitals
+through the first fight and 243 through the second. Those script 36 numbers say little: the step ends
+both fights by writing the opponents' health to 0 (`first.health = 0` and the rest in vulkan.cpp), as it
+has since OG-415. That write is a harness shortcut of the test step, not game logic: no game code path
+sets a fight opponent's health this way, and the script 36 fights themselves are not played to the end
+by input.

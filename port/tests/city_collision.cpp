@@ -236,7 +236,7 @@ void verifyTaggedKillTargets()
     std::set<std::string, std::less<>> dead;
     size_t clears = 0;
     RetailMissionHooks mission;
-    mission.clearActorAttacks = [&] { ++clears; };
+    mission.factionsAttack = [&] { ++clears; };
     mission.tagKillTarget = [&](std::string_view target) { tagged.emplace_back(target); };
     mission.actorKilled = [&](std::string_view target) { return dead.count(target) != 0; };
     mission.clearKilledTarget = [&](std::string_view target) { cleared.emplace_back(target); };
@@ -3745,6 +3745,8 @@ void verifyMeleeAi()
     }
     {
         // The player's punch: Character::punched on the NPC (rightpunch 94 -> flinch 84), damage only with +4 bit 2.
+        // OG-423: PlayerTest::attack 0x305a1d -> Character::punch 0x2f710d calls Character::punched in the same
+        // call, so the flinch and the damage land in the frame of the press; the clip's later frames add nothing.
         auto opening = meleeTestOpening(0);
         for (const uint32_t flags4 : {0x244u, 0x240u}) {
             opening.actors.front().npcRecord = meleeTestRecord(flags4);
@@ -3756,11 +3758,13 @@ void verifyMeleeAi()
             fighter.payphoneMelee.flags4 = flags4;
             fighter.payphoneOpponentHealth = 20;
             fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
-            require(fighter.payphoneOpponentHealth == 20, "Player punch landed before its impact time.");
-            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
-            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
             require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20) && fighter.payphoneMelee.clock.animation == 84,
-                    "The player's punch did not apply Character::punched (NPC::applyDamage only with +4 bit 2).");
+                    "The player's punch did not apply Character::punched in the frame of the press (NPC::applyDamage "
+                    "only with +4 bit 2).");
+            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
+            fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
+            require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20),
+                    "The player's punch landed a second contact during its clip.");
             fighter.playerCombat.clock.animation = 86; // knocked down: no new punch
             fighter.playerCombat.clock.loop = false;
             fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
@@ -3784,7 +3788,17 @@ void verifyMeleeAi()
         loco.side = CityFightOpponent::Side::hostile;
         juan.side = CityFightOpponent::Side::friendly;
         loco.scriptedMelee = juan.scriptedMelee = true;
+        loco.faction = 2; // AttackAsBad / AttackAsGood's +424 stores
+        juan.faction = 1;
         loco.health = juan.health = 1000;
+        RetailFactions factions;
+        factions.init();
+        playback.factions = &factions;
+        // OG-423: opcode 46 issues NPC::attackTarget(NULL) (getAttackableTarget picks the other faction).
+        playback.factionsAttack(opening, terrain);
+        require(loco.melee.target == std::optional<std::string>("Juan_00") &&
+                    juan.melee.target == std::optional<std::string>("Loco_00"),
+                "Opcode 46 did not aim each faction at the other.");
         int frames = 0;
         for (; frames < 2000 && juan.melee.clock.animation != 86; ++frames) playback.updateLocoFight(opening, terrain, 16);
         require(juan.melee.clock.animation == 86, "The scripted NPC fight did not reach an uppercut knockdown.");
@@ -4027,6 +4041,180 @@ void verifyArmedNpc()
     }
     std::cout << "Armed NPC equips its gun out of Fists range, fists up close, fires per attack delay, hits through "
                  "CastRay, damages armour first.\n";
+}
+
+// OG-423: opcode 46 0x33ac02 (NPC::attackTarget(NULL) on every faction 1 / 2 NPC, the target from the ported
+// getAttackableTarget), the GuardController 0x3420cc that Enable's AIManager::addAI gives a +428 5 NPC (state 3,
+// NPC::_detect's EvNPC 18 / 19, NPC::notifyAttacked's EvNPC 9), and no once-hit trigger.
+void verifyFightAi()
+{
+    const auto terrain = armedTestTerrain();
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    const auto prepare = [&](CityPlayback& playback, std::array<float, 3> player) {
+        playback.random48 = &random;
+        playback.factions = &factions;
+        playback.cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+        playback.player = CityPlayerPose{player, 0};
+    };
+    // A record: +428 category, LevelObject +4, +424 faction, +392 weapon.
+    const auto record = [](int32_t category, uint32_t flags4, int32_t faction, int32_t weapon) {
+        auto value = meleeTestRecord(flags4, weapon);
+        value.fields[0] = category;
+        value.fields[4] = faction;
+        return value;
+    };
+    const auto addActor = [](CityOpening& opening, const std::string& name, const CityNpcRecord& value) {
+        auto& actor = opening.actors.emplace_back(opening.actors.front());
+        actor.name = name;
+        actor.npcRecord = value;
+        actor.npcFaction = value.fields[4];
+    };
+    const auto spawn = [&](CityPlayback& playback, const CityOpening& opening, const std::string& name,
+                           std::array<float, 3> position, float yaw) -> CityFightOpponent& {
+        playback.spawnFightOpponent(opening, terrain, {0, name, position, {0, 0, yaw}, true}, false);
+        return playback.locoOpponents.at(name);
+    };
+    const auto attackIssued = [](const CityFightOpponent& opponent) {
+        return opponent.attacking && opponent.melee.attackIssued && (opponent.melee.flags356 & 0x40u);
+    };
+    const auto idle = [](const CityFightOpponent& opponent) {
+        return !opponent.attacking && !opponent.melee.attackIssued && !(opponent.melee.flags356 & 0x40u) &&
+               !opponent.melee.target;
+    };
+    for (const uint32_t juanFlags4 : {0x244u, 0x240u}) {
+        // Opcode 46's targets: the faction 2 and 1 NPCs only (not 5 or 0), a disabled one skipped. Each takes the
+        // getAttackableTarget choice: the faction 2 Loco the nearer attackable faction 1 NPC (Juan with +4 bit 2),
+        // else the Player; the faction 1 Juan the nearest attackable faction 2 NPC (never the Player).
+        auto opening = armedTestOpening(180);
+        opening.actors.front().npcRecord = record(6, 0x244, 2, 0);
+        addActor(opening, "Juan_00", record(6, juanFlags4, 1, 0));
+        addActor(opening, "YakuzaA_00", record(6, 0x244, 5, 0));
+        addActor(opening, "GirlA_00", record(6, 0x244, 0, 0));
+        addActor(opening, "Loco_01", record(6, 0x244, 2, 0));
+        CityPlayback playback;
+        prepare(playback, {0, 1500, 0});
+        auto& loco = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        auto& juan = spawn(playback, opening, "Juan_00", {0, -300, 0}, 180);
+        auto& yakuza = spawn(playback, opening, "YakuzaA_00", {300, 0, 0}, 0);
+        auto& girl = spawn(playback, opening, "GirlA_00", {-300, 0, 0}, 0);
+        auto& released = spawn(playback, opening, "Loco_01", {0, 300, 0}, 0);
+        released.disabled = true;
+        require(!playback.fightAiState("Loco_00") && !playback.fightAi,
+                "A +428 6 fight NPC got an AIManager controller (Enable adds none for 6).");
+        require(idle(loco) && idle(juan), "A fight NPC attacked before opcode 46.");
+        playback.factionsAttack(opening, terrain);
+        require(attackIssued(loco) && attackIssued(juan),
+                "Opcode 46 did not issue NPC::attackTarget(NULL) on the faction 2 and 1 NPCs.");
+        require(idle(yakuza) && idle(girl) && idle(released),
+                "Opcode 46 reached an NPC of faction 5 or 0, or a disabled NPC.");
+        const auto locoTarget = juanFlags4 & 4u ? std::optional<std::string>("Juan_00") : std::optional<std::string>("Player");
+        require(loco.melee.target == locoTarget,
+                "Opcode 46's faction 2 NPC did not take getAttackableTarget's choice (the attackable Juan, else the "
+                "Player).");
+        require(juan.melee.target == std::optional<std::string>("Loco_00"),
+                "Opcode 46's faction 1 NPC did not take the nearest attackable faction 2 NPC.");
+    }
+    {
+        // Attack before any hit: after opcode 46 the faction 2 Loco closes and punches the player, unhit. Without
+        // it a player's punch (NPC::notifyAttacked: SetTarget(Player), EvNPC 9 with no consumer for a +428 6 NPC)
+        // does not start an attack.
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(6, 0x244, 2, 0);
+        CityPlayback playback;
+        prepare(playback, {0, -400, 0});
+        auto& loco = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        for (int frame = 0; frame < 120; ++frame) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth == 300 && idle(loco), "A fight NPC attacked with no attack trigger.");
+        playback.player->position = {0, -80, 0};
+        playback.punchLocoOpponent(opening, terrain, 0, true, true);
+        require(loco.health == 88 && loco.melee.target == std::optional<std::string>("Player"),
+                "The player's punch did not damage the NPC and give it the Player as target (notifyAttacked).");
+        require(!loco.attacking && !(loco.melee.flags356 & 0x40u), "A hit started an attack (the once-hit trigger).");
+        for (int frame = 0; frame < 300; ++frame) {
+            playback.punchLocoOpponent(opening, terrain, 16, false, false);
+            playback.updateLocoFight(opening, terrain, 16);
+        }
+        require(playback.playerHealth == 300 && !(loco.melee.flags356 & 0x40u), "The hit NPC attacked the player.");
+        playback.player->position = {0, -400, 0};
+        playback.factionsAttack(opening, terrain);
+        int frames = 0;
+        for (; frames < 400 && playback.playerHealth == 300; ++frames) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth < 300, "After opcode 46 the NPC did not close and punch the player.");
+    }
+    {
+        // The GuardController of a +428 5 NPC: state 3 at its Enable (clearOnAlert, goToIdle, SetTarget(Player),
+        // +356 |= 0x80), no attack while the player is outside the search radius (2000 cm); NPC::_detect raises
+        // EvNPC 18 once the player is in sight in front (state 8: NPC::attackTarget(target)), EvNPC 19 once it is
+        // lost (state 10: 0x40 cleared, runToLocation), 18 again in state 10 (state 8).
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, 0);
+        CityPlayback playback;
+        prepare(playback, {1900, 1900, 0});
+        auto& guard = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(3) && (guard.melee.flags356 & 0x80u) &&
+                    guard.melee.target == std::optional<std::string>("Player") && !(guard.melee.flags356 & 0x40u) &&
+                    !guard.attacking && guard.melee.clock.animation != -1,
+                "Enable did not give the +428 5 NPC a GuardController in state 3 (0x80, the Player, idle).");
+        for (int frame = 0; frame < 30; ++frame) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(3) && !(guard.melee.flags356 & 0x40u) &&
+                    playback.playerHealth == 300,
+                "The guard attacked a player outside its search radius.");
+        playback.player->position = {0, -1000, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8) && attackIssued(guard) &&
+                    (guard.melee.flags356 & 0x200u),
+                "NPC::_detect did not raise EvNPC 18 for the player in sight (GuardController state 8).");
+        playback.player->position = {1900, 1900, 0};
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(10) && !(guard.melee.flags356 & 0x240u),
+                "NPC::_detect did not raise EvNPC 19 for the lost player (GuardController state 10).");
+        playback.player->position = {guard.pose.position[0], guard.pose.position[1] + 300, guard.pose.position[2]};
+        playback.updateLocoFight(opening, terrain, 16);
+        require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(8) && (guard.melee.flags356 & 0x40u),
+                "EvNPC 18 in state 10 did not return the guard to state 8.");
+    }
+    {
+        // EvNPC 9 (NPC::notifyAttacked) in state 3: a faction 1 NPC's punch makes the guard attack it (state 8,
+        // NPC::attackTarget of the new target) while the player stays out of sight.
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, 0);
+        addActor(opening, "Juan_00", record(6, 0x240, 1, 0));
+        CityPlayback playback;
+        prepare(playback, {1900, 1900, 0});
+        auto& guard = spawn(playback, opening, "Loco_00", {0, 0, 0}, 180);
+        auto& juan = spawn(playback, opening, "Juan_00", {0, -100, 0}, 0);
+        juan.rangedTarget = "Loco_00"; // ActorAttack(Juan_00, Loco_00): Juan attacks the guard
+        int frames = 0;
+        for (; frames < 400 && guard.health == 100; ++frames) {
+            require(playback.fightAiState("Loco_00") == std::optional<uint32_t>(3) && !(guard.melee.flags356 & 0x40u),
+                    "The unhit guard left state 3 with the player out of sight.");
+            playback.updateLocoFight(opening, terrain, 16);
+        }
+        // The guard updates before Juan (actor order): the hit frame's state 8 is EvNPC 9's, not NPC::_detect's.
+        require(guard.health < 100 && playback.fightAiState("Loco_00") == std::optional<uint32_t>(8) &&
+                    guard.melee.target == std::optional<std::string>("Juan_00") && (guard.melee.flags356 & 0x40u),
+                "EvNPC 9 did not take the hit guard to state 8 against its attacker.");
+    }
+    {
+        // The armed guard shoots during the approach: state 8 from NPC::_detect at 1000 cm draws the record
+        // Beretta (NPC::attackTarget(obj)'s equipWeapon) and fires before the player has hit it.
+        auto opening = armedTestOpening(0);
+        opening.actors.front().npcRecord = record(5, 0x244, 2, 1);
+        CityPlayback playback;
+        prepare(playback, {0, -1000, 0});
+        playback.playerHealth = 10000;
+        auto& guard = spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
+        int frames = 0;
+        for (; frames < 600 && playback.npcShots == 0; ++frames) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.npcShots > 0 && guard.health == 100 && guard.melee.weapon.type == 1 &&
+                    playback.fightAiState("Loco_00") == std::optional<uint32_t>(8),
+                "The armed guard did not shoot the approaching player before any hit.");
+    }
+    std::cout << "Opcode 46 aims the faction 1 / 2 NPCs (getAttackableTarget) at once; a GuardController detects, "
+                 "loses and re-detects the player, answers a hit; no hit starts an attack.\n";
 }
 
 void verifyDoorSounds(const CityActor& retailCar)
@@ -5460,6 +5648,7 @@ int wmain(int argc, wchar_t** argv)
         verifyWaitStolen();
         verifyMeleeAi();
         verifyArmedNpc();
+        verifyFightAi();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();

@@ -266,19 +266,22 @@ Loco_00..07 and LocoGuard_00..03 carry +4 0x244, delay 500..1500, health 100 and
 Deviations (documented, not original):
 
 * Weapons: superseded by OG-422 below (the opponents now equip their record weapon and shoot).
-* Opcode 46 (0x33ac02) and ActorAttack 0x33b186 call NPC::attackTarget for every faction 1 / 2
-  NPC; the port keeps `clearActorAttacks` (stop) and the once-hit `attacking` trigger. In
-  script 27 Juan_00 is enabled during the fight and would join in the original.
-* getAttackableTarget is the port's nearest-hostile choice (Side) with the health > 25 test.
-  npcGoToVehicle holds. EvNPC events have no consumer. The blood splash records its position but
+* (Superseded by OG-423 below.) Opcode 46 (0x33ac02) and ActorAttack 0x33b186 call
+  NPC::attackTarget for every faction 1 / 2 NPC; the port kept `clearActorAttacks` (stop) and the
+  once-hit `attacking` trigger. In script 27 Juan_00 is enabled during the fight and would join in
+  the original (still open, OG-423).
+* (Superseded by OG-423: the ported getAttackableTarget; EvNPC reaches the guards' AIManager.)
+  getAttackableTarget was the port's nearest-hostile choice (Side) with the health > 25 test, and
+  EvNPC events had no consumer. npcGoToVehicle holds. The blood splash records its position but
   is not drawn (Character +156 is taken as 0). The lock billboard is not drawn.
 * NPC::applyDamage 0x2fed91 subtracts the damage from +220 without a floor (a 100-health Loco ends at -8
   after nine Fists hits). The port clamps the opponent's health at 0, as the old punch code did, because
   the CityPlayback defeat and payphone checks test `health == 0` (OG-415 review).
 * Root motion uses the run / walk clips' Bip01 root speed along the NPC's front; punch root motion
   is ignored.
-* The player's own punch (PlayerTest::attack) keeps the half-clip contact. The player's clock
-  tracks only the punched reactions, and input is held only during 86 and 164.
+* The player's own punch (PlayerTest::attack) kept the half-clip contact until OG-423, which lands
+  it in the frame of the press. The player's clock tracks only the punched reactions, and input is
+  held only during 86 and 164.
 * The real time is the playback's accumulated frame time; the SFX timer starts at 0, so there is
   no combat sound in the first 5 s.
 * Unreached `RetailNpcCombat` / `RetailAiNpcCore` virtuals throw "unported in the CityPlayback
@@ -356,8 +359,7 @@ Who is armed (scripts, NPC records, `build/reviews/OG-422/logs/script_*.txt`):
 keeps it, and the NPC objects outlive their scripts, so a chain keeps the NPCWeapon values
 (`CityPlayback::npcWeaponTypes`). flags356 0x40000 (forced Fists) is set only by CopController
 state 8 at wanted level 1 or less; GuardController's ctor clears it and its state 3 sets 0x80 (no
-gun switch on distance), but the CityPlayback guards are not AIManager guards (OG-423) and have
-neither bit.
+gun switch on distance). Since OG-423 the CityPlayback guards are AIManager guards (below).
 
 Port (city_view.cpp, vulkan.cpp, city_assets.cpp):
 
@@ -437,3 +439,102 @@ the hit warning, misses, and a fight NPC in the line of fire taking the shot (84
 `verifyMeleeAi` cases now give the NPC weapon 0. The mutations in `build/reviews/OG-422/scripts/
 mutate.py` (no record gun, a 5 cm body circle, armour bypassed, no OnAnimate, the armed delay at
 500, no Fists switch, no shooted reaction, no fight bodies in the ray) all fail it.
+
+## Opcode 46, the guards' GuardController and the player's punch (OG-423)
+
+Before OG-423 a CityPlayback fight opponent attacked only once the player had hit it (the once-hit
+`attacking` trigger), and the port ran opcode 46 as a clear (`clearActorAttacks`). Both were wrong.
+
+Original logic (ARM, llvm-objdump `--mcpu=arm1136jf-s`):
+
+* Opcode 46, Script::executeCommand branch 0x33ac02: GameObjectManager::GetFirst(0) 0x314ff5, then for
+  each object (next at +0xc) with LevelObject::s_type[+0x24] == 5 (an NPC) and NPC +0x1a8 (424, the
+  faction) equal to 2 or 1: vt+0x98 setNextAnimation(-1, 1, 0, 0, 0), then NPC::attackTarget(NULL)
+  (bl 0x2fe338 at 0x33ac68). There is no isEnabled or isDead test, but a disabled NPC is not in list 0:
+  LevelObject::disable 0x316e81 clears the enabled bit, removes the object (GameObjectManager vt+0x8) and
+  re-adds it to list 2 (`Add(object, 2)` at 0x316eda; LevelObject::enable 0x316f55 adds it back to list
+  0 at 0x316faa). So the walk never reaches a
+  disabled NPC, and the port's skip of a disabled opponent is the original's reach (OG-423 review). The
+  VM port already called
+  `npcAttackTarget(object, 0)` (retail_script_vm.cpp); only the CityRender hook cleared.
+* NPC::attackTarget(obj) 0x2fe339: equipWeapon(false, false); SetTarget(obj) when obj is given, else
+  acquireTarget (the target is getAttackableTarget's only when the NPC has none) then SetTarget; and when
+  +356 lacks 0x40: +356 = (+356 & ~0x800000) | 0x40, +452 = 0. NPC::enable stores +356 = 0, so what
+  opcode 46 leaves on a disabled NPC is gone when it is enabled.
+* GameObjectManager::getAttackableTarget 0x3160d9 (ported as `retailGetAttackableTarget`,
+  world_host_npc_combat_binding.cpp): the nearest list-0 NPC at an attackable distance
+  (getDistanceFromAttackableTarget 0x315f39: +4 bit 2, alive, the faction rules: a faction 2 NPC takes
+  faction 1, a faction 1 NPC takes faction 2 with health > 25), then, for a faction 2 NPC, the Player when
+  it is nearer or nothing was found. Juan_00 and LC_00 carry +4 0x240 (no bit 2), so no Loco ever targets
+  them; a faction 1 NPC never takes the Player.
+* NPC::applyDamage 0x2fed91: with +4 bit 2, +0xdc -= amount, then NPC::notifyAttacked 0x2fed45:
+  SetTarget(source) (vt+0xdc) when there is a source, then EventManager::raise(EvNPC 16, state 9, npc)
+  synchronously. Nothing in NPC::Update starts an attack on EvNPC 9; only an AIManager controller does.
+* The GuardController (AI.md OG-423) is the only controller a fight NPC gets (+428 5, LocoGuard_00..03):
+  state 3 at Enable (SetTarget(Player), +356 0x80), state 8 on EvNPC 9 or 18 (NPC::attackTarget(target)),
+  state 10 on 19. So a hit starts an attack only for a guard; the Locos (+428 6) never answer one.
+* PlayerTest::attack 0x305a1d: getCurrentWeapon, getWeaponType (twice), acquireTarget (0x305a52); a gun
+  goes through isGun / ready / isFacingTarget / shoot. With Fists: a downed target (category 5 / 8) within
+  isTargetInRange(2 * range, cone) gets a kick (0x305b4e); otherwise, on the first press, goToIdle
+  (0x305b60), then Character::punch (0x305b0c). Character::punch calls the target's Character::punched in
+  the same call (no contact frame), so the victim's flinch (84 / 85 from Character::punched) and the
+  damage land in the frame of the press. NPC::notifyTargeted only raises the Targeted / Untargeted events.
+
+Opcode 46 in the scripts (26 commands, `build/reviews/OG-423/logs/op46_uses.txt`, from
+`scripts/op46_uses.py`; NPCs enabled by the script itself, faction from the record or AttackAsGood /
+AttackAsBad):
+
+| Script, command | NPCs it reaches (faction) | Ported fight |
+| --- | --- | --- |
+| 5:260, 5:289 | MafiaA_00, MafiaB_01, YakuzaA_00 (2); Juan_00, LC_00 (1); 289 adds YakuzaB_01, YakuzaA_01, MafiaC_00, MafiaB_00 | no |
+| 19:51, 19:79, 19:97 | Loco_00, Loco_01; then Loco_00..04; then Loco_00..04 and LocoGuard_00..03 (2) | script 19 fights |
+| 20:93, 20:144 | Juan_00, ElToro_00, LC_00 (1); Loco_00..03 (2) | script 20 fights |
+| 27:75 | Loco_00..02 (2); LC_00, Juan_00 (1) | script 27 fight (only the Locos are fight bodies) |
+| 28:47 | LocoGuard_00..02 (2, +428 5) | script 28 guards |
+| 30:81, 30:115 | Loco_00, Loco_01; then Loco_00..02 (2) | script 30 fights |
+| 36:142, 36:215 | Latisha_00, Juan_00 (1); Loco_01, Loco_02 (2); 215 adds YakuzaA_00 (2) | script 36 fights |
+| 39:144, 163, 183, 206, 231 | Juan_00 (1) with Loco sets (2) | no |
+| 42:257, 286, 320 | Dilla_00, Latisha_00, Juan_00 (1) with Loco sets (2) | no |
+| 50:76, 119, 157 | JuanPrison_00 (1), PrisonerB_02 (2); the PrisonerBMember (+428 2) of faction 0 do not join | no |
+| 51:279, 331 | the prisoners (1); Warden_00..02 (2); WardenGuard_00 and Warden_03 / 04 (faction 0) do not join | no |
+
+Scripts 17, 25, 26 and 31 have no opcode 46 (17, 25 and 31 use ActorAttack; 26's guard has its
+GuardController).
+
+Port (city_view.cpp, vulkan.cpp, retail_mission.*):
+
+* The fused hook is `RetailMissionHooks::factionsAttack` (was `clearActorAttacks`). vulkan.cpp binds it to
+  `CityPlayback::factionsAttack`: for every fight opponent that is not disabled, whose faction
+  (`CityFightOpponent::faction`, AttackAsGood / AttackAsBad's store, or the record's) is 2 or 1: the clock's
+  next animation -1, then `retailNpcAttackTarget(npc, NULL)` through the existing `MeleeNpc`; `attacking`
+  and `attackIssued` mark it. The opponents go in name order (GameObjectManager's list order is not
+  modelled; it decides only between equal integer distances and the order of the isHostileTo reads).
+* `MeleeNpc::attackableTarget` is `retailGetAttackableTarget` over the CityPlayback Characters as list 0
+  (the opponents, the payphone attacker, the Player) and `CityPlayback::factions` (the renderer's
+  Factions::s_factions); the Side choice is gone. `MeleeNpc::factions` (Character::shoot) uses the same
+  table.
+* `meleeNotifyAttacked` (Character::punched / shooted's applyDamage) stores the source and raises EvNPC 9;
+  `MeleeNpc::raiseNpcEvent` raises EvNPC to `CityFightAi`, the fight NPCs' AIManager (AI.md OG-423). The
+  once-hit trigger is removed (`punchLocoOpponent`). An ActorAttack the ranged model does not take
+  (`rangedTarget` without `scriptedRangedWeapon`) now issues NPC::attackTarget(target) at the next update
+  instead of waiting for a hit.
+* `updateMeleeNpc` runs NPC::_detect (`meleeDetect`, `retailNpcDetect`) while +356 has 0x80, with
+  LevelObject::canSeeLevelObject (`retailLevelObjectCanSeeLevelObject`) in the same per-ray body world as
+  CastRay (`meleeRayWorld`).
+* `punchActor` lands the player's punch contact (Character::punched on the locked target in range and
+  short of a wall) in the frame of the press, not at half the clip; the clip still blocks a new punch.
+* The scripted unarmed teams (`scriptedMelee`) no longer issue their own attack; opcode 46 does. Script 36's
+  post-fight reset also clears `attacking` and `rangedTarget`, so the ActorAttack path does not re-issue.
+
+Harness changes (vulkan.cpp), each still real input:
+
+* Script 26: the armed shot now comes during the approach. The player stands 1000 cm in front of the guard
+  (a teleport, as before; in front so NPC::_detect's facing test passes) with no input; the guard's
+  GuardController goes to state 8 and fires its Beretta before any hit. Then the player is placed beside
+  the guard and locks (Q) and punches (F) as before. The OG-422 order (shot after a punch) cannot work:
+  once the guard has switched to Fists within 150 cm its +356 0x80 blocks the gun switch on distance.
+* Script 26 start, script 28 arrival: the guards are checked under their GuardController (state 3 with
+  0x80, or 8 if they already saw the player), not "not attacking".
+* Script 27: after 75 (opcode 46) every Loco is checked attacking (0x40, attackIssued), not idle.
+* Script 36: the isolated check now expects opcode 46's aim: the Locos on the player (Juan_00's +4 0x240
+  is not attackable), Juan on a Loco. The step prints the player's vitals at each fight's start and end.

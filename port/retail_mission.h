@@ -242,7 +242,9 @@ struct RetailMissionHooks {
     std::function<void(int32_t)> blinkHud;
     std::function<void()> recordChapterEnd;
     std::function<void(std::string_view, bool)> setFightSide;
-    std::function<void()> clearActorAttacks;
+    // OG-423: opcode 46 0x33ac02 (fused): GameObjectManager::GetFirst(0) and, for every NPC (s_type 5) of
+    // faction (+424) 2 or 1, setNextAnimation(-1, 1, 0, 0, 0) (vt+0x98) and NPC::attackTarget(NULL) 0x2fe339.
+    std::function<void()> factionsAttack;
     std::function<void(std::string_view)> tagKillTarget;
     std::function<int32_t()> wantedLevel;
     std::function<RetailScriptObjectMotion(std::string_view)> objectMotion;

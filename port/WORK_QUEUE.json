@@ -10234,9 +10234,9 @@
     },
     {
       "id": "OG-423",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Opcode 46 / ActorAttack sets every faction 1/2 NPC attacking in the original; replace the port's once-hit trigger (Juan_00 would join the script 27 fight). Also consider porting PlayerTest::attack so the player's flinch interrupts its punch.",
-      "notes": "From the OG-415 review."
+      "notes": "From the OG-415 review. Done: opcode 46 (0x33ac02) walks list 0 and sends faction 1/2 NPCs into NPC::attackTarget(NULL); getAttackableTarget 0x3160d9 targeting; notifyAttacked EvNPC 9; LocoGuards run GuardController (switchState 0x3420cc) via CityFightAi; NPC::_detect 0x2ff181; PlayerTest::attack punch lands in the press frame. Restock stays removed (tightest normal margin cp26:3, 92 left); all-hits worst case kills the player in cp26:3 script 28 (OG-437). Reviewed, BATCH110 with the full matrix."
     },
     {
       "id": "OG-424",
@@ -10321,6 +10321,24 @@
       "status": "TODO",
       "description": "Drivable-route wall coverage probe for the default-path car (Plane/Jump bodies only, faithful to CreateStaticBodies) and remove the now-unused CityActor::collisionDamageScale decode.",
       "notes": "From the OG-425 review."
+    },
+    {
+      "id": "OG-437",
+      "status": "TODO",
+      "description": "Fight chain robustness: with every guard shot hitting, cp26:3 dies in script 28 (cp25:2 4 left, cp27:4 24 left). Restore the OG-413 real-input shop restock in the script 27/28 chain steps, or split the chains, so a change in lrand48 consumption cannot turn the matrix red. Document the numbers.",
+      "notes": "From the OG-423 review."
+    },
+    {
+      "id": "OG-438",
+      "status": "TODO",
+      "description": "Script 27 allies: Juan_00 and LC_00 are reached by opcode 46 but are not fight bodies (LC_00 never prepared); in the original they help kill the Locos. Make them fight participants through MeleeNpc.",
+      "notes": "From the OG-423 review."
+    },
+    {
+      "id": "OG-439",
+      "status": "TODO",
+      "description": "GuardController give-up: EvNPC 26, 1 and 5 are never raised, so guard states 2 and 1 are unreachable and a guard never gives up when the player runs more than 2000 cm away. Port the raisers; reset fightAi when the opponent list is cleared.",
+      "notes": "From the OG-423 review."
     }
   ],
   "orchestrator_resources": [

@@ -8,6 +8,8 @@
 #include "retail_npc.h"
 #include "retail_batch_grid.h"
 #include "retail_billboard.h"
+#include "retail_events.h"
+#include "retail_factions.h"
 #include "retail_fog.h"
 #include "retail_height.h"
 #include "retail_material.h"
@@ -23,6 +25,7 @@
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
 #include "retail_world_load.h"
+#include "world_host_npc_combat_binding.h"
 
 #include <algorithm>
 #include <cmath>
@@ -3562,6 +3565,7 @@ public:
     void objectShooted(MeleeObject object, std::int32_t amount, MeleeObject source) override;
     bool castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
                  RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object) override;
+    bool canSee(MeleeObject self, MeleeObject other, RetailCombatPoint& point);
     MeleeObject playerObject() override { return playback.player ? meleeToken(playback.playerCombat) : nullptr; }
     // OG-422: PlayerTest::getVehicle 0x301231: the occupied CityPlayback car (no LevelObject of its own here: an
     // identity Character::shoot compares the hit with).
@@ -3574,7 +3578,12 @@ public:
     std::int32_t playerUnknown372() override { return playback.vehicle && playback.vehicle->doorAction ? 1 : 0; }
     std::uint32_t playerFlags240() override { meleeUnported("PlayerTest +240 (seat completion)"); }
     void playerClearHitByCar() override { meleeUnported("PlayerTest hit-by-car clear"); }
-    const RetailFactions& factions() override { meleeUnported("Factions::s_factions (shoot)"); }
+    // OG-423: Factions::s_factions, the renderer's table (CityPlayback::factions).
+    const RetailFactions& factions() override
+    {
+        if (!playback.factions) meleeUnported("Factions::s_factions without the renderer's table");
+        return *playback.factions;
+    }
     // OG-422: CameraManager::getPosition 0x331ff1 / getLookAt 0x332001 (the renderer's last camera update).
     RetailCombatPoint cameraPosition() override
     {
@@ -3591,8 +3600,8 @@ public:
     void controlUnlock() override { meleeUnported("ControlManager::unlock"); }
     void addNpcAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(NPC*) 0x340455"); }
     void addVehicleAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(Vehicle*) 0x340305"); }
-    // EvNPC raises have no AIManager consumer in CityPlayback (COMBAT.md OG-415).
-    void raiseNpcEvent(std::int32_t, MeleeObject) override {}
+    // OG-423: EventManager::raise(EvNPC(state, npc)) to the fight NPCs' AIManager controllers (CityFightAi).
+    void raiseNpcEvent(std::int32_t state, MeleeObject npc) override;
     void raiseNpcDespawn(MeleeObject) override { meleeUnported("EvNPCDespawn"); }
     // Character::showBloodSplash 0x2f30d5's scene calls: the splash position is recorded, not drawn (open item).
     void* grabBloodSplash(std::int32_t) override { return &playback.bloodSplash; }
@@ -3633,7 +3642,7 @@ public:
     void setAttackState452(bool value) override { self.melee->attackState452 = value; }
     void equipWeapon(bool force, bool swap) override { retailNpcEquipWeapon(context(), force, swap); }
     void acquireTarget() override { retailNpcAcquireTarget(context()); }
-    void raiseNpcEvent(std::int32_t) override {}
+    void raiseNpcEvent(std::int32_t state) override { raiseNpcEvent(state, combatSelf()); }
 
     CityPlayback& playback;
     const CityOpening& opening;
@@ -3645,6 +3654,16 @@ public:
     RetailCharacterGlobals characterGlobals;
     RetailCharacterCombatGlobals combatGlobals;
 };
+
+// NPC::notifyAttacked 0x2fed45 (from NPC::applyDamage 0x2fed91): SetTarget(source) (vt+0xdc) when there is one, then
+// EventManager::raise(EvNPC 9) (OG-423: to the AIManager controllers; a GuardController in state 3, 10, 2 or 1 goes
+// to state 8, NPC::attackTarget(target); an NPC without a controller only keeps the new target).
+void meleeNotifyAttacked(MeleeNpc& world, MeleeBody& v, MeleeObject source)
+{
+    MeleeNpc victim(world.playback, world.opening, world.terrain, v);
+    if (source) victim.npcSetTarget(source);
+    victim.raiseNpcEvent(9, victim.combatSelf());
+}
 
 // Character::punched 0x2f6c45 on a victim body (the player or a fight opponent).
 void meleePunched(MeleeNpc& world, MeleeBody victim, int32_t animation, int32_t damage, MeleeObject attacker)
@@ -3671,10 +3690,7 @@ void meleePunched(MeleeNpc& world, MeleeBody victim, int32_t animation, int32_t 
             const auto flags4 = v.melee->flags4 | (v.opponent && v.opponent->taggedForKill ? 4u : 0u);
             if (!(flags4 & 4u)) return;
             *v.health -= std::clamp(amount, 0, std::max(*v.health, 0));
-            if (attacker) {
-                MeleeNpc victim(world.playback, world.opening, world.terrain, v);
-                victim.npcSetTarget(attacker);
-            }
+            meleeNotifyAttacked(world, v, attacker);
         }
         bool isPlayer() override { return v.player; }
         std::int32_t lrand48() override { return world.combatRand48(); }
@@ -3686,7 +3702,11 @@ void meleePunched(MeleeNpc& world, MeleeBody victim, int32_t animation, int32_t 
         void setAnimation(std::int32_t id) override { meleeSetAnimation(v, id, 1.f, false, false, false); }
         void playSound(std::int32_t id) override { world.playback.meleeSounds.push_back(id); }
         std::int32_t tableCategory() override { return v.player ? 8 : 5; }
-        void raiseNpcEvent8() override {}
+        void raiseNpcEvent8() override // EvNPC 8 of a category-5 victim (OG-423: to the AIManager controllers)
+        {
+            MeleeNpc victim(world.playback, world.opening, world.terrain, v);
+            victim.raiseNpcEvent(8, victim.combatSelf());
+        }
         std::int32_t npcCategory428() override { return v.actor->npcRecord ? v.actor->npcRecord->fields[0] : 0; }
         void raisePlayerEvent(std::int32_t) override {}
         // The lock billboard (HUD) is not drawn by CityRender's lock (open item).
@@ -3730,10 +3750,7 @@ void meleeShooted(MeleeNpc& world, MeleeBody victim, int32_t amount, MeleeObject
             const auto flags4 = v.melee->flags4 | (v.opponent && v.opponent->taggedForKill ? 4u : 0u);
             if (!(flags4 & 4u)) return;
             *v.health -= std::clamp(amount, 0, std::max(*v.health, 0));
-            if (source) {
-                MeleeNpc victim(world.playback, world.opening, world.terrain, v);
-                victim.npcSetTarget(source);
-            }
+            meleeNotifyAttacked(world, v, source);
         }
         bool isPlayer() override { return v.player; }
         bool isDown() override
@@ -3762,9 +3779,13 @@ void MeleeNpc::objectShooted(MeleeObject object, std::int32_t amount, MeleeObjec
 // The shooter's PhysicAttributes slot 0 is a one-slot controller selected (initializeSelected) on the shooter's
 // ground triangle for IntersectSegmentWithHeightMap; no edge bodies are refreshed for it. The player's car has no
 // body here (a shot at a seated player meets only the height map: open item).
-bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
-                       RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object)
+// OG-423: the same per-ray world for LevelObject::canSeeLevelObject 0x317381 (retailLevelObjectCanSeeLevelObject:
+// NPC::_detect 0x2ff181 of a GuardController's NPC): the bodies and the one-slot PhysicAttributes of `self`.
+bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(RetailRaycastHost&)>& ray)
 {
+    auto& playback = npc.playback;
+    const auto& opening = npc.opening;
+    const auto& terrain = npc.terrain;
     if (!terrain.heightmap) meleeUnported("LevelObject::CastRay 0x3179d5 without PhysicAttributes::s_heightmap");
     auto& context = *terrain.heightmap;
     auto& world = context.physicAttributesWorld();
@@ -3784,7 +3805,7 @@ bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, cons
         }
     } bodies{world, {}};
     const auto add = [&](MeleeObject token) {
-        const auto b = need(token);
+        const auto b = npc.need(token);
         auto entry = std::make_unique<Body>();
         entry->object = token;
         entry->owner = {b.player ? 8 : 5, b.pose->position[2], 0, 0};
@@ -3812,13 +3833,13 @@ bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, cons
         bodies.entries.push_back(std::move(entry));
     };
     if (playback.player && playback.playerHealth > 0 && !(playback.vehicle && playback.vehicle->occupied))
-        add(playerObject());
+        add(npc.playerObject());
     for (auto& [name, opponent] : playback.locoOpponents)
         if (!opponent.disabled && opponent.health > 0 && meleeActorNamed(opening, name)) add(meleeToken(opponent.melee));
     if (playback.payphonePursuer && playback.payphoneAttack && playback.payphoneOpponentHealth > 0)
         add(meleeToken(playback.payphoneMelee));
 
-    const auto shooterBody = need(shooter);
+    const auto shooterBody = npc.need(shooter);
     RetailHeightController attributes(context.heightTerrain(), world, 1, nullptr);
     if (shooterBody.pose->groundTriangle)
         attributes.initializeSelected(0, terrain.groundNavigation.at(*shooterBody.pose->groundTriangle),
@@ -3865,40 +3886,89 @@ bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, cons
             const auto& lock = npc.playback.locoLockTarget;
             return lock ? npc.tokenOf(lock) : nullptr;
         }
-    } host{*this, world, bodies, shooter, attributes};
-    RetailRayObject hit = nullptr;
-    const bool clear = retailLevelObjectCastRay(host, shooter, start, direction, point, normal, hit, false);
-    object = Host::token(hit);
-    return clear;
+    } host{npc, world, bodies, shooter, attributes};
+    return ray(host);
 }
 
-// GameObjectManager::getAttackableTarget 0x3160d9 (NPC::acquireTarget). Deviation (COMBAT.md OG-415): CityPlayback
-// keeps its own choice: the nearest live hostile by CityFightOpponent::Side (with the player for a hostile scripted
-// NPC), the player for the payphone attacker and an opponent that attacks once hit; with getDistanceFromAttackable
-// Target's NPC health test (25 or less is not attackable).
-MeleeObject MeleeNpc::attackableTarget(MeleeObject)
+bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
+                       RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object)
 {
-    const bool playerAlive = playback.player && playback.playerHealth > 0;
-    if (!self.opponent || !self.opponent->scriptedMelee) return playerAlive ? playerObject() : nullptr;
-    using Side = CityFightOpponent::Side;
-    const auto own = self.opponent->pose.position;
-    MeleeObject best = nullptr;
-    auto nearest = std::numeric_limits<float>::max();
-    if (self.opponent->side == Side::hostile && playerAlive) {
-        const auto offset = add(objectPosition(playerObject()), scale(own, -1));
-        nearest = dot(offset, offset);
-        best = playerObject();
-    }
-    for (auto& [name, candidate] : playback.locoOpponents) {
-        if (candidate.disabled || candidate.health <= 25 || candidate.side == Side::neutral ||
-            candidate.side == self.opponent->side) continue;
-        const auto offset = add(candidate.pose.position, scale(own, -1));
-        if (const auto distance = dot(offset, offset); distance < nearest) {
-            nearest = distance;
-            best = meleeToken(candidate.melee);
+    return meleeRayWorld(*this, shooter, [&](RetailRaycastHost& host) {
+        RetailRayObject hit = nullptr;
+        const bool clear = retailLevelObjectCastRay(host, shooter, start, direction, point, normal, hit, false);
+        object = reinterpret_cast<MeleeObject>(const_cast<void*>(hit));
+        return clear;
+    });
+}
+
+// OG-423: LevelObject::canSeeLevelObject 0x317381 of `self` toward `other` in the same per-ray world.
+bool MeleeNpc::canSee(MeleeObject self, MeleeObject other, RetailCombatPoint& point)
+{
+    return meleeRayWorld(*this, self, [&](RetailRaycastHost& host) {
+        return retailLevelObjectCanSeeLevelObject(host, self, other, point);
+    });
+}
+
+// GameObjectManager::getAttackableTarget 0x3160d9 (NPC::acquireTarget). OG-423: the ported
+// retailGetAttackableTarget (world_host_npc_combat_binding.cpp) over the CityPlayback Characters as list 0: the fight
+// opponents (name order), the payphone attacker, then the Player. The order decides only between equal integer
+// distances (GameObjectManager's list order is not modelled: COMBAT.md OG-423).
+MeleeObject MeleeNpc::attackableTarget(MeleeObject character)
+{
+    struct Targets final : RetailAttackableTargetWorld {
+        MeleeNpc& n;
+        std::vector<MeleeObject> objects;
+        explicit Targets(MeleeNpc& npc) : n(npc)
+        {
+            auto& playback = n.playback;
+            for (auto& [name, opponent] : playback.locoOpponents)
+                if (meleeActorNamed(n.opening, name)) objects.push_back(meleeToken(opponent.melee));
+            if (playback.payphonePursuer && playback.payphoneAttack) objects.push_back(meleeToken(playback.payphoneMelee));
+            if (playback.player) objects.push_back(n.playerObject());
         }
-    }
-    return best;
+        MeleeObject firstObject() override { return objects.empty() ? nullptr : objects.front(); }
+        MeleeObject nextObject(MeleeObject object) override
+        {
+            const auto at = std::find(objects.begin(), objects.end(), object);
+            return at == objects.end() || at + 1 == objects.end() ? nullptr : *(at + 1);
+        }
+        std::int32_t category(MeleeObject object) override { return n.objectCategory(object); }
+        std::uint32_t flags4(MeleeObject object) override
+        {
+            // LevelObject +4: the record's word with bit 0 (isEnabled 0x31683d) for an enabled NPC and bit 2 for a
+            // tagged one (NPC::tagForKill). The Player's word is not read on these paths (category 8).
+            const auto b = n.need(object);
+            if (b.player) return 1u;
+            const bool enabled = !b.opponent || !b.opponent->disabled;
+            return (n.objectFlags4(object) & ~1u) | (enabled ? 1u : 0u);
+        }
+        bool isDead(MeleeObject object) override { return n.objectIsDead(object); }
+        std::int32_t health(MeleeObject object) override { return n.objectHealth(object); }
+        RetailCombatPoint position(MeleeObject object) override { return n.objectPosition(object); }
+        std::optional<std::int32_t> faction(MeleeObject object) override
+        {
+            if (n.need(object).player) return std::nullopt;
+            return n.objectFaction(object);
+        }
+        std::uint32_t flags356(MeleeObject object) override { return n.need(object).melee->flags356; }
+        MeleeObject target260(MeleeObject object) override { return n.tokenOf(n.need(object).melee->target); }
+        std::int32_t weaponRange(MeleeObject object) override { return self(object).range(); }
+        std::int32_t weaponType(MeleeObject object) override { return self(object).weaponType(); }
+        MeleeObject player() override { return n.playerObject(); }
+        const RetailFactions& factions() override { return n.factions(); }
+        bool isVisibleOnScreen(MeleeObject) override
+        {
+            meleeUnported("LevelObject::isVisibleOnScreen 0x31696d (the Player's getAttackableTarget)");
+        }
+
+    private:
+        RetailCombatWeapon& self(MeleeObject object)
+        {
+            if (object != n.combatSelf()) meleeUnported("getWeapon of another Character in getAttackableTarget");
+            return n.weapon();
+        }
+    } targets{*this};
+    return retailGetAttackableTarget(targets, character);
 }
 
 class MeleeSfxNpc final : public RetailAiCombatNpc {
@@ -3934,8 +4004,48 @@ private:
     std::vector<MeleeSfxNpc> objects;
 };
 
-// One NPC::Update of a melee NPC (the subset above): the isDown get-up, the animation step and NPC::switchAnim, the
-// run root motion, then the attack branch.
+// NPC::_detect 0x2ff181 (retailNpcDetect) of a fight NPC: its target in sight within the search radius raises EvNPC
+// 18, a lost one EvNPC 19 (to the AIManager controllers).
+void meleeDetect(MeleeNpc& npc)
+{
+    struct Detect final : RetailAiDetectNpc, RetailAiDetectHost {
+        MeleeNpc& n;
+        explicit Detect(MeleeNpc& value) : n(value) {}
+        std::uint32_t& detectFlags356() override { return n.self.melee->flags356; }
+        RetailAiObject detectTarget() override { return n.combatTarget(); }
+        void storeDetectTarget(RetailAiObject object) override { n.npcStoreTarget(object); }
+        bool hasSceneNode() override { return true; } // every fight body has its scene
+        float searchRadiusSquared() override { return static_cast<float>(n.record().fields[9]); } // NPC +388
+        std::int32_t detectCategory428() override { return n.record().fields[0]; }
+        RetailAiPoint detectPosition() override { return n.combatPosition(); }
+        RetailAiPoint front() override { return n.combatFront(); }
+        bool detectCanSee(RetailAiObject object, RetailAiPoint& point) override
+        {
+            return n.canSee(n.combatSelf(), object, point);
+        }
+        void arrest() override { meleeUnported("NPC::_arrest 0x2fd6c1"); }
+        void raiseDetectEvent(std::int32_t state) override { n.raiseNpcEvent(state, n.combatSelf()); }
+        // ScriptManager::isInCinematic 0x33d04d: updateLocoFight runs only outside the cinematics (vulkan.cpp).
+        bool inCinematic() override { return false; }
+        bool objectHasSceneNode(RetailAiObject) override { return true; }
+        std::int32_t objectCategory(RetailAiObject object) override { return n.objectCategory(object); }
+        std::uint32_t objectMovementFlags(RetailAiObject object) override { return n.objectMovementFlags(object); }
+        RetailAiObject objectVehicle(RetailAiObject object) override { return n.objectVehicle(object); }
+        RetailAiPoint objectPosition(RetailAiObject object) override { return n.objectPosition(object); }
+        RetailAiObject detectPlayer() override { return n.playerObject(); }
+        // PlayerTest +240 is the Player's Character +236 movement word (RetailWorldAiDetect): the CityPlayback
+        // player's word carries only the seat bit 0x400, so the arrest test (bit 31) never passes.
+        std::uint32_t detectPlayerFlags240() override
+        {
+            const auto player = n.playerObject();
+            return player ? n.objectMovementFlags(player) : 0u;
+        }
+    } detect{npc};
+    retailNpcDetect(detect, detect);
+}
+
+// One NPC::Update of a melee NPC (the subset above): _detect (OG-423), the isDown get-up, the animation step and
+// NPC::switchAnim, the run root motion, then the attack branch.
 void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, MeleeBody self,
                     int32_t elapsed)
 {
@@ -3947,6 +4057,8 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     const auto isDown = [&] {
         return (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
     };
+    // OG-423: NPC::Update step 6 (NPC.md): alive, NPC::_detect when +356 has 0x80 (GuardController state 3).
+    if (*self.health > 0 && (melee.flags356 & 0x80u)) meleeDetect(npc);
     // 0x2ffeb8: down with health, 164 (get up) once +448 passes 2999 ms.
     if (isDown() && *self.health > 0) {
         melee.downMs += elapsed;
@@ -4003,12 +4115,13 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     }
 }
 
-// NPC::attackTarget(LevelObject*) 0x2fe339 on a body: the player, or NULL (acquireTarget).
+// NPC::attackTarget(LevelObject*) 0x2fe339 on a body: the named Character ("Player" the player), or NULL
+// (acquireTarget) without a name.
 void meleeAttackTarget(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, MeleeBody self,
-                       bool player)
+                       const std::optional<std::string>& target)
 {
     MeleeNpc npc(playback, opening, terrain, self);
-    retailNpcAttackTarget(npc, player ? npc.playerObject() : nullptr);
+    retailNpcAttackTarget(npc, npc.tokenOf(target));
 }
 
 // The player's punched reaction (Character::switchCombatAnimation for the player, then PlayerTest's -1 -> 164):
@@ -4030,6 +4143,275 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, in
         meleeSetAnimation(player, 164, 1.f, false, false, false);
 }
 } // namespace
+
+// OG-423: AIManager 0x340129 of the CityPlayback fight NPCs: Enable 0x33b490's AIManager::addAI(NPC*, 0) 0x340455
+// (an NPC whose +428 is neither -1 nor 6; the fight records give +428 5, a GuardController in state 3) over the ported
+// controllers (retail_ai.cpp), with an EventManager of its own for the EvNPC raises of the fight bodies. The
+// controllers reach a fight NPC through CityFightAi::Npc (a RetailAiNpc resolved by name in the playback that raised
+// the event, CityFightAi::scope); the operations no fight NPC reaches stay unported (throw).
+struct CityFightAi {
+    struct Scope {
+        CityPlayback* playback = nullptr;
+        const CityOpening* opening = nullptr;
+        const CityTerrain* terrain = nullptr;
+    };
+    // The scope for the calls of one raise or addAI (nested raises restore the outer one).
+    class ScopeGuard {
+    public:
+        ScopeGuard(CityFightAi& ai, CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
+            : ai(ai), saved(ai.scope)
+        {
+            ai.scope = Scope{&playback, &opening, &terrain};
+        }
+        ~ScopeGuard() { ai.scope = saved; }
+        ScopeGuard(const ScopeGuard&) = delete;
+        ScopeGuard& operator=(const ScopeGuard&) = delete;
+
+    private:
+        CityFightAi& ai;
+        std::optional<Scope> saved;
+    };
+
+    // Run `f` with the MeleeNpc of a fight body (the player when `name` is "Player").
+    template <class F> decltype(auto) with(std::string_view name, F&& f)
+    {
+        if (!scope) throw std::logic_error("CityPlayback AIManager: a controller call outside a raise or addAI.");
+        auto& playback = *scope->playback;
+        const auto& opening = *scope->opening;
+        std::optional<MeleeBody> body;
+        if (name == "Player") {
+            if (!playback.player) throw std::logic_error("CityPlayback AIManager: no Player.");
+            body = MeleeBody{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening),
+                             nullptr, "Player", true};
+        } else if (const auto found = playback.locoOpponents.find(name); found != playback.locoOpponents.end()) {
+            body = MeleeBody{&found->second.melee, &found->second.pose, &found->second.health,
+                             meleeActorNamed(opening, name), &found->second, std::string(name), false};
+        }
+        if (!body || !body->actor)
+            throw std::logic_error("CityPlayback AIManager: the controlled NPC " + std::string(name) + " is gone.");
+        MeleeNpc npc(playback, opening, *scope->terrain, *body);
+        return f(npc);
+    }
+
+    class Npc final : public RetailAiNpc {
+    public:
+        Npc(CityFightAi& ai, std::string name) : ai(ai), name(std::move(name)) {}
+        CityFightOpponent* opponent()
+        {
+            if (!ai.scope) return nullptr;
+            const auto found = ai.scope->playback->locoOpponents.find(name);
+            return found == ai.scope->playback->locoOpponents.end() ? nullptr : &found->second;
+        }
+        CityFightOpponent& need()
+        {
+            if (auto* found = opponent()) return *found;
+            throw std::logic_error("CityPlayback AIManager: the controlled NPC " + name + " is gone.");
+        }
+        RetailAiObject object() override
+        {
+            auto* found = opponent();
+            return found ? meleeToken(found->melee) : nullptr;
+        }
+        std::uint32_t& flags356() override { return need().melee.flags356; }
+        std::int32_t category428() override { return ai.with(name, [](MeleeNpc& n) { return n.record().fields[0]; }); }
+        std::uint32_t flags4() override
+        {
+            auto& o = need();
+            return o.melee.flags4 | (o.taggedForKill ? 4u : 0u);
+        }
+        std::uint32_t& movementFlags() override { return need().melee.movementFlags; }
+        RetailAiObject target() override { return ai.with(name, [](MeleeNpc& n) { return n.combatTarget(); }); }
+        RetailAiPoint searchOrigin() override
+        {
+            auto& o = need();
+            if (!o.melee.searchOrigin) throw std::logic_error("NPC +360 of " + name + " was never stored.");
+            return *o.melee.searchOrigin;
+        }
+        std::array<float, 4> rotation372() override { meleeUnported("NPC +372 (GuardController EvNPC 1)"); }
+        void goToNextPoint(bool) override { meleeUnported("NPC::goToNextPoint 0x2fe085"); }
+        void wait(std::int32_t) override { meleeUnported("NPC::wait 0x2fd735"); }
+        void goToLocation(const RetailAiPoint&) override { meleeUnported("NPC::goToLocation 0x2fd479"); }
+        void runToLocation(const RetailAiPoint& point) override
+        {
+            ai.with(name, [&](MeleeNpc& n) { n.combatRunToLocation(point); });
+        }
+        void setTarget(RetailAiObject object) override
+        {
+            ai.with(name, [&](MeleeNpc& n) { n.npcSetTarget(object); });
+        }
+        void attackTarget(RetailAiObject object) override
+        {
+            ai.with(name, [&](MeleeNpc& n) { retailNpcAttackTarget(n, object); });
+            auto& o = need();
+            o.attacking = true;
+            o.melee.attackIssued = true;
+        }
+        void goToVehicle(RetailAiObject, bool, bool, bool, bool) override { meleeUnported("NPC::goToVehicle 0x2fe169"); }
+        void clearOnAlert() override { ai.with(name, [](MeleeNpc& n) { retailNpcClearOnAlert(n); }); }
+        void freeze() override { meleeUnported("NPC::freeze 0x2fe999"); }
+        void flee(const RetailAiPoint&) override { meleeUnported("NPC::flee 0x2fea79"); }
+        void goToIdle() override { ai.with(name, [](MeleeNpc& n) { n.combatGoToIdle(); }); }
+        bool canSeeLevelObject(RetailAiObject object, RetailAiPoint& point) override
+        {
+            return ai.with(name, [&](MeleeNpc& n) { return n.canSee(n.combatSelf(), object, point); });
+        }
+        void setRotation(const std::array<float, 4>&) override { meleeUnported("NPC vt+0x48 SetRotation"); }
+        std::int32_t weaponType() override { return ai.with(name, [](MeleeNpc& n) { return n.weapon().weaponType(); }); }
+        RetailAiPoint position() override { return need().pose.position; }
+        RetailAiPoint nextRandomPos(std::int32_t, std::int32_t, const RetailAiPoint&) override
+        {
+            meleeUnported("PhysicAttributes::GetNextRandomPos 0x31cf75");
+        }
+        bool isEnabled() override { return !need().disabled; }
+        void enable() override { meleeUnported("NPC vt+0x74 enable"); }
+        void disable() override { meleeUnported("NPC vt+0x78 disable"); }
+        bool sceneVisible() override { meleeUnported("NPC scene node isVisible"); }
+        void show() override { meleeUnported("Character::show 0x2f4659"); }
+        void getOutOfVehicle(bool, bool) override { meleeUnported("Character::getOutOfVehicle 0x2f4ead"); }
+
+        CityFightAi& ai;
+        const std::string name;
+    };
+
+    class World final : public RetailAiWorld {
+    public:
+        explicit World(CityFightAi& ai) : ai(ai) {}
+        RetailAiObject player() override
+        {
+            auto& playback = *requireScope().playback;
+            return playback.player ? meleeToken(playback.playerCombat) : nullptr;
+        }
+        // PlayerTest +240 (the Player's Character +236): the CityPlayback player's word, the seat bit 0x400.
+        std::uint32_t playerFlags240() override
+        {
+            auto& playback = *requireScope().playback;
+            return playback.vehicle && playback.vehicle->occupied ? 0x400u : 0u;
+        }
+        // getVehicle: the CityPlayback car has no LevelObject of its own; the player stands for its seat (as
+        // MeleeNpc::objectVehicle), so ridingTarget is the player either way.
+        RetailAiObject playerVehicle() override
+        {
+            auto& playback = *requireScope().playback;
+            return playback.vehicle && playback.vehicle->occupied ? player() : nullptr;
+        }
+        RetailAiPoint objectPosition(RetailAiObject object) override
+        {
+            return ai.with("Player", [&](MeleeNpc& n) { return n.objectPosition(object); });
+        }
+        RetailAiObject playerUnknown312() override { meleeUnported("PlayerTest +312"); }
+        RetailAiObject playerUnknown368() override { meleeUnported("PlayerTest +368"); }
+        bool playerUnknown372() override { meleeUnported("PlayerTest +372 (AI)"); }
+        std::int32_t& wantedLevel() override { meleeUnported("WantedLevelManager +8"); }
+        void processWantedLevel() override { meleeUnported("WantedLevelManager::_processWantedLevel 0x342e05"); }
+        std::int32_t lrand48() override
+        {
+            auto& playback = *requireScope().playback;
+            if (!playback.random48) throw std::logic_error("CityPlayback AIManager: no application lrand48 stream.");
+            return static_cast<std::int32_t>(playback.random48->lrand48());
+        }
+        RetailAiNpc* spawnNpcInVehicle(RetailAiVehicle&, std::int32_t, std::int32_t) override
+        {
+            meleeUnported("GameObjectManager::spawnNPCInVehicle 0x316331");
+        }
+        void gomRemove(RetailAiNpc&) override { meleeUnported("GameObjectManager Remove"); }
+        void gomAdd(RetailAiNpc&, std::int32_t) override { meleeUnported("GameObjectManager::Add 0x31502d"); }
+        void invalidAiType(std::int32_t type) override
+        {
+            throw std::logic_error("AIManager was asked to addAI on an invalid AI Type: " + std::to_string(type));
+        }
+        RetailAiNpc* npc(RetailAiObject object) override
+        {
+            for (auto& [name, adapter] : ai.npcs)
+                if (object && adapter->object() == object) return adapter.get();
+            return nullptr;
+        }
+        RetailAiVehicle* vehicle(RetailAiObject) override { return nullptr; }
+
+    private:
+        const Scope& requireScope()
+        {
+            if (!ai.scope) throw std::logic_error("CityPlayback AIManager: a world read outside a raise or addAI.");
+            return *ai.scope;
+        }
+        CityFightAi& ai;
+    };
+
+    CityFightAi() : world(*this), manager(binding, world) {}
+    // AIManager::clean 0x3406a9 (the controllers detach and go) before the EventManager goes.
+    ~CityFightAi() { manager.clean(); }
+    CityFightAi(const CityFightAi&) = delete;
+    CityFightAi& operator=(const CityFightAi&) = delete;
+
+    void add(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, const std::string& name)
+    {
+        ScopeGuard guard(*this, playback, opening, terrain);
+        auto& adapter = *npcs.insert_or_assign(name, std::make_unique<Npc>(*this, name)).first->second;
+        manager.addAI(adapter, 0);
+    }
+    // AIManager::removeAI 0x3407e5 of a respawned NPC's earlier controller.
+    void remove(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, const std::string& name)
+    {
+        const auto found = npcs.find(name);
+        if (found == npcs.end()) return;
+        ScopeGuard guard(*this, playback, opening, terrain);
+        manager.removeAI(*found->second);
+        npcs.erase(found);
+    }
+    std::optional<uint32_t> state(std::string_view name) const
+    {
+        const auto found = npcs.find(name);
+        if (found == npcs.end()) return std::nullopt;
+        for (const auto& controller : manager.npcControllers())
+            if (&controller->controlled() == found->second.get()) return controller->stateValue();
+        return std::nullopt;
+    }
+
+    RetailEventManager events;
+    RetailAiEventManagerBinding binding{events};
+    std::optional<Scope> scope;
+    World world;
+    std::map<std::string, std::unique_ptr<Npc>, std::less<>> npcs;
+    RetailAiManager manager;
+};
+
+void MeleeNpc::raiseNpcEvent(std::int32_t state, MeleeObject npc)
+{
+    // EventManager::raise(EvNPC(state, npc)): only the controllers of CityFightAi receive EvNPC (16).
+    if (!playback.fightAi) return;
+    auto& ai = *playback.fightAi;
+    CityFightAi::ScopeGuard guard(ai, playback, opening, terrain);
+    ai.binding.raise(RetailAiEvent(16, state, npc));
+}
+
+std::optional<uint32_t> CityPlayback::fightAiState(std::string_view name) const
+{
+    return fightAi ? fightAi->state(name) : std::nullopt;
+}
+
+// OG-423: opcode 46 0x33ac02 (Script::executeCommand): GameObjectManager::GetFirst(0) 0x314ff5, and for every object of
+// s_type 5 whose NPC +424 is 2 or 1 (no isEnabled test) vt+0x98 setNextAnimation(-1, 1, 0, 0, 0) then
+// NPC::attackTarget(NULL) 0x2fe339 (bl at 0x33ac68): equipWeapon(false, false), acquireTarget (getAttackableTarget
+// when the NPC has no target), SetTarget, and +356 |= 0x40 (0x800000 cleared, +452 = 0) unless 0x40 was set. The
+// opponents go in name order (GameObjectManager's list order is not modelled). A disabled opponent is skipped: it
+// is not in list 0 (LevelObject::disable 0x316e81 moves the object to list 2, Add(object, 2) at 0x316eda;
+// LevelObject::enable 0x316f55 adds it back to list 0), so the walk never reaches it.
+// The payphone attacker (script 17, which has no opcode 46) is not visited.
+void CityPlayback::factionsAttack(const CityOpening& opening, const CityTerrain& terrain)
+{
+    for (auto& [name, opponent] : locoOpponents) {
+        if (opponent.disabled) continue;
+        const auto* actor = meleeActorNamed(opening, name);
+        if (!actor || !actor->npcRecord)
+            throw std::logic_error("Opcode 46: the fight NPC " + name + " has no NPC record.");
+        const auto faction = opponent.faction ? *opponent.faction : actor->npcRecord->fields[4];
+        if (faction != 2 && faction != 1) continue;
+        opponent.melee.clock.nextAnimation = -1;
+        MeleeBody body{&opponent.melee, &opponent.pose, &opponent.health, actor, &opponent, name, false};
+        meleeAttackTarget(*this, opening, terrain, body, std::nullopt);
+        opponent.attacking = true;
+        opponent.melee.attackIssued = true;
+    }
+}
 
 // The clip and time a melee clock shows (the held last clip while down); no clip before its first selection.
 std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor, const CityMeleeState& melee)
@@ -4062,8 +4444,8 @@ bool CityPlayback::playerReactionLocked() const
 }
 
 // OG-415: the player's punch contact on a fight opponent or the payphone attacker: Character::punched 0x2f6c45 on
-// the victim with the player's punch clip (94 rightpunch, 92 leftpunch), from PlayerTest's punch (half-clip contact,
-// unported PlayerTest::attack: open item).
+// the victim with the player's punch clip (94 rightpunch, 92 leftpunch), from PlayerTest's punch (OG-423: in the
+// frame of the press, as Character::punch 0x2f710d calls it; punchActor).
 void CityPlayback::punchMeleeVictim(const CityOpening& opening, const CityTerrain& terrain, CityMeleeState& victim,
                                     int32_t animation)
 {
@@ -4104,6 +4486,17 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
         opponent.pose.groundTriangle = ground->triangle;
     }
     locoOpponents.insert_or_assign(placement.actor, std::move(opponent));
+    // OG-423: Enable 0x33b490 -> AIManager::addAI(NPC*, 0) 0x340455 for an NPC whose +428 is neither -1 nor 6 (the
+    // fight records: +428 5, GuardController 0x3420cc in state 3: clearOnAlert, goToIdle, SetTarget(Player),
+    // +356 |= 0x80). A respawn drops the NPC's earlier controller first.
+    if (fightAi) fightAi->remove(*this, opening, terrain, placement.actor);
+    if (actor->npcRecord) {
+        const auto category = actor->npcRecord->fields[0];
+        if (category != -1 && category != 6) {
+            if (!fightAi) fightAi = std::make_shared<CityFightAi>();
+            fightAi->add(*this, opening, terrain, placement.actor);
+        }
+    }
 }
 
 void CityPlayback::setNpcWeapon(const CityOpening& opening, const CityTerrain& terrain, std::string_view name,
@@ -4160,7 +4553,7 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
                     for (const auto& [name, type] : route.npcWeapons) setNpcWeapon(opening, terrain, name, type);
                     payphoneMelee.flags4 = actor->npcRecord->flags4;
                     payphoneMelee.clock.nextAnimation = -1;
-                    meleeAttackTarget(*this, opening, terrain, body, true);
+                    meleeAttackTarget(*this, opening, terrain, body, std::string("Player"));
                     payphoneMelee.attackIssued = true;
                 }
                 updateMeleeNpc(*this, opening, terrain, body, elapsed);
@@ -4178,11 +4571,8 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
         using Side = CityFightOpponent::Side;
         MeleeBody body{&opponent.melee, &opponent.pose, &opponent.health, &actor, &opponent, actor.name, false};
         if (opponent.scriptedMelee) {
-            // Opcode 46 0x33ac02 (faction 1 / 2): NPC::attackTarget(NULL), the target from acquireTarget.
-            if (!opponent.melee.attackIssued) {
-                meleeAttackTarget(*this, opening, terrain, body, false);
-                opponent.melee.attackIssued = true;
-            }
+            // AttackAsGood / AttackAsBad's unarmed team member: opcode 46 0x33ac02 (factionsAttack) issued its
+            // NPC::attackTarget(NULL) (OG-423: no longer issued here).
             updateMeleeNpc(*this, opening, terrain, body, elapsed);
             continue;
         }
@@ -4233,12 +4623,18 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
             }
             continue;
         }
-        // The once-hit trigger (CityFightOpponent::attacking, COMBAT.md OG-415): NPC::attackTarget(Player).
-        if (opponent.attacking && !opponent.melee.attackIssued) {
-            meleeAttackTarget(*this, opening, terrain, body, true);
+        // ActorAttack 29 0x33b186 (spawnFightOpponent's `attacking`, or an ActorAttack the ranged model above did not
+        // take: rangedTarget): NPC::attackTarget(target) at the first update. OG-423: a hit no longer starts an
+        // attack (NPC::notifyAttacked raises EvNPC 9, which only an AIManager controller consumes); opcode 46 and a
+        // GuardController's state 8 issue theirs at once.
+        if ((opponent.attacking || opponent.rangedTarget) && !opponent.melee.attackIssued) {
+            meleeAttackTarget(*this, opening, terrain, body,
+                              opponent.rangedTarget ? opponent.rangedTarget : std::optional<std::string>("Player"));
+            opponent.attacking = true;
             opponent.melee.attackIssued = true;
         }
-        if (!opponent.attacking && opponent.melee.lastAnimation == -1) {
+        // A fight NPC without an attack or a controller keeps its cinematic pose until it has animated.
+        if (!opponent.attacking && opponent.melee.lastAnimation == -1 && !fightAiState(actor.name)) {
             opponent.pose.clipTimeMs += std::max(0., deltaMs);
             continue;
         }
@@ -4248,9 +4644,12 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
     if (bulletTraces) bulletTraces->manager.onAnimate();
 }
 
-// PlayerTest's punch (half-clip contact; PlayerTest::attack is unported). OG-415: the contact is the victim's
-// Character::punched (`contact`, with the clip's animation id: 94 rightpunch, 92 leftpunch); a punched reaction
-// Character::setAnimation does not interrupt (86, 164) refuses a new punch.
+// PlayerTest's punch. OG-423: PlayerTest::attack 0x305a1d (Fists) calls Character::punch 0x2f710d, which selects the
+// punch clip and calls the target's Character::punched in the same call (no contact frame: retailCharacterPunch), so
+// the contact lands in the frame of the press, before the clip plays (it was at half clip before OG-423). OG-415: the
+// contact is the victim's Character::punched (`contact`, with the clip's animation id: 94 rightpunch, 92 leftpunch);
+// a punched reaction Character::setAnimation does not interrupt (86, 164) refuses a new punch, as a punch in progress
+// does (Character::punch runs only from 89 or the idle 165).
 static void punchActor(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
                        const std::array<float, 3>& target, int32_t health, double deltaMs, bool pressed, bool locked,
                        const std::function<void(int32_t)>& contact)
@@ -4259,15 +4658,8 @@ static void punchActor(CityPlayback& playback, const CityOpening& opening, const
     if (!clips) return;
     const auto offset = add(target, scale(playback.player->position, -1));
     if (playback.playerPunchMs) {
-        const auto previous = *playback.playerPunchMs;
         *playback.playerPunchMs += std::clamp(deltaMs, 0., 50.);
         const auto duration = (*clips)[playback.playerPunchIndex].durationMs;
-        const double impact = duration * 0.5;
-        const auto& route = *opening.payphone;
-        if (previous < impact && *playback.playerPunchMs >= impact && locked &&
-            dot(offset, offset) <= route.handRangeCm * route.handRangeCm &&
-            !crossesWall(terrain, playback.player->position, target, 28) && health > 0)
-            contact(playback.playerPunchIndex == 0 ? 94 : 92);
         if (*playback.playerPunchMs < duration) return;
         playback.playerPunchMs.reset();
         playback.playerPunchIndex = (playback.playerPunchIndex + 1) % clips->size();
@@ -4276,6 +4668,10 @@ static void punchActor(CityPlayback& playback, const CityOpening& opening, const
         if (locked && (offset[0] || offset[1])) playback.player->yaw = std::atan2(offset[0], -offset[1]) / radians;
         playback.player->walking = false;
         playback.playerPunchMs = 0;
+        const auto& route = *opening.payphone;
+        if (locked && dot(offset, offset) <= route.handRangeCm * route.handRangeCm &&
+            !crossesWall(terrain, playback.player->position, target, 28))
+            contact(playback.playerPunchIndex == 0 ? 94 : 92);
     }
 }
 
@@ -4322,10 +4718,9 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
         return;
     }
     auto& opponent = target->second;
-    const auto before = opponent.health;
     punchActor(*this, opening, terrain, opponent.pose.position, opponent.health, deltaMs, pressed, locked,
                [&](int32_t animation) { punchMeleeVictim(opening, terrain, opponent.melee, animation); });
-    if (opponent.health < before) opponent.attacking = true;
+    // OG-423: no once-hit trigger: the victim's NPC::notifyAttacked (meleeNotifyAttacked) raised EvNPC 9.
 }
 
 std::optional<float> CityPlayback::payphoneBearing(const CityOpening& opening) const
