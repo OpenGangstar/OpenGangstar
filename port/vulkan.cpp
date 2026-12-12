@@ -24,6 +24,7 @@
 #include "retail_minimap.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_mission_production.h"
+#include "retail_gs_failure.h" // OG-455: retailGSFailureEnterCutscene
 #include "retail_radio.h"
 #include "retail_save.h"
 #include "startup_logo.h"
@@ -1125,6 +1126,12 @@ struct CityRender : CityMaterialPipelines {
     bool hudVisible = true;            // CHudManager::isVisible (store)
     bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
     bool playerDeathFailure = false;   // PlayerTest flags240 0x4000 as production detects death
+    // OG-455: the GSFailure that CityMissionHost::enterFailure (GSFailure::ctor's statements) entered and the
+    // failure press (GSFailure::update) leaves; its beginCutscene is closed by that press's endCutscene only.
+    bool failureStateEntered = false;
+    // OG-455: GSFailure::ctor's AnimObject::SetAnim(4 END / 5 FAILED / 6 BUSTED of cinematics_hud.bsprite) for
+    // this failure (store; presentCity draws the FAILED steps for every failure kind, MISSIONS.md "OG-455").
+    int32_t failureCaptionAnimation = -1;
     RetailReward reward{13};
     RetailAnimObject rewardAnimation;  // Reward::animation over huds.bsprite
     struct HudCash {                   // a Cash widget: SetCash/GetCash and show/hide
@@ -3603,6 +3610,33 @@ RetailMissionConditionSlots::Frame cityMissionConditionFrame(CityRender& city)
     return frame;
 }
 
+// OG-455: the RetailGSFailureHost callees of retailGSFailureEnterCutscene (GSFailure::ctor's cutscene tail)
+// over the production state, for CityMissionHost::enterFailure.
+struct CityFailureCutsceneHost {
+    CityRender& city;
+    // SoundManager::getInstance ->beginCutscene 0x3533b9.
+    void beginCutsceneSound()
+    {
+        cityMissionAudio(city, [](RetailAudio& audio) { audio.beginCutscene(); });
+    }
+    // SoundManager::stop 0x353375: nativeStopSoundBig(id) under flag 2; the channel and fade are not read.
+    void stopSound(int32_t id, int32_t, int32_t)
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.stop(static_cast<unsigned>(id)); });
+    }
+    // SoundManager::playPriorityAudio 0x3537cd.
+    void playPriorityAudio(int32_t id, bool loop)
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.playPriority(static_cast<unsigned>(id), loop); });
+    }
+    // AnimObject::SetAnim(int, int) 0x349401 of the GSFailure +4 caption animation.
+    void setAnimation(int32_t id, int32_t) { city.failureCaptionAnimation = id; }
+    // PlayerTest +4 vt+0x54 and +424: the same production words as CityMissionHost::playerFlags (0x4000) and
+    // playerUnknown424 (production has no arrest).
+    bool playerDead() { return city.playerDeathFailure; }
+    bool playerArrested() { return false; }
+};
+
 // RetailMissionHost and the ScriptManager::update host over the production state. Each method
 // names the CityRender/CityPlayback field it reads or writes. A callee without a production
 // backend is counted in CityRender::missionUnboundCalls (MISSIONS.md, "Still unbound").
@@ -3723,6 +3757,13 @@ public:
         city.missionManager.pause();
         setTouchScreenInputs(false);
         retailFailureEnterMission(city.mission, *this);
+        // OG-455: 0x2e2052..0x2e20c2, after the Mission call (whose Mission::fail ran nativeUnloadAllSounds, the
+        // explosion's sound 110 included): beginCutscene, then a dead player's stop(0x77) and priority sound
+        // 0x12, or priority sound 0x16. SoundManager::beginCutscene is audio only (the radio track stop,
+        // bIsInCutscene, s_soundsPlaying, the flag-16 mute pass): no letterbox, input lock or camera.
+        city.failureStateEntered = true;
+        CityFailureCutsceneHost cutscene{city};
+        retailGSFailureEnterCutscene(cutscene);
     }
     // ScriptManager::rewindRunningScripts: the production failure acknowledgement resets the
     // per-site script executions itself (presentImages' acknowledgeFailure branch).
@@ -10002,6 +10043,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 bindCityMission(*cityRender);
                 if (playback.acknowledgeFailure(opening, delta, pressed, animationFinished, cityRender->mission,
                                                 *cityRender->missionHost)) {
+                    // OG-455: GSFailure::update's first statement on the press is SoundManager::endCutscene 0x352a55
+                    // (0x2e2164), closing GSFailure::ctor's beginCutscene (CityMissionHost::enterFailure). The cutscene
+                    // level of the ctor's playPriorityAudio stays open (its soundEndCallback never runs on Android).
+                    if (cityRender->failureStateEntered) {
+                        cityRender->failureStateEntered = false;
+                        cityMissionAudio(*cityRender, [](RetailAudio& audio) { audio.endCutscene(); });
+                    }
                     // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
                     // ScriptManager::respawnFromBustedOrDie(unknown424) 0x33e7ed (a new Revive) unless
                     // achievement 3 is complete and 4 is not, then PlayerTest::Respawn; popState
@@ -12292,11 +12340,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!cityRender->playerDeathFailure && !missionFailedItself && cityRender->missionHost)
                     cityRender->mission.fail(*cityRender->missionHost);
                 if (cityRender->radio) cityRender->radio->stop();
-                try {
-                    if (cityRender->audio) cityRender->audio->play(22, false);
-                } catch (const std::runtime_error& error) {
-                    std::cerr << error.what() << '\n';
-                }
+                // OG-455: the failure sound is GSFailure::ctor's (CityMissionHost::enterFailure, after Mission::fail's
+                // nativeUnloadAllSounds): priority 0x12 for a death, priority 0x16 otherwise. Played here, before
+                // that unload, it was cut by it at the next ScriptManager::update.
                 std::cout << "Opening mission failed with cause " << *playback.missionFailure
                           << " (attempt " << playback.missionFailureCount << ").\n" << std::flush;
             }
@@ -16036,10 +16082,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             const auto stat18 = render.achievements->stat(18);
                             // GSFailure: the press after one second and the failure animation, then the Revive and the
                             // rewind to the checkpoint (missionTitleIndex >= 4: activatePostLcCheckpoint).
+                            // OG-455: GSFailure::ctor's entry for the dead driver (CityMissionHost::enterFailure): the END
+                            // caption animation and priority sound 18 after stop(0x77), closed by the press's endCutscene.
+                            bool entrySound = false;
                             int failureFrames = 0;
-                            for (; failureFrames < 80 && playback.missionFailure; ++failureFrames) update(250, true);
+                            for (; failureFrames < 80 && playback.missionFailure; ++failureFrames) {
+                                update(250, true);
+                                entrySound |= playback.missionFailure && render.failureStateEntered && render.audio &&
+                                              render.audio->playing(0x12);
+                            }
                             if (playback.missionFailure || render.playerDeathFailure)
                                 throw std::runtime_error("Script 36's driver death was not acknowledged.");
+                            if (!entrySound || render.failureCaptionAnimation != 4 || render.failureStateEntered)
+                                throw std::runtime_error("Script 36's driver death did not enter GSFailure's cutscene with "
+                                                         "priority sound 18 and END, or the press did not end it.");
                             for (int step = 0; step < 400 && (render.revive || !render.nextMissionMarker); ++step) update(100);
                             if (render.revive || !render.nextMissionMarker || render.script36PickupScript ||
                                 playback.playerHealth != CityPlayback::playerMaxHealth || playback.vehicle ||
@@ -16425,7 +16481,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (render.audio->playing(id)) ids.push_back(id);
                         return ids;
                     };
-                    std::vector<unsigned> failureSounds, pressSounds, retrySounds;
+                    std::vector<unsigned> failureSounds, entrySounds, pressSounds, retrySounds;
+                    int entryDepth = 0, pressDepth = 0;
                     {
                         // The wreck. Harness shortcut: nothing within script 17's WaitEscape radius (1600 cm from the
                         // car's start) can wreck the Lincoln: the nearest wall is 20 m ahead (the run-up meets it
@@ -16445,6 +16502,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-452: the Lincoln exploded after " << frames * 16 << " ms; failure cause "
                                   << *playback.missionFailure << ", death " << render.playerDeathFailure
                                   << ", conditions " << playback.missionConditions.size() << ".\n" << std::flush;
+                        // OG-455: the next ScriptManager::update's s_failure block pushes GSFailure
+                        // (CityMissionHost::enterFailure): Mission::fail's nativeUnloadAllSounds ends the explosion's
+                        // sound 110, then beginCutscene and, for the dead driver, stop(0x77) and priority sound 0x12
+                        // (two cutscene levels: the ctor's and playPriorityAudio's), with the END caption animation.
+                        const int depthBefore = render.audio->cutsceneDepth();
+                        for (int frame = 0; frame < 10 && !render.failureStateEntered; ++frame) update(16);
+                        entrySounds = playingSounds();
+                        entryDepth = render.audio->cutsceneDepth();
+                        if (!render.failureStateEntered || entrySounds != std::vector<unsigned>{0x12} ||
+                            entryDepth != depthBefore + 2 || render.failureCaptionAnimation != 4 ||
+                            std::find(failureSounds.begin(), failureSounds.end(), CityVehiclePose::explosionSoundId) ==
+                                failureSounds.end())
+                            throw std::runtime_error("Opening retry smoke: the failure entry did not end the explosion's "
+                                                     "sound 110 and play GSFailure::ctor's priority sound 18 in a cutscene.");
+                        std::cout << "OG-455: GSFailure::ctor's entry: cutscene depth " << depthBefore << " -> "
+                                  << entryDepth << ", caption animation " << render.failureCaptionAnimation << ".\n"
+                                  << std::flush;
                     }
                     {
                         // GSFailure: the touches. The first second and the failure animation hold the press.
@@ -16460,6 +16534,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(250);
                         }
                         retrySounds = playingSounds();
+                        pressDepth = render.audio->cutsceneDepth();
                         if (playback.missionFailure || render.playerDeathFailure)
                             throw std::runtime_error("Opening retry smoke: the failure screen did not take the touch.");
                         // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);
@@ -16477,12 +16552,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     for (int step = 0; step < 400 && render.revive; ++step) update(100);
                     if (render.revive) throw std::runtime_error("Opening retry smoke: the Revive did not finish.");
                     {
-                        // The failed attempt's sounds (the failure sound 22 and the explosion 110) have ended before the
-                        // accepted touch, so this step does not observe the press's SoundManager stop
-                        // (RetailAudio::stopAll; removing it leaves the step green, OG-452 review). It checks that the
-                        // press frame plays only the rewound script's MissionStart (Mission::start:
-                        // playPriorityAudio(14)), and that the opening's handoff cue (script 17's priority loop) plays
-                        // again.
+                        // OG-455: GSFailure::ctor's priority sound 18 (4996 ms, on the smoke's simulated media clock)
+                        // is still playing at the accepted touch, so the press's RetailAudio::stopAll is observed:
+                        // without it, 18 is still playing after the press. That stop has no original counterpart
+                        // (GSFailure::update, Respawn, rewindRunningScripts and Mission::start stop no sound but 25;
+                        // MISSIONS.md "OG-455"), so in the original 18 plays on over the retry; this step pins the
+                        // port's stop. The press frame plays only the rewound script's MissionStart (Mission::start:
+                        // playPriorityAudio(14), one cutscene level), so GSFailure::update's endCutscene (0x2e2164)
+                        // leaves the depth where the entry left it. The opening's handoff cue (script 17's priority
+                        // loop) plays again.
                         const auto listed = [](const std::vector<unsigned>& ids) {
                             std::string text;
                             for (const auto id : ids) text += " " + std::to_string(id);
@@ -16502,10 +16580,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << listed(pressSounds) << "; after it:" << listed(retrySounds)
                                   << "; then MissionStart's sound 14 " << titleSound << ", the handoff cue's sound "
                                   << handoffCue->soundId << " " << cueSound << ".\n" << std::flush;
-                        if (std::find(failureSounds.begin(), failureSounds.end(), 22u) == failureSounds.end() ||
-                            retrySounds != std::vector<unsigned>{14} || !titleSound || !cueSound)
-                            throw std::runtime_error("Opening retry smoke: the failure did not play sound 22, or the retry "
-                                                     "did not play only the rewound opening's sounds.");
+                        std::cout << "OG-455: sounds after the failure entry:" << listed(entrySounds)
+                                  << "; cutscene depth at the entry " << entryDepth << ", after the press " << pressDepth
+                                  << ".\n" << std::flush;
+                        if (std::find(pressSounds.begin(), pressSounds.end(), 0x12u) == pressSounds.end())
+                            throw std::runtime_error("Opening retry smoke: GSFailure::ctor's priority sound 18 ended before "
+                                                     "the accepted touch, so the press's RetailAudio::stopAll is not observed.");
+                        if (retrySounds != std::vector<unsigned>{14} || !titleSound || !cueSound)
+                            throw std::runtime_error("Opening retry smoke: the retry did not stop the failure's sounds "
+                                                     "(RetailAudio::stopAll) and play only the rewound opening's sounds.");
+                        if (pressDepth != entryDepth)
+                            throw std::runtime_error("Opening retry smoke: the press did not end GSFailure::ctor's cutscene "
+                                                     "(SoundManager::endCutscene 0x352a55).");
                     }
                     reachLincoln("Opening retry smoke after the retry");
                     if (!playback.player || playback.playerHealth != CityPlayback::playerMaxHealth || render.playerDeathFailure ||

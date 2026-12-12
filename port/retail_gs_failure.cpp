@@ -38,19 +38,7 @@ void RetailGSFailure::ctor(const StateMachine *) {
         host.missionIdle();
     else
         host.missionFail();
-    host.beginCutsceneSound();
-    if (host.playerDead()) {
-        host.stopSound(0x77, -1, 0);
-        host.setAnimation(4, 0);
-        host.playPriorityAudio(0x12, false);
-    } else if (host.playerArrested()) {
-        host.stopSound(0x77, -1, 0);
-        host.setAnimation(6, 0);
-        host.playPriorityAudio(0x12, false);
-    } else {
-        host.setAnimation(5, 0);
-        host.playPriorityAudio(0x16, false);
-    }
+    retailGSFailureEnterCutscene(host); // 0x2e2052: beginCutscene, then the dead / arrested / other sound
 }
 
 void RetailGSFailure::dtor(const StateMachine *) {

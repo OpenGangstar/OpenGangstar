@@ -117,6 +117,30 @@ class RetailGSFailureHost {
     virtual void popApplicationState() = 0;
 };
 
+// GSFailure::ctor 0x2e2052..0x2e20c2, the failure entry's cutscene after the Mission call: beginCutscene, then
+//   dead (PlayerTest +4 vt+0x54):  stop(0x77, -1, 0), SetAnim(4, 0), playPriorityAudio(0x12, false)
+//   arrested (PlayerTest +424):    stop(0x77, -1, 0), SetAnim(6, 0), playPriorityAudio(0x12, false)
+//   otherwise:                     SetAnim(5, 0), playPriorityAudio(0x16, false)
+// SoundManager::stop 0x353375 is nativeStopSoundBig(id) under flag 2 (the channel and fade are not read);
+// playPriorityAudio 0x3537cd begins a second cutscene level itself, and only GSFailure::update's endCutscene
+// (0x2e2164) closes one. One body for RetailGSFailure::ctor and the City Play path's failure entry
+// (vulkan.cpp CityMissionHost::enterFailure, OG-455). `Host` has the RetailGSFailureHost methods of these names.
+template <class Host> void retailGSFailureEnterCutscene(Host &host) {
+    host.beginCutsceneSound();
+    if (host.playerDead()) {
+        host.stopSound(0x77, -1, 0);
+        host.setAnimation(4, 0);
+        host.playPriorityAudio(0x12, false);
+    } else if (host.playerArrested()) {
+        host.stopSound(0x77, -1, 0);
+        host.setAnimation(6, 0);
+        host.playPriorityAudio(0x12, false);
+    } else {
+        host.setAnimation(5, 0);
+        host.playPriorityAudio(0x16, false);
+    }
+}
+
 // GSFailure (12 bytes). GSFailure() 0x2e233d: the vtable, +4 = NULL, +8 = 0.
 class RetailGSFailure final : public StateBase {
   public:

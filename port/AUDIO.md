@@ -118,8 +118,9 @@ algorithms are still ported and tested against an explicit host
   given `playbackVolume` when it is on. Populated restricted effects get
   `effectsPlaybackVolume`. `bIsInCutscene` is not cleared. The callers that
   remain on Android are `GSFailure::update` 0x2e20dd and `Menus::Map::Update`
-  0x2ebb31. They are not ported, so `RetailAudio::endCutscene()` is an explicit
-  input.
+  0x2ebb31. GSFailure's pair is ported (`RetailGSFailure`, and on the Play path
+  `CityMissionHost::enterFailure` and the failure press, MISSIONS.md "OG-455").
+  The map's is not.
 * `GLMediaPlayer` has no priority or voice stealing. Each id has its own player.
 
 `radioTrack` is the SoundManager's own word (see [Radio](#radio-og-165)). Before
@@ -667,5 +668,6 @@ RetailAudio, and that the K08 part's CarSounds callbacks are that RetailAudio's.
   on Android, where the slot pass never finds a slot.
 * The caller should move from `updateV6Engine` to
   `initCarSounds(engine, gear)`, `RetailVehicleSoundFeed::update(enginePitchSpeed,
-  gear, ...)` and `endCutscene()` on the `GSFailure`/map events once those
-  systems are ported. That change is in `vulkan.cpp` and is not part of this task.
+  gear, ...)` and `endCutscene()` on the map event once that system is ported
+  (the `GSFailure` press calls it since OG-455). That change is in `vulkan.cpp`
+  and is not part of this task.

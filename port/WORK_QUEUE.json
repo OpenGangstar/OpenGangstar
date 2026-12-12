@@ -10432,9 +10432,15 @@
     },
     {
       "id": "OG-455",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Failure entry audio: GSFailure::ctor 0x2e1fd5 begins a cutscene and, for a dead player, stops 0x77 and plays priority sound 0x12 (busted: stop 0x77, SetAnim 6, sound 0x12; otherwise 0x16); GSFailure::update ends the cutscene at 0x2e2164. Port both together on the City retry branch; check that explosion sound 110 survives Mission::fail's nativeUnloadAllSounds; add a retry-smoke variant with a sound still playing at the touch so stopAll is tested.",
-      "notes": "From the OG-452 review."
+      "notes": "From the OG-452 review. Done: shared retailGSFailureEnterCutscene (GSFailure::ctor 0x2e2052..0x2e20c2) used by RetailGSFailure and CityMissionHost::enterFailure; a death stops 0x77 and plays priority 0x12, other failures priority 0x16, after Mission::fail's unload; endCutscene (0x2e2164) on the press; the old play(22) before the unload is removed; the retry smoke now observes stopAll. Reviewed, BATCH120 with the full matrix."
+    },
+    {
+      "id": "OG-456",
+      "status": "TODO",
+      "description": "Retry audio and caption: the City retry press calls audio->stopAll(), which has no original call (GSFailure::update/dtor, respawnFromBustedOrDie, Revive, rewindRunningScripts call no sound function; sound 18 plays on over the retry). Remove it, port PlayerTest::Respawn's ambient loop, update the retry smoke. Draw failureCaptionAnimation on the failure screen (END 4 for death, FAILED 5, BUSTED 6) instead of FAILED for all, keeping the press gate tied to the drawn animation's frame ends. Map playerArrested to the +424 flag once an arrest is ported.",
+      "notes": "From the OG-455 review."
     }
   ],
   "orchestrator_resources": [
