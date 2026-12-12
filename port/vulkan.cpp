@@ -37,6 +37,7 @@
 #include "retail_collada_animator.h" // OG-294
 #include "retail_vehicle.h"          // OG-294
 #include "retail_mission_car_marks.h" // OG-306
+#include "retail_mission_car_explosion.h" // OG-424
 #include "retail_scene_pool.h"       // OG-306
 #include "retail_world_resources.h"  // OG-306
 #include "world_session.h"           // OG-306: RetailColladaSceneFactory (CGameFactory), RetailDeviceTimer
@@ -700,6 +701,10 @@ struct CityMissionCarExplosion final : RetailVehicleExplosionStage::Host, Retail
     bool exploded = false;     // CityVehiclePose::exploded seen (the stage's explode call)
     bool wheelsHidden = false; // Vehicle::hideWheels 0x3090b0
     double deviceMs = 0;       // the scene's OnAnimate time over the frames since Vehicle::Load
+    // OG-424: Vehicle +344, created with the car (Vehicle(int) 0x30a955: 0x800000). The writers of the bits
+    // explode reads (rent bit 16, playSiren bit 27, _processAIFlags bit 14) have no production caller on this
+    // car (retail_mission_car_explosion.h): no CityRender code writes it.
+    std::uint32_t flags344 = retailVehicleCtorFlags344;
 };
 
 struct CityRender : CityMaterialPipelines {
@@ -5017,33 +5022,131 @@ void explodeCityMissionCar(CityMissionCarExplosion& car) { retailExplodeStageVeh
 // OG-334: OG-306's LevelObject words of the production mission car, defined below cityMissionCarExplosion.
 static RetailMissionCarMarks& cityMissionCarMarks(CityRender& city, std::string_view name, const char* callee);
 
+bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot);
+
+// OG-424: the CityRender LevelObjects Explosion::applyExplosionDamage 0x32f769 can reach, other than the exploding
+// CityPlayback car (the source): the player (PlayerTest +0xe0 is CityPlayback::playerHealth; seated when the
+// CityPlayback car is occupied), every enabled fight opponent (a disabled one has no body: Character::disable ->
+// clean -> cleanPhysic 0x2f2fe1 destroys it), Cooper's car, the race rival and the SpawnPoint objects (type 5 a
+// pedestrian, any other a Vehicle; the slot bound as the CityPlayback car is the source). An opponent's +4 is
+// the melee AI's (CityMeleeState::flags4 with NPC::tagForKill's bit 2, as Character::punched's victim reads it).
+std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
+{
+    using Victim = RetailCityExplosionVictim;
+    auto& playback = city.playback;
+    std::vector<Victim> victims;
+    if (playback.player) {
+        Victim player;
+        player.kind = Victim::Kind::player;
+        player.name = "Player";
+        player.seated = playback.vehicle && playback.vehicle->occupied;
+        player.position = player.seated ? playback.vehicle->position : playback.player->position;
+        player.health = &playback.playerHealth;
+        player.zeroIsDead = true;
+        victims.push_back(std::move(player));
+    }
+    for (auto& [name, opponent] : playback.locoOpponents) {
+        if (opponent.disabled) continue;
+        Victim npc;
+        npc.kind = Victim::Kind::npc;
+        npc.name = name;
+        npc.position = opponent.pose.position;
+        npc.health = &opponent.health;
+        npc.zeroIsDead = true; // updateLocoFight's defeat test is health == 0
+        npc.flags4 = opponent.melee.flags4 | (opponent.taggedForKill ? 4u : 0u);
+        npc.flags240 = opponent.melee.movementFlags;
+        const auto actor = std::find_if(city.opening.actors.begin(), city.opening.actors.end(),
+                                        [&](const CityActor& candidate) { return candidate.name == name; });
+        npc.npcCategory = actor != city.opening.actors.end() && actor->npcRecord ? actor->npcRecord->fields[0] : 0;
+        victims.push_back(std::move(npc));
+    }
+    if (playback.payphonePursuer && playback.payphoneAttack) { // the payphone attacker (the melee AI's third body)
+        Victim npc;
+        npc.kind = Victim::Kind::npc;
+        npc.name = playback.payphoneAttack->attacker;
+        npc.position = playback.payphonePursuer->position;
+        npc.health = &playback.payphoneOpponentHealth;
+        npc.zeroIsDead = true;
+        npc.flags4 = playback.payphoneMelee.flags4;
+        npc.flags240 = playback.payphoneMelee.movementFlags;
+        const auto actor = std::find_if(city.opening.actors.begin(), city.opening.actors.end(),
+                                        [&](const CityActor& candidate) { return candidate.name == npc.name; });
+        npc.npcCategory = actor != city.opening.actors.end() && actor->npcRecord ? actor->npcRecord->fields[0] : 0;
+        victims.push_back(std::move(npc));
+    }
+    const auto vehicle = [&](std::string name, const std::array<float, 3>& position) {
+        Victim car;
+        car.kind = Victim::Kind::vehicle;
+        car.name = std::move(name);
+        car.position = position;
+        victims.push_back(std::move(car));
+    };
+    if (city.locoCooper)
+        vehicle(city.cooperActor ? city.opening.actors.at(*city.cooperActor).name : "Cooper's car", city.locoCooper->position);
+    if (playback.script33Race) vehicle("the race rival", playback.script33Race->rival.position);
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
+        const auto& pose = city.spawnPoses[slot];
+        if (!pose || citySpawnSlotIsPlaybackCar(city, slot)) continue;
+        if (pose->objectType == 5) {
+            Victim pedestrian;
+            pedestrian.kind = Victim::Kind::pedestrian;
+            pedestrian.name = "SpawnPoint pedestrian " + std::to_string(slot);
+            pedestrian.position = pose->motion.position;
+            victims.push_back(std::move(pedestrian));
+        } else {
+            vehicle("SpawnPoint vehicle " + std::to_string(slot), pose->motion.position);
+        }
+    }
+    return victims;
+}
+
 // OG-323: the callees of the car's explode with a production owner: its stage (+900 and the timeline,
 // OG-294) and AchievementManager::recordDestroyedVehicle 0x345ae5 (CityRender::achievements, the
-// production AchievementManager). The car keeps no Vehicle +344 word (highlight344, stopSiren,
-// cleanupTargetDetection), production has no Explosion object-damage pass (applyExplosionDamage 0x32f769)
-// and no EventManager (raise 0x35494d, as CityWantedHost): those are unowned, so explode stops naming them
-// before any call.
+// production AchievementManager).
 // OG-334: the tail's LevelObject::showHighlight(this, -1) 0x3132b6 (hideHighlight) is owned by OG-306's
 // cityMissionCarMarks (+20 / +44): the explosion car is always the current mission car
-// (cityMissionCarExplosion drops a stage of another actor), so the marks resolve. The +344 bit 0x10000
-// check at 0x3130ce (highlight344) is not a LevelObject mark and stays unowned: WaitKilled never writes +344.
+// (cityMissionCarExplosion drops a stage of another actor), so the marks resolve.
 // OG-323 review: the explode body (effects: wreck material, health = 0, playEx(110), drawExplosion;
 // stopDriving: stopDriving / Stop; exploded: +421) is owned only once CityVehiclePose::exploded is set:
 // CityVehiclePose::updateExplosion (the dead car's 5000 ms timer, CityPlayback::updateMission) applies those
 // reactions before updateCityMissionCarExplosion's explode. Opcodes 106 / 74 never set it, so their explode
 // names them. OG-356: the driver (retailExplodeStageVehicle) and postExplosion
 // (RetailVehicleExplosionStage::postExplosion) are the ones RetailVehicle, the session's Vehicle, runs.
+// OG-424: the rest of the tail.
+//  * highlight344 (0x3130ce), stopSiren (0x3132a4, Vehicle::stopSiren 0x308171) and cleanupTargetDetection
+//    (0x3132a8, 0x310881) read the car's Vehicle +344 (CityMissionCarExplosion::flags344). With bit 16 set,
+//    showHighlight(-1) / displayOnMinimap(false, true) go to the car's marks; bit 27 (the siren channel's
+//    SoundManager::stop) and bit 14 (EventManager::raise of EvNPCVehicle 19) have no CityRender owner and are
+//    unowned while set (never: no writer runs on this car).
+//  * applyExplosionDamage (0x31325a, Explosion::applyExplosionDamage 0x32f769, radius 700, damage 800) over
+//    the CityRender LevelObjects (cityExplosionVictims, retailCityApplyExplosionDamage). Its preflight runs in
+//    owns(), before any callee: a victim without a native owner stops the explode with nothing applied.
+//  * raiseVehicleDestroyed (0x31328e, EventManager::raise 0x35494d of EvVehicleDestroyed {0x14, this}). Its one
+//    receiver is AIManager (AIManager() 0x340129 attaches 17 / 18 / 20 / 21; no other EventManager::attach call
+//    site names 20): AIManager::onEvent 0x340741 removes this car's VehicleController
+//    (RetailAiManager::removeVehicleTarget). CityRender keeps no AIManager and runs AIManager::addAI for no
+//    CityPlayback car (a script car's Enable is CityRender's staging: OG-424 notes, open item), so the car
+//    has no VehicleController and the raise removes none.
 bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
 {
     switch (callee) {
     case RetailStageExplodeCallee::stage: return true;
+    case RetailStageExplodeCallee::highlight344: return true; // OG-424: the car's +344 and marks
     case RetailStageExplodeCallee::effects:
     case RetailStageExplodeCallee::stopDriving:
     case RetailStageExplodeCallee::exploded: return city.playback.vehicle && city.playback.vehicle->exploded;
+    case RetailStageExplodeCallee::applyExplosionDamage: { // OG-424
+        if (!city.playback.vehicle) return false;
+        retailCityExplosionPreflight(cityExplosionVictims(city), city.playback.vehicle->position, 700.0f);
+        return true;
+    }
+    case RetailStageExplodeCallee::raiseVehicleDestroyed: return true; // OG-424: AIManager holds no controller
+    case RetailStageExplodeCallee::stopSiren: return !(flags344 & retailVehicleSirenFlag344);
+    case RetailStageExplodeCallee::cleanupTargetDetection: return !(flags344 & retailVehicleTargetDetectedFlag344);
     case RetailStageExplodeCallee::hideHighlight: return true; // OG-334: OG-306 RetailMissionCarMarks (+20 / +44)
     case RetailStageExplodeCallee::recordDestroyedVehicle: return city.achievements.has_value();
-    default: return false;
     }
+    return false;
 }
 
 void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
@@ -5052,10 +5155,36 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
     case RetailStageExplodeCallee::stage:
         if (!stage.explode()) throw std::logic_error("Vehicle::explode 0x003130a1 passed its gate on an exploding stage.");
         return;
+    case RetailStageExplodeCallee::highlight344: // 0x3130ce lsls #0xf; bpl -> 0x31332a
+        if (flags344 & retailVehicleRentedFlag344) {
+            static const RetailLevelObjectHighlights unloaded; // icon < 0 reads no table (0x316dce)
+            auto& marks = cityMissionCarMarks(city, vehicle, "LevelObject::showHighlight 0x00316d09");
+            retailMissionCarShowHighlight(marks, city.levelObjectHighlights ? city.levelObjectHighlights->tables : unloaded,
+                                          -1, true);                                            // 0x31332e
+            retailMissionCarDisplayOnMinimap(marks, city.retailMinimap.has_value(), false); // 0x313338
+        }
+        return;
     case RetailStageExplodeCallee::effects:
     case RetailStageExplodeCallee::stopDriving:
     case RetailStageExplodeCallee::exploded:
         return; // applied by CityVehiclePose::updateExplosion's reactions to exploded (owns: already set)
+    case RetailStageExplodeCallee::applyExplosionDamage: { // 0x313244..0x31325a: GetPosition, then the call
+        auto victims = cityExplosionVictims(city);
+        RetailCityExplosionReceivers receivers;
+        receivers.wantedLevelManager = [this](std::int32_t word8, std::int32_t category) {
+            city.wanted.onEvent({retailWantedEvNpc, word8, category}); // WantedLevelManager::onEvent 0x343141
+        };
+        receivers.stayBetween = [this](std::string_view npc) {
+            city.playback.missionConditions.targetRemoved(npc); // MissionConditionStayBetween::onEvent 0x337d5c
+        };
+        retailCityApplyExplosionDamage(victims, receivers, city.playback.vehicle->position, 700.0f, 800);
+        return;
+    }
+    case RetailStageExplodeCallee::raiseVehicleDestroyed:
+        return; // AIManager::onEvent 0x340741 finds no VehicleController of this car (owns)
+    case RetailStageExplodeCallee::stopSiren: // Vehicle::stopSiren 0x308171: +344 bit 27 clear (owns)
+    case RetailStageExplodeCallee::cleanupTargetDetection: // 0x310881: +344 bit 14 clear (owns)
+        return;
     case RetailStageExplodeCallee::hideHighlight: { // 0x3132b6 LevelObject::showHighlight(this, -1) 0x316d09
         static const RetailLevelObjectHighlights unloaded; // icon < 0 reads no table (0x316dce)
         retailMissionCarShowHighlight(cityMissionCarMarks(city, vehicle, "LevelObject::showHighlight 0x00316d09"),
@@ -5066,10 +5195,9 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
     case RetailStageExplodeCallee::recordDestroyedVehicle:
         city.achievements->recordDestroyedVehicle(); // 0x3132c2 (the Vehicle argument is unread)
         return;
-    default:
-        throw std::logic_error(std::string("Vehicle::explode 0x003130a1 called its unowned ") +
-                               retailStageExplodeCalleeName(callee));
     }
+    throw std::logic_error(std::string("Vehicle::explode 0x003130a1 called its unowned ") +
+                           retailStageExplodeCalleeName(callee));
 }
 
 // OG-294: the explosion stage of the current production mission car (the CityPlayback car, the opening
@@ -6146,7 +6274,13 @@ CityCameraScene cityCameraScene(CityRender& city)
 // player, 0, 0), setTouchScreenInputs(!isInCinematic)) once the world's poses exist.
 void loadCityCamera(CityRender& city)
 {
+    // OG-424: CameraManager::getInstance's state is the world's, but libc lrand48 (the shake, 0x33283c) is the
+    // application's one stream (presentImages binds CityCameraWorld::random at the CityRender's creation): the
+    // reset keeps it. Without this the first shake (Explosion::drawExplosion's s_cameraShakeTimer = 1000, script
+    // 36's pickup) stopped at CameraManager::update's lrand48.
+    auto* const random = city.camera.random;
     city.camera = CityCameraWorld{};
+    city.camera.random = random;
     city.openingCameraTimeline = {};
     city.sceneCameraTimeline = {};
     city.cameraUpdating = false;
@@ -11745,7 +11879,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if ((cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                  cityRender->script20RetreatScript ||
-                 cityRender->vanProtectionScript) &&
+                 cityRender->vanProtectionScript ||
+                 // OG-424 review: the pickup's Explosion::applyExplosionDamage (radius 700, damage 800) kills a
+                 // player on foot within 437 cm (300 health, armor skipped). ScriptManager::update's death test
+                 // (flags240 0x4000 without 0x2000 -> s_failure 5) does not depend on the script, so a death
+                 // during WaitKilled(aPickup_00) fails the mission like one in the fights.
+                 cityRender->script36PickupScript) &&
                 !playback.missionFailure &&
                 playback.playerHealth == 0) {
                 playback.missionFailure = -1;
@@ -15159,10 +15298,45 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.script36PickupScript || playback.vehicle->exploded || !pickupStage() ||
                             pickupStage()->stage.state().exploding)
                             throw std::runtime_error("Script 36's dead pickup exploded before Vehicle::Update's 5000 ms.");
+                        // OG-424: Vehicle::explode's Explosion::applyExplosionDamage 0x32f769 (0x31325a: radius 700,
+                        // damage 800) reaches the player on foot 650 cm from the pickup, towards where it stood:
+                        // PlayerTest::applyDamage 0x30142d with the bool argument 1 skips the armor.
+                        {
+                            const auto& car = playback.vehicle->position;
+                            const auto from = playback.player->position;
+                            const float away = std::hypot(from[0] - car[0], from[1] - car[1]);
+                            placeSmokePlayer(render, {car[0] + (from[0] - car[0]) / away * 650,
+                                                      car[1] + (from[1] - car[1]) / away * 650, car[2]});
+                        }
+                        // The dead Locos (Loco_02 552 cm from the pickup takes 168) stay dead: CityPlayback's
+                        // health word holds the original's negative +0xdc as 0 (RetailCityExplosionVictim::zeroIsDead).
+                        std::vector<std::string> deadBeforeExplosion;
+                        for (const auto& [name, opponent] : playback.locoOpponents)
+                            if (opponent.health == 0) deadBeforeExplosion.push_back(name);
+                        if (deadBeforeExplosion.size() != 2)
+                            throw std::runtime_error("Script 36's pickup timer did not find both Locos defeated.");
+                        const auto healthBeforeExplosion = playback.playerHealth;
+                        const auto armorBeforeExplosion = playback.playerArmor;
+                        const auto explosionAmount = [&] { // 0x32f7ee..0x32f80a, single precision
+                            const auto& at = playback.player->position;
+                            const auto& car = playback.vehicle->position;
+                            const float dx = at[0] - car[0], dy = at[1] - car[1], dz = at[2] - car[2];
+                            const float factor = std::clamp((700.f - std::sqrt(dx * dx + dy * dy + dz * dz)) / 700.f, 0.f, 1.f);
+                            return static_cast<int32_t>(800.f * factor);
+                        }();
                         update(1000);
                         if (!render.script36PickupScript || !playback.vehicle->exploded ||
                             !pickupStage()->stage.state().exploding || pickupStage()->stage.state().explosionFinished)
                             throw std::runtime_error("Script 36's pickup did not start its explosion at 5000 ms.");
+                        if (explosionAmount <= 0 || playback.playerHealth != healthBeforeExplosion - explosionAmount ||
+                            playback.playerArmor != armorBeforeExplosion)
+                            throw std::runtime_error("Script 36's pickup explosion did not damage the player beside it (" +
+                                                     std::to_string(healthBeforeExplosion) + " -> " +
+                                                     std::to_string(playback.playerHealth) + ", amount " +
+                                                     std::to_string(explosionAmount) + ").");
+                        for (const auto& name : deadBeforeExplosion)
+                            if (playback.locoOpponents.at(name).health != 0)
+                                throw std::runtime_error("Script 36's pickup explosion revived " + name + ".");
                         update(1000);
                         update(299);
                         if (!render.script36PickupScript || pickupStage()->stage.state().explosionFinished)

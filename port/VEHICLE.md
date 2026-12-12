@@ -249,6 +249,12 @@ switch the mode through `startCarSounds`/`stopCarSounds`
   raiseVehicleDestroyed, stopSiren, cleanupTargetDetection, exploded (+421), hideHighlight,
   recordDestroyedVehicle) and the `RetailVehicleExplosionStage::Host` (`immobilize`, `hideWheels`) of
   the one static `RetailVehicleExplosionStage::postExplosion`.
+  OG-424: the CityRender mission car now owns every callee on its timer path: its Vehicle +344
+  (`CityMissionCarExplosion::flags344`, Vehicle(int)'s 0x800000; bits 16 / 27 / 14 have no writer on
+  that car), `applyExplosionDamage` through `retailCityApplyExplosionDamage`
+  (retail_mission_car_explosion.h: the CityRender LevelObjects as victims, a scratch
+  PhysicAttributes::s_world for the query) and EvVehicleDestroyed, whose one receiver (AIManager)
+  holds no controller of a CityPlayback car. MISSIONS.md "OG-424".
 * `repair`: fade timer -5000, alphas/material types, explosion animation
   removal, flags, weights to 0, `health = maxHealth`, texture/filtering/
   colours, glass/light materials, lights, wheels, door suppression and closes,

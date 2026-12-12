@@ -1254,3 +1254,92 @@ cp26:3 run, which plays scripts 26 to 28, script 28's title takes 243
 frames, not 244, for the same reason. cp28:5 is unchanged. No expectation was
 edited. cp31's random-state pin (Randomizer 0x2a54c4e5, lrand48
 0x831bc4101596) is unchanged: no draw depends on these scene lengths.
+
+## OG-424: script 36's pickup explosion (Vehicle::explode on the mission car)
+
+The cp36 Continue smoke step (the `postScript33 && !postScript36` branch in vulkan.cpp, checkpoint
+argument `36`) used to stop when the dead pickup's Vehicle::Update timer exploded it:
+`unbound host: Vehicle::explode 0x003130a1 (aPickup_00): no native owner of Vehicle +344 (...),
+Explosion::applyExplosionDamage 0x0032f769, EventManager::raise 0x0035494d (EvVehicleDestroyed),
+Vehicle::stopSiren (...), Vehicle::cleanupTargetDetection 0x00310881 (+344)`. On the default Play
+path a player who destroyed the pickup got the same stop. The driver (retailExplodeStageVehicle,
+OG-356) and the stage, effects, stopDriving, +421, hideHighlight and recordDestroyedVehicle owners
+were already in place (OG-294 / OG-323 / OG-334); the five callees below were not.
+OG-295's `placeOpeningVehicle` is not involved: the pickup is bound by `bindMissionVehicle` at the
+debrief's end and is the CityPlayback car when it dies.
+
+Now owned (vulkan.cpp `CityMissionCarExplosion`, retail_mission_car_explosion.h):
+
+- Vehicle +344 (`CityMissionCarExplosion::flags344`, Vehicle(int) 0x30a955's 0x800000). Explode reads
+  bit 16 (0x3130ce; set: LevelObject::showHighlight(-1) and ScriptManager::displayOnMinimap(false)
+  through the car's marks), bit 27 (Vehicle::stopSiren 0x308171) and bit 14
+  (Vehicle::cleanupTargetDetection 0x310881). Their only writers are Vehicle::rent (rent(true) only
+  from Menus::ServiceCarRental), Vehicle::playSiren (only from _processAIFlags) and
+  Vehicle::_processAIFlags (only from Vehicle::Update), none of which runs on the CityPlayback car,
+  so the bits are clear. Bits 27 / 14 set would be unowned (the siren channel's SoundManager::stop,
+  EvNPCVehicle 19): the explode would name them.
+- Explosion::applyExplosionDamage 0x32f769 (radius 700, damage 800, the car as source) through
+  retail_weapon_effects.cpp's one body, over the CityRender LevelObjects (`cityExplosionVictims`):
+  the player, the enabled fight opponents, the payphone attacker, Cooper's car, the race rival and
+  the SpawnPoint objects. b2World::Query runs on a scratch PhysicAttributes::s_world holding each
+  Character's 0.5 m circle, so Box2D 2.0.1's quantised broad phase decides who is in the box.
+  PlayerTest::applyDamage 0x30142d (bool argument 1: no armor) and NPC::applyDamage 0x2fed91 (+4
+  bit 2) with notifyAttacked's EvNPC 9 to WantedLevelManager::onEvent and the StayBetween conditions.
+  Stops, before anything is applied (the preflight runs in `owns`): a Vehicle within 10 m of the box
+  or a seated player in reach (no CityRender Box2D bodies for either), an ambient pedestrian in the
+  box (no CityRender health word), a live NPC with +4 bit 2 (its NPCController, which the melee AI
+  does not keep) and an NPC in a vehicle (the dead-in-vehicle branch).
+- EventManager::raise of EvVehicleDestroyed: its one receiver is AIManager (AIManager() attaches 17
+  / 18 / 20 / 21; no other attach call site names 20), whose onEvent removes the car's
+  VehicleController. CityRender runs AIManager::addAI for no CityPlayback car, so none is removed.
+
+Also on this path:
+
+- loadCityCamera's `CityCameraWorld{}` reset dropped the application's lrand48 stream that
+  presentImages bound to `CityCameraWorld::random`, so the explosion's camera shake
+  (drawExplosion's s_cameraShakeTimer = 1000) stopped at CameraManager::update 0x33283c. The reset
+  keeps the binding.
+- CityPlayback's health words hold a dead object as 0 (its writers clamp, `updateLocoFight`'s
+  defeat test is `health == 0`). The original's unclamped `+0xdc -= amount` on a dead Loco
+  (Loco_02, 552 cm away, takes 168) left it at -168, which `updateLocoFight` read as alive: the
+  dead Loco then shot Juan 80 during the reinforcement scene. The victims are written as
+  `max(health - amount, 0)` (`RetailCityExplosionVictim::zeroIsDead`): the same value while alive,
+  dead stays dead.
+
+The cp36 step now places the player 650 cm from the pickup before the 5000 ms timer frame and checks
+PlayerTest::applyDamage's unarmored loss, and runs to "Verified Script 36's pickup handoff, both
+fights, and closing payout." cp36 is in the checkpoint matrix (`build/reviews/OG-424/scripts`).
+
+Other scripts that reach Vehicle::explode (allscripts.gmap, all 106 scripts dumped): only script 36
+(WaitKilled on aPickup_00) on the current default path; scripts 54 (WaitKilled aAmbulance_01), 59
+(SetUsUpTheBomb / DestroyCar aVan_00) and 62 (SetUsUpTheBomb aPorsche_00) are past it. Any
+CityPlayback car wrecked to health 0 also reaches it through the same timer and owner. Opcodes 106 /
+74 still stop on the effects, stopDriving and +421 (no CityVehiclePose::exploded owner, OG-323).
+
+Open items: the scripted VehicleController that Enable (opcode 21, kind 6 -> AIManager::addAI) gives
+the pickup in the original has no CityRender owner; NPCs CityRender does not keep after their
+scene (a Released YakuzaA_00 before its despawn) are no victims; the pedestrian, traffic, seated
+player and live-NPC victims stop.
+
+OG-424 review. In play the pickup can only lose health to wall impacts while the player drives it
+(CityVehiclePose::applyWallImpact is CityRender's one vehicle-damage source), so the explosion 5000 ms
+later finds the player either still seated or on foot beside it:
+
+* On foot within 437 cm the 800-point explosion kills the 300-health player (the armor is skipped).
+  The original's ScriptManager::update death test does not depend on the script (flags240 0x4000 ->
+  s_failure 5), so `script36PickupScript` joins the scripts whose `playerHealth == 0` fails the
+  mission. Without it the dead player went on into the reinforcement scene (probe: player 100 cm
+  away, health 0, no failure, next frame of the scene). With it the failure screen, the Revive and
+  the checkpoint come back as for a death in the fights.
+* Still seated, the explosion stops at the seated-player preflight (probe: `unbound host:
+  Explosion::applyExplosionDamage 0x0032f769 (Player: the seated player, ...)`). The original zeroes
+  the driver's +0xe0 in the effects (0x3131ec..0x313346, PlayerTest::GetPlayer()->vt+0x1c == this) and then
+  PlayerTest::applyDamage's seated branch passes the amount to the car's applyDamage and to
+  AchievementManager::recordDamage (stat 18, a persistent maximum). Whether the driver's circle is in
+  the query depends on where PlayerTest keeps its body while it drives (Character::removeCollisions
+  only clears the filter), which is not ported; the effects' player death is not applied on this path
+  either. This stays a strict stop and is the likeliest one in play.
+* Ambient SpawnPoint pedestrians and traffic also stop the explosion inside the box (pedestrians) or
+  within 10 m of it (vehicles). Standing beside the pickup's staged spot for 180 s the nearest
+  pedestrian stayed 21.8 m (box distance) away and the nearest vehicle 20.5 m, so none was reached
+  there; a pickup wrecked on a busy street can still reach them.

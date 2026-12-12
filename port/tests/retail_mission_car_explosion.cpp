@@ -1,0 +1,237 @@
+// OG-424: Vehicle::explode 0x3130a1's tail for the production mission car (retail_mission_car_explosion.h):
+// the Vehicle +344 word and Explosion::applyExplosionDamage 0x32f769 over the CityRender victims.
+//
+// Original evidence (llvm-objdump --mcpu=arm1136jf-s, libsanangeles.so):
+//  * Vehicle(int) 0x30aa58..0x30aa5e: +344 = 0x80 << 16; explode reads +344 bits 16 (0x3130ce), 27 (stopSiren
+//    0x308171) and 14 (cleanupTargetDetection 0x310881).
+//  * applyExplosionDamage 0x32f769: b2World::Query 0x32f7e4 of (position -/+ radius) / 100, 100 shapes; for each
+//    owner other than NULL and the source: amount = (int)(damage * clamp((radius - |victim - source|) / radius,
+//    0, 1)) and applyDamage vt+0x84 (amount, NULL, true) at 0x32f81c.
+//  * PlayerTest::applyDamage 0x30142d: with the bool argument 1 the armor is skipped, +0xe0 -= amount (no clamp).
+//  * NPC::applyDamage 0x2fed91: +4 bit 2 -> +0xdc -= amount, notifyAttacked 0x2fed45: EvNPC {16, 9, this}.
+// The cp36 case is the scene the opening smoke's Continue from script 36 explodes the pickup in (OG-424 notes:
+// the positions logged at the explode frame).
+#include "retail_mission_car_explosion.h"
+#include "retail_script_error.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+int checks = 0;
+void require(bool condition, const std::string& message)
+{
+    if (!condition) throw std::runtime_error(message);
+    ++checks;
+}
+
+template <class Fn> std::string scriptError(Fn&& fn)
+{
+    try {
+        fn();
+    } catch (const RetailScriptError& error) {
+        return error.what();
+    }
+    return {};
+}
+
+using Victim = RetailCityExplosionVictim;
+using Point = std::array<float, 3>;
+
+Victim player(const Point& at, int32_t& health, bool seated = false)
+{
+    Victim v;
+    v.kind = Victim::Kind::player;
+    v.name = "Player";
+    v.position = at;
+    v.health = &health;
+    v.seated = seated;
+    return v;
+}
+Victim npc(std::string name, const Point& at, int32_t& health, uint32_t flags4, int32_t category = 0,
+           uint32_t flags240 = 0)
+{
+    Victim v;
+    v.kind = Victim::Kind::npc;
+    v.name = std::move(name);
+    v.position = at;
+    v.health = &health;
+    v.flags4 = flags4;
+    v.flags240 = flags240;
+    v.npcCategory = category;
+    return v;
+}
+Victim other(Victim::Kind kind, std::string name, const Point& at)
+{
+    Victim v;
+    v.kind = kind;
+    v.name = std::move(name);
+    v.position = at;
+    return v;
+}
+
+// applyExplosionDamage's amount, in the original's single precision (0x32f7ee..0x32f80a).
+int32_t amount(const Point& victim, const Point& source, float radius, int32_t damage)
+{
+    const float dx = victim[0] - source[0], dy = victim[1] - source[1], dz = victim[2] - source[2];
+    float factor = (radius - std::sqrt(dx * dx + dy * dy + dz * dz)) / radius;
+    factor = factor < 0.0f ? 0.0f : factor;
+    factor = factor < 1.0f ? factor : 1.0f;
+    return static_cast<int32_t>(static_cast<float>(damage) * factor);
+}
+
+struct Events {
+    std::vector<std::pair<int32_t, int32_t>> wanted;
+    std::vector<std::string> stayBetween;
+    RetailCityExplosionReceivers receivers()
+    {
+        RetailCityExplosionReceivers r;
+        r.wantedLevelManager = [this](int32_t word8, int32_t category) { wanted.emplace_back(word8, category); };
+        r.stayBetween = [this](std::string_view name) { stayBetween.emplace_back(name); };
+        return r;
+    }
+};
+
+void vehicleWord()
+{
+    require(retailVehicleCtorFlags344 == 0x800000u, "Vehicle(int) stores 0x80 << 16 into +344");
+    for (const auto bit : {retailVehicleRentedFlag344, retailVehicleTargetDetectedFlag344, retailVehicleSirenFlag344})
+        require(!(retailVehicleCtorFlags344 & bit), "the constructed word has none of the bits explode reads");
+    require(retailVehicleRentedFlag344 == 1u << 16 && retailVehicleTargetDetectedFlag344 == 1u << 14 &&
+                retailVehicleSirenFlag344 == 1u << 27,
+            "bits 16 (0x3130ce lsls #0xf), 14 and 27");
+}
+
+// The cp36 explode frame: the pickup at Marker_PimpCar_C3M2_01, the player near Juan, the two dead Locos.
+void cp36()
+{
+    const Point car{21335.f, -36134.f, 118.694f};
+    int32_t playerHealth = 300, juan = 100, loco1 = 0, loco2 = 0;
+    std::vector<Victim> victims{player({19904.f, -36589.2f, 118.694f}, playerHealth),
+                                npc("Juan_00", {20650.f, -35809.f, 110.f}, juan, 0x240, 2),
+                                npc("Loco_01", {20670.f, -35900.f, 118.694f}, loco1, 0x244, 4),
+                                npc("Loco_02", {20785.f, -36081.f, 118.694f}, loco2, 0x244, 4),
+                                other(Victim::Kind::pedestrian, "pedestrian 14", {17362.3f, -36485.4f, 0.f}),
+                                other(Victim::Kind::vehicle, "traffic 35", {16270.1f, -33126.1f, 0.f})};
+    for (auto& v : victims) v.zeroIsDead = true; // CityPlayback's health words (vulkan.cpp cityExplosionVictims)
+    const auto query = retailCityExplosionQuery(victims, car, 700.f);
+    require(query.size() == 3, "the query returns Juan and both Locos (the player's circle ends 681 cm left of it)");
+    for (const auto index : query) require(index >= 1 && index <= 3, "only the three NPCs");
+    Events events;
+    const auto expected2 = amount(victims[3].position, car, 700.f, 800);
+    require(expected2 == 168, "Loco_02 552.5 cm away: (int)(800 * 0.2106) = 168");
+    require(amount(victims[2].position, car, 700.f, 800) == 0 && amount(victims[1].position, car, 700.f, 800) == 0,
+            "Juan and Loco_01 are past 700 cm: amount 0");
+    retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800);
+    require(playerHealth == 300, "the player is outside the query");
+    require(juan == 100, "Juan's +4 (0x240) has no bit 2: NPC::applyDamage applies nothing and raises nothing");
+    require(loco1 == 0 && loco2 == 0, "the dead Locos: +0xdc -= amount (0 and 168), held as 0 (dead)");
+    require(events.wanted.size() == 2 && events.stayBetween.size() == 2,
+            "one EvNPC 9 per Loco, even for amount 0 (notifyAttacked follows the bit-2 test, not the amount)");
+    for (const auto& [word8, category] : events.wanted)
+        require(word8 == 9 && category == 4, "WantedLevelManager gets EvNPC +8 = 9 with the Loco's +428");
+    std::vector<std::string> names = events.stayBetween;
+    std::sort(names.begin(), names.end());
+    require(names == std::vector<std::string>{"Loco_01", "Loco_02"}, "StayBetween's onEvent sees each Loco");
+}
+
+void playerVictim()
+{
+    const Point car{0.f, 0.f, 0.f};
+    // On foot 100 cm away: (int)(800 * 600/700) = 685; armor skipped (bool argument 1), health goes negative.
+    int32_t health = 300;
+    std::vector<Victim> victims{player({100.f, 0.f, 0.f}, health)};
+    Events events;
+    retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800);
+    require(health == 300 - 685, "PlayerTest::applyDamage: +0xe0 -= 685 with no armor and no clamp");
+    // CityPlayback's representation: the same store, a dead player held as 0; a hit that leaves it alive is exact.
+    int32_t held = 300, alive = 800;
+    std::vector<Victim> heldVictims{player({100.f, 0.f, 0.f}, held), player({100.f, 0.f, 0.f}, alive)};
+    for (auto& v : heldVictims) v.zeroIsDead = true;
+    retailCityApplyExplosionDamage(heldVictims, events.receivers(), car, 700.f, 800);
+    require(held == 0 && alive == 800 - 685, "zeroIsDead: max(health - amount, 0)");
+    require(events.wanted.empty() && events.stayBetween.empty(), "the player raises no EvNPC");
+
+    // The circle (0.5 m) reaches into the box: a centre 740 cm out is returned (damage 0). Box2D 2.0.1's broad
+    // phase compares quantised bounds (b2BroadPhase: 65535 steps over InitWorld's 4000 m, lower bounds rounded
+    // down to even, upper bounds up to odd), so a circle ending 10 cm past the box is still returned; 40 cm past
+    // is not.
+    int32_t edge = 300, out = 300;
+    std::vector<Victim> rim{player({740.f, 0.f, 0.f}, edge)};
+    require(retailCityExplosionQuery(rim, car, 700.f).size() == 1, "a circle overlapping the box edge is returned");
+    std::vector<Victim> quantised{player({760.f, 0.f, 0.f}, out)};
+    require(retailCityExplosionQuery(quantised, car, 700.f).size() == 1, "the broad phase's quantised bounds");
+    std::vector<Victim> past{player({790.f, 0.f, 0.f}, out)};
+    require(retailCityExplosionQuery(past, car, 700.f).empty(), "a circle 40 cm past the box edge is not returned");
+    // The box is square: a corner 650/650 cm away (919 cm) is in the query with amount 0.
+    std::vector<Victim> corner{player({650.f, 650.f, 0.f}, edge)};
+    require(retailCityExplosionQuery(corner, car, 700.f).size() == 1, "the query box, not the radius, selects");
+    retailCityApplyExplosionDamage(corner, events.receivers(), car, 700.f, 800);
+    require(edge == 300, "beyond the radius: applyDamage(0) changes nothing");
+
+    // Seated: no CityRender body; stops only when it could be in the box.
+    int32_t seated = 300;
+    std::vector<Victim> driving{player({300.f, 0.f, 0.f}, seated, true)};
+    const auto error = scriptError([&] { retailCityApplyExplosionDamage(driving, events.receivers(), car, 700.f, 800); });
+    require(error.find("unbound host: Explosion::applyExplosionDamage 0x0032f769 (Player: the seated player") == 0,
+            "a seated player in reach stops: " + error);
+    require(seated == 300, "the stop applies nothing");
+    std::vector<Victim> farDriving{player({5000.f, 0.f, 0.f}, seated, true)};
+    require(retailCityExplosionQuery(farDriving, car, 700.f).empty(), "a seated player out of reach is no victim");
+}
+
+void strictVictims()
+{
+    const Point car{0.f, 0.f, 0.f};
+    Events events;
+    const auto stops = [&](std::vector<Victim> victims, const std::string& fragment, const std::string& what) {
+        std::vector<int32_t> before;
+        for (const auto& v : victims) before.push_back(v.health ? *v.health : 0);
+        const auto error = scriptError([&] { retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800); });
+        require(error.find("unbound host: Explosion::applyExplosionDamage 0x0032f769 (") == 0 &&
+                    error.find(fragment) != std::string::npos,
+                what + ": " + error);
+        for (size_t i = 0; i < victims.size(); ++i)
+            require(!victims[i].health || *victims[i].health == before[i], what + ": nothing applied before the stop");
+        require(events.wanted.empty() && events.stayBetween.empty(), what + ": no event");
+    };
+    int32_t playerHealth = 300, alive = 100, dead = 0, riding = 0;
+    // The player (owned) first, then the unowned victim: the preflight stops before the player is damaged.
+    stops({player({0.f, 100.f, 0.f}, playerHealth), other(Victim::Kind::pedestrian, "pedestrian 3", {200.f, 0.f, 0.f})},
+          "pedestrian 3: an ambient pedestrian", "a pedestrian in the box");
+    stops({player({0.f, 100.f, 0.f}, playerHealth), npc("Loco_01", {200.f, 0.f, 0.f}, alive, 0x244)},
+          "Loco_01: EvNPC 9 of a live NPC reaches its NPCController::onEvent 0x0034228d", "a live bit-2 NPC");
+    stops({npc("Driver", {200.f, 0.f, 0.f}, riding, 0x244, 0, 0x10000)}, "Driver: an NPC in a vehicle",
+          "an NPC with +236 bit 0x10000");
+    stops({other(Victim::Kind::vehicle, "aVan_00", {1500.f, 0.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle in reach");
+    // A live NPC without bit 2, a dead bit-2 NPC and far objects are owned.
+    std::vector<Victim> owned{npc("Juan_00", {200.f, 0.f, 0.f}, alive, 0x240), npc("Loco_02", {0.f, 200.f, 0.f}, dead, 0x244),
+                              other(Victim::Kind::pedestrian, "pedestrian 9", {2000.f, 0.f, 0.f}),
+                              other(Victim::Kind::vehicle, "aVan_00", {1800.f, 0.f, 0.f})};
+    retailCityApplyExplosionDamage(owned, events.receivers(), car, 700.f, 800);
+    require(alive == 100 && dead == -amount({0.f, 200.f, 0.f}, car, 700.f, 800),
+            "Juan untouched, the dead Loco loses the amount");
+    require(events.wanted.size() == 1 && events.stayBetween == std::vector<std::string>{"Loco_02"},
+            "the dead Loco's EvNPC only");
+}
+} // namespace
+
+int main()
+{
+    try {
+        vehicleWord();
+        cp36();
+        playerVictim();
+        strictVictims();
+    } catch (const std::exception& error) {
+        std::cerr << "retail_mission_car_explosion: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "retail_mission_car_explosion: " << checks << " checks passed\n";
+    return 0;
+}

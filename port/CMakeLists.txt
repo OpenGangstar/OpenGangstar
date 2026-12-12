@@ -2554,6 +2554,18 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-424: Vehicle::explode 0x3130a1's Vehicle +344 gates and Explosion::applyExplosionDamage 0x32f769 for the
+# production mission car (the CityRender LevelObjects as victims, the EvNPC receivers).
+target_sources(opengangstar_physics PRIVATE retail_mission_car_explosion.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_mission_car_explosion_test tests/retail_mission_car_explosion.cpp)
+    target_link_libraries(retail_mission_car_explosion_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_mission_car_explosion_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_mission_car_explosion COMMAND retail_mission_car_explosion_test)
+endif()
+
 # OG-306: the LevelObject words WaitKilled (87) writes on the production mission car.
 target_sources(opengangstar_physics PRIVATE retail_mission_car_marks.cpp)
 if(BUILD_TESTING)

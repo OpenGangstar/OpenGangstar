@@ -18,7 +18,8 @@
 // a host lacking any gets an unbound-host stop naming exactly the unowned ones, before any call or store.
 // Production's ownership (vulkan.cpp CityMissionCarExplosion::owns: the stage, the effects / stopDriving /
 // exploded once CityVehiclePose::exploded is set (the timer path only) and CityRender::achievements) is the
-// `production` case. OG-356: RetailVehicle (every callee owned) is the `fullTail` case; tests/retail_vehicle.cpp
+// `production` case (OG-424: plus the +344 gates, applyExplosionDamage and raiseVehicleDestroyed, so the timer path
+// owns every callee). OG-356: RetailVehicle (every callee owned) is the `fullTail` case; tests/retail_vehicle.cpp
 // replays its explode against the original trace.
 #include "retail_achievements.h"
 #include "retail_mission.h"
@@ -121,14 +122,19 @@ struct CarHost final : RetailVehicleExplosionStage::Host, RetailStageExplodeHost
     int ownershipQueries = 0;
 };
 
-// Production (vulkan.cpp CityMissionCarExplosion::owns): the timer path, after CityVehiclePose::exploded, owns the
-// effects, stopDriving and exploded too; opcodes 106 / 74 (no CityVehiclePose::exploded) own only the stage,
-// hideHighlight and the AchievementManager. OG-334: hideHighlight (0x3132b6) is OG-306's mission car marks on
-// both paths.
-const std::set<Callee> productionOwned{Callee::stage, Callee::effects, Callee::stopDriving, Callee::exploded,
-                                       Callee::hideHighlight, Callee::recordDestroyedVehicle};
-const std::set<Callee> productionScriptOwned{Callee::stage, Callee::hideHighlight, Callee::recordDestroyedVehicle};
 const std::set<Callee> everyOwned(allCallees.begin(), allCallees.end());
+// Production (vulkan.cpp CityMissionCarExplosion::owns): the timer path, after CityVehiclePose::exploded, owns the
+// effects, stopDriving and exploded too; opcodes 106 / 74 (no CityVehiclePose::exploded) own the rest only.
+// OG-334: hideHighlight (0x3132b6) is OG-306's mission car marks on both paths. OG-424: highlight344, stopSiren and
+// cleanupTargetDetection are the car's Vehicle +344 (bits 16 / 27 / 14 clear), applyExplosionDamage is
+// retailCityApplyExplosionDamage over the CityRender victims (its preflight, tests/retail_mission_car_explosion.cpp)
+// and raiseVehicleDestroyed reaches an AIManager without a controller of the car: with ownable victims the timer
+// path owns every callee.
+const std::set<Callee> productionOwned = everyOwned;
+const std::set<Callee> productionScriptOwned{Callee::stage, Callee::highlight344, Callee::applyExplosionDamage,
+                                             Callee::raiseVehicleDestroyed, Callee::stopSiren,
+                                             Callee::cleanupTargetDetection, Callee::hideHighlight,
+                                             Callee::recordDestroyedVehicle};
 
 // The callees the stop names, in the order it names them.
 std::vector<Callee> named(const std::string& error)
@@ -192,35 +198,29 @@ void fullTail()
             "the exploding Vehicle's explode calls and queries nothing");
 }
 
-// Production's owners: the stage, the effects / stopDriving / exploded (timer path), the mission car marks'
-// hideHighlight (OG-334) and the AchievementManager. The others stop the explode before any call.
+// Production's owners: every callee on the timer path (OG-424); opcodes 106 / 74 lack the effects / stopDriving /
+// exploded (no CityVehiclePose::exploded), which stop the explode before any call.
 void production()
 {
     CarHost host(productionOwned, true);
     const auto before = host.achievements->stat(12);
     const auto error = scriptError([&] { retailExplodeStageVehicle("aPickup_00", host); });
-    requireStop(error, "aPickup_00",
-                {Callee::highlight344, Callee::applyExplosionDamage, Callee::raiseVehicleDestroyed, Callee::stopSiren,
-                 Callee::cleanupTargetDetection},
-                "production ownership");
-    require(host.log.empty() && !host.stage.state().exploding && !host.stage.state().explosionFinished &&
-                host.achievements->stat(12) == before,
-            "the stop calls nothing and stores nothing (+900 stays 0, stat 12 unchanged)");
+    require(error.empty() && host.log == allCallees, "production ownership: the timer explode runs the whole tail");
+    require(host.stage.state().exploding && host.achievements->stat(12) == before + 1,
+            "the timer explode stores +900 and records the destroyed vehicle");
 
     // Opcodes 106 / 74 on a car whose CityVehiclePose has not exploded: effects, stopDriving and exploded
     // have no owner and are named (in call order) instead of being skipped.
     CarHost script(productionScriptOwned, true);
     requireStop(scriptError([&] { retailExplodeStageVehicle("aPickup_00", script); }), "aPickup_00",
-                {Callee::highlight344, Callee::effects, Callee::applyExplosionDamage, Callee::stopDriving,
-                 Callee::raiseVehicleDestroyed, Callee::stopSiren, Callee::cleanupTargetDetection, Callee::exploded},
+                {Callee::effects, Callee::stopDriving, Callee::exploded},
                 "production ownership without the timer (script explode)");
     require(script.log.empty() && !script.stage.state().exploding, "the script stop calls nothing");
 
     // Without the AchievementManager, recordDestroyedVehicle is named too.
     CarHost bare(productionOwned, false);
     requireStop(scriptError([&] { retailExplodeStageVehicle("aVan_00", bare); }), "aVan_00",
-                without({Callee::stage, Callee::effects, Callee::stopDriving, Callee::exploded, Callee::hideHighlight}),
-                "no AchievementManager");
+                {Callee::recordDestroyedVehicle}, "no AchievementManager");
 
     // Each single unowned callee is named alone and stops the whole call.
     for (const auto missing : allCallees) {
@@ -274,10 +274,6 @@ void opcodes()
                 if (timerFirst) {
                     // The dead car's Vehicle::Update timer: the same call, through the same host.
                     const auto timer = scriptError([&] { retailExplodeStageVehicle("BombCar", car); });
-                    if (!owned) {
-                        requireStop(timer, "BombCar", without(productionOwned), "the timer explode");
-                        continue; // the stop ends the frame: no script runs after it
-                    }
                     require(timer.empty() && car.log == allCallees, "the timer explode runs the whole tail");
                 }
                 const auto logged = car.log.size();
@@ -312,7 +308,7 @@ void opcodes()
                     (timerFirst ? " after the timer" : "");
                 // The script's explode adds the whole tail once (not after the timer: the gate returns).
                 const auto expectTail = [&](const std::string& error) {
-                    if (owned) {
+                    if (owned || timerFirst) {
                         require(error.empty(), what + ": " + error);
                         const std::vector<Callee> tail(car.log.begin() + static_cast<std::ptrdiff_t>(logged),
                                                        car.log.end());
@@ -336,7 +332,7 @@ void opcodes()
                 const auto error = scriptError([&] { cause = conditions.update(16, false, {}, noLookup).failureCause; });
                 require(calls == std::vector<std::string>{"BombCar"}, what + ": the expired bomb explodes its Vehicle");
                 expectTail(error);
-                if (owned)
+                if (owned || timerFirst)
                     require(cause == -1 && conditions.size() == 0, what + ": the condition fails with cause -1");
             }
         }
