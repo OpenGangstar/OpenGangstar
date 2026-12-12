@@ -151,6 +151,12 @@ bool retailPlayerSnipe(RetailPlayerAttackContext, RetailWeaponState &weapon);
 bool retailPlayerPhoto(RetailPlayerAttackContext, RetailWeaponState &weapon);
 // PlayerTest::attack(bool first) 0x305a1d; the result is the original r0.
 bool retailPlayerAttack(RetailPlayerAttackContext, bool first);
+// PlayerTest::attack 0x305a1d's melee tail (0x305ae6..0x305b64, a weapon neither gun nor projectile), shared by
+// retailPlayerAttack and the CityPlayback player (OG-453): a category 5 / 8 target that Character::isDown, within
+// isTargetInRange(range * 2, cone), is kicked (Character::kick 0x2f6fb9, 0x305b4e); otherwise `first` runs
+// Character::goToIdle 0x2f1cfd (0x305b60) and Character::punch 0x2f710d is called (0x305b0c; PlayerTest has no punch
+// override: the call is a direct bl).
+bool retailPlayerAttackMelee(RetailPlayerAttackContext, RetailWeaponState &weapon, bool first);
 // Vehicle::shoot 0x310909 on `vehicle` (its driver +0x2b8 is the world's vehicleDriver row).
 void retailVehicleShoot(RetailCharacterCombatHost &, RetailPlayerAttackWorld &, RetailCombatObject vehicle);
 

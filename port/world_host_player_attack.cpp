@@ -263,7 +263,11 @@ bool retailPlayerAttack(RetailPlayerAttackContext c, bool first) {
             return false;
         return c.player.shoot(speed, first); // vt+0x14 PlayerTest::shoot 0x303b6d
     }
-    // Melee.
+    return retailPlayerAttackMelee(c, weapon, first);
+}
+
+// PlayerTest::attack 0x305a1d's melee tail (0x305ae6..0x305b64), after acquireTarget and the gun tests.
+bool retailPlayerAttackMelee(RetailPlayerAttackContext c, RetailWeaponState &weapon, bool first) {
     const RetailCombatObject target = c.player.target(); // 0x305aea
     if (target) {
         const std::int32_t category = c.host.objectCategory(target); // 0x305af6

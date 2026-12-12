@@ -88,6 +88,11 @@ bool Win32TouchInput::takePunchPress()
     return std::exchange(punchPressed, false);
 }
 
+bool Win32TouchInput::takePunchRelease()
+{
+    return std::exchange(punchReleased, false);
+}
+
 int Win32TouchInput::takeRadioStep()
 {
     const auto step = radioStep;
@@ -150,6 +155,7 @@ void Win32TouchInput::pollGamepad(HWND window)
 void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
 {
     const auto pressed = state.wButtons & ~gamepad.wButtons;
+    if (!menuPointer && (gamepad.wButtons & ~state.wButtons & XINPUT_GAMEPAD_Y)) punchReleased = true;
     if (menuPointer) {
         if (pressed & XINPUT_GAMEPAD_DPAD_UP) --navigation.step;
         if (pressed & XINPUT_GAMEPAD_DPAD_DOWN) ++navigation.step;
@@ -205,6 +211,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             if (key == VK_OEM_4) radioStep = -1;
             if (key == VK_OEM_6) radioStep = 1;
         }
+        if (type == WM_KEYUP && keys[key] && !menuPointer && key == 'F') punchReleased = true;
         keys[key] = type == WM_KEYDOWN;
         return false;
     }
@@ -216,6 +223,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         vehiclePressed = false;
         targetLockPressed = false;
         punchPressed = false;
+        punchReleased = false;
         radioStep = 0;
         cameraTaps.clear();
         cameraTouchReleases.clear();

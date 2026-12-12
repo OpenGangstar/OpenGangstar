@@ -3373,7 +3373,6 @@ void activateLocoGuard(CityRender& city)
     auto& playback = city.playback;
     playback.clearFightOpponents();
     playback.locoLockTarget.reset();
-    playback.playerPunchMs.reset();
     playback.spawnFightOpponent(city.opening, city.terrain, *route.locoGuardPlacement, false);
     CityScriptProgram program(1);
     for (const auto& [opcode, payload] : route.locoGuardCommands)
@@ -9895,6 +9894,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 touch->takeTargetLockPress();
                 touch->takePunchPress();
+                touch->takePunchRelease();
                 touch->takeRadioStep();
                 touch->takeCameraDrag();
                 touch->takeCameraTaps();
@@ -10122,7 +10122,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->taggedFightNextScene = nullptr;
                         playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
-                        playback.playerPunchMs.reset();
                         cityRender->pendingHummerCinematic = nullptr;
                         cityRender->hummerArrivalFadeMs.reset();
                         cityRender->hummerRouteScript.reset();
@@ -10134,7 +10133,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->locoGuardMarked = false; // the rewind's showHighlight(-1) of WaitKilled's action
                         playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
-                        playback.playerPunchMs.reset();
                         playback.postLcVehicleActive = false;
                         activatePostLcCheckpoint(*cityRender);
                     } else if (cityRender->postLcIntroFinished) activatePostLcDrive(*cityRender);
@@ -10170,6 +10168,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             const bool lockPressed = touch->takeTargetLockPress();
             const bool punchPressed = touch->takePunchPress();
+            const bool punchReleased = touch->takePunchRelease();
             const int radioStep = touch->takeRadioStep();
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
@@ -10225,9 +10224,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // runs acquireTarget 0x3035d1 before the punch: with no target, getAttackableTarget 0x303315
                     // becomes the lock, which WaitForLock (108) waits on (script 17 blinks the attack button for it).
                     if (lockPressed && cityRender->payphoneTargetLocked) cityRender->payphoneTargetLocked = false;
-                    if (punchPressed && !cityRender->payphoneTargetLocked)
+                    if (punchPressed && !cityRender->payphoneTargetLocked) {
                         cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
                             cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
+                        // OG-453: _SetTarget(target, true)'s Character::goToCombatIdle (0x3012c4).
+                        if (cityRender->payphoneTargetLocked)
+                            playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
+                    }
                 }
                 if (cityRender->payphoneLockScript) {
                     RetailMissionHooks mission;
@@ -10609,7 +10612,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto time = scene.followCameraMs.value_or(scene.durationMs);
                         playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
-                        playback.playerPunchMs.reset();
                         for (const auto& target : targets) {
                             const auto initial = std::find_if(scene.placements.rbegin(), scene.placements.rend(),
                                 [&](const auto& cue) { return cue.actor == target && cue.timeMs <= time; });
@@ -11028,7 +11030,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             basketball ? route.basketballFightCommands : route.cooperFightCommands;
                         playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
-                        playback.playerPunchMs.reset();
                         for (const auto& target : targets) {
                             const auto origin = std::find_if(scene.placements.rbegin(), scene.placements.rend(),
                                 [&](const auto& cue) { return cue.actor == target; });
@@ -11114,7 +11115,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
                 const bool reached = playback.timeAfterCheckpointMs.has_value();
                 if (!sceneEnded && !scriptedArrival && !cityBlockingTutorialShown(*cityRender) && !occupied &&
-                    playback.playerHealth > 0 && !playback.playerPunchMs && !playback.playerReactionLocked() &&
+                    playback.playerHealth > 0 && !playback.playerPunching() && !playback.playerReactionLocked() &&
                     !(playback.vehicle && playback.vehicle->doorAction))
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
@@ -11138,7 +11139,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto previousDistance = playback.drivenKilometers;
                 // OG-332: an enter press nearest a parked SpawnPoint car makes it the CityPlayback car, which drive()
                 // then enters; a traffic car (driver hijack) stops strictly.
-                if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs && !cityBlockingTutorialShown(*cityRender) &&
+                if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunching() && !cityBlockingTutorialShown(*cityRender) &&
                     interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
                 // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
@@ -11150,7 +11151,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.playerEvent = [render = cityRender.get()](int32_t state) {
                     render->wanted.onEvent({retailWantedEvPlayer, state, 0});
                 };
-                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs &&
+                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunching() &&
                     !cityBlockingTutorialShown(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
@@ -11172,9 +11173,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
-                        playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed);
+                        playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed,
+                                                   punchReleased);
                     else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
-                                                       punchPressed, cityRender->payphoneTargetLocked);
+                                                       punchPressed, cityRender->payphoneTargetLocked, punchReleased);
                     playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
                     if (cityRender->audio)
                         for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
@@ -14081,7 +14083,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             }
                             // F again as soon as the previous punch ends (PlayerTest's punch clip), as a player
                             // mashing the punch button would: one Loco punches back-to-back once hit.
-                            if (!playback.playerPunchMs) pressKey('F');
+                            if (!playback.playerPunching()) pressKey('F');
                             else update(16);
                             if (playback.locoLockTarget && !isTarget(*playback.locoLockTarget))
                                 throw std::runtime_error("Script 27's punch press locked the ally " +
@@ -14456,7 +14458,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 nearest = 80;
                             }
                             // F again as soon as the previous punch ends (PlayerTest's punch clip), as at script 27.
-                            if (!playback.playerPunchMs) pressKey('F');
+                            if (!playback.playerPunching()) pressKey('F');
                             else update(16);
                             int dead = 0;
                             for (const auto& [name, opponent] : playback.locoOpponents) {

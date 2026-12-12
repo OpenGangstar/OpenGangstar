@@ -3652,6 +3652,8 @@ CityOpening meleeTestOpening(float attackerYaw)
     route.handRangeCm = 150; // Fists (metatype 50): range 150, cone 25, damage 12
     route.handConeDegrees = 25;
     route.handDamage = 12;
+    // OG-453: the player's Weapon (WeaponManager::getCurrentWeapon: Fists) for PlayerTest::attack's range reads.
+    route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
     route.cinematicPlacements.push_back({0, "Loco_00", {0, 0, 0}, {0, 0, attackerYaw}, true});
     auto& attacker = opening.actors.emplace_back();
     attacker.name = "Loco_00";
@@ -3769,7 +3771,8 @@ void verifyMeleeAi()
                 "The NPC's run crossed a solid wall.");
     }
     {
-        // The player's punch: Character::punched on the NPC (rightpunch 94 -> flinch 84) with +4 bit 2.
+        // The player's punch: Character::punched on the NPC with +4 bit 2 (OG-453: the first press goes to the idle,
+        // so Character::punch selects 144 idle_to_combat_hand_rightpunch -> flinch 83).
         // OG-423: PlayerTest::attack 0x305a1d -> Character::punch 0x2f710d calls Character::punched in the same
         // call, so the flinch and the damage land in the frame of the press; the clip's later frames add nothing.
         // OG-447: without bit 2 Character::punch's filter (0x2f71cc) reaches no punched: no flinch, no damage.
@@ -3782,10 +3785,13 @@ void verifyMeleeAi()
             fighter.payphonePursuer = CityPlayerPose{{0, 80, 0}, 0};
             fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
             fighter.payphoneMelee.flags4 = flags4;
+            // OG-453: standing (civil_man_idle 36): at -1 Character::isDown holds, and PlayerTest::attack kicks.
+            fighter.payphoneMelee.clock.animation = 36;
+            fighter.payphoneMelee.clock.loop = true;
             fighter.payphoneOpponentHealth = 20;
             fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
             require(fighter.payphoneOpponentHealth == (flags4 & 4 ? 8 : 20) &&
-                        fighter.payphoneMelee.clock.animation == (flags4 & 4 ? 84 : -1),
+                        fighter.payphoneMelee.clock.animation == (flags4 & 4 ? 83 : 36),
                     "The player's punch did not apply Character::punched in the frame of the press, or reached an "
                     "NPC without +4 bit 2 (Character::punch's filter).");
             fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
@@ -3796,7 +3802,7 @@ void verifyMeleeAi()
             fighter.playerCombat.clock.loop = false;
             fighter.punchPayphoneOpponent(opening, terrain, 50, false, true);
             fighter.punchPayphoneOpponent(opening, terrain, 0, true, true);
-            require(!fighter.playerPunchMs, "The knocked-down player started a punch.");
+            require(!fighter.playerPunching(), "The knocked-down player started a punch.");
         }
     }
     {
@@ -4342,13 +4348,13 @@ void verifyPlayerLock()
                 "The punch press did not lock the best Loco and punch it in the same press.");
         playback.locoOpponents.at("Loco_00").pose.position = {0, -290, 0};
         playback.locoOpponents.at("Loco_01").pose.position = {0, -60, 0};
-        playback.playerPunchMs.reset();
+        playback.playerCombat.clock = {}; // OG-453: the punch clip over (the idle)
         playback.punchLocoOpponent(opening, terrain, 0, true, false);
         require(playback.locoLockTarget == std::optional<std::string>("Loco_00"),
                 "The punch press switched the lock (acquireTarget returns while Character +260 is set).");
         playback.punchLocoOpponent(opening, terrain, 0, false, true);
         require(!playback.locoLockTarget, "The lock button did not let the target go (_SetTarget(0, true)).");
-        playback.playerPunchMs.reset();
+        playback.playerCombat.clock = {}; // OG-453: the punch clip over (the idle)
         playback.punchLocoOpponent(opening, terrain, 0, true, false);
         require(playback.locoLockTarget == std::optional<std::string>("Loco_01"),
                 "The punch press after a release did not take the best Loco.");
@@ -4400,20 +4406,27 @@ void verifyPlayerLock()
         prepare(playback, opening, {{"Juan_00", {0, -80, 0}}});
         auto& juan = playback.locoOpponents.at("Juan_00");
         juan.attacking = false;
+        // OG-453: standing (36): an enabled Character is at -1 (Character::enable), which Character::isDown takes as
+        // down, and PlayerTest::attack kicks a downed target (Character::kick has no +4 filter).
+        juan.melee.clock.animation = 36;
+        juan.melee.clock.loop = true;
         playback.locoLockTarget = "Juan_00"; // a lock the original cannot take: the filter alone guards the punch
         playback.meleeSounds.clear();
         playback.punchLocoOpponent(opening, terrain, 0, true, false);
-        require(playback.locoLockTarget == std::optional<std::string>("Juan_00") && playback.playerPunchMs,
+        require(playback.locoLockTarget == std::optional<std::string>("Juan_00") && playback.playerPunching(),
                 "The player did not punch the locked ally.");
-        require(juan.melee.clock.animation == -1 && juan.health == 100 && playback.meleeSounds.empty() &&
+        // OG-453: only the swing sound (Character::punch 0x2f71a8, before the filter).
+        require(juan.melee.clock.animation == 36 && juan.health == 100 && playback.meleeSounds.size() == 1 &&
                     !juan.melee.target,
                 "The player's punch reached the ally (Character::punch needs +4 bit 2 for a non-player target).");
         CityPlayback loco;
         prepare(loco, opening, {{"Loco_00", {0, -80, 0}}});
+        loco.locoOpponents.at("Loco_00").melee.clock.animation = 36;
+        loco.locoOpponents.at("Loco_00").melee.clock.loop = true;
         loco.locoLockTarget = "Loco_00";
         loco.punchLocoOpponent(opening, terrain, 0, true, false);
         const auto& victim = loco.locoOpponents.at("Loco_00");
-        require(victim.melee.clock.animation == 84 && victim.health == 88 &&
+        require(victim.melee.clock.animation == 83 && victim.health == 88 && // OG-453: 144 from the idle
                     victim.melee.target == std::optional<std::string>("Player"),
                 "The player's punch did not reach the Loco (Character::punched).");
     }();
@@ -4633,7 +4646,7 @@ void verifyNoLockPunch()
         f.playback.player->yaw = 90;
         f.playback.punchLocoOpponent(f.opening, f.terrain, 0, true, false);
         const auto& loco = f.playback.locoOpponents.at("Loco_00");
-        require(!f.playback.locoLockTarget && f.playback.playerPunchMs && loco.health == 100 &&
+        require(!f.playback.locoLockTarget && f.playback.playerPunching() && loco.health == 100 &&
                     loco.melee.clock.animation == -1 && !loco.melee.target && f.playback.player->yaw == 90,
                 "The punch with no lock reached, faced or locked the Loco in reach (Character::punch +260 NULL).");
     }();
@@ -4641,18 +4654,239 @@ void verifyNoLockPunch()
         // No opponent at all, then only the ally: the press still swings (no stand-in target gates it).
         TapLockFixture f({});
         f.playback.punchLocoOpponent(f.opening, f.terrain, 0, true, false);
-        require(f.playback.playerPunchMs && !f.playback.locoLockTarget,
+        require(f.playback.playerPunching() && !f.playback.locoLockTarget,
                 "The punch press with no target did not swing.");
         f.playback.punchLocoOpponent(f.opening, f.terrain, 16, false, false);
-        require(f.playback.playerPunchMs && *f.playback.playerPunchMs > 0, "The swing with no target was cut short.");
+        f.playback.updateLocoFight(f.opening, f.terrain, 16);
+        require(f.playback.playerPunching() && f.playback.playerCombat.clock.cursor > 0,
+                "The swing with no target was cut short.");
         TapLockFixture ally({{"Juan_00", {0, -80, 0}}});
         ally.playback.punchLocoOpponent(ally.opening, ally.terrain, 0, true, false);
         const auto& juan = ally.playback.locoOpponents.at("Juan_00");
-        require(ally.playback.playerPunchMs && !ally.playback.locoLockTarget && juan.health == 100 &&
+        require(ally.playback.playerPunching() && !ally.playback.locoLockTarget && juan.health == 100 &&
                     juan.melee.clock.animation == -1,
                 "The punch with only the ally near locked or reached it.");
     }();
     std::cout << "The player's punch with no lock swings and hits nothing.\n";
+}
+
+// OG-453: the player's punch is Character::punch 0x2f710d in full (retailCharacterPunch over the player's Character,
+// from PlayerTest::attack 0x305a1d's melee tail). It runs only from 89 or the idle 165, picks its clip from that
+// animation (the idle: s_fistsCombatSequence[0] 144, +224 = +228 = 1; 89: [+224], reset to 1 when +224 == +228),
+// draws lrand48() % 3 (0x2f716c) for the swing sound (0: 145, 1: 146, 2: 154; 0x2f71a8 / 0x2f72a0 / 0x2f721e) and
+// only then tests its target (0x2f71b4) and calls Character::punched with the clip. The first press (more than 500 ms
+// after the last release: CControlManager unknown45) goes to the idle first (Character::goToIdle 0x2f1cfd).
+namespace {
+// The lrand48 draws that take a fresh default stream to `state` (-1: none within `limit`).
+int drawsTo(std::uint64_t state, int limit = 16)
+{
+    RetailRandom48 reference;
+    for (int draws = 0; draws <= limit; ++draws) {
+        if (reference.state() == state) return draws;
+        reference.lrand48();
+    }
+    return -1;
+}
+
+int32_t swingSound(int32_t draw)
+{
+    static constexpr int32_t ids[] = {145, 146, 154};
+    return ids[draw % 3];
+}
+
+// The payphone attacker as the player's victim, with its AI off (its ActorAttack names no Player), so that only the
+// player's attack and the victim's Character::punched draw. Each is about 80 KB (CityOpening): the tests hold them on
+// the heap, since a dozen in one frame overflow the Debug build's 1 MB stack.
+struct PunchFixture {
+    RetailRandom48 random;
+    CityOpening opening = meleeTestOpening(0);
+    CityTerrain terrain = flatTerrain();
+    CityPlayback fighter;
+    bool locked;
+    explicit PunchFixture(bool target, uint32_t flags4 = 0x244, std::array<float, 3> at = {0, 80, 0}) : locked(target)
+    {
+        opening.actors.front().npcRecord = meleeTestRecord(flags4);
+        fighter.random48 = &random;
+        fighter.player = CityPlayerPose{{0, 0, 0}, 0};
+        fighter.payphonePursuer = CityPlayerPose{at, 0};
+        fighter.payphoneAttack = CityActorAttack{"Loco_00", "Juan_00"};
+        fighter.payphoneMelee.flags4 = flags4;
+        // Standing (civil_man_idle 36, looped): at -1 Character::isDown holds and PlayerTest::attack would kick.
+        fighter.payphoneMelee.clock.animation = 36;
+        fighter.payphoneMelee.clock.loop = true;
+    }
+    void press() { fighter.punchPayphoneOpponent(opening, terrain, 0, true, locked); }
+    void release() { fighter.punchPayphoneOpponent(opening, terrain, 0, false, locked, true); }
+    void advance(int ms)
+    {
+        for (int time = 0; time < ms; time += 10) {
+            fighter.punchPayphoneOpponent(opening, terrain, 10, false, locked);
+            fighter.updateLocoFight(opening, terrain, 10);
+        }
+    }
+    int32_t clip() const { return fighter.playerCombat.clock.animation; }
+};
+} // namespace
+
+void verifyPlayerPunchSwing()
+{
+    // No target: one draw, its swing sound, clip 144 from the idle, nothing hit (the draw precedes 0x2f71b4).
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        RetailRandom48 reference;
+        const auto draw = reference.lrand48();
+        require(drawsTo(f.random.state()) == 1 && f.fighter.meleeSounds == std::vector<int32_t>{swingSound(draw)},
+                "The player's punch with no target did not draw lrand48 once and play its swing sound.");
+        require(f.clip() == 144 && f.fighter.playerCombat.punchIndex == 1 && f.fighter.playerCombat.punchLast == 1 &&
+                    f.fighter.playerPunching() && (f.fighter.playerCombat.movementFlags & 0x1c000000u) == 0x1c000000u,
+                "From the idle Character::punch did not select 144 with +224 = +228 = 1 and +240 |= 0x1c000000.");
+        require(f.fighter.payphoneOpponentHealth == 100 && f.fighter.payphoneMelee.clock.animation == 36,
+                "The punch with no target hit the attacker.");
+    }
+    // A target in reach: the swing draw and sound first, then Character::punched's draws and sounds (a voice draw,
+    // perhaps the voice, and the hit sound) with the clip 144 (flinch 83) and the Fists damage.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(true);
+        auto& f = *fOwner;
+        f.press();
+        RetailRandom48 reference;
+        const auto swing = reference.lrand48();
+        int draws = 2;
+        std::vector<int32_t> sounds{swingSound(swing)};
+        if (reference.lrand48() % 100 < 30) {
+            static constexpr int32_t voices[] = {245, 231, 240}; // driver behaviour 0
+            sounds.push_back(voices[reference.lrand48() % 3]);
+            ++draws;
+        }
+        static constexpr int32_t hits[] = {152, 128, 139};
+        sounds.push_back(hits[reference.lrand48() % 3]);
+        ++draws;
+        require(drawsTo(f.random.state()) == draws && f.fighter.meleeSounds == sounds,
+                "The player's punch on a target did not draw the swing before Character::punched's draws, or its "
+                "sounds are not the swing then the victim's.");
+        require(f.fighter.payphoneOpponentHealth == 88 && f.fighter.payphoneMelee.clock.animation == 83 &&
+                    f.fighter.playerCombat.punchIndex == 2,
+                "The punch did not land Character::punched(144) (flinch 83, damage 12) and nextPunch.");
+    }
+    // A target the filter or the range refuses: still exactly the swing (draw and sound), no damage.
+    for (const auto& [flags4, at] : {std::pair{0x240u, std::array<float, 3>{0, 80, 0}},
+                                     std::pair{0x244u, std::array<float, 3>{0, 400, 0}}}) {
+        auto fOwner = std::make_unique<PunchFixture>(true, flags4, at);
+        auto& f = *fOwner;
+        f.press();
+        require(drawsTo(f.random.state()) == 1 && f.fighter.meleeSounds.size() == 1 &&
+                    f.fighter.payphoneOpponentHealth == 100,
+                "A punch the target filter or isTargetInRange refuses did not swing exactly once, or hit.");
+    }
+    // Each draw residue picks its sound (0: 145, 1: 146, 2: 154).
+    {
+        std::set<int32_t> seen;
+        for (uint32_t seed = 1; seed <= 24; ++seed) {
+            auto fOwner = std::make_unique<PunchFixture>(false);
+            auto& f = *fOwner;
+            f.random.srand48(seed);
+            RetailRandom48 reference;
+            reference.srand48(seed);
+            const auto draw = reference.lrand48();
+            f.press();
+            require(f.fighter.meleeSounds == std::vector<int32_t>{swingSound(draw)},
+                    "The swing sound is not lrand48() % 3's (145 / 146 / 154).");
+            seen.insert(f.fighter.meleeSounds.front());
+        }
+        require(seen == std::set<int32_t>{145, 146, 154}, "The seeds did not reach all three swing sounds.");
+    }
+    // The clip follows the player's animation, not the draw: after a clip the player is in 89; a press within 500 ms
+    // of the release is attack(false): from 89 the miss chain resets to s_fistsCombatSequence[1] 94, the hit chain
+    // takes [+224] (92 after one hit). A press later than that goes to the idle first: 144 again.
+    {
+        auto missOwner = std::make_unique<PunchFixture>(false);
+        auto& miss = *missOwner;
+        miss.press();
+        miss.advance(620);
+        require(miss.clip() == 89 && !(miss.fighter.playerCombat.movementFlags & 0x10000000u) &&
+                    (miss.fighter.playerCombat.movementFlags & 0x20000000u),
+                "The punch clip's end did not select 89 (switchCombatAnimation: +240 &= ~0x10000000, |= 0x20000000).");
+        miss.release();
+        miss.press();
+        require(miss.clip() == 94 && drawsTo(miss.random.state()) == 2,
+                "From 89 after a miss the punch did not reset to 94, or did not draw once.");
+        auto hitOwner = std::make_unique<PunchFixture>(true);
+        auto& hit = *hitOwner;
+        hit.press();
+        hit.advance(620);
+        hit.release();
+        const auto before = hit.fighter.meleeSounds.size();
+        hit.press();
+        require(hit.clip() == 92 && hit.fighter.payphoneMelee.clock.animation == 85 &&
+                    hit.fighter.meleeSounds.size() > before,
+                "From 89 after a hit the punch did not take s_fistsCombatSequence[2] 92 (flinch 85).");
+        auto lateOwner = std::make_unique<PunchFixture>(false);
+        auto& late = *lateOwner;
+        late.press();
+        late.advance(620);
+        late.release();
+        late.advance(530); // unknown45 is the last CControlManager::update's: now <= release + 500 there
+        late.press();
+        require(late.clip() == 144 && late.fighter.playerCombat.punchIndex == 1,
+                "A press more than 500 ms after the release did not go to the idle first (144).");
+        // Review: no release yet is no window (the CControlManager ctor zeroes unknown28[2], far behind the device's
+        // real time): from 89 (the lock's goToCombatIdle) the first press goes to the idle first, 144, not [1] 94.
+        auto freshOwner = std::make_unique<PunchFixture>(false);
+        auto& fresh = *freshOwner;
+        fresh.fighter.playerGoToCombatIdle(fresh.opening, fresh.terrain);
+        fresh.advance(100);
+        fresh.press();
+        require(fresh.clip() == 144, "The first press with no release yet ran in the 500 ms window (attack(false)).");
+    }
+    // A punch in progress: a press within the window returns at Character::punch's animation test (no draw, the clip
+    // goes on) and is buffered (unknown28[3]); the buffered press fires once at the clip's end. A press past the
+    // window (attack(true)) goes to the idle, which a punch clip does not refuse: a new 144 and draw.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        f.release();
+        f.advance(100);
+        const auto cursor = f.fighter.playerCombat.clock.cursor;
+        f.press();
+        require(drawsTo(f.random.state()) == 1 && f.clip() == 144 && f.fighter.playerCombat.clock.cursor == cursor &&
+                    f.fighter.attackControl.buffered,
+                "A press during the punch clip drew, restarted it or was not buffered.");
+        f.advance(520);
+        require(f.clip() == 89 || f.clip() == 144, "The buffered press did not leave the player fighting.");
+        require(drawsTo(f.random.state()) == 2, "The buffered press did not punch exactly once at the clip's end.");
+        // CControlManager::update returns while +240 has 0x10000000, so the Released raise waits for this clip's end.
+        require(f.fighter.attackControl.buffered && f.fighter.attackControl.autoPressed,
+                "The buffered press was released during its own punch.");
+        f.advance(620);
+        require(!f.fighter.attackControl.buffered && !f.fighter.attackControl.autoPressed &&
+                    drawsTo(f.random.state()) == 2,
+                "The buffered press was not released (EvVirtualButton Released) or punched twice.");
+        auto againOwner = std::make_unique<PunchFixture>(false);
+        auto& again = *againOwner;
+        again.advance(700);
+        again.press();
+        again.advance(100);
+        again.press();
+        require(drawsTo(again.random.state()) == 2 && again.clip() == 144 &&
+                    again.fighter.playerCombat.clock.cursor == 0,
+                "A press past the window during a punch did not go to the idle and punch again.");
+    }
+    // A knocked-down player (86: a ControlManager lock) neither draws nor punches.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(true);
+        auto& f = *fOwner;
+        f.fighter.playerCombat.clock.animation = 86;
+        f.fighter.playerCombat.clock.loop = false;
+        f.fighter.playerCombat.clock.endMs = 800;
+        f.press();
+        require(drawsTo(f.random.state()) == 0 && f.fighter.meleeSounds.empty() && !f.fighter.playerPunching(),
+                "The knocked-down player swung.");
+    }
+    std::cout << "The player's punch: Character::punch's clip from 89 / the idle, the lrand48 % 3 swing sound before "
+                 "the target test, Character::punched after it, the 500 ms attack window and the buffered press.\n";
 }
 
 // OG-423: opcode 46 0x33ac02 (NPC::attackTarget(NULL) on every faction 1 / 2 NPC, the target from the ported
@@ -6397,6 +6631,7 @@ int wmain(int argc, wchar_t** argv)
         verifyPlayerLock();
         verifyCameraTapLock();
         verifyNoLockPunch();
+        verifyPlayerPunchSwing();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();

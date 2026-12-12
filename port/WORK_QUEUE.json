@@ -10420,9 +10420,9 @@
     },
     {
       "id": "OG-453",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Player punch: model Character::punch 0x2f710d's lrand48 % 3 clip draw (0x2f716c) and swing sound (0x2f71a8) before the target test for the player; re-pin cp31 and re-measure vitals.",
-      "notes": "From the OG-449/451 review."
+      "notes": "From the OG-449/451 review. Done: the player punch runs the shared Character::punch port (0x2f710d) through a MeleePlayerAttack adapter; retailPlayerAttackMelee extracted from retailPlayerAttack (melee tail 0x305ae6..0x305b64: downed kick, goToIdle, punch); the 500 ms release window (CControlManager::update 0x32d72d, release stamp zeroed by the ctor 0x32d235), buffered press, F / gamepad Y release; combo clips 144/92/93/95/94; lrand48 % 3 picks swing sound 145/146/154 before the target test. Worst case 260 of 500 left (all-hits 220). Reviewed with reviewer fixes, BATCH121 with the full matrix."
     },
     {
       "id": "OG-454",
@@ -10441,6 +10441,12 @@
       "status": "TODO",
       "description": "Retry audio and caption: the City retry press calls audio->stopAll(), which has no original call (GSFailure::update/dtor, respawnFromBustedOrDie, Revive, rewindRunningScripts call no sound function; sound 18 plays on over the retry). Remove it, port PlayerTest::Respawn's ambient loop, update the retry smoke. Draw failureCaptionAnimation on the failure screen (END 4 for death, FAILED 5, BUSTED 6) instead of FAILED for all, keeping the press gate tied to the drawn animation's frame ends. Map playerArrested to the +424 flag once an arrest is ported.",
       "notes": "From the OG-455 review."
+    },
+    {
+      "id": "OG-457",
+      "status": "TODO",
+      "description": "Player combat input follow-ups: a stick move closes the combo window (handleStickMove 0x32e615, resetStickState); a release during a ControlManager lock reaches no handler; the 5000 ms combat exit (goFromCombatToIdle); the payphone buffered press re-running the acquire; draw the player reaction clips and the 86/162/164 clip ends; tests for the surviving mutations (player category 8, camera tap goToCombatIdle, player 165 guard).",
+      "notes": "From the OG-453 review."
     }
   ],
   "orchestrator_resources": [

@@ -683,10 +683,25 @@ struct CityPlayback {
     // The player's punched reaction in progress blocks the walk and a new punch while it is one Character::
     // setAnimation 0x2f1d91 does not interrupt (86, 164: retailAnimationCanBeInterrupted).
     bool playerReactionLocked() const;
-    // OG-415: Character::punched 0x2f6c45 on a fight opponent or the payphone attacker from the player's punch
-    // (animation 94 rightpunch or 92 leftpunch, the Fists damage).
-    void punchMeleeVictim(const CityOpening& opening, const CityTerrain& terrain, CityMeleeState& victim,
-                          int32_t animation);
+    // OG-453: the player's Character::punch 0x2f710d / kick 0x2f6fb9 clip in progress (90..95, 144 on the player's
+    // clock, playerCombat.clock): it blocks the walk; Character::punch / kick run only from 89 or the idle 165.
+    bool playerPunching() const;
+    // OG-453: PlayerTest::_SetTarget(target, true) 0x301261's Character::goToCombatIdle 0x2f2581 (0x3012c4) on the
+    // player when a lock is taken (acquireTarget, the camera tap): Fists select 89 on the player's clock.
+    void playerGoToCombatIdle(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-453: the COnFootControlHandler / CControlManager words of the on-foot Fists attack button. The release
+    // time (unknown28[2], handleAttackReleased 0x32e69d), unknown45 (CControlManager::update 0x32d72d: now <=
+    // release + 500, the press's PlayerTest::attack(!unknown45) `first`), the buffered press unknown28[3] (a press
+    // while +240 has 0x10000000) and unknown44 (the buffered press raised).
+    struct AttackControl {
+        // The CControlManager ctor 0x32d235 zeroes unknown28[2]; against the device's real time (getRealTime) that
+        // never opens the window, which the playback's clock (meleeRealTimeMs, from 0) would: unset until a release.
+        std::optional<uint32_t> releaseMs;
+        bool combo = false;
+        bool buffered = false;
+        bool autoPressed = false;
+    };
+    AttackControl attackControl;
     static constexpr int32_t playerMaxHealth = 300;
     static constexpr int32_t playerMaxArmor = 200;
     int32_t playerHealth = playerMaxHealth;
@@ -702,8 +717,6 @@ struct CityPlayback {
     bool nextMissionVehicleActive = false;
     bool postLcVehicleActive = false;
     bool nextMissionVehicleAcquired = false;
-    std::optional<double> playerPunchMs;
-    size_t playerPunchIndex = 0;
     RetailMissionConditions missionConditions;
     bool protectionRegistered = false;
     std::optional<int32_t> missionFailure;
@@ -802,8 +815,9 @@ struct CityPlayback {
     // punch press is PlayerTest::attack 0x305a1d: acquireTarget 0x3035d1 first (no target: playerAttackableTarget
     // becomes the lock), then the punch. PlayerTest::Update 0x304ec9 lets a dead, hidden (disabled) or near-vertical
     // (more than cos 15 degrees off the horizontal) target go.
+    // OG-453: `released` is the attack button's release (COnFootControlHandler::handleAttackReleased 0x32e69d).
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
-                          double deltaMs, bool pressed, bool lockPressed);
+                          double deltaMs, bool pressed, bool lockPressed, bool released = false);
     // OG-447: PlayerTest::getAttackableTarget(this, Fists, NULL) 0x303315 (the ported retailPlayerGetAttackableTarget)
     // over the enabled fight Characters (locoOpponents in name order, then the payphone attacker: its body once
     // ActorAttack made one, else `payphoneLock`'s placement) and the Player: an NPC with LevelObject +4 bit 2, alive,
@@ -831,7 +845,7 @@ struct CityPlayback {
     // opponent (NPC::Update's attack branch over the ported NPC::attackTarget()).
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
-                               double deltaMs, bool pressed, bool locked);
+                               double deltaMs, bool pressed, bool locked, bool released = false);
     // The vehicle explosion and the opening's ProtectCar registration (Mission::registerCondition
     // through retailMissionRegisterCondition). The conditions are evaluated by Mission::update
     // state 4 only (OG-149), over missionConditionFrame.

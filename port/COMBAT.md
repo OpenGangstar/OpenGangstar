@@ -568,6 +568,7 @@ Port (city_view.cpp, vulkan.cpp, retail_mission.*):
   CastRay (`meleeRayWorld`).
 * `punchActor` lands the player's punch contact (Character::punched on the locked target in range and
   short of a wall) in the frame of the press, not at half the clip; the clip still blocks a new punch.
+  (OG-453 replaced it with Character::punch in full; see the OG-453 section.)
 * The scripted unarmed teams (`scriptedMelee`) no longer issue their own attack; opcode 46 does. Script 36's
   post-fight reset also clears `attacking` and `rangedTarget`, so the ActorAttack path does not re-issue.
 
@@ -702,7 +703,7 @@ the filter Character::punch 0x2f710d applies (0x2f71b2..0x2f71dc, 0x2f73d0):
 * Any other target needs LevelObject +4 bit 2 (0x2f71cc).
 * Category 5 then gives punched (isTargetInRange, victimHittable); category 3 gives applyDamage(5).
 
-`retailCharacterPunch` (the NPC's punch) and `CityPlayback::punchMeleeVictim` (the player's punch) both call it. A
+`retailCharacterPunch` calls it, for the NPC's punch and (OG-453) the player's. A
 body without bit 2 (an ally, +4 0x240) takes no flinch, damage, sound or NPC::notifyAttacked from the player's
 punch. Before OG-447 the player's punch flinched any body and only the damage tested bit 2.
 
@@ -710,9 +711,54 @@ Deviations and open items:
 * Spawned ambient pedestrians are not candidates (they are not Characters on this path).
 * onObjectKilled (0x304c05) on a release by death is not ported: its lrand48 draw and killed-reaction sound (NPC +428
   0 to 3; the city Locos are +428 6 and the LocoGuards +428 5, so no fight on this path draws one) and its EvPlayer(1 / 7 / 0) raise.
-* OG-451 removed the no-lock nearest-opponent punch. The swing with no target still draws no lrand48 and plays no
-  swing sound on this path: the player's punch has never modelled Character::punch's swing draw (0x2f716c) and sound,
-  with or without a target.
+* OG-451 removed the no-lock nearest-opponent punch. (OG-453: the swing draw and sound are now modelled, with or
+  without a target.)
 * PlayerTest::Update's continuous orientTowards on the locked target is not ported. The punch still faces its body.
 * The city player has only Fists, so the gun branch (the hostility test, no distance filter) runs only in the shared
   function and its tests (`verifyPlayerLock`, city_collision.cpp; world_host_player_attack tests).
+
+## The player's punch is Character::punch (OG-453)
+
+The press path, checked against the ARM (logs in port/build/reviews/OG-453/logs):
+
+* COnFootControlHandler::handleAttackPressed 0x32e76d with Fists: a press while +240 has 0x10000000 (a punch clip)
+  and no automatic press pending sets unknown28[3] (a buffered press); then PlayerTest::attack(first) with
+  first = !unknown45 || unknown13. handleAttackHeld does nothing with Fists. handleAttackReleased 0x32e69d stamps
+  unknown28[2] and clears a pending automatic press.
+* CControlManager::update 0x32d72d (PlayerTest::Update 0x304fc2): unknown45 = now <= release + 500 ms. While +240 has
+  0x10000000 it returns; then a buffered press raises EvVirtualButton Pressed (one more attack, first false) and the
+  next update Released.
+* PlayerTest::attack 0x305a1d, melee tail 0x305ae6..0x305b64: a downed category 5 / 8 target within twice the
+  weapon range and the cone is kicked; otherwise first goes to the idle (Character::goToIdle 0x2f1cfd: 165), then
+  Character::punch 0x2f710d (no PlayerTest override).
+* Character::punch: from 89 it takes s_fistsCombatSequence[+224] (+224 reset to 1 when it equals +228; +240 |=
+  0x10000000); from the idle 165 it takes [0] 144 (+240 |= 0x1c000000, +224 = +228 = 1); any other animation returns
+  with no draw. Then lrand48() % 3 (0x2f716c) picks the swing sound: 0 145 (playEx 0x2f71a8), 1 146 (0x2f72a0), 2 154
+  (0x2f721e); no position, default priority. Only then the target test (0x2f71b4) and Character::punched with the
+  attacker's clip, and nextPunch. The draw picks the sound, not the clip.
+* A punch clip's end goes through Character::switchCombatAnimation to 89 (+240 &= ~0x10000000, |= 0x20000000).
+
+What runs (city_view.cpp): `retailPlayerAttackMelee` (world_host_player_attack.cpp, the melee tail of
+`retailPlayerAttack`) over a player adapter (`MeleePlayerAttack`) whose punch and kick are `retailCharacterPunch` /
+`retailCharacterKick` on the player's `MeleeNpc` (playerCombat: clock, +224, +228, +240). `cityPlayerAttackInput`
+models the release stamp, the 500 ms window, the buffered press and its Released raise. The player's clock now holds
+144 / 90..95 / 89; `playerPunching()` replaces the `playerPunchMs` stand-in timer. Win32 reports the F / gamepad Y
+release (`takePunchRelease`). The lock (getAttackableTarget, the payphone acquire) goes to 89 through
+Character::goToCombatIdle as _SetTarget 0x3012c4 does.
+
+Effects: every punch press that runs draws once more from the shared lrand48 stream and plays a swing; the harness
+presses F as soon as a clip ends, so its presses fall inside the 500 ms window and run the combo (144, 92, 93, 95 with a
+knockdown, 94) and kick downed targets. Script 26 to 28's fights take longer (see the review vitals).
+
+Deviations and open items:
+* The orientTowards stand-in facing (OG-447) is kept.
+* The 5000 ms combat exit (goFromCombatToIdle) is not modelled; it does not touch the punch.
+* The old wall test is dropped: Character::punch has none.
+* The payphone's buffered press does not re-run the acquire.
+* Walking ends 89 only; the walk / flinch interplay is unchanged. 86 / 162 / 164 ends keep the old handling.
+* The release stamp: the CControlManager ctor 0x32d235 zeroes unknown28[2] (+0x24), which against the device's real
+  time never opens the window; the port's stamp is unset until the first release (review fix: a 0 stamp against the
+  playback's clock, which starts at 0, opened the window for the first 500 ms).
+* Not modelled: COnFootControlHandler::handleStickMove 0x32e615 (a stick move) clears unknown28[2] (resetStickState,
+  str 0 at 0x32e63c), closing the window; a released attack button during a ControlManager lock reaches no handler
+  (onEvent returns), but the port stamps it.

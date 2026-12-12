@@ -53,6 +53,8 @@ public:
     bool takeVehiclePress();
     bool takeTargetLockPress();
     bool takePunchPress();
+    // OG-453: the attack button's release (F up, gamepad Y up): COnFootControlHandler::handleAttackReleased 0x32e69d.
+    bool takePunchRelease();
     int takeRadioStep();
     std::array<float, 2> takeCameraDrag();
     bool takeCameraRecenter();
@@ -78,6 +80,7 @@ private:
     bool vehiclePressed = false;
     bool targetLockPressed = false;
     bool punchPressed = false;
+    bool punchReleased = false;
     int radioStep = 0;
     bool menuPointer = false;
     MenuNavigation navigation;
