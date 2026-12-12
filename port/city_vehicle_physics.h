@@ -12,6 +12,14 @@
 // reads the pose back. See VEHICLE.md "OG-425".
 //
 // This file has no CityRender types: the playback passes its words in and reads them back.
+//
+// OG-435: every CityRender car is a Vehicle of the same world. In the original every enabled or spawned Vehicle owns
+// its bodies in PhysicAttributes::s_world (Vehicle::init 0x30fedd calls CreateBody when +632 is NULL; enable 0x30bb65
+// and OnSpawn 0x30bbbd run init; clean 0x310dcd, from disable / OnDespawn, destroys them), and GS3DStuff::update
+// 0x2e078d steps every eligible Vehicle in one fixed loop. CityVehicleWorld therefore holds all of the world's
+// CityVehiclePhysics and steps them together; car-car contacts reach ContactListener::Add 0x320351, which calls
+// Vehicle::collision 0x313385 on both cars (0x3204ee, 0x3207e4) and raises EvPlayer(22, 4) when a metatype-38 car
+// touches the player's car (0x32096e..0x3209c2). See VEHICLE.md "OG-435".
 
 #include "city_assets.h"
 
@@ -68,6 +76,7 @@ class CityVehicleWorld {
     // 9000) and calls each frame before the physics loop.
     void updateActive(const std::array<float, 3> &center, float halfExtentCm);
     std::size_t staticBodies() const;
+    std::size_t vehicles() const; // OG-435: the CityVehiclePhysics registered in this world
 
     struct Impl;
     Impl &impl() { return *state; }
@@ -86,6 +95,10 @@ struct CityVehicleFrame {
     std::int32_t health = 0;         // Vehicle +health after Vehicle::collision
     bool airborne = false;           // unknown505
     std::int32_t physicsSteps = 0;   // the frame's fixed 1/60 s UpdatePhysic / b2World::Step iterations
+    // OG-434: Vehicle +901 (explosionFinished). Vehicle::Update's death-water branch sets it (with health 0 and +421)
+    // instead of exploding; the explosion's postExplosion 0x30a2ad is its other writer.
+    bool explosionFinished = false;
+    std::array<float, 2> deformation{}; // OG-435: the front / rear damage words (CityVehiclePhysics::deformation)
 };
 
 // PlayerTest's statistics and the AchievementManager calls the Vehicle reaches (the playback words).
@@ -107,6 +120,9 @@ struct CityVehicleCallees {
     RetailRandom48 *random48 = nullptr; // libc lrand48 (impact sounds); required when reached
     RetailAudio *audio = nullptr;       // SoundManager; null: CityRender has no audio device, nothing plays
     std::function<void()> killPlayer;   // PlayerTest::GetPlayer()->health = 0; required when reached
+    // OG-435: EventManager::raise(EvPlayer(state)) 0x35494d of ContactListener::Add 0x32099e..0x3209c2 (state 4: a
+    // metatype-38 car touched the player's car); required when reached.
+    std::function<void(std::int32_t)> raisePlayerEvent;
 };
 
 class CityVehiclePhysics {
@@ -134,10 +150,34 @@ class CityVehiclePhysics {
     void setDriving(bool driving);
     bool driving() const { return isDriving; }
     // One game frame: the drive input (CDrivingControlHandler: throttle > 0 accelerate, < 0 brake; steer
-    // turn(steer > 0, |steer|)), RetailWorldUpdate::advance (Update, then the fixed UpdatePhysic / Step /
-    // stepPhysic loop) and step.
+    // turn(steer > 0, |steer|)), then the world's frame: RetailWorldUpdate::advance over every Vehicle of the world
+    // (Update, then the fixed UpdatePhysic / Step / stepPhysic loop; OG-435: GS3DStuff::update's eligible vector, in
+    // registration order) and each Vehicle's step. The CityPlayback car is the car that advances its world.
     CityVehicleFrame advance(double deltaMs, float throttle, float steer, const CityVehicleCallees &callees,
                              CityVehicleStatistics &statistics);
+    // OG-435: the pose the world's last frame left (no step).
+    CityVehicleFrame frame() const;
+    // OG-435 adapter (VEHICLE.md "OG-435"): a car whose drive is a CityRender mover (the SpawnPoint traffic's
+    // CityAmbientDrive, the race rival's CityRace, the Cooper's pursuit), not the vehicle AI that drives it in the
+    // original. While it follows, each call places the Vehicle at the mover's pose (SetRotation / SetPosition, as
+    // teleport, PhysicAttributes::Init when the ground triangle changed) and gives its three bodies the mover's
+    // velocity over `deltaMs` (a rigid motion, so the contacts see it move); the world's next frame then steps it
+    // as every other Vehicle. The car stops following (held) while
+    //  - Vehicle::collision marked it hit (+511 bit 0, 0x313532: a non-player car above 10 km/h): UpdatePhysic's
+    //    stop-drag (+511 bit 0 at 0x30decc skips the drive; 0x30eefc.. damps the wheel bodies; vt+0x70 Stop and
+    //    +511 = 0 at 0x30efe6..0x30eff2) then brakes it to Stop, as the original's AI car loses its drive until then;
+    //  - it is dead (health <= 0);
+    //  - its chassis touches a Vehicle that is not a following car (it cannot drive through it).
+    // A held car is not placed: the world steps it alone. Returns false while held, when the caller's mover must
+    // take the Vehicle's pose instead of moving; once the hold ends, resynchronize() tells the mover to continue from
+    // the Vehicle's pose.
+    bool follow(const std::array<float, 3> &position, float yawDegrees, double deltaMs,
+                std::optional<CityNavigation::TriangleRef> ground);
+    void setFollowing(bool value); // a car that follows a mover (false: parked, the Vehicle alone)
+    bool following() const;
+    bool held() const;   // following and held (see follow)
+    bool resynchronize(); // whether the hold ended since the last call (the mover continues from the Vehicle's pose)
+    std::size_t worldVehicles() const; // the Vehicles of this car's world (CityVehicleWorld::vehicles)
     // The CityVehiclePose deformation words the collisions of the last advance raised (Vehicle::collision's
     // repairVisualState branch 0x3134c0: front target 0 when the impact faces the front, else rear 1).
     std::array<float, 2> deformation() const;

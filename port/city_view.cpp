@@ -2364,7 +2364,9 @@ void CityVehiclePose::applyDamage(int32_t amount)
 
 void CityVehiclePose::updateExplosion(double deltaMs)
 {
-    if (health > 0 || exploded) return;
+    // OG-434: Vehicle::Update 0x313b01 takes its finished branch while +901 is set (the death water set it): the
+    // dead-timer / explode branch is not reached, the car never explodes.
+    if (health > 0 || exploded || explosionFinished) return;
     // Vehicle::Update calls explode once the dead vehicle's timer reaches 5000 ms.
     destroyedMs += std::max(0., deltaMs);
     if (destroyedMs < 5000) return;
@@ -2375,7 +2377,9 @@ void CityVehiclePose::updateExplosion(double deltaMs)
 
 CityVehiclePose::DamageEffect CityVehiclePose::damageEffect() const
 {
-    if (exploded || maxHealth <= 0) return DamageEffect::none;
+    // OG-434: the finished branch (+901) shows no smoke or fire: it resets the glass / light timelines and stops the
+    // fire sound 119; the damage-effect branch is not reached.
+    if (exploded || explosionFinished || maxHealth <= 0) return DamageEffect::none;
     if (health <= 0) return DamageEffect::fire;
     // Vehicle::Update compares the float health ratio against a double 0.3.
     const float ratio = static_cast<float>(health) / static_cast<float>(maxHealth);
@@ -2773,6 +2777,7 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     // Vehicle::Update's death water / the explosion effects: PlayerTest::GetPlayer()->health = 0 (the driver; the
     // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
     callees.killPlayer = [this] { playerHealth = 0; };
+    callees.raisePlayerEvent = playerEvent; // OG-435: ContactListener::Add's EvPlayer 4 (empty: throws when reached)
     const auto frame = physics.advance(deltaMs, car.occupied ? input[1] : 0.f, car.occupied ? input[0] : 0.f,
                                        callees, statistics);
     drivenCentimeters = statistics.distanceDriven;
@@ -2794,6 +2799,7 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     car.gear = frame.gear;
     car.health = frame.health;
     car.airborne = frame.airborne;
+    car.explosionFinished = car.explosionFinished || frame.explosionFinished; // OG-434: Vehicle +901
     if (const auto selected = physics.groundTriangle()) {
         const auto& index = terrain.groundNavigation;
         const auto found = std::find_if(index.begin(), index.end(), [&](const CityNavigation::TriangleRef& ref) {
@@ -2806,6 +2812,86 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     car.rearDeformation = deformation[1];
     car.physicsSync = CityVehiclePose::PhysicsSync{car.position, car.yaw, car.speed, car.health,
                                                    car.frontDeformation, car.rearDeformation};
+}
+
+namespace {
+std::optional<CityNavigation::TriangleRef> cityGroundRef(const CityTerrain& terrain, std::optional<size_t> triangle)
+{
+    if (triangle && *triangle < terrain.groundNavigation.size()) return terrain.groundNavigation[*triangle];
+    return std::nullopt;
+}
+
+std::optional<size_t> cityGroundIndex(const CityTerrain& terrain, const CityVehiclePhysics& physics)
+{
+    const auto selected = physics.groundTriangle();
+    if (!selected) return std::nullopt;
+    const auto& index = terrain.groundNavigation;
+    const auto found = std::find_if(index.begin(), index.end(), [&](const CityNavigation::TriangleRef& ref) {
+        return ref.buffer == selected->buffer && ref.indexOffset == selected->indexOffset;
+    });
+    if (found == index.end()) return std::nullopt;
+    return static_cast<size_t>(found - index.begin());
+}
+} // namespace
+
+// OG-435: a CityRender car's Vehicle joins its terrain's world as the CityPlayback car's does (stepVehiclePhysics):
+// the CreateStaticBodies bodies first, then Vehicle::Load with the car's Structs::Car record (enabled: CreateBody).
+void CityVehicleBody::attach(const CityActor& actor, const CityTerrain& terrain, const std::array<float, 3>& position,
+                             float yaw, std::optional<size_t> groundTriangle, bool following,
+                             std::optional<int32_t> health)
+{
+    if (physics && context == terrain.heightmap) {
+        physics->setFollowing(following);
+        return;
+    }
+    if (!terrain.heightmap)
+        throw std::runtime_error("unbound: Vehicle::CreateBody 0x30fac9 (the terrain has no retail heightmap: "
+                                 "PhysicAttributes::s_world)");
+    if (!actor.vehicleRecord)
+        throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 (the vehicle actor " + actor.name +
+                                 " has no Structs::Car record)");
+    physics.reset();
+    auto& world = *terrain.heightmap;
+    auto& b2 = world.physicAttributesWorld();
+    world.vehicleWorld().createStaticBodies(b2, terrain.staticBodies);
+    context = terrain.heightmap;
+    // Vehicle::Load's health is the record's (CityPlayback::spawnVehicle's CityActor::vehicleHealth).
+    if (!health && !actor.vehicleHealth)
+        throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 health (the vehicle actor " + actor.name +
+                                 " has no record health)");
+    const auto loaded = health ? *health : *actor.vehicleHealth;
+    physics = std::make_shared<CityVehiclePhysics>(actor, *actor.vehicleRecord, world.heightTerrain(), world.navigation,
+                                                   b2, world.vehicleWorld(), position, yaw,
+                                                   cityGroundRef(terrain, groundTriangle), loaded);
+    physics->setFollowing(following);
+}
+
+bool CityVehicleBody::moverFrame(const CityTerrain& terrain, std::array<float, 3>& position, float& yaw,
+                                 std::optional<size_t>& groundTriangle)
+{
+    if (!physics) return true;
+    const bool moves = physics->following() && !physics->held();
+    if (moves && !physics->resynchronize()) return true;
+    const auto f = physics->frame();
+    position = f.position;
+    yaw = f.yawDegrees;
+    if (const auto ground = cityGroundIndex(terrain, *physics)) groundTriangle = ground;
+    return moves;
+}
+
+bool CityVehicleBody::follow(const CityTerrain& terrain, std::array<float, 3>& position, float& yaw,
+                             std::optional<size_t>& groundTriangle, double deltaMs)
+{
+    if (!physics || !physics->following()) return false;
+    if (physics->follow(position, yaw, deltaMs, cityGroundRef(terrain, groundTriangle))) return true;
+    moverFrame(terrain, position, yaw, groundTriangle);
+    return false;
+}
+
+CityVehicleFrame CityVehicleBody::frame() const
+{
+    if (!physics) throw std::logic_error("OG-435: CityVehicleBody::frame of a car without a Vehicle.");
+    return physics->frame();
 }
 
 // The player's PhysicAttributes: one PhysicInfo, no supplied body and no jump composition (the
@@ -4969,7 +5055,7 @@ std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel
 }
 
 bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const CityTerrain& terrain,
-                      const CityVehiclePose* player, double deltaMs)
+                      const CityVehiclePose* player, double deltaMs, bool rivalHeld)
 {
     if (finished) return false;
     if (playerWaypoint == route.script33RaceCourse.size()) {
@@ -4991,7 +5077,8 @@ bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const 
 
     // Convert the scripted km/h value to centimeters per second.
     rival.speed = route.script33RivalSpeedKmh / 0.036f;
-    auto remaining = rival.speed * std::max(0., deltaMs) / 1000.;
+    // OG-435: a held rival's Vehicle brakes alone (CityVehiclePhysics::follow); the path resumes from its pose.
+    auto remaining = rivalHeld ? 0. : rival.speed * std::max(0., deltaMs) / 1000.;
     const auto& path = route.script33RivalPath;
     while (rivalWaypoint < path.size()) {
         const auto& target = path[rivalWaypoint];

@@ -423,6 +423,9 @@ struct CityVehiclePose {
     int32_t health = 0;
     int32_t maxHealth = 0;
     bool exploded = false;
+    // OG-434: Vehicle +901 (explosionFinished), read from the car's Vehicle: the death water finished the car without
+    // an explosion (Vehicle::Update 0x313b01), so updateExplosion never explodes it.
+    bool explosionFinished = false;
     std::array<bool, 2> lightEffects{};
     double lightTimeMs = 0;
     bool damageEnabled = false;
@@ -542,12 +545,36 @@ struct CityFightOpponent {
     std::optional<int32_t> faction;
 };
 
+// OG-435: the Vehicle (VEHICLE.md "OG-435") of a CityRender car that is not the CityPlayback car: a SpawnPoint traffic
+// or parked car, the race rival, the Cooper's car. It lives in its terrain's PhysicAttributes::s_world with the
+// CityPlayback car's Vehicle, and the CityPlayback car's frame steps them all (CityVehicleWorld). A car a CityRender
+// mover drives follows the mover (CityVehiclePhysics::follow); a parked car is the Vehicle alone.
+struct CityVehicleBody {
+    std::shared_ptr<CityHeightmapContext> context; // the world `physics` lives in (declared first: outlives it)
+    std::shared_ptr<CityVehiclePhysics> physics;
+    // Vehicle::Load / OnSpawn (CreateBody 0x30fac9) at the pose, when the car has no Vehicle in the terrain's world.
+    void attach(const CityActor& actor, const CityTerrain& terrain, const std::array<float, 3>& position, float yaw,
+                std::optional<size_t> groundTriangle, bool following, std::optional<int32_t> health = std::nullopt);
+    // Before the mover's frame: true when the mover moves the car; false when the pose words now hold the Vehicle's
+    // pose (a parked car, or a held follower: CityVehiclePhysics::follow).
+    // A follower whose hold just ended first takes the Vehicle's pose, then moves from there.
+    bool moverFrame(const CityTerrain& terrain, std::array<float, 3>& position, float& yaw,
+                    std::optional<size_t>& groundTriangle);
+    // After the mover's frame: the Vehicle follows the mover's pose; a car whose hold began writes the Vehicle's pose
+    // back instead. Returns true when the car followed.
+    bool follow(const CityTerrain& terrain, std::array<float, 3>& position, float& yaw,
+                std::optional<size_t>& groundTriangle, double deltaMs);
+    CityVehicleFrame frame() const;
+};
+
 struct CityRace {
     explicit CityRace(const CityVehiclePose& initial) : rival(initial) {}
+    // OG-435: a held rival (rivalBody) does not move along its path; the race still checks the player's waypoints.
     bool update(const CityPostFightScene::MissionCheckpoint& route, const CityTerrain& terrain,
-                const CityVehiclePose* player, double deltaMs);
+                const CityVehiclePose* player, double deltaMs, bool rivalHeld = false);
 
     CityVehiclePose rival;
+    CityVehicleBody rivalBody; // OG-435
     size_t playerWaypoint = 0, rivalWaypoint = 0;
     int rank = 0;
     bool finished = false;
@@ -656,6 +683,9 @@ struct CityPlayback {
     // OG-425: SoundManager for the player car's Vehicle sounds (bound by the renderer each frame; null without
     // an audio device).
     RetailAudio* audio = nullptr;
+    // OG-435: EventManager::raise(EvPlayer {22, state}) of ContactListener::Add (a metatype-38 car touched the
+    // player's car: state 4); the renderer binds CityRender's EvPlayer receiver (the WantedLevelManager).
+    std::function<void(int32_t)> playerEvent;
     double failureElapsedMs = 0;
 
     // OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions

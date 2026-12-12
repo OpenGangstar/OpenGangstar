@@ -10306,15 +10306,15 @@
     },
     {
       "id": "OG-434",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Death water on the default path: after killPlayer the CityRender pose still explodes 5000 ms later; the original does not. Match Vehicle::Update's death-water branch.",
-      "notes": "From the OG-425 review."
+      "notes": "From the OG-425 review. Done in OG-435: rival, Cooper, SpawnPoint traffic and parked cars are RetailVehicles in the player car's Box2D world (CityVehicleWorld; hull filter category 8, group index+1); ContactListener::Add 0x320351 runs Vehicle::collision on both cars; a metatype-38 ram raises EvPlayer {22,4} to WantedLevelManager (level 0 -> 1, matches 0x343266). Movers drive followers through a documented adapter. OG-434: death water takes the finished branch, no explosion; reviewer fixed the mission-failure test to accept explosionFinished. Reviewed, BATCH111 with the full matrix."
     },
     {
       "id": "OG-435",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Other CityRender cars (race rival, Cooper's car, ambient traffic) are not bodies in the player car's Box2D world, so the player car drives through them. Port the original car-car contacts.",
-      "notes": "From the OG-425 review."
+      "notes": "From the OG-425 review. Done in OG-435: rival, Cooper, SpawnPoint traffic and parked cars are RetailVehicles in the player car's Box2D world (CityVehicleWorld; hull filter category 8, group index+1); ContactListener::Add 0x320351 runs Vehicle::collision on both cars; a metatype-38 ram raises EvPlayer {22,4} to WantedLevelManager (level 0 -> 1, matches 0x343266). Movers drive followers through a documented adapter. OG-434: death water takes the finished branch, no explosion; reviewer fixed the mission-failure test to accept explosionFinished. Reviewed, BATCH111 with the full matrix."
     },
     {
       "id": "OG-436",
@@ -10339,6 +10339,24 @@
       "status": "TODO",
       "description": "GuardController give-up: EvNPC 26, 1 and 5 are never raised, so guard states 2 and 1 are unreachable and a guard never gives up when the player runs more than 2000 cm away. Port the raisers; reset fightAi when the opponent list is cleared.",
       "notes": "From the OG-423 review."
+    },
+    {
+      "id": "OG-440",
+      "status": "TODO",
+      "description": "Step-level real-input car ram: ram a parked SpawnPoint car in cp25:2 or the opening drive, check both cars' damage and pin the new lrand48 draws (one per car per impact above 10 km/h). No matrix step has a car-car contact today.",
+      "notes": "From the OG-435 review."
+    },
+    {
+      "id": "OG-441",
+      "status": "TODO",
+      "description": "Vehicle AI for traffic, the race rival and Cooper (replace the CityRender mover adapter): horn, collision reaction, a wrecked spawn car exploding, a mission car replacing a spawn car keeping its health.",
+      "notes": "From the OG-435 review."
+    },
+    {
+      "id": "OG-442",
+      "status": "TODO",
+      "description": "Pedestrians as Box2D bodies that take car hits through the NPC branch of ContactListener::Add.",
+      "notes": "From the OG-435 review."
     }
   ],
   "orchestrator_resources": [

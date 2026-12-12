@@ -1122,9 +1122,9 @@ Host callees are bound only where CityRender owns the state. Anything else throw
   cliff 3, water 6, death water 7), not the pre-LoadArrays .data image (the review found park treated as cliff).
 - `killPlayer` (death water, explosion effects) sets the playback's player health to 0, and
   `recordDestroyedVehicle` reaches `AchievementManager::recordDestroyedVehicle` through the renderer. The city's
-  79 death-water triangles border its water and cliff triangles, so a car can reach them. After death water
-  CityPlayback::updateMission's CityVehiclePose::updateExplosion can still explode the zero-health pose 5000 ms
-  later; the original sets explosionFinished and does not explode the car (open).
+  79 death-water triangles border its water and cliff triangles, so a car can reach them. OG-434: the pose
+  carries the Vehicle's +901 (`CityVehiclePose::explosionFinished`), so updateExplosion no longer explodes the
+  finished car 5000 ms later (see "OG-435" below).
 - `realTime` is the playback clock.
 - The doors come from the Vehicle's own words.
 - `hasLightMounts` is false and there is no timeline. `constructAnimator` returns NULL (loadExplosion
@@ -1192,3 +1192,136 @@ profiles:
 
 `city_collision_test --vehicles` (ctest `city_collision_vehicles`) runs the door-sound and vehicle-camera
 fixtures on the same car.
+
+# Every CityRender car in the player car's world (OG-435, OG-434)
+
+Before OG-435 only the CityPlayback car had a Vehicle. The race rival, the Cooper's car and the SpawnPoint traffic
+and parked cars were CityRender poses with no body, so the player's car drove through them.
+
+## The original
+
+Checked in the ARM build with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-435/scripts/arm_dump.sh`, dumps
+in `logs/arm/`):
+- Every enabled or spawned Vehicle owns its bodies in `PhysicAttributes::s_world`, visible or not:
+  - `Vehicle::Load` calls CreateBody 0x30fac9 for a record with +4 & 1.
+  - `Vehicle::init` 0x30fedd calls CreateBody when +632 is NULL (0x30fee8 → 0x30ff2a). `enable` 0x30bb65 and
+    `OnSpawn` 0x30bbbd both run init.
+  - `clean` 0x310dcd (removeAI, DestroyWheels, the user data, DestroyBody, the PhysicAttributes,
+    EvVehicleDeactivated) is called from `disable` 0x310fa9 and `OnDespawn` 0x310e75.
+- CreateBody's hull filter: categoryBits 8 (0x30fc06), maskBits 0xffff (0x30fc10), groupIndex = the
+  PhysicAttributes index + 1 (0x30fc14..0x30fc1a). The front and rear circle caps share it. The sensor box keeps
+  the default filter. The wheel bodies carry the empty filter (0/0/0), which ShouldCollide 0x31dc7d rejects.
+- `InitWorld` 0x31a951: ±2000 m, no gravity, ContactListener and ContactFilter. ShouldCollide lets two hulls
+  collide (mask & category both ways, different groups) when their skins' Z boxes overlap.
+- `SpawnPoint::spawn` 0x3067d5: OnSpawn, SetRotation / SetPosition, PhysicAttributes::Init. A traffic group (3)
+  gets setSpeed and `AIManager::addAI` (VehicleController; CopVehicleController for metatype 38). A parked
+  group (11) gets no AI (cmp #0xb at 0x3069a6).
+- `ContactListener::Add` 0x320351 calls `Vehicle::collision` on both cars (0x3204ee, 0x3207e4) with the contact's
+  projected relative velocity and the other's category. When one is the player's car and the other has metatype
+  38 (cmp #0x26 at 0x32097a / 0x320988) it raises EvPlayer {22, 4} (0x3209c2). The sensor branch's horn
+  (0x3206f8 / 0x320752) needs flags344 & 0x800 (an AI-driven car).
+- `Vehicle::collision` 0x313385: +511 = 0 first (0x3133b0). Above 10 km/h the damage is
+  `(int)(damageFactor × kmh / 100 × 90)` (0x313506). The player's car, a 0x1000 car or a scripted kind-6 car
+  records it (recordDamage); any other car takes +511 |= 1 (0x31352a..0x313532). Then any car above 10 km/h
+  draws lrand48 for its impact sound (0x313544, 0x313578); only the player's car or a type-8 car plays it.
+- +511 bit 0 makes `UpdatePhysic` skip the drive (0x30decc) and damp the wheel bodies (0x30eefc..) until the
+  motion is below 0.001, then Stop and +511 = 0 (0x30efe6..0x30eff2). `Vehicle::Update` skips its speed < 0.1
+  zeroing while the bit is set. VehicleController::onEvent has no collision event: the AI car just loses its
+  drive until the Stop.
+- OG-434: `Vehicle::Update` 0x313b01's death water (a MATERIAL_TYPE_DEATH_WATER slot with all four wheels in
+  contact) sets health 0, +901 explosionFinished and +421 (with killPlayer, stopDriving, Stop,
+  EvVehicleDestroyed, recordDestroyedVehicle). Every later frame takes the finished branch (fade only for an
+  unnamed car; glass / light timelines reset; fire sound 119 stopped): the car never reaches the 5000 ms dead
+  timer and never explodes. `RetailVehicle::update` already matched; CityRender's pose did not.
+
+## The port
+
+- `CityVehicleWorld` (city_vehicle_physics.cpp) holds every `CityVehiclePhysics` of its world in creation order,
+  one `RetailWorldUpdate` and the world clock. The constructor no longer refuses a second car.
+- The CityPlayback car's `advance` runs the world's frame: its input, the static bodies around it, then
+  Update / the fixed UpdatePhysic–Step–stepPhysic loop / step / trails over every car, as GS3DStuff::update's
+  eligible vector. Every car reaches the frame's lrand48 stream, SoundManager and statistics.
+- The contact host resolves any car's owner: `vehicle`, `collision`, `jumpShape` and the dead / metatype reads.
+  `playerVehicle` / `playerOwner` come from the driving car. `raisePlayerEvent4` reaches
+  `CityPlayback::playerEvent`, which vulkan.cpp binds to `city.wanted.onEvent({22, 4, 0})` (empty: it throws).
+- `CityVehicleBody` (city_view.h) is the Vehicle of a car that is not the CityPlayback car. `attach` loads it in
+  the terrain's world (static bodies first, Vehicle::Load enabled, the record's health), `moverFrame` / `follow`
+  run the adapter below, `frame` reads the pose.
+  - SpawnPoint cars (`SpawnPose::body`): attached at their first `updateCitySpawns` frame. Traffic (group 3)
+    follows CityAmbientDrive; parked (group 11) is the Vehicle alone. Despawn destroys it with the slot.
+  - A parked car the player enters (`bindCitySpawnPlaybackCar`) hands its Vehicle to the CityPlayback car (same
+    Vehicle, health and damage words). Switching to another parked car hands the old one back to its slot.
+  - The race rival (`CityRace::rivalBody`) follows the race path; a held rival does not move along it
+    (`CityRace::update(..., rivalHeld)`). After the race it is parked where it stopped.
+  - The Cooper's car (`CityRender::locoCooperBody`) follows `pursueCityVehicle` while script 26's escape program
+    runs, is parked after it, and leaves with the Cooper (`locoCooper.reset()`).
+- OG-434: `CityVehicleFrame::explosionFinished` carries +901. `stepVehiclePhysics` copies it into
+  `CityVehiclePose::explosionFinished`; `updateExplosion` returns for it and `damageEffect` shows nothing.
+  bindRetailScriptWorld's `vehicleExplosionFinished` (WaitKilled) reads it, and `vehicleExploding` treats it as
+  +421.
+
+### The follower adapter (deviation)
+
+In the original the traffic cars, the rival and the Cooper are driven by the vehicle AI (accelerate / turn on
+their own Vehicle). CityRender has no ported vehicle AI for them; its movers (CityAmbientDrive, CityRace,
+pursueCityVehicle) move poses. `CityVehiclePhysics::follow` keeps those movers and gives the Vehicle the motion:
+- Each frame, after the mover, SetRotation / SetPosition place the Vehicle at the mover's pose (no Stop, so
+  Vehicle::Update's speed is the car's), PhysicAttributes::Init runs when the ground triangle changed, and the
+  chassis and wheel bodies get the mover's velocity over the frame as one rigid motion (v + ω × r). The world's
+  next frame steps them with the other cars, so contacts see a moving car and Vehicle::collision gets its real
+  relative speed.
+- The follower holds `accelerate(0)`: the AI's drive state (VehicleController keeps its car accelerating) with no
+  force, the mover supplying the motion. Coasting, Vehicle::Update's speed < 0.1 rest (0x314080..0x3140b6, reading
+  the last stepPhysic's motion) would zero the bodies' velocity before every step.
+- After the world's frame a follower is held when:
+  - +511 bit 0 is set (Vehicle::collision above 10 km/h on a non-player car): the Vehicle brakes alone through
+    UpdatePhysic's stop-drag, as the original's AI car loses its drive;
+  - it is dead;
+  - its hull touches a Vehicle that is not a following car (the player's car, a parked or held car), by Box2D's
+    narrow phase at the current transforms. This stands in for the AI's obstacle braking: a mover must not push
+    the car through another.
+- A held car is not placed. The caller's pose takes the Vehicle's. When the hold ends the mover starts from the
+  Vehicle's pose (a traffic car picks its way again), and the velocity restarts from zero.
+
+Differences that follow from it (documented, not fabricated):
+- A later contact's Vehicle::collision clears +511 first (0x3133b0), as in the original, so the bit rarely
+  survives a multi-point ram; the touch rule is what holds most rammed cars.
+- A touch below 10 km/h does no damage (the original's rule) but still holds the follower while it touches.
+- No AI: flags344 0x800 stays clear, so the sensor horn and the AI's own reaction never run. The cop metatype's
+  EvPlayer 4 is raised.
+- A follower that hits a static Plane above 10 km/h is marked and held like any other car.
+- A spawn car destroyed by rams (health 0) is held and stays where it stopped: CityRender has no explosion for a
+  SpawnPoint car (open; the player's car and the mission car keep theirs).
+- A SpawnPoint car that stops being the CityPlayback car because a mission car was bound gets a new Vehicle with
+  the record's health (CityPlayback holds one car).
+- `~Vehicle` (CityVehicleBody reset) stands in for OnDespawn / disable's clean: both destroy the bodies.
+- Pedestrians are not bodies of this world (out of scope). In the original an NPC has its own PhysicAttributes
+  body (Character::cleanPhysic 0x2f2fe1 destroys it) and ContactListener::Add's NPC branch runs for car hits.
+
+## Evidence (OG-435)
+
+`city_vehicle_steering_test --assets` adds, on the flat heightmap with the Lincoln as the player's car and
+aPickup_00 as the other car:
+- death water (OG-434): +901 set, and 500 more frames (8000 ms) of `updateExplosion` leave the car unexploded
+  with no smoke or fire;
+- ram a parked car broadside from 30 m: both cars lose exactly `(int)(damageFactor × kmh / 100 × 90)` of their
+  own impact, both reach Vehicle::collision, the parked car is pushed, the player's car never passes its centre
+  line;
+- ram a traffic car crossing at 8 m/s: both damaged by the formula, the follower is held, then follows its mover
+  again once the player's car is gone;
+- a traffic car at 2 m/s against a parked car: no damage, held, stops short of it;
+- a traffic car at 36 km/h into a parked car: both damaged (the follower's bodies carry the mover's velocity),
+  held against it;
+- (review) ram a parked car whose GetMetatype is 38 (the pickup's record given the cop metatype): ContactListener::Add
+  raises EvPlayer {22, 4} through `CityVehicleCallees::raisePlayerEvent`; the same ram into the pickup raises nothing.
+  In the game the receiver is WantedLevelManager::onEvent 0x343141, whose EvPlayer jump table (0x432a58) sends
+  state 4 to 0x343266: wanted level 1 when it is 0, else unchanged.
+
+Review (OG-434): the death-water branch kills the driver without `exploded`, so vulkan.cpp's player-death failure
+test (ScriptManager::update's s_failure 5, which does not depend on the script) also accepts the car's +901. Before
+OG-434 that death failed the mission only through the 5000 ms explosion.
+
+`build/reviews/OG-435/scripts/mutations.py` (`logs/mutations.txt`) catches all ten mutations: other cars not
+registered (the world then steps no car), the world stepping only the advancing car, Vehicle::collision for the
+driving car only, followers never held, no hold on touch, no mover velocity, a stale placement after the hold, a
+coasting follower, OG-434's explode gate and the +901 read.

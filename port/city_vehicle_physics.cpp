@@ -32,7 +32,7 @@ namespace {
 // touch has no owner on the default path (VEHICLE.md OG-425 lists them). Reaching one is a port error.
 [[noreturn]] void unreachable(const char *callee) {
     throw std::logic_error(std::string("OG-425: ") + callee +
-                           " is not reached by the CityRender player car (no default-path owner).");
+                           " is not reached by a CityRender Vehicle (no default-path owner).");
 }
 
 struct NoLock final : RetailLevelObjectLock {
@@ -123,12 +123,17 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     std::shared_ptr<RetailLevelObject> playerObject; // PlayerTest::GetPlayer's Character identity
     RetailPhysicsOwnerState playerOwner{5, 0, 0, 0}; // its Box2DUserInfo owner (category 5)
     std::shared_ptr<RetailVehicle> car;
+    // OG-435: the Vehicle's identity while it is registered in the world, also inside ~Vehicle (whose DestroyBody
+    // reaches ContactListener::Remove for the sensor contacts after `car` is already reset).
+    RetailVehicle *self = nullptr;
     bool driving = false;
-    RetailWorldStepState step;
-    RetailWorldUpdate update{world, step};
-    double clockMs = 0;
-    std::uint32_t lastMs = 0;
-    // The frame's callees and statistics (advance's arguments).
+    // OG-435: the follower adapter (CityVehiclePhysics::follow): a car a CityRender mover drives, whether the world's
+    // last frame held it (hit, dead or blocked) or ended its hold (resync), and the pose and velocity follow last gave.
+    bool followMover = false, hold = false, resync = false;
+    std::optional<std::array<float, 3>> placedPosition;
+    float placedYaw = 0;
+    std::optional<CityNavigation::TriangleRef> placedGround;
+    // The world frame's callees and statistics (the advancing car's advance arguments, CityVehicleWorld::Impl::step).
     const CityVehicleCallees *callees = nullptr;
     CityVehicleStatistics *statistics = nullptr;
     std::array<float, 2> deformationWords{};
@@ -282,7 +287,7 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     std::int32_t lrand48() override {
         auto *random = callees ? callees->random48 : nullptr;
         if (!random)
-            throw std::logic_error("OG-425: libc lrand48 reached by the player car without the application stream.");
+            throw std::logic_error("OG-425: libc lrand48 reached by a CityRender Vehicle without the application stream.");
         return static_cast<std::int32_t>(random->lrand48());
     }
     // The radio: CityRender's RadioPlayback stops at the exit (vulkan.cpp, the occupied change).
@@ -293,8 +298,8 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     void stopCarSounds(RetailVehicle &) override {}
     void updateCarSounds(RetailVehicle &, float, std::uint32_t) override {} // cleanupSounds' fade-out: the V6 engine stops with the seat
     void startCarSounds(RetailVehicle &) override {}
-    // device->getTimer()->getRealTime(): the integer milliseconds of the accumulated frame time.
-    std::uint32_t realTime() override { return lastMs; }
+    // device->getTimer()->getRealTime(): the integer milliseconds of the world's accumulated frame time.
+    std::uint32_t realTime() override;
     // Vehicle::Update's death water (the car on MATERIAL_TYPE_DEATH_WATER with all four wheels down: the city's
     // 79 death-water triangles border its water and cliff ones, so the default path can reach it) and the
     // explosion's effects: PlayerTest::GetPlayer()->health = 0 for the player's car, the playback's player health.
@@ -399,7 +404,14 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
                                       [this](RetailPhysicsOwnerState &owner, b2Shape &shape) {
                                           jumpShape(owner, shape);
                                       }};
-    CityVehiclePhysics::Impl *car = nullptr; // the one registered car (the CityPlayback car)
+    // OG-435: every Vehicle of this world in registration order (GS3DStuff::update's eligible vector follows the
+    // GameObjectManager list; CityRender has no such list, so the order is the order the cars were created).
+    std::vector<CityVehiclePhysics::Impl *> cars;
+    b2World *physicsWorld = nullptr; // PhysicAttributes::s_world of the cars
+    RetailWorldStepState stepState;
+    std::unique_ptr<RetailWorldUpdate> update;
+    double clockMs = 0;
+    std::uint32_t lastMs = 0;
     RetailPhysicsOwnerState noPlayer{5, 0, 0, 0};
     b2World *staticWorld = nullptr;
     RetailJumpSurfaceSequence sequence; // GS3DStuff's function-local jump ID (one per heightmap context)
@@ -456,26 +468,52 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
                     deactivate(owner);
     }
     void jumpShape(RetailPhysicsOwnerState &owner, b2Shape &shape) {
-        // ContactFilter::ShouldCollide's owner->+24->SetCurrentJumpShape 0x31ccf1.
-        if (!car || !car->attributes.setCurrentJumpShape(owner, shape))
-            unreachable("ContactFilter SetCurrentJumpShape of an owner other than the player car");
+        // ContactFilter::ShouldCollide's owner->+24->SetCurrentJumpShape 0x31ccf1 of the Vehicle that owns `owner`.
+        for (auto *c : cars)
+            if (c->attributes.setCurrentJumpShape(owner, shape))
+                return;
+        unreachable("ContactFilter SetCurrentJumpShape of an owner that is no CityRender Vehicle");
     }
-    RetailVehicle &owned(RetailPhysicsOwnerState &owner, const char *callee) {
-        if (!car || !car->car || &owner != &car->car->ownerIdentity())
+    CityVehiclePhysics::Impl *find(const RetailPhysicsOwnerState &owner) const {
+        for (auto *c : cars)
+            if (c->self && &owner == &c->self->ownerIdentity())
+                return c;
+        return nullptr;
+    }
+    CityVehiclePhysics::Impl &ownedCar(RetailPhysicsOwnerState &owner, const char *callee) {
+        auto *c = find(owner);
+        if (!c)
             unreachable(callee);
-        return *car->car;
+        return *c;
     }
+    RetailVehicle &owned(RetailPhysicsOwnerState &owner, const char *callee) { return *ownedCar(owner, callee).self; }
+    // The CityPlayback car while the player drives it (PlayerTest::getVehicle); at most one car of the world drives.
+    CityVehiclePhysics::Impl *drivingCar() const {
+        for (auto *c : cars)
+            if (c->driving && c->car)
+                return c;
+        return nullptr;
+    }
+    void step(CityVehiclePhysics::Impl &advancing, double deltaMs, const CityVehicleCallees &callees,
+              CityVehicleStatistics &statistics, const std::function<void()> &input);
+    void updateActiveBodies(const std::array<float, 3> &center, float halfExtentCm);
+    bool touchesUnfollowedVehicle(CityVehiclePhysics::Impl &car) const;
     RetailContactNpcState &npc(RetailPhysicsOwnerState &) override { unreachable("ContactListener NPC record"); }
     RetailContactVehicleState &vehicle(RetailPhysicsOwnerState &o) override {
-        return owned(o, "ContactListener vehicle record of another vehicle").contactState();
+        return owned(o, "ContactListener vehicle record of an owner that is no CityRender Vehicle").contactState();
     }
     RetailContactRocketState &rocket(RetailPhysicsOwnerState &) override { unreachable("ContactListener rocket record"); }
     RetailContactCharacterState &character(RetailPhysicsOwnerState &) override {
         unreachable("ContactListener character record");
     }
-    RetailPhysicsOwnerState *playerOwner() override { return car ? &car->playerOwner : &noPlayer; }
+    // PlayerTest::GetPlayer's identity: the driving car's player (one PlayerTest; no body of this world is its owner).
+    RetailPhysicsOwnerState *playerOwner() override {
+        auto *c = drivingCar();
+        return c ? &c->playerOwner : &noPlayer;
+    }
     RetailPhysicsOwnerState *playerVehicle() override {
-        return car && car->driving && car->car ? &car->car->ownerIdentity() : nullptr;
+        auto *c = drivingCar();
+        return c ? &c->car->ownerIdentity() : nullptr;
     }
     RetailContactVector position(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetPosition"); }
     RetailContactVector front(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetFront"); }
@@ -499,16 +537,140 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     void playHorn(RetailPhysicsOwnerState &) override { unreachable("ContactListener Vehicle::playHorn"); }
     void explode(RetailPhysicsOwnerState &, bool) override { unreachable("ContactListener explode"); }
     void collision(RetailPhysicsOwnerState &o, RetailContactVector impact, int category) override {
-        owned(o, "ContactListener Vehicle::collision of another vehicle");
-        car->collide({impact.x, impact.y, impact.z}, category);
+        ownedCar(o, "ContactListener Vehicle::collision of an owner that is no CityRender Vehicle")
+            .collide({impact.x, impact.y, impact.z}, category);
     }
-    void raisePlayerEvent4() override { unreachable("ContactListener EvPlayer 4"); }
+    // Add 0x32096e..0x3209c2: a metatype-38 car (GetMetatype 0x316a51, cmp #0x26) touched the player's car:
+    // EventManager::raise(EvPlayer {22, +8 = 4}). CityRender's EvPlayer receiver is the WantedLevelManager.
+    void raisePlayerEvent4() override {
+        const CityVehicleCallees *frame = nullptr;
+        for (auto *c : cars)
+            if (c->callees)
+                frame = c->callees;
+        if (!frame || !frame->raisePlayerEvent)
+            unreachable("ContactListener EventManager::raise(EvPlayer 22, 4) outside a world frame with its receiver");
+        frame->raisePlayerEvent(4);
+    }
 };
 
 CityVehicleWorld::CityVehicleWorld() : state(std::make_unique<Impl>()) {}
 CityVehicleWorld::~CityVehicleWorld() = default;
 b2ContactListener &CityVehicleWorld::listener() { return state->contactListener; }
 b2ContactFilter &CityVehicleWorld::filter() { return state->contactFilter; }
+std::size_t CityVehicleWorld::vehicles() const { return state->cars.size(); }
+
+std::uint32_t CityVehiclePhysics::Impl::realTime() { return contacts.impl().lastMs; }
+
+// OG-435: whether two solid (non-sensor) shapes touch: Box2D 2.0.1's narrow phase (b2Contact::Evaluate's
+// b2Collide* functions) at the bodies' current transforms.
+static bool cityShapesTouch(b2Shape &first, b2Shape &second) {
+    if (first.IsSensor() || second.IsSensor())
+        return false;
+    b2Manifold manifold{};
+    const auto &xf1 = first.GetBody()->GetXForm();
+    const auto &xf2 = second.GetBody()->GetXForm();
+    const auto polygon = [](b2Shape &s) { return static_cast<const b2PolygonShape *>(&s); };
+    const auto circle = [](b2Shape &s) { return static_cast<const b2CircleShape *>(&s); };
+    const bool p1 = first.GetType() == e_polygonShape, p2 = second.GetType() == e_polygonShape;
+    const bool c1 = first.GetType() == e_circleShape, c2 = second.GetType() == e_circleShape;
+    if (p1 && p2)
+        b2CollidePolygons(&manifold, polygon(first), xf1, polygon(second), xf2);
+    else if (p1 && c2)
+        b2CollidePolygonAndCircle(&manifold, polygon(first), xf1, circle(second), xf2);
+    else if (c1 && p2)
+        b2CollidePolygonAndCircle(&manifold, polygon(second), xf2, circle(first), xf1);
+    else if (c1 && c2)
+        b2CollideCircles(&manifold, circle(first), xf1, circle(second), xf2);
+    return manifold.pointCount > 0;
+}
+
+// OG-435: whether a following car's chassis touches a Vehicle of this world that is not itself a following car (the
+// player's car, a parked or held car). The candidates are b2World::Query's shapes around the chassis.
+bool CityVehicleWorld::Impl::touchesUnfollowedVehicle(CityVehiclePhysics::Impl &car) const {
+    auto *body = car.car->body();
+    for (auto *shape = body->GetShapeList(); shape; shape = shape->GetNext()) {
+        if (shape->IsSensor())
+            continue;
+        b2AABB box;
+        shape->ComputeAABB(&box, body->GetXForm());
+        std::array<b2Shape *, 64> found{};
+        const auto count = physicsWorld->Query(box, found.data(), static_cast<int32>(found.size()));
+        for (int32 i = 0; i < count; ++i) {
+            auto *other = found[static_cast<std::size_t>(i)];
+            auto *data = static_cast<const RetailPhysicsBodyData *>(other->GetBody()->GetUserData());
+            auto *owner = data && data->owner ? find(*data->owner) : nullptr;
+            if (!owner || owner == &car || (owner->followMover && !owner->hold))
+                continue;
+            if (other->GetBody() != owner->car->body())
+                continue; // the hull: wheel bodies carry the empty filter (CreateBody 0x30fac9) and touch nothing
+            if (cityShapesTouch(*shape, *other))
+                return true;
+        }
+    }
+    return false;
+}
+
+// OG-435: one frame of GS3DStuff::update 0x2e078d's physics over every Vehicle of the world: updateVisibility's
+// static bodies around the advancing car (OG-425 deviation), RetailWorldUpdate::advance (each Vehicle's Update, then
+// the fixed loop's UpdatePhysic of each, b2World::Step and stepPhysic of each), then each Vehicle's step and the trail
+// manager. Every car reaches the frame's callees (the application lrand48 stream, SoundManager, the EvPlayer
+// receiver) and statistics (the AchievementManager calls), as the original's singletons.
+void CityVehicleWorld::Impl::step(CityVehiclePhysics::Impl &advancing, double deltaMs, const CityVehicleCallees &callees,
+                                  CityVehicleStatistics &statistics, const std::function<void()> &input) {
+    if (!update)
+        throw std::logic_error("OG-435: a CityRender Vehicle world frame without a registered Vehicle.");
+    // The integer device milliseconds of the playback clock (RetailWorldUpdate's elapsed is their difference).
+    clockMs += std::max(0.0, deltaMs);
+    const auto now = static_cast<std::uint32_t>(std::floor(clockMs));
+    const auto elapsed = now - lastMs;
+    lastMs = now;
+    struct Reset {
+        std::vector<CityVehiclePhysics::Impl *> &cars;
+        ~Reset() {
+            for (auto *c : cars) {
+                c->callees = nullptr;
+                c->statistics = nullptr;
+            }
+        }
+    } reset{cars};
+    for (auto *c : cars) {
+        c->clock.now = now;
+        c->callees = &callees;
+        c->statistics = &statistics;
+    }
+    input(); // the advancing car's drive input (CDrivingControlHandler events precede GS3DStuff::update)
+    struct Vehicles final : RetailWorldVehicles {
+        const std::vector<CityVehiclePhysics::Impl *> &cars;
+        explicit Vehicles(const std::vector<CityVehiclePhysics::Impl *> &x) : cars(x) {}
+        std::size_t size() const override { return cars.size(); }
+        void updateFrame(std::size_t i, std::int32_t ms) override { cars.at(i)->car->update(ms); }
+        void updatePhysics(std::size_t i, float seconds) override { cars.at(i)->car->updatePhysic(seconds); }
+        void synchronizePhysics(std::size_t i) override { cars.at(i)->car->stepPhysic(); }
+    } vehicles{cars};
+    // GS3DStuff::update's updateVisibility (the CollisionBodyDef bodies around the car; GS3DStuff::load's far plane
+    // 9000 cm, see CityVehicleWorld::updateActive) before the fixed physics loop.
+    constexpr float collisionVisibilityCm = 9000;
+    const auto here = advancing.car->getPosition();
+    updateActiveBodies({here[0], here[1], here[2]}, collisionVisibilityCm);
+    update->advance(elapsed, vehicles);
+    for (auto *c : cars) {
+        c->car->step();   // GS3DStuff::update calls step after the fixed physics loop
+        c->trails.update(); // GS3DStuff::update's s_TrailMgr->Update()
+    }
+    // The follower adapter's hold (CityVehiclePhysics::follow).
+    for (auto *c : cars) {
+        if (!c->followMover)
+            continue;
+        auto &v = *c->car;
+        const bool held = (v.stopFlags() & 1u) != 0 || v.isDead() || touchesUnfollowedVehicle(*c);
+        if (c->hold && !held)
+            c->resync = true;
+        if (held)
+            c->placedPosition.reset(); // the mover's velocity restarts from the Vehicle's pose after the hold
+        c->hold = held;
+    }
+}
+
 std::size_t CityVehicleWorld::staticBodies() const {
     std::size_t count = 0;
     for (const auto &owner : state->owners)
@@ -557,7 +719,11 @@ void CityVehicleWorld::createStaticBodies(b2World &world, const std::vector<City
 }
 
 void CityVehicleWorld::updateActive(const std::array<float, 3> &center, float halfExtentCm) {
-    auto &s = *state;
+    state->updateActiveBodies(center, halfExtentCm);
+}
+
+void CityVehicleWorld::Impl::updateActiveBodies(const std::array<float, 3> &center, float halfExtentCm) {
+    auto &s = *this;
     if (!s.staticWorld)
         throw std::logic_error("CityVehicleWorld::updateActive before createStaticBodies.");
     // Deactivate first, so the broad phase never holds both sets.
@@ -594,8 +760,9 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
                                        std::optional<CityNavigation::TriangleRef> ground, std::int32_t health)
     : state(std::make_unique<Impl>(contacts, world, terrain)) {
     auto &s = *state;
-    if (contacts.impl().car)
-        throw std::logic_error("OG-425: the CityRender heightmap world drives one player car at a time.");
+    auto &part = contacts.impl();
+    if (part.physicsWorld && part.physicsWorld != &world)
+        throw std::logic_error("OG-435: the Vehicles of a CityVehicleWorld share one PhysicAttributes::s_world.");
     auto source = std::make_shared<RetailActorSceneSource>();
     source->model = actor.model;
     source->skins = actor.skins;
@@ -603,7 +770,7 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
     s.factory.model = record.model;
     // GetMetatypeFromName over a catalog that names the car.
     if (!actor.vehicleMetatype)
-        throw std::runtime_error("OG-425: the player car " + record.name + " has no metatype (GetMetatypeFromName).");
+        throw std::runtime_error("OG-425: the car " + record.name + " has no metatype (GetMetatypeFromName).");
     const auto metatype = *actor.vehicleMetatype;
     s.metatypes.records.resize(static_cast<std::size_t>(metatype) + 1);
     auto &entry = s.metatypes.records[static_cast<std::size_t>(metatype)];
@@ -615,8 +782,7 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
     for (std::size_t i = 0; i < s.materials.value.size(); ++i)
         s.materials.value[i] = static_cast<std::int32_t>(navigation.materialBuffers[i]);
     s.car->bindMaterialTypes(s.materials);
-    contacts.impl().car = &s;
-    try {
+    {
         // Deviation (VEHICLE.md OG-425): the car loads unpooled (its own scene) even when its record's flags
         // ask for the GameObjectManager scene pool (+4 & 0x200): the default path has no pooled scenes.
         // The record's +4 & 1 (LevelObject::isEnabled) is the Load-time state; CityRender holds a car pose only for a
@@ -627,20 +793,25 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
         unpooled.objectFields[0] |= 1;
         s.car->load(unpooled, 3, s.factory);
         if (!s.car->body())
-            throw std::runtime_error("OG-425: the player car's Vehicle::Load created no body (disabled record).");
+            throw std::runtime_error("OG-425: the car's Vehicle::Load created no body (disabled record).");
         s.car->setHealth(health);
         teleport(position, yawDegrees, ground);
-    } catch (...) {
-        contacts.impl().car = nullptr;
-        throw;
     }
+    // OG-435: the Vehicle joins the world's eligible vector (GS3DStuff::update steps it with every other car).
+    s.self = s.car.get();
+    if (!part.update) {
+        part.physicsWorld = &world;
+        part.update = std::make_unique<RetailWorldUpdate>(world, part.stepState);
+    }
+    part.cars.push_back(&s);
 }
 
 CityVehiclePhysics::~CityVehiclePhysics() {
     auto &s = *state;
-    if (s.contacts.impl().car == &s)
-        s.contacts.impl().car = nullptr;
-    s.car.reset();
+    s.car.reset(); // ~Vehicle: DestroyBody reaches ContactListener::Remove, which still resolves `self`
+    auto &cars = s.contacts.impl().cars;
+    cars.erase(std::remove(cars.begin(), cars.end(), &s), cars.end());
+    s.self = nullptr;
 }
 
 RetailVehicle &CityVehiclePhysics::vehicle() { return *state->car; }
@@ -700,22 +871,9 @@ CityVehicleFrame CityVehiclePhysics::advance(double deltaMs, float throttle, flo
                                              const CityVehicleCallees &callees, CityVehicleStatistics &statistics) {
     auto &s = *state;
     auto &v = vehicle();
-    s.callees = &callees;
-    s.statistics = &statistics;
-    struct Reset {
-        Impl &s;
-        ~Reset() {
-            s.callees = nullptr;
-            s.statistics = nullptr;
-        }
-    } reset{s};
-    // The integer device milliseconds of the playback clock (RetailWorldUpdate's elapsed is their difference).
-    s.clockMs += std::max(0.0, deltaMs);
-    const auto now = static_cast<std::uint32_t>(std::floor(s.clockMs));
-    const auto elapsed = now - s.lastMs;
-    s.lastMs = now;
-    s.clock.now = now;
-    if (isDriving) {
+    s.contacts.impl().step(s, deltaMs, callees, statistics, [&] {
+        if (!isDriving)
+            return;
         // CDrivingControlHandler::onEvent (0x32db4a..): the throttle event's positive is accelerate(amount), its
         // negative brake(amount); the steering event is turn(positive, amount), positive = screen right (OG-421).
         if (throttle > 0)
@@ -724,25 +882,15 @@ CityVehicleFrame CityVehiclePhysics::advance(double deltaMs, float throttle, flo
             v.brake(-throttle);
         if (steer != 0)
             v.turn(steer > 0, std::abs(steer));
-    }
-    struct Vehicles final : RetailWorldVehicles {
-        RetailVehicle &v;
-        explicit Vehicles(RetailVehicle &x) : v(x) {}
-        std::size_t size() const override { return 1; }
-        void updateFrame(std::size_t, std::int32_t ms) override { v.update(ms); }
-        void updatePhysics(std::size_t, float seconds) override { v.updatePhysic(seconds); }
-        void synchronizePhysics(std::size_t) override { v.stepPhysic(); }
-    } vehicles{v};
-    // GS3DStuff::update's updateVisibility (the CollisionBodyDef bodies around the car; GS3DStuff::load's far plane
-    // 9000 cm, see CityVehicleWorld::updateActive) before the fixed physics loop.
-    constexpr float collisionVisibilityCm = 9000;
-    const auto here = v.getPosition();
-    s.contacts.updateActive({here[0], here[1], here[2]}, collisionVisibilityCm);
-    s.update.advance(elapsed, vehicles);
-    v.step();      // GS3DStuff::update calls step after the fixed physics loop
-    s.trails.update(); // GS3DStuff::update's s_TrailMgr->Update()
+    });
+    return frame();
+}
+
+CityVehicleFrame CityVehiclePhysics::frame() const {
+    const auto &s = *state;
+    const auto &v = *s.car;
     CityVehicleFrame frame;
-    const auto position = v.getPosition();
+    const auto position = const_cast<RetailVehicle &>(v).getPosition();
     frame.position = {position[0], position[1], position[2]};
     frame.yawDegrees = cityVehicleYawDegrees(v.body()->GetAngle());
     const auto st = v.state();
@@ -756,6 +904,78 @@ CityVehicleFrame CityVehiclePhysics::advance(double deltaMs, float throttle, flo
     frame.gear = st.direction == 3 ? -1 : static_cast<std::int32_t>(st.gear);
     frame.health = st.health;
     frame.airborne = v.airborne();
-    frame.physicsSteps = s.step.completedSteps;
+    frame.physicsSteps = s.contacts.impl().stepState.completedSteps;
+    frame.explosionFinished = st.explosionFinished;
+    frame.deformation = s.deformationWords;
     return frame;
+}
+
+void CityVehiclePhysics::setFollowing(bool value) {
+    auto &s = *state;
+    if (s.followMover == value)
+        return;
+    s.followMover = value;
+    s.hold = s.resync = false;
+    s.placedPosition.reset();
+    s.placedGround.reset();
+}
+bool CityVehiclePhysics::following() const { return state->followMover; }
+std::size_t CityVehiclePhysics::worldVehicles() const { return state->contacts.vehicles(); }
+bool CityVehiclePhysics::held() const { return state->followMover && state->hold; }
+bool CityVehiclePhysics::resynchronize() {
+    const bool value = state->resync;
+    state->resync = false;
+    return value;
+}
+
+bool CityVehiclePhysics::follow(const std::array<float, 3> &position, float yawDegrees, double deltaMs,
+                                std::optional<CityNavigation::TriangleRef> ground) {
+    auto &s = *state;
+    if (!s.followMover)
+        throw std::logic_error("OG-435: CityVehiclePhysics::follow of a car that follows no mover.");
+    if (s.hold) {
+        // Held: the world steps the Vehicle alone; the caller takes its pose (frame()).
+        s.placedPosition.reset();
+        return false;
+    }
+    auto &v = vehicle();
+    // The mover's velocity over the frame (cm -> m, degrees -> radians), from the pose follow placed last.
+    b2Vec2 velocity(0.0f, 0.0f);
+    float spin = 0.0f;
+    const float seconds = static_cast<float>(std::clamp(deltaMs, 0.0, 250.0) / 1000.0);
+    if (s.placedPosition && seconds > 0) {
+        velocity.Set((position[0] - (*s.placedPosition)[0]) / 100.0f / seconds,
+                     (position[1] - (*s.placedPosition)[1]) / 100.0f / seconds);
+        spin = std::remainder(yawDegrees - s.placedYaw, 360.0f) * 0.017453292f / seconds;
+    }
+    // SetRotation / Vehicle::SetPosition 0x30bc4d (resetBodyPosition places the wheel bodies), as teleport, but no
+    // Stop: Vehicle::Update keeps reading the motion of the last stepPhysic, so its +976 speed (GetSpeed, the
+    // collision sound's lrand48 gate 0x313544) is the car's.
+    v.setRotation(yawRotation(yawDegrees));
+    v.setPosition(position);
+    if (ground && (!s.placedGround || s.placedGround->buffer != ground->buffer ||
+                   s.placedGround->indexOffset != ground->indexOffset)) {
+        auto *attributes = v.physicAttributesObject();
+        if (!attributes)
+            throw std::logic_error("Vehicle PhysicAttributes +24 is NULL at PhysicAttributes::Init.");
+        s.attributes.heightController(*attributes).init(ground->buffer, ground->indexOffset, position);
+    }
+    // The AI's drive state with no force (VehicleController keeps its car accelerating; here the mover supplies the
+    // motion): Vehicle::Update then does not treat the follower as coasting, whose speed < 0.1 rest (0x314080..0x3140b6)
+    // would zero the bodies' velocity before the step (Update reads the last stepPhysic's motion).
+    v.accelerate(0.0f);
+    // A rigid motion of the three bodies: v + w x r for each body's centre.
+    const b2Vec2 centre = v.body()->GetWorldCenter();
+    for (auto *body : {v.body(), v.frontWheelBody(), v.rearWheelBody()}) {
+        if (!body)
+            continue;
+        const b2Vec2 r = body->GetWorldCenter() - centre;
+        body->SetLinearVelocity(velocity + b2Cross(spin, r));
+        body->SetAngularVelocity(spin);
+        body->WakeUp();
+    }
+    s.placedPosition = position;
+    s.placedYaw = yawDegrees;
+    s.placedGround = ground;
+    return true;
 }

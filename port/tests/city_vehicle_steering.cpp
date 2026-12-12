@@ -294,6 +294,235 @@ void deathWater(const CityActor& car)
                 std::to_string(rig.owner->playerHealth) + ", car health " + std::to_string(rig.owner->vehicle->health) +
                 ", destroyed " + std::to_string(rig.owner->destroyedVehicles) + ").");
     std::cout << "death water: the car's health and the seated player's go to 0, one destroyed vehicle recorded\n";
+    // OG-434: Vehicle::Update's death-water branch also sets +901 (explosionFinished) and +421; every later frame
+    // takes the finished branch, so the dead car never reaches the 5000 ms explode timer and shows no fire.
+    require(rig.owner->vehicle->explosionFinished, "Death water did not finish the car's Vehicle (+901).");
+    for (int i = 0; i < 500; ++i) {
+        rig.owner->drive(rig.world, rig.terrain, {}, 16, false);
+        rig.owner->vehicle->updateExplosion(16); // CityPlayback::updateMission's call
+    }
+    require(!rig.owner->vehicle->exploded && rig.owner->vehicle->damageEffect() == CityVehiclePose::DamageEffect::none,
+            "A car the death water finished exploded or burned 8000 ms later (Vehicle::Update's finished branch).");
+    std::cout << "death water: no explosion and no fire 8000 ms later (Vehicle +901 finished branch)\n";
+}
+
+// OG-435: a second car of the player car's world (CityVehicleBody: a SpawnPoint parked or traffic car).
+struct OtherCar {
+    const CityTerrain& terrain;
+    CityVehicleBody body;
+    std::array<float, 3> position;
+    float yaw;
+    std::optional<size_t> ground;
+    OtherCar(const CityActor& actor, const CityTerrain& t, std::array<float, 3> at, float heading, bool following)
+        : terrain(t), position(at), yaw(heading)
+    {
+        if (const auto contact = terrain.groundContact(position)) ground = contact->triangle;
+        body.attach(actor, terrain, position, yaw, ground, following);
+    }
+    RetailVehicle& vehicle() { return body.physics->vehicle(); }
+    // One CityRender mover frame (updateCitySpawns' order, after the world's step): held, the pose is the Vehicle's;
+    // else the mover moves `velocity` cm/s and the Vehicle follows.
+    bool move(std::array<float, 2> velocity, double ms)
+    {
+        if (!body.moverFrame(terrain, position, yaw, ground)) return false;
+        position[0] += velocity[0] * static_cast<float>(ms / 1000);
+        position[1] += velocity[1] * static_cast<float>(ms / 1000);
+        return body.follow(terrain, position, yaw, ground, ms);
+    }
+};
+
+std::int32_t collisionDamage(RetailVehicle& v)
+{
+    // Vehicle::collision 0x313385: damage = (int)(damageFactor * impactKmh / 100 * 90) above 10 km/h.
+    return static_cast<std::int32_t>(v.tuning().damageFactor * (v.state().impactSpeed / 100.0f) * 90.0f);
+}
+
+// OG-435: the player car rams a parked car broadside. ContactListener::Add calls Vehicle::collision on both
+// (0x3204ee / 0x3207e4): each loses damageFactor * its impact km/h / 100 * 90; the parked car (not the player's,
+// no 0x1000, no scripted kind 6) takes +511 bit 0 (0x31352a..0x313532); the cars do not pass through each other.
+void ramParkedCar(const CityActor& car, const CityActor& parkedActor)
+{
+    Rig rig(car, 0, {0, 3000, 0});
+    OtherCar parked(parkedActor, rig.terrain, {0, 0, 0}, 90, false);
+    auto& player = rig.vehicle();
+    auto& other = parked.vehicle();
+    const auto playerStart = player.state().health, parkedStart = other.state().health;
+    require(rig.physics().worldVehicles() == 2,
+            "The parked car is not a Vehicle of the player car's world.");
+    float lowestY = rig.owner->vehicle->position[1];
+    int frames = 0;
+    for (; frames < 400 && other.state().health == parkedStart; ++frames) {
+        const auto f = rig.frame(20, 1, 0);
+        parked.move({0, 0}, 20);
+        lowestY = std::min(lowestY, f.position[1]);
+    }
+    require(other.state().health < parkedStart && player.state().health < playerStart,
+            "A ram into a parked car did not damage both cars (player " + std::to_string(playerStart - player.state().health) +
+                ", parked " + std::to_string(parkedStart - other.state().health) + ").");
+    require(playerStart - player.state().health == collisionDamage(player) &&
+                parkedStart - other.state().health == collisionDamage(other),
+            "The ram's damage is not Vehicle::collision's on each car.");
+    require(rig.physics().collisions() > 0 && parked.body.physics->collisions() > 0,
+            "The ram reached Vehicle::collision of one car only.");
+    const auto parkedHit = parked.position;
+    for (int i = 0; i < 100; ++i) {
+        const auto f = rig.frame(20, 1, 0);
+        parked.move({0, 0}, 20);
+        lowestY = std::min(lowestY, f.position[1]);
+    }
+    // No pass-through: the player's car (its centre) never reaches the parked car's centre line; the parked car
+    // was pushed along the ram.
+    require(lowestY > parked.position[1] + 100, "The player's car drove through the parked car (lowest y " +
+                                                    std::to_string(lowestY) + ", parked y " +
+                                                    std::to_string(parked.position[1]) + ").");
+    require(parked.position[1] < parkedHit[1] - 10 || parkedHit[1] < -10, "The ram did not push the parked car.");
+    std::cout << "ram parked: " << car.name << " into " << parkedActor.name << ": player -"
+              << playerStart - player.state().health << ", parked -" << parkedStart - other.state().health
+              << ", parked pushed to y " << parked.position[1] << "\n";
+}
+
+// OG-435: the player car rams a traffic car crossing its path. The traffic car follows its mover until the ram
+// holds it (it touches the player's car, or Vehicle::collision's +511 bit 0 is set: a later contact's
+// Vehicle::collision clears it first, 0x3133b0); held, the mover stops and the Vehicle moves alone; once the player's
+// car is gone (placed 60 m away) and the bit is clear, the mover resumes from the Vehicle's pose.
+void ramTrafficCar(const CityActor& car, const CityActor& trafficActor)
+{
+    Rig rig(car, 0, {0, 3000, 0});
+    // Crossing at 8 m/s (+x), timed to meet the player's car near x = 0.
+    OtherCar traffic(trafficActor, rig.terrain, {-2400, 0, 0}, 90, true);
+    auto& player = rig.vehicle();
+    auto& other = traffic.vehicle();
+    const auto playerStart = player.state().health, trafficStart = other.state().health;
+    float lowestY = rig.owner->vehicle->position[1];
+    bool held = false;
+    int frames = 0;
+    for (; frames < 600 && !held; ++frames) {
+        const auto f = rig.frame(20, 1, 0);
+        lowestY = std::min(lowestY, f.position[1]);
+        held = !traffic.move({800, 0}, 20);
+    }
+    require(held, "The rammed traffic car kept following its mover.");
+    // The hold starts at the first touch the world's frame left; the contact's Vehicle::collision calls come with
+    // ContactListener::Add in the next b2World::Step.
+    for (int i = 0; i < 10 && held && other.state().health == trafficStart; ++i) {
+        const auto f = rig.frame(20, 1, 0);
+        lowestY = std::min(lowestY, f.position[1]);
+        held = !traffic.move({800, 0}, 20);
+    }
+    require(other.state().health < trafficStart && player.state().health < playerStart,
+            "A ram into a traffic car did not damage both cars (player " +
+                std::to_string(playerStart - player.state().health) + " at " + std::to_string(player.state().impactSpeed) +
+                " km/h, traffic " + std::to_string(trafficStart - other.state().health) + " at " +
+                std::to_string(other.state().impactSpeed) + " km/h, traffic x " + std::to_string(traffic.position[0]) + ").");
+    require(playerStart - player.state().health == collisionDamage(player) &&
+                trafficStart - other.state().health == collisionDamage(other),
+            "The traffic ram's damage is not Vehicle::collision's on each car.");
+    // Held: the mover does not move it. The player's car leaves (SetPosition / Stop, as a script MoveTo).
+    const auto heldAt = traffic.position;
+    rig.physics().teleport({0, 9000, 0}, 0, std::nullopt);
+    int heldFrames = 0;
+    for (int i = 0; i < 1500 && held; ++i, ++heldFrames) {
+        const auto f = rig.frame(20, 0, 0);
+        lowestY = std::min(lowestY, f.position[1]);
+        held = !traffic.move({800, 0}, 20);
+    }
+    require(!held && (other.stopFlags() & 1u) == 0, "The rammed traffic car never resumed after its hold.");
+    require(lowestY > heldAt[1] + 100, "The player's car drove through the traffic car (lowest y " +
+                                           std::to_string(lowestY) + ", traffic y " + std::to_string(heldAt[1]) + ").");
+    const auto resumed = traffic.position;
+    for (int i = 0; i < 25; ++i) {
+        rig.frame(20, 0, 0);
+        traffic.move({800, 0}, 20);
+    }
+    require(traffic.position[0] > resumed[0] + 300, "The traffic car did not follow its mover again after the hold.");
+    std::cout << "ram traffic: " << trafficActor.name << " hit at " << other.state().impactSpeed << " km/h: -"
+              << trafficStart - other.state().health << " (player -" << playerStart - player.state().health
+              << "), held " << heldFrames << " frames, then follows again\n";
+}
+
+// OG-435: a traffic car following its mover at 36 km/h into a parked car broadside. The follower's bodies carry the
+// mover's velocity, so ContactListener::Add projects a real impact: the parked car takes Vehicle::collision's damage
+// for about 36 km/h, the traffic car its own, and the traffic car is held against it.
+void trafficIntoParkedCar(const CityActor& car, const CityActor& otherActor)
+{
+    Rig rig(car, 0, {0, 6000, 0});
+    OtherCar parked(otherActor, rig.terrain, {0, 0, 0}, 0, false);
+    OtherCar traffic(otherActor, rig.terrain, {-2000, 0, 0}, 90, true);
+    const auto parkedStart = parked.vehicle().state().health, trafficStart = traffic.vehicle().state().health;
+    bool held = false;
+    for (int i = 0; i < 200 && !held; ++i) {
+        rig.frame(20, 0, 0);
+        parked.move({0, 0}, 20);
+        held = !traffic.move({1000, 0}, 20);
+    }
+    auto& hit = parked.vehicle();
+    require(held, "The traffic car drove on through the parked car.");
+    // ContactListener::Add comes with the next b2World::Step (see ramTrafficCar).
+    for (int i = 0; i < 10 && hit.state().health == parkedStart; ++i) {
+        rig.frame(20, 0, 0);
+        parked.move({0, 0}, 20);
+        traffic.move({1000, 0}, 20);
+    }
+    require(hit.state().health < parkedStart && traffic.vehicle().state().health < trafficStart,
+            "A 36 km/h follower did not damage both cars (parked " + std::to_string(parkedStart - hit.state().health) +
+                ", traffic " + std::to_string(trafficStart - traffic.vehicle().state().health) + ").");
+    require(parkedStart - hit.state().health == collisionDamage(hit) || hit.state().impactSpeed <= 10,
+            "The parked car's damage is not Vehicle::collision's.");
+    require(traffic.position[0] < parked.position[0] - 150, "The traffic car drove through the parked car.");
+    std::cout << "traffic into parked: parked -" << parkedStart - hit.state().health << ", traffic -"
+              << trafficStart - traffic.vehicle().state().health << " at a 36 km/h follower\n";
+}
+
+// OG-435: a traffic car driving slowly (below Vehicle::collision's 10 km/h) into a parked car takes no damage and
+// no +511 bit, but cannot drive through it: touching a Vehicle that does not follow a mover holds it.
+void blockedTrafficCar(const CityActor& car, const CityActor& otherActor)
+{
+    Rig rig(car, 0, {0, 6000, 0});
+    OtherCar parked(otherActor, rig.terrain, {0, 0, 0}, 0, false);
+    OtherCar traffic(otherActor, rig.terrain, {-1500, 0, 0}, 90, true);
+    const auto start = traffic.vehicle().state().health;
+    bool held = false;
+    for (int i = 0; i < 400; ++i) {
+        rig.frame(20, 0, 0);
+        parked.move({0, 0}, 20);
+        held = !traffic.move({200, 0}, 20) || held;
+    }
+    require(held, "A traffic car pushing a parked car was never held.");
+    require(traffic.vehicle().state().health == start, "A 7 km/h touch damaged the traffic car.");
+    require(traffic.position[0] < parked.position[0] - 150, "The traffic car drove through the parked car (x " +
+                                                              std::to_string(traffic.position[0]) + ", parked " +
+                                                              std::to_string(parked.position[0]) + ").");
+    std::cout << "blocked traffic: stops at x " << traffic.position[0] << " against the parked car at x "
+              << parked.position[0] << "\n";
+}
+
+// OG-435 review: the player car rams a parked car whose GetMetatype is 38 (the cop car metatype; the test gives the
+// pickup's record that metatype, so only the identity changes). ContactListener::Add 0x32096e..0x3209c2 raises
+// EvPlayer {22, 4} through CityVehicleCallees::raisePlayerEvent; a car of another metatype raises nothing.
+void ramCopCar(const CityActor& car, const CityActor& pickup)
+{
+    auto cop = pickup;
+    cop.vehicleMetatype = 38;
+    for (const bool isCop : {true, false}) {
+        Rig rig(car, 0, {0, 3000, 0});
+        std::vector<std::int32_t> events;
+        rig.callees.raisePlayerEvent = [&](std::int32_t state) { events.push_back(state); };
+        OtherCar parked(isCop ? cop : pickup, rig.terrain, {0, 0, 0}, 90, false);
+        auto& other = parked.vehicle();
+        require(other.metatype() == (isCop ? 38 : *pickup.vehicleMetatype), "The parked car's metatype is not its actor's.");
+        for (int i = 0; i < 400 && rig.physics().collisions() == 0; ++i) {
+            rig.frame(20, 1, 0);
+            parked.move({0, 0}, 20);
+        }
+        require(rig.physics().collisions() > 0, "The player's car never reached the parked car.");
+        if (isCop) {
+            require(!events.empty() && std::all_of(events.begin(), events.end(), [](std::int32_t s) { return s == 4; }),
+                    "Ramming a metatype-38 car did not raise EvPlayer 4 (" + std::to_string(events.size()) + " events).");
+            std::cout << "ram cop car: EvPlayer {22, 4} raised " << events.size() << " time(s)\n";
+        } else {
+            require(events.empty(), "Ramming a car that is not metatype 38 raised EvPlayer.");
+        }
+    }
 }
 
 // Holds a control for one second of 50 ms frames in a car already moving (forward, or backward when reverse)
@@ -411,6 +640,11 @@ int main(int argc, char** argv) try {
     fullSpeedRam(cityRetailVehicleActor(opening, "aPickup_00"));
     waterSurface(car);
     deathWater(car);
+    ramParkedCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    ramTrafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    blockedTrafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    trafficIntoParkedCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    ramCopCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
 
     const auto key = [](WPARAM code, WPARAM throttle = 'W') {
         return [code, throttle](Win32TouchInput& input) {

@@ -1509,3 +1509,20 @@ both fights by writing the opponents' health to 0 (`first.health = 0` and the re
 has since OG-415. That write is a harness shortcut of the test step, not game logic: no game code path
 sets a fight opponent's health this way, and the script 36 fights themselves are not played to the end
 by input.
+
+## OG-435: the other cars as Vehicles in the checkpoint steps
+
+Since OG-435 the race rival, the Cooper's car and the SpawnPoint traffic and parked cars are Vehicles of the
+player car's world (VEHICLE.md "OG-435"). The player's car can no longer drive through them. OG-434: a car the death
+water finished is never exploded by the pose's 5000 ms timer.
+
+Every checkpoint step passes unchanged on the same real inputs: cp18, 19, 20, 25:2 (the Hummer drive), 26:3 (the
+Cooper chase), 27:4, 28:5, 29:6, 30:7, 31 (the van), 32, 33 (the race), 36 (the rams) and 37, the opening smoke and
+the retail session. No step input changed.
+- The cp31 pin is unchanged: Randomizer 0x4a8de8d, lrand48 0x923dae607142. No car-car contact happens on that
+  path, so no extra Vehicle::collision sound draws reach lrand48.
+- cp36's rams hit the same wall at the same speeds (61.6 km/h, then 25.0, 24.7, 20.3, 20.3 km/h).
+- A probe build (`build/reviews/OG-435/scripts/probe.md`, `logs/probe`) counted the Vehicles of the world. The
+  drive steps hold 3 to 5 at once: the player's car, the rival in cp33, and the SpawnPoint cars around the player.
+  No step reached a car-car Vehicle::collision. The steps' routes do not cross the spawned cars. The ram cases are
+  covered by `city_vehicle_steering_test` (VEHICLE.md "Evidence (OG-435)").
