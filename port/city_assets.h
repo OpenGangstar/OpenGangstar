@@ -387,6 +387,9 @@ struct CityWeaponMetatype {
     int32_t range, shootFrequency, weaponType;
     // OG-422: the record's GameObjectBasic scene (Weapon::Load's sceneName; the gun the hand node carries).
     std::string model;
+    // OG-431: the whole GameObjectBasic (Structs::Weapon::Read 0x315485's first part), which Weapon::Load 0x330665's
+    // LevelObject::Load applies to the gun scene CityRender draws (position, rotation, scale, flags).
+    CitySpawnMetatype object{};
 };
 
 // Original indexed metatypeData/metatypeSizes backing. Keep every encoded

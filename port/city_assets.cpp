@@ -743,6 +743,8 @@ void bindSpawnGroups(FileSystemBase& assets, CityAssets& city)
             weapon.shootFrequency = record.signedInteger();
             weapon.weaponType = record.signedInteger();
             weapon.model = basic.model; // OG-422: Weapon::Load's sceneName
+            weapon.object = basic;      // OG-431: LevelObject::Load's record
+            weapon.object.objectType = 4;
             record.finish();
             // The catalogue loader bounds its indexed domain to256 entries.
             city.weaponMetatypes.emplace(static_cast<uint32_t>(id), std::move(weapon));

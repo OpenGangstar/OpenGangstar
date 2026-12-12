@@ -177,9 +177,23 @@ void RetailLevelObject::setPosition(const std::array<float, 3> &position) {
 void RetailLevelObject::setRotationEuler(const std::array<float, 3> &degrees) {
     if (!scene)
         return;
+    scene->root().setRotation(retailLevelObjectRotation(degrees));
+}
+
+RetailSceneQuaternion retailLevelObjectRotation(const std::array<float, 3> &degrees) {
     constexpr float radians = 0.017453292f; // Original float multiply (LevelObject SetRotation(vector3d) 0x316bc5).
-    scene->root().setRotation(
-        retailSceneEulerQuaternion(degrees[0] * radians, degrees[1] * radians, degrees[2] * radians));
+    return retailSceneEulerQuaternion(degrees[0] * radians, degrees[1] * radians, degrees[2] * radians);
+}
+
+void retailLevelObjectSceneState(RetailActorSceneNode &root, const std::array<float, 3> &scale, std::uint32_t flags4) {
+    setLevelObjectMaterialFlags(root);
+    setRetailActorColor(root, 0xff000000u, 3);
+    setRetailActorColor(root, 0xffffffffu, 0);
+    setRetailActorColor(root, 0xffffffffu, 1);
+    setRetailActorColor(root, 0xffffffffu, 2);
+    root.setScale(scale);
+    root.setVisible((flags4 & 3) == 3);
+    root.updateAbsolutePosition(false);
 }
 
 void RetailLevelObject::setRotation(const RetailSceneQuaternion &rotation) {
@@ -330,14 +344,7 @@ void RetailLevelObject::load(CityGameObjectBasic data, RetailLevelObjectFactory 
     // Step 5, applied to the prior scene too when sceneName is empty.
     if (scene) {
         auto &root = scene->root();
-        setLevelObjectMaterialFlags(root);
-        setRetailActorColor(root, 0xff000000u, 3);
-        setRetailActorColor(root, 0xffffffffu, 0);
-        setRetailActorColor(root, 0xffffffffu, 1);
-        setRetailActorColor(root, 0xffffffffu, 2);
-        root.setScale(data.scale);
-        root.setVisible((flags4 & 3) == 3);
-        root.updateAbsolutePosition(false);
+        retailLevelObjectSceneState(root, data.scale, flags4); // OG-431: shared with CityRender's gun scenes
         // Root addChild: grab, remove from the old parent, append at the end.
         if (constructed)
             owners.graph.attachActor(constructed);

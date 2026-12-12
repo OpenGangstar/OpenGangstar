@@ -111,72 +111,57 @@ RetailTrailMeshNode retailTrailCreateMeshSceneNode(const RetailTrail &trail, std
     return node;
 }
 
-RetailBillboardMaterial retailBulletTraceMaterial() {
-    RetailBillboardMaterial material; // SMaterial ctor (0x2f101e)
-    material.state.setFlag(2, false);
-    material.state.setFlag(256, false);
-    material.setType(13);
-    material.state.setFlag(512, false);
-    material.state.setFlag(1024, false);
-    return material;
-}
-
-void retailWepaonAnimCallback(RetailTimeline &, void *node) {
-    if (!node)
-        throw std::invalid_argument("WepaonAnimCallback with NULL callbackData (the original calls through it).");
-    static_cast<RetailActorSceneNode *>(node)->setVisible(false);
+// OG-431: the trace draw both frames submit (moved from vulkan.cpp's SessionFrameRenderer, OG-286c).
+RetailVideoDriverVertexDraw retailBulletTraceVertexDraw(const RetailBulletTraceDraw &record) {
+    // The ctor's SMaterial: setMaterialType(13) trans_add with flags 2, 256, 512 and 1024 off over the SMaterial
+    // ctor's 0x387: depth test on (128), depth mask off (256), culling off (512), the state the type-13 material
+    // pipeline has (transparent: no depth write, LEQUAL, no culling, the trans_add glBlendFunc). OG-286c review:
+    // the whole word is that ctor's 0x85 (flag 2 off keeps the color-material bit 4), as the throw below says.
+    const auto flags = record.material.state.flags;
+    if (record.material.type != 13u || flags != 0x85u)
+        throw std::logic_error("BulletTraceManager::render 0x2f09c5: a trace SMaterial of type " +
+                               std::to_string(record.material.type) + ", flags " + std::to_string(flags) +
+                               " (both frames have the type-13 depth-tested, unwritten, unculled pipeline only).");
+    if (record.world != retailSceneIdentity)
+        throw std::logic_error("BulletTraceManager::render 0x2f09c5: a trace draw whose world transform is not its "
+                               "setTransform(ETS_WORLD, identity).");
+    if (record.vertexCount > record.vertices.size() || std::size_t(record.primitiveCount) * 3 > record.indices.size())
+        throw std::logic_error("BulletTraceManager::render 0x2f09c5: a draw past the manager's 24 vertices / indices.");
+    RetailVideoDriverVertexDraw draw;
+    draw.source = RetailVideoDriverVertexDraw::Source::bulletTrace;
+    draw.world = record.world;
+    draw.material = record.material;
+    draw.primitiveCount = record.primitiveCount;
+    for (std::uint32_t i = 0; i < record.vertexCount; ++i) {
+        const auto &source = record.vertices[i];
+        draw.vertices.push_back({source.position, source.normal, source.color, {source.u, source.v}});
+    }
+    draw.indices.assign(record.indices.begin(), record.indices.begin() + std::size_t(record.primitiveCount) * 3);
+    return draw;
 }
 
 // ---------------------------------------------------------------- the bullet trace host
-struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceHost {
+struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceSceneHost {
     RetailWorldSessionBoundary &b;
     explicit BulletHost(RetailWorldSessionBoundary &boundary) : b(boundary) {}
     std::int32_t traceRand48() override { return b.o.random.lrand48(); } // PlayBulletTrace's lrand48
-    // OnAnimate 0x2f064d over impacts[i] (vt+0x50, vt+0x34, vt+0x38, vt+0xd0).
-    void impactSetVisible(std::size_t i, bool value) override { b.impact(i).root().setVisible(value); }
-    void impactSetPosition(std::size_t i, const RetailEffectPoint &p) override { b.impact(i).root().setPosition(p); }
-    void impactSetRotation(std::size_t i, const RetailActorHeadingQuaternion &q) override {
-        b.impact(i).root().setRotation(q);
-    }
-    void impactUpdateAbsolutePosition(std::size_t i, bool recursive) override {
-        b.impact(i).root().updateAbsolutePosition(recursive);
-    }
-    // 0x2f07de: getAnimators()->first (no empty-list test) ->getTimelineCtrl (vt+0x44); a NULL
-    // controller ends; otherwise setLoop(false) (vt+0x40), jumpTo(+0x10) (vt+0xc), +8 = WepaonAnimCallback,
-    // +0xc = impacts[i].
-    bool impactRestartTimeline(std::size_t i) override {
-        auto &scene = b.impact(i);
-        if (scene.root().animatorCount() == 0)
-            throw std::logic_error("BulletTraceManager::OnAnimate: impact " + std::to_string(i) +
-                                   " has no animator; the original reads the empty list's head.");
-        auto *timeline = retailFirstAnimatorTimeline(scene.root());
-        if (!timeline)
-            return false;
-        timeline->setLoop(false);
-        timeline->jumpTo(timeline->startTime());
-        timeline->setCallback(retailWepaonAnimCallback, &scene.root());
-        return true;
-    }
     // render 0x2f09c5: getActiveCamera()->getAbsolutePosition() (vt+0xb8: the stored +0x24 translation). OG-377
     // (OG-373 review F2): the CameraManager camera's +0x24 as its last OnAnimate stored it (cameraAbsolute()).
     RetailEffectPoint cameraAbsolutePosition() override {
         return b.cameraAbsolutePosition("BulletTraceManager::render 0x2f09c5");
     }
-    void setMaterialAndIdentity() override {
+
+  protected:
+    // OG-431: OnAnimate 0x2f064d's impact calls and render 0x2f09c5's driver calls are RetailBulletTraceSceneHost's
+    // (retail_weapon_effects.cpp, shared with CityRender); these are the session's owners they reach.
+    RetailActorScene &bulletImpact(std::size_t i) override { return b.impact(i); }
+    const RetailBillboardMaterial &bulletTraceMaterial() override {
         if (!b.material)
             throw std::logic_error("BulletTraceManager::render before the ctor's material (createBulletImpacts).");
-        b.pendingMaterial = *b.material; // setMaterial(material), setTransform(ETS_WORLD, matrix4())
+        return *b.material;
     }
-    void drawTriangles(const std::array<RetailBulletTraceVertex, 24> &vertices, const std::array<std::uint16_t, 24> &indices,
-                       std::uint32_t vertexCount, std::uint32_t primitiveCount) override {
-        if (!b.pendingMaterial)
-            throw std::logic_error("BulletTraceManager::render draws before its setMaterial.");
-        RetailBulletTraceDraw draw;
-        draw.material = *b.pendingMaterial;
-        draw.vertices = vertices;
-        draw.indices = indices;
-        draw.vertexCount = vertexCount;
-        draw.primitiveCount = primitiveCount;
+    std::optional<RetailBillboardMaterial> &driverMaterial() override { return b.pendingMaterial; }
+    void recordBulletTraceDraw(const RetailBulletTraceDraw &draw) override {
         b.o.driver.callOrder.push_back(
             {RetailVideoDriverCall::Kind::bulletTraceDraw, static_cast<std::uint32_t>(b.draws.size())});
         b.draws.push_back(draw);
@@ -1833,10 +1818,10 @@ void RetailWorldSessionBoundary::createBulletImpacts() {
     if (!impactResource)
         impactResource = RetailActorLoadedResource::load(o.files, retailBulletImpactPath);
     for (std::size_t i = 0; i < retailBulletImpactCount; ++i) {
-        auto scene = std::make_shared<RetailActorScene>(impactResource);
-        o.animators.attachSceneAnimator(*scene, retailBulletImpactPath); // the constructScene(true) tail (OG-235)
-        scene->root().setVisible(false); // vt+0x50
-        o.graph.attachActor(scene);      // getRootSceneNode()->addChild (vt+0x6c)
+        // OG-431: the construction, the constructScene(true) animator tail (OG-235) and setVisible(false) (vt+0x50)
+        // are retailConstructBulletImpact's (shared with CityRender).
+        auto scene = retailConstructBulletImpact(impactResource, o.animators);
+        o.graph.attachActor(scene); // getRootSceneNode()->addChild (vt+0x6c)
         impacts.push_back(std::move(scene));
     }
 }

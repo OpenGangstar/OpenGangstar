@@ -1,7 +1,11 @@
 #include "retail_weapon_effects.h"
 
+#include "retail_actor_resource.h"
+#include "retail_actor_scene.h"
+#include "retail_collada_animator.h"
 #include "retail_game_object_manager.h"
 #include "retail_scene.h"
+#include "retail_timeline.h"
 
 #include <cmath>
 
@@ -268,4 +272,87 @@ void RetailBulletTraceManager::render() {
     }
     host.drawTriangles(vertexArray, indices, static_cast<std::uint32_t>(activeTraces * 3),
                        static_cast<std::uint32_t>(activeTraces));
+}
+
+// ---- BulletTraceManager's scenes and driver calls (OG-431) ----------------------------------------------------------
+
+RetailBillboardMaterial retailBulletTraceMaterial() {
+    RetailBillboardMaterial material; // SMaterial ctor (0x2f101e)
+    material.state.setFlag(2, false);
+    material.state.setFlag(256, false);
+    material.setType(13);
+    material.state.setFlag(512, false);
+    material.state.setFlag(1024, false);
+    return material;
+}
+
+void retailWepaonAnimCallback(RetailTimeline &, void *node) {
+    if (!node)
+        throw std::invalid_argument("WepaonAnimCallback with NULL callbackData (the original calls through it).");
+    static_cast<RetailActorSceneNode *>(node)->setVisible(false);
+}
+
+std::shared_ptr<RetailActorScene> retailConstructDefaultFactoryScene(const std::shared_ptr<RetailActorLoadedResource> &resource,
+                                                                     RetailColladaAnimatorDatabase &animators,
+                                                                     const std::string &name) {
+    if (!resource)
+        throw RetailWeaponEffectError("CColladaDatabase::constructScene(\"" + name +
+                                      "\", true, DefaultFactory) without its CResFileManager load.");
+    auto scene = std::make_shared<RetailActorScene>(resource);
+    animators.attachSceneAnimator(*scene, name); // the constructScene(true) tail (OG-235)
+    return scene;
+}
+
+std::shared_ptr<RetailActorScene> retailConstructBulletImpact(const std::shared_ptr<RetailActorLoadedResource> &resource,
+                                                              RetailColladaAnimatorDatabase &animators) {
+    auto scene = retailConstructDefaultFactoryScene(resource, animators, retailBulletImpactPath);
+    scene->root().setVisible(false); // vt+0x50
+    return scene;
+}
+
+void RetailBulletTraceSceneHost::impactSetVisible(std::size_t i, bool value) { bulletImpact(i).root().setVisible(value); }
+
+void RetailBulletTraceSceneHost::impactSetPosition(std::size_t i, const RetailEffectPoint &p) {
+    bulletImpact(i).root().setPosition(p);
+}
+
+void RetailBulletTraceSceneHost::impactSetRotation(std::size_t i, const RetailActorHeadingQuaternion &q) {
+    bulletImpact(i).root().setRotation(q);
+}
+
+void RetailBulletTraceSceneHost::impactUpdateAbsolutePosition(std::size_t i, bool recursive) {
+    bulletImpact(i).root().updateAbsolutePosition(recursive);
+}
+
+bool RetailBulletTraceSceneHost::impactRestartTimeline(std::size_t i) {
+    auto &scene = bulletImpact(i);
+    if (scene.root().animatorCount() == 0)
+        throw RetailWeaponEffectError("BulletTraceManager::OnAnimate: impact " + std::to_string(i) +
+                                      " has no animator; the original reads the empty list's head.");
+    auto *timeline = retailFirstAnimatorTimeline(scene.root());
+    if (!timeline)
+        return false;
+    timeline->setLoop(false);
+    timeline->jumpTo(timeline->startTime());
+    timeline->setCallback(retailWepaonAnimCallback, &scene.root());
+    return true;
+}
+
+void RetailBulletTraceSceneHost::setMaterialAndIdentity() {
+    driverMaterial() = bulletTraceMaterial(); // setMaterial(material), setTransform(ETS_WORLD, matrix4())
+}
+
+void RetailBulletTraceSceneHost::drawTriangles(const std::array<RetailBulletTraceVertex, 24> &vertices,
+                                               const std::array<std::uint16_t, 24> &indices, std::uint32_t vertexCount,
+                                               std::uint32_t primitiveCount) {
+    const auto &material = driverMaterial();
+    if (!material)
+        throw RetailWeaponEffectError("BulletTraceManager::render draws before its setMaterial.");
+    RetailBulletTraceDraw draw;
+    draw.material = *material;
+    draw.vertices = vertices;
+    draw.indices = indices;
+    draw.vertexCount = vertexCount;
+    draw.primitiveCount = primitiveCount;
+    recordBulletTraceDraw(draw);
 }

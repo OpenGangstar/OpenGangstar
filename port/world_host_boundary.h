@@ -218,6 +218,9 @@ struct RetailVideoDriverVertexDraw {
     enum class Source : std::uint8_t {
         sunGlow, // CBillboardSceneNode::render 0x252759 (0x252ce0: 4 vertices, 2 primitives)
         skyBox,  // CustomSkyBoxSceneNode::render 0x2f9591 (0x2f96ba: 46 vertices, 28 primitives)
+        // OG-431: BulletTraceManager::render 0x2f09c5 (0x2f0c44: 3 vertices and 1 primitive per active trace), made by
+        // retailBulletTraceVertexDraw; never in the driver's vertex draw list (RetailBulletTraceDraw is).
+        bulletTrace,
     };
     Source source = Source::sunGlow;
     RetailSceneMatrix world = retailSceneIdentity;
@@ -313,25 +316,16 @@ inline constexpr const char *retailTrailTexturePath = "./trail.tga";
 // The node statements over the texture `trailTexture` (the getTexture result, 0 = NULL).
 RetailTrailMeshNode retailTrailCreateMeshSceneNode(const RetailTrail &, std::uint64_t trailTexture);
 
-// BulletTraceManager() 0x2f0f89's SMaterial (+0x2ec): setFlag(2, false), setFlag(256, false),
-// setType(13) (0x2f1068: a changed type dirties +0x344 bit 0), setFlag(512, false), setFlag(1024, false).
-RetailBillboardMaterial retailBulletTraceMaterial();
-inline constexpr const char *retailBulletImpactPath = "./beretta_flash.bdae";
-inline constexpr std::size_t retailBulletImpactCount = 8;
+// OG-431: retailBulletTraceMaterial, retailBulletImpactPath / Count, retailWepaonAnimCallback, RetailBulletTraceDraw and
+// the impact / driver body (RetailBulletTraceSceneHost) are retail_weapon_effects.h's, shared with CityRender.
 
-// WepaonAnimCallback 0x330301 (callbackData = the scene node): setVisible(false).
-void retailWepaonAnimCallback(RetailTimeline &, void *node);
-
-// BulletTraceManager::render 0x2f09c5's driver calls, recorded for the renderer: setMaterial(
-// material), setTransform(ETS_WORLD, identity), drawVertexPrimitiveList(vertices, indices, 0,
-// vertexCount, primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT, 0).
-struct RetailBulletTraceDraw {
-    RetailBillboardMaterial material;
-    RetailSceneMatrix world = retailSceneIdentity;
-    std::array<RetailBulletTraceVertex, 24> vertices{};
-    std::array<std::uint16_t, 24> indices{};
-    std::uint32_t vertexCount = 0, primitiveCount = 0;
-};
+// OG-431: BulletTraceManager::render 0x2f09c5's recorded drawVertexPrimitiveList (vt+0xa8: EVT_STANDARD, EPT_TRIANGLES,
+// EIT_16BIT) as the S3DVertex draw both renderers submit: the first vertexCount vertices, 3 * primitiveCount indices,
+// the recorded SMaterial and world (Source::bulletTrace). Throws for a material other than the ctor's type-13
+// trans_add with flags 0x85 (the one pipeline state both frames have for it), a world other than setTransform(
+// ETS_WORLD, identity) and counts past the manager's 24 vertices / indices.
+struct RetailVideoDriverVertexDraw;
+RetailVideoDriverVertexDraw retailBulletTraceVertexDraw(const RetailBulletTraceDraw &);
 
 // The scene-manager root's children the boundary adds (actor scenes go to RetailActorGraph). OG-366: each is a
 // RetailSceneRootChild registered into RetailActorGraph's root Children list, the root's one ordered list.

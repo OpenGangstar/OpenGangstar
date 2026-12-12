@@ -31,6 +31,7 @@ struct CityOpening;
 struct CityAnimationClip;
 struct CityHeightmapContext;
 struct CityBulletTraces; // OG-422
+class RetailBulletTraceHost;      // OG-431
 struct CityFightAi;      // OG-423
 struct CityPlayerPhysicAttributes;
 class RetailFactions;
@@ -510,6 +511,11 @@ struct CityMeleeState {
         int32_t clip = 0;
         uint32_t flags = 0;
         uint32_t lastShot = 0;
+        // OG-431: the device time of the last setVisible(true) (vt+0x50) Weapon::drawMuzzleFlash 0x330311 made on the
+        // muzzle flash node (+0x64; [1]: the second gun's, +0x6c's flash), the one that restarts the flash timeline.
+        // A new Weapon's flash is hidden (Weapon::loadWeaponFlash 0x3305c9's setVisible(false)). CityRender's flash
+        // scene hides itself at its timeline's end (WepaonAnimCallback 0x3302fd, city_combat_draw.h).
+        std::array<std::optional<uint32_t>, 2> muzzleShownMs{};
     };
     Weapon weapon;
     std::optional<std::string> rememberedTarget; // NPC +316 (the seated target attackTarget() remembers)
@@ -521,6 +527,21 @@ struct CityBulletTraceRecord {
     bool showImpact = false;
 };
 std::vector<CityBulletTraceRecord> cityBulletTraces(const struct CityPlayback& playback);
+// OG-431: the scene pass of GS3DStuff's BulletTraceManager on CityRender: OnRegisterSceneNode 0x2f035d (it registers
+// pass 6 only while traces are active) and, when it registered, render 0x2f09c5, whose camera and driver calls reach
+// the playback's bound `bulletTraceView` (CityRender's city_combat_draw.h). Returns whether it rendered.
+bool cityRenderBulletTraces(struct CityPlayback& playback);
+
+// OG-431: an armed Character CityRender draws this frame: its NPC +388 Weapon and the absolute transformations of the
+// hand nodes NPC::equipWeapon 0x2fe269 hangs the gun scenes from (NPC::attachWeaponToHand 0x2fd4bd: the main gun under
+// r_h_weapon-node NPC +328, a double weapon's second gun under l_h_weapon-node NPC +324) on the skeleton CityRender
+// draws the body with (poseCityActors). Only bodies on the melee AI clock with health carry one (COMBAT.md OG-431).
+struct CityArmedHand {
+    std::string name;
+    uint32_t metatype = 0; // its CityWeaponMetatype (a doubleWeapon draws the second gun in leftHand)
+    std::array<float, 16> rightHand{}, leftHand{}; // irr::core::matrix4 (column-major)
+    std::array<std::optional<uint32_t>, 2> muzzleShownMs{}; // CityMeleeState::Weapon::muzzleShownMs
+};
 
 // OG-415: the clip and time a melee clock shows (its held last clip while down); no clip before its first selection.
 std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor, const CityMeleeState& melee);
@@ -625,11 +646,16 @@ struct CityPlayback {
     // objects outlive their scripts, so the value carries through a chain of scenes.
     std::map<std::string, int32_t, std::less<>> npcWeaponTypes;
     // OG-422: the armed NPCs' Character::shoot 0x2f55d1 output: GS3DStuff's BulletTraceManager (PlayBulletTrace
-    // 0x2f083d draws lrand48; OnAnimate 0x2f064d each fight update; not drawn by CityRender: open item), the shots
+    // 0x2f083d draws lrand48; OnAnimate 0x2f064d each fight update; OG-431: CityRender renders it), the shots
     // Weapon::shoot fired, the last CHudManager hit warning side and the last Weapon::drawMuzzleFlash origin.
     std::shared_ptr<CityBulletTraces> bulletTraces;
     uint32_t npcShots = 0;
     std::optional<int32_t> hitWarning;
+    // OG-431: every CHudManager hit warning side Character::shoot raised since the renderer last took them (the
+    // HitWarning::hit timers CityRender's CHudManager starts), and the renderer's BulletTraceManager impact scenes and
+    // driver (city_combat_draw.h; NULL: the impact calls are only recorded and render throws).
+    std::vector<int32_t> hitWarnings;
+    RetailBulletTraceHost* bulletTraceView = nullptr;
     std::optional<std::array<float, 3>> muzzleFlash;
     // OG-422: CameraManager::getPosition 0x331ff1 / getLookAt 0x332001 of the renderer's last camera update (the
     // CHudManager hit warning Character::shoot raises when it hits the player); bound by the renderer each frame.
@@ -1040,7 +1066,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
 void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>& skins,
                     const CityPlayback& playback, CityVertex* vertices, std::optional<double> payphoneMs = {},
                     std::optional<double> missionMs = {}, const CityMissionCinematic* missionScene = nullptr,
-                    const CityTerrain* terrain = nullptr);
+                    const CityTerrain* terrain = nullptr, std::vector<CityArmedHand>* armedHands = nullptr);
 // OG-179: the reads PlayerTest::teleportTo makes of a MoveTo(Player) target Transformation
 // (RetailPlayerTeleportTarget): its rotation and position fields and its authored GetMatID /
 // GetTriID. Throws for a placement that is not a teleport.

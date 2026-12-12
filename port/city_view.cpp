@@ -3008,8 +3008,10 @@ const RetailHeightController* CityPlayback::playerPhysicAttributesController() c
 // (0x2f73c2). Deviations and open items: COMBAT.md OG-415.
 // ===========================================================================
 // OG-422: GS3DStuff::s_bulletManager in CityPlayback: BulletTraceManager's records (RetailBulletTraceManager), its
-// lrand48 the application stream (PlayBulletTrace 0x2f083d draws one per trace). The impact scenes record where they
-// were last shown; CityRender draws neither the traces nor the impacts (COMBAT.md OG-422 open item).
+// lrand48 the application stream (PlayBulletTrace 0x2f083d draws one per trace). OG-431: its impact scenes and the
+// driver its render reaches are CityRender's (`view`, CityPlayback::bulletTraceView: city_combat_draw.h, the
+// RetailBulletTraceSceneHost body the session shares); without a renderer the impact calls are recorded only (the
+// tests) and render throws.
 struct CityBulletTraces final : RetailBulletTraceHost {
     CityBulletTraces() : manager(*this) {}
     CityBulletTraces(const CityBulletTraces&) = delete;
@@ -3020,27 +3022,57 @@ struct CityBulletTraces final : RetailBulletTraceHost {
         if (!random) throw std::logic_error("BulletTraceManager::PlayBulletTrace 0x2f083d: no application lrand48.");
         return static_cast<std::int32_t>(random->lrand48());
     }
-    void impactSetVisible(std::size_t, bool) override {}
-    void impactSetPosition(std::size_t i, const RetailEffectPoint& position) override { impacts.at(i) = position; }
-    void impactSetRotation(std::size_t, const RetailActorHeadingQuaternion&) override {}
-    void impactUpdateAbsolutePosition(std::size_t, bool) override {}
-    bool impactRestartTimeline(std::size_t) override { return true; }
-    RetailEffectPoint cameraAbsolutePosition() override { unrendered(); }
-    void setMaterialAndIdentity() override { unrendered(); }
-    void drawTriangles(const std::array<RetailBulletTraceVertex, 24>&, const std::array<std::uint16_t, 24>&,
-                       std::uint32_t, std::uint32_t) override
+    void impactSetVisible(std::size_t i, bool visible) override
     {
-        unrendered();
+        impacts.at(i).visible = visible;
+        if (view) view->impactSetVisible(i, visible);
+    }
+    void impactSetPosition(std::size_t i, const RetailEffectPoint& position) override
+    {
+        impacts.at(i).position = position;
+        if (view) view->impactSetPosition(i, position);
+    }
+    void impactSetRotation(std::size_t i, const RetailActorHeadingQuaternion& rotation) override
+    {
+        impacts.at(i).rotation = rotation;
+        if (view) view->impactSetRotation(i, rotation);
+    }
+    void impactUpdateAbsolutePosition(std::size_t i, bool recursive) override
+    {
+        ++impacts.at(i).absoluteUpdates;
+        if (view) view->impactUpdateAbsolutePosition(i, recursive);
+    }
+    bool impactRestartTimeline(std::size_t i) override
+    {
+        ++impacts.at(i).restarts;
+        return view ? view->impactRestartTimeline(i) : true;
+    }
+    RetailEffectPoint cameraAbsolutePosition() override { return rendered().cameraAbsolutePosition(); }
+    void setMaterialAndIdentity() override { rendered().setMaterialAndIdentity(); }
+    void drawTriangles(const std::array<RetailBulletTraceVertex, 24>& vertices, const std::array<std::uint16_t, 24>& indices,
+                       std::uint32_t vertexCount, std::uint32_t primitiveCount) override
+    {
+        rendered().drawTriangles(vertices, indices, vertexCount, primitiveCount);
     }
 
+    // OnAnimate 0x2f064d's calls on impact i as they were made (the last values; the counts of the calls).
+    struct Impact {
+        std::optional<RetailEffectPoint> position;
+        std::optional<RetailActorHeadingQuaternion> rotation;
+        bool visible = false;
+        uint32_t absoluteUpdates = 0, restarts = 0;
+    };
     RetailRandom48* random = nullptr;
-    std::array<std::optional<RetailEffectPoint>, 8> impacts;
+    RetailBulletTraceHost* view = nullptr;
+    std::int32_t culling = 1; // the manager node's +0x120 word (the ISceneNode ctor's EAC_BOX)
+    std::array<Impact, 8> impacts;
     RetailBulletTraceManager manager;
 
 private:
-    [[noreturn]] static void unrendered()
+    RetailBulletTraceHost& rendered()
     {
-        throw std::logic_error("BulletTraceManager::render 0x2f09c5 has no CityRender consumer.");
+        if (!view) throw std::logic_error("BulletTraceManager::render 0x2f09c5 has no CityRender consumer.");
+        return *view;
     }
 };
 
@@ -3328,6 +3360,7 @@ private:
     {
         if (!playback.bulletTraces) playback.bulletTraces = std::make_shared<CityBulletTraces>();
         playback.bulletTraces->random = playback.random48;
+        playback.bulletTraces->view = playback.bulletTraceView; // OG-431
         playback.bulletTraces->manager.playBulletTrace(start, target, flag, impact);
         ++playback.npcShots;
     }
@@ -3343,7 +3376,12 @@ private:
     void setPhotoTaken() override { meleeUnported("Weapon::photo (an NPC gun)"); }
     void setVisible(RetailWeaponNode node, bool visible) override
     {
-        if (visible && (node == &mainMuzzle || node == &secondMuzzle)) playback.muzzleFlash = muzzleOrigin(node);
+        // Weapon::show / hide on the gun scenes: CityRender draws the gun of every armed body it draws (CityArmedHand).
+        if (node != &mainMuzzle && node != &secondMuzzle) return;
+        if (visible) playback.muzzleFlash = muzzleOrigin(node);
+        // OG-431: the flash node's visibility, which CityRender's flash scene takes (city_combat_draw.h).
+        owner.melee->weapon.muzzleShownMs[node == &secondMuzzle ? 1 : 0] =
+            visible ? std::optional<uint32_t>(playback.meleeRealTimeMs) : std::nullopt;
     }
     void addChild(RetailWeaponNode, RetailWeaponNode) override { meleeUnported("ISceneNode::addChild (Weapon)"); }
     void removeAll(RetailWeaponNode) override { meleeUnported("ISceneNode::removeAll (Weapon)"); }
@@ -3705,7 +3743,11 @@ public:
         return *playback.cameraLookAt;
     }
     // CHudManager's hit warning (the side the shot came from): recorded, CityRender draws no HUD warning (open item).
-    void hitWarning(std::int32_t side) override { playback.hitWarning = side; }
+    void hitWarning(std::int32_t side) override
+    {
+        playback.hitWarning = side;
+        playback.hitWarnings.push_back(side); // OG-431: CityRender's CHudManager HitWarning::hit
+    }
     void controlUnlock() override { meleeUnported("ControlManager::unlock"); }
     void addNpcAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(NPC*) 0x340455"); }
     void addVehicleAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(Vehicle*) 0x340305"); }
@@ -4604,6 +4646,32 @@ std::vector<CityBulletTraceRecord> cityBulletTraces(const CityPlayback& playback
     return result;
 }
 
+bool cityRenderBulletTraces(CityPlayback& playback)
+{
+    if (!playback.bulletTraces) return false; // GS3DStuff::s_bulletManager before the first armed shot: nothing active
+    auto& traces = *playback.bulletTraces;
+    traces.view = playback.bulletTraceView;
+    // OnRegisterSceneNode 0x2f035d: registers pass 6 only while activeTraces > 0, with automatic culling off around
+    // the call; drawAll's transparent list then renders it.
+    bool registered = false;
+    struct Registration final : RetailBulletTraceSceneNode {
+        std::int32_t& culling;
+        bool& registered;
+        Registration(std::int32_t& word, bool& flag) : culling(word), registered(flag) {}
+        std::int32_t automaticCulling() override { return culling; }
+        void setAutomaticCulling(std::int32_t value) override { culling = value; }
+        void registerNodeForRendering(const void*, const void*, std::int32_t pass) override
+        {
+            if (pass != 6) throw std::logic_error("BulletTraceManager::OnRegisterSceneNode outside pass 6.");
+            registered = true;
+        }
+    } registration(traces.culling, registered);
+    traces.manager.onRegisterSceneNode(registration);
+    if (!registered) return false;
+    traces.manager.render(); // BulletTraceManager::render 0x2f09c5
+    return true;
+}
+
 bool CityPlayback::playerReactionLocked() const
 {
     const auto animation = playerCombat.clock.animation;
@@ -4808,7 +4876,10 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
         updateMeleeNpc(*this, opening, terrain, body, elapsed);
     }
     // OG-422: BulletTraceManager::OnAnimate 0x2f064d (the scene's animate pass after the frame's updates).
-    if (bulletTraces) bulletTraces->manager.onAnimate();
+    if (bulletTraces) {
+        bulletTraces->view = bulletTraceView; // OG-431: the renderer's impact scenes
+        bulletTraces->manager.onAnimate();
+    }
 }
 
 // PlayerTest's punch. OG-423: PlayerTest::attack 0x305a1d (Fists) calls Character::punch 0x2f710d, which selects the
@@ -5190,8 +5261,10 @@ bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const 
 
 void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>& skins,
                     const CityPlayback& playback, CityVertex* vertices, std::optional<double> payphoneMs,
-                    std::optional<double> missionMs, const CityMissionCinematic* missionScene, const CityTerrain* terrain)
+                    std::optional<double> missionMs, const CityMissionCinematic* missionScene, const CityTerrain* terrain,
+                    std::vector<CityArmedHand>* armedHands)
 {
+    if (armedHands) armedHands->clear();
     const auto* route = opening.payphone && opening.payphone->postFight.nextCheckpoint
         ? &*opening.payphone->postFight.nextCheckpoint : nullptr;
     const bool tailing = route && missionScene == &route->postLcTail;
@@ -5345,6 +5418,24 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             ((walk || pursuer || loco) && clip->name == "move_walk") || (motion && clip == &motion->clip);
         const auto transforms = animatedSkeleton(actor.model, *clip, clipTime, removeRootMotion);
         if (range.node) range.node->origin = point(world, transforms.at(range.nodeIndex)[3]);
+        // OG-431: an armed melee body's gun hangs from its hand weapon nodes on the skeleton drawn here (NPC::equipWeapon
+        // 0x2fe269 / attachWeaponToHand 0x2fd4bd). A defeated body shows none (NPC::die's weapon drop is not ported).
+        const auto* armed = loco && loco->health > 0 ? &loco->melee
+            : pursuer && playback.payphoneOpponentHealth > 0 ? &playback.payphoneMelee : nullptr;
+        if (armedHands && armed && armed->weapon.type != 0 &&
+            std::none_of(armedHands->begin(), armedHands->end(), [&](const CityArmedHand& hand) { return hand.name == actor.name; })) {
+            const auto right = meleeNodeIndex(actor, "r_h_weapon-node");
+            const auto left = meleeNodeIndex(actor, "l_h_weapon-node");
+            if (!right || !left)
+                throw std::logic_error("CityRender: armed " + actor.name + " has no hand weapon nodes (NPC::Load's getSceneNodeFromName).");
+            CityArmedHand hand;
+            hand.name = actor.name;
+            hand.metatype = armed->weapon.metatype;
+            hand.rightHand = sceneMatrix(compose(world, transforms.at(*right)));
+            hand.leftHand = sceneMatrix(compose(world, transforms.at(*left)));
+            hand.muzzleShownMs = armed->weapon.muzzleShownMs;
+            armedHands->push_back(std::move(hand));
+        }
         const auto* vehicle = opening.vehicleActor == range.actor ? &*playback.vehicle : nullptr;
         poseSkinnedMesh(actor.model, actor.skins[range.skin], transforms, world, vehicle,
                         vertices + range.firstVertex);

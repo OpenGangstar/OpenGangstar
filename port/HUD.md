@@ -510,6 +510,12 @@ path (MenuManager widget 29 Hide(true)) runs and whose visible path throws. Tint
 throw on this path. CityRender's HUD above is unchanged (the switch-off path); STATE_MACHINE.md "OG-288" has the
 layer order.
 
+- **CityRender HitWarning (OG-431, the switch-off path).** `CityPlayback::hitWarnings` queues Character::shoot's sides. Each frame,
+  `updateCityHud` runs `RetailHudHitWarning::hit` for each queued side, then `update(delta)`, on
+  `CityRender::hud`. Frames 116..119 are prepared as full-screen 480 x 320 layers, like the SpyGauge's.
+  The gameplay HUD block draws `cityHitWarningLayers` (draw2d's commands) after the SpyGauge, with
+  the s_global_color alpha (the timer's low byte / 255) as the overlay's diffuse alpha.
+
 ## Limitations
 
 - **Only slots 2, 9 and 11 reach MenuManager.** The failure slots 4-6 and the skip button slot 3

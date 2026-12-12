@@ -247,6 +247,14 @@ the session world load: vulkan.cpp never constructs `RetailSessionHost` or a pro
 `RetailLevelObjectFactory`/`RetailScenePoolManager` (OG-151). `CityRender::retailActors` is
 therefore empty, and the static-city draw list and every opening-smoke frame are unchanged.
 
+**OG-431: the combat scenes.** The CityPlayback fight's NPC Weapon scenes (gun, second gun and
+muzzle flash), the BulletTraceManager impacts and the trace surface are RetailActorScenes that
+CityRender draws through this pass. `CityCombatDraw` (city_combat_draw.h) owns them, and they are
+merged after `retailActors` with `cityAppendActorDrawList`, the merge both use. They are not
+actors: the bodies holding the guns stay on city_view's path, and each gun root follows the hand
+weapon node matrix that `poseCityActors` reports. COMBAT.md "CityRender armed-combat draw (OG-431)"
+has the details.
+
 city_view keeps drawing every actor, because every actor's state lives there:
 
 * Opening/payphone/mission cinematic actors.

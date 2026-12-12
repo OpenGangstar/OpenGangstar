@@ -246,3 +246,11 @@ class RetailActorSceneNode;
 struct RetailVisibilityFrustum;
 bool retailLevelObjectIsVisibleOnScreen(RetailActorSceneNode *skinMesh,
                                         const std::function<const RetailVisibilityFrustum &()> &viewFrustum);
+
+// OG-431: LevelObject::Load's scene statements, shared with CityRender's NPC gun scenes (city_combat_draw.h; Weapon::Load
+// 0x330665 runs LevelObject::Load over the weapon record with CGameFactory). retailLevelObjectRotation is
+// SetRotation(vector3d) 0x316bc5's euler quaternion (degrees times the float 0.017453292f). retailLevelObjectSceneState
+// is step 5 on the scene root before its root addChild: SetMaterialFlag 2 / 4 / 16 true, setColor(0xff000000, 3),
+// setColor(0xffffffff, 0 / 1 / 2), setScale(scale), setVisible((flags4 & 3) == 3), updateAbsolutePosition(false).
+RetailSceneQuaternion retailLevelObjectRotation(const std::array<float, 3> &degrees);
+void retailLevelObjectSceneState(RetailActorSceneNode &root, const std::array<float, 3> &scale, std::uint32_t flags4);

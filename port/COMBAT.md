@@ -206,7 +206,8 @@ Mutation checks failed the replay: changing attackTarget's `weaponType != 0` re-
 * The Weapon side: `isReady`, `shoot` (which calls `PlayBulletTrace` and the muzzle flash),
   `shootProjectile` (which creates and launches the Rocket), `reloadRocket` and
   `playShootSound`, through `RetailWeaponCombatHost`. Also `Rocket::Load`'s LevelObject/scene
-  attachment and the `BulletTraceManager` impact scenes and material.
+  attachment. (The `BulletTraceManager` impact scenes and material are ported: the session boundary,
+  OG-286, and CityRender, OG-431, share `RetailBulletTraceSceneHost`.)
 * `Explosion::loadExplosion` (the `p_explosion_00.bdae` scene) is a required producer.
   `LevelObject::CastRay` 0x3179d5, `Item::drop`, `GameObjectManager::getAttackableTarget`,
   `WeaponManager::createWeapon` and `getWeaponInList` are interfaces.
@@ -409,9 +410,9 @@ vitals over a 419-frame fight against three guards: survivable from 240.
 
 Deviations and open items:
 
-* CityRender draws no gun in the hand, no muzzle flash, no bullet trace or impact and no HUD hit
-  warning: their positions and state are recorded only (`muzzleFlash`, `cityBulletTraces`,
-  `hitWarning`). The traces draw lrand48 as in the original.
+* OG-431: CityRender now draws the gun in the hand, the muzzle flash, the bullet traces and impacts
+  and the HUD hit warning ("CityRender armed-combat draw (OG-431)" below). The traces draw lrand48
+  as in the original.
 * The player's car has no body in the ray world, so a shot at a seated player meets only the height
   map (in the original it hits the car: Vehicle::shooted). Dead Characters have no body.
   (OG-422 review) Nor do the Characters that are not fight bodies (Juan_00 out of a fight, the
@@ -439,6 +440,50 @@ the hit warning, misses, and a fight NPC in the line of fire taking the shot (84
 `verifyMeleeAi` cases now give the NPC weapon 0. The mutations in `build/reviews/OG-422/scripts/
 mutate.py` (no record gun, a 5 cm body circle, armour bypassed, no OnAnimate, the armed delay at
 500, no Fists switch, no shooted reaction, no fight bodies in the ray) all fail it.
+
+## CityRender armed-combat draw (OG-431)
+
+OG-422 recorded the armed fight's visible state without drawing it. CityRender (the switch-off
+frame, the default Play path) now draws it through `city_combat_draw.h`. Every statement comes from
+the original, read in the ARM disassembly (`llvm-objdump --mcpu=arm1136jf-s`,
+`build/reviews/OG-431/logs/dis/`):
+
+| Original | What it does | CityRender |
+|---|---|---|
+| `NPC::equipWeapon` 0x2fe269, `attachWeaponToHand` 0x2fd4bd | Fists pass NULL to both hands (removeAll only). Otherwise the gun (Weapon +0x10) goes under r_h_weapon-node (NPC +0x148): `removeAll`, `addChild`, the hand and the gun `setVisible(true)`. A double weapon's second gun (+0x6c) goes under l_h_weapon-node (+0x144). | `poseCityActors` reports each armed body it draws (`CityArmedHand`: both hand nodes' absolute matrices on the skeleton it draws). The gun root takes `hand * its LevelObject::Load relative` (city_view actors are CityActor skins, not ISceneNodes). |
+| `Weapon::Load` 0x330665 | `LevelObject::Load(record, CGameFactory)` (0x2db9a9), then `loadWeaponFlash`. A gun timeline gets `setLoop(false)` and `jumpTo(end)`. A double weapon builds its second gun with flags 2 and 16 on, and that gun's own flash. | `RetailColladaSceneFactory` gameFactory plus `retailLevelObjectRotation` / `retailLevelObjectSceneState` (LevelObject::Load steps 4 and 5, shared with `RetailLevelObject::load`), then `RetailWeaponState::load` itself on a scene host. |
+| `Weapon::loadWeaponFlash` 0x3305c9 | `constructScene(muzzle, true, &DefaultFactory)`, SetMaterialFlag(2 false, 16 true), the gun visible, the flash under `flash_dummy_gun-node`, then dropped and hidden. The timeline is the first animator's. | `retailConstructDefaultFactoryScene` (now also the session's `RetailWorldWeaponHost::constructFlash` and the impacts), through `RetailWeaponState`. |
+| `Weapon::drawMuzzleFlash` 0x330311, `WepaonAnimCallback` 0x3302fd | `setVisible(true)`. With a timeline: `setLoop(false)`, `jumpTo(start)`, callback = hide the node. | city_view records each flash `setVisible(true)` time (`CityMeleeState::Weapon::muzzleShownMs`). A new time runs `RetailWeaponState::drawMuzzleFlash`, and the flash scene hides itself through `retailWepaonAnimCallback` at its timeline's end (the Beretta flash: 0..66 ms). |
+| `BulletTraceManager()` 0x2f0f89, `OnAnimate` 0x2f064d | The type-13 SMaterial (flags 0x85, no texture) and 8 hidden `./beretta_flash.bdae` impacts on the root. A completed trace with `showImpact` places, shows and restarts an impact. | `RetailBulletTraceSceneHost` (retail_weapon_effects.h) is the one body for the session boundary and CityRender. CityPlayback's `CityBulletTraces` forwards its impact calls to the bound `CityPlayback::bulletTraceView`. |
+| `OnRegisterSceneNode` 0x2f035d, `render` 0x2f09c5 | Pass 6 only while traces are active. One triangle per trace (head, head + 3 * normalize(cross(camera - head, tail - head)), tail; colours 0xffaaaaaa, 0xffaaaaaa, 0xff007777) under `setTransform(WORLD, identity)`, drawn with `drawVertexPrimitiveList(EVT_STANDARD, EPT_TRIANGLES, 16-bit)`. | `cityRenderBulletTraces` runs both on CityPlayback's manager. `retailBulletTraceVertexDraw` (the session frame's former `submitBulletTrace` checks, now shared) feeds `cityAppendBulletTrace`: one additive, untextured surface in the transparent list with the manager's origin. |
+| `HitWarning::hit` / `update` 0x3284e9 / `draw2d` 0x328641 | `timers[side] = 255`. Each update subtracts `(int)(elapsed * 0.51f)`. Each positive timer paints frame 116 + side at (0, 0), tinted with alpha = the timer's low byte (r = g = b = 255). | `CityPlayback::hitWarnings` queues Character::shoot's sides. `updateCityHud` runs `hit` and `update` on `CityRender::hud`. The HUD block draws `cityHitWarningLayers` after the SpyGauge as full-screen layers, with the alpha as the overlay's diffuse alpha. |
+
+Draw order follows the root's registration order: the impacts (built in the manager ctor), then the
+trace (the manager node, added at GS3DStuff::load step 12), then each Weapon's gun and second gun.
+Each flash is a child of its gun's `flash_dummy_gun-node`, so it is drawn once, inside its gun's
+scene (OG-431 review: it was also appended on its own, which drew it twice). All of it goes through
+the actor pass that `retailActors` use (`cityAppendActorDrawList`).
+The textures are reserved at load: each NPC weapon metatype's scenes, the impacts and a trace.
+
+Deviations and open items:
+
+* The gun hangs from the hand matrix that city_view computes, not from a hand ISceneNode. The
+  weapon records' position, rotation and scale are 0 / 0 / 1 (the Beretta, checked), so the drawn
+  muzzle is OG-422's trace origin.
+* Defeated bodies draw no gun: NPC::die's weapon drop is not ported. The OG-327
+  `scriptedRangedWeapon` reinforcements are not Weapon owners and draw none.
+* The flash and impact timelines run on `CityPlayback::meleeRealTimeMs`, the fight's device clock.
+* The player has no weapon in CityPlayback (the weapon shop sells health and the vest only), so no
+  player gun is drawn.
+
+Tests: `city_combat_draw_test` checks the trace surface against the recorded render (vertices,
+colours, the 3-unit side, the additive untextured transparent surface, the rejected materials and
+worlds) and the HitWarning layers (side to frame, the timer alpha, expiry). Its `--assets` case
+loads the Beretta: the gun root equals the hand times its LevelObject::Load relative, the flash hangs
+from flash_dummy_gun-node, it is shown on a new flash time and hidden by its timeline's callback,
+a trace adds one transparent surface, the completed trace shows an impact, and a departed body
+releases its Weapon. `city_collision_test` `verifyArmedNpc` checks the recorded flash time, the
+queued hit-warning side, and that the reported hand node times the flash dummy is the trace start.
 
 ## Opcode 46, the guards' GuardController and the player's punch (OG-423)
 

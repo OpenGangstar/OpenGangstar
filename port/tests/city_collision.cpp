@@ -17,6 +17,7 @@
 #include "retail_minimap.h"
 #include "retail_random48.h"
 #include "retail_save.h"
+#include "retail_scene.h"
 #include "retail_sprite.h"
 #include "texture.h"
 #include "world_host_ai.h" // OG-345: GameObjectManager::spawnNPC's metatype rolls
@@ -3982,6 +3983,7 @@ void verifyArmedNpc()
             const auto before = melee;
             playback.meleeSounds.clear();
             playback.hitWarning.reset();
+            playback.hitWarnings.clear();
             playback.updateLocoFight(opening, terrain, 16);
             require(playback.payphonePursuer && playback.payphonePursuer->position[1] == 0,
                     "The armed NPC moved while in its firing band.");
@@ -4003,6 +4005,30 @@ void verifyArmedNpc()
             require(trace.start[2] == 126.5f, "The bullet trace does not start at the gun's flash_dummy_gun-node.");
             require(playback.muzzleFlash && (*playback.muzzleFlash)[2] == 126.5f,
                     "Weapon::drawMuzzleFlash did not show the flash at the gun's muzzle.");
+            // OG-431: the flash's setVisible(true) time CityRender's flash scene restarts on, and the armed body
+            // poseCityActors reports: the gun hangs from r_h_weapon-node, whose flash_dummy_gun-node is the trace start.
+            require(melee.weapon.muzzleShownMs[0] == std::optional<uint32_t>(playback.meleeRealTimeMs) &&
+                        !melee.weapon.muzzleShownMs[1],
+                    "OG-431: Weapon::drawMuzzleFlash's setVisible(true) did not record the flash time.");
+            if (shotTimes.empty()) {
+                std::vector<CityArmedHand> hands;
+                std::vector<CityVertex> vertices(16);
+                auto drawn = opening; // the skin's (empty) source mesh, which poseSkinnedMesh looks up by name
+                drawn.actors.front().model.meshes.emplace_back();
+                poseCityActors(drawn, {CitySkinRange{0, 0, 0}}, playback, vertices.data(), 0.0, std::nullopt, nullptr,
+                               nullptr, &hands);
+                require(hands.size() == 1 && hands[0].name == "Loco_00" && hands[0].metatype == 8 &&
+                            hands[0].muzzleShownMs == melee.weapon.muzzleShownMs,
+                        "OG-431: poseCityActors did not report the armed payphone attacker.");
+                RetailSceneMatrix dummy = retailSceneIdentity;
+                dummy[12] = 25;
+                dummy[14] = 6.5f;
+                const auto muzzle = retailSceneMultiply(hands[0].rightHand, dummy);
+                require(std::abs(hands[0].rightHand[14] - 120) < 1e-3f && std::abs(hands[0].leftHand[14] - 120) < 1e-3f &&
+                            std::abs(muzzle[12] - trace.start[0]) < 1e-3f && std::abs(muzzle[13] - trace.start[1]) < 1e-3f &&
+                            std::abs(muzzle[14] - trace.start[2]) < 1e-3f,
+                        "OG-431: the reported hand weapon node is not the one the bullet trace starts under.");
+            }
             if (!shotTimes.empty())
                 require(playback.meleeRealTimeMs - shotTimes.back() >= 1500 &&
                             playback.meleeRealTimeMs - shotTimes.back() <= 2500 + 32,
@@ -4021,10 +4047,12 @@ void verifyArmedNpc()
                 require(std::count(playback.meleeSounds.begin(), playback.meleeSounds.end(), 129) == 1 &&
                             playback.hitWarning && *playback.hitWarning >= 0 && *playback.hitWarning <= 3,
                         "A hit did not play 129 (Character::shooted) and raise the HUD hit warning.");
+                require(playback.hitWarnings == std::vector<int32_t>{*playback.hitWarning},
+                        "OG-431: a hit did not queue its hit warning side for CityRender's CHudManager.");
                 require(!trace.showImpact, "A hit's bullet trace shows an impact (Weapon::shoot(true)).");
             } else {
                 ++misses;
-                require(!playback.hitWarning, "A miss raised the hit warning.");
+                require(!playback.hitWarning && playback.hitWarnings.empty(), "A miss raised the hit warning.");
             }
         }
         require(shotTimes.size() == 12 && hits >= 3 && misses >= 1 && armourHit && traceExpired,

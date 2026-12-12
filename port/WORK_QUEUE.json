@@ -10288,9 +10288,9 @@
     },
     {
       "id": "OG-431",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Draw the recorded armed-combat state on CityRender through the existing Vulkan owners: gun in hand, muzzle flash, bullet traces and impacts, hit warning.",
-      "notes": "From the OG-422 review."
+      "notes": "From the OG-422 review. Done: CityRender draws the NPC gun under the hand nodes (NPC::equipWeapon 0x2fe269, attachWeaponToHand 0x2fd4bd), the muzzle flash under flash_dummy_gun-node (loadWeaponFlash 0x3305c9, drawMuzzleFlash 0x330311), bullet traces (BulletTraceManager::render 0x2f09c5) and impacts, and HitWarning frames 116-119 (draw2d 0x328641). Trace, flash and impact code shared with the retail session (retail_weapon_effects). Reviewer fixed a double-drawn flash. Reviewed, BATCH113 with the full matrix."
     },
     {
       "id": "OG-432",
@@ -10369,6 +10369,18 @@
       "status": "TODO",
       "description": "Fight AI test and cleanup: an EvNPC 26 case with the target inside the cone between range and 2x range (surviving mutation); stop the script 36 harness copies sharing fightAi with the real playback; merge the two restock blocks into one helper; plan unifying updateMeleeNpc with RetailNpc::update.",
       "notes": "From the OG-439 review."
+    },
+    {
+      "id": "OG-445",
+      "status": "TODO",
+      "description": "Pre-existing Vulkan validation error: 128 VUID-vkCmdDraw-renderPass-02684 (render pass dependencyCount 0 vs 1) on every run including --smoke-test with no fight. Fix the render pass compatibility.",
+      "notes": "From the OG-431 review."
+    },
+    {
+      "id": "OG-446",
+      "status": "TODO",
+      "description": "Combat draw follow-ups: weapon drop on NPC::die; guns for the OG-327 scripted ranged reinforcements; flash and impact timelines keep animating through cinematics as the original; bound CityPlayback::hitWarnings when no HUD; split tests/city_collision.cpp (about 6k lines, now /bigobj) into a combat test file.",
+      "notes": "From the OG-431 review."
     }
   ],
   "orchestrator_resources": [

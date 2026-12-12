@@ -307,9 +307,8 @@ RetailWeaponNode RetailWorldWeaponHost::constructFlash(const std::string &name) 
     auto &resource = resources[name];
     if (!resource)
         resource = RetailActorLoadedResource::load(o.files, name);
-    auto scene = std::make_shared<RetailActorScene>(resource);
-    o.animators.attachSceneAnimator(*scene, name); // constructScene(bool) 0x297d8d's tail (OG-235)
-    return adopt(std::move(scene));
+    // constructScene(bool) 0x297d8d's tail (OG-235); OG-431: the construction CityRender's flashes share.
+    return adopt(retailConstructDefaultFactoryScene(resource, o.animators, name));
 }
 
 RetailWeaponNode RetailWorldWeaponHost::constructSecondary(const std::string &name) {

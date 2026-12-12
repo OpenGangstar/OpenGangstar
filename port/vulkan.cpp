@@ -1,5 +1,6 @@
 #include "vulkan.h"
 #include "city_assets.h"
+#include "city_combat_draw.h"
 #include "city_particles.h"
 #include "city_view.h"
 #include "intro_movie.h"
@@ -715,6 +716,9 @@ struct CityRender : CityMaterialPipelines {
     {
         // OG-162: the world unload's WantedLevelManager::clean 0x342ad5 (detach 22/16/19).
         if (wantedHost) wanted.manager().clean(*wantedHost);
+        // OG-431: the combat scenes borrow the animator database and the CGameFactory declared after them.
+        playback.bulletTraceView = nullptr;
+        combatDraw.reset();
         auto& vk = context;
         VK_CALL(vkDeviceWaitIdle)(vk.device);
         if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
@@ -752,6 +756,7 @@ struct CityRender : CityMaterialPipelines {
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
         for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
         for (const auto& frame : spyGaugeFrames) destroyTexture(frame.texture);
+        for (const auto& frame : hitWarningFrames) destroyTexture(frame.texture);
         destroyTexture(failurePrompt);
         destroyTexture(cinematicBars);
         destroyTexture(cinematicSkip);
@@ -955,6 +960,9 @@ struct CityRender : CityMaterialPipelines {
     // full-screen layers drawn at their commands' x, like hudMessageFrames.
     std::optional<RetailHud> hud;
     std::vector<HudSpriteFrame> spyGaugeFrames;
+    // OG-431: CHudManager +168 HitWarning(sprite, 116)'s four frames (116..119), full-screen PaintFrame(frame, 0, 0)
+    // layers drawn with HitWarning::draw2d's s_global_color alpha.
+    std::vector<HudSpriteFrame> hitWarningFrames;
     // OG-147: the MISSION_END steps of huds.bsprite (Reward animation 13, one texture per AFrame)
     // and the rasterised Cash::SetCash amount of each title's reward.
     std::vector<CityTexture> missionRewardFrames;
@@ -1008,6 +1016,11 @@ struct CityRender : CityMaterialPipelines {
         std::shared_ptr<const RetailMaterialRendererRegistry> registry;
     };
     std::vector<RetailActorDraw> retailActors;
+    // OG-431: the CityPlayback fight's armed-combat scenes (the NPC guns and muzzle flashes, the BulletTraceManager
+    // impacts and traces: city_combat_draw.h), drawn after retailActors through the same actor pass, and the armed
+    // bodies poseCityActors last reported.
+    std::unique_ptr<CityCombatDraw> combatDraw;
+    std::vector<CityArmedHand> armedHands;
     RetailActorDrawList actorFrame; // This frame's combined lists; queued draws point into it.
     VkBuffer actorBuffer = VK_NULL_HANDLE; // Host-visible vertices then 32-bit indices.
     VkDeviceMemory actorMemory = VK_NULL_HANDLE;
@@ -1861,6 +1874,9 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     const auto reserveMaterial = [&](const CitySurface& surface) { reserveCityMaterial(city, surface); };
     for (const auto& surface : draw.surfaces) reserveMaterial(surface);
     for (const auto& effect : city.vehicleEffects) reserveMaterial(effect.surface);
+    // OG-431: every surface the combat scenes can draw (each weapon's gun, second gun and flash, the impacts, a trace).
+    if (city.combatDraw)
+        for (const auto& surface : city.combatDraw->reservationSurfaces()) reserveMaterial(surface);
     if (city.sky) {
         reserveMaterial(city.skySurface);
         reserveMaterial(city.sunGlowSurface);
@@ -2151,6 +2167,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     // OG-123: message172's frames are the OBJECTIVE steps (60..65); OBJECTIVE_END reuses them.
     std::vector<RetailSpriteRasterStep> hudMessageSteps;
     std::vector<Image> spyGaugeImages; // OG-264: one per CityRender::spyGaugeFrames entry
+    std::vector<Image> hitWarningImages; // OG-431: one per CityRender::hitWarningFrames entry
     std::optional<Image> hudAtlas;
     {
         const std::unique_ptr<IFileStream> file(assets.openResource("huds.bsprite"));
@@ -2175,6 +2192,16 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
             paintRetailSpriteDraws(sprite, *hudAtlas, composeRetailSpriteFrame(sprite, size_t(frame)), layer);
             spyGaugeImages.push_back(std::move(layer));
+        }
+        // OG-431: CHudManager +168 HitWarning(sprite, 116): HitWarning::draw2d 0x328640's PaintFrame(frames[i], 0, 0, 0).
+        for (const int32_t frame : city.hud->hitWarning.frames) {
+            if (frame < 0 || size_t(frame) >= sprite.frames.size())
+                throw std::runtime_error("HitWarning frame " + std::to_string(frame) + " is outside huds.bsprite.");
+            city.hitWarningFrames.push_back({frame, {}});
+            Image layer{480, 320, std::vector<uint32_t>(size_t(480) * 320)};
+            if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
+            paintRetailSpriteDraws(sprite, *hudAtlas, composeRetailSpriteFrame(sprite, size_t(frame)), layer);
+            hitWarningImages.push_back(std::move(layer));
         }
         const auto frameNamed = [&](const std::string& name) {
             const auto found = std::find_if(sprite.frames.begin(), sprite.frames.end(),
@@ -2219,7 +2246,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
                                              failure.size() + hasFailureTitle + hasFailurePrompt +
                                              rewardFrames.size() + cashLabels + 1 +
-                                             hudMessageSteps.size() + spyGaugeImages.size() + titleTextures + city.portraits.size() +
+                                             hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const auto districtTexture = [&](const CitySurface& surface) {
         if (!surface.texture.empty()) city.districtTextures.insert(surface.texture);
@@ -2282,6 +2309,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     }
     for (size_t i = 0; i < hudMessageSteps.size(); ++i) upload(city.hudMessageFrames.at(i).texture, hudMessageSteps[i].image);
     for (size_t i = 0; i < spyGaugeImages.size(); ++i) upload(city.spyGaugeFrames.at(i).texture, spyGaugeImages[i]);
+    for (size_t i = 0; i < hitWarningImages.size(); ++i)
+        upload(city.hitWarningFrames.at(i).texture, hitWarningImages[i]);
     if (!rewardFrames.empty()) {
         city.missionRewardFrames.resize(rewardFrames.size());
         for (size_t i = 0; i < rewardFrames.size(); ++i) upload(city.missionRewardFrames[i], rewardFrames[i].image);
@@ -3954,6 +3983,13 @@ void updateCityHud(CityRender& city, double deltaMs)
         if (city.hudVisible) city.wantedMeter->show();
         else city.wantedMeter->hide();
     }
+    // OG-431: Character::shoot's CHudManager hit warnings (HitWarning::hit: timers[side] = 255), then
+    // HitWarning::update(double) 0x3284e8 with the frame's elapsed time (CHudManager::update).
+    if (city.hud) {
+        for (const auto side : city.playback.hitWarnings) city.hud->hitWarning.hit(side);
+        city.playback.hitWarnings.clear();
+        city.hud->hitWarning.update(std::clamp(deltaMs, 0., 250.));
+    }
     for (; city.hudMessageStepMs >= step; city.hudMessageStepMs -= step) {
         // OG-162: CHudManager::update runs WantedMeter::update(double) 0x32c851 before message172
         // (regUpdatableComponents order); it reads WantedLevelManager +72.
@@ -5561,6 +5597,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     if (!ground) throw std::runtime_error("No walkable ground at the saved checkpoint.");
     auto& playback = city.playback;
     playback = CityPlayback{};
+    playback.bulletTraceView = city.combatDraw.get(); // OG-431
     city.weaponShopTriggered = false; // OG-404: the loaded level's Shop +0x68
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
@@ -6830,7 +6867,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 }
         }
         poseCityActors(city.opening, city.skins, city.playback, city.vertices.data(),
-                       actorSceneMs, actorMissionMs, actorScene, &city.terrain);
+                       actorSceneMs, actorMissionMs, actorScene, &city.terrain,
+                       city.combatDraw ? &city.armedHands : nullptr);
         if (raceWaypoint) {
             const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
             poseCityCheckpoint(*route.script33RaceMarker, city.checkpointMeshes[32],
@@ -7604,20 +7642,20 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     city.actorFrame = {};
     for (const auto& actor : city.retailActors) {
         if (!actor.scene || !actor.registry) throw std::logic_error("Unbound RetailActorScene draw.");
-        auto list = retailActorSceneDrawList(*actor.scene, actor.deformation.get(), *actor.registry);
-        auto& frame = city.actorFrame;
-        const auto vertexBase = static_cast<uint32_t>(frame.vertices.size());
-        const auto indexBase = static_cast<uint32_t>(frame.indices.size());
-        frame.vertices.insert(frame.vertices.end(), list.vertices.begin(), list.vertices.end());
-        for (const auto index : list.indices) frame.indices.push_back(vertexBase + index);
-        for (auto& surface : list.surfaces) {
-            surface.firstIndex += indexBase;
-            frame.surfaces.push_back(std::move(surface));
-        }
-        for (auto registration : list.registrations) {
-            registration.vertexBase += vertexBase;
-            frame.registrations.push_back(registration);
-        }
+        cityAppendActorDrawList(city.actorFrame,
+                                retailActorSceneDrawList(*actor.scene, actor.deformation.get(), *actor.registry));
+    }
+    // OG-431: the fight's armed-combat scenes (city_combat_draw.h): the NPC guns in the hand weapon nodes
+    // poseCityActors reported, their muzzle flashes, the BulletTraceManager impacts and, while traces are active,
+    // BulletTraceManager::render 0x2f09c5's trace surface.
+    if (city.combatDraw) {
+        auto& combat = *city.combatDraw;
+        city.playback.bulletTraceView = &combat;
+        combat.setCameraPosition(cameraEye);
+        combat.update(city.armedHands, city.playback.meleeRealTimeMs);
+        cityAppendActorDrawList(city.actorFrame, combat.drawList([&] {
+            return cityRenderBulletTraces(city.playback);
+        }));
     }
     if (!city.actorFrame.surfaces.empty()) {
         const auto& frame = city.actorFrame;
@@ -7706,9 +7744,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const auto* dialogueLine = captions.dialogue;
     const auto overlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen,
                              uint32_t firstVertex, uint32_t vertexCount, VkPipeline pipeline = VK_NULL_HANDLE,
-                             float shade = -1, float clipLeft = 0) {
-        const CityFragmentConstants fragment{{clipLeft, 1, 1, clipLeft > 0 ? -3.f : -1.f},
-                                             shade < 0 ? brightness : shade};
+                             float shade = -1, float clipLeft = 0, float alpha = 1) {
+        CityFragmentConstants fragment{{clipLeft, 1, 1, clipLeft > 0 ? -3.f : -1.f},
+                                       shade < 0 ? brightness : shade};
+        fragment.diffuseAlpha = alpha; // the primary colour's alpha (city.frag: tint.a * diffuseAlpha)
         VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline ? pipeline : city.captionPipeline);
         VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout, 0, 1,
                                          &descriptor, 0, nullptr);
@@ -7767,6 +7806,15 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 auto at = screen;
                 at[0][3] = static_cast<float>(command.x) / 240.f;
                 overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
+            }
+            // OG-431: CHudManager +168 HitWarning::draw2d 0x328640 (after the +152 SpyGauge in the component order):
+            // each live timer's frame at (0, 0), modulated by s_global_color (r = g = b = 255, alpha = the timer).
+            for (const auto& layer : cityHitWarningLayers(city.hud->hitWarning)) {
+                const auto found = std::find_if(city.hitWarningFrames.begin(), city.hitWarningFrames.end(),
+                                                [&](const auto& frame) { return frame.frame == layer.frame; });
+                if (found == city.hitWarningFrames.end())
+                    throw std::logic_error("HitWarning painted a frame outside its four frames.");
+                overlay(found->texture.descriptor, screen, city.hudMessageVertex, 6, VK_NULL_HANDLE, -1, 0, layer.alpha);
             }
         }
     }
@@ -8416,32 +8464,10 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     };
     // OG-286c: BulletTraceManager::render 0x2f09c5's drawVertexPrimitiveList(vertices, vertexCount, indices,
     // primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT) under setMaterial(BulletTraceManager() 0x2f0f89's SMaterial)
-    // and setTransform(ETS_WORLD, identity) (RetailBulletTraceDraw).
+    // and setTransform(ETS_WORLD, identity) (RetailBulletTraceDraw). OG-431: the record's checks and its S3DVertex draw are
+    // retailBulletTraceVertexDraw's (world_host_boundary.h), shared with CityRender's traces (city_combat_draw.h).
     const auto submitBulletTrace = [&](const RetailBulletTraceDraw& record) {
-        // The ctor's SMaterial: setMaterialType(13) trans_add with flags 2, 256, 512 and 1024 off over the SMaterial
-        // ctor's 0x387: depth test on (128), depth mask off (256), culling off (512), the state the type-13 material
-        // pipeline has (transparent: no depth write, LEQUAL, no culling, the trans_add glBlendFunc). OG-286c review:
-        // the whole word is that ctor's 0x85 (flag 2 off keeps the color-material bit 4), as the throw below says.
-        const auto flags = record.material.state.flags;
-        if (record.material.type != static_cast<uint32_t>(CityMaterialMode::additive) || flags != 0x85u)
-            throw std::logic_error("BulletTraceManager::render 0x2f09c5: a trace SMaterial of type " +
-                                   std::to_string(record.material.type) + ", flags " + std::to_string(flags) +
-                                   " (the switch-on frame has the type-13 depth-tested, unwritten, unculled pipeline "
-                                   "only).");
-        if (record.world != retailSceneIdentity)
-            throw std::logic_error("BulletTraceManager::render 0x2f09c5: a trace draw whose world transform is not its "
-                                   "setTransform(ETS_WORLD, identity).");
-        if (record.vertexCount > record.vertices.size() || size_t(record.primitiveCount) * 3 > record.indices.size())
-            throw std::logic_error("BulletTraceManager::render 0x2f09c5: a draw past the manager's 24 vertices / "
-                                   "indices.");
-        RetailVideoDriverVertexDraw draw;
-        draw.material = record.material;
-        draw.primitiveCount = record.primitiveCount;
-        for (uint32_t i = 0; i < record.vertexCount; ++i) {
-            const auto& source = record.vertices[i];
-            draw.vertices.push_back({source.position, source.normal, source.color, {source.u, source.v}});
-        }
-        draw.indices.assign(record.indices.begin(), record.indices.begin() + size_t(record.primitiveCount) * 3);
+        const auto draw = retailBulletTraceVertexDraw(record);
         CitySurface surface{};
         surface.texture = textureNameOf(record.material.textures[0]);
         surface.materialMode = CityMaterialMode::additive;
@@ -9664,6 +9690,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (cityRender) {
             if (!smokeTest) touch->pollGamepad(window);
             auto& playback = cityRender->playback;
+            playback.bulletTraceView = cityRender->combatDraw.get(); // OG-431: the BulletTraceManager impacts
             if (cityRender->hummerRemovalReady) {
                 playback.vehicle.reset();
                 playback.postLcVehicleActive = false;
@@ -12184,6 +12211,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                          render->levelObjectHighlights->gameFactory, render->levelObjectHighlights->tables);
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
+                    // OG-431: GS3DStuff::load step 12's BulletTraceManager() 0x2f0f89 scenes and the NPC Weapon scenes
+                    // (CGameFactory, the load's animation library) the CityPlayback fight draws.
+                    if (opening.payphone)
+                        render->combatDraw = std::make_unique<CityCombatDraw>(CityCombatDraw::Owners{
+                            *assets, *render->animatorDatabase, render->levelObjectHighlights->gameFactory,
+                            opening.payphone->weaponMetatypes});
                     try {
                         render->achievements.emplace(readRetailAchievements(*assets));
                     } catch (const std::runtime_error& error) {

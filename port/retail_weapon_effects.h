@@ -10,12 +10,17 @@
 // has a default. See COMBAT.md.
 
 #include "retail_actor_heading.h"
+#include "retail_billboard.h"
 #include "retail_physics.h"
+#include "retail_scene.h"
 
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 class RetailLevelObject;
@@ -236,4 +241,74 @@ class RetailBulletTraceManager {
     std::int32_t activeTraces = 0;
     std::array<std::uint16_t, 24> indices{};
     std::array<RetailBulletTraceVertex, 24> vertexArray{};
+};
+
+// ---- BulletTraceManager's scenes and driver calls (OG-431: one body for both renderers) ------------------------------
+// OG-431 moved these here from world_host_boundary.h, so that the switch-on session boundary and the switch-off
+// CityRender (city_combat_draw.h) run the same BulletTraceManager scene and driver statements.
+
+// BulletTraceManager() 0x2f0f89's SMaterial (+0x2ec): setFlag(2, false), setFlag(256, false),
+// setType(13) (0x2f1068: a changed type dirties +0x344 bit 0), setFlag(512, false), setFlag(1024, false). The ctor
+// sets no texture (layer 0 stays NULL).
+RetailBillboardMaterial retailBulletTraceMaterial();
+inline constexpr const char *retailBulletImpactPath = "./beretta_flash.bdae";
+inline constexpr std::size_t retailBulletImpactCount = 8;
+
+// WepaonAnimCallback 0x3302fd (callbackData = the scene node): setVisible(false) (vt+0x50, 0x330308).
+class RetailTimeline;
+void retailWepaonAnimCallback(RetailTimeline &, void *node);
+
+// BulletTraceManager::render 0x2f09c5's driver calls, recorded for the renderer: setMaterial(
+// material), setTransform(ETS_WORLD, identity), drawVertexPrimitiveList(vertices, indices, 0,
+// vertexCount, primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT, 0).
+struct RetailBulletTraceDraw {
+    RetailBillboardMaterial material;
+    RetailSceneMatrix world = retailSceneIdentity;
+    std::array<RetailBulletTraceVertex, 24> vertices{};
+    std::array<std::uint16_t, 24> indices{};
+    std::uint32_t vertexCount = 0, primitiveCount = 0;
+};
+
+class RetailActorScene;
+class RetailActorLoadedResource;
+class RetailColladaAnimatorDatabase;
+// CColladaDatabase::constructScene(name, true, &DefaultFactory) 0x297e45 over the one CResFileManager `resource` of
+// `name`: constructScene() const 0x296dc1 (a fresh DefaultFactory scene), then constructScene(bool) 0x297d8d's
+// animator tail on `animators` (OG-235). OG-431: the one construction of the weapon effect scenes, the muzzle flash
+// (Weapon::loadWeaponFlash 0x3305c9: the session's RetailWorldWeaponHost::constructFlash and CityRender's) and the
+// bullet impacts below.
+std::shared_ptr<RetailActorScene> retailConstructDefaultFactoryScene(const std::shared_ptr<RetailActorLoadedResource> &resource,
+                                                                     RetailColladaAnimatorDatabase &animators,
+                                                                     const std::string &name);
+// One BulletTraceManager() 0x2f0f89 impact (0x2f1154..0x2f118c): CColladaDatabase::constructScene(
+// "./beretta_flash.bdae", true, &DefaultFactory) 0x297e45 over the one loaded `resource` (constructScene() const
+// 0x296dc1, then constructScene(bool) 0x297d8d's animator tail on `animators`), then setVisible(false) (vt+0x50).
+// The root addChild is the caller's (the session's RetailActorGraph; CityRender draws its scenes itself).
+std::shared_ptr<RetailActorScene> retailConstructBulletImpact(const std::shared_ptr<RetailActorLoadedResource> &resource,
+                                                              RetailColladaAnimatorDatabase &animators);
+
+// The RetailBulletTraceHost body over RetailActorScene impacts and a recorded driver: OnAnimate 0x2f064d's impact calls
+// (vt+0x50 setVisible, vt+0x34 setPosition, vt+0x38 setRotation, vt+0xd0 updateAbsolutePosition and the timeline
+// restart 0x2f07de) and render 0x2f09c5's setMaterial / setTransform / drawVertexPrimitiveList. The session boundary
+// (world_host_boundary.cpp) and CityRender (city_combat_draw.cpp) derive from it; there is no second body.
+class RetailBulletTraceSceneHost : public RetailBulletTraceHost {
+  public:
+    void impactSetVisible(std::size_t i, bool) override;
+    void impactSetPosition(std::size_t i, const RetailEffectPoint &) override;
+    void impactSetRotation(std::size_t i, const RetailActorHeadingQuaternion &) override;
+    void impactUpdateAbsolutePosition(std::size_t i, bool recursive) override;
+    // 0x2f07de: getAnimators()->first (no empty-list test: an impact without an animator throws, the original reads
+    // the empty list's head) ->getTimelineCtrl (vt+0x44); a NULL controller ends; otherwise setLoop(false) (vt+0x40),
+    // jumpTo(+0x10) (vt+0xc), +8 = WepaonAnimCallback, +0xc = impacts[i].
+    bool impactRestartTimeline(std::size_t i) override;
+    // setMaterial(+0x2ec) (vt+0x44) and setTransform(ETS_WORLD, matrix4()) (vt+0x3c).
+    void setMaterialAndIdentity() override;
+    void drawTriangles(const std::array<RetailBulletTraceVertex, 24> &, const std::array<std::uint16_t, 24> &,
+                       std::uint32_t vertexCount, std::uint32_t primitiveCount) override;
+
+  protected:
+    virtual RetailActorScene &bulletImpact(std::size_t i) = 0;            // impacts[i] (+0x0c..)
+    virtual const RetailBillboardMaterial &bulletTraceMaterial() = 0;     // the ctor's SMaterial (+0x2ec)
+    virtual std::optional<RetailBillboardMaterial> &driverMaterial() = 0; // the driver's current SMaterial
+    virtual void recordBulletTraceDraw(const RetailBulletTraceDraw &) = 0; // drawVertexPrimitiveList (vt+0xa8)
 };

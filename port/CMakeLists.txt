@@ -125,6 +125,7 @@ target_include_directories(opengangstar_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(opengangstar_assets PRIVATE ole32 shell32 uuid windowscodecs vorbisfile winmm opengangstar_jpeg6b)
 
 add_executable(gangstar-wch
+    city_combat_draw.cpp
     city_view.cpp
     intro_movie.cpp
     main.cpp
@@ -500,6 +501,10 @@ if(BUILD_TESTING)
 
     add_executable(city_collision_test tests/city_collision.cpp city_view.cpp)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
+    # OG-431: tests/city_collision.cpp exceeds the COFF section limit in Debug builds (C1128).
+    if(MSVC)
+        target_compile_options(city_collision_test PRIVATE /bigobj)
+    endif()
     add_test(NAME city_collision COMMAND city_collision_test)
     # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
@@ -1628,6 +1633,20 @@ if(BUILD_TESTING)
     add_test(NAME world_host_boundary COMMAND world_host_boundary_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_boundary_assets COMMAND world_host_boundary_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
+# OG-431: CityRender's armed-combat scenes (city_combat_draw.h: the NPC Weapon scenes in the hand nodes, the muzzle
+# flashes, the BulletTraceManager impacts / trace surface and the HitWarning layers), compiled into gangstar-wch.
+if(BUILD_TESTING)
+    add_executable(city_combat_draw_test tests/city_combat_draw.cpp city_combat_draw.cpp city_view.cpp)
+    target_link_libraries(city_combat_draw_test PRIVATE opengangstar_session opengangstar_assets opengangstar_physics)
+    if(MSVC)
+        target_compile_options(city_combat_draw_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME city_combat_draw COMMAND city_combat_draw_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME city_combat_draw_assets COMMAND city_combat_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
 
