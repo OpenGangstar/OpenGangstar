@@ -1106,9 +1106,11 @@ Recorded, not changed:
 - The walk's length is bindMotions' model: distance times clip length over
   stride, to the destination. The original stops at the arrival radius
   (+0x78, 100 cm squared for NPC walks; +0x7c for the player), so each wait
-  can end up to about one stride earlier than the port's.
+  can end up to about one stride earlier than the port's. (OG-420 fixed
+  this: the walks now end inside the radius; the lengths above are the
+  OG-416 ones, the OG-420 section has the new ones.)
 - Script 30's 46 ActorWalkTo(Loco_01) is 6142 ms in that model, the longest
-  of these walks.
+  of these walks (5410 ms since OG-420).
 - The checkpoint steps of scripts 29-36 still run their scenes on coarse
   frames; they play the longer scenes unchanged. Live-frame checks of each
   scene are per-mission work.
@@ -1133,3 +1135,122 @@ at its start. Measured with and without the restock (`build/reviews/OG-415/scrip
 With the restock (before OG-415 removed it) every fight started from 500 and lost the same 36
 and 24. The opponents stay unarmed: the original Locos and guards carry a Beretta (record
 weapon 1) that NPC::attackTarget equips, which the port does not model (COMBAT.md OG-415).
+
+## OG-420: scripted walks end inside the 100 cm arrival radius
+
+Before OG-420 every timeline walk (`bindMotions`) ended exactly on its
+marker. The original ends it inside a 100 cm arrival radius. The ARM
+(llvm-objdump `--mcpu=arm1136jf-s`; listings in the OG-420 review notes):
+
+- Character::setDestination 0x2f2105 stores the destination at +0x5c..+0x64
+  and `limit * limit` (an int, `muls`) at +0x78. NPC::walkToLocation 0x2fd7c5
+  (0x2fd7e8), NPC::runToLocation 0x2fd789 (0x2fd7ac),
+  PlayerTest::walkToLocation 0x301535 (0x301558) and
+  PlayerTest::runToLocation 0x3014ed (0x301510) all pass 100. Path waypoints
+  go through NPC::goToNextPoint 0x2fe085 and NPC::goToLocation 0x2fd479, which
+  call the same two NPC functions. So the radius is 100 cm for walks and runs,
+  NPCs and the player.
+- NPC::Update 0x300558 and PlayerTest::Update 0x305192 test
+  `dx * dx + dy * dy < (float)[+0x78]` (`__aeabi_i2f`, then
+  `__aeabi_fcmplt`: strict). The destination is +0x5c / +0x60 for the NPC
+  (PlayerTest +0x60 / +0x64). There is no z term: the NPC never loads z, and
+  the player's z term is `fsub(destZ, destZ)` = 0 (0x305154). The position is
+  GetPosition (vt+0x30) of this update, that is after the previous physics
+  step.
+- On arrival nothing writes the position. The NPC clears the walk flags & 3
+  and calls Stop (vt+0x70) unless it follows a path (0x400000). Then, with
+  0x800 and 0x2000 clear, 0x300848 sets 0x4000, raises EvNPC 1 and calls
+  startTurn(8). The hand-off happens in that same update (OG-420 review):
+  EventManager::raise 0x35494c calls each listener at once,
+  NPCController::onEvent 0x34228c looks the (state, code 1) transition up and
+  calls switchState (vt+0xc) at once, and switchState's state 1 (for example
+  CivPassiveController 0x340bda) calls NPC::goToNextPoint, which sets the next
+  waypoint's destination. NPC::Stop 0x2fd821 = Character::Stop 0x2f1d3d (idle state 1,
+  animation 212) plus `&= ~3`. The player clears 0x8000 (0x30565e), calls
+  PlayerTest::Stop 0x301a3d (Character::Stop, then zero velocity on the
+  collision body) and startTurn(8). So the actor stops where it is.
+- A plain Character (s_type 1) has no arrival test: Character::walkToLocation
+  0x2f400d and Character::Update 0x2f405d never call setDestination. No
+  route walk is on one.
+- Facing: each update calls Character::turnToward(adjusted destination)
+  0x2f3e98, which sets the rotation at once, so a walk heads straight for its
+  current destination. The adjusted destination (+0x68) is the destination
+  when Character::CheckDestination 0x2f2135 finds it reachable
+  (LevelObject::canGoToPoint); the port does not model the detour target it
+  picks otherwise.
+
+The change (city_assets, vulkan.cpp):
+
+- `arriveCityCinematicWalk` builds every scripted walk. From the start, the
+  actor heads for each destination in turn, leaves it 100 cm short (a path's
+  waypoint) or stops there (the last). The duration is the first whole
+  millisecond past the legs' length at the clip speed (strict test), and
+  the last leg runs to `speed * duration`, so the speed stays the clip's.
+  The stop lies in (100 - speed, 100) cm of the marker. A walk that starts
+  inside the radius has duration 0.
+- `CityCinematicWalk` keeps the authored `destinations` and the clip's
+  `speedCmPerMs`; `to` and `waypoints` are the walked points.
+- `bindMotions` (all route scenes), the payphone's script 17 79
+  ActorWalkTo(Juan_00) (held by 80 WaitForStop) and script 36's live
+  debrief retarget (vulkan.cpp) use it.
+- Everything that reads a walk's end follows: the WaitForStop binds
+  (OG-413/416), the WaitPathEnded binds (OG-409), the next walk's start
+  (`prior->travel` in bindMotions), and every scene-end placement
+  (`cityCinematicTravelPosition(..., durationMs)`).
+
+Frame quantisation: the original ends the walk on the first update whose
+position is inside the radius, so the stop is up to one frame of travel
+(about 2.2 cm walking, 6.9 cm running at 16 ms) inside it. The port's
+timeline ends the walk on the first millisecond inside it. Its consumers
+sample the timeline at their own frames, so a wait still passes on the first
+frame at or after that millisecond. The timeline itself is not quantised.
+
+Scene lengths (OG-416 -> OG-420):
+
+| scene | waits | OG-416 | OG-420 | delta |
+|---|---|---|---|---|
+| 27 cooperNextArrival | 46 walk | 9750 | 9018 | -732 |
+| 29 postBasketballAmbush | 49 run | 11780 | 11547 | -233 |
+| 30 elToroArrival | 48 walk | 18292 | 17560 | -732 |
+| 31 vanHandshake | 129 run, 131 walk, 139 walk | 11941 | 10926 | -1015 |
+| 31 vanFourthArrival | 222 walk | 16529 | 15797 | -732 |
+| 32 script32Intro | 18 walk | 14991 | 14259 | -732 |
+| 33 script33Intro | 48 Player walk | 20911 | 20179 | -732 |
+| 36 script36Arrival | 86 walk, 126 run | 16731 | 15766 | -965 |
+| 25 postLcTail | 107/108 WaitPathEnded | 42842 | 41679 | -1163 |
+| 17 payphone cinematic | 80 WaitForStop | 17511 | 16779 | -732 |
+
+100 cm takes 732 ms walking and 233 ms running. Script 31's handshake is
+1015 ms shorter, not the review's 1697 ms. 138 ActorWalkTo(Juan_00) starts
+where 130's walk stopped, 100 cm short of its marker, so it is 383 cm, not
+290 cm, and loses only 50 ms. The script 25 tail's paths now cut each
+waypoint at the radius (Loco_00 1163 ms, Loco_01 1220 ms shorter; the tail
+waits for the later one). Script 25's first Loco_01 path starts 80 cm from
+its first waypoint, so that leg is skipped. Script 19's two Loco walks
+(script19Arrival) start 100.2 and 100.3 cm from their markers and now last
+2 and 3 ms.
+
+Checks: `city_cinematic_entrance_test`.
+
+- It pins the ten lengths above.
+- It checks every route walk and the payphone's against the rule,
+  independently: a straight walk lasts floor((d - 100) / v) + 1 ms and
+  stops on its line, v * duration along it; a path leaves each waypoint
+  100 cm short; the speed is the opening's walk or run clip speed.
+- It pins four walks (27/40, 29/44, 33/42, 17/79).
+- It checks synthetic walks: the strict millisecond, a steep walk (no z),
+  a start inside the radius, and a corner.
+
+The mutations fail it (OG-420 review notes): radius 0 (exact destination),
+radius 50, radius 150, a 3D distance, a non-strict test, and a stop on the
+marker with the shortened duration.
+
+Checkpoints: the whole matrix passes. cp25:2's tail is 41679 ms (2626
+frames, was 2699). cp27:4's arrival takes 603 frames, down from 663. 46 of
+the 60 frames are the shorter scene. The other 14 come from the step's
+Continue presses, which fall every 20 frames (320 ms), so the shorter scene
+lands its blocking lines at a different phase of that cadence. In the
+cp26:3 run, which plays scripts 26 to 28, script 28's title takes 243
+frames, not 244, for the same reason. cp28:5 is unchanged. No expectation was
+edited. cp31's random-state pin (Randomizer 0x2a54c4e5, lrand48
+0x831bc4101596) is unchanged: no draw depends on these scene lengths.

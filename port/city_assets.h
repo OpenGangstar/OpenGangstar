@@ -770,7 +770,28 @@ struct CityCinematicWalk {
     std::array<float, 3> to;
     std::vector<std::array<float, 3>> waypoints;
     std::string targetActor;
+    // OG-420: the authored destinations (the marker, or the path's waypoints) and the locomotion clip's root
+    // speed. arriveCityCinematicWalk ends the walk inside the arrival radius of the last one, so `to` and
+    // `waypoints` hold the walked points, not these.
+    std::vector<std::array<float, 3>> destinations;
+    float speedCmPerMs = 0;
 };
+
+// OG-420: the arrival radius of every scripted walk. NPC::walkToLocation 0x2fd7c5 / runToLocation 0x2fd789,
+// PlayerTest::walkToLocation 0x301535 / runToLocation 0x3014ed and NPC::goToLocation (a path's waypoints) all
+// call Character::setDestination 0x2f2105 with 100, which stores 100 * 100 (an int) at Character +0x78
+// (PlayerTest +0x7c). NPC::Update 0x300558 and PlayerTest::Update 0x305192 end the walk on the first update
+// whose XY squared distance to the destination is below (float) that word (fcmplt, strict; no z term), and
+// stop the actor where it is: Stop() changes the animation and clears the velocity, never the position.
+constexpr float cityCinematicArrivalRadius = 100;
+
+// OG-420: ends a scripted walk the way the original does. From travel.from, the actor heads straight for each
+// of travel.destinations in turn (Character::turnToward 0x2f3e98 every update) and leaves it for the next one
+// (a path: EvNPC 1, NPC::goToNextPoint 0x2fe085) or stops (the last) once its XY distance is below
+// cityCinematicArrivalRadius. At travel.speedCmPerMs the walk ends on the first millisecond whose distance is
+// strictly inside the radius; a walk that starts inside it ends at once. Sets durationMs, `to` (the stop
+// position) and, for a path (`path`), `waypoints` (the points where each leg ends); z follows each leg.
+void arriveCityCinematicWalk(CityCinematicWalk& travel, bool path);
 
 struct CityMissionTitle {
     uint32_t id;

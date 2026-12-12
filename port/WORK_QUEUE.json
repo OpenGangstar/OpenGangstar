@@ -10222,9 +10222,9 @@
     },
     {
       "id": "OG-420",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Scripted walks end at the 100 cm arrival radius (setDestination(..., 100); NPC::Update 0x300558, PlayerTest::Update 0x305192 XY test), not the exact destination. Fix the shared walk model (bindMotions): duration and end position. Route waits currently run 233-1697 ms long per scene.",
-      "notes": "From the OG-416 review."
+      "notes": "From the OG-416 review. Done: arriveCityCinematicWalk ends every scripted walk at the first point strictly inside the 100 cm XY radius (setDestination 0x2f2104; NPC 0x300558, Player 0x305192), no snap; bindMotions, the payphone walk and the script 36 retarget use it. Scene lengths drop 233-1163 ms. Path detours via canGoToPoint (CheckDestination 0x2f2134) not modelled. Reviewed, BATCH104 with the full matrix."
     },
     {
       "id": "OG-422",

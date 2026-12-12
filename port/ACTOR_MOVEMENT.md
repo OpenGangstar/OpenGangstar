@@ -215,7 +215,7 @@ AI, collision, stop, target or loop behavior.
 | CityTerrain ground/cliff indices and groundContact | Authored collision geometry and focused query fixtures | Not a replacement for original Box2D bodies, shape filters, contacts or destination adjustment |
 | CityPlayback player/actor poses | A destination for post-physics presentation state | Not the owner of original completion flags, per-actor animation phase or body state |
 | RetailScriptExecution/objectMotion hooks | Ordered commands and real completion queries | Must be bound to controller state; do not synthesize original flags from scene duration |
-| CityCinematicWalk, bindMotions and CityPlayback::walk | Existing approximate presentation and input behavior | Endpoint-average speed, linear travel, wall rejection/sliding and a held scene clock are not faithful root-motion/physics integration |
+| CityCinematicWalk, bindMotions and CityPlayback::walk | Existing approximate presentation and input behavior | Endpoint-average speed, linear travel, wall rejection/sliding and a held scene clock are not faithful root-motion/physics integration; OG-420: scripted walks do end inside the original 100 cm XY arrival radius (arriveCityCinematicWalk, MISSIONS.md OG-420) |
 
 Native body construction, collision filters/contact behavior, destination
 adjustment through LevelObject::canGoToPoint, PhysicAttributes height selection,

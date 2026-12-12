@@ -9922,9 +9922,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         for (auto& motion : scene.motions) {
                             auto& travel = motion.travel;
-                            const auto distance = std::hypot(travel.to[0] - travel.from[0], travel.to[1] - travel.from[1]);
-                            const auto speed = distance > 0 && travel.durationMs
-                                ? distance / travel.durationMs : cityRender->opening.walkSpeed / 1000.f;
                             const auto& actor = travel.actor == "Player" ? *playback.player : juan;
                             travel.from = actor.position;
                             for (const auto& prior : scene.motions) {
@@ -9933,9 +9930,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     travel.from = cityCinematicTravelPosition(prior.travel, travel.startMs);
                             }
                             if (!travel.targetActor.empty())
-                                travel.to = travel.targetActor == "Player" ? playback.player->position : juan.position;
-                            travel.durationMs = static_cast<uint32_t>(std::ceil(
-                                std::hypot(travel.to[0] - travel.from[0], travel.to[1] - travel.from[1]) / speed));
+                                travel.destinations = {travel.targetActor == "Player" ? playback.player->position : juan.position};
+                            // OG-420: the live walk also ends inside the 100 cm arrival radius.
+                            arriveCityCinematicWalk(travel, !travel.waypoints.empty());
                         }
                         cityRender->missionCaptionBases[&scene] = cityRender->missionCaptionBases.at(&route.script36Debrief);
                         cityRender->activeMissionCinematic = &scene;
@@ -15112,7 +15109,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.script36Debrief->dialogue.size() != 4 ||
                             render.script36Debrief->motions.size() != 4 ||
                             render.script36Debrief->motions[0].travel.from != playerStart ||
-                            render.script36Debrief->motions[0].travel.to != juanStart)
+                            render.script36Debrief->motions[0].travel.destinations !=
+                                std::vector<std::array<float, 3>>{juanStart} ||
+                            // OG-420: the walk stops inside Juan's 100 cm arrival radius, not on him.
+                            !(std::hypot(render.script36Debrief->motions[0].travel.to[0] - juanStart[0],
+                                         render.script36Debrief->motions[0].travel.to[1] - juanStart[1]) <
+                              cityCinematicArrivalRadius))
                             throw std::runtime_error("Script 36 did not stage the debrief from the live poses.");
                         for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
                         if (render.postFightCinematic || !render.script36PickupScript || !playback.vehicle ||

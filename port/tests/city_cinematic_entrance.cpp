@@ -25,8 +25,11 @@
 #include "retail_script_vm.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -412,6 +415,8 @@ void testRetail(const char* root)
         // The confrontation's 120 / 122 StopObject(Loco_00 / Loco_01) are dropped by the timeline reader. The
         // walks (109 / 110) can still run when 113 ends the tail; 121 / 123 MoveTo place each Loco, in the same
         // frame, on the walk's own destination (Marker_C2M2loco01d / 02d), so the stop changes no position.
+        // OG-420: the walk itself ends inside the marker's 100 cm arrival radius; the MoveTo (ScriptManager::
+        // moveObject, a SetPosition) puts the Loco on the marker.
         for (const auto* actor : {"Loco_00", "Loco_01"}) {
             const auto walk = std::find_if(tail.motions.rbegin(), tail.motions.rend(), [&](const auto& motion) {
                 return motion.travel.actor == actor && motion.travel.waypoints.empty();
@@ -421,7 +426,11 @@ void testRetail(const char* root)
                                                  return cue.actor == actor && cue.visible && cue.timeMs == 0;
                                              });
             require(walk != tail.motions.rend() && placed != route.postLcConfrontation.placements.end() &&
-                        placed->position[0] == walk->travel.to[0] && placed->position[1] == walk->travel.to[1],
+                        walk->travel.destinations.size() == 1 &&
+                        placed->position[0] == walk->travel.destinations[0][0] &&
+                        placed->position[1] == walk->travel.destinations[0][1] &&
+                        std::hypot(placed->position[0] - walk->travel.to[0], placed->position[1] - walk->travel.to[1]) <
+                            cityCinematicArrivalRadius,
                     std::string("postLcConfrontation does not place ") + actor + " on its tail walk's destination");
         }
         std::cout << "script 25 tail walks end at " << ends(tail.motions[2]) << " / " << ends(tail.motions[3])
@@ -539,6 +548,27 @@ void testRetail(const char* root)
         const std::set<std::pair<uint32_t, uint32_t>> retail = {
             {27, 46}, {29, 49}, {30, 48}, {31, 129}, {31, 131}, {31, 139}, {31, 222}, {32, 18}, {33, 48}, {36, 86}, {36, 126}};
         require(bound == retail, "the route scenes' WaitForStop commands changed");
+        // OG-420: the scenes' lengths with every walk ending inside its 100 cm arrival radius. Recomputed
+        // independently (OG-420 review notes, expected.py) from the OG-416 lengths and wait times: each wait's
+        // delay shrinks by its walk's last 100 cm (732 ms walking, 233 ms running), and script 31's 138
+        // ActorWalkTo(Juan_00) starts from where 130's walk stopped, 100 cm short of its marker (50 ms
+        // shorter than from the marker).
+        const std::map<std::string, uint32_t> lengths = {
+            {"cooperNextArrival", 9018},   // 9750 - 732
+            {"postBasketballAmbush", 11547}, // 11780 - 233
+            {"elToroArrival", 17560},      // 18292 - 732
+            {"vanHandshake", 10926},       // 11941 - 233 - 732 - 50
+            {"vanFourthArrival", 15797},   // 16529 - 732
+            {"script32Intro", 14259},      // 14991 - 732
+            {"script33Intro", 20179},      // 20911 - 732
+            {"script36Arrival", 15766},    // 16731 - 732 - 233
+        };
+        for (const auto& [name, member] : routeScenes()) {
+            const auto& scene = route.*member;
+            if (scene.stopWaits.empty()) continue;
+            require(lengths.count(name) && scene.durationMs == lengths.at(name),
+                    std::string(name) + " is " + std::to_string(scene.durationMs) + " ms, not the arrival-radius length");
+        }
         // Every opcode 5 in the route's scripts (18-20, 25-33, 36) is one of them; script 37's are past its
         // checkpoint, the only command of it the port reads.
         for (const uint32_t script : {18u, 19u, 20u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 36u, 37u})
@@ -551,6 +581,119 @@ void testRetail(const char* root)
                     *route.vanHandshakeEntryMs >= route.vanHandshake.motions.back().travel.startMs +
                                                       route.vanHandshake.motions.back().travel.durationMs,
                 "vanHandshake's 142 ActorEnterCar(Player, aVan_00) does not follow WaitForStop(Juan_00)");
+    }
+    // OG-420: every scripted walk ends inside the 100 cm arrival radius, as NPC::Update 0x300558 and
+    // PlayerTest::Update 0x305192 end it: on the first update whose XY squared distance to the destination is
+    // below (float)(100 * 100) (Character::setDestination 0x2f2105 stores limit * limit; fcmplt, strict, no z
+    // term), with no snap (Stop() keeps the position). Checked here on every route walk and the payphone's,
+    // independently of arriveCityCinematicWalk: a straight walk lasts floor((d - 100) / v) + 1 ms (0 when it
+    // starts inside the radius) for the XY distance d and the clip speed v, and stops on the start->marker
+    // line v * duration along it, so its XY distance to the marker is in (100 - v, 100). A path leaves each
+    // waypoint 100 cm short of it and stops strictly inside the last one's radius.
+    {
+        const auto xy = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            return std::hypot(double(a[0]) - b[0], double(a[1]) - b[1]);
+        };
+        size_t straight = 0, paths = 0, inside = 0;
+        const auto check = [&](const std::string& where, const CityCinematicWalk& travel, const std::string& clip) {
+            require(!travel.destinations.empty(), where + ": no destinations");
+            const double v = travel.speedCmPerMs;
+            // The clip's root speed: the walk and run clips the opening measures for the player (the route's
+            // NPC clips have the same strides).
+            if (!clip.empty())
+                require(std::abs(v * 1000 - (clip == "move_run" ? opening.runSpeed : opening.walkSpeed)) < 1e-3,
+                        where + ": not the " + clip + " clip speed");
+            const auto& marker = travel.destinations.back();
+            if (travel.waypoints.empty()) {
+                require(travel.destinations.size() == 1, where + ": straight walk with several destinations");
+                const double d = xy(travel.from, marker);
+                if (d < cityCinematicArrivalRadius) {
+                    require(travel.durationMs == 0 && travel.to == travel.from, where + ": starts inside the radius");
+                    ++inside;
+                    return;
+                }
+                const auto expected = static_cast<uint32_t>(std::floor((d - 100) / v) + 1);
+                require(travel.durationMs == expected, where + ": " + std::to_string(travel.durationMs) +
+                                                           " ms, not the arrival-radius " + std::to_string(expected) + " ms");
+                const double along = v * expected / d;
+                for (size_t axis = 0; axis < 3; ++axis)
+                    require(std::abs(travel.to[axis] - (travel.from[axis] + (marker[axis] - travel.from[axis]) * along)) < 0.01,
+                            where + ": does not stop on its start->marker line");
+                const double left = xy(travel.to, marker);
+                require(left < 100 && left > 100 - v - 1e-3, where + ": stops " + std::to_string(left) + " cm from its marker");
+                ++straight;
+            } else {
+                require(travel.waypoints.size() == travel.destinations.size(), where + ": path legs");
+                auto previous = travel.from;
+                double length = 0;
+                for (size_t i = 0; i < travel.waypoints.size(); ++i) {
+                    const double left = xy(travel.waypoints[i], travel.destinations[i]);
+                    const bool last = i + 1 == travel.waypoints.size();
+                    // A waypoint already strictly inside the radius when its leg starts adds no leg.
+                    const bool skipped = left < 100 && travel.waypoints[i] == previous;
+                    require(last ? left < 100 && (skipped || left > 100 - v - 1e-3) : skipped || std::abs(left - 100) < 1e-2,
+                            where + ": leg " + std::to_string(i) + " ends " + std::to_string(left) + " cm from its waypoint");
+                    length += xy(previous, travel.waypoints[i]);
+                    previous = travel.waypoints[i];
+                }
+                // The legs' total is walked in duration ms at the clip speed (the last leg runs to v * duration).
+                require(std::abs(length - v * travel.durationMs) < 0.05, where + ": path length " + std::to_string(length) +
+                                                                            " cm in " + std::to_string(travel.durationMs) + " ms");
+                require(travel.to == travel.waypoints.back(), where + ": path end");
+                ++paths;
+            }
+        };
+        for (const auto& [name, member] : routeScenes())
+            for (const auto& motion : (route.*member).motions)
+                check(std::string(name) + " " + motion.travel.actor + " walk at " + std::to_string(motion.travel.startMs),
+                      motion.travel, motion.clip.name);
+        require(opening.payphone->walk.has_value(), "payphone walk missing");
+        check("payphone Juan_00 walk", *opening.payphone->walk, "move_walk");
+        // Pinned instances: script 27 40 ActorWalkTo(LC_00) (walk, 420.1 cm), script 29 44 ActorRunTo(Loco_00)
+        // (run), script 33 42 ActorWalkTo(Player) and script 17 79 ActorWalkTo(Juan_00) (the payphone's 80
+        // WaitForStop). The pre-OG-420 exact-destination durations were 3075, 2430, 3211 and 1611 ms.
+        require(route.cooperNextArrival.motions[0].travel.durationMs == 2343 &&
+                    route.postBasketballAmbush.motions[0].travel.durationMs == 2197 &&
+                    route.script33Intro.motions[0].travel.durationMs == 2479 &&
+                    opening.payphone->walk->durationMs == 879,
+                "the pinned walks do not end at the arrival radius");
+        // The scenes those walks hold: the payphone cinematic (17511 ms before OG-420; 80 WaitForStop(Juan_00))
+        // and script 25's tail (42842 ms; 107 / 108 WaitPathEnded, the paths cut each waypoint at the radius).
+        require(opening.payphone->cinematicDurationMs == 16779 && route.postLcTail.durationMs == 41679,
+                "the payphone cinematic or script 25's tail is not its arrival-radius length");
+        std::cout << "arrival radius: " << straight << " straight walks, " << paths << " paths, " << inside
+                  << " starting inside\n";
+        // The rule on synthetic walks, for the cases the retail walks do not separate: a length that is a whole
+        // number of milliseconds (strict: the distance must drop below 100, so 200 cm at 0.5 cm/ms ends at 401 ms,
+        // not 400), a steep walk (no z term: 150 cm of climb leaves the XY distance at 100), a start inside the
+        // radius, and a path whose middle waypoint is passed within the radius.
+        const auto synthetic = [](std::array<float, 3> from, std::vector<std::array<float, 3>> destinations, bool path) {
+            CityCinematicWalk travel{0, 0, "synthetic", from, destinations.back()};
+            travel.destinations = std::move(destinations);
+            travel.speedCmPerMs = 0.5f;
+            arriveCityCinematicWalk(travel, path);
+            return travel;
+        };
+        const auto level = synthetic({0, 0, 0}, {{300, 0, 0}}, false);
+        require(level.durationMs == 401 && std::abs(level.to[0] - 200.5f) < 1e-3 && level.to[1] == 0,
+                "a 300 cm walk at 0.5 cm/ms does not stop at 401 ms, 99.5 cm short");
+        const auto steep = synthetic({0, 0, 0}, {{300, 0, 150}}, false);
+        require(steep.durationMs == 401 && std::abs(steep.to[0] - 200.5f) < 1e-3 && std::abs(steep.to[2] - 100.25f) < 1e-3,
+                "the arrival test measures z");
+        const auto near = synthetic({0, 0, 0}, {{99, 0, 0}}, false);
+        require(near.durationMs == 0 && near.to == near.from, "a walk starting inside the radius moves");
+        const auto corner = synthetic({0, 0, 0}, {{400, 0, 0}, {400, 50, 0}, {400, 400, 0}}, true);
+        // Leg 1 ends at (300, 0); (400, 50) is then 111.8 cm away, so leg 2 runs 11.8 cm toward it; leg 3 runs
+        // from there to 100 cm short of (400, 400).
+        const double leg2 = std::hypot(100., 50.) - 100;
+        const std::array<double, 2> bend{300 + 100 * leg2 / std::hypot(100., 50.), 50 * leg2 / std::hypot(100., 50.)};
+        const double leg3 = std::hypot(400 - bend[0], 400 - bend[1]) - 100;
+        const auto total = 300 + leg2 + leg3;
+        require(corner.waypoints.size() == 3 && corner.waypoints[0] == std::array<float, 3>{300, 0, 0} &&
+                    std::abs(corner.waypoints[1][0] - bend[0]) < 1e-3 && std::abs(corner.waypoints[1][1] - bend[1]) < 1e-3 &&
+                    corner.durationMs == static_cast<uint32_t>(std::floor(total / 0.5) + 1) &&
+                    std::abs(std::hypot(400 - corner.to[0], 400 - corner.to[1]) - (100 - (corner.durationMs * 0.5 - total))) < 1e-3,
+                "a path does not leave each waypoint at the arrival radius");
     }
     std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
 }

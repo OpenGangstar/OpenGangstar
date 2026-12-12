@@ -248,6 +248,57 @@ CityWaitEscape readWaitEscape(CityDataReader& command)
     return result;
 }
 
+} // namespace
+
+// OG-420: see city_assets.h. Each leg runs from the current point toward its destination and ends where the XY
+// distance left is the radius (a destination already strictly inside it adds no leg). The walk's duration is
+// the first whole millisecond past the legs' total length at the clip speed (the arrival test is strict), and
+// the last leg is extended to the distance walked by then, so the speed stays the clip's.
+void arriveCityCinematicWalk(CityCinematicWalk& travel, bool path)
+{
+    if (travel.destinations.empty() || !(travel.speedCmPerMs > 0) || (!path && travel.destinations.size() != 1))
+        throw std::runtime_error("Invalid retail cinematic walk for " + travel.actor);
+    const double radius = cityCinematicArrivalRadius;
+    std::array<double, 3> point{travel.from[0], travel.from[1], travel.from[2]};
+    std::vector<std::array<double, 3>> ends;
+    double length = 0;
+    std::optional<size_t> lastLeg;
+    std::array<double, 3> lastDirection{};
+    for (const auto& destination : travel.destinations) {
+        const std::array<double, 3> offset{destination[0] - point[0], destination[1] - point[1], destination[2] - point[2]};
+        const double distance = std::hypot(offset[0], offset[1]);
+        if (distance >= radius) {
+            const double fraction = (distance - radius) / distance;
+            for (size_t axis = 0; axis < 3; ++axis) {
+                point[axis] += offset[axis] * fraction;
+                lastDirection[axis] = offset[axis] / distance; // per XY centimetre
+            }
+            length += distance - radius;
+            lastLeg = ends.size();
+        }
+        ends.push_back(point);
+    }
+    const auto speed = static_cast<double>(travel.speedCmPerMs);
+    const double durationMs = lastLeg ? std::floor(length / speed) + 1 : 0;
+    if (durationMs > UINT32_MAX) throw std::runtime_error("Retail cinematic walk overflow for " + travel.actor);
+    travel.durationMs = static_cast<uint32_t>(durationMs);
+    if (lastLeg) {
+        // The last leg's end, and every point after it (destinations reached without moving), move with it.
+        const double extra = durationMs * speed - length;
+        for (size_t i = *lastLeg; i < ends.size(); ++i)
+            for (size_t axis = 0; axis < 3; ++axis) ends[i][axis] = point[axis] + lastDirection[axis] * extra;
+    }
+    const auto toFloat = [](const std::array<double, 3>& p) {
+        return std::array<float, 3>{static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])};
+    };
+    travel.to = toFloat(ends.back());
+    travel.waypoints.clear();
+    if (path)
+        for (const auto& end : ends) travel.waypoints.push_back(toFloat(end));
+}
+
+namespace {
+
 // OG-409: a timeline scene's WaitPathEnded (49, Script::executeCommand 0x33ab38) holds the script until the
 // actor's path ends (npcWaypoint >= pathSize). The path is the actor's last walk/run-path motion read before
 // the wait (ActorWalkPath / ActorRunPath, 34 / 35); when it ends after the wait's time, every motion, fade,
@@ -6150,10 +6201,12 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     [&](const auto& cue) { return cue.timeMs <= start && cue.actor == actor && cue.visible; });
                 if (marker.type != 10 || from == route.cinematicPlacements.rend() || opening.walkSpeed <= 0)
                     throw std::runtime_error("Invalid retail payphone walk.");
-                const auto distance = std::hypot(marker.position[0] - from->position[0],
-                                                 marker.position[1] - from->position[1]);
-                route.walk = CityCinematicWalk{start, static_cast<uint32_t>(std::ceil(distance * 1000 / opening.walkSpeed)),
-                                              actor, from->position, marker.position};
+                // OG-420: script 17 79 ActorWalkTo(Juan_00, Marker_C2M0_J03), held by 80 WaitForStop(Juan_00):
+                // the walk, and so the wait, ends inside the 100 cm arrival radius (arriveCityCinematicWalk).
+                route.walk = CityCinematicWalk{start, 0, actor, from->position, marker.position};
+                route.walk->destinations = {marker.position};
+                route.walk->speedCmPerMs = opening.walkSpeed / 1000;
+                arriveCityCinematicWalk(*route.walk, false);
                 const auto delay = route.walk->durationMs;
                 if (delay > UINT32_MAX - route.cinematicDurationMs)
                     throw std::runtime_error("Retail payphone walk timeline overflow.");
@@ -6570,19 +6623,16 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                                     start[axis] = travel.from[axis] + (travel.to[axis] - travel.from[axis]) * t;
                             }
                         }
-                        auto previous = start;
-                        float distance = 0;
-                        const auto accumulate = [&](const auto& point) {
-                            distance += std::hypot(point[0] - previous[0], point[1] - previous[1]);
-                            previous = point;
-                        };
-                        if (motion.followsPath) {
-                            for (const auto& point : waypoints) accumulate(point);
-                        } else accumulate(endpoint);
-                        scene.motions.push_back({{motion.time, static_cast<uint32_t>(std::ceil(distance * clip.durationMs / stride)),
-                                                 motion.actor, start, endpoint, std::move(waypoints),
-                                                 target == scene.placements.end() ? std::string{} : target->actor},
-                                                 std::move(clip)});
+                        // OG-420: the walk ends inside the 100 cm arrival radius of its marker (or its path's
+                        // last waypoint, leaving each earlier waypoint at the radius), not on it; the duration
+                        // and the end pose both follow (arriveCityCinematicWalk).
+                        CityCinematicWalk travel{motion.time, 0, motion.actor, start, endpoint, {},
+                                                 target == scene.placements.end() ? std::string{} : target->actor};
+                        travel.destinations = motion.followsPath ? std::move(waypoints) :
+                            std::vector<std::array<float, 3>>{endpoint};
+                        travel.speedCmPerMs = stride / clip.durationMs;
+                        arriveCityCinematicWalk(travel, motion.followsPath);
+                        scene.motions.push_back({std::move(travel), std::move(clip)});
                     }
                 };
                 bindMotions(next->pierCinematic, pierMotions);
