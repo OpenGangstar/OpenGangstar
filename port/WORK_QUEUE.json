@@ -10613,9 +10613,9 @@
     },
     {
       "id": "OG-486",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port ScriptManager::unload (GS3DStuff::unload 0x2de94c, before GameObjectManager::Clear 0x2de958) so the Mission and its conditions are deleted before the objects, restoring OG-472's throw on any read of a destroyed car; make the destroying observer path-aware so a mid-session RemoveAndDestroy of a held car throws.",
-      "notes": "From the OG-475 review."
+      "notes": "From the OG-475 review. Done: the retail quit to the main menu (Menus::Map::Update 0x2ebc2a -> GS3DStuff::unload 0x2de919) now runs CControlManager::lock, Race::reset, AIManager::clean and ScriptManager::unload 0x33fcb0 (the four SetAnim(-1), s_playerTest NULL, Race, Mission with clearConditions, scripts, statics) before GameObjectManager::Clear; Application::Quit keeps the tearDown order (Clear before ScriptManager::tearDown). OG-475's release is replaced by a path-aware destroy guard (RetailGameObjectManager::setDestroyGuard in preflightDestroy): destroying a car a live DriveWell holds throws outside the tearDown Clear, and a later read after tearDown throws OG-472. The second session starts from fresh VM state. BATCH152, no pin moved. Open: the PlayerTest delete before Clear (only the NULL store is ported); s_failureTime has no port field; the post-Clear unload steps keep tearDown order; the guard covers DriveWell only."
     }
   ],
   "orchestrator_resources": [

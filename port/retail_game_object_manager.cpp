@@ -319,6 +319,8 @@ void RetailGameObjectManager::preflightDestroy(RetailGameObjectListEntity &entit
     if (!object || !owned.count(object))
         throw std::runtime_error("GameObjectManager does not own this entity.");
     object->preflightDestroy();
+    if (destroyGuard)
+        destroyGuard(*object); // OG-486: setDestroyGuard, before any unlink or destruction
 }
 
 void RetailGameObjectManager::destroy(RetailGameObjectListEntity &entity) noexcept {

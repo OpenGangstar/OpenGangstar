@@ -523,6 +523,25 @@ class RetailWorldSession {
     RetailWorldSession(const RetailWorldSession &) = delete;
     RetailWorldSession &operator=(const RetailWorldSession &) = delete;
 
+    // OG-486: which GS3DStuff teardown the destructor runs. tearDown (the default): GS3DStuff::tearDown 0x2df419, as
+    // Application::Quit 0x2d4d1c calls it (no ScriptManager::unload; ScriptManager::tearDown 0x33fda9 frees the
+    // Mission after GameObjectManager::Clear, with no update between). unload: GS3DStuff::unload 0x2de919, as
+    // Menus::Map::Update's quit to the main menu calls it (0x2ebc2a): ScriptManager::unload 0x33fcb0 (call 0x2de94c)
+    // deletes the Mission, its conditions and the scripts between AIManager::clean 0x2de944 and Clear 0x2de958.
+    // beginUnload selects unload; ApplicationWorld::quitToMainMenu calls it right before it releases the session.
+    enum class Teardown { tearDown, unload };
+    void beginUnload() { teardown = Teardown::unload; }
+    Teardown teardownPath() const { return teardown; }
+    // OG-486: the GameObjectManager destroy guard (RetailGameObjectManager::setDestroyGuard, bound by
+    // bindManagerOwners). Throws std::logic_error when `object` is a Vehicle that a live MissionConditionDriveWell of
+    // this session's Mission still reads, unless the GS3DStuff::tearDown Clear has begun (there the original's
+    // conditions keep a dangling Vehicle* that nothing reads again; the port's adapter then throws at any read,
+    // OG-472). The original frees a Vehicle only in that Clear, in SpawnPoint::ClearAllSpawnInstances after it, or in
+    // GS3DStuff::unload's Clear after ScriptManager::unload deleted every condition.
+    void levelObjectDestroyGuard(RetailLevelObject &object);
+    // OG-486: whether a live (not yet deleted) MissionConditionDriveWell slot of the K30 Mission reads `vehicle`.
+    bool driveWellHeld(const RetailVehicle &vehicle);
+
     // OG-249: StateMachine::switchState<GSLoading> 0x2e7479 on the application StateMachine: a
     // RetailGSLoading over this session's loader (operator new + GSLoading() first, then _switchState:
     // the states below run their dtor and are deleted, then GSLoading::ctor 0x2e2ce5). Throws while a
@@ -809,7 +828,11 @@ class RetailWorldSession {
     struct BustedMenuStateHost;
     struct BlockingTutorialStateHost;
     void bindManagerOwners();
+    // OG-486: ScriptManager::unload 0x33fcb0 (GS3DStuff::unload 0x2de94c), run by the destructor on the unload path.
+    void unloadScriptManager();
     RetailWorldScriptManagerInstance &scriptManager(const char *callee);
+    Teardown teardown = Teardown::tearDown; // OG-486: beginUnload
+    bool tearDownClearBegun = false;        // OG-486: the GS3DStuff::tearDown Clear has begun (levelObjectDestroyGuard)
 
     RetailWorldSessionOwners o;
     // OG-249: pushState<GS*Menu> on the application StateMachine; the K27 host's Shop menus forward here.

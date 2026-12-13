@@ -193,9 +193,19 @@ class RetailGameObjectManager final : public RetailGameObjectLifetime {
     // (GameObjectList::Clear 0x314bb8 of GameObjectManager::Clear 0x314fa0, and a pooled one in
     // SpawnPoint::ClearAllSpawnInstances 0x307029, which reaches destroy(); RemoveAndDestroy 0x315f05 is never
     // reached for a Vehicle, OG-472 review), so a port owner holding a raw reference (a DriveWell adapter) can keep
-    // the object's last state instead of a dangling pointer. It must not throw. Empty: nobody is told.
+    // the object's last state instead of a dangling pointer. It must not throw. Empty: nobody is told. OG-486: the world
+    // session no longer releases there; it checks the objects no preflight reaches (setDestroyGuard below).
     using Destroying = std::function<void(RetailLevelObject &)>;
     void setDestroying(Destroying value) { destroying = std::move(value); }
+    const Destroying &destroyingObserver() const { return destroying; }
+    // OG-486: asked about each object by preflightDestroy (RemoveAndDestroy, each list's Clear preflight, the
+    // spawn-pool and Weapon destroys), before anything is unlinked or destroyed. It may throw: the throw leaves the
+    // object, its list and its category count untouched. The world session refuses there, outside the
+    // GS3DStuff::tearDown Clear, a Vehicle a live MissionConditionDriveWell still holds (the original never frees
+    // one: ScriptManager::unload 0x33fcb0 deletes the Mission first). The objects in no list (the destructor) are not
+    // preflighted; setDestroying hears them. Empty: nothing is asked.
+    using DestroyGuard = std::function<void(RetailLevelObject &)>;
+    void setDestroyGuard(DestroyGuard value) { destroyGuard = std::move(value); }
 
   private:
     RetailLevelObject &adopt(std::shared_ptr<RetailLevelObject>);
@@ -203,6 +213,7 @@ class RetailGameObjectManager final : public RetailGameObjectLifetime {
 
     RetailGameObjectManagerOwners owners;
     Destroying destroying; // OG-475: setDestroying (declared before the lists, so it outlives their teardown)
+    DestroyGuard destroyGuard; // OG-486: setDestroyGuard
     // Declared first so it outlives every object (their D2 uses it); it binds
     // the not-yet-constructed `gom` member by reference only.
     RetailLevelObjectWorld levelWorld;

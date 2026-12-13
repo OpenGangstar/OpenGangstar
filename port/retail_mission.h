@@ -493,6 +493,10 @@ public:
     int32_t failure() const { return failureFlags; }
     int32_t vehicleNameTimer() const { return nameTimer; }
     int32_t achievementTimer() const { return unknown104; }
+    // OG-486: ScriptManager::unload 0x33fcb0's s_failure = 0 (0x33fd60..0x33fd64). Its other static stores
+    // (s_fadeIntensity / s_fadeTime = -999, s_me, s_raceTimer, s_raceTimeSeconds = 0) are the Script VM's
+    // ManagerState, which goes with the scripts; s_failureTime has no native field.
+    void clearFailure() { failureFlags = 0; }
 
 private:
     bool paused = false;
@@ -765,6 +769,8 @@ public:
     bool destroyed() const;
     Hud hud() const;
     RetailMissionConditionDriveWell::Fields fields() const;
+    // OG-486: the Vehicle adapter this condition reads (its ctor's +4 Vehicle*), by identity.
+    const RetailDriveWellVehicle& vehicle() const;
 
 private:
     struct State;

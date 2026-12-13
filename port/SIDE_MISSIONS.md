@@ -448,10 +448,13 @@ behaviour without the dangling reference:
 - A RetailVehicle owned by a `std::shared_ptr` (RetailLevelObject's `enable_shared_from_this`) is
   tracked: a read after it was destroyed without `release` throws `logic_error` (no silent read of freed
   memory). `of()` retires such a dead adapter, so a new Vehicle at the same address gets a fresh one.
-- OG-475: the session path releases too. `RetailGameObjectManager::setDestroying` tells
-  `RetailScriptFlowFacadeWorld::levelObjectDestroying` (bound in `RetailWorldSession::bindManagerOwners`) about every
-  object D2 the manager runs (GameObjectList::Clear 0x314bb8 of the teardown, and RemoveAndDestroy), and a Vehicle's
-  adapter is released (not despawned: Clear repairs nothing). A session despawn keeps the RetailVehicle
+- OG-475 / OG-486: the session path does not release. The quit to the main menu's `GS3DStuff::unload` runs
+  `ScriptManager::unload` 0x33fcb0 before `GameObjectManager::Clear` (`RetailWorldSession::beginUnload`), so the
+  Mission and its conditions are gone before any car; `GS3DStuff::tearDown`'s Clear (Application::Quit) frees a held
+  car with nothing reading the condition again. Any other destroy of a Vehicle a live DriveWell condition holds is
+  refused before it happens (`RetailGameObjectManager::setDestroyGuard`, bound to
+  `RetailWorldSession::levelObjectDestroyGuard`: `std::logic_error`), and a read of a destroyed car throws (OG-472).
+  OG-475's release on every manager D2 is gone (VEHICLE.md "OG-486"). A session despawn keeps the RetailVehicle
   (`retailGameObjectDespawn`: `disable` or `Remove`), so its adapter reads the live, repaired car.
 - OG-475: no CityRender removal site corresponds to an original despawn under a condition: the retail opcode-72
   scripts are 2 and 45, which CityRender never runs. The only original despawn of a held car is script 2's released

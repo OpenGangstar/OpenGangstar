@@ -778,10 +778,10 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailLevelObjectFactory::constructNode` (retail_level_object.h:52) | partial | load | `CColladaDatabase::constructNode` 0x2971c9 | 0x2971c9 at city_vehicle_physics.cpp:84 | real 8; recorded 2; throw 15 |  |
-| `RetailMissionPlayer::playerFlags240` (retail_mission.h:585) | routed | frame | `?` 0x338236 | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
-| `RetailMissionPlayer::playerHasVehicle` (retail_mission.h:588) | routed | frame | `PlayerTest::getVehicle` 0x301231; `non-virtual thunk to PlayerTest::getVehicle` 0x30121c | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
-| `RetailMissionPlayer::playerVehiclePosition` (retail_mission.h:591) | partial | frame | `PlayerTest::getVehicle` 0x301231; `?` 0x33824e | 0x301231 at world_host_mission.cpp:81 | mixed 1; throw 1 |  |
-| `RetailMissionPlayer::playerPosition` (retail_mission.h:592) | routed | frame | `?` 0x338288 | RetailWorldMissionSessionBinding | real 2 |  |
+| `RetailMissionPlayer::playerFlags240` (retail_mission.h:589) | routed | frame | `?` 0x338236 | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
+| `RetailMissionPlayer::playerHasVehicle` (retail_mission.h:592) | routed | frame | `PlayerTest::getVehicle` 0x301231; `non-virtual thunk to PlayerTest::getVehicle` 0x30121c | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
+| `RetailMissionPlayer::playerVehiclePosition` (retail_mission.h:595) | partial | frame | `PlayerTest::getVehicle` 0x301231; `?` 0x33824e | 0x301231 at world_host_mission.cpp:81 | mixed 1; throw 1 |  |
+| `RetailMissionPlayer::playerPosition` (retail_mission.h:596) | routed | frame | `?` 0x338288 | RetailWorldMissionSessionBinding | real 2 |  |
 | `RetailScenePoolTimer::getRealTime` (retail_scene_pool.h:23) | routed | load | (no comment) | Clock, IndexCreators, RetailDeviceTimer, RetailSimulatedClock, RetailWallClockTimer | real 44; recorded 2 |  |
 | `RetailGSLoadingHost::disableTouchScreen` (retail_state_machine.h:82) | routed | frame | `TouchScreenBase::disable` 0x34c5e9 | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::enableTouchScreen` (retail_state_machine.h:83) | routed | frame | `TouchScreenBase::enable` 0x34c5dd | LoadingCallees | empty 1; real 1 |  |
@@ -1274,7 +1274,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10787 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10790 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -3034,7 +3034,7 @@ RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound i
 | `RetailVehicleDisableHost::playerClearNearVehicle` (retail_vehicle.h:366) | routed | frame | PlayerTest +0x138 (+312) = NULL | RetailWorldSessionVehicleDisable | notReached 1; real 1 |  |
 | `RetailVehicleDisableHost::removeAI` (retail_vehicle.h:368) | routed | frame | `AIManager::getInstance` 0x2dbae9; `AIManager::removeAI` 0x340671 | RetailWorldSessionVehicleDisable | notReached 1; recorded 1 |  |
 | `RetailVehicleDisableHost::characterVehicle` (retail_vehicle.h:373) | routed | frame | `Vehicle::cleanTargets` 0x30a491; `Character::getVehicle` 0x2f1459 | RetailWorldSessionVehicleDisable | recorded 1; throw 1 |  |
-| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1865 | throw 1 |  |
+| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1881 | throw 1 |  |
 | `RetailScriptHostOwners::scriptPlayer` (world_host_script_facade.h:83) | routed | frame | `ScriptManager::findObject` 0x33ed19; `GS3DStuff::load` 0x2dfb15 | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::player` (world_host_script_facade.h:86) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `GS3DStuff::playerTest` | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::gameObjectLists` (world_host_script_facade.h:88) | routed | frame | `GameObjectManager::Setup` 0x315edd | RetailWorldSessionScriptHostOwners | real 2 |  |

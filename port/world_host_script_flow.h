@@ -166,11 +166,11 @@ class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {
     void playerTeleportTo(RetailScriptObject target) override;
     RetailDriveWellVehicle &driveWellVehicle(RetailScriptObject vehicle) override;
     void vehicleExplode(RetailScriptObject vehicle) override; // the facade's (K34 RetailVehicle::explode)
-    // OG-475: the session's GameObjectManager is about to run `object`'s D2 (RetailGameObjectManager::setDestroying,
-    // bound by RetailWorldSession::bindManagerOwners). A Vehicle a DriveWell adapter reads is released first
-    // (RetailWorldDriveWellVehicles::release, not despawned: GameObjectManager::Clear 0x314fa0 deletes it with no
-    // Vehicle::repair), so the slots keep its last state instead of throwing at their next read.
-    void levelObjectDestroying(RetailLevelObject &object);
+    // OG-486: the live DriveWell adapter over `vehicle` (RetailWorldDriveWellVehicles::find), or null. OG-475's
+    // release on every GameObjectManager destroy is gone: ScriptManager::unload 0x33fcb0 now deletes the Mission and
+    // its conditions before GS3DStuff::unload's Clear, and RetailWorldSession guards the other destroys (see
+    // RetailWorldSession::levelObjectDestroyGuard), so a read of a destroyed car throws again (OG-472).
+    const RetailDriveWellVehicle *driveWellAdapterOf(const RetailVehicle &vehicle) const;
 
   private:
     RetailScriptHost &h;
@@ -280,6 +280,9 @@ class RetailWorldScriptFlow {
     // loadMissions has not created it (the original dereferences NULL).
     std::int32_t raceState() { return race().state; }
     RetailScriptFlowRace &race();
+    // OG-486: ScriptManager::unload 0x33fcb0's delete of Race +0x44 (0x33fcf6..0x33fd04): this +0x44 view goes with
+    // the session host's (RetailSessionHost::unloadScriptManager); race() then throws until a loadMissions.
+    void deleteRace() { raceObject.reset(); }
 
   private:
     RetailScriptFlowOwners &o;

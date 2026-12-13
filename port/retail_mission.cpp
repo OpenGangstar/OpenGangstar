@@ -1994,6 +1994,7 @@ RetailDriveWellSlot::Hud RetailDriveWellSlot::hud() const
     return {gauge.isVisible(), gauge.fillFrame == gauge.driveWellFrame, gauge.fillRight};
 }
 RetailMissionConditionDriveWell::Fields RetailDriveWellSlot::fields() const { return state->condition->fields(); }
+const RetailDriveWellVehicle& RetailDriveWellSlot::vehicle() const { return state->car; }
 
 void RetailMissionConditions::clear()
 {

@@ -364,6 +364,20 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // OG-380: GS3DStuff::tearDown 0x2df4ee..0x2df508: when s_TrailMgr is set, TrailMgr::CleanUp 0x349149, delete
     // (vt+4) and s_TrailMgr = NULL; trailManager() then reads NULL, as GetTrailMgr does.
     void deleteTrailManager();
+    // OG-486: ScriptManager::unload 0x33fcb0 after its four AnimObject SetAnim(-1) calls (the K29 host's, which the
+    // world session runs first), in the original's order:
+    //   0x33fce0..0x33fcf4 s_playerTest (vt+8, its D0) when set, then s_playerTest = NULL: the pointer only (see
+    //            retail_session.cpp: the Player itself is the world session's playerTest slot);
+    //   0x33fcf6..0x33fd04 delete Race +0x44 (vt+4, Race D0 0x338691: operator delete only), +0x44 = NULL;
+    //   0x33fd02..0x33fd12 delete Mission +0x3c (vt+4, Mission D0 0x335f91: Mission::clearConditions 0x335c65 runs
+    //            each condition's D0 through `host`, slots 0..n-1, count = 0; then its arrays, +0x78 and two
+    //            AnimObjects), +0x3c = NULL;
+    //   0x33fd10..0x33fd44 SafeDelete<Script> 0x33e955 of every loaded script (+8 of them), delete[] +0, +0 = NULL;
+    //   0x33fd46..0x33fd76 +8 = 0, s_me = 0, s_fadeIntensity = s_fadeTime = -999, s_failure = s_failureTime =
+    //            s_raceTimer = s_raceTimeSeconds = 0.
+    // Before loadMissions / loadScript the pointers are NULL and the deletes are skipped, as the original's NULL
+    // tests do. Throws RetailMissionError when the conditions and the Mission's count disagree.
+    void unloadScriptManager(RetailMissionHost &host, const RetailMissionConditions &conditions);
     const RetailBulletTraceManager *bulletManager() const { return bullets.get(); }
     const std::optional<RetailSessionFog> &fog() const { return fogValue; }
     // GS3DStuff::s_perfConfig / s_phonePerformanceProfile (OG-167).

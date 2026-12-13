@@ -140,6 +140,31 @@ void RetailSessionHost::deleteTrailManager() {
     trails.reset();
 }
 
+void RetailSessionHost::unloadScriptManager(RetailMissionHost &host, const RetailMissionConditions &conditions) {
+    // 0x33fce0..0x33fcf4: delete s_playerTest (vt+8) when set, s_playerTest = NULL. **Documented gap (OG-486):** the
+    // original deletes GS3DStuff::playerTest here, before GameObjectManager::Clear (GS3DStuff::unload then only stores
+    // playerTest = NULL at 0x2dea1c..0x2dea22). The port's Player is the world session's playerTest slot, released at
+    // GS3DStuff::tearDown's place (after SpawnPoint::ClearAllSpawnInstances), whose object D2s read
+    // PlayerTest::GetPlayer: the original's s_player then still names the freed PlayerTest (its D0 0x30362d stores no
+    // NULL), which the port cannot model. Only the pointer store is ported.
+    scriptPlayerTest = nullptr;
+    // 0x33fcf6..0x33fd04: Race D0 0x338691 (operator delete only), +0x44 = NULL.
+    raceObject.reset();
+    // 0x33fd02..0x33fd12: Mission D0 0x335f91: Mission::clearConditions 0x335c65 first (the condition D0s, through
+    // the host's slots, as ScriptManager::missionClearConditions reaches them), then the Mission's own members.
+    if (missionObject) {
+        retailMissionClearConditions(*missionObject, host, conditions);
+        missionObject.reset();
+    }
+    // 0x33fd10..0x33fd44: SafeDelete<Script> of each script (Script D2 0x339385: ScriptManager::cleanCommand of each
+    // command, then its arrays; no world call), delete[] +0, +0 = NULL; 0x33fd4a: +8 = 0. The VM's ManagerState
+    // (s_me, s_fadeIntensity, s_fadeTime, s_raceTimer, s_raceTimeSeconds) goes with it: the next loadScript's VM
+    // starts from the values these stores leave.
+    scriptExecution.reset();
+    // 0x33fd60..0x33fd64: s_failure = 0.
+    scriptManager.clearFailure();
+}
+
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 
 void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(wantedState.host()); }

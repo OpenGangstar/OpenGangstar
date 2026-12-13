@@ -30,6 +30,9 @@
 // RetailSessionHost (raceObject / missionObject / scriptExecution). vulkan.cpp ApplicationWorld's teardown
 // (~ApplicationWorld after Application::Quit's popState loop) destroys them with their owners; there is no separate
 // tearDown entry. The Mission D0 0x335f91 (its conditions' D0s) is the RetailSessionHost missionObject destructor.
+// OG-486: on the quit to the main menu (GS3DStuff::unload) RetailSessionHost::unloadScriptManager deletes the Race,
+// the Mission (Mission::clearConditions first) and the scripts before GameObjectManager::Clear, as ScriptManager::unload
+// 0x33fcb0 does; this tearDown order is Application::Quit's.
 // The order differs (the session's Mission / scripts go before the K29 objects); no destructor of either reads the
 // other.
 

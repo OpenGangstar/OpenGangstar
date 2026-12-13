@@ -10511,8 +10511,10 @@ void ApplicationWorld::quitToMainMenu()
     audio.endCutscene();
     // 0x2ebc04..0x2ebc1c StateMachine::getInstance 0x2d44c5 ->popState 0x2d63f9 while the stack is not empty, then
     // 0x2ebc2a GS3DStuff::unload 0x2de919: quit() (~RetailWorldSession pops the session's states, then releases every
-    // world owner in GS3DStuff::tearDown's order, WORLD_LOAD.md; unload's own world steps, ScriptManager::unload
-    // 0x33fcb0 included, end with those owners). Unload's application-owner steps, after the world's (the original
+    // world owner in GS3DStuff::tearDown's order, WORLD_LOAD.md; unload's other world steps end with those owners).
+    // OG-486: beginUnload makes that teardown run unload's CControlManager::lock and Race::reset first, then
+    // ScriptManager::unload 0x33fcb0 (call 0x2de94c) between AIManager::clean and GameObjectManager::Clear, as unload
+    // does: the Mission and its conditions go before the objects. Unload's application-owner steps, after the world's (the original
     // runs the first two between SceneNodeManager::tearDown 0x2de964 and freeGameData 0x2de9d2):
     //   0x2de968..0x2de974 CHudManager +0x88 MiniMap (when set) ->deregisterAllForMapTracking 0x329565: the
     //            tracked level objects of the unloaded world leave the application MiniMap, below.
@@ -10521,6 +10523,7 @@ void ApplicationWorld::quitToMainMenu()
     //   0x2deaba GSLoading::setGameLoaded(false): the loader's word ends with the session (quit() unbinds it).
     //   0x2deb02..0x2deb2e SoundManager::clear / init / allocBuffers / the volumes: the world's RetailAudio ends with
     //            this ApplicationWorld (the caller destroys it); the next world builds its own with the saved volumes.
+    session.beginUnload();
     quit();
     hud.minimap().deregisterAllForMapTracking();
     hud.init();

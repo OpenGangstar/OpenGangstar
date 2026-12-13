@@ -585,6 +585,45 @@ void destroyingObserver(const CityMetatypeCatalog &catalogue) {
     std::cout << "GameObjectManager::setDestroying hears every D2 (RemoveAndDestroy, Clear, unlinked)\n";
 }
 
+// OG-486: RetailGameObjectManager::setDestroyGuard is asked before any unlink or destruction, on RemoveAndDestroy and
+// on each list's Clear preflight; a throw leaves the object owned and linked, its category count unchanged and no D2
+// run (the observer hears nothing). The objects in no list (the destructor) are not asked. The world is on the heap.
+void destroyGuard(const CityMetatypeCatalog &catalogue) {
+    auto world = std::make_unique<World>(catalogue);
+    auto asked = std::make_shared<std::vector<RetailLevelObject *>>();
+    auto heard = std::make_shared<std::size_t>(0);
+    auto refuse = std::make_shared<RetailLevelObject *>(nullptr);
+    world->manager.setDestroyGuard([asked, refuse](RetailLevelObject &object) {
+        asked->push_back(&object);
+        if (&object == *refuse)
+            throw std::logic_error("refused");
+    });
+    world->manager.setDestroying([heard](RetailLevelObject &) { ++*heard; });
+    auto *held = dynamic_cast<RetailLevelObject *>(world->manager.createFromMetatype(1));
+    world->manager.lists().add(*held, 0);
+    auto *free = dynamic_cast<RetailLevelObject *>(world->manager.createFromMetatype(1));
+    world->manager.lists().add(*free, 0);
+    *refuse = held;
+    const auto count = world->manager.lists().typeCount(held->levelCategory());
+    require(rejected([&] { world->manager.lists().removeAndDestroy(held); }) && world->manager.owns(*held) &&
+                held->objectList() && world->manager.lists().typeCount(held->levelCategory()) == count &&
+                *heard == 0 && asked->size() == 1 && asked->back() == held,
+            "setDestroyGuard: a refused RemoveAndDestroy changes nothing and runs no D2");
+    require(rejected([&] { world->manager.lists().clearLists(); }) && world->manager.owns(*held) &&
+                world->manager.owns(*free) && *heard == 0,
+            "setDestroyGuard: a refusal in Clear's preflight destroys nothing (every object is asked first)");
+    *refuse = nullptr;
+    world->manager.lists().removeAndDestroy(free);
+    require(*heard == 1 && !world->manager.owns(*free) && asked->back() == free,
+            "setDestroyGuard: an accepted RemoveAndDestroy is asked, then destroyed");
+    world->manager.createFromMetatype(1); // in no list: the destructor's D2, not asked
+    const auto askedBefore = asked->size();
+    world.reset();
+    require(asked->size() == askedBefore + 1 && *heard == 3,
+            "setDestroyGuard: the teardown's Clear asks the linked object; the object in no list is only heard");
+    std::cout << "GameObjectManager::setDestroyGuard refuses before any change (RemoveAndDestroy, Clear)\n";
+}
+
 void synthetic() {
     const auto catalogue = syntheticCatalogue();
     {
@@ -660,6 +699,7 @@ void synthetic() {
         require(rejected([&] { World(catalogue).manager.load("bad.gmap", bad.out); }), "Negative value count");
     }
     destroyingObserver(catalogue);
+    destroyGuard(catalogue);
     std::cout << "Synthetic GameObjectManager loading checks passed\n";
 }
 } // namespace

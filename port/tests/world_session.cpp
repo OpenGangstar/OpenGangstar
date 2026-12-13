@@ -2107,6 +2107,32 @@ void retailNeverLoadedTeardown(Application &app, std::unique_ptr<RetailWorldSess
 // Vehicle's cleanupSounds matches its NULL driver with a released GetPlayer(): the rig's RetailMediaBackend::stopBig
 // stays strict (SoundManager::stopSound 123 / 106 is not reached). The application goes after the session, as
 // Application::Quit deletes its EventManager after tearDown.
+// OG-486: GSLoading to GS3DStuff over `session`, as retailLoadedTeardown's first loop runs it (the update, then while
+// loading the scene update and Application::_Draw's drawAll), until one update after the switch. Returns the updates.
+std::int32_t og486LoadSession(Application &app, RetailWorldSession &session) {
+    std::int32_t updates = 0, switchedAt = -1;
+    while (updates < 40 && !(switchedAt >= 0 && updates > switchedAt)) {
+        session.virtualTimer().tick();
+        const bool switched = session.update(33.0);
+        if (!switched) {
+            session.boundary().updateScene(-123456.0f, false, session.virtualTimer());
+            if (app.drawAll) {
+                const auto drawStop = rejection(
+                    [&] { session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost()); });
+                require(drawStop.empty(), "OG-486: the second session's drawAlls complete: " + drawStop);
+                (void)session.boundary().takeBatchDraws();
+                (void)session.boundary().takeMeshDraws();
+            }
+        }
+        app.clock.now += 33;
+        ++updates;
+        if (switched)
+            switchedAt = updates;
+    }
+    require(switchedAt >= 0, "OG-486: the second session switched to GS3DStuff");
+    return updates;
+}
+
 void retailLoadedTeardown(const std::filesystem::path &directory) {
     auto app = std::make_unique<Application>(directory);
     auto session = std::make_unique<RetailWorldSession>(app->owners());
@@ -2159,46 +2185,96 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
             "OG-372: the second application loaded its world (GS3DStuff live, GameObjectManager objects, the "
             "FollowCamera's attributes bound)");
     require(skinDrawn && skinValid, "OG-402: the loaded-teardown session's post-switch drawAll renders the pthug skin");
-    // OG-475: the session's DriveWell adapters hear of a Vehicle D2 (RetailGameObjectManager::setDestroying, bound in
-    // bindManagerOwners): a slot's adapter over a level car the manager destroys keeps the car's last state (not
-    // despawned: no Vehicle::repair) instead of throwing at its next read. A disabled level car (list 2) stands in.
+    // OG-486: the session's GameObjectManager refuses, before any unlink, to destroy a Vehicle that a live
+    // MissionConditionDriveWell reads (RetailWorldSession::levelObjectDestroyGuard, bound in bindManagerOwners): the
+    // original frees a Vehicle only in GameObjectManager::Clear / SpawnPoint::ClearAllSpawnInstances, after
+    // ScriptManager::unload deleted the Mission (GS3DStuff::unload) or with no update after it (GS3DStuff::tearDown).
+    // Once MissionClearConditions has deleted the condition the car may go, and its adapter's next read throws again
+    // (OG-472: OG-475's release on every destroy is gone). Two disabled level cars (list 2) stand in.
+    std::vector<RetailVehicle *> parked;
+    for (auto *e = manager->lists().first(2); e; e = e->next())
+        if (auto *vehicle = dynamic_cast<RetailVehicle *>(e))
+            parked.push_back(vehicle);
+    require(parked.size() >= 2, "OG-486: the loaded session has two disabled level Vehicles in list 2");
+    require(session->host().mission() && session->missionHost().conditions().size() == 0,
+            "OG-486: the loaded session has its Mission (loadMissions) and no condition yet");
     {
-        RetailVehicle *car = nullptr;
-        for (auto *e = manager->lists().first(2); e && !car; e = e->next())
-            car = dynamic_cast<RetailVehicle *>(e);
-        require(car != nullptr, "OG-475: the loaded session has a disabled level Vehicle in list 2");
-        const auto name = std::string(car->name());
-        auto &adapter = session->scriptFlowFacade().driveWellVehicle(RetailWorldScriptGame::handle(car));
-        // OG-475 review: a damaged car (Vehicle::applyDamage 0x30a2e1; its +4 0x244 has bit 2), so a release with
-        // Vehicle::repair (release(vehicle, true): health = maxHealth) would read differently from Clear's.
-        car->applyDamage(100);
-        const auto health = adapter.health();
-        require(health == car->tuning().maxHealth - 100,
-                "OG-475 review: " + name + " took the damage before its destruction");
-        const auto flags = adapter.flags511();
+        auto *car = parked[0];
+        const auto name = std::string(car->name() ? car->name() : "(unnamed)");
+        const auto handle = RetailWorldScriptGame::handle(car);
+        auto &adapter = session->scriptFlowFacade().driveWellVehicle(handle);
+        session->scriptFlow().missionRegisterCondition({RetailScriptCondition::Kind::driveWell, handle});
+        require(session->driveWellHeld(*car) && session->missionHost().conditions().size() == 1,
+                "OG-486: a DriveWell condition over " + name + " is registered");
+        const auto category = manager->lists().typeCount(car->levelCategory());
+        const auto refused = rejection([&] { manager->lists().removeAndDestroy(car); });
+        require(refused.find("OG-486") != std::string::npos && manager->owns(*car) && car->objectList() &&
+                    manager->lists().typeCount(car->levelCategory()) == category,
+                "OG-486: a mid-session RemoveAndDestroy of " + name +
+                    ", which the condition holds, throws before any change: " + refused);
+        require(adapter.health() == car->tuning().health, "OG-486: the adapter still reads the live " + name);
+        // A deleted condition (its D0 has run, as inside Mission::clearConditions before the list empties) holds no car.
+        session->missionHost().conditions().destroy(0);
+        require(!session->driveWellHeld(*car), "OG-486: a deleted DriveWell condition no longer holds " + name);
+        session->scriptFlow().missionClearConditions();
+        require(!session->driveWellHeld(*car) && session->missionHost().conditions().size() == 0,
+                "OG-486: MissionClearConditions deleted the condition over " + name);
         manager->lists().removeAndDestroy(car);
-        std::string read;
-        std::int32_t frozenHealth = -1;
-        std::uint8_t frozenFlags = 0xff;
-        try {
-            frozenHealth = adapter.health();
-            frozenFlags = adapter.flags511();
-        } catch (const std::exception &e) {
-            read = e.what();
-        }
-        require(read.empty() && frozenHealth == health && frozenFlags == flags,
-                "OG-475: the DriveWell adapter of " + name + " keeps its last state after the manager destroyed it" +
-                    (read.empty() ? std::string() : ": " + read));
-        std::cout << "OG-475: the session's DriveWell adapter of " << name << " kept health " << frozenHealth
-                  << " after GameObjectManager destroyed the Vehicle\n";
+        const auto read = rejection([&] { (void)adapter.health(); });
+        require(read.find("OG-472") != std::string::npos,
+                "OG-486: the adapter of the destroyed " + name + " throws at its next read (OG-472): " + read);
+        std::cout << "OG-486: RemoveAndDestroy of the held " << name
+                  << " refused; after MissionClearConditions it is destroyed and its adapter's read throws\n";
     }
     // OG-397 review: mesh draw records borrow the session's nodes, so untaken ones leave with it (the application
     // driver outlives the session). The loop took its draws, so one untaken record stands in.
     app->driver.meshDraws.emplace_back();
     const auto untakenMeshDraws = app->driver.meshDraws.size();
+    // OG-486: the quit to the main menu's GS3DStuff::unload (beginUnload): ScriptManager::unload 0x33fcb0 deletes the
+    // Race, the Mission with its conditions (a DriveWell over the second parked car) and the scripts between
+    // AIManager::clean and GameObjectManager::Clear, so no object D2 of the teardown meets any of them.
+    auto *kept = parked[1];
+    session->scriptFlow().missionRegisterCondition(
+        {RetailScriptCondition::Kind::driveWell, RetailWorldScriptGame::handle(kept)});
+    require(session->driveWellHeld(*kept), "OG-486: the unload's DriveWell condition holds its car");
+    struct UnloadOrder {
+        std::size_t heard = 0, vehicles = 0, keptHeard = 0;
+        bool mission = false, scripts = false, race = false, raceView = false, held = false;
+    };
+    const auto order = std::make_shared<UnloadOrder>();
+    {
+        auto *raw = session.get();
+        const auto previous = manager->destroyingObserver();
+        require(static_cast<bool>(previous), "OG-486: the session bound its GameObjectManager D2 observer");
+        manager->setDestroying([order, previous, raw, kept](RetailLevelObject &object) {
+            ++order->heard;
+            order->mission = order->mission || raw->host().mission();
+            order->scripts = order->scripts || raw->host().scripts();
+            order->race = order->race || raw->host().race().has_value();
+            order->raceView = order->raceView || rejection([&] { (void)raw->scriptFlow().raceState(); }).empty();
+            if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object)) {
+                ++order->vehicles;
+                order->keptHeard += vehicle == kept;
+                order->held = order->held || raw->driveWellHeld(*vehicle);
+            }
+            previous(object);
+        });
+    }
+    session->beginUnload();
     session.reset();
     app->session = nullptr;
+    require(order->heard > 0 && order->vehicles > 0 && order->keptHeard == 1 && !order->mission && !order->scripts &&
+                !order->race && !order->raceView && !order->held,
+            "OG-486: GS3DStuff::unload's ScriptManager::unload deleted the Race, the Mission, its conditions and the "
+            "scripts before the first object D2 (" + std::to_string(order->heard) + " D2s, " +
+                std::to_string(order->vehicles) + " Vehicles; mission " + std::to_string(order->mission) +
+                ", scripts " + std::to_string(order->scripts) + ", race " + std::to_string(order->race) + "/" +
+                std::to_string(order->raceView) +
+                ", held " + std::to_string(order->held) + ")");
+    std::cout << "OG-486: GS3DStuff::unload: " << order->heard << " object D2s (" << order->vehicles
+              << " Vehicles) after ScriptManager::unload, none under a Mission or a live condition\n";
     require(untakenMeshDraws > 0 && app->driver.meshDraws.empty(),
+
             "OG-397 review: the session's untaken mesh draws leave with it (" + std::to_string(untakenMeshDraws) + ")");
     // OG-402 review: the pthug scene's DefaultFactory composition shares the scene's ownership (the scene holds it only
     // weakly, so there is no cycle) and no session driver keeps it past its render: it goes with the session.
@@ -2207,6 +2283,48 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
     auto &ai = app->ai.manager();
     require(ai.npcControllers().empty() && ai.vehicleControllers().empty() && !app->camera.follow.physics,
             "OG-372: the loaded teardown cleaned the AIManager lists and released the FollowCamera attributes");
+    // OG-486: the second session after the quit to the main menu (OG-476 / OG-478): a fresh load over the same
+    // application owners builds its own Mission (no condition), Race and scripts. It ends by GS3DStuff::tearDown
+    // (Application::Quit's path, no ScriptManager::unload): its Clear frees a car that a live DriveWell condition still
+    // holds, as the original's does, and nothing reads that condition again.
+    // The quit is reached from the in-game menu, whose GSInGameMenu::update set Application +0x68 clear
+    // (SetDrawAll(false), 0x2e2858) before Menus::Map: the next load draws no scene until its step 13 sets it.
+    app->drawAll = false;
+    {
+        auto second = std::make_unique<RetailWorldSession>(app->owners());
+        app->session = second.get();
+        app->hosts.bind(*second);
+        second->enterLoading();
+        const auto loadUpdates = og486LoadSession(*app, *second);
+        auto *gom = second->loader().manager();
+        require(gom && second->host().mission() && second->host().scripts() && second->host().race() &&
+                    second->missionHost().conditions().size() == 0 &&
+                    second->teardownPath() == RetailWorldSession::Teardown::tearDown,
+                "OG-486: the second session loaded its own Mission (no condition), Race and scripts");
+        RetailVehicle *car = nullptr;
+        for (auto *e = gom->lists().first(2); e && !car; e = e->next())
+            car = dynamic_cast<RetailVehicle *>(e);
+        require(car != nullptr, "OG-486: the second session has a disabled level Vehicle in list 2");
+        second->scriptFlow().missionRegisterCondition(
+            {RetailScriptCondition::Kind::driveWell, RetailWorldScriptGame::handle(car)});
+        require(second->driveWellHeld(*car), "OG-486: the second session's DriveWell condition holds its car");
+        const auto held = std::make_shared<int>(-1);
+        {
+            auto *raw = second.get();
+            const auto previous = gom->destroyingObserver();
+            gom->setDestroying([held, previous, raw, car](RetailLevelObject &object) {
+                if (&object == car)
+                    *held = raw->host().mission() && raw->driveWellHeld(*car);
+                previous(object);
+            });
+        }
+        second.reset();
+        app->session = nullptr;
+        require(*held == 1, "OG-486: GS3DStuff::tearDown's Clear freed the car its live DriveWell condition held (" +
+                                std::to_string(*held) + ")");
+        std::cout << "OG-486: a second session loaded after " << loadUpdates
+                  << " updates; its GS3DStuff::tearDown freed a car under a live DriveWell condition\n";
+    }
     app.reset();
     std::cout << "OG-372: loaded session destroyed after " << updates << " updates (GS3DStuff at " << switchedAt
               << ")\n";

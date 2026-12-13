@@ -2303,12 +2303,13 @@ call sites; none is on GS3DStuff::update's own path.
   lists' lifetime) and the teardown of the objects in no list.
 - `RetailWorldSession::bindManagerOwners` binds it, after `GameObjectManager::Setup`, to
   `RetailScriptFlowFacadeWorld::levelObjectDestroying`, which releases a Vehicle's DriveWell adapter
-  (`RetailWorldDriveWellVehicles::release(vehicle, false)`: Clear runs no `Vehicle::repair`). **Gap, still open: the
-  port has no `ScriptManager::unload` 0x33fcb0 step (world_session.cpp), so its Mission and conditions outlive the
-  Clear that the original runs only after deleting them.** A slot read after the Clear (none happens in production: the
-  teardown updates nothing after it) gets the car's last state instead of the OG-472 `logic_error`; the original has no
-  such read at all. The release also turns a port-only `RemoveAndDestroy` of a held Vehicle (the original never does
-  one) into a silent freeze instead of a throw; no production path does one. The manager goes with `worldLoader`,
+  (`RetailWorldDriveWellVehicles::release(vehicle, false)`: Clear runs no `Vehicle::repair`). Gap closed by OG-486 (see
+  "OG-486" below: the release is gone, `ScriptManager::unload` runs on the quit to the main menu and a destroy guard
+  refuses the other cases): the port had no `ScriptManager::unload` 0x33fcb0 step (world_session.cpp), so its Mission
+  and conditions outlived the Clear that the original runs only after deleting them. A slot read after the Clear
+  (none happened in production: the teardown updates nothing after it) got the car's last state instead of the OG-472
+  `logic_error`; the original has no such read at all. The release also turned a port-only `RemoveAndDestroy` of a held
+  Vehicle (the original never does one) into a silent freeze instead of a throw; no production path did one. The manager goes with `worldLoader`,
   before `scriptFlowWorld`.
 - No CityRender car-removal site corresponds to an original despawn under a DriveWell condition: the CityRender path
   runs scripts 18..37 and 43 (retail_save.h), never 2 or 45, and every removal site there belongs to one of those
@@ -2437,3 +2438,95 @@ call sites; none is on GS3DStuff::update's own path.
   it back; the fixture car is +240 == 6, whose damage Vehicle::collision 0x313385 records either way, 0x313526) and
   `listZeroEnablePlace`; city_collision `checkReleasedCarListZero`. 7 of 7 unit mutations caught
   (`scripts/mutations.py`).
+
+# OG-486: ScriptManager::unload and the DriveWell destroy guard
+
+## Original logic
+
+llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so (`build/reviews/OG-486/arm/`); GOT words resolved
+through the R_ARM_RELATIVE slots (GOT base 0x4b0048).
+
+- `GS3DStuff::unload` 0x2de919 has one caller: `Menus::Map::Update` 0x2ebc2a (the in-game menu's confirmed quit to the
+  main menu, after the popState loop and `SoundManager::endCutscene`). Its first steps: `CControlManager::lock` 0x32d1bd
+  on Application +0x48 (0x2de92a), `ScriptManager::getRace()->reset()` 0x3386c9 (0x2de936: per opponent
+  `displayOnMinimap(false, true)`, `showHighlight(-1)`, `setPathToFollow(NULL)`, +0x158 &= ~0x10000000; the player
+  checkpoint `displayOnMinimap` and vt+0x78), `AIManager::clean` 0x2de944, then `ScriptManager::unload` 0x33fcb0
+  (0x2de94c) and `GameObjectManager::Clear` 0x314fa0 on s_gom (0x2de958).
+- `ScriptManager::unload` 0x33fcb0, in order:
+  - 0x33fcb2..0x33fcdc: `AnimObject::SetAnim(-1)` 0x3493d9 on +0x34 (vehicle name), +0x2c (cinematic bars), +0x38
+    (cinematic character), +0x30.
+  - 0x33fce0..0x33fcf4: `ScriptManager::s_playerTest` (GOT 0x1ea0, = `GS3DStuff::playerTest`): vt+8 (the PlayerTest D0
+    0x30362d) when set, then `s_playerTest = NULL`. GS3DStuff::unload later only stores `playerTest = NULL`
+    (0x2dea1c..0x2dea22); the D0 stores nothing into `PlayerTest::s_player`.
+  - 0x33fcf6..0x33fd04: Race +0x44 vt+4 (Race D0 0x338691: operator delete only), +0x44 = NULL.
+  - 0x33fd02..0x33fd12: Mission +0x3c vt+4 (Mission D0 0x335f91: `Mission::clearConditions` 0x335c65 runs vt+4 of
+    each of the +0xe4 conditions at +0xc4 and sets the count to 0; then the +0xbc arrays, +0x78 vt+4 and the AnimObjects
+    +0x4c / +0x20), +0x3c = NULL.
+  - 0x33fd10..0x33fd44: `SafeDelete<Script>` 0x33e955 of each of the +8 scripts (Script D2 0x339385:
+    `ScriptManager::cleanCommand` per command, then its arrays; no world call), delete[] +0, +0 = NULL.
+  - 0x33fd46..0x33fd76: +8 = 0, `s_me` = 0, `s_fadeIntensity` = `s_fadeTime` = -999, `s_failure` = `s_failureTime` =
+    `s_raceTimer` = `s_raceTimeSeconds` = 0. It touches no cinematic state (+0x10), Revive (+0x40), skip button,
+    pause flag, HUD or MiniMap marker.
+- So on the unload path no condition exists when Clear (and `SpawnPoint::ClearAllSpawnInstances` 0x307029, 0x2dea24)
+  frees the cars.
+- `GS3DStuff::tearDown` 0x2df419 never calls it: `AIManager::clean` 0x2df426, Clear 0x2df432, then
+  `ScriptManager::tearDown` 0x33fda9 (0x2df442: frees the skip button, the AnimObjects, the sprites, the Race, the
+  Mission and the scripts, and resets no static; `s_playerTest` is left naming the PlayerTest that 0x2df4d8 deletes).
+  Its Clear meets the Mission's conditions alive, with raw Vehicle pointers that nothing reads again: tearDown's only
+  caller is `Application::Quit` 0x2d4cd0, reached from `appDeinit` 0x2d2706 (JNI nativeDone) and from
+  `Menus::MainMenu::Update` 0x2ea722, which calls `nativeExit` right after. The process exits; no state is reused.
+
+## Port
+
+- `RetailWorldSession::beginUnload` (world_session.h) selects the GS3DStuff::unload teardown. `ApplicationWorld::quitToMainMenu`
+  (vulkan.cpp) calls it right before `quit()` releases the session; Application::Quit's path keeps the tearDown default.
+- `~RetailWorldSession` on the unload path, after the popState loop: `CControlManager::lock`, the K37 `raceReset`
+  (Race::reset), `AIManager::clean`, then `unloadScriptManager`: the four K29 AnimObjects `setAnim(-1)`, then
+  `RetailSessionHost::unloadScriptManager` (retail_session.cpp): `s_playerTest` = NULL, the Race, the Mission
+  (`retailMissionClearConditions` through the K30 host first: the condition D0s, so a DriveWell condition's
+  `~MissionConditionDriveWell` runs here), the scripts (the VM's ManagerState holds `s_me`, the fade and race statics;
+  the next loadScript's VM starts from the values the original stores) and `s_failure` = 0; the K37 Race view goes too.
+  Then GameObjectManager::Clear and the remaining (tearDown-order) steps, as before.
+- OG-475's release on every manager D2 is removed. `RetailGameObjectManager::setDestroyGuard` (asked by
+  `preflightDestroy`, before any unlink: RemoveAndDestroy, every list Clear preflight, the spawn pool, the Weapons)
+  is bound to `RetailWorldSession::levelObjectDestroyGuard`: outside the GS3DStuff::tearDown Clear it throws
+  `std::logic_error` for a Vehicle that a live `MissionConditionDriveWell` slot reads (`driveWellHeld`: the K37 facade's
+  live adapter of the car, `RetailWorldDriveWellVehicles::find`, against each undeleted DriveWell slot's
+  `RetailDriveWellSlot::vehicle`). A mid-session RemoveAndDestroy of a held car therefore throws and changes nothing; on
+  the unload path the guard finds no live condition (the Mission is gone); on the tearDown path it lets Clear free a
+  held car, as the original does, and any later read of that car throws (OG-472, `RetailDriveWellVehicleOf::live`).
+  The objects in no list (the manager's destructor, which no preflight reaches) are checked at their D2 through
+  `setDestroying`; a refusal there aborts (`retailTeardownAbort`). Once MissionClearConditions has deleted the
+  condition, a destroy is allowed and the adapter's next read throws.
+- CityRender has no unload path: its world ends only at the application quit (GS3DStuff::tearDown's place), runs
+  scripts 18..37 and 43 (no opcode-72 script) and keeps the OG-472 `CityVehicleWorld::setVehicleReleased` release of
+  each car it destroys. Nothing to reorder there.
+
+## Deviations and open items (OG-486)
+
+- **Open gap: `ScriptManager::unload`'s delete of `s_playerTest` (the PlayerTest, before Clear) is not ported.** The
+  port's Player is the world session's `playerTest` slot, released at GS3DStuff::tearDown's place (after
+  `SpawnPoint::ClearAllSpawnInstances`). In the original the unload path's object D2s then read
+  `PlayerTest::GetPlayer`, whose `s_player` still names the freed PlayerTest (a pooled Vehicle's `cleanupSounds`
+  compares its driver with it); the port cannot model a freed-but-non-NULL player. Only `s_playerTest = NULL` is ported.
+- `s_failureTime` has no native field (nothing reads it in the port); the store is not modelled.
+- GS3DStuff::unload's later steps still run in GS3DStuff::tearDown's order (WORLD_LOAD.md), as before OG-486.
+- The tearDown path's condition D0s run with the K30 host's members (no `Mission::clearConditions` call), as before.
+- `MissionConditionSetUsUpTheBomb` keeps its Vehicle as a script handle through the facade (`vehicleExplode`), not a raw
+  pointer; the guard covers DriveWell only.
+
+## Evidence (OG-486)
+
+- `retail_game_object_manager_test` (`destroyGuard`, heap fixture): the guard is asked before RemoveAndDestroy and
+  before each object of a Clear; a refusal leaves the object owned, linked, its category count unchanged and no D2
+  heard; the objects in no list are only heard.
+- `retail_world_session_assets` (`retailLoadedTeardown`, heap fixtures): a DriveWell condition over aAmbulance_01
+  (list 2): RemoveAndDestroy throws OG-486 and changes nothing; a deleted condition holds no car; after
+  MissionClearConditions the destroy succeeds and the adapter's read throws OG-472. With a condition over a second parked car, `beginUnload` and the session's destruction: none of
+  the 3352 object D2s (43 Vehicles) meets the Mission, the Race, the scripts or a live condition. A second session on
+  the same application then loads its own Mission (no condition), Race and scripts, and its GS3DStuff::tearDown Clear
+  frees a car under a live DriveWell condition without a refusal.
+- A probe run of `--quit-to-menu-smoke-test --retail-session` confirmed that the quit runs `unloadScriptManager`.
+- Mutations (`build/reviews/OG-486/scripts/mutations.py`: 10 of 10 killed), smokes (line-identical to s150) and the
+  15-case matrix (30 of 30 files identical to b150): `build/reviews/OG-486/notes.md`. Review, rebased on OG-484: smokes
+  line-identical to s151, matrix 30 of 30 identical to b151 (`build/reviews/OG-486/review/review.md`). No pins moved.

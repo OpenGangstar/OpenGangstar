@@ -1714,6 +1714,17 @@ RetailWorldSession::~RetailWorldSession() {
     // OG-141: the application RetailHud outlives the session's input binding (OG-141b: and its Reward host).
     o.hud.bindInput(nullptr);
     o.hud.bindReward(nullptr);
+    // OG-486: GS3DStuff::unload's first steps (tearDown has neither): 0x2de922..0x2de92a CControlManager::lock
+    // 0x32d1bd on Application +0x48, then 0x2de92e..0x2de936 ScriptManager::getRace 0x33d0a9 ->Race::reset 0x3386c9
+    // (no NULL test: the quit to the main menu runs on a loaded game, after loadMissions).
+    if (teardown == Teardown::unload) {
+        try {
+            sessionHost->controlManager().lock();
+            scriptFlowPart->raceReset();
+        } catch (const std::exception &e) {
+            retailTeardownAbort("GS3DStuff::unload CControlManager::lock / Race::reset", e.what());
+        }
+    }
     // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
     // before GameObjectManager::Clear (the session ends with the world it loaded). OG-372: tearDown runs it whatever
     // the load reached (AIManager::getInstance 0x2df424 builds the manager if nothing did); the owner reads this
@@ -1723,19 +1734,23 @@ RetailWorldSession::~RetailWorldSession() {
     } catch (const std::exception &e) {
         retailTeardownAbort("GS3DStuff::tearDown AIManager::clean 0x3406a9", e.what());
     }
-    // Documented gap: ScriptManager::getInstance()->unload() 0x33fcb0 (call 0x2de94c) runs between
-    // these two in the original and has no native step here. It sets the four ScriptManager
-    // AnimObjects (+0x2c..+0x38) to animation -1, deletes the static its 0x33fd80 literal names (vt+8),
-    // the Race (+0x44, D0 0x338691: operator delete only), the Mission (+0x3c, D0 0x335f91:
-    // clearConditions' condition D0s, its arrays, +0x78 and two AnimObjects; no GameObjectManager
-    // call) and the script array (+0 / +8). Natively the session host's raceObject / missionObject /
-    // scriptExecution (default destructors) go with that member, after this Clear; the object
-    // destructors Clear runs read none of them. OG-380: that order is GS3DStuff::unload 0x2de919's (call 0x2de94c);
-    // GS3DStuff::tearDown 0x2df419, which Application::Quit runs, has no ScriptManager::unload call (its
-    // ScriptManager step is tearDown 0x33fda9, below).
-    // OG-243: GameObjectManager::Clear 0x314fa0 (GS3DStuff::tearDown call 0x2df432 on s_gom, loaded at 0x2df430):
-    // list0, list2, list1 while s_gom is set and every session owner is alive; the loader then releases the
-    // emptied manager with its member.
+    // OG-486: GS3DStuff::unload 0x2de919 (the quit to the main menu, beginUnload) runs ScriptManager::getInstance()->
+    // unload() 0x33fcb0 here (call 0x2de94c), between AIManager::clean and GameObjectManager::Clear: the four
+    // ScriptManager AnimObjects to animation -1, s_playerTest, the Race, the Mission with its conditions and the
+    // scripts (unloadScriptManager). GS3DStuff::tearDown 0x2df419, which Application::Quit runs, has no
+    // ScriptManager::unload call: its ScriptManager step is tearDown 0x33fda9 (below, after Clear), so its Clear meets
+    // the Mission's conditions alive and nothing reads them again.
+    if (teardown == Teardown::unload) {
+        try {
+            unloadScriptManager();
+        } catch (const std::exception &e) {
+            retailTeardownAbort("GS3DStuff::unload ScriptManager::unload 0x33fcb0", e.what());
+        }
+    } else
+        tearDownClearBegun = true;
+    // OG-243: GameObjectManager::Clear 0x314fa0 (GS3DStuff::tearDown call 0x2df432 on s_gom, loaded at 0x2df430;
+    // GS3DStuff::unload call 0x2de958): list0, list2, list1 while s_gom is set and every session owner is alive; the
+    // loader then releases the emptied manager with its member.
     if (auto *gom = worldLoader->manager()) {
         try {
             gom->lists().clearLists();
@@ -1760,7 +1775,8 @@ RetailWorldSession::~RetailWorldSession() {
     scenePools->tearDown();
     // 0x2df43e / 0x2df442: ScriptManager::getInstance ->tearDown 0x33fda9 (retail_script_manager_draw.h: frees
     // only). Native owners: the K29 RetailWorldScriptManagerHost (skip VirtualButton, AnimObjects, ASprites) and
-    // the session host's raceObject / missionObject / scriptExecution, released with those members.
+    // the session host's raceObject / missionObject / scriptExecution, released with those members (OG-486: on the
+    // unload path GS3DStuff::unload has no tearDown step; unloadScriptManager deleted them before Clear).
     // 0x2df446 / 0x2df44a: MenuManager::getInstance ->tearDown 0x2e6149 (the rental entries, MenuFX::ClearStates,
     // the +0x1a4 widgets, delete MenuFX +0xbc, RenderFX::Finalize, the s_textures removeTexture loop) is the
     // application MenuManager's, which outlives the session (RetailWorldSessionOwners::menu): no session step.
@@ -1924,12 +1940,63 @@ void RetailWorldSession::bindManagerOwners() {
     weaponGameObjects = std::make_unique<RetailWeaponGameObjects>(manager);
     canonicalCreators->bindSpawnPoints(*spawnSystem);
     canonicalCreators->bindWeaponObjects(*weaponGameObjects);
-    // OG-475: the K37 facade's DriveWell adapters hear of every object D2 the manager runs (Clear in the teardown,
-    // then the objects in no list). The manager goes with worldLoader, before scriptFlowWorld (declared earlier).
+    // OG-486 (replaces OG-475's release on every D2): the manager asks levelObjectDestroyGuard before each preflighted
+    // destroy (RemoveAndDestroy, the lists' Clear, the spawn pool, the Weapons), which throws for a Vehicle a live
+    // DriveWell condition holds outside the GS3DStuff::tearDown Clear. The objects in no list (the manager's
+    // destructor, which no preflight reaches) are checked at their D2: there a refusal aborts (retailTeardownAbort).
+    // The manager goes with worldLoader, before scriptFlowWorld and missionHostObject (declared earlier).
+    manager.setDestroyGuard([this](RetailLevelObject &object) { levelObjectDestroyGuard(object); });
     manager.setDestroying([this](RetailLevelObject &object) {
-        if (scriptFlowWorld)
-            scriptFlowWorld->levelObjectDestroying(object);
+        try {
+            levelObjectDestroyGuard(object);
+        } catch (const std::exception &e) {
+            retailTeardownAbort("GameObjectManager D2 of an object in no list", e.what());
+        }
     });
+}
+
+bool RetailWorldSession::driveWellHeld(const RetailVehicle &vehicle) {
+    if (!scriptFlowWorld || !missionHostObject)
+        return false;
+    const auto *adapter = scriptFlowWorld->driveWellAdapterOf(vehicle);
+    if (!adapter)
+        return false; // no condition (nor opcode 86) ever read this Vehicle
+    const auto &conditions = missionHostObject->conditions();
+    for (std::size_t slot = 0; slot < conditions.size(); ++slot)
+        if (const auto *driveWell = conditions.driveWell(slot))
+            if (!driveWell->destroyed() && &driveWell->vehicle() == adapter)
+                return true;
+    return false;
+}
+
+void RetailWorldSession::levelObjectDestroyGuard(RetailLevelObject &object) {
+    if (tearDownClearBegun)
+        return; // GS3DStuff::tearDown: the original's Clear frees a held car too; no condition reads it again
+    const auto *vehicle = dynamic_cast<const RetailVehicle *>(&object);
+    if (!vehicle || !driveWellHeld(*vehicle))
+        return;
+    const char *name = object.name();
+    throw std::logic_error(
+        "OG-486: GameObjectManager would destroy the Vehicle " + std::string(name ? name : "(unnamed)") +
+        " while a MissionConditionDriveWell (ctor 0x337151, raw Vehicle* at +4) still reads it. The original frees a "
+        "Vehicle only in GameObjectManager::Clear 0x314fa0 / SpawnPoint::ClearAllSpawnInstances 0x307029, after "
+        "ScriptManager::unload 0x33fcb0 deleted the Mission (GS3DStuff::unload) or with no update after "
+        "(GS3DStuff::tearDown); GameObjectManager::RemoveAndDestroy 0x315f05 never gets one (OG-472).");
+}
+
+void RetailWorldSession::unloadScriptManager() {
+    // ScriptManager::unload 0x33fcb0 (llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so):
+    // 0x33fcb2..0x33fcdc: AnimObject::SetAnim(-1) 0x3493d9 on +0x34 (vehicle name), +0x2c (cinematic bars), +0x38
+    // (cinematic character), +0x30, in that order (the K29 host's AnimObjects).
+    auto &k29 = *scriptManagerHostPart;
+    k29.vehicleNameAnimationObject().setAnim(-1);
+    k29.cinematicBars().setAnim(-1);
+    k29.characterAnimation().setAnim(-1);
+    k29.unknown48Animation().setAnim(-1);
+    // 0x33fce0..0x33fd76: s_playerTest, the Race, the Mission (its conditions' D0s through the K30 host), the scripts
+    // and the statics (RetailSessionHost::unloadScriptManager). The K37 Race view goes with the Race.
+    sessionHost->unloadScriptManager(*missionHostObject, missionHostObject->conditions());
+    scriptFlowPart->deleteRace();
 }
 
 void RetailWorldSession::enterLoading() {
