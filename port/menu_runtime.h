@@ -3,6 +3,7 @@
 #include "texture.h"
 #include "retail_text.h"
 
+#include <functional>
 #include <memory>
 #include <map>
 #include <cstdint>
@@ -123,6 +124,13 @@ public:
     // setThrottleMode, ScriptManager +0x4e), for Widgets::Controls::OnEvent 0x2efda5 and Menus::OptionGameSettings::
     // Notify 0x2eac65's stores; the reads go through the bound source. nullptr unbinds; unbound, those stores throw.
     void bindPreferenceTarget(RetailPreferencesTarget* target);
+    // OG-481: launchTwitter 0x2d2715 (Menus::Infos::Notify 0x2ea7f5 button 4 / Menus::Infos::Update 0x2eab21 after the
+    // Confirm's yes): nativeOpenBrowser 0x2d1869, the Android JNI browser intent, of the URL 0x413498. The interactive
+    // application binds the Windows owner (ShellExecuteW "open"); an empty function unbinds. Unbound (smokes and tests),
+    // launchTwitter throws: nothing ever opens a browser there.
+    void bindBrowser(std::function<void(const char* url)> open);
+    static constexpr const char* twitterUrl =
+        "http://ingameads.gameloft.com/redir/?from=GAN2&op=ANMP&game=GAN2&t=twitter"; // 0x413498
     // OG-288: the video driver's MaterialRenderer registry (Application::Init's createMaterialRenderers and the
     // GameSWF render handler, id 27), built once by this runtime's renderer; the retail-session world borrows it
     // rather than building a second one.

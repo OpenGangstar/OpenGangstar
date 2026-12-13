@@ -119,6 +119,13 @@ public:
     // RenderFX::EventListener (RenderFX +0xc8)
     virtual void onEvent(RetailFxEvent& event) = 0;                       // vt+0x0
     virtual bool canHandleEvent(RetailFxEvent& event) = 0;                // vt+0x8
+    // OG-481: EventListener vt+0x4 OnFSCommand (RenderFX::FSCommand 0x3ec399; the retail listener's is MenuFX::OnFSCommand
+    // 0x3eca89 through its +0xcc thunk 0x3eca75). A host without the listener's FSCommand keeps this explicit throw.
+    virtual void onFSCommand(const char*, const char*)
+    {
+        throw RetailMenuError("RetailRenderFXHost::onFSCommand: RenderFX +0xc8 EventListener vt+0x4 (OnFSCommand) has "
+                              "no owner on this host.");
+    }
 };
 
 // RenderFX::SetInputBehavior flags (+0xc4): 1 keep focus outside, 4 hit-test the root movie,
@@ -136,6 +143,10 @@ public:
     void setFocus(RetailFxRef character, int32_t index);     // 0x3ef201
     void resetFocus(int32_t index) { setFocus(nullptr, index); } // 0x3ef365
     void sendEvent(RetailFxEvent& event);                    // 0x3ef139
+    // OG-481: RenderFX::FSCommand(command, arguments) 0x3ec399: the +0xc8 listener's vt+0x4 when there is one. Reached
+    // from GameSWF's fscommand callback (fscommand_callback_handler 0x3ed9a9, registered by RenderFX::Initialize
+    // 0x3ec900) for a "FSCommand:" getURL of the movie.
+    void fsCommand(const char* command, const char* arguments);
     bool gotoFrame(RetailFxRef character, const char* label, bool play); // 0x3ec219
     bool playAnim(RetailFxRef character, const char* label) { return gotoFrame(character, label, true); }
     void setEnabled(RetailFxRef character, bool enabled);    // 0x3ec271
@@ -191,6 +202,16 @@ struct RetailMenuAchievement {
     int32_t description = 0;
     int32_t title = 0;
     bool completed = false;
+};
+
+// OG-481: AchievementManager::Stat (getStatFromID 0x344dc9, 0x24 bytes each): +0 flags (bit 0 listed by
+// Widgets::Statistics::Show 0x2ee409), +4 format (AchievementManager::Stat::formatString 0x345605), +8 title text id,
+// +0xc value (AchievementManager::Stat::getValue 0x344d8d).
+struct RetailMenuStat {
+    int32_t flags = 0;
+    int32_t format = 0;
+    int32_t title = 0;
+    int32_t value = 0;
 };
 
 class RetailMenuHost {
@@ -451,6 +472,18 @@ public:
     // SetCategory 0x2ee67d / UpdateLocalization 0x2ee489).
     virtual int32_t achievementCount() { noOwner("AchievementManager::s_achievementCount 0x4bb3ec"); }
     virtual RetailMenuAchievement achievement(int32_t) { noOwner("AchievementManager::getAchievementFromID 0x344d91"); }
+    // OG-481: AchievementManager::s_statCount 0x4bb3e4 and getStatFromID 0x344dc9 (Widgets::Statistics::Show 0x2ee409 /
+    // UpdateLocalization 0x2ee2c1).
+    virtual int32_t statCount() { noOwner("AchievementManager::s_statCount 0x4bb3e4"); }
+    virtual RetailMenuStat stat(int32_t) { noOwner("AchievementManager::getStatFromID 0x344dc9"); }
+    // OG-481: Menus::ServiceCorruption::GotFocus 0x2e8dc9 / Notify 0x2eb6a9 and Widgets::Corruption::UpdateLocalization
+    // 0x2ef0b1: WantedLevelManager::getInstance 0x2dba05 +8 (read / store), _processWantedLevel 0x342e05, PlayerTest
+    // +0x1a4 (cash) and PlayerTest::subCash 0x30189d.
+    virtual int32_t wantedLevel() { noOwner("WantedLevelManager +8"); }
+    virtual void setWantedLevel(int32_t) { noOwner("WantedLevelManager +8 store"); }
+    virtual void processWantedLevel() { noOwner("WantedLevelManager::_processWantedLevel 0x342e05"); }
+    virtual int32_t playerCash() { noOwner("PlayerTest +0x1a4 (cash)"); }
+    virtual void subPlayerCash(int32_t) { noOwner("PlayerTest::subCash 0x30189d"); }
     // launchTwitter (Menus::Infos::Notify 0x2ea7f5 button 4, Menus::Infos::Update 0x2eab21): the Android JNI intent.
     virtual void launchTwitter() { noOwner("launchTwitter (Android JNI)"); }
     // OG-285b: MenuManager +0xbc, the MenuFX the GS* menu states' MenuManager callees run on
@@ -619,6 +652,15 @@ public:
     virtual std::optional<RetailMenuMissionRecord> scriptMission(uint32_t script) = 0; // 0x3390c9 -> 0x335c19
     virtual int32_t achievementCount() = 0;                                        // 0x4bb3ec
     virtual RetailMenuAchievement achievement(int32_t id) = 0;                     // 0x344d91
+    // OG-481: AchievementManager::s_statCount 0x4bb3e4 and getStatFromID 0x344dc9 (the world's AchievementManager).
+    virtual int32_t statCount() { RetailMenuHost::noOwner("AchievementManager::s_statCount 0x4bb3e4 in this world"); }
+    virtual RetailMenuStat stat(int32_t) { RetailMenuHost::noOwner("AchievementManager::getStatFromID 0x344dc9 in this world"); }
+    // OG-481: the Menus::ServiceCorruption callees (RetailMenuHost rows of the same name).
+    virtual int32_t wantedLevel() { RetailMenuHost::noOwner("WantedLevelManager +8 in this world"); }
+    virtual void setWantedLevel(int32_t) { RetailMenuHost::noOwner("WantedLevelManager +8 store in this world"); }
+    virtual void processWantedLevel() { RetailMenuHost::noOwner("WantedLevelManager::_processWantedLevel 0x342e05 in this world"); }
+    virtual int32_t playerCash() { RetailMenuHost::noOwner("PlayerTest +0x1a4 (cash) in this world"); }
+    virtual void subPlayerCash(int32_t) { RetailMenuHost::noOwner("PlayerTest::subCash 0x30189d in this world"); }
     virtual void startMissionScript(uint32_t)
     {
         RetailMenuHost::noOwner("Widgets::Mission::OnEvent 0x2ed215's start (PlayerTest::teleportTo 0x304895, "

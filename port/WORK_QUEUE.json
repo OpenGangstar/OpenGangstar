@@ -10589,15 +10589,21 @@
     },
     {
       "id": "OG-481",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Pause and info submenu owners that still throw: the mission start owners (teleport, skipFadeIn, missionSkipFadeOut, finishReviveAnims) reached from ServiceMissions once a save lists missions; the cheat page owners; launchTwitter (decide the faithful Windows equivalent or a documented refusal); the unported ServiceWeaponShop, CarRental, Corruption, InfoStatistics, Help and About GotFocus (reachable from Services and Infos, e.g. Infos button 4); route the UpdateAchievements fscommand to InfoAchievements::OnFSCommand through the GameSWF fork; retire the documented Application::Update draw-skip gap now that retailStateMachineTop exists.",
-      "notes": "From the OG-479 review."
+      "notes": "From the OG-479 review. Done: btnStartMission (Widgets::Mission::OnEvent 0x2ed215) reaches teleportTo 0x304895, skipFadeIn, missionSkipFadeOut, popTo(\"Map\") and finishReviveAnims 0x33d0f1 through world owners; --mission-start-smoke-test (spliced save in a fresh dir) starts mission 1 / script 18. ServiceCorruption (price 1500, wanted level - 1), InfoStatistics, InfoHelp and InfoAbout are ported; FSCommands route RenderFX::FSCommand 0x3ec399 -> MenuFX::OnFSCommand 0x3eca89 -> top state. Cheat pages bound to the world and unit-tested per owner (reviewer). launchTwitter opens the binary URL 0x413498 with ShellExecuteW, interactive runs only. updateWorld draws only when the StateMachine top is unchanged (Application::Update 0x2d515c). Stat format 2 throws (the original prints a bool; no shipped stat uses it). BATCH147, no pin moved. Open: OG-483."
     },
     {
       "id": "OG-482",
       "status": "TODO",
       "description": "CityRender frame-order gaps after OG-480: run the scene-end frame's cinematic object pass (PlayerTest, vehicles, physics) before the scene advance, as ScriptManager::update ends the cinematic last, removing the kept OG-297 gates on that frame; run the object pass on mission-title (Mission states 1/2) and script FadeOut (opcode 42) frames, which push no state in the original; port NPC::Update EvNPC 0xd (0x2ffe84) and the CheckDestination skips (0x2ffea4, 0x304f46); the payphone attacker add time (payphone level load) instead of sequence 0; the released-car check position in the list-0 walk; mission-site logic in cinematic frames; the latched throttle, PlayerTest::getVehicle NULL and updateCarInteraction cinematic door variants.",
       "notes": "From the OG-480 review."
+    },
+    {
+      "id": "OG-483",
+      "status": "TODO",
+      "description": "Shop menus: ServiceWeaponShop and ServiceCarRental (GotFocus, LostFocus, Update, Notify, Refresh), InGameWeaponShop and InGameCarRental, Widgets::Shop (OnEvent 0x2ed17d, UpdateLocalization 0x2ed6bd), with faithful WeaponManager and CarRental shop owners in the retail world session; Widgets::Achievement::UpdateLocalization and DemoBuy.",
+      "notes": "From the OG-481 review."
     }
   ],
   "orchestrator_resources": [

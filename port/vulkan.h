@@ -18,7 +18,7 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     RetailLanguage language = RetailLanguage::english, bool openingSmokeTest = false,
                     bool retailSession = false, bool openingRetryTest = false, bool lostRaceTest = false,
                     bool continueFallbackTest = false, bool sessionContinueTest = false,
-                    bool quitToMenuTest = false, bool pauseResumeTest = false);
+                    bool quitToMenuTest = false, bool pauseResumeTest = false, bool missionStartTest = false);
 // OG-284: the run-time switch of the MainMenu Continue / New Game start (STATE_MACHINE.md "OG-284"): true when
 // OPENGANGSTAR_RETAIL_SESSION is "1" (main.cpp's --retail-session sets the same switch).
 bool retailSessionRequested();

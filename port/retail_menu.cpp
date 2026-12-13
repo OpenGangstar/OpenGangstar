@@ -134,6 +134,12 @@ void RetailRenderFX::sendEvent(RetailFxEvent& event) // 0x3ef139
         host.invokeASCallback(event.character, callback);
 }
 
+void RetailRenderFX::fsCommand(const char* command, const char* arguments) // 0x3ec399
+{
+    // ldr r0, [r0, #0xc8]; cbz; vt+0x4(command, arguments).
+    if (listenerPresent) host.onFSCommand(command, arguments);
+}
+
 void RetailRenderFX::setFocus(RetailFxRef character, int32_t index) // 0x3ef201
 {
     auto& controller = controllers.at(static_cast<size_t>(index));

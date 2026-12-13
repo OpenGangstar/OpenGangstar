@@ -214,8 +214,87 @@ RetailMenuAchievement RetailMenuInGameBinding::achievement(int32_t id) {
     return retailMenuAchievement(o.achievements(), id);
 }
 
+int32_t RetailMenuInGameBinding::statCount() {
+    if (!o.achievements)
+        throw std::logic_error("RetailMenuInGameHost::statCount: AchievementManager is unbound.");
+    return retailMenuStatCount(o.achievements());
+}
+
+RetailMenuStat RetailMenuInGameBinding::stat(int32_t id) {
+    if (!o.achievements)
+        throw std::logic_error("RetailMenuInGameHost::stat: AchievementManager is unbound.");
+    return retailMenuStat(o.achievements(), id);
+}
+
+void RetailMenuInGameBinding::startMissionScript(uint32_t script) {
+    if (!o.startMissionScript)
+        throw std::logic_error("RetailMenuInGameHost::startMissionScript: Widgets::Mission::OnEvent 0x2ed215's start "
+                               "(PlayerTest::teleportTo 0x304895, ScriptManager::missionSkipFadeOut) is unbound.");
+    o.startMissionScript(script);
+}
+
+void RetailMenuInGameBinding::finishReviveAnims() {
+    if (!o.finishReviveAnims)
+        throw std::logic_error("RetailMenuInGameHost::finishReviveAnims: ScriptManager::finishReviveAnims 0x33d0f1 is "
+                               "unbound.");
+    o.finishReviveAnims();
+}
+
 void RetailMenuInGameBinding::quitToMainMenu() {
     if (!o.quitToMainMenu)
         throw std::logic_error("RetailMenuInGameHost::quitToMainMenu: Menus::Map::Update's quit is unbound.");
     o.quitToMainMenu();
+}
+
+// OG-481: the world rows of Menus::ServiceCorruption and the Menus::OptionGameSettings cheats; an unbound row throws.
+namespace {
+template <typename F> const F &bound(const F &owner, const char *row) {
+    if (!owner) throw std::logic_error(std::string("RetailMenuInGameHost::") + row + " is unbound.");
+    return owner;
+}
+} // namespace
+
+int32_t RetailMenuInGameBinding::wantedLevel() { return bound(o.world.wantedLevel, "wantedLevel (WantedLevelManager +8)")(); }
+void RetailMenuInGameBinding::setWantedLevel(int32_t level) {
+    bound(o.world.setWantedLevel, "setWantedLevel (WantedLevelManager +8 store)")(level);
+}
+void RetailMenuInGameBinding::processWantedLevel() {
+    bound(o.world.processWantedLevel, "processWantedLevel (WantedLevelManager::_processWantedLevel 0x342e05)")();
+}
+int32_t RetailMenuInGameBinding::playerCash() { return bound(o.world.playerCash, "playerCash (PlayerTest +0x1a4)")(); }
+void RetailMenuInGameBinding::subPlayerCash(int32_t amount) {
+    bound(o.world.subPlayerCash, "subPlayerCash (PlayerTest::subCash 0x30189d)")(amount);
+}
+bool RetailMenuInGameBinding::playerDamageDisabled() {
+    return bound(o.world.playerDamageDisabled, "playerDamageDisabled (PlayerTest +0x17e)")();
+}
+void RetailMenuInGameBinding::setPlayerDamageDisabled(bool value) {
+    bound(o.world.setPlayerDamageDisabled, "setPlayerDamageDisabled (PlayerTest +0x17e store)")(value);
+}
+bool RetailMenuInGameBinding::ammoUnlimited() {
+    return bound(o.world.ammoUnlimited, "ammoUnlimited (WeaponManager::areAmmoUnlimited 0x331131)")();
+}
+void RetailMenuInGameBinding::setAmmoUnlimited(bool value) {
+    bound(o.world.setAmmoUnlimited, "setAmmoUnlimited (WeaponManager::unlimitedAmmo 0x331129)")(value);
+}
+bool RetailMenuInGameBinding::richAsCroesus() {
+    return bound(o.world.richAsCroesus, "richAsCroesus (PlayerTest::isRichAsCroesus 0x300de5)")();
+}
+void RetailMenuInGameBinding::setRichAsCroesus(bool value) {
+    bound(o.world.setRichAsCroesus, "setRichAsCroesus (PlayerTest::richAsCroesus 0x300ddd)")(value);
+}
+void RetailMenuInGameBinding::unlockAllWeapons() {
+    bound(o.world.unlockAllWeapons, "unlockAllWeapons (WeaponManager::unlockAllWeapons 0x331451)")();
+}
+void RetailMenuInGameBinding::lockAllWeapons() {
+    bound(o.world.lockAllWeapons, "lockAllWeapons (WeaponManager::lockAllWeapons 0x3319a1)")();
+}
+void RetailMenuInGameBinding::reachRunningCommand(int32_t command) {
+    bound(o.world.reachRunningCommand, "reachRunningCommand (ScriptManager::reachRunningCommand 0x33d271)")(command);
+}
+void RetailMenuInGameBinding::rewindRunningScripts() {
+    bound(o.world.rewindRunningScripts, "rewindRunningScripts (ScriptManager::rewindRunningScripts 0x33ec05)")();
+}
+void RetailMenuInGameBinding::resetGame(bool skipAutomaticScripts, int32_t scriptId) {
+    bound(o.world.resetGame, "resetGame (ScriptManager::resetGame 0x33ed95)")(skipAutomaticScripts, scriptId);
 }

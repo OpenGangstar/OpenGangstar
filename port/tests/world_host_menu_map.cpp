@@ -607,7 +607,119 @@ void inGameMap() {
                   {"ScriptManager::getAvailableMissionScripts 0x33fc01"});
     requireThrows("scriptMission (unbound)", [&] { unbound.scriptMission(0); }, {"Mission::mission 0x335c19"});
     requireThrows("achievementCount (unbound)", [&] { unbound.achievementCount(); }, {"AchievementManager"});
-    requireThrows<RetailMenuError>("startMissionScript (no world owner)", [&] { unbound.startMissionScript(0); }, {"in this world"});
+    // OG-481: the mission start and finishReviveAnims reach their world owners; unbound, they throw naming the callee.
+    std::vector<std::string> starts;
+    RetailMenuInGameBinding starting(
+        {[] { return 4; }, [] { return 0x2001; }, [] {}, {}, {}, {},
+         [&](uint32_t script) { starts.push_back("start " + std::to_string(script)); },
+         [&] { starts.push_back("finishReviveAnims"); }},
+        inGame);
+    starting.startMissionScript(18);
+    starting.finishReviveAnims();
+    require(starts == std::vector<std::string>{"start 18", "finishReviveAnims"},
+            "RetailMenuInGameBinding forwards the mission start and finishReviveAnims");
+    requireThrows("startMissionScript (unbound)", [&] { unbound.startMissionScript(0); },
+                  {"Widgets::Mission::OnEvent 0x2ed215", "unbound"});
+    requireThrows("finishReviveAnims (unbound)", [&] { unbound.finishReviveAnims(); },
+                  {"ScriptManager::finishReviveAnims 0x33d0f1", "unbound"});
+    // A host without the owners keeps RetailMenuInGameHost's explicit throws.
+    struct NoOwners final : RetailMenuInGameHost {
+        int32_t missionState() override { return 0; }
+        int32_t lastObjectiveText() override { return 0; }
+        void initMap() override {}
+        void updateMap() override {}
+        void updateMarkers() override {}
+        void cleanupMap() override {}
+        void quitToMainMenu() override {}
+        std::vector<uint32_t> availableMissionScripts() override { return {}; }
+        std::optional<RetailMenuMissionRecord> scriptMission(uint32_t) override { return std::nullopt; }
+        int32_t achievementCount() override { return 0; }
+        RetailMenuAchievement achievement(int32_t) override { return {}; }
+    };
+    auto noOwners = std::make_unique<NoOwners>();
+    requireThrows<RetailMenuError>("startMissionScript (no world owner)", [&] { noOwners->startMissionScript(0); },
+                                   {"in this world"});
+    requireThrows<RetailMenuError>("statCount (no world owner)", [&] { noOwners->statCount(); },
+                                   {"AchievementManager::s_statCount 0x4bb3e4", "in this world"});
+    requireThrows<RetailMenuError>("wantedLevel (no world owner)", [&] { noOwners->wantedLevel(); },
+                                   {"WantedLevelManager +8", "in this world"});
+    requireThrows<RetailMenuError>("subPlayerCash (no world owner)", [&] { noOwners->subPlayerCash(1500); },
+                                   {"PlayerTest::subCash 0x30189d", "in this world"});
+
+    // OG-481: the AchievementManager stats (Widgets::Statistics) through the bound catalogue.
+    auto statCatalog = std::make_unique<RetailAchievements>();
+    statCatalog->stats = {{1, 0, 0x30e6}, {0, 3, -1}};
+    auto statState = std::make_unique<RetailAchievementState>(*statCatalog);
+    statState->setStat(1, 3725);
+    auto stats = std::make_unique<RetailMenuInGameBinding>(
+        RetailMenuInGameOwners{[] { return 0; }, [] { return 0; }, [] {}, {}, {},
+                               [&]() -> const RetailAchievementState & { return *statState; }},
+        inGame);
+    const auto stat0 = stats->stat(0), stat1 = stats->stat(1);
+    require(stats->statCount() == 2 && stat0.flags == 1 && stat0.format == 0 && stat0.title == 0x30e6 &&
+                stat0.value == 0 && stat1.flags == 0 && stat1.format == 3 && stat1.value == 3725,
+            "RetailMenuInGameBinding forwards AchievementManager::getStatFromID 0x344dc9");
+    requireThrows<RetailMenuError>("stat past the catalogue", [&] { stats->stat(2); },
+                                   {"AchievementManager::getStatFromID(2) 0x344dc9"});
+    requireThrows("statCount (unbound)", [&] { unbound.statCount(); }, {"AchievementManager", "unbound"});
+
+    // OG-481: the Menus::ServiceCorruption and Menus::OptionGameSettings world rows forward to their owners.
+    auto calls = std::make_unique<std::vector<std::string>>();
+    auto &log = *calls;
+    RetailMenuInGameOwners worldOwners{[] { return 0; }, [] { return 0; }, [] {}};
+    worldOwners.world = RetailMenuInGameOwners::World{
+        [&] { return log.push_back("wantedLevel"), 3; },
+        [&](int32_t level) { log.push_back("setWantedLevel " + std::to_string(level)); },
+        [&] { log.push_back("processWantedLevel"); },
+        [&] { return log.push_back("playerCash"), 2500; },
+        [&](int32_t amount) { log.push_back("subPlayerCash " + std::to_string(amount)); },
+        [&] { return log.push_back("playerDamageDisabled"), true; },
+        [&](bool value) { log.push_back(std::string("setPlayerDamageDisabled ") + (value ? "1" : "0")); },
+        [&] { return log.push_back("ammoUnlimited"), false; },
+        [&](bool value) { log.push_back(std::string("setAmmoUnlimited ") + (value ? "1" : "0")); },
+        [&] { return log.push_back("richAsCroesus"), true; },
+        [&](bool value) { log.push_back(std::string("setRichAsCroesus ") + (value ? "1" : "0")); },
+        [&] { log.push_back("unlockAllWeapons"); },
+        [&] { log.push_back("lockAllWeapons"); },
+        [&](int32_t command) { log.push_back("reachRunningCommand " + std::to_string(command)); },
+        [&] { log.push_back("rewindRunningScripts"); },
+        [&](bool skip, int32_t script) {
+            log.push_back(std::string("resetGame ") + (skip ? "1 " : "0 ") + std::to_string(script));
+        }};
+    auto world = std::make_unique<RetailMenuInGameBinding>(worldOwners, inGame);
+    require(world->wantedLevel() == 3 && world->playerCash() == 2500 && world->playerDamageDisabled() &&
+                !world->ammoUnlimited() && world->richAsCroesus(),
+            "RetailMenuInGameBinding forwards the world reads");
+    world->setWantedLevel(2);
+    world->processWantedLevel();
+    world->subPlayerCash(1500);
+    world->setPlayerDamageDisabled(false);
+    world->setAmmoUnlimited(true);
+    world->setRichAsCroesus(false);
+    world->unlockAllWeapons();
+    world->lockAllWeapons();
+    world->reachRunningCommand(3);
+    world->rewindRunningScripts();
+    world->resetGame(false, 17);
+    require(log == std::vector<std::string>{"wantedLevel", "playerCash", "playerDamageDisabled", "ammoUnlimited",
+                                            "richAsCroesus", "setWantedLevel 2", "processWantedLevel",
+                                            "subPlayerCash 1500", "setPlayerDamageDisabled 0", "setAmmoUnlimited 1",
+                                            "setRichAsCroesus 0", "unlockAllWeapons", "lockAllWeapons",
+                                            "reachRunningCommand 3", "rewindRunningScripts", "resetGame 0 17"},
+            "RetailMenuInGameBinding forwards the world stores in order");
+    requireThrows("wantedLevel (unbound)", [&] { unbound.wantedLevel(); }, {"WantedLevelManager +8", "unbound"});
+    requireThrows("processWantedLevel (unbound)", [&] { unbound.processWantedLevel(); },
+                  {"_processWantedLevel 0x342e05", "unbound"});
+    requireThrows("subPlayerCash (unbound)", [&] { unbound.subPlayerCash(1); }, {"PlayerTest::subCash 0x30189d"});
+    requireThrows("setPlayerDamageDisabled (unbound)", [&] { unbound.setPlayerDamageDisabled(true); },
+                  {"PlayerTest +0x17e"});
+    requireThrows("setAmmoUnlimited (unbound)", [&] { unbound.setAmmoUnlimited(true); },
+                  {"WeaponManager::unlimitedAmmo 0x331129"});
+    requireThrows("unlockAllWeapons (unbound)", [&] { unbound.unlockAllWeapons(); },
+                  {"WeaponManager::unlockAllWeapons 0x331451"});
+    requireThrows("reachRunningCommand (unbound)", [&] { unbound.reachRunningCommand(3); },
+                  {"ScriptManager::reachRunningCommand 0x33d271"});
+    requireThrows("resetGame (unbound)", [&] { unbound.resetGame(false, 0); }, {"ScriptManager::resetGame 0x33ed95"});
 }
 } // namespace
 

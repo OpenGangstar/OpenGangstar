@@ -212,3 +212,7 @@ RetailFxRect RetailMenuRenderFXHost::bound(RetailFxRef character) {
 void RetailMenuRenderFXHost::onEvent(RetailFxEvent &event) { listener.onEvent(event); }
 
 bool RetailMenuRenderFXHost::canHandleEvent(RetailFxEvent &event) { return listener.canHandleEvent(event); }
+
+void RetailMenuRenderFXHost::onFSCommand(const char *command, const char *arguments) {
+    listener.onFSCommand(command, arguments);
+}

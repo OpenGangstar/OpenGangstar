@@ -1,4 +1,5 @@
 #include "vulkan.h"
+#include <shellapi.h> // OG-481: ShellExecuteW (launchTwitter)
 #include "city_assets.h"
 #include "city_combat_draw.h"
 #include "city_particles.h"
@@ -57,6 +58,7 @@
 #include "retail_video_rect.h"        // OG-361: RetailVideoDriver2D (draw2DImage / draw2DRectangle)
 #include "retail_script_manager_draw.h" // OG-354: ScriptManager::draw 0x33fe71
 #include "world_host_mission_flow.h"  // OG-288: PlayerTest::subCash
+#include "world_host_script_flow.h"   // OG-481: retailWorldMenuStartMissionScript
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "IFileStream.h"
@@ -9985,6 +9987,10 @@ class ApplicationWorld {
   private:
     RetailWorldSession& require(const char* row);
     RetailMission& missionState(const char* row); // OG-478: ScriptManager::getMission 0x33d08d
+    // OG-481: PlayerTest::GetPlayer 0x300dc9 and Application +0x50 WeaponManager of the session (the cheat rows; the
+    // original dereferences both without a NULL test).
+    RetailPlayerObject& menuPlayer(const char* row);
+    RetailWeaponManager& menuWeapons(const char* row);
     // CHudManager's per-frame reads (HealthBar / ArmorBar / CarBar / Ammo / MiniMap / WantedMeter / Cash), from
     // the session's owners; the MiniMap scene lives in hudMinimap* until the next call.
     RetailHud::Frame hudFrame(double elapsedMs);
@@ -10294,7 +10300,41 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
             },
             [this]() -> const RetailAchievementState& {
                 return require("Menus::InfoAchievements AchievementManager").achievementState();
-            }},
+            },
+            // OG-481: Widgets::Mission::OnEvent 0x2ed215's start (the session's Script VM, K33 facade and Player, and
+            // the application's GSInGameMenu::s_skipFadeIn) and ScriptManager::finishReviveAnims 0x33d0f1 (K31).
+            [this](uint32_t script) {
+                retailWorldMenuStartMissionScript(require("Widgets::Mission::OnEvent 0x2ed215"), script,
+                                                  app.menuStatics().skipFadeIn);
+            },
+            [this] { require("ScriptManager::finishReviveAnims 0x33d0f1").missionManagerHost().finishReviveAnims(); },
+            // OG-481: Menus::ServiceCorruption's WantedLevelManager (the K33 facade's rows) and PlayerTest cash (K31),
+            // and the Menus::OptionGameSettings cheats over the session's Player, WeaponManager and Script VM.
+            RetailMenuInGameOwners::World{
+                [this] { return require("WantedLevelManager +8").scriptHost().wantedLevel(); },
+                [this](int32_t level) { require("WantedLevelManager +8 store").scriptHost().setWantedLevel(level); },
+                [this] {
+                    require("WantedLevelManager::_processWantedLevel 0x342e05").scriptHost().processWantedLevel();
+                },
+                [this] { return require("PlayerTest +0x1a4").reviveHost().playerCash(); },
+                [this](int32_t amount) { require("PlayerTest::subCash 0x30189d").reviveHost().subCash(amount); },
+                [this] { return menuPlayer("PlayerTest +0x17e (damageDisabled)").damageDisabled; },
+                [this](bool value) { menuPlayer("PlayerTest +0x17e (damageDisabled) store").damageDisabled = value; },
+                [this] { return menuWeapons("WeaponManager::areAmmoUnlimited 0x331131").areAmmoUnlimited(); },
+                [this](bool value) { menuWeapons("WeaponManager::unlimitedAmmo 0x331129").unlimitedAmmo(value); },
+                [this] { return require("PlayerTest::isRichAsCroesus 0x300de5").reviveHost().richAsCroesus(); },
+                [this](bool value) {
+                    retailPlayerRichAsCroesus(menuPlayer("PlayerTest::richAsCroesus 0x300ddd").weaponState(), value);
+                },
+                [this] { menuWeapons("WeaponManager::unlockAllWeapons 0x331451").unlockAllWeapons(); },
+                [this] { menuWeapons("WeaponManager::lockAllWeapons 0x3319a1").lockAllWeapons(); },
+                [this](int32_t command) {
+                    retailWorldMenuReachRunningCommand(require("ScriptManager::reachRunningCommand 0x33d271"), command);
+                },
+                [this] { retailWorldMenuRewindRunningScripts(require("ScriptManager::rewindRunningScripts 0x33ec05")); },
+                [this](bool skip, int32_t script) {
+                    require("ScriptManager::resetGame 0x33ed95").host().resetGame(skip, script);
+                }}},
         *menuMap);
     menu.bindInGame(&*menuInGame);
 }
@@ -10430,6 +10470,20 @@ RetailWorldSession& ApplicationWorld::require(const char* row)
                                " reached with no RetailWorldSession (OG-284: the session is built at the MainMenu "
                                "Continue / New Game load start).");
     return *current;
+}
+
+RetailPlayerObject& ApplicationWorld::menuPlayer(const char* row)
+{
+    auto* player = require(row).player().get();
+    if (!player) throw std::logic_error(std::string(row) + ": PlayerTest::GetPlayer 0x300dc9 is NULL.");
+    return *player;
+}
+
+RetailWeaponManager& ApplicationWorld::menuWeapons(const char* row)
+{
+    auto* weapons = require(row).weaponManager();
+    if (!weapons) throw std::logic_error(std::string(row) + ": Application +0x50 WeaponManager is NULL.");
+    return *weapons;
 }
 
 bool ApplicationWorld::update(int32_t milliseconds)
@@ -10719,7 +10773,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    ResourceFileSystem* assets = nullptr, RetailLanguage language = RetailLanguage::english,
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
-                   bool quitToMenuTest = false, bool pauseResumeTest = false)
+                   bool quitToMenuTest = false, bool pauseResumeTest = false,
+                   bool missionStartTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -11019,9 +11074,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // device clock's int milliseconds (the fraction is carried to the next frame), runs ApplicationWorld::update
     // (StateMachine::update, MenuManager::update), and Application::_Draw's StateMachine::draw (drawState) is
     // skipped on the update whose top state changed. Application::Update 0x2d515c / 0x2d5168 compares the
-    // StateMachine's top state pointer around _Update; the decompiled StateMachine keeps its stack private, so the
-    // skip covers only the change the session reports (GSLoading -> GS3DStuff). A GS* menu push / pop on the
-    // application StateMachine still draws on its change frame (documented gap until StateMachine exposes the top).
+    // StateMachine's top state pointer around _Update. OG-481: that compare reads retailStateMachineTop (the top
+    // RetailApplication's key routing reads), so a GS* push / pop on the application StateMachine (GSInGameMenu,
+    // GSBustedMenu, ...) skips its change frame too, as the session's GSLoading -> GS3DStuff switch does.
     double applicationClock = 0;
     // OG-479: the Android hardware keys of the retail session (wrapper.cpp appOnKeyDown / appOnKeyUp ->
     // Application::appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad -> ProcessKeyEvent 0x2d40fd): Win32TouchInput
@@ -11059,6 +11114,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         applicationClock += milliseconds;
         const auto elapsed = static_cast<int32_t>(applicationClock);
         applicationClock -= elapsed;
+        StateBase* const topBefore = retailStateMachineTop(machine); // Application::Update 0x2d515c
         const bool switched = applicationWorld->update(elapsed);
         // OG-478: a quit to the main menu ran inside that update (quitToMainMenu): the world is released now that its
         // update has returned. The top state changed (GSMainMenu), so Application::Update skips _Draw.
@@ -11066,7 +11122,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             retiredWorld.reset();
             return false;
         }
-        if (!switched) drawState();
+        if (!switched && retailStateMachineTop(machine) == topBefore) drawState(); // 0x2d5168
         return false;
     };
     const auto update = [&](double milliseconds, bool scriptedPress = false) {
@@ -14294,6 +14350,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (frame != last) return false;
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession);
+            // OG-481: launchTwitter's nativeOpenBrowser 0x2d1869 on Windows: the shell's "open" of the URL, only in the
+            // interactive application and only from the Infos button 4 click (its Confirm's yes). Smokes bind nothing,
+            // so a launchTwitter there throws instead of opening a browser.
+            if (!smokeTest)
+                menu->bindBrowser([](const char* url) {
+                    const std::wstring wide(url, url + std::strlen(url)); // the URL is ASCII
+                    const auto result = reinterpret_cast<INT_PTR>(
+                        ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+                    if (result <= 32)
+                        std::cerr << "launchTwitter: ShellExecuteW could not open " << url << " (" << result << ").\n"
+                                  << std::flush;
+                });
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
             // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
@@ -14620,7 +14688,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                              "kept what resetGame does not reset.\n" << std::flush;
                 return;
             }
-            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest)) {
+            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest)) {
                 // OG-478: Continue on the retail session, then the in-game menu through the production input path: a
                 // Win32 left-button touch on the HUD pause button (the MiniMap, VirtualButton type 7: the on-foot /
                 // driving control handler's released pause runs SoundManager::pauseAllSounds and
@@ -14633,7 +14701,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // The run starts with Continue over the game data's Gangstar2.sav, which main.cpp copied into the fresh
                 // save directory (script 17 running, the player on foot with the HUD up): New Game's opening keeps
                 // the HUD hidden (its cinematics and blocking tutorials) for as long as no player input drives it.
-                const char* smoke = quitToMenuTest ? "Quit-to-menu smoke" : "Pause smoke";
+                const char* smoke = quitToMenuTest     ? "Quit-to-menu smoke"
+                                    : missionStartTest ? "Mission start smoke"
+                                                       : "Pause smoke";
                 sessionContinue(readSessionSave());
                 auto* session = &applicationWorld->session();
                 const auto switchedAt = runSession("GS3DStuff", [&] { return session->gameState() != nullptr; });
@@ -14721,6 +14791,76 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                           << " dialog taps; its release pushed GSInGameMenu "
                           << "and Menus::Map " << mapAt << " frames after its release; GS3DStuff::lastTime stayed "
                           << frozen << " for " << held << " frames under the menu.\n" << std::flush;
+                if (missionStartTest) {
+                    // OG-481: the save runs scripts 18 and 19, each waiting on its first command, WaitCheckpoint
+                    // (writeMissionStartSave). IGMenu button 0 pushes ServiceMissions, whose GotFocus lists them
+                    // (ScriptManager::getAvailableMissionScripts 0x33fc01) and whose page 0 is the first; its
+                    // btnStartMission release (Widgets::Mission::OnEvent 0x2ed215) teleports the player onto the
+                    // checkpoint (PlayerTest::teleportTo 0x304895), sets GSInGameMenu::s_skipFadeIn and Mission +241
+                    // (ScriptManager::missionSkipFadeOut), pops to below the Map (popTo("Map", true, true)) and runs
+                    // ScriptManager::finishReviveAnims. GSInGameMenu's phase 2 then starts with no fade and pops, and the
+                    // resumed ScriptManager::update sees the player in the checkpoint: WaitCheckpoint ends and
+                    // MissionStart (opcode 65) starts the script's mission.
+                    const auto stateIs = [&](const char* name) {
+                        return [&, name] { return menu->menuHost().currentStateName() == name; };
+                    };
+                    auto& fx = menu->menuHost().menuFXStack();
+                    const auto listedAt = tapMenu("btnMenu0", "ServiceMissions", stateIs("ServiceMissions"));
+                    frames("the submenu settling", 30, [&, n = 0]() mutable { return ++n == 10; });
+                    auto* arrows = fx.widget(0x12);
+                    auto* missionWidget = fx.widget(6);
+                    if (!arrows || !missionWidget)
+                        throw std::runtime_error("Mission start smoke: ServiceMissions has no Arrows / Mission widget.");
+                    const auto listed = arrows->word(0x14);
+                    if (listed < 1)
+                        throw std::runtime_error("Mission start smoke: ServiceMissions lists no available mission script.");
+                    const auto stored = missionWidget->word(0x14); // Widgets::Mission +0x14: the Script (identity + 1)
+                    if (stored <= 0) throw std::runtime_error("Mission start smoke: Widgets::Mission holds no script.");
+                    const auto script = static_cast<uint32_t>(stored - 1);
+                    auto* scripts = session->host().scripts();
+                    auto* mission = session->host().mission();
+                    if (!scripts || !mission) throw std::runtime_error("Mission start smoke: no Script VM or Mission.");
+                    const auto* wait = scripts->vm().peekCommand(script, 0);
+                    if (!wait || wait->opcode != 64)
+                        throw std::runtime_error("Mission start smoke: the listed script does not wait on WaitCheckpoint.");
+                    const auto checkpoint = wait->text(1);
+                    const auto missionId = scripts->vm().missionId(script);
+                    const auto before = player->getPosition();
+                    std::cout << smoke << ": btnMenu0 showed ServiceMissions " << listedAt << " frames after its release; "
+                              << "it lists " << listed << " available mission scripts, page 0 script " << script
+                              << " (mission " << missionId << ", WaitCheckpoint " << checkpoint << ").\n" << std::flush;
+                    // The release: the teleport, the flags and the pop run inside MenuManager::update; the frames after
+                    // it run GSInGameMenu's phase 1 (the depth is back below its +0x10) and phase 2.
+                    bool skipFadeInSeen = false, skipFadeOutSeen = false;
+                    const auto startedAt = tapMenu("btnStartMission", "the world resumed by the mission start", [&] {
+                        skipFadeInSeen = skipFadeInSeen || application->menuStatics().skipFadeIn;
+                        skipFadeOutSeen = skipFadeOutSeen || mission->fields().skipFade;
+                        return menu->menuHost().depth() == application->menuStatics().additionMenuDepth &&
+                               application->drawAll() && session->lastTime() != frozen;
+                    });
+                    const auto after = player->getPosition();
+                    if (after == before)
+                        throw std::runtime_error("Mission start smoke: PlayerTest::teleportTo did not move the player.");
+                    if (application->menuStatics().skipFadeIn)
+                        throw std::runtime_error("Mission start smoke: GSInGameMenu's phase 2 did not consume s_skipFadeIn.");
+                    if (!applicationHud->hud.isVisible())
+                        throw std::runtime_error("Mission start smoke: GSInGameMenu's phase 2 did not show the HUD again.");
+                    std::cout << smoke << ": btnStartMission resumed the world " << startedAt << " frames after its "
+                              << "release (s_skipFadeIn " << (skipFadeInSeen ? "set" : "unseen") << ", Mission +241 "
+                              << (skipFadeOutSeen || mission->fields().skipFade ? "set" : "unset")
+                              << "); the player moved from (" << before[0] << ", " << before[1] << ", " << before[2]
+                              << ") to (" << after[0] << ", " << after[1] << ", " << after[2] << ").\n" << std::flush;
+                    const auto beganAt = frames("MissionStart of the started script", 600, [&] {
+                        return scripts->vm().commandIndex(script) > 0 && mission->fields().currentMissionId == missionId;
+                    });
+                    std::cout << smoke << ": WaitCheckpoint ended and MissionStart started mission " << missionId
+                              << " (Mission state " << mission->getState() << ", script " << script << " at command "
+                              << scripts->vm().commandIndex(script) << ") " << beganAt << " frames after the resume.\n"
+                              << std::flush;
+                    quitApplication();
+                    std::cout << smoke << ": ServiceMissions' btnStartMission started a listed mission.\n" << std::flush;
+                    return;
+                }
                 if (pauseResumeTest) {
                     // OG-479: the pause submenus through the same touches: IGMenu button 0 (0x102d) pushes
                     // ServiceMissions, button 2 (0x102f) InfoAchievements, button 1 OptionVolumes, whose button 1
@@ -14748,8 +14888,95 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (auto* arrows = menu->menuHost().menuFXStack().widget(0x12))
                         std::cout << smoke << ": ServiceMissions lists " << arrows->word(0x14)
                                   << " available mission scripts (Widgets::Arrows +0x14).\n" << std::flush;
+                    {
+                        // OG-481: Services button 3 switches to ServiceCorruption (Menus::Services::Notify 0x2eb5d9).
+                        // The smoke raises the wanted level to 2 through the K33 facade first (what Script opcode 96
+                        // SetWantedLevel stores) and the cash to 5000 (PlayerTest::setCash), so btnCorrupt
+                        // (Widgets::Corruption::OnEvent 0x2ed139 -> Menus::ServiceCorruption::Notify 0x2eb6a9) buys a
+                        // badge for 1500; level and cash are restored after.
+                        auto& facade = session->scriptHost();
+                        auto& revive = session->reviveHost();
+                        const auto levelSaved = facade.wantedLevel();
+                        const auto cashSaved = revive.playerCash();
+                        revive.setPlayerCash(5000);
+                        const auto cashBefore = revive.playerCash();
+                        const bool rich = revive.richAsCroesus();
+                        facade.setWantedLevel(2);
+                        facade.processWantedLevel();
+                        submenu("btnMenu3", "ServiceCorruption");
+                        auto* corruption = menu->menuHost().menuFXStack().widget(5);
+                        if (!corruption || corruption->word(0x14) != 2)
+                            throw std::runtime_error("Pause smoke: ServiceCorruption::GotFocus did not show wanted level 2.");
+                        const bool affordable = rich || cashBefore > 1499;
+                        const auto boughtAt = tapMenu("btnCorrupt", "the corruption purchase", [&] {
+                            return !affordable || facade.wantedLevel() == 1;
+                        });
+                        frames("the menu settling", 30, [&, n = 0]() mutable { return ++n == 10; });
+                        const auto levelAfter = facade.wantedLevel();
+                        const auto cashAfter = revive.playerCash();
+                        const auto expectedCash = affordable && !rich ? cashBefore - 1500 : cashBefore;
+                        if (levelAfter != (affordable ? 1 : 2) || corruption->word(0x14) != levelAfter ||
+                            cashAfter != expectedCash)
+                            throw std::runtime_error("Pause smoke: btnCorrupt left wanted level " +
+                                                     std::to_string(levelAfter) + " and cash " +
+                                                     std::to_string(cashAfter) + " (cash before " +
+                                                     std::to_string(cashBefore) + ").");
+                        std::cout << smoke << ": btnCorrupt " << (affordable ? "bought" : "could not buy")
+                                  << " a badge " << boughtAt << " frames after its release: wanted level 2 -> "
+                                  << levelAfter << ", cash " << cashBefore << " -> " << cashAfter << ".\n" << std::flush;
+                        facade.setWantedLevel(levelSaved);
+                        facade.processWantedLevel();
+                        revive.setPlayerCash(cashSaved);
+                    }
                     back("Map");
                     submenu("btnMenu2", "InfoAchievements");
+                    {
+                        // OG-481: the widgetAchievements timeline's getURL "FSCommand:UpdateAchievements" reaches
+                        // Menus::InfoAchievements::OnFSCommand 0x2e7a25 (GameSWF's fscommand callback,
+                        // RenderFX::FSCommand 0x3ec399, MenuFX::OnFSCommand 0x3eca89), which clears the state's +0x69
+                        // (Menus::Infos::Infos 0x2e7f0d set it) after Widgets::Achievements::Update.
+                        auto* infoAchievements = menu->menuHost().menuFXStack().getState("InfoAchievements");
+                        if (!infoAchievements) throw std::runtime_error("Pause smoke: no InfoAchievements state.");
+                        const auto at = frames("the UpdateAchievements fscommand", 600,
+                                               [&] { return infoAchievements->byte(0x69) == 0; });
+                        std::cout << smoke << ": the UpdateAchievements fscommand reached "
+                                  << "Menus::InfoAchievements::OnFSCommand (+0x69 cleared) " << at
+                                  << " frames after the page settled.\n" << std::flush;
+                    }
+                    {
+                        // OG-481: the other Infos pages through the IGMenu buttons 1 / 2 / 3 (Menus::Infos::Notify
+                        // 0x2ea7f5 switchTo): InfoStatistics (its UpdateStatistics fscommand reaches
+                        // Menus::InfoStatistics::OnFSCommand 0x2e79d5), InfoHelp (Menus::InfoHelp::GotFocus 0x2e8a55's
+                        // SetPageCount notifies page 0: the first help entry, text 0x1062, icon "controle") and
+                        // InfoAbout (UpdateAbout reaches Menus::InfoAbout::OnFSCommand 0x2e7a75).
+                        auto& fx = menu->menuHost().menuFXStack();
+                        const auto fsCommandSeen = [&](const char* state, const char* command) {
+                            auto* page = fx.getState(state);
+                            if (!page) throw std::runtime_error(std::string("Pause smoke: no ") + state + " state.");
+                            return frames((std::string("the ") + command + " fscommand").c_str(), 600,
+                                          [&] { return page->byte(0x69) == 0; });
+                        };
+                        submenu("btnMenu1", "InfoStatistics");
+                        const auto statisticsAt = fsCommandSeen("InfoStatistics", "UpdateStatistics");
+                        auto* statistics = fx.widget(0xc);
+                        if (!statistics || statistics->word(0x60) < 1)
+                            throw std::runtime_error("Pause smoke: Widgets::Statistics::Show listed no stat.");
+                        std::cout << smoke << ": InfoStatistics lists " << statistics->word(0x60) << " stats (Widgets::"
+                                  << "Statistics +0x60) and its UpdateStatistics fscommand reached "
+                                  << "Menus::InfoStatistics::OnFSCommand " << statisticsAt << " frames later.\n"
+                                  << std::flush;
+                        submenu("btnMenu2", "InfoHelp");
+                        auto* help = fx.widget(0xd);
+                        if (!help || help->word(0x14) != 0x1062)
+                            throw std::runtime_error("Pause smoke: Menus::InfoHelp::Notify did not show help page 0 "
+                                                     "(Widgets::Help +0x14 0x1062).");
+                        std::cout << smoke << ": InfoHelp shows help text 0x" << std::hex << help->word(0x14) << std::dec
+                                  << " of " << RetailMenuState::infoHelpPages << " pages.\n" << std::flush;
+                        submenu("btnMenu3", "InfoAbout");
+                        const auto aboutAt = fsCommandSeen("InfoAbout", "UpdateAbout");
+                        std::cout << smoke << ": the UpdateAbout fscommand reached Menus::InfoAbout::OnFSCommand "
+                                  << aboutAt << " frames later.\n" << std::flush;
+                    }
                     back("Map");
                     submenu("btnMenu1", "OptionVolumes");
                     submenu("btnMenu1", "OptionControls");
@@ -19692,11 +19919,11 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
-                    bool pauseResumeTest)
+                    bool pauseResumeTest, bool missionStartTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
-                  quitToMenuTest, pauseResumeTest);
+                  quitToMenuTest, pauseResumeTest, missionStartTest);
 }
 
 bool retailSessionRequested()

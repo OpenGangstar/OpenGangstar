@@ -69,11 +69,12 @@ std::string hex(uint32_t value)
 }
 
 // The endpoint throws std::logic_error whose message names every given text.
+template <class Error = std::logic_error>
 void requireThrows(const char* what, const std::function<void()>& call, const std::vector<std::string>& names)
 {
     try {
         call();
-    } catch (const std::logic_error& error) {
+    } catch (const Error& error) {
         const std::string message = error.what();
         for (const auto& name : names)
             require(message.find(name) != std::string::npos, std::string(what) + " names " + name + ": " + message);
@@ -369,6 +370,25 @@ void menuHost(const std::filesystem::path& root)
                   {"TouchScreenBase::clear", hex(original("update clear target"))});
     requireThrows("timeStamp (unbound)", [&] { host.timeStamp(); },
                   {"StateMachine::getTimeStamp", hex(original("update getTimeStamp target"))});
+    // OG-481: launchTwitter 0x2d2715 opens nothing without a bound browser (tests and smokes never open one); bound,
+    // it hands nativeOpenBrowser's URL 0x413498 to the owner.
+    requireThrows<RetailMenuError>("launchTwitter (no browser)", [&] { host.launchTwitter(); },
+                                   {"launchTwitter 0x2d2715", "nativeOpenBrowser 0x2d1869"});
+    {
+        std::vector<std::string> opened;
+        menu.bindBrowser([&](const char* url) { opened.push_back(url); });
+        host.launchTwitter();
+        require(opened == std::vector<std::string>{MenuRuntime::twitterUrl} &&
+                    opened[0] == "http://ingameads.gameloft.com/redir/?from=GAN2&op=ANMP&game=GAN2&t=twitter",
+                "launchTwitter opens the twitter redirect through the bound browser");
+        menu.bindBrowser({});
+        requireThrows<RetailMenuError>("launchTwitter (browser unbound again)", [&] { host.launchTwitter(); },
+                                       {"launchTwitter 0x2d2715"});
+    }
+    // OG-481: the stats without a world come from the menu's AchievementManager catalogue (Achievements.gmap).
+    require(host.statCount() == 50 && host.stat(0).flags == 1 && host.stat(0).title == 0x30e6 && host.stat(9).format == 1 &&
+                host.stat(24).flags == 0 && host.stat(27).format == 3,
+            "the AchievementManager stat catalogue: 50 stats, 24 listed, stat 27 a time");
 
     // OG-398: the main menu is the MenuFX stack's: GSMainMenu::ctor pushed MainMenu (mainMenuOwners below).
     require(host.depth() == 1 && host.currentStateName() == "MainMenu", "the main menu is MenuFX's MainMenu state");

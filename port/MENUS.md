@@ -297,7 +297,7 @@ MenuState.cpp / MenuWidget.cpp bodies, checked against llvm-objdump):
   from `Mission::mission(Script::getMissionId)` 0x335c19 (+4 / +12 / +16 / +20 / +28 / +32). With no record
   the Mission shows 0x104b and the Title 0x104a. The arrows (OnEvent 0x2f0249, sound 0xdc, Notify(1)) page
   through the records. LostFocus 0x2e92c9 unlistens widget 0x12. Services::Notify 0x2eb5d9 switches to the
-  other services (ServiceWeaponShop / CarRental / Corruption, whose GotFocus are not ported).
+  other services (ServiceWeaponShop / CarRental, whose GotFocus are not ported; Corruption, OG-481).
 - **Button 2 (0x102f): Menus::InfoAchievements.** Infos::GotFocus 0x2e88d5 (0x105e.. 0x100e, title 0x1037,
   "Show5"), InfoAchievements::GotFocus 0x2e89c1 / LostFocus 0x2e9335 / Notify 0x2ea925 and
   Widgets::Achievements (Show 0x2ece59, Disable 0x2ef01d, OnEvent 0x2eeda1, UpdateLocalization 0x2ee489,
@@ -325,19 +325,64 @@ bindPreferenceTarget) into the ResourceFileSystem save directory only (`Gangstar
 (btnMenu0, btnMenu2, btnMenu1 then btnMenu1 and btnMenu3) and comes back with btnBack, checks that the world
 stays frozen and that OptionGameSettings saved the preferences into the fresh save directory.
 
+Not covered (OG-481 below closes the rest of the OG-479 list):
+- ServiceWeaponShop / ServiceCarRental (below).
+
+## Pause and info submenus (OG-481)
+
+- **Mission start.** Widgets::Mission::OnEvent 0x2ed215's btnStartMission reaches the world:
+  `retailWorldMenuStartMissionScript` (world_host_script_flow.cpp) runs ScriptManager::startMissionScript's
+  PlayerTest::teleportTo 0x304895 (`retailScriptTeleportPlayer`), GSInGameMenu::skipFadeIn and
+  ScriptManager::missionSkipFadeOut over the session's K33 script host; ScriptManager::finishReviveAnims
+  0x33d0f1 goes to RetailWorldMissionManagerHost::finishReviveAnims. `--mission-start-smoke-test
+  --retail-session` writes a save through the port's save writer (an available mission script), presses
+  btnMenu0 and btnStartMission through Win32 touches and checks the world runs the started script.
+  The save is a spliced test state (the shipped save with its running scripts replaced by 18 and 19, which
+  play reaches only after scripts 17 and 31 end); it is written only into the smoke's fresh --save-dir.
+- **Menus::ServiceCorruption (Services button 3).** GotFocus 0x2e8dc9 (Services::GotFocus, SetActiveButton(3),
+  Widgets::Corruption::SetWantedLevel(WantedLevelManager +8)), LostFocus 0x2e9409 (widgets 1 / 5 unlistened),
+  Notify 0x2eb6a9: level > 0 and (PlayerTest::isRichAsCroesus or cash > 1499):
+  setWantedLevel(clamp(level - 1, 0, 5)), _processWantedLevel 0x342e05, PlayerTest::subCash(1500) 0x30189d,
+  SetWantedLevel(level - 1), UpdateLocalization. Widgets::Corruption (OnEvent 0x2ed139, UpdateLocalization
+  0x2ef0b1: the badges frame, 0x104c / "/" / 0x104e / 0x104f / formatAmount(1500), 0x104d at level 0,
+  btnCorrupt 0x1050) and Widgets::Money::UpdateLocalization 0x2edaf1 (0x105d, formatAmount(cash)).
+- **Menus::InfoStatistics (Infos button 1).** GotFocus 0x2e8991, OnFSCommand 0x2e79d5 ("UpdateStatistics")
+  and Widgets::Statistics (Show 0x2ee409: the AchievementManager stats with flags bit 0, at most 64;
+  Enable / Disable / Update 0x2ebfc5; OnEvent 0x2eec15: "btnScroll", 36 frames a row, count + 4 rows;
+  UpdateLocalization 0x2ee2c1: seven rows of title / value, formats 0 and 1 through formatAmount, format 3
+  `%02i:%02i:%02i`). The stats are AchievementManager::getStatFromID 0x344dc9 (the world's in a world, the
+  menu's catalogue otherwise).
+- **Menus::InfoHelp (Infos button 2).** GotFocus 0x2e8a55 (SetPageCount(11, 0, !+0x68), the help entries
+  at 0x41a654), LostFocus 0x2e9381, Notify 0x2eaa05 (title / text ids, the icon frame labels of 0x47b1b8,
+  "empty" without one) and Widgets::Help (SetTextId, SetIcon, UpdateLocalization 0x2ed541).
+- **Menus::InfoAbout (Infos button 3).** GotFocus 0x2e8a25, OnFSCommand 0x2e7a75 ("UpdateAbout") and
+  Widgets::About (Show 0x2ece95, Update 0x2ebf35, OnEvent 0x2ee811: "btnTexts", 20 frames a row, 280 rows;
+  UpdateLocalization 0x2ed459: twelve lines of StringManager 0xb000 + index, "%v" replaced by "3.5.0").
+- **FSCommand.** GameSWF's fscommand callback reaches RetailRenderFX::fsCommand 0x3ec399, the RenderFX
+  +0xc8 listener's OnFSCommand and MenuFX::OnFSCommand 0x3eca89, which calls the top state's vt+0x28
+  (MenuRuntime keeps one process-wide registration and matches the movie against each live runtime's root;
+  an unknown movie throws). The pause smoke waits for UpdateAchievements, UpdateStatistics and UpdateAbout.
+- **Cheat pages.** The OptionGameSettings cheat rows (PlayerTest +0x17e, WeaponManager::unlimitedAmmo /
+  unlockAllWeapons / lockAllWeapons, isRichAsCroesus, ScriptManager::reachRunningCommand /
+  rewindRunningScripts, resetGame) are bound to the world owners (vulkan.cpp ApplicationWorld).
+  No smoke reaches them (MenuManager +0x19b needs the cheat sequence); tests/menu_runtime_fx.cpp drives every
+  cheat page to its owner with +0x19b set directly. s_gameSettings has no id 5, so reachRunningCommand(3) has no page.
+- **Twitter.** launchTwitter 0x2d2715's nativeOpenBrowser 0x2d1869 opens the 0x413498 redirect through
+  ShellExecuteW on an explicit click only (MenuRuntime::bindBrowser); smokes and tests bind no browser, and
+  an unbound launch throws RetailMenuError.
+- **Application::Update.** vulkan.cpp's updateWorld draws the top state only when Update neither switched
+  nor pushed/popped the StateMachine (the original's draw after a state change is the new state's next frame).
+
+The pause smoke also opens ServiceCorruption (cash 5000, level 2: btnCorrupt leaves level 1, cash 3500, both
+restored), InfoStatistics, InfoHelp and InfoAbout through Win32 touches and comes back with btnBack.
+
 Not covered:
-- The mission start (Widgets::Mission::OnEvent's btnStartMission: PlayerTest::teleportTo 0x304895,
-  GSInGameMenu::skipFadeIn, ScriptManager::missionSkipFadeOut) and ScriptManager::finishReviveAnims have
-  no world owner: `RetailMenuInGameHost::startMissionScript` throws RetailMenuError. The smoke's Continue
-  lists no available mission script (Widgets::Arrows +0x14 = 0), so the button is not reached there.
-- The cheat pages' owners (PlayerTest +0x17e, WeaponManager, the running-script rewind, resetGame) throw
-  RetailMenuError in a world; they appear only with MenuManager +0x19b (the cheat sequence), which no
-  input path sets.
-- Infos button 4's Twitter launch (nativeLaunchTwitter) throws: Windows has no Twitter activity.
-- Menus::InfoAchievements::OnFSCommand 0x2e7a25 ("UpdateAchievements") is ported, but the GameSWF fork
-  routes no fscommand to MenuFX, so nothing calls it in production.
-- ServiceWeaponShop / CarRental / Corruption and InfoStatistics / InfoHelp / InfoAbout GotFocus are not
-  ported (their switch stops with RetailMenuError naming the override).
+- ServiceWeaponShop / ServiceCarRental (GotFocus / LostFocus / Update / Notify / Refresh), InGameWeaponShop /
+  InGameCarRental and Widgets::Shop (OnEvent 0x2ed17d, UpdateLocalization 0x2ed6bd) need the WeaponManager
+  and CarRental shop owners; their switch stops with RetailMenuError naming the override.
+- A listed stat of format 2 (sprintf "%i%" with an undefined trailing conversion) throws; the shipped
+  catalogue lists none.
+- The cheat pages appear only with MenuManager +0x19b (the cheat sequence); no smoke reaches them.
 
 ## Achievements across sessions (OG-479)
 

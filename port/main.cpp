@@ -126,6 +126,35 @@ void writeSessionContinueSave(ResourceFileSystem& assets, const std::filesystem:
               << " bytes) to the fresh save directory for the session Continue smoke test.\n" << std::flush;
 }
 
+// OG-481: --mission-start-smoke-test --retail-session continues from a save that lists available missions: the game
+// data's shipped Gangstar2.sav (read only) decoded with the port's save codec, its block 15 (the running root scripts,
+// SaveGame::SampleAndSave's (script ID, Script +0x38 context) pairs) replaced by scripts 18 and 19 in context 0, and
+// encoded again (encodeRetailSave) into the fresh, empty --save-dir. Scripts 18 / 19 start with WaitCheckpoint
+// (opcode 64, "CheckpointMission_LC" / "CheckpointMission_ET") and hold MissionStart 1 / 2 (allscripts.gmap), so
+// ScriptManager::getAvailableMissionScripts 0x33fc01 lists both once LoadAndApply's setState(2, context) runs them;
+// script 17 (mission 0, the shipped save's one) is left out, so no cutscene hides the HUD pause button.
+// OG-481 review: the result is a spliced test state, not one play reaches: script 18 becomes runnable only through
+// script 17's closing UnlockScript 18 (mission 0 done) and script 19 through script 31's closing UnlockScript 19, while
+// the save's other blocks (mission progress, stats) stay the shipped save's. It only feeds the original code paths
+// (LoadAndApply, getAvailableMissionScripts, Widgets::Mission::OnEvent, WaitCheckpoint, MissionStart) real scripts.
+void writeMissionStartSave(ResourceFileSystem& assets, const std::filesystem::path& saves)
+{
+    requireFreshSaveDirectory(saves, "--mission-start-smoke-test");
+    auto blocks = decodeRetailSave(readShippedRetailSave(assets));
+    const auto first = std::find_if(blocks.begin(), blocks.end(), [](const SaveBlock& block) { return block.id == 15; });
+    if (first == blocks.end()) throw std::runtime_error("The game data's Gangstar2.sav has no block 15 (running scripts).");
+    const auto at = first - blocks.begin();
+    blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [](const SaveBlock& block) { return block.id == 15; }),
+                 blocks.end());
+    blocks.insert(blocks.begin() + at, {SaveBlock{15, SavePair{19, 0}}});
+    blocks.insert(blocks.begin() + at, {SaveBlock{15, SavePair{18, 0}}});
+    const auto bytes = encodeRetailSave(blocks);
+    assets.replaceSaveFile(retailSaveFilename, bytes);
+    std::cout << "Wrote a Gangstar2.sav (" << bytes.size() << " bytes) running scripts 18 and 19 (the game data's save "
+              << "with its block 15 replaced) to the fresh save directory for the mission start smoke test.\n"
+              << std::flush;
+}
+
 // OG-476: --continue-fallback-smoke-test <empty|truncated> --retail-session writes a Gangstar2.sav SaveGame::
 // LoadAndApply 0x34425d refuses into the fresh, empty --save-dir: an empty file, or the game data's shipped save with
 // its last byte cut (Persistence::ReadBlock's short read in its last block). The session's Continue is then the New
@@ -281,6 +310,7 @@ int wmain(int argc, wchar_t** argv)
     std::optional<bool> continueFallbackEmpty; // OG-474: --continue-fallback-smoke-test <empty|truncated>
     bool quitToMenuTest = false;   // OG-476: --quit-to-menu-smoke-test (with --retail-session)
     bool pauseResumeTest = false;  // OG-478: --pause-resume-smoke-test (with --retail-session)
+    bool missionStartTest = false; // OG-481: --mission-start-smoke-test (with --retail-session)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -289,7 +319,8 @@ int wmain(int argc, wchar_t** argv)
         std::cerr << "Usage: gangstar-wch.exe <extracted game data folder> [--language <name>] [--save-dir <folder>] "
                      "[--texture <file>] [--smoke-test | --opening-smoke-test | --opening-retry-smoke-test | "
                      "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
-                     "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test] [--retail-session]\n";
+                     "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test] "
+                     "[--retail-session]\n";
         return 2;
     }
 
@@ -340,6 +371,13 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 pauseResumeTest = true;
+            } else if (std::wcscmp(argv[i], L"--mission-start-smoke-test") == 0) {
+                // OG-481: Continue on the retail session over a save running scripts 18 and 19 (writeMissionStartSave),
+                // the pause, ServiceMissions and its btnStartMission (Widgets::Mission::OnEvent 0x2ed215), then the
+                // resumed world's WaitCheckpoint and MissionStart, over a fresh --save-dir.
+                smokeTest = true;
+                openingSmokeTest = true;
+                missionStartTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -354,7 +392,8 @@ int wmain(int argc, wchar_t** argv)
                 throw std::runtime_error("Expected --language <name>, --save-dir <folder>, --smoke-test, "
                                          "--opening-smoke-test, --opening-retry-smoke-test, --lost-race-smoke-test, "
                                          "--continue-smoke-test, --continue-fallback-smoke-test <empty|truncated>, "
-                                         "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --retail-session, or "
+                                         "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --mission-start-smoke-test, "
+                                         "--retail-session, or "
                                          "--texture <file>.");
             }
         }
@@ -377,6 +416,10 @@ int wmain(int argc, wchar_t** argv)
                                 continueFallbackEmpty))
             throw std::runtime_error("--pause-resume-smoke-test runs the retail session's Continue, pause and resume "
                                      "alone (with --retail-session).");
+        if (missionStartTest && (!retailSession || quitToMenuTest || pauseResumeTest || openingRetryTest ||
+                                 lostRaceTest || continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--mission-start-smoke-test runs the retail session's Continue, pause and mission "
+                                     "start alone (with --retail-session).");
         // OG-474: --continue-smoke-test --retail-session: Continue on the session over a real Gangstar2.sav
         // (presentStartup's sessionContinueTest, writeSessionContinueSave). OG-476: with
         // --continue-fallback-smoke-test, over a Gangstar2.sav LoadAndApply refuses (writeSessionContinueFallbackSave).
@@ -384,7 +427,7 @@ int wmain(int argc, wchar_t** argv)
         // OG-476: the run whose save directory a later session smoke may continue leaves the smoke marker there.
         // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
-                                         !quitToMenuTest && !pauseResumeTest;
+                                         !quitToMenuTest && !pauseResumeTest && !missionStartTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -393,6 +436,7 @@ int wmain(int argc, wchar_t** argv)
         const bool markSaves = sessionNewGameSmoke && isFreshSaveDirectory(saves);
         if (quitToMenuTest) requireFreshSaveDirectory(saves, "--quit-to-menu-smoke-test");
         if (pauseResumeTest) requireFreshSaveDirectory(saves, "--pause-resume-smoke-test");
+        if (missionStartTest) requireFreshSaveDirectory(saves, "--mission-start-smoke-test");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         if (markSaves) markSmokeSaveDirectory(saves);
         ResourceFileSystem assets(argv[1], saves);
@@ -405,6 +449,7 @@ int wmain(int argc, wchar_t** argv)
             std::cout << "Copied the game data's Gangstar2.sav (" << bytes.size()
                       << " bytes) to the fresh save directory for the in-game menu smoke test.\n" << std::flush;
         }
+        if (missionStartTest) writeMissionStartSave(assets, saves);
         if (continueTest && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
         if (continueFallbackEmpty && retailSession)
             writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
@@ -442,7 +487,7 @@ int wmain(int argc, wchar_t** argv)
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
-                           pauseResumeTest);
+                           pauseResumeTest, missionStartTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

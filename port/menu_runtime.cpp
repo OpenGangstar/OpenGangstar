@@ -102,6 +102,52 @@ bitmap_info* load_opengangstar_bitmap(Uint16 id)
 }
 }
 
+// OG-481: GameSWF's fscommand callback. RenderFX::Initialize 0x3ec8f0 / 0x3ec900 registers fscommand_callback_handler
+// 0x3ed9a9 once for the process; the handler reads the movie's root (+0x74, a weak reference it drops when expired,
+// then reads through) and its +0x5c RenderFX, then calls RenderFX::FSCommand 0x3ec399. GameSWF passes its player's
+// root movie (gameswf_action.cpp's getURL "FSCommand:" branch). The port's one menu RenderFX registers while its
+// Runtime lives (FsCommandRegistration); a movie that is not its root throws, as the original reads through an
+// expired root.
+class FsCommandRegistration {
+  public:
+    // Every live menu root is listed: the original's handler finds the RenderFX through the movie's own root (character
+    // +0x74 -> +0x5c), so a second MenuRuntime (MenuRuntime replaced while the old one still lives) keeps its own.
+    FsCommandRegistration(const gameswf::gc_ptr<gameswf::root>& root, RetailRenderFX& renderFX)
+        : rootRef(&root), target(&renderFX)
+    {
+        if (live().empty()) gameswf::register_fscommand_callback(&FsCommandRegistration::handler);
+        live().push_back(this);
+    }
+    ~FsCommandRegistration()
+    {
+        auto& all = live();
+        all.erase(std::remove(all.begin(), all.end(), this), all.end());
+        if (all.empty()) gameswf::register_fscommand_callback(nullptr);
+    }
+    FsCommandRegistration(const FsCommandRegistration&) = delete;
+    FsCommandRegistration& operator=(const FsCommandRegistration&) = delete;
+
+  private:
+    static std::vector<FsCommandRegistration*>& live()
+    {
+        static std::vector<FsCommandRegistration*> registrations;
+        return registrations;
+    }
+    static void handler(gameswf::character* movie, const char* command, const char* arguments)
+    {
+        for (auto* self : live())
+            if (self->rootRef->get_ptr() && movie == (*self->rootRef)->get_root_movie()) {
+                self->target->fsCommand(command, arguments);
+                return;
+            }
+        throw std::logic_error(std::string("fscommand_callback_handler 0x3ed9a9: \"") + (command ? command : "") +
+                               "\" from a movie whose root has no RenderFX (the original reads through an expired "
+                               "root).");
+    }
+    const gameswf::gc_ptr<gameswf::root>* rootRef = nullptr;
+    RetailRenderFX* target = nullptr;
+};
+
 // RenderFX's listener (RenderFX +0xc8: MenuFX, on the main menu and in game), MenuManager's endpoints
 // (RetailMenuHost) and the MenuFX layer's GameSWF endpoints (RetailMenuFXHost, OG-285a). RenderFX's GameSWF
 // endpoints are the K43 RetailMenuRenderFXHost over this root.
@@ -112,6 +158,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     gameswf::gc_ptr<gameswf::root> root;
     RetailMenuRenderFXHost fxHost{[this] { return root.get_ptr(); }, *this};
     RetailRenderFX renderFX{fxHost};
+    FsCommandRegistration fsCommandRegistration{root, renderFX}; // OG-481: RenderFX::Initialize's fscommand callback
     RetailMenuManager menuManager{*static_cast<RetailMenuHost*>(this)};
     // MenuManager +0xbc MyMenuFX's state stack and MenuManager +0x1a4 widgets (MenuManager::setup
     // 0x2e574d, run by the constructor).
@@ -189,6 +236,8 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // event character, RetailMenuFX).
     void onEvent(RetailFxEvent& event) override { menuFX.onEvent(event); }
     bool canHandleEvent(RetailFxEvent& event) override { return menuFX.canHandleEvent(event); }
+    // OG-481: EventListener vt+0x4, MenuFX::OnFSCommand 0x3eca89 (through the +0xcc thunk 0x3eca75).
+    void onFSCommand(const char* command, const char* arguments) override { menuFX.onFSCommand(command, arguments); }
 
     // ---- RetailMenuHost (K42, OG-229): MenuManager's callees. The touch screen and the state
     // machine are the application's (bindManagerOwners); RenderFX, the Texts fields and the SoundManager
@@ -525,6 +574,23 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     void reachRunningCommand(int32_t c) override { inGameOwner("reachRunningCommand").reachRunningCommand(c); }
     void rewindRunningScripts() override { inGameOwner("rewindRunningScripts").rewindRunningScripts(); }
     void resetGame(bool keep, int32_t chapter) override { inGameOwner("resetGame").resetGame(keep, chapter); }
+    // OG-481: launchTwitter 0x2d2715: nativeOpenBrowser 0x2d1869 (JNI NewStringUTF of the URL 0x413498,
+    // CallStaticVoidMethod, DeleteLocalRef) through the bound browser owner (MenuRuntime::bindBrowser).
+    std::function<void(const char*)> browser;
+    void launchTwitter() override
+    {
+        if (!browser)
+            throw RetailMenuError("launchTwitter 0x2d2715: nativeOpenBrowser 0x2d1869 (the Android browser intent) has "
+                                  "no owner on this host: only the interactive application binds one "
+                                  "(MenuRuntime::bindBrowser); smokes and tests never open a browser.");
+        browser(MenuRuntime::twitterUrl);
+    }
+    // OG-481: Menus::ServiceCorruption's WantedLevelManager and PlayerTest cash: the bound world's.
+    int32_t wantedLevel() override { return inGameOwner("wantedLevel").wantedLevel(); }
+    void setWantedLevel(int32_t level) override { inGameOwner("setWantedLevel").setWantedLevel(level); }
+    void processWantedLevel() override { inGameOwner("processWantedLevel").processWantedLevel(); }
+    int32_t playerCash() override { return inGameOwner("playerCash").playerCash(); }
+    void subPlayerCash(int32_t amount) override { inGameOwner("subPlayerCash").subPlayerCash(amount); }
     RetailAchievementState& menuAchievements()
     {
         if (!achievements) {
@@ -544,6 +610,18 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     {
         if (inGameHost) return inGameHost->achievement(id);
         return retailMenuAchievement(menuAchievements(), id);
+    }
+    // OG-481: AchievementManager::s_statCount 0x4bb3e4 / getStatFromID 0x344dc9: the world's while one is bound, else
+    // the front end's AchievementManager.
+    int32_t statCount() override
+    {
+        if (inGameHost) return inGameHost->statCount();
+        return retailMenuStatCount(menuAchievements());
+    }
+    RetailMenuStat stat(int32_t id) override
+    {
+        if (inGameHost) return inGameHost->stat(id);
+        return retailMenuStat(menuAchievements(), id);
     }
     RetailPreferencesSource& preferenceSource(const char* read)
     {
@@ -921,6 +999,11 @@ void MenuRuntime::bindSoundManager(RetailAudio* soundManager)
 RetailAudio& MenuRuntime::soundManager()
 {
     return runtime->sound();
+}
+
+void MenuRuntime::bindBrowser(std::function<void(const char* url)> open)
+{
+    runtime->browser = std::move(open);
 }
 
 void MenuRuntime::bindPreferences(RetailPreferencesSource* preferences)

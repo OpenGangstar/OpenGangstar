@@ -94,6 +94,11 @@ void removeFirst(std::vector<int32_t>& list, int32_t value)
     }
 }
 
+// Menus::InfoHelp's six (title, first page, end page) entries at 0x41a654: the constructor 0x2e8031's page count and
+// Menus::InfoHelp::Notify 0x2eaa05's page walk (OG-481 review: one table for both).
+constexpr int32_t helpEntries[6][3] = {{0x1061, 0x1062, 0x1063}, {0x1064, 0x1065, 0x1068}, {0x1069, 0x106a, 0x106d},
+                                       {0x106e, 0x106f, 0x1070}, {0x1071, 0x1072, 0x1074}, {0x107b, 0x107c, 0x107d}};
+
 // Menus::OptionGameSettings::OptionGameSettings 0x2e80e5: ResStream("./ScriptChapterStartup.array"),
 // DataStream big-endian (endian 1), ReadInt count, then count ReadInt stored from +0x88.
 std::vector<int32_t> chapterStartups(RetailMenuFXHost& host)
@@ -141,9 +146,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
          {{0x14, "Widgets::Shop::OnEvent", 0x2ed17d}, {0x18, "Widgets::Shop::UpdateLocalization", 0x2ed6bd}}},
         // OG-478: Widgets::MapLegend::Show 0x2ecf0d, OnEvent 0x2ed299 and UpdateLocalization 0x2edb61 are ported.
         {"Widgets::MapLegend", "widgetMapLegend", 0x38, {}},
-        {"Widgets::Corruption", "widgetCorruption", 0x18,
-         {{0x14, "Widgets::Corruption::OnEvent", 0x2ed139},
-          {0x18, "Widgets::Corruption::UpdateLocalization", 0x2ef0b1}}},
+        // OG-481: Widgets::Corruption::OnEvent 0x2ed139 and UpdateLocalization 0x2ef0b1 are ported.
+        {"Widgets::Corruption", "widgetCorruption", 0x18, {}},
         // OG-479: Widgets::Mission::OnEvent 0x2ed215 and UpdateLocalization 0x2ed8ad are ported.
         {"Widgets::Mission", "widgetMission", 0x18, {}},
         // OG-395: Widgets::Volumes::Show 0x2f01c5, Hide 0x2ecd99 and UpdateLocalization 0x2ef415 are ported.
@@ -157,18 +161,16 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         // OG-479: Widgets::Achievements::Show 0x2ece59, Enable 0x2ed10d, Disable 0x2ef01d, OnEvent 0x2eeda1 and
         // UpdateLocalization 0x2ee489 are ported.
         {"Widgets::Achievements", "widgetAchievements", 0x90, {}},
-        {"Widgets::Statistics", "widgetStatistics", 0x164,
-         {{0x4, "Widgets::Statistics::Show", 0x2ee409}, {0xc, "Widgets::Statistics::Enable", 0x2ed0f1},
-          {0x10, "Widgets::Statistics::Disable", 0x2eeff9}, {0x14, "Widgets::Statistics::OnEvent", 0x2eec15},
-          {0x18, "Widgets::Statistics::UpdateLocalization", 0x2ee2c1}}},
-        {"Widgets::Help", "widgetHelp", 0x18, {{0x18, "Widgets::Help::UpdateLocalization", 0x2ed541}}},
-        {"Widgets::About", "widgetAbout", 0x58,
-         {{0x4, "Widgets::About::Show", 0x2ece95}, {0xc, "Widgets::About::Enable", 0x2ed11d},
-          {0x10, "Widgets::About::Disable", 0x2ef041}, {0x14, "Widgets::About::OnEvent", 0x2ee811},
-          {0x18, "Widgets::About::UpdateLocalization", 0x2ed459}}},
+        // OG-481: Widgets::Statistics::Show 0x2ee409, Enable 0x2ed0f1, Disable 0x2eeff9, OnEvent 0x2eec15 and
+        // UpdateLocalization 0x2ee2c1, Widgets::Help::UpdateLocalization 0x2ed541 and Widgets::About::Show 0x2ece95,
+        // Enable 0x2ed11d, Disable 0x2ef041, OnEvent 0x2ee811 and UpdateLocalization 0x2ed459 are ported.
+        {"Widgets::Statistics", "widgetStatistics", 0x164, {}},
+        {"Widgets::Help", "widgetHelp", 0x18, {}},
+        {"Widgets::About", "widgetAbout", 0x58, {}},
         // OG-479: Widgets::Title::UpdateLocalization 0x2ec0dd is ported.
         {"Widgets::Title", "widgetTitle", 0x18, {}},
-        {"Widgets::Money", "widgetMoney", 0x14, {{0x18, "Widgets::Money::UpdateLocalization", 0x2edaf1}}},
+        // OG-481: Widgets::Money::UpdateLocalization 0x2edaf1 is ported.
+        {"Widgets::Money", "widgetMoney", 0x14, {}},
         {"Widgets::ContentBox", "widgetContentBox", 0x14, {}},
         // OG-479: Widgets::Arrows::OnEvent 0x2f0249 and UpdateLocalization 0x2ecc15 are ported.
         {"Widgets::Arrows", "widgetArrows", 0x1c, {}},
@@ -230,24 +232,20 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         {"Menus::ServiceCarRental", "ServiceCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12},
          {{0x14, "Menus::ServiceCarRental::GotFocus", 0x2e8e31}, {0x18, "Menus::ServiceCarRental::LostFocus", 0x2e9435},
           {0x1c, "Menus::ServiceCarRental::Update", 0x2eb12d}, {0x34, "Menus::ServiceCarRental::Notify", 0x2eb761}}},
-        {"Menus::ServiceCorruption", "ServiceCorruption", 0x68, {0x1b, 1, 0x11, 0x13, 0x10, 5},
-         {{0x14, "Menus::ServiceCorruption::GotFocus", 0x2e8dc9},
-          {0x18, "Menus::ServiceCorruption::LostFocus", 0x2e9409},
-          {0x34, "Menus::ServiceCorruption::Notify", 0x2eb6a9}}},
+        // OG-481: Menus::ServiceCorruption::GotFocus 0x2e8dc9 / LostFocus 0x2e9409 / Notify 0x2eb6a9 are ported.
+        {"Menus::ServiceCorruption", "ServiceCorruption", 0x68, {0x1b, 1, 0x11, 0x13, 0x10, 5}, {}},
         {"Menus::OptionVolumes", "OptionVolumes", 0x6c, {0x1b, 1, 0x11, 0x13, 7}, {}},
         {"Menus::OptionControls", "OptionControls", 0x68, {0x1b, 1, 0x11, 0x13, 8}, {}},
         // OG-398: Menus::OptionLanguage::GotFocus 0x2e8c15 is ported in RetailMenuState.
         {"Menus::OptionLanguage", "OptionLanguage", 0x68, {0x1b, 1, 0x11, 0x13, 9}, {}},
         {"Menus::OptionGameSettings", "OptionGameSettings", 0xa0, {0x1b, 1, 0x11, 0x13, 0x12, 0x1a}, {}},
-        {"Menus::InfoHelp", "InfoHelp", 0x6c, {0x1b, 1, 0x11, 0x13, 0x12, 0xf, 0xd},
-         {{0x14, "Menus::InfoHelp::GotFocus", 0x2e8a55}, {0x18, "Menus::InfoHelp::LostFocus", 0x2e9381},
-          {0x34, "Menus::InfoHelp::Notify", 0x2eaa05}}},
-        {"Menus::InfoAbout", "InfoAbout", 0x6c, {0x1b, 1, 0x11, 0x13, 0xe},
-         {{0x14, "Menus::InfoAbout::GotFocus", 0x2e8a25}, {0x28, "Menus::InfoAbout::OnFSCommand", 0x2e7a75}}},
+        // OG-481: Menus::InfoHelp::GotFocus 0x2e8a55 / LostFocus 0x2e9381 / Notify 0x2eaa05, Menus::InfoAbout::GotFocus
+        // 0x2e8a25 / OnFSCommand 0x2e7a75 and Menus::InfoStatistics::GotFocus 0x2e8991 / OnFSCommand 0x2e79d5 are ported
+        // in RetailMenuState.
+        {"Menus::InfoHelp", "InfoHelp", 0x6c, {0x1b, 1, 0x11, 0x13, 0x12, 0xf, 0xd}, {}},
+        {"Menus::InfoAbout", "InfoAbout", 0x6c, {0x1b, 1, 0x11, 0x13, 0xe}, {}},
         {"Menus::InfoAchievements", "InfoAchievements", 0x6c, {0x1b, 1, 0x11, 0x13, 0xb, 0x12, 0xf}, {}},
-        {"Menus::InfoStatistics", "InfoStatistics", 0x6c, {0x1b, 1, 0x11, 0x13, 0xc},
-         {{0x14, "Menus::InfoStatistics::GotFocus", 0x2e8991},
-          {0x28, "Menus::InfoStatistics::OnFSCommand", 0x2e79d5}}},
+        {"Menus::InfoStatistics", "InfoStatistics", 0x6c, {0x1b, 1, 0x11, 0x13, 0xc}, {}},
         {"Menus::Confirm", "Confirm", 0x70, {0x15}, {}, true},
         {"Menus::Achievement", "Achievement", 0x6c, {0xa},
          {{0xc, "Menus::Achievement::Show", 0x2ea2e5}, {0x14, "Menus::Achievement::GotFocus", 0x2e91fd},
@@ -272,6 +270,37 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
     };
     return kinds;
 }
+
+namespace {
+// OG-481
+// A character pointer field of a widget (references), stored by its constructor or Show.
+RetailFxRef widgetReference(const RetailMenuWidget& widget, uint32_t offset)
+{
+    for (const auto& [at, ref] : widget.references)
+        if (at == offset) return ref;
+    return nullptr;
+}
+
+void setWidgetReference(RetailMenuWidget& widget, uint32_t offset, RetailFxRef ref)
+{
+    for (auto& [at, stored] : widget.references)
+        if (at == offset) {
+            stored = ref;
+            return;
+        }
+    widget.references.emplace_back(offset, ref);
+}
+
+// The +0x24 anim of Widgets::Statistics / Widgets::About, called through (vt+0x8c / vt+0x12c) without a NULL test.
+RetailFxRef requiredAnim(const RetailMenuWidget& widget, const char* site)
+{
+    const RetailFxRef anim = widgetReference(widget, 0x24);
+    if (!anim)
+        throw RetailMenuError(std::string(site) + ": +0x24 (the " + widget.kind.character + " anim) is NULL and the "
+                              "original calls its gameswf::character vtable.");
+    return anim;
+}
+} // namespace
 
 // ---------------------------------------------------------------- MenuWidget
 
@@ -452,6 +481,14 @@ void RetailMenuWidget::show()
         achievementsShow(); // OG-479: Widgets::Achievements::Show 0x2ece59
         return;
     }
+    if (cls == "Widgets::Statistics") {
+        statisticsShow(); // OG-481: Widgets::Statistics::Show 0x2ee409
+        return;
+    }
+    if (cls == "Widgets::About") {
+        aboutShow(); // OG-481: Widgets::About::Show 0x2ece95
+        return;
+    }
     baseShow();
     if (cls == "Widgets::IGMenu") {
         igMenuShowButtons(); // OG-395: Widgets::IGMenu::Show 0x2ed005: MenuWidget::Show, then ShowButtons 0x2ec33d
@@ -507,6 +544,15 @@ void RetailMenuWidget::enable()
     enabled = true;
     // OG-479: Widgets::Achievements::Enable 0x2ed10d: MenuWidget::Enable, then Reset 0x2ec3b5.
     if (std::strcmp(kind.className, "Widgets::Achievements") == 0) achievementsReset();
+    // OG-481: Widgets::Statistics::Enable 0x2ed0f1: MenuWidget::Enable, +0x14 = +0x60, GotoFrame(+0x24, 0, true).
+    // Widgets::About::Enable 0x2ed11d: MenuWidget::Enable, +0x14 = 0, GotoFrame(+0x24, 0, true).
+    if (std::strcmp(kind.className, "Widgets::Statistics") == 0) {
+        setWord(0x14, word(0x60));
+        menu.gotoFrame(widgetReference(*this, 0x24), 0, true);
+    } else if (std::strcmp(kind.className, "Widgets::About") == 0) {
+        setWord(0x14, 0);
+        menu.gotoFrame(widgetReference(*this, 0x24), 0, true);
+    }
 }
 
 // MenuWidget::Disable 0x2eef95: SetEnabled(false) on each visible FindCharacters(character, "btn", 2); +0x11 = 0.
@@ -521,6 +567,15 @@ void RetailMenuWidget::disable()
     if (std::strcmp(kind.className, "Widgets::IGMenu") == 0) igMenuBackText("Widgets::IGMenu::Disable 0x2ef065");
     // OG-479: Widgets::Achievements::Disable 0x2ef01d: MenuWidget::Disable, then the anim's frame is kept.
     if (std::strcmp(kind.className, "Widgets::Achievements") == 0) achievementsDisable();
+    // OG-481: Widgets::Statistics::Disable 0x2eeff9 and Widgets::About::Disable 0x2ef041: MenuWidget::Disable, +0x20 =
+    // +0x24 vt+0x12c get_current_frame, GotoFrame(+0x24, +0x20, false).
+    if (std::strcmp(kind.className, "Widgets::Statistics") == 0 || std::strcmp(kind.className, "Widgets::About") == 0) {
+        const RetailFxRef anim = requiredAnim(*this, std::strcmp(kind.className, "Widgets::About") == 0
+                                                         ? "Widgets::About::Disable 0x2ef041"
+                                                         : "Widgets::Statistics::Disable 0x2eeff9");
+        setWord(0x20, menu.fx.currentFrame(anim));
+        menu.gotoFrame(anim, word(0x20), false);
+    }
 }
 
 // MenuWidget::OnEvent 0x2ebe41 and UpdateLocalization 0x2ebe45 do nothing.
@@ -556,6 +611,20 @@ void RetailMenuWidget::onEvent(RetailFxEvent& event)
         gameSettingOnEvent(event);
     } else if (cls == "Widgets::Achievements") {
         achievementsOnEvent(event);
+    } else if (cls == "Widgets::Corruption") {
+        corruptionOnEvent(event); // OG-481
+    } else if (cls == "Widgets::Statistics") {
+        // OG-481: Widgets::Statistics::OnEvent 0x2eec15 ("btnScroll" 0x41b2d0, 36 frames a row, count + 4 rows).
+        if (event.name == "btnScroll") {
+            const int32_t count = word(0x60);
+            scrollOnEvent(event, "btnScroll", requiredAnim(*this, "Widgets::Statistics::OnEvent 0x2eec15"), 36,
+                          count + 4, count == 0, true);
+        }
+    } else if (cls == "Widgets::About") {
+        // OG-481: Widgets::About::OnEvent 0x2ee811 ("btnTexts" 0x41b2c4, 20 frames a row, 280 rows).
+        if (event.name == "btnTexts")
+            scrollOnEvent(event, "btnTexts", requiredAnim(*this, "Widgets::About::OnEvent 0x2ee811"), 20, 280, false,
+                          false);
     }
 }
 
@@ -695,6 +764,24 @@ void RetailMenuWidget::updateLocalization()
         gameSettingUpdateLocalization();
     } else if (cls == "Widgets::Achievements") {
         achievementsUpdateLocalization();
+    } else if (cls == "Widgets::Statistics") {
+        statisticsUpdateLocalization(); // OG-481
+    } else if (cls == "Widgets::About") {
+        aboutUpdateLocalization(); // OG-481
+    } else if (cls == "Widgets::Help") {
+        helpUpdateLocalization(); // OG-481
+    } else if (cls == "Widgets::Corruption") {
+        corruptionUpdateLocalization(); // OG-481
+    } else if (cls == "Widgets::Money") {
+        // OG-481: Widgets::Money::UpdateLocalization 0x2edaf1: MenuWidget::UpdateLocalization (nothing);
+        // RenderFX::SetText("widgetMoney.group.txtMoney" 0x41ae58, getString(0x105d), true) 0x3eec4d and
+        // ("widgetMoney.group.txtAmount" 0x41ae74, StringManager::formatAmount(PlayerTest::GetPlayer +0x1a4, true, true)
+        // 0x34b3c5, true).
+        const char* site = "Widgets::Money::UpdateLocalization 0x2edaf1";
+        setPathText("widgetMoney.group.txtMoney", localizedString(0x105d, site), true, 0x105d, site);
+        auto& host = menu.manager.renderFx();
+        const std::string amount = host.formatAmount(host.playerCash(), true, true);
+        setPathText("widgetMoney.group.txtAmount", amount.c_str(), true, -1, site);
     }
 }
 
@@ -1743,9 +1830,33 @@ void RetailMenuWidget::achievementsSetCategory(int32_t category)
 // The event is handled (+0x24 = 1) for every type.
 void RetailMenuWidget::achievementsOnEvent(RetailFxEvent& event)
 {
-    if (event.name != "btnScroll") return;
-    const RetailFxRef anim = achievementsAnim(*this);
     const int32_t count = word(0x8c);
+    scrollOnEvent(event, "btnScroll", achievementsAnim(*this), 70, count + 2, count == 0, true);
+}
+
+// OG-481: the drag list body Widgets::Achievements::OnEvent 0x2eeda1, Widgets::Statistics::OnEvent 0x2eec15 and
+// Widgets::About::OnEvent 0x2ee811 share (+0x14 the first row, +0x18 the drag origin frame, +0x1c the origin row, +0x20
+// the anim frame), only for an event named `button`. `frames` is the anim's frames per row (70 / 36 / 20), `modulus` the
+// row count (count + 2 / count + 4 / 280); `empty` makes every row step 0 (`count ? ... : 0`), and `wrapNegative`
+// stores a negative dragged row plus `modulus` (Achievements / Statistics; About stores it as is).
+//   type 5 (drag): the event character's world matrix (character::get_world_matrix 0x3a9cdc) transforms the event point
+//     (+0xc, +0x10) (gameswf::matrix::transform 0x3debc8); with +0x18 == -1: +0x18 = f2iz(y / 20.0f + i2f(anim vt+0x12c
+//     get_current_frame)) and +0x1c = +0x14 - 1; offset = f2iz(i2f(+0x18) + y / -20.0f); rows = offset / frames (minus
+//     one for a negative offset); row = empty ? 0 : (+0x1c + rows) % modulus; a row other than +0x14 is stored and this
+//     vt+0x18 runs; +0x20 = offset % frames, or frames - 1 - |offset % frames| for a negative offset; GotoFrame(anim,
+//     +0x20, false).
+//   type 6 (release): MenuManager::clearFocus 0x2e44ed, then as type 1.
+//   type 1 (focus out): a playing (anim vt+0x8c != 0) anim is GotoFrame(anim, +0x20, true); +0x18 = -1; +0x14 =
+//     empty ? 0 : (+0x14 + (type != 6)) % modulus.
+// The event is handled (+0x24 = 1) for every type.
+void RetailMenuWidget::scrollOnEvent(RetailFxEvent& event, const char* button, RetailFxRef anim, int32_t frames,
+                                     int32_t modulus, bool empty, bool wrapNegative)
+{
+    if (event.name != button) return;
+    const auto step = [&](int32_t row, int32_t delta) {
+        if (empty) return 0;
+        return static_cast<int32_t>(static_cast<uint32_t>(row) + static_cast<uint32_t>(delta)) % modulus;
+    };
     if (event.type == 5) {
         const RetailFxMatrix matrix = menu.fx.worldMatrix(event.character);
         const float y = retailFxTransform(matrix, event.x, event.y)[1];
@@ -1756,27 +1867,25 @@ void RetailMenuWidget::achievementsOnEvent(RetailFxEvent& event)
         }
         const int32_t old = word(0x14);
         const int32_t offset = retailF2iz(static_cast<float>(word(0x18)) + y / -20.0f);
-        int32_t pages = offset / 70;
-        if (offset < 0) --pages;
-        const int32_t page = count ? static_cast<int32_t>(static_cast<uint32_t>(word(0x1c)) + static_cast<uint32_t>(pages)) %
-                                         (count + 2)
-                                   : 0;
-        if (page != old) {
-            setWord(0x14, page < 0 ? count + 2 + page : page);
+        int32_t rows = offset / frames;
+        if (offset < 0) --rows;
+        const int32_t row = step(word(0x1c), rows);
+        if (row != old) {
+            setWord(0x14, wrapNegative && row < 0 ? modulus + row : row);
             updateLocalization();
         }
         if (offset < 0) {
-            const int32_t remainder = offset % 70;
-            setWord(0x20, 69 - (remainder < 0 ? -remainder : remainder));
+            const int32_t remainder = offset % frames;
+            setWord(0x20, frames - 1 - (remainder < 0 ? -remainder : remainder));
         } else {
-            setWord(0x20, offset % 70);
+            setWord(0x20, offset % frames);
         }
         menu.gotoFrame(anim, word(0x20), false);
     } else if (event.type == 6 || event.type == 1) {
         if (event.type == 6) retailMenuClearFocus(menu);
         if (menu.fx.playState(anim) != 0) menu.gotoFrame(anim, word(0x20), true);
         setWord(0x18, -1);
-        setWord(0x14, achievementsStep(word(0x14), event.type != 6 ? 1 : 0, count));
+        setWord(0x14, step(word(0x14), event.type != 6 ? 1 : 0));
     }
     event.handled = true;
 }
@@ -1834,6 +1943,241 @@ void RetailMenuWidget::achievementsUpdateLocalization()
     }
 }
 
+// OG-481: Widgets::Corruption::OnEvent 0x2ed139 (no MenuWidget::OnEvent call): only a release (type 6) named "btnCorrupt"
+// (0x41ab24): a non-NULL +0xc listener gets vt+0x34 Notify(this, 1); the event is handled (+0x24 = 1).
+void RetailMenuWidget::corruptionOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6 || event.name != "btnCorrupt") return;
+    if (listener) listener->notify(this, 1);
+    event.handled = true;
+}
+
+// OG-481: Widgets::Corruption::UpdateLocalization 0x2ef0b1 (+0x14 the wanted level; no MenuWidget::UpdateLocalization
+// call): RenderFX::GotoFrame("widgetCorruption.badges", +0x14, false) 0x3ee1a1; SetVisible(".txtTitle", ".txtSlash",
+// ".txtPrice", ".txtValue", ".txtPerBadge", +0x14 != 0) and SetEnabled(".btnCorrupt", +0x14 != 0); SetText(
+// ".btnCorrupt.text", getString(0x1050), true); SetVisible(".badges.txtWantedLevel0", +0x14 == 0). Level 0:
+// SetText(".badges.txtWantedLevel0", getString(0x104d), true). Else affordable = PlayerTest::isRichAsCroesus ||
+// PlayerTest +0x1a4 > 1499: SetText(".txtTitle", getString(0x104c)), (".txtSlash", "/" 0x4361d0), SetEnabled(
+// ".btnCorrupt", affordable), (".txtPrice", getString(0x104e)), (".txtPerBadge", getString(0x104f)), (".txtValue",
+// StringManager::formatAmount(1500, true, true) 0x34b3c5), each html.
+void RetailMenuWidget::corruptionUpdateLocalization()
+{
+    const char* site = "Widgets::Corruption::UpdateLocalization 0x2ef0b1";
+    auto& host = menu.manager.renderFx();
+    const int32_t level = word(0x14);
+    const bool shown = level != 0;
+    menu.gotoFrame("widgetCorruption.badges", level, false);
+    menu.setVisible("widgetCorruption.txtTitle", shown);
+    menu.setVisible("widgetCorruption.txtSlash", shown);
+    menu.setVisible("widgetCorruption.txtPrice", shown);
+    menu.setVisible("widgetCorruption.txtValue", shown);
+    menu.setVisible("widgetCorruption.txtPerBadge", shown);
+    menu.setEnabled("widgetCorruption.btnCorrupt", shown);
+    const auto text = [&](const char* path, int32_t id) {
+        setPathText(path, localizedString(id, site), true, id, site);
+    };
+    text("widgetCorruption.btnCorrupt.text", 0x1050);
+    menu.setVisible("widgetCorruption.badges.txtWantedLevel0", !shown);
+    if (!shown) {
+        text("widgetCorruption.badges.txtWantedLevel0", 0x104d);
+        return;
+    }
+    const bool affordable = host.richAsCroesus() || host.playerCash() > 0x5db;
+    text("widgetCorruption.txtTitle", 0x104c);
+    setPathText("widgetCorruption.txtSlash", "/", true, -1, site);
+    menu.setEnabled("widgetCorruption.btnCorrupt", affordable);
+    text("widgetCorruption.txtPrice", 0x104e);
+    text("widgetCorruption.txtPerBadge", 0x104f);
+    const std::string price = host.formatAmount(0x5dc, true, true);
+    setPathText("widgetCorruption.txtValue", price.c_str(), true, -1, site);
+}
+
+// ---------------------------------------------------------------- OG-481: the Infos submenu widgets
+
+namespace {
+// The row step of Widgets::Statistics (Show, Enable, Update, OnEvent): count ? (row + step) % (count + 4) : 0.
+int32_t statisticsStep(int32_t row, int32_t step, int32_t count)
+{
+    if (!count) return 0;
+    return static_cast<int32_t>(static_cast<uint32_t>(row) + static_cast<uint32_t>(step)) % (count + 4);
+}
+
+// The row step of Widgets::About (Update, OnEvent): (row + step) % 280 (0x118, the about text count).
+int32_t aboutStep(int32_t row, int32_t step)
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(row) + static_cast<uint32_t>(step)) % 280;
+}
+
+// AchievementManager::Stat::formatString(char*) 0x345605 into the caller's 0x20-byte buffer (Widgets::Statistics::
+// UpdateLocalization 0x2ee2c1, sp+0x9c):
+//   format 0 / 1: strcpy of StringManager::formatAmount(getValue(), true, format == 1) 0x34b3c5 (Application +0x44);
+//   format 2: sprintf("%i%" 0x434298, getValue() <= 0): the trailing lone '%' is an undefined conversion, so it stops;
+//   format 3: sprintf("%02i:%02i:%02i" 0x43429c, value / 60 / 60, value / 60 % 60, value % 60);
+//   any other format leaves the uninitialised buffer, which the caller sets as the text: it stops too.
+std::string formatStat(RetailMenuHost& host, const RetailMenuStat& stat, int32_t id, const char* site)
+{
+    std::string text;
+    if (stat.format == 0 || stat.format == 1) {
+        text = host.formatAmount(stat.value, true, stat.format == 1);
+    } else if (stat.format == 3) {
+        char buffer[0x40];
+        std::snprintf(buffer, sizeof buffer, "%02i:%02i:%02i", stat.value / 60 / 60, stat.value / 60 % 60,
+                      stat.value % 60);
+        text = buffer;
+    } else {
+        throw RetailMenuError(std::string(site) + ": AchievementManager::Stat::formatString 0x345605 of stat " +
+                              std::to_string(id) + " has format " + std::to_string(stat.format) +
+                              (stat.format == 2 ? " (sprintf \"%i%\" with an undefined trailing conversion)."
+                                                : " (no case: the caller's stack buffer stays uninitialised)."));
+    }
+    if (text.size() >= 0x20)
+        throw RetailMenuError(std::string(site) + ": the " + std::to_string(text.size()) + "-byte value of stat " +
+                              std::to_string(id) + " overruns the 0x20-byte buffer AchievementManager::Stat::formatString "
+                              "0x345605 writes.");
+    return text;
+}
+} // namespace
+
+// Widgets::Statistics::Show 0x2ee409 (+0x14 the first row, +0x60 the listed count, +0x64 the stat ids, +0x24 the anim):
+// MenuWidget::Show; +0x14 = +0x60 = 0; for each id below AchievementManager::s_statCount (read once) whose
+// getStatFromID(id) +0 bit 0 is set: +0x64[+0x60] = id, +0x60 += 1 (no bound: the 64 ids of +0x64..+0x160 end at the
+// 0x164-byte object); +0x14 = +0x60; this vt+0x18; +0x14 = step(+0x14, 1); GotoFrame(+0x24, 0, true).
+void RetailMenuWidget::statisticsShow()
+{
+    const char* site = "Widgets::Statistics::Show 0x2ee409";
+    baseShow();
+    auto& host = menu.manager.renderFx();
+    setWord(0x14, 0);
+    setWord(0x60, 0);
+    const int32_t count = host.statCount();
+    for (int32_t id = 0; id < count; ++id) {
+        if (!(host.stat(id).flags & 1)) continue;
+        const int32_t at = word(0x60);
+        if (at >= 64)
+            throw RetailMenuError(std::string(site) + ": a 65th listed stat (id " + std::to_string(id) +
+                                  ") is written past the 0x164-byte Widgets::Statistics.");
+        setWord(0x64 + 4 * static_cast<uint32_t>(at), id);
+        setWord(0x60, at + 1);
+    }
+    setWord(0x14, word(0x60));
+    updateLocalization();
+    setWord(0x14, statisticsStep(word(0x14), 1, word(0x60)));
+    menu.gotoFrame(widgetReference(*this, 0x24), 0, true);
+}
+
+// Widgets::Statistics::Update(advanceFirst) 0x2ebfc5 (Menus::InfoStatistics::OnFSCommand's "UpdateStatistics"): nothing
+// while +0x24 vt+0x8c get_play_state is not 0 (PLAY); else (advanceFirst) +0x14 = step(+0x14, 1), this vt+0x18,
+// +0x14 = step(+0x14, 1).
+void RetailMenuWidget::statisticsUpdate(bool advanceFirst)
+{
+    if (menu.fx.playState(requiredAnim(*this, "Widgets::Statistics::Update 0x2ebfc5")) != 0) return;
+    if (advanceFirst) setWord(0x14, statisticsStep(word(0x14), 1, word(0x60)));
+    updateLocalization();
+    setWord(0x14, statisticsStep(word(0x14), 1, word(0x60)));
+}
+
+// Widgets::Statistics::UpdateLocalization 0x2ee2c1 (no MenuWidget::UpdateLocalization call): for row 0..6, index =
+// (+0x14 + row) % (+0x60 + 4) (+0x60 + 4 added below 0); with index < +0x60 the stat getStatFromID(+0x64[index]):
+// MenuManager::setMenuFXText("widgetStatistics.anim.btnScroll.entry<2 row>" 0x41b0e0, getString(+8), true, false) and
+// ".entry<2 row + 1>" = formatString (true, false); else both entries "" (0x44d91c; html false).
+void RetailMenuWidget::statisticsUpdateLocalization()
+{
+    const char* site = "Widgets::Statistics::UpdateLocalization 0x2ee2c1";
+    auto& host = menu.manager.renderFx();
+    const auto entry = [](int32_t n) { return "widgetStatistics.anim.btnScroll.entry" + std::to_string(n); };
+    const auto fxText = [&](const std::string& path, const char* text, bool html, int32_t id) {
+        const RetailFxRef field = menu.host.find(path.c_str());
+        if (!field || !menu.host.isEditText(field)) return;
+        if (!text)
+            throw RetailMenuError(std::string(site) + ": StringManager::getString 0x34bb5d(" +
+                                  hex(static_cast<uint32_t>(id)) + ") is NULL and MenuManager::setMenuFXText 0x2e462c "
+                                  "sets it on the edit text \"" + path + "\".");
+        menu.manager.setMenuFXText(field, text, html, false);
+    };
+    for (int32_t row = 0; row < 7; ++row) {
+        const int32_t count = word(0x60);
+        int32_t index = static_cast<int32_t>(static_cast<uint32_t>(word(0x14)) + static_cast<uint32_t>(row)) % (count + 4);
+        if (index < 0) index += count + 4;
+        if (index < count) {
+            const int32_t id = word(0x64 + 4 * static_cast<uint32_t>(index));
+            const RetailMenuStat stat = host.stat(id);
+            fxText(entry(2 * row), localizedString(stat.title, site), true, stat.title);
+            const std::string value = formatStat(host, stat, id, site);
+            fxText(entry(2 * row + 1), value.c_str(), true, -1);
+        } else {
+            fxText(entry(2 * row), "", false, -1);
+            fxText(entry(2 * row + 1), "", false, -1);
+        }
+    }
+}
+
+// Widgets::About::Show 0x2ece95: MenuWidget::Show; +0x14 = 0; a NULL +0x24 is RenderFX::Find("widgetAbout.anim"
+// 0x41aa84) first; GotoFrame(+0x24, 0, true).
+void RetailMenuWidget::aboutShow()
+{
+    baseShow();
+    setWord(0x14, 0);
+    if (!widgetReference(*this, 0x24)) setWidgetReference(*this, 0x24, menu.host.find("widgetAbout.anim"));
+    menu.gotoFrame(widgetReference(*this, 0x24), 0, true);
+}
+
+// Widgets::About::Update(advanceFirst) 0x2ebf35 (Menus::InfoAbout::OnFSCommand's "UpdateAbout"): nothing while +0x24
+// vt+0x8c get_play_state is not 0; else (advanceFirst) +0x14 = (+0x14 + 1) % 280, this vt+0x18, +0x14 = (+0x14 + 1) % 280.
+void RetailMenuWidget::aboutUpdate(bool advanceFirst)
+{
+    if (menu.fx.playState(requiredAnim(*this, "Widgets::About::Update 0x2ebf35")) != 0) return;
+    if (advanceFirst) setWord(0x14, aboutStep(word(0x14), 1));
+    updateLocalization();
+    setWord(0x14, aboutStep(word(0x14), 1));
+}
+
+// Widgets::About::UpdateLocalization 0x2ed459 (no MenuWidget::UpdateLocalization call): for line 0..11, index =
+// (+0x14 + line) % 280 (280 added below 0); strcpy(buffer[0x200], getString(0xb000 + index)); a "%v" (0x41abcc) in it
+// is cut there and sprintf("%i.%i.%i" 0x41abd0, 3, 5, 0) is strcat'ed (the version); MenuManager::setMenuFXText(+0x28
+// [line] (txtAbout<line>), buffer, true, false) 0x2e45c5.
+void RetailMenuWidget::aboutUpdateLocalization()
+{
+    const char* site = "Widgets::About::UpdateLocalization 0x2ed459";
+    for (int32_t line = 0; line < 12; ++line) {
+        int32_t index = static_cast<int32_t>(static_cast<uint32_t>(word(0x14)) + static_cast<uint32_t>(line)) % 280;
+        if (index < 0) index += 280;
+        const int32_t id = 0xb000 + index;
+        const char* source = localizedString(id, site);
+        if (!source)
+            throw RetailMenuError(std::string(site) + ": StringManager::getString 0x34bb5d(" +
+                                  hex(static_cast<uint32_t>(id)) + ") is NULL and the original strcpy()s it.");
+        std::string text = source;
+        if (text.size() >= 0x200)
+            throw RetailMenuError(std::string(site) + ": the " + std::to_string(text.size()) + "-byte string " +
+                                  hex(static_cast<uint32_t>(id)) + " overruns the original's 0x200-byte strcpy buffer.");
+        if (const auto at = text.find("%v"); at != std::string::npos) {
+            text.resize(at);
+            text += "3.5.0";
+            if (text.size() >= 0x200)
+                throw RetailMenuError(std::string(site) + ": the version strcat of string " +
+                                      hex(static_cast<uint32_t>(id)) + " overruns the 0x200-byte buffer.");
+        }
+        const RetailFxRef field = widgetReference(*this, 0x28 + 4 * static_cast<uint32_t>(line));
+        if (!field || !menu.host.isEditText(field)) continue;
+        menu.manager.setMenuFXText(field, text.c_str(), true, false);
+    }
+}
+
+// Widgets::Help::SetIcon 0x2ecb01: RenderFX::GotoFrame("widgetHelp.icon" 0x41a9ac, icon, false).
+void RetailMenuWidget::helpSetIcon(const char* icon)
+{
+    menu.gotoFrame("widgetHelp.icon", icon, false);
+}
+
+// Widgets::Help::UpdateLocalization 0x2ed541 (no MenuWidget::UpdateLocalization call): unless +0x14 is -1,
+// RenderFX::SetText("widgetHelp.text" 0x41abdc, getString(+0x14), true) 0x3eec4d.
+void RetailMenuWidget::helpUpdateLocalization()
+{
+    const char* site = "Widgets::Help::UpdateLocalization 0x2ed541";
+    if (word(0x14) == -1) return;
+    setPathText("widgetHelp.text", localizedString(word(0x14), site), true, word(0x14), site);
+}
+
 // ---------------------------------------------------------------- MenuState
 
 RetailMenuState::RetailMenuState(RetailMenuFX& menu, const Kind& kind)
@@ -1864,12 +2208,9 @@ RetailMenuState::RetailMenuState(RetailMenuFX& menu, const Kind& kind)
     } else if (cls == "Menus::InfoHelp") { // 0x2e8031
         setByte(0x68, 0);
         if (infoHelpPages == 0) {
-            // The six (first, page, last) help entries at 0x41a654: sum of last - page.
-            const int32_t entries[6][3] = {{0x1061, 0x1062, 0x1063}, {0x1064, 0x1065, 0x1068},
-                                           {0x1069, 0x106a, 0x106d}, {0x106e, 0x106f, 0x1070},
-                                           {0x1071, 0x1072, 0x1074}, {0x107b, 0x107c, 0x107d}};
+            // The six (first, page, last) help entries at 0x41a654 (helpEntries): sum of last - page.
             int32_t pages = 0;
-            for (const auto& entry : entries) pages += entry[2] - entry[1];
+            for (const auto& entry : helpEntries) pages += entry[2] - entry[1];
             infoHelpPages = pages;
         }
     } else if (cls == "Menus::OptionGameSettings") { // 0x2e80e5
@@ -2105,6 +2446,20 @@ void RetailMenuState::gotFocus()
         infoAchievementsGotFocus();
         return;
     }
+    // OG-481: Menus::InfoStatistics::GotFocus 0x2e8991 / InfoAbout::GotFocus 0x2e8a25: Menus::Infos::GotFocus, then
+    // Widgets::IGMenu::SetActiveButton(widget 1, 1 / 3, true) 0x2ecc4d. Menus::InfoHelp::GotFocus 0x2e8a55.
+    if (cls == "Menus::InfoStatistics" || cls == "Menus::InfoAbout") {
+        infoPageGotFocus(cls == "Menus::InfoAbout");
+        return;
+    }
+    if (cls == "Menus::InfoHelp") {
+        infoHelpGotFocus();
+        return;
+    }
+    if (cls == "Menus::ServiceCorruption") {
+        serviceCorruptionGotFocus();
+        return;
+    }
     if (cls == "Menus::OptionControls") {
         optionControlsGotFocus();
         return;
@@ -2163,6 +2518,16 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
         // OG-479: Menus::ServiceMissions::LostFocus 0x2e92c9: MenuState::LostFocus, then widget 0x12 SetListener(NULL)
         // (widget 1 keeps its listener).
         setWidgetListener(menu, 0x12, nullptr, "Menus::ServiceMissions::LostFocus 0x2e92c9");
+    } else if (cls == "Menus::ServiceCorruption") {
+        // OG-481: Menus::ServiceCorruption::LostFocus 0x2e9409: Menus::InGameMenu::LostFocus 0x2e9309, then widget 5
+        // (NULL while +0x1a8 <= 5) SetListener(NULL).
+        setWidgetListener(menu, 1, nullptr, "Menus::InGameMenu::LostFocus 0x2e9309");
+        setWidgetListener(menu, 5, nullptr, "Menus::ServiceCorruption::LostFocus 0x2e9409");
+    } else if (cls == "Menus::InfoHelp") {
+        // OG-481: Menus::InfoHelp::LostFocus 0x2e9381: Menus::InGameMenu::LostFocus 0x2e9309 (widget 1 SetListener(NULL)),
+        // then widget 0x12 (NULL while +0x1a8 <= 0x12) SetListener(NULL).
+        setWidgetListener(menu, 1, nullptr, "Menus::InGameMenu::LostFocus 0x2e9309");
+        setWidgetListener(menu, 0x12, nullptr, "Menus::InfoHelp::LostFocus 0x2e9381");
     } else if (cls == "Menus::InfoAchievements") {
         infoAchievementsLostFocus(); // OG-479
     } else if (cls == "Menus::OptionGameSettings") {
@@ -2233,6 +2598,25 @@ void RetailMenuState::onFSCommand(const char* command, const char*) // MenuFX::S
         achievements->achievementsUpdate(byte(0x69) != 0);
         setByte(0x69, 0);
     }
+    // OG-481: Menus::InfoStatistics::OnFSCommand 0x2e79d5 ("UpdateStatistics" 0x419e34: widget 0xc Widgets::Statistics
+    // Update(+0x69) 0x2ebfc5) and Menus::InfoAbout::OnFSCommand 0x2e7a75 ("UpdateAbout" 0x419e5c: widget 0xe
+    // Widgets::About Update(+0x69) 0x2ebf35); then +0x69 = 0. The widget is NULL while MenuManager +0x1a8 is not above
+    // its index, and Update reads +0x24 of it.
+    if (std::strcmp(kind.className, "Menus::InfoStatistics") == 0 && std::strcmp(command, "UpdateStatistics") == 0) {
+        auto* statistics = menuWidgetAt(menu, 0xc);
+        if (!statistics)
+            throw RetailMenuError("Menus::InfoStatistics::OnFSCommand 0x2e79d5: MenuManager +0x1a8 has no widget 0xc "
+                                  "and Widgets::Statistics::Update 0x2ebfc5 runs on NULL.");
+        statistics->statisticsUpdate(byte(0x69) != 0);
+        setByte(0x69, 0);
+    } else if (std::strcmp(kind.className, "Menus::InfoAbout") == 0 && std::strcmp(command, "UpdateAbout") == 0) {
+        auto* about = menuWidgetAt(menu, 0xe);
+        if (!about)
+            throw RetailMenuError("Menus::InfoAbout::OnFSCommand 0x2e7a75: MenuManager +0x1a8 has no widget 0xe and "
+                                  "Widgets::About::Update 0x2ebf35 runs on NULL.");
+        about->aboutUpdate(byte(0x69) != 0);
+        setByte(0x69, 0);
+    }
 }
 
 bool RetailMenuState::canHandleEvent(RetailFxEvent&) // MenuFX::State::CanHandleEvent 0x2e7341: 1
@@ -2294,6 +2678,8 @@ int32_t RetailMenuState::notify(const RetailMenuWidget* source, int32_t message)
     // OG-479
     if (cls == "Menus::ServiceMissions") return serviceMissionsNotify(source, message);
     if (cls == "Menus::InfoAchievements") return infoAchievementsNotify(source, message);
+    if (cls == "Menus::InfoHelp") return infoHelpNotify(source, message); // OG-481
+    if (cls == "Menus::ServiceCorruption") return serviceCorruptionNotify(source, message); // OG-481
     if (cls == "Menus::OptionGameSettings") return optionGameSettingsNotify(source, message);
     if (cls == "Menus::InfoAbout" || cls == "Menus::InfoStatistics") return infosNotify(source, message);
     return 0;
@@ -2878,6 +3264,119 @@ void RetailMenuState::infoAchievementsLostFocus()
     setWidgetListener(menu, 0x12, nullptr, site);
 }
 
+// OG-481: Menus::ServiceCorruption::GotFocus 0x2e8dc9: Menus::Services::GotFocus; Widgets::IGMenu::SetActiveButton(
+// widget 1, 3, true); widget 5 (Widgets::Corruption; NULL while +0x1a8 <= 5) SetListener(this) and
+// SetWantedLevel(WantedLevelManager::getInstance 0x2dba05 +8) 0x2ebf25.
+void RetailMenuState::serviceCorruptionGotFocus()
+{
+    const char* site = "Menus::ServiceCorruption::GotFocus 0x2e8dc9";
+    servicesGotFocus();
+    igMenuSetActiveButton(menu, 3, site);
+    auto& corruption = requiredWidget(menu, 5, site, "MenuWidget::SetListener 0x2ebe49");
+    corruption.setListener(this);
+    corruption.corruptionSetWantedLevel(menu.manager.renderFx().wantedLevel());
+}
+
+// OG-481: Menus::ServiceCorruption::Notify 0x2eb6a9: Menus::Services::Notify (1 returns 1); then only message 1 from
+// widget 5 (else 0): level = WantedLevelManager +8; PlayerTest::GetPlayer; level <= 0 is 0; unless
+// PlayerTest::isRichAsCroesus, PlayerTest +0x1a4 <= 1499 is 0; else WantedLevelManager +8 = clamp(level - 1, 0, 5),
+// _processWantedLevel 0x342e05, PlayerTest::subCash(1500) 0x30189d, widget 5 SetWantedLevel(level - 1), this vt+0x30
+// (MenuState::UpdateLocalization); 1.
+int32_t RetailMenuState::serviceCorruptionNotify(const RetailMenuWidget* source, int32_t message)
+{
+    const char* site = "Menus::ServiceCorruption::Notify 0x2eb6a9";
+    if (servicesNotify(source, message)) return 1;
+    RetailMenuWidget* corruption = menuWidgetAt(menu, 5);
+    if (source != corruption || message != 1) return 0;
+    auto& host = menu.manager.renderFx();
+    const int32_t level = host.wantedLevel();
+    if (level <= 0) return 0;
+    if (!host.richAsCroesus() && host.playerCash() <= 0x5db) return 0;
+    const int32_t lowered = level - 1;
+    host.setWantedLevel(lowered > 5 ? 5 : (lowered < 0 ? 0 : lowered));
+    host.processWantedLevel();
+    host.subPlayerCash(0x5dc);
+    if (!corruption)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 5 and "
+                                                  "Widgets::Corruption::SetWantedLevel 0x2ebf25 writes +0x14 of NULL.");
+    corruption->corruptionSetWantedLevel(lowered);
+    updateLocalization();
+    return 1;
+}
+
+// OG-481: Menus::InfoStatistics::GotFocus 0x2e8991 / Menus::InfoAbout::GotFocus 0x2e8a25.
+void RetailMenuState::infoPageGotFocus(bool about)
+{
+    const char* site = about ? "Menus::InfoAbout::GotFocus 0x2e8a25" : "Menus::InfoStatistics::GotFocus 0x2e8991";
+    infosGotFocus();
+    igMenuSetActiveButton(menu, about ? 3 : 1, site);
+}
+
+// OG-481: Menus::InfoHelp::GotFocus 0x2e8a55: Menus::Infos::GotFocus; widget 0x12 (Widgets::Arrows; NULL while +0x1a8 <=
+// 0x12) SetListener(this) and SetPageCount(Menus::InfoHelp's page count 0x4b7cec, 0, !+0x68) (whose Notify(this, 2) fills
+// the page); Widgets::IGMenu::SetActiveButton(widget 1, 2, true).
+void RetailMenuState::infoHelpGotFocus()
+{
+    const char* site = "Menus::InfoHelp::GotFocus 0x2e8a55";
+    infosGotFocus();
+    auto& arrows = requiredWidget(menu, 0x12, site, "MenuWidget::SetListener 0x2ebe49");
+    arrows.setListener(this);
+    retailMenuArrowsSetPageCount(menu, arrows, infoHelpPages, 0, byte(0x68) == 0);
+    igMenuSetActiveButton(menu, 2, site);
+}
+
+namespace {
+// Menus::InfoHelp's ten (page text id, icon) entries at 0x47b1b8 (the six entries at 0x41a654 are helpEntries); a page
+// without an icon shows "empty" (0x409c2c).
+struct HelpIcon { int32_t textId; const char* icon; };
+constexpr HelpIcon helpIcons[10] = {{0x1062, "controle"}, {0x1065, "getin"},  {0x1066, "carControlB"},
+                                    {0x1067, "carControlA"}, {0x106b, "Attack"}, {0x106c, "weapon"},
+                                    {0x106f, "repair"},   {0x1072, "Radio"},  {0x1073, "CB"},
+                                    {0x107c, "wanted"}};
+} // namespace
+
+// OG-481: Menus::InfoHelp::Notify 0x2eaa05: Menus::Infos::Notify (1 returns 1); then only messages 1 / 2 from widget 0x12
+// (Widgets::Arrows): page = GetCurrentPage; walking the six entries with first = the pages before them, the entry whose
+// end - page exceeds page - first is chosen (none: returns 1); widget 0xf (Widgets::Title) SetTextId(entry title) and
+// vt+0x18; widget 0xd (Widgets::Help) SetTextId(page - first + entry page), SetIcon(the matching icon, else "empty") and
+// vt+0x18; returns 1. Widgets 0xf / 0xd are called through without a NULL test.
+int32_t RetailMenuState::infoHelpNotify(const RetailMenuWidget* source, int32_t message)
+{
+    const char* site = "Menus::InfoHelp::Notify 0x2eaa05";
+    if (infosNotify(source, message)) return 1;
+    const RetailMenuWidget* arrows = menuWidgetAt(menu, 0x12);
+    if (source != arrows || (message != 1 && message != 2)) return 0;
+    if (!arrows)
+        throw RetailMenuError(std::string(site) + ": message " + std::to_string(message) +
+                              " from a NULL widget 0x12 (Widgets::Arrows::GetCurrentPage reads +0x18 of NULL).");
+    const int32_t page = arrows->arrowsCurrentPage();
+    int32_t first = 0;
+    for (const auto& entry : helpEntries) {
+        const int32_t span = entry[2] - entry[1];
+        const int32_t offset = page - first;
+        if (span <= offset) {
+            first += span;
+            continue;
+        }
+        auto& title = requiredWidget(menu, 0xf, site, "Widgets::Title::SetTextId 0x2ebe6d");
+        title.titleSetTextId(entry[0]);
+        title.updateLocalization();
+        const int32_t text = offset + entry[1];
+        auto& help = requiredWidget(menu, 0xd, site, "Widgets::Help::SetTextId 0x2ebf31");
+        help.helpSetTextId(text);
+        const char* icon = "empty";
+        for (const auto& candidate : helpIcons)
+            if (candidate.textId == text) {
+                icon = candidate.icon;
+                break;
+            }
+        help.helpSetIcon(icon);
+        help.updateLocalization();
+        return 1;
+    }
+    return 1;
+}
+
 // Menus::InfoAchievements::Notify 0x2ea925: Menus::Infos::Notify (1 returns 1); then only messages 1 / 2 from widget
 // 0x12 (Widgets::Arrows): page = GetCurrentPage; widget 0xf (Widgets::Title) SetTextId(icons[page].textId),
 // SetIcon(icons[page].icon), vt+0x18; widget 0xb (Widgets::Achievements) SetCategory(page) and, for message 1, Reset and
@@ -3275,6 +3774,13 @@ void RetailMenuFX::onEvent(RetailFxEvent& event) // 0x3f02a9
     getStateHandler(event.character)->onEvent(event);
 }
 
+// OG-481: MenuFX::OnFSCommand 0x3eca89: with +0xe4 > 0, the top state (+0xe0[+0xe4 - 1]) vt+0x28 OnFSCommand.
+void RetailMenuFX::onFSCommand(const char* command, const char* arguments)
+{
+    if (stack.empty()) return;
+    stack.back()->onFSCommand(command, arguments);
+}
+
 bool RetailMenuFX::canHandleEvent(RetailFxEvent& event) // 0x3f0275
 {
     if (stack.empty()) return true;
@@ -3534,6 +4040,22 @@ RetailMenuAchievement retailMenuAchievement(const RetailAchievementState& state,
                               "-entry catalogue.");
     const RetailAchievement& entry = state.achievement(static_cast<size_t>(id));
     return {entry.category, entry.textId1, entry.textId2, state.completed(static_cast<size_t>(id))};
+}
+
+int32_t retailMenuStatCount(const RetailAchievementState& state)
+{
+    const auto count = state.statCount();
+    if (count > 0x7fffffffu) throw std::length_error("AchievementManager::s_statCount exceeds an int.");
+    return static_cast<int32_t>(count);
+}
+
+RetailMenuStat retailMenuStat(const RetailAchievementState& state, int32_t id)
+{
+    if (id < 0 || static_cast<size_t>(id) >= state.statCount())
+        throw RetailMenuError("AchievementManager::getStatFromID(" + std::to_string(id) + ") 0x344dc9: outside the " +
+                              std::to_string(state.statCount()) + "-entry catalogue.");
+    const RetailAchievementStat& entry = state.statInfo(static_cast<size_t>(id));
+    return {entry.type, entry.format, entry.textId, state.stat(static_cast<size_t>(id))};
 }
 
 bool retailMenuConfirmConfirmed(const RetailMenuState* confirm)

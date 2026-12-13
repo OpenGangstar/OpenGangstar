@@ -68,6 +68,8 @@ public:
     RetailAchievementState attached(const bool&& gameLoaded) const = delete;
     // OG-479: AchievementManager::getAchievementFromID 0x344d91's catalogue entry (+0 category, +12 / +16 text ids).
     const RetailAchievement& achievement(size_t id) const { return catalog.achievements.at(id); }
+    // OG-481: AchievementManager::getStatFromID 0x344dc9's catalogue entry (+0 flags, +4 format, +8 text id).
+    const RetailAchievementStat& statInfo(size_t id) const { return catalog.stats.at(id); }
     // OG-476: AchievementManager after ScriptManager::loadGame 0x33ef25 when SaveGame::LoadAndApply returned false
     // (game loaded): reset(), then the stat (8) and achievement (16) blocks that `state` holds (the ones LoadAndApply
     // applied before the short read; resetGame never clears the others), then loadGame's resetGame(false, -1) 0x33ef74

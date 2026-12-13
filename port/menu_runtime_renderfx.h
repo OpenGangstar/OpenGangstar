@@ -58,6 +58,12 @@ class RetailFxEventListener {
     virtual ~RetailFxEventListener() = default;
     virtual void onEvent(RetailFxEvent &event) = 0;       // vt+0x0
     virtual bool canHandleEvent(RetailFxEvent &event) = 0; // vt+0x8
+    // OG-481: vt+0x4 OnFSCommand (MenuFX::OnFSCommand 0x3eca89: the current state's vt+0x28 while the stack is not
+    // empty). A listener without it keeps this explicit throw.
+    virtual void onFSCommand(const char *, const char *)
+    {
+        throw RetailMenuError("RenderFX::EventListener vt+0x4 (OnFSCommand) has no owner on this listener.");
+    }
 };
 
 class RetailMenuRenderFXHost final : public RetailRenderFXHost {
@@ -89,6 +95,7 @@ class RetailMenuRenderFXHost final : public RetailRenderFXHost {
     int32_t currentFrame(RetailFxRef character) override;
     void onEvent(RetailFxEvent &event) override;
     bool canHandleEvent(RetailFxEvent &event) override;
+    void onFSCommand(const char *command, const char *arguments) override; // OG-481: the listener's vt+0x4
 
   private:
     gameswf::root &movie(const char *read);

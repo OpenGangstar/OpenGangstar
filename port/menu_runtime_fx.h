@@ -146,6 +146,12 @@ public:
     void achievementsSetCategory(int32_t category);                         // Widgets::Achievements::SetCategory 0x2ee67d
     void achievementsReset();                                               // Widgets::Achievements::Reset 0x2ec3b5
     void achievementsUpdate(bool advanceFirst);                             // Widgets::Achievements::Update 0x2ebf79
+    // OG-481: the Infos submenu widgets.
+    void statisticsUpdate(bool advanceFirst);                               // Widgets::Statistics::Update 0x2ebfc5
+    void aboutUpdate(bool advanceFirst);                                    // Widgets::About::Update 0x2ebf35
+    void helpSetTextId(int32_t id) { setWord(0x14, id); }                   // Widgets::Help::SetTextId 0x2ebf31
+    void helpSetIcon(const char* icon);                                     // Widgets::Help::SetIcon 0x2ecb01
+    void corruptionSetWantedLevel(int32_t level) { setWord(0x14, level); }  // Widgets::Corruption::SetWantedLevel 0x2ebf25
     void gameSettingSetTitleId(int32_t id) { setWord(0x14, id); }           // Widgets::GameSetting::SetTitleId 0x2ebf29
     void gameSettingSetValueId(int32_t id) { setWord(0x18, id); }           // Widgets::GameSetting::SetValueId 0x2ebf2d
     void gameSettingSetValue(const char* value);                            // Widgets::GameSetting::SetValue 0x2ec08d
@@ -231,6 +237,16 @@ private:
     void achievementsDisable();
     void achievementsOnEvent(RetailFxEvent& event);
     void achievementsUpdateLocalization();
+    // OG-481
+    void scrollOnEvent(RetailFxEvent& event, const char* button, RetailFxRef anim, int32_t frames, int32_t modulus,
+                       bool empty, bool wrapNegative);
+    void statisticsShow();
+    void statisticsUpdateLocalization();
+    void aboutShow();
+    void aboutUpdateLocalization();
+    void helpUpdateLocalization();
+    void corruptionOnEvent(RetailFxEvent& event);
+    void corruptionUpdateLocalization();
     // MenuManager::setMenuFXText(const char*, ...) 0x2e462c / RenderFX::SetText(const char*, ...) 0x3eec4c on a path.
     // `id` names the StringManager::getString 0x34bb5d id in the NULL-text stop.
     void setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site);
@@ -326,6 +342,11 @@ private:
     void infoAchievementsGotFocus();                                               // 0x2e89c1
     void infoAchievementsLostFocus();                                              // 0x2e9335
     int32_t infoAchievementsNotify(const RetailMenuWidget* source, int32_t message); // 0x2ea925
+    void infoPageGotFocus(bool about);                                             // OG-481: 0x2e8991 / 0x2e8a25
+    void serviceCorruptionGotFocus();                                              // OG-481: 0x2e8dc9
+    int32_t serviceCorruptionNotify(const RetailMenuWidget* source, int32_t message); // OG-481: 0x2eb6a9
+    void infoHelpGotFocus();                                                       // OG-481: 0x2e8a55
+    int32_t infoHelpNotify(const RetailMenuWidget* source, int32_t message);       // OG-481: 0x2eaa05
     void optionControlsGotFocus();                                                 // 0x2e8c65
     void optionGameSettingsGotFocus();                                             // 0x2e8b75
     void optionGameSettingsLostFocus();                                            // 0x2e93ad
@@ -357,6 +378,7 @@ public:
     RetailMenuState* getStateHandler(RetailFxRef character); // 0x3f01d1
     void onEvent(RetailFxEvent& event);                  // 0x3f02a9
     bool canHandleEvent(RetailFxEvent& event);           // 0x3f0275
+    void onFSCommand(const char* command, const char* arguments); // 0x3eca89 (OG-481)
     int32_t depth() const { return static_cast<int32_t>(stack.size()); } // +0xe4
 
     // RenderFX helpers the MenuFX layer calls.
@@ -443,3 +465,7 @@ class RetailAchievementState;
 // OG-479: AchievementManager::getAchievementFromID(id) 0x344d91 over a RetailAchievementState (+0 category, +12
 // description, +16 title, +20 flags bit 1 completed); an id outside the catalogue throws.
 RetailMenuAchievement retailMenuAchievement(const RetailAchievementState& state, int32_t id);
+// OG-481: AchievementManager::s_statCount 0x4bb3e4 as an int, and getStatFromID(id) 0x344dc9 over a
+// RetailAchievementState (+0 flags, +4 format, +8 title, +0xc value); an id outside the catalogue throws.
+int32_t retailMenuStatCount(const RetailAchievementState& state);
+RetailMenuStat retailMenuStat(const RetailAchievementState& state, int32_t id);

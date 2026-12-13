@@ -142,6 +142,34 @@ struct RetailMenuInGameOwners {
     std::function<std::vector<uint32_t>()> availableMissionScripts;
     std::function<std::optional<RetailMenuMissionRecord>(uint32_t)> scriptMission;
     std::function<const RetailAchievementState &()> achievements;
+    // OG-481: Widgets::Mission::OnEvent 0x2ed215's start of a script (retailWorldMenuStartMissionScript: the
+    // teleport, GSInGameMenu::skipFadeIn, ScriptManager::missionSkipFadeOut) and ScriptManager::finishReviveAnims
+    // 0x33d0f1 (the K31 Revive slot).
+    std::function<void(uint32_t)> startMissionScript;
+    std::function<void()> finishReviveAnims;
+    // OG-481: Menus::ServiceCorruption's WantedLevelManager +8 / _processWantedLevel 0x342e05 and PlayerTest +0x1a4 /
+    // subCash 0x30189d, and the Menus::OptionGameSettings cheats (PlayerTest +0x17e damageDisabled, WeaponManager::
+    // areAmmoUnlimited 0x331131 / unlimitedAmmo 0x331129, PlayerTest::isRichAsCroesus 0x300de5 / richAsCroesus 0x300ddd,
+    // WeaponManager::unlockAllWeapons 0x331451 / lockAllWeapons 0x3319a1, ScriptManager::reachRunningCommand 0x33d271 /
+    // rewindRunningScripts 0x33ec05 / resetGame 0x33ed95).
+    struct World {
+        std::function<int32_t()> wantedLevel;
+        std::function<void(int32_t)> setWantedLevel;
+        std::function<void()> processWantedLevel;
+        std::function<int32_t()> playerCash;
+        std::function<void(int32_t)> subPlayerCash;
+        std::function<bool()> playerDamageDisabled;
+        std::function<void(bool)> setPlayerDamageDisabled;
+        std::function<bool()> ammoUnlimited;
+        std::function<void(bool)> setAmmoUnlimited;
+        std::function<bool()> richAsCroesus;
+        std::function<void(bool)> setRichAsCroesus;
+        std::function<void()> unlockAllWeapons;
+        std::function<void()> lockAllWeapons;
+        std::function<void(int32_t)> reachRunningCommand;
+        std::function<void()> rewindRunningScripts;
+        std::function<void(bool, int32_t)> resetGame;
+    } world;
 };
 
 class RetailMenuInGameBinding final : public RetailMenuInGameHost {
@@ -158,6 +186,26 @@ class RetailMenuInGameBinding final : public RetailMenuInGameHost {
     std::optional<RetailMenuMissionRecord> scriptMission(uint32_t script) override;
     int32_t achievementCount() override;
     RetailMenuAchievement achievement(int32_t id) override;
+    int32_t statCount() override;
+    RetailMenuStat stat(int32_t id) override;
+    void startMissionScript(uint32_t script) override;
+    void finishReviveAnims() override;
+    int32_t wantedLevel() override;
+    void setWantedLevel(int32_t level) override;
+    void processWantedLevel() override;
+    int32_t playerCash() override;
+    void subPlayerCash(int32_t amount) override;
+    bool playerDamageDisabled() override;
+    void setPlayerDamageDisabled(bool value) override;
+    bool ammoUnlimited() override;
+    void setAmmoUnlimited(bool value) override;
+    bool richAsCroesus() override;
+    void setRichAsCroesus(bool value) override;
+    void unlockAllWeapons() override;
+    void lockAllWeapons() override;
+    void reachRunningCommand(int32_t command) override;
+    void rewindRunningScripts() override;
+    void resetGame(bool skipAutomaticScripts, int32_t scriptId) override;
 
   private:
     RetailMenuInGameOwners o;

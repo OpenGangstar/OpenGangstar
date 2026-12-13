@@ -56,6 +56,7 @@ class RetailAchievementState;
 class RetailEventManager;
 class RetailLevelObject;
 class RetailMiniMap;
+class RetailPlayerObject;
 class RetailVehicle;
 class RetailWorldSession;
 
@@ -280,3 +281,23 @@ class RetailWorldScriptFlow {
     RetailScriptFlowWorld &w;
     std::optional<RetailScriptFlowRace> raceObject;
 };
+
+// PlayerTest::teleportTo 0x304895 of `player` to the LevelObject `target`, the destination's four virtual reads
+// (GetRotation / GetPosition / GetMatID / GetTriID, retail_player.h RetailPlayerTeleportTarget) through the facade:
+// RetailScriptFlowFacadeWorld::playerTeleportTo and retailWorldMenuStartMissionScript.
+void retailScriptTeleportPlayer(RetailScriptHost &facade, RetailPlayerObject &player, RetailScriptObject target);
+
+// OG-481: Widgets::Mission::OnEvent 0x2ed215's world part of a "btnStartMission" release with a script (the
+// RetailMenuHost::startMissionScript row): Script::peekCommand(0) 0x3390e5 (the result is dereferenced without a NULL
+// test, 0x2ed240: a NULL command throws); for opcode 64 (WaitCheckpoint) ScriptManager::findObject(command +4, false)
+// 0x33ed19 (RetailScriptVm::findObject over the session's K33 facade, bound for the call as updateScripts binds it)
+// and, for a found object, PlayerTest::GetPlayer()->teleportTo 0x304895, GSInGameMenu::skipFadeIn 0x2e2665
+// (`skipFadeIn`: GSInGameMenu::s_skipFadeIn) and ScriptManager::missionSkipFadeOut 0x33e82d (the facade's
+// `if (+0x3c) Mission::skipFadeOut`). The menu's popTo("Map", true, true) and finishReviveAnims follow in the widget.
+void retailWorldMenuStartMissionScript(RetailWorldSession &session, std::uint32_t script, bool &skipFadeIn);
+
+// OG-481: the Menus::OptionGameSettings cheats 5 / 6 (Notify 0x2eac65) outside ScriptManager::update:
+// ScriptManager::reachRunningCommand(command) 0x33d271 and rewindRunningScripts 0x33ec05 on the session's Script VM,
+// bound to the K33 facade for the call (updateScripts binds it only per update). No loaded scripts throws.
+void retailWorldMenuReachRunningCommand(RetailWorldSession &session, std::int32_t command);
+void retailWorldMenuRewindRunningScripts(RetailWorldSession &session);

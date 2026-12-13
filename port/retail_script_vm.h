@@ -363,6 +363,9 @@ public:
     std::optional<uint32_t> parent(uint32_t id) const { return script(id).parent; }
     int32_t missionId(uint32_t id) const { return script(id).missionId; }
     const RetailScriptCommand* peekCommand(uint32_t id, int32_t offset) const;
+    // ScriptManager::findObject 0x0033ed19 ("Player", "Me", else GameObjectManager::GetGameObjectByName(name, false))
+    // over the bound host. OG-481: public for Widgets::Mission::OnEvent 0x2ed215's start (ScriptManager's own method).
+    RetailScriptObject findObject(const std::string& name);
     const std::map<RetailScriptObject, int32_t>& objectActions(uint32_t id) const { return script(id).actions; }
 
     // ScriptManager statics/fields owned by Script.cpp's command code.
@@ -406,7 +409,6 @@ private:
     Script& script(uint32_t id);
     const Script& script(uint32_t id) const;
     Script& findScript(int32_t id);
-    RetailScriptObject findObject(const std::string& name);       // ScriptManager::findObject 0x0033ed19
     RetailScriptObject require(RetailScriptObject object, const RetailScriptCommand& command) const;
     void finalize(uint32_t id);                                    // Script::finalize 0x00339c81
     void lockScript(int32_t id);                                   // Script::lockScript 0x0033993d

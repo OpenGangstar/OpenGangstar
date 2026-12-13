@@ -402,6 +402,12 @@ class RetailWorldMissionManagerHost final : public RetailMissionManagerHost, pub
     // the +0x40 Revive, then +0x40 = new Revive(busted).
     void respawnFromBustedOrDie(bool busted);
     const RetailRevive *revive() const { return reviveSlot ? &*reviveSlot : nullptr; } // ScriptManager +0x40
+    // OG-481: ScriptManager::finishReviveAnims 0x33d0f1: `if (+0x40) Revive::finishCashLostAnims 0x338b55` (+0x14 = 0),
+    // Widgets::Mission::OnEvent 0x2ed25a's call after the mission start's popTo("Map").
+    void finishReviveAnims() {
+        if (reviveSlot)
+            reviveSlot->finishCashLostAnims();
+    }
 
   private:
     void deleteRevive(); // SafeDelete<Revive> 0x33e795

@@ -165,16 +165,7 @@ void RetailScriptFlowFacadeWorld::playerSetVehicle(RetailScriptObject vehicle) {
     player.setVehicleWord(player.objectWords().word(object));
 }
 void RetailScriptFlowFacadeWorld::playerTeleportTo(RetailScriptObject target) {
-    auto &player = nativePlayer(s, "PlayerTest::teleportTo 0x304895");
-    // The destination's four virtual reads (retail_player.h RetailPlayerTeleportTarget), through the facade.
-    RetailPlayerTeleportTarget destination;
-    const auto rotationValue = h.rotation(target);
-    destination.rotation = {rotationValue.x, rotationValue.y, rotationValue.z, rotationValue.w};
-    const auto positionValue = h.position(target);
-    destination.position = {positionValue.x, positionValue.y, positionValue.z};
-    destination.material = h.materialId(target);
-    destination.triangle = h.triangleId(target);
-    player.teleportTo(destination);
+    retailScriptTeleportPlayer(h, nativePlayer(s, "PlayerTest::teleportTo 0x304895"), target);
 }
 RetailDriveWellVehicle &RetailScriptFlowFacadeWorld::driveWellVehicle(RetailScriptObject vehicle) {
     return driveWell.of(nativeVehicle(vehicle, "MissionConditionDriveWell(Vehicle*) 0x337151"));
@@ -474,3 +465,82 @@ void RetailWorldScriptFlow::displayOnMinimap(RetailScriptObject object, bool vis
 }
 
 void RetailWorldScriptFlow::saveGame() { o.missionHost().sampleAndSave(); } // ScriptManager::saveGame 0x33e8fd
+
+// ================================================================ OG-481: the teleport and the pause menu's mission start
+
+void retailScriptTeleportPlayer(RetailScriptHost &h, RetailPlayerObject &player, RetailScriptObject target) {
+    // The destination's four virtual reads (retail_player.h RetailPlayerTeleportTarget), through the facade.
+    RetailPlayerTeleportTarget destination;
+    const auto rotationValue = h.rotation(target);
+    destination.rotation = {rotationValue.x, rotationValue.y, rotationValue.z, rotationValue.w};
+    const auto positionValue = h.position(target);
+    destination.position = {positionValue.x, positionValue.y, positionValue.z};
+    destination.material = h.materialId(target);
+    destination.triangle = h.triangleId(target);
+    player.teleportTo(destination);
+}
+
+void retailWorldMenuStartMissionScript(RetailWorldSession &session, std::uint32_t script, bool &skipFadeIn) {
+    static constexpr char site[] = "Widgets::Mission::OnEvent 0x2ed215";
+    auto *scripts = session.host().scripts();
+    if (!scripts)
+        throw std::logic_error(std::string(site) + ": ScriptManager has no loaded scripts (Script::peekCommand on a "
+                                                   "Script of an empty table).");
+    auto &vm = scripts->vm();
+    if (script >= vm.scriptCount())
+        throw std::out_of_range(std::string(site) + ": script " + std::to_string(script) +
+                                " is outside the ScriptManager table.");
+    // 0x2ed23c Script::peekCommand(0) 0x3390e5, then 0x2ed240 `ldr r3, [r0]` with no NULL test.
+    const RetailScriptCommand *command = vm.peekCommand(script, 0);
+    if (!command)
+        nullDereference(std::string(site) + " (Script::peekCommand(0) of script " + std::to_string(script) +
+                        " is NULL)");
+    if (command->opcode != 64) // 0x2ed242: cmp r3, #0x40
+        return;
+    // ScriptManager::findObject(name, false) 0x33ed19 ("Player", "Me", else GameObjectManager::GetGameObjectByName):
+    // RetailScriptVm::findObject, whose world is the session's K33 facade (updateScripts binds it per update).
+    struct Rebind {
+        RetailScriptVm &vm;
+        RetailScriptHost *previous;
+        ~Rebind() { vm.bind(previous); }
+    } rebind{vm, vm.boundHost()};
+    vm.bind(&session.scriptHost());
+    const RetailScriptObject object = vm.findObject(command->text(1)); // 0x2ed266: ldr r0, [r0, #0x4]
+    if (!object) // 0x2ed270
+        return;
+    auto *player = session.player().get(); // 0x2ed274 PlayerTest::GetPlayer 0x300dc9
+    if (!player)
+        nullDereference(std::string(site) + " (PlayerTest::GetPlayer 0x300dc9 is NULL)");
+    retailScriptTeleportPlayer(session.scriptHost(), *player, object); // 0x2ed27a teleportTo 0x304895
+    skipFadeIn = true;                                                  // 0x2ed27e GSInGameMenu::skipFadeIn 0x2e2665
+    session.scriptHost().missionSkipFadeOut();                          // 0x2ed286 ScriptManager::missionSkipFadeOut
+}
+
+namespace {
+RetailScriptVm &menuScriptVm(RetailWorldSession &session, const char *site) {
+    auto *scripts = session.host().scripts();
+    if (!scripts) throw std::logic_error(std::string(site) + ": ScriptManager has no loaded scripts.");
+    return scripts->vm();
+}
+
+struct MenuVmRebind {
+    RetailScriptVm &vm;
+    RetailScriptHost *previous;
+    MenuVmRebind(RetailScriptVm &vm, RetailScriptHost &host) : vm(vm), previous(vm.boundHost()) { vm.bind(&host); }
+    ~MenuVmRebind() { vm.bind(previous); }
+    MenuVmRebind(const MenuVmRebind &) = delete;
+    MenuVmRebind &operator=(const MenuVmRebind &) = delete;
+};
+} // namespace
+
+void retailWorldMenuReachRunningCommand(RetailWorldSession &session, std::int32_t command) {
+    auto &vm = menuScriptVm(session, "ScriptManager::reachRunningCommand 0x33d271");
+    MenuVmRebind rebind(vm, session.scriptHost());
+    vm.reachRunningCommand(command);
+}
+
+void retailWorldMenuRewindRunningScripts(RetailWorldSession &session) {
+    auto &vm = menuScriptVm(session, "ScriptManager::rewindRunningScripts 0x33ec05");
+    MenuVmRebind rebind(vm, session.scriptHost());
+    vm.rewindRunningScripts();
+}

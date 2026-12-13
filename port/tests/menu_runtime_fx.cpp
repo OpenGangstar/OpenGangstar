@@ -134,7 +134,8 @@ public:
     {
         w.log.push_back("play " + std::to_string(w.index(c)) + " " + std::to_string(state));
     }
-    int32_t playState(RetailFxRef) override { return 1; }
+    int32_t playState(RetailFxRef) override { return play; }
+    int32_t play = 1; // OG-481: gameswf::character vt+0x8c get_play_state (1 STOP unless a row plays it)
     bool spriteEnabled(RetailFxRef c) override
     {
         if (!enabledOf) unexpected("spriteEnabled");
@@ -431,6 +432,71 @@ public:
     int32_t achievementCount() override { return static_cast<int32_t>(achievementList.size()); }
     RetailMenuAchievement achievement(int32_t id) override { return achievementList.at(static_cast<size_t>(id)); }
     void launchTwitter() override { sound("launchTwitter"); }
+    // OG-481: the AchievementManager stats (not recorded) and the Menus::ServiceCorruption callees (recorded).
+    std::vector<RetailMenuStat> statList;
+    int32_t wanted = 0, cash = 0;
+    bool rich = false;
+    int32_t statCount() override { return static_cast<int32_t>(statList.size()); }
+    RetailMenuStat stat(int32_t id) override { return statList.at(static_cast<size_t>(id)); }
+    int32_t wantedLevel() override { return sound("wantedLevel"), wanted; }
+    void setWantedLevel(int32_t level) override { sound("setWantedLevel " + std::to_string(level)), wanted = level; }
+    void processWantedLevel() override { sound("processWantedLevel"); }
+    int32_t playerCash() override { return sound("playerCash"), cash; }
+    void subPlayerCash(int32_t amount) override { sound("subPlayerCash " + std::to_string(amount)), cash -= amount; }
+    bool richAsCroesus() override { return sound("richAsCroesus"), rich; }
+    // OG-481 review: the Menus::OptionGameSettings cheat owners (recorded) once `cheatOwners` is set; otherwise
+    // RetailMenuHost's explicit throws.
+    bool cheatOwners = false, damageOff = false, ammo = false;
+    bool playerDamageDisabled() override
+    {
+        if (!cheatOwners) return RetailMenuHost::playerDamageDisabled();
+        return sound("playerDamageDisabled"), damageOff;
+    }
+    void setPlayerDamageDisabled(bool value) override
+    {
+        if (!cheatOwners) return RetailMenuHost::setPlayerDamageDisabled(value);
+        sound(std::string("setPlayerDamageDisabled ") + (value ? "1" : "0")), damageOff = value;
+    }
+    bool ammoUnlimited() override
+    {
+        if (!cheatOwners) return RetailMenuHost::ammoUnlimited();
+        return sound("ammoUnlimited"), ammo;
+    }
+    void setAmmoUnlimited(bool value) override
+    {
+        if (!cheatOwners) return RetailMenuHost::setAmmoUnlimited(value);
+        sound(std::string("setAmmoUnlimited ") + (value ? "1" : "0")), ammo = value;
+    }
+    void setRichAsCroesus(bool value) override
+    {
+        if (!cheatOwners) return RetailMenuHost::setRichAsCroesus(value);
+        sound(std::string("setRichAsCroesus ") + (value ? "1" : "0")), rich = value;
+    }
+    void unlockAllWeapons() override
+    {
+        if (!cheatOwners) return RetailMenuHost::unlockAllWeapons();
+        sound("unlockAllWeapons");
+    }
+    void lockAllWeapons() override
+    {
+        if (!cheatOwners) return RetailMenuHost::lockAllWeapons();
+        sound("lockAllWeapons");
+    }
+    void reachRunningCommand(int32_t command) override
+    {
+        if (!cheatOwners) return RetailMenuHost::reachRunningCommand(command);
+        sound("reachRunningCommand " + std::to_string(command));
+    }
+    void rewindRunningScripts() override
+    {
+        if (!cheatOwners) return RetailMenuHost::rewindRunningScripts();
+        sound("rewindRunningScripts");
+    }
+    void resetGame(bool keep, int32_t script) override
+    {
+        if (!cheatOwners) return RetailMenuHost::resetGame(keep, script);
+        sound(std::string("resetGame ") + (keep ? "1 " : "0 ") + hex(static_cast<uint32_t>(script)));
+    }
 
     // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
     std::function<void(int32_t)> onSound;
@@ -557,6 +623,16 @@ const std::set<uint32_t> portedStateOverrides{
     0x2e9335, // Menus::InfoAchievements::LostFocus (OG-479)
     0x2e7a25, // Menus::InfoAchievements::OnFSCommand (OG-479)
     0x2ea925, // Menus::InfoAchievements::Notify (OG-479)
+    0x2e8991, // Menus::InfoStatistics::GotFocus (OG-481)
+    0x2e79d5, // Menus::InfoStatistics::OnFSCommand (OG-481)
+    0x2e8a25, // Menus::InfoAbout::GotFocus (OG-481)
+    0x2e7a75, // Menus::InfoAbout::OnFSCommand (OG-481)
+    0x2e8a55, // Menus::InfoHelp::GotFocus (OG-481)
+    0x2e9381, // Menus::InfoHelp::LostFocus (OG-481)
+    0x2eaa05, // Menus::InfoHelp::Notify (OG-481)
+    0x2e8dc9, // Menus::ServiceCorruption::GotFocus (OG-481)
+    0x2e9409, // Menus::ServiceCorruption::LostFocus (OG-481)
+    0x2eb6a9, // Menus::ServiceCorruption::Notify (OG-481)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -598,6 +674,20 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ed10d, // Widgets::Achievements::Enable (OG-479)
     0x2ef01d, // Widgets::Achievements::Disable (OG-479)
     0x2eeda1, // Widgets::Achievements::OnEvent (OG-479)
+    0x2ee409, // Widgets::Statistics::Show (OG-481)
+    0x2ed0f1, // Widgets::Statistics::Enable (OG-481)
+    0x2eeff9, // Widgets::Statistics::Disable (OG-481)
+    0x2eec15, // Widgets::Statistics::OnEvent (OG-481)
+    0x2ee2c1, // Widgets::Statistics::UpdateLocalization (OG-481)
+    0x2ece95, // Widgets::About::Show (OG-481)
+    0x2ed11d, // Widgets::About::Enable (OG-481)
+    0x2ef041, // Widgets::About::Disable (OG-481)
+    0x2ee811, // Widgets::About::OnEvent (OG-481)
+    0x2ed459, // Widgets::About::UpdateLocalization (OG-481)
+    0x2ed541, // Widgets::Help::UpdateLocalization (OG-481)
+    0x2ed139, // Widgets::Corruption::OnEvent (OG-481)
+    0x2ef0b1, // Widgets::Corruption::UpdateLocalization (OG-481)
+    0x2edaf1, // Widgets::Money::UpdateLocalization (OG-481)
     0x2ee489, // Widgets::Achievements::UpdateLocalization (OG-479)
     0x2ec0dd, // Widgets::Title::UpdateLocalization (OG-479)
     0x2f0249, // Widgets::Arrows::OnEvent (OG-479)
@@ -2393,10 +2483,11 @@ void og479Rows()
         require(o.rig.menu.depth() == 1 && o.top().name == "Map" && o.calls.front() == "sound 0xdb" &&
                     o.rig.menu.widget(0x12)->listener == nullptr,
                 "btnBack pops ServiceMissions back to the Map");
-        // Services::Notify: another service button switches (ServiceCorruption's GotFocus is not ported).
+        // Services::Notify: another service button switches (OG-481: ServiceWeaponShop's GotFocus is not ported;
+        // ServiceCorruption's is, og481Rows covers it).
         o.mapButton(0);
         o.igMenu().setWord(0x44, 0);
-        rejects([&] { o.send("widgetIGMenu.groupBoutons.btnMenu3", 6); }, "Menus::ServiceCorruption::GotFocus");
+        rejects([&] { o.send("widgetIGMenu.groupBoutons.btnMenu1", 6); }, "Menus::ServiceWeaponShop::GotFocus");
     }
 
     // Menus::InfoAchievements (Map button 2, 0x102f).
@@ -2586,6 +2677,335 @@ void og479Rows()
         arrows.setWord(0x18, 0);
         rejects([&] { o.send("widgetArrows.btnArrowRight", 6); }, "PlayerTest +0x17e (damageDisabled)");
     }
+    // OG-481 review: every cheat page reaches its owner through Menus::OptionGameSettings::Notify 0x2eac65 without the
+    // cheat sequence (MenuManager +0x19b is set directly). s_gameSettings has no id 5, so reachRunningCommand(3) has
+    // no page (its world binding is covered by tests/world_host_menu_map.cpp).
+    {
+        PauseRig o;
+        auto& host = o.rig.menuHost;
+        host.cheatOwners = true;
+        o.rig.fxHost.loaded = true;
+        o.rig.manager.cheatsUnlocked = true;
+        o.mapButton(1);
+        o.igMenu().setWord(0x44, 0);
+        o.send("widgetIGMenu.groupBoutons.btnMenu3", 6);
+        auto& state = o.top();
+        auto& arrows = *o.rig.menu.widget(0x12);
+        auto& setting = *o.rig.menu.widget(0x1a);
+        require(state.name == "OptionGameSettings" && arrows.word(0x14) == 7, "cheats: seven pages");
+        const auto has = [&](const char* row) { return std::find(o.calls.begin(), o.calls.end(), row) != o.calls.end(); };
+        const auto page = [&](int32_t expected) {
+            o.calls.clear();
+            o.send("widgetArrows.btnArrowRight", 6);
+            require(arrows.word(0x18) == expected, "cheats: page " + std::to_string(expected));
+        };
+        // Pages 1..3 (type 0): the arrows' Notify reads the owner, btnRight stores the toggled selection.
+        page(1);
+        require(has("playerDamageDisabled") && setting.word(0x18) == 0x102a, "GOD Mode reads PlayerTest +0x17e (off)");
+        o.calls.clear();
+        o.send("widgetGameSetting.btnRight", 6);
+        require(has("setPlayerDamageDisabled 1") && host.damageOff && setting.word(0x18) == 0x1029,
+                "GOD Mode btnRight stores PlayerTest +0x17e = 1");
+        page(2);
+        require(has("ammoUnlimited"), "Infinite Ammo reads WeaponManager::areAmmoUnlimited");
+        o.calls.clear();
+        o.send("widgetGameSetting.btnRight", 6);
+        require(has("setAmmoUnlimited 1") && host.ammo, "Infinite Ammo btnRight: WeaponManager::unlimitedAmmo(true)");
+        page(3);
+        require(has("richAsCroesus"), "Infinite Money reads PlayerTest::isRichAsCroesus");
+        o.calls.clear();
+        o.send("widgetGameSetting.btnRight", 6);
+        require(has("setRichAsCroesus 1") && host.rich, "Infinite Money btnRight: PlayerTest::richAsCroesus(true)");
+        // Page 4 (Weapons, type 2): btnOk with "None" locks, with "All" unlocks.
+        page(4);
+        o.calls.clear();
+        o.send("widgetGameSetting.btnOk", 6);
+        require(has("lockAllWeapons") && !has("unlockAllWeapons"), "Weapons None btnOk: WeaponManager::lockAllWeapons");
+        o.send("widgetGameSetting.btnRight", 6);
+        o.calls.clear();
+        o.send("widgetGameSetting.btnOk", 6);
+        require(has("unlockAllWeapons") && !has("lockAllWeapons"), "Weapons All btnOk: WeaponManager::unlockAllWeapons");
+        // Page 5 (Restart Mission, id 6, type 1): btnOk rewinds the running scripts.
+        page(5);
+        o.calls.clear();
+        o.send("widgetGameSetting.btnOk", 6);
+        require(has("rewindRunningScripts") && !has("reachRunningCommand 3"),
+                "Restart Mission btnOk: ScriptManager::rewindRunningScripts");
+        // Page 6 (Jump To, id 7, type 2): btnRight selects Chapter 2; btnOk resets to its chapter startup (+0x8c).
+        page(6);
+        state.setWord(0x88, 0x5e);
+        state.setWord(0x8c, 0x20);
+        o.send("widgetGameSetting.btnRight", 6);
+        require(o.texts["widgetGameSetting.txtValue"] == "Chapter 2", "Jump To btnRight: Chapter 2");
+        o.calls.clear();
+        o.send("widgetGameSetting.btnOk", 6);
+        require(has("resetGame 0 0x20"), "Jump To btnOk: ScriptManager::resetGame(false, chapterStartup[1])");
+    }
+}
+
+// OG-481: the Infos pages InfoStatistics / InfoHelp / InfoAbout, Menus::ServiceCorruption, Widgets::Money and the
+// FSCommand dispatch of MenuFX::OnFSCommand 0x3eca89. Each rig is a heap fixture.
+void og481Rows()
+{
+    // Menus::InfoStatistics (Infos button 1): Infos::GotFocus, SetActiveButton(1); Widgets::Statistics::Show lists the
+    // stats with flags bit 0 and fills seven rows of two entries from +0x14 = count.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        host.statList = {{1, 0, 0x30e6, 7}, {0, 0, 0x30cd, 99}, {1, 1, 0x30d5, 1234}, {1, 3, 0x30d7, 3725}};
+        o->mapButton(2);
+        o->igMenu().setWord(0x44, 0);
+        o->texts.clear();
+        o->send("widgetIGMenu.groupBoutons.btnMenu1", 6);
+        auto& state = o->top();
+        auto& list = *o->rig.menu.widget(0xc);
+        require(state.name == "InfoStatistics" && o->igMenu().word(0x44) == 1 && o->igMenu().listener == &state,
+                "Infos button 1 switches to InfoStatistics: SetActiveButton(1)");
+        require(list.word(0x60) == 3 && list.word(0x64) == 0 && list.word(0x68) == 2 && list.word(0x6c) == 3 &&
+                    list.word(0x14) == 4,
+                "Widgets::Statistics::Show: stats 0 / 2 / 3 listed; +0x14 = (3 + 1) % 7");
+        const auto entry = [](int n) { return "widgetStatistics.anim.btnScroll.entry" + std::to_string(n); };
+        // MenuState::GotFocus's UpdateLocalization after Show: rows from +0x14 = 4 (row 3 is index 0).
+        require(o->texts[entry(0)] == "plain:" && o->texts[entry(5)] == "plain:" && o->texts[entry(6)] == "S0x30e6" &&
+                    o->texts[entry(7)] == "$7h" && o->texts[entry(8)] == "S0x30d5" && o->texts[entry(9)] == "$1234hc" &&
+                    o->texts[entry(10)] == "S0x30d7" && o->texts[entry(11)] == "01:02:05" &&
+                    o->texts[entry(13)] == "plain:",
+                "Widgets::Statistics::UpdateLocalization: rows from +0x14 = 4, formats 0 / 1 / 3");
+        // OnFSCommand "UpdateStatistics": a stopped anim keeps the rows, +0x69 = 0; a playing one steps twice.
+        require(state.byte(0x69) == 1, "Menus::Infos::Infos: +0x69 = 1");
+        state.onFSCommand("UpdateStatistics", "");
+        require(state.byte(0x69) == 0 && list.word(0x14) == 4, "UpdateStatistics with a stopped anim: +0x69 = 0 only");
+        state.onFSCommand("UpdateAbout", "");
+        require(list.word(0x14) == 4, "InfoStatistics ignores another command");
+        o->rig.renderHost.play = 0;
+        state.setByte(0x69, 1);
+        state.onFSCommand("UpdateStatistics", "");
+        require(list.word(0x14) == 6 && state.byte(0x69) == 0, "UpdateStatistics(+0x69) playing: (4 + 1 + 1) % 7");
+        o->rig.renderHost.play = 1;
+        // Through MenuFX::OnFSCommand 0x3eca89: the top state's vt+0x28.
+        state.setByte(0x69, 1);
+        o->rig.menu.onFSCommand("UpdateStatistics", "");
+        require(state.byte(0x69) == 0, "MenuFX::OnFSCommand reaches the top state");
+        // A listed stat of format 2 ("%i%") or of no format stops the row.
+        host.statList.push_back({1, 2, 0x30d8, 5});
+        list.show(); // index 3 (stat 4) is not among the rows from +0x14 = 4
+        list.setWord(0x14, 0);
+        rejects([&] { list.updateLocalization(); }, "has format 2");
+        host.statList.back().format = 7;
+        rejects([&] { list.updateLocalization(); }, "uninitialised");
+        host.statList.pop_back();
+        // btnScroll drag: 36 frames a row, count + 4 rows, a negative row wraps.
+        list.show();
+        o->rig.renderHost.matrix = RetailFxMatrix{1, 0, 0, 0, 1, 0};
+        o->rig.renderHost.frameOf = [](RetailFxRef) { return 10; };
+        RetailFxEvent drag;
+        drag.character = o->at("widgetStatistics.anim.btnScroll");
+        drag.name = "btnScroll";
+        drag.type = 5;
+        drag.y = 100.0f; // +0x18 = f2iz(5 + 10) = 15, +0x1c = 4 - 1 = 3, offset 10: rows 0, row 3, frame 10
+        list.onEvent(drag);
+        require(drag.handled && list.word(0x18) == 15 && list.word(0x1c) == 3 && list.word(0x14) == 3 &&
+                    list.word(0x20) == 10,
+                "Widgets::Statistics::OnEvent drag: row 3, frame 10");
+        drag.y = 2000.0f; // offset -85: rows -2 - 1 = -3, row (3 - 3) % 7 = 0, frame 35 - (85 % 36) = 22
+        list.onEvent(drag);
+        require(list.word(0x14) == 0 && list.word(0x20) == 22, "a negative offset: row 0, frame 22");
+        drag.y = 3000.0f; // offset -135: rows -3 - 1 = -4, row (3 - 4) % 7 = -1, stored + 7 = 6
+        list.onEvent(drag);
+        require(list.word(0x14) == 6, "a negative row wraps by count + 4");
+        RetailFxEvent other;
+        other.character = drag.character;
+        other.name = "btnTexts";
+        other.type = 5;
+        list.onEvent(other);
+        require(!other.handled, "Widgets::Statistics::OnEvent ignores another name");
+        // btnBack: Menus::InGameMenu::LostFocus; back on the Map.
+        o->send("widgetIGMenu.btnBack", 6);
+        require(o->top().name == "Map", "btnBack pops InfoStatistics");
+    }
+    // Menus::InfoHelp (Infos button 2): SetPageCount(11, 0, !+0x68) and Notify(2): the help entry walk.
+    {
+        auto o = std::make_unique<PauseRig>();
+        o->mapButton(2);
+        o->igMenu().setWord(0x44, 0);
+        o->texts.clear();
+        o->rig.world.log.clear();
+        o->send("widgetIGMenu.groupBoutons.btnMenu2", 6);
+        auto& state = o->top();
+        auto& arrows = *o->rig.menu.widget(0x12);
+        auto& title = *o->rig.menu.widget(0xf);
+        auto& help = *o->rig.menu.widget(0xd);
+        require(state.name == "InfoHelp" && o->igMenu().word(0x44) == 2 && arrows.listener == &state &&
+                    arrows.word(0x14) == 11 && RetailMenuState::infoHelpPages == 11,
+                "Infos button 2 switches to InfoHelp: SetActiveButton(2), eleven pages");
+        require(title.word(0x14) == 0x1061 && help.word(0x14) == 0x1062 && o->labelled("widgetHelp.icon", "controle") &&
+                    o->texts["widgetHelp.text"] == "S0x1062",
+                "page 0: title 0x1061, text 0x1062, icon controle");
+        const auto page = [&](int32_t to) {
+            while (arrows.word(0x18) != to) o->send("widgetArrows.btnArrowRight", 6);
+        };
+        o->rig.world.log.clear();
+        page(1);
+        require(title.word(0x14) == 0x1064 && help.word(0x14) == 0x1065 && o->labelled("widgetHelp.icon", "getin"),
+                "page 1: the second entry's first page, icon getin");
+        page(3);
+        require(help.word(0x14) == 0x1067 && o->labelled("widgetHelp.icon", "carControlA"), "page 3: text 0x1067");
+        o->rig.world.log.clear();
+        page(4);
+        require(title.word(0x14) == 0x1069 && help.word(0x14) == 0x106a && o->labelled("widgetHelp.icon", "empty"),
+                "page 4: the third entry, no icon: empty");
+        page(10);
+        require(title.word(0x14) == 0x107b && help.word(0x14) == 0x107c && o->labelled("widgetHelp.icon", "wanted"),
+                "page 10: the last entry, icon wanted");
+        // A page past the eleven runs no entry (Notify still returns 1).
+        arrows.setWord(0x18, 11);
+        help.setWord(0x14, 0);
+        require(state.notify(&arrows, 1) == 1 && help.word(0x14) == 0, "a page past the entries changes nothing");
+        // Widgets::Help::UpdateLocalization with +0x14 = -1 sets nothing.
+        help.setWord(0x14, -1);
+        o->texts.clear();
+        help.updateLocalization();
+        require(o->texts.empty(), "Widgets::Help::UpdateLocalization skips -1");
+        o->send("widgetIGMenu.btnBack", 6);
+        require(o->top().name == "Map" && arrows.listener == nullptr, "btnBack: InfoHelp::LostFocus unlistens 0x12");
+    }
+    // Menus::InfoAbout (Infos button 3): SetActiveButton(3); Widgets::About's lines from 0xb000 with the version.
+    {
+        auto o = std::make_unique<PauseRig>();
+        std::string versionLine = "Version %v (tail cut)";
+        auto& host = o->rig.menuHost;
+        auto fallback = host.stringOf;
+        host.stringOf = [&](int32_t id) -> const char* { return id == 0xb001 ? versionLine.c_str() : fallback(id); };
+        o->mapButton(2);
+        o->igMenu().setWord(0x44, 0);
+        o->send("widgetIGMenu.groupBoutons.btnMenu3", 6);
+        auto& state = o->top();
+        auto& about = *o->rig.menu.widget(0xe);
+        require(state.name == "InfoAbout" && o->igMenu().word(0x44) == 3 && about.word(0x14) == 0,
+                "Infos button 3 switches to InfoAbout: SetActiveButton(3), Show's +0x14 = 0");
+        o->texts.clear();
+        about.updateLocalization();
+        require(o->texts["txtAbout0"] == "S0xb000" && o->texts["txtAbout1"] == "Version 3.5.0" &&
+                    o->texts["txtAbout11"] == "S0xb00b",
+                "Widgets::About::UpdateLocalization: twelve lines, %v cut and replaced by 3.5.0");
+        about.setWord(0x14, 275); // lines 275..279, then 0..6
+        o->texts.clear();
+        about.updateLocalization();
+        require(o->texts["txtAbout0"] == "S0xb113" && o->texts["txtAbout4"] == "S0xb117" &&
+                    o->texts["txtAbout5"] == "S0xb000",
+                "the line index wraps at 280");
+        about.setWord(0x14, -2); // (-2 + line) % 280 below 0 adds 280: lines 278, 279, then 0
+        o->texts.clear();
+        about.updateLocalization();
+        require(o->texts["txtAbout0"] == "S0xb116" && o->texts["txtAbout2"] == "S0xb000",
+                "a negative line index adds 280");
+        about.setWord(0x14, 279);
+        o->rig.renderHost.play = 0;
+        state.setByte(0x69, 0);
+        state.onFSCommand("UpdateAbout", "");
+        require(about.word(0x14) == 0, "UpdateAbout(0) playing: (279 + 1) % 280");
+        o->rig.renderHost.play = 1;
+        // btnTexts drag: 20 frames a row, 280 rows, a negative row is stored as is.
+        o->rig.renderHost.matrix = RetailFxMatrix{1, 0, 0, 0, 1, 0};
+        o->rig.renderHost.frameOf = [](RetailFxRef) { return 0; };
+        RetailFxEvent drag;
+        drag.character = o->at("widgetAbout.anim.btnTexts");
+        drag.name = "btnTexts";
+        drag.type = 5;
+        drag.y = 0.0f; // +0x18 = 0, +0x1c = -1, offset 0: row -1 (unwrapped), frame 0
+        about.onEvent(drag);
+        require(drag.handled && about.word(0x1c) == -1 && about.word(0x14) == -1 && about.word(0x20) == 0,
+                "Widgets::About::OnEvent drag: the negative row is kept");
+        RetailFxEvent release;
+        release.character = drag.character;
+        release.name = "btnTexts";
+        release.type = 1;
+        about.onEvent(release);
+        require(release.handled && about.word(0x18) == -1 && about.word(0x14) == 0, "focus out: (-1 + 1) % 280");
+        // Widgets::About::Update with a NULL anim stops (the original calls its vtable).
+        about.references.clear();
+        rejects([&] { about.aboutUpdate(false); }, "Widgets::About::Update 0x2ebf35");
+    }
+    // Menus::ServiceCorruption (Services button 3): the wanted level, the 1500 badge and Widgets::Money.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        host.wanted = 2;
+        host.cash = 2000;
+        o->name("widgetCorruption.btnCorrupt", "btnCorrupt");
+        o->mapButton(0);
+        o->igMenu().setWord(0x44, 0);
+        o->texts.clear();
+        o->rig.world.log.clear();
+        o->send("widgetIGMenu.groupBoutons.btnMenu3", 6);
+        auto& state = o->top();
+        auto& corruption = *o->rig.menu.widget(5);
+        require(state.name == "ServiceCorruption" && o->igMenu().word(0x44) == 3 && corruption.listener == &state &&
+                    corruption.word(0x14) == 2,
+                "Services button 3 switches to ServiceCorruption: SetActiveButton(3), SetWantedLevel(2)");
+        require(o->framed("widgetCorruption.badges", 2) && o->texts["widgetCorruption.txtValue"] == "$1500hc" &&
+                    o->texts["widgetCorruption.txtSlash"] == "/" && o->texts["widgetCorruption.txtTitle"] == "S0x104c" &&
+                    o->texts["widgetCorruption.btnCorrupt.text"] == "S0x1050" &&
+                    o->texts["widgetMoney.group.txtAmount"] == "$2000hc" &&
+                    o->texts["widgetMoney.group.txtMoney"] == "S0x105d",
+                "Widgets::Corruption / Widgets::Money::UpdateLocalization");
+        o->calls.clear();
+        auto buy = o->send("widgetCorruption.btnCorrupt", 6);
+        require(buy.handled && host.wanted == 1 && host.cash == 500 && corruption.word(0x14) == 1 &&
+                    std::find(o->calls.begin(), o->calls.end(), "setWantedLevel 1") != o->calls.end() &&
+                    std::find(o->calls.begin(), o->calls.end(), "processWantedLevel") != o->calls.end() &&
+                    std::find(o->calls.begin(), o->calls.end(), "subPlayerCash 1500") != o->calls.end(),
+                "btnCorrupt: level 2 -> 1, subCash(1500)");
+        // 500 left and not rich: refused (Notify 0), btnCorrupt disabled; 1499 still refused (cash > 1499).
+        const auto enabled = [&](bool on) {
+            const auto row = "enabled " + std::to_string(o->rig.world.index(o->at("widgetCorruption.btnCorrupt"))) +
+                             (on ? " 1" : " 0");
+            return !o->rig.world.log.empty() &&
+                   std::find(o->rig.world.log.rbegin(), o->rig.world.log.rend(), row) != o->rig.world.log.rend();
+        };
+        o->rig.world.log.clear();
+        corruption.updateLocalization();
+        require(enabled(false), "Widgets::Corruption::UpdateLocalization: 500, not rich: btnCorrupt disabled");
+        buy = o->send("widgetCorruption.btnCorrupt", 6);
+        require(host.wanted == 1 && host.cash == 500, "btnCorrupt below 1500: refused");
+        host.cash = 1499;
+        o->send("widgetCorruption.btnCorrupt", 6);
+        require(host.wanted == 1 && host.cash == 1499, "btnCorrupt at 1499: refused");
+        host.cash = 500;
+        host.rich = true;
+        o->rig.world.log.clear();
+        corruption.updateLocalization();
+        const auto last = [&](const std::string& prefix) {
+            for (auto it = o->rig.world.log.rbegin(); it != o->rig.world.log.rend(); ++it)
+                if (it->rfind(prefix, 0) == 0) return *it;
+            return std::string();
+        };
+        require(last("enabled " + std::to_string(o->rig.world.index(o->at("widgetCorruption.btnCorrupt"))) + " ") ==
+                    "enabled " + std::to_string(o->rig.world.index(o->at("widgetCorruption.btnCorrupt"))) + " 1",
+                "rich with 500: btnCorrupt enabled (isRichAsCroesus)");
+        o->send("widgetCorruption.btnCorrupt", 6);
+        require(host.wanted == 0 && corruption.word(0x14) == 0 && o->texts["widgetCorruption.badges.txtWantedLevel0"] ==
+                    "S0x104d",
+                "btnCorrupt rich: level 1 -> 0, the no-badge text");
+        o->calls.clear();
+        o->send("widgetCorruption.btnCorrupt", 6);
+        require(host.wanted == 0 && std::find(o->calls.begin(), o->calls.end(), "processWantedLevel") == o->calls.end(),
+                "btnCorrupt at level 0: nothing");
+        // A level above 6 stores 5 (the clamp) but shows level - 1.
+        host.wanted = 9;
+        state.notify(&corruption, 1);
+        require(host.wanted == 5 && corruption.word(0x14) == 8, "the store clamps to 5, the widget keeps level - 1");
+        require(state.notify(&corruption, 2) == 0, "ServiceCorruption::Notify ignores message 2");
+        o->send("widgetIGMenu.btnBack", 6);
+        require(o->top().name == "Map" && corruption.listener == nullptr,
+                "btnBack: ServiceCorruption::LostFocus unlistens widget 5");
+    }
+    // MenuFX::OnFSCommand on an empty stack does nothing; a state without an override ignores the command.
+    {
+        auto o = std::make_unique<PauseRig>();
+        o->rig.menu.onFSCommand("UpdateStatistics", "");
+        require(o->top().name == "Map", "the Map ignores UpdateStatistics");
+    }
 }
 
 int main()
@@ -2604,6 +3024,7 @@ int main()
         mainMenuRows();
         mapRows();
         og479Rows();
+        og481Rows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;
