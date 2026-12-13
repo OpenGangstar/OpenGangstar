@@ -1255,6 +1255,13 @@ struct CityRender : CityMaterialPipelines {
     // OG-482: `sceneEndObjectPasses`: a scene's last frames whose object pass ran as a cinematic frame's before the
     // scene's end; `heldObjectPasses`: mission title (Mission states 1 / 2) and script FadeOut frames that ran it.
     unsigned sceneEndObjectPasses = 0, heldObjectPasses = 0;
+    // OG-484: `startObjectPasses`: frames that became a cinematic in that frame (a scene's or the payphone's start) and
+    // ran the walking frame's object pass before the start; `hiddenPlayerVehicleFrames`: object passes whose Vehicle
+    // part read PlayerTest::getVehicle 0x301231 as NULL (a cinematic during the player's exit).
+    unsigned startObjectPasses = 0, hiddenPlayerVehicleFrames = 0;
+    // OG-484: `releasedCarChecks`: the released car's checkForDespawn at its list-0 place; `releasedCarChecksAfterObjects`:
+    // those that followed another list-0 object of the walk (a SpawnPoint object or fight NPC added before its Enable).
+    unsigned releasedCarChecks = 0, releasedCarChecksAfterObjects = 0;
     // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
     // (loadCityRespawnTargets, at the world load).
     std::vector<CityCinematicPlacement> respawnTargets;
@@ -5094,6 +5101,7 @@ void advanceCityAiVehicleWorld(CityRender& city, CityVehiclePhysics& physics, do
     callees.audio = city.audio.get();
     callees.randomizer = &retailApplicationRandomizer();
     callees.raisePlayerEvent = city.playback.playerEvent;
+    callees.playerVehicleHidden = city.playback.playerVehicleHidden; // OG-484: getVehicle 0x301231's cinematic NULL
     CityVehicleStatistics statistics;
     // OG-463: the world's controllers are the session's AIManager's, with the CityPlayback as PlayerTest.
     bindCityAiManager(city);
@@ -5208,12 +5216,21 @@ bool citySpawnsRun(const CityRender& city)
 // OG-480: list 0 in Add order (walkCityListZero): `npcs` (the fight NPCs of a frame that runs them, CityPlayback::
 // fightNpcObjects) take their NPC::Update (CityPlayback::updateFightNpc with the frame's `npcDeltaMs`) at their place
 // among the SpawnPoint objects (each at its spawn's place); `slots` false (citySpawnsRun false) walks the NPCs alone.
+void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
 unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint32_t elapsedMs,
                         const std::array<float, 3>& target, std::vector<CityListZeroObject> npcs = {},
                         double npcDeltaMs = 0, bool slots = true)
 {
-    bool spawnWalked = false, npcAfterSpawn = false; // the listZeroNpcsAfterSpawns probe
+    bool spawnWalked = false, npcAfterSpawn = false, objectWalked = false; // the listZeroNpcsAfterSpawns probe
     const auto updateNpc = [&](const CityListZeroObject& npc) {
+        if (npc.kind == CityListZeroObject::Kind::releasedCar) {
+            // OG-484: the released production car's checkForDespawn at its list-0 place (cityReleasedCarCheck).
+            ++city.releasedCarChecks;
+            if (objectWalked) ++city.releasedCarChecksAfterObjects;
+            cityReleasedCarCheck(city, centers);
+            return;
+        }
+        objectWalked = true;
         npcAfterSpawn = npcAfterSpawn || spawnWalked;
         city.playback.updateFightNpc(city.opening, city.terrain, npcDeltaMs, npc);
     };
@@ -5221,6 +5238,8 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
         walkCityListZero(std::move(npcs), {}, updateNpc);
         return 0;
     }
+    // OG-484: the released car is a level object of list 0, checked at its place among the SpawnPoint objects (each
+    // at its spawn's place) and the fight NPCs.
     auto& scheduler = *city.spawnScheduler;
     const auto walkRandom = [&] {
         if (!city.random48)
@@ -5237,6 +5256,7 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
     hooks.occupied = [&](size_t slot) {
         const bool occupied = city.spawnPoses[slot].has_value();
         spawnWalked = spawnWalked || occupied;
+        objectWalked = objectWalked || occupied;
         return occupied;
     };
     hooks.despawn = [&](size_t slot) {
@@ -5295,8 +5315,9 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
 //    despawned car takes no Update, no physics step and draws nothing this frame; a despawned pedestrian takes no walk.
 //  - OG-473: StateMachine::update first (startCityBlockingTutorialFrame): GSBlockingTutorial on top as the frame starts
 //    blocks the whole GS3DStuff::update, and a caption whose menu was popped pops now;
-//  - OG-473: the released production car (a level object, so ahead of the SpawnPoint objects in list 0) is checked with
-//    the same frame-start centres, and its despawn (LevelObject::disable) applies at once: no Update, no physics step.
+//  - OG-473: the released production car is checked with the same frame-start centres, and its despawn
+//    (LevelObject::disable) applies at once: no Update, no physics step. OG-484: at its list-0 place (its script
+//    Enable's, CityVehiclePose::listZeroAdded), not ahead of the SpawnPoint objects (OG-473 assumed a load place).
 //  - OG-477: the fight NPCs (level objects) take their NPC::Update in the same walk (`fightNpcs`, the caller's frame-start
 //    test of the port's fight conditions), after the released car; each SpawnPoint pedestrian walks right after its own
 //    despawn check (walkCitySpawns). OG-480: in list 0's Add order (GameObjectList::Add 0x314b0c appends;
@@ -5356,8 +5377,19 @@ void captureCitySpawnFrame(CityRender& city, double deltaMs, bool fightNpcs)
     const auto& node = city.camera.manager.node;
     city.spawnFrame = CityRender::SpawnFrame{CitySpawnCenters::capture(CityCameraPose{node.position, node.target},
         *playback.player, playback.vehicle ? &*playback.vehicle : nullptr)};
-    if (!cityGs3dUpdateBlocked(city) && !cityFailureStateOnTop(city)) cityReleasedCarCheck(city, city.spawnFrame->centers);
     std::vector<CityListZeroObject> npcs;
+    // OG-484: the released production car (OG-473: its checkForDespawn with the same frame-start centres, its despawn
+    // applied at once) at its list-0 place: LevelObject::enable 0x316faa appended it at its script Enable (every city
+    // Vehicle record is disabled at load, +4 0x244), so the SpawnPoint objects spawned and the NPCs enabled before that
+    // Enable precede it and the later ones follow it (CityVehiclePose::listZeroAdded), instead of ahead of them all.
+    const bool releasedCar = !cityGs3dUpdateBlocked(city) && !cityFailureStateOnTop(city) && city.hummerRemovalPending &&
+                             playback.vehicle && city.opening.vehicleActor;
+    if (releasedCar) {
+        if (!playback.vehicle->listZeroAdded)
+            throw std::logic_error("OG-484: the released car " + city.opening.actors.at(*city.opening.vehicleActor).name +
+                                   " has no list-0 place (no script Enable stamped it).");
+        npcs.push_back({playback.vehicle->listZeroAdded, CityListZeroObject::Kind::releasedCar, 0});
+    }
     if (fightNpcs && !cityGs3dUpdateBlocked(city)) {
         // OG-415 / OG-423: the melee AI's lrand48 stream and Factions::s_factions; OG-422: CameraManager::getPosition /
         // getLookAt for Character::shoot's hit warning (the last camera update's values).
@@ -5453,6 +5485,9 @@ void bindCitySpawnPlaybackCar(CityRender& city, size_t slot)
         car.explosionFinished = frame.explosionFinished;
         pose.body = {};
     }
+    // OG-484: the SpawnPoint car is the one list-0 object it was since its spawn (SpawnPoint::getSpawnObject 0x3067b0's
+    // GameObjectManager::Add), not a script Enable: it keeps its spawn's place.
+    playback.vehicle->listZeroAdded = pose.listZeroAdded;
     opening.vehicleActor = found->second.actor;
     opening.vehicleSeated = found->second.seated;
     opening.vehicleCharacterClips = found->second.clips;
@@ -11350,6 +11385,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
                 const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
                 const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
+                // OG-484: PlayerTest::getVehicle 0x301231 as this pass's Vehicle updates read it: NULL in a cinematic
+                // while the native PlayerTest's +0x178 is clear (RetailPlayer::vehicleVisibleInCinematic: from
+                // stopDriving to finishedStopDriving, the exit's door sequence), no blocking commands being skipped
+                // (CityPlayerCarHost::areBlockingCommandsSkipped). Without the player car clips there is no native
+                // PlayerTest and no +0x178 (getVehicle is the car's occupancy, cityPlayerVehicleIsPlaybackCar).
+                playback.playerVehicleHidden = inCinematic && cityRender->opening.vehicleCharacterClips &&
+                                               !cityRender->scriptPlayerCar.vehicleVisibleInCinematic;
+                if (playback.playerVehicleHidden) ++cityRender->hiddenPlayerVehicleFrames;
                 // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
                 // car interaction); it drops the car button under the lock itself (carButtonAccepted).
                 // OG-473: none while GSBlockingTutorial was on top as the frame started (cityGs3dUpdateBlocked): the
@@ -11359,6 +11402,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     : CityDoorSounds{};
                 // OG-469: the AI traffic cars' world frame when drive() stepped none (no playback car, or drive skipped).
                 stepCityAiTrafficWorld(*cityRender, trafficWorldFrames, delta);
+                playback.playerVehicleHidden = false;
                 cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
                 // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
@@ -11460,6 +11504,89 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 objectPassRan = earlyPassRan = true;
             }
+            // OG-484: the object pass of a frame that becomes a cinematic in this frame. GS3DStuff::update 0x2e078d runs the
+            // list-0 walk, PlayerTest::Update (0x2e08a4) and the Vehicle updates and physics (0x2e08f0..0x2e0a12) before
+            // ScriptManager::update (0x2e0a46), whose script starts the cinematic (ScriptManager::setState's cinematic lock,
+            // 0x33f288). That frame's pass is therefore a walking frame's: isInCinematic is still false, the previous
+            // frame's CControlManager lock (syncScriptControlLock above) and PlayerTest's input apply, and
+            // CControlManager::update runs. Each start below (the payphone cinematic, the payphone lock program's post-fight
+            // scene, a pending scene after its fade, the Loco Cooper intro) calls this right before it emplaces the scene,
+            // after its own start test; the pass is the walking block's object pass (the stick walk, the car entry press,
+            // drive() with the frame's input, the AI traffic world, the melee part with the frame's events), with the
+            // frame's input as the walking block would read it now (scriptedArrival: the arrival fade's lock drops it).
+            // A frame that started in a cinematic, the title or a fade ran its pass above; a frame whose frame-start
+            // conditions (fightNpcs) or current walking conditions hold none runs none (as the late pass did, OG-480).
+            // The walking block's other parts (the camera touches, the mission sites, the script programs, the suspension
+            // and the occupancy's HUD edges) stay in the walking block, which a cinematic frame skips, as before.
+            bool startPassRan = false;
+            const auto objectPassBeforeStart = [&](const char* start) {
+                if (objectPassRan || cinematicAtStart || heldAtStart) return;
+                const auto startMovement = cityRender->opening.movementMs;
+                const bool startWalking = startMovement && playback.elapsedMs >= *startMovement &&
+                                          !cityRender->terrain.ground.empty();
+                if (!fightNpcs || !startWalking || (playback.missionFailure && !rewindPending) ||
+                    cityRender->nextMissionFadeMs || (cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender)))
+                    return;
+                if (cityInCinematic(*cityRender))
+                    throw std::logic_error(std::string("OG-484: the object pass before ") + start + " ran in a cinematic.");
+                // The deferred rewind (OG-468) steps after the walking block's object pass; a start in its frame has no
+                // owner for it here.
+                if (rewindPending)
+                    throw RetailScriptError(std::string("unbound host: GS3DStuff::update 0x002e078d (") + start +
+                                            " in the frame of a deferred rewind; its ScriptManager::update follows the "
+                                            "object pass)");
+                // The walking block's script programs do not step in this frame (it becomes a cinematic frame).
+                requireCityCinematicObjectPass(*cityRender, "a frame that starts a cinematic");
+                const bool startOccupied = playback.vehicle && playback.vehicle->occupied;
+                const bool startScriptedArrival = cityRender->returnToLcFadeMs || cityRender->locoCooperPending ||
+                    hummerArrivalFadeDuration(*cityRender) != 0 ||
+                    (cityRender->missionTitleIndex >= 4 && cityRender->pendingHummerCinematic);
+                const auto startInput = startScriptedArrival ? std::array<float, 2>{} : touch->movement(startOccupied);
+                const bool startReached = playback.timeAfterCheckpointMs.has_value();
+                // OG-461: the walk is COnFootControlHandler's stick (handleStickMove 0x32e615 -> PlayerTest::move).
+                if (!startScriptedArrival && !cityGs3dUpdateBlocked(*cityRender) && !startOccupied &&
+                    playback.playerHealth > 0 && playback.playerStickAccepted())
+                    playback.walk(cityRender->opening, cityRender->terrain, startInput, delta,
+                                  cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
+                // OG-404: Shop::trigger(true) 0x305e29 pushes GSWeaponShopMenu from this PlayerTest::Update; the port's
+                // menu frames hold the whole frame loop, which would freeze the cinematic this frame starts.
+                if (!startScriptedArrival && interact && cityRender->weaponShopUnlocked &&
+                    playback.canEnterShop(*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker))
+                    throw RetailScriptError(std::string("unbound host: Shop::trigger 0x00305e29 (the weapon shop press in "
+                                                        "the frame of ") + start + ")");
+                const auto previousJump = playback.longestJumpMeters;
+                const auto previousRamps = playback.visitedJumpRamps;
+                const auto previousSpeed = playback.highestVehicleSpeedKmh;
+                const auto previousDistance = playback.drivenKilometers;
+                // OG-332 / OG-465: the enter press nearest a parked SpawnPoint car (dropped only under a CControlManager lock).
+                if (playback.playerHealth > 0 && playback.carButtonAccepted() && !cityGs3dUpdateBlocked(*cityRender) &&
+                    interact && !startScriptedArrival)
+                    cityPlaybackCarEntry(*cityRender);
+                const auto doorSounds = stepFrameVehicles(startInput, interact && !startScriptedArrival, true, false);
+                stepFrameFight(true, !startOccupied && !cityGs3dUpdateBlocked(*cityRender),
+                               startInput[0] != 0.f || startInput[1] != 0.f);
+                playDoorSounds(doorSounds);
+                // The walking block's achievement maxima and edge prints, which this frame's walking block (skipped: the
+                // frame becomes a cinematic) would otherwise lose (the next frame measures from the new values).
+                if (cityRender->achievements) {
+                    if (playback.longestJumpMeters > previousJump)
+                        cityRender->achievements->recordJump(playback.longestJumpMeters);
+                    if (playback.visitedJumpRamps != previousRamps)
+                        cityRender->achievements->recordJumpRamps(playback.visitedJumpRamps);
+                    if (playback.highestVehicleSpeedKmh > previousSpeed)
+                        cityRender->achievements->recordVehicleSpeed(playback.highestVehicleSpeedKmh);
+                    if (playback.drivenKilometers > previousDistance)
+                        cityRender->achievements->recordKilometerDriven();
+                }
+                if (!startReached && playback.timeAfterCheckpointMs)
+                    std::cout << "Reached retail checkpoint " << cityRender->opening.checkpoint->name << ".\n" << std::flush;
+                const bool startNowOccupied = playback.vehicle && playback.vehicle->occupied;
+                if (startOccupied != startNowOccupied)
+                    std::cout << (startNowOccupied ? "Entered " : "Exited ")
+                              << cityRender->opening.actors[*cityRender->opening.vehicleActor].name << ".\n" << std::flush;
+                ++cityRender->startObjectPasses;
+                objectPassRan = startPassRan = true;
+            };
             // OG-473: the caption as the frame started (cityGs3dUpdateBlocked), as for every step below.
             const bool titleEnded = !rewindPending && !cityGs3dUpdateBlocked(*cityRender) &&
                                     stepCityMission(*cityRender, delta, pressed);
@@ -11683,6 +11810,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // seated; its MoveTo(Marker_C2M0_CAR_P, Player) is the exit (PlayerTest::teleportTo).
             if (playback.payphoneReached && !(playback.vehicle && playback.vehicle->doorAction) &&
                 !cityRender->payphoneCinematic && !cityRender->payphoneGameplayMs) {
+                objectPassBeforeStart("the payphone cinematic's start (script 17)"); // OG-484
                 cityRender->payphoneCinematic.emplace();
                 cityRender->payphoneTeleports = {};
                 cityRender->payphoneEnables = {};
@@ -11789,6 +11917,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
                                    false, &scriptWorld, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
+                        objectPassBeforeStart("the payphone fight's post-fight scene"); // OG-484
                         cityRender->payphoneLockScript.reset();
                         cityRender->activeMissionCinematic = &cityRender->opening.payphone->postFight;
                         cityRender->postFightCinematic.emplace();
@@ -11861,6 +11990,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     fadeComplete = fadeComplete && *lcFade >= double(mission.returnToLcFadeMs) + mission.returnToLcWaitMs;
                 }
                 if (fadeComplete) {
+                    // OG-484: a pending scene's start (or, for scripts 33 / 36, the MissionStart title that replaces it:
+                    // Mission::start 0x3363d1 also runs in ScriptManager::update, after the frame's object pass).
+                    objectPassBeforeStart("a pending mission scene's start");
                     if (cityRender->returnToLcFadeMs) {
                         cityRender->returnToLcFadeMs.reset();
                         clearCityMissionConditions(*cityRender);
@@ -11936,6 +12068,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // animation the player started.
             if (cityRender->locoCooperPending && !playback.scriptedVehicleExit &&
                 !(playback.vehicle && playback.vehicle->doorAction)) {
+                objectPassBeforeStart("the Loco Cooper intro's start (script 26)"); // OG-484
                 cityRender->locoCooperPending = false;
                 cityRender->activeMissionCinematic = &cityRender->opening.payphone->postFight.nextCheckpoint->locoCooperIntro;
                 cityRender->postFightCinematic.emplace();
@@ -12641,7 +12774,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 hummerArrivalFadeDuration(*cityRender) != 0 ||
                 (cityRender->missionTitleIndex >= 4 && cityRender->pendingHummerCinematic);
             const auto input = scriptedArrival ? std::array<float, 2>{} : touch->movement(occupied);
-            // OG-480: a cinematic frame's object pass. GS3DStuff::update 0x2e078d has no isInCinematic test: in a payphone or
+            // OG-480: a cinematic frame's object pass (OG-482: the early pass above runs it for a frame that started in a
+            // cinematic). GS3DStuff::update 0x2e078d has no isInCinematic test: in a payphone or
             // mission cinematic frame it runs the list-0 walk (captureCitySpawnFrame: the fight NPCs' NPC::Update, whose two
             // isInCinematic branches 0x2ffe84 / 0x2ffea4 only skip CheckDestination, not ported for them, and raise EvNPC
             // 0xd for a controller-less NPC with +0x164 0x40, which no CityRender NPC sets), PlayerTest::Update (0x2e08a4:
@@ -12653,29 +12787,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // The walking frames' other parts (the stick walk, the shop and car-entry presses, the camera touches, the
             // mission sites and the script programs) stay in the walking block: their input is dropped under the lock, and
             // requireCityCinematicObjectPass stops strictly on a script program or a Cooper chase in a cinematic frame.
-            // OG-482: this late pass runs only in a frame that became a cinematic in this frame (the payphone's or a scene's
-            // start); a frame that started in one ran its pass above (earlyPassRan). The frame's object pass conditions as
-            // it started (fightNpcs: the list-0 walk's) and now. Deviation (VEHICLE.md "OG-482", open): in the original
-            // that frame's object pass precedes ScriptManager::update, which starts the cinematic, so it is a walking
-            // frame's pass (the previous frame's lock, PlayerTest's input); the port runs this cinematic pass after the start.
-            const bool cinematicObjectPass = !earlyPassRan && !cinematicAtStart && !heldAtStart && fightNpcs && walking &&
-                (!playback.missionFailure || rewindPending) &&
+            // OG-482: a late pass ran here in a frame that became a cinematic in this frame (after the start, as a cinematic
+            // pass). OG-484: that frame now runs the walking frame's object pass right before its start
+            // (objectPassBeforeStart, startPassRan), as GS3DStuff::update 0x2e078d runs it before ScriptManager::update. A
+            // frame that became a cinematic with the frame's object pass conditions (fightNpcs, walking, no failure, fade or
+            // title) but no pass before its start took another start path, which has no object pass owner: it stops here.
+            const bool cinematicObjectPass = !earlyPassRan && !startPassRan && !cinematicAtStart && !heldAtStart &&
+                fightNpcs && walking && (!playback.missionFailure || rewindPending) &&
                 (cinematic || (postFight && !sceneEnded)) && !cityRender->nextMissionFadeMs &&
                 !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender));
-            if (cinematicObjectPass) {
-                requireCityCinematicObjectPass(*cityRender, "a cinematic frame");
-                ++cityRender->cinematicObjectPasses;
-                const auto trafficBefore = cityAiTrafficWorldFrames(*cityRender);
-                playDoorSounds(stepFrameVehicles({0.f, 0.f}, false, true, cinematic));
-                if (trafficBefore && cityAiTrafficWorldFrames(*cityRender) != trafficBefore) ++cityRender->cinematicTrafficSteps;
-                const auto fightsBefore = cityRender->fightFrames;
-                // OG-480 review: CControlManager::update 0x32d72d returns at once in a cinematic (0x32d73e).
-                playback.controlUpdateSkipped = true;
-                stepFrameFight(true, !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
-                               input[0] != 0.f || input[1] != 0.f);
-                playback.controlUpdateSkipped = false;
-                if (cityRender->fightFrames != fightsBefore) ++cityRender->cinematicFightFrames;
-            }
+            if (cinematicObjectPass)
+                throw std::logic_error("OG-484: a frame became a cinematic without the walking object pass before its start "
+                                       "(objectPassBeforeStart).");
             // OG-468: a failure waiting for its rewind (GSFailure popped) no longer holds the object pass.
             if (walking && (!playback.missionFailure || rewindPending) && !cinematic && (!postFight || sceneEnded) &&
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
@@ -12715,24 +12838,25 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     !cityGs3dUpdateBlocked(*cityRender) && interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
                 // OG-482: a scene's last frame ran its object pass (drive(), the melee part, the door feed) above as a
-                // cinematic frame's, before the scene's end and its commands (earlyPassRan). A scene that started and ended
-                // in this one frame never had a cinematic frame start: its object pass would be the start frame's walking
-                // pass before ScriptManager::update, which the port does not run, so it stops here.
-                if (earlyPassRan != sceneEnded) {
+                // cinematic frame's, before the scene's end and its commands (earlyPassRan). OG-484: a scene that started
+                // and ended in this one frame ran the walking frame's object pass before its start (startPassRan), as
+                // GS3DStuff::update runs it before the ScriptManager::update that starts and ends the scene.
+                const bool passRanBefore = earlyPassRan || startPassRan;
+                if (passRanBefore != sceneEnded) {
                     // OG-482 review: a scene that was running as the frame started but whose early pass was held by the
-                    // frame-start conditions (fightNpcs) did not start and end in this frame; that is not the unbound case.
+                    // frame-start conditions (fightNpcs) did not start and end in this frame.
                     if (sceneEnded && cinematicAtStart)
                         throw std::logic_error("OG-482: a scene's last frame ran no early object pass (the frame-start "
                                                "object pass conditions held it) but reached the walking frame.");
                     if (sceneEnded)
-                        throw RetailScriptError("unbound host: GS3DStuff::update 0x002e078d (a mission scene started and "
-                                                "ended in one frame; its object pass precedes the scene's start)");
+                        throw std::logic_error("OG-484: a mission scene started and ended in one frame with no object pass "
+                                               "before its start (objectPassBeforeStart's conditions held it).");
                     throw std::logic_error("OG-482: a walking frame after this frame's early object pass ended no scene.");
                 }
-                if (sceneEnded) ++cityRender->sceneEndObjectPasses;
-                const auto doorSounds = earlyPassRan ? CityDoorSounds{}
+                if (sceneEnded && earlyPassRan) ++cityRender->sceneEndObjectPasses;
+                const auto doorSounds = passRanBefore ? CityDoorSounds{}
                     : stepFrameVehicles(input, interact && !enterShop && !scriptedArrival, true, cinematic);
-                if (!earlyPassRan)
+                if (!passRanBefore)
                     stepFrameFight(true, !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
                                    input[0] != 0.f || input[1] != 0.f);
                 // OG-468: the object pass is over (GS3DStuff::update's PlayerTest::Update 0x2e08a4 and Vehicle steps
@@ -17859,9 +17983,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // cinematic frames too, and list 0 runs in Add order. The diagnostic build's OG480_OLD_CINEMATIC
                         // toggle alone brings both states back to the OG-477 pins; OG480_OLD_ORDER and OG480_OLD_DEAD
                         // alone do not move them. VEHICLE.md "OG-480". Deterministic across runs.
-                        if (randomizerState != 0x26bca1eau || lrand48State != 0x9749c46e6294ull)
+                        // OG-484 re-pin (was Randomizer 0x26bca1ea, lrand48 0x9749c46e6294): a frame whose script starts
+                        // a cinematic runs the walking frame's object pass before the start (GS3DStuff::update 0x2e078d's
+                        // PlayerTest::Update and Vehicle loops precede ScriptManager::update 0x2e0a46), with the frame's
+                        // input, CControlManager::update and the walking melee, instead of a cinematic pass after it.
+                        // The diagnostic build's OG484_OLD_START toggle alone brings both states back to the OG-480 pins;
+                        // OG484_OLD_HIDDEN (getVehicle's cinematic NULL) and OG484_OLD_RELEASED (the released car's
+                        // list-0 place) alone do not move them. VEHICLE.md "OG-484". Deterministic across runs.
+                        if (randomizerState != 0x6c6db180u || lrand48State != 0x94589bc8f4e7ull)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x26bca1ea, lrand48 0x9749c46e6294).");
+                                                     "(Randomizer 0x6c6db180, lrand48 0x94589bc8f4e7).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
@@ -19096,6 +19227,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-482: " << render.sceneEndObjectPasses << " scene-end frames ran the cinematic "
                                   << "object pass before the scene's end; " << render.heldObjectPasses
                                   << " mission title or script FadeOut frames ran the object pass.\n" << std::flush;
+                        std::cout << "OG-484: " << render.startObjectPasses << " frames ran the walking object pass before "
+                                  << "a cinematic's start; " << render.hiddenPlayerVehicleFrames << " object passes read "
+                                  << "PlayerTest::getVehicle as NULL; " << render.releasedCarChecks
+                                  << " released-car checks at the car's list-0 place (" << render.releasedCarChecksAfterObjects
+                                  << " after another list-0 object).\n" << std::flush;
                         std::cout << "OG-477: " << render.cinematicSpawnWalks << " cinematic frames walked the SpawnPoints at "
                                   << "their start (" << render.cinematicSpawnUpdates << " SpawnPoint updates); "
                                   << render.fightFrames << " fight frames ran the fight NPCs in the frame-start walk.\n"

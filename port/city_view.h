@@ -435,6 +435,13 @@ struct CityVehiclePose {
     bool damageEnabled = false;
     double destroyedMs = 0;
     int32_t peakCollisionDamage = 0;
+    // OG-484: the car's place in GameObjectManager list 0 (CityPlayback::listZeroAdds) and the level car it is
+    // (`listZeroActor`). Every city Vehicle record is disabled at load (LevelObject +4 0x244, bit 0 clear), so a mission
+    // car joins list 0 at its script Enable: LevelObject::enable 0x316faa appends it (GameObjectManager::Add 0x31502c),
+    // and an Enable of a car still enabled returns at once (isEnabled 0x31683d) and keeps its place
+    // (CityPlayback::spawnVehicle). A SpawnPoint car keeps its spawn's place (SpawnPose::listZeroAdded).
+    std::uint64_t listZeroAdded = 0;
+    std::string listZeroActor;
     float rearDeformation = 0;
     float frontDeformation = 0;
     int gear = 1;
@@ -512,9 +519,11 @@ struct CitySpawnCenters {
 // SpawnPoint object at its spawn (GameObjectManager::Add 0x3067b0), LevelObject::enable a level object at its Enable
 // (0x316faa, selector 0); a despawn or disable removes it, a later Enable appends it again. `added` is the object's
 // place in that sequence (CityPlayback::listZeroAdds); `kind` and `index` name it: a SpawnPoint slot, the payphone
-// attacker, or a fight opponent (its CityOpening::actors index).
+// attacker, or a fight opponent (its CityOpening::actors index). OG-484: or the released production car (the
+// CityPlayback car under its script Release, index 0), whose checkForDespawn 0x2dd0c1 runs at its own place: the
+// walk hands it to the caller's non-slot update, as an NPC's.
 struct CityListZeroObject {
-    enum class Kind { spawnSlot, payphoneAttacker, fightOpponent };
+    enum class Kind { spawnSlot, payphoneAttacker, fightOpponent, releasedCar };
     std::uint64_t added = 0;
     Kind kind = Kind::spawnSlot;
     size_t index = 0;
@@ -951,6 +960,10 @@ struct CityPlayback {
     // branches (0x2ffe84: a controller-less attacking NPC stops attacking and raises EvNPC 0xd; 0x2ffea4: the
     // adjusted destination is the destination) and NPC::_detect's +356 0x800000.
     bool inCinematic = false;
+    // OG-484: PlayerTest::getVehicle 0x301231 is NULL for this object pass's Vehicle frame (isInCinematic, the
+    // player's +0x178 clear, no skipped blocking commands): CityVehicleCallees::playerVehicleHidden of drive()'s world
+    // frame. The frame loop sets it before each object pass's Vehicle part.
+    bool playerVehicleHidden = false;
     // OG-461: PlayerTest +0x148, which PlayerTest::resumeAttacking 0x3015b9 sets to 1 (the ctor 0x30375c zeroes it);
     // no function of the library reads it.
     int32_t playerResumeAttack = 0;

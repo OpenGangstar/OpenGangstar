@@ -234,6 +234,12 @@ struct CityVehicleCallees {
     // OG-435: EventManager::raise(EvPlayer(state)) 0x35494d of ContactListener::Add 0x32099e..0x3209c2 (state 4: a
     // metatype-38 car touched the player's car); required when reached.
     std::function<void(std::int32_t)> raisePlayerEvent;
+    // OG-484: PlayerTest::getVehicle 0x301231 returns NULL in this frame: ScriptManager::isInCinematic (0x301238), the
+    // player's +0x178 clear (0x301244; PlayerTest::stopDriving clears it, finishedStopDriving and setVehicle set it
+    // again) and no skipped blocking commands (0x301254). Every getVehicle read of the world frame (Vehicle::Update's
+    // speed, jump and damage records, the explosion's killPlayer, the collision sound, a pursuit's race limit, the
+    // ContactListener's player car) then finds no player car, though the car still drives (`driving`).
+    bool playerVehicleHidden = false;
 };
 
 class CityVehiclePhysics {

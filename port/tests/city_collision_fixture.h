@@ -370,6 +370,7 @@ void checkSpawnScheduler();
 void checkSpawnFrameCenters();
 void checkSpawnListZeroWalk();
 void checkListZeroAddOrder();
+void checkReleasedCarListZero(); // OG-484
 void checkBlockingTutorialFrame();
 void checkAmbientPedestrianWalk();
 void checkAmbientVehicleDrive();

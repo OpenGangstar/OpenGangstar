@@ -51,6 +51,7 @@ int wmain(int argc, wchar_t** argv)
         checkSpawnFrameCenters();
         checkSpawnListZeroWalk();
         checkListZeroAddOrder();
+        checkReleasedCarListZero();
         checkBlockingTutorialFrame();
         checkAmbientPedestrianWalk();
         checkAmbientVehicleDrive();

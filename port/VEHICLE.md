@@ -2103,11 +2103,14 @@ call sites; none is on GS3DStuff::update's own path.
   (OG-482 ports EvNPC 0xd and checks the skips).
 - The payphone attacker takes sequence 0 (before every SpawnPoint object); its real Add time is the payphone level
   load (OG-482: it is script 17's Enable, now its list-0 place).
-- The released car's check still runs before the list-0 NPCs, as in OG-477.
+- The released car's check still runs before the list-0 NPCs, as in OG-477 (resolved by OG-484: at its script Enable's
+  list-0 place).
 - The mission-site logic (advancePayphone, the repair shop, the camera touches) does not run in cinematic frames.
 - PlayerTest::updateCarInteraction 0x30406d (six isInCinematic tests: the door sequence's unlock and open-from-inside
   variants) and PlayerTest::getVehicle 0x301231 (NULL in a cinematic unless +0x178) are not modelled in the cinematic
   drive(); the matrix census has the player car never moving in a cinematic frame, and no door action was checked.
+  (Resolved by OG-484: the six tests gate camera calls only and RetailPlayer already ports them; drive()'s world frame
+  now reads getVehicle's cinematic NULL.)
 
 ## Evidence (OG-480)
 
@@ -2198,8 +2201,8 @@ call sites; none is on GS3DStuff::update's own path.
 
 ## Deviations and open items (OG-482)
 
-- **Open gap: a frame that becomes a cinematic in that frame (a scene's or the payphone's start) runs its object pass
-  after the start, as a cinematic pass (the late pass).** In the original its object pass precedes ScriptManager::update,
+- Resolved by OG-484 (see "OG-484"): a frame that becomes a cinematic in that frame (a scene's or the payphone's start)
+  ran its object pass after the start, as a cinematic pass (the late pass). In the original its object pass precedes ScriptManager::update,
   which starts the cinematic, so it is a walking frame's pass: the previous frame's lock and PlayerTest's input apply.
 - Checked (OG-482 review): no throttle or walk latches on the device. CControlManager::lock 0x32d1bd calls the active
   handler's vt+0x14, CDrivingControlHandler::releaseKeyboardKeys 0x32d8bd, which zeroes Vehicle +984 / +988 (the only
@@ -2210,20 +2213,23 @@ call sites; none is on GS3DStuff::update's own path.
   pedal raises no Held event. The on-foot move state does persist without EvStickReleased (COMBAT.md "Walking under a
   lock"), but every title and entrance FadeOut follows a checkpoint with +96 set or a StopObject(Player), which stops
   PlayerTest. The early pass's zero input is therefore the device's.
-- **Open gap: PlayerTest::getVehicle 0x301231 returns NULL in a cinematic unless +0x178; PlayerTest::updateCarInteraction
-  0x30406d's six isInCinematic tests (door unlock and open-from-inside variants) are not modelled.** The early pass feeds
+- Resolved by OG-484 (see "OG-484"): PlayerTest::getVehicle 0x301231 returns NULL in a cinematic unless +0x178;
+  PlayerTest::updateCarInteraction 0x30406d's six isInCinematic tests were listed as not modelled (OG-484: the six tests
+  gate only CameraManager calls and _SetTarget's camera part, which the native RetailPlayer already ports; the vehicle
+  world's getVehicle reads now see the NULL). The early pass feeds
   the door animation `isInCinematic` (feedCityPlayerDoorAnimation's cinematic flag is now true for mission scenes, not
   only the payphone's), but drive() still finds the player's car. The matrix has the player car never moving in a
   cinematic frame.
 - **Open gap: the mission-site logic (advancePayphone, the repair shop, the camera touches, the radio) and the script
   programs do not run in cinematic, title or FadeOut frames.** Script programs and the Cooper chase stop loudly there
   (requireCityCinematicObjectPass); the site logic stays gated by `!sceneEnded` and the walking block.
-- **Open gap: the released production car's check still runs at its load place in the walk, before the list-0 NPCs**
-  (OG-477). A level object enabled at load keeps its load place (LevelObject::enable returns for an enabled object), so
+- Resolved by OG-484 (see "OG-484"): the released production car's check ran at its load place in the walk, before the
+  list-0 NPCs (OG-477). A level object enabled at load keeps its load place (LevelObject::enable returns for an enabled object), so
   this is faithful only if the car is enabled at load; not checked.
 - Ranged-model opponents (CityRender's armed NPCs) are not subject to EvNPC 0xd; only the melee model is.
 - The player's CheckDestination skip is vacuous: the city player has no destination walk in a cinematic.
-- A scene that starts and ends in one frame throws (see above); none does in the matrix.
+- A scene that starts and ends in one frame throws (see above); none does in the matrix. (OG-484: it now runs the walking
+  object pass before its start and no longer throws.)
 - The payphone fight is in no matrix case; the --opening-retry-smoke-test runs it (OG-482 review, a diagnostic print:
   script 17's Enable(Loco_00) at 500 ms takes list-0 place 1, before any SpawnPoint add, and ActorAttack finds it), so its
   order equals the old sequence 0 there.
@@ -2342,3 +2348,92 @@ call sites; none is on GS3DStuff::update's own path.
   the same health (500) and +511, with no throw.
 - `retail_mission_production_assets` prints the opcode-72 follow-up commands above.
 - Mutations (`build/reviews/OG-475/scripts/mutations.py`) and the unchanged matrix and smokes: OG-475 notes.
+
+# OG-484: the object pass of a frame that starts a cinematic, PlayerTest::getVehicle in a cinematic, mission cars in list 0
+
+## Original logic
+
+- GS3DStuff::update 0x2e078d runs the list-0 walk, PlayerTest::Update (0x2e08a4) and the Vehicle updates and physics
+  (0x2e08f0..0x2e0a12) before ScriptManager::update (0x2e0a46). A frame whose script starts a cinematic (the cinematic
+  lock of ScriptManager::setState, 0x33f288) has therefore run its object pass as a walking frame: isInCinematic is
+  still false, the previous frame's CControlManager lock and PlayerTest's input apply, CControlManager::update runs.
+- PlayerTest::getVehicle 0x301231 returns NULL when ScriptManager::isInCinematic (0x301238), the player's +0x178 byte
+  is clear (0x301244) and the blocking commands are not skipped (0x301254); otherwise +0x108, the car. +0x178 is cleared
+  only by PlayerTest::stopDriving (0x30471a, `strb r4(0), [r0, #0x178]`) and set again by finishedStopDriving (0x301e74)
+  and setVehicle: getVehicle is NULL only in a cinematic during the player's exit door sequence.
+- PlayerTest::updateCarInteraction 0x30406d has six isInCinematic tests, all of them on camera calls only:
+  case 5 (0x304272) `CControlManager::enterCar(!cinematic)` 0x304282 (0x32d38c: the bool gates CameraManager::enterMode(2,
+  vehicle, 0.1)); case 6 (0x30433a) gates CameraManager::goToSide 0x304616 and setTouchScreenInputs 0x304620, and
+  (0x30437c) `_SetTarget(NULL, !cinematic)` 0x30438e; case 14 (0x304438) `_SetTarget` 0x30444a (its setTouchScreenInputs
+  (false) 0x3043b6 is unconditional); case 9 (0x3044fe) gates enterMode(0) 0x30463a and setTouchScreenInputs 0x304644,
+  and (0x304556) `_SetTarget` 0x304568 before exitCar(true) 0x304574. _SetTarget 0x301260 with NULL clears +0x108 and
+  calls CameraManager::enterMode(0, player, 0.3) when the camera mode is 1, or when the bool is set and
+  !(flags240 & 0xfe); then Lock::setTarget(NULL).
+- The getVehicle reads in the world frame (Vehicle::Update / collision / explode / disable, ContactListener::Add's
+  GetPlayer()->getVehicle()): recordVehicleSpeed, recordOnJump, the race chase limit (flags 0x10000000), killPlayer on
+  the explosion, the destroyed vehicle's leave, collision sound and recordDamage (`playerVehicle == this || flags344 &
+  0x1000 || +240 == 6`, else +511 |= 1).
+- Every city Vehicle record (the mission cars) has +4 0x244, bit 0 clear: disabled at load. Its list-0 place is
+  therefore its script Enable (LevelObject::enable 0x316faa -> GameObjectManager::Add appends; an Enable of an enabled
+  object returns at once, isEnabled 0x31683d). allscripts.gmap's car Enables (opcode 21): 17 7 aLincoln_00, 18 6
+  aHummer_00, 19 6 / 20 7 aPimpCarF_00, 25 6 / 26 9 / 27 7 aHummer_00, 26 41 aCooper_00, 29 21 aPimpCarF_00, 30 127
+  aCooper_00, 31 6 aVan_00, 33 8 aLincoln_00, 33 86 aPimpCar_00, 36 78 / 37 70 aPickup_00 (scripts 21..24, 34, 35 and 43
+  enable further cars; CityRender runs none of them). A SpawnPoint car is the list-0 object of its
+  spawn (SpawnPoint::getSpawnObject's Add).
+
+## Port
+
+- vulkan.cpp, frame loop: `objectPassBeforeStart(start)` runs the walking block's object pass (the stick walk, the car
+  entry press, drive() with the frame's input, the AI traffic world, the melee part with the frame's events, the door
+  sounds, the achievement maxima and the checkpoint / Entered / Exited prints) right before each cinematic start that
+  precedes the walking block: the payphone cinematic (script 17), the payphone lock program's post-fight scene, a
+  pending mission scene after its fade (including the scripts 33 / 36 title branch) and the Loco Cooper intro (script
+  26). Each start's own test runs first. The late cinematic pass (OG-480: the start frame's pass after the start, as a
+  cinematic pass) is gone; a frame that became a cinematic without the start pass throws a logic_error.
+- Loud stops in the start pass: a script program or a Cooper chase alive (requireCityCinematicObjectPass), a weapon shop
+  press (`unbound host: Shop::trigger 0x00305e29`), a deferred rewind in the frame (`unbound host: GS3DStuff::update`),
+  and a start found already in a cinematic (logic_error).
+- A scene that starts and ends in one frame now runs the start pass before its start; it throws only when the start
+  pass's conditions held it.
+- getVehicle's cinematic NULL: `CityVehicleCallees::playerVehicleHidden` (set per drive() from
+  `CityPlayback::playerVehicleHidden` = the cinematic, the car's door clips and `!scriptPlayerCar.vehicleVisibleInCinematic`,
+  the port's +0x178) makes CityVehicleWorld's playerVehicleCar() NULL for the Vehicle host's playerVehicle(), the
+  ContactListener's and the AI world's player vehicle. The car keeps driving (drivingCar() unchanged for the owner and
+  seat). The AI traffic world's callees take the same flag.
+- updateCarInteraction's six tests need no new code: the native RetailPlayer::updateCarInteraction (retail_player.cpp)
+  already ports them, with CityPlayerCarHost::isInCinematic fed by the door animation's cinematic flag. The OG-482 gap
+  text ("not modelled") was inaccurate.
+- Mission cars in list 0: `CityVehiclePose::listZeroAdded` / `listZeroActor`. CityPlayback::spawnVehicle (the 9 script
+  Enable sites in vulkan.cpp and placeOpeningVehicle) appends the car (`nextListZeroAdd()`), or keeps the place when the
+  playback car is already that level car (the Enable of an enabled object). The SpawnPoint car bound as the playback car
+  keeps its spawn's place. captureCitySpawnFrame puts the released car (`hummerRemovalPending`) in the list-0 walk as
+  `CityListZeroObject::Kind::releasedCar` at that place; walkCitySpawns dispatches it to cityReleasedCarCheck. A released
+  car with no place throws a logic_error.
+- The Continue smoke and the probe print `OG-484: N frames ran the walking object pass before a cinematic's start; M
+  object passes read PlayerTest::getVehicle as NULL; R released-car checks at the car's list-0 place (A after another
+  list-0 object).`
+
+## Deviations and open items
+
+- **Open gap: a mission car enabled but not the playback car (the second car of a script, e.g. 26 41 aCooper_00 beside
+  26 9 aHummer_00, or 33 86 aPimpCar_00 beside 33 8 aLincoln_00) has no list-0 place; only the playback car is
+  stamped.** None is released in the matrix.
+- **Open gap: the port's restaging (activateNextMissionVehicle, activatePostLcDrive) respawns a car the original keeps
+  enabled; such a respawn takes a new list-0 place when the playback car was another level car in between.**
+- **Open gap: a script Disable (22) of a car does not drop its place; the next Enable of the same car while it is still
+  the playback car keeps the old place.**
+- Not a gap: the cinematic starts after the walking block (the script programs' starts) already follow
+  the frame's object pass, and the title end is a held frame (OG-482's early pass).
+
+## Evidence
+
+- cp31 is the only matrix value that moves: its random streams go from Randomizer 0x26bca1ea, lrand48 0x9749c46e6294 to
+  Randomizer 0x6c6db180, lrand48 0x94589bc8f4e7 (re-pinned, deterministic over three runs). The diagnostic build
+  (`scripts/instrument.py`) with OG484_OLD_START, OG484_OLD_HIDDEN and OG484_OLD_RELEASED together reproduces b149 /
+  b150 byte for byte over the whole matrix; OG484_OLD_START alone brings cp31 back to the old pins; OG484_OLD_HIDDEN,
+  OG484_OLD_RELEASED and the two together do not move it. Every other case's stdout is unchanged apart from the probe
+  lines.
+- Unit tests: city_vehicle_steering `hiddenPlayerVehicle` (no recordVehicleSpeed while getVehicle is NULL, again with
+  it back; the fixture car is +240 == 6, whose damage Vehicle::collision 0x313385 records either way, 0x313526) and
+  `listZeroEnablePlace`; city_collision `checkReleasedCarListZero`. 7 of 7 unit mutations caught
+  (`scripts/mutations.py`).

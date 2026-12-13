@@ -676,6 +676,37 @@ void checkListZeroAddOrder()
             "Vehicle::isDead is not health <= 0 (a burning, unexploded car is dead).");
 }
 
+// OG-484: the released production car's checkForDespawn at its list-0 place. Its script Enable (LevelObject::enable
+// 0x316faa: GameObjectManager::Add appends) put it after the SpawnPoint objects spawned and the NPCs enabled before it, and
+// ahead of the later ones; the walk hands it to the caller's non-slot update with its kind (no slot hook).
+void checkReleasedCarListZero()
+{
+    struct Slot { bool occupied; int32_t type; };
+    auto slots = std::make_unique<std::vector<Slot>>(std::vector<Slot>{{true, 5}, {true, 3}, {true, 5}});
+    auto calls = std::make_unique<std::vector<std::string>>();
+    CitySpawnWalkHooks hooks;
+    hooks.occupied = [&](size_t slot) { return (*slots)[slot].occupied; };
+    hooks.despawn = [&](size_t slot) { calls->push_back("check" + std::to_string(slot)); return false; };
+    hooks.nodeVisible = [](size_t) { return true; };
+    hooks.objectType = [&](size_t slot) { return (*slots)[slot].type; };
+    hooks.update = [&](size_t slot) { calls->push_back("update" + std::to_string(slot)); };
+    using Kind = CityListZeroObject::Kind;
+    auto objects = std::make_unique<std::vector<CityListZeroObject>>(std::vector<CityListZeroObject>{
+        {6, Kind::releasedCar, 0}, {3, Kind::spawnSlot, 0}, {8, Kind::spawnSlot, 1}, {5, Kind::fightOpponent, 2},
+        {9, Kind::spawnSlot, 2}});
+    const auto update = [&](const CityListZeroObject& object) {
+        calls->push_back(object.kind == Kind::releasedCar ? "released" : "npc" + std::to_string(object.index));
+    };
+    const auto vehicles = walkCityListZero(*objects, hooks, update);
+    require(*calls == std::vector<std::string>{"check0", "update0", "npc2", "released", "check1", "check2", "update2"},
+            "The released car is not checked at its Enable's list-0 place.");
+    require(vehicles == std::vector<size_t>{1}, "The released car went to s_vehicles or moved a kept car.");
+    // Without SpawnPoint slots (citySpawnsRun false) the car and the NPCs still walk in Add order.
+    calls->clear();
+    walkCityListZero({{6, Kind::releasedCar, 0}, {5, Kind::fightOpponent, 2}}, {}, update);
+    require(*calls == std::vector<std::string>{"npc2", "released"}, "The slotless walk dropped or reordered the released car.");
+}
+
 // OG-473: GSBlockingTutorial's frame timing (CityBlockingTutorialFrame): a press pops the menu (MenuManager::update after
 // that frame's StateMachine::update), the next StateMachine::update pops the state (GSBlockingTutorial::update 0x2e0c89)
 // and the GS3DStuff::update after that is the first to run again.

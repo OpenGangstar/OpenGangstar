@@ -428,6 +428,68 @@ void ramParkedCar(const CityActor& car, const CityActor& parkedActor)
               << ", parked pushed to y " << parked.position[1] << "\n";
 }
 
+// OG-484: PlayerTest::getVehicle 0x301231 is NULL in a cinematic while the player's +0x178 is clear (the exit's door
+// sequence): the world frame's getVehicle reads (CityVehicleCallees::playerVehicleHidden) find no player car, though the
+// car still drives. Vehicle::Update's recordVehicleSpeed (the `host.playerVehicle() == this` test) then skips the car;
+// with getVehicle back, it records again.
+void hiddenPlayerVehicle(const CityActor& car, const CityActor& parkedActor)
+{
+    const auto rigOwner = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, 3000, 0}); // on the heap
+    auto& rig = *rigOwner;
+    const auto parkedOwner = std::make_unique<OtherCar>(parkedActor, rig.terrain, std::array<float, 3>{0, 0, 0}, 90.f, false);
+    auto& parked = *parkedOwner;
+    auto& player = rig.vehicle();
+    const auto playerStart = player.state().health;
+    rig.callees.playerVehicleHidden = true;
+    int frames = 0;
+    for (; frames < 400 && player.state().health == playerStart; ++frames) {
+        rig.frame(20, 1, 0);
+        parked.move({0, 0}, 20);
+    }
+    require(player.state().health < playerStart, "The hidden player car did not reach the parked car.");
+    require(rig.forwardSpeed() != 0 || frames > 1, "The hidden player car did not drive.");
+    require(rig.statistics.highestSpeedKmh == 0,
+            "Vehicle::Update recorded the speed (" + std::to_string(rig.statistics.highestSpeedKmh) +
+                " km/h) of a car PlayerTest::getVehicle does not return.");
+    // Vehicle::collision 0x313385 (the +240 == 6 test at 0x313526) records the damage of a +240 == 6 car whoever drives it: the fixture car is one, so the
+    // ram records with or without getVehicle (the `|| unknown240 == 6` arm).
+    require(player.kind240() != 6 || rig.statistics.peakDamage == playerStart - player.state().health,
+            "Vehicle::collision dropped a +240 == 6 car's damage record with getVehicle NULL.");
+    rig.callees.playerVehicleHidden = false;
+    for (int i = 0; i < 5; ++i) {
+        rig.frame(20, 1, 0);
+        parked.move({0, 0}, 20);
+    }
+    require(rig.statistics.highestSpeedKmh > 0, "Vehicle::Update did not record the player car's speed with getVehicle back.");
+    std::cout << "hidden player vehicle: " << frames << " frames to the ram, no speed record; "
+              << rig.statistics.highestSpeedKmh << " km/h recorded after\n";
+}
+
+// OG-484: a mission car's list-0 place is its script Enable's (every city Vehicle record is disabled at load, +4 0x244):
+// CityPlayback::spawnVehicle appends it (LevelObject::enable 0x316faa -> GameObjectManager::Add); an Enable of the car
+// still the playback car returns at once (isEnabled 0x31683d) and keeps its place; a car gone from the world, or another
+// level car, is appended again.
+void listZeroEnablePlace(const CityActor& car, const CityActor& otherActor)
+{
+    const auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
+    const auto playback = std::make_unique<CityPlayback>();
+    playback->nextListZeroAdd(); // 1: a SpawnPoint object spawned before the Enable
+    require(playback->spawnVehicle(car, *terrain, {0, 0, 0}, 0) && playback->vehicle->listZeroAdded == 2 &&
+                playback->vehicle->listZeroActor == car.name,
+            "spawnVehicle did not append the enabled car to list 0.");
+    playback->nextListZeroAdd(); // 3: spawned after it
+    require(playback->spawnVehicle(car, *terrain, {500, 0, 0}, 90) && playback->vehicle->listZeroAdded == 2 &&
+                playback->listZeroAdds == 3,
+            "An Enable of the enabled car moved its list-0 place.");
+    playback->vehicle.reset(); // gone (despawned or disabled)
+    require(playback->spawnVehicle(car, *terrain, {0, 0, 0}, 0) && playback->vehicle->listZeroAdded == 4,
+            "A re-enabled car did not take a new list-0 place.");
+    require(playback->spawnVehicle(otherActor, *terrain, {0, 0, 0}, 0) && playback->vehicle->listZeroAdded == 5 &&
+                playback->vehicle->listZeroActor == otherActor.name,
+            "Another level car kept the previous car's list-0 place.");
+    std::cout << "list-0 Enable place: " << car.name << " 2, kept 2, again 4; " << otherActor.name << " 5\n";
+}
+
 // OG-435: the player car rams a traffic car crossing its path. The traffic car follows its mover until the ram
 // holds it (it touches the player's car, or Vehicle::collision's +511 bit 0 is set: a later contact's
 // Vehicle::collision clears it first, 0x3133b0); held, the mover stops and the Vehicle moves alone; once the player's
@@ -1086,6 +1148,8 @@ int main(int argc, char** argv) try {
     waterSurface(car);
     deathWater(car);
     ramParkedCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    hiddenPlayerVehicle(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    listZeroEnablePlace(car, cityRetailVehicleActor(opening, "aPickup_00"));
     ramTrafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     blockedTrafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     trafficIntoParkedCar(car, cityRetailVehicleActor(opening, "aPickup_00"));

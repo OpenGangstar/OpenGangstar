@@ -530,6 +530,13 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
                 return c;
         return nullptr;
     }
+    // OG-484: PlayerTest::getVehicle 0x301231 as a read in the world frame sees it: the driving car, or NULL while the
+    // frame's callees say getVehicle is NULL (a cinematic during the player's exit: CityVehicleCallees::
+    // playerVehicleHidden). Outside a world frame (no callees bound) the driving car.
+    CityVehiclePhysics::Impl *playerVehicleCar() const {
+        auto *c = drivingCar();
+        return c && c->callees && c->callees->playerVehicleHidden ? nullptr : c;
+    }
     void step(CityVehiclePhysics::Impl &advancing, double deltaMs, const CityVehicleCallees &callees,
               CityVehicleStatistics &statistics, const std::function<void()> &input);
     void updateActiveBodies(const std::array<float, 3> &center, float halfExtentCm);
@@ -548,7 +555,7 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
         return c ? &c->playerOwner : &noPlayer;
     }
     RetailPhysicsOwnerState *playerVehicle() override {
-        auto *c = drivingCar();
+        auto *c = playerVehicleCar(); // OG-484: ContactListener's GetPlayer()->getVehicle()
         return c ? &c->car->ownerIdentity() : nullptr;
     }
     RetailContactVector position(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetPosition"); }
@@ -799,7 +806,7 @@ struct CityVehicleWorld::Impl::DrivingPlayer final : CityAiManager::Player {
     bool exists() override { return true; }
     bool seated() override { return world.drivingCar() != nullptr; }
     RetailVehicle *vehicle() override {
-        auto *c = world.drivingCar();
+        auto *c = world.playerVehicleCar(); // OG-484: getVehicle's cinematic NULL
         return c ? c->car.get() : nullptr;
     }
 };
@@ -955,7 +962,7 @@ void CityVehicleWorld::Impl::playHorn(RetailPhysicsOwnerState &o) {
 }
 
 RetailVehicle *CityVehiclePhysics::Impl::playerVehicle() {
-    auto *c = contacts.impl().drivingCar();
+    auto *c = contacts.impl().playerVehicleCar(); // OG-484: NULL in a cinematic during the exit (0x301231)
     return c ? c->car.get() : nullptr;
 }
 

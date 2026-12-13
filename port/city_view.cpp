@@ -2304,7 +2304,14 @@ bool CityPlayback::spawnVehicle(const CityActor& actor, const CityTerrain& terra
     const auto hit = terrain.groundContact(position, std::nullopt, 120, 120);
     if (!hit) return false;
     position[2] = hit->height;
+    // OG-484: the Enable's list-0 place (CityVehiclePose::listZeroAdded): a car still the playback car under the same
+    // level name is enabled and keeps its place (LevelObject::enable returns at once); otherwise GameObjectManager::Add
+    // appends it.
+    const auto listZeroKept = vehicle && vehicle->listZeroActor == actor.name ? std::optional(vehicle->listZeroAdded)
+                                                                                : std::nullopt;
     vehicle = CityVehiclePose{position, yaw};
+    vehicle->listZeroAdded = listZeroKept ? *listZeroKept : nextListZeroAdd();
+    vehicle->listZeroActor = actor.name;
     vehicle->groundTriangle = hit->triangle;
     vehicle->health = actor.vehicleHealth.value_or(0);
     vehicle->maxHealth = actor.vehicleMaxHealth;
@@ -2915,6 +2922,7 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
     callees.killPlayer = [this] { playerHealth = 0; };
     callees.raisePlayerEvent = playerEvent; // OG-435: ContactListener::Add's EvPlayer 4 (empty: throws when reached)
+    callees.playerVehicleHidden = playerVehicleHidden; // OG-484: PlayerTest::getVehicle 0x301231's cinematic NULL
     // OG-463: the world's cars reach the session's AIManager (their controllers, EvNPCVehicle's WantedLevelManager)
     // with this playback as PlayerTest.
     context.vehicleWorld().bindAi(aiManager());
