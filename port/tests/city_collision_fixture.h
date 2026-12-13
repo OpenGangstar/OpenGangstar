@@ -368,6 +368,7 @@ void verifyMaterialModes();
 void checkSpawnRules();
 void checkSpawnScheduler();
 void checkSpawnFrameCenters();
+void checkSpawnListZeroWalk();
 void checkBlockingTutorialFrame();
 void checkAmbientPedestrianWalk();
 void checkAmbientVehicleDrive();
@@ -421,6 +422,7 @@ void verifyFailureScreenStop();
 
 // city_collision_fight.cpp: the NPC melee and armed fight AI.
 void verifyMeleeAi();
+void verifyFightUpdateSplit();
 void verifyArmedNpc();
 void verifyFightAllyAndSearchRange();
 void verifyFightAi();

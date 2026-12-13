@@ -5,6 +5,7 @@
 #include "retail_weapon_effects.h"
 #include "retail_world_load.h"
 
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -26,6 +27,14 @@ bool nearBox(const std::array<float, 3>& point, const std::array<float, 3>& posi
            point[1] <= position[1] + reach;
 }
 
+// OG-477: retailApplyExplosionDamage's factor (radius - |victim - source|) / radius in single precision (the victim's
+// GetPosition first): at or below 0 the amount is (int)(damage * 0) = 0 for any damage.
+bool vehicleUnharmed(const std::array<float, 3>& victim, const std::array<float, 3>& source, float radius)
+{
+    const float dx = victim[0] - source[0], dy = victim[1] - source[1], dz = victim[2] - source[2];
+    return (radius - std::sqrt(dx * dx + dy * dy + dz * dz)) / radius <= 0.0f;
+}
+
 // The victims' identities as LevelObject tokens: retailApplyExplosionDamage only compares and passes them back.
 RetailEffectObject token(const Victim& victim)
 {
@@ -45,6 +54,11 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
     for (std::size_t i = 0; i < victims.size(); ++i) {
         const auto& victim = victims[i];
         if (victim.kind == Victim::Kind::vehicle) {
+            // OG-477: a Vehicle at or beyond `radius` from the source takes amount 0 (0x32f7ee..0x32f80a: the factor
+            // clamps at 0), and Vehicle::applyDamage 0x30a2e1 (vt+0x84) then stores health - 0 (0x30a2f2), whether or
+            // not +4 bit 2 is set; its category (3) is not 5, so the dead-in-vehicle branch is not reached either. Its
+            // shapes change nothing however many the query returns: it is left out (no shapes needed).
+            if (vehicleUnharmed(victim.position, position, radius)) continue;
             if (nearBox(victim.position, position, radius, retailCityExplosionVehicleReachCm))
                 stop(victim, "a Vehicle, whose Box2D bodies (Vehicle::CreateBody) CityRender does not keep");
             continue;

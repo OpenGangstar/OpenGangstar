@@ -1221,6 +1221,31 @@ bool CitySpawnCenters::despawns(int32_t objectType, const std::array<float, 3>& 
     return x*x + y*y + z*z >= limit;
 }
 
+bool CitySpawnCenters::checkForDespawn(int32_t objectType, const std::array<float, 3>& position, bool playerCar,
+                                       bool dead) const
+{
+    if (objectType != 3 && objectType != 5)
+        throw std::logic_error("OG-473: a SpawnPoint object of s_type " + std::to_string(objectType) +
+                               " reached GS3DStuff::checkForDespawn 0x2dd0c1 (only 3 and 5 are modelled).");
+    // 0x2dd1b0..0x2dd1ba: a car's isDead goes straight to the distance test (0x2dd1bc); a live one reaches the
+    // +240 / +344 keep (unreachable here) and the PlayerTest +368 / +312 / +316 keep (0x2dd29c..0x2dd2c4).
+    if (objectType == 3 && playerCar && !dead) return false;
+    return despawns(objectType, position);
+}
+
+std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks& hooks)
+{
+    std::vector<size_t> vehicles; // s_vehicles (GOT +0x6a38), cleared before the pass (0x2e084e..0x2e085a)
+    for (size_t slot = 0; slot < slots; ++slot) {
+        if (!hooks.occupied(slot)) continue;
+        if (hooks.despawn(slot)) continue;          // 0x2e0880: GameObjectManager::despawn hands over the next object
+        if (!hooks.nodeVisible(slot)) continue;     // 0x2e0b1a..0x2e0b2a: +0x10 null or vt+0x48 false
+        if (hooks.objectType(slot) == 3) vehicles.push_back(slot); // 0x2e0b38 / 0x2e0b5c
+        else hooks.update(slot);                    // 0x2e0b44: vt+0x6c Update(elapsed)
+    }
+    return vehicles;
+}
+
 CityMaterialMode citySurfaceMaterialMode(const CityMaterial& material, bool placedCity)
 {
     const std::string_view texture = material.texture;
@@ -4521,7 +4546,7 @@ void meleeDetect(MeleeNpc& npc)
         }
         void arrest() override { meleeUnported("NPC::_arrest 0x2fd6c1"); }
         void raiseDetectEvent(std::int32_t state) override { n.raiseNpcEvent(state, n.combatSelf()); }
-        // ScriptManager::isInCinematic 0x33d04d: updateLocoFight runs only outside the cinematics (vulkan.cpp).
+        // ScriptManager::isInCinematic 0x33d04d: updateFightNpcs runs only outside the cinematics (vulkan.cpp).
         bool inCinematic() override { return false; }
         bool objectHasSceneNode(RetailAiObject) override { return true; }
         std::int32_t objectCategory(RetailAiObject object) override { return n.objectCategory(object); }
@@ -5402,6 +5427,16 @@ std::optional<int32_t> CityPlayback::npcFaction(const CityOpening& opening, std:
     return std::nullopt;
 }
 
+namespace {
+// OG-422: BulletTraceManager::OnAnimate 0x2f064d (the scene's animate pass after the frame's updates).
+void animateCityBulletTraces(CityPlayback& playback)
+{
+    if (!playback.bulletTraces) return;
+    playback.bulletTraces->view = playback.bulletTraceView; // OG-431: the renderer's impact scenes
+    playback.bulletTraces->manager.onAnimate();
+}
+} // namespace
+
 void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs)
 {
     if (!player || !opening.payphone) return;
@@ -5409,6 +5444,27 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
     const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
     meleeRealTimeMs += static_cast<uint32_t>(elapsed);
     updatePlayerReaction(*this, opening, terrain, elapsed);
+    updateFightNpcs(opening, terrain, deltaMs, false);
+    animateCityBulletTraces(*this);
+}
+
+// OG-477: PlayerTest::Update's melee part (0x2e08a4), after the list-0 walk's NPC::Update (updateFightNpcs) and the
+// player's attack input (punchLocoOpponent / punchPayphoneOpponent). The frame's clock was advanced by updateFightNpcs.
+void CityPlayback::updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs)
+{
+    if (!player || !opening.payphone) return;
+    updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
+    animateCityBulletTraces(*this);
+}
+
+// OG-477: the fight NPCs' NPC::Update in the list-0 walk (GS3DStuff::update 0x2e0b44): the payphone attacker and every
+// fight opponent. `advanceClock`: the frame's elapsed time advances the melee clock first (false: the caller did).
+void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
+                                   bool advanceClock)
+{
+    if (!player || !opening.payphone) return;
+    const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
+    if (advanceClock) meleeRealTimeMs += static_cast<uint32_t>(elapsed);
     // The payphone attacker: ActorAttack(attacker, Player) 0x33b186: setNextAnimation(-1), NPC::attackTarget(Player).
     if (payphoneAttack && payphoneAttack->target == "Player") {
         const auto& route = *opening.payphone;
@@ -5516,11 +5572,6 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
             continue;
         }
         updateMeleeNpc(*this, opening, terrain, body, elapsed);
-    }
-    // OG-422: BulletTraceManager::OnAnimate 0x2f064d (the scene's animate pass after the frame's updates).
-    if (bulletTraces) {
-        bulletTraces->view = bulletTraceView; // OG-431: the renderer's impact scenes
-        bulletTraces->manager.onAnimate();
     }
 }
 

@@ -10565,9 +10565,9 @@
     },
     {
       "id": "OG-477",
-      "status": "TODO",
+      "status": "DONE",
       "description": "World-update order and cinematics: run the SpawnPoint walk during cinematics as GS3DStuff::update does (no cinematic test before the list-0 walk) and remove the updateCitySpawns fallback; the object-list order (pedestrian walk inside the frame-start walk after each slot's despawn check, fight NPC AI split from the player melee and run before walk/drive, the +0x10 vt+0x48 gate) with lrand48 re-pinning by draw-order evidence; despawn a wrecked playback SpawnPoint car as the original skips the keeps for dead cars.",
-      "notes": "From the OG-473 review."
+      "notes": "From the OG-473 review. Done: GS3DStuff::update has no cinematic test on the spawn path (isInCinematic has no caller in update, updateVisibility, checkForDespawn, UpdateSpawnCenters, canSpawn, SpawnPoint::Update) and no cinematic state exists, so the SpawnPoint walk and spawns run every cinematic frame from the scene camera node (getCamera 0x331dd5); the updateCitySpawns fallback is removed (throws if reached). walkCitySpawnObjects runs the list-0 walk (despawn check, +0x10 vt+0x48 gate, cars queued, others updated at once) with the pedestrian walk inside it; fight NPC AI (updateFightNpcs) runs in the frame-start walk before the mission step, walk and drive. A dead playback SpawnPoint car skips the keeps (0x2dd1b4) and despawns with repair. Explosion victims beyond the radius get amount 0. Re-pinned cp31 Randomizer 0x34323f30 / lrand48 0x65f0f95c9a3c; fights in cp25_2..cp28_5 moved (worst case 200 of 500 lost); cp36 ram 160 frames, explosion 437. BATCH144. Open: the rest of CityRender still pauses in cinematics (spawned cars stand still); list-0 add order (pedestrians and fight NPCs interleave by add time); dead = exploded rather than health <= 0; a unit test pinning the pedestrian walk elapsed time."
     },
     {
       "id": "OG-478",
@@ -10580,6 +10580,12 @@
       "status": "TODO",
       "description": "In-game menu follow-ups: port ServiceMissions and InfoAchievements GotFocus (Map buttons 0x102d/0x102f) and the OptionControls/OptionGameSettings menus reached from OptionVolumes; carry the menu's AchievementManager into the next world session (the original singleton); map a Windows key to the Android Back/Menu touch (keys 4 and 82 at (33,33)).",
       "notes": "From the OG-478 review."
+    },
+    {
+      "id": "OG-480",
+      "status": "TODO",
+      "description": "World-update follow-ups after OG-477: run the traffic world step, playback and fight NPCs during cinematics as GS3DStuff::update does (only NPC::Update and PlayerTest::Update consult isInCinematic) so spawned cars do not freeze; model the list-0 add order (GameObjectList::Add 0x314b0c appends; getSpawnObject 0x3067b0 and LevelObject::enable 0x316faa) for pedestrians and fight NPCs with a per-NPC split of updateFightNpcs; treat a car as dead at health <= 0 (Vehicle::isDead 0x307b71) once the port's car health mirrors the original; a unit test pinning the pedestrian walk elapsed time.",
+      "notes": "From the OG-477 review."
     }
   ],
   "orchestrator_resources": [

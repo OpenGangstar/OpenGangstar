@@ -49,6 +49,7 @@ int wmain(int argc, wchar_t** argv)
         checkSpawnRules();
         checkSpawnScheduler();
         checkSpawnFrameCenters();
+        checkSpawnListZeroWalk();
         checkBlockingTutorialFrame();
         checkAmbientPedestrianWalk();
         checkAmbientVehicleDrive();
@@ -83,6 +84,7 @@ int wmain(int argc, wchar_t** argv)
         verifyScriptDialogueAndWeaponHud();
         verifyWaitStolen();
         verifyMeleeAi();
+        verifyFightUpdateSplit();
         verifyArmedNpc();
         verifyFightAi();
         verifyFightAllyAndSearchRange();

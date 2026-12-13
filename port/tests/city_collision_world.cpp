@@ -577,6 +577,53 @@ void checkSpawnFrameCenters()
             "CitySpawnCenters::outerCenter is not s_outterCenterCar / s_outterCenterCiv.");
 }
 
+// OG-477: GS3DStuff::update's list-0 pass over the SpawnPoint slots (walkCitySpawnObjects) and checkForDespawn's keeps for
+// a SpawnPoint object (CitySpawnCenters::checkForDespawn).
+void checkSpawnListZeroWalk()
+{
+    struct Slot { bool occupied, despawns, visible; int32_t type; };
+    auto slots = std::make_unique<std::vector<Slot>>(std::vector<Slot>{
+        {true, false, true, 5},  // 0: kept pedestrian: its Update right after its own check
+        {false, false, true, 5}, // 1: empty
+        {true, true, true, 5},   // 2: despawned pedestrian: no Update
+        {true, false, true, 3},  // 3: kept car: s_vehicles, no Update in the walk
+        {true, false, false, 5}, // 4: hidden node: no Update (vt+0x48)
+        {true, false, false, 3}, // 5: hidden car: not in s_vehicles either
+        {true, true, true, 3},   // 6: despawned car
+        {true, false, true, 5},  // 7: kept pedestrian
+    });
+    auto calls = std::make_unique<std::vector<std::string>>();
+    CitySpawnWalkHooks hooks;
+    hooks.occupied = [&](size_t slot) { return (*slots)[slot].occupied; };
+    hooks.despawn = [&](size_t slot) { calls->push_back("check" + std::to_string(slot)); return (*slots)[slot].despawns; };
+    hooks.nodeVisible = [&](size_t slot) { return (*slots)[slot].visible; };
+    hooks.objectType = [&](size_t slot) { return (*slots)[slot].type; };
+    hooks.update = [&](size_t slot) { calls->push_back("update" + std::to_string(slot)); };
+    const auto vehicles = walkCitySpawnObjects(slots->size(), hooks);
+    const std::vector<std::string> expected{"check0", "update0", "check2", "check3", "check4", "check5", "check6",
+                                            "check7", "update7"};
+    require(*calls == expected, "The list-0 walk did not update each kept visible pedestrian right after its own check, "
+                                "in slot order, or updated a despawned, hidden or vehicle object.");
+    require(vehicles == std::vector<size_t>{3}, "s_vehicles is not the kept visible cars in walk order.");
+    // checkForDespawn: a live player car is kept anywhere; a dead one despawns by distance like any car.
+    const auto camera = std::make_unique<CityCameraPose>(CityCameraPose{{0, 0, 0}, {0, 100, 0}});
+    const auto player = std::make_unique<CityPlayerPose>(CityPlayerPose{{0, 0, 0}, 0});
+    const auto centers = std::make_unique<CitySpawnCenters>(CitySpawnCenters::capture(*camera, *player, nullptr));
+    const auto car = centers->outerCenter(3), civilian = centers->outerCenter(5);
+    const std::array<float, 3> farCar{car[0], car[1] + 6000, car[2]}, nearCar{car[0], car[1] + 100, car[2]};
+    const std::array<float, 3> farWalker{civilian[0], civilian[1] + 3001, civilian[2]};
+    require(!centers->checkForDespawn(3, farCar, true, false), "A live player SpawnPoint car was despawned.");
+    require(centers->checkForDespawn(3, farCar, true, true), "A dead player SpawnPoint car kept the player-car keep.");
+    require(!centers->checkForDespawn(3, nearCar, true, true), "A dead player car within the car centre was despawned.");
+    require(centers->checkForDespawn(3, farCar, false, false) && !centers->checkForDespawn(3, nearCar, false, true),
+            "A SpawnPoint car's despawn is not the car distance test.");
+    require(centers->checkForDespawn(5, farWalker, true, false) && !centers->checkForDespawn(5, civilian, false, false),
+            "The player-car keep applied to a pedestrian, or the pedestrian distance test moved.");
+    bool threw = false;
+    try { centers->checkForDespawn(12, farCar, false, false); } catch (const std::logic_error&) { threw = true; }
+    require(threw, "checkForDespawn took a SpawnPoint object of an unmodelled s_type.");
+}
+
 // OG-473: GSBlockingTutorial's frame timing (CityBlockingTutorialFrame): a press pops the menu (MenuManager::update after
 // that frame's StateMachine::update), the next StateMachine::update pops the state (GSBlockingTutorial::update 0x2e0c89)
 // and the GS3DStuff::update after that is the first to run again.

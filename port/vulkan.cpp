@@ -862,11 +862,14 @@ struct CityRender : CityMaterialPipelines {
     std::vector<CitySpawnMesh> spawnMeshes;
     std::vector<std::optional<SpawnPose>> spawnPoses;
     // OG-470: this gameplay update's SpawnPoint::UpdateSpawnCenters inputs (CitySpawnCenters, captured at its start by
-    // captureCitySpawnFrame, cleared at the end of presentCity). `despawned`: this frame's checkForDespawn walk ran
-    // (at the frame's start, or in updateCitySpawns when the start had no SpawnPoint update).
+    // captureCitySpawnFrame, cleared at the end of presentCity). `despawned`: this frame's list-0 walk ran at its start
+    // (OG-477: the frame's SpawnPoint::Update in presentCity runs only then; there is no later fallback walk).
+    // `pedestrianPursuers`: OG-477, the police pedestrians in contact after their walk in that list-0 walk (their
+    // NPC::Update), which updateCitySpawns adds to the frame's pursuer count.
     struct SpawnFrame {
         CitySpawnCenters centers;
         bool despawned = false;
+        unsigned pedestrianPursuers = 0;
     };
     std::optional<SpawnFrame> spawnFrame;
     // OG-470 review: whether GSBlockingTutorial was the top state when this gameplay update started (captureCitySpawnFrame;
@@ -1229,6 +1232,16 @@ struct CityRender : CityMaterialPipelines {
     // OG-473: the rewinding frame's SpawnPoint walk ran at its start (GS3DStuff::update's list-0 walk precedes the
     // rewinding ScriptManager::update), not as updateCitySpawns' fallback after the rewind cleared the failure.
     bool rewindSpawnWalkAtStart = false;
+    // OG-477: the regression probe of the SpawnPoint walk in cinematics. `cinematicSpawnFrames`: gameplay updates that
+    // started in a cinematic (cityInCinematic) with every other citySpawnsRun condition met; `cinematicSpawnWalks`: those
+    // whose list-0 walk ran at their start; `cinematicSpawnUpdates`: updateCitySpawns (SpawnPoint::Update) calls in such a
+    // frame. The opening smoke requires the walk in every such frame and SpawnPoint::Update in some.
+    unsigned cinematicSpawnFrames = 0, cinematicSpawnWalks = 0, cinematicSpawnUpdates = 0;
+    // OG-477: the regression probe of the fight order. `fightNpcsAtFrameStart`: this frame's list-0 walk ran the fight
+    // NPCs' NPC::Update (captureCitySpawnFrame); `fightFrames`: frames whose PlayerTest::Update melee part ran with a fight
+    // NPC present; `lateFightFrames`: those whose NPC::Update did not run at the frame's start. The smoke requires none.
+    bool fightNpcsAtFrameStart = false;
+    unsigned fightFrames = 0, lateFightFrames = 0;
     // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
     // (loadCityRespawnTargets, at the world load).
     std::vector<CityCinematicPlacement> respawnTargets;
@@ -5137,35 +5150,89 @@ bool cityFailureStateOnTop(const CityRender& city)
     return city.failureStateAtFrameStart.value_or(city.playback.missionFailure && !city.playback.rewindPending());
 }
 
+// OG-477: no cinematic term. GS3DStuff::update 0x2e078d has no isInCinematic test before its list-0 walk (0x2e0872) or
+// updateVisibility (0x2e0a8e, SpawnPoint::Update 0x2dda34), checkForDespawn 0x2dd0c1, canSpawn 0x307451 and
+// SpawnPoint::Update 0x307781 call none, and a script cinematic pushes no state (no GSCinematic; the pushState
+// instantiations are the menus, GSBustedMenu, GSBlockingTutorial, GSFailure, GSFade and GSSideMissionMenu), so
+// GS3DStuff stays the top state and the SpawnPoint walk and spawns run in every cinematic frame, with the centres and the
+// visibility of CameraManager::getCamera 0x331dd5 (CameraManager +8, the node the scene camera drives). Before OG-477
+// the port paused them under the payphone and mission cinematics. payphoneGameplayMs / payphoneRevealMs stay: the
+// port's SpawnPoint traffic starts with the payphone gameplay (VEHICLE.md "OG-477").
 bool citySpawnsRun(const CityRender& city)
 {
-    return city.spawnScheduler && city.payphoneGameplayMs && !city.payphoneRevealMs && !city.payphoneCinematic &&
-           !city.postFightCinematic && !cityFailureStateOnTop(city) && !cityGs3dUpdateBlocked(city);
+    return city.spawnScheduler && city.payphoneGameplayMs && !city.payphoneRevealMs && !cityFailureStateOnTop(city) &&
+           !cityGs3dUpdateBlocked(city);
 }
 
 // OG-470: GS3DStuff::update's checkForDespawn walk over the SpawnPoint objects (list 0, 0x2e0872..0x2e089a and
 // 0x2e0b18..0x2e0b56; checkForDespawn 0x2dd0c1) with this frame's UpdateSpawnCenters centres: an object at or beyond its
 // class's outer centre distance is despawned (GameObjectManager::despawn -> OnDespawn 0x310e75 -> clean 0x310dcd: a car's
 // removeAI, then ~Vehicle) and its pool slot is free again. The player's SpawnPoint car (PlayerTest +312 / +316 / +368,
-// 0x2dd29c..0x2dd2c2) stays; updateCitySpawns checks that binding.
-void despawnCitySpawns(CityRender& city, const CitySpawnCenters& centers)
+// 0x2dd29c..0x2dd2c2) stays while it lives; updateCitySpawns checks that binding.
+// OG-477: the whole list-0 pass over the slots (walkCitySpawnObjects): a kept pedestrian's NPC::Update (0x2e0b44) right
+// after its own check, in slot order, with the frame's elapsed time: CityPedestrianWalk::advance (PhysicAttributes::
+// GetNextRandomPos' lrand48, 0x31d026) and the police contact (`target`: the player, or the seated car, as the frame
+// started; WantedLevelManager +8 as the last update left it). A kept car goes to s_vehicles; its Update stays where the
+// port runs the vehicles (drive() / the traffic world step; the OG-435 follower in updateCitySpawns). Every SpawnPoint
+// object's +0x10 scene node is visible here (OnSpawn shows it; nothing on this path hides one), so the vt+0x48 gate
+// passes. A dead playback SpawnPoint car skips the player-car keep (checkForDespawn's isDead, 0x2dd1b4) and despawns by
+// distance: the CityPlayback car goes with its slot. Returns the police pedestrians in contact after their walk.
+unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint32_t elapsedMs,
+                        const std::array<float, 3>& target)
 {
-    if (!city.spawnScheduler) return;
-    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
+    if (!city.spawnScheduler) return 0;
+    auto& scheduler = *city.spawnScheduler;
+    const auto walkRandom = [&] {
+        if (!city.random48)
+            throw std::logic_error("PhysicAttributes::GetNextRandomPos 0x0031cf75 lrand48 (0x31d026): no application "
+                                   "lrand48 stream is bound to CityRender::random48.");
+        return static_cast<uint32_t>(city.random48->lrand48());
+    };
+    const auto policeContact = [&](size_t slot, const auto& origin) {
+        return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
+            cityPoliceHasContact(city.terrain, origin, target);
+    };
+    unsigned pursuers = 0;
+    CitySpawnWalkHooks hooks;
+    hooks.occupied = [&](size_t slot) { return city.spawnPoses[slot].has_value(); };
+    hooks.despawn = [&](size_t slot) {
         auto& pose = city.spawnPoses[slot];
-        if (!pose || citySpawnSlotIsPlaybackCar(city, slot)) continue;
-        // OG-473: checkForDespawn's other keeps cannot hold a SpawnPoint object on this path (VEHICLE.md "OG-473"): every
-        // SpawnPoint object is s_type 3 or 5 (bindSpawnGroups binds no other record type), so the s_type 12 (Rocket)
-        // despawn does not apply; the 15000 cm keep needs a cop NPC's +356 0x200 (NPC::_detect 0x2ff4ea, reached only with
-        // the CopController's +356 0x80) or a cop car's +344 0x1000 (CopVehicleController 0x34179a / 0x341baa), and no
-        // SpawnPoint object here has those controllers; PlayerTest +312 / +316 / +368 is only ever the playback car.
-        if (pose->objectType != 3 && pose->objectType != 5)
-            throw std::logic_error("OG-473: a SpawnPoint object of s_type " + std::to_string(pose->objectType) +
-                                   " reached GS3DStuff::checkForDespawn 0x2dd0c1 (only 3 and 5 are modelled).");
-        if (!centers.despawns(pose->objectType, pose->motion.position)) continue;
-        city.spawnScheduler->release(slot);
+        const bool playerCar = citySpawnSlotIsPlaybackCar(city, slot);
+        const bool dead = playerCar && city.playback.vehicle->exploded; // Vehicle vt+0x54 isDead
+        if (!centers.checkForDespawn(pose->objectType, pose->motion.position, playerCar, dead)) return false;
+        if (playerCar) {
+            auto& playback = city.playback;
+            if (playback.vehicle->occupied)
+                throw std::logic_error("OG-477: GS3DStuff::checkForDespawn 0x2dd0c1 despawned the wrecked SpawnPoint car "
+                                       "the player is seated in (the driver's death is not modelled on this path).");
+            // GameObjectManager::despawn 0x316579 -> OnDespawn 0x310ea4 repairs the car (OG-472), which a DriveWell
+            // condition holding it goes on reading.
+            if (city.driveWellVehicles && playback.vehicle->physics)
+                city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
+            playback.vehicle.reset();
+            playback.postLcVehicleActive = false;
+        }
+        scheduler.release(slot);
         pose.reset();
-    }
+        if (playerCar) syncCitySpawnPlaybackCar(city); // the car binding the entry replaced comes back
+        return true;
+    };
+    hooks.nodeVisible = [](size_t) { return true; };
+    hooks.objectType = [&](size_t slot) { return city.spawnPoses[slot]->objectType; };
+    hooks.update = [&](size_t slot) {
+        auto& pose = *city.spawnPoses[slot];
+        const bool contact = policeContact(slot, pose.motion.position);
+        if (pose.pursuing != contact) {
+            pose.walk = {};
+            pose.drive = {};
+        }
+        pose.pursuing = contact;
+        pose.walk.advance(city.terrain, pose.motion, city.opening.walkSpeed, elapsedMs, walkRandom,
+                          contact ? &target : nullptr);
+        if (policeContact(slot, pose.motion.position)) ++pursuers;
+    };
+    walkCitySpawnObjects(city.spawnPoses.size(), hooks);
+    return pursuers;
 }
 
 // OG-470: the start of one GS3DStuff::update on CityRender's path (presentImages, before the frame's mission step, the
@@ -5181,22 +5248,50 @@ void despawnCitySpawns(CityRender& city, const CitySpawnCenters& centers)
 //    blocks the whole GS3DStuff::update, and a caption whose menu was popped pops now;
 //  - OG-473: the released production car (a level object, so ahead of the SpawnPoint objects in list 0) is checked with
 //    the same frame-start centres, and its despawn (LevelObject::disable) applies at once: no Update, no physics step.
+//  - OG-477: the fight NPCs (level objects) take their NPC::Update in the same walk (`fightNpcs`, the caller's frame-start
+//    test of the port's fight conditions), after the released car and ahead of the SpawnPoint objects; then each
+//    SpawnPoint pedestrian walks right after its own despawn check (walkCitySpawns), in slot order. OG-477 review
+//    (deviation): the original's list 0 is in Add order (GameObjectList::Add 0x314b0c appends; SpawnPoint::getSpawnObject
+//    0x3067b0 adds at the spawn, LevelObject::enable 0x316faa at a script Enable), so an NPC a script enabled after a
+//    pedestrian spawned follows it, and the pedestrians go in spawn order (VEHICLE.md "OG-477"). All of it precedes the mission step,
+//    the player's floor, walk, the attack input, drive() and the AI world steps, as list 0 precedes ScriptManager::update,
+//    PlayerTest::Update and the s_vehicles loop. `deltaMs`: the frame's time (GS3DStuff::update's elapsed).
 void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
-void captureCitySpawnFrame(CityRender& city)
+void captureCitySpawnFrame(CityRender& city, double deltaMs, bool fightNpcs)
 {
     city.spawnFrame.reset();
+    city.fightNpcsAtFrameStart = false;
     city.failureStateAtFrameStart.reset();
     city.failureStateAtFrameStart = cityFailureStateOnTop(city);
     startCityBlockingTutorialFrame(city);
-    const auto& playback = city.playback;
+    auto& playback = city.playback;
     if (!playback.player) return;
     const auto& node = city.camera.manager.node;
     city.spawnFrame = CityRender::SpawnFrame{CitySpawnCenters::capture(CityCameraPose{node.position, node.target},
         *playback.player, playback.vehicle ? &*playback.vehicle : nullptr)};
     if (!cityGs3dUpdateBlocked(city) && !cityFailureStateOnTop(city)) cityReleasedCarCheck(city, city.spawnFrame->centers);
+    if (fightNpcs && !cityGs3dUpdateBlocked(city)) {
+        // OG-415 / OG-423: the melee AI's lrand48 stream and Factions::s_factions; OG-422: CameraManager::getPosition /
+        // getLookAt for Character::shoot's hit warning (the last camera update's values).
+        playback.random48 = city.random48;
+        playback.factions = &city.factions;
+        if (city.cameraLoaded) {
+            playback.cameraPosition = city.camera.manager.position();
+            playback.cameraLookAt = city.camera.manager.lookAt();
+        }
+        playback.updateFightNpcs(city.opening, city.terrain, deltaMs);
+        city.fightNpcsAtFrameStart = true;
+    }
+    const bool cinematicFrame = cityInCinematic(city) && city.spawnScheduler && city.payphoneGameplayMs &&
+                                !city.payphoneRevealMs && !cityFailureStateOnTop(city) && !cityGs3dUpdateBlocked(city);
+    if (cinematicFrame) ++city.cinematicSpawnFrames;
     if (citySpawnsRun(city)) {
+        if (cinematicFrame) ++city.cinematicSpawnWalks;
         city.spawnFrame->despawned = true;
-        despawnCitySpawns(city, city.spawnFrame->centers);
+        const auto& target = playback.vehicle && playback.vehicle->occupied ? playback.vehicle->position
+                                                                            : playback.player->position;
+        city.spawnFrame->pedestrianPursuers = walkCitySpawns(city, city.spawnFrame->centers,
+            static_cast<uint32_t>(std::clamp(deltaMs, 0., 250.)), target);
     }
 }
 
@@ -6881,11 +6976,13 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     // (CityRender::spawnFrame); a call outside a gameplay update (no frame captured) computes them from its arguments.
     auto* frame = city.spawnFrame ? &*city.spawnFrame : nullptr;
     const auto centers = frame ? frame->centers : CitySpawnCenters::capture(camera, player, vehicle);
-    // OG-470: the checkForDespawn walk, unless it already ran at this frame's start (captureCitySpawnFrame).
-    if (!frame || !frame->despawned) {
-        despawnCitySpawns(city, centers);
-        if (frame) frame->despawned = true;
-    }
+    // OG-470: the checkForDespawn walk ran at this frame's start (captureCitySpawnFrame). OG-477: presentCity runs this
+    // only then (SpawnPoint::Update is in the same GS3DStuff::update as the walk), so the walk never runs late here; a
+    // call outside a gameplay update (no frame captured: the checkpoint smokes) runs the list-0 walk itself first.
+    if (frame && !frame->despawned)
+        throw std::logic_error("OG-477: SpawnPoint::Update 0x307781 ran in a frame whose list-0 walk did not run at its start.");
+    const unsigned pedestrianPursuers = frame ? frame->pedestrianPursuers : walkCitySpawns(city, centers, elapsedMs, position);
+    if (frame && cityInCinematic(city)) ++city.cinematicSpawnUpdates;
     CitySpawnContext context{};
     const auto yaw = (driving ? vehicle->yaw : player.yaw) * 0.01745329252f;
     // The traffic check compares the retail speed in cm per frame to the road speed.
@@ -6932,22 +7029,22 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     // application's one Randomizer); the walk's neighbour choice is PhysicAttributes::GetNextRandomPos's lrand48
     // (0x31d026) on the application's one lrand48 stream.
     const auto random = [] { return static_cast<uint32_t>(retailApplicationRandomizer().rand()); };
-    const auto walkRandom = [&] {
-        if (!city.random48)
-            throw std::logic_error("PhysicAttributes::GetNextRandomPos 0x0031cf75 lrand48 (0x31d026): no application "
-                                   "lrand48 stream is bound to CityRender::random48.");
-        return static_cast<uint32_t>(city.random48->lrand48());
-    };
     const auto policeContact = [&](size_t slot, const auto& origin) {
         return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
             cityPoliceHasContact(city.terrain, origin, position);
     };
-    unsigned pursuers = 0;
+    // OG-477: the pedestrians walked (and were counted) in the frame's list-0 walk (walkCitySpawns).
+    unsigned pursuers = pedestrianPursuers;
     for (size_t obstacle = ambientStart; obstacle < obstacles.size(); ++obstacle) {
         auto& body = obstacles[obstacle];
         const auto slot = *body.spawnSlot;
         auto& pose = *city.spawnPoses[slot];
         const CitySpawnGroup group{pose.groupType, {}};
+        if (pose.objectType == 5) {
+            ++context.activeCounts[group.populationIndex()];
+            context.nearbyObjects.push_back({body.position, pose.objectType, 1});
+            continue;
+        }
         const bool contact = policeContact(slot, pose.motion.position);
         if (pose.pursuing != contact) {
             pose.walk = {};
@@ -6967,9 +7064,7 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
             moves = pose.body.moverFrame(city.terrain, pose.motion.position, pose.motion.yaw, pose.motion.groundTriangle);
             if (!moves) pose.drive = {};
         }
-        if (pose.objectType == 5)
-            pose.walk.advance(city.terrain, pose.motion, city.opening.walkSpeed, elapsedMs, walkRandom, target);
-        else if (pose.groupType == 3 && moves)
+        if (pose.groupType == 3 && moves)
             pose.drive.advance(city.terrain, pose.motion, body.footprint,
                                city.retailFrameRate, elapsedMs, obstacles, slot, target);
         if (car && moves &&
@@ -7555,8 +7650,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             player = &*debriefPlayer;
         }
     }
-    // OG-470: citySpawnsRun (the conditions this tested before, and no GSBlockingTutorial caption).
-    const bool updateSpawns = spawnElapsedMs && player && citySpawnsRun(city);
+    // OG-470: citySpawnsRun (the conditions this tested before, and no GSBlockingTutorial caption). OG-477: and only in a
+    // frame whose list-0 walk ran at its start (updateVisibility's SpawnPoint::Update belongs to that GS3DStuff::update):
+    // a frame that began without it (the payphone cinematic's end, the reveal fade's end) has no SpawnPoint update.
+    const bool updateSpawns = spawnElapsedMs && player && citySpawnsRun(city) &&
+                              (!city.spawnFrame || city.spawnFrame->despawned);
     // OG-148: CameraManager::update in GS3DStuff::update order (after the frame's player,
     // vehicle and script updates), then everything reads the camera node only.
     // OG-470 review: none while GSBlockingTutorial held this frame (no GS3DStuff::update); GS3DStuff::resume 0x2dc361
@@ -10931,7 +11029,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // which precede the frame's mission step, player and Vehicle updates. OG-470 review: after the repair and
             // weapon shop menu frames above, which stand for GSCarRepairMenu / GSWeaponShopMenu on top of GS3DStuff (no
             // GS3DStuff::update, so no despawn walk).
-            captureCitySpawnFrame(*cityRender);
+            // OG-477: the fight NPCs' NPC::Update is part of that list-0 walk, so the port's fight conditions are tested as
+            // the frame starts (before the mission step can start a scene, the playback advances or a cinematic ends):
+            // the object pass of this frame's walking block (below) with no cinematic, title, fade or held failure.
+            const auto fightMovement = cityRender->opening.movementMs;
+            const bool fightNpcs = fightMovement && playback.elapsedMs >= *fightMovement &&
+                !cityRender->terrain.ground.empty() && (!playback.missionFailure || playback.rewindPending()) &&
+                !cityRender->payphoneCinematic && !cityRender->postFightCinematic && !cityRender->nextMissionFadeMs &&
+                !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender));
+            captureCitySpawnFrame(*cityRender, delta, fightNpcs);
             // OG-324: PlayerTest::Update 0x304ec9's floor (GetHeight 0x3053bc) precedes ScriptManager::update,
             // so a MoveTo(Player) teleport reaches the ground in the next game frame.
             playback.updatePlayerFloor(cityRender->terrain);
@@ -11614,7 +11720,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Enable(Marker_C2M5LC02 / Marker_C2M5J02) re-place them for the scene, and its 105
                         // PlayScript(84) runs 93, whose Disable(Juan_00, LC_00, ElToro_00, Latisha_00) moves them to
                         // list 2 (LevelObject::disable 0x316e81): each ally's last closing placement is that Disable.
-                        // (The cinematic does not run updateLocoFight, so the Disable takes effect at its end.)
+                        // (The cinematic does not run updateFightNpcs, so the Disable takes effect at its end.)
                         for (const auto& ally : route.cooperFightAllies) {
                             const auto& closing = route.cooperNextClosing.placements;
                             const auto last = std::find_if(closing.rbegin(), closing.rend(),
@@ -12243,7 +12349,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
                             return cityRender->payphoneTargetLocked;
                         }, stickReleased);
-                        playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
+                        // OG-477: PlayerTest::Update's reaction; the fight NPCs took their NPC::Update in the frame's
+                        // list-0 walk (captureCitySpawnFrame).
+                        playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
+                        if (playback.payphoneAttack || !playback.locoOpponents.empty()) {
+                            ++cityRender->fightFrames;
+                            if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
+                        }
                     }
                     if (cityRender->audio)
                         for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
@@ -16953,9 +17065,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // frame's start. A despawned traffic car no longer takes its last Update / physics frame (an
                         // arrival's GetNextRandomPos, a horn or a collision sound), and the spawns see the despawned
                         // object one frame longer. VEHICLE.md "OG-470". Deterministic across runs.
-                        if (randomizerState != 0x2a54c4e5u || lrand48State != 0x1312f25a0376ull)
+                        // OG-477 re-pin (was Randomizer 0x2a54c4e5, lrand48 0x1312f25a0376): GS3DStuff::update 0x2e078d
+                        // has no cinematic test, so the SpawnPoint walk and SpawnPoint::Update (updateVisibility
+                        // 0x2e0a8e) run in the cinematic frames too, with the scene camera's spawn centres: the spawns
+                        // (SpawnPoint's Randomizer rolls) and the AI traffic around them (arrival GetNextRandomPos, horn
+                        // and collision lrand48) change. The diagnostic build's OG477_OLD_CINEMATIC toggle alone brings
+                        // both states back to the OG-470 pins; the object-order toggle (OG477_OLD_ORDER) alone does
+                        // not move them. VEHICLE.md "OG-477". Deterministic across runs.
+                        if (randomizerState != 0x34323f30u || lrand48State != 0x65f0f95c9a3cull)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x2a54c4e5, lrand48 0x1312f25a0376).");
+                                                     "(Randomizer 0x34323f30, lrand48 0x65f0f95c9a3c).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
@@ -18169,6 +18288,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.script33UnlockedFirstSurfaces[1] ||
                             route.script37Checkpoint->name != "CheckpointMission_C3M3")
                             throw std::runtime_error("Script 36 did not expose the Script 37 and 43 markers.");
+                    }
+                    // OG-477: GS3DStuff::update walks the SpawnPoints and runs SpawnPoint::Update in cinematic frames too.
+                    if (cityRender) {
+                        const auto& render = *cityRender;
+                        if (render.cinematicSpawnWalks != render.cinematicSpawnFrames ||
+                            (render.cinematicSpawnWalks && !render.cinematicSpawnUpdates))
+                            throw std::runtime_error("OG-477: a cinematic frame did not run the SpawnPoint walk at its start "
+                                                     "or no SpawnPoint::Update ran in a cinematic.");
+                        if (render.lateFightFrames)
+                            throw std::runtime_error("OG-477: " + std::to_string(render.lateFightFrames) + " fight frames ran "
+                                                     "PlayerTest::Update's melee without the fight NPCs' NPC::Update at their start.");
+                        std::cout << "OG-477: " << render.cinematicSpawnWalks << " cinematic frames walked the SpawnPoints at "
+                                  << "their start (" << render.cinematicSpawnUpdates << " SpawnPoint updates); "
+                                  << render.fightFrames << " fight frames ran the fight NPCs in the frame-start walk.\n"
+                                  << std::flush;
                     }
                     std::cout << "Activated Continue from the main menu and restored the saved objective through Vulkan.\n"
                               << std::flush;

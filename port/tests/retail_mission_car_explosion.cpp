@@ -261,7 +261,15 @@ void strictVictims()
           "Loco_01: EvNPC 9 of a live NPC reaches its NPCController::onEvent 0x0034228d", "a live bit-2 NPC");
     stops({npc("Driver", {200.f, 0.f, 0.f}, riding, 0x244, 0, 0x10000)}, "Driver: an NPC in a vehicle",
           "an NPC with +236 bit 0x10000");
-    stops({other(Victim::Kind::vehicle, "aVan_00", {1500.f, 0.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle in reach");
+    stops({other(Victim::Kind::vehicle, "aVan_00", {500.f, 300.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle in reach");
+    stops({other(Victim::Kind::vehicle, "aVan_00", {699.f, 0.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle 1 cm inside the radius");
+    // OG-477: a Vehicle at or beyond the radius takes amount 0 (Vehicle::applyDamage stores health - 0): owned, even with
+    // its position in the query box (the cp36 parked SpawnPoint car, 709.7 cm from the pickup).
+    for (const Point at : {Point{700.f, 0.f, 0.f}, Point{677.f, 213.f, 0.f}, Point{1500.f, 0.f, 0.f}, Point{600.f, 0.f, 400.f}}) {
+        std::vector<Victim> unharmed{other(Victim::Kind::vehicle, "parked 8", at)};
+        require(retailCityExplosionQuery(unharmed, car, 700.f).empty(), "a Vehicle at or beyond the radius is no victim");
+        retailCityApplyExplosionDamage(unharmed, events.receivers(), car, 700.f, 800);
+    }
     // A live NPC without bit 2, a dead bit-2 NPC and far objects are owned.
     std::vector<Victim> owned{npc("Juan_00", {200.f, 0.f, 0.f}, alive, 0x240), npc("Loco_02", {0.f, 200.f, 0.f}, dead, 0x244),
                               other(Victim::Kind::pedestrian, "pedestrian 9", {2000.f, 0.f, 0.f}),

@@ -106,7 +106,8 @@ struct RetailCityExplosionReceivers {
 
 // The margin around the query box inside which a Vehicle victim stops the explosion: a Vehicle's Box2D bodies
 // (hull, caps, sensor and the two collision bodies, Vehicle::CreateBody) are not kept by CityRender, so any
-// Vehicle whose position is this close to the box could be returned by the query.
+// Vehicle whose position is this close to the box could be returned by the query. OG-477: except a Vehicle at or beyond
+// the radius from the source, whose amount is 0 (Vehicle::applyDamage then changes nothing): it is no victim.
 inline constexpr float retailCityExplosionVehicleReachCm = 1000.0f;
 
 // b2World::Query 0x32f7e4 of Explosion::applyExplosionDamage over the victims' Character circles. Returns the

@@ -1876,6 +1876,7 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-473/scripts/ar
     original's GS3DStuff::update walks every frame; the fallback keeps the walk ahead of that frame's spawns;
   - updateCitySpawns calls with no captured frame (the checkpoint smokes' direct calls: cp31 200).
   No fallback is left for the rewind frame (OG-470 review: cp36 9 fallback walks, cp31 12 before) or the tutorial.
+  OG-477: removed; the cinematic frames walk at their start (see "OG-477").
 - Object-list order (OG-470 item 3, not changed). In the original the list-0 walk runs each kept non-vehicle's
   NPC::Update right after its checkForDespawn (the fight NPCs, level objects, first; then the SpawnPoint pedestrians),
   then PlayerTest::Update, then s_vehicles' Vehicle::Update and the physics loop. What the port needs:
@@ -1887,13 +1888,13 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-473/scripts/ar
     player's melee (PlayerTest::Update) and run before walk / drive(); today one call does both after drive();
   - both move application lrand48 draws (`walkRandom`, the fights) ahead of the cars' draws (arrival GetNextRandomPos,
     horn, collision sound), so cp31's lrand48 pin and the fight outcomes move and need re-pinning with draw-order
-    evidence. Not local: left open.
+    evidence. Not local: left open. OG-477: done for the pedestrians and the fight NPCs (see "OG-477").
 - Still not ported: the pedestrians' `addAI(npc, 0)` controllers 0x306966, cop traffic (CopVehicleController 0x340398:
   WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject), the wrecked spawn car's explosion, `retailCityExplosion`'s
   EvNPC through the shared AIManager. With the cop controllers the 15000 cm keeps become reachable and the walk must
   use `retailGs3dCheckForDespawn`.
 - A wrecked playback SpawnPoint car is kept by the walk; the original's keeps skip dead cars (isDead), so it would
-  despawn by distance.
+  despawn by distance. OG-477: it does now.
 
 ## Evidence (OG-473)
 
@@ -1914,3 +1915,114 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-473/scripts/ar
   no gate, the tail without the gate, the rewind frame's late walk).
 - Matrix (`logs/matrix`): identical to b140 except cp25_2's tutorial count (20 -> 21 frames under the tail's caption,
   2626 -> 2627 tail frames); cp25_2, cp31 and cp36 identical over three runs. No pin moved.
+
+# Cinematic frames, the list-0 object order and the fight NPCs (OG-477)
+
+## The original
+
+Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-477/scripts/arm_dump.sh`, dumps in `arm/`):
+- `GS3DStuff::update` 0x2e078d: SceneNodeManager::update; CameraManager::getCamera and `SpawnPoint::UpdateSpawnCenters`
+  (0x2e07fe); the list-1 loop (vt+0x6c); s_vehicles / s_pickables cleared; the list-0 walk: `checkForDespawn` (0x2e0880),
+  then, when the object's +0x10 node is set and its vt+0x48 answers true (0x2e0b1a..0x2e0b2a), an s_type-3 object goes
+  to s_vehicles (0x2e0b5c) and any other object takes its Update vt+0x6c at once (0x2e0b44); `PlayerTest::Update`
+  (0x2e08a4); the s_vehicles Update loop and the physics loop; ScriptManager::update (0x2e0a46); CameraManager::update
+  (0x2e0a5a); WantedLevelManager; TrailMgr; `updateVisibility` (0x2e0a8e, whose 0x2dd7e1 part calls SpawnPoint::Update
+  0x2dda34).
+- No cinematic test on that path: GS3DStuff::update, updateVisibility, `SpawnPoint::canSpawn` 0x307451,
+  `SpawnPoint::Update` 0x307781 and `checkForDespawn` 0x2dd0c1 call no isInCinematic. A script cinematic pushes no state:
+  the pushState instantiations are GSInGameMenu, GSWeaponShopMenu, GSCarRepairMenu, GSCarRentalMenu, GSBustedMenu,
+  GSBlockingTutorial (0x3391f1), GSFailure (0x33e775), GSFade (0x346cc1) and GSSideMissionMenu. UpdateSpawnCenters
+  0x307101 reads CameraManager::getCamera 0x331dd5 (CameraManager +8, the camera node the scene camera drives), the node
+  updateVisibility uses: in a cinematic the spawn centres follow the scene camera.
+- `checkForDespawn` 0x2dd0c1: an s_type-3 object that isDead (vt+0x54, 0x2dd1b4) goes straight to the distance test
+  (0x2dd1bc): a dead car takes neither the +240 3 / +344 0x1000 keep nor the player-car keep (0x2dd29c..0x2dd2c4).
+- The fight NPCs are in list 0: their NPC::Update runs in the walk, before PlayerTest::Update (the player's melee input
+  and reaction) and before the vehicles and the scripts. (OG-477 review: list 0 is in Add order, not "level objects
+  first": GameObjectList::Add 0x314b0c appends at the tail (+8); SpawnPoint::getSpawnObject adds the object at its spawn
+  (GameObjectManager::Add 0x3067b0) and LevelObject::enable at a script Enable (0x316faa, selector 0), e.g. Script 27's
+  39 / 41 Enable(LC_00 / Juan_00) mid-mission (COMBAT.md "OG-438"). A pedestrian spawned before such an Enable precedes
+  the enabled NPC, one spawned after it follows, and the pedestrians themselves go in spawn order.)
+
+## The port
+
+- `citySpawnsRun` has no cinematic term: the frame-start walk and presentCity's updateCitySpawns run in the payphone and
+  mission cinematic frames, with the camera node's centres (CityRender::camera.manager.node, which the scene drives).
+  presentCity runs SpawnPoint::Update only in a frame whose list-0 walk ran at its start
+  (`spawnFrame->despawned`); updateCitySpawns throws if called in a frame without it. The OG-473 fallback walk is gone
+  (its two causes: the cinematic's end frame, now walked at its start, and the checkpoint smokes' direct calls, which
+  have no captured frame and run the walk themselves).
+- `walkCitySpawnObjects` (city_view.h) is the list-0 pass: per occupied slot the despawn test, then the node gate
+  (vt+0x48: every SpawnPoint node is visible on this path), then an s_type-3 object is queued (the returned vehicles; its
+  Update stays where the port runs the cars) and any other object updated at once. `CitySpawnCenters::checkForDespawn`
+  models the dead-car rule: the player-car keep only for a live car. `walkCitySpawns` (vulkan.cpp) binds it: a
+  pedestrian's update is its `CityPedestrianWalk::advance` (moved out of updateCitySpawns) with the frame's elapsed time
+  and the player (or the seated car) as the frame started as the pursuit target; it returns the police pedestrians in
+  contact, which updateCitySpawns adds to the frame's pursuer count. A wrecked playback SpawnPoint car despawns by
+  distance (DriveWell release, CityPlayback car reset, slot freed).
+- `CityPlayback::updateFightNpcs` (the payphone attacker and the Loco opponents' AI, which advances `meleeRealTimeMs`)
+  runs in `captureCitySpawnFrame` after the released car's check and before the SpawnPoint objects, when the frame's
+  fight conditions hold as it starts (`fightNpcs`: movement started, ground loaded, no held failure, no cinematic, fade
+  or mission title). `updatePlayerFight` (PlayerTest::Update's reaction and the bullet traces) stays at the attack
+  input. `updateLocoFight` (for the unit tests and the checkpoint smokes) keeps its pre-OG-477 order as a wrapper: the
+  clock, the reaction, then `updateFightNpcs` without the clock and the bullet-trace pass (shared helper).
+- Regression probes printed at the end of the Continue smoke: the cinematic frames that walked at their start, the
+  SpawnPoint updates in cinematics, and the fight frames whose fight NPCs ran in the frame-start walk; a fight frame
+  without it (`lateFightFrames`) or a cinematic frame without a walk throws.
+- Explosion victims (retail_mission_car_explosion.cpp): a Vehicle at or beyond the radius from the source is no victim.
+  Its amount is 0 (0x32f7ee..0x32f80a), Vehicle::applyDamage 0x30a2e1 stores health - 0 (0x30a2f2) and its category 3
+  skips the dead-in-vehicle branch, so its shapes change nothing. cp36 needs it: with spawns in cinematics, a parked
+  SpawnPoint car stands at (22007, -34082), 709.7 cm from the exploding pickup and inside the query box.
+
+## Deviations and open items (OG-477)
+
+- The rest of the CityRender world still pauses in cinematics: the playback (fight NPCs, player, drive(), the AI traffic
+  world) and the mission step run only on the walking frames; the original's GS3DStuff::update runs them every frame.
+  Spawned cars that cannot move in a cinematic stand where they spawned until it ends.
+- The SpawnPoint traffic still starts with the payphone gameplay (`payphoneGameplayMs`, no walk during the reveal fade,
+  `payphoneRevealMs`), as before.
+- The fight conditions are the port's own (`fightNpcs`), now tested as the frame starts: a frame whose mission step
+  starts a scene or a fade still runs the fight NPCs at its start, and `meleeRealTimeMs` already holds the frame's time
+  at the attack input.
+- Within U the port still runs the cars first (drive() / the traffic world step after the walk); the original runs
+  list 1 and the level objects in GameObjectManager order. The pedestrians' addAI(npc, 0) controllers are still not ported.
+- A Vehicle victim inside the radius still stops the explosion (its Box2D shapes are not queried).
+- OG-477 review: within the list-0 walk the port runs every fight NPC first, then the SpawnPoint pedestrians in slot
+  order. The original runs list 0 in Add order (see "The original"), so a pedestrian that spawned before a fight NPC's
+  script Enable walks before that NPC's Update, and the pedestrians go in spawn order, not slot order. Both draw the
+  application lrand48 (GetNextRandomPos at a walk arrival, the melee AI), so on a frame where both draw, the port's
+  order can hand them each other's values. Modelling it needs a list-0 insertion sequence for the slots and the fight
+  NPCs and a per-NPC split of updateFightNpcs. The re-pinned fight values (cp25_2..cp28_5) carry this approximation.
+- OG-477 review: `walkCitySpawns` tests the playback car's isDead as `exploded`, as cityReleasedCarCheck does (OG-473).
+  Vehicle::isDead 0x307b71 is health (+0x398) <= 0, so in the burning window (health <= 0, not yet exploded) the
+  original already skips the player-car keep and the port does not.
+
+## Evidence (OG-477)
+
+- `city_collision_test` "spawn list-0 walk" (`checkSpawnListZeroWalk`: call order check/update per slot, unoccupied
+  and despawned slots skipped, a hidden node not updated, cars queued; checkForDespawn's live / dead playback car and
+  the s_type-12 throw) and "fight update split" (`verifyFightUpdateSplit`). `retail_mission_car_explosion_test`
+  `strictVictims`: Vehicles inside the radius stop, at or beyond it (the cp36 position included) are no victims.
+- Draw traces of a diagnostic build (`scripts/instrument.py`, `scripts/draw_order.py`, `logs/draw_order.txt`; toggles
+  OG477_OLD_ORDER and OG477_OLD_CINEMATIC). With both toggles every case prints its b142 output; with neither no frame
+  has a list-0 NPC draw after a draw of a later phase (late U: 0 in all cases; old order: cp25_2 41, cp26_3 40, cp27_4 16,
+  cp28_5 20, cp31 1, cp36 1). OG477_OLD_CINEMATIC alone moves cp31 and cp36 back to b142; OG477_OLD_ORDER alone leaves
+  them moved, so their moves come from the cinematic walk. The fights move with either change.
+- Matrix (`logs/m3a`..`m3c`, three runs identical) against b142; moved values:
+  - cp31 re-pinned: Randomizer 0x2a54c4e5 -> 0x34323f30, lrand48 0x1312f25a0376 -> 0x65f0f95c9a3c;
+  - cp36: ram from rest 161 -> 160 frames, 24.6902 -> 24.6908 km/h, car (22696.4, -34306.9) -> (22695.9, -34306), the
+    seated explosion's amount 438 -> 437 (stat 18 10 -> 437, car health -437);
+  - cp25_2: Cooper pursuit +344 0xd01800 -> 0xe01800, 19989.2 -> 19506.6 cm became 19987.6 -> 19489.1; guard frames 249 ->
+    241; Script 27 fight 617 frames / 108 lost -> 631 / 132, 2 -> 3 Locos turned on an ally; Script 28 392 -> 368 vitals
+    before the shop, 120 -> 160 of 500 lost;
+  - cp26_3: 19489.6 -> 19489.8 cm, armed shot 143 -> 142 frames; Script 27 602 / 120 -> 727 / 144, 2 -> 3 Locos; Script 28
+    380 -> 356 before the shop, 120 -> 80 lost;
+  - cp27_4: Script 27 655 / 108 -> 671 / 132, 2 -> 3 Locos; Script 28 392 -> 368 before the shop, 160 -> 200 lost;
+  - cp28_5: Script 28 120 -> 200 of 500 lost (the worst case);
+  - the opening digest 0x51cf5fe1673f877f and the retail session (369 frames, update 37 0x19f2e91478d27796, update 400
+    0x34cf3e141d84bb0e) are unchanged.
+- `scripts/mutations.py` (`logs/mutations.txt`): 10 of 12 caught (the walk updating before its check, no node gate,
+  the dead player car kept, updateFightNpcs without the clock, updatePlayerFight advancing the clock or running the
+  NPCs, the cinematic term back, the fight NPCs after the attack input, no fight NPCs at the frame start, the
+  pedestrians not walked). Missed: 1 ms more pedestrian walk time (no observable change) and presentCity spawning
+  without the frame-start walk (no matrix frame reaches presentCity's spawns without it; updateCitySpawns' throw
+  stays as the guard).

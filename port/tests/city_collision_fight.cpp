@@ -3,6 +3,51 @@
 #include "retail_ai.h"
 
 namespace city_collision {
+// OG-477: updateLocoFight split into the fight NPCs' NPC::Update (updateFightNpcs, the list-0 walk) and PlayerTest::Update's
+// reaction (updatePlayerFight): each touches only its own side, and the clock advances once, in updateFightNpcs.
+void verifyFightUpdateSplit()
+{
+    auto terrain = std::make_unique<CityTerrain>(flatTerrain());
+    auto random = std::make_unique<RetailRandom48>();
+    auto opening = std::make_unique<CityOpening>(meleeTestOpening(0));
+    auto playback = std::make_unique<CityPlayback>();
+    playback->random48 = random.get();
+    playback->player = CityPlayerPose{{0, -400, 0}, 0};
+    playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+    // Run the attacker in until the player takes a punched reaction.
+    int frames = 0;
+    for (; frames < 400 && playback->playerCombat.clock.animation == -1; ++frames)
+        playback->updateLocoFight(*opening, *terrain, 16);
+    require(playback->playerCombat.clock.animation != -1, "No punched reaction to split the fight frame on.");
+    // updateFightNpcs: the NPC and the clock move, the player's reaction clock does not.
+    const auto reaction = playback->playerCombat.clock;
+    const auto npcCursor = playback->payphoneMelee.clock.cursor;
+    const auto npcAnimation = playback->payphoneMelee.clock.animation;
+    const auto clock = playback->meleeRealTimeMs;
+    playback->updateFightNpcs(*opening, *terrain, 16);
+    require(playback->meleeRealTimeMs == clock + 16, "updateFightNpcs did not advance the melee clock by the frame.");
+    require(playback->playerCombat.clock.cursor == reaction.cursor &&
+                playback->playerCombat.clock.animation == reaction.animation,
+            "updateFightNpcs advanced the player's reaction (PlayerTest::Update's part).");
+    require(playback->payphoneMelee.clock.cursor != npcCursor || playback->payphoneMelee.clock.animation != npcAnimation,
+            "updateFightNpcs did not update the payphone attacker.");
+    // updatePlayerFight: the reaction moves, the NPC and the clock do not.
+    const auto npc = playback->payphoneMelee.clock;
+    const auto draws = random->state();
+    playback->updatePlayerFight(*opening, *terrain, 16);
+    require(playback->meleeRealTimeMs == clock + 16, "updatePlayerFight advanced the melee clock.");
+    require(playback->payphoneMelee.clock.cursor == npc.cursor && playback->payphoneMelee.clock.animation == npc.animation &&
+                random->state() == draws,
+            "updatePlayerFight updated the fight NPC or drew its lrand48.");
+    require(playback->playerCombat.clock.cursor != reaction.cursor ||
+                playback->playerCombat.clock.animation != reaction.animation,
+            "updatePlayerFight did not advance the player's reaction.");
+    // Without an ActorAttack or a player nothing runs and the clock stays.
+    auto idle = std::make_unique<CityPlayback>();
+    idle->updateFightNpcs(*opening, *terrain, 16);
+    require(idle->meleeRealTimeMs == 0, "updateFightNpcs advanced the clock without a player.");
+}
+
 void verifyMeleeAi()
 {
     auto terrain = flatTerrain();

@@ -495,7 +495,27 @@ struct CitySpawnCenters {
     // centre s_outterCenterCar; otherwise s_outterCenterCiv): despawned once the squared distance reaches 32397042
     // (a car) or 9000000.
     bool despawns(int32_t objectType, const std::array<float, 3>& position) const;
+    // OG-477: GS3DStuff::checkForDespawn 0x2dd0c1 for one SpawnPoint object on CityRender's path: whether it despawns.
+    // Only s_type 3 (a car) and 5 (a pedestrian) are SpawnPoint objects here (bindSpawnGroups); any other throws. A live
+    // car that is the player's (PlayerTest +312 / +316 / +368, 0x2dd29c..0x2dd2c2) is kept; a dead one (vt+0x54 isDead,
+    // 0x2dd1b4) skips every keep (0x2dd1bc) and despawns by its distance like any car. The cop keeps (+428 3 with +356
+    // 0x200, +240 3 with +344 0x1000) need controllers no SpawnPoint object has here (VEHICLE.md "OG-473").
+    bool checkForDespawn(int32_t objectType, const std::array<float, 3>& position, bool playerCar, bool dead) const;
 };
+
+// OG-477: GS3DStuff::update's list-0 pass (0x2e0872..0x2e089a, 0x2e0b18..0x2e0b8e) over CityRender's SpawnPoint slots,
+// in slot order. For each occupied slot: checkForDespawn 0x2dd0c1 first (`despawn` decides and releases; a despawned
+// object takes nothing more this frame); then, kept, only when its +0x10 scene node is visible (vt+0x48, 0x2e0b26): a
+// non-vehicle's Update (vt+0x6c, 0x2e0b44) right after its own check, a vehicle (s_type 3, 0x2e0b38) appended to
+// s_vehicles (0x2e0b5c), whose Vehicle::Update runs after PlayerTest::Update (0x2e08a4). Returns s_vehicles in order.
+struct CitySpawnWalkHooks {
+    std::function<bool(size_t)> occupied;
+    std::function<bool(size_t)> despawn;
+    std::function<bool(size_t)> nodeVisible;
+    std::function<int32_t(size_t)> objectType;
+    std::function<void(size_t)> update;
+};
+std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks& hooks);
 
 // OG-473: GSBlockingTutorial's frame timing on CityRender's path. Application::_Update 0x2d4a01 runs the updatables,
 // StateMachine::update 0x2d6368 (the top state's vt+0x18 only), then MenuManager::update 0x2e4e7d, whose
@@ -1070,6 +1090,15 @@ struct CityPlayback {
     // OG-415: one frame of the melee AI: the player's punched reaction, the payphone attacker and every fight
     // opponent (NPC::Update's attack branch over the ported NPC::attackTarget()).
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
+    // OG-477: updateLocoFight split as GS3DStuff::update runs it. updateFightNpcs is the fight NPCs' NPC::Update (the
+    // payphone attacker and every fight opponent): updated in the list-0 walk right after their checkForDespawn
+    // (0x2e0b44), ahead of PlayerTest::Update and the Vehicle updates (the port runs them ahead of the SpawnPoint
+    // pedestrians too; the original's list 0 is in Add order, VEHICLE.md "OG-477" deviations); it
+    // advances the melee clock (meleeRealTimeMs) for the frame. updatePlayerFight is PlayerTest::Update's part
+    // (0x2e08a4): the player's punched reaction (updateAnim / switchAnim), then the BulletTraceManager animate pass. It
+    // does not advance the clock. updateLocoFight is both, in its pre-OG-477 order (the reaction first).
+    void updateFightNpcs(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, bool advanceClock = true);
+    void updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     // The payphone fight's attack button (`locked`: the caller's payphone lock). OG-457: `stickMoved` as for
     // punchLocoOpponent; `acquireLock` is PlayerTest::attack's acquireTarget 0x3035d1 for a press the caller did not
     // see, CControlManager::update's buffered press (EvVirtualButton Pressed): with no lock it runs and returns the
