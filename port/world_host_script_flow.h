@@ -301,3 +301,21 @@ void retailWorldMenuStartMissionScript(RetailWorldSession &session, std::uint32_
 // bound to the K33 facade for the call (updateScripts binds it only per update). No loaded scripts throws.
 void retailWorldMenuReachRunningCommand(RetailWorldSession &session, std::int32_t command);
 void retailWorldMenuRewindRunningScripts(RetailWorldSession &session);
+
+// OG-483: the rented Vehicle of Menus::ServiceCarRental::Update 0x2eb12d (the RetailMenuHost::rentVehicle row), after
+// the menu's price test and before its PlayerTest::subCash:
+//   vehicle = GameObjectManager::CreateGameObjectFromMetatype(s_gom, metatype) 0x315969;
+//   position = (PlayerTest +4) vt+0x30 GetPosition; when PlayerTest +0xf0 has 0x400 and (PlayerTest +4) vt+0xbc
+//     getVehicle and PlayerTest vt+0x1c getVehicle are both non-NULL: the vehicle's vt+0x30 GetPosition;
+//   best = the nearest SpawnPoint of GS3DStuff::getSceneOctTree 0x2dad45's root list (+4, in root order; a root's +8
+//     SpawnPoint) whose group's SpawnPoint::s_metatypesSpawnCst type is 11 (a parked car) and that has no close
+//     neighbours (SpawnPoint::hasCloseNeighbors 0x306d2d, tested only for a candidate nearer than the best so far:
+//     `best && !(d < bestD)` skips first); no such point is the original's NULL `best` dereference (throws);
+//   vehicle vt+0x74 enable (Vehicle::enable 0x30bb65); PhysicAttributes::SetPhysicInfo(vehicle +0x18, the Player's
+//     (+0x1c) PhysicInfo[0], 0) 0x31eb15; location = best +4 with Z = PhysicAttributes::GetHeight(vehicle +0x18,
+//     location, 0, false) 0x31ff49; vt+0x48 SetRotation(best +0x10); vt+0x40 SetPosition(location);
+//     LevelObject::showHighlight(1) 0x316d09; PlayerTest::setLastUsedVehicle 0x301ebd (a previous rented car gets
+//     rent(false)); Vehicle::rent(true) 0x308129 (flags344 |= 0x10000, showHighlight(1), ScriptManager::displayOnMinimap(
+//     vehicle, true, true) 0x33e975); vt+0x18 OnSpawn (Vehicle::OnSpawn 0x30bbbd); vt+0x70 Stop (Vehicle::Stop
+//     0x309ead).
+void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metatype);

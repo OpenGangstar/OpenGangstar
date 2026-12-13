@@ -297,7 +297,7 @@ MenuState.cpp / MenuWidget.cpp bodies, checked against llvm-objdump):
   from `Mission::mission(Script::getMissionId)` 0x335c19 (+4 / +12 / +16 / +20 / +28 / +32). With no record
   the Mission shows 0x104b and the Title 0x104a. The arrows (OnEvent 0x2f0249, sound 0xdc, Notify(1)) page
   through the records. LostFocus 0x2e92c9 unlistens widget 0x12. Services::Notify 0x2eb5d9 switches to the
-  other services (ServiceWeaponShop / CarRental, whose GotFocus are not ported; Corruption, OG-481).
+  other services (ServiceWeaponShop / CarRental, OG-483; Corruption, OG-481).
 - **Button 2 (0x102f): Menus::InfoAchievements.** Infos::GotFocus 0x2e88d5 (0x105e.. 0x100e, title 0x1037,
   "Show5"), InfoAchievements::GotFocus 0x2e89c1 / LostFocus 0x2e9335 / Notify 0x2ea925 and
   Widgets::Achievements (Show 0x2ece59, Disable 0x2ef01d, OnEvent 0x2eeda1, UpdateLocalization 0x2ee489,
@@ -325,8 +325,7 @@ bindPreferenceTarget) into the ResourceFileSystem save directory only (`Gangstar
 (btnMenu0, btnMenu2, btnMenu1 then btnMenu1 and btnMenu3) and comes back with btnBack, checks that the world
 stays frozen and that OptionGameSettings saved the preferences into the fresh save directory.
 
-Not covered (OG-481 below closes the rest of the OG-479 list):
-- ServiceWeaponShop / ServiceCarRental (below).
+Not covered (OG-481 and OG-483 below close the rest of the OG-479 list).
 
 ## Pause and info submenus (OG-481)
 
@@ -377,12 +376,72 @@ The pause smoke also opens ServiceCorruption (cash 5000, level 2: btnCorrupt lea
 restored), InfoStatistics, InfoHelp and InfoAbout through Win32 touches and comes back with btnBack.
 
 Not covered:
-- ServiceWeaponShop / ServiceCarRental (GotFocus / LostFocus / Update / Notify / Refresh), InGameWeaponShop /
-  InGameCarRental and Widgets::Shop (OnEvent 0x2ed17d, UpdateLocalization 0x2ed6bd) need the WeaponManager
-  and CarRental shop owners; their switch stops with RetailMenuError naming the override.
+- The shops (OG-483 below).
 - A listed stat of format 2 (sprintf "%i%" with an undefined trailing conversion) throws; the shipped
   catalogue lists none.
 - The cheat pages appear only with MenuManager +0x19b (the cheat sequence); no smoke reaches them.
+
+## Shop menus (OG-483)
+
+The weapon shop and the car rental, from the pause menu's Services page and in the world. menu_runtime_fx.cpp:
+
+| Original | Port |
+|---|---|
+| Menus::ServiceWeaponShop GotFocus 0x2e8f0d, LostFocus 0x2e9461, Notify 0x2eb921, Update 0x2eb45d, Refresh 0x2e7ac5 | `shopGotFocus`, `shopLostFocus`, `weaponShopNotify`, `weaponShopUpdate`, `weaponShopRefresh` |
+| Menus::ServiceCarRental GotFocus 0x2e8e31, LostFocus 0x2e9435, Notify 0x2eb761, Update 0x2eb12d | `shopGotFocus`, `shopLostFocus`, `carRentalNotify`, `carRentalUpdate`, `carRentalFill` |
+| Menus::InGameWeaponShop GotFocus 0x2e8fb5, Hide 0x2e86dd; Menus::InGameCarRental GotFocus 0x2e8ed9, Hide 0x2e86bd | `inGameShopGotFocus`; `hide()` then `popApplicationState` |
+| Widgets::Shop OnEvent 0x2ed17d, UpdateLocalization 0x2ed6bd, SetItem 0x2ecb21, Reset 0x2eef25, SetAvailabilityText 0x2ebf09, GetSelectedItem 0x2ebf0d | `shopOnEvent`, `shopUpdateLocalization`, `shopSetItem`, `shopReset`, `shopSetAvailabilityText`, `shopSelectedItem` |
+| Widgets::IGMenu::HideButtons 0x2ec2c5, SetTitleText (+0x3c) | `igMenuHideButtons`, `igMenuSetTitleText` |
+| Widgets::Achievement::UpdateLocalization 0x2ede5d | `achievementUpdateLocalization` (text 0x308c into +0x14's field) |
+| MenuManager::setup 0x2e574d's ./CarRentals.gmap read (Structs::CarRental::Read 0x2e4459) | `retailMenuReadCarRentals` into `RetailMenuFX::carRentals` |
+
+- **Services.** Services::Notify 0x2eb5d9 switches to ServiceWeaponShop (button 1) and ServiceCarRental
+  (button 2). GotFocus runs Services::GotFocus, makes the state widget 3's (Shop) listener, sets the IGMenu active
+  button (1 / 2), listens to widget 0x12 (Arrows) and calls SetPageCount((count - 1) / 4 + 1, selection < 0 ? 0 :
+  selection >> 2, true), whose page notify fills the four items: Refresh for the weapon shop, the CarRentals
+  records for the rental. The in-game variants also hide the IGMenu buttons and set the title (0x103a rental,
+  0x3020 weapon shop); their prices are scaled by +0x68 = 0.75 (the Service states 1.0).
+- **Refresh 0x2e7ac5.** For each of the page's items of the 8-row weapon table (`retailWeaponShopData`,
+  retail_weapon_shop.h: price, WeaponManager code, text id, frame, restricted): availability text 0x104a when
+  WeaponManager::getWeaponLimitedTo 0x3311d1 is not -1, else 0x103b. Flags: 4 under a weapon limit, or for a
+  restricted row in a Service state (the in-game states, +0x6c, sell restricted rows); otherwise 7 when the player
+  context (PlayerTest +0x1ac) is 0 and the price is affordable (or isRichAsCroesus), else 6. The vest (category 73
+  value 1) at armor 200 and the health (value 2) at full health clear bit 0. The frame label gets "_sel" when bit 0
+  is set.
+- **Notify.** Arrows messages 1 / 2 page (the Arrows widget plays its own sound 0xdc; Notify plays none); a Shop
+  message 1 stores the selection and pushes the Confirm with SetMessage 0x1024 (weapon) / 0x1020 (rental).
+- **Update.** With the Confirm answered (+0x70 weapon / +0x6c rental): yes buys when isRichAsCroesus or the price
+  fits PlayerTest +0x1a4. Weapon shop: the vest sets the context armor to 200, the health sets health to max health,
+  weapons run WeaponManager::unlockWeapon 0x331665 and CHudManager::switchWeapon; then subCash, widget 16 (Money)
+  UpdateLocalization 0x2edaf1, sound 0x8f and Refresh. Rental: the rented Vehicle
+  (`retailWorldMenuRentVehicle`, world_host_script_flow.cpp: CreateGameObjectFromMetatype 0x315969, the nearest free
+  parked-car SpawnPoint of the scene octree, enable, SetPhysicInfo, GetHeight, rotation / position, showHighlight,
+  PlayerTest::setLastUsedVehicle 0x301ebd, Vehicle::rent(true) 0x308129, OnSpawn, Stop), subCash, Money, sound 0x93
+  and MenuManager::popTo("Map", false, true). No plays 0xdb.
+- **In the world.** Shop::trigger 0x305e29 pushes GSWeaponShopMenu / GSCarRentalMenu (retail_gs_menus), whose ctor
+  pushes InGameWeaponShop / InGameCarRental. Their Hide is MenuState::Hide plus StateMachine::popState 0x2d63f9, so
+  btnBack (or the rental's popTo, which finds no Map and pops every state) pops the GS state and its dtor resumes
+  the world.
+- **The world owners** (RetailMenuInGameOwners::World rows bound in vulkan.cpp): weaponLimitedTo, playerContext,
+  playerArmor / setPlayerArmor (RetailPlayer contextArmor), playerHealth / playerMaxHealth / setPlayerHealth,
+  unlockAndSwitchWeapon, rentVehicle, popApplicationState. Without a world they throw naming the row.
+- **DemoBuy is unreachable.** Only GSUpsell::GSUpsell 0x2e3b05 and its dtors (0x2e3bc0, 0x2e3be4) read the GSUpsell
+  vtable; nothing calls the ctor, no pushState / switchState<GSUpsell> exists and MenuManager::setup registers no
+  "DemoBuy" state. Its overrides stay unported (they would throw).
+- **CityRender.** city_assets.cpp's weaponShopInventory now reads `retailWeaponShopData` instead of a copy of the
+  table. The CityRender two-service stand-in panel (OG-404) is unchanged.
+
+The pause smoke opens ServiceWeaponShop with btnMenu1 (cash 10000), buys the beretta (btnItem2, Confirm btnYes:
+weapon 1 unlocked, ammo up, cash -250), opens ServiceCarRental with btnMenu2 and rents the first CarRentals car
+(btnItem0, btnYes: a rented Vehicle of its metatype, cash -2000, back on the Map). After the resume it runs
+Shop::trigger(true) on the active weapon Shop near the Continue position (InGameWeaponShop, the health at 75 with
+the player at half health; btnBack returns to the world) and pushes GSCarRentalMenu directly (no car rental Shop
+is active near that position) to rent a car at 0.75 and return to the world. The cash is restored after each.
+
+Not covered:
+- Menus::Achievement (the state) is still unported; only the widget's UpdateLocalization is.
+- The smoke's in-game rental does not go through Shop::trigger (no active rental Shop near the save position).
+- The walking HUD's enter-shop button touch is not driven by the smoke (Shop::trigger is called directly).
 
 ## Achievements across sessions (OG-479)
 

@@ -1,6 +1,7 @@
 #include "menu_runtime_fx.h"
 #include "retail_achievements.h"
 #include "retail_libgcc.h"
+#include "retail_weapon_shop.h"
 
 #include <array>
 #include <cstdio>
@@ -142,8 +143,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::IGMenu", "widgetIGMenu", 0x4c, {}},
         // OG-478: Widgets::Objective::Show 0x2ecf79, OnEvent 0x2ef901 and UpdateLocalization 0x2edc1d are ported.
         {"Widgets::Objective", "widgetObjective", 0x1c, {}},
-        {"Widgets::Shop", "widgetShop", 0x4c,
-         {{0x14, "Widgets::Shop::OnEvent", 0x2ed17d}, {0x18, "Widgets::Shop::UpdateLocalization", 0x2ed6bd}}},
+        // OG-483: Widgets::Shop::OnEvent 0x2ed17d and UpdateLocalization 0x2ed6bd are ported.
+        {"Widgets::Shop", "widgetShop", 0x4c, {}},
         // OG-478: Widgets::MapLegend::Show 0x2ecf0d, OnEvent 0x2ed299 and UpdateLocalization 0x2edb61 are ported.
         {"Widgets::MapLegend", "widgetMapLegend", 0x38, {}},
         // OG-481: Widgets::Corruption::OnEvent 0x2ed139 and UpdateLocalization 0x2ef0b1 are ported.
@@ -156,8 +157,9 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::Controls", "widgetControls", 0x1c, {}},
         // OG-398: Widgets::Language::Show 0x2ed6a1, OnEvent 0x2efc31 and UpdateLocalization 0x2ed615 are ported.
         {"Widgets::Language", "widgetLanguage", 0x18, {}},
-        {"Widgets::Achievement", "widgetAchievement", 0x18,
-         {{0x18, "Widgets::Achievement::UpdateLocalization", 0x2ede5d}}},
+        // OG-483: Widgets::Achievement::UpdateLocalization 0x2ede5d is ported (the Menus::Achievement state that shows
+        // the widget is not).
+        {"Widgets::Achievement", "widgetAchievement", 0x18, {}},
         // OG-479: Widgets::Achievements::Show 0x2ece59, Enable 0x2ed10d, Disable 0x2ef01d, OnEvent 0x2eeda1 and
         // UpdateLocalization 0x2ee489 are ported.
         {"Widgets::Achievements", "widgetAchievements", 0x90, {}},
@@ -191,6 +193,10 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::BlackBox", "widgetBlackBox", 0x18, {}},
         {"Widgets::ConfirmPayment", "widgetConfirm", 0x20, {}},
         {"MenuWidget", "widgetRetroEffect", 0x14, {}},
+        // OG-483: Widgets::DemoBuy is shown only by the "DemoBuy" menu state GSUpsell::ctor 0x2e3ac1 pushes, and nothing
+        // constructs GSUpsell in this library (its vtable GOT slot +0x43dc is read only by GSUpsell::GSUpsell 0x2e3b05
+        // and the two destructors; no StateMachine::pushState / switchState<GSUpsell> exists), so MenuManager::setup
+        // registers no "DemoBuy" state: its two slots stay unported (unreachable in the supported retail build).
         {"Widgets::DemoBuy", "widgetBuy", 0x14,
          {{0x14, "Widgets::DemoBuy::OnEvent", 0x2ed1c5}, {0x18, "Widgets::DemoBuy::UpdateLocalization", 0x2ed809}}},
         {"Widgets::BackgroundDemoBuy", "widgetBGMain", 0x14, {}},
@@ -226,12 +232,11 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         // 0x2e90cd, LostFocus 0x2e92f5 and Update 0x2ebb31.
         {"Menus::Map", "Map", 0x70, {0x1b, 1, 2, 4}, {}},
         {"Menus::ServiceMissions", "ServiceMissions", 0x68, {0x1b, 1, 0x11, 0x13, 6, 0x12, 0xf}, {}},
-        {"Menus::ServiceWeaponShop", "ServiceWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12},
-         {{0x14, "Menus::ServiceWeaponShop::GotFocus", 0x2e8f0d}, {0x18, "Menus::ServiceWeaponShop::LostFocus", 0x2e9461},
-          {0x1c, "Menus::ServiceWeaponShop::Update", 0x2eb45d}, {0x34, "Menus::ServiceWeaponShop::Notify", 0x2eb921}}},
-        {"Menus::ServiceCarRental", "ServiceCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12},
-         {{0x14, "Menus::ServiceCarRental::GotFocus", 0x2e8e31}, {0x18, "Menus::ServiceCarRental::LostFocus", 0x2e9435},
-          {0x1c, "Menus::ServiceCarRental::Update", 0x2eb12d}, {0x34, "Menus::ServiceCarRental::Notify", 0x2eb761}}},
+        // OG-483: Menus::ServiceWeaponShop GotFocus 0x2e8f0d, LostFocus 0x2e9461, Update 0x2eb45d, Notify 0x2eb921 and
+        // Refresh 0x2e7ac5, Menus::ServiceCarRental GotFocus 0x2e8e31, LostFocus 0x2e9435, Update 0x2eb12d and Notify
+        // 0x2eb761 are ported.
+        {"Menus::ServiceWeaponShop", "ServiceWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12}, {}},
+        {"Menus::ServiceCarRental", "ServiceCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12}, {}},
         // OG-481: Menus::ServiceCorruption::GotFocus 0x2e8dc9 / LostFocus 0x2e9409 / Notify 0x2eb6a9 are ported.
         {"Menus::ServiceCorruption", "ServiceCorruption", 0x68, {0x1b, 1, 0x11, 0x13, 0x10, 5}, {}},
         {"Menus::OptionVolumes", "OptionVolumes", 0x6c, {0x1b, 1, 0x11, 0x13, 7}, {}},
@@ -254,16 +259,10 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         // OG-342: Menus::Tutorial::Show 0x2ea435 (also BlockingTutorial's vt+0xc), GotFocus 0x2e9255,
         // LostFocus 0x2e94e5 and Notify 0x2ea33d are ported in RetailMenuState.
         {"Menus::Tutorial", "Tutorial", 0x68, {0x17}, {}},
-        {"Menus::InGameWeaponShop", "InGameWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12},
-         {{0x10, "Menus::InGameWeaponShop::Hide (StateMachine::popState 0x2d63f9)", 0x2e86dd},
-          {0x14, "Menus::InGameWeaponShop::GotFocus", 0x2e8fb5},
-          {0x18, "Menus::ServiceWeaponShop::LostFocus", 0x2e9461}, {0x1c, "Menus::ServiceWeaponShop::Update", 0x2eb45d},
-          {0x34, "Menus::ServiceWeaponShop::Notify", 0x2eb921}}},
-        {"Menus::InGameCarRental", "InGameCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12},
-         {{0x10, "Menus::InGameCarRental::Hide (StateMachine::popState 0x2d63f9)", 0x2e86bd},
-          {0x14, "Menus::InGameCarRental::GotFocus", 0x2e8ed9},
-          {0x18, "Menus::ServiceCarRental::LostFocus", 0x2e9435}, {0x1c, "Menus::ServiceCarRental::Update", 0x2eb12d},
-          {0x34, "Menus::ServiceCarRental::Notify", 0x2eb761}}},
+        // OG-483: Menus::InGameWeaponShop::Hide 0x2e86dd / GotFocus 0x2e8fb5 and Menus::InGameCarRental::Hide 0x2e86bd /
+        // GotFocus 0x2e8ed9 are ported (their other slots are the Service shops').
+        {"Menus::InGameWeaponShop", "InGameWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12}, {}},
+        {"Menus::InGameCarRental", "InGameCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12}, {}},
         {"Menus::CarRepair", "CarRepair", 0x70, {0x15}, {}, true},
         {"Menus::CopBribe", "CopBribe", 0x70, {0x15}, {}, true},
         {"Menus::Splash", "Splash", 0x68, {0x19}, {}},
@@ -613,6 +612,8 @@ void RetailMenuWidget::onEvent(RetailFxEvent& event)
         achievementsOnEvent(event);
     } else if (cls == "Widgets::Corruption") {
         corruptionOnEvent(event); // OG-481
+    } else if (cls == "Widgets::Shop") {
+        shopOnEvent(event); // OG-483
     } else if (cls == "Widgets::Statistics") {
         // OG-481: Widgets::Statistics::OnEvent 0x2eec15 ("btnScroll" 0x41b2d0, 36 frames a row, count + 4 rows).
         if (event.name == "btnScroll") {
@@ -772,6 +773,10 @@ void RetailMenuWidget::updateLocalization()
         helpUpdateLocalization(); // OG-481
     } else if (cls == "Widgets::Corruption") {
         corruptionUpdateLocalization(); // OG-481
+    } else if (cls == "Widgets::Shop") {
+        shopUpdateLocalization(); // OG-483
+    } else if (cls == "Widgets::Achievement") {
+        achievementUpdateLocalization(); // OG-483
     } else if (cls == "Widgets::Money") {
         // OG-481: Widgets::Money::UpdateLocalization 0x2edaf1: MenuWidget::UpdateLocalization (nothing);
         // RenderFX::SetText("widgetMoney.group.txtMoney" 0x41ae58, getString(0x105d), true) 0x3eec4d and
@@ -1992,6 +1997,90 @@ void RetailMenuWidget::corruptionUpdateLocalization()
     setPathText("widgetCorruption.txtValue", price.c_str(), true, -1, site);
 }
 
+// ---------------------------------------------------------------- OG-483: the shop widgets
+
+// Widgets::IGMenu::HideButtons 0x2ec2c5: RenderFX::SetVisible("widgetIGMenu.groupBoutons.btnMenu%d" 0x41a6f8, false)
+// 0x3ee2ad for i 0..4.
+void RetailMenuWidget::igMenuHideButtons()
+{
+    for (int32_t i = 0; i < 5; ++i) menu.setVisible(igMenuButtonPath(i).c_str(), false);
+}
+
+// Widgets::Shop::Reset 0x2eef25: the four (+0x14 + 0xc i) items' text id = -1, value = 0, flags = 0.
+void RetailMenuWidget::shopReset()
+{
+    for (uint32_t at = 0x14; at != 0x44; at += 0xc) {
+        setWord(at, -1);
+        setWord(at + 4, 0);
+        setWord(at + 8, 0);
+    }
+}
+
+// Widgets::Shop::SetItem(index, textId, value, frame, flags) 0x2ecb21: an index above 3 (unsigned) does nothing; else
+// the item's +0 text id, +4 value and +8 flags are stored and a non-NULL frame is RenderFX::GotoFrame(sprintf(
+// "widgetShop.btnItem%d.icon" 0x41a9bc, index), frame, false) 0x3ee1c1.
+void RetailMenuWidget::shopSetItem(uint32_t index, int32_t textId, int32_t value, const char* frame, int32_t flags)
+{
+    if (index > 3) return;
+    const uint32_t at = 0x14 + 0xc * index;
+    setWord(at, textId);
+    setWord(at + 4, value);
+    setWord(at + 8, flags);
+    if (!frame) return;
+    const std::string path = "widgetShop.btnItem" + std::to_string(index) + ".icon";
+    menu.gotoFrame(path.c_str(), frame, false);
+}
+
+// Widgets::Shop::OnEvent 0x2ed17d (no MenuWidget::OnEvent call): only a release (type 6) whose name contains "btnItem"
+// (strstr, 0x41ab30): +0x44 = name[7] - '0' (the name's own eighth byte); the +0xc listener's vt+0x34 Notify(this, 1)
+// when there is one; handled (+0x24 = 1).
+void RetailMenuWidget::shopOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6) return;
+    if (event.name.find("btnItem") == std::string::npos) return;
+    setWord(0x44, static_cast<int32_t>(static_cast<unsigned char>(event.name.c_str()[7])) - '0');
+    if (listener) listener->notify(this, 1);
+    event.handled = true;
+}
+
+// Widgets::Shop::UpdateLocalization 0x2ed6bd (no MenuWidget::UpdateLocalization call): for each item i 0..3 (+0x14 +
+// 0xc i: text id, value, flags): RenderFX::SetVisible("widgetShop.btnItem%d" 0x41ac58, flags & 4); for a shown item:
+// SetText("...btnItem%d.txtName" 0x41ac70, text id == -1 ? "" : getString(text id), true), SetText("...txtPrice"
+// 0x41ac90, StringManager::formatAmount(value, true, true) 0x34b3c5, true), RenderFX::SetEnabled("widgetShop.btnItem%d",
+// flags & 1) 0x3ee275 and SetText("...txtAvailability" 0x41acb0, +0x48 == -1 || flags & 2 ? "" : getString(+0x48),
+// true).
+void RetailMenuWidget::shopUpdateLocalization()
+{
+    const char* site = "Widgets::Shop::UpdateLocalization 0x2ed6bd";
+    auto& host = menu.manager.renderFx();
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t at = 0x14 + 0xc * i;
+        const int32_t textId = word(at), value = word(at + 4), flags = word(at + 8);
+        const std::string button = "widgetShop.btnItem" + std::to_string(i);
+        menu.setVisible(button.c_str(), (flags & 4) != 0);
+        if (!(flags & 4)) continue;
+        setPathText((button + ".txtName").c_str(), textId == -1 ? "" : localizedString(textId, site), true, textId, site);
+        const std::string price = host.formatAmount(value, true, true);
+        setPathText((button + ".txtPrice").c_str(), price.c_str(), true, -1, site);
+        menu.setEnabled(button.c_str(), (flags & 1) != 0);
+        const int32_t availability = word(0x48);
+        setPathText((button + ".txtAvailability").c_str(),
+                    availability == -1 || (flags & 2) ? "" : localizedString(availability, site), true, availability,
+                    site);
+    }
+}
+
+// Widgets::Achievement::UpdateLocalization 0x2ede5d: MenuWidget::UpdateLocalization (nothing); RenderFX::SetText(
+// "widgetAchievement.anim.txtAchievement" 0x41af58, getString(0x308c), true) and ("widgetAchievement.anim.txtName"
+// 0x41af80, getString(+0x14, the achievement's title id), true).
+void RetailMenuWidget::achievementUpdateLocalization()
+{
+    const char* site = "Widgets::Achievement::UpdateLocalization 0x2ede5d";
+    setPathText("widgetAchievement.anim.txtAchievement", localizedString(0x308c, site), true, 0x308c, site);
+    const int32_t title = word(0x14);
+    setPathText("widgetAchievement.anim.txtName", localizedString(title, site), true, title, site);
+}
+
 // ---------------------------------------------------------------- OG-481: the Infos submenu widgets
 
 namespace {
@@ -2392,6 +2481,11 @@ void RetailMenuState::hide()
         }
     }
     depth = 0;
+    // OG-483: Menus::InGameCarRental::Hide 0x2e86bd / InGameWeaponShop::Hide 0x2e86dd: MenuState::Hide, then
+    // StateMachine::getInstance 0x2d63c5 ->popState 0x2d63f9 (the GSCarRentalMenu / GSWeaponShopMenu that pushed it;
+    // its dtor shows the HUD again and resumes the scripts).
+    const std::string cls = kind.className;
+    if (cls == "Menus::InGameCarRental" || cls == "Menus::InGameWeaponShop") menu.manager.renderFx().popApplicationState();
 }
 
 // MenuState::GotFocus 0x2e86fd. The first loop reads widgets[i] for i < 32 (NULL past +0x1a8, which
@@ -2458,6 +2552,15 @@ void RetailMenuState::gotFocus()
     }
     if (cls == "Menus::ServiceCorruption") {
         serviceCorruptionGotFocus();
+        return;
+    }
+    // OG-483: the shops.
+    if (cls == "Menus::ServiceCarRental" || cls == "Menus::ServiceWeaponShop") {
+        shopGotFocus(cls == "Menus::ServiceCarRental");
+        return;
+    }
+    if (cls == "Menus::InGameCarRental" || cls == "Menus::InGameWeaponShop") {
+        inGameShopGotFocus(cls == "Menus::InGameCarRental");
         return;
     }
     if (cls == "Menus::OptionControls") {
@@ -2528,6 +2631,10 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
         // then widget 0x12 (NULL while +0x1a8 <= 0x12) SetListener(NULL).
         setWidgetListener(menu, 1, nullptr, "Menus::InGameMenu::LostFocus 0x2e9309");
         setWidgetListener(menu, 0x12, nullptr, "Menus::InfoHelp::LostFocus 0x2e9381");
+    } else if (cls == "Menus::ServiceCarRental" || cls == "Menus::InGameCarRental") {
+        shopLostFocus(true); // OG-483: 0x2e9435
+    } else if (cls == "Menus::ServiceWeaponShop" || cls == "Menus::InGameWeaponShop") {
+        shopLostFocus(false); // OG-483: 0x2e9461
     } else if (cls == "Menus::InfoAchievements") {
         infoAchievementsLostFocus(); // OG-479
     } else if (cls == "Menus::OptionGameSettings") {
@@ -2549,6 +2656,10 @@ void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
     else if (cls == "Menus::InfoAchievements" || cls == "Menus::InfoAbout" || cls == "Menus::InfoHelp" ||
              cls == "Menus::InfoStatistics")
         infosUpdate(); // OG-479: Menus::Infos::Update 0x2eab21
+    else if (cls == "Menus::ServiceWeaponShop" || cls == "Menus::InGameWeaponShop")
+        weaponShopUpdate(); // OG-483: 0x2eb45d
+    else if (cls == "Menus::ServiceCarRental" || cls == "Menus::InGameCarRental")
+        carRentalUpdate(); // OG-483: 0x2eb12d
 }
 
 void RetailMenuState::update(int32_t) // MenuFX::State::Update(int) 0x2e7329: vt+0x1c
@@ -2680,6 +2791,9 @@ int32_t RetailMenuState::notify(const RetailMenuWidget* source, int32_t message)
     if (cls == "Menus::InfoAchievements") return infoAchievementsNotify(source, message);
     if (cls == "Menus::InfoHelp") return infoHelpNotify(source, message); // OG-481
     if (cls == "Menus::ServiceCorruption") return serviceCorruptionNotify(source, message); // OG-481
+    // OG-483
+    if (cls == "Menus::ServiceWeaponShop" || cls == "Menus::InGameWeaponShop") return weaponShopNotify(source, message);
+    if (cls == "Menus::ServiceCarRental" || cls == "Menus::InGameCarRental") return carRentalNotify(source, message);
     if (cls == "Menus::OptionGameSettings") return optionGameSettingsNotify(source, message);
     if (cls == "Menus::InfoAbout" || cls == "Menus::InfoStatistics") return infosNotify(source, message);
     return 0;
@@ -3304,6 +3418,283 @@ int32_t RetailMenuState::serviceCorruptionNotify(const RetailMenuWidget* source,
     return 1;
 }
 
+// ---------------------------------------------------------------- OG-483: the shops
+
+// The +0x68 price scale of the shop states (ServiceCarRental 0x2e8351 / ServiceWeaponShop 0x2e83a1 store 1.0f, the
+// InGame constructors 0x2ea14d / 0x2ea1b5 0.75f).
+float RetailMenuState::shopScale() const
+{
+    const int32_t bits = word(0x68);
+    float value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+namespace {
+// MenuManager::s_WeaponShopDataCount 0x41922c (8) and s_WeaponShopData 0x47b074 (retail_weapon_manager.h).
+constexpr int32_t weaponShopCount = static_cast<int32_t>(retailWeaponShopData.size());
+
+const RetailWeaponShopEntry& weaponShopEntry(int32_t index, const char* site)
+{
+    if (index < 0 || index >= weaponShopCount)
+        throw RetailMenuError(std::string(site) + ": MenuManager::s_WeaponShopData index " + std::to_string(index) +
+                              " is outside the 8 records (the original reads past the table).");
+    return retailWeaponShopData[static_cast<size_t>(index)];
+}
+
+const RetailMenuFX::CarRental& carRentalEntry(const RetailMenuFX& menu, int32_t index, const char* site)
+{
+    if (index < 0 || index >= static_cast<int32_t>(menu.carRentals.size()))
+        throw RetailMenuError(std::string(site) + ": MenuManager::s_CarRentalData index " + std::to_string(index) +
+                              " is outside the " + std::to_string(menu.carRentals.size()) +
+                              " ./CarRentals.gmap records (the original reads a NULL or stray record).");
+    return menu.carRentals[static_cast<size_t>(index)];
+}
+
+// sprintf(buf, "%s%s" 0x419e70, frame, selected ? "_sel" 0x419e68 : "" 0x44d91c).
+std::string shopFrame(const char* frame, bool selected) { return std::string(frame) + (selected ? "_sel" : ""); }
+
+// The Widgets::Arrows GetCurrentPage 0x2ebf01 read of widget 0x12 (NULL while +0x1a8 <= 0x12, dereferenced).
+int32_t shopPage(const RetailMenuWidget* arrows, const char* site)
+{
+    if (!arrows)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 0x12 and "
+                                                  "Widgets::Arrows::GetCurrentPage 0x2ebf01 reads +0x18 of NULL.");
+    return arrows->arrowsCurrentPage();
+}
+
+RetailMenuWidget& shopWidget(RetailMenuWidget* shop, const char* site, const char* callee)
+{
+    if (!shop)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 3 and the original calls " + callee +
+                              " on NULL.");
+    return *shop;
+}
+
+// widget 16 (Widgets::Money; NULL while +0x1a8 <= 16) vt+0x18 UpdateLocalization, called without a test.
+void shopMoneyUpdate(RetailMenuFX& menu, const char* site)
+{
+    requiredWidget(menu, 16, site, "Widgets::Money::UpdateLocalization 0x2edaf1").updateLocalization();
+}
+} // namespace
+
+// Menus::ServiceCarRental::GotFocus 0x2e8e31 / Menus::ServiceWeaponShop::GotFocus 0x2e8f0d: Menus::Services::GotFocus;
+// widget 3 (Widgets::Shop; NULL while +0x1a8 <= 3) SetListener(this); Widgets::IGMenu::SetActiveButton(widget 1, 2 / 1,
+// true); widget 0x12 (Widgets::Arrows) SetListener(this) and SetPageCount((count - 1) / 4 + 1, selection < 0 ? 0 :
+// selection >> 2, true) 0x2ebe9d (count: s_CarRentalDataCount 0x4b716c / s_WeaponShopDataCount 0x41922c; selection
+// +0x6c / +0x70). SetPageCount's Notify(this, 2) fills the page.
+void RetailMenuState::shopGotFocus(bool rental)
+{
+    const char* site = rental ? "Menus::ServiceCarRental::GotFocus 0x2e8e31" : "Menus::ServiceWeaponShop::GotFocus 0x2e8f0d";
+    servicesGotFocus();
+    requiredWidget(menu, 3, site, "MenuWidget::SetListener 0x2ebe49").setListener(this);
+    igMenuSetActiveButton(menu, rental ? 2 : 1, site);
+    auto& arrows = requiredWidget(menu, 0x12, site, "MenuWidget::SetListener 0x2ebe49");
+    arrows.setListener(this);
+    const int32_t count = rental ? static_cast<int32_t>(menu.carRentals.size()) : weaponShopCount;
+    const int32_t selection = word(rental ? 0x6c : 0x70);
+    retailMenuArrowsSetPageCount(menu, arrows, (count - 1) / 4 + 1, selection < 0 ? 0 : selection >> 2, true);
+}
+
+// Menus::InGameCarRental::GotFocus 0x2e8ed9 / Menus::InGameWeaponShop::GotFocus 0x2e8fb5: the Service shop's GotFocus;
+// then on widget 1 (Widgets::IGMenu; NULL while +0x1a8 <= 1) HideButtons 0x2ec2c5 and SetTitleText(0x103a / 0x3020)
+// 0x2ebe8d.
+void RetailMenuState::inGameShopGotFocus(bool rental)
+{
+    const char* site = rental ? "Menus::InGameCarRental::GotFocus 0x2e8ed9" : "Menus::InGameWeaponShop::GotFocus 0x2e8fb5";
+    shopGotFocus(rental);
+    auto& igMenu = requiredWidget(menu, 1, site, "Widgets::IGMenu::HideButtons 0x2ec2c5");
+    igMenu.igMenuHideButtons();
+    igMenu.igMenuSetTitleText(rental ? 0x103a : 0x3020);
+}
+
+// Menus::ServiceCarRental::LostFocus 0x2e9435 / Menus::ServiceWeaponShop::LostFocus 0x2e9461: Menus::InGameMenu::LostFocus
+// 0x2e9309 (widget 1 SetListener(NULL)), then widget 0x12 SetListener(NULL); widget 3 keeps this state as listener.
+void RetailMenuState::shopLostFocus(bool rental)
+{
+    setWidgetListener(menu, 1, nullptr, "Menus::InGameMenu::LostFocus 0x2e9309");
+    setWidgetListener(menu, 0x12, nullptr,
+                      rental ? "Menus::ServiceCarRental::LostFocus 0x2e9435" : "Menus::ServiceWeaponShop::LostFocus 0x2e9461");
+}
+
+// Menus::ServiceWeaponShop::Refresh 0x2e7ac5: shop = widget 3, arrows = widget 0x12 (each NULL past +0x1a8); Shop::Reset
+// 0x2eef25; SetAvailabilityText(WeaponManager::getWeaponLimitedTo(-1) 0x3311d1 != -1 ? 0x104a : 0x103b) 0x2ebf09; then
+// for i 0..3 (stopping when s_WeaponShopDataCount <= i: the original compares i, not the index): index =
+// GetCurrentPage (re-read each item) * 4 + i; price = f2iz(i2f(price) * +0x68); getWeaponLimitedTo(-1) again;
+// flags = limit == -1 && (the +0x6c InGame byte || !restricted) ? (PlayerTest +0x1ac == 0 && (isRichAsCroesus ||
+// price <= +0x1a4) ? 7 : 6) : 4; category 73 (low half of +4): value 1 (the vest) with PlayerTest +0x1fc[+0x1ac] ==
+// 200, or value 2 (health) with (PlayerTest +4) vt+0x4c getMaxHealth == vt+0x50 getHealth, clears bit 0; SetItem(i,
+// textId, price, "%s%s"(frame, flags & 1 ? "_sel" : ""), flags) 0x2ecb21. Then this vt+0x30 (UpdateLocalization).
+void RetailMenuState::weaponShopRefresh()
+{
+    const char* site = "Menus::ServiceWeaponShop::Refresh 0x2e7ac5";
+    RetailMenuWidget* shop = menuWidgetAt(menu, 3);
+    RetailMenuWidget* arrows = menuWidgetAt(menu, 0x12);
+    auto& host = menu.manager.renderFx();
+    auto& items = shopWidget(shop, site, "Widgets::Shop::Reset 0x2eef25");
+    items.shopReset();
+    items.shopSetAvailabilityText(host.weaponLimitedTo() != -1 ? 0x104a : 0x103b);
+    const float scale = shopScale();
+    const bool inGame = byte(0x6c) != 0;
+    for (int32_t i = 0; i < 4; ++i) {
+        const int32_t page = shopPage(arrows, site);
+        if (weaponShopCount <= i) break;
+        const auto& entry = weaponShopEntry(page * 4 + i, site);
+        const int32_t price = retailF2iz(static_cast<float>(entry.price) * scale);
+        int32_t flags = 4;
+        if (host.weaponLimitedTo() == -1 && (inGame || entry.restricted == 0))
+            flags = host.playerContext() == 0 && (host.richAsCroesus() || price <= host.playerCash()) ? 7 : 6;
+        if ((entry.code & 0xffff) == 73) {
+            const int32_t value = static_cast<int32_t>(entry.code) >> 16;
+            if (value == 1) {
+                if (host.playerArmor() == 200) flags &= ~1;
+            } else if (value == 2) {
+                if (host.playerMaxHealth() == host.playerHealth()) flags &= ~1;
+            }
+        }
+        const std::string frame = shopFrame(entry.frame, (flags & 1) != 0);
+        items.shopSetItem(static_cast<uint32_t>(i), entry.textId, price, frame.c_str(), flags);
+    }
+    updateLocalization();
+}
+
+// Menus::ServiceCarRental::Notify 0x2eb761's page fill (a message 1 / 2 of widget 0x12): SetAvailabilityText(0x103b),
+// Shop::Reset, then for i 0..3 with index = GetCurrentPage (re-read each item) * 4 + i, stopping at index >=
+// s_CarRentalDataCount: price = f2iz(i2f(record +8) * +0x68); flags = PlayerTest +0x1ac != 0 ? 6 : isRichAsCroesus ||
+// price <= +0x1a4 ? 7 : 6; SetItem(i, record +4, price, "%s%s"(record name, flags == 7 ? "_sel" : ""), flags); then
+// this vt+0x30.
+void RetailMenuState::carRentalFill(RetailMenuWidget& shop, RetailMenuWidget* arrows)
+{
+    const char* site = "Menus::ServiceCarRental::Notify 0x2eb761";
+    auto& host = menu.manager.renderFx();
+    shop.shopSetAvailabilityText(0x103b);
+    shop.shopReset();
+    const float scale = shopScale();
+    const auto count = static_cast<int32_t>(menu.carRentals.size());
+    for (int32_t i = 0; i < 4; ++i) {
+        const int32_t index = shopPage(arrows, site) * 4 + i;
+        if (index >= count) break;
+        const auto& rental = carRentalEntry(menu, index, site);
+        const int32_t price = retailF2iz(static_cast<float>(rental.price) * scale);
+        int32_t flags = 6;
+        if (host.playerContext() == 0 && (host.richAsCroesus() || price <= host.playerCash())) flags = 7;
+        const std::string frame = shopFrame(rental.name.c_str(), flags == 7);
+        shop.shopSetItem(static_cast<uint32_t>(i), rental.textId, price, frame.c_str(), flags);
+    }
+    updateLocalization();
+}
+
+// Menus::ServiceWeaponShop::Notify 0x2eb921 / Menus::ServiceCarRental::Notify 0x2eb761: Menus::Services::Notify (1
+// returns 1); then, against widget 0x12 (Widgets::Arrows) first: messages 1 / 2 are the weapon shop's Refresh / the
+// rental page fill, 1; against widget 3 (Widgets::Shop): message 1 stores GetCurrentPage * 4 + GetSelectedItem (+0x44)
+// at +0x70 / +0x6c, Menus::Dialog::SetMessage(getState("Confirm" 0x418138), 0x1024 / 0x1020) 0x2e75dd and
+// MenuManager::push("Confirm", false), 1. Anything else is 0.
+int32_t RetailMenuState::weaponShopNotify(const RetailMenuWidget* source, int32_t message)
+{
+    const char* site = "Menus::ServiceWeaponShop::Notify 0x2eb921";
+    if (servicesNotify(source, message)) return 1;
+    RetailMenuWidget* arrows = menuWidgetAt(menu, 0x12);
+    RetailMenuWidget* shop = menuWidgetAt(menu, 3);
+    if (source == arrows) {
+        if (message != 1 && message != 2) return 0;
+        weaponShopRefresh();
+        return 1;
+    }
+    if (source != shop || message != 1) return 0;
+    const int32_t selected = shopWidget(shop, site, "Widgets::Shop::GetSelectedItem 0x2ebf0d").shopSelectedItem();
+    setWord(0x70, shopPage(arrows, site) * 4 + selected);
+    retailMenuDialogSetMessage(menu, menu.getState("Confirm"), 0x1024);
+    menu.manager.push("Confirm", false);
+    return 1;
+}
+
+int32_t RetailMenuState::carRentalNotify(const RetailMenuWidget* source, int32_t message)
+{
+    const char* site = "Menus::ServiceCarRental::Notify 0x2eb761";
+    if (servicesNotify(source, message)) return 1;
+    RetailMenuWidget* arrows = menuWidgetAt(menu, 0x12);
+    RetailMenuWidget* shop = menuWidgetAt(menu, 3);
+    if (source == arrows) {
+        if (message != 1 && message != 2) return 0;
+        carRentalFill(shopWidget(shop, site, "Widgets::Shop::SetAvailabilityText 0x2ebf09"), arrows);
+        return 1;
+    }
+    if (source != shop || message != 1) return 0;
+    const int32_t selected = shopWidget(shop, site, "Widgets::Shop::GetSelectedItem 0x2ebf0d").shopSelectedItem();
+    setWord(0x6c, shopPage(arrows, site) * 4 + selected);
+    retailMenuDialogSetMessage(menu, menu.getState("Confirm"), 0x1020);
+    menu.manager.push("Confirm", false);
+    return 1;
+}
+
+// Menus::ServiceWeaponShop::Update 0x2eb45d: MenuState::Update (nothing); with +0x70 >= 0: Menus::Confirm::Confirmed
+// 0x2e7385 of getState("Confirm"):
+//   yes: price = f2iz(i2f(price) * +0x68); unless isRichAsCroesus, price > PlayerTest +0x1a4 buys nothing (silent);
+//     else category 73: value 1 stores 200 at PlayerTest +0x1fc[+0x1ac], value 2 stores (PlayerTest +4) vt+0x4c
+//     getMaxHealth at PlayerTest +0xe0 (health); category 163: CHudManager::switchWeapon(WeaponManager::unlockWeapon(
+//     value) 0x331665) 0x323d19; then PlayerTest::subCash(price) 0x30189d, widget 16 vt+0x18, sound 0x8f in the
+//     SoundManager +0x8c bracket, Refresh.
+//   no: sound 0xdb in the bracket.
+// then +0x70 = -1.
+void RetailMenuState::weaponShopUpdate()
+{
+    const char* site = "Menus::ServiceWeaponShop::Update 0x2eb45d";
+    const int32_t selection = word(0x70);
+    if (selection < 0) return;
+    auto& host = menu.manager.renderFx();
+    if (retailMenuConfirmConfirmed(menu.getState("Confirm"))) {
+        const auto& entry = weaponShopEntry(selection, site);
+        const int32_t price = retailF2iz(static_cast<float>(entry.price) * shopScale());
+        if (host.richAsCroesus() || price <= host.playerCash()) {
+            const int32_t category = static_cast<int32_t>(entry.code & 0xffff);
+            const int32_t value = static_cast<int32_t>(entry.code) >> 16;
+            if (category == 73) {
+                if (value == 1) host.setPlayerArmor(200);
+                else if (value == 2) host.setPlayerHealth(host.playerMaxHealth());
+            } else if (category == 163) {
+                host.unlockAndSwitchWeapon(value);
+            }
+            host.subPlayerCash(price);
+            shopMoneyUpdate(menu, site);
+            host.playSound(0x8f);
+            weaponShopRefresh();
+        }
+    } else {
+        host.playSound(0xdb);
+    }
+    setWord(0x70, -1);
+}
+
+// Menus::ServiceCarRental::Update 0x2eb12d: MenuState::Update (nothing); with +0x6c >= 0: Menus::Confirm::Confirmed of
+// getState("Confirm"):
+//   yes: price = f2iz(i2f(record +8) * +0x68); unless isRichAsCroesus, price > PlayerTest +0x1a4 rents nothing
+//     (silent); else the rented Vehicle of record +0xc (RetailMenuHost::rentVehicle, the world's
+//     retailWorldMenuRentVehicle), PlayerTest::subCash(price), widget 16 vt+0x18, sound 0x93 in the bracket and
+//     MenuManager::popTo("Map" 0x40b608, false, true).
+//   no: sound 0xdb in the bracket.
+// then +0x6c = -1.
+void RetailMenuState::carRentalUpdate()
+{
+    const char* site = "Menus::ServiceCarRental::Update 0x2eb12d";
+    const int32_t selection = word(0x6c);
+    if (selection < 0) return;
+    auto& host = menu.manager.renderFx();
+    if (retailMenuConfirmConfirmed(menu.getState("Confirm"))) {
+        const auto& rental = carRentalEntry(menu, selection, site);
+        const int32_t price = retailF2iz(static_cast<float>(rental.price) * shopScale());
+        if (host.richAsCroesus() || price <= host.playerCash()) {
+            host.rentVehicle(rental.metatype);
+            host.subPlayerCash(price);
+            shopMoneyUpdate(menu, site);
+            host.playSound(0x93);
+            menu.manager.popTo("Map", false, true);
+        }
+    } else {
+        host.playSound(0xdb);
+    }
+    setWord(0x6c, -1);
+}
+
 // OG-481: Menus::InfoStatistics::GotFocus 0x2e8991 / Menus::InfoAbout::GotFocus 0x2e8a25.
 void RetailMenuState::infoPageGotFocus(bool about)
 {
@@ -3607,6 +3998,11 @@ const std::vector<int32_t>& retailMenuWidgetSetupOrder()
 
 void RetailMenuFX::setup()
 {
+    // OG-483: MenuManager::setup 0x2e574d first reads ResStream("./CarRentals.gmap" 0x418f5c, 1), DataStream big-endian:
+    // ReadInt count; a positive count allocates s_CarRentalData (count + 1 zeroed pointers) and, per record, ReadInt
+    // length, then Structs::CarRental::Read 0x2e4459 (ReadAndAllocateString: ReadInt n and n bytes; ReadInt text id,
+    // price, metatype), then Seek(start + length) when the record ended elsewhere.
+    carRentals = retailMenuReadCarRentals(host);
     // +0x1a4 resized to 32 (NULL slots), then each slot's constructor in setup's order.
     const auto& kinds = retailMenuWidgetKinds();
     widgets.clear();
@@ -3615,6 +4011,43 @@ void RetailMenuFX::setup()
         widgets[static_cast<size_t>(slot)] = std::make_unique<RetailMenuWidget>(*this, kinds[static_cast<size_t>(slot)]);
     for (const auto& kind : retailMenuStateKinds())
         registerState(std::make_unique<RetailMenuState>(*this, kind), "dummy");
+}
+
+std::vector<RetailMenuFX::CarRental> retailMenuReadCarRentals(RetailMenuFXHost& host)
+{
+    static constexpr const char* site = "MenuManager::setup 0x2e574d";
+    const auto bytes = host.resource("CarRentals.gmap");
+    if (!bytes)
+        throw RetailMenuError(std::string(site) + " reads ./CarRentals.gmap, which is missing (ResStream 0x34ef95).");
+    size_t at = 0;
+    const auto need = [&](size_t n) {
+        if (at + n > bytes->size())
+            throw RetailMenuError(std::string(site) + ": DataStream read past the end of ./CarRentals.gmap.");
+    };
+    const auto readInt = [&] {
+        need(4);
+        const auto* b = bytes->data() + at;
+        at += 4;
+        return static_cast<int32_t>((uint32_t{b[0]} << 24) | (uint32_t{b[1]} << 16) | (uint32_t{b[2]} << 8) | b[3]);
+    };
+    std::vector<RetailMenuFX::CarRental> rentals;
+    const int32_t count = readInt();
+    for (int32_t i = 0; i < count; ++i) {
+        const int32_t length = readInt();
+        const size_t next = at + static_cast<size_t>(length);
+        RetailMenuFX::CarRental rental;
+        const int32_t size = readInt(); // DataStream::ReadAndAllocateString
+        if (size < 0) throw RetailMenuError(std::string(site) + ": a negative ./CarRentals.gmap string length.");
+        need(static_cast<size_t>(size));
+        rental.name.assign(reinterpret_cast<const char*>(bytes->data() + at), static_cast<size_t>(size));
+        at += static_cast<size_t>(size);
+        rental.textId = readInt();
+        rental.price = readInt();
+        rental.metatype = readInt();
+        if (at != next) at = next; // DataStream::Seek(next, 0)
+        rentals.push_back(std::move(rental));
+    }
+    return rentals;
 }
 
 RetailMenuWidget* RetailMenuFX::widget(int32_t index) const

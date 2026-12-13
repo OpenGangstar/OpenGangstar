@@ -160,6 +160,13 @@ public:
     void gameSettingHideSelection();                                        // 0x2ec21d
     void gameSettingShowButtonOk();                                         // 0x2ed5cd
     void gameSettingHideButtonOk();                                         // 0x2ec1fd
+    // OG-483: the shop widgets' non-virtual members.
+    void igMenuHideButtons();                                               // Widgets::IGMenu::HideButtons 0x2ec2c5
+    void igMenuSetTitleText(int32_t id) { setWord(0x3c, id); }              // Widgets::IGMenu::SetTitleText 0x2ebe8d
+    void shopReset();                                                       // Widgets::Shop::Reset 0x2eef25
+    void shopSetItem(uint32_t index, int32_t textId, int32_t value, const char* frame, int32_t flags); // 0x2ecb21
+    void shopSetAvailabilityText(int32_t id) { setWord(0x48, id); }         // Widgets::Shop::SetAvailabilityText 0x2ebf09
+    int32_t shopSelectedItem() const { return word(0x44); }                 // Widgets::Shop::GetSelectedItem 0x2ebf0d
 
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
@@ -247,6 +254,11 @@ private:
     void helpUpdateLocalization();
     void corruptionOnEvent(RetailFxEvent& event);
     void corruptionUpdateLocalization();
+    // OG-483: Widgets::Shop::OnEvent 0x2ed17d / UpdateLocalization 0x2ed6bd, Widgets::Achievement::UpdateLocalization
+    // 0x2ede5d.
+    void shopOnEvent(RetailFxEvent& event);
+    void shopUpdateLocalization();
+    void achievementUpdateLocalization();
     // MenuManager::setMenuFXText(const char*, ...) 0x2e462c / RenderFX::SetText(const char*, ...) 0x3eec4c on a path.
     // `id` names the StringManager::getString 0x34bb5d id in the NULL-text stop.
     void setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site);
@@ -344,6 +356,17 @@ private:
     int32_t infoAchievementsNotify(const RetailMenuWidget* source, int32_t message); // 0x2ea925
     void infoPageGotFocus(bool about);                                             // OG-481: 0x2e8991 / 0x2e8a25
     void serviceCorruptionGotFocus();                                              // OG-481: 0x2e8dc9
+    // OG-483: Menus::ServiceWeaponShop / ServiceCarRental and the InGame shops over them.
+    void shopGotFocus(bool rental);                                                // 0x2e8e31 / 0x2e8f0d
+    void inGameShopGotFocus(bool rental);                                          // 0x2e8ed9 / 0x2e8fb5
+    void shopLostFocus(bool rental);                                               // 0x2e9435 / 0x2e9461
+    void weaponShopRefresh();                                                      // 0x2e7ac5
+    void carRentalFill(RetailMenuWidget& shop, RetailMenuWidget* arrows);          // 0x2eb761's page fill
+    int32_t weaponShopNotify(const RetailMenuWidget* source, int32_t message);     // 0x2eb921
+    int32_t carRentalNotify(const RetailMenuWidget* source, int32_t message);      // 0x2eb761
+    void weaponShopUpdate();                                                       // 0x2eb45d
+    void carRentalUpdate();                                                        // 0x2eb12d
+    float shopScale() const;                                                       // +0x68 (1.0f / 0.75f InGame)
     int32_t serviceCorruptionNotify(const RetailMenuWidget* source, int32_t message); // OG-481: 0x2eb6a9
     void infoHelpGotFocus();                                                       // OG-481: 0x2e8a55
     int32_t infoHelpNotify(const RetailMenuWidget* source, int32_t message);       // OG-481: 0x2eaa05
@@ -402,10 +425,22 @@ public:
     std::vector<std::unique_ptr<RetailMenuWidget>> widgets; // MenuManager +0x1a4
     std::vector<std::unique_ptr<RetailMenuState>> states;   // +0xd0 / +0xd4
     std::vector<RetailMenuState*> stack;                    // +0xe0 / +0xe4
+    // OG-483: MenuManager::s_CarRentalData 0x4b7168 / s_CarRentalDataCount 0x4b716c, read by MenuManager::setup
+    // 0x2e574d from ./CarRentals.gmap (Structs::CarRental::Read: the name string, +4 text id, +8 price, +0xc metatype).
+    // One per MenuManager here (the original statics are never freed).
+    struct CarRental {
+        std::string name;
+        int32_t textId = 0, price = 0, metatype = 0;
+    };
+    std::vector<CarRental> carRentals;
     // OG-395: Widgets::Volumes::s_playlist (.data 0x4b53a4, initial -2): written by Widgets::Volumes::SetPlaylist
     // 0x2ebf11, read by Show 0x2f01c5 / Hide 0x2ecd99 / UpdateLocalization 0x2ef415. One per MenuManager here.
     int32_t volumesPlaylist = -2;
 };
+
+// OG-483: the ./CarRentals.gmap records MenuManager::setup 0x2e574d reads into s_CarRentalData (RetailMenuFX::setup).
+// A missing resource or a record past the end throws.
+std::vector<RetailMenuFX::CarRental> retailMenuReadCarRentals(RetailMenuFXHost& host);
 
 // MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351. An unregistered name is a
 // NULL state, which the original dereferences: it throws.

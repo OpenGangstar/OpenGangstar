@@ -720,6 +720,51 @@ void inGameMap() {
     requireThrows("reachRunningCommand (unbound)", [&] { unbound.reachRunningCommand(3); },
                   {"ScriptManager::reachRunningCommand 0x33d271"});
     requireThrows("resetGame (unbound)", [&] { unbound.resetGame(false, 0); }, {"ScriptManager::resetGame 0x33ed95"});
+
+    // OG-483: the shop rows (Menus::ServiceWeaponShop / ServiceCarRental, the InGame shops' Hide) forward to their
+    // owners; unbound or without a world they throw naming the original.
+    log.clear();
+    auto &shopWorld = worldOwners.world;
+    shopWorld.weaponLimitedTo = [&] { return log.push_back("weaponLimitedTo"), 5; };
+    shopWorld.playerContext = [&] { return log.push_back("playerContext"), 1; };
+    shopWorld.playerArmor = [&] { return log.push_back("playerArmor"), 120; };
+    shopWorld.setPlayerArmor = [&](int32_t value) { log.push_back("setPlayerArmor " + std::to_string(value)); };
+    shopWorld.playerHealth = [&] { return log.push_back("playerHealth"), 90; };
+    shopWorld.playerMaxHealth = [&] { return log.push_back("playerMaxHealth"), 300; };
+    shopWorld.setPlayerHealth = [&](int32_t value) { log.push_back("setPlayerHealth " + std::to_string(value)); };
+    shopWorld.unlockAndSwitchWeapon = [&](int32_t index) { log.push_back("unlockAndSwitchWeapon " + std::to_string(index)); };
+    shopWorld.rentVehicle = [&](int32_t metatype) { log.push_back("rentVehicle " + std::to_string(metatype)); };
+    shopWorld.popApplicationState = [&] { log.push_back("popApplicationState"); };
+    auto shops = std::make_unique<RetailMenuInGameBinding>(worldOwners, inGame);
+    require(shops->weaponLimitedTo() == 5 && shops->playerContext() == 1 && shops->playerArmor() == 120 &&
+                shops->playerHealth() == 90 && shops->playerMaxHealth() == 300,
+            "RetailMenuInGameBinding forwards the shop reads");
+    shops->setPlayerArmor(200);
+    shops->setPlayerHealth(300);
+    shops->unlockAndSwitchWeapon(7);
+    shops->rentVehicle(80);
+    shops->popApplicationState();
+    require(log == std::vector<std::string>{"weaponLimitedTo", "playerContext", "playerArmor", "playerHealth",
+                                            "playerMaxHealth", "setPlayerArmor 200", "setPlayerHealth 300",
+                                            "unlockAndSwitchWeapon 7", "rentVehicle 80", "popApplicationState"},
+            "RetailMenuInGameBinding forwards the shop stores in order");
+    requireThrows("weaponLimitedTo (unbound)", [&] { unbound.weaponLimitedTo(); },
+                  {"WeaponManager::getWeaponLimitedTo 0x3311d1", "unbound"});
+    requireThrows("playerContext (unbound)", [&] { unbound.playerContext(); }, {"PlayerTest +0x1ac"});
+    requireThrows("playerArmor (unbound)", [&] { unbound.playerArmor(); }, {"PlayerTest +0x1fc[+0x1ac]"});
+    requireThrows("setPlayerArmor (unbound)", [&] { unbound.setPlayerArmor(200); }, {"PlayerTest +0x1fc[+0x1ac] store"});
+    requireThrows("playerHealth (unbound)", [&] { unbound.playerHealth(); }, {"Character::getHealth 0x2f1475"});
+    requireThrows("playerMaxHealth (unbound)", [&] { unbound.playerMaxHealth(); }, {"Character::getMaxHealth 0x2f146d"});
+    requireThrows("setPlayerHealth (unbound)", [&] { unbound.setPlayerHealth(1); }, {"PlayerTest +0xe0 store"});
+    requireThrows("unlockAndSwitchWeapon (unbound)", [&] { unbound.unlockAndSwitchWeapon(1); },
+                  {"WeaponManager::unlockWeapon 0x331665", "CHudManager::switchWeapon 0x323d19"});
+    requireThrows("rentVehicle (unbound)", [&] { unbound.rentVehicle(80); },
+                  {"Menus::ServiceCarRental::Update 0x2eb12d", "unbound"});
+    requireThrows("popApplicationState (unbound)", [&] { unbound.popApplicationState(); },
+                  {"StateMachine::popState 0x2d63f9", "unbound"});
+    requireThrows<RetailMenuError>("rentVehicle (no world owner)", [&] { noOwners->rentVehicle(80); }, {"in this world"});
+    requireThrows<RetailMenuError>("popApplicationState (no world owner)", [&] { noOwners->popApplicationState(); },
+                                   {"in this world"});
 }
 } // namespace
 

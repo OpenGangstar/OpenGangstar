@@ -12,6 +12,8 @@
 #include "retail_wanted.h"
 #include "world_host_kinds.h"
 #include "world_host_mission.h"
+#include "world_host_npc_vehicle.h"
+#include "world_host_vehicle_physics.h"
 #include "world_host_script_game.h"
 #include "world_host_script_objects.h"
 #include "world_session.h"
@@ -532,6 +534,71 @@ struct MenuVmRebind {
     MenuVmRebind &operator=(const MenuVmRebind &) = delete;
 };
 } // namespace
+
+void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metatype) {
+    static constexpr char site[] = "Menus::ServiceCarRental::Update 0x2eb12d";
+    auto *manager = session.loader().manager();
+    if (!manager)
+        nullDereference(std::string(site) + " (GameObjectManager::s_gom before GS3DStuff::load step 2)");
+    auto *player = session.player().get();
+    if (!player) nullDereference(std::string(site) + " (PlayerTest::GetPlayer 0x300dc9 is NULL)");
+    auto *tree = session.octTree();
+    if (!tree) nullDereference(std::string(site) + " (GS3DStuff::getSceneOctTree 0x2dad45 before load step 4)");
+    auto *spawns = session.spawnPoints();
+    if (!spawns) nullDereference(std::string(site) + " (SpawnPoint::s_spawnPoints before load step 2)");
+    // 0x2eb1c4: GameObjectManager::CreateGameObjectFromMetatype 0x315969 (not added to a list).
+    auto &object = manager->createGameObjectFromMetatype(metatype);
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&object);
+    if (!vehicle)
+        throw std::logic_error(std::string(site) + ": CarRentals.gmap metatype " + std::to_string(metatype) +
+                               " did not create a Vehicle (the original calls Vehicle::rent 0x308129 on it).");
+    // 0x2eb1d4..0x2eb1e0: (PlayerTest +4) vt+0x30 GetPosition; 0x2eb1f0: PlayerTest +0xf0 bit 0x400, then 0x2eb3ee
+    // (PlayerTest +4) vt+0xbc and PlayerTest vt+0x1c getVehicle (both PlayerTest::getVehicle 0x301231).
+    RetailActorHeadingPoint position = player->getPosition();
+    if ((player->movementState().movementFlags & 0x400u) && player->getVehicle() && player->getVehicle()) {
+        auto *seat = retailSeatVehicleObject(player->getVehicle().get(), session.npcVehicles());
+        position = seat->getPosition(); // 0x2eb41e: vt+0x30 GetPosition of the getVehicle result
+    }
+    // 0x2eb1fa..0x2eb2b4: the octree root walk (list +0 data, +8 used; root +8 the SpawnPoint).
+    const RetailSpawnPoint *best = nullptr;
+    float bestDistance = 0.0f;
+    for (const auto &root : tree->roots()) {
+        if (root.spawn < 0) continue; // 0x2eb226: NULL SpawnPoint
+        const auto &point = spawns->point(static_cast<std::size_t>(root.spawn));
+        const auto *constants = spawns->spawnConstants(point.spawnGroup()); // 0x2eb22c: s_metatypesSpawnCst[+0x26]
+        if (!constants)
+            nullDereference(std::string(site) + " (SpawnPoint::s_metatypesSpawnCst of group " +
+                            std::to_string(point.spawnGroup()) + " is NULL)");
+        if (constants->type != 11) continue;
+        const auto &p = point.position();
+        const float dx = position[0] - p[0], dy = position[1] - p[1], dz = position[2] - p[2];
+        const float distance = dx * dx + dy * dy + dz * dz;
+        if (best && !(distance < bestDistance)) continue;
+        if (point.hasCloseNeighbors()) continue; // SpawnPoint::hasCloseNeighbors 0x306d2d
+        best = &point;
+        bestDistance = distance;
+    }
+    if (!best)
+        nullDereference(std::string(site) + " (no free parked-car SpawnPoint in the scene octree: the original reads "
+                                            "+4 of the NULL best point)");
+    RetailSpawnVector location = best->position();
+    vehicle->enable(); // vt+0x74: Vehicle::enable 0x30bb65
+    // PhysicAttributes::SetPhysicInfo(vehicle +0x18, (PlayerTest +0x1c) +8 PhysicInfo[0], 0) 0x31eb15.
+    auto &physics = session.vehiclePhysics();
+    physics.physicInfo(*vehicle).setPhysicInfo(physics.physicInfo(*player).state(0), 0);
+    location[2] = physics.height(*vehicle, location); // PhysicAttributes::GetHeight(location, 0, false) 0x31ff49
+    vehicle->setRotation(best->rotation());           // vt+0x48 SetRotation(best +0x10)
+    vehicle->setPosition(location);                   // vt+0x40 SetPosition
+    vehicle->showHighlight(1);                        // LevelObject::showHighlight 0x316d09
+    player->setLastUsedVehicle(player->objectWords().word(*vehicle)); // PlayerTest::setLastUsedVehicle 0x301ebd
+    // Vehicle::rent(true) 0x308129: flags344 |= 0x10000; showHighlight(1); ScriptManager::displayOnMinimap(this, true,
+    // true) 0x33e975.
+    vehicle->aiFlags() |= 0x10000u;
+    vehicle->showHighlight(1);
+    retailScriptManagerDisplayOnMinimap(session.kindsHost().minimap(), *vehicle, true, true);
+    vehicle->onSpawn(); // vt+0x18: Vehicle::OnSpawn 0x30bbbd
+    vehicle->stop();    // vt+0x70: Vehicle::Stop 0x309ead
+}
 
 void retailWorldMenuReachRunningCommand(RetailWorldSession &session, std::int32_t command) {
     auto &vm = menuScriptVm(session, "ScriptManager::reachRunningCommand 0x33d271");

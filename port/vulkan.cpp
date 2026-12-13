@@ -10338,7 +10338,31 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                 [this] { retailWorldMenuRewindRunningScripts(require("ScriptManager::rewindRunningScripts 0x33ec05")); },
                 [this](bool skip, int32_t script) {
                     require("ScriptManager::resetGame 0x33ed95").host().resetGame(skip, script);
-                }}},
+                },
+                // OG-483: the Menus::ServiceWeaponShop / ServiceCarRental callees over the session's WeaponManager,
+                // CHudManager (K11), Player and rented Vehicle chain (retailWorldMenuRentVehicle), and the
+                // application StateMachine's popState for Menus::InGameWeaponShop / InGameCarRental::Hide.
+                [this] { return menuWeapons("WeaponManager::getWeaponLimitedTo 0x3311d1").getWeaponLimitedTo(-1); },
+                [this] { return require("PlayerTest +0x1ac").playerContext(); },
+                [this] {
+                    auto& player = menuPlayer("PlayerTest +0x1fc[+0x1ac]");
+                    return player.contextArmor.at(static_cast<size_t>(player.context()));
+                },
+                [this](int32_t value) {
+                    auto& player = menuPlayer("PlayerTest +0x1fc[+0x1ac] store");
+                    player.contextArmor.at(static_cast<size_t>(player.context())) = value;
+                },
+                [this] { return menuPlayer("Character::getHealth 0x2f1475").getHealth(); },
+                [this] { return menuPlayer("Character::getMaxHealth 0x2f146d").getMaxHealth(); },
+                [this](int32_t value) { menuPlayer("PlayerTest +0xe0 (health) store").setHealth(value); },
+                [this](int32_t index) {
+                    const int32_t weapon = menuWeapons("WeaponManager::unlockWeapon 0x331665").unlockWeapon(index);
+                    require("CHudManager::switchWeapon 0x323d19").hud().switchWeapon(weapon);
+                },
+                [this](int32_t metatype) {
+                    retailWorldMenuRentVehicle(require("Menus::ServiceCarRental::Update 0x2eb12d"), metatype);
+                },
+                [this] { app.stateMachine().popState(); }}},
         *menuMap);
     menu.bindInGame(&*menuInGame);
 }
@@ -15013,7 +15037,82 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         facade.processWantedLevel();
                         revive.setPlayerCash(cashSaved);
                     }
-                    back("Map");
+                    {
+                        // OG-483: Services buttons 1 / 2 switch to ServiceWeaponShop and ServiceCarRental (Menus::
+                        // Services::Notify 0x2eb5d9). The smoke sets the cash to 10000 (PlayerTest::setCash) first.
+                        // ServiceWeaponShop::GotFocus 0x2e8f0d's SetPageCount fills page 0 (Refresh 0x2e7ac5); a
+                        // btnItem2 release (Widgets::Shop::OnEvent 0x2ed17d -> Notify 0x2eb921) asks the Confirm, whose
+                        // btnYes lets Update 0x2eb45d buy the beretta (WeaponManager::unlockWeapon(1) 0x331665, CHudManager::
+                        // switchWeapon, subCash(250)). ServiceCarRental's btnItem0 / btnYes rent the first
+                        // ./CarRentals.gmap car (Update 0x2eb12d: the Vehicle on the nearest free parked-car SpawnPoint,
+                        // PlayerTest::setLastUsedVehicle, Vehicle::rent(true), subCash) and pop to the Map
+                        // (popTo("Map", false, true)). The cash is restored after; the rented car stays in the world.
+                        auto& revive = session->reviveHost();
+                        auto& fx = menu->menuHost().menuFXStack();
+                        auto* weapons = session->weaponManager();
+                        if (!weapons) throw std::runtime_error("Pause smoke: no WeaponManager under the in-game menu.");
+                        const auto cashSaved = revive.playerCash();
+                        revive.setPlayerCash(10000);
+                        const bool rich = revive.richAsCroesus();
+                        const auto settle = [&] { frames("the menu settling", 30, [&, n = 0]() mutable { return ++n == 10; }); };
+                        submenu("btnMenu1", "ServiceWeaponShop");
+                        auto* shop = fx.widget(3);
+                        if (!shop || shop->word(0x14 + 0xc * 2) != 0x303f || shop->word(0x14 + 0xc * 2 + 8) != 7)
+                            throw std::runtime_error("Pause smoke: ServiceWeaponShop::Refresh did not list a selectable "
+                                                     "beretta (text 0x303f, flags 7) as item 2.");
+                        auto* beretta = weapons->getWeaponInList(1);
+                        if (!beretta) throw std::runtime_error("Pause smoke: the WeaponManager lists no weapon 1.");
+                        const bool lockedBefore = beretta->isLocked();
+                        const auto ammoBefore = weapons->getAmmo(beretta->ammoType());
+                        const auto cashBefore = revive.playerCash();
+                        const auto askedAt = tapMenu("btnItem2", "the beretta's Confirm", stateIs("Confirm"));
+                        settle();
+                        const auto boughtAt = tapMenu("btnYes", "the beretta purchase", [&] {
+                            return stateIs("ServiceWeaponShop")() && weapons->getAmmo(beretta->ammoType()) != ammoBefore;
+                        });
+                        settle();
+                        const auto ammoAfter = weapons->getAmmo(beretta->ammoType());
+                        const auto cashAfter = revive.playerCash();
+                        if (beretta->isLocked() || cashAfter != (rich ? cashBefore : cashBefore - 250))
+                            throw std::runtime_error("Pause smoke: the beretta purchase left weapon 1 " +
+                                                     std::string(beretta->isLocked() ? "locked" : "unlocked") +
+                                                     " and cash " + std::to_string(cashAfter) + " (before " +
+                                                     std::to_string(cashBefore) + ").");
+                        std::cout << smoke << ": ServiceWeaponShop's btnItem2 asked the Confirm " << askedAt
+                                  << " frames after its release and btnYes bought the beretta " << boughtAt
+                                  << " frames after its: weapon 1 " << (lockedBefore ? "unlocked" : "was unlocked")
+                                  << ", ammo " << ammoBefore << " -> " << ammoAfter << ", cash " << cashBefore << " -> "
+                                  << cashAfter << ".\n" << std::flush;
+                        submenu("btnMenu2", "ServiceCarRental");
+                        if (fx.carRentals.empty() || shop->word(0x14) != fx.carRentals.front().textId ||
+                            shop->word(0x14 + 8) != 7)
+                            throw std::runtime_error("Pause smoke: ServiceCarRental did not list the first "
+                                                     "./CarRentals.gmap car as a selectable item 0.");
+                        const auto& offer = fx.carRentals.front();
+                        const auto rentCash = revive.playerCash();
+                        const auto previous = player->lastUsedVehicle;
+                        tapMenu("btnItem0", "the rental's Confirm", stateIs("Confirm"));
+                        settle();
+                        const auto rentedAt = tapMenu("btnYes", "the car rental", [&] {
+                            return stateIs("Map")() && player->lastUsedVehicle != previous;
+                        });
+                        settle();
+                        auto* rented = dynamic_cast<RetailVehicle*>(
+                            player->objectWords().object(player->lastUsedVehicle, "Pause smoke: the rented Vehicle"));
+                        const auto rentCashAfter = revive.playerCash();
+                        if (!rented || !(rented->aiFlags() & 0x10000u) || rented->cachedMetatype() != offer.metatype ||
+                            rentCashAfter != (rich ? rentCash : rentCash - offer.price))
+                            throw std::runtime_error("Pause smoke: the car rental left no rented Vehicle of metatype " +
+                                                     std::to_string(offer.metatype) + " (cash " +
+                                                     std::to_string(rentCashAfter) + ", before " +
+                                                     std::to_string(rentCash) + ").");
+                        const auto at = rented->getPosition();
+                        std::cout << smoke << ": ServiceCarRental's btnYes rented the " << offer.name << " (metatype "
+                                  << offer.metatype << ") " << rentedAt << " frames after its release: Vehicle::rent "
+                                  << "flag set at (" << at[0] << ", " << at[1] << ", " << at[2] << "), cash " << rentCash
+                                  << " -> " << rentCashAfter << ", back on the Map.\n" << std::flush;
+                        revive.setPlayerCash(cashSaved);
+                    }
                     submenu("btnMenu2", "InfoAchievements");
                     {
                         // OG-481: the widgetAchievements timeline's getURL "FSCommand:UpdateAchievements" reaches
@@ -15119,6 +15218,100 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                               << "Confirm " << rootEscAt << " frames after its release; btnNo returned to the Map "
                               << noAt << " and btnBack resumed " << againAt << " frames after their releases.\n"
                               << std::flush;
+                    {
+                        // OG-483: the in-world shops. Shop::trigger(true) 0x305e29 (what the walking HUD's enter-shop
+                        // button runs through COnFootControlHandler::handleEnterShopPressed on the player's closest
+                        // shop; the smoke calls it on the world's first active weapon Shop, metatype 33) pushes
+                        // GSWeaponShopMenu, GSCarRentalMenu is pushed directly (below); whose ctor pushes Menus::InGameWeaponShop /
+                        // InGameCarRental (0.75 prices). Touches buy one item each: the health (after the smoke lowers
+                        // the player's health), and the first rental car, whose Update pops the menu stack
+                        // (popTo("Map", false, true) finds no Map) and with it the GS state (InGameCarRental::Hide's
+                        // StateMachine::popState). The weapon shop's btnBack (Menus::InGameMenu::Notify's pop ->
+                        // InGameWeaponShop::Hide 0x2e86dd) pops it the same way.
+                        auto* manager = session->loader().manager();
+                        if (!manager) throw std::runtime_error("Pause smoke: no GameObjectManager for the shops.");
+                        // The Continue save's player stands near an active weapon shop (list 0, +4 bit 1, which
+                        // Shop::trigger requires), but not inside its radius: PlayerTest +320 (closestShop) is NULL and
+                        // CWalkingHud's enter-shop button is hidden at this point (OG-483 review probe), so there is no
+                        // button to tap without moving the player; every car rental Shop is far away in list 1 (+4 bit 1 clear, so its
+                        // trigger does nothing). For the rental the smoke runs what Shop::trigger's metatype-31 case
+                        // pushes, StateMachine::pushState<GSCarRentalMenu> 0x305d35 (RetailApplicationStates).
+                        RetailShopObject* weaponShop = nullptr;
+                        for (int32_t list = 0; list < 3; ++list)
+                            for (auto* entry = manager->lists().first(list); entry; entry = entry->next()) {
+                                auto* shop = dynamic_cast<RetailShopObject*>(entry);
+                                if (shop && shop->cachedMetatype() == 33 && (shop->flags() & 2u) && !weaponShop)
+                                    weaponShop = shop;
+                            }
+                        if (!weaponShop) throw std::runtime_error("Pause smoke: the world has no active weapon shop.");
+                        auto& revive = session->reviveHost();
+                        auto& fx = menu->menuHost().menuFXStack();
+                        const auto cashSaved = revive.playerCash();
+                        revive.setPlayerCash(10000);
+                        const bool rich = revive.richAsCroesus();
+                        const auto settle = [&] { frames("the menu settling", 30, [&, n = 0]() mutable { return ++n == 10; }); };
+                        const auto worldBack = [&] {
+                            return menu->menuHost().depth() == under && application->drawAll() &&
+                                   applicationHud->hud.isVisible();
+                        };
+                        player->setHealth(player->getMaxHealth() / 2);
+                        weaponShop->trigger(true);
+                        const auto weaponAt = frames("Menus::InGameWeaponShop", 200, stateIs("InGameWeaponShop"));
+                        settle();
+                        auto* shop = fx.widget(3);
+                        if (!shop || shop->word(0x14) != 0x3045 || shop->word(0x14 + 4) != 75 || shop->word(0x14 + 8) != 7)
+                            throw std::runtime_error("Pause smoke: InGameWeaponShop did not list a selectable health "
+                                                     "item at 75 (100 * 0.75).");
+                        const auto cashBefore = revive.playerCash();
+                        tapMenu("btnItem0", "the health's Confirm", stateIs("Confirm"));
+                        settle();
+                        const auto healedAt = tapMenu("btnYes", "the health purchase", [&] {
+                            return stateIs("InGameWeaponShop")() && player->getHealth() == player->getMaxHealth();
+                        });
+                        settle();
+                        const auto cashHealed = revive.playerCash();
+                        if (cashHealed != (rich ? cashBefore : cashBefore - 75))
+                            throw std::runtime_error("Pause smoke: the health purchase left cash " +
+                                                     std::to_string(cashHealed) + " (before " + std::to_string(cashBefore) + ").");
+                        const auto leftAt = tapMenu("btnBack", "the world after InGameWeaponShop", worldBack);
+                        settle();
+                        std::cout << smoke << ": Shop::trigger of the weapon shop showed InGameWeaponShop " << weaponAt
+                                  << " frames later; btnItem0 / btnYes bought the health " << healedAt
+                                  << " frames after the release (health back to " << player->getHealth() << ", cash "
+                                  << cashBefore << " -> " << cashHealed << "), and btnBack popped GSWeaponShopMenu "
+                                  << leftAt << " frames after its release.\n" << std::flush;
+                        session->applicationStates().pushCarRentalMenu();
+                        const auto rentalAt = frames("Menus::InGameCarRental", 200, stateIs("InGameCarRental"));
+                        settle();
+                        if (fx.carRentals.empty() || shop->word(0x14) != fx.carRentals.front().textId ||
+                            shop->word(0x14 + 8) != 7)
+                            throw std::runtime_error("Pause smoke: InGameCarRental did not list the first "
+                                                     "./CarRentals.gmap car as a selectable item 0.");
+                        const auto& offer = fx.carRentals.front();
+                        const auto price = retailF2iz(static_cast<float>(offer.price) * 0.75f);
+                        const auto rentCash = revive.playerCash();
+                        const auto previous = player->lastUsedVehicle;
+                        tapMenu("btnItem0", "the in-game rental's Confirm", stateIs("Confirm"));
+                        settle();
+                        // popTo("Map", false, true) finds no Map: it pops every MenuManager state, the ones the game had
+                        // up below the shop (iAdditionMenuDepth) too.
+                        const auto rentedAt = tapMenu("btnYes", "the world after the in-game rental", [&] {
+                            return menu->menuHost().depth() == 0 && application->drawAll() &&
+                                   applicationHud->hud.isVisible() && player->lastUsedVehicle != previous;
+                        });
+                        settle();
+                        auto* rented = dynamic_cast<RetailVehicle*>(
+                            player->objectWords().object(player->lastUsedVehicle, "Pause smoke: the rented Vehicle"));
+                        const auto rentCashAfter = revive.playerCash();
+                        if (!rented || !(rented->aiFlags() & 0x10000u) || rentCashAfter != (rich ? rentCash : rentCash - price))
+                            throw std::runtime_error("Pause smoke: the in-game rental left no rented Vehicle (cash " +
+                                                     std::to_string(rentCashAfter) + ", before " + std::to_string(rentCash) + ").");
+                        std::cout << smoke << ": pushState<GSCarRentalMenu> showed InGameCarRental " << rentalAt
+                                  << " frames later; btnItem0 / btnYes rented the " << offer.name << " for " << price
+                                  << " and returned to the world " << rentedAt << " frames after the release (cash "
+                                  << rentCash << " -> " << rentCashAfter << ").\n" << std::flush;
+                        revive.setPlayerCash(cashSaved);
+                    }
                     quitApplication();
                     std::cout << "Pause smoke: the HUD pause button, Menus::Map and btnBack paused and resumed the world.\n"
                               << std::flush;

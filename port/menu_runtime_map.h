@@ -169,6 +169,20 @@ struct RetailMenuInGameOwners {
         std::function<void(int32_t)> reachRunningCommand;
         std::function<void()> rewindRunningScripts;
         std::function<void(bool, int32_t)> resetGame;
+        // OG-483: the Menus::ServiceWeaponShop / ServiceCarRental callees (WeaponManager::getWeaponLimitedTo 0x3311d1,
+        // PlayerTest +0x1ac / +0x1fc[+0x1ac] / health, WeaponManager::unlockWeapon 0x331665 + CHudManager::switchWeapon
+        // 0x323d19, the rented Vehicle of ServiceCarRental::Update 0x2eb12d) and the StateMachine::popState 0x2d63f9 of
+        // the InGame shops' Hide.
+        std::function<int32_t()> weaponLimitedTo;
+        std::function<int32_t()> playerContext;
+        std::function<int32_t()> playerArmor;
+        std::function<void(int32_t)> setPlayerArmor;
+        std::function<int32_t()> playerHealth;
+        std::function<int32_t()> playerMaxHealth;
+        std::function<void(int32_t)> setPlayerHealth;
+        std::function<void(int32_t)> unlockAndSwitchWeapon;
+        std::function<void(int32_t)> rentVehicle;
+        std::function<void()> popApplicationState;
     } world;
 };
 
@@ -206,6 +220,16 @@ class RetailMenuInGameBinding final : public RetailMenuInGameHost {
     void reachRunningCommand(int32_t command) override;
     void rewindRunningScripts() override;
     void resetGame(bool skipAutomaticScripts, int32_t scriptId) override;
+    int32_t weaponLimitedTo() override;
+    int32_t playerContext() override;
+    int32_t playerArmor() override;
+    void setPlayerArmor(int32_t value) override;
+    int32_t playerHealth() override;
+    int32_t playerMaxHealth() override;
+    void setPlayerHealth(int32_t value) override;
+    void unlockAndSwitchWeapon(int32_t index) override;
+    void rentVehicle(int32_t metatype) override;
+    void popApplicationState() override;
 
   private:
     RetailMenuInGameOwners o;

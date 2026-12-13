@@ -591,6 +591,20 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     void processWantedLevel() override { inGameOwner("processWantedLevel").processWantedLevel(); }
     int32_t playerCash() override { return inGameOwner("playerCash").playerCash(); }
     void subPlayerCash(int32_t amount) override { inGameOwner("subPlayerCash").subPlayerCash(amount); }
+    // OG-483: the shop callees: the bound world's.
+    int32_t weaponLimitedTo() override { return inGameOwner("weaponLimitedTo").weaponLimitedTo(); }
+    int32_t playerContext() override { return inGameOwner("playerContext").playerContext(); }
+    int32_t playerArmor() override { return inGameOwner("playerArmor").playerArmor(); }
+    void setPlayerArmor(int32_t value) override { inGameOwner("setPlayerArmor").setPlayerArmor(value); }
+    int32_t playerHealth() override { return inGameOwner("playerHealth").playerHealth(); }
+    int32_t playerMaxHealth() override { return inGameOwner("playerMaxHealth").playerMaxHealth(); }
+    void setPlayerHealth(int32_t value) override { inGameOwner("setPlayerHealth").setPlayerHealth(value); }
+    void unlockAndSwitchWeapon(int32_t index) override
+    {
+        inGameOwner("unlockAndSwitchWeapon").unlockAndSwitchWeapon(index);
+    }
+    void rentVehicle(int32_t metatype) override { inGameOwner("rentVehicle").rentVehicle(metatype); }
+    void popApplicationState() override { inGameOwner("popApplicationState").popApplicationState(); }
     RetailAchievementState& menuAchievements()
     {
         if (!achievements) {

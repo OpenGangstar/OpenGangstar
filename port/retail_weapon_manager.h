@@ -15,6 +15,7 @@
 #include "retail_level_object.h"
 #include "retail_save.h"
 #include "retail_weapon.h"
+#include "retail_weapon_shop.h"
 
 #include <array>
 #include <cstdint>
@@ -275,17 +276,7 @@ class RetailWeaponGameObjects final : public RetailWeaponObjects {
 
 // ---- WeaponManager --------------------------------------------------------------------------
 
-// MenuManager::s_WeaponShopData (20-byte records; count s_WeaponShopDataCount): the price word and
-// the +4 word whose low halfword is the category (163 weapon, 73 health/armor) and whose high
-// halfword (asr 16) is the weapon index.
-struct RetailWeaponShopEntry {
-    std::int32_t price;
-    std::uint32_t code;
-};
-inline constexpr std::array<RetailWeaponShopEntry, 8> retailWeaponShopData{{
-    {100, 0x00020049}, {200, 0x00010049}, {250, 0x000100a3}, {750, 0x000500a3},
-    {1000, 0x000400a3}, {1500, 0x000300a3}, {2500, 0x000800a3}, {5000, 0x000700a3},
-}};
+// MenuManager::s_WeaponShopData 0x47b074: RetailWeaponShopEntry / retailWeaponShopData (retail_weapon_shop.h, OG-483).
 
 // The PlayerTest / Character reads WeaponManager.cpp makes (PlayerTest::GetPlayer 0x300dc9).
 class RetailWeaponManagerHost {

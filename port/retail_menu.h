@@ -484,6 +484,30 @@ public:
     virtual void processWantedLevel() { noOwner("WantedLevelManager::_processWantedLevel 0x342e05"); }
     virtual int32_t playerCash() { noOwner("PlayerTest +0x1a4 (cash)"); }
     virtual void subPlayerCash(int32_t) { noOwner("PlayerTest::subCash 0x30189d"); }
+    // OG-483: the Menus::ServiceWeaponShop (Refresh 0x2e7ac5 / Update 0x2eb45d) and Menus::ServiceCarRental (Notify
+    // 0x2eb761 / Update 0x2eb12d) callees, and Menus::InGameWeaponShop / InGameCarRental::Hide 0x2e86dd / 0x2e86bd.
+    // WeaponManager::getWeaponLimitedTo(-1) 0x3311d1 (Application +0x50).
+    virtual int32_t weaponLimitedTo() { noOwner("WeaponManager::getWeaponLimitedTo 0x3311d1"); }
+    // PlayerTest +0x1ac (the context index) and +0x1fc[+0x1ac] (the context's armor word).
+    virtual int32_t playerContext() { noOwner("PlayerTest +0x1ac (context)"); }
+    virtual int32_t playerArmor() { noOwner("PlayerTest +0x1fc[+0x1ac] (armor)"); }
+    virtual void setPlayerArmor(int32_t) { noOwner("PlayerTest +0x1fc[+0x1ac] (armor) store"); }
+    // (PlayerTest +4) vt+0x50 getHealth 0x2f1475 / vt+0x4c getMaxHealth 0x2f146d, and the PlayerTest +0xe0 store.
+    virtual int32_t playerHealth() { noOwner("Character vt+0x50 getHealth 0x2f1475"); }
+    virtual int32_t playerMaxHealth() { noOwner("Character vt+0x4c getMaxHealth 0x2f146d"); }
+    virtual void setPlayerHealth(int32_t) { noOwner("PlayerTest +0xe0 (health) store"); }
+    // weapon = WeaponManager::unlockWeapon(index) 0x331665, then CHudManager::switchWeapon(weapon) 0x323d19
+    // (Application +0x4c), as Menus::ServiceWeaponShop::Update 0x2eb45d calls them.
+    virtual void unlockAndSwitchWeapon(int32_t)
+    {
+        noOwner("WeaponManager::unlockWeapon 0x331665 / CHudManager::switchWeapon 0x323d19");
+    }
+    // Menus::ServiceCarRental::Update 0x2eb12d's rented Vehicle: GameObjectManager::CreateGameObjectFromMetatype
+    // 0x315969, the nearest free parked-car SpawnPoint of the scene octree, enable, SetPhysicInfo, GetHeight,
+    // SetRotation, SetPosition, showHighlight(1), PlayerTest::setLastUsedVehicle, Vehicle::rent(true), OnSpawn, Stop.
+    virtual void rentVehicle(int32_t) { noOwner("Menus::ServiceCarRental::Update 0x2eb12d (the rented Vehicle)"); }
+    // StateMachine::getInstance()->popState() 0x2d63f9 (Menus::InGameWeaponShop / InGameCarRental::Hide).
+    virtual void popApplicationState() { noOwner("StateMachine::popState 0x2d63f9"); }
     // launchTwitter (Menus::Infos::Notify 0x2ea7f5 button 4, Menus::Infos::Update 0x2eab21): the Android JNI intent.
     virtual void launchTwitter() { noOwner("launchTwitter (Android JNI)"); }
     // OG-285b: MenuManager +0xbc, the MenuFX the GS* menu states' MenuManager callees run on
@@ -661,6 +685,20 @@ public:
     virtual void processWantedLevel() { RetailMenuHost::noOwner("WantedLevelManager::_processWantedLevel 0x342e05 in this world"); }
     virtual int32_t playerCash() { RetailMenuHost::noOwner("PlayerTest +0x1a4 (cash) in this world"); }
     virtual void subPlayerCash(int32_t) { RetailMenuHost::noOwner("PlayerTest::subCash 0x30189d in this world"); }
+    // OG-483: the shop callees (RetailMenuHost rows of the same name).
+    virtual int32_t weaponLimitedTo() { RetailMenuHost::noOwner("WeaponManager::getWeaponLimitedTo 0x3311d1 in this world"); }
+    virtual int32_t playerContext() { RetailMenuHost::noOwner("PlayerTest +0x1ac in this world"); }
+    virtual int32_t playerArmor() { RetailMenuHost::noOwner("PlayerTest +0x1fc[+0x1ac] in this world"); }
+    virtual void setPlayerArmor(int32_t) { RetailMenuHost::noOwner("PlayerTest +0x1fc[+0x1ac] store in this world"); }
+    virtual int32_t playerHealth() { RetailMenuHost::noOwner("Character::getHealth 0x2f1475 in this world"); }
+    virtual int32_t playerMaxHealth() { RetailMenuHost::noOwner("Character::getMaxHealth 0x2f146d in this world"); }
+    virtual void setPlayerHealth(int32_t) { RetailMenuHost::noOwner("PlayerTest +0xe0 store in this world"); }
+    virtual void unlockAndSwitchWeapon(int32_t)
+    {
+        RetailMenuHost::noOwner("WeaponManager::unlockWeapon 0x331665 in this world");
+    }
+    virtual void rentVehicle(int32_t) { RetailMenuHost::noOwner("Menus::ServiceCarRental::Update 0x2eb12d in this world"); }
+    virtual void popApplicationState() { RetailMenuHost::noOwner("StateMachine::popState 0x2d63f9 in this world"); }
     virtual void startMissionScript(uint32_t)
     {
         RetailMenuHost::noOwner("Widgets::Mission::OnEvent 0x2ed215's start (PlayerTest::teleportTo 0x304895, "

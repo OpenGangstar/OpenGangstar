@@ -298,3 +298,35 @@ void RetailMenuInGameBinding::rewindRunningScripts() {
 void RetailMenuInGameBinding::resetGame(bool skipAutomaticScripts, int32_t scriptId) {
     bound(o.world.resetGame, "resetGame (ScriptManager::resetGame 0x33ed95)")(skipAutomaticScripts, scriptId);
 }
+// OG-483: the shop rows.
+int32_t RetailMenuInGameBinding::weaponLimitedTo() {
+    return bound(o.world.weaponLimitedTo, "weaponLimitedTo (WeaponManager::getWeaponLimitedTo 0x3311d1)")();
+}
+int32_t RetailMenuInGameBinding::playerContext() {
+    return bound(o.world.playerContext, "playerContext (PlayerTest +0x1ac)")();
+}
+int32_t RetailMenuInGameBinding::playerArmor() {
+    return bound(o.world.playerArmor, "playerArmor (PlayerTest +0x1fc[+0x1ac])")();
+}
+void RetailMenuInGameBinding::setPlayerArmor(int32_t value) {
+    bound(o.world.setPlayerArmor, "setPlayerArmor (PlayerTest +0x1fc[+0x1ac] store)")(value);
+}
+int32_t RetailMenuInGameBinding::playerHealth() {
+    return bound(o.world.playerHealth, "playerHealth (Character::getHealth 0x2f1475)")();
+}
+int32_t RetailMenuInGameBinding::playerMaxHealth() {
+    return bound(o.world.playerMaxHealth, "playerMaxHealth (Character::getMaxHealth 0x2f146d)")();
+}
+void RetailMenuInGameBinding::setPlayerHealth(int32_t value) {
+    bound(o.world.setPlayerHealth, "setPlayerHealth (PlayerTest +0xe0 store)")(value);
+}
+void RetailMenuInGameBinding::unlockAndSwitchWeapon(int32_t index) {
+    bound(o.world.unlockAndSwitchWeapon,
+          "unlockAndSwitchWeapon (WeaponManager::unlockWeapon 0x331665, CHudManager::switchWeapon 0x323d19)")(index);
+}
+void RetailMenuInGameBinding::rentVehicle(int32_t metatype) {
+    bound(o.world.rentVehicle, "rentVehicle (Menus::ServiceCarRental::Update 0x2eb12d)")(metatype);
+}
+void RetailMenuInGameBinding::popApplicationState() {
+    bound(o.world.popApplicationState, "popApplicationState (StateMachine::popState 0x2d63f9)")();
+}

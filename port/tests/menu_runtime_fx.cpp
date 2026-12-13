@@ -86,7 +86,8 @@ struct World {
     std::map<int, int> parents;                 // child -> parent
     std::map<std::pair<int, std::string>, bool> labels;
     std::vector<std::string> log;
-    std::map<std::string, std::vector<uint8_t>> resources;
+    // OG-483: MenuManager::setup reads ./CarRentals.gmap first; an empty catalogue (count 0) unless a test sets one.
+    std::map<std::string, std::vector<uint8_t>> resources{{"CarRentals.gmap", {0, 0, 0, 0}}};
     std::string language = "en";
     // OG-392: +0x88 names of characters built by index (a button under a widget clip), read before the interned paths.
     std::map<int, std::string> names;
@@ -444,6 +445,18 @@ public:
     int32_t playerCash() override { return sound("playerCash"), cash; }
     void subPlayerCash(int32_t amount) override { sound("subPlayerCash " + std::to_string(amount)), cash -= amount; }
     bool richAsCroesus() override { return sound("richAsCroesus"), rich; }
+    // OG-483: the shop callees (recorded).
+    int32_t limit = -1, context = 0, armor = 0, health = 100, maxHealth = 200;
+    int32_t weaponLimitedTo() override { return sound("weaponLimitedTo"), limit; }
+    int32_t playerContext() override { return sound("playerContext"), context; }
+    int32_t playerArmor() override { return sound("playerArmor"), armor; }
+    void setPlayerArmor(int32_t value) override { sound("setPlayerArmor " + std::to_string(value)), armor = value; }
+    int32_t playerHealth() override { return sound("playerHealth"), health; }
+    int32_t playerMaxHealth() override { return sound("playerMaxHealth"), maxHealth; }
+    void setPlayerHealth(int32_t value) override { sound("setPlayerHealth " + std::to_string(value)), health = value; }
+    void unlockAndSwitchWeapon(int32_t index) override { sound("unlockAndSwitchWeapon " + std::to_string(index)); }
+    void rentVehicle(int32_t metatype) override { sound("rentVehicle " + std::to_string(metatype)); }
+    void popApplicationState() override { sound("popApplicationState"); }
     // OG-481 review: the Menus::OptionGameSettings cheat owners (recorded) once `cheatOwners` is set; otherwise
     // RetailMenuHost's explicit throws.
     bool cheatOwners = false, damageOff = false, ammo = false;
@@ -633,6 +646,18 @@ const std::set<uint32_t> portedStateOverrides{
     0x2e8dc9, // Menus::ServiceCorruption::GotFocus (OG-481)
     0x2e9409, // Menus::ServiceCorruption::LostFocus (OG-481)
     0x2eb6a9, // Menus::ServiceCorruption::Notify (OG-481)
+    0x2e8f0d, // Menus::ServiceWeaponShop::GotFocus (OG-483)
+    0x2e9461, // Menus::ServiceWeaponShop::LostFocus (OG-483; also InGameWeaponShop)
+    0x2eb45d, // Menus::ServiceWeaponShop::Update (OG-483; also InGameWeaponShop)
+    0x2eb921, // Menus::ServiceWeaponShop::Notify (OG-483; also InGameWeaponShop)
+    0x2e8e31, // Menus::ServiceCarRental::GotFocus (OG-483)
+    0x2e9435, // Menus::ServiceCarRental::LostFocus (OG-483; also InGameCarRental)
+    0x2eb12d, // Menus::ServiceCarRental::Update (OG-483; also InGameCarRental)
+    0x2eb761, // Menus::ServiceCarRental::Notify (OG-483; also InGameCarRental)
+    0x2e86dd, // Menus::InGameWeaponShop::Hide (OG-483)
+    0x2e8fb5, // Menus::InGameWeaponShop::GotFocus (OG-483)
+    0x2e86bd, // Menus::InGameCarRental::Hide (OG-483)
+    0x2e8ed9, // Menus::InGameCarRental::GotFocus (OG-483)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -694,6 +719,9 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ecc15, // Widgets::Arrows::UpdateLocalization (OG-479)
     0x2efafd, // Widgets::GameSetting::OnEvent (OG-479)
     0x2ed575, // Widgets::GameSetting::UpdateLocalization (OG-479)
+    0x2ed17d, // Widgets::Shop::OnEvent (OG-483)
+    0x2ed6bd, // Widgets::Shop::UpdateLocalization (OG-483)
+    0x2ede5d, // Widgets::Achievement::UpdateLocalization (OG-483)
 };
 
 void staticRows()
@@ -877,6 +905,18 @@ void setupAndCallees()
     Rig rig;
     // Without ./ScriptChapterStartup.array the OptionGameSettings constructor throws.
     rejects([&] { rig.menu.setup(); }, "ScriptChapterStartup.array");
+    // OG-483: MenuManager::setup reads ./CarRentals.gmap before anything else: missing or truncated throws.
+    {
+        Rig missing;
+        missing.world.resources.erase("CarRentals.gmap");
+        missing.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+        rejects([&] { missing.menu.setup(); }, "./CarRentals.gmap, which is missing");
+        require(missing.world.log == std::vector<std::string>{"resource CarRentals.gmap"},
+                "setup reads ./CarRentals.gmap first");
+        Rig truncated;
+        truncated.world.resources["CarRentals.gmap"] = bigEndian({1, 16, 4});
+        rejects([&] { truncated.menu.setup(); }, "past the end of ./CarRentals.gmap");
+    }
 
     Rig ok;
     ok.world.resources["ScriptChapterStartup.array"] = bigEndian({6, 0x5e, 0x20, 0x2d, 0x30, 0x34, 0x43});
@@ -2483,11 +2523,12 @@ void og479Rows()
         require(o.rig.menu.depth() == 1 && o.top().name == "Map" && o.calls.front() == "sound 0xdb" &&
                     o.rig.menu.widget(0x12)->listener == nullptr,
                 "btnBack pops ServiceMissions back to the Map");
-        // Services::Notify: another service button switches (OG-481: ServiceWeaponShop's GotFocus is not ported;
-        // ServiceCorruption's is, og481Rows covers it).
+        // Services::Notify: another service button switches (OG-483: ServiceWeaponShop is ported; og483Rows covers
+        // it, og481Rows ServiceCorruption).
         o.mapButton(0);
         o.igMenu().setWord(0x44, 0);
-        rejects([&] { o.send("widgetIGMenu.groupBoutons.btnMenu1", 6); }, "Menus::ServiceWeaponShop::GotFocus");
+        o.send("widgetIGMenu.groupBoutons.btnMenu1", 6);
+        require(o.top().name == "ServiceWeaponShop", "Services button 1 switches to ServiceWeaponShop");
     }
 
     // Menus::InfoAchievements (Map button 2, 0x102f).
@@ -3008,6 +3049,267 @@ void og481Rows()
     }
 }
 
+// ---------------------------------------------------------------- OG-483: the shops
+
+namespace {
+// One ./CarRentals.gmap record: int length, then Structs::CarRental::Read (int n + n name bytes, text id, price,
+// metatype) and `pad` bytes the reader skips with DataStream::Seek.
+void carRentalRecord(std::vector<uint8_t>& bytes, const std::string& name, int32_t textId, int32_t price,
+                     int32_t metatype, int32_t pad = 0)
+{
+    const auto put = [&](int32_t v) {
+        const auto b = bigEndian({v});
+        bytes.insert(bytes.end(), b.begin(), b.end());
+    };
+    put(static_cast<int32_t>(4 + name.size() + 12) + pad);
+    put(static_cast<int32_t>(name.size()));
+    bytes.insert(bytes.end(), name.begin(), name.end());
+    put(textId);
+    put(price);
+    put(metatype);
+    bytes.insert(bytes.end(), static_cast<size_t>(pad), uint8_t{0xee});
+}
+
+bool called(const std::vector<std::string>& calls, const std::string& row)
+{
+    return std::find(calls.begin(), calls.end(), row) != calls.end();
+}
+// The Confirm the shops push, answered: Menus::Confirm +0x6c (Confirmed 0x2e7385) and MenuManager::pop.
+void confirm(PauseRig& o, bool yes)
+{
+    require(o.top().name == "Confirm", "the shop pushed the Confirm");
+    o.rig.menu.getState("Confirm")->setByte(0x6c, yes ? 1 : 0);
+    o.rig.menu.popMenu();
+}
+} // namespace
+
+void og483Rows()
+{
+    // The CarRentals.gmap reader: records in order, a padded record skipped to its length.
+    {
+        Rig rig;
+        std::vector<uint8_t> bytes = bigEndian({2});
+        carRentalRecord(bytes, "classic", 0x302f, 2000, 80, 3);
+        carRentalRecord(bytes, "cooper", 0x3038, 2200, 36);
+        rig.world.resources["CarRentals.gmap"] = bytes;
+        const auto rentals = retailMenuReadCarRentals(rig.menu.host);
+        require(rentals.size() == 2 && rentals[0].name == "classic" && rentals[0].textId == 0x302f &&
+                    rentals[0].price == 2000 && rentals[0].metatype == 80 && rentals[1].name == "cooper" &&
+                    rentals[1].metatype == 36,
+                "Structs::CarRental::Read of two records, the padded one sought to its end");
+    }
+    // Menus::ServiceWeaponShop (Services button 1): Refresh's items and flags, a purchase, the confirm's No, arrows.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        host.cash = 1000;
+        for (int i = 0; i < 4; ++i) o->name("widgetShop.btnItem" + std::to_string(i), "btnItem" + std::to_string(i));
+        o->mapButton(0);
+        o->igMenu().setWord(0x44, 0);
+        o->texts.clear();
+        o->rig.world.log.clear();
+        o->send("widgetIGMenu.groupBoutons.btnMenu1", 6);
+        auto& state = o->top();
+        auto& shop = *o->rig.menu.widget(3);
+        auto& arrows = *o->rig.menu.widget(0x12);
+        require(state.name == "ServiceWeaponShop" && o->igMenu().word(0x44) == 1 && shop.listener == &state &&
+                    arrows.listener == &state && arrows.word(0x14) == 2 && arrows.word(0x18) == 0,
+                "Services button 1: SetActiveButton(1), widgets 3 / 0x12 listen, two pages");
+        const auto item = [&](int i, uint32_t field) { return shop.word(0x14 + 0xc * static_cast<uint32_t>(i) + field); };
+        require(item(0, 0) == 0x3045 && item(0, 4) == 100 && item(0, 8) == 7 && item(1, 0) == 0x3046 &&
+                    item(1, 8) == 4 && item(2, 4) == 250 && item(2, 8) == 7 && item(3, 4) == 750 && item(3, 8) == 7 &&
+                    shop.word(0x48) == 0x103b,
+                "Refresh: health 7 (100 < 200 max), the restricted vest 4, beretta / uzi 7");
+        require(o->labelled("widgetShop.btnItem0.icon", "health_sel") && o->labelled("widgetShop.btnItem1.icon", "vest") &&
+                    o->texts["widgetShop.btnItem0.txtName"] == "S0x3045" &&
+                    o->texts["widgetShop.btnItem0.txtPrice"] == "$100hc" &&
+                    o->texts["widgetShop.btnItem0.txtAvailability"] == "" &&
+                    o->texts["widgetShop.btnItem1.txtAvailability"] == "S0x103b",
+                "SetItem frames (_sel when bit 0) and Widgets::Shop::UpdateLocalization texts");
+        // Buy the beretta (page 0, item 2): Confirm with 0x1024, then Update unlocks / switches weapon 1.
+        auto pick = o->send("widgetShop.btnItem2", 6);
+        require(pick.handled && shop.word(0x44) == 2 && state.word(0x70) == 2 && o->top().name == "Confirm" &&
+                    o->rig.menu.widget(0x15)->word(0x14) == 0x1024,
+                "btnItem2: GetSelectedItem 2, +0x70 = 2, Confirm pushed with message 0x1024");
+        confirm(*o, true);
+        require(o->top().name == "ServiceWeaponShop", "the confirmed Confirm pops back to the shop");
+        o->calls.clear();
+        state.update();
+        require(called(o->calls, "unlockAndSwitchWeapon 1") && called(o->calls, "subPlayerCash 250") &&
+                    called(o->calls, "sound 0x8f") && host.cash == 750 && state.word(0x70) == -1 &&
+                    o->texts["widgetMoney.group.txtAmount"] == "$750hc",
+                "Update: WeaponManager::unlockWeapon(1) + switchWeapon, subCash(250), Money, sound 0x8f");
+        // The confirm's No: sound 0xdb only.
+        o->send("widgetShop.btnItem0", 6);
+        confirm(*o, false);
+        o->calls.clear();
+        state.update();
+        require(o->calls == std::vector<std::string>{"sound 0xdb"} && host.health == 100 && state.word(0x70) == -1,
+                "Update after No: sound 0xdb, nothing bought");
+        // Health: the max health is stored, then the item is not selectable (max == health).
+        o->send("widgetShop.btnItem0", 6);
+        confirm(*o, true);
+        state.update();
+        require(host.health == 200 && host.cash == 650 && item(0, 8) == 6, "health: +0xe0 = max, then flags 6");
+        // The vest from page 0 is restricted outside the in-game shop: confirming it anyway stores 200 armor.
+        state.setWord(0x70, 1);
+        o->rig.menu.getState("Confirm")->setByte(0x6c, 1);
+        state.update();
+        require(host.armor == 200 && host.cash == 450, "the vest: +0x1fc[context] = 200, subCash(200)");
+        // Page 1 (arrows message 1): shotgun 1000 > 450 is 6, the restricted ak47 / sniper / rpg are 4.
+        arrows.setWord(0x18, 1);
+        require(state.notify(&arrows, 1) == 1 && item(0, 0) == 0x3041 && item(0, 8) == 6 && item(1, 8) == 4 &&
+                    item(2, 8) == 4 && item(3, 8) == 4 && o->labelled("widgetShop.btnItem0.icon", "shotgun"),
+                "page 1: shotgun 6 (unaffordable), ak47 / sniper / rpg 4");
+        // An unaffordable confirmed purchase is silent.
+        state.setWord(0x70, 4);
+        o->calls.clear();
+        state.update();
+        require(host.cash == 450 && !called(o->calls, "subPlayerCash 1000") && !called(o->calls, "sound 0x8f") &&
+                    state.word(0x70) == -1,
+                "unaffordable: nothing, no sound");
+        // Rich as Croesus buys anyway; a non-zero context greys everything (6).
+        host.rich = true;
+        state.setWord(0x70, 4);
+        state.update();
+        require(called(o->calls, "unlockAndSwitchWeapon 4"), "rich: the shotgun is bought");
+        host.rich = false;
+        host.context = 1;
+        arrows.setWord(0x18, 0);
+        state.notify(&arrows, 2);
+        require(item(2, 8) == 6, "context 1: flags 6");
+        host.context = 0;
+        // A weapon limit greys everything (4) and shows 0x104a.
+        host.limit = 3;
+        state.notify(&arrows, 2);
+        require(item(0, 8) == 4 && item(2, 8) == 4 && shop.word(0x48) == 0x104a, "getWeaponLimitedTo != -1: 4, 0x104a");
+        host.limit = -1;
+        require(state.notify(&shop, 2) == 0 && state.notify(&arrows, 3) == 0, "other shop / arrows messages: 0");
+        // Widgets::Shop::OnEvent ignores non-release events and other names; SetItem ignores an index above 3.
+        auto focus = o->send("widgetShop.btnItem1", 0);
+        require(!focus.handled && shop.word(0x44) == 0, "a focus event is not a Shop selection");
+        shop.shopSetItem(4, 1, 2, nullptr, 7);
+        require(item(3, 0) != 1, "SetItem(4) does nothing");
+        o->send("widgetIGMenu.btnBack", 6);
+        require(o->top().name == "Map" && arrows.listener == nullptr && o->igMenu().listener != &state &&
+                    shop.listener == &state,
+                "btnBack: ServiceWeaponShop::LostFocus unlistens widgets 1 / 0x12 (widget 3 keeps the listener)");
+    }
+    // Menus::ServiceCarRental (Services button 2) over a five-record catalogue, and Menus::InGameCarRental.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        std::vector<uint8_t> bytes = bigEndian({5});
+        carRentalRecord(bytes, "classic", 0x302f, 2000, 80);
+        carRentalRecord(bytes, "cooper", 0x3038, 2200, 36);
+        carRentalRecord(bytes, "van", 0x3032, 2500, 157);
+        carRentalRecord(bytes, "pickup", 0x3033, 2800, 109);
+        carRentalRecord(bytes, "porsche", 0x3039, 5000, 115);
+        o->rig.world.resources["CarRentals.gmap"] = bytes;
+        o->rig.menu.carRentals = retailMenuReadCarRentals(o->rig.menu.host);
+        host.cash = 2300;
+        for (int i = 0; i < 4; ++i) o->name("widgetShop.btnItem" + std::to_string(i), "btnItem" + std::to_string(i));
+        o->mapButton(0);
+        o->igMenu().setWord(0x44, 0);
+        o->send("widgetIGMenu.groupBoutons.btnMenu2", 6);
+        auto& state = o->top();
+        auto& shop = *o->rig.menu.widget(3);
+        auto& arrows = *o->rig.menu.widget(0x12);
+        const auto item = [&](int i, uint32_t field) { return shop.word(0x14 + 0xc * static_cast<uint32_t>(i) + field); };
+        require(state.name == "ServiceCarRental" && o->igMenu().word(0x44) == 2 && arrows.word(0x14) == 2 &&
+                    item(0, 0) == 0x302f && item(0, 4) == 2000 && item(0, 8) == 7 && item(1, 8) == 7 &&
+                    item(2, 8) == 6 && item(3, 8) == 6 && shop.word(0x48) == 0x103b &&
+                    o->labelled("widgetShop.btnItem0.icon", "classic_sel") && o->labelled("widgetShop.btnItem2.icon", "van"),
+                "Services button 2: the rental page 0 (7 when affordable, else 6)");
+        arrows.setWord(0x18, 1);
+        state.notify(&arrows, 1);
+        require(item(0, 0) == 0x3039 && item(0, 8) == 6 && item(1, 0) == -1 && item(1, 8) == 0,
+                "page 1: one record, the rest Reset");
+        arrows.setWord(0x18, 0);
+        state.notify(&arrows, 1);
+        // A non-zero player context greys every rental (6).
+        host.context = 1;
+        state.notify(&arrows, 1);
+        require(item(0, 8) == 6 && item(1, 8) == 6, "rental with context 1: flags 6");
+        host.context = 0;
+        state.notify(&arrows, 1);
+        o->send("widgetShop.btnItem1", 6);
+        require(state.word(0x6c) == 1 && o->top().name == "Confirm" && o->rig.menu.widget(0x15)->word(0x14) == 0x1020,
+                "btnItem1: +0x6c = 1, Confirm with message 0x1020");
+        confirm(*o, true);
+        o->calls.clear();
+        state.update();
+        require(called(o->calls, "rentVehicle 36") && called(o->calls, "subPlayerCash 2200") &&
+                    called(o->calls, "sound 0x93") && host.cash == 100 && state.word(0x6c) == -1 &&
+                    o->top().name == "Map",
+                "Update: the rented cooper (metatype 36), subCash(2200), sound 0x93, popTo(\"Map\")");
+        // Unaffordable: silent; a stray selection past the catalogue stops. GotFocus passes selection 4 >> 2 (page 1),
+        // but SetPageCount 0x2ebe9d's force (true) stores page 0.
+        o->mapButton(0);
+        o->rig.menu.getState("ServiceCarRental")->setWord(0x6c, 4);
+        o->send("widgetIGMenu.groupBoutons.btnMenu2", 6);
+        auto& again = o->top();
+        require(arrows.word(0x18) == 0 && item(0, 0) == 0x302f, "GotFocus: the forced SetPageCount opens page 0");
+        again.setWord(0x6c, 0);
+        o->rig.menu.getState("Confirm")->setByte(0x6c, 1);
+        o->calls.clear();
+        again.update();
+        require(!called(o->calls, "rentVehicle 80") && again.word(0x6c) == -1 && o->top().name == "ServiceCarRental",
+                "unaffordable rental: nothing");
+        again.setWord(0x6c, 9);
+        rejects([&] { again.update(); }, "s_CarRentalData index 9");
+        // Menus::InGameCarRental: 0.75 prices, HideButtons, title 0x103a; its Hide pops the application state.
+        o->rig.menu.popAll();
+        host.cash = 10000;
+        o->calls.clear();
+        o->rig.menu.pushMenu("InGameCarRental");
+        auto& inGame = o->top();
+        require(inGame.name == "InGameCarRental" && o->igMenu().word(0x3c) == 0x103a && item(0, 4) == 1500 &&
+                    o->rig.world.log.size() > 0,
+                "InGameCarRental::GotFocus: title 0x103a, price 2000 * 0.75");
+        o->send("widgetIGMenu.btnBack", 6);
+        require(o->rig.menu.depth() == 0 && called(o->calls, "popApplicationState"),
+                "btnBack: InGameCarRental::Hide pops the menu and StateMachine::popState");
+    }
+    // Menus::InGameWeaponShop: the restricted vest is sold (+0x6c InGame byte), at 0.75; title 0x3020.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        host.cash = 1000;
+        o->rig.menu.popAll();
+        o->rig.menu.pushMenu("InGameWeaponShop");
+        auto& shop = *o->rig.menu.widget(3);
+        require(o->top().name == "InGameWeaponShop" && o->igMenu().word(0x3c) == 0x3020 && shop.word(0x14 + 0xc + 8) == 7 &&
+                    shop.word(0x14 + 0xc + 4) == 150 && shop.word(0x14 + 4) == 75,
+                "InGameWeaponShop: the vest 7 at 150, health 75");
+        // The cash bound is inclusive (price <= cash); the vest at armor 200 clears bit 0.
+        auto& inGameShop = o->top();
+        auto& arrows = *o->rig.menu.widget(0x12);
+        host.cash = 187; // beretta 250 * 0.75 = 187
+        inGameShop.notify(&arrows, 2);
+        require(shop.word(0x14 + 0xc * 2 + 4) == 187 && shop.word(0x14 + 0xc * 2 + 8) == 7 &&
+                    shop.word(0x14 + 0xc * 3 + 8) == 6,
+                "price == cash: 7; uzi 562 > 187: 6");
+        host.armor = 200;
+        inGameShop.notify(&arrows, 2);
+        require(shop.word(0x14 + 0xc + 8) == 6 && o->labelled("widgetShop.btnItem1.icon", "vest"),
+                "armor 200: the vest flags 6, no _sel");
+        o->calls.clear();
+        o->send("widgetIGMenu.btnBack", 6);
+        require(called(o->calls, "popApplicationState"), "InGameWeaponShop::Hide: StateMachine::popState");
+    }
+    // Widgets::Achievement::UpdateLocalization 0x2ede5d.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& achievement = *o->rig.menu.widget(10);
+        achievement.setWord(0x14, 0x3090);
+        achievement.updateLocalization();
+        require(o->texts["widgetAchievement.anim.txtAchievement"] == "S0x308c" &&
+                    o->texts["widgetAchievement.anim.txtName"] == "S0x3090",
+                "Widgets::Achievement::UpdateLocalization: 0x308c and the +0x14 title");
+    }
+}
+
 int main()
 {
     try {
@@ -3025,6 +3327,7 @@ int main()
         mapRows();
         og479Rows();
         og481Rows();
+        og483Rows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

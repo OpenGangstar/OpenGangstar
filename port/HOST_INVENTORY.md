@@ -1274,7 +1274,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10728 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10752 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -1593,12 +1593,12 @@ binds its WeaponManager at step 9, and feeds its `RetailWorldPlayerHud` adapter 
 | `RetailPlayerObjectHost::hudNotNearShop` (retail_player_object.h:81) | routed | frame | `CHudManager::notNearShop` 0x323a5d | RetailWorldPlayerHost | notReached 1; real 1 |  |
 | `RetailPlayerObjectHost::clearDoorVehicle` (retail_player_object.h:108) | routed | frame | `CHudManager::walking` 0x323b01; `PhysicAttributes::Init` 0x3200f9 | RetailWorldPlayerHost | notReached 1; real 1; recorded 1 |  |
 | `RetailVehicleRadioHost::hudShow` (retail_radio.h:96) | routed | frame | `CHudManager::show` 0x3235b1 | NoVehicleHost, RetailWorldVehicleRadioHost | real 1; recorded 2 |  |
-| `RetailWeaponHost::toggleWeaponSelector` (retail_weapon_manager.h:46) | routed | frame | `CHudManager::toggleWeaponSelector` 0x3236e9 | RetailWorldWeaponHost, SceneHost | empty 1; notReached 2; real 2; recorded 2; throw 2 |  |
-| `RetailWeaponManagerHost::toggleWeaponSelector` (retail_weapon_manager.h:294) | routed | frame | `CHudManager::toggleWeaponSelector` 0x3236e9 | RetailWorldWeaponManagerHost | empty 2; notReached 1; real 2; recorded 1; throw 1 |  |
-| `RetailWeaponHud::setWeaponAnim` (retail_weapon_manager.h:387) | routed | frame | `AnimatedButton::setWeaponAnim` 0x326fa1 | RetailWorldHud | recorded 1 |  |
-| `RetailWeaponHud::setAmmoWeapon` (retail_weapon_manager.h:388) | routed | frame | `Ammo::setWeapon` 0x325ed5 | RetailWorldHud | recorded 1 |  |
-| `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:403) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldPlayerWeaponHost | empty 1; real 3; recorded 1 |  |
-| `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:404) | routed | frame | `CHudManager::switchWeapon` 0x323d19 | RetailWorldPlayerWeaponHost | empty 1; real 3; recorded 1 |  |
+| `RetailWeaponHost::toggleWeaponSelector` (retail_weapon_manager.h:47) | routed | frame | `CHudManager::toggleWeaponSelector` 0x3236e9 | RetailWorldWeaponHost, SceneHost | empty 1; notReached 2; real 2; recorded 2; throw 2 |  |
+| `RetailWeaponManagerHost::toggleWeaponSelector` (retail_weapon_manager.h:285) | routed | frame | `CHudManager::toggleWeaponSelector` 0x3236e9 | RetailWorldWeaponManagerHost | empty 2; notReached 1; real 2; recorded 1; throw 1 |  |
+| `RetailWeaponHud::setWeaponAnim` (retail_weapon_manager.h:378) | routed | frame | `AnimatedButton::setWeaponAnim` 0x326fa1 | RetailWorldHud | recorded 1 |  |
+| `RetailWeaponHud::setAmmoWeapon` (retail_weapon_manager.h:379) | routed | frame | `Ammo::setWeapon` 0x325ed5 | RetailWorldHud | recorded 1 |  |
+| `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:394) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldPlayerWeaponHost | empty 1; real 3; recorded 1 |  |
+| `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:395) | routed | frame | `CHudManager::switchWeapon` 0x323d19 | RetailWorldPlayerWeaponHost | empty 1; real 3; recorded 1 |  |
 | `RetailWorldHudControls::analogStickMode` (world_host_hud.h:70) | partial | frame | 0 horizontal (driving), 2 both axes (walking) | no address at world_host_hud.cpp:92 | empty 3; notReached 1; real 5; recorded 3; throw 6 |  |
 | `RetailWorldHudControls::enableAccelerometer` (world_host_hud.h:71) | routed | frame | (no comment) | RetailWorldHudControlBinding | empty 3; notReached 1; real 5; recorded 3; throw 6 |  |
 | `RetailWorldHudControls::disableAccelerometer` (world_host_hud.h:72) | routed | frame | (no comment) | RetailWorldHudControlBinding | empty 3; notReached 1; real 5; recorded 3; throw 6 |  |
@@ -1711,7 +1711,7 @@ application's AI owner and NPC host reach per call. `RetailWorldSessionOwners::w
 | `RetailVehicleHost::stopSoundChannel` (retail_vehicle.h:314) | routed | teardown | `SoundManager::stop` 0x353375 | Impl, VehicleHost | real 4; teardown 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailWorldSound:real (`vehicleStopSoundChannel`) |
 | `RetailVehicleHost::setSoundSourcePosition` (retail_vehicle.h:315) | routed | frame | `SoundManager::setSourcePos` 0x35294d | Impl, VehicleHost | notReached 1; real 4 | native owner: retail_audio.h RetailAudio; prod impl: RetailWorldSound:real (`vehicleSetSoundSourcePosition` -> RetailAudio::setSourcePos; CSound::SetPosition 0x350905 is `bx lr`) |
 | `RetailRocketHost::playSound` (retail_weapon_effects.h:130) | routed | frame | SoundManager playEx bracketed by +140 | Bridge -> RetailRocketObjectHost::playSound | recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailWorldSound:real (`rocketPlaySound`) |
-| `RetailWeaponHost::playSound` (retail_weapon_manager.h:44) | routed | frame | `SoundManager::playEx` 0x352b69 | RetailWorldWeaponHost -> RetailWorldWeaponSound::playWeaponSound, SceneHost | empty 1; notReached 3; real 2; recorded 2; throw 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailWorldSound:real (`weaponPlaySound` / `RetailWorldWeaponSound::playWeaponSound` of the K14 hosts); callee: `SoundManager::playEx` 0x352b69, +0x8c bracket |
+| `RetailWeaponHost::playSound` (retail_weapon_manager.h:45) | routed | frame | `SoundManager::playEx` 0x352b69 | RetailWorldWeaponHost -> RetailWorldWeaponSound::playWeaponSound, SceneHost | empty 1; notReached 3; real 2; recorded 2; throw 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailWorldSound:real (`weaponPlaySound` / `RetailWorldWeaponSound::playWeaponSound` of the K14 hosts); callee: `SoundManager::playEx` 0x352b69, +0x8c bracket |
 | `RetailWorldAiSound::playCombatSfx` (world_host_ai.h:155) | routed | frame | (no comment) | RetailWorldSessionAiParts, RetailWorldSound | real 5; throw 3 |  |
 | `RetailWorldMissionSound::stop` (world_host_mission.h:86) | routed | frame | `SoundManager::stop` 0x353375 | RetailWorldSound | empty 1; throw 1 |  |
 | `RetailWorldMissionSound::playPriorityAudio` (world_host_mission.h:87) | routed | frame | `SoundManager::playPriorityAudio` 0x3537cd | RetailWorldSound | empty 1; throw 1 |  |
@@ -1801,7 +1801,7 @@ To delete it, OG-151 does the following:
 | `RetailVehicleHost::recordVehicleSpeed` (retail_vehicle.h:285) | routed | frame | `AchievementManager::recordVehicleSpeed` 0x3458c5 | Impl, VehicleHost | notReached 1; real 4 | native owner: ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188); prod impl: part `RetailWorldAchievements::recordVehicleSpeed (RetailAchievementState::recordVehicleSpeed)`; facade forwarding pending |
 | `RetailVehicleHost::recordDamage` (retail_vehicle.h:286) | routed | frame | `AchievementManager::recordDamage` 0x345881 | Impl, VehicleHost | notReached 1; real 4 | native owner: ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188); prod impl: part `RetailWorldAchievements::recordDamage (RetailAchievementState::recordDamage)`; facade forwarding pending |
 | `RetailVehicleHost::recordDestroyedVehicle` (retail_vehicle.h:287) | routed | frame | `AchievementManager::recordDestroyedVehicle` 0x345ae5 | Impl, VehicleHost | notReached 1; real 3; recorded 1 | native owner: ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188); prod impl: part `RetailWorldAchievements::recordDestroyedVehicle (RetailAchievementState::recordDestroyedVehicle)`; facade forwarding pending |
-| `RetailWeaponHost::recordWeapon` (retail_weapon_manager.h:45) | routed | frame | `AchievementManager::recordWeapon` 0x345935 | RetailWorldWeaponHost, SceneHost | empty 1; notReached 2; real 2; recorded 2; throw 2 |  |
+| `RetailWeaponHost::recordWeapon` (retail_weapon_manager.h:46) | routed | frame | `AchievementManager::recordWeapon` 0x345935 | RetailWorldWeaponHost, SceneHost | empty 1; notReached 2; real 2; recorded 2; throw 2 |  |
 | `RetailAchievementDeathSubject::isPlayer` (world_host_achievements.h:55) | routed | frame | (no comment) | CharacterDeathSubject | real 1 |  |
 | `RetailAchievementDeathSubject::category428` (world_host_achievements.h:56) | routed | frame | (no comment) | CharacterDeathSubject | real 1 |  |
 | `RetailAchievementDeathSubject::isCop` (world_host_achievements.h:57) | routed | frame | (no comment) | CharacterDeathSubject | real 1 |  |
@@ -1830,36 +1830,36 @@ GameObjectManager::RemoveAndDestroy of it succeeds natively and in the original.
 <!-- BEGIN GENERATED: table K14 -->
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailWeaponHost::realTime` (retail_weapon_manager.h:41) | routed | frame | `Application::GetInstance` 0x2d528d | RetailWorldWeaponHost, SceneHost | notReached 2; real 4; recorded 2; throw 1 | notReached 2; real 1; recorded 1 |
-| `RetailWeaponHost::launchRocket` (retail_weapon_manager.h:47) | partial | frame | `Rocket::launch` 0x330015 | 0x330015 at city_combat_draw.cpp:109 | notReached 3; real 2; recorded 3; throw 1 | notReached 3; recorded 1 |
-| `RetailWeaponHost::playBulletTrace` (retail_weapon_manager.h:49) | partial | frame | `GS3DStuff::GetBulletManager` 0x2dacd9; `BulletTraceManager::PlayBulletTrace` 0x2f083d | 0x2dacd9 at city_combat_draw.cpp:110 | notReached 3; real 2; recorded 3; throw 1 | notReached 3; recorded 1 |
-| `RetailWeaponHost::muzzleOrigin` (retail_weapon_manager.h:52) | partial | frame | `irr::scene::ISceneNode::getParent` 0x272a91 | 0x272a91 at city_combat_draw.cpp:114 | mixed 1; notReached 3; real 2; recorded 1; throw 1 | mixed 1; notReached 3 |
-| `RetailWeaponHost::setPhotoTaken` (retail_weapon_manager.h:53) | routed | frame | `Weapon::photo` 0x330ecd | RetailWorldWeaponHost, SceneHost | notReached 3; real 3; recorded 2; throw 1 | notReached 3; real 1 |
-| `RetailWeaponHost::setVisible` (retail_weapon_manager.h:55) | routed | frame | ISceneNode. vt+0x50 | RetailWorldWeaponHost, SceneHost | mixed 1; notReached 3; real 1; recorded 2; throw 2 | mixed 1; notReached 3 |
-| `RetailWeaponHost::addChild` (retail_weapon_manager.h:56) | routed | frame | vt+0x6c | RetailWorldWeaponHost, SceneHost | mixed 1; notReached 3; real 2; recorded 1; throw 2 | mixed 1; notReached 3 |
-| `RetailWeaponHost::removeAll` (retail_weapon_manager.h:57) | partial | frame | vt+0x74 | 0x273b4d at city_combat_draw.cpp:121 | mixed 1; notReached 3; real 2; recorded 1; throw 2 | mixed 1; notReached 3 |
-| `RetailWeaponHost::remove` (retail_weapon_manager.h:58) | routed | frame | vt+0x78 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::updateAbsolutePosition` (retail_weapon_manager.h:59) | routed | frame | vt+0xd0 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::drop` (retail_weapon_manager.h:60) | partial | frame | `IReferenceCounted::drop` 0x1c5499 | 0x1c5499 at city_combat_draw.cpp:127 | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::sceneNodeFromUid` (retail_weapon_manager.h:61) | routed | frame | `irr::scene::ISceneNode::getSceneNodeFromUID` 0x273021 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::firstTimeline` (retail_weapon_manager.h:64) | routed | frame | `irr::scene::ISceneNode::getAnimators` 0x272915 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::setLoop` (retail_weapon_manager.h:65) | routed | frame | vt+0x40 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::jumpToStart` (retail_weapon_manager.h:66) | routed | frame | jumpTo(+0x10 startTime), vt+0xc | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::jumpToEnd` (retail_weapon_manager.h:67) | routed | frame | jumpTo(+0x14 endTime), vt+0xc | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::setFlashCallback` (retail_weapon_manager.h:69) | routed | frame | `?` 0x330301 | RetailWorldWeaponHost, SceneHost | notReached 3; real 4; throw 2 | notReached 3; real 1 |
-| `RetailWeaponHost::constructFlash` (retail_weapon_manager.h:71) | routed | frame | `CColladaDatabase::constructScene` 0x297e45 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::constructSecondary` (retail_weapon_manager.h:73) | routed | frame | `irr::collada::CColladaDatabase::constructScene` 0x297ddd; `CColladaDatabase::constructScene` | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::setMaterialFlag` (retail_weapon_manager.h:74) | routed | frame | `GS3DStuff::SetMaterialFlag` 0x2dc0ed | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponHost::addToRoot` (retail_weapon_manager.h:76) | routed | frame | device->getSceneManager() (vt+0x24) ->getRootSceneNode() (vt | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
-| `RetailWeaponManagerHost::playerFlags240` (retail_weapon_manager.h:295) | routed | frame | PlayerTest+0xf0 (Character flags240) | RetailWorldWeaponManagerHost | notReached 2; real 4; throw 1 | notReached 2; real 1 |
-| `RetailWeaponManagerHost::playerVehicle` (retail_weapon_manager.h:296) | routed | frame | Character vt+0xbc getVehicle() != NULL | RetailWorldWeaponManagerHost | notReached 2; real 3; recorded 1; throw 1 | notReached 2; recorded 1 |
-| `RetailWeaponManagerHost::playerContextArmor` (retail_weapon_manager.h:297) | partial | frame | PlayerTest+0x1fc[context] | no address at world_host_weapon.cpp:352 | notReached 2; real 4; throw 1 | notReached 2; real 1 |
-| `RetailWeaponManagerHost::playerSceneNode` (retail_weapon_manager.h:298) | routed | frame | GetPlayer() Character+16 (swapWeapon) | RetailWorldWeaponManagerHost | notReached 2; real 4; throw 1 | notReached 2; real 1 |
-| `RetailWeaponManagerHost::characterSceneNode` (retail_weapon_manager.h:300) | partial | frame | `WeaponManager::setPlayer` 0x331141 | 0x331141 at world_host_weapon.cpp:363 | notReached 1; real 5; throw 1 | notReached 1; real 2 |
-| `RetailPlayerWeaponHost::characterSwitchWeapon` (retail_weapon_manager.h:405) | routed | frame | `Character::switchWeapon` 0x2f28ed | RetailWorldPlayerWeaponHost | empty 1; real 2; recorded 2 | recorded 1 |
-| `RetailPlayerWeaponHost::target` (retail_weapon_manager.h:406) | partial | frame | PlayerTest+0x108 | no address at world_host_weapon.cpp:405 | real 5 | real 1 |
-| `RetailPlayerWeaponHost::category` (retail_weapon_manager.h:407) | partial | frame | `LevelObject::s_type` | no address at world_host_weapon.cpp:415 | notReached 1; real 2; throw 2 | real 1 |
-| `RetailPlayerWeaponHost::notifyTargeted` (retail_weapon_manager.h:408) | partial | frame | `NPC::notifyTargeted` 0x2fedad | 0x2fedad at world_host_weapon.cpp:421 | notReached 1; real 1; recorded 1; throw 2 | recorded 1 |
+| `RetailWeaponHost::realTime` (retail_weapon_manager.h:42) | routed | frame | `Application::GetInstance` 0x2d528d | RetailWorldWeaponHost, SceneHost | notReached 2; real 4; recorded 2; throw 1 | notReached 2; real 1; recorded 1 |
+| `RetailWeaponHost::launchRocket` (retail_weapon_manager.h:48) | partial | frame | `Rocket::launch` 0x330015 | 0x330015 at city_combat_draw.cpp:109 | notReached 3; real 2; recorded 3; throw 1 | notReached 3; recorded 1 |
+| `RetailWeaponHost::playBulletTrace` (retail_weapon_manager.h:50) | partial | frame | `GS3DStuff::GetBulletManager` 0x2dacd9; `BulletTraceManager::PlayBulletTrace` 0x2f083d | 0x2dacd9 at city_combat_draw.cpp:110 | notReached 3; real 2; recorded 3; throw 1 | notReached 3; recorded 1 |
+| `RetailWeaponHost::muzzleOrigin` (retail_weapon_manager.h:53) | partial | frame | `irr::scene::ISceneNode::getParent` 0x272a91 | 0x272a91 at city_combat_draw.cpp:114 | mixed 1; notReached 3; real 2; recorded 1; throw 1 | mixed 1; notReached 3 |
+| `RetailWeaponHost::setPhotoTaken` (retail_weapon_manager.h:54) | routed | frame | `Weapon::photo` 0x330ecd | RetailWorldWeaponHost, SceneHost | notReached 3; real 3; recorded 2; throw 1 | notReached 3; real 1 |
+| `RetailWeaponHost::setVisible` (retail_weapon_manager.h:56) | routed | frame | ISceneNode. vt+0x50 | RetailWorldWeaponHost, SceneHost | mixed 1; notReached 3; real 1; recorded 2; throw 2 | mixed 1; notReached 3 |
+| `RetailWeaponHost::addChild` (retail_weapon_manager.h:57) | routed | frame | vt+0x6c | RetailWorldWeaponHost, SceneHost | mixed 1; notReached 3; real 2; recorded 1; throw 2 | mixed 1; notReached 3 |
+| `RetailWeaponHost::removeAll` (retail_weapon_manager.h:58) | partial | frame | vt+0x74 | 0x273b4d at city_combat_draw.cpp:121 | mixed 1; notReached 3; real 2; recorded 1; throw 2 | mixed 1; notReached 3 |
+| `RetailWeaponHost::remove` (retail_weapon_manager.h:59) | routed | frame | vt+0x78 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::updateAbsolutePosition` (retail_weapon_manager.h:60) | routed | frame | vt+0xd0 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::drop` (retail_weapon_manager.h:61) | partial | frame | `IReferenceCounted::drop` 0x1c5499 | 0x1c5499 at city_combat_draw.cpp:127 | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::sceneNodeFromUid` (retail_weapon_manager.h:62) | routed | frame | `irr::scene::ISceneNode::getSceneNodeFromUID` 0x273021 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::firstTimeline` (retail_weapon_manager.h:65) | routed | frame | `irr::scene::ISceneNode::getAnimators` 0x272915 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::setLoop` (retail_weapon_manager.h:66) | routed | frame | vt+0x40 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::jumpToStart` (retail_weapon_manager.h:67) | routed | frame | jumpTo(+0x10 startTime), vt+0xc | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::jumpToEnd` (retail_weapon_manager.h:68) | routed | frame | jumpTo(+0x14 endTime), vt+0xc | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::setFlashCallback` (retail_weapon_manager.h:70) | routed | frame | `?` 0x330301 | RetailWorldWeaponHost, SceneHost | notReached 3; real 4; throw 2 | notReached 3; real 1 |
+| `RetailWeaponHost::constructFlash` (retail_weapon_manager.h:72) | routed | frame | `CColladaDatabase::constructScene` 0x297e45 | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::constructSecondary` (retail_weapon_manager.h:74) | routed | frame | `irr::collada::CColladaDatabase::constructScene` 0x297ddd; `CColladaDatabase::constructScene` | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::setMaterialFlag` (retail_weapon_manager.h:75) | routed | frame | `GS3DStuff::SetMaterialFlag` 0x2dc0ed | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponHost::addToRoot` (retail_weapon_manager.h:77) | routed | frame | device->getSceneManager() (vt+0x24) ->getRootSceneNode() (vt | RetailWorldWeaponHost, SceneHost | notReached 3; real 2; recorded 2; throw 2 | notReached 3; recorded 1 |
+| `RetailWeaponManagerHost::playerFlags240` (retail_weapon_manager.h:286) | routed | frame | PlayerTest+0xf0 (Character flags240) | RetailWorldWeaponManagerHost | notReached 2; real 4; throw 1 | notReached 2; real 1 |
+| `RetailWeaponManagerHost::playerVehicle` (retail_weapon_manager.h:287) | routed | frame | Character vt+0xbc getVehicle() != NULL | RetailWorldWeaponManagerHost | notReached 2; real 3; recorded 1; throw 1 | notReached 2; recorded 1 |
+| `RetailWeaponManagerHost::playerContextArmor` (retail_weapon_manager.h:288) | partial | frame | PlayerTest+0x1fc[context] | no address at world_host_weapon.cpp:352 | notReached 2; real 4; throw 1 | notReached 2; real 1 |
+| `RetailWeaponManagerHost::playerSceneNode` (retail_weapon_manager.h:289) | routed | frame | GetPlayer() Character+16 (swapWeapon) | RetailWorldWeaponManagerHost | notReached 2; real 4; throw 1 | notReached 2; real 1 |
+| `RetailWeaponManagerHost::characterSceneNode` (retail_weapon_manager.h:291) | partial | frame | `WeaponManager::setPlayer` 0x331141 | 0x331141 at world_host_weapon.cpp:363 | notReached 1; real 5; throw 1 | notReached 1; real 2 |
+| `RetailPlayerWeaponHost::characterSwitchWeapon` (retail_weapon_manager.h:396) | routed | frame | `Character::switchWeapon` 0x2f28ed | RetailWorldPlayerWeaponHost | empty 1; real 2; recorded 2 | recorded 1 |
+| `RetailPlayerWeaponHost::target` (retail_weapon_manager.h:397) | partial | frame | PlayerTest+0x108 | no address at world_host_weapon.cpp:405 | real 5 | real 1 |
+| `RetailPlayerWeaponHost::category` (retail_weapon_manager.h:398) | partial | frame | `LevelObject::s_type` | no address at world_host_weapon.cpp:415 | notReached 1; real 2; throw 2 | real 1 |
+| `RetailPlayerWeaponHost::notifyTargeted` (retail_weapon_manager.h:399) | partial | frame | `NPC::notifyTargeted` 0x2fedad | 0x2fedad at world_host_weapon.cpp:421 | notReached 1; real 1; recorded 1; throw 2 | recorded 1 |
 | `RetailCharacterWeaponSwitch::currentAnimation` (world_host_weapon.h:98) | routed | frame | `Character::isCurrentAnimation` 0x2f156d | RetailPlayerWeaponSwitch | real 1 |  |
 | `RetailCharacterWeaponSwitch::flags240` (world_host_weapon.h:99) | routed | frame | Character +236 movementFlags | RetailPlayerWeaponSwitch | real 1 |  |
 | `RetailCharacterWeaponSwitch::setAnimation` (world_host_weapon.h:101) | routed | frame | vt+0xa0 setAnimation(id, speed, loop, rootMotion, directiona | RetailPlayerWeaponSwitch | recorded 1 |  |
@@ -3271,7 +3271,7 @@ Files: `port/world_host_script_flow.cpp`. Depends on: K33, K29.
 | `RetailScriptFlowWorld::setSoundUnknown140` (world_host_script_flow.h:102) | routed | frame | SoundManager +140 | RetailScriptFlowFacadeWorld -> RetailScriptHost::setSoundUnknown140 | real 1 |  |
 | `RetailScriptFlowWorld::soundPlayEx` (world_host_script_flow.h:103) | routed | frame | `SoundManager::playEx` 0x352b69 | RetailScriptFlowFacadeWorld -> RetailScriptHost::soundPlayEx | recorded 1 |  |
 | `RetailScriptFlowWorld::displayOnMinimap` (world_host_script_flow.h:105) | routed | frame | `ScriptManager::displayOnMinimap` 0x33e975 | RetailScriptFlowFacadeWorld -> RetailScriptHost::displayOnMinimap | recorded 1 |  |
-| `RetailScriptFlowWorld::pathWaypoint` (world_host_script_flow.h:107) | partial | frame | `Path::getWaypoint` 0x300b15 | 0x300b15 at world_host_script_flow.cpp:127 | mixed 1 |  |
+| `RetailScriptFlowWorld::pathWaypoint` (world_host_script_flow.h:107) | partial | frame | `Path::getWaypoint` 0x300b15 | 0x300b15 at world_host_script_flow.cpp:129 | mixed 1 |  |
 | `RetailScriptFlowWorld::vehicleFlags344` (world_host_script_flow.h:108) | routed | frame | Vehicle +344 | RetailScriptFlowFacadeWorld | real 1 |  |
 | `RetailScriptFlowWorld::setVehicleFlags344` (world_host_script_flow.h:109) | routed | frame | (no comment) | RetailScriptFlowFacadeWorld | real 1 |  |
 | `RetailScriptFlowWorld::playerSetVehicle` (world_host_script_flow.h:110) | routed | frame | `PlayerTest::setVehicle` 0x301f01 | RetailScriptFlowFacadeWorld | recorded 1 |  |
@@ -3704,15 +3704,15 @@ world_host_menu_map, world_host_menu_map_assets.
 | `RetailRenderFXHost::advance` (retail_menu.h:102) | partial | frame | root::advance | 0x3cea71 at menu_runtime_renderfx.cpp:178 | notReached 2; real 2 |  |
 | `RetailRenderFXHost::onEvent` (retail_menu.h:120) | routed | frame | `RenderFX::EventListener` | RetailMenuRenderFXHost -> RetailFxEventListener::onEvent | notReached 2; real 2 |  |
 | `RetailRenderFXHost::canHandleEvent` (retail_menu.h:121) | routed | frame | vt+0x8 | RetailMenuRenderFXHost -> RetailFxEventListener::canHandleEvent | notReached 2; real 2 |  |
-| `RetailMenuMapHost::screenDimensions` (retail_menu.h:601) | partial | frame | (no comment) | 0x2d483d at menu_runtime_map.cpp:43 | real 1 |  |
-| `RetailMenuMapHost::playerPosition` (retail_menu.h:602) | routed | frame | player +4 vt+0x30 | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::playerDirection` (retail_menu.h:603) | routed | frame | player +4 vt+0x3c | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::playerInVehicle` (retail_menu.h:604) | routed | frame | player vt+0x1c != nullptr | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::vehiclePosition` (retail_menu.h:605) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::vehicleDirection` (retail_menu.h:606) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::touches` (retail_menu.h:607) | partial | frame | TouchScreen vt+0x54 / vt+0x44 | 0x34c479 at menu_runtime_map.cpp:69 | real 1 |  |
-| `RetailMenuMapHost::trackedObjects` (retail_menu.h:608) | routed | frame | MiniMap +0x3c list: AnimObject, +0x10 | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::updateTrackedFrame` (retail_menu.h:609) | partial | frame | `AnimObject::UpdateFrame` 0x3495b1 | 0x3495b1 at menu_runtime_map.cpp:98 | real 1 |  |
+| `RetailMenuMapHost::screenDimensions` (retail_menu.h:625) | partial | frame | (no comment) | 0x2d483d at menu_runtime_map.cpp:43 | real 1 |  |
+| `RetailMenuMapHost::playerPosition` (retail_menu.h:626) | routed | frame | player +4 vt+0x30 | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::playerDirection` (retail_menu.h:627) | routed | frame | player +4 vt+0x3c | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::playerInVehicle` (retail_menu.h:628) | routed | frame | player vt+0x1c != nullptr | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::vehiclePosition` (retail_menu.h:629) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::vehicleDirection` (retail_menu.h:630) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::touches` (retail_menu.h:631) | partial | frame | TouchScreen vt+0x54 / vt+0x44 | 0x34c479 at menu_runtime_map.cpp:69 | real 1 |  |
+| `RetailMenuMapHost::trackedObjects` (retail_menu.h:632) | routed | frame | MiniMap +0x3c list: AnimObject, +0x10 | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::updateTrackedFrame` (retail_menu.h:633) | partial | frame | `AnimObject::UpdateFrame` 0x3495b1 | 0x3495b1 at menu_runtime_map.cpp:98 | real 1 |  |
 <!-- END GENERATED: table K43 -->
 
 <!-- BEGIN GENERATED: native -->
