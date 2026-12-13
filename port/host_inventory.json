@@ -32005,7 +32005,7 @@
       "world_host_controls_ui.cpp:160 RetailWorldControlsUi::raceStarting",
       "world_host_controls_ui.h:13 ?",
       "world_host_script_facade.h:14 ?",
-      "world_host_script_flow.h:274 RetailWorldScriptFlow::raceState"
+      "world_host_script_flow.h:279 RetailWorldScriptFlow::raceState"
      ]
     }
    ],
@@ -36275,7 +36275,7 @@
      "kind": "empty"
     },
     {
-     "at": "retail_game_object_manager.cpp:315",
+     "at": "retail_game_object_manager.cpp:317",
      "cls": "RetailGameObjectManager",
      "kind": "mixed"
     }
@@ -36358,7 +36358,7 @@
      "kind": "empty"
     },
     {
-     "at": "retail_game_object_manager.cpp:322",
+     "at": "retail_game_object_manager.cpp:324",
      "cls": "RetailGameObjectManager",
      "kind": "real"
     }
@@ -36445,7 +36445,7 @@
      "kind": "throw"
     },
     {
-     "at": "retail_game_object_manager.h:183",
+     "at": "retail_game_object_manager.h:184",
      "cls": "RetailGameObjectManager",
      "kind": "real"
     }
@@ -36509,10 +36509,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createVehicle@103",
+   "id": "RetailGameObjectFactory::createVehicle@104",
    "interface": "RetailGameObjectFactory",
    "method": "createVehicle",
-   "header": "retail_game_object_manager.h:103",
+   "header": "retail_game_object_manager.h:104",
    "signature": "std::shared_ptr<RetailLevelObject> createVehicle(RetailLevelObjectWorld &, RetailVehicleRecord)",
    "role": "seam",
    "open": false,
@@ -36620,10 +36620,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createWeapon@105",
+   "id": "RetailGameObjectFactory::createWeapon@106",
    "interface": "RetailGameObjectFactory",
    "method": "createWeapon",
-   "header": "retail_game_object_manager.h:105",
+   "header": "retail_game_object_manager.h:106",
    "signature": "std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld &, RetailWeaponRecord)",
    "role": "seam",
    "open": false,
@@ -36709,10 +36709,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createNpc@107",
+   "id": "RetailGameObjectFactory::createNpc@108",
    "interface": "RetailGameObjectFactory",
    "method": "createNpc",
-   "header": "retail_game_object_manager.h:107",
+   "header": "retail_game_object_manager.h:108",
    "signature": "std::shared_ptr<RetailLevelObject> createNpc(RetailLevelObjectWorld &, RetailNpcRecord)",
    "role": "seam",
    "open": false,
@@ -36789,10 +36789,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createCheckpoint@109",
+   "id": "RetailGameObjectFactory::createCheckpoint@110",
    "interface": "RetailGameObjectFactory",
    "method": "createCheckpoint",
-   "header": "retail_game_object_manager.h:109",
+   "header": "retail_game_object_manager.h:110",
    "signature": "std::shared_ptr<RetailLevelObject> createCheckpoint(RetailLevelObjectWorld &, RetailCheckpointRecord)",
    "role": "seam",
    "open": false,
@@ -36874,10 +36874,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createShop@111",
+   "id": "RetailGameObjectFactory::createShop@112",
    "interface": "RetailGameObjectFactory",
    "method": "createShop",
-   "header": "retail_game_object_manager.h:111",
+   "header": "retail_game_object_manager.h:112",
    "signature": "std::shared_ptr<RetailLevelObject> createShop(RetailLevelObjectWorld &, RetailCheckpointRecord)",
    "role": "seam",
    "open": false,
@@ -36923,7 +36923,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_game_object_manager.cpp:238 finish",
+      "retail_game_object_manager.cpp:240 finish",
       "retail_level_object_kinds.h:294 RetailShopObject::load",
       "retail_world_load.h:138 RetailCanonicalGameObjectFactory::createShop"
      ]
@@ -36967,10 +36967,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createSceneCamera@116",
+   "id": "RetailGameObjectFactory::createSceneCamera@117",
    "interface": "RetailGameObjectFactory",
    "method": "createSceneCamera",
-   "header": "retail_game_object_manager.h:116",
+   "header": "retail_game_object_manager.h:117",
    "signature": "std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld &, RetailSceneCameraRecord)",
    "role": "seam",
    "open": false,
@@ -37051,10 +37051,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createTransformation@118",
+   "id": "RetailGameObjectFactory::createTransformation@119",
    "interface": "RetailGameObjectFactory",
    "method": "createTransformation",
-   "header": "retail_game_object_manager.h:118",
+   "header": "retail_game_object_manager.h:119",
    "signature": "std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld &, RetailMarkerRecord)",
    "role": "seam",
    "open": false,
@@ -37107,7 +37107,7 @@
       "city_assets.h:777 CityCinematicPlacement::cityTransformationTriangle",
       "city_assets.h:786 CityCinematicPlacement::loadCityRespawnTargets",
       "city_view.cpp:2735 ?",
-      "retail_game_object_manager.cpp:242 finish",
+      "retail_game_object_manager.cpp:244 finish",
       "retail_level_object_kinds.h:224 RetailTransformation::load"
      ]
     }
@@ -37150,10 +37150,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createRocket@120",
+   "id": "RetailGameObjectFactory::createRocket@121",
    "interface": "RetailGameObjectFactory",
    "method": "createRocket",
-   "header": "retail_game_object_manager.h:120",
+   "header": "retail_game_object_manager.h:121",
    "signature": "std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld &, RetailRocketRecord)",
    "role": "seam",
    "open": false,
@@ -37237,10 +37237,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createPath@122",
+   "id": "RetailGameObjectFactory::createPath@123",
    "interface": "RetailGameObjectFactory",
    "method": "createPath",
-   "header": "retail_game_object_manager.h:122",
+   "header": "retail_game_object_manager.h:123",
    "signature": "std::shared_ptr<RetailLevelObject> createPath(RetailLevelObjectWorld &, RetailPathRecord)",
    "role": "seam",
    "open": false,
@@ -37317,10 +37317,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createItem@124",
+   "id": "RetailGameObjectFactory::createItem@125",
    "interface": "RetailGameObjectFactory",
    "method": "createItem",
-   "header": "retail_game_object_manager.h:124",
+   "header": "retail_game_object_manager.h:125",
    "signature": "std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld &, RetailItemRecord)",
    "role": "seam",
    "open": false,
@@ -37397,10 +37397,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailGameObjectFactory::createSpawnPoint@129",
+   "id": "RetailGameObjectFactory::createSpawnPoint@130",
    "interface": "RetailGameObjectFactory",
    "method": "createSpawnPoint",
-   "header": "retail_game_object_manager.h:129",
+   "header": "retail_game_object_manager.h:130",
    "signature": "void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord)",
    "role": "seam",
    "open": false,
@@ -40672,7 +40672,7 @@
       "retail_session.cpp:82 missionIdle",
       "vulkan.cpp:18235 std::runtime_error",
       "world_host_mission.h:6 ?",
-      "world_host_script_flow.cpp:336 idle",
+      "world_host_script_flow.cpp:344 idle",
       "world_host_script_flow.h:26 ?",
       "world_session.cpp:1047 missionIdle"
      ]
@@ -40727,7 +40727,7 @@
      "source": "trailing",
      "native_citations": [
       "city_view.h:1183 AttackControl::?",
-      "world_host_script_flow.cpp:358 fail",
+      "world_host_script_flow.cpp:366 fail",
       "world_host_script_flow.h:26 ?",
       "world_session.cpp:1047 missionIdle"
      ]
@@ -69541,7 +69541,7 @@
       "city_view.h:228 CityLevelObjectSurface::cityVehicleScenePooled",
       "retail_events.cpp:71 seek",
       "retail_events.h:24 buildRetailScriptObjectIndex",
-      "retail_game_object_manager.cpp:256 readGameObjectBasic",
+      "retail_game_object_manager.cpp:258 readGameObjectBasic",
       "retail_level_object.h:164 RetailLevelObject::load",
       "retail_mission.h:55 RetailScriptObjectIndex::find",
       "world_host_npc.cpp:380 RetailWorldNpcHost::removeAndDestroy"
@@ -87096,9 +87096,9 @@
       "retail_script_vm.h:366 RetailScriptVm::findObject",
       "world_host_script_facade.cpp:47 GetSpeed",
       "world_host_script_facade.cpp:121 RetailScriptHostWorldRows::player",
-      "world_host_script_flow.cpp:299 gameObjectByName",
-      "world_host_script_flow.cpp:502 ~Rebind",
-      "world_host_script_flow.h:293 retailWorldMenuStartMissionScript"
+      "world_host_script_flow.cpp:307 gameObjectByName",
+      "world_host_script_flow.cpp:510 ~Rebind",
+      "world_host_script_flow.h:298 retailWorldMenuStartMissionScript"
      ]
     }
    ],
@@ -95494,7 +95494,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_flow.cpp:197 achievements",
+      "world_host_script_flow.cpp:205 achievements",
       "world_host_script_flow.h:11 ?"
      ]
     }
@@ -95811,7 +95811,7 @@
      "native_citations": [
       "city_vehicle_physics.cpp:636 ?",
       "retail_events.h:63 RetailEventManager::refresh",
-      "world_host_script_flow.cpp:205 RetailWorldScriptFlow::refreshEvents",
+      "world_host_script_flow.cpp:213 RetailWorldScriptFlow::refreshEvents",
       "world_host_script_flow.h:15 ?"
      ]
     }
@@ -96611,7 +96611,7 @@
       "world_host_controls_ui.cpp:160 RetailWorldControlsUi::raceStarting",
       "world_host_controls_ui.h:13 ?",
       "world_host_script_facade.h:14 ?",
-      "world_host_script_flow.h:274 RetailWorldScriptFlow::raceState"
+      "world_host_script_flow.h:279 RetailWorldScriptFlow::raceState"
      ]
     }
    ],
@@ -96675,7 +96675,7 @@
      "source": "trailing",
      "native_citations": [
       "city_view.h:1183 AttackControl::?",
-      "world_host_script_flow.cpp:221 race",
+      "world_host_script_flow.cpp:229 race",
       "world_host_script_flow.h:18 ?"
      ]
     }
@@ -96742,7 +96742,7 @@
       "city_view.cpp:6271 ?",
       "city_view.h:732 CityRace::update",
       "vulkan.cpp:18345 ?",
-      "world_host_script_flow.cpp:243 race",
+      "world_host_script_flow.cpp:251 race",
       "world_host_script_flow.h:18 ?"
      ]
     }
@@ -96804,7 +96804,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_flow.cpp:289 RetailWorldScriptFlow::racePlayerWinner",
+      "world_host_script_flow.cpp:297 RetailWorldScriptFlow::racePlayerWinner",
       "world_host_script_flow.h:18 ?"
      ]
     }
@@ -96866,7 +96866,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_flow.cpp:290 RetailWorldScriptFlow::raceReady",
+      "world_host_script_flow.cpp:298 RetailWorldScriptFlow::raceReady",
       "world_host_script_flow.h:18 ?"
      ]
     }
@@ -96928,7 +96928,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_flow.cpp:291 RetailWorldScriptFlow::raceGo",
+      "world_host_script_flow.cpp:299 RetailWorldScriptFlow::raceGo",
       "world_host_script_flow.h:19 ?"
      ]
     }
@@ -96990,7 +96990,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_flow.cpp:294 race",
+      "world_host_script_flow.cpp:302 race",
       "world_host_script_flow.h:19 ?"
      ]
     }
@@ -97055,7 +97055,7 @@
       "city_vehicle_physics.cpp:1418 setAiSpeed",
       "city_vehicle_physics.h:296 CityVehiclePhysics::raceOpponent",
       "vulkan.cpp:13847 std::find_if",
-      "world_host_script_flow.cpp:311 race",
+      "world_host_script_flow.cpp:319 race",
       "world_host_script_flow.h:19 ?"
      ]
     }
@@ -97324,7 +97324,7 @@
       "retail_session.cpp:82 missionIdle",
       "vulkan.cpp:18235 std::runtime_error",
       "world_host_mission.h:6 ?",
-      "world_host_script_flow.cpp:336 idle",
+      "world_host_script_flow.cpp:344 idle",
       "world_host_script_flow.h:26 ?",
       "world_session.cpp:1047 missionIdle"
      ]
@@ -97410,7 +97410,7 @@
       "retail_mission.cpp:845 m",
       "vulkan.cpp:4228 beginMissionTitle",
       "vulkan.cpp:4591 feedCityHudMessage",
-      "world_host_script_flow.cpp:341 start",
+      "world_host_script_flow.cpp:349 start",
       "world_host_script_flow.h:26 ?"
      ]
     }
@@ -97473,7 +97473,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_mission.cpp:859 objective",
-      "world_host_script_flow.cpp:346 objective",
+      "world_host_script_flow.cpp:354 objective",
       "world_host_script_flow.h:26 ?"
      ]
     }
@@ -97604,7 +97604,7 @@
       "retail_mission.cpp:884 end",
       "vulkan.cpp:4240 completeOpeningMission",
       "vulkan.cpp:18254 stat",
-      "world_host_script_flow.cpp:351 end",
+      "world_host_script_flow.cpp:359 end",
       "world_host_script_flow.h:26 ?"
      ]
     }
@@ -97667,7 +97667,7 @@
      "source": "trailing",
      "native_citations": [
       "city_view.h:1183 AttackControl::?",
-      "world_host_script_flow.cpp:358 fail",
+      "world_host_script_flow.cpp:366 fail",
       "world_host_script_flow.h:26 ?",
       "world_session.cpp:1047 missionIdle"
      ]
@@ -97734,7 +97734,7 @@
       "retail_mission.cpp:899 m",
       "retail_mission_lifecycle.h:162 Fields::retailMissionClearConditions",
       "vulkan.cpp:4213 clearCityMissionConditions",
-      "world_host_script_flow.cpp:363 retailMissionClearConditions",
+      "world_host_script_flow.cpp:371 retailMissionClearConditions",
       "world_host_script_flow.h:26 ?"
      ]
     }
@@ -97861,7 +97861,7 @@
       "retail_mission.h:288 RetailScriptWorldFields::?",
       "world_host_script_facade.cpp:79 ?",
       "world_host_script_facade.cpp:275 RetailScriptHostWorldRows::missionMessage",
-      "world_host_script_flow.h:295 retailWorldMenuStartMissionScript"
+      "world_host_script_flow.h:300 retailWorldMenuStartMissionScript"
      ]
     }
    ],
@@ -97929,7 +97929,7 @@
       "retail_mission_lifecycle.h:154 Fields::retailMissionRegisterCondition",
       "retail_script_vm.h:34 RetailScriptQuaternion::?",
       "vulkan.cpp:4221 registerCityMissionCondition",
-      "world_host_script_flow.cpp:369 objectName"
+      "world_host_script_flow.cpp:377 objectName"
      ]
     }
    ],
@@ -98343,7 +98343,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_flow.cpp:469 RetailWorldScriptFlow::saveGame",
+      "world_host_script_flow.cpp:477 RetailWorldScriptFlow::saveGame",
       "world_host_script_flow.h:40 ?"
      ]
     }
@@ -98410,7 +98410,7 @@
       "retail_session.cpp:82 missionIdle",
       "vulkan.cpp:18235 std::runtime_error",
       "world_host_mission.h:6 ?",
-      "world_host_script_flow.cpp:336 idle",
+      "world_host_script_flow.cpp:344 idle",
       "world_host_script_flow.h:26 ?",
       "world_session.cpp:1047 missionIdle"
      ]
@@ -100283,7 +100283,7 @@
       "retail_session.cpp:82 missionIdle",
       "vulkan.cpp:18235 std::runtime_error",
       "world_host_mission.h:6 ?",
-      "world_host_script_flow.cpp:336 idle",
+      "world_host_script_flow.cpp:344 idle",
       "world_host_script_flow.h:26 ?",
       "world_session.cpp:1047 missionIdle"
      ]
@@ -103410,12 +103410,12 @@
      "source": "trailing",
      "native_citations": [
       "retail_game_object_manager.h:4 ?",
-      "retail_game_object_manager.h:164 RetailGameObjectManager::createGameObjectFromMetatype",
+      "retail_game_object_manager.h:165 RetailGameObjectManager::createGameObjectFromMetatype",
       "retail_level_object.h:217 RetailLevelObject::retailScriptManagerDisplayOnMinimap",
       "retail_menu.h:506 RetailMenuHost::rentVehicle",
       "world_host_npc_combat_binding.cpp:329 createFromMetatype",
-      "world_host_script_flow.cpp:549 createGameObjectFromMetatype",
-      "world_host_script_flow.h:307 ?",
+      "world_host_script_flow.cpp:557 createGameObjectFromMetatype",
+      "world_host_script_flow.h:312 ?",
       "world_host_script_objects.cpp:401 createFromMetatype"
      ]
     }
@@ -103773,13 +103773,13 @@
      "source": "trailing",
      "native_citations": [
       "retail_game_object_list.cpp:233 RetailGameObjectManagerLists::removeAndDestroy",
+      "retail_game_object_manager.h:194 RetailGameObjectManager::void",
       "retail_level_object_kinds.cpp:261 world",
       "retail_level_object_kinds.h:44 ?",
       "retail_npc.cpp:1388 removeAndDestroy",
       "world_host_npc.cpp:378 ?",
       "world_host_npc.h:37 ?",
-      "world_host_npc.h:111 ?",
-      "world_host_script_objects.cpp:430 again"
+      "world_host_npc.h:111 ?"
      ]
     },
     {
@@ -103793,13 +103793,13 @@
      "source": "trailing",
      "native_citations": [
       "retail_game_object_list.cpp:233 RetailGameObjectManagerLists::removeAndDestroy",
+      "retail_game_object_manager.h:194 RetailGameObjectManager::void",
       "retail_level_object_kinds.cpp:261 world",
       "retail_level_object_kinds.h:44 ?",
       "retail_npc.cpp:1388 removeAndDestroy",
       "world_host_npc.cpp:378 ?",
       "world_host_npc.h:37 ?",
-      "world_host_npc.h:111 ?",
-      "world_host_script_objects.cpp:430 again"
+      "world_host_npc.h:111 ?"
      ]
     }
    ],
@@ -110543,7 +110543,7 @@
       "world_host_controls.h:36 ?",
       "world_host_controls.h:128 RetailWorldControlsFootOwners::retailPhysicMaterialTypeDefaults",
       "world_host_rocket.h:28 ?",
-      "world_host_script_flow.h:316 retailWorldMenuRentVehicle"
+      "world_host_script_flow.h:321 retailWorldMenuRentVehicle"
      ]
     },
     {
@@ -124747,12 +124747,12 @@
      "source": "above",
      "native_citations": [
       "retail_game_object_manager.h:4 ?",
-      "retail_game_object_manager.h:164 RetailGameObjectManager::createGameObjectFromMetatype",
+      "retail_game_object_manager.h:165 RetailGameObjectManager::createGameObjectFromMetatype",
       "retail_level_object.h:217 RetailLevelObject::retailScriptManagerDisplayOnMinimap",
       "retail_menu.h:506 RetailMenuHost::rentVehicle",
       "world_host_npc_combat_binding.cpp:329 createFromMetatype",
-      "world_host_script_flow.cpp:549 createGameObjectFromMetatype",
-      "world_host_script_flow.h:307 ?",
+      "world_host_script_flow.cpp:557 createGameObjectFromMetatype",
+      "world_host_script_flow.h:312 ?",
       "world_host_script_objects.cpp:401 createFromMetatype"
      ]
     }
@@ -131362,7 +131362,7 @@
       "world_host_controls_ui.cpp:160 RetailWorldControlsUi::raceStarting",
       "world_host_controls_ui.h:13 ?",
       "world_host_script_facade.h:14 ?",
-      "world_host_script_flow.h:274 RetailWorldScriptFlow::raceState"
+      "world_host_script_flow.h:279 RetailWorldScriptFlow::raceState"
      ]
     }
    ],
@@ -140146,7 +140146,7 @@
       "world_host_mission_flow.h:74 ?",
       "world_host_mission_flow.h:234 RetailWorldMissionFlowStates::?",
       "world_host_mission_flow.h:250 RetailWorldMissionFlowStateMachine::pushBustedMenu",
-      "world_session.h:777 RetailWorldSession::missionFlowStates"
+      "world_session.h:778 RetailWorldSession::missionFlowStates"
      ]
     }
    ],
@@ -148344,9 +148344,9 @@
       "retail_script_vm.h:366 RetailScriptVm::findObject",
       "world_host_script_facade.cpp:47 GetSpeed",
       "world_host_script_facade.cpp:121 RetailScriptHostWorldRows::player",
-      "world_host_script_flow.cpp:299 gameObjectByName",
-      "world_host_script_flow.cpp:502 ~Rebind",
-      "world_host_script_flow.h:293 retailWorldMenuStartMissionScript"
+      "world_host_script_flow.cpp:307 gameObjectByName",
+      "world_host_script_flow.cpp:510 ~Rebind",
+      "world_host_script_flow.h:298 retailWorldMenuStartMissionScript"
      ]
     },
     {
@@ -150689,7 +150689,7 @@
       "world_host_controls_ui.cpp:48 walk",
       "world_host_script_flow.cpp:130 RetailWorldScriptGame::levelObject",
       "world_host_script_flow.cpp:131 RetailWorldScriptGame::levelObject",
-      "world_host_script_flow.cpp:301 required"
+      "world_host_script_flow.cpp:309 required"
      ]
     }
    ],
@@ -151052,10 +151052,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptFlowOwners::achievements@182",
+   "id": "RetailScriptFlowOwners::achievements@187",
    "interface": "RetailScriptFlowOwners",
    "method": "achievements",
-   "header": "world_host_script_flow.h:182",
+   "header": "world_host_script_flow.h:187",
    "signature": "RetailAchievementState & achievements()",
    "role": "host",
    "open": false,
@@ -151072,7 +151072,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_flow.cpp:179",
+     "at": "world_host_script_flow.cpp:187",
      "cls": "RetailWorldSessionScriptFlowOwners",
      "kind": "real"
     }
@@ -151091,10 +151091,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptFlowOwners::events@183",
+   "id": "RetailScriptFlowOwners::events@188",
    "interface": "RetailScriptFlowOwners",
    "method": "events",
-   "header": "world_host_script_flow.h:183",
+   "header": "world_host_script_flow.h:188",
    "signature": "RetailEventManager & events()",
    "role": "host",
    "open": false,
@@ -151111,7 +151111,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_flow.cpp:180",
+     "at": "world_host_script_flow.cpp:188",
      "cls": "RetailWorldSessionScriptFlowOwners",
      "kind": "real"
     }
@@ -151130,10 +151130,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptFlowOwners::wantedManager@184",
+   "id": "RetailScriptFlowOwners::wantedManager@189",
    "interface": "RetailScriptFlowOwners",
    "method": "wantedManager",
-   "header": "world_host_script_flow.h:184",
+   "header": "world_host_script_flow.h:189",
    "signature": "RetailWantedLevelManager & wantedManager()",
    "role": "host",
    "open": false,
@@ -151169,279 +151169,6 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_script_flow.cpp:181",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::wantedState@185",
-   "interface": "RetailScriptFlowOwners",
-   "method": "wantedState",
-   "header": "world_host_script_flow.h:185",
-   "signature": "const RetailWantedState & wantedState()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "the same manager (MissionConditionDriveWell's reads)",
-   "owner_class": "?",
-   "native_owner": null,
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
-     "at": "world_host_script_flow.cpp:182",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::mission@186",
-   "interface": "RetailScriptFlowOwners",
-   "method": "mission",
-   "header": "world_host_script_flow.h:186",
-   "signature": "RetailMission * mission()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "ScriptManager +0x3c (NULL before loadMissions)",
-   "owner_class": "ScriptManager",
-   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
-     "at": "world_host_script_flow.cpp:184",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::raceCreated@187",
-   "interface": "RetailScriptFlowOwners",
-   "method": "raceCreated",
-   "header": "world_host_script_flow.h:187",
-   "signature": "bool raceCreated()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "ScriptManager +0x44 != NULL (loadMissions)",
-   "owner_class": "ScriptManager",
-   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
-     "at": "world_host_script_flow.cpp:185",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::missionHost@188",
-   "interface": "RetailScriptFlowOwners",
-   "method": "missionHost",
-   "header": "world_host_script_flow.h:188",
-   "signature": "RetailMissionHost & missionHost()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "K30: Mission's callees",
-   "owner_class": "Mission",
-   "native_owner": "retail_mission_lifecycle.h RetailMission / RetailRevive / RetailReward",
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
-     "at": "world_host_script_flow.cpp:186",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::conditions@189",
-   "interface": "RetailScriptFlowOwners",
-   "method": "conditions",
-   "header": "world_host_script_flow.h:189",
-   "signature": "RetailMissionConditions & conditions()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "K30: the Mission +0xc4 condition objects",
-   "owner_class": "Mission",
-   "native_owner": "retail_mission_lifecycle.h RetailMission / RetailRevive / RetailReward",
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
-     "at": "world_host_script_flow.cpp:187",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::screenPressResult@190",
-   "interface": "RetailScriptFlowOwners",
-   "method": "screenPressResult",
-   "header": "world_host_script_flow.h:190",
-   "signature": "bool screenPressResult()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "ScriptManager +0x18",
-   "owner_class": "ScriptManager",
-   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
-     "at": "world_host_script_flow.cpp:188",
-     "cls": "RetailWorldSessionScriptFlowOwners",
-     "kind": "real"
-    }
-   ],
-   "test_implementations": {
-    "real": [
-     "tests/world_host_script_flow.cpp:FakeOwners"
-    ]
-   },
-   "cluster": "K37",
-   "cluster_rule": "doc comment",
-   "routed_to": [
-    "RetailWorldSessionScriptFlowOwners"
-   ],
-   "consolidation_target": null,
-   "session_reachable": true
-  },
-  {
-   "id": "RetailScriptFlowOwners::scriptManager@191",
-   "interface": "RetailScriptFlowOwners",
-   "method": "scriptManager",
-   "header": "world_host_script_flow.h:191",
-   "signature": "RetailScriptManagerHost & scriptManager()",
-   "role": "host",
-   "open": false,
-   "backing": "native",
-   "status": "routed",
-   "status_detail": null,
-   "phase": "frame",
-   "reached_by_retail_load_rig": [],
-   "load_evidence": null,
-   "original_callees": [],
-   "callee_comment": "K29: ScriptManager +0x10 / setState / +0x4e",
-   "owner_class": "ScriptManager",
-   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
-   "callee_native_status": "unknown",
-   "production_implementations": [
-    {
      "at": "world_host_script_flow.cpp:189",
      "cls": "RetailWorldSessionScriptFlowOwners",
      "kind": "real"
@@ -151461,11 +151188,11 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptFlowOwners::minimap@192",
+   "id": "RetailScriptFlowOwners::wantedState@190",
    "interface": "RetailScriptFlowOwners",
-   "method": "minimap",
-   "header": "world_host_script_flow.h:192",
-   "signature": "RetailMiniMap * minimap()",
+   "method": "wantedState",
+   "header": "world_host_script_flow.h:190",
+   "signature": "const RetailWantedState & wantedState()",
    "role": "host",
    "open": false,
    "backing": "native",
@@ -151475,9 +151202,9 @@
    "reached_by_retail_load_rig": [],
    "load_evidence": null,
    "original_callees": [],
-   "callee_comment": "Application +0x4c CHudManager +0x88, or NULL",
-   "owner_class": "Application",
-   "native_owner": "none (application statics)",
+   "callee_comment": "the same manager (MissionConditionDriveWell's reads)",
+   "owner_class": "?",
+   "native_owner": null,
    "callee_native_status": "unknown",
    "production_implementations": [
     {
@@ -151500,10 +151227,283 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptFlowOwners::spyGaugeHud@194",
+   "id": "RetailScriptFlowOwners::mission@191",
+   "interface": "RetailScriptFlowOwners",
+   "method": "mission",
+   "header": "world_host_script_flow.h:191",
+   "signature": "RetailMission * mission()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "ScriptManager +0x3c (NULL before loadMissions)",
+   "owner_class": "ScriptManager",
+   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:192",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::raceCreated@192",
+   "interface": "RetailScriptFlowOwners",
+   "method": "raceCreated",
+   "header": "world_host_script_flow.h:192",
+   "signature": "bool raceCreated()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "ScriptManager +0x44 != NULL (loadMissions)",
+   "owner_class": "ScriptManager",
+   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:193",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::missionHost@193",
+   "interface": "RetailScriptFlowOwners",
+   "method": "missionHost",
+   "header": "world_host_script_flow.h:193",
+   "signature": "RetailMissionHost & missionHost()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "K30: Mission's callees",
+   "owner_class": "Mission",
+   "native_owner": "retail_mission_lifecycle.h RetailMission / RetailRevive / RetailReward",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:194",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::conditions@194",
+   "interface": "RetailScriptFlowOwners",
+   "method": "conditions",
+   "header": "world_host_script_flow.h:194",
+   "signature": "RetailMissionConditions & conditions()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "K30: the Mission +0xc4 condition objects",
+   "owner_class": "Mission",
+   "native_owner": "retail_mission_lifecycle.h RetailMission / RetailRevive / RetailReward",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:195",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::screenPressResult@195",
+   "interface": "RetailScriptFlowOwners",
+   "method": "screenPressResult",
+   "header": "world_host_script_flow.h:195",
+   "signature": "bool screenPressResult()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "ScriptManager +0x18",
+   "owner_class": "ScriptManager",
+   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:196",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::scriptManager@196",
+   "interface": "RetailScriptFlowOwners",
+   "method": "scriptManager",
+   "header": "world_host_script_flow.h:196",
+   "signature": "RetailScriptManagerHost & scriptManager()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "K29: ScriptManager +0x10 / setState / +0x4e",
+   "owner_class": "ScriptManager",
+   "native_owner": "retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:197",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::minimap@197",
+   "interface": "RetailScriptFlowOwners",
+   "method": "minimap",
+   "header": "world_host_script_flow.h:197",
+   "signature": "RetailMiniMap * minimap()",
+   "role": "host",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [],
+   "callee_comment": "Application +0x4c CHudManager +0x88, or NULL",
+   "owner_class": "Application",
+   "native_owner": "none (application statics)",
+   "callee_native_status": "unknown",
+   "production_implementations": [
+    {
+     "at": "world_host_script_flow.cpp:198",
+     "cls": "RetailWorldSessionScriptFlowOwners",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "real": [
+     "tests/world_host_script_flow.cpp:FakeOwners"
+    ]
+   },
+   "cluster": "K37",
+   "cluster_rule": "doc comment",
+   "routed_to": [
+    "RetailWorldSessionScriptFlowOwners"
+   ],
+   "consolidation_target": null,
+   "session_reachable": true
+  },
+  {
+   "id": "RetailScriptFlowOwners::spyGaugeHud@199",
    "interface": "RetailScriptFlowOwners",
    "method": "spyGaugeHud",
-   "header": "world_host_script_flow.h:194",
+   "header": "world_host_script_flow.h:199",
    "signature": "RetailSpyGaugeHud & spyGaugeHud()",
    "role": "host",
    "open": false,
@@ -151554,7 +151554,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_script_flow.cpp:183",
+     "at": "world_host_script_flow.cpp:191",
      "cls": "RetailWorldSessionScriptFlowOwners",
      "kind": "real"
     }
@@ -155990,7 +155990,7 @@
       "world_host_controls.h:36 ?",
       "world_host_controls.h:128 RetailWorldControlsFootOwners::retailPhysicMaterialTypeDefaults",
       "world_host_rocket.h:28 ?",
-      "world_host_script_flow.h:316 retailWorldMenuRentVehicle"
+      "world_host_script_flow.h:321 retailWorldMenuRentVehicle"
      ]
     }
    ],
@@ -160879,18 +160879,18 @@
     "RetailScriptFlowWorld::playerTeleportTo@111",
     "RetailScriptFlowWorld::driveWellVehicle@113",
     "RetailScriptFlowWorld::vehicleExplode@115",
-    "RetailScriptFlowOwners::achievements@182",
-    "RetailScriptFlowOwners::events@183",
-    "RetailScriptFlowOwners::wantedManager@184",
-    "RetailScriptFlowOwners::wantedState@185",
-    "RetailScriptFlowOwners::mission@186",
-    "RetailScriptFlowOwners::raceCreated@187",
-    "RetailScriptFlowOwners::missionHost@188",
-    "RetailScriptFlowOwners::conditions@189",
-    "RetailScriptFlowOwners::screenPressResult@190",
-    "RetailScriptFlowOwners::scriptManager@191",
-    "RetailScriptFlowOwners::minimap@192",
-    "RetailScriptFlowOwners::spyGaugeHud@194"
+    "RetailScriptFlowOwners::achievements@187",
+    "RetailScriptFlowOwners::events@188",
+    "RetailScriptFlowOwners::wantedManager@189",
+    "RetailScriptFlowOwners::wantedState@190",
+    "RetailScriptFlowOwners::mission@191",
+    "RetailScriptFlowOwners::raceCreated@192",
+    "RetailScriptFlowOwners::missionHost@193",
+    "RetailScriptFlowOwners::conditions@194",
+    "RetailScriptFlowOwners::screenPressResult@195",
+    "RetailScriptFlowOwners::scriptManager@196",
+    "RetailScriptFlowOwners::minimap@197",
+    "RetailScriptFlowOwners::spyGaugeHud@199"
    ],
    "by_status": {
     "routed": 90,

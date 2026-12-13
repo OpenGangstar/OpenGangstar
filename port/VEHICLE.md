@@ -2253,3 +2253,92 @@ call sites; none is on GS3DStuff::update's own path.
 - `scripts/mutations.py` (`logs/mutations.txt`): 7 of 7 unit mutations caught (no EvNPC 0xd, EvNPC ignoring the
   controller, ignoring +428 3, outside a cinematic, NPC::_detect never cinematic, the attacker at 0, no throw without an
   Enable). The game-side mutations are the diagnostic toggles above (no early pass, no held pass): each moves the matrix.
+
+# OG-475: the DriveWell lifetime follow-ups and the character bodies
+
+## Original logic
+
+- A `MissionConditionDriveWell` holds a raw `Vehicle*` (ctor 0x337151, `str r1, [r0, #4]` at 0x337156). The original
+  deletes a Vehicle only in `GameObjectList::Clear` 0x314bb8 (vt+0x10), reached from `GameObjectManager::Clear`
+  0x314fa0 and `~GameObjectList`; `GameObjectManager::RemoveAndDestroy` 0x315f05 is never reached for a Vehicle (OG-472
+  review). `GS3DStuff::unload` runs `ScriptManager::unload` 0x2de94c (the Mission and its conditions deleted) before
+  Clear 0x2de958; `GS3DStuff::tearDown` clears at 0x2df432 with no update after. OG-475 review: the pooled spawn
+  Vehicles are also deleted by `SpawnPoint::ClearAllSpawnInstances` 0x307029 (vt+0x10 of each `s_spawnPool` slot,
+  0x30703c..0x307040), called at 0x2dea24 (unload) and 0x2df4d4 (tearDown), both after Clear; the port's
+  `clearAllSpawnInstances` runs `RetailGameObjectManager::destroy`, so the observer below hears those too. No condition
+  reads a deleted car. `Vehicle::~Vehicle` (D0 0x311251, D2 0x311499) calls no `Vehicle::repair` 0x30b9a5.
+- `GameObjectManager::despawn` 0x316579 keeps the object: a named car takes vt+0x78 `Vehicle::disable` 0x310fa9 (repair
+  0x311018, `LevelObject::disable` 0x316e80 to list 2), an unnamed category 3 / 5 object vt+0x1c `OnDespawn` 0x310e75
+  (repair 0x310ea4, `SpawnPoint::releaseSpawnObject` 0x306568, `GameObjectManager::Remove` 0x314f15).
+- The retail opcode-72 scripts (`retail_mission_production_assets` prints the object commands between each opcode-72
+  command and the script's next MissionClearConditions 68 / MissionOver 67):
+  - script 2 record 71 (after 70 `WaitStolen(aLimo_00)`, so the condition holds aLimo_00) until 212 MissionOver: only
+    206 `Release(aLimo_00)` (opcode 23 0x33b322: LevelObject +4 |= 0x400) touches the car. 0x400 is in
+    `GS3DStuff::checkForDespawn`'s mask (0x490, 0x2dd0ce), so the original may despawn the limo by distance while the
+    condition holds it: `Vehicle::disable` repairs it and the condition reads the repaired car. The player-car keep
+    (PlayerTest +312 / +316 / +368, 0x2dd29c..0x2dd2c2) holds while he drives it.
+  - script 45 records 101 and 174 (aLimo_00 again): only 103 / 176 `StopObject(Player)` before 104 / 177
+    MissionClearConditions.
+  - opcode 86 (0/113, 55/142) has no condition.
+- Character bodies (not ported, see below): `Character::initPhysic` 0x2f4465 creates the Character's body at its
+  position / 100 (`b2World::CreateBody` 0x2f4514): a 0.5 m circle (0x3f000000), density 1, friction 0.3, filter
+  category 2 for the player (0x2f45e6) and 4 otherwise (0x2f4572), mask 0xffff, group = the PhysicAttributes index + 1,
+  then `SetMassFromShapes` 0x2f45ac and its Box2DUserInfo. The `PlayerTest` ctor 0x303701 creates the player's at 0x303900
+  (stored at +0xb8), category 2 (0x303956), then `SetMassFromShapes` 0x303986 and `SetMass` 0x3039a0 with mass 0.01
+  (0x3c23d70a): a car pushes the player and the player cannot push a car. `Character::updatePosition` 0x2f42cd sets the
+  Character's position from its body after the step (body +4 / +8 × 100, 0x2f42f6..0x2f4320, then
+  `LevelObject::SetPosition`), and PlayerTest moves by body velocity (`move` 0x3026b9, `updateAnim` 0x303fe9's cliff
+  push, `Stop` 0x301a3d). So a Character's walk is the Box2D integration of its body.
+
+## Port
+
+- `RetailGameObjectManager::setDestroying` (retail_game_object_manager.h): the manager tells an observer about each object
+  right before it runs the object's D2, while the object is whole: `destroy()` (RemoveAndDestroy, and Clear through the
+  lists' lifetime) and the teardown of the objects in no list.
+- `RetailWorldSession::bindManagerOwners` binds it, after `GameObjectManager::Setup`, to
+  `RetailScriptFlowFacadeWorld::levelObjectDestroying`, which releases a Vehicle's DriveWell adapter
+  (`RetailWorldDriveWellVehicles::release(vehicle, false)`: Clear runs no `Vehicle::repair`). **Gap, still open: the
+  port has no `ScriptManager::unload` 0x33fcb0 step (world_session.cpp), so its Mission and conditions outlive the
+  Clear that the original runs only after deleting them.** A slot read after the Clear (none happens in production: the
+  teardown updates nothing after it) gets the car's last state instead of the OG-472 `logic_error`; the original has no
+  such read at all. The release also turns a port-only `RemoveAndDestroy` of a held Vehicle (the original never does
+  one) into a silent freeze instead of a throw; no production path does one. The manager goes with `worldLoader`,
+  before `scriptFlowWorld`.
+- No CityRender car-removal site corresponds to an original despawn under a DriveWell condition: the CityRender path
+  runs scripts 18..37 and 43 (retail_save.h), never 2 or 45, and every removal site there belongs to one of those
+  scripts (hummerRemovalReady and the SpawnPoint despawn already release with the repair). The one original case,
+  script 2's released limo, runs only on the session path, where `retailGameObjectDespawn` (world_host_npc.cpp) keeps
+  the RetailVehicle (`disable` for a named object, `Remove` for category 3 / 5): the adapter reads the live, repaired
+  car, as the original does. Nothing to change there.
+
+## Deviations and open items (OG-475)
+
+- **Open gap: persistent NPC and player bodies in CityVehicleWorld are not ported.** In the original a Character's
+  position is its body's after each step (`Character::updatePosition` 0x2f42cd) and the player's body has mass 0.01,
+  so the bodies cannot just follow the CityPlayback pose: the player and the fight NPCs would have to walk by body
+  velocity through the vehicle world's step (PlayerTest::move / NPC run, Character::updatePosition), cars would push
+  them, and every contact with a car would run `RetailContactListener::Add`'s `characterVehicle` (the host methods
+  `npc`, `character`, `front`, `right`, `speed`, `dying`, `health`, `setTarget`, `hitByCar`, `lockPlayerControls`,
+  `playerOnObjectKilled`, and `retargetNpc`'s `destination` / `setDestination` / `runToLocationBase`, all unreachable in
+  city_vehicle_physics.cpp) and `Vehicle::collision`'s lrand48 draws above 10 km/h (0x313544 / 0x313578). That replaces
+  CityRender's on-foot movement in every matrix case, and the draw order needs device evidence the repository does not
+  have. The pedestrians stay CityPedestrianWalk (no NPC objects, OG-345). Until then the +511 bit 2 path does not run in
+  the city (SIDE_MISSIONS.md).
+- The frozen-copy deviation of OG-472 (a re-`Enable` of the same level car) is unchanged.
+- OG-482's leftovers stay open (VEHICLE.md "Deviations and open items (OG-482)"). Checked for the released-car one: every
+  Vehicle record of the retail city parts carries LevelObject +4 0x244 (`build/reviews/OG-475/scripts/vehicle_records.py`:
+  aHummer_00, aVan_00, aViper_00, aCooper_00 and the other 17), so none is enabled at load. **The released car's
+  list-0 place is therefore its script Enable's (`LevelObject::enable` 0x316faa appends it), not its load place, and the
+  port's check before the list-0 NPCs and SpawnPoint objects is faithful only while every object ahead of it in list 0
+  was added after that Enable.** The port does not stamp a production car's Enable in the list-0 sequence yet.
+
+## Evidence (OG-475)
+
+- `retail_game_object_manager_test` (`destroyingObserver`, heap fixture): the observer runs once per object, on the
+  whole object (its derived type, a live shared owner), before the D2, for RemoveAndDestroy, the list Clear of the
+  teardown and an object in no list.
+- `retail_world_session_assets` (`retailLoadedTeardown`): a DriveWell adapter of a disabled level car (aAmbulance_01,
+  list 2) through `RetailScriptFlowFacadeWorld::driveWellVehicle`, then RemoveAndDestroy of the car: the adapter reads
+  the same health (500) and +511, with no throw.
+- `retail_mission_production_assets` prints the opcode-72 follow-up commands above.
+- Mutations (`build/reviews/OG-475/scripts/mutations.py`) and the unchanged matrix and smokes: OG-475 notes.

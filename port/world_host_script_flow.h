@@ -166,6 +166,11 @@ class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {
     void playerTeleportTo(RetailScriptObject target) override;
     RetailDriveWellVehicle &driveWellVehicle(RetailScriptObject vehicle) override;
     void vehicleExplode(RetailScriptObject vehicle) override; // the facade's (K34 RetailVehicle::explode)
+    // OG-475: the session's GameObjectManager is about to run `object`'s D2 (RetailGameObjectManager::setDestroying,
+    // bound by RetailWorldSession::bindManagerOwners). A Vehicle a DriveWell adapter reads is released first
+    // (RetailWorldDriveWellVehicles::release, not despawned: GameObjectManager::Clear 0x314fa0 deletes it with no
+    // Vehicle::repair), so the slots keep its last state instead of throwing at their next read.
+    void levelObjectDestroying(RetailLevelObject &object);
 
   private:
     RetailScriptHost &h;

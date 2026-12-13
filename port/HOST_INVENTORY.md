@@ -3278,18 +3278,18 @@ Files: `port/world_host_script_flow.cpp`. Depends on: K33, K29.
 | `RetailScriptFlowWorld::playerTeleportTo` (world_host_script_flow.h:111) | routed | frame | `PlayerTest::teleportTo` 0x304895 | RetailScriptFlowFacadeWorld | recorded 1 |  |
 | `RetailScriptFlowWorld::driveWellVehicle` (world_host_script_flow.h:113) | routed | frame | `MissionConditionDriveWell::MissionConditionDriveWell` 0x337151 | RetailScriptFlowFacadeWorld | recorded 1 |  |
 | `RetailScriptFlowWorld::vehicleExplode` (world_host_script_flow.h:115) | routed | frame | `Vehicle::explode` 0x3130a1; `MissionConditionSetUsUpTheBomb::MissionConditionSetUsUpTheBomb` 0x337bc9 | RetailScriptFlowFacadeWorld -> RetailScriptHost::vehicleExplode | recorded 1 |  |
-| `RetailScriptFlowOwners::achievements` (world_host_script_flow.h:182) | routed | frame | AchievementManager (K13) | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::events` (world_host_script_flow.h:183) | routed | frame | Application +0x38 EventManager | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::wantedManager` (world_host_script_flow.h:184) | routed | frame | `WantedLevelManager::getInstance` 0x2dba05 | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::wantedState` (world_host_script_flow.h:185) | routed | frame | the same manager (MissionConditionDriveWell's reads) | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::mission` (world_host_script_flow.h:186) | routed | frame | ScriptManager +0x3c (NULL before loadMissions) | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::raceCreated` (world_host_script_flow.h:187) | routed | frame | ScriptManager +0x44 != NULL (loadMissions) | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::missionHost` (world_host_script_flow.h:188) | routed | frame | K30: Mission's callees | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::conditions` (world_host_script_flow.h:189) | routed | frame | K30: the Mission +0xc4 condition objects | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::screenPressResult` (world_host_script_flow.h:190) | routed | frame | ScriptManager +0x18 | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::scriptManager` (world_host_script_flow.h:191) | routed | frame | K29: ScriptManager +0x10 / setState / +0x4e | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::minimap` (world_host_script_flow.h:192) | routed | frame | Application +0x4c CHudManager +0x88, or NULL | RetailWorldSessionScriptFlowOwners | real 1 |  |
-| `RetailScriptFlowOwners::spyGaugeHud` (world_host_script_flow.h:194) | routed | frame | `MissionConditionDriveWell::MissionConditionDriveWell` 0x337151; `Application::GetHudManager` | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::achievements` (world_host_script_flow.h:187) | routed | frame | AchievementManager (K13) | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::events` (world_host_script_flow.h:188) | routed | frame | Application +0x38 EventManager | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::wantedManager` (world_host_script_flow.h:189) | routed | frame | `WantedLevelManager::getInstance` 0x2dba05 | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::wantedState` (world_host_script_flow.h:190) | routed | frame | the same manager (MissionConditionDriveWell's reads) | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::mission` (world_host_script_flow.h:191) | routed | frame | ScriptManager +0x3c (NULL before loadMissions) | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::raceCreated` (world_host_script_flow.h:192) | routed | frame | ScriptManager +0x44 != NULL (loadMissions) | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::missionHost` (world_host_script_flow.h:193) | routed | frame | K30: Mission's callees | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::conditions` (world_host_script_flow.h:194) | routed | frame | K30: the Mission +0xc4 condition objects | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::screenPressResult` (world_host_script_flow.h:195) | routed | frame | ScriptManager +0x18 | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::scriptManager` (world_host_script_flow.h:196) | routed | frame | K29: ScriptManager +0x10 / setState / +0x4e | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::minimap` (world_host_script_flow.h:197) | routed | frame | Application +0x4c CHudManager +0x88, or NULL | RetailWorldSessionScriptFlowOwners | real 1 |  |
+| `RetailScriptFlowOwners::spyGaugeHud` (world_host_script_flow.h:199) | routed | frame | `MissionConditionDriveWell::MissionConditionDriveWell` 0x337151; `Application::GetHudManager` | RetailWorldSessionScriptFlowOwners | real 1 |  |
 <!-- END GENERATED: table K37 -->
 
 ### K38 Script VM host S6: menus, HUD, sound, tutorials (45 host methods: routed 43, partial 2; open load 0, teardown 0)

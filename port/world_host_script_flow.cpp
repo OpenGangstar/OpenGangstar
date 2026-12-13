@@ -173,6 +173,14 @@ RetailDriveWellVehicle &RetailScriptFlowFacadeWorld::driveWellVehicle(RetailScri
     return driveWell.of(nativeVehicle(vehicle, "MissionConditionDriveWell(Vehicle*) 0x337151"));
 }
 void RetailScriptFlowFacadeWorld::vehicleExplode(RetailScriptObject vehicle) { h.vehicleExplode(vehicle); }
+void RetailScriptFlowFacadeWorld::levelObjectDestroying(RetailLevelObject &object) {
+    // GameObjectList::Clear 0x314bb8 / ~GameObjectManager (and SpawnPoint::ClearAllSpawnInstances 0x307029 for a
+    // pooled one, after Clear): the only places the original deletes a Vehicle (OG-472 review). Clear runs after ScriptManager::unload deleted the Mission (GS3DStuff::unload 0x2de94c) or with no
+    // update after it (GS3DStuff::tearDown 0x2df432), so no condition reads the car again in the original; the port's
+    // Mission outlives the Clear (world_session.cpp, the documented ScriptManager::unload gap), hence the release.
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
+        driveWell.release(*vehicle, false);
+}
 
 // ================================================================ RetailWorldSessionScriptFlowOwners
 

@@ -10553,9 +10553,9 @@
     },
     {
       "id": "OG-475",
-      "status": "TODO",
+      "status": "DONE",
       "description": "DriveWell lifetime follow-ups: bind a release in the world session's Vehicle destruction (RetailScriptFlowFacadeWorld); check whether port car-removal sites other than hummerRemovalReady correspond to an original despawn while a condition holds the car (scripts 2/45) and apply the repair there; persistent NPC and player bodies in CityVehicleWorld (Character::initPhysic 0x2f4465, PlayerTest ctor 0x303701) with the contact hosts, re-pinning lrand48 with draw-order evidence.",
-      "notes": "From the OG-472 review."
+      "notes": "From the OG-472 review. Done (partial, rest split): RetailGameObjectManager::setDestroying tells the script flow facade before any object is destroyed (RemoveAndDestroy, Clear, objects in no list, the spawn pool), and a held DriveWell car is released without repair, as GameObjectManager::Clear 0x314fa0 and SpawnPoint::ClearAllSpawnInstances 0x307029 delete Vehicles whose destructors run no repair. Damaged-car test kills release(true). Census: only script 2 limo and script 45 hold a DriveWell car; the original can despawn the held limo (opcode 23 +4 |= 0x400, mask 0x490), which the port mirrors by disabling and repairing. BATCH150, no pin moved. Split: character bodies to OG-485, ScriptManager::unload to OG-486."
     },
     {
       "id": "OG-476",
@@ -10604,6 +10604,18 @@
       "status": "DONE",
       "description": "Shop menus: ServiceWeaponShop and ServiceCarRental (GotFocus, LostFocus, Update, Notify, Refresh), InGameWeaponShop and InGameCarRental, Widgets::Shop (OnEvent 0x2ed17d, UpdateLocalization 0x2ed6bd), with faithful WeaponManager and CarRental shop owners in the retail world session; Widgets::Achievement::UpdateLocalization and DemoBuy.",
       "notes": "From the OG-481 review. Done: ServiceWeaponShop (Refresh 0x2e7ac5 flags 4/6/7, Update 0x2eb45d: armor 200 / max health / unlockWeapon 0x331665 + switchWeapon, subCash, sound 0x8f), ServiceCarRental (Update 0x2eb12d: rent, sound 0x93, popTo Map), InGameWeaponShop / InGameCarRental (0.75 prices, Hide then popState), Widgets::Shop, IGMenu and Achievement::UpdateLocalization are ported; CarRentals.gmap is read as MenuManager::setup does. retailWorldMenuRentVehicle places the car on the nearest free parked-car SpawnPoint over the octree root list (no free point throws nullDereference) and calls Vehicle::rent(true) 0x308129; the rented car is kept as the last-used vehicle. CityRender shares the s_WeaponShopData table (retail_weapon_shop.h). DemoBuy (GSUpsell) is unreachable and stays unported. BATCH149, no pin moved. Open: the Menus::Achievement state; a smoke tapping the HUD enter-shop button inside a shop radius."
+    },
+    {
+      "id": "OG-485",
+      "status": "TODO",
+      "description": "Persistent character bodies: Character::initPhysic 0x2f4465 (circle 0.5, density 1, category 2 player / 4 others, SetMassFromShapes), PlayerTest ctor 0x303701 (SetMass 0.01), Character::updatePosition 0x2f42cd (position from the body after each step). Replace CityRender's on-foot movement for the player and the fight NPCs with the Box2D integration, wire the characterVehicle / retargetNpc hosts, and accept the Vehicle::collision lrand48 draws (0x313544 / 0x313578) when cars meet characters. Needs pin-move evidence.",
+      "notes": "From the OG-475 review."
+    },
+    {
+      "id": "OG-486",
+      "status": "TODO",
+      "description": "Port ScriptManager::unload (GS3DStuff::unload 0x2de94c, before GameObjectManager::Clear 0x2de958) so the Mission and its conditions are deleted before the objects, restoring OG-472's throw on any read of a destroyed car; make the destroying observer path-aware so a mid-session RemoveAndDestroy of a held car throws.",
+      "notes": "From the OG-475 review."
     }
   ],
   "orchestrator_resources": [

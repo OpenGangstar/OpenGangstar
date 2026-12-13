@@ -1924,6 +1924,12 @@ void RetailWorldSession::bindManagerOwners() {
     weaponGameObjects = std::make_unique<RetailWeaponGameObjects>(manager);
     canonicalCreators->bindSpawnPoints(*spawnSystem);
     canonicalCreators->bindWeaponObjects(*weaponGameObjects);
+    // OG-475: the K37 facade's DriveWell adapters hear of every object D2 the manager runs (Clear in the teardown,
+    // then the objects in no list). The manager goes with worldLoader, before scriptFlowWorld (declared earlier).
+    manager.setDestroying([this](RetailLevelObject &object) {
+        if (scriptFlowWorld)
+            scriptFlowWorld->levelObjectDestroying(object);
+    });
 }
 
 void RetailWorldSession::enterLoading() {

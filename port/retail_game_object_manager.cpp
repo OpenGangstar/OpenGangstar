@@ -202,6 +202,8 @@ RetailGameObjectManager::~RetailGameObjectManager() {
             retailTeardownAbort("GameObjectManager teardown",
                                 "an object in no list still holds a pooled scene after SceneNodeManager::tearDown "
                                 "0x3221ad freed it (GameObjectManager::Clear 0x314fa0 deletes every holder)");
+        if (destroying)
+            destroying(*last); // OG-475: before the D2 (a lease-kept object is told too; nothing updates it after this)
         last.reset(); // Genuine D2 when solely owned; a target lease keeps it alive, as before.
     }
 }
@@ -328,5 +330,7 @@ void RetailGameObjectManager::destroy(RetailGameObjectListEntity &entity) noexce
         std::terminate();
     auto last = std::move(found->second);
     owned.erase(found);
+    if (destroying)
+        destroying(*last); // OG-475: setDestroying, while the object is whole
     last.reset(); // Genuine D2 (derived first) runs here, synchronously.
 }

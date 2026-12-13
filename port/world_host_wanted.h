@@ -147,9 +147,9 @@ template <class Vehicle> class RetailWorldDriveWellVehicles {
         return &of(*vehicle);
     }
     // The adapter of `vehicle` (created at the first call, then the same object).
-    // OG-472 review: an adapter whose tracked Vehicle was destroyed without release() (the session path) is
-    // retired here (its slots still throw at their next read), so a new Vehicle at the same address gets a
-    // fresh adapter instead of the dead one's throw.
+    // OG-472 review: an adapter whose tracked Vehicle was destroyed without release() (OG-475: no production owner
+    // destroys one so; the session's GameObjectManager releases too) is retired here (its slots still throw at their
+    // next read), so a new Vehicle at the same address gets a fresh adapter instead of the dead one's throw.
     RetailDriveWellVehicle &of(Vehicle &vehicle)
     {
         auto &adapter = adapters[&vehicle];

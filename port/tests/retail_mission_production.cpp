@@ -858,6 +858,29 @@ void testDriveWellAssets(const std::string& path)
             if (command.opcode == 86) badly += " " + std::to_string(s) + "/" + std::to_string(command.sourceIndex);
     std::cout << "retail_mission_production: retail opcode-86 commands (script/record)" << (badly.empty() ? " none" : badly)
               << "\n";
+    // OG-475: what each opcode-72 script does to a car while its condition can hold the player's: the object commands
+    // that disable, release, destroy or stop an object (Disable 22 0x33b250, Release 23 0x33b322, DestroyCar 106
+    // 0x339f54, StopObject 99 0x33a280; Enable 21 0x33b490 for the re-Enable deviation) from the opcode-72 command to
+    // the script's next MissionClearConditions (68 0x33a864), MissionOver (67) or end. OG-475 review: the one command
+    // on the held car is script 2's 206 Release(aLimo_00) (+4 |= 0x400, in checkForDespawn's 0x490 mask), so the
+    // original may despawn (Vehicle::disable, repair) the limo the condition holds; script 45 has none (VEHICLE.md
+    // "OG-475").
+    for (size_t s = 0; s < scripts.size(); ++s)
+        for (size_t i = 0; i < scripts[s].size(); ++i) {
+            if (scripts[s][i].opcode != 72) continue;
+            std::string seen;
+            size_t j = i + 1;
+            for (; j < scripts[s].size(); ++j) {
+                const auto& c = scripts[s][j];
+                if (c.opcode == 68 || c.opcode == 67) break;
+                if (c.opcode == 21 || c.opcode == 22 || c.opcode == 23 || c.opcode == 99 || c.opcode == 106)
+                    seen += " " + std::to_string(c.sourceIndex) + ":" + std::to_string(c.opcode) + "(" + c.text(1) + ")";
+            }
+            const std::string end = j < scripts[s].size()
+                ? std::to_string(scripts[s][j].sourceIndex) + ":" + std::to_string(scripts[s][j].opcode) : "end";
+            std::cout << "retail_mission_production: OG-475 script " << s << " opcode 72 at " << scripts[s][i].sourceIndex
+                      << " until " << end << ":" << (seen.empty() ? " no object command" : seen) << "\n";
+        }
 }
 
 // With the retail assets: every Missions.gmap intro animation runs through RetailMissionIntro over

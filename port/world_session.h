@@ -771,6 +771,7 @@ class RetailWorldSession {
     RetailWorldScriptNpcs &scriptNpcs() { return *scriptNpcsPart; }             // K35
     RetailWorldScriptPlayer &scriptPlayer() { return *scriptPlayerPart; }       // K36
     RetailWorldScriptFlow &scriptFlow() { return *scriptFlowPart; }             // K37
+    RetailScriptFlowFacadeWorld &scriptFlowFacade() { return *scriptFlowWorld; } // K37's world (OG-475: DriveWell)
     RetailWorldScriptUi &scriptUi() { return *scriptUiPart; }                   // K38
 
     // ---- OG-266: GSFailure / GSBustedMenu (OG-256) on the application StateMachine

@@ -18,6 +18,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -551,6 +552,39 @@ CityMetatypeCatalog syntheticCatalogue() {
     return c;
 }
 
+// OG-475: RetailGameObjectManager::setDestroying hears of every object right before its D2, while it is whole (its
+// derived type intact, still owned by a shared_ptr), on each path: RemoveAndDestroy (destroy()), the teardown's list
+// Clear and the objects in no list. The world is on the heap.
+void destroyingObserver(const CityMetatypeCatalog &catalogue) {
+    struct Heard {
+        std::string kind;
+        std::weak_ptr<RetailLevelObject> object;
+        bool whole = false;
+    };
+    auto heard = std::make_shared<std::vector<Heard>>();
+    auto world = std::make_unique<World>(catalogue);
+    world->manager.setDestroying([heard](RetailLevelObject &object) {
+        auto *captured = dynamic_cast<CapturedObject *>(&object);
+        auto weak = object.weak_from_this();
+        heard->push_back({captured ? captured->kind : std::string("?"), weak, captured && !weak.expired()});
+    });
+    auto *destroyed = world->manager.createFromMetatype(1);
+    world->manager.lists().add(*destroyed, 0);
+    world->manager.lists().removeAndDestroy(destroyed);
+    require(heard->size() == 1 && heard->front().kind == "NPC" && heard->front().whole &&
+                heard->front().object.expired(),
+            "RemoveAndDestroy: the observer ran once, on the whole object, before its D2");
+    auto *linked = world->manager.createFromMetatype(1);
+    world->manager.lists().add(*linked, 0);
+    world->manager.createFromMetatype(1); // in no list
+    world.reset();
+    require(heard->size() == 3, "teardown: the observer heard the linked and the unlinked object");
+    for (const auto &entry : *heard)
+        require(entry.kind == "NPC" && entry.whole && entry.object.expired(),
+                "teardown: each object was whole when heard and gone afterwards");
+    std::cout << "GameObjectManager::setDestroying hears every D2 (RemoveAndDestroy, Clear, unlinked)\n";
+}
+
 void synthetic() {
     const auto catalogue = syntheticCatalogue();
     {
@@ -625,6 +659,7 @@ void synthetic() {
         bad.i(1).i(8).basic(14, "path", 0, 0).i(-1);
         require(rejected([&] { World(catalogue).manager.load("bad.gmap", bad.out); }), "Negative value count");
     }
+    destroyingObserver(catalogue);
     std::cout << "Synthetic GameObjectManager loading checks passed\n";
 }
 } // namespace

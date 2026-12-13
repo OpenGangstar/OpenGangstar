@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -187,11 +188,21 @@ class RetailGameObjectManager final : public RetailGameObjectLifetime {
     std::size_t ownedCount() const { return owned.size(); }
     bool owns(const RetailLevelObject &object) const { return owned.count(&object) != 0; }
 
+    // OG-475: told about each object right before this manager runs its D2 (destroy(), and the teardown of the lists
+    // and of the objects in no list), while the object is still whole. The original frees a Vehicle only there
+    // (GameObjectList::Clear 0x314bb8 of GameObjectManager::Clear 0x314fa0, and a pooled one in
+    // SpawnPoint::ClearAllSpawnInstances 0x307029, which reaches destroy(); RemoveAndDestroy 0x315f05 is never
+    // reached for a Vehicle, OG-472 review), so a port owner holding a raw reference (a DriveWell adapter) can keep
+    // the object's last state instead of a dangling pointer. It must not throw. Empty: nobody is told.
+    using Destroying = std::function<void(RetailLevelObject &)>;
+    void setDestroying(Destroying value) { destroying = std::move(value); }
+
   private:
     RetailLevelObject &adopt(std::shared_ptr<RetailLevelObject>);
     void frames(CityDataStream &, bool spawnPoints);
 
     RetailGameObjectManagerOwners owners;
+    Destroying destroying; // OG-475: setDestroying (declared before the lists, so it outlives their teardown)
     // Declared first so it outlives every object (their D2 uses it); it binds
     // the not-yet-constructed `gom` member by reference only.
     RetailLevelObjectWorld levelWorld;

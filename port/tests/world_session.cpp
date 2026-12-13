@@ -45,6 +45,7 @@
 #include "world_host_save.h"
 #include "retail_text.h"
 #include "world_host_wanted.h"
+#include "world_host_script_flow.h"
 #include "world_session_strict_hosts.h"
 #include "session_test_support.h"
 
@@ -2158,6 +2159,39 @@ void retailLoadedTeardown(const std::filesystem::path &directory) {
             "OG-372: the second application loaded its world (GS3DStuff live, GameObjectManager objects, the "
             "FollowCamera's attributes bound)");
     require(skinDrawn && skinValid, "OG-402: the loaded-teardown session's post-switch drawAll renders the pthug skin");
+    // OG-475: the session's DriveWell adapters hear of a Vehicle D2 (RetailGameObjectManager::setDestroying, bound in
+    // bindManagerOwners): a slot's adapter over a level car the manager destroys keeps the car's last state (not
+    // despawned: no Vehicle::repair) instead of throwing at its next read. A disabled level car (list 2) stands in.
+    {
+        RetailVehicle *car = nullptr;
+        for (auto *e = manager->lists().first(2); e && !car; e = e->next())
+            car = dynamic_cast<RetailVehicle *>(e);
+        require(car != nullptr, "OG-475: the loaded session has a disabled level Vehicle in list 2");
+        const auto name = std::string(car->name());
+        auto &adapter = session->scriptFlowFacade().driveWellVehicle(RetailWorldScriptGame::handle(car));
+        // OG-475 review: a damaged car (Vehicle::applyDamage 0x30a2e1; its +4 0x244 has bit 2), so a release with
+        // Vehicle::repair (release(vehicle, true): health = maxHealth) would read differently from Clear's.
+        car->applyDamage(100);
+        const auto health = adapter.health();
+        require(health == car->tuning().maxHealth - 100,
+                "OG-475 review: " + name + " took the damage before its destruction");
+        const auto flags = adapter.flags511();
+        manager->lists().removeAndDestroy(car);
+        std::string read;
+        std::int32_t frozenHealth = -1;
+        std::uint8_t frozenFlags = 0xff;
+        try {
+            frozenHealth = adapter.health();
+            frozenFlags = adapter.flags511();
+        } catch (const std::exception &e) {
+            read = e.what();
+        }
+        require(read.empty() && frozenHealth == health && frozenFlags == flags,
+                "OG-475: the DriveWell adapter of " + name + " keeps its last state after the manager destroyed it" +
+                    (read.empty() ? std::string() : ": " + read));
+        std::cout << "OG-475: the session's DriveWell adapter of " << name << " kept health " << frozenHealth
+                  << " after GameObjectManager destroyed the Vehicle\n";
+    }
     // OG-397 review: mesh draw records borrow the session's nodes, so untaken ones leave with it (the application
     // driver outlives the session). The loop took its draws, so one untaken record stands in.
     app->driver.meshDraws.emplace_back();

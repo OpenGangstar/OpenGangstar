@@ -447,8 +447,15 @@ behaviour without the dangling reference:
 - hummerRemovalReady (`checkForDespawn`'s despawn) releases the car with `despawned` before the reset.
 - A RetailVehicle owned by a `std::shared_ptr` (RetailLevelObject's `enable_shared_from_this`) is
   tracked: a read after it was destroyed without `release` throws `logic_error` (no silent read of freed
-  memory). This also covers the session path, whose LevelObject RetailVehicles are not released yet.
-  There, `of()` retires such a dead adapter, so a new Vehicle at the same address gets a fresh one.
+  memory). `of()` retires such a dead adapter, so a new Vehicle at the same address gets a fresh one.
+- OG-475: the session path releases too. `RetailGameObjectManager::setDestroying` tells
+  `RetailScriptFlowFacadeWorld::levelObjectDestroying` (bound in `RetailWorldSession::bindManagerOwners`) about every
+  object D2 the manager runs (GameObjectList::Clear 0x314bb8 of the teardown, and RemoveAndDestroy), and a Vehicle's
+  adapter is released (not despawned: Clear repairs nothing). A session despawn keeps the RetailVehicle
+  (`retailGameObjectDespawn`: `disable` or `Remove`), so its adapter reads the live, repaired car.
+- OG-475: no CityRender removal site corresponds to an original despawn under a condition: the retail opcode-72
+  scripts are 2 and 45, which CityRender never runs. The only original despawn of a held car is script 2's released
+  limo (206 `Release(aLimo_00)` before 212 MissionOver; VEHICLE.md "OG-475"), on the session path.
 
 Deviation: the frozen copy does not follow a later re-`Enable` of the same level car. The port builds a
 new RetailVehicle for it (a new adapter); the original would reuse the disabled object, so a condition
@@ -474,7 +481,8 @@ under a live slot; `verifyUnreleasedDriveWellVehicle` checks the throw).
 - OG-175: in the CityRender path nothing sets +511 bit 2 yet. `Vehicle::collision` sets it only for a
   contact with a type-5 (NPC) or type-8 (player) body, and the CityVehicleWorld holds no character
   bodies (VEHICLE.md). The pedestrian penalty is reachable once pedestrians are bodies of that world.
-  OG-472 records what those bodies need (VEHICLE.md, "OG-472: character bodies").
+  OG-472 records what those bodies need (VEHICLE.md, "OG-472: character bodies"); OG-475 adds why they cannot
+  follow the CityPlayback pose (Character::updatePosition 0x2f42cd, the player's mass 0.01; VEHICLE.md "OG-475").
 - The spy gauge is per slot: a slot presents only its own gauge. In the original, one CHudManager
   gauge is shared, so a DriveWell destructor would also hide a StayBetween gauge. The oracle
   cases have one condition kind only.
