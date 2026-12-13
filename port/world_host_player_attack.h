@@ -157,6 +157,12 @@ bool retailPlayerAttack(RetailPlayerAttackContext, bool first);
 // Character::goToIdle 0x2f1cfd (0x305b60) and Character::punch 0x2f710d is called (0x305b0c; PlayerTest has no punch
 // override: the call is a direct bl).
 bool retailPlayerAttackMelee(RetailPlayerAttackContext, RetailWeaponState &weapon, bool first);
+// PlayerTest::resumeAttacking 0x3015b9 (OG-461: shared by RetailWorldControlsFoot and the CityPlayback player):
+// PlayerTest +0x148 = 1 (0x3015c0), then +0xf0 (Character +236 movementFlags) &= 0xfffffdff (0x3015c8).
+inline void retailPlayerResumeAttacking(std::int32_t &resumeAttack, std::uint32_t &movementFlags) {
+    resumeAttack = 1;
+    movementFlags &= 0xfffffdffu;
+}
 // Vehicle::shoot 0x310909 on `vehicle` (its driver +0x2b8 is the world's vehicleDriver row).
 void retailVehicleShoot(RetailCharacterCombatHost &, RetailPlayerAttackWorld &, RetailCombatObject vehicle);
 

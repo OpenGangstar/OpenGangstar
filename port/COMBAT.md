@@ -810,12 +810,66 @@ matched sources (COnFootControlHandler.cpp, CControlManager.cpp, Character.cpp, 
 * **The player's category 8** is one fact (`meleeCategory`) for the player's own Character, another Character's view
   of it and Character::punched's victim test.
 
+Deviations and open items: see OG-461 below (all four OG-457 items are closed there).
+
+## The CControlManager lock word and the stick (OG-461)
+
+Checked in the ARM build (`llvm-objdump --mcpu=arm1136jf-s`, listings in port/build/reviews/OG-461/logs):
+
+* **The lock word.** CControlManager::lock 0x32d1bd runs the active handler's releaseKeyboardKeys and stores +0x14 = 1;
+  unlock 0x32d445 sets COnFootControlHandler unknown12 when the on-foot handler is the active one (`[r0] == [r0 + 4]`)
+  and stores +0x14 = 0. `CityPlayback::controlLockWord` is the word (controlLock / controlUnlock); `controlsLocked()`
+  is the word or the car door action, which stays a state (its end, PlayerTest::updateCarInteraction 0x304288 /
+  finishedStopDriving 0x301e9a, calls controlUnlock from the attack button's update). Every unlock clears the whole
+  word: the player's 164 end (0x2f555a, `MeleeNpc::controlUnlock`), the door's end, the script locks' ends and
+  GSFailure::dtor 0x2e1fc2 (PlayerTest::Respawn 0x304b96) at the retry. releaseKeyboardKeys has no CityPlayback
+  counterpart: the movement is read from Win32TouchInput each frame and the lock drops it.
+* **The 13 lock callers** (every `bl 0x32d1bc`; logs/lock_callers.txt, logs/unlock_callers.txt):
+
+  | Caller | Site | On the default Play path |
+  | --- | --- | --- |
+  | GS3DStuff::unload | 0x2de92a | the level unload; GS3DStuff::load unlocks (0x2e04a6): a new CityPlayback starts unlocked |
+  | Character::openVehicleDoor | 0x2f508c, 0x2f50be | the car door action (state, as OG-457) |
+  | PlayerTest::updateCarInteraction | 0x3041a2 | the car door action |
+  | PlayerTest::stopDriving | 0x3047c6 | the car door action (the exit) |
+  | ContactListener::Add | 0x320c64 | a car hitting the player (characterVehicle, `&actor == playerOwner`): unreachable, the player has no Box2D body in CityRender's world (city_vehicle_physics' ContactListener host refuses `hitByCar` / `lockPlayerControls`, OG-464's file) |
+  | CControlManager::exitSniping | 0x32d470 | only with the sniper handler active (weapon 8 / 9): the city player has Fists only; exitSniping unlocks itself (0x32d4a4) |
+  | COnFootControlHandler::onEvent | 0x32eeca | the attack press with weapon 8 / 9 (enterSniping): Fists only, unreachable |
+  | Script::executeCommand FadeOut 42 | 0x33ae90 (each step), 0x33c9ac (start) | ported: `cityScriptFadeRunning` |
+  | Script::executeCommand FadeIn 41 | 0x33aeea (each step), 0x33c9f2 (start) | ported: `cityScriptFadeRunning` |
+  | ScriptManager::setState | 0x33f288 (a cinematic starts) | ported: `cityInCinematic` |
+
+  The fades unlock at their end unless a cinematic runs (0x33c936 -> 0x33cb54, 0x33c95a -> 0x33cb9c); setState
+  unlocks when the cinematic ends (0x33f42a). `CityPlayback::syncScriptControlLock` runs once per frame from the frame
+  loop before the frame's input (onEvent runs from the event pump, before the states update). The script fades are
+  the ones CityRender draws (payphoneRevealMs, script19FightFadeMs, nextMissionFadeMs, and returnToLcFadeMs /
+  hummerArrivalFadeMs before their Wait). Script::executeCommand's other unlocks (0x33c00c after ActorGetIn's
+  initDriving(false), 0x33c02c) and Character::exitVehicle's (0x2f615c, a driver NPC) have no CityPlayback caller; the
+  scenes they run in end in setState's unlock.
+* **The lock button** is dropped under the lock (onEvent): the Loco fights' and the payphone's.
+* **The walk is the stick.** `playerStickAccepted()`: unknown12 (`attackControl.stickEnabled`) and no lock, and
+  PlayerTest::move's own return over 86 / 164. It replaces the `playerPunching` stand-in: unknown12 is clear from an
+  attack press (0x32e7cc) until CControlManager::update sees no punch clip and no buffered press (0x32d856).
+* **The stick events** (`cityStickEvents`): a held movement is EvStickMove, its return to none EvStickReleased; none
+  in a cinematic (onEvent returns), seated or under a blocking tutorial. EvStickReleased with unknown12 set and no
+  lock is handleStickReleased(false) 0x32e5ed: PlayerTest::stopMoving, then with PlayerTest +0x164 combatMode
+  PlayerTest::resumeAttacking 0x3015b9 (+0x148 = 1, +0xf0 &= 0xfffffdff: `retailPlayerResumeAttacking`, shared with
+  RetailWorldControlsFoot), unknown13 = 0. The press's handleStickReleased(true) runs it too. No function of the
+  library reads +0x148 (only the ctor 0x30375c and resumeAttacking store it).
+* **The attack button with no payphone attacker** reaches handleAttackPressed: PlayerTest::attack's acquireTarget
+  walks the fight Characters (none outside the fights: no lock) and Character::punch swings, draws lrand48 and plays
+  its sound at nothing (0x2f71b4). Before ActorAttack, the lock WaitForLock waits on names no Character: none.
+* **CControlManager::update runs while the player is on foot and alive.** On foot is the original's: update returns
+  unless the on-foot handler is active (after its sniper part). PlayerTest::Update calls it whatever the health
+  (0x304fc2), but on this path the dead player has no Character::die state (its 86 ends at -1, which the 5000 ms
+  exit's goFromCombatToIdle would turn into the idle 165): the death in a fight fails the mission in the same frame
+  (s_failure 5, GSFailure on top: no PlayerTest::Update), so only the death frame and a death outside the fight
+  scripts differ. Kept, as before.
+
 Deviations and open items:
-* The press and release are routed only where the playback runs the attack button (the fights, the payphone fight);
-  with no payphone attacker the stick move and the update (the combat exit) still run, and the attack button does
-  nothing (the original would swing).
-* The script fades and the hit-by-car lock are not CityPlayback states; `controlsLocked()` is the car door action
-  only. CControlManager::update runs only while the player is on foot and alive (the original's runs while dead too).
-* The walk is still blocked while a punch clip runs (`playerPunching`), the port's stand-in for unknown12 on movement.
-* PlayerTest::resumeAttacking (handleStickReleased with combatMode) is not modelled: its +attackState is read by no
-  ported path.
+* The car door lock is a state, not a word: an unlock during the door action (unreachable: the 164 end, a fade end)
+  does not end it.
+* PlayerTest::move keeps the player running when the stick's events stop under a lock (its last direction until
+  stopMoving); the port's walk stops with them.
+* The order of one frame's input and the locks is approximated: the script locks are synced before the input, the
+  door's end and the 164 end at the attack button's update.

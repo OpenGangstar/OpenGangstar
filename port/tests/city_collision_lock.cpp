@@ -770,7 +770,7 @@ void verifyPlayerCombatInput()
         f.fighter.attackControl.buffered = f.fighter.attackControl.autoPressed = true;
         f.fighter.vehicle->doorAction.reset();
         f.frame(false, false, false);
-        require(f.fighter.attackControl.stickEnabled && !f.fighter.attackControl.locked,
+        require(f.fighter.attackControl.stickEnabled && !f.fighter.controlsLocked(),
                 "The lock's end did not set unknown12 (CControlManager::unlock).");
         f.release();
         require(f.fighter.attackControl.releaseMs.has_value(), "A release after the lock did not stamp unknown28[2].");
@@ -979,6 +979,230 @@ void verifyPlayerCombatInput()
     std::cout << "The player's attack button and clock: the stick move closes the window, a CControlManager lock drops "
                  "the button, the 5000 ms combat exit (89 -> 96 -> idle), the payphone's buffered acquire, the reaction "
                  "clip ends, the drawn clip, the tap's combat idle and the player's category 8.\n";
+}
+
+// OG-461: the CControlManager lock word (+0x14: CControlManager::lock 0x32d1bd / unlock 0x32d445) and its callers on
+// the default Play path, the stick (unknown12 gates the walk; EvStickReleased runs handleStickReleased 0x32e5ed and
+// PlayerTest::resumeAttacking 0x3015b9 in combat), the lock button under a lock and the attack button with no payphone
+// attacker. Fixtures on the heap; the Loco cases in their own lambda frame.
+void verifyPlayerControlLocks()
+{
+    // The lock word drops the stick, the press and the release; unlock clears it and sets unknown12 on foot.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        f.advance(620);
+        f.release();
+        const auto stamp = f.fighter.attackControl.releaseMs;
+        f.fighter.controlLock();
+        require(f.fighter.controlLockWord && f.fighter.controlsLocked(), "CControlManager::lock did not set +0x14.");
+        f.stick();
+        f.press();
+        f.release();
+        require(stamp && f.fighter.attackControl.releaseMs == stamp && drawsTo(f.random.state()) == 1 &&
+                    f.clip() == 89,
+                "The stick, press or release reached a handler under the lock word.");
+        require(!f.fighter.playerStickAccepted(), "The walk took the stick under the lock word.");
+        f.fighter.attackControl.stickEnabled = false;
+        f.fighter.controlUnlock();
+        require(!f.fighter.controlLockWord && !f.fighter.controlsLocked() && f.fighter.attackControl.stickEnabled,
+                "CControlManager::unlock did not clear +0x14 or set unknown12.");
+        require(f.fighter.playerStickAccepted(), "The walk refused the stick after the unlock.");
+        // Seated (the driving handler active), unlock leaves unknown12 alone (0x32d44c: [r0] != [r0 + 4]).
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.vehicle->occupied = true;
+        f.fighter.attackControl.stickEnabled = false;
+        f.fighter.controlLock();
+        f.fighter.controlUnlock();
+        require(!f.fighter.controlLockWord && !f.fighter.attackControl.stickEnabled,
+                "CControlManager::unlock set the on-foot unknown12 with the driving handler active.");
+    }
+    // The walk follows unknown12, not the punch clip: clear from the press until the update sees no clip and no
+    // buffered press; PlayerTest::move still returns over 86 / 164.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        require(f.fighter.playerStickAccepted(), "The walk refused the stick before any press.");
+        f.playerClip(89, 400, true);
+        f.fighter.attackControl.stickEnabled = false;
+        require(!f.fighter.playerStickAccepted() && !f.fighter.playerPunching(),
+                "The walk took the stick with unknown12 clear (handleStickMove is not reached).");
+        f.fighter.attackControl.stickEnabled = true;
+        f.playerClip(93, 400);
+        require(f.fighter.playerStickAccepted() && f.fighter.playerPunching(),
+                "The walk followed the punch clip instead of unknown12.");
+        f.playerClip(164, 400);
+        require(!f.fighter.playerStickAccepted(), "The walk took the stick over 164 (PlayerTest::move returns).");
+    }
+    // The player's 164 end (Character::switchCombatAnimation 0x2f555a) unlocks: the lock word too.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.playerClip(164, 700);
+        f.fighter.controlLock();
+        f.fighter.attackControl.stickEnabled = false;
+        for (int time = 0; time < 710; time += 10) f.fighter.updateLocoFight(f.opening, f.terrain, 10);
+        require(f.clip() == -1 && !f.fighter.controlLockWord && f.fighter.attackControl.stickEnabled,
+                "164's CControlManager::unlock did not clear the lock word.");
+    }
+    // The car door's end unlocks the whole word (finishedStopDriving 0x301e9a), also a script lock taken during it.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, true, 0};
+        f.frame(false, false, false);
+        f.fighter.controlLock();
+        f.fighter.vehicle->doorAction.reset();
+        require(f.fighter.controlsLocked(), "The lock word did not hold beside the car door action.");
+        f.frame(false, false, false);
+        require(!f.fighter.controlLockWord && !f.fighter.controlsLocked(), "The car door's end did not unlock.");
+    }
+    // The script locks: a cinematic locks at its start and unlocks at its end (ScriptManager::setState 0x33f288 /
+    // 0x33f42a); a FadeOut / FadeIn locks while it runs and unlocks at its end, unless a cinematic runs then.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        auto& p = f.fighter;
+        p.syncScriptControlLock(false, false);
+        require(!p.controlsLocked(), "No cinematic and no fade locked the controls.");
+        p.syncScriptControlLock(true, false);
+        require(p.controlsLocked(), "The cinematic's start did not lock (ScriptManager::setState 0x33f288).");
+        p.attackControl.stickEnabled = false;
+        p.syncScriptControlLock(true, false);
+        require(p.controlsLocked(), "The lock did not hold through the cinematic.");
+        p.syncScriptControlLock(false, true);
+        require(p.controlsLocked() && p.attackControl.stickEnabled,
+                "The cinematic's end did not unlock before its FadeIn locked again (0x33f42a, 0x33c9f2).");
+        p.syncScriptControlLock(false, true);
+        p.attackControl.stickEnabled = false;
+        p.syncScriptControlLock(false, false);
+        require(!p.controlsLocked() && p.attackControl.stickEnabled, "The FadeIn's end did not unlock (0x33cb9c).");
+        // A fade ending in a cinematic leaves the lock to the cinematic's end.
+        p.syncScriptControlLock(false, true);
+        p.syncScriptControlLock(true, true);
+        p.syncScriptControlLock(true, false);
+        require(p.controlsLocked(), "A fade ending in a cinematic unlocked (isInCinematic, 0x33c936).");
+        p.syncScriptControlLock(false, false);
+        require(!p.controlsLocked(), "The cinematic's end did not unlock after the fade.");
+        // OG-461 review: the fade locks at each step (0x33ae90 / 0x33aeea), so an unlock during it (the 164 end) is
+        // locked again by the next step.
+        p.syncScriptControlLock(false, true);
+        p.controlUnlock();
+        p.syncScriptControlLock(false, true);
+        require(p.controlsLocked(), "A script fade step did not lock again after an unlock (0x33ae90 each step).");
+        p.syncScriptControlLock(false, false);
+        // The lock word drops the attack button.
+        p.syncScriptControlLock(false, true);
+        f.press();
+        require(drawsTo(f.random.state()) == 0 && !p.attackControl.combatMode,
+                "A press during a script fade reached handleAttackPressed.");
+    }
+    // EvStickReleased: handleStickReleased(false) stops the player and, in combat, PlayerTest::resumeAttacking
+    // (+0x148 = 1, +240 &= ~0x200); with unknown12 clear or under a lock it reaches no handler. The press's
+    // handleStickReleased(true) runs resumeAttacking too.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        auto& p = f.fighter;
+        const auto stickRelease = [&] { p.punchPayphoneOpponent(f.opening, f.terrain, 0, false, f.locked, false, false, {}, true); };
+        p.player->walking = true;
+        p.playerCombat.movementFlags |= 0x200u;
+        stickRelease();
+        require(!p.player->walking && (p.playerCombat.movementFlags & 0x200u) && p.playerResumeAttack == 0,
+                "The stick's release out of combat did not stop the player or ran resumeAttacking.");
+        p.attackControl.combatMode = true;
+        p.attackControl.combatMs = p.meleeRealTimeMs; // no 5000 ms combat exit in this frame
+        p.attackControl.stickEnabled = false;
+        f.playerClip(93, 400); // the update leaves unknown12 clear under a punch clip
+        p.playerCombat.movementFlags |= 0x10000000u;
+        stickRelease();
+        require((p.playerCombat.movementFlags & 0x200u) && p.playerResumeAttack == 0,
+                "The stick's release with unknown12 clear reached handleStickReleased.");
+        p.attackControl.stickEnabled = true;
+        p.controlLock();
+        stickRelease();
+        require((p.playerCombat.movementFlags & 0x200u) && p.playerResumeAttack == 0,
+                "The stick's release under a lock reached handleStickReleased.");
+        p.controlUnlock();
+        stickRelease();
+        require(!(p.playerCombat.movementFlags & 0x200u) && p.playerResumeAttack == 1,
+                "The stick's release in combat did not run PlayerTest::resumeAttacking.");
+        auto gOwner = std::make_unique<PunchFixture>(false);
+        auto& g = *gOwner;
+        g.press();
+        g.advance(620);
+        g.fighter.playerCombat.movementFlags |= 0x200u;
+        g.press();
+        require(!(g.fighter.playerCombat.movementFlags & 0x200u) && g.fighter.playerResumeAttack == 1,
+                "The press in combat did not run resumeAttacking (handleStickReleased(true)).");
+        auto hOwner = std::make_unique<PunchFixture>(false);
+        auto& h = *hOwner;
+        h.fighter.playerCombat.movementFlags |= 0x200u;
+        h.press();
+        require((h.fighter.playerCombat.movementFlags & 0x200u) && h.fighter.playerResumeAttack == 0,
+                "The first press (out of combat) ran resumeAttacking.");
+    }
+    // The stick events: a held movement is a move, its return to none a release, nothing in a cinematic.
+    {
+        bool held = false;
+        auto e = cityStickEvents(true, true, held);
+        require(e.moved && !e.released && held, "A held stick was no EvStickMove.");
+        e = cityStickEvents(true, false, held);
+        require(!e.moved && e.released && !held, "The stick's return to none was no EvStickReleased.");
+        e = cityStickEvents(true, false, held);
+        require(!e.moved && !e.released, "An idle stick raised an event.");
+        held = true;
+        e = cityStickEvents(false, true, held);
+        require(!e.moved && !e.released && !held, "The stick reached the handler in a cinematic or seated.");
+    }
+    // The attack button with no payphone attacker reaches handleAttackPressed: the punch swings at nothing.
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.fighter.payphonePursuer.reset();
+        f.fighter.payphoneAttack.reset();
+        f.press();
+        require(drawsTo(f.random.state()) == 1 && f.clip() == 144 && f.fighter.attackControl.combatMode &&
+                    !f.fighter.attackControl.stickEnabled && f.fighter.payphoneOpponentHealth == 100,
+                "A press with no payphone attacker did not swing (PlayerTest::attack, Character::punch at nothing).");
+        f.release();
+        require(f.fighter.attackControl.releaseMs.has_value(), "The release with no payphone attacker did not stamp.");
+    }
+    // OG-461 review: the payphone path's press with no payphone attacker takes a fight Character as the lock (the
+    // shared cityAcquireLocoTarget: _SetTarget(target, true)'s goToCombatIdle, +240 |= 0x04000000), and that lock
+    // (PlayerTest +0x162) holds off CControlManager::update's 5000 ms combat exit.
+    [] {
+        TapLockFixture f({{"Loco_00", {0, -80, 0}}});
+        f.playback.punchPayphoneOpponent(f.opening, f.terrain, 0, true, false);
+        require(f.playback.locoLockTarget == std::optional<std::string>("Loco_00") &&
+                    (f.playback.playerCombat.movementFlags & 0x04000000u),
+                "The payphone path's press did not lock the fight Character (acquireTarget, goToCombatIdle).");
+        f.playback.punchPayphoneOpponent(f.opening, f.terrain, 0, false, false, true);
+        f.playback.meleeRealTimeMs += 6000;
+        f.playback.punchPayphoneOpponent(f.opening, f.terrain, 0, false, false);
+        require(f.playback.attackControl.combatMode,
+                "The payphone path's combat exit ran with a fight Character locked (!targetLocked, 0x32d778).");
+    }();
+    // The lock button under a lock: onEvent drops it (the target stays, combatTimestamp is not zeroed).
+    [] {
+        TapLockFixture f({{"Loco_00", {0, -80, 0}}});
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, true, false);
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, false, false, true);
+        require(f.playback.locoLockTarget.has_value(), "The punch press did not lock the Loco.");
+        const auto stamp = f.playback.attackControl.combatMs;
+        f.playback.controlLock();
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, false, true);
+        require(f.playback.locoLockTarget && f.playback.attackControl.combatMs == stamp,
+                "The lock button reached handleLockPressed / toggleLock under a CControlManager lock.");
+        f.playback.controlUnlock();
+        f.playback.punchLocoOpponent(f.opening, f.terrain, 0, false, true);
+        require(!f.playback.locoLockTarget, "The lock button after the unlock did not let the target go.");
+    }();
+    std::cout << "The CControlManager lock word: lock / unlock, the 164 end and the door's end unlock it, the script "
+                 "cinematic and fade locks, the walk on unknown12, the stick's release and resumeAttacking, the press "
+                 "with no payphone attacker and the lock button under a lock.\n";
 }
 
 } // namespace city_collision

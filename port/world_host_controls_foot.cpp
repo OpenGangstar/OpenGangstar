@@ -7,6 +7,7 @@
 #include "retail_weapon_manager.h"
 #include "world_host_spawn.h"
 #include "world_host_camera.h"
+#include "world_host_player_attack.h"
 #include "world_host_targets.h"
 #include "world_host_weapon.h"
 
@@ -137,8 +138,7 @@ void RetailWorldControlsFoot::stopMoving(bool fast) { player("PlayerTest::stopMo
 // PlayerTest::resumeAttacking 0x3015b9: +0x148 (attackState) = 1; +0xf0 &= 0xfffffdff.
 void RetailWorldControlsFoot::resumeAttacking() {
     auto &p = player("PlayerTest::resumeAttacking 0x3015b9");
-    p.attackState = 1;
-    p.movementState().movementFlags &= 0xfffffdffu;
+    retailPlayerResumeAttacking(p.attackState, p.movementState().movementFlags);
 }
 
 void RetailWorldControlsFoot::move(float direction, float magnitude) {

@@ -1273,6 +1273,8 @@ struct CityRender : CityMaterialPipelines {
     std::optional<double> nextMissionMarker;
     std::optional<double> payphoneGameplayMs;
     std::optional<double> payphoneRevealMs;
+    // OG-461: the on-foot stick held at the last attack-button frame (its release is EvStickReleased).
+    bool stickWasHeld = false;
     std::optional<RetailScriptExecution> payphoneLockScript;
     const CityCinematicPlacement* payphoneLockTarget = nullptr;
     const CityCinematicPlacement* payphoneLockMarker = nullptr;
@@ -6258,6 +6260,20 @@ uint32_t hummerArrivalFadeDuration(const CityRender& city)
     return 0;
 }
 
+// OG-461: a script FadeOut (42) or FadeIn (41) in progress, which Script::executeCommand runs under a CControlManager
+// lock (CityPlayback::syncScriptControlLock): the script fades CityRender draws over the scene (CityRender::draw's
+// brightness): script 17's FadeIn after the payphone cinematic (payphoneRevealMs), script 19's second-fight FadeIn
+// (script19FightFadeMs), the FadeOut before a mission title (nextMissionFadeMs), script 18's FadeOut back to LC
+// (returnToLcFadeMs, before its Wait) and the FadeOut before a Hummer arrival scene (hummerArrivalFadeMs, before its
+// Wait). The scene fades inside a cinematic are cinematic tracks, under the cinematic's own lock.
+bool cityScriptFadeRunning(const CityRender& city)
+{
+    if (city.payphoneRevealMs || city.script19FightFadeMs || city.nextMissionFadeMs) return true; // reset at their end
+    if (city.hummerArrivalFadeMs && *city.hummerArrivalFadeMs < double(hummerArrivalFadeDuration(city))) return true;
+    return city.returnToLcFadeMs && city.opening.payphone && city.opening.payphone->postFight.nextCheckpoint &&
+           *city.returnToLcFadeMs < double(city.opening.payphone->postFight.nextCheckpoint->returnToLcFadeMs);
+}
+
 const CityCheckpoint& vanDriveCheckpoint(const CityPostFightScene::MissionCheckpoint& route, unsigned leg)
 {
     const std::array checkpoints{&route.vanDriveCheckpoint, &route.vanSecondDriveCheckpoint,
@@ -10347,6 +10363,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // (0x2e1fb8). Without it the HUD stayed hidden after a retry: the rewound MissionStart saw it hidden
                     // (Mission +hudWasVisible) and never showed it, so CHudManager +164 WantedMeter stayed off.
                     cityRender->missionHost->showHud();
+                    // OG-461: GSFailure::dtor's CControlManager::unlock (0x2e1fc2; PlayerTest::Respawn's at 0x304b96).
+                    playback.controlUnlock();
                     cityRender->missionManager.resume();
                     // OG-456: no sound is stopped here. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
                     // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or
@@ -10448,6 +10466,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::cerr << error.what() << '\n';
                 }
             }
+            // OG-461: the script locks of the CControlManager (ScriptManager::setState's cinematic lock and unlock, the
+            // script FadeOut / FadeIn lock) as the previous frame left them: onEvent 0x32ed5d reads the lock word from
+            // the event pump, before this frame's states update.
+            playback.syncScriptControlLock(cityInCinematic(*cityRender), cityScriptFadeRunning(*cityRender));
             const bool lockPressed = touch->takeTargetLockPress();
             const bool punchPressed = touch->takePunchPress();
             const bool punchReleased = touch->takePunchRelease();
@@ -10506,11 +10528,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // runs acquireTarget 0x3035d1 before the punch: with no target, getAttackableTarget 0x303315
                     // becomes the lock, which WaitForLock (108) waits on (script 17 blinks the attack button for it).
                     // OG-457: handleLockPressed 0x32e59d zeroes combatTimestamp first when a target is held (0x32e5b2).
-                    if (lockPressed && cityRender->payphoneTargetLocked) {
+                    // OG-461: onEvent 0x32ed5d drops the lock button during a CControlManager lock.
+                    if (lockPressed && !playback.controlsLocked() && cityRender->payphoneTargetLocked) {
                         cityRender->payphoneTargetLocked = false;
                         playback.attackControl.combatMs.reset();
                     }
-                    if (punchPressed && !cityRender->payphoneTargetLocked) {
+                    // OG-461 review: the attack press is dropped by onEvent 0x32ed5d under the lock too, so its
+                    // PlayerTest::attack (and acquireTarget 0x3035d1) does not run.
+                    if (punchPressed && !playback.controlsLocked() && !cityRender->payphoneTargetLocked) {
                         cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
                             cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
                         // OG-453: _SetTarget(target, true)'s Character::goToCombatIdle (0x3012c4).
@@ -11400,9 +11425,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (walking && !playback.missionFailure && !cinematic && (!postFight || sceneEnded) &&
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
                 const bool reached = playback.timeAfterCheckpointMs.has_value();
+                // OG-461: the walk is COnFootControlHandler's stick (handleStickMove 0x32e615 -> PlayerTest::move):
+                // onEvent 0x32ed5d passes it only while unknown12 is set (attackControl.stickEnabled: clear from an
+                // attack press until CControlManager::update sees no punch clip and no buffered press) and no
+                // CControlManager lock holds (the car door action, the script locks). PlayerTest::move itself returns
+                // over 86 / 164 (playerReactionLocked).
                 if (!sceneEnded && !scriptedArrival && !cityBlockingTutorialShown(*cityRender) && !occupied &&
-                    playback.playerHealth > 0 && !playback.playerPunching() && !playback.playerReactionLocked() &&
-                    !(playback.vehicle && playback.vehicle->doorAction))
+                    playback.playerHealth > 0 && playback.playerStickAccepted())
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
                 const auto* shopEntrance = cityRender->weaponShopUnlocked
@@ -11462,12 +11491,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     // OG-457: the on-foot WASD / gamepad stick movement is the original's virtual stick: a move this
                     // frame is an EvStickMove with a magnitude above 0 (COnFootControlHandler::handleStickMove 0x32e615).
-                    const bool stickMoved = !occupied && !cityBlockingTutorialShown(*cityRender) &&
-                        (input[0] != 0.f || input[1] != 0.f);
+                    // OG-461: in a cinematic onEvent drops it (0x32ed5d). The movement going back to none is the
+                    // stick's EvStickReleased (handleStickReleased(false) 0x32e5ed).
+                    const auto [stickMoved, stickReleased] = cityStickEvents(
+                        !occupied && !cityBlockingTutorialShown(*cityRender) && !cityInCinematic(*cityRender),
+                        input[0] != 0.f || input[1] != 0.f, cityRender->stickWasHeld);
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed,
-                                                   punchReleased, stickMoved);
+                                                   punchReleased, stickMoved, stickReleased);
                     else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
                                                        punchPressed, cityRender->payphoneTargetLocked, punchReleased,
                                                        stickMoved, [&] {
@@ -11478,7 +11510,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (cityRender->payphoneTargetLocked)
                             playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
                         return cityRender->payphoneTargetLocked;
-                    });
+                    }, stickReleased);
                     playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
                     if (cityRender->audio)
                         for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);

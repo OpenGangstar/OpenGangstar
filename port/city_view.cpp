@@ -3801,12 +3801,8 @@ public:
         playback.hitWarning = side;
         playback.hitWarnings.push_back(side); // OG-431: CityRender's CHudManager HitWarning::hit
     }
-    // OG-457: CControlManager::unlock 0x32d445 (the player's 164 end): with the on-foot handler active, unknown12 = true
-    // (the stick enable); the lock word itself is controlsLocked(), the car door action, which ends on its own.
-    void controlUnlock() override
-    {
-        if (!(playback.vehicle && playback.vehicle->occupied)) playback.attackControl.stickEnabled = true;
-    }
+    // OG-457: CControlManager::unlock 0x32d445 (the player's 164 end, 0x2f555a). OG-461: it clears the lock word too.
+    void controlUnlock() override { playback.controlUnlock(); }
     void addNpcAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(NPC*) 0x340455"); }
     void addVehicleAi(MeleeObject, std::int32_t) override { meleeUnported("AIManager::addAI(Vehicle*) 0x340305"); }
     // OG-423: EventManager::raise(EvNPC(state, npc)) to the fight NPCs' AIManager controllers (CityFightAi).
@@ -4959,9 +4955,46 @@ bool CityPlayback::playerReactionLocked() const
     return animation != -1 && !retailAnimationCanBeInterrupted(animation);
 }
 
+bool CityPlayback::playerStickAccepted() const
+{
+    return attackControl.stickEnabled && !controlsLocked() && !playerReactionLocked();
+}
+
+CityStickEvents cityStickEvents(bool active, bool held, bool& wasHeld)
+{
+    CityStickEvents events;
+    events.moved = active && held;
+    events.released = active && !held && wasHeld;
+    wasHeld = events.moved;
+    return events;
+}
+
 bool CityPlayback::controlsLocked() const
 {
-    return vehicle && vehicle->doorAction;
+    return controlLockWord || (vehicle && vehicle->doorAction);
+}
+
+void CityPlayback::controlLock()
+{
+    controlLockWord = true;
+}
+
+void CityPlayback::controlUnlock()
+{
+    if (!(vehicle && vehicle->occupied)) attackControl.stickEnabled = true;
+    controlLockWord = false;
+}
+
+void CityPlayback::syncScriptControlLock(bool inCinematic, bool fadeRunning)
+{
+    if (inCinematic && !scriptLockCinematic) controlLock();   // ScriptManager::setState 0x33f288
+    if (!inCinematic && scriptLockCinematic) controlUnlock(); // ScriptManager::setState 0x33f42a
+    if (fadeRunning)
+        controlLock();                                        // FadeOut 0x33ae90 / 0x33c9ac, FadeIn 0x33aeea / 0x33c9f2
+    else if (scriptLockFade && !inCinematic)
+        controlUnlock();                                      // the fade's end: 0x33cb54 / 0x33cb9c
+    scriptLockCinematic = inCinematic;
+    scriptLockFade = fadeRunning;
 }
 
 std::pair<const CityAnimationClip*, double> cityPlayerCombatClip(const CityActor& actor, const CityPlayback& playback)
@@ -5314,6 +5347,12 @@ static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening,
 // * during a CControlManager lock (controlsLocked) COnFootControlHandler::onEvent 0x32ed5d returns: the stick move,
 //   the press, the release and the update's own Pressed / Released raises reach no handler (the update still sets
 //   unknown44 before its Pressed raise). The player's punched reactions are no lock;
+// OG-461:
+// * the stick's release with unknown12 set, handleStickReleased(false) 0x32e5ed: PlayerTest::stopMoving, then in
+//   combat (PlayerTest +0x164) PlayerTest::resumeAttacking 0x3015b9 (retailPlayerResumeAttacking), unknown13 = 0. The
+//   press's handleStickReleased(true) runs the same resumeAttacking before PlayerTest::attack;
+// * the car door action's end is CControlManager::unlock (PlayerTest::updateCarInteraction 0x304288,
+//   finishedStopDriving 0x301e9a): controlUnlock, which also clears the lock word;
 // * CControlManager::update, before its Fists part: !targetLocked (PlayerTest +0x162) && combatMode && now >=
 //   combatTimestamp + 5000 (0x32d778..0x32d794) -> exitCombat 0x32d1ec (combatMode = 0) and
 //   Character::goFromCombatToIdle 0x2f27c9 (0x32d79e); with no punch clip and no buffered press it sets unknown12
@@ -5321,15 +5360,21 @@ static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening,
 // `attack(first, buffered)`: buffered is the update's own Pressed raise. `targetLocked` is read at the update, after
 // the press's acquireTarget.
 static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool released, bool stickMoved,
-                                  const std::function<bool()>& targetLocked,
+                                  bool stickReleased, const std::function<bool()>& targetLocked,
                                   const std::function<void(bool, bool)>& attack,
                                   const std::function<void()>& combatToIdle)
 {
     auto& control = playback.attackControl;
     const auto now = playback.meleeRealTimeMs;
+    const bool door = playback.vehicle && playback.vehicle->doorAction;
+    if (control.doorLocked && !door) playback.controlUnlock(); // the door's end: CControlManager::unlock 0x32d445
+    control.doorLocked = door;
     const bool locked = playback.controlsLocked();
-    if (control.locked && !locked) control.stickEnabled = true; // CControlManager::unlock 0x32d445
-    control.locked = locked;
+    // handleStickReleased 0x32e5ed: PlayerTest::stopMoving(fast), resumeAttacking in combat (0x32e604), unknown13 = 0.
+    const auto stickRelease = [&] {
+        playback.player->walking = false;
+        if (control.combatMode) retailPlayerResumeAttacking(playback.playerResumeAttack, playback.playerCombat.movementFlags);
+    };
     const auto release = [&] {
         control.combatMs = now;
         if (control.autoPressed && control.buffered) control.autoPressed = control.buffered = false;
@@ -5338,13 +5383,14 @@ static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool rel
     const auto press = [&](bool buffered) {
         if ((playback.playerCombat.movementFlags & 0x10000000u) && !control.autoPressed) control.buffered = true;
         control.combatMs = now;
-        playback.player->walking = false; // handleStickReleased(true): PlayerTest::stopMoving
+        stickRelease(); // handleStickReleased(true)
         attack(!control.combo, buffered);
         control.stickEnabled = false;
         control.combatMode = true; // CControlManager::enterCombat
     };
     if (!locked) {
         if (stickMoved && control.stickEnabled) control.releaseMs.reset();
+        if (stickReleased && control.stickEnabled) stickRelease(); // EvStickReleased: handleStickReleased(false)
         if (released) release();
         if (pressed) press(false);
     }
@@ -5366,29 +5412,50 @@ static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool rel
     if (!locked) press(true);
 }
 
+// OG-461: PlayerTest::attack 0x305a1d's acquireTarget 0x3035d1 with no target (Character +260): the first fight
+// Character getAttackableTarget 0x303315 returns becomes the lock (_SetTarget(target, true): Character::goToCombatIdle
+// at 0x3012c4), the city Loco fights' lock (locoLockTarget).
+static std::optional<std::string> cityAcquireLocoTarget(CityPlayback& playback, const CityOpening& opening,
+                                                        const CityTerrain& terrain)
+{
+    if (!playback.locoLockTarget)
+        if (const auto name = playback.playerAttackableTarget(opening, terrain);
+            name && playback.locoOpponents.count(*name)) {
+            playback.locoLockTarget = *name;
+            playback.playerGoToCombatIdle(opening, terrain);
+        }
+    return playback.locoLockTarget;
+}
+
 void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                          double, bool pressed, bool locked, bool released, bool stickMoved,
-                                         const std::function<bool()>& acquireLock)
+                                         const std::function<bool()>& acquireLock, bool stickReleased)
 {
     if (!opening.payphone || !player || playerHealth == 0 || (vehicle && vehicle->occupied)) return;
-    // OG-457: with no payphone attacker the press and release are not routed here (open item); the stick move and
-    // CControlManager::update still run (the 5000 ms combat exit).
-    const bool fight = payphonePursuer.has_value();
+    // OG-461: COnFootControlHandler::onEvent 0x32ed5d routes the attack button with or without a payphone attacker
+    // (OG-457 routed it only with one). With none, PlayerTest::attack's acquireTarget walks the list-0 Characters
+    // (the fight Characters; before ActorAttack the payphone attacker is no Character here) and the punch swings, draws
+    // and plays its sound with no target (0x2f71b4).
     bool lock = locked;
-    cityPlayerAttackInput(*this, fight && pressed, fight && released, stickMoved, [&] { return lock; },
+    const auto targetLocked = [&] { return lock || (locoLockTarget && locoOpponents.count(*locoLockTarget)); };
+    cityPlayerAttackInput(*this, pressed, released, stickMoved, stickReleased, targetLocked,
                           [&](bool first, bool buffered) {
         // OG-457: the update's buffered press is one more PlayerTest::attack, whose acquireTarget 0x3035d1 runs again
         // with no lock (the caller took the lock for the presses it saw: acquirePayphoneLock).
         if (buffered && !lock && acquireLock) lock = acquireLock();
         cityPlayerAttack(*this, opening, terrain, first, [&]() -> std::optional<std::string> {
             if (lock && payphoneAttack && payphonePursuer) return payphoneAttack->attacker;
-            return std::nullopt;
+            if (lock) return std::nullopt; // the lock WaitForLock waits on, before ActorAttack (no Character)
+            // getAttackableTarget over no Character (no fight Character, no payphone attacker) returns none.
+            if (locoOpponents.empty()) return std::nullopt;
+            return cityAcquireLocoTarget(*this, opening, terrain);
         });
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
 }
 
 void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
-                                    double, bool pressed, bool lockPressed, bool released, bool stickMoved)
+                                    double, bool pressed, bool lockPressed, bool released, bool stickMoved,
+                                    bool stickReleased)
 {
     if (!opening.payphone || !player || playerHealth == 0 || (vehicle && vehicle->occupied)) {
         locoLockTarget.reset();
@@ -5413,7 +5480,8 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
     // the ctor store it), so the button never takes a target.
     // OG-457: COnFootControlHandler::handleLockPressed 0x32e59d first zeroes combatTimestamp when a target is held
     // (resetCombatTimestamp, 0x32e5b2): the 5000 ms combat exit then comes at the next update.
-    if (lockPressed && target != locoOpponents.end()) {
+    // OG-461: during a CControlManager lock onEvent 0x32ed5d drops the lock button too.
+    if (lockPressed && !controlsLocked() && target != locoOpponents.end()) {
         target = locoOpponents.end();
         attackControl.combatMs.reset();
     }
@@ -5422,16 +5490,9 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
     // target (Character +260), getAttackableTarget(this + 4, WeaponManager::getCurrentWeapon(), NULL) becomes the lock
     // (_SetTarget(target, true): Character::goToCombatIdle at 0x3012c4; lockRequested = 1). OG-451 / OG-453: with no
     // lock the punch still swings (its clip, lrand48 draw and swing sound) and lands on nothing (0x2f71b4).
-    cityPlayerAttackInput(*this, pressed, released, stickMoved, [&] { return locoLockTarget.has_value(); },
-                          [&](bool first, bool) {
-        cityPlayerAttack(*this, opening, terrain, first, [&]() -> std::optional<std::string> {
-            if (!locoLockTarget)
-                if (const auto name = playerAttackableTarget(opening, terrain); name && locoOpponents.count(*name)) {
-                    locoLockTarget = *name;
-                    playerGoToCombatIdle(opening, terrain);
-                }
-            return locoLockTarget;
-        });
+    cityPlayerAttackInput(*this, pressed, released, stickMoved, stickReleased,
+                          [&] { return locoLockTarget.has_value(); }, [&](bool first, bool) {
+        cityPlayerAttack(*this, opening, terrain, first, [&] { return cityAcquireLocoTarget(*this, opening, terrain); });
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
     // OG-423: no once-hit trigger: the victim's NPC::notifyAttacked (meleeNotifyAttacked) raised EvNPC 9.
 }

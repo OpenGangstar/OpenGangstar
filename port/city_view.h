@@ -551,6 +551,15 @@ std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor
 // way back to the idle); none at -1 (PlayerTest's own animations: the idle 165, the run) or without the clip.
 std::pair<const CityAnimationClip*, double> cityPlayerCombatClip(const CityActor& actor,
                                                                  const struct CityPlayback& playback);
+// OG-461: the frame's virtual stick events from the on-foot movement (Win32TouchInput::movement): a held movement is
+// an EvStickMove with a magnitude above 0, its return to none EvStickReleased. `active` is the stick reaching the
+// player's handler at all: on foot, no blocking tutorial and no cinematic (COnFootControlHandler::onEvent 0x32ed5d
+// returns in one). `wasHeld` is the previous frame's move, updated here.
+struct CityStickEvents {
+    bool moved = false;
+    bool released = false;
+};
+CityStickEvents cityStickEvents(bool active, bool held, bool& wasHeld);
 
 
 struct CityFightOpponent {
@@ -694,11 +703,38 @@ struct CityPlayback {
     // is no CControlManager lock (no Character::punched path calls CControlManager::lock 0x32d1bd), so the attack
     // button's press and release still reach COnFootControlHandler during it (controlsLocked).
     bool playerReactionLocked() const;
-    // OG-457: the CControlManager lock (+0x14, CControlManager::lock 0x32d1bd / unlock 0x32d445) on this path: the
-    // player's car door action (Character::openVehicleDoor 0x2f508c / 0x2f50be, PlayerTest::updateCarInteraction
-    // 0x3041a2, PlayerTest::stopDriving 0x3047c6 lock it). While it holds, COnFootControlHandler::onEvent 0x32ed5d
-    // returns: no stick move, attack press or release reaches a handler.
+    // OG-461: whether the stick moves the player (the walk): onEvent 0x32ed5d passes EvStickMove to handleStickMove
+    // 0x32e615 (PlayerTest::move) only while unknown12 is set (attackControl.stickEnabled) and no CControlManager
+    // lock holds (controlsLocked); PlayerTest::move 0x3026b9 returns over 86 / 164 (playerReactionLocked).
+    bool playerStickAccepted() const;
+    // OG-457 / OG-461: the CControlManager lock (+0x14). While it holds, COnFootControlHandler::onEvent 0x32ed5d
+    // returns: no stick move, stick release, attack press or release or lock press reaches a handler. On this path it
+    // is the lock word (`controlLockWord`: controlLock / controlUnlock) or the player's car door action, which is kept
+    // as a state (Character::openVehicleDoor 0x2f508c / 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2 and
+    // PlayerTest::stopDriving 0x3047c6 lock; its end, PlayerTest::updateCarInteraction 0x304288 /
+    // PlayerTest::finishedStopDriving 0x301e9a, unlocks: the attack button's update calls controlUnlock when it ends).
     bool controlsLocked() const;
+    // OG-461: CControlManager::lock 0x32d1bd: the active handler's releaseKeyboardKeys (the on-foot handler's four
+    // movement keys: the port reads the movement from Win32TouchInput each frame and the lock drops it, so there is
+    // no key to release), then +0x14 = 1.
+    void controlLock();
+    // OG-461: CControlManager::unlock 0x32d445: with the on-foot handler active (the player not seated, `[r0] ==
+    // [r0 + 4]`) COnFootControlHandler unknown12 = 1 (the stick enable), then +0x14 = 0. Its callers on this path:
+    // the player's 164 end (Character::switchCombatAnimation 0x2f555a), the car door's end, the script locks' ends
+    // (syncScriptControlLock) and GSFailure::dtor 0x2e1fc2 / PlayerTest::Respawn 0x304b96 (the retry).
+    void controlUnlock();
+    // OG-461: the script locks, once per frame from the frame loop before the frame's input (onEvent runs from the
+    // event pump, before the states update): ScriptManager::setState 0x33f1ed locks when a cinematic starts
+    // (0x33f288) and unlocks when it ends (0x33f42a); Script::executeCommand's FadeOut 42 (0x33ae90 each step,
+    // 0x33c9ac at its start) and FadeIn 41 (0x33aeea, 0x33c9f2) lock while the fade runs and unlock at its end unless
+    // a cinematic runs (0x33c936 -> 0x33cb54, 0x33c95a -> 0x33cb9c). `inCinematic` is ScriptManager::isInCinematic,
+    // `fadeRunning` a script FadeOut / FadeIn in progress.
+    void syncScriptControlLock(bool inCinematic, bool fadeRunning);
+    // OG-461: CControlManager +0x14 as lock / unlock write it (the ctor and GS3DStuff::load 0x2e04a6 clear it).
+    bool controlLockWord = false;
+    // OG-461: the cinematic and the script fade syncScriptControlLock saw last frame.
+    bool scriptLockCinematic = false;
+    bool scriptLockFade = false;
     // OG-457: Character::goFromCombatToIdle 0x2f27c9 on the player (retailCharacterGoFromCombatToIdle): +240 &=
     // 0xf3ffffff, then 89 selects 96 (combat_hand_to_idle), any other animation the idle 165.
     void playerGoFromCombatToIdle(const CityOpening& opening, const CityTerrain& terrain);
@@ -730,10 +766,13 @@ struct CityPlayback {
         // set): the ctor sets it, handleAttackPressed clears it (0x32e7cc), CControlManager::update sets it when no
         // punch clip runs and no press is buffered (0x32d856), CControlManager::unlock sets it.
         bool stickEnabled = true;
-        // OG-457: controlsLocked() at the last update (its end is CControlManager::unlock's unknown12 = true).
-        bool locked = false;
+        // OG-461: the car door action at the last update; its end is CControlManager::unlock (controlUnlock).
+        bool doorLocked = false;
     };
     AttackControl attackControl;
+    // OG-461: PlayerTest +0x148, which PlayerTest::resumeAttacking 0x3015b9 sets to 1 (the ctor 0x30375c zeroes it);
+    // no function of the library reads it.
+    int32_t playerResumeAttack = 0;
     static constexpr int32_t playerMaxHealth = 300;
     static constexpr int32_t playerMaxArmor = 200;
     int32_t playerHealth = playerMaxHealth;
@@ -854,8 +893,12 @@ struct CityPlayback {
     // magnitude above 0): COnFootControlHandler::handleStickMove 0x32e615's resetStickState (unknown28[2] = 0 at
     // 0x32e63c) closes the 500 ms combo window. Each call also runs CControlManager::update's attack part, with its
     // 5000 ms combat exit (0x32d778..0x32d79e).
+    // OG-461: `stickReleased` is the stick's release this frame (EvStickReleased: the movement went back to none):
+    // COnFootControlHandler::handleStickReleased(false) 0x32e5ed, PlayerTest::resumeAttacking in combat. The lock
+    // button is dropped during a CControlManager lock (onEvent 0x32ed5d).
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
-                          double deltaMs, bool pressed, bool lockPressed, bool released = false, bool stickMoved = false);
+                          double deltaMs, bool pressed, bool lockPressed, bool released = false, bool stickMoved = false,
+                          bool stickReleased = false);
     // OG-447: PlayerTest::getAttackableTarget(this, Fists, NULL) 0x303315 (the ported retailPlayerGetAttackableTarget)
     // over the enabled fight Characters (locoOpponents in name order, then the payphone attacker: its body once
     // ActorAttack made one, else `payphoneLock`'s placement) and the Player: an NPC with LevelObject +4 bit 2, alive,
@@ -885,10 +928,12 @@ struct CityPlayback {
     // The payphone fight's attack button (`locked`: the caller's payphone lock). OG-457: `stickMoved` as for
     // punchLocoOpponent; `acquireLock` is PlayerTest::attack's acquireTarget 0x3035d1 for a press the caller did not
     // see, CControlManager::update's buffered press (EvVirtualButton Pressed): with no lock it runs and returns the
-    // lock state (empty: no acquire).
+    // lock state (empty: no acquire). OG-461: the on-foot attack button outside the fight scripts: with no payphone
+    // attacker the press and release still reach COnFootControlHandler (the punch swings at nothing); `stickReleased`
+    // as for punchLocoOpponent.
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                double deltaMs, bool pressed, bool locked, bool released = false, bool stickMoved = false,
-                               const std::function<bool()>& acquireLock = {});
+                               const std::function<bool()>& acquireLock = {}, bool stickReleased = false);
     // The vehicle explosion and the opening's ProtectCar registration (Mission::registerCondition
     // through retailMissionRegisterCondition). The conditions are evaluated by Mission::update
     // state 4 only (OG-149), over missionConditionFrame.

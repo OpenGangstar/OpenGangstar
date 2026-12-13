@@ -10468,9 +10468,9 @@
     },
     {
       "id": "OG-461",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Player combat input remainder: gate walking on attackControl.stickEnabled instead of playerPunching; route the attack press with no payphone attacker; controlsLocked() for the script fades, hit-by-car (ContactListener::Add 0x320c64) and sniping locks; controlUnlock clearing the lock word; the lock button gated by controlsLocked(); stickMoved excluding cinematics; PlayerTest::resumeAttacking; the update running only on foot and alive.",
-      "notes": "From the OG-457 review."
+      "notes": "From the OG-457 review. Done: walking gated on stickEnabled && !controlsLocked() && !reaction lock; the payphone press with no attacker swings (shared cityAcquireLocoTarget); controlsLocked() is a lock word plus the door action, with syncScriptControlLock for the setState cinematic lock (0x33f288/0x33f42a) and the FadeOut/FadeIn locks (unlock at the end only outside a cinematic, 0x33cb54/0x33cb9c); controlUnlock clears the word; the lock button and the payphone acquire are dropped while locked; cityStickEvents excludes cinematics and raises EvStickReleased; shared retailPlayerResumeAttacking (0x3015b9). Hit-by-car and sniping locks are unreachable on Play (no player body, Fists only) and refuse loudly. The control update stays on foot and alive (documented: the city player has no die() state). Reviewed with a payphone-acquire fix and two tests, BATCH128 with the full matrix (logs identical to b127)."
     },
     {
       "id": "OG-462",
@@ -10489,6 +10489,12 @@
       "status": "TODO",
       "description": "The race rival leaves the course near waypoint 30 at some frame sizes (100 ms and 250 ms fail, 33/50/66/150 ms finish; OG-441 review sweep): compare PhysicAttributes ground tracking and GetHeight at that spot against ARM (Vehicle::Update runs once per frame with unclamped elapsed, physics clamps to 250 ms) and fix if the port deviates.",
       "notes": "From the OG-441 review."
+    },
+    {
+      "id": "OG-465",
+      "status": "TODO",
+      "description": "Combat input coverage and remainder: a real-input smoke that holds the stick and presses F through a script fade (vulkan.cpp mutants V1 no syncScriptControlLock and V3 walk gate on playerPunching survive every smoke and matrix case); the original keeps PlayerTest running in its last direction under a lock (releaseKeyboardKeys only zeroes +0x17a..+0x17d), the port stops; the door lock as part of the lock word; car entry, shop entry and door sounds still gated on playerPunching; merge the city AttackControl into RetailControlManager.",
+      "notes": "From the OG-461 review."
     }
   ],
   "orchestrator_resources": [
