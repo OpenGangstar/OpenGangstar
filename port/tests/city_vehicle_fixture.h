@@ -22,9 +22,11 @@ inline CityTerrain cityVehicleFlatTerrain(float halfCm = 150000,
     CityMesh mesh;
     mesh.name = "heightmap";
     mesh.positions = {{-halfCm, -halfCm, 0}, {halfCm, -halfCm, 0}, {halfCm, halfCm, 0}, {-halfCm, halfCm, 0}};
-    mesh.buffers = {{"", {0, 1, 2, 0, 2, 3}}, {"", {}}};
+    // OG-441: eight buffers, one per LoadArrays material (the ground is buffer 0, the others empty), as
+    // PhysicAttributes::GetNextRandomPos' cost table needs (RetailRandomPosition).
+    mesh.buffers = {{"", {0, 1, 2, 0, 2, 3}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}};
     CityNavigation navigation;
-    navigation.buffers.resize(2);
+    navigation.buffers.resize(8);
     auto& buffer = navigation.buffers[0];
     buffer.roadFlags.assign(2, 0);
     for (size_t i = 0; i < buffer.neighbors.size(); ++i) buffer.neighbors[i].assign(2, i < 6 ? UINT16_MAX : 0);

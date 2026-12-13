@@ -1251,10 +1251,8 @@ in `logs/arm/`):
     follows CityAmbientDrive; parked (group 11) is the Vehicle alone. Despawn destroys it with the slot.
   - A parked car the player enters (`bindCitySpawnPlaybackCar`) hands its Vehicle to the CityPlayback car (same
     Vehicle, health and damage words). Switching to another parked car hands the old one back to its slot.
-  - The race rival (`CityRace::rivalBody`) follows the race path; a held rival does not move along it
-    (`CityRace::update(..., rivalHeld)`). After the race it is parked where it stopped.
-  - The Cooper's car (`CityRender::locoCooperBody`) follows `pursueCityVehicle` while script 26's escape program
-    runs, is parked after it, and leaves with the Cooper (`locoCooper.reset()`).
+  - The race rival (`CityRace::rivalBody`) and the Cooper's car (`CityRender::locoCooperBody`): since OG-441 the
+    original vehicle AI drives them (below, "OG-441"); before it they followed the race path / `pursueCityVehicle`.
 - OG-434: `CityVehicleFrame::explosionFinished` carries +901. `stepVehiclePhysics` copies it into
   `CityVehiclePose::explosionFinished`; `updateExplosion` returns for it and `damageEffect` shows nothing.
   bindRetailScriptWorld's `vehicleExplosionFinished` (WaitKilled) reads it, and `vehicleExploding` treats it as
@@ -1263,8 +1261,8 @@ in `logs/arm/`):
 ### The follower adapter (deviation)
 
 In the original the traffic cars, the rival and the Cooper are driven by the vehicle AI (accelerate / turn on
-their own Vehicle). CityRender has no ported vehicle AI for them; its movers (CityAmbientDrive, CityRace,
-pursueCityVehicle) move poses. `CityVehiclePhysics::follow` keeps those movers and gives the Vehicle the motion:
+their own Vehicle). Since OG-441 the rival and the Cooper are (below); the traffic cars still follow
+CityAmbientDrive through this adapter. `CityVehiclePhysics::follow` keeps those movers and gives the Vehicle the motion:
 - Each frame, after the mover, SetRotation / SetPosition place the Vehicle at the mover's pose (no Stop, so
   Vehicle::Update's speed is the car's), PhysicAttributes::Init runs when the ground triangle changed, and the
   chassis and wheel bodies get the mover's velocity over the frame as one rigid motion (v + ω × r). The world's
@@ -1325,3 +1323,112 @@ OG-434 that death failed the mission only through the 5000 ms explosion.
 registered (the world then steps no car), the world stepping only the advancing car, Vehicle::collision for the
 driving car only, followers never held, no hold on touch, no mover velocity, a stale placement after the hold, a
 coasting follower, OG-434's explode gate and the +901 read.
+
+# The original vehicle AI on the default Play path (OG-441)
+
+Before OG-441 the race rival and the Cooper's car were OG-435 followers: CityRender movers (CityRace's path walk,
+`pursueCityVehicle`) moved their poses and the Vehicle followed. The vehicle AI itself was already ported (OG-113 /
+OG-142: the controllers in retail_ai, `Vehicle::_processAIFlags` 0x312081, `checkDestination` 0x309429,
+`setSpeed` 0x30bccd, GetNextRandomPos 0x31cf75, `Race::addOpponent` / `evaluate` for the world session) but nothing
+bound it to CityRender's cars.
+
+## The original
+
+- `Vehicle::Update` 0x313b01 calls checkDestination and `_processAIFlags` for a car with +344 0x800. The AI turns
+  towards CheckDestination's adjusted point and calls `accelerate` / `brake` on its own Vehicle; `UpdatePhysic`
+  0x30d6c9 limits the AI drive to +776 and, with +344 0x10000000 (a race), scales it by
+  `1 - 0.7 * turn amount` and adds `maximum * clamp(dot(player car - car, front) / 4500, -1, 1) * 0.67`.
+- One AIManager singleton: `addAI(Vehicle*, state)` 0x340305 makes a CopVehicleController (kind +240 = 3), a
+  VehicleController over civ_vehicle (kind 0, state 0 -> 1) or over scripted_vehicle (kind 6). The controller
+  answers the car's `EvNPCVehicle` raises (event 19): civ / scripted {1, 1} -> 1 runs `getNextPoint`
+  (`setCurrentWaypoint(waypoint)`, then the path's waypoint, waypoint++; past the path GetNextRandomPos(0, 1)).
+  `AIManager::onEvent` 20 / 21 (EvVehicleDestroyed / Deactivated) removes the car's controller; `Vehicle::clean`
+  0x310dcd runs `removeAI` first.
+- `Race::addOpponent` 0x3387f9 (script 33 AddRacer, 103): +776 = km/h * 1000 / 3600, `setPathToFollow`,
+  `removeAI`, `addAI(vehicle, RaceDriving = 1)` (movs r2, #1 at 0x338842), `setSpeed`, `showHighlight(0)`, the
+  minimap, +344 |= 0x10000000. `Race::evaluate` 0x338891: an opponent whose path size equals its current waypoint
+  has finished and takes a rank.
+- `VehicleChasePlayer` 0x33afda (script 26, opcode 37): `removeAI`, `addAI(car, 8)`, the target (the player's car
+  when PlayerTest +240 & 0x400 and getVehicle, else the player), +344 |= 0x400800, then
+  `|= !(lrand48() & 1) ? 0x200000 : 0x100000`, and with a target +776 = +188 and 0x1000. The pursuit drives to the
+  target (0x200000: target + front * 300; 0x100000: target +-200 cm by `Randomizer::rand() & 1`, drawn each frame)
+  and below 1500 cm from a target slower than 30 km/h raises 24: scripted_vehicle {8, 24} -> 4 (freeze), whose stop
+  raises 23 -> 11 (the driver gets out and the controller goes).
+- `ContactListener::Add`'s sensor branch (0x3206f8 / 0x320752): an AI car (+344 0x800, not dead, +792 clear) whose
+  sensor touches the player or the player's car calls `Vehicle::playHorn` 0x312fb9: column = lrand48() % 7, +972
+  resolved from -1 by a second lrand48 (% 2), sound row {226, 239, 230, 232, 229, 244, 243} (+972 0) or
+  {226, 239, 230, 232, 236, 227, 234}, +792 = 1 (only Vehicle init clears it).
+- `SpawnPoint::spawn` 0x3067d5 (traffic, group 3): `setSpeed`, then `addAI(vehicle, 0)` (movs r2, #0 at 0x3069ba).
+
+## The port
+
+- `CityVehicleWorld::Impl::Ai` (city_vehicle_physics.cpp) is the vehicle half of AIManager for one CityRender world:
+  a `RetailEventManager`, `RetailAiEventManagerBinding`, `RetailAiManager`, one `RetailAiVehicleBinding` per AI car
+  and the `RetailAiWorld` / `RetailAiVehicleBindingHost` / `RetailRandomPositionSource` callees. Deviation: the
+  original has one AIManager for every AI object; CityRender's fight AI (CityFightAi, OG-415/423) keeps its own.
+- Host callees bound for every car of the world: `raiseVehicleEvent` (EvNPCVehicle to the controllers),
+  `vehicleDestroyed` (EvVehicleDestroyed: removeAI), `objectSpeed` (the target's GetSpeed: Vehicle km/h, 0 for the
+  on-foot player), `randomizerRand` (`CityVehicleCallees::randomizer`, the application Randomizer),
+  `playerVehicle` (the world's driving car, so the race limit reads the player's car), and the contact host's
+  `playHorn` (`retailVehicleHornSound`, retail_vehicle.h, now shared with world_host_contacts).
+- `CityVehiclePhysics::raceOpponent` / `racePathFinished` (Race::addOpponent's Vehicle part / Race::evaluate's
+  opponent test), `chasePlayer` (VehicleChasePlayer's Vehicle part), `spawnTraffic` (SpawnPoint's traffic part),
+  `removeAi`, `aiState`, `placePlayer`, `worldFrames`, `worldAiControllers`.
+- The on-foot target is a LevelObject whose scene is the root node of the player's model path (the AI reads only
+  its absolute position and that it has a scene node), placed at the CityRender player pose each frame.
+- vulkan.cpp:
+  - Script 33: the rival's body is attached without the follower; the race's first frame runs `raceOpponent`
+    (`script33RivalPath`, `script33RivalSpeedKmh`). `CityRace::update` keeps Race::evaluate's player checkpoint
+    progression and takes the rival's current waypoint and finish from its Vehicle. OG-458's lost race is unchanged.
+  - Script 26: the Cooper's body is attached without the follower; the escape program's first frame runs
+    `chasePlayer` with the application lrand48 stream (the one draw opcode 37 makes, consumed by the hand-off
+    before OG-441). Its pose is its Vehicle's while it has one, after the escape program too (Release despawns it).
+  - `stepAiVehicleWorld`: GS3DStuff::update steps every Vehicle each frame. A frame in which the CityPlayback car
+    did not step the world (no Vehicle for it, or drive() skipped) is stepped by the AI car's own advance (no input).
+  - `bindMissionVehicle`: a SpawnPoint car the player drove keeps its Vehicle (health, damage) in its slot when a
+    mission car takes the playback car's place (before OG-441 the slot re-created it with the record's health).
+- `pursueCityVehicle` is gone.
+
+## Deviations and open items
+
+- The Cooper carries no driver NPC object (CityRender holds Loco only as the Cooper's occupant): the AI's
+  `driverNpc` answers NULL, so state 11 only stores the state and the Cooper stays stopped by the player. The
+  original's driver gets out and fights (VehicleController::switchState(11)).
+- Traffic is still CityAmbientDrive through the OG-435 follower. `spawnTraffic` is ported and unit-tested, but not
+  called by `updateCitySpawns`: traffic cars of kind 3 (cops) need the CopVehicleController's WantedLevelManager,
+  `spawnNPCInVehicle` and sight test (`canSeeLevelObject`, flags344 0x2000), which this AIManager half does not bind
+  (they throw `unreachable`), and civilian traffic AI changes every matrix case's lrand48 stream (one
+  GetNextRandomPos draw per arrival) and the traffic poses.
+- A wrecked SpawnPoint car does not explode: `Vehicle::Update`'s 5000 ms dead timer runs only when
+  `hasNode(repairLight)`, which CityRender's Vehicle host answers false (its effects are CityVehiclePose's, which a
+  SpawnPoint car does not have).
+- `EvPlayer` 9 / 10 (the player getting in / out, VehicleController::onEvent 22 retargeting a state-8 pursuit) is
+  not raised by CityRender; `CityVehicleWorld::raisePlayerEvent` is the entry for it.
+- Frame size (OG-441 review): GS3DStuff::update runs Vehicle::Update (checkDestination, _processAIFlags: the AI's
+  controls) once per frame with the unclamped elapsed, then the fixed 1/60 s physics steps of up to 250 ms
+  (RetailWorldUpdate::advance clamps > 249 to 250, as the original). With the player parked at the start the rival
+  finishes all 60 waypoints in 33, 50, 66 and 150 ms frames, but in 100 and 250 ms frames it leaves the course at
+  waypoint 30 / 31 (z jumps from ~1100 to ~2800 cm, then the car falls off the heightmap). The loss is not monotonic
+  in the frame size, so it is a trajectory-dependent escape at that spot, not a fixed frame-rate limit; whether the
+  original escapes there too is not established (open: compare PhysicAttributes' ground triangle / GetHeight
+  tracking at that waypoint against the ARM). The smoke drives the race in 33 ms frames.
+- The on-foot horn (ContactListener::Add 0x320752, the other body GetPlayer() + 4) cannot fire: CityRender's
+  vehicle world has no body for the player on foot, so only the player's car meets an AI car's sensor.
+
+## Evidence (OG-441)
+
+`city_vehicle_steering_test --assets` (flat heightmap; the fixture heightmap now has the eight LoadArrays material
+buffers GetNextRandomPos needs):
+- race rival (aPimpCar_00, kind 6): RaceDriving controller, +344 0xc00 | 0x10000000, +776 = 100 km/h, first
+  destination the first waypoint; each later destination the current waypoint; passes each waypoint within 500 cm;
+  finishes (Race::evaluate's test); faster with the player ahead than behind (the race limit); its destruction
+  removes its controller;
+- chase on foot (aCooper_00, kind 6), for both side bits: one lrand48, state 8, +344 0x401800 | side, +776 = +188,
+  the on-foot player as target; 8 -> 4 -> 11 and a stop within 1500 cm; Randomizer draws only for 0x100000;
+- chase by car: the target is the player's car; the Cooper closes from 200 m; its sensor plays the horn once and
+  resolves +972;
+- traffic (the pickup record as kind 0): one lrand48, civ_vehicle state 1, 0xc00, +776 = maxSpeed / 5, moving.
+
+`build/reviews/OG-441/scripts/mutations.py` (`logs/mutations.txt`) records the mutations the test catches.
+The live smoke (script 33) checks the rival is Race::addOpponent's RaceDriving Vehicle and reaches its second
+waypoint of 60 on the retail course; script 26 checks the Cooper chases the player.

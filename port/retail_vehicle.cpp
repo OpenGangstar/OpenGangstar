@@ -699,6 +699,22 @@ void RetailVehicle::clean() {
     host.vehicleDeactivated(*this); // EventManager::raise(EvVehicleDeactivated(this)) 0x310e50
 }
 
+// OG-441: Vehicle::playHorn 0x312fb9's draws and sound choice (retail_vehicle.h).
+std::int32_t retailVehicleHornSound(RetailVehicle &vehicle, const std::function<std::int32_t()> &lrand48) {
+    // 0x312fc4: r5 = lrand48() % 7 (__aeabi_idivmod).
+    const std::int32_t column = lrand48() % 7;
+    // 0x312fce: +972 == -1 -> lrand48() & 0x80000001 sign-fixed (% 2), stored to +972.
+    std::int32_t behavior = vehicle.tuning().driverBehavior;
+    if (behavior == -1) {
+        behavior = lrand48() % 2;
+        vehicle.setDriverRecord(vehicle.tuning().driverMetatype, behavior);
+    }
+    // The two .rodata rows the switch selects (0x312ff6.. / 0x313040..).
+    static constexpr std::array<std::int32_t, 7> plain{0xe2, 0xef, 0xe6, 0xe8, 0xe5, 0xf4, 0xf3};
+    static constexpr std::array<std::int32_t, 7> other{0xe2, 0xef, 0xe6, 0xe8, 0xec, 0xe3, 0xea};
+    return (behavior == 0 ? plain : other)[static_cast<std::size_t>(column)];
+}
+
 // Vehicle::setSpeed0x30bccd (OG-197).
 void RetailVehicle::setSpeed(RetailHeightController &physicInfo) {
     if (!physics())

@@ -842,9 +842,9 @@ Recorded, not changed:
 
 - 5 / 36 LimitToWeapon(0) and 28 / 48 release (80 / 81) are dropped by the
   timeline reader, as in every other scene (HUD, OG-407; see OG-409).
-- The Cooper's chase is `pursueCityVehicle` (straight pursuit at the scene's
-  CarSetSpeed), not the vehicle AI VehicleChasePlayer 0x33afda installs
-  (aiAddVehicle(8), ai target, flags344).
+- The Cooper's chase was `pursueCityVehicle` (straight pursuit at the scene's
+  CarSetSpeed). Since OG-441 it is the vehicle AI VehicleChasePlayer 0x33afda
+  installs (addAI(8), ai target, flags344; VEHICLE.md "OG-441").
 - The released Cooper, and with it the seated driver, is removed when it
   leaves the camera frustum (`cooperRemovalPending`), not by
   checkForDespawn's distance tests, which the Hummer already uses

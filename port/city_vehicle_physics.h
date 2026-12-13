@@ -36,6 +36,7 @@ class b2ContactListener;
 class b2World;
 class RetailAudio;
 class RetailHeightTerrain;
+class RetailIrrlichtRandomizer;
 class RetailRandom48;
 class RetailVehicle;
 
@@ -77,6 +78,16 @@ class CityVehicleWorld {
     void updateActive(const std::array<float, 3> &center, float halfExtentCm);
     std::size_t staticBodies() const;
     std::size_t vehicles() const; // OG-435: the CityVehiclePhysics registered in this world
+    // OG-441: the AIManager vehicle controllers (VehicleController / CopVehicleController) that drive this world's
+    // Vehicles (AIManager +12, the list AIManager::addAI(Vehicle*) 0x340305 appends to).
+    std::size_t aiControllers() const;
+    // OG-441: EventManager::raise(EvPlayer(state)) 0x35494d as the vehicle controllers receive it
+    // (VehicleController::onEvent 0x342585 case 22: state 9 / 10 retarget a pursuit between the player and the
+    // player's vehicle). PlayerTest raises 9 when the player gets in a car and 10 when he gets out.
+    void raisePlayerEvent(std::int32_t state);
+    // OG-441: the player's LevelObject position (the CityRender player pose) for an on-foot pursuit target
+    // (CityVehiclePhysics::chasePlayer); ignored before a chase created it.
+    void setPlayerPosition(const std::array<float, 3> &position);
 
     struct Impl;
     Impl &impl() { return *state; }
@@ -119,6 +130,9 @@ struct CityVehicleStatistics {
 struct CityVehicleCallees {
     RetailRandom48 *random48 = nullptr; // libc lrand48 (impact sounds); required when reached
     RetailAudio *audio = nullptr;       // SoundManager; null: CityRender has no audio device, nothing plays
+    // OG-441: irr::os::Randomizer::rand 0x1e07ed (the application's one Randomizer), which Vehicle::_processAIFlags
+    // 0x312081 draws for a pursuit's side offset (flags344 0x100000); required when reached.
+    RetailIrrlichtRandomizer *randomizer = nullptr;
     std::function<void()> killPlayer;   // PlayerTest::GetPlayer()->health = 0; required when reached
     // OG-435: EventManager::raise(EvPlayer(state)) 0x35494d of ContactListener::Add 0x32099e..0x3209c2 (state 4: a
     // metatype-38 car touched the player's car); required when reached.
@@ -178,6 +192,38 @@ class CityVehiclePhysics {
     bool held() const;   // following and held (see follow)
     bool resynchronize(); // whether the hold ended since the last call (the mover continues from the Vehicle's pose)
     std::size_t worldVehicles() const; // the Vehicles of this car's world (CityVehicleWorld::vehicles)
+
+    // ---- OG-441: the original vehicle AI (VEHICLE.md "OG-441"). A car the AI drives is not a follower: its own
+    // Vehicle::Update 0x313b01 runs Vehicle::_processAIFlags 0x312081 (accelerate / brake / turn towards +248 through
+    // CheckDestination 0x309429's adjusted point), and the controller (retail_ai.h) answers its EvNPCVehicle raises.
+    // Race::addOpponent 0x3387f9's Vehicle part: +776 = speedKmh * 1000 / 3600, setPathToFollow 0x307f69 (a Path of
+    // `waypoints`, Path::Load's signed integer XYZ), AIManager::removeAI 0x340671, addAI(vehicle, RaceDriving = 1)
+    // 0x340305, Vehicle::setSpeed 0x30bccd, then +344 |= 0x10000000. showHighlight(0) and displayOnMinimap are the
+    // caller's (CityRender's race marker and minimap).
+    void raceOpponent(const std::vector<std::array<float, 3>> &waypoints, float speedKmh);
+    // Race::evaluate 0x338891's opponent test: getPathToFollow() && getSize() == getCurrentWaypoint().
+    bool racePathFinished() const;
+    // VehicleChasePlayer 0x33afda's Vehicle part (after the driver's initInVehicle): removeAI, addAI(vehicle, 8),
+    // +140 = the player's vehicle when PlayerTest +240 has 0x400 and getVehicle answers one, else the player;
+    // +344 |= 0x400800, then |= (lrand48() & 1 ? 0x100000 : 0x200000); with a target +776 = +188 and +344 |= 0x1000.
+    // PlayerTest +240 & 0x400 with getVehicle is the world's driving car (CityPlayback's seated car). The on-foot
+    // target is the player's LevelObject: `player`'s model as its scene node (CityRender draws the player from that
+    // actor), placed at `playerPosition` (setPlayerPosition each frame).
+    void chasePlayer(RetailRandom48 &random, const CityActor &player, const std::array<float, 3> &playerPosition);
+    // CityVehicleWorld::setPlayerPosition of this car's world (the on-foot target's pose for the next world frame).
+    void placePlayer(const std::array<float, 3> &position);
+    // SpawnPoint::spawn 0x3067d5's traffic part (group 3, after PhysicAttributes::Init): Vehicle::setSpeed 0x30bccd
+    // (+776 = lanes * maxSpeed / 5 and the bodies' velocity along the front), then AIManager::addAI(vehicle, 0).
+    void spawnTraffic(RetailRandom48 &random); // the application lrand48 stream addAI's GetNextRandomPos draws
+    // AIManager::removeAI(Vehicle*) 0x340671 (Vehicle::clean / disable / OnDespawn run it first).
+    void removeAi();
+    // The controller's state (VehicleController +4), none when no controller drives this car.
+    std::optional<std::uint32_t> aiState() const;
+    std::size_t worldAiControllers() const; // CityVehicleWorld::aiControllers of this car's world
+    // The world frames stepped so far (any car's advance). An AI car's owner steps the world itself (advance with no
+    // input: the car does not drive) in a frame no CityPlayback car stepped it, as GS3DStuff::update steps every
+    // Vehicle whether or not the player has one.
+    std::uint64_t worldFrames() const;
     // The CityVehiclePose deformation words the collisions of the last advance raised (Vehicle::collision's
     // repairVisualState branch 0x3134c0: front target 0 when the impact faces the front, else rear 1).
     std::array<float, 2> deformation() const;

@@ -39,23 +39,6 @@ void bindSkippableCinematic(RetailMissionHooks& mission)
 
 } // namespace
 
-void verifyVehiclePursuit()
-{
-    auto terrain = flatTerrain();
-    CityVehiclePose vehicle{{0, 0, 0}, 0};
-    pursueCityVehicle(vehicle, terrain, {1000, 0, 0}, 1, 50);
-    require(std::abs(vehicle.position[0] - 50) < 0.01f && vehicle.wheelTravel == 50,
-            "Vehicle pursuit did not advance toward its live target.");
-    for (int step = 0; step < 20; ++step)
-        pursueCityVehicle(vehicle, terrain, {1000, 0, 0}, 1, 50);
-    require(std::abs(vehicle.position[0] - 650) < 0.01f && vehicle.wheelTravel == 650,
-            "Vehicle pursuit did not stop at the following distance.");
-    terrain.walls.push_back({{{700, -2000, 0}, {700, 2000, 0}, {700, -2000, 500}}});
-    const auto before = vehicle.position;
-    pursueCityVehicle(vehicle, terrain, {1500, 0, 0}, 1, 50);
-    require(vehicle.position == before, "Vehicle pursuit drove into an impassable wall.");
-}
-
 void verifyTaggedKillTargets()
 {
     // NPC::tagForKill sets one flag bit while TagForKill counts every command, and NPC death

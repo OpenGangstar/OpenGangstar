@@ -10348,9 +10348,9 @@
     },
     {
       "id": "OG-441",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Vehicle AI for traffic, the race rival and Cooper (replace the CityRender mover adapter): horn, collision reaction, a wrecked spawn car exploding, a mission car replacing a spawn car keeping its health.",
-      "notes": "From the OG-435 review."
+      "notes": "From the OG-435 review. Done for the race rival and Cooper: a per-world vehicle AIManager in city_vehicle_physics drives the RetailVehicles through their own controls; Race::addOpponent 0x3387f9 (RaceDriving 1, catch-up flag 0x10000000) and VehicleChasePlayer 0x33afda (state 8, flags 0x400800 plus one lrand48 side bit; on foot the target is the player LevelObject, GetSpeed 0); shared retailVehicleHornSound (0x3206f8/0x320752); a spawn car keeps its Vehicle and health when a mission car replaces it; pursueCityVehicle removed. Cooper's lrand48 draw shifts the later fights of the cp25:2 and cp26:3 chains (script 27/28 vitals and frame counts; 3 identical runs); no pin moved. Traffic AI, the wrecked spawn car explosion, the Cooper driver exit (state 11) and EvPlayer 9/10 remain (VEHICLE.md OG-441). Reviewed and rebased onto OG-460 with fixes, BATCH127 with the full matrix and 33+lost."
     },
     {
       "id": "OG-442",
@@ -10477,6 +10477,18 @@
       "status": "TODO",
       "description": "Replace the City retry's playback rebuild with the original rewind so the car survives a retry mid-exit (then the door-feed car-removed guard can go, or be reworded as standing in for the rewind); port Respawn's pre-vehicle steps (EvPlayer 0x16/0xb, +0x1a8, _SetTarget, wanted reset) once the retry no longer squeezes the rewind into the press frame; skip _Draw on other top-state changes (GSBlockingTutorial, shop menus); scripted seats and exits of no-clips cars and ambient 101 (moveObject, the van handshake, teleportTo); run the OG-460 reviewer's unrun mutations r1..r5.",
       "notes": "From the OG-460 review."
+    },
+    {
+      "id": "OG-463",
+      "status": "TODO",
+      "description": "Vehicle AI remainder: traffic AI (spawnTraffic from updateCitySpawns; cop traffic needs WantedLevelManager, spawnNPCInVehicle and canSeeLevelObject bindings); the wrecked spawn car explosion (5000 ms death timer, repair-light node, a pose for spawn cars); the Cooper driver exit (state 11) once CityRender has a driver NPC; unify the vehicle AIManager with CityFightAi's and the EvPlayer receivers, then raise EvPlayer 9/10; tighten the script 26 smoke (AI state 8, flags, distance shrinking); the on-foot horn has no player body in the vehicle world.",
+      "notes": "From the OG-441 review."
+    },
+    {
+      "id": "OG-464",
+      "status": "TODO",
+      "description": "The race rival leaves the course near waypoint 30 at some frame sizes (100 ms and 250 ms fail, 33/50/66/150 ms finish; OG-441 review sweep): compare PhysicAttributes ground tracking and GetHeight at that spot against ARM (Vehicle::Update runs once per frame with unclamped elapsed, physics clamps to 250 ms) and fix if the port deviates.",
+      "notes": "From the OG-441 review."
     }
   ],
   "orchestrator_resources": [

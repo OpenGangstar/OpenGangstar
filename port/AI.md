@@ -405,3 +405,11 @@ that these opponents are not AIManager controllers; see below.)
 * OG-444: `CityPlayback::detachedCopy` gives a test step's copy (the script 36 harness's `isolatedFight` and
   `secondFight`) its own AIManager, so the copy's updates cannot reach this playback's controllers. A RetailAiManager
   is not copyable, so a playback whose AIManager holds a controller is refused (logic_error) rather than shared.
+
+## CityRender's vehicle controllers (OG-441)
+
+CityRender's race rival (script 33, `Race::addOpponent`: RaceDriving) and the Cooper (script 26,
+`VehicleChasePlayer`: state 8) are driven by `RetailVehicleController` over `RetailAiVehicleBinding`, owned by
+`CityVehicleWorld::Impl::Ai` (city_vehicle_physics.cpp): the vehicle half of AIManager for one CityRender vehicle
+world, with its own `RetailEventManager`. CityFightAi (OG-415 / OG-423) keeps the NPC half; the original has one
+AIManager for both (deviation). The bound callees, deviations and evidence are in VEHICLE.md "OG-441".

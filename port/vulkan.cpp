@@ -906,6 +906,8 @@ struct CityRender : CityMaterialPipelines {
     bool locoCooperPending = false;
     std::optional<CityVehiclePose> locoCooper;
     CityVehicleBody locoCooperBody; // OG-435: the Cooper's Vehicle while script 26's escape program pursues
+    bool locoCooperChasing = false; // OG-441: VehicleChasePlayer (37) gave the Cooper's Vehicle its pursuit AI
+    std::uint64_t aiWorldFrame = UINT64_MAX; // OG-441: the vehicle world's frame count stepAiVehicleWorld saw last
     std::optional<RetailScriptExecution> locoCooperScript;
     bool cooperRemovalPending = false;
     // OG-320: hummerRemovalPending is the mission car's LevelObject +4 bit 0x400 (Release, Script case 23);
@@ -4943,6 +4945,25 @@ void syncCitySpawnPlaybackCar(CityRender& city)
     city.spawnPlaybackCar.reset();
 }
 
+// OG-441: GS3DStuff::update steps every Vehicle each frame. The CityPlayback car's advance (CityPlayback::drive) is
+// the world's frame; in a frame it did not run (no playback car Vehicle, or drive() skipped) an AI car's owner runs it
+// (`body`'s advance: no input, the car does not drive) so the AI keeps driving.
+void stepAiVehicleWorld(CityRender& city, CityVehicleBody& body, double deltaMs)
+{
+    if (!body.physics) return;
+    auto& physics = *body.physics;
+    if (physics.worldFrames() == city.aiWorldFrame) {
+        CityVehicleCallees callees;
+        callees.random48 = city.random48;
+        callees.audio = city.audio.get();
+        callees.randomizer = &retailApplicationRandomizer();
+        callees.raisePlayerEvent = city.playback.playerEvent;
+        CityVehicleStatistics statistics;
+        physics.advance(deltaMs, 0, 0, callees, statistics);
+    }
+    city.aiWorldFrame = physics.worldFrames();
+}
+
 // OG-332: whether SpawnPoint slot `slot` is the car the player drives (the current spawnPlaybackCar binding).
 bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot)
 {
@@ -5509,8 +5530,8 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
 //  * raiseVehicleDestroyed (0x31328e, EventManager::raise 0x35494d of EvVehicleDestroyed {0x14, this}). Its one
 //    receiver is AIManager (AIManager() 0x340129 attaches 17 / 18 / 20 / 21; no other EventManager::attach call
 //    site names 20): AIManager::onEvent 0x340741 removes this car's VehicleController
-//    (RetailAiManager::removeVehicleTarget). CityRender keeps no AIManager and runs AIManager::addAI for no
-//    CityPlayback car (a script car's Enable is CityRender's staging: OG-424 notes, open item), so the car
+//    (RetailAiManager::removeVehicleTarget). CityRender's vehicle AIManager half (OG-441, CityVehicleWorld) drives
+//    only the race rival and the Cooper; it runs AIManager::addAI for no CityPlayback car (a script car's Enable is CityRender's staging: OG-424 notes, open item), so the car
 //    has no VehicleController and the raise removes none.
 bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
 {
@@ -6003,6 +6024,20 @@ const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
         throw std::runtime_error("Missing mission vehicle geometry for " + std::string(name));
     const auto& geometry = *vehicleGeometry;
     if (opening.vehicleActor != size_t(actor - opening.actors.begin())) {
+        // OG-441: a SpawnPoint car the player drove (spawnPlaybackCar) stays the GameObjectManager Vehicle it was
+        // when a mission car takes the CityPlayback car's place: its slot keeps the same Vehicle (health, damage
+        // words, pose) as a parked SpawnPoint car, as bindCitySpawnPlaybackCar does between two SpawnPoint cars.
+        // Before OG-441 the slot re-created its Vehicle with the record's health.
+        auto& playback = city.playback;
+        if (city.spawnPlaybackCar && opening.vehicleActor == city.spawnPlaybackCar->actor && playback.vehicle &&
+            playback.vehicle->physics) {
+            if (auto& left = city.spawnPoses.at(city.spawnPlaybackCar->slot)) {
+                left->body.context = std::move(playback.vehicle->physicsContext);
+                left->body.physics = std::move(playback.vehicle->physics);
+                left->body.physics->setDriving(false);
+                left->body.physics->setFollowing(false);
+            }
+        }
         city.vehicleFirstVertex = geometry.vehicleFirstVertex;
         const auto first = city.vertices.begin() + geometry.vehicleFirstVertex;
         city.vehicleVertices.assign(first, first + geometry.vehicleVertexCount);
@@ -7805,6 +7840,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         cooperPose.reset();
         city.locoCooper.reset();
         city.locoCooperBody = {}; // OG-435
+        city.locoCooperChasing = false;
         city.cooperRemovalPending = false;
     }
     if (city.playback.payphoneDisablePending && city.playback.payphonePursuer && city.playback.payphoneAttack) {
@@ -10180,6 +10216,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
                     cityRender->locoCooper.reset();
                     cityRender->locoCooperBody = {}; // OG-435
+                    cityRender->locoCooperChasing = false;
                     cityRender->cooperRemovalPending = false;
                     const auto& actor = bindHummerGeometry(*cityRender);
                     const auto placement = std::find_if(scene.placements.begin(), scene.placements.end(),
@@ -11736,8 +11773,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->locoCooperScript && playback.player && cityRender->locoCooper) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     auto& cooper = *cityRender->locoCooper;
-                    const auto& position = playback.vehicle && playback.vehicle->occupied
-                        ? playback.vehicle->position : playback.player->position;
                     RetailTravelHooks travel;
                     RetailMissionHooks escape;
                     bindMissionLifecycle(*cityRender, escape); // OG-147: ScriptManager's mission wrappers run Mission
@@ -11775,25 +11810,48 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->locoCooperScript.reset();
                     } else if (cityRender->locoCooper) {
-                        // OG-435: the Cooper is a Vehicle of the player car's world that follows the pursuit
-                        // (CityVehicleBody); held (rammed above 10 km/h, or blocked), it brakes alone.
+                        // OG-441: the Cooper is a Vehicle of the player car's world driven by its own controller:
+                        // the escape program's VehicleChasePlayer (37, consumed by the hand-off) runs its Vehicle
+                        // part once (removeAI, addAI(8), the target, +344 0x400800 | its lrand48 side, +776 = +188,
+                        // 0x1000); the world's frame (the playback car's step) runs _processAIFlags' pursuit.
                         auto& body = cityRender->locoCooperBody;
                         body.attach(cityRender->opening.actors.at(*cityRender->cooperActor), cityRender->terrain,
-                                    cooper.position, cooper.yaw, cooper.groundTriangle, true, cooper.health > 0
+                                    cooper.position, cooper.yaw, cooper.groundTriangle, false, cooper.health > 0
                                         ? std::optional<int32_t>{cooper.health} : std::nullopt);
-                        if (body.moverFrame(cityRender->terrain, cooper.position, cooper.yaw, cooper.groundTriangle)) {
-                            pursueCityVehicle(cooper, cityRender->terrain, position,
-                                              route.locoCooperIntro.vehicleDrives.front().speedCmPerMs, delta);
-                            body.follow(cityRender->terrain, cooper.position, cooper.yaw, cooper.groundTriangle, delta);
+                        if (!cityRender->locoCooperChasing) {
+                            if (!playback.random48)
+                                throw std::logic_error("VehicleChasePlayer 0x33afda: lrand48 without the application stream.");
+                            const auto& actors = cityRender->opening.actors;
+                            const auto found = std::find_if(actors.begin(), actors.end(),
+                                [](const CityActor& actor) { return actor.name == "Player"; });
+                            CityActor player{};
+                            player.name = "Player";
+                            body.physics->chasePlayer(*playback.random48, found != actors.end() ? *found : player,
+                                                      playback.player->position);
+                            cityRender->locoCooperChasing = true;
                         }
-                        cooper.health = body.frame().health;
                     }
                 }
-                // OG-435: the Cooper's Vehicle leaves with the Cooper (Disable / Release: clean 0x310dcd), and its
-                // pursuit's end parks it.
-                if (!cityRender->locoCooper) cityRender->locoCooperBody = {};
-                else if (!cityRender->locoCooperScript && cityRender->locoCooperBody.physics)
-                    cityRender->locoCooperBody.physics->setFollowing(false);
+                // OG-435: the Cooper's Vehicle leaves with the Cooper (Disable / Release: clean 0x310dcd, whose first
+                // call is AIManager::removeAI). OG-441: past the escape program its controller keeps driving it, so
+                // the Cooper's pose is its Vehicle's while it has one.
+                if (!cityRender->locoCooper) {
+                    cityRender->locoCooperBody = {};
+                    cityRender->locoCooperChasing = false;
+                } else if (cityRender->locoCooperChasing && cityRender->locoCooperBody.physics) {
+                    auto& cooper = *cityRender->locoCooper;
+                    auto& body = cityRender->locoCooperBody;
+                    stepAiVehicleWorld(*cityRender, body, delta);
+                    // The on-foot target's pose for the next world frame (PlayerTest's own position).
+                    if (playback.player) body.physics->placePlayer(playback.player->position);
+                    const auto before = cooper.position;
+                    body.moverFrame(cityRender->terrain, cooper.position, cooper.yaw, cooper.groundTriangle);
+                    const auto cooperFrame = body.frame();
+                    cooper.speed = cooperFrame.speed;
+                    cooper.steering = cooperFrame.steeringDegrees;
+                    cooper.wheelTravel += std::hypot(cooper.position[0] - before[0], cooper.position[1] - before[1]);
+                    cooper.health = cooperFrame.health;
+                }
                 if (cityRender->nextMissionScript) {
                     const auto& next = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const bool postLc = playback.openingMissionsPaid[1];
@@ -12501,8 +12559,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // the native PlayerTest's with the player car clips, else the car's occupancy.
                 const auto* car = playback.vehicle && !playback.vehicle->exploded && cityPlayerHoldsVehicleWord(*cityRender)
                     ? &*playback.vehicle : nullptr;
-                // OG-435: the rival is a Vehicle of the player car's world that follows the race path
-                // (CityVehicleBody); held, it brakes alone and the path waits.
+                // OG-441: the rival is a Vehicle of the player car's world driven by its own VehicleController:
+                // script 33's AddRacer (103) ran Race::addOpponent 0x3387f9 (its path, RaceDriving, setSpeed and
+                // the race limit 0x10000000) once; the world's frame (the player car's advance) drove it.
                 auto& rival = race.rival;
                 const auto& actors = cityRender->opening.actors;
                 const auto rivalActor = std::find_if(actors.begin(), actors.end(),
@@ -12510,16 +12569,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (rivalActor == actors.end())
                     throw std::runtime_error("Missing Script 33 race opponent actor " + route.script33Rival + ".");
                 race.rivalBody.attach(*rivalActor, cityRender->terrain, rival.position, rival.yaw, rival.groundTriangle,
-                                      true);
-                const bool rivalHeld =
-                    !race.rivalBody.moverFrame(cityRender->terrain, rival.position, rival.yaw, rival.groundTriangle);
-                if (race.update(route, cityRender->terrain, car, delta, rivalHeld))
+                                      false);
+                auto& rivalPhysics = *race.rivalBody.physics;
+                if (!race.rivalStarted) {
+                    rivalPhysics.raceOpponent(route.script33RivalPath, route.script33RivalSpeedKmh);
+                    race.rivalStarted = true;
+                }
+                stepAiVehicleWorld(*cityRender, race.rivalBody, delta);
+                const auto before = rival.position;
+                race.rivalBody.moverFrame(cityRender->terrain, rival.position, rival.yaw, rival.groundTriangle);
+                const auto rivalFrame = race.rivalBody.frame();
+                rival.speed = rivalFrame.speed;
+                rival.steering = rivalFrame.steeringDegrees;
+                rival.wheelTravel += std::hypot(rival.position[0] - before[0], rival.position[1] - before[1]);
+                rival.health = rivalFrame.health;
+                if (race.update(route, car, rivalPhysics.vehicle().getCurrentWaypoint(), rivalPhysics.racePathFinished()))
                     playCue({0, 211, CityAudioAction::playOnce});
-                if (!rivalHeld)
-                    race.rivalBody.follow(cityRender->terrain, rival.position, rival.yaw, rival.groundTriangle, delta);
-                rival.health = race.rivalBody.frame().health;
-                // Past the race the path no longer drives the rival: its Vehicle stays where the race left it.
-                if (race.finished) race.rivalBody.physics->setFollowing(false);
                 if (race.finished) {
                     if (race.rank == 1) {
                         // OG-178: script 33 100-112: wait race end, StopObject(Player), MissionClearConditions,
@@ -16009,6 +16074,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.checkpointMeshes[32].empty() || render.raceRivalVertices.empty())
                             throw std::runtime_error("Script 33 did not bind the rival and the retail race marker.");
                         auto& activeRace = *playback.script33Race;
+                        // OG-441: the race's first frame runs AddRacer's Race::addOpponent after the world's frame;
+                        // the rival's Vehicle drives from the next one.
+                        update(250);
                         const auto rivalBefore = activeRace.rival.position;
                         update(250);
                         if (activeRace.rival.position == rivalBefore || activeRace.finished)
@@ -16129,9 +16197,31 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                       << ").\n" << std::flush;
                             return;
                         }
+                        // OG-441: Race::addOpponent's VehicleController drives the rival through its own controls.
+                        auto& rivalVehicle = activeRace.rivalBody.physics->vehicle();
+                        if (activeRace.rivalBody.physics->aiState() != std::optional<std::uint32_t>{1} ||
+                            (rivalVehicle.vehicleFlags() & 0x10000c00u) != 0x10000c00u ||
+                            rivalVehicle.pathToFollow()->getSize() != static_cast<int32_t>(route.script33RivalPath.size()))
+                            throw std::runtime_error("Script 33's rival is not Race::addOpponent's RaceDriving Vehicle.");
+                        // The rival drives the retail course itself: with the player seated at the start it passes
+                        // its first waypoints (VehicleController::getNextPoint on each EvNPCVehicle(1) arrival).
+                        int rivalFrames = 0;
+                        // 33 ms frames: in 100 and 250 ms frames the rival leaves the course at waypoint 30 / 31
+                        // (VEHICLE.md "OG-441", frame size; open).
+                        for (; rivalFrames < 3000 && activeRace.rivalWaypoint < 2 && !activeRace.finished; ++rivalFrames)
+                            update(33);
+                        if (activeRace.rivalWaypoint < 2 || activeRace.finished || playback.missionFailure)
+                            throw std::runtime_error("Script 33's rival did not drive its course (waypoint " +
+                                                     std::to_string(activeRace.rivalWaypoint) + " of " +
+                                                     std::to_string(route.script33RivalPath.size()) + ").");
+                        std::cout << "Script 33's rival reached waypoint " << activeRace.rivalWaypoint << " of "
+                                  << route.script33RivalPath.size() << " after " << rivalFrames
+                                  << " frames of 33 ms (Race::addOpponent's VehicleController).\n";
+                        // Race::evaluate after the opponent finished first: rank 1 goes to the rival, the player's
+                        // later finish is no win (failLostRace, OG-458).
                         auto loss = activeRace;
-                        for (int step = 0; step < 1000 && !loss.finished; ++step)
-                            loss.update(route, render.terrain, &car, 1000);
+                        for (int step = 0; step < 3 && !loss.finished; ++step)
+                            loss.update(route, &car, static_cast<int32_t>(route.script33RivalPath.size()), true);
                         if (!loss.finished || loss.rank == 1 || loss.rivalWaypoint != route.script33RivalPath.size())
                             throw std::runtime_error("Script 33 awarded a win after the rival finished first.");
                         const auto cashBeforeWin = playback.playerCash;

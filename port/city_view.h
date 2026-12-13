@@ -599,13 +599,16 @@ struct CityVehicleBody {
 
 struct CityRace {
     explicit CityRace(const CityVehiclePose& initial) : rival(initial) {}
-    // OG-435: a held rival (rivalBody) does not move along its path; the race still checks the player's waypoints.
-    // OG-460: `player` is the car of PlayerTest::getVehicle (the vehicle word), NULL when the player holds none.
-    bool update(const CityPostFightScene::MissionCheckpoint& route, const CityTerrain& terrain,
-                const CityVehiclePose* player, double deltaMs, bool rivalHeld = false);
+    // Race::evaluate 0x338891: the player's checkpoint progression and the opponent's finish. OG-460: `player` is the
+    // car of PlayerTest::getVehicle (the vehicle word), NULL when the player holds none. OG-441: the rival is driven
+    // by its Vehicle's VehicleController (CityVehiclePhysics::raceOpponent); `rivalWaypoint` is its Vehicle's
+    // getCurrentWaypoint and `rivalFinished` Race::evaluate's opponent test (path size == current waypoint).
+    bool update(const CityPostFightScene::MissionCheckpoint& route, const CityVehiclePose* player,
+                std::int32_t rivalCurrentWaypoint, bool rivalFinished);
 
     CityVehiclePose rival;
     CityVehicleBody rivalBody; // OG-435
+    bool rivalStarted = false; // OG-441: Race::addOpponent ran (the rival's Vehicle has its path and controller)
     size_t playerWaypoint = 0, rivalWaypoint = 0;
     int rank = 0;
     bool finished = false;
@@ -1175,8 +1178,6 @@ const CityMissionCinematic::Motion* cityCinematicMotion(const CityMissionCinemat
                                                        std::string_view actor, double elapsedMs);
 std::optional<std::array<float, 3>> cityTailingActorPosition(const CityMissionCinematic& scene,
     std::string_view actor, const CityTerrain& terrain, double elapsedMs);
-void pursueCityVehicle(CityVehiclePose& vehicle, const CityTerrain& terrain,
-                       const std::array<float, 3>& target, float cruiseSpeedCmPerMs, double elapsedMs);
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,
     std::string_view actor, const CityTerrain& terrain, double elapsedMs);
 std::optional<CityVehiclePose> cityCinematicVehiclePose(const CityMissionCinematic& scene,

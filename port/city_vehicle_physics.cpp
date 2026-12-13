@@ -2,18 +2,23 @@
 #include "city_vehicle_physics.h"
 
 #include "retail_actor_graph.h"
+#include "retail_ai.h"
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"
 #include "retail_audio.h"
 #include "retail_contacts.h"
+#include "retail_events.h"
 #include "retail_game_object_list.h"
 #include "retail_height.h"
 #include "retail_jump_surface.h"
 #include "retail_level_object.h"
 #include "retail_libgcc.h"
 #include "retail_physic_material_types.h"
+#include "retail_npc_path.h"
 #include "retail_physics.h"
 #include "retail_random48.h"
+#include "retail_random_position.h"
+#include "retail_randomizer.h"
 #include "retail_scene.h"
 #include "retail_scene_pool.h"
 #include "retail_trail.h"
@@ -123,6 +128,9 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     std::shared_ptr<RetailLevelObject> playerObject; // PlayerTest::GetPlayer's Character identity
     RetailPhysicsOwnerState playerOwner{5, 0, 0, 0}; // its Box2DUserInfo owner (category 5)
     std::shared_ptr<RetailVehicle> car;
+    // OG-441: the Path Race::addOpponent gives the car (Vehicle +300 setPathToFollow; ScriptManager owns the script's
+    // Path objects in the original, this car owns its copy of the race's).
+    std::unique_ptr<RetailNpcPath> racePath;
     // OG-435: the Vehicle's identity while it is registered in the world, also inside ~Vehicle (whose DestroyBody
     // reaches ContactListener::Remove for the sensor contacts after `car` is already reset).
     RetailVehicle *self = nullptr;
@@ -156,7 +164,9 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
         return attributes.createPhysicAttributes(v, count, body);
     }
     const RetailLevelObject *player() override { return playerObject.get(); }
-    RetailVehicle *playerVehicle() override { return driving ? car.get() : nullptr; }
+    // PlayerTest::getVehicle 0x301231: the world's one driving car (OG-441: also for the other cars of the world, whose
+    // UpdatePhysic race limit 0x10000000 reads the player's car; before OG-441 only the driving car asked).
+    RetailVehicle *playerVehicle() override;
     // PlayerTest::driftFinished 0x301821 / jumpFinished 0x3017ed / addDistanceDriven 0x301855 /
     // addCurrentDriftDistance 0x300e2d / addCurrentJumpDistance 0x300e4d on the playback's words.
     CityVehicleStatistics &stats(const char *callee) {
@@ -308,11 +318,13 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
             unreachable("PlayerTest::GetPlayer()->health = 0 outside CityVehiclePhysics::advance");
         callees->killPlayer();
     }
-    // ~Vehicle 0x311499 (the playback replacing or dropping its car): EventManager::raise(EvVehicleDestroyed),
-    // whose receivers are the AI vehicle controllers (retail_ai); no CityRender controller drives or follows
-    // this car, so the raise reaches no listener.
-    void vehicleDestroyed(RetailVehicle &) override {}
-    void raiseVehicleEvent(RetailVehicle &, std::int32_t) override { unreachable("EventManager::raise(EvNPCVehicle)"); }
+    // ~Vehicle 0x311499, Update's death water and explode: EventManager::raise(EvVehicleDestroyed(this)), whose receiver
+    // is AIManager::onEvent 0x340741 (case 20: removeAI of the controller driving this car). OG-441: the world's
+    // AIManager (CityVehicleWorld's vehicle controllers).
+    void vehicleDestroyed(RetailVehicle &v) override;
+    // OG-441: EventManager::raise(EvNPCVehicle(type, this)) 0x35494d from _processAIFlags / cleanupTargetDetection, to
+    // the world's vehicle controllers (VehicleController::onEvent 0x342585 case 19), synchronously.
+    void raiseVehicleEvent(RetailVehicle &v, std::int32_t type) override;
     void displayOnMinimap(RetailVehicle &, bool, bool) override { unreachable("ScriptManager::displayOnMinimap 0x33e975"); }
     void taggedKilled() override { unreachable("ScriptManager::taggedKilled 0x33cfed"); }
     void recordVehicleSpeed(std::int32_t kph) override {
@@ -360,11 +372,21 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     void setSoundSourcePosition(std::int32_t, std::int32_t, const RetailVehiclePoint &) override {
         unreachable("SoundManager::setSourcePos 0x35294d");
     }
+    // _processAIFlags' sight test runs only with flags344 0x2000 (a CopVehicleController pursuit); no CityRender AI car
+    // sets it (OG-441: race 0xc00 | 0x10000000, chase 0x401800 | 0x100000 / 0x200000, traffic 0xc00).
     bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &, RetailVehiclePoint &) override {
-        unreachable("LevelObject::canSeeLevelObject 0x317381");
+        unreachable("LevelObject::canSeeLevelObject 0x317381 (flags344 0x2000)");
     }
-    float objectSpeed(RetailLevelObject &) override { unreachable("LevelObject::GetSpeed of an AI target"); }
-    std::int32_t randomizerRand() override { unreachable("irr::os::Randomizer::rand 0x1e07ed (vehicle AI)"); }
+    // OG-441: the AI target's vt+0x58 GetSpeed: Vehicle::GetSpeed 0x307ba5 for the player's car, the LevelObject base
+    // 0x2f1431 (0.0f, the slot Character keeps) for the player on foot.
+    float objectSpeed(RetailLevelObject &target) override { return target.getSpeed(); }
+    std::int32_t randomizerRand() override {
+        auto *randomizer = callees ? callees->randomizer : nullptr;
+        if (!randomizer)
+            throw std::logic_error("OG-441: irr::os::Randomizer::rand 0x1e07ed reached by a CityRender Vehicle without "
+                                   "the application Randomizer.");
+        return randomizer->rand();
+    }
     const RetailLevelObject *playerUnknown312() override { unreachable("PlayerTest +312"); }
     bool playerUnknown372() override { unreachable("PlayerTest +372"); }
     RetailTrailManager &trailManager() override { return trails; }
@@ -412,6 +434,7 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     std::unique_ptr<RetailWorldUpdate> update;
     double clockMs = 0;
     std::uint32_t lastMs = 0;
+    std::uint64_t frames = 0; // OG-441: world frames stepped (CityVehiclePhysics::worldFrames)
     RetailPhysicsOwnerState noPlayer{5, 0, 0, 0};
     b2World *staticWorld = nullptr;
     RetailJumpSurfaceSequence sequence; // GS3DStuff's function-local jump ID (one per heightmap context)
@@ -461,12 +484,18 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
             owner.jumps->activate(*staticWorld);
         owner.active = true;
     }
-    ~Impl() {
-        if (staticWorld)
-            for (auto &owner : owners)
-                if (owner.active)
-                    deactivate(owner);
-    }
+    // OG-441: the vehicle half of the AIManager singleton (AIManager +12's controllers, their EventManager receivers
+    // and the RetailAiWorld they read), created at the first AI call; and the player's LevelObject an on-foot pursuit
+    // targets (VehicleChasePlayer). VEHICLE.md "OG-441".
+    struct Ai;
+    std::unique_ptr<Ai> ai;
+    Ai &vehicleAi();
+    struct PlayerTarget;
+    std::unique_ptr<PlayerTarget> playerTarget;
+    // The lrand48 stream an AI call outside a world frame draws from (CityVehiclePhysics::spawnTraffic's addAI).
+    RetailRandom48 *scopedRandom48 = nullptr;
+    RetailRandom48 &random48(const char *callee);
+    ~Impl();
     void jumpShape(RetailPhysicsOwnerState &owner, b2Shape &shape) {
         // ContactFilter::ShouldCollide's owner->+24->SetCurrentJumpShape 0x31ccf1 of the Vehicle that owns `owner`.
         for (auto *c : cars)
@@ -534,7 +563,10 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     }
     void lockPlayerControls() override { unreachable("ContactListener lockPlayerControls"); }
     void playerOnObjectKilled(RetailPhysicsOwnerState &) override { unreachable("ContactListener onObjectKilled"); }
-    void playHorn(RetailPhysicsOwnerState &) override { unreachable("ContactListener Vehicle::playHorn"); }
+    // OG-441: ContactListener::Add's sensor branch (0x3206f8 / 0x320752): an AI car's (flags344 0x800) sensor touched
+    // the player or the player's car: Vehicle::playHorn 0x312fb9 (retailVehiclePlayHorn) with the frame's lrand48
+    // stream and SoundManager.
+    void playHorn(RetailPhysicsOwnerState &o) override;
     void explode(RetailPhysicsOwnerState &, bool) override { unreachable("ContactListener explode"); }
     void collision(RetailPhysicsOwnerState &o, RetailContactVector impact, int category) override {
         ownedCar(o, "ContactListener Vehicle::collision of an owner that is no CityRender Vehicle")
@@ -552,6 +584,212 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
         frame->raisePlayerEvent(4);
     }
 };
+
+// ---------------------------------------------------------------- OG-441: the vehicle AI
+namespace {
+// The player's Character as the AI reaches it (Vehicle +140 of an on-foot pursuit, GetPlayer() + 4): a LevelObject whose
+// scene node (+16) is a scene of the player's model, placed at the CityRender player pose (GetPosition 0x31684d reads the
+// node's cached absolute translation; _processAIFlags 0x312081 drops a target without a scene node).
+struct CityPlayerLevelObject final : RetailLevelObject {
+    using RetailLevelObject::RetailLevelObject;
+    void adoptScene(std::shared_ptr<RetailActorScene> scene) { storeSceneNode(std::move(scene)); }
+};
+} // namespace
+
+struct CityVehicleWorld::Impl::PlayerTarget {
+    RetailActorGraph graph;
+    Clock clock;
+    RetailScenePoolManager pools{graph, clock};
+    RetailLevelObjectTables tables;
+    CityMetatypeCatalog metatypes;
+    Targets targets;
+    Lifetime lifetime;
+    RetailGameObjectManagerLists gom{lifetime};
+    RetailLevelObjectWorld level{tables, metatypes, gom, pools, graph, targets, targets};
+    std::shared_ptr<CityPlayerLevelObject> object;
+    explicit PlayerTarget(const CityActor &player) {
+        tables.setup();
+        // The AI reads only the scene root's absolute translation (GetPosition) and its presence (_processAIFlags'
+        // sceneNode test); CityRender draws the player itself, so the scene is the root node of the player's model
+        // path alone (no visual scene, skins or animators).
+        auto source = std::make_shared<RetailActorSceneSource>();
+        source->model.path = player.model.path.empty() ? player.name : player.model.path;
+        object = std::make_shared<CityPlayerLevelObject>(level);
+        object->adoptScene(std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(std::move(source)),
+                                                              RetailActorNodeFactory::gameFactory));
+    }
+    // LevelObject::SetPosition (vt+0x40): the node's position, then updateAbsolutePosition.
+    void place(const std::array<float, 3> &position) { object->setPosition(position); }
+};
+
+// AIManager's vehicle half over this world: AIManager() 0x340129 (attach 17, 18, 20, 21), addAI / removeAI / clean and the
+// controllers (retail_ai.h), one RetailAiVehicleBinding per car, and the callees the controllers reach.
+struct CityVehicleWorld::Impl::Ai final : RetailAiWorld, RetailAiVehicleBindingHost, RetailRandomPositionSource {
+    Impl &world;
+    RetailEventManager events;
+    RetailAiEventManagerBinding binding{events};
+    RetailAiManager manager;
+    std::map<const RetailVehicle *, std::unique_ptr<RetailAiVehicleBinding>> views;
+    std::unique_ptr<RetailRandomPosition> randomPosition;
+    const RetailHeightTerrain *randomTerrain = nullptr;
+
+    explicit Ai(Impl &owner) : world(owner), manager(binding, *this) {}
+    // AIManager::clean 0x3406a9 (the controllers detach and go) before the bindings and the EventManager.
+    ~Ai() { manager.clean(); }
+    Ai(const Ai &) = delete;
+    Ai &operator=(const Ai &) = delete;
+
+    RetailAiVehicleBinding &view(CityVehiclePhysics::Impl &car) {
+        auto &slot = views[car.car.get()];
+        if (!slot)
+            slot = std::make_unique<RetailAiVehicleBinding>(*car.car, *this);
+        return *slot;
+    }
+    RetailAiVehicleBinding *existing(const RetailVehicle *vehicle) {
+        const auto found = views.find(vehicle);
+        return found == views.end() ? nullptr : found->second.get();
+    }
+    CityVehiclePhysics::Impl &carOf(RetailVehicle &vehicle, const char *callee) {
+        for (auto *c : world.cars)
+            if (c->car.get() == &vehicle)
+                return *c;
+        unreachable(callee);
+    }
+    std::optional<std::uint32_t> state(const RetailVehicle *vehicle) const {
+        for (const auto &controller : manager.vehicleControllers()) {
+            auto *bound = dynamic_cast<RetailAiVehicleBinding *>(&controller->controlled());
+            if (bound && &bound->vehicleObject() == vehicle)
+                return controller->stateValue();
+        }
+        return std::nullopt;
+    }
+
+    // ---- RetailAiWorld
+    // GetPlayer() + 4: the player's LevelObject (the on-foot target once a chase built it, else the driving car's
+    // driver identity).
+    RetailAiObject player() override {
+        if (world.playerTarget)
+            return world.playerTarget->object.get();
+        auto *c = world.drivingCar();
+        return c ? c->playerObject.get() : nullptr;
+    }
+    std::uint32_t playerFlags240() override { return world.drivingCar() ? 0x400u : 0u; } // the seat bit (initInVehicle)
+    RetailAiObject playerVehicle() override {
+        auto *c = world.drivingCar();
+        return c ? c->car.get() : nullptr;
+    }
+    RetailAiPoint objectPosition(RetailAiObject object) override {
+        if (!object)
+            throw std::logic_error("OG-441: GetPosition (vt+0x30) of a NULL AI object.");
+        return object->getPosition();
+    }
+    RetailAiObject playerUnknown312() override { unreachable("PlayerTest +312 (vehicle AI)"); }
+    RetailAiObject playerUnknown368() override { unreachable("PlayerTest +368 (vehicle AI)"); }
+    bool playerUnknown372() override { unreachable("PlayerTest +372 (vehicle AI)"); }
+    std::int32_t &wantedLevel() override { unreachable("WantedLevelManager +8 (CopVehicleController)"); }
+    void processWantedLevel() override { unreachable("WantedLevelManager::_processWantedLevel 0x342e05"); }
+    std::int32_t lrand48() override {
+        return static_cast<std::int32_t>(world.random48("libc lrand48 (vehicle AI)").lrand48());
+    }
+    RetailAiNpc *spawnNpcInVehicle(RetailAiVehicle &, std::int32_t, std::int32_t) override {
+        unreachable("GameObjectManager::spawnNPCInVehicle 0x316331 (CopVehicleController)");
+    }
+    void gomRemove(RetailAiNpc &) override { unreachable("GameObjectManager Remove (VehicleController state 11)"); }
+    void gomAdd(RetailAiNpc &, std::int32_t) override { unreachable("GameObjectManager::Add 0x31502d"); }
+    void invalidAiType(std::int32_t type) override {
+        throw std::logic_error("AIManager was asked to addAI on an invalid AI Type: " + std::to_string(type));
+    }
+    RetailAiNpc *npc(RetailAiObject) override { return nullptr; } // no NPC controller in this AIManager half
+    RetailAiVehicle *vehicle(RetailAiObject object) override {
+        for (auto &[vehicle, binding] : views)
+            if (object && binding->object() == object)
+                return binding.get();
+        return nullptr;
+    }
+
+    // ---- RetailAiVehicleBindingHost
+    // Vehicle +696 as the controllers' NPC: CityRender seats no NPC Character object in the cars the AI drives (the
+    // race rival and the traffic have no drawn driver; the Cooper's driver is CityRender's occupant flag), so
+    // VehicleController::switchState(11) finds none and only stores the state, as the original does for +696 NULL.
+    RetailAiNpc *driverNpc(RetailVehicle &) override { return nullptr; }
+    void setDriver(RetailVehicle &, RetailAiNpc *) override { unreachable("Vehicle::setDriver 0x308e49 (vehicle AI)"); }
+    RetailAiPoint nextRandomPos(RetailVehicle &vehicle, std::int32_t slot, std::int32_t mode,
+                                const RetailAiPoint &from) override {
+        // getPhysicAttributes() (+24) -> GetNextRandomPos(slot, mode, position) 0x31cf75 on the car's PhysicInfo.
+        auto &car = carOf(vehicle, "PhysicAttributes::GetNextRandomPos of a Vehicle outside the world");
+        auto *attributes = vehicle.physicAttributesObject();
+        if (!attributes)
+            throw std::logic_error("Vehicle GetNextRandomPos: the Vehicle's PhysicAttributes (+24) is NULL.");
+        if (slot < 0)
+            throw std::logic_error("Vehicle GetNextRandomPos: negative PhysicInfo slot.");
+        if (randomTerrain != &car.terrain || !randomPosition) {
+            randomPosition = std::make_unique<RetailRandomPosition>(car.terrain, *this);
+            randomTerrain = &car.terrain;
+        }
+        return randomPosition->next(car.attributes.heightController(*attributes), static_cast<std::size_t>(slot), mode,
+                                    from);
+    }
+};
+
+CityVehicleWorld::Impl::~Impl() {
+    ai.reset(); // AIManager::clean before the static bodies go
+    if (staticWorld)
+        for (auto &owner : owners)
+            if (owner.active)
+                deactivate(owner);
+}
+
+CityVehicleWorld::Impl::Ai &CityVehicleWorld::Impl::vehicleAi() {
+    if (!ai)
+        ai = std::make_unique<Ai>(*this); // AIManager::getInstance 0x2dbae9's first call: AIManager() 0x340129
+    return *ai;
+}
+
+RetailRandom48 &CityVehicleWorld::Impl::random48(const char *callee) {
+    if (scopedRandom48)
+        return *scopedRandom48;
+    for (auto *c : cars)
+        if (c->callees && c->callees->random48)
+            return *c->callees->random48;
+    throw std::logic_error(std::string("OG-441: ") + callee + " reached outside a world frame without the application "
+                                                              "lrand48 stream.");
+}
+
+void CityVehicleWorld::Impl::playHorn(RetailPhysicsOwnerState &o) {
+    auto &car = ownedCar(o, "ContactListener Vehicle::playHorn of an owner that is no CityRender Vehicle");
+    auto &v = *car.self;
+    auto &random = random48("Vehicle::playHorn 0x312fb9 lrand48");
+    const auto id = retailVehicleHornSound(v, [&random] { return static_cast<std::int32_t>(random.lrand48()); });
+    car.playSound(id, false, true); // +0x8c = 1; playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL); +0x8c = 0
+    v.contactState().turnSoundPlaying = true; // 0x31301e strb 1, +792
+}
+
+RetailVehicle *CityVehiclePhysics::Impl::playerVehicle() {
+    auto *c = contacts.impl().drivingCar();
+    return c ? c->car.get() : nullptr;
+}
+
+void CityVehiclePhysics::Impl::vehicleDestroyed(RetailVehicle &v) {
+    if (auto &part = contacts.impl(); part.ai)
+        part.ai->binding.raise(RetailAiEvent(20, 0, &v)); // EvVehicleDestroyed(this): AIManager::onEvent case 20
+}
+
+void CityVehiclePhysics::Impl::raiseVehicleEvent(RetailVehicle &v, std::int32_t type) {
+    contacts.impl().vehicleAi().binding.raise(RetailAiEvent(19, type, &v)); // EvNPCVehicle(type, this)
+}
+
+std::size_t CityVehicleWorld::aiControllers() const {
+    return state->ai ? state->ai->manager.vehicleControllers().size() : 0;
+}
+
+void CityVehicleWorld::raisePlayerEvent(std::int32_t value) {
+    state->vehicleAi().binding.raise(RetailAiEvent(22, value, nullptr)); // EvPlayer {22, +8 = state}
+}
+
+void CityVehicleWorld::setPlayerPosition(const std::array<float, 3> &position) {
+    if (state->playerTarget)
+        state->playerTarget->place(position);
+}
 
 CityVehicleWorld::CityVehicleWorld() : state(std::make_unique<Impl>()) {}
 CityVehicleWorld::~CityVehicleWorld() = default;
@@ -621,6 +859,7 @@ void CityVehicleWorld::Impl::step(CityVehiclePhysics::Impl &advancing, double de
         throw std::logic_error("OG-435: a CityRender Vehicle world frame without a registered Vehicle.");
     // The integer device milliseconds of the playback clock (RetailWorldUpdate's elapsed is their difference).
     clockMs += std::max(0.0, deltaMs);
+    ++frames;
     const auto now = static_cast<std::uint32_t>(std::floor(clockMs));
     const auto elapsed = now - lastMs;
     lastMs = now;
@@ -808,6 +1047,7 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
 
 CityVehiclePhysics::~CityVehiclePhysics() {
     auto &s = *state;
+    removeAi(); // Vehicle::clean 0x310dcd's first statement: AIManager::removeAI(this) 0x340671
     s.car.reset(); // ~Vehicle: DestroyBody reaches ContactListener::Remove, which still resolves `self`
     auto &cars = s.contacts.impl().cars;
     cars.erase(std::remove(cars.begin(), cars.end(), &s), cars.end());
@@ -926,6 +1166,119 @@ bool CityVehiclePhysics::resynchronize() {
     const bool value = state->resync;
     state->resync = false;
     return value;
+}
+
+// ---------------------------------------------------------------- OG-441: the vehicle AI's entry points
+namespace {
+// Path::Load 0x300bc5's LevelObject::Load of the Path record (name, flags): CityRender read the record itself
+// (city_assets' type-14 objects); the Path keeps only its converted coordinates.
+struct CityPathRecordLoaded final : RetailNpcPathLoadHost {
+    void loadLevelObject(const RetailNpcPathSource &) override {} // the record's LevelObject part was read by city_assets
+};
+} // namespace
+
+void CityVehiclePhysics::raceOpponent(const std::vector<std::array<float, 3>> &waypoints, float speedKmh) {
+    auto &s = *state;
+    auto &v = vehicle();
+    auto &ai = s.contacts.impl().vehicleAi();
+    // The script's Path (Path::Load: a scalar count, then signed integer XYZ triples converted to float).
+    RetailNpcPathSource source;
+    for (const auto &point : waypoints)
+        for (const float coordinate : point) {
+            const auto value = static_cast<std::int32_t>(coordinate);
+            if (static_cast<float>(value) != coordinate)
+                throw std::invalid_argument("OG-441: a race path waypoint is not Path::Load's integer coordinate.");
+            source.scalarCoordinates.push_back(value);
+        }
+    CityPathRecordLoaded loaded;
+    auto path = std::make_unique<RetailNpcPath>(std::move(source), loaded);
+    // Race::addOpponent 0x3387f9 (after its NULL test and the opponents[] store).
+    v.setAiSpeed(speedKmh * 1000.0f / 3600.0f); // +776 = speed * 1000.0f / 3600.0f
+    v.setPathToFollow(path.get());              // 0x307f69
+    s.racePath = std::move(path);
+    auto &view = ai.view(s);
+    ai.manager.removeAI(view);  // AIManager::getInstance()->removeAI(vehicle) 0x340671
+    ai.manager.addAI(view, 1);  // addAI(vehicle, gameloft::ai::RaceDriving) 0x340305 (movs r2, #1 at 0x338842)
+    auto *attributes = v.physicAttributesObject();
+    if (!attributes)
+        throw std::logic_error("Vehicle::setSpeed reads PhysicAttributes +24 (NULL in the original crashes).");
+    v.setSpeed(s.attributes.heightController(*attributes)); // Vehicle::setSpeed 0x30bccd
+    v.aiFlags() |= 0x10000000u;                             // +344 |= 0x10000000 (the race limit)
+}
+
+bool CityVehiclePhysics::racePathFinished() const {
+    // Race::evaluate 0x338891: path = getPathToFollow(); path && path->getSize() == getCurrentWaypoint().
+    const auto &v = vehicle();
+    const auto *path = v.pathToFollow();
+    return path && path->getSize() == v.getCurrentWaypoint();
+}
+
+void CityVehiclePhysics::chasePlayer(RetailRandom48 &random, const CityActor &player,
+                                     const std::array<float, 3> &playerPosition) {
+    auto &s = *state;
+    auto &world = s.contacts.impl();
+    auto &v = vehicle();
+    auto &ai = world.vehicleAi();
+    if (!world.playerTarget)
+        world.playerTarget = std::make_unique<CityVehicleWorld::Impl::PlayerTarget>(player);
+    world.playerTarget->place(playerPosition);
+    // VehicleChasePlayer 0x33afda after the driver's enable / initInVehicle / NPC +320.
+    auto &view = ai.view(s);
+    ai.manager.removeAI(view); // AIManager::removeAI(car) 0x340671
+    ai.manager.addAI(view, 8); // AIManager::addAI(car, 8) 0x340305
+    RetailAiObject target = (ai.playerFlags240() & 0x400u) && ai.playerVehicle() ? ai.playerVehicle() : ai.player();
+    v.setAiTarget(target); // +140
+    const std::uint32_t saved = v.aiFlags() | 0x400800u;
+    v.aiFlags() = saved;
+    const std::uint32_t side = !(random.lrand48() & 1) ? 0x200000u : 0x100000u;
+    v.aiFlags() = saved | side;
+    if (target) {
+        v.setAiSpeed(v.unknown188()); // +776 = +188
+        v.aiFlags() |= 0x1000u;
+    }
+}
+
+void CityVehiclePhysics::placePlayer(const std::array<float, 3> &position) {
+    if (auto &world = state->contacts.impl(); world.playerTarget)
+        world.playerTarget->place(position);
+}
+
+void CityVehiclePhysics::spawnTraffic(RetailRandom48 &random) {
+    auto &s = *state;
+    auto &world = s.contacts.impl();
+    auto &v = vehicle();
+    auto &ai = world.vehicleAi();
+    struct Scope {
+        RetailRandom48 *&slot;
+        RetailRandom48 *saved;
+        ~Scope() { slot = saved; }
+    } scope{world.scopedRandom48, world.scopedRandom48};
+    world.scopedRandom48 = &random;
+    auto *attributes = v.physicAttributesObject();
+    if (!attributes)
+        throw std::logic_error("Vehicle::setSpeed reads PhysicAttributes +24 (NULL in the original crashes).");
+    v.setSpeed(s.attributes.heightController(*attributes)); // SpawnPoint::spawn's Vehicle::setSpeed 0x30bccd
+    ai.manager.addAI(ai.view(s), 0);                        // AIManager::addAI(vehicle, 0) 0x340305
+}
+
+void CityVehiclePhysics::removeAi() {
+    auto &s = *state;
+    auto &world = s.contacts.impl();
+    if (!world.ai || !s.car)
+        return;
+    if (auto *view = world.ai->existing(s.car.get())) {
+        world.ai->manager.removeAI(*view);
+        world.ai->views.erase(s.car.get());
+    }
+}
+
+std::size_t CityVehiclePhysics::worldAiControllers() const { return state->contacts.aiControllers(); }
+std::uint64_t CityVehiclePhysics::worldFrames() const { return state->contacts.impl().frames; }
+
+std::optional<std::uint32_t> CityVehiclePhysics::aiState() const {
+    const auto &s = *state;
+    const auto &world = s.contacts.impl();
+    return world.ai ? world.ai->state(s.car.get()) : std::nullopt;
 }
 
 bool CityVehiclePhysics::follow(const std::array<float, 3> &position, float yawDegrees, double deltaMs,

@@ -40,18 +40,9 @@ const RetailPhysicsOwnerState *rocketOwner(RetailRocketObject &rocket) {
 
 // ---------------------------------------------------------------- Vehicle::playHorn 0x312fb9
 std::int32_t retailVehiclePlayHorn(RetailVehicle &vehicle, RetailRandom48 &random, RetailWorldSound &sound) {
-    // 0x312fc4: r4 = lrand48() % 7 (__aeabi_idivmod).
-    const std::int32_t column = random.lrand48() % 7;
-    // 0x312fce: +972 == -1 -> lrand48() & 0x80000001 sign-fixed (% 2), stored to +972.
-    std::int32_t behavior = vehicle.tuning().driverBehavior;
-    if (behavior == -1) {
-        behavior = random.lrand48() % 2;
-        vehicle.setDriverRecord(vehicle.tuning().driverMetatype, behavior);
-    }
-    // The two .rodata rows the switch selects (0x312ff6.. / 0x313040..).
-    static constexpr std::array<std::int32_t, 7> plain{0xe2, 0xef, 0xe6, 0xe8, 0xe5, 0xf4, 0xf3};
-    static constexpr std::array<std::int32_t, 7> other{0xe2, 0xef, 0xe6, 0xe8, 0xec, 0xe3, 0xea};
-    const std::int32_t id = (behavior == 0 ? plain : other)[static_cast<std::size_t>(column)];
+    // OG-441: the draws and the sound choice are the shared retailVehicleHornSound (retail_vehicle.h).
+    const std::int32_t id =
+        retailVehicleHornSound(vehicle, [&random] { return static_cast<std::int32_t>(random.lrand48()); });
     sound.playBracketed(id, false); // +0x8c = 1; playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL); +0x8c = 0
     vehicle.contactState().turnSoundPlaying = true; // strb 1, +792
     return id;

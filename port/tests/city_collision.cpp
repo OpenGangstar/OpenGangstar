@@ -51,7 +51,6 @@ int wmain(int argc, wchar_t** argv)
         verifyVehicleLights();
         walkAndSlide();
         simulateParticles();
-        verifyVehiclePursuit();
         verifyTaggedKillTargets();
         verifyScriptExecution();
         verifyScriptChapterCommands();

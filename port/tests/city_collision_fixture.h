@@ -382,7 +382,6 @@ void checkNodeProperties();
 void checkCityFrustum();
 
 // city_collision_script.cpp: the Script VM, its commands, and the mission and its conditions.
-void verifyVehiclePursuit();
 void verifyTaggedKillTargets();
 void verifyScriptExecution();
 void verifyScriptChapterCommands();

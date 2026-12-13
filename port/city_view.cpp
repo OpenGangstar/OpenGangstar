@@ -15,6 +15,7 @@
 #include "retail_material.h"
 #include "retail_physics.h"
 #include "retail_random48.h"
+#include "retail_randomizer.h"
 #include "retail_raycast.h"
 #include "retail_scene.h"
 #include "retail_script_vm.h"
@@ -2784,6 +2785,8 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     statistics.peakDamage = car.peakCollisionDamage;
     CityVehicleCallees callees;
     callees.random48 = random48;
+    // OG-441: irr::os::Randomizer (the application's one), which a pursuing AI car's _processAIFlags draws.
+    callees.randomizer = &retailApplicationRandomizer();
     callees.audio = audio;
     // Vehicle::Update's death water / the explosion effects: PlayerTest::GetPlayer()->health = 0 (the driver; the
     // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
@@ -5728,32 +5731,6 @@ std::optional<std::array<float, 3>> cityTailingActorPosition(const CityMissionCi
     return position;
 }
 
-void pursueCityVehicle(CityVehiclePose& vehicle, const CityTerrain& terrain,
-                      const std::array<float, 3>& target, float cruiseSpeedCmPerMs, double elapsedMs)
-{
-    const auto offset = add(target, scale(vehicle.position, -1));
-    const auto distance = std::hypot(offset[0], offset[1]);
-    constexpr float stoppingDistance = 350;
-    const float travel = std::min(distance - stoppingDistance,
-                                  cruiseSpeedCmPerMs * static_cast<float>(std::clamp(elapsedMs, 0., 50.)));
-    if (travel <= 0) return;
-
-    const float desiredYaw = std::atan2(offset[0], -offset[1]) / radians;
-    for (const float bias : {0.f, -40.f, 40.f, -75.f, 75.f}) {
-        const float angle = (desiredYaw + bias) * radians;
-        auto position = add(vehicle.position, {std::sin(angle) * travel, -std::cos(angle) * travel, 0});
-        const auto ground = terrain.groundContact(position, vehicle.groundTriangle, 70, 100);
-        if (!ground) continue;
-        position[2] = ground->height;
-        if (crossesWall(terrain, vehicle.position, position, 90)) continue;
-        vehicle.position = position;
-        vehicle.groundTriangle = ground->triangle;
-        vehicle.yaw = desiredYaw + bias;
-        vehicle.wheelTravel += travel;
-        return;
-    }
-}
-
 float cityVehicleGetSpeed(const CityVehiclePose& vehicle)
 {
     // Vehicle::GetSpeed 0x307ba5: +976 (|velocity|, m/s) / 1000.0f (0x447a0000) * 3600.0f
@@ -5842,8 +5819,8 @@ std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel
     return sampleCinematicTravel(travel, elapsedMs).first;
 }
 
-bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const CityTerrain& terrain,
-                      const CityVehiclePose* player, double deltaMs, bool rivalHeld)
+bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const CityVehiclePose* player,
+                      std::int32_t rivalCurrentWaypoint, bool rivalFinished)
 {
     if (finished) return false;
     if (playerWaypoint == route.script33RaceCourse.size()) {
@@ -5866,35 +5843,12 @@ bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const 
     const bool reached = dx * dx + dy * dy < radius * radius;
     if (reached) ++playerWaypoint;
 
-    // Convert the scripted km/h value to centimeters per second.
-    rival.speed = route.script33RivalSpeedKmh / 0.036f;
-    // OG-435: a held rival's Vehicle brakes alone (CityVehiclePhysics::follow); the path resumes from its pose.
-    auto remaining = rivalHeld ? 0. : rival.speed * std::max(0., deltaMs) / 1000.;
-    const auto& path = route.script33RivalPath;
-    while (rivalWaypoint < path.size()) {
-        const auto& target = path[rivalWaypoint];
-        const auto direction = add(target, scale(rival.position, -1));
-        const auto distance = std::hypot(direction[0], direction[1]);
-        if (distance > 0) {
-            if (remaining <= 0) break;
-            const auto travel = static_cast<float>(std::min<double>(remaining, distance));
-            rival.position = add(rival.position, scale(direction, travel / distance));
-            rival.yaw = std::atan2(direction[0], -direction[1]) / radians;
-            rival.wheelTravel += travel;
-            remaining -= travel;
-            if (travel < distance) break;
-        }
-        rival.position = target;
-        ++rivalWaypoint;
-    }
-    if (const auto ground = terrain.groundContact(rival.position, rival.groundTriangle, 180, 180)) {
-        rival.position[2] = ground->height;
-        rival.groundTriangle = ground->triangle;
-    }
-    if (rivalWaypoint == path.size()) {
-        ++rank;
-        rival.speed = 0;
-    }
+    // OG-441: the opponent loop (0x338958..): its Vehicle drove itself this frame (VehicleController in RaceDriving,
+    // Vehicle::_processAIFlags); a finished opponent (path && path->getSize() == getCurrentWaypoint()) takes a rank.
+    if (rivalCurrentWaypoint < 0)
+        throw std::logic_error("OG-441: the race rival's Vehicle reports a negative current waypoint.");
+    rivalWaypoint = static_cast<size_t>(rivalCurrentWaypoint);
+    if (rivalFinished) ++rank;
     return reached;
 }
 

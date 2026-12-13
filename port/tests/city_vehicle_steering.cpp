@@ -35,6 +35,7 @@
 #include "city_assets.h"
 #include "filesystem.h"
 #include "retail_random48.h"
+#include "retail_randomizer.h"
 #include "retail_vehicle.h"
 #include "win32_touch.h"
 
@@ -43,6 +44,7 @@
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <stdexcept>
 
 namespace {
@@ -61,6 +63,7 @@ struct Rig {
     CityVehicleStatistics statistics;
     CityVehicleCallees callees;
     RetailRandom48 random48;
+    RetailIrrlichtRandomizer randomizer; // OG-441: a pursuit's side offset (flags344 0x100000)
 
     explicit Rig(const CityActor& car, float yaw = 0, std::array<float, 3> position = {0, 0, 0},
                  std::vector<CityStaticBodySource> statics = {},
@@ -82,6 +85,7 @@ struct Rig {
         owner->timeAfterCheckpointMs = 0;
         owner->random48 = &random48;
         callees.random48 = &random48;
+        callees.randomizer = &randomizer;
         // The playback creates the car's Vehicle at its first frame and seats the player (E).
         owner->drive(world, terrain, {}, 0, true);
         owner->drive(world, terrain, {}, 0, false);
@@ -525,6 +529,206 @@ void ramCopCar(const CityActor& car, const CityActor& pickup)
     }
 }
 
+// ---------------------------------------------------------------- OG-441: the vehicle AI
+float planarDistance(const std::array<float, 3>& a, const std::array<float, 3>& b)
+{
+    return std::hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+// OG-441: Race::addOpponent 0x3387f9 gives the rival its path, a VehicleController in RaceDriving (1) and the race limit;
+// Vehicle::_processAIFlags 0x312081 then drives it waypoint to waypoint through its own controls (accelerate 0.5 under
+// 0x400, turn towards CheckDestination's point), each arrival (< 500 cm) raising EvNPCVehicle(1), which
+// civ_vehicle / scripted_vehicle's row {1, 1, 1} answers with getNextPoint's next waypoint (setCurrentWaypoint first).
+// Race::evaluate's opponent test (path size == current waypoint) holds once the last waypoint was handed out.
+struct RaceRun {
+    float peakSpeed = 0;
+    std::vector<float> closest;
+    bool finished = false;
+    int frames = 0;
+};
+RaceRun raceRival(const CityActor& car, const CityActor& rivalActor, std::array<float, 3> playerAt, bool verbose)
+{
+    Rig rig(car, 0, playerAt);
+    // The rival heads +x (yaw 90) along y = -3000; the path runs ahead, then turns right (towards -y).
+    OtherCar rival(rivalActor, rig.terrain, {-3000, -3000, 0}, 90, false);
+    auto& v = rival.vehicle();
+    const std::vector<std::array<float, 3>> path{{2000, -3000, 0}, {8000, -3000, 0}, {8000, -9000, 0}};
+    rival.body.physics->raceOpponent(path, 100);
+    const auto& tune = v.tuning();
+    require(rival.body.physics->aiState() == std::optional<std::uint32_t>{1},
+            "Race::addOpponent did not leave a controller in RaceDriving (1); kind " + std::to_string(v.kind240()));
+    require((v.vehicleFlags() & 0x10000c00u) == 0x10000c00u,
+            "The rival's +344 lacks driveToLocation's 0xc00 or the race limit 0x10000000.");
+    // Vehicle::setSpeed: kind 6 keeps the race's 100 km/h (+780 = +776); any other kind takes lanes * maxSpeed / 5 (the
+    // flat heightmap's wrong-way byte has no lane bits: one lane).
+    const float aiSpeed = v.kind240() == 6 ? 100 * 1000.0f / 3600.0f : tune.maxSpeed / 5.0f;
+    require(v.aiSpeed() == aiSpeed, "The rival's +776 is " + std::to_string(v.aiSpeed()) + ", Race::addOpponent then "
+                                    "Vehicle::setSpeed give " + std::to_string(aiSpeed) + ".");
+    // setSpeed's kind-6 branch: speed 0 (the bodies stopped), +780 = +776.
+    require(v.aiState().unknown780 == v.aiSpeed() && v.body()->GetLinearVelocity().Length() == 0,
+            "Vehicle::setSpeed did not store +780 = +776 and stop the scripted rival's bodies.");
+    require(v.aiState().destination == path[0] && v.getCurrentWaypoint() == 0,
+            "The rival's first destination is not the path's first waypoint.");
+    if (verbose)
+        std::cout << "race rival: " << rivalActor.name << " kind " << v.kind240() << ", +776 " << v.aiSpeed()
+                  << " m/s (maxSpeed " << tune.maxSpeed << ")\n";
+    RaceRun run;
+    run.closest.assign(path.size(), 1e9f);
+    int waypoint = 0;
+    for (; run.frames < 6000 && !rival.body.physics->racePathFinished(); ++run.frames) {
+        rig.frame(16, 0, 0);
+        rival.body.moverFrame(rig.terrain, rival.position, rival.yaw, rival.ground);
+        run.peakSpeed = std::max(run.peakSpeed, v.state().speed);
+        const auto current = v.getCurrentWaypoint();
+        require(current == waypoint || current == waypoint + 1, "The rival skipped a waypoint.");
+        waypoint = current;
+        if (waypoint < static_cast<int>(path.size()))
+            run.closest[static_cast<size_t>(waypoint)] =
+                std::min(run.closest[static_cast<size_t>(waypoint)], planarDistance(rival.position, path[waypoint]));
+        // VehicleController::getNextPoint: setCurrentWaypoint(waypoint), then the waypoint's point (waypoint++).
+        if (current < static_cast<int>(path.size()))
+            require(v.aiState().destination == path[static_cast<size_t>(current)],
+                    "The rival drives to a point that is not its current waypoint.");
+    }
+    run.finished = rival.body.physics->racePathFinished();
+    require(run.finished, "The race rival did not finish its path in " + std::to_string(run.frames) + " frames (waypoint " +
+                              std::to_string(v.getCurrentWaypoint()) + ", at " + std::to_string(rival.position[0]) + ", " +
+                              std::to_string(rival.position[1]) + ").");
+    require(rig.physics().worldAiControllers() == 1, "The race left other than one vehicle controller.");
+    rival.body = {}; // ~Vehicle: clean's AIManager::removeAI (and EvVehicleDestroyed)
+    require(rig.physics().worldAiControllers() == 0, "A destroyed rival kept its vehicle controller.");
+    return run;
+}
+
+void raceRivalDrives(const CityActor& car, const CityActor& rivalActor)
+{
+    // The player's car parked far behind the start, then far ahead of the finish (UpdatePhysic's race limit 0x10000000:
+    // maximum *= 1 - 0.7 * turn amount, then += maximum * clamp(dot(player - rival, front) / 4500, -1, 1) * 0.67).
+    const auto behind = raceRival(car, rivalActor, {-20000, -3000, 0}, true);
+    const auto ahead = raceRival(car, rivalActor, {20000, -3000, 0}, false);
+    for (size_t i = 0; i < behind.closest.size(); ++i)
+        require(behind.closest[i] < 500, "The rival passed waypoint " + std::to_string(i) + " " +
+                                             std::to_string(behind.closest[i]) + " cm away (the arrival is < 500 cm).");
+    require(ahead.peakSpeed > behind.peakSpeed * 1.2f,
+            "The race limit did not speed the rival up behind the player (peak " + std::to_string(ahead.peakSpeed) +
+                " m/s with the player ahead, " + std::to_string(behind.peakSpeed) + " behind).");
+    require(ahead.frames < behind.frames, "The rival chasing the player did not finish sooner.");
+    std::cout << "race rival: follows its 3 waypoints (closest " << behind.closest[0] << ", " << behind.closest[1] << ", "
+              << behind.closest[2] << " cm) and finishes; peak " << behind.peakSpeed * 3.6f << " km/h with the player "
+              << "behind, " << ahead.peakSpeed * 3.6f << " km/h with the player ahead\n";
+}
+
+// OG-441: script 26's VehicleChasePlayer 0x33afda: removeAI, addAI(car, 8), the target (the player's car when seated,
+// else the player), +344 |= 0x400800 then | (!(lrand48() & 1) ? 0x200000 : 0x100000), and with a target +776 = +188
+// (maxSpeed) and 0x1000. _processAIFlags' pursuit then drives to the target (0x200000: target + front * 300; 0x100000:
+// the target +-200 cm by Randomizer::rand() & 1, a draw per frame), and below 1500 cm from a target slower than 30 km/h
+// raises EvNPCVehicle(24): scripted_vehicle's {8, 24} -> 4 (freeze: 0x880), whose stop raises 23 -> 11 (the driver's
+// exit; CityRender's Cooper carries no driver NPC, so only the state changes).
+void chaseFoot(const CityActor& car, const CityActor& cooperActor, std::uint32_t side)
+{
+    Rig rig(car, 0, {0, 0, 0});
+    rig.physics().setDriving(false); // the player is on foot by the parked car
+    const std::array<float, 3> player{0, -2000, 0};
+    OtherCar cooper(cooperActor, rig.terrain, {0, -14000, 0}, 180, false); // yaw 180 faces +y, towards the player
+    auto& v = cooper.vehicle();
+    CityActor playerActor{};
+    playerActor.name = "Player";
+    playerActor.scale = {1, 1, 1};
+    // A stream whose next draw gives `side`: `probe` runs one draw ahead of `stream`.
+    RetailRandom48 stream, probe;
+    while (((probe.lrand48() & 1) ? 0x100000u : 0x200000u) != side) stream.lrand48();
+    cooper.body.physics->chasePlayer(stream, playerActor, player);
+    require(stream.state() == probe.state(), "VehicleChasePlayer drew other than one lrand48.");
+    require(cooper.body.physics->aiState() == std::optional<std::uint32_t>{8},
+            "VehicleChasePlayer did not leave the Cooper's controller in state 8.");
+    require((v.vehicleFlags() & 0x701800u) == (0x401800u | side),
+            "The Cooper's +344 is not VehicleChasePlayer's 0x401800 | its lrand48 side.");
+    require(v.aiSpeed() == v.tuning().maxSpeed, "VehicleChasePlayer did not set +776 to +188.");
+    require(v.aiState().aiTarget && v.aiState().aiTarget->getPosition() == player,
+            "The on-foot player is not the Cooper's target.");
+    std::set<std::uint32_t> states;
+    const auto randomizerBefore = rig.randomizer.state();
+    int frames = 0;
+    for (; frames < 1500; ++frames) {
+        rig.frame(16, 0, 0);
+        cooper.body.moverFrame(rig.terrain, cooper.position, cooper.yaw, cooper.ground);
+        if (const auto s = cooper.body.physics->aiState()) states.insert(*s);
+        if (states.count(11) && v.state().speed < 0.1f) break;
+    }
+    const float distance = planarDistance(cooper.position, player);
+    require(states.count(4) && states.count(11),
+            "The Cooper did not freeze (4) and stop for its driver (11) by the on-foot player.");
+    require(distance < 1500, "The Cooper stopped " + std::to_string(distance) + " cm from the player.");
+    require((side == 0x100000u) == (rig.randomizer.state() != randomizerBefore),
+            "The pursuit's Randomizer draws do not follow its side flag.");
+    std::cout << "chase on foot: side 0x" << std::hex << side << std::dec << ", state 8 -> 4 -> 11, stopped "
+              << distance << " cm from the player after " << frames << " frames\n";
+}
+
+void chaseCar(const CityActor& car, const CityActor& cooperActor)
+{
+    // Seated: the target is the player's car (PlayerTest +240 0x400 and its vehicle).
+    Rig rig(car, 0, {0, 0, 0});
+    OtherCar cooper(cooperActor, rig.terrain, {0, 20000, 0}, 0, false); // behind the player, both facing -y
+    CityActor playerActor{};
+    playerActor.name = "Player";
+    cooper.body.physics->chasePlayer(rig.random48, playerActor, {0, 0, 0});
+    auto& v = cooper.vehicle();
+    require(v.aiState().aiTarget == &rig.vehicle(), "The seated player's car is not the Cooper's target.");
+    const float start = planarDistance(cooper.position, rig.vehicle().getPosition());
+    float closest = start;
+    std::optional<int> horn;
+    std::int32_t behavior = v.tuning().driverBehavior;
+    for (int i = 0; i < 600; ++i) {
+        rig.frame(16, i < 200 ? 0.5f : 0.f, 0);
+        cooper.body.moverFrame(rig.terrain, cooper.position, cooper.yaw, cooper.ground);
+        const auto at = rig.vehicle().getPosition();
+        closest = std::min(closest, planarDistance(cooper.position, {at[0], at[1], at[2]}));
+        if (!horn && v.contactState().turnSoundPlaying) horn = i;
+    }
+    require(closest < 1500, "The Cooper did not close on the player's car (" + std::to_string(start) + " cm to " +
+                                std::to_string(closest) + ").");
+    // ContactListener::Add's sensor branch: the AI car's (0x800) sensor on the player's car plays Vehicle::playHorn
+    // once (+792 is never cleared after Vehicle init, 0x30ff0e), which resolves +972 when it was -1.
+    require(horn.has_value(), "The Cooper's sensor reached the player's car without Vehicle::playHorn (+792).");
+    require(behavior != -1 || (v.tuning().driverBehavior == 0 || v.tuning().driverBehavior == 1),
+            "Vehicle::playHorn did not resolve +972 from -1 to lrand48() % 2.");
+    std::cout << "chase car: the Cooper closes from " << start << " to " << closest << " cm on the player's car; horn at "
+              << "frame " << *horn << " (+972 " << behavior << " -> " << v.tuning().driverBehavior << ")\n";
+}
+
+// OG-441: SpawnPoint::spawn 0x3067d5's traffic part (CityVehiclePhysics::spawnTraffic, not yet called by CityRender):
+// Vehicle::setSpeed (one lane on the flat heightmap: +776 = maxSpeed / 5, the bodies moving along the front), then
+// AIManager::addAI(vehicle, 0): civ_vehicle's initial state 1 drives to GetNextRandomPos(slot 0, mode 1), one lrand48
+// roll (RetailRandomPosition::next), and raises EvNPCVehicle(1) on arrival for the next random point.
+void trafficCar(const CityActor& car, const CityActor& trafficActor)
+{
+    Rig rig(car, 0, {0, 3000, 0});
+    // The opening's pickup record is a scripted car (kind 6); a SpawnPoint traffic car's record is kind 0
+    // (Structs::Car word 72, Vehicle::Load's +240): the pickup record with word 72 = 0 stands for one.
+    auto civ = trafficActor;
+    civ.vehicleRecord->vehicleWords[0] = 0;
+    OtherCar traffic(civ, rig.terrain, {-2400, 0, 0}, 90, false);
+    auto& v = traffic.vehicle();
+    rig.frame(16, 0, 0); // the car's first Update tracks its ground triangle (PhysicInfo slot 0)
+    RetailRandom48 stream, probe;
+    traffic.body.physics->spawnTraffic(stream);
+    int draws = 0;
+    for (; draws < 16 && probe.state() != stream.state(); ++draws) probe.lrand48();
+    require(draws == 1, "SpawnPoint's addAI drew " + std::to_string(draws) + " lrand48, GetNextRandomPos draws one.");
+    require(traffic.body.physics->aiState() == std::optional<std::uint32_t>{1} && v.kind240() == 0,
+            "A kind-0 traffic car's controller is not civ_vehicle's state 1 (kind " + std::to_string(v.kind240()) + ").");
+    require((v.vehicleFlags() & 0xf80u) == 0xc00u, "The traffic car's +344 is not driveToLocation's 0xc00.");
+    require(v.aiSpeed() == v.tuning().maxSpeed / 5.0f, "Vehicle::setSpeed did not give one lane's maxSpeed / 5.");
+    require(std::abs(v.state().speed - v.aiSpeed()) < 0.01f || v.body()->GetLinearVelocity().Length() > 0,
+            "Vehicle::setSpeed did not set the traffic car moving.");
+    rig.frame(16, 0, 0);
+    traffic.body.moverFrame(rig.terrain, traffic.position, traffic.yaw, traffic.ground);
+    require(traffic.position[0] > -2400, "The traffic car did not move along its front after setSpeed.");
+    std::cout << "traffic car: kind 0, state 1, +776 " << v.aiSpeed() << " m/s, destination " << v.aiState().destination[0]
+              << ", " << v.aiState().destination[1] << " (one lrand48)\n";
+}
+
 // Holds a control for one second of 50 ms frames in a car already moving (forward, or backward when reverse)
 // under the chase camera and returns the side the car's path turned to as the camera saw it (+1 right, -1 left)
 // and the side the steered wheels lean to (+1 right: a negative CityVehiclePose::steering).
@@ -645,6 +849,11 @@ int main(int argc, char** argv) try {
     blockedTrafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     trafficIntoParkedCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     ramCopCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    raceRivalDrives(car, cityRetailVehicleActor(opening, "aPimpCar_00"));
+    chaseFoot(car, cityRetailVehicleActor(opening, "aCooper_00"), 0x200000u);
+    chaseFoot(car, cityRetailVehicleActor(opening, "aCooper_00"), 0x100000u);
+    chaseCar(car, cityRetailVehicleActor(opening, "aCooper_00"));
+    trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
 
     const auto key = [](WPARAM code, WPARAM throttle = 'W') {
         return [code, throttle](Win32TouchInput& input) {

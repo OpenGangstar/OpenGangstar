@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1028,3 +1029,10 @@ class RetailVehicle : public RetailLevelObject,
     RetailVehicleDisableHost *disableHost = nullptr; // OG-336: vt+0x78's callees, bound at creation
 };
 
+// OG-441: Vehicle::playHorn 0x312fb9 up to its SoundManager call, shared by the world session's ContactListener host
+// (world_host_contacts.h retailVehiclePlayHorn) and CityRender's (city_vehicle_physics.cpp): column = lrand48() % 7
+// (0x312fc4..0x312fca); +972 == -1 draws lrand48() & 0x80000001 sign-fixed (% 2) and stores it to +972 (0x313068..
+// 0x313076); the sound id is row (+972 == 0 ? {226, 239, 230, 232, 229, 244, 243} : {226, 239, 230, 232, 236, 227,
+// 234})[column] (the switch tables .rodata 0x41f7c8 / 0x41f7ac). The caller then plays it (+0x8c = 1; playEx(id, NULL,
+// false, 1.0f, 0, true, 1.0f, NULL); +0x8c = 0) and stores +792 = 1 (0x31301e).
+std::int32_t retailVehicleHornSound(RetailVehicle &vehicle, const std::function<std::int32_t()> &lrand48);
