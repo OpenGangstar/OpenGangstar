@@ -16,6 +16,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -611,18 +613,83 @@ public:
 //   wheelContacts RetailVehicle::wheelContacts() (unknown506..509)
 //   skid          RetailVehicle::skid() (skidAmount)
 //   setFlags511   RetailVehicle::setStopFlags (the +511 store of evaluate 0x3370b6; OG-219)
+//
+// OG-472: the lifetime of that Vehicle. MissionConditionDriveWell keeps the raw Vehicle* (ctor 0x337156
+// str r1, [r0, #4]) and never refreshes, tests or clears it: evaluate 0x336e1a loads +4 and calls vt+0x50
+// with no NULL test, and ~MissionConditionDriveWell 0x337311 / 0x337359 only touches the HUD. That is
+// sound in the original because a Vehicle outlives every despawn: Vehicle(int) 0x30a955 is constructed
+// only by GameObjectManager::LoadGameObject (0x315760), and GameObjectManager::despawn 0x316579 either
+// disables a level car (vt+0x78 Vehicle::disable 0x310fa9 -> LevelObject::disable 0x316e80, which moves it
+// to the GameObjectManager's disabled list, GameObjectManager::Add(obj, 2) 0x316eda) or, for a spawned
+// car, runs vt+0x1c Vehicle::OnDespawn 0x310e75, SpawnPoint::releaseSpawnObject 0x306568 and
+// GameObjectManager::Remove 0x314f15 (vt+8: unlinked, not deleted). Both paths call Vehicle::repair
+// (0x311018 / 0x310ea4: +health = getMaxHealth() at 0x30ba6e..0x30ba78) and vt+0x70 Vehicle::Stop
+// 0x309ead, which leaves the GetSpeed word +0x3d0, +506..+509, +511 and +648 alone. A disabled Vehicle is
+// no longer updated, so the condition goes on reading that object's last state until the Mission clears
+// it. The port frees a RetailVehicle where the original keeps its Vehicle: freeze() is that point. The
+// adapter copies the state the reads see into itself, applies Vehicle::repair's health for a despawn
+// (`repaired`), and from then on reads and stores (the +511 store of evaluate) that copy. A
+// RetailVehicle owned by a std::shared_ptr (weak_from_this) is also tracked: a read after it was
+// destroyed without freeze() throws instead of reading freed memory.
+template <class Vehicle, class = void> struct RetailDriveWellTracksLifetime : std::false_type {};
+template <class Vehicle>
+struct RetailDriveWellTracksLifetime<Vehicle, std::void_t<decltype(std::declval<Vehicle&>().weak_from_this())>>
+    : std::true_type {};
+
 template <class Vehicle> class RetailDriveWellVehicleOf final : public RetailDriveWellVehicle {
 public:
-    explicit RetailDriveWellVehicleOf(Vehicle& vehicle) : car(vehicle) {}
-    int32_t health() override { return car.tuning().health; }
-    uint8_t flags511() override { return car.stopFlags(); }
-    void setFlags511(uint8_t value) override { car.setStopFlags(value); }
-    float speedKmh() override { return car.getSpeedKmh(); }
-    std::array<bool, 4> wheelContacts() override { return car.wheelContacts(); }
-    float skid() override { return car.skid(); }
+    explicit RetailDriveWellVehicleOf(Vehicle& vehicle) : car(&vehicle)
+    {
+        if constexpr (RetailDriveWellTracksLifetime<Vehicle>::value) {
+            owner = vehicle.weak_from_this();
+            tracked = !owner.expired();
+        }
+    }
+    int32_t health() override { return car ? live().tuning().health : frozen.health; }
+    uint8_t flags511() override { return car ? live().stopFlags() : frozen.flags511; }
+    void setFlags511(uint8_t value) override
+    {
+        if (car) live().setStopFlags(value);
+        else frozen.flags511 = value;
+    }
+    float speedKmh() override { return car ? live().getSpeedKmh() : frozen.speedKmh; }
+    std::array<bool, 4> wheelContacts() override { return car ? live().wheelContacts() : frozen.wheelContacts; }
+    float skid() override { return car ? live().skid() : frozen.skid; }
+
+    // The Vehicle this adapter reads, or null once frozen.
+    const Vehicle* vehicle() const { return car; }
+    // A tracked Vehicle destroyed without freeze(): every read throws (see live()).
+    bool destroyedUnreleased() const { return car && tracked && owner.expired(); }
+    // OG-472: the port is about to destroy the Vehicle (see above). `repaired`: Vehicle::repair's
+    // +health = getMaxHealth() of the despawn (Vehicle::disable / OnDespawn). Later calls do nothing.
+    void freeze(bool repaired)
+    {
+        if (!car) return;
+        Vehicle& v = live();
+        frozen = {repaired ? v.tuning().maxHealth : v.tuning().health, v.stopFlags(), v.getSpeedKmh(),
+                  v.wheelContacts(), v.skid()};
+        car = nullptr;
+    }
 
 private:
-    Vehicle& car;
+    Vehicle& live()
+    {
+        if (tracked && owner.expired())
+            throw std::logic_error("MissionConditionDriveWell 0x00336e11: its Vehicle was destroyed without "
+                                   "RetailWorldDriveWellVehicles::release (OG-472).");
+        return *car;
+    }
+    struct Frozen {
+        int32_t health = 0;
+        uint8_t flags511 = 0;
+        float speedKmh = 0;
+        std::array<bool, 4> wheelContacts{};
+        float skid = 0;
+    };
+    Vehicle* car;
+    std::weak_ptr<const void> owner;
+    bool tracked = false;
+    Frozen frozen;
 };
 
 struct RetailMissionConditionUpdate;

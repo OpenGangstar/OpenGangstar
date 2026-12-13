@@ -413,6 +413,53 @@ bit 2 and the adapter's reads and store on the genuine RetailVehicle. `retail_mi
 runs opcode 86 through the production host (`testDriveBadVehicle`). `city_collision_vehicles` runs a
 MissionConditionDriveWell over the CityPlayback car's RetailVehicle (`verifyScriptRetailVehicle`).
 
+### OG-472: the DriveWell Vehicle's lifetime
+
+The original never frees the Vehicle a `MissionConditionDriveWell` holds while the condition lives:
+
+| Address | What it does |
+| --- | --- |
+| 0x337156 (ctor 0x337151) | `str r1, [r0, #4]`: the raw `Vehicle*`, no reference count, id or weak link |
+| 0x336e1a, 0x336e3c, 0x336e90 (evaluate 0x336e11) | loads +4 and calls vt+0x50 / reads +511, +506.. with no NULL test |
+| 0x337311 / 0x337359 (D0 / D2) | `showSpyGauge(false)`, `useSpyBGInSpyGauge`: the Vehicle is not touched |
+| 0x315760 (`GameObjectManager::LoadGameObject`) | the only `Vehicle(int)` 0x30a955 call: a Vehicle is a GameObjectManager object |
+| 0x316579 (`GameObjectManager::despawn`, `checkForDespawn` 0x2dd194) | a level car (+0x1c set): vt+0x78 `Vehicle::disable` 0x310fa9, then `LevelObject::disable` 0x316e80 moves it to list 2 (`GameObjectManager::Add(obj, 2)` 0x316eda); a spawned car: vt+0x1c `Vehicle::OnDespawn` 0x310e75, `SpawnPoint::releaseSpawnObject` 0x306568 and vt+8 `GameObjectManager::Remove` 0x314f15 (unlinked, not deleted; vt+0xc `RemoveAndDestroy` 0x315f05 is for the other types) |
+| 0x311018 / 0x310ea4 | both despawn paths call `Vehicle::repair` 0x30b9a5 (+health = `getMaxHealth()`, 0x30ba6e..0x30ba78) |
+| 0x311020 / 0x310eae | then vt+0x70 `Vehicle::Stop` 0x309ead: clears +344 bits 0..2 and the body velocities; the GetSpeed word +0x3d0 (0x307bac), +506..+509, +511 and +648 stay |
+| 0x311024..0x311036 / 0x310eb0..0x310ec2 | then vt+0x80 `Vehicle::clean` 0x310dcd (`DestroyWheels`, `b2World::DestroyBody` of the chassis, the PhysicAttributes deleted: no contact can write the car any more) and vt+0xa0 `cleanTargets` 0x30a491; neither stores to the fields the condition reads |
+| 0x2de94c / 0x2de958 (`GS3DStuff::unload`) | the only Vehicle deletion besides teardown: `ScriptManager::unload` 0x33fcb0 deletes the Mission (+0x3c) and Race (+0x44) before `GameObjectManager::Clear` 0x314fa0 deletes every object (`GameObjectList::Clear` 0x314bb8, vt+0x10); `GS3DStuff::tearDown` 0x2df418 clears the objects first, with no update after |
+
+So the condition goes on reading a disabled, repaired Vehicle that is no longer updated, until the
+Mission clears it. The port destroys its RetailVehicle wherever it drops a car
+(`playback.vehicle.reset()` at hummerRemovalReady, activatePostLcDrive, activateNextMissionVehicle and
+the cinematic closings, a replaced CityVehiclePose, a traffic body). The port now keeps the original's
+behaviour without the dangling reference:
+
+- `RetailWorldDriveWellVehicles::release(vehicle, despawned)` (world_host_wanted.h) freezes the car's
+  adapter (`RetailDriveWellVehicleOf::freeze`, retail_mission.h): it copies the health, +511, GetSpeed,
+  +506..+509 and +648 the condition reads, and from then on reads them and stores evaluate's
+  `+511 &= ~2` there. `despawned` applies `Vehicle::repair`'s health. The adapter stays alive with its
+  owner, so the slot's reference stays valid, and a later Vehicle at the same address gets a new one.
+- Every RetailVehicle the CityRender vehicle world destroys is released first:
+  `~CityVehiclePhysics` calls `CityVehicleWorld::setVehicleReleased`'s observer before anything of the
+  Vehicle goes. `bindRetailScriptWorld` binds it at every script site (`cityBindVehicleReleased`,
+  `retailDriveWellReleaseObserver`, which holds `CityRender::driveWellVehicles` weakly).
+- hummerRemovalReady (`checkForDespawn`'s despawn) releases the car with `despawned` before the reset.
+- A RetailVehicle owned by a `std::shared_ptr` (RetailLevelObject's `enable_shared_from_this`) is
+  tracked: a read after it was destroyed without `release` throws `logic_error` (no silent read of freed
+  memory). This also covers the session path, whose LevelObject RetailVehicles are not released yet.
+  There, `of()` retires such a dead adapter, so a new Vehicle at the same address gets a fresh one.
+
+Deviation: the frozen copy does not follow a later re-`Enable` of the same level car. The port builds a
+new RetailVehicle for it (a new adapter); the original would reuse the disabled object, so a condition
+still holding it would see the car again. Every port site that rebuilds a car the condition could hold
+(activatePostLcDrive, activateNextMissionVehicle) clears the Mission conditions first, so no retail
+flow reaches this.
+
+Tests: `world_host_wanted_test` (`driveWellRelease`, heap fixtures whose every read checks that the
+object is alive), `city_collision_vehicles` (`verifyScriptRetailVehicle` resets the CityPlayback car
+under a live slot; `verifyUnreleasedDriveWellVehicle` checks the throw).
+
 ## Limitations
 
 - In retail the side-mission manager has no caller. It is ported and proven against the
@@ -427,6 +474,7 @@ MissionConditionDriveWell over the CityPlayback car's RetailVehicle (`verifyScri
 - OG-175: in the CityRender path nothing sets +511 bit 2 yet. `Vehicle::collision` sets it only for a
   contact with a type-5 (NPC) or type-8 (player) body, and the CityVehicleWorld holds no character
   bodies (VEHICLE.md). The pedestrian penalty is reachable once pedestrians are bodies of that world.
+  OG-472 records what those bodies need (VEHICLE.md, "OG-472: character bodies").
 - The spy gauge is per slot: a slot presents only its own gauge. In the original, one CHudManager
   gauge is shared, so a DriveWell destructor would also hide a StayBetween gauge. The oracle
   cases have one condition kind only.

@@ -1229,6 +1229,28 @@ in `logs/arm/`):
   OG-175: on that sound path a type-5 / type-8 contact also sets +511 |= 2 (0x31381c..0x313820). The bit is read
   and cleared only by MissionConditionDriveWell::evaluate (0x336e42 / 0x3370b6) and Script opcode 86 DriveBad
   (0x33c31c / 0x33c324), through RetailWorldDriveWellVehicles (SIDE_MISSIONS.md "OG-175").
+- OG-472: character bodies. The +511 |= 2 path needs a contact between a CityVehicleWorld car and a body whose
+  Box2DUserInfo owner is category 5 (NPC) or 8 (the player). The CityVehicleWorld has none, so the path does not
+  run in the city. Adding them was evaluated and not done, because it is not local and it moves pins:
+  - The bodies would have to persist. The original creates them once: `Character::initPhysic` 0x2f4465 (a
+    0.5 m circle, filter category 2 for the player and 4 otherwise) and the `PlayerTest` ctor 0x303701 (both call
+    `b2World::CreateBody` 0x3ffd3d). `meleeRayWorld` (city_view.cpp) builds the same bodies only for one ray and
+    destroys them afterwards. CityPlayback keeps no Character body between frames, and the player's
+    PhysicAttributes (`CityPlayerPhysicAttributes`) has no supplied body.
+  - Pedestrians are not NPC objects: CityPedestrianWalk (OG-345) stands in, and their addAI(npc, 0) controllers
+    (0x306966) are not ported. Only the fight NPCs and the player are Characters in the CityRender path.
+  - `RetailContactListener::Add` (retail_contacts.cpp) runs `characterVehicle` for a car / character pair, which
+    needs host methods the vehicle world leaves unreachable (city_vehicle_physics.cpp `Impl`): `npc`, `character`
+    (lastHitVehicle, playerWord372), `front`, `right`, `speed`, `dying`, `health`, `setTarget`,
+    `lockPlayerControls`, `hitByCar` (NPC / PlayerTest), and `playerOnObjectKilled`. `Persist` / `Result` also
+    call `retargetNpc`, which needs `npc`, `destination`, `setDestination` and `runToLocationBase`.
+  - Each such contact runs `Vehicle::collision` on the car. Box2D pushes the car apart from the body. The +511
+    word and recordDamage change, and above 10 km/h lrand48 is drawn for the impact sound (0x313544 / 0x313578).
+    That draw moves the application lrand48 stream, which is pinned in the matrix (cp31 lrand48). The player's
+    body would also touch the CityPlayback car at every door entry and exit.
+  - So this needs: persistent Character bodies kept in step with the CityPlayback pose and the fight NPCs, every
+    contact-host method above, and evidence of the original draw order for the matrix cases whose car meets a
+    character.
 - +511 bit 0 makes `UpdatePhysic` skip the drive (0x30decc) and damp the wheel bodies (0x30eefc..) until the
   motion is below 0.001, then Stop and +511 = 0 (0x30efe6..0x30eff2). `Vehicle::Update` skips its speed < 0.1
   zeroing while the bit is set. VehicleController::onEvent has no collision event: the AI car just loses its

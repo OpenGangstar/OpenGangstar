@@ -10535,9 +10535,9 @@
     },
     {
       "id": "OG-472",
-      "status": "TODO",
+      "status": "DONE",
       "description": "DriveWell follow-ups: clear or retarget live DriveWell mission conditions when playback.vehicle is reset (hummerRemovalReady, activatePostLcDrive, activateNextMissionVehicle) so the slot never points at a freed car; NPC and player bodies in CityVehicleWorld so the type-5/8 contact sets +511 bit 2 in the city path; name the rival, Cooper and traffic cars in cityScriptRetailVehicle if a script targets them.",
-      "notes": "From the OG-175 review."
+      "notes": "From the OG-175 review. Done (goal 1): MissionConditionDriveWell 0x337151 holds a raw Vehicle* that evaluate 0x336e11 reads without a NULL test; the original never frees that car while the condition lives (Vehicle(int) only from LoadGameObject 0x315760; destructors only via GameObjectList::Clear from unload/tearDown, after the Mission is deleted; despawn 0x316579 disables or releases, then repair (health = max), Stop and Vehicle::clean 0x310dcd, so the car is frozen). The port freezes the adapter at release (RetailDriveWellVehicleOf::freeze, RetailWorldDriveWellVehicles::release) through one observer in ~CityVehiclePhysics; hummerRemovalReady releases with the repair; reading a tracked car destroyed without release throws. Reviewer fix: of() retires a destroyed-unreleased adapter so a new car at the same address gets a fresh one. Goal 2 (NPC/player bodies) recorded, not done (would move lrand48 via collision sounds 0x313544/0x313578); goal 3 needs no change (opcodes 72/86 read the player car). BATCH139, no pin moved."
     },
     {
       "id": "OG-473",
@@ -10550,6 +10550,12 @@
       "status": "TODO",
       "description": "Continue follow-ups: a --retail-session Continue smoke over a real Gangstar2.sav written by the session itself; a truncated or empty OpenGangstar.sav falls back to New Game as LoadAndApply returning false does; assert the restoreOpeningCheckpoint reset state (wanted level 0, full health) that the recorded cityCalls rely on; the OG-315 review nits (double script load near the Continue path).",
       "notes": "From the OG-183 review."
+    },
+    {
+      "id": "OG-475",
+      "status": "TODO",
+      "description": "DriveWell lifetime follow-ups: bind a release in the world session's Vehicle destruction (RetailScriptFlowFacadeWorld); check whether port car-removal sites other than hummerRemovalReady correspond to an original despawn while a condition holds the car (scripts 2/45) and apply the repair there; persistent NPC and player bodies in CityVehicleWorld (Character::initPhysic 0x2f4465, PlayerTest ctor 0x303701) with the contact hosts, re-pinning lrand48 with draw-order evidence.",
+      "notes": "From the OG-472 review."
     }
   ],
   "orchestrator_resources": [

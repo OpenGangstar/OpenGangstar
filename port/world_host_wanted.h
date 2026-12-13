@@ -46,6 +46,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 class RetailHudWantedMeter;
 class RetailWorldAchievements;
@@ -129,7 +130,8 @@ class RetailWorldWantedHost final : public RetailWantedHost {
 // RetailTravelHooks::driveWellVehicle over the genuine Vehicle objects: `lookup` is the script vehicle
 // name's Vehicle (K34, HOST_INVENTORY.md; null when the name is not a Vehicle). One
 // RetailDriveWellVehicleOf adapter per Vehicle, kept for this object's lifetime (a Mission condition
-// slot may read it until the Mission clears it); the Vehicle must outlive the slots reading it.
+// slot may read it until the Mission clears it). OG-472: a Vehicle the port destroys first must be
+// release()d before it goes; a tracked one (RetailVehicle) that is not throws at the next read.
 // OG-175: the one adapter owner of both production Script VM paths. The CityRender path binds the
 // lookup (vulkan.cpp bindRetailScriptWorld over cityScriptRetailVehicle); the session path resolves its
 // LevelObject itself and calls of() (RetailScriptFlowFacadeWorld::driveWellVehicle).
@@ -145,17 +147,45 @@ template <class Vehicle> class RetailWorldDriveWellVehicles {
         return &of(*vehicle);
     }
     // The adapter of `vehicle` (created at the first call, then the same object).
+    // OG-472 review: an adapter whose tracked Vehicle was destroyed without release() (the session path) is
+    // retired here (its slots still throw at their next read), so a new Vehicle at the same address gets a
+    // fresh adapter instead of the dead one's throw.
     RetailDriveWellVehicle &of(Vehicle &vehicle)
     {
         auto &adapter = adapters[&vehicle];
+        if (adapter && adapter->destroyedUnreleased()) retired.push_back(std::move(adapter));
         if (!adapter) adapter = std::make_unique<RetailDriveWellVehicleOf<Vehicle>>(vehicle);
         return *adapter;
     }
+    // OG-472: the port is about to destroy `vehicle`, which the original never frees while a condition holds
+    // it (RetailDriveWellVehicleOf::freeze lists the addresses). Its adapter, if any, keeps the Vehicle's last
+    // state for the slots that read it and stays alive with this object; a later Vehicle at the same address
+    // gets an adapter of its own. `despawned`: the original's Vehicle::disable / OnDespawn repaired the car.
+    void release(const Vehicle &vehicle, bool despawned)
+    {
+        const auto found = adapters.find(const_cast<Vehicle *>(&vehicle));
+        if (found == adapters.end()) return; // no condition or opcode 86 read this Vehicle
+        found->second->freeze(despawned);
+        retired.push_back(std::move(found->second));
+        adapters.erase(found);
+    }
+    std::size_t released() const { return retired.size(); }
 
   private:
     Lookup lookup;
     std::map<Vehicle *, std::unique_ptr<RetailDriveWellVehicleOf<Vehicle>>> adapters;
+    std::vector<std::unique_ptr<RetailDriveWellVehicleOf<Vehicle>>> retired;
 };
+// OG-472: the observer a vehicle world calls before it destroys a Vehicle (CityVehicleWorld::setVehicleReleased
+// through cityBindVehicleReleased): release(vehicle, false). It holds the adapters weakly, so a Vehicle destroyed
+// after them is not reported.
+template <class Vehicle>
+std::function<void(Vehicle &)> retailDriveWellReleaseObserver(std::weak_ptr<RetailWorldDriveWellVehicles<Vehicle>> adapters)
+{
+    return [adapters = std::move(adapters)](Vehicle &vehicle) {
+        if (const auto owner = adapters.lock()) owner->release(vehicle, false);
+    };
+}
 // Production: RetailWorldDriveWellVehicles<RetailVehicle> (retail_vehicle.h; world_host_wanted.cpp
 // instantiates it over the RetailVehicle accessors). OG-175: CityRender::driveWellVehicles (vulkan.cpp)
 // and RetailScriptFlowFacadeWorld::driveWell (world_host_script_flow.h) are its two instances.

@@ -1481,6 +1481,10 @@ CityVehiclePose& cityPlaybackCar(CityPlayback& playback, const CityOpening& open
 // actor); its Vehicle is CityVehiclePose::physics, which CityPlayback::drive creates at the car's first frame.
 // Null for any other name, and while that car has no Vehicle.
 RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening& opening, std::string_view vehicle);
+// OG-472: the observer `terrain`'s vehicle world calls with each Vehicle (CityPlayback car, traffic, Cooper) just
+// before the port destroys it (CityVehicleWorld::setVehicleReleased); kept for a vehicle world created later. No
+// heightmap: no vehicle world and no Vehicle yet, nothing is bound.
+void cityBindVehicleReleased(const CityTerrain& terrain, std::function<void(RetailVehicle&)> released);
 void updateCityVehicleSuspension(const CityActor& actor, CityVehiclePose& vehicle,
                                   const std::vector<CityWheelRange>& wheels, const CityTerrain& terrain,
                                   double deltaMs);

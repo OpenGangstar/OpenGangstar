@@ -435,6 +435,7 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     double clockMs = 0;
     std::uint32_t lastMs = 0;
     std::uint64_t frames = 0; // OG-441: world frames stepped (CityVehiclePhysics::worldFrames)
+    std::function<void(RetailVehicle &)> vehicleReleased; // OG-472: CityVehicleWorld::setVehicleReleased
     RetailPhysicsOwnerState noPlayer{5, 0, 0, 0};
     b2World *staticWorld = nullptr;
     RetailJumpSurfaceSequence sequence; // GS3DStuff's function-local jump ID (one per heightmap context)
@@ -996,6 +997,9 @@ void CityVehicleWorld::bindAi(std::shared_ptr<CityAiManager> manager) {
 }
 
 CityAiManager &CityVehicleWorld::aiManager() { return state->aiManager(); }
+void CityVehicleWorld::setVehicleReleased(std::function<void(RetailVehicle &)> released) {
+    state->vehicleReleased = std::move(released);
+}
 
 CityVehicleWorld::CityVehicleWorld() : state(std::make_unique<Impl>()) {}
 CityVehicleWorld::~CityVehicleWorld() = default;
@@ -1263,6 +1267,9 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
 
 CityVehiclePhysics::~CityVehiclePhysics() {
     auto &s = *state;
+    // OG-472: before anything of the Vehicle goes (the observer reads its last state).
+    if (auto &released = s.contacts.impl().vehicleReleased; released && s.car)
+        released(*s.car);
     removeAi(); // Vehicle::clean 0x310dcd's first statement: AIManager::removeAI(this) 0x340671
     s.car.reset(); // ~Vehicle: DestroyBody reaches ContactListener::Remove, which still resolves `self`
     auto &cars = s.contacts.impl().cars;

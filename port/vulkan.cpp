@@ -1246,8 +1246,9 @@ struct CityRender : CityMaterialPipelines {
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
     // OG-175: RetailTravelHooks::driveWellVehicle's adapters (one RetailDriveWellVehicleOf per RetailVehicle,
     // world_host_wanted.h) over cityScriptRetailVehicle. Declared before `playback`: the DriveWell slots of
-    // playback.missionConditions read them until they are destroyed.
-    std::unique_ptr<RetailWorldDriveWellVehicles<RetailVehicle>> driveWellVehicles;
+    // playback.missionConditions read them until they are destroyed. OG-472: shared with the vehicle world's
+    // release observer (cityBindVehicleReleased), which holds it weakly: a car destroyed after this member skips it.
+    std::shared_ptr<RetailWorldDriveWellVehicles<RetailVehicle>> driveWellVehicles;
     // OG-320: PlayerTest +316 (unknown316, setLastUsedVehicle 0x301ebd): the last car the player drove. Only
     // the PlayerTest constructor and Respawn (with a vehicle) clear it; leaving a car keeps it.
     RetailPlayerObjectWord scriptPlayerLastUsedVehicle;
@@ -6236,9 +6237,13 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     // OG-175: the genuine Vehicle behind a script vehicle name (MissionConditionDriveWell 0x337151 of opcode 72, and
     // opcode 86 DriveBad's Vehicle reads and +511 store): the CityPlayback car's RetailVehicle.
     if (!city.driveWellVehicles)
-        city.driveWellVehicles = std::make_unique<RetailWorldDriveWellVehicles<RetailVehicle>>(
+        city.driveWellVehicles = std::make_shared<RetailWorldDriveWellVehicles<RetailVehicle>>(
             [&city](std::string_view name) { return cityScriptRetailVehicle(city.playback, city.opening, name); });
     travel.driveWellVehicle = [&city](std::string_view name) { return (*city.driveWellVehicles)(name); };
+    // OG-472: the original never frees a Vehicle a DriveWell condition holds (despawn disables it or returns it to
+    // its spawn point); the port destroys its RetailVehicle wherever it drops the car, so every destruction freezes
+    // the car's adapter first (RetailDriveWellVehicleOf::freeze). A despawn says so itself (hummerRemovalReady).
+    cityBindVehicleReleased(city.terrain, retailDriveWellReleaseObserver(std::weak_ptr(city.driveWellVehicles)));
     bindCityEscapeObjects(city, travel);
 }
 
@@ -10519,6 +10524,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             auto& playback = cityRender->playback;
             playback.bulletTraceView = cityRender->combatDraw.get(); // OG-431: the BulletTraceManager impacts
             if (cityRender->hummerRemovalReady) {
+                // OG-472: GS3DStuff::checkForDespawn's GameObjectManager::despawn 0x316579 repairs the car it disables
+                // (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78), which a DriveWell
+                // condition holding it goes on reading.
+                if (cityRender->driveWellVehicles && playback.vehicle && playback.vehicle->physics)
+                    cityRender->driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
                 playback.vehicle.reset();
                 playback.postLcVehicleActive = false;
                 cityRender->hummerRemovalReady = false;

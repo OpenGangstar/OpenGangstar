@@ -2749,6 +2749,13 @@ struct CityHeightmapContext {
     // OG-425: PhysicAttributes::InitWorld 0x31a951's ContactListener / ContactFilter and the CreateStaticBodies
     // bodies of the player car's world (declared after `world`: destroyed first, while the world lives).
     std::unique_ptr<CityVehicleWorld> vehicles;
+    // OG-472: cityBindVehicleReleased's observer, kept for `vehicles` when create() makes it later.
+    std::function<void(RetailVehicle&)> vehicleReleased;
+    void bindVehicleReleased(std::function<void(RetailVehicle&)> released)
+    {
+        vehicleReleased = std::move(released);
+        if (vehicles) vehicles->setVehicleReleased(vehicleReleased);
+    }
 
     // OG-340: both accessors create the pair, so neither depends on the other having run first. The
     // PhysicAttributes ctor reads both in one argument list, whose evaluation order is unspecified: MSVC
@@ -2777,6 +2784,7 @@ struct CityHeightmapContext {
             world = std::make_unique<RetailPhysicAttributesWorld>();
             // OG-425: InitWorld before the world's first body (the ground), as GS3DStuff::load does.
             vehicles = std::make_unique<CityVehicleWorld>();
+            vehicles->setVehicleReleased(vehicleReleased);
             world->initWorld(vehicles->listener(), vehicles->filter());
             terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation, absoluteTranslationCm);
         }
@@ -6041,6 +6049,11 @@ RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening
         opening.actors.at(*opening.vehicleActor).name != vehicle)
         return nullptr;
     return &playback.vehicle->physics->vehicle();
+}
+
+void cityBindVehicleReleased(const CityTerrain& terrain, std::function<void(RetailVehicle&)> released)
+{
+    if (terrain.heightmap) terrain.heightmap->bindVehicleReleased(std::move(released));
 }
 
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,

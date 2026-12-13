@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -388,6 +389,132 @@ void driveWell(RetailWantedState &wanted, RetailHud &hudManager) {
     checks += 6;
 }
 
+// OG-472: the Vehicle a MissionConditionDriveWell holds outlives every despawn in the original
+// (RetailDriveWellVehicleOf::freeze lists the addresses); the port frees its car. Every fixture is on the heap and
+// every LiveCar read first checks the object is still alive (`this` only, no member read), so a read of a freed car
+// fails here instead of passing by chance.
+std::set<const void *> liveCars;
+struct LiveCar {
+    struct Tuning {
+        int32_t health = 1000, maxHealth = 1000;
+    } tune;
+    uint8_t flags = 0;
+    float kmh = 0.0f, skidAmount = 0.0f;
+    std::array<bool, 4> contact{true, true, true, true};
+    LiveCar() { liveCars.insert(this); }
+    ~LiveCar() { liveCars.erase(this); }
+    LiveCar(const LiveCar &) = delete;
+    LiveCar &operator=(const LiveCar &) = delete;
+    void touch() const {
+        if (!liveCars.count(this)) throw std::runtime_error("OG-472: a DriveWell read of a destroyed Vehicle");
+    }
+    const Tuning &tuning() const { return touch(), tune; }
+    std::uint8_t stopFlags() const { return touch(), flags; }
+    void setStopFlags(std::uint8_t value) {
+        touch();
+        flags = value;
+    }
+    float getSpeedKmh() const { return touch(), kmh; }
+    const std::array<bool, 4> &wheelContacts() const { return touch(), contact; }
+    float skid() const { return touch(), skidAmount; }
+};
+// Owned by a std::shared_ptr like RetailVehicle (RetailLevelObject's enable_shared_from_this): tracked.
+struct TrackedCar : LiveCar, std::enable_shared_from_this<TrackedCar> {};
+
+void driveWellRelease(RetailWantedState &wanted, RetailHud &hudManager) {
+    // A condition over a car the port releases, then destroys (playback.vehicle.reset()).
+    auto car = std::make_unique<LiveCar>();
+    auto vehicles = std::make_shared<RetailWorldDriveWellVehicles<LiveCar>>(
+        [&](std::string_view name) -> LiveCar * { return name == "aCar" ? car.get() : nullptr; });
+    RetailDriveWellVehicle *adapter = (*vehicles)("aCar");
+    std::vector<std::pair<int32_t, double>> log;
+    auto slot = std::make_unique<RetailDriveWellSlot>(*adapter, wanted, hudManager,
+                                                      [&](int32_t kind, double value) { log.emplace_back(kind, value); });
+    require(slot->evaluate(100) && log.empty(), "OG-472: evaluate over the live car");
+    car->flags = 2 | 1;
+    car->tune.health = 990;
+    car->kmh = 12.5f;
+    car->skidAmount = 0.25f;
+    car->contact = {true, false, true, false};
+    const auto observer = retailDriveWellReleaseObserver(std::weak_ptr(vehicles));
+    observer(*car); // the vehicle world's ~CityVehiclePhysics call
+    car.reset();
+    require(vehicles->released() == 1 && !(*vehicles)("aCar"), "OG-472: release retires the car's adapter");
+    require(adapter->health() == 990 && adapter->flags511() == 3 && adapter->speedKmh() == 12.5f &&
+                adapter->skid() == 0.25f && adapter->wheelContacts() == std::array<bool, 4>{true, false, true, false},
+            "OG-472: the released adapter keeps the Vehicle's last health, +511, speed, skid and wheel contacts");
+    require(slot->evaluate(100), "OG-472: evaluate after the car was destroyed");
+    require(adapter->flags511() == 1, "OG-472: evaluate's +511 & ~2 store goes to the kept state");
+    require(log.size() == 2 && log[0] == std::make_pair(0, 50.0) && log[1] == std::make_pair(1, 20.0),
+            "OG-472: the kept state's health and run-over penalties");
+    require(slot->evaluate(100) && log.size() == 2, "OG-472: the cleared bit is not counted again");
+    slot->destroy();
+    slot.reset();
+
+    // A despawn repairs the car first (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78).
+    auto despawned = std::make_unique<LiveCar>();
+    despawned->tune.health = 700;
+    despawned->flags = 2;
+    RetailDriveWellVehicle &repaired = vehicles->of(*despawned);
+    vehicles->release(*despawned, true);
+    despawned.reset();
+    require(repaired.health() == 1000 && repaired.flags511() == 2, "OG-472: a despawn keeps +511 and repairs health");
+
+    // A released adapter no longer follows the object, and the same object gets a fresh adapter.
+    auto kept = std::make_unique<LiveCar>();
+    RetailDriveWellVehicle &old = vehicles->of(*kept);
+    vehicles->release(*kept, false);
+    kept->flags = 4;
+    require(old.flags511() == 0 && &vehicles->of(*kept) != &old && vehicles->of(*kept).flags511() == 4 &&
+                vehicles->released() == 3,
+            "OG-472: a released adapter is detached; the Vehicle gets a new one");
+    vehicles->release(*kept, false);
+    kept.reset();
+
+    // No observer for a car destroyed after the adapters.
+    auto late = std::make_unique<LiveCar>();
+    vehicles->of(*late);
+    vehicles.reset();
+    observer(*late);
+
+    // A tracked car destroyed without release: the next read throws instead of reading freed memory.
+    auto tracked = std::make_shared<TrackedCar>();
+    RetailWorldDriveWellVehicles<TrackedCar> trackedVehicles;
+    RetailDriveWellVehicle &trackedAdapter = trackedVehicles.of(*tracked);
+    require(trackedAdapter.health() == 1000, "OG-472: the tracked adapter reads the live car");
+    tracked.reset();
+    bool threw = false;
+    try {
+        trackedAdapter.health();
+    } catch (const std::logic_error &) {
+        threw = true;
+    }
+    require(threw, "OG-472: a read of a tracked Vehicle destroyed without release throws");
+
+    // OG-472 review: a new tracked Vehicle at a destroyed, unreleased one's address gets a fresh adapter (the
+    // session path's of()); the dead adapter stays alive and still throws.
+    alignas(TrackedCar) unsigned char storage[sizeof(TrackedCar)];
+    const auto inStorage = [&] {
+        return std::shared_ptr<TrackedCar>(new (storage) TrackedCar, [](TrackedCar *p) { p->~TrackedCar(); });
+    };
+    auto first = inStorage();
+    RetailDriveWellVehicle &dead = trackedVehicles.of(*first);
+    first.reset();
+    auto second = inStorage();
+    second->tune.health = 640;
+    RetailDriveWellVehicle &fresh = trackedVehicles.of(*second);
+    threw = false;
+    try {
+        dead.health();
+    } catch (const std::logic_error &) {
+        threw = true;
+    }
+    require(&fresh != &dead && fresh.health() == 640 && threw,
+            "OG-472: a Vehicle at a destroyed, unreleased Vehicle's address gets a fresh adapter");
+    second.reset();
+    checks += 10;
+}
+
 RetailSprite loadSprite(ResourceFileSystem &files) {
     const std::unique_ptr<IFileStream> file(files.openResource("huds.bsprite"));
     if (!file) throw std::runtime_error("Missing huds.bsprite");
@@ -424,6 +551,7 @@ int wmain(int argc, wchar_t **argv) {
             wanted.manager().tutorialShown = true;
             wanted.setLevel(2);
             driveWell(wanted, retailHud);
+            driveWellRelease(wanted, retailHud);
         }
         std::cout << "K32 wanted / DriveWell host checks passed (" << checks << ").\n";
         return 0;

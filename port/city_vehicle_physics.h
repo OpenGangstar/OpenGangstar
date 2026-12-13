@@ -182,6 +182,9 @@ class CityVehicleWorld {
     // hold controllers in another manager throws.
     void bindAi(std::shared_ptr<CityAiManager> manager);
     CityAiManager &aiManager();
+    // OG-472: called with each Vehicle of this world just before ~CityVehiclePhysics destroys it (the port frees
+    // a car the original keeps: RetailWorldDriveWellVehicles::release). Empty: nothing is told.
+    void setVehicleReleased(std::function<void(RetailVehicle &)> released);
 
     struct Impl;
     Impl &impl() { return *state; }

@@ -849,6 +849,15 @@ void testDriveWellAssets(const std::string& path)
     require(registered == 3, "registered " + std::to_string(registered) + " retail opcode-72 commands");
     std::cout << "retail_mission_production: retail opcode-72 commands (script/record)" << where
               << " register MissionConditionDriveWell through Mission\n";
+    // OG-472: opcode 86 DriveBad (0x33a3a8) reads the Vehicle of vehicle(player) too; neither opcode has a vehicle
+    // operand (72: PlayerTest::getVehicle 0x33a776; the VM's case 72 / driveBadly), so the only car a script makes
+    // them read is the one the player drives.
+    std::string badly;
+    for (size_t s = 0; s < scripts.size(); ++s)
+        for (const auto& command : scripts[s])
+            if (command.opcode == 86) badly += " " + std::to_string(s) + "/" + std::to_string(command.sourceIndex);
+    std::cout << "retail_mission_production: retail opcode-86 commands (script/record)" << (badly.empty() ? " none" : badly)
+              << "\n";
 }
 
 // With the retail assets: every Missions.gmap intro animation runs through RetailMissionIntro over

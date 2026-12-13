@@ -333,6 +333,11 @@ void verifyScriptRetailVehicle(const CityActor& retailCar)
     playback->player = CityPlayerPose{{100, 0, 0}, 0};
     playback->timeAfterCheckpointMs = 0;
     require(!cityScriptRetailVehicle(*playback, *world, carName), "A RetailVehicle before the car's first frame.");
+    auto adapters = std::make_shared<RetailWorldDriveWellVehicles<RetailVehicle>>(
+        [&](std::string_view name) { return cityScriptRetailVehicle(*playback, *world, name); });
+    // OG-472: bindRetailScriptWorld's release observer on the car's vehicle world, bound before
+    // the world exists (CityHeightmapContext::create passes it on).
+    cityBindVehicleReleased(terrain, retailDriveWellReleaseObserver(std::weak_ptr(adapters)));
     // verifyDoorSounds' entry: open / close, open / close, then the seated entry (the door clip lengths above).
     for (const auto& [delta, interact] : std::vector<std::pair<double, bool>>{
              {0, true}, {500, false}, {749, false}, {1, false}, {1, false}, {0, true}, {999, false}, {1, false},
@@ -349,8 +354,6 @@ void verifyScriptRetailVehicle(const CityActor& retailCar)
     require(!cityScriptRetailVehicle(*playback, *world, "Player") && !cityScriptRetailVehicle(*playback, *world, ""),
             "cityScriptRetailVehicle answered a name that is not the CityPlayback car.");
 
-    auto adapters = std::make_unique<RetailWorldDriveWellVehicles<RetailVehicle>>(
-        [&](std::string_view name) { return cityScriptRetailVehicle(*playback, *world, name); });
     RetailDriveWellVehicle* adapter = (*adapters)(carName);
     require(adapter && (*adapters)(carName) == adapter && !(*adapters)("Player"),
             "RetailWorldDriveWellVehicles: one adapter for the car, none for another name.");
@@ -367,7 +370,69 @@ void verifyScriptRetailVehicle(const CityActor& retailCar)
     require(vehicle->stopFlags() == kept && slot.fields().remainingScore == 980.0f,
             "evaluate 0x336e11 did not take 20 points and store the RetailVehicle's +511 without bit 2.");
     require(slot.evaluate(0) && slot.fields().remainingScore == 980.0f, "A cleared +511 bit 2 was counted again.");
+
+    // OG-472: the port destroys the car (playback.vehicle.reset(), as hummerRemovalReady, activatePostLcDrive and
+    // activateNextMissionVehicle do) while the condition holds it. The original's Vehicle outlives the despawn, so the
+    // condition goes on reading its last state: a pedestrian flag set just before the reset still costs 20 points
+    // and evaluate stores +511 without it into that state, with no read of the freed RetailVehicle.
+    vehicle->setStopFlags(static_cast<std::uint8_t>(kept | 2));
+    const int32_t lastHealth = vehicle->tuning().health;
+    require(adapters->released() == 0, "A live car's adapter was released.");
+    playback->vehicle.reset(); // ~CityVehiclePhysics: the observer freezes the adapter, then ~RetailVehicle
+    require(adapters->released() == 1, "~CityVehiclePhysics did not release the DriveWell car's adapter.");
+    require(adapter->flags511() == (kept | 2) && adapter->health() == lastHealth,
+            "The released adapter does not keep the Vehicle's last +511 and health.");
+    require(slot.evaluate(0) && slot.fields().remainingScore == 960.0f && adapter->flags511() == kept,
+            "evaluate 0x336e11 after the reset did not take 20 points and store +511 without bit 2.");
+    require(slot.evaluate(0) && slot.fields().remainingScore == 960.0f, "The frozen +511 bit 2 was counted again.");
+    require(!cityScriptRetailVehicle(*playback, *world, carName) && !(*adapters)(carName),
+            "A destroyed car still answers the script name.");
     slot.destroy();
+}
+
+// OG-472: without the release observer (a destruction path that skips RetailWorldDriveWellVehicles::release), the
+// tracked RetailVehicle (owned by CityVehiclePhysics' std::shared_ptr) makes the next DriveWell read throw instead of
+// reading freed memory.
+void verifyUnreleasedDriveWellVehicle(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {}; // no entry animation: the player is seated at the first frame
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    const std::string carName = world->actors[0].name;
+    const auto terrain = cityVehicleFlatTerrain();
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics, "The unreleased fixture car has no Vehicle.");
+    auto adapters = std::make_unique<RetailWorldDriveWellVehicles<RetailVehicle>>(
+        [&](std::string_view name) { return cityScriptRetailVehicle(*playback, *world, name); });
+    RetailDriveWellVehicle* adapter = (*adapters)(carName);
+    require(adapter && adapter->health() == playback->vehicle->physics->vehicle().tuning().health,
+            "The unreleased fixture adapter does not read its RetailVehicle.");
+    playback->vehicle.reset();
+    bool threw = false;
+    try {
+        adapter->health();
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "A DriveWell read of a RetailVehicle destroyed without release did not throw.");
 }
 
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar)
