@@ -829,6 +829,11 @@ struct CityRender : CityMaterialPipelines {
     std::optional<RetailScriptExecution> elToroDestinationScript, elToroDriveScript;
     std::optional<RetailScriptExecution> vanProtectionScript, vanHandshakeScript, vanPoliceWaitScript, vanPoliceEscapeScript;
     bool script32Unlocked = false;
+    // OG-430: the route scripts' Script states (UnlockScript, Script::finalize, LoadAndApply's setState(2)), which
+    // ScriptManager::rewindRunningScripts 0x33ec05 rewinds (rewindCityMissionAttempt); routeMainScript is the
+    // running route script whose closing hands off to the next one (script 33's parallel 43 is not).
+    RetailScriptStateTable routeScripts;
+    std::optional<int32_t> routeMainScript;
     bool script36Travel = false;
     bool script36SecondFight = false;
     std::optional<CityMissionCinematic> script36Debrief;
@@ -3527,8 +3532,13 @@ void uploadCity(CityRender& city, const CityDrawData& draw)
     }
 }
 
+void handOffRouteScripts(CityRender& city, std::initializer_list<int32_t> unlocked);
+
 void activateNextMissionCheckpoint(CityRender& city)
 {
+    // OG-430: the opening's UnlockScript (script 18, the payphone handoff's unlockedScript).
+    if (const auto unlocked = city.opening.payphone->postFight.unlockedScript)
+        handOffRouteScripts(city, {static_cast<int32_t>(*unlocked)});
     const auto& next = *city.opening.payphone->postFight.nextCheckpoint;
     auto& script = city.nextMissionScript.emplace(CityScriptProgram{{{64, next.payload}}});
     script.unlock(0, 0, 0);
@@ -3548,58 +3558,39 @@ void activateLocoGuard(CityRender& city)
     city.locoGuardScript.emplace(std::move(program)).unlock(0, 0, 0);
 }
 
-void activatePostLcCheckpoint(CityRender& city)
+// OG-430: a route script's start (UnlockScript, or Script::rewind 0x3399f1 back to its command 0): its entrance
+// WaitCheckpoint (cityRouteScriptEntranceWait), the next mission's marker and the weapon shop. Script 32's start
+// sets script32Unlocked (its command 0, the MissionObjective, and the marker the travel hooks select); scripts 37 and
+// 43, whose commands CityRender does not run, keep only their markers.
+void activateRouteScriptEntrance(CityRender& city, int32_t script)
 {
+    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
+    const auto wait = cityRouteScriptEntranceWait(route, static_cast<uint32_t>(script));
+    if (!wait)
+        throw std::logic_error("unported: route script " + std::to_string(script) +
+                               " has no entrance in this game data's route (rewindRunningScripts 0x33ec05).");
     city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
     city.weaponShopUnlocked = true;
-    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
-    // OG-426: after scripts 32 and 33 the checkpoint is the next mission's entrance, as a Continue from their saves
-    // selects it (activateScript33Checkpoint / activateScript36Checkpoint): the rewind after a death in script 36
-    // (ScriptManager::rewindRunningScripts restarts the mission script at its entrance wait) brings back the
-    // CheckpointMission_C3M2 marker, not script 19's.
-    // OG-426 review: while script 32's start checkpoint waits (script32Unlocked, set by script 20's closing and
-    // cleared when the wait triggers), the rewind restarts script 32 at that wait, as a Continue from the
-    // post-script-20 save does (activateScript32Checkpoint), the same ladder as the travel hooks' currentCheckpoint.
-    // Deviation (port-side): CityRender runs no ScriptManager for these scripts, so the rewound script's start is
-    // chosen from the paid flags rather than by rewinding each running script.
-    const auto& wait = city.playback.openingMissionsPaid[11] ? route.script36EntranceWait :
-        city.playback.openingMissionsPaid[10] ? route.script33CheckpointWait :
-        city.script32Unlocked ? route.script32CheckpointWait :
-        city.playback.openingMissionsPaid[9] ? route.script19UnlockedWait :
-        city.playback.openingMissionsPaid[8] ? route.vanUnlockedWait :
-        city.playback.openingMissionsPaid[7] ? route.vanEntranceWait :
-        city.playback.openingMissionsPaid[6] ? route.elToroCheckpointWait :
-        city.playback.openingMissionsPaid[5] ? route.postBasketballCheckpointWait :
-        city.playback.openingMissionsPaid[4] ? route.brawlNextCheckpointWait :
-        city.playback.openingMissionsPaid[3] ? route.cooperNextCheckpointWait :
-        city.playback.openingMissionsPaid[2] ? route.locoNextCheckpointWait : route.postLcCheckpointWait;
-    auto& script = city.nextMissionScript.emplace(CityScriptProgram{{{64, wait}}});
-    script.unlock(0, 0, 0);
+    if (static_cast<uint32_t>(script) == route.script20UnlockedScript) city.script32Unlocked = true;
+    if (!*wait) return;
+    city.nextMissionScript.emplace(CityScriptProgram{{{64, **wait}}}).unlock(0, 0, 0);
 }
 
-void activateScript32Checkpoint(CityRender& city)
+// OG-430: a route closing's hand-off. The closing script's UnlockScript (3) commands (Script::unlockScript 0x339269,
+// setState(2, -1)) and its Script::finalize 0x339c81 (setState(0, -1)) once its last command ran; the first unlocked
+// script is the next mission's. Script 33's parallel UnlockScript(43) stays running beside it.
+void handOffRouteScripts(CityRender& city, std::initializer_list<int32_t> unlocked)
 {
-    city.script32Unlocked = true;
-    city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
-    city.weaponShopUnlocked = true;
-    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
-    city.nextMissionScript.emplace(CityScriptProgram{{{64, route.script32CheckpointWait}}}).unlock(0, 0, 0);
+    if (city.routeMainScript) city.routeScripts.finalize(*city.routeMainScript);
+    for (const auto script : unlocked) city.routeScripts.unlock(script, 0);
+    city.routeMainScript = *unlocked.begin();
 }
 
-void activateScript33Checkpoint(CityRender& city)
+// The closing's hand-off and the unlocked mission script's entrance.
+void unlockRouteScript(CityRender& city, int32_t script)
 {
-    city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
-    city.weaponShopUnlocked = true;
-    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
-    city.nextMissionScript.emplace(CityScriptProgram{{{64, route.script33CheckpointWait}}}).unlock(0, 0, 0);
-}
-
-void activateScript36Checkpoint(CityRender& city)
-{
-    city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
-    city.weaponShopUnlocked = true;
-    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
-    city.nextMissionScript.emplace(CityScriptProgram{{{64, route.script36EntranceWait}}}).unlock(0, 0, 0);
+    handOffRouteScripts(city, {script});
+    activateRouteScriptEntrance(city, script);
 }
 
 // OG-404: HudHighlight (111, 0x339de8) is CHudManager::blink 0x323705 of the one CHudManager (retailHudBlink).
@@ -6009,6 +6000,21 @@ void cityVehicleDisablePlayer(CityRender& city)
     if (cameraToPlayer) cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
+// OG-430: the route scripts rewindRunningScripts 0x33ec05 left running restart at their command 0, the entrance
+// WaitCheckpoint (one CityRender wait slot: the rewound scripts with an entrance are the main route's, one at a time).
+void activateRewoundRouteScripts(CityRender& city, const std::vector<RetailScriptStateTable::Rewound>& rewound)
+{
+    city.nextMissionScript.reset();
+    bool started = false;
+    for (const auto& script : rewound) {
+        if (script.state != RetailScriptVm::State::running) continue;
+        activateRouteScriptEntrance(city, script.id);
+        started = true;
+    }
+    if (!started)
+        throw std::logic_error("unported: rewindRunningScripts 0x33ec05 rewound no running route script.");
+}
+
 // OG-462: ScriptManager::rewindRunningScripts 0x33ec05 as the Play path's mission sites stand for it, run by the first
 // ScriptManager::update after GSFailure's press (s_failure set: 0x33f6a2, then s_failure = 0 at 0x33f6a8). The original
 // stores -999 in the script fade statics, then for every script of the player's context (+0x38 == PlayerTest +0x1ac)
@@ -6031,7 +6037,18 @@ void rewindCityMissionAttempt(CityRender& city)
         cityVehicleDisablePlayer(city);
     if (!city.playback.rewindFailedAttempt(city.opening, city.mission, *city.missionHost, seated))
         return;
+    // OG-430: the script loop (0x33ec2a..0x33ecaa) over the route scripts' states. The branches below that restart a
+    // mission script start the rewound running route scripts at their command 0 (activateRewoundRouteScripts): after
+    // script 36's closing that is script 37 (and 43), and in script 32's own cinematic script 32's wait.
+    const auto rewound = city.routeScripts.rewindRunningScripts(0);
     if (city.missionTitleIndex >= 4) {
+        // OG-430: Script::rewind's cinematic action (0x339b4c..0x339b9a: setManagerState 3 or 6, setSceneCamera(0),
+        // enterMode back to the player, setTouchScreenInputs(true)) has no CityRender statement for a mission cinematic
+        // that is still playing (script 32's intro once its fade ended). A failure before that (the pending scene and
+        // its fade, reset below) restarts script 32 at its wait.
+        if (city.activeMissionCinematic)
+            throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while a mission cinematic plays (Script::rewind's "
+                                   "cinematic action 0x339b4c).");
         city.basketballTutorialVisible = false;
         city.basketballRouteScript.reset();
         city.basketballMarker.reset();
@@ -6086,14 +6103,14 @@ void rewindCityMissionAttempt(CityRender& city)
         city.hummerRouteScript.reset();
         city.hummerRouteMarker.reset();
         city.playback.postLcVehicleActive = city.playback.vehicle.has_value(); // OG-462: a kept car
-        activatePostLcCheckpoint(city);
+        activateRewoundRouteScripts(city, rewound);
     } else if (city.locoGuardScript) {
         city.locoGuardScript.reset();
         city.locoGuardMarked = false; // the rewind's showHighlight(-1) of WaitKilled's action
         city.playback.clearFightOpponents();
         city.playback.locoLockTarget.reset();
         city.playback.postLcVehicleActive = city.playback.vehicle.has_value(); // OG-462: a kept car
-        activatePostLcCheckpoint(city);
+        activateRewoundRouteScripts(city, rewound);
     } else if (city.postLcIntroFinished) activatePostLcDrive(city);
     else if (city.playback.nextMissionVehicleActive) activateNextMissionVehicle(city);
     else {
@@ -6708,14 +6725,18 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
         playback.openingMissionsPaid[12] = postScript36;
         playback.nextMissionVehicleActive = true;
         playback.nextMissionVehicleAcquired = true;
-        if (postScript36) {
-            city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
-            city.weaponShopUnlocked = true;
-        } else if (postScript33) activateScript36Checkpoint(city);
-        else if (postScript32) activateScript33Checkpoint(city);
-        else if (postScript20) activateScript32Checkpoint(city);
-        else activatePostLcCheckpoint(city);
+        // OG-430: LoadAndApply's resetGame locks every script, then setState(2) runs for each saved script: the
+        // handoff script and, after script 33, its parallel script 43 (saveOpeningCheckpoint writes both).
+        city.routeScripts.clear();
+        city.routeMainScript.reset();
+        if (postScript33)
+            handOffRouteScripts(city, {script, windowsPostScript33ParallelScript});
+        else
+            handOffRouteScripts(city, {script});
+        activateRouteScriptEntrance(city, script);
     } else {
+        city.routeScripts.clear();
+        city.routeMainScript.reset();
         activateNextMissionCheckpoint(city);
     }
 }
@@ -12218,7 +12239,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.vehicle.reset();
                         cityRender->returningToLc = false;
                         if (handoff.nextCheckpoint->lcUnlockedScript == windowsPostLcCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostLcCheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostLcCheckpointScript);
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->postLcIntro) {
@@ -12263,12 +12284,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             body->second.disabled = true;
                         }
                         if (route.brawlUnlockedScript == windowsPostBrawlCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostBrawlCheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostBrawlCheckpointScript);
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->basketballClosing) {
                         if (handoff.nextCheckpoint->basketballUnlockedScript == windowsPostBasketballCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostBasketballCheckpointScript);
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostBasketballCheckpointScript);
                         }
@@ -12297,7 +12318,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         completeOpeningMission(*cityRender, 6, *route.postBasketballTitle);
                         if (!route.deliveryUnlockedScripts.empty() &&
                             route.deliveryUnlockedScripts.front() == windowsPostDeliveryCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostDeliveryCheckpointScript);
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostDeliveryCheckpointScript);
                         }
@@ -12440,7 +12461,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.vehicle.reset();
                         playback.postLcVehicleActive = false;
                         if (route.script36UnlockedScript == windowsPostScript36CheckpointScript) {
-                            cityRender->nextMissionMarker = cityRender->payphoneGameplayMs.value_or(0);
+                            unlockRouteScript(*cityRender, windowsPostScript36CheckpointScript); // OG-430
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript36CheckpointScript,
                                                       windowsPostScript33ParallelScript);
@@ -12455,7 +12476,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *handoff.nextCheckpoint;
                         if (route.script33UnlockedScripts == std::array<uint32_t, 2>{
                                 windowsPostScript33CheckpointScript, windowsPostScript33ParallelScript}) {
-                            activateScript36Checkpoint(*cityRender);
+                            handOffRouteScripts(*cityRender, {windowsPostScript33CheckpointScript, windowsPostScript33ParallelScript});
+                            activateRouteScriptEntrance(*cityRender, windowsPostScript33CheckpointScript);
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript33CheckpointScript,
                                                       windowsPostScript33ParallelScript);
@@ -12475,7 +12497,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // resetGame -> missionIdle left the Mission idle, so Mission::end 0x336961 paid
                             // nothing and did not set this flag through creditOpeningMission.
                             playback.openingMissionsPaid[10] = true;
-                            activateScript33Checkpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostScript32CheckpointScript);
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript32CheckpointScript);
                         }
@@ -12484,7 +12506,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
                         if (route.script20UnlockedScript == windowsPostScript20CheckpointScript) {
-                            activateScript32Checkpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostScript20CheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript20CheckpointScript);
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19Arrival) {
@@ -12543,14 +12565,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19Closing) {
                         const auto& route = *handoff.nextCheckpoint;
                         if (route.script19UnlockedScript == windowsPostScript19CheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostScript19CheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript19CheckpointScript);
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanClosing) {
                         const auto& route = *handoff.nextCheckpoint;
                         completeOpeningMission(*cityRender, 8, *route.vanMissionTitle);
                         if (route.vanUnlockedScript == windowsPostVanCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostVanCheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostVanCheckpointScript);
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanFourthArrival) {
@@ -12634,7 +12656,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // distance from s_outterCenterCar (cityReleasedCarCheck).
                         cityRender->hummerRemovalPending = playback.vehicle.has_value();
                         if (route.elToroUnlockedScript == windowsPostCooperDeliveryCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostCooperDeliveryCheckpointScript);
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostCooperDeliveryCheckpointScript);
                         }
@@ -12995,7 +13017,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     fight.finishMission = [&] {
                         // OG-147: MissionOver already ran Mission::end (RetailMissionHooks::mission).
                         if (route.locoUnlockedScript == windowsPostLocoCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostLocoCheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostLocoCheckpointScript);
                         }
                     };
@@ -13191,7 +13213,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     escape.finishMission = [&] {
                         // OG-147: MissionOver already ran Mission::end (RetailMissionHooks::mission).
                         if (route.cooperUnlockedScript == windowsPostCooperCheckpointScript) {
-                            activatePostLcCheckpoint(*cityRender);
+                            unlockRouteScript(*cityRender, windowsPostCooperCheckpointScript);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostCooperCheckpointScript);
                         }
                     };
@@ -19014,7 +19036,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                          ", amount " + std::to_string(amount) + ").");
                             const auto stat18 = render.achievements->stat(18);
                             // GSFailure: the press after GSFailure::update's one-second timer, then the Revive and the
-                            // rewind to the checkpoint (missionTitleIndex >= 4: activatePostLcCheckpoint).
+                            // rewind to the checkpoint (missionTitleIndex >= 4: activateRewoundRouteScripts).
                             // OG-455: GSFailure::ctor's entry for the dead driver (CityMissionHost::enterFailure): the END
                             // caption animation and priority sound 18 after stop(0x77), closed by the press's endCutscene.
                             bool entrySound = false;

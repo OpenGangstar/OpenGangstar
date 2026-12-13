@@ -528,21 +528,72 @@ void RetailScriptVm::rewindRunningScripts()
     const int32_t target = host().playerContext();
     for (uint32_t i = 0; i < scripts.size(); ++i) {
         if (scripts[i].context != target) continue;
-        switch (scripts[i].state) {
-        case State::running:
-            rewind(i);
-            if (scripts[i].parent) setState(i, State::locked, anyContext);
-            break;
-        case State::waitingForChild:
-        case State::frozen:
-            rewind(i);
-            setState(i, State::running, anyContext);
-            break;
-        default:
-            break;
-        }
+        // getParent 0x339108 is read after Script::rewind (0x33ec94), which leaves +0x3c as it is.
+        const auto step = retailRewindRunningScriptStep(scripts[i].state, scripts[i].parent.has_value());
+        if (step.rewind) rewind(i);
+        if (step.state) setState(i, *step.state, anyContext);
     }
     host().missionIdle();
+}
+
+RetailRewindStep retailRewindRunningScriptStep(RetailScriptVm::State state, bool hasParent)
+{
+    using State = RetailScriptVm::State;
+    switch (state) {
+    case State::running: // 0x33ec50 cmp #2 -> 0x33ec88
+        if (hasParent) return {true, State::locked};
+        return {true, std::nullopt};
+    case State::waitingForChild: // 0x33ec54 cmp #3 -> 0x33ec70
+    case State::frozen:          // 0x33ec58 cmp #1 -> 0x33ec70
+        return {true, State::running};
+    default: // any other state falls through to the loop's next script (0x33ec5c)
+        return {};
+    }
+}
+
+RetailScriptStateTable::State RetailScriptStateTable::state(int32_t id) const
+{
+    const auto found = scripts.find(id);
+    return found == scripts.end() ? State::locked : found->second.state;
+}
+
+void RetailScriptStateTable::setState(int32_t id, State newState, int32_t newContext, int32_t playerContext)
+{
+    auto& s = scripts[id];
+    s.state = newState;
+    if (newState != State::running) return;
+    if (newContext == RetailScriptVm::anyContext) newContext = playerContext;
+    else if (newContext != playerContext) s.state = State::frozen;
+    s.context = newContext;
+}
+
+void RetailScriptStateTable::finalize(int32_t id)
+{
+    const auto found = scripts.find(id);
+    if (found == scripts.end() || found->second.state == State::locked)
+        throw RetailScriptError("Script::finalize of script " + std::to_string(id) + ", which is not running.");
+    found->second.state = State::locked; // Script::finalize 0x339c81: setState(0, -1); no getParent here
+}
+
+std::vector<RetailScriptStateTable::Rewound> RetailScriptStateTable::rewindRunningScripts(int32_t playerContext)
+{
+    std::vector<Rewound> rewound;
+    for (auto& [id, s] : scripts) {
+        if (s.context != playerContext) continue;
+        const auto step = retailRewindRunningScriptStep(s.state, false);
+        if (!step.rewind) continue;
+        if (step.state) setState(id, *step.state, RetailScriptVm::anyContext, playerContext);
+        rewound.push_back({id, s.state});
+    }
+    return rewound;
+}
+
+std::vector<int32_t> RetailScriptStateTable::running() const
+{
+    std::vector<int32_t> ids;
+    for (const auto& [id, s] : scripts)
+        if (s.state == State::running) ids.push_back(id);
+    return ids;
 }
 
 void RetailScriptVm::reachRunningCommand(int32_t command)

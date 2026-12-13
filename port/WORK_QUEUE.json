@@ -10283,9 +10283,9 @@
     },
     {
       "id": "OG-430",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Rewind ladder after paid[12] (scripts 37/43) and a failure inside script 32's own cutscene; port ScriptManager::rewindRunningScripts 0x33ec05 instead of the ladder approximation.",
-      "notes": "From the OG-426 review."
+      "notes": "From the OG-426 review. Done: CityRender's rewind ladder is replaced by RetailScriptStateTable (script states and contexts for a world with no ScriptManager) and the shared retailRewindRunningScriptStep that RetailScriptVm::rewindRunningScripts also uses (ScriptManager::rewindRunningScripts 0x33ec05: context filter, state 2 rewind then setState(0) with a parent, states 1/3 rewind then setState(2), Mission::idle). Each closing unlocks its next script as the gmap does (17->18->25..31->19->20->32->33->{36,43}->37); a rewound running script restarts at its entrance wait (command 0; script 32 objective then wait). Fixed: after paid[12] (37/43) and inside script 32's cinematic. BATCH153, no pin moved. Open: a rewind during a playing post-LC mission cinematic throws (Script::rewind's cinematic action, incl. setState 3/6 and enterMode(2), not ported); script 21 (Michelle race chain) untracked; the unit test re-implements the hand-off wiring (probe routeScripts.running() in cp33/cp37 recommended); travel hooks still derive the marker from paid flags; RetailScriptStateTable::setState duplicates RetailScriptVm::setState."
     },
     {
       "id": "OG-431",

@@ -8,6 +8,8 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -1174,6 +1176,142 @@ void testRewindActions()
     require(host.log.back() == "missionIdle", "rewindRunningScripts idles the mission");
 }
 
+// OG-430: ScriptManager::rewindRunningScripts 0x33ec05's per-script step (0x33ec4c..0x33ecaa, read in the ARM).
+void testRewindStep()
+{
+    const auto step = [](State state, bool parent) { return retailRewindRunningScriptStep(state, parent); };
+    require(step(State::running, false).rewind && !step(State::running, false).state, "running: rewind only");
+    require(step(State::running, true).rewind && step(State::running, true).state == State::locked,
+            "running child: rewind, setState(0)");
+    for (const bool parent : {false, true}) {
+        require(step(State::frozen, parent).rewind && step(State::frozen, parent).state == State::running,
+                "frozen: rewind, setState(2)");
+        require(step(State::waitingForChild, parent).rewind &&
+                step(State::waitingForChild, parent).state == State::running, "waiting: rewind, setState(2)");
+        require(!step(State::locked, parent).rewind && !step(State::locked, parent).state, "locked: nothing");
+    }
+}
+
+// OG-430: the VM's rewindRunningScripts over every state: a parent waiting for its child and a frozen script restart
+// running, the running child is locked, a script of another context is left alone.
+void testRewindStates()
+{
+    RecordingHost host;
+    RetailScriptVm vm({{cmd(1, {}, {2}), cmd(57, {}, {0})}, {cmd(57, {}, {1000})},
+                       {cmd(57, {}, {1000}), cmd(57, {}, {1000})}, {cmd(57, {}, {1000})}});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    vm.setState(1, State::running, RetailScriptVm::anyContext);
+    vm.setState(3, State::running, 1);
+    vm.executeRunningScripts(100);
+    vm.freezeRunningScripts(2u, RetailScriptVm::anyContext);
+    require(vm.state(0) == State::waitingForChild && vm.state(1) == State::frozen && vm.state(2) == State::running &&
+            vm.parent(2) == 0u && vm.state(3) == State::frozen && vm.context(3) == 1, "rewind states staged");
+    host.log.clear();
+    vm.rewindRunningScripts();
+    require(vm.state(0) == State::running && vm.commandIndex(0) == 0, "waiting parent rewound running");
+    require(vm.state(1) == State::running, "frozen script rewound running");
+    require(vm.state(2) == State::locked && vm.commandIndex(2) == 0, "running child rewound locked");
+    require(vm.state(3) == State::frozen && vm.context(3) == 1, "other context untouched");
+    require(host.log.back() == "missionIdle", "rewind idles the mission");
+    require(vm.manager().fadeTime == -999 && vm.manager().fadeIntensity == -999, "rewind fade statics");
+}
+
+// OG-430: CityRender's route script states (RetailScriptStateTable) through the route's hand-offs, and the scripts the
+// rewind restarts where the paid-flag ladder chose wrongly: after script 36's closing (37 and 43, not script 36's
+// entrance) and in script 32's own cinematic (script 32, not script 20's entrance).
+void testRouteScriptStates()
+{
+    using Rewound = RetailScriptStateTable::Rewound;
+    RetailScriptStateTable table;
+    std::optional<int32_t> main;
+    const auto handOff = [&](std::initializer_list<int32_t> unlocked) {
+        if (main) table.finalize(*main);
+        for (const auto id : unlocked) table.unlock(id, 0);
+        main = *unlocked.begin();
+    };
+    handOff({18});
+    require(table.rewindRunningScripts(0) == std::vector<Rewound>{{18, State::running}}, "opening rewind");
+    for (const int32_t id : {25, 26, 27, 28, 29, 30, 31, 19, 20}) handOff({id});
+    require(table.running() == std::vector<int32_t>{20}, "one route script runs");
+    handOff({32});
+    // Script 32's wait triggered and its cinematic runs: the script is still the running one.
+    require(table.rewindRunningScripts(0) == std::vector<Rewound>{{32, State::running}}, "script 32 cinematic rewind");
+    handOff({33});
+    handOff({36, 43});
+    require(table.rewindRunningScripts(0) == (std::vector<Rewound>{{36, State::running}, {43, State::running}}),
+            "script 36 rewind");
+    // MissionStart froze 43 (freezeRunningScripts): the rewind restarts it running.
+    table.setState(43, State::frozen, RetailScriptVm::anyContext, 0);
+    require(table.rewindRunningScripts(0) == (std::vector<Rewound>{{36, State::running}, {43, State::running}}),
+            "frozen parallel script rewound running");
+    handOff({37});
+    require(table.state(36) == State::locked && table.state(43) == State::running, "script 36 finalized");
+    require(table.rewindRunningScripts(0) == (std::vector<Rewound>{{37, State::running}, {43, State::running}}),
+            "after paid[12] the rewind restarts 37 and 43");
+    table.setState(50, State::running, 1, 0);
+    require(table.state(50) == State::frozen, "another context freezes");
+    require(table.rewindRunningScripts(0).size() == 2 && table.state(50) == State::frozen, "other context kept");
+    bool threw = false;
+    try {
+        table.finalize(36);
+    } catch (const RetailScriptError&) {
+        threw = true;
+    }
+    require(threw, "finalize of a locked script fails loudly");
+    table.clear();
+    require(table.running().empty() && table.rewindRunningScripts(0).empty(), "resetGame clears");
+}
+
+// OG-430: the entrance each route script restarts at (cityRouteScriptEntranceWait) over a synthetic route.
+void testRouteScriptEntrances()
+{
+    auto route = std::make_unique<CityPostFightScene::MissionCheckpoint>();
+    const auto wait = [](uint8_t tag) { return std::vector<uint8_t>{tag}; };
+    route->lcUnlockedScript = 25;
+    route->postLcCheckpointWait = wait(25);
+    route->locoUnlockedScript = 26;
+    route->locoNextCheckpointWait = wait(26);
+    route->cooperUnlockedScript = 27;
+    route->cooperNextCheckpointWait = wait(27);
+    route->brawlUnlockedScript = 28;
+    route->brawlNextCheckpointWait = wait(28);
+    route->basketballUnlockedScript = 29;
+    route->postBasketballCheckpointWait = wait(29);
+    route->deliveryUnlockedScripts = {30};
+    route->elToroCheckpointWait = wait(30);
+    route->elToroUnlockedScript = 31;
+    route->vanEntranceWait = wait(31);
+    route->vanUnlockedScript = 19;
+    route->vanUnlockedWait = wait(19);
+    route->script19UnlockedScript = 20;
+    route->script19UnlockedWait = wait(20);
+    route->script20UnlockedScript = 32;
+    route->script32CheckpointWait = wait(32);
+    route->script32UnlockedScript = 33;
+    route->script33CheckpointWait = wait(33);
+    route->script33UnlockedScripts = {36, 43};
+    route->script36EntranceWait = wait(36);
+    route->script33UnlockedCheckpoints[1].emplace();
+    route->script36UnlockedScript = 37;
+    route->script37Checkpoint.emplace();
+    for (const int32_t id : {25, 26, 27, 28, 29, 30, 31, 19, 20, 32, 33, 36}) {
+        const auto entrance = cityRouteScriptEntranceWait(*route, static_cast<uint32_t>(id));
+        require(entrance && *entrance && **entrance == wait(static_cast<uint8_t>(id)),
+                "route script " + std::to_string(id) + " entrance");
+    }
+    for (const int32_t id : {37, 43}) {
+        const auto entrance = cityRouteScriptEntranceWait(*route, static_cast<uint32_t>(id));
+        require(entrance && !*entrance, "route script " + std::to_string(id) + " keeps only its marker");
+    }
+    for (const int32_t id : {0, 17, 18, 44})
+        require(!cityRouteScriptEntranceWait(*route, static_cast<uint32_t>(id)),
+                "script " + std::to_string(id) + " is not a route entrance");
+    // A wait the data did not provide never matches (a default 0 id stays unmatched).
+    route->vanUnlockedWait.clear();
+    require(!cityRouteScriptEntranceWait(*route, 19), "an unread entrance fails");
+}
+
 // MissionStart freezes the other running scripts; MissionOver unlocks them.
 void testMissionFreeze()
 {
@@ -1293,6 +1431,10 @@ int main(int argc, char** argv)
         testFreeze();
         testRewindActions();
         testMissionFreeze();
+        testRewindStep();
+        testRewindStates();
+        testRouteScriptStates();
+        testRouteScriptEntrances();
         testTraceDigest();
         if (argc == 3 && std::string(argv[1]) == "--assets") testRetailScripts(argv[2]);
         std::cout << "retail_script_vm ok\n";

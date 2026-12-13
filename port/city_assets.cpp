@@ -7038,3 +7038,37 @@ std::vector<CityCinematicPlacement> loadCityRespawnTargets(const CityAssets& cit
     }
     return targets;
 }
+
+std::optional<const std::vector<uint8_t>*> cityRouteScriptEntranceWait(const CityPostFightScene::MissionCheckpoint& route,
+                                                                        uint32_t script)
+{
+    // Each entry is the UnlockScript id a route closing carries and the WaitCheckpoint the unlocked script opens
+    // with (loadCityAssets reads both from the script table). An entry whose wait was not read never matches.
+    const auto match = [&](std::optional<uint32_t> unlocked, const std::vector<uint8_t>& wait) {
+        return unlocked && *unlocked == script && !wait.empty();
+    };
+    const std::pair<std::optional<uint32_t>, const std::vector<uint8_t>*> entrances[] = {
+        {route.lcUnlockedScript, &route.postLcCheckpointWait},              // script 18's closing: script 25
+        {route.locoUnlockedScript, &route.locoNextCheckpointWait},          // script 25: script 26
+        {route.cooperUnlockedScript, &route.cooperNextCheckpointWait},      // script 26: script 27
+        {route.brawlUnlockedScript, &route.brawlNextCheckpointWait},        // script 27: script 28
+        {route.basketballUnlockedScript, &route.postBasketballCheckpointWait}, // script 28: script 29
+        {route.deliveryUnlockedScripts.empty() ? std::nullopt
+                                               : std::optional<uint32_t>(route.deliveryUnlockedScripts.front()),
+         &route.elToroCheckpointWait},                                      // script 29: script 30
+        {route.elToroUnlockedScript, &route.vanEntranceWait},               // script 30: script 31
+        {route.vanUnlockedScript, &route.vanUnlockedWait},                  // script 31: script 19
+        {route.script19UnlockedScript, &route.script19UnlockedWait},        // script 19: script 20
+        {route.script20UnlockedScript, &route.script32CheckpointWait},      // script 20: script 32 (command 1)
+        {route.script32UnlockedScript, &route.script33CheckpointWait},      // script 32: script 33
+        {route.script33UnlockedScripts[0], &route.script36EntranceWait},    // script 33: script 36
+    };
+    for (const auto& [unlocked, wait] : entrances)
+        if (match(unlocked, *wait)) return wait;
+    // Script 33's parallel UnlockScript(43) and script 36's UnlockScript(37): CityRender runs neither script.
+    if (route.script33UnlockedCheckpoints[1] && script == route.script33UnlockedScripts[1])
+        return static_cast<const std::vector<uint8_t>*>(nullptr);
+    if (route.script37Checkpoint && script == route.script36UnlockedScript)
+        return static_cast<const std::vector<uint8_t>*>(nullptr);
+    return std::nullopt;
+}

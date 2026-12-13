@@ -1202,6 +1202,15 @@ struct CityPostFightScene : CityMissionCinematic {
     std::optional<MissionCheckpoint> nextCheckpoint;
 };
 
+// OG-430: what a route script restarts at when Script::rewind 0x3399f1 resets it to command 0 (or when the route's
+// UnlockScript starts it): the entrance WaitCheckpoint read from that script's own first commands (script 32's is
+// command 1, after its MissionObjective 66, which CityRender derives from script32Unlocked). The scripts are named by
+// the ids the route's UnlockScript (3) commands carry. Returns nullopt for a script the route does not unlock (the
+// caller fails loudly), and a null wait for a route script whose commands CityRender does not run: script 36's
+// UnlockScript(37) and script 33's parallel UnlockScript(43) (only their markers are drawn).
+std::optional<const std::vector<uint8_t>*> cityRouteScriptEntranceWait(const CityPostFightScene::MissionCheckpoint& route,
+                                                                        uint32_t script);
+
 struct CityPayphoneRoute {
     CityCheckpoint destination;
     std::array<float, 3> departure;

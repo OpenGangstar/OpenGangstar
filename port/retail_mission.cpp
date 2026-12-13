@@ -1497,7 +1497,7 @@ void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailC
                                 " conditions)");
         } else if (call == objectListCall) {
             // Shop::lock 0x306341 on every list-0 Shop; the restored handoff unlocks the weapon shop after script 18
-            // (activatePostLcCheckpoint and the later handoffs), and no Shop is entered (+0x68).
+            // (activateRouteScriptEntrance at each handoff), and no Shop is entered (+0x68).
             const bool unlocked = handoff != windowsOpeningCheckpointScript;
             if (city.shopUnlocked != unlocked || city.shopTriggered || city.shopOpen)
                 unmet(call, std::string("the weapon shop is ") + (city.shopUnlocked ? "unlocked" : "locked") +

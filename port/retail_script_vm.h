@@ -430,6 +430,53 @@ private:
     DriveBad driveBad;
 };
 
+// OG-430: one script's step of ScriptManager::rewindRunningScripts 0x33ec05 (0x33ec4c..0x33ecaa), taken only for a
+// script whose +0x38 context equals PlayerTest +0x1ac (0x33ec46..0x33ec4a). getState 2 (running): Script::rewind
+// 0x3399f1, then setState(0, -1) when getParent is set (0x33ec88..0x33eca4); getState 1 (frozen) or 3 (waiting for a
+// child): Script::rewind, then setState(2, -1) (0x33ec70..0x33ec80); getState 0: nothing. RetailScriptVm and
+// RetailScriptStateTable share it.
+struct RetailRewindStep {
+    bool rewind = false;
+    std::optional<RetailScriptVm::State> state; // the setState that follows Script::rewind, if any
+};
+RetailRewindStep retailRewindRunningScriptStep(RetailScriptVm::State state, bool hasParent);
+
+// OG-430: the Script +0x30 states (and +0x38 contexts) of a world that runs no ScriptManager over its scripts:
+// CityRender's opening route, whose commands are the route's own steps (city_assets' CityPostFightScene). It keeps
+// the states the route's UnlockScript (3, Script::unlockScript 0x339269 = setState(2, -1)), Script::finalize
+// 0x339c81 (setState(0, -1) once the last command ran) and SaveGame::LoadAndApply (resetGame, then setState(2) of
+// each saved script) give, so ScriptManager::rewindRunningScripts 0x33ec05 can choose the scripts it rewinds.
+// Only top-level scripts are tracked (no getParent): a route script's PlayScript (105) child is not, and its parent,
+// waiting for it in state 3, ends rewound in state 2 exactly as a running script without parent does.
+class RetailScriptStateTable {
+public:
+    using State = RetailScriptVm::State;
+    struct Rewound {
+        int32_t id;
+        State state; // the state after the rewind's setState (or the kept state)
+        bool operator==(const Rewound& other) const { return id == other.id && state == other.state; }
+    };
+    State state(int32_t id) const;
+    // Script::setState 0x33922d: a running state takes the given context, -1 the player's; a running state in
+    // another context is frozen (1) instead.
+    void setState(int32_t id, State state, int32_t context, int32_t playerContext);
+    void unlock(int32_t id, int32_t playerContext) { setState(id, State::running, RetailScriptVm::anyContext, playerContext); }
+    void finalize(int32_t id); // Script::finalize 0x339c81 of a top-level script: rewind, setState(0, -1)
+    void clear() { scripts.clear(); } // ScriptManager::resetGame 0x33ed95 locks every script
+    // ScriptManager::rewindRunningScripts 0x33ec05's script loop, in ScriptManager +0 order (the script id): the
+    // scripts of `playerContext` whose Script::rewind ran, with their state after the loop. The caller runs each
+    // rewound script's command 0 (and Mission::idle 0x3365a5, 0x33ec66).
+    std::vector<Rewound> rewindRunningScripts(int32_t playerContext);
+    std::vector<int32_t> running() const;
+
+private:
+    struct Entry {
+        State state = State::locked;
+        int32_t context = -1;
+    };
+    std::map<int32_t, Entry> scripts;
+};
+
 // ---------------------------------------------------------------------------------------------
 // OG-171: ScriptManager::resetGame(bool, int) 0x0033ed95 and ScriptManager::loadGame(bool)
 // 0x0033ef25 (SCRIPT_VM.md "resetGame and loadGame").

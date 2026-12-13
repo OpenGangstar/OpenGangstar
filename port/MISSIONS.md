@@ -1438,7 +1438,7 @@ Now ported (vulkan.cpp CityMissionCarExplosion, retail_mission_car_explosion.h):
   script 32's checkpoint, which then never triggered (review probe in cp20: 'script 32 marker triggers 0'; with
   the fix 1). Deviation (port-side): CityRender runs no ScriptManager for these scripts, so the start that
   ScriptManager::rewindRunningScripts 0x33ec05 would rewind the running mission script to is chosen from the paid
-  flags and script32Unlocked.
+  flags and script32Unlocked. OG-430 replaced this ladder with the route scripts' own states (see "OG-430").
 
 The cp36 step now runs script 36 to WaitKilled(aPickup_00) twice.
 1. The player gets into the pickup (E) and drives it (W) into the wall 22 m ahead. OG-425: that hit is at
@@ -2423,3 +2423,76 @@ Open:
 - Without the clips, Respawn's teleport runs only teleportTo's pose statements (no native PlayerTest for
   ResetPlayerTest and CHudManager::walking). No smoke runs without the clips.
 - The door feed's exit step still follows the dispatch (the press's position in the frame), so 6 / 9 keep the reset.
+
+## OG-430: ScriptManager::rewindRunningScripts over the route scripts' states
+
+The original (ARM, `llvm-objdump --mcpu=arm1136jf-s`):
+- `ScriptManager::update` 0x33f511 calls `rewindRunningScripts` 0x33ec05 at 0x33f6a2 while `s_failure` is set,
+  clears it (0x33f6a8), then runs `Mission::update` and the scripts.
+- `rewindRunningScripts` stores 0xfffffc19 (-999) in `s_fadeTime` and `s_fadeIntensity` (0x33ec16, 0x33ec1c). It
+  reads PlayerTest +0x1ac, the player's context (0x33ec28). Then, for each script in ScriptManager +0 order (count
+  +8) whose +0x38 equals that context (0x33ec46):
+  - `getState` 2 (running): `Script::rewind` 0x3399f1, then `setState(0, -1)` when `getParent` is set
+    (0x33ec88..0x33eca4).
+  - 1 (frozen) or 3 (waiting for a child): `Script::rewind`, then `setState(2, -1)` (0x33ec70..0x33ec80).
+  - 0: nothing.
+  It ends with `Mission::idle` 0x3365a5 (0x33ec66).
+- `Script::rewind` 0x3399f1 undoes the script's action objects and restarts the script at command 0. The cinematic
+  action is handled at 0x339b4c..0x339b9a: `ScriptManager::setState` 3 or 6 (0x339b4e / 0x339bdc),
+  `setSceneCamera(0)`, `enterMode` to the player (mode 2 on the player's enabled vehicle, 0x339c38..0x339c52) and
+  `setTouchScreenInputs(true)`. Nothing in the rewind stores the player's position, cash, wanted level, vehicles
+  or timers.
+- `reachRunningCommand` 0x33d271 copies the state-2 scripts into a `new[]` array (0x33d282..0x33d2b6), calls
+  `Script::nextCommand(command)` 0x33ce19 on each, then frees the array.
+- The retail session already ran both in `RetailScriptVm`. The cheat page's Restart Mission (case 6) and
+  `reachRunningCommand(3)` (case 5) bind them (OG-481). The per-script step is now
+  `retailRewindRunningScriptStep`, which `RetailScriptVm` and the new `RetailScriptStateTable` both use.
+
+CityRender runs no ScriptManager for the route's scripts. Its rewind used to choose the restarted mission entrance
+from the paid flags and `script32Unlocked`. That ladder was wrong in two places. After script 36's closing
+(`openingMissionsPaid[12]`) it brought back script 36's C3M2 wait, but the running scripts are 37 and 43. In
+script 32's own cinematic (after its wait triggered) it selected script 20's wait, but script 32 is still running.
+Now:
+- `CityRender::routeScripts` (`RetailScriptStateTable`) keeps the route scripts' states:
+  - each closing's UnlockScript is `unlockRouteScript` / `handOffRouteScripts`, with the Script::finalize of the
+    closing script;
+  - script 33's closing unlocks 36 and its parallel 43;
+  - the opening unlocks 18;
+  - `restoreOpeningCheckpoint` follows LoadAndApply: resetGame clears the table, then setState(2) for each saved
+    script (the handoff script, plus 43 after script 33).
+- `rewindCityMissionAttempt` runs the shared script loop. The branches that used the ladder restart each rewound
+  running script at its command 0 (`activateRewoundRouteScripts`).
+- `cityRouteScriptEntranceWait` (city_assets) maps a script id, as the route's UnlockScript commands name it, to the
+  entrance WaitCheckpoint read from that script's first commands. Script 32's wait is command 1, after its
+  MissionObjective, which `script32Unlocked` stands for. Scripts 37 and 43 keep only their markers, because
+  CityRender runs none of their commands, exactly as after a Continue from the post-script-36 save. Any other id
+  throws.
+- A rewind while a mission cinematic is still playing throws. Script::rewind's cinematic action has no CityRender
+  statement.
+
+Tests (retail_script_vm_test), none of which need the matrix:
+- `testRewindStep`: every state, with and without a parent.
+- `testRewindStates`: the VM over a waiting parent, its running child, a frozen script and another context.
+- `testRouteScriptStates`: the whole hand-off sequence, script 32 in its cinematic, 36 with 43 (also frozen),
+  after 37's unlock, another context, and resetGame.
+- `testRouteScriptEntrances`: every route entrance, 37/43 marker-only, unknown ids, and an unread wait.
+
+Deviations and open items:
+- Only top-level scripts are tracked. A PlayScript child's parent waits in state 3 and ends rewound in state 2, the
+  same as a running script.
+- Review: script 29's closing also runs UnlockScript(21) (164 UnlockScript(30), 165 UnlockScript(21), the Michelle
+  race chain 21..24), which the table does not track, as script 43's later chain (34, 35) is not: CityRender runs and
+  draws neither, and the post-script-29 save writes only script 30. A rewound race script would restart at its
+  CheckpointRaceStart wait in the original.
+- Review: `Script::finalize` 0x339c81 of a top-level script also runs `ScriptManager::saveGame` (0x339caa); the
+  closings' `saveOpeningCheckpoint` stands for it, as before.
+- MissionStart's freeze of 43 is not modelled. A frozen and a running 43 both end running at command 0.
+- **Open: Script::rewind's cinematic action during a playing mission cinematic throws instead of returning the
+  camera.** No current failure source reaches it: script 32's cinematic has no damage.
+  Review: this is not structurally excluded. The throw covers every mission cinematic of the post-LC route, and
+  stepCityMission (Mission::update and its failure conditions) is not gated on a playing cinematic; no smoke or
+  matrix case reaches it. Porting the action needs CityRender's cinematic teardown, not only the camera calls.
+- **Open: no smoke reaches either corrected case.** No failure source exists after script 36's closing, and
+  script 32's cinematic has none. Both are covered by the unit tests.
+- The opening's own stages (script 18 before the LC title, the loco guard, the post-LC drive) keep their per-stage
+  restarts (OG-462). The loco guard branch now restarts the running route script.
