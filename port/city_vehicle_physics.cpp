@@ -896,6 +896,13 @@ void CityVehicleWorld::Impl::step(CityVehiclePhysics::Impl &advancing, double de
         c->car->step();   // GS3DStuff::update calls step after the fixed physics loop
         c->trails.update(); // GS3DStuff::update's s_TrailMgr->Update()
     }
+    // OG-464: Application::_Draw's CCustomSceneManager::update 0x2d7179 root walk after GS3DStuff::update: each car's
+    // scene root (a collada CRootSceneNode, +0x1d8 == 1: ISceneNode::OnAnimate 0x273335) runs its animators,
+    // updateAbsolutePosition and its children's OnAnimate, so the CustomSkinnedMeshSceneNode's absolute matrix
+    // follows the car. The ContactFilter's vertical test reads that node's getTransformedBoundingBox (0x307fc5:
+    // the local box by the cached absolute, no update of its own) at the next frame's pair creation.
+    for (auto *c : cars)
+        c->graph.animateRoot(now);
     // The follower adapter's hold (CityVehiclePhysics::follow).
     for (auto *c : cars) {
         if (!c->followMover)
@@ -1029,7 +1036,10 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
         // 0x30fac9 runs (Vehicle::enable's other effects, repair and the shadow, belong to CityRender's pose).
         auto unpooled = record;
         unpooled.objectFields[0] &= ~0x200;
-        unpooled.objectFields[0] |= 1;
+        // OG-464: enabled as LevelObject::enable 0x316f55 leaves it, +4 |= 3 (0x316f78), so Load's step 5
+        // (setVisible((+4 & 3) == 3)) shows the scene root as enable's vt+0x50 setVisible(true) (0x316f96) does: the
+        // root walk then keeps the car's node absolutes (the ContactFilter's hull box) at the car.
+        unpooled.objectFields[0] |= 3;
         s.car->load(unpooled, 3, s.factory);
         if (!s.car->body())
             throw std::runtime_error("OG-425: the car's Vehicle::Load created no body (disabled record).");

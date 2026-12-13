@@ -16236,19 +16236,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             rivalVehicle.pathToFollow()->getSize() != static_cast<int32_t>(route.script33RivalPath.size()))
                             throw std::runtime_error("Script 33's rival is not Race::addOpponent's RaceDriving Vehicle.");
                         // The rival drives the retail course itself: with the player seated at the start it passes
-                        // its first waypoints (VehicleController::getNextPoint on each EvNPCVehicle(1) arrival).
+                        // its waypoints (VehicleController::getNextPoint on each EvNPCVehicle(1) arrival).
+                        // OG-464: in 100 ms frames (10 fps) it passes waypoints 30 / 31, where its wheel crosses the
+                        // cliff wall beside the hill road: the cliff strips (PhysicAttributes::UpdateEdgesCollisions)
+                        // stop its hull only while the ContactFilter's hull box (the skin's absolute, kept by the
+                        // scene root walk) is at the car's height. Without it the car climbed the wall and left the map.
                         int rivalFrames = 0;
-                        // 33 ms frames: in 100 and 250 ms frames the rival leaves the course at waypoint 30 / 31
-                        // (VEHICLE.md "OG-441", frame size; open).
-                        for (; rivalFrames < 3000 && activeRace.rivalWaypoint < 2 && !activeRace.finished; ++rivalFrames)
-                            update(33);
-                        if (activeRace.rivalWaypoint < 2 || activeRace.finished || playback.missionFailure)
-                            throw std::runtime_error("Script 33's rival did not drive its course (waypoint " +
-                                                     std::to_string(activeRace.rivalWaypoint) + " of " +
-                                                     std::to_string(route.script33RivalPath.size()) + ").");
+                        for (; rivalFrames < 1500 && activeRace.rivalWaypoint < 33 && !activeRace.finished; ++rivalFrames)
+                            update(100);
+                        if (activeRace.rivalWaypoint < 33 || activeRace.finished || playback.missionFailure)
+                            throw std::runtime_error("Script 33's rival did not drive its course past the hill road's "
+                                                     "cliff (waypoint " + std::to_string(activeRace.rivalWaypoint) +
+                                                     " of " + std::to_string(route.script33RivalPath.size()) +
+                                                     ", at " + std::to_string(activeRace.rival.position[0]) + ", " +
+                                                     std::to_string(activeRace.rival.position[1]) + ", " +
+                                                     std::to_string(activeRace.rival.position[2]) + ").");
                         std::cout << "Script 33's rival reached waypoint " << activeRace.rivalWaypoint << " of "
                                   << route.script33RivalPath.size() << " after " << rivalFrames
-                                  << " frames of 33 ms (Race::addOpponent's VehicleController).\n";
+                                  << " frames of 100 ms (Race::addOpponent's VehicleController).\n";
                         // Race::evaluate after the opponent finished first: rank 1 goes to the rival, the player's
                         // later finish is no win (failLostRace, OG-458).
                         auto loss = activeRace;

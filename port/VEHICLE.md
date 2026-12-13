@@ -1135,8 +1135,10 @@ Host callees are bound only where CityRender owns the state. Anything else throw
 
 Deviations (documented, not fabricated):
 - The car loads unpooled: the record's +4 & 0x200 is cleared, because the default path has no scene pools.
-- The car loads enabled (+4 |= 1). CityRender holds a pose only for a car its scripts enabled (Enable
-  0x33b490 / OnSpawn). Vehicle::enable's repair and shadow belong to the pose.
+- The car loads enabled. CityRender holds a pose only for a car its scripts enabled (Enable
+  0x33b490 / OnSpawn). Vehicle::enable's repair and shadow belong to the pose. OG-464: +4 |= 3, the bits
+  LevelObject::enable 0x316f55 sets (0x316f78), so Load's step 5 shows the scene root as enable does (before OG-464
+  +4 |= 1 left the root hidden; see "OG-464" below).
 - There is no visibility octree for static bodies. A CollisionBodyDef has bodies while the box of its bodies'
   polygons (world space) meets the 9000 cm square around the car (the camera far plane, GS3DStuff::load), tested
   each frame before the physics loop. The original keeps only the definitions in the camera's view, so behind the
@@ -1404,14 +1406,10 @@ bound it to CityRender's cars.
   SpawnPoint car does not have).
 - `EvPlayer` 9 / 10 (the player getting in / out, VehicleController::onEvent 22 retargeting a state-8 pursuit) is
   not raised by CityRender; `CityVehicleWorld::raisePlayerEvent` is the entry for it.
-- Frame size (OG-441 review): GS3DStuff::update runs Vehicle::Update (checkDestination, _processAIFlags: the AI's
-  controls) once per frame with the unclamped elapsed, then the fixed 1/60 s physics steps of up to 250 ms
-  (RetailWorldUpdate::advance clamps > 249 to 250, as the original). With the player parked at the start the rival
-  finishes all 60 waypoints in 33, 50, 66 and 150 ms frames, but in 100 and 250 ms frames it leaves the course at
-  waypoint 30 / 31 (z jumps from ~1100 to ~2800 cm, then the car falls off the heightmap). The loss is not monotonic
-  in the frame size, so it is a trajectory-dependent escape at that spot, not a fixed frame-rate limit; whether the
-  original escapes there too is not established (open: compare PhysicAttributes' ground triangle / GetHeight
-  tracking at that waypoint against the ARM). The smoke drives the race in 33 ms frames.
+- Frame size (OG-441 review, resolved by OG-464): the rival left the course at waypoint 30 / 31 in 100 and 250 ms
+  frames. That was a port deviation (the hull's ContactFilter box stayed at the load pose, so the cliff strips of the
+  hill road did not stop it), not frame-size behaviour of the original; see "OG-464" below. It now finishes in 33,
+  50, 66, 100, 150 and 250 ms frames, and the smoke drives the race in 100 ms frames.
 - The on-foot horn (ContactListener::Add 0x320752, the other body GetPlayer() + 4) cannot fire: CityRender's
   vehicle world has no body for the player on foot, so only the player's car meets an AI car's sensor.
 
@@ -1430,5 +1428,70 @@ buffers GetNextRandomPos needs):
 - traffic (the pickup record as kind 0): one lrand48, civ_vehicle state 1, 0xc00, +776 = maxSpeed / 5, moving.
 
 `build/reviews/OG-441/scripts/mutations.py` (`logs/mutations.txt`) records the mutations the test catches.
-The live smoke (script 33) checks the rival is Race::addOpponent's RaceDriving Vehicle and reaches its second
-waypoint of 60 on the retail course; script 26 checks the Cooper chases the player.
+The live smoke (script 33) checks the rival is Race::addOpponent's RaceDriving Vehicle and drives the retail
+course (since OG-464: past waypoint 33 of 60 in 100 ms frames); script 26 checks the Cooper chases the player.
+
+# The CityRender car's scene root walk (OG-464)
+
+OG-441's review found the script 33 rival leaving the course near waypoint 30 / 31 in 100 and 250 ms frames
+(z ~1100 -> ~2800 cm, then out of the Box2D world at y ~-200000). Cause: a port deviation in the ContactFilter's
+vertical test, not frame-size behaviour of the original.
+
+## The original
+
+- `ContactFilter::ShouldCollide` 0x31dc7d: for a node-backed body (a Vehicle's hull: Box2DUserInfo +4 is the
+  CustomSkinnedMeshSceneNode CreateBody captured) the vertical interval is that node's `getTransformedBoundingBox`
+  (vt+0x34). The pair collides only when the intervals overlap. A PhysicAttributes cliff strip
+  (`UpdateEdgesCollisions` 0x31e99d / `AddCollisionShapes` 0x31e285: category 0, the car's group) carries its cliff
+  triangle's z range; a CollisionBodyDef plane its placement box's.
+- `CustomSkinnedMeshSceneNode::getTransformedBoundingBox` 0x307fc5: the local box (vt+0x30) copied to +0xd4,
+  transformed by the cached absolute matrix +0x24. It updates nothing.
+- The absolute is kept by Application::_Draw's `CCustomSceneManager::update` 0x2d7179: the scene root's OnAnimate
+  (vt+0x14 at 0x2d71b0). The car's root is a collada `CRootSceneNode` (OnAnimate 0x29c541; +0x1d8 is 1 from the
+  ctor, so `ISceneNode::OnAnimate` 0x273335 runs): for a visible node (+0x12c) without option 1, the animators,
+  `updateAbsolutePosition` (vt+0xd0), then each child's OnAnimate (the skin: `CSkinnedMeshSceneNode::OnAnimate`
+  0x2b25cd, the base, then the mesh's onAnimate), then +0x128 &= ~0x40. Once per frame, after GS3DStuff::update.
+- The root is visible: `LevelObject::enable` 0x316f55 (+4 |= 3 at 0x316f78, vt+0x50 setVisible(1) at 0x316f96),
+  `Vehicle::OnSpawn` 0x30bbbd (0x30bc04). LevelObject::Load's step 5 shows it when +4 & 3 == 3.
+
+## The port before OG-464
+
+- `CityVehiclePhysics` loaded the car with +4 |= 1 only, so Load's step 5 left the root hidden, and no CityRender
+  code walked the car's scene. The skin's absolute stayed at the load pose (z 0): the hull's ContactFilter interval
+  was 24.1..140.7 cm wherever the car was (logged at waypoint 31, car z ~1300 cm).
+- A cliff strip or a static plane above z ~140 cm therefore never collided with any CityRender car (rival, Cooper,
+  player). At waypoint 30 / 31 (around (5000, -51500), the hill road beside a cliff wall: strips 856.7..3137.8 cm)
+  the 100 ms rival turns late (its controls change once per frame), its front-right wheel crosses into the wall's
+  near-vertical cliff triangle (3:9129, normal z 0.004), GetHeight 0x31ff49 on that triangle answers 2028 / 3018 cm,
+  the wheel is clamped up, all four contacts clear (airborne), `GetHeightFrom` copies slot 0's cliff triangle into
+  the wheel slots (their UpdateEdgesCollisions rebuilds drop the wall strip), and the hull, never stopped by the
+  strip, drives into the wall and onto its top (2774.9 cm). The 33 / 50 / 66 / 150 ms rivals happen not to touch it.
+- Not the cause: the ground tracking (GetHeight, the triangle walk, the strips: OG-015 / OG-196 oracles), the
+  collision mesh (the wall is a cliff triangle fan with its strips built as ported) and the Box2D step (fixed 1/60 s;
+  only Vehicle::Update's controls see the frame size). In the trace the strip existed (owned by slot 4) while the
+  hull reached it; ShouldCollide rejected the pair on the stale interval (24.1..140.7 vs 856.7..3137.8).
+
+## The port now
+
+- `CityVehiclePhysics` loads the car with +4 |= 3 (LevelObject::enable's bits), so the root is visible.
+- `CityVehicleWorld::Impl::step` ends with each car's `RetailActorGraph::animateRoot(now)`: the scene root walk
+  (`RetailActorSceneNode::onAnimate`, the ported ISceneNode::OnAnimate) after the frame's physics and trails, as
+  _Draw follows GS3DStuff::update. The hull interval follows the car (996.2..1162.6 cm at the same spot).
+- Deviation kept: the walk covers the CityRender cars' own scene graphs only (each car owns a RetailActorGraph);
+  CityRender draws the cars itself.
+- Timing (OG-464 review): the lag matches. Vehicle::stepPhysic updates only the root's absolute
+  (`updateAbsolutePosition(false)`), so frame N's pair creation (ShouldCollide, in b2World::Step) reads the skin
+  absolute from frame N-1's walk, in the original and in the port. Deviation kept: Application::Update 0x2d50f1
+  calls _Draw only when the state stack's top is unchanged (0x2d5168) and _Draw returns early unless
+  StateMachine::isDrawable (0x2d4ff2). On those frames the original skips the walk and the next frame's box is two
+  frames old. The port walks after every CityRender world frame.
+
+## Evidence (OG-464)
+
+- Frame sweep, player parked at the start (`build/reviews/OG-464/scripts/diag.py`, logs/sweep*): the rival finishes
+  all 60 waypoints in 33 (2378 frames), 50 (1567), 66 (1189), 100 (948), 150 (698) and 250 ms (583) frames.
+- `city_vehicle_steering_test` "elevated wall": on a plane 10 m up the CityRender car's root is visible with
+  +4 & 3, the skin's transformed box stays at the car each frame, and the car hits a wall whose Z extent covers it
+  (before OG-464 it drove through).
+- The script 33 smoke drives the rival in 100 ms frames past waypoint 33.
+- `build/reviews/OG-464/scripts/mutations.py` (`logs/mutations.txt`).

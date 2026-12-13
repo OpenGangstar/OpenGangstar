@@ -10,18 +10,21 @@
 
 // A flat heightmap at z = 0 over [-halfCm, halfCm]^2: two triangles in buffer 0, no neighbours, material buffer 0
 // (road); buffer 1 is the empty cliff buffer (RetailHeightTerrain requires one), no cliff vertices. CityTerrain::ground holds the same triangles and groundNavigation indexes them.
-// `materials` are its MATERIAL_TYPE_ROAD .. DEATH_WATER buffers (default: the ground is road).
+// `materials` are its MATERIAL_TYPE_ROAD .. DEATH_WATER buffers (default: the ground is road). OG-464: `heightCm`
+// raises the whole plane (default z = 0).
 inline CityTerrain cityVehicleFlatTerrain(float halfCm = 150000,
-                                          const std::array<uint32_t, 8>& materials = {0, 2, 3, 4, 5, 1, 6, 7})
+                                          const std::array<uint32_t, 8>& materials = {0, 2, 3, 4, 5, 1, 6, 7},
+                                          float heightCm = 0)
 {
     CityTerrain terrain;
+    const float z = heightCm;
     terrain.ground = {
-        {{{-halfCm, -halfCm, 0}, {halfCm, -halfCm, 0}, {halfCm, halfCm, 0}}},
-        {{{-halfCm, -halfCm, 0}, {halfCm, halfCm, 0}, {-halfCm, halfCm, 0}}}
+        {{{-halfCm, -halfCm, z}, {halfCm, -halfCm, z}, {halfCm, halfCm, z}}},
+        {{{-halfCm, -halfCm, z}, {halfCm, halfCm, z}, {-halfCm, halfCm, z}}}
     };
     CityMesh mesh;
     mesh.name = "heightmap";
-    mesh.positions = {{-halfCm, -halfCm, 0}, {halfCm, -halfCm, 0}, {halfCm, halfCm, 0}, {-halfCm, halfCm, 0}};
+    mesh.positions = {{-halfCm, -halfCm, z}, {halfCm, -halfCm, z}, {halfCm, halfCm, z}, {-halfCm, halfCm, z}};
     // OG-441: eight buffers, one per LoadArrays material (the ground is buffer 0, the others empty), as
     // PhysicAttributes::GetNextRandomPos' cost table needs (RetailRandomPosition).
     mesh.buffers = {{"", {0, 1, 2, 0, 2, 3}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}};

@@ -10486,9 +10486,9 @@
     },
     {
       "id": "OG-464",
-      "status": "TODO",
+      "status": "DONE",
       "description": "The race rival leaves the course near waypoint 30 at some frame sizes (100 ms and 250 ms fail, 33/50/66/150 ms finish; OG-441 review sweep): compare PhysicAttributes ground tracking and GetHeight at that spot against ARM (Vehicle::Update runs once per frame with unclamped elapsed, physics clamps to 250 ms) and fix if the port deviates.",
-      "notes": "From the OG-441 review."
+      "notes": "From the OG-441 review. Done: port deviation, not original behaviour. ContactFilter::ShouldCollide 0x31dc7d reads the hull skin box (getTransformedBoundingBox 0x307fc5, cached absolute +0x24), which the original refreshes every frame in _Draw's scene walk (CCustomSceneManager::update 0x2d7179, CRootSceneNode::OnAnimate 0x29c541, ISceneNode::OnAnimate 0x273335); CityRender loaded cars with +4 |= 1 (root hidden) and never walked them, so every car's hull stayed at 24.1..140.7 cm. Fix: load with +4 |= 3 as LevelObject::enable (0x316f78/0x316f96) and walk each car's scene at the end of the vehicle step (same one-frame lag as the original). The rival now finishes at 33..250 ms frames; the cp33 smoke drives it in 100 ms frames to waypoint 33. cp28_5: five curb-height collisions on script 28's drive draw lrand48 for the collision sound (0x313578), so its guard fight is now 694 frames with 212 of 500 lost (worst case now 288 left). Reviewed, BATCH129 with the full matrix."
     },
     {
       "id": "OG-465",

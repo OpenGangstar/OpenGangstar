@@ -67,11 +67,14 @@ struct Rig {
 
     explicit Rig(const CityActor& car, float yaw = 0, std::array<float, 3> position = {0, 0, 0},
                  std::vector<CityStaticBodySource> statics = {},
-                 std::optional<std::array<uint32_t, 8>> materials = std::nullopt)
+                 std::optional<std::array<uint32_t, 8>> materials = std::nullopt, float groundCm = 0)
     {
-        if (materials) terrain = cityVehicleFlatTerrain(150000, *materials);
+        if (materials || groundCm != 0)
+            terrain = cityVehicleFlatTerrain(150000, materials.value_or(std::array<uint32_t, 8>{0, 2, 3, 4, 5, 1, 6, 7}),
+                                             groundCm);
         terrain.staticBodies = std::move(statics);
         world.checkpoint.emplace();
+        world.checkpoint->position[2] = position[2]; // placeOpeningVehicle puts the car on the checkpoint's floor
         world.vehicleActor = 0;
         auto& actor = world.actors.emplace_back(car);
         actor.position = position;
@@ -81,7 +84,7 @@ struct Rig {
         player.name = "Player";
         player.scale = {1, 1, 1};
         world.actors.push_back(player);
-        owner->player = CityPlayerPose{{position[0] + 100, position[1], 0}, 0};
+        owner->player = CityPlayerPose{{position[0] + 100, position[1], position[2]}, 0};
         owner->timeAfterCheckpointMs = 0;
         owner->random48 = &random48;
         callees.random48 = &random48;
@@ -267,6 +270,45 @@ int fullSpeedRam(const CityActor& car)
               << ") loses " << loss << " of " << tune.maxHealth << " health (damageFactor " << tune.damageFactor
               << "): " << rams << " rams\n";
     return rams;
+}
+
+// OG-464: the ContactFilter's vertical test (ShouldCollide 0x31dc7d) reads the hull's Box2DUserInfo +4 node, the car's
+// CustomSkinnedMeshSceneNode: getTransformedBoundingBox 0x307fc5 transforms its local box by the node's cached absolute
+// matrix (+0x24) and updates nothing. The original keeps that absolute at the car with Application::_Draw's scene root
+// walk (CCustomSceneManager::update 0x2d7179 -> the car root's OnAnimate, ISceneNode::OnAnimate 0x273335 for a visible
+// node: updateAbsolutePosition, then the children), and the car's root is visible once enabled (LevelObject::enable
+// 0x316f55: +4 |= 3, setVisible(true)). On a plane 10 m up, a wall whose Z extent covers the car stops it; with the
+// absolute left at the load pose (z 0) the hull box missed the wall's Z extent and the car drove through it.
+void elevatedWall(const CityActor& car)
+{
+    constexpr float ground = 1000;
+    CityStaticBodySource wall;
+    wall.identity = wall.ownerIdentity = wall.uid = "wall";
+    wall.verticesCm = {{{-1000, -50, ground}, {1000, -50, ground}, {1000, 50, ground}, {-1000, 50, ground}}};
+    wall.indices345 = {0, 2, 3};
+    wall.placementBox = {{{-1000, -50, ground - 100}, {1000, 50, ground + 500}}};
+    Rig rig(car, 0, {0, 3000, ground}, {wall}, std::nullopt, ground);
+    auto& v = rig.vehicle();
+    require(v.sceneNode() && v.sceneNode()->root().visible() && (v.flags() & 3u) == 3u,
+            "The CityRender Vehicle's scene root is not visible with +4 & 3 (LevelObject::enable's state).");
+    auto& skin = *v.pooledScene().skin;
+    const auto start = v.state().health;
+    float lowest = 1e9f;
+    int frames = 0;
+    for (; frames < 1000 && v.state().health == start; ++frames) {
+        rig.frame(20, 1, 0);
+        const auto box = skin.transformedBoundingBox();
+        lowest = std::min(lowest, box[0][2]);
+        require(box[0][2] > ground - 100 && box[0][2] < v.getPosition()[2] + 200,
+                "The hull's ContactFilter box (the skin's absolute) is at z " + std::to_string(box[0][2]) + ".." +
+                    std::to_string(box[1][2]) + ", not at the car (z " + std::to_string(v.getPosition()[2]) + ").");
+    }
+    require(v.state().health < start, car.name + " drove through a wall 10 m up (at y " +
+                                          std::to_string(v.getPosition()[1]) + " after " + std::to_string(frames) +
+                                          " frames).");
+    require(v.getPosition()[1] > 0, car.name + " passed the wall's middle before it hit.");
+    std::cout << "elevated wall: " << car.name << " hits a wall 10 m up after " << frames
+              << " frames (hull box from z " << lowest << ")\n";
 }
 
 // OG-425 review: the Vehicle reads PhysicAttributes::MATERIAL_TYPE_* as LoadArrays leaves them (the heightmap's
@@ -842,6 +884,7 @@ int main(int argc, char** argv) try {
     accelerationAndTopSpeed(car);
     fullSpeedRam(car);
     fullSpeedRam(cityRetailVehicleActor(opening, "aPickup_00"));
+    elevatedWall(car);
     waterSurface(car);
     deathWater(car);
     ramParkedCar(car, cityRetailVehicleActor(opening, "aPickup_00"));

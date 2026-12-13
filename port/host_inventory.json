@@ -2389,14 +2389,14 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
+      "city_vehicle_physics.cpp:900 animateRoot",
       "city_view.cpp:6175 cityStaticBatchesRootParent",
       "city_view.cpp:6519 cityStaticBatchesRootParent",
       "city_view.cpp:6532 draw",
       "retail_actor_graph.h:153 Identified::animateRoot",
       "retail_visibility.cpp:714 ?",
       "retail_visibility.cpp:1222 base",
-      "retail_visibility.cpp:1274 base",
-      "retail_visibility.cpp:1609 animate"
+      "retail_visibility.cpp:1274 base"
      ]
     }
    ],
@@ -8201,8 +8201,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1228 addAI",
-      "city_vehicle_physics.cpp:1261 addAI",
+      "city_vehicle_physics.cpp:1238 addAI",
+      "city_vehicle_physics.cpp:1271 addAI",
       "city_vehicle_physics.h:82 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:216 CityVehiclePhysics::spawnTraffic",
       "city_view.cpp:3806 addNpcAi",
@@ -10434,8 +10434,8 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1228 addAI",
-      "city_vehicle_physics.cpp:1261 addAI",
+      "city_vehicle_physics.cpp:1238 addAI",
+      "city_vehicle_physics.cpp:1271 addAI",
       "city_vehicle_physics.h:82 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:216 CityVehiclePhysics::spawnTraffic",
       "city_view.cpp:3806 addNpcAi",
@@ -24708,9 +24708,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1201 addAI",
-      "city_vehicle_physics.cpp:1228 addAI",
-      "city_vehicle_physics.cpp:1261 addAI",
+      "city_vehicle_physics.cpp:1211 addAI",
+      "city_vehicle_physics.cpp:1238 addAI",
+      "city_vehicle_physics.cpp:1271 addAI",
       "city_vehicle_physics.h:82 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:3807 addVehicleAi",
@@ -36802,7 +36802,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1173 loadLevelObject",
+      "city_vehicle_physics.cpp:1183 loadLevelObject",
       "retail_level_object_kinds.h:393 RetailPath::load",
       "retail_world_load.h:140 RetailCanonicalGameObjectFactory::createPath"
      ]
@@ -40829,7 +40829,7 @@
       "retail_audio.h:80 RetailSoundSlots::playing",
       "retail_audio.h:351 RetailAudio::endCutscene",
       "vulkan.cpp:10329 ?",
-      "vulkan.cpp:17205 reachLincoln",
+      "vulkan.cpp:17210 reachLincoln",
       "world_session.cpp:1075 endCutsceneSound"
      ]
     }
@@ -44909,7 +44909,7 @@
       "retail_mission.h:608 ?",
       "retail_mission.h:701 RetailMissionConditions::?",
       "retail_mission.h:707 RetailMissionConditions::?",
-      "vulkan.cpp:17123 std::runtime_error"
+      "vulkan.cpp:17128 std::runtime_error"
      ]
     }
    ],
@@ -44972,7 +44972,7 @@
       "retail_mission.cpp:1736 boundSpyGauge",
       "retail_mission.cpp:1738 boundSpyGauge",
       "retail_mission.h:706 RetailMissionConditions::?",
-      "vulkan.cpp:16918 ?"
+      "vulkan.cpp:16923 ?"
      ]
     }
    ],
@@ -56176,7 +56176,7 @@
       "vulkan.cpp:3532 blinkCityHud",
       "vulkan.cpp:9327 bound",
       "vulkan.cpp:11929 blinkCityHud",
-      "vulkan.cpp:17357 payphoneLockProgram",
+      "vulkan.cpp:17362 payphoneLockProgram",
       "world_host_hud.cpp:191 retailHudBlink",
       "world_host_hud.h:263 RetailWorldHud::blink"
      ]
@@ -60183,6 +60183,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
+      "city_vehicle_physics.cpp:1039 load",
       "city_view.cpp:4883 CityPlayback::factionsAttack",
       "retail_vehicle.cpp:1555 RetailLevelObject::enable",
       "retail_vehicle.h:883 Tuning::enable",
@@ -68313,7 +68314,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1173 loadLevelObject",
+      "city_vehicle_physics.cpp:1183 loadLevelObject",
       "retail_level_object_kinds.h:393 RetailPath::load",
       "retail_world_load.h:140 RetailCanonicalGameObjectFactory::createPath"
      ]
@@ -68364,7 +68365,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1176",
+     "at": "city_vehicle_physics.cpp:1186",
      "cls": "CityPathRecordLoaded",
      "kind": "empty"
     },
@@ -72844,7 +72845,7 @@
      "source": "trailing",
      "native_citations": [
       "city_vehicle_physics.cpp:715 setDriver",
-      "city_vehicle_physics.cpp:1100 setDriver",
+      "city_vehicle_physics.cpp:1110 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:706 Tuning::setDriverRecord",
       "vulkan.cpp:4757 setDriverToPlayer",
@@ -73811,7 +73812,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
@@ -75902,7 +75903,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
@@ -84295,14 +84296,14 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
+      "city_vehicle_physics.cpp:900 animateRoot",
       "city_view.cpp:6175 cityStaticBatchesRootParent",
       "city_view.cpp:6519 cityStaticBatchesRootParent",
       "city_view.cpp:6532 draw",
       "retail_actor_graph.h:153 Identified::animateRoot",
       "retail_visibility.cpp:714 ?",
       "retail_visibility.cpp:1222 base",
-      "retail_visibility.cpp:1274 base",
-      "retail_visibility.cpp:1609 animate"
+      "retail_visibility.cpp:1274 base"
      ]
     },
     {
@@ -86194,6 +86195,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
+      "city_vehicle_physics.cpp:1039 load",
       "city_view.cpp:4883 CityPlayback::factionsAttack",
       "retail_vehicle.cpp:1555 RetailLevelObject::enable",
       "retail_vehicle.h:883 Tuning::enable",
@@ -87188,7 +87190,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
@@ -90003,7 +90005,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1197 setPathToFollow",
+      "city_vehicle_physics.cpp:1207 setPathToFollow",
       "city_vehicle_physics.h:199 CityVehiclePhysics::raceOpponent",
       "retail_vehicle.h:620 RetailVehicle::setPathToFollow",
       "world_host_script_vehicles.cpp:115 RetailWorldScriptVehicles::vehicleSetPath",
@@ -90200,8 +90202,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1205 setSpeed",
-      "city_vehicle_physics.cpp:1260 setSpeed",
+      "city_vehicle_physics.cpp:1215 setSpeed",
+      "city_vehicle_physics.cpp:1270 setSpeed",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:215 CityVehiclePhysics::spawnTraffic",
       "retail_height.h:163 RetailHeightController::wrongWay",
@@ -92017,9 +92019,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1201 addAI",
-      "city_vehicle_physics.cpp:1228 addAI",
-      "city_vehicle_physics.cpp:1261 addAI",
+      "city_vehicle_physics.cpp:1211 addAI",
+      "city_vehicle_physics.cpp:1238 addAI",
+      "city_vehicle_physics.cpp:1271 addAI",
       "city_vehicle_physics.h:82 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:3807 addVehicleAi",
@@ -92153,9 +92155,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1050 removeAi",
-      "city_vehicle_physics.cpp:1200 removeAI",
-      "city_vehicle_physics.cpp:1227 removeAI",
+      "city_vehicle_physics.cpp:1060 removeAi",
+      "city_vehicle_physics.cpp:1210 removeAI",
+      "city_vehicle_physics.cpp:1237 removeAI",
       "city_vehicle_physics.h:200 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:218 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI",
@@ -93652,7 +93654,7 @@
       "vulkan.cpp:3532 blinkCityHud",
       "vulkan.cpp:9327 bound",
       "vulkan.cpp:11929 blinkCityHud",
-      "vulkan.cpp:17357 payphoneLockProgram",
+      "vulkan.cpp:17362 payphoneLockProgram",
       "world_host_hud.cpp:191 retailHudBlink",
       "world_host_hud.h:263 RetailWorldHud::blink"
      ]
@@ -95484,7 +95486,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1210 vehicle",
+      "city_vehicle_physics.cpp:1220 vehicle",
       "city_vehicle_physics.h:204 CityVehiclePhysics::racePathFinished",
       "city_view.cpp:5892 ?",
       "city_view.h:611 CityRace::update",
@@ -95799,7 +95801,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1195 setAiSpeed",
+      "city_vehicle_physics.cpp:1205 setAiSpeed",
       "city_vehicle_physics.h:199 CityVehiclePhysics::raceOpponent",
       "vulkan.cpp:12595 std::find_if",
       "world_host_script_flow.cpp:322 race",
@@ -104591,7 +104593,7 @@
       "retail_mission.h:608 ?",
       "retail_mission.h:701 RetailMissionConditions::?",
       "retail_mission.h:707 RetailMissionConditions::?",
-      "vulkan.cpp:17123 std::runtime_error",
+      "vulkan.cpp:17128 std::runtime_error",
       "world_host_hud.h:256 RetailWorldHud::useSpyBGInSpyGauge"
      ]
     }
@@ -105217,7 +105219,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
@@ -105348,8 +105350,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1205 setSpeed",
-      "city_vehicle_physics.cpp:1260 setSpeed",
+      "city_vehicle_physics.cpp:1215 setSpeed",
+      "city_vehicle_physics.cpp:1270 setSpeed",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:215 CityVehiclePhysics::spawnTraffic",
       "retail_height.h:163 RetailHeightController::wrongWay",
@@ -105366,9 +105368,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1201 addAI",
-      "city_vehicle_physics.cpp:1228 addAI",
-      "city_vehicle_physics.cpp:1261 addAI",
+      "city_vehicle_physics.cpp:1211 addAI",
+      "city_vehicle_physics.cpp:1238 addAI",
+      "city_vehicle_physics.cpp:1271 addAI",
       "city_vehicle_physics.h:82 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:3807 addVehicleAi",
@@ -105650,7 +105652,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1050 removeAi",
+      "city_vehicle_physics.cpp:1060 removeAi",
       "city_vehicle_physics.h:18 ?",
       "retail_vehicle.cpp:676 RetailVehicle::clean",
       "retail_vehicle.cpp:1534 removeAI",
@@ -116421,7 +116423,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1050 removeAi",
+      "city_vehicle_physics.cpp:1060 removeAi",
       "city_vehicle_physics.h:200 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:218 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI",
@@ -143857,7 +143859,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
@@ -148160,7 +148162,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
@@ -148423,7 +148425,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1197 setPathToFollow",
+      "city_vehicle_physics.cpp:1207 setPathToFollow",
       "city_vehicle_physics.h:199 CityVehiclePhysics::raceOpponent",
       "retail_vehicle.h:620 RetailVehicle::setPathToFollow",
       "world_host_script_vehicles.cpp:115 RetailWorldScriptVehicles::vehicleSetPath",
@@ -148480,8 +148482,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1205 setSpeed",
-      "city_vehicle_physics.cpp:1260 setSpeed",
+      "city_vehicle_physics.cpp:1215 setSpeed",
+      "city_vehicle_physics.cpp:1270 setSpeed",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:215 CityVehiclePhysics::spawnTraffic",
       "retail_height.h:163 RetailHeightController::wrongWay",
@@ -148862,9 +148864,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1201 addAI",
-      "city_vehicle_physics.cpp:1228 addAI",
-      "city_vehicle_physics.cpp:1261 addAI",
+      "city_vehicle_physics.cpp:1211 addAI",
+      "city_vehicle_physics.cpp:1238 addAI",
+      "city_vehicle_physics.cpp:1271 addAI",
       "city_vehicle_physics.h:82 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:201 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:3807 addVehicleAi",
@@ -148920,9 +148922,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1050 removeAi",
-      "city_vehicle_physics.cpp:1200 removeAI",
-      "city_vehicle_physics.cpp:1227 removeAI",
+      "city_vehicle_physics.cpp:1060 removeAi",
+      "city_vehicle_physics.cpp:1210 removeAI",
+      "city_vehicle_physics.cpp:1237 removeAI",
       "city_vehicle_physics.h:200 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:218 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI",
@@ -154137,7 +154139,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1050 removeAi",
+      "city_vehicle_physics.cpp:1060 removeAi",
       "city_vehicle_physics.h:18 ?",
       "retail_vehicle.cpp:676 RetailVehicle::clean",
       "retail_vehicle.cpp:1534 removeAI",
@@ -154155,9 +154157,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1050 removeAi",
-      "city_vehicle_physics.cpp:1200 removeAI",
-      "city_vehicle_physics.cpp:1227 removeAI",
+      "city_vehicle_physics.cpp:1060 removeAi",
+      "city_vehicle_physics.cpp:1210 removeAI",
+      "city_vehicle_physics.cpp:1237 removeAI",
       "city_vehicle_physics.h:200 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:218 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI",
@@ -154356,7 +154358,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1083 physicAttributesObject",
+      "city_vehicle_physics.cpp:1093 physicAttributesObject",
       "city_vehicle_physics.h:146 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:2950 ?",
       "city_view.h:373 CityPlayerPose::?",
