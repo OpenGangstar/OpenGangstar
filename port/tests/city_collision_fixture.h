@@ -367,6 +367,7 @@ void verifyIndexedMaterialLoader();
 void verifyMaterialModes();
 void checkSpawnRules();
 void checkSpawnScheduler();
+void checkSpawnFrameCenters();
 void checkAmbientPedestrianWalk();
 void checkAmbientVehicleDrive();
 void checkNavigationWaypoint();

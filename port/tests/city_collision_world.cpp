@@ -523,6 +523,55 @@ void checkSpawnScheduler()
             "A rejected spawn did not return the slot or police capacity.");
 }
 
+// OG-470: SpawnPoint::UpdateSpawnCenters 0x307101's inputs at the top of GS3DStuff::update (CitySpawnCenters::capture)
+// and GS3DStuff::checkForDespawn 0x2dd0c1's distance test over those centres (CitySpawnCenters::despawns). The
+// renderer captures them before the frame's player, vehicle and camera updates and despawns there (vulkan.cpp
+// captureCitySpawnFrame); canSpawn reads the same centres later in the frame.
+void checkSpawnFrameCenters()
+{
+    const auto camera = std::make_unique<CityCameraPose>(CityCameraPose{{0, 0, 0}, {0, 100, 0}});
+    const auto player = std::make_unique<CityPlayerPose>(CityPlayerPose{{10, 20, 55}, 0});
+    const auto car = std::make_unique<CityVehiclePose>();
+    car->position = {0, 0, 70};
+    car->yaw = 0;
+    car->speed = -150; // reversing: UpdateSpawnCenters reads GetSpeed, which has no sign
+    car->occupied = true;
+
+    // Seated: the car's z and speed (>= 100: the cars' 1000 cm lead).
+    const auto seated = std::make_unique<CitySpawnCenters>(CitySpawnCenters::capture(*camera, *player, car.get()));
+    require(seated->camera.eye == camera->eye && seated->camera.target == camera->target && seated->height == 70 &&
+                seated->vehicleSpeed == std::optional<float>{150.f},
+            "UpdateSpawnCenters' inputs are not the seated car's z and speed.");
+    // The car outer centre is (0, 3900 + 1000, 70); a car despawns at 32397042 cm^2 (5691.84 cm) and beyond.
+    require(!seated->despawns(3, {0, 4900 + 5691, 70}) && seated->despawns(3, {0, 4900 + 5692, 70}) &&
+                seated->despawns(3, {0, 4900 - 5692, 70}) && !seated->despawns(3, {4000, 4900, 70 + 4000}),
+            "checkForDespawn's car distance or the moving car's lead changed.");
+    // The civilian outer centre has no lead: (0, 1700, 70); a pedestrian despawns at 9000000 cm^2 (3000 cm).
+    require(!seated->despawns(5, {0, 1700 + 2999, 70}) && seated->despawns(5, {0, 1700 + 3000, 70}) &&
+                seated->despawns(5, {0, 1700, 70 + 3000}),
+            "checkForDespawn's civilian distance changed.");
+
+    // On foot (the car empty, or none): the player's z, no speed, no lead.
+    car->occupied = false;
+    const auto walking = std::make_unique<CitySpawnCenters>(CitySpawnCenters::capture(*camera, *player, car.get()));
+    const auto none = std::make_unique<CitySpawnCenters>(CitySpawnCenters::capture(*camera, *player, nullptr));
+    require(walking->height == 55 && !walking->vehicleSpeed && none->height == 55 && !none->vehicleSpeed,
+            "UpdateSpawnCenters' inputs on foot are not the player's z.");
+    require(!walking->despawns(3, {0, 3900 + 5691, 55}) && walking->despawns(3, {0, 3900 + 5692, 55}),
+            "The car outer centre on foot has a lead.");
+    // A slow seated car (below 100) has no lead either.
+    car->occupied = true;
+    car->speed = 99;
+    const auto slow = std::make_unique<CitySpawnCenters>(CitySpawnCenters::capture(*camera, *player, car.get()));
+    require(slow->vehicleSpeed == std::optional<float>{99.f} && walking->despawns(3, {0, 3900 + 5692, 55}) &&
+                !slow->despawns(3, {0, 3900 + 5691, 70}) && slow->despawns(3, {0, 3900 + 5692, 70}),
+            "A car below 100 got the cars' lead.");
+    // The centres are the captured camera's: a later camera move does not move them.
+    camera->eye = {100000, 0, 0};
+    camera->target = {100000, 100, 0};
+    require(!seated->despawns(3, {0, 4900 + 5691, 70}), "CitySpawnCenters did not keep the captured camera.");
+}
+
 void checkAmbientPedestrianWalk()
 {
     CityNavigation navigation;

@@ -860,6 +860,19 @@ struct CityRender : CityMaterialPipelines {
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
     std::vector<std::optional<SpawnPose>> spawnPoses;
+    // OG-470: this gameplay update's SpawnPoint::UpdateSpawnCenters inputs (CitySpawnCenters, captured at its start by
+    // captureCitySpawnFrame, cleared at the end of presentCity). `despawned`: this frame's checkForDespawn walk ran
+    // (at the frame's start, or in updateCitySpawns when the start had no SpawnPoint update).
+    struct SpawnFrame {
+        CitySpawnCenters centers;
+        bool despawned = false;
+    };
+    std::optional<SpawnFrame> spawnFrame;
+    // OG-470 review: whether GSBlockingTutorial was the top state when this gameplay update started (captureCitySpawnFrame;
+    // cleared with spawnFrame). StateMachine::update 0x2d6368 picks the state once per Application::_Update: a caption
+    // pushed by this frame's ScriptManager::update (0x2e0a46) leaves the rest of that GS3DStuff::update running
+    // (CameraManager::update, updateVisibility's SpawnPoint::Update), and the frame a press dismisses it runs none.
+    std::optional<bool> blockingTutorialAtFrameStart;
     // OG-332: each SpawnPoint car metatype as the player's car (loadCitySpawnCars: its Structs::Car record and
     // the player's car clips), its CityActor appended to opening.actors after prepareCityView (no opening
     // surface or skin range refers to it: the spawn slot's mesh draws the car).
@@ -4110,6 +4123,13 @@ bool cityBlockingTutorialShown(const CityRender& city)
     return city.hummerTutorialVisible || city.postLcTailTutorial.has_value();
 }
 
+// OG-470 review: whether this frame's GS3DStuff::update does not run because GSBlockingTutorial was the top state at the
+// frame's start (CityRender::blockingTutorialAtFrameStart); outside a gameplay update, the caption as it is now.
+bool cityGs3dUpdateBlocked(const CityRender& city)
+{
+    return city.blockingTutorialAtFrameStart.value_or(cityBlockingTutorialShown(city));
+}
+
 int32_t cityScriptMenuDepth(CityRender& city)
 {
     if (!city.menu)
@@ -5034,6 +5054,10 @@ void advanceCityAiVehicleWorld(CityRender& city, CityVehiclePhysics& physics, do
 void stepAiVehicleWorld(CityRender& city, CityVehicleBody& body, double deltaMs)
 {
     if (!body.physics) return;
+    // OG-470: while GSBlockingTutorial is the top state StateMachine::update 0x2d6368 updates only it (vt+0x18:
+    // GSBlockingTutorial::update 0x2e0c89, the MenuManager depth test and popState), so no GS3DStuff::update steps a
+    // Vehicle, as drive() is skipped under the caption. The caption as the frame started (cityGs3dUpdateBlocked).
+    if (cityGs3dUpdateBlocked(city)) return;
     auto& physics = *body.physics;
     if (physics.worldFrames() == city.aiWorldFrame) advanceCityAiVehicleWorld(city, physics, deltaMs);
     city.aiWorldFrame = physics.worldFrames();
@@ -5061,6 +5085,7 @@ std::optional<std::uint64_t> cityAiTrafficWorldFrames(CityRender& city)
 void stepCityAiTrafficWorld(CityRender& city, std::optional<std::uint64_t> before, double deltaMs)
 {
     if (!before) return;
+    if (cityGs3dUpdateBlocked(city)) return; // OG-470: no GS3DStuff::update under GSBlockingTutorial
     auto* traffic = cityAiTrafficVehicle(city);
     if (traffic && traffic->worldFrames() == *before) advanceCityAiVehicleWorld(city, *traffic, deltaMs);
 }
@@ -5070,6 +5095,57 @@ bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot)
 {
     return city.spawnPlaybackCar && city.spawnPlaybackCar->slot == slot &&
            city.opening.vehicleActor == city.spawnPlaybackCar->actor && city.playback.vehicle;
+}
+
+// OG-470: whether this frame's GS3DStuff::update reaches the SpawnPoint objects on CityRender's path: the spawn
+// update's own conditions (presentCity), and no GSBlockingTutorial caption (StateMachine::update 0x2d6368 updates only
+// the top state, whose GSBlockingTutorial::update 0x2e0c89 runs no GS3DStuff::update: no checkForDespawn, no
+// updateVisibility's SpawnPoint::Update).
+bool citySpawnsRun(const CityRender& city)
+{
+    return city.spawnScheduler && city.payphoneGameplayMs && !city.payphoneRevealMs && !city.payphoneCinematic &&
+           !city.postFightCinematic && !city.playback.missionFailure && !cityGs3dUpdateBlocked(city);
+}
+
+// OG-470: GS3DStuff::update's checkForDespawn walk over the SpawnPoint objects (list 0, 0x2e0872..0x2e089a and
+// 0x2e0b18..0x2e0b56; checkForDespawn 0x2dd0c1) with this frame's UpdateSpawnCenters centres: an object at or beyond its
+// class's outer centre distance is despawned (GameObjectManager::despawn -> OnDespawn 0x310e75 -> clean 0x310dcd: a car's
+// removeAI, then ~Vehicle) and its pool slot is free again. The player's SpawnPoint car (PlayerTest +312 / +316 / +368,
+// 0x2dd29c..0x2dd2c2) stays; updateCitySpawns checks that binding.
+void despawnCitySpawns(CityRender& city, const CitySpawnCenters& centers)
+{
+    if (!city.spawnScheduler) return;
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
+        auto& pose = city.spawnPoses[slot];
+        if (!pose || citySpawnSlotIsPlaybackCar(city, slot) || !centers.despawns(pose->objectType, pose->motion.position))
+            continue;
+        city.spawnScheduler->release(slot);
+        pose.reset();
+    }
+}
+
+// OG-470: the start of one GS3DStuff::update on CityRender's path (presentImages, before the frame's mission step, the
+// player and vehicle updates and CameraManager::update):
+//  - SpawnPoint::UpdateSpawnCenters 0x307101 (0x2e07fe): capture its inputs (CitySpawnCenters);
+//  - the GameObjectManager list-1 Update loop (0x2e080c..0x2e0824), then the list-0 walk: checkForDespawn of each object
+//    in list order, a kept non-vehicle's Update right after its own check, a kept Vehicle appended to s_vehicles
+//    (0x2e0b5c). PlayerTest::Update (0x2e08a4) follows, then s_vehicles' Update loop (0x2e08ec..0x2e090e, Vehicle::Update)
+//    and the physics loop. So every SpawnPoint despawn precedes the frame's Vehicle updates (CityPlayback::drive's world
+//    frame, stepCityAiTrafficWorld, stepAiVehicleWorld), its physics and the mission step: the walk runs here. A
+//    despawned car takes no Update, no physics step and draws nothing this frame; a despawned pedestrian takes no walk.
+void captureCitySpawnFrame(CityRender& city)
+{
+    city.spawnFrame.reset();
+    city.blockingTutorialAtFrameStart = cityBlockingTutorialShown(city);
+    const auto& playback = city.playback;
+    if (!playback.player) return;
+    const auto& node = city.camera.manager.node;
+    city.spawnFrame = CityRender::SpawnFrame{CitySpawnCenters::capture(CityCameraPose{node.position, node.target},
+        *playback.player, playback.vehicle ? &*playback.vehicle : nullptr)};
+    if (citySpawnsRun(city)) {
+        city.spawnFrame->despawned = true;
+        despawnCitySpawns(city, city.spawnFrame->centers);
+    }
 }
 
 // OG-332: the wheel ranges of the CityPlayback car's geometry. A SpawnPoint car is drawn by its spawn mesh
@@ -6716,7 +6792,15 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     syncCitySpawnPlaybackCar(city); // OG-332
     const bool driving = vehicle && vehicle->occupied;
     const auto& position = driving ? vehicle->position : player.position;
-    const auto speed = driving ? std::optional{std::abs(vehicle->speed)} : std::nullopt;
+    // OG-470: canSpawn and checkForDespawn read the centres UpdateSpawnCenters 0x307101 computed at the top of the frame
+    // (CityRender::spawnFrame); a call outside a gameplay update (no frame captured) computes them from its arguments.
+    auto* frame = city.spawnFrame ? &*city.spawnFrame : nullptr;
+    const auto centers = frame ? frame->centers : CitySpawnCenters::capture(camera, player, vehicle);
+    // OG-470: the checkForDespawn walk, unless it already ran at this frame's start (captureCitySpawnFrame).
+    if (!frame || !frame->despawned) {
+        despawnCitySpawns(city, centers);
+        if (frame) frame->despawned = true;
+    }
     CitySpawnContext context{};
     const auto yaw = (driving ? vehicle->yaw : player.yaw) * 0.01745329252f;
     // The traffic check compares the retail speed in cm per frame to the road speed.
@@ -6755,17 +6839,7 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
             ++context.activeCounts[CitySpawnGroup{pose->groupType, {}}.populationIndex()];
             continue;
         }
-        const CitySpawnGroup despawnClass{pose->objectType, {}};
-        const auto outer = despawnClass.spawnCenters(camera.eye, camera.target, position[2], speed)[1];
         const auto& current = pose->motion.position;
-        const auto x = current[0] - outer[0], y = current[1] - outer[1];
-        const auto z = current[2] - outer[2];
-        const auto limit = pose->objectType == 3 ? 32397042.f : 9000000.f;
-        if (x*x + y*y + z*z >= limit) {
-            scheduler.release(slot);
-            pose.reset();
-            continue;
-        }
         const auto& body = pose->objectType == 5 ? pedestrianBody : city.spawnMeshes[slot].footprint;
         obstacles.push_back({current, pose->motion.yaw, body, slot});
     }
@@ -6822,7 +6896,8 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
         ++context.activeCounts[group.populationIndex()];
         context.nearbyObjects.push_back({body.position, pose.objectType, 1});
     }
-    scheduler.advance(elapsedMs, query, camera, position[2], speed, std::move(context), city.wanted.level(),
+    scheduler.advance(elapsedMs, query, centers.camera, centers.height, centers.vehicleSpeed, std::move(context),
+        city.wanted.level(),
         false, random,
         [&](size_t slot, uint8_t, const CitySpawnPoint& point) {
             auto origin = point.position;
@@ -7350,6 +7425,15 @@ void cityReleasedCarCheck(CityRender& city, const CityCameraPose& camera)
 bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
 {
     auto& vk = city.context;
+    // OG-470: the frame's UpdateSpawnCenters capture ends with this frame.
+    struct SpawnFrameEnd {
+        CityRender& city;
+        ~SpawnFrameEnd()
+        {
+            city.spawnFrame.reset();
+            city.blockingTutorialAtFrameStart.reset();
+        }
+    } spawnFrameEnd{city};
     configureCityFrameProbe(city);
     const auto captions = selectCityCaptions(city);
     syncCityMenuTexts(city, captions);
@@ -7377,11 +7461,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             player = &*debriefPlayer;
         }
     }
-    const bool updateSpawns = spawnElapsedMs && city.spawnScheduler && player && city.payphoneGameplayMs &&
-        !city.payphoneRevealMs && !payphoneMs && !postFightMs && !city.playback.missionFailure;
+    // OG-470: citySpawnsRun (the conditions this tested before, and no GSBlockingTutorial caption).
+    const bool updateSpawns = spawnElapsedMs && player && citySpawnsRun(city);
     // OG-148: CameraManager::update in GS3DStuff::update order (after the frame's player,
     // vehicle and script updates), then everything reads the camera node only.
-    stepCityCamera(city);
+    // OG-470 review: none while GSBlockingTutorial held this frame (no GS3DStuff::update); GS3DStuff::resume 0x2dc361
+    // restamps the update clock (GOT +0x1290) when the caption pops, so the held time is dropped, not replayed.
+    if (city.blockingTutorialAtFrameStart.value_or(false)) city.cameraElapsedMs = 0;
+    else stepCityCamera(city);
     const auto& cameraNode = city.camera.manager.node;
     const std::array<float, 3> cameraEye = cameraNode.position;  // absolute position (no parent)
     const CityCameraPose cameraPose{cameraNode.position, cameraNode.target};
@@ -10539,6 +10626,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 presentCity(*cityRender, info.imageExtent);
                 return false;
             }
+            // OG-470: GS3DStuff::update's SpawnPoint::UpdateSpawnCenters (0x2e07fe) and its list-0 checkForDespawn walk,
+            // which precede the frame's mission step, player and Vehicle updates. OG-470 review: after the repair and
+            // weapon shop menu frames above, which stand for GSCarRepairMenu / GSWeaponShopMenu on top of GS3DStuff (no
+            // GS3DStuff::update, so no despawn walk).
+            captureCitySpawnFrame(*cityRender);
             // OG-324: PlayerTest::Update 0x304ec9's floor (GetHeight 0x3053bc) precedes ScriptManager::update,
             // so a MoveTo(Player) teleport reaches the ground in the next game frame.
             playback.updatePlayerFloor(cityRender->terrain);
@@ -11823,22 +11915,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto [stickMoved, stickReleased] = cityStickEvents(
                         !occupied && !cityBlockingTutorialShown(*cityRender) && !cityInCinematic(*cityRender),
                         input[0] != 0.f || input[1] != 0.f, cityRender->stickWasHeld);
-                    if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
-                        cityRender->vanProtectionScript || cityRender->script20RetreatScript)
-                        playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed,
-                                                   punchReleased, stickMoved, stickReleased);
-                    else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
-                                                       punchPressed, cityRender->payphoneTargetLocked, punchReleased,
-                                                       stickMoved, [&] {
-                        // OG-457: the buffered press's acquireTarget, as at the press above (WaitForLock's attacker).
-                        if (!cityRender->payphoneLockTarget || cityRender->payphoneRevealMs) return false;
-                        cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
-                            cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
-                        if (cityRender->payphoneTargetLocked)
-                            playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
-                        return cityRender->payphoneTargetLocked;
-                    }, stickReleased);
-                    playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
+                    // OG-470 review: no PlayerTest::Update or NPC::Update (the melee and the fight AI) while
+                    // GSBlockingTutorial held this frame (StateMachine::update 0x2d6368 updates only the top state).
+                    if (!cityGs3dUpdateBlocked(*cityRender)) {
+                        if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
+                            cityRender->vanProtectionScript || cityRender->script20RetreatScript)
+                            playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed,
+                                                       lockPressed, punchReleased, stickMoved, stickReleased);
+                        else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
+                                                           punchPressed, cityRender->payphoneTargetLocked, punchReleased,
+                                                           stickMoved, [&] {
+                            // OG-457: the buffered press's acquireTarget, as at the press above (WaitForLock's attacker).
+                            if (!cityRender->payphoneLockTarget || cityRender->payphoneRevealMs) return false;
+                            cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
+                                cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
+                            if (cityRender->payphoneTargetLocked)
+                                playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
+                            return cityRender->payphoneTargetLocked;
+                        }, stickReleased);
+                        playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
+                    }
                     if (cityRender->audio)
                         for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
                     playback.meleeSounds.clear();
@@ -16034,9 +16130,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Vehicle::playHorn (two lrand48) and their collisions Vehicle::collision's sound, and the cars'
                         // own poses change the spawn densities (SpawnPoint's Randomizer). The per-frame draw order and
                         // its known deviations are in VEHICLE.md "OG-469". Both states are deterministic across runs.
-                        if (randomizerState != 0x2a54c4e5u || lrand48State != 0x4dae0a9d4a37ull)
+                        // OG-470 re-pin (was lrand48 0x4dae0a9d4a37; the Randomizer is unchanged): the SpawnPoint
+                        // despawn walk runs at the frame's start, where GS3DStuff::update's list-0 checkForDespawn walk
+                        // (0x2e0872..0x2e089a) precedes PlayerTest::Update and the s_vehicles Update and physics loops,
+                        // and canSpawn / checkForDespawn read the centres UpdateSpawnCenters (0x2e07fe) computed at the
+                        // frame's start. A despawned traffic car no longer takes its last Update / physics frame (an
+                        // arrival's GetNextRandomPos, a horn or a collision sound), and the spawns see the despawned
+                        // object one frame longer. VEHICLE.md "OG-470". Deterministic across runs.
+                        if (randomizerState != 0x2a54c4e5u || lrand48State != 0x1312f25a0376ull)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x2a54c4e5, lrand48 0x4dae0a9d4a37).");
+                                                     "(Randomizer 0x2a54c4e5, lrand48 0x1312f25a0376).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;

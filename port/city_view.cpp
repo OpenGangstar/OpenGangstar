@@ -1199,6 +1199,23 @@ void CitySpawnScheduler::advance(uint32_t elapsedMs, const CityBounds& query, co
     }
 }
 
+CitySpawnCenters CitySpawnCenters::capture(const CityCameraPose& camera, const CityPlayerPose& player,
+                                           const CityVehiclePose* vehicle)
+{
+    const bool driving = vehicle && vehicle->occupied;
+    return {camera, driving ? vehicle->position[2] : player.position[2],
+            driving ? std::optional{std::abs(vehicle->speed)} : std::nullopt};
+}
+
+bool CitySpawnCenters::despawns(int32_t objectType, const std::array<float, 3>& position) const
+{
+    const auto outer = CitySpawnGroup{objectType, {}}.spawnCenters(camera.eye, camera.target, height, vehicleSpeed)[1];
+    const auto x = position[0] - outer[0], y = position[1] - outer[1];
+    const auto z = position[2] - outer[2];
+    const auto limit = objectType == 3 ? 32397042.f : 9000000.f;
+    return x*x + y*y + z*z >= limit;
+}
+
 CityMaterialMode citySurfaceMaterialMode(const CityMaterial& material, bool placedCity)
 {
     const std::string_view texture = material.texture;

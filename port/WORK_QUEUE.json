@@ -10523,9 +10523,9 @@
     },
     {
       "id": "OG-470",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Traffic follow-ups: move the SpawnPoint despawn to after the world Update phase using the start-of-frame spawn centres (checkForDespawn 0x2e0880; the port despawns after physics); gate the traffic step, the Cooper step and spawns under GSBlockingTutorial as drive() is (the original runs no GS3DStuff::update there); pedestrian controllers (addAI(npc, 0)) and the object-list update order (cars before NPCs today); cop traffic (CopVehicleController: WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject); the wrecked spawn car explosion; route retailCityExplosion's EvNPC through the shared AIManager.",
-      "notes": "From the OG-469 review."
+      "notes": "From the OG-469 review. Done (items 1-2): the despawn walk runs at the frame start from the frame-start spawn centres (GS3DStuff::update: UpdateSpawnCenters 0x2e07fe, then the list-0 walk with checkForDespawn 0x2dd0c1 before every Vehicle::Update; spawned cars are in list 0), through CitySpawnCenters and captureCitySpawnFrame; updateCitySpawns spawns from those centres and despawns only as a fallback. Under GSBlockingTutorial no GS3DStuff::update runs (StateMachine::update 0x2d6368 updates only the top state): the reviewer moved the gate to the caption state at the frame start (cityGs3dUpdateBlocked) and extended it to the fights and the camera step; the capture is skipped on shop-menu frames. Re-pinned cp31 lrand48 0x1312f25a0376 (Randomizer unchanged); cp25_2, cp26_3 and cp36 moved slightly; worst fight still 160 of 500 lost. BATCH137."
     },
     {
       "id": "OG-471",
@@ -10538,6 +10538,12 @@
       "status": "TODO",
       "description": "DriveWell follow-ups: clear or retarget live DriveWell mission conditions when playback.vehicle is reset (hummerRemovalReady, activatePostLcDrive, activateNextMissionVehicle) so the slot never points at a freed car; NPC and player bodies in CityVehicleWorld so the type-5/8 contact sets +511 bit 2 in the city path; name the rival, Cooper and traffic cars in cityScriptRetailVehicle if a script targets them.",
       "notes": "From the OG-175 review."
+    },
+    {
+      "id": "OG-473",
+      "status": "TODO",
+      "description": "World-update follow-ups: object-list order (list-0 NPCs and pedestrians update before PlayerTest and the vehicle loop; the port runs cars before the fights and the pedestrian walk); pedestrian controllers addAI(npc, 0) 0x306966; cop traffic (CopVehicleController 0x340398 with WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject); the wrecked spawn car explosion; retailCityExplosion EvNPC through the shared AIManager; the unmodelled checkForDespawn branches (state-3 keep within 15000 cm, type 0xc always despawns, the player-car keep); run the OG-468 rewind frame walk at the frame start (the remaining fallback walks); dismiss the tutorial one frame later and put drive() on the frame-start flag; cityReleasedCarCheck on the frame-start camera; a regression probe for the frame-start gate.",
+      "notes": "From the OG-470 review."
     }
   ],
   "orchestrator_resources": [

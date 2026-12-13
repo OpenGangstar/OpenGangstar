@@ -47,6 +47,7 @@ int wmain(int argc, wchar_t** argv)
         checkIndexedWalls();
         checkSpawnRules();
         checkSpawnScheduler();
+        checkSpawnFrameCenters();
         checkAmbientPedestrianWalk();
         checkAmbientVehicleDrive();
         verifyVehicleLights();

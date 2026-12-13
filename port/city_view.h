@@ -474,6 +474,26 @@ struct CityCameraPose {
     std::array<float, 3> eye, target;
 };
 
+// OG-470: SpawnPoint::UpdateSpawnCenters 0x307101's inputs, read once at the top of GS3DStuff::update (0x2e07fe: after
+// CameraManager::getCamera, before the GameObjectManager list walks, PlayerTest::Update and CameraManager::update): the
+// camera node as the last CameraManager::update left it, the z of the player's car while he is seated in it (else the
+// player's z) and that car's speed (the cars' 1000 cm lead at >= 100). Later in the same frame checkForDespawn 0x2dd0c1
+// reads the outer car / civilian centres directly (s_outterCenterCar GOT +0x44e0, s_outterCenterCiv +0x2b94) and canSpawn
+// 0x307451 reads every centre (GetInnerSpawnCenter 0x306525, GetOutterSpawnCenter 0x3064e1); UpdateSpawnCenters is their
+// only writer.
+struct CitySpawnCenters {
+    CityCameraPose camera;
+    float height = 0;
+    std::optional<float> vehicleSpeed;
+
+    static CitySpawnCenters capture(const CityCameraPose& camera, const CityPlayerPose& player,
+                                    const CityVehiclePose* vehicle);
+    // GS3DStuff::checkForDespawn 0x2dd0c1's distance test of a SpawnPoint object (objectType 3: a car, its class's outer
+    // centre s_outterCenterCar; otherwise s_outterCenterCiv): despawned once the squared distance reaches 32397042
+    // (a car) or 9000000.
+    bool despawns(int32_t objectType, const std::array<float, 3>& position) const;
+};
+
 enum class CityShopService { health, vest };
 
 class RetailRandom48;

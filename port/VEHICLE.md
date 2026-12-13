@@ -1620,6 +1620,7 @@ CityAmbientDrive through the OG-435 follower, and its Vehicle was created at the
 ## The original
 
 Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-469/scripts/arm_dump.sh`, dumps in `arm/`):
+- (OG-470 corrects this order: the SpawnPoint objects are in list 0, see "OG-470" below.)
 - `GS3DStuff::update` 0x2e078d, in order: SceneNodeManager::update, `SpawnPoint::UpdateSpawnCenters` 0x2e07fe, the
   GameObjectManager list-1 loop 0x2e0816..0x2e0824 (vt+0x6c: `Vehicle::Update` 0x313b01 and `NPC::Update` 0x2ffe0d,
   read from `_ZTV7Vehicle` / `_ZTV3NPC`, in list order: GameObjectManager::Add appends), `checkForDespawn` over list 0
@@ -1706,3 +1707,87 @@ lrand48 / Randomizer draws of one frame, in the original's order (per stream: lr
   its controller; a second spawn into the slot throws.
 - Matrix (`build/reviews/OG-469/logs/matrix`): all cases pass, three runs identical; cp31 re-pinned.
 - `build/reviews/OG-469/scripts/mutations.py` (`logs/mutations.txt`).
+
+# The SpawnPoint despawn walk, the spawn centres and GSBlockingTutorial (OG-470)
+
+## The original
+
+Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-470/scripts/arm_dump.sh`, dumps in `arm/`):
+- `GS3DStuff::update` 0x2e078d, in order: SceneNodeManager::update; CameraManager::getCamera and
+  `SpawnPoint::UpdateSpawnCenters` 0x2e07fe (the camera of the last frame's CameraManager::update); the GameObjectManager
+  list-1 loop 0x2e080c..0x2e0824 (vt+0x6c); s_vehicles / s_pickables cleared; the list-0 walk 0x2e0872..0x2e089a
+  (continued at 0x2e0b18..0x2e0b56): for each object `checkForDespawn` 0x2dd0c1 first, then, kept and with a visible
+  node, a non-vehicle's Update (vt+0x6c) at once and a vehicle (s_type 3) appended to s_vehicles (0x2e0b5c);
+  `PlayerTest::Update` 0x2e08a4; the s_vehicles loop 0x2e08ec..0x2e090e (`Vehicle::Update`); the physics loop
+  (`UpdatePhysic` 0x2e093c, Step, stepPhysic), `Vehicle::step`, the proximity checks, `ScriptManager::update` 0x2e0a46,
+  `CameraManager::update` 0x2e0a5a, WantedLevelManager, TrailMgr, `updateVisibility` (`SpawnPoint::Update` 0x2dda34).
+- Correction of OG-469's order above: the SpawnPoint objects are not in list 1. `getSpawnObject` adds them with
+  `GameObjectManager::Add(obj, obj+0x28)` 0x3067b0; Add 0x31502c maps selector 0 to the list at +0x41c, 1 to +0x434,
+  anything else to +0x428 (GetFirst 0x314ff4 the same). A Vehicle is in list 0: only the list-0 walk fills s_vehicles,
+  which the physics loop steps. So `checkForDespawn` precedes every `Vehicle::Update` and `PlayerTest::Update` of the
+  frame, and an object despawned this frame takes no Update or physics step in it.
+- `canSpawn` reads the centres through `GetInnerSpawnCenter` 0x306525 (GOT 0x38d8 / 0x0bf0 / 0x2170) and
+  `GetOutterSpawnCenter` 0x3064e1 (0x2b94 / 0x11c8 / 0x44e0); `checkForDespawn` reads 0x44e0 and 0x2b94 directly;
+  only `UpdateSpawnCenters` writes them. Both use the frame-start centres, from the frame-start camera and the
+  player's (or seated car's) z and speed.
+- GSBlockingTutorial: `StateMachine::update` 0x2d6368 updates only the top state (vt+0x18);
+  `GSBlockingTutorial::update` 0x2e0c89 only checks MenuManager::getDepth and pops itself; `Application::_Update`
+  0x2d4a01 runs the updatables, the StateMachine (+0x40), then MenuManager::update. While the caption is up no
+  GS3DStuff::update runs: no Vehicle::Update, no physics, no despawn, no spawn.
+
+## The port
+
+- `CitySpawnCenters` (city_view.h / .cpp): `capture` is UpdateSpawnCenters' inputs (the camera; the seated car's z and
+  |speed|, else the player's z and no lead); `despawns` is checkForDespawn's distance test against the outer centre
+  (`CitySpawnGroup::spawnCenters`, the same function canSpawn's centres use).
+- `captureCitySpawnFrame` (vulkan.cpp) runs at the start of the presentImages city update, after the repair and weapon
+  shop menu frames (GSCarRepairMenu / GSWeaponShopMenu on top: no GS3DStuff::update) and before the player's floor,
+  the mission step, walk, drive(), the traffic / Cooper / rival world steps and the fights: it keeps the frame's centres in `CityRender::spawnFrame` and, when `citySpawnsRun`, runs the despawn walk
+  (`despawnCitySpawns`, the playback car's slot skipped as before).
+- `updateCitySpawns` (presentCity's SpawnPoint::Update) uses `spawnFrame`'s centres for canSpawn and runs the despawn
+  itself only when the walk did not run this frame (no capture, or citySpawnsRun turned true during the frame); a
+  RAII guard clears `spawnFrame` at presentCity's end.
+- GSBlockingTutorial (`cityBlockingTutorialShown`: the Hummer tutorial or the post-LC tail caption): StateMachine::update
+  picks the top state once per Application::_Update, so a caption pushed by the frame's ScriptManager::update leaves
+  the rest of that GS3DStuff::update running (CameraManager::update, updateVisibility's SpawnPoint::Update) and the
+  frame that dismisses it runs none. `captureCitySpawnFrame` keeps the caption as the frame started
+  (`CityRender::blockingTutorialAtFrameStart`, `cityGs3dUpdateBlocked`); with it `citySpawnsRun` (despawn walk, spawns,
+  pedestrian walk), `stepCityAiTrafficWorld`, `stepAiVehicleWorld` (the Cooper, the race rival), the melee and fight AI
+  (punchLocoOpponent / punchPayphoneOpponent / updateLocoFight) and presentCity's `stepCityCamera` do nothing; the held
+  camera time is dropped (GS3DStuff::resume 0x2dc361 restamps the update clock, GOT +0x1290, when the caption pops).
+  drive() keeps its own live test (it runs before the frame's script sites, so it agrees except when the mission step
+  pushes the caption earlier in the same frame).
+
+## Deviations and open items (OG-470)
+
+- The released production car's check (`cityReleasedCarCheck`) still runs in presentCity with this frame's camera,
+  under the caption too.
+- Under the caption the port still advances the playback clock (CityPlayback::advance) and reads the caption press;
+  the stick events are dropped by their live caption test. The dismissal frame is the press frame (the original pops
+  GSBlockingTutorial in the next StateMachine::update, one frame later).
+- Fallback frames (the walk runs in updateCitySpawns, still with the frame-start centres) when citySpawnsRun turns
+  true during the frame (for example the OG-468 rewind clearing missionFailure after the object pass): frames whose walk
+  despawned something cp25_2 8 of 6197 walk frames, cp26_3 4, cp28_5 2, cp31 1, cp36 2; all fallback walks (OG-470
+  review probe) cp25_2 13, cp26_3 8, cp28_5 3, cp31 12, cp36 9. The checkpoint smokes' direct updateCitySpawns calls
+  (no gameplay update) compute the centres from their arguments (cp31 200 calls).
+- Object order (OG-470 item 3, not changed): in the original the list-0 non-vehicles (NPCs, pedestrians) update in the
+  walk before PlayerTest::Update and the s_vehicles loop, so a frame's NPC draws precede its car draws; the port steps
+  the cars (drive() / the traffic world step) before the fights (CityFightAi, after the world step) and the
+  pedestrian walk (in updateCitySpawns). Moving the fights before drive() reorders the playback's frame and is not
+  local. The fight NPCs are level objects, so they also precede the SpawnPoint objects within list 0.
+- Not ported: the pedestrians' `addAI(npc, 0)` controllers 0x306966 (CityPedestrianWalk stands in); cop traffic
+  (CopVehicleController 0x340398: WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject; kind 3 keeps the OG-435
+  follower); the wrecked spawn car's explosion (`hasNode(repairLight)` false); `retailCityExplosion`'s EvNPC through
+  the shared AIManager (WantedLevelManager alone).
+
+## Evidence (OG-470)
+
+- `city_collision_test` "spawn frame centres": capture seated (car z, |speed|) and on foot / empty car (player z, no
+  lead), the car (32397042) and civilian (9000000) boundaries, the lead only from 100 up, the camera kept by value.
+- `build/reviews/OG-470/scripts/mutations.py` (`logs/mutations.txt`, 8 of 8 caught).
+- Draw traces of a diagnostic build (`scripts/instrument.py`, `scripts/draw_order.py`, `logs/trace`,
+  `logs/draw_order_none.txt`): the despawn walk precedes the frame's car draws; with the diagnostic toggles
+  OG470_LATE_DESPAWN (the old after-physics despawn) and OG470_NO_TUTORIAL_GATE together every moved case is back to
+  its OG-469 output, so each move comes from these two changes.
+- Matrix (`logs/matrix`): cp31 re-pinned (lrand48 0x4dae0a9d4a37 -> 0x1312f25a0376, Randomizer unchanged); the moved
+  cases are identical over three runs.
