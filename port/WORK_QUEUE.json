@@ -10571,9 +10571,15 @@
     },
     {
       "id": "OG-478",
-      "status": "TODO",
+      "status": "DONE",
       "description": "In-game menu: port GSInGameMenu (0x2e2725, SetDrawAll(false) and CHudManager::hide when it pushes Map) and Menus::Map (GotFocus 0x2e90cd, LostFocus 0x2e92f5, Update 0x2ebb31 UI, sound 0xdb) so production can pause and quit to the main menu; apply the main-menu LoadAndApply over the live AchievementManager without a reset (a quit with no quit save in mission state 4); comment 0x345935 as AchievementManager::recordWeapon.",
-      "notes": "From the OG-476 review."
+      "notes": "From the OG-476 review. Done (retail session): the HUD MiniMap is a type-7 VirtualButton (MiniMap ctor 0x3295a5); its release pauses the sounds and pushes GSInGameMenu 0x2d40ad, whose update 0x2e2725 pushes Map, SetDrawAll(false) and hides the HUD; the pop resumes through GS3DStuff::resume. Menus::Map GotFocus 0x2e90cd / LostFocus 0x2e92f5 / Update 0x2ebb31 (quit confirm, sound 0xdb on refuse), the Objective and MapLegend widgets and _drawMap 0x2e6ab1 are ported over the existing MenuManager. The main menu applies the save over the live achievements with no reset, as GSMainMenu::ctor does. retiredWorld keeps the world alive until its own update returns; the reviewer added an abort if it is destroyed inside update(), which kills the surviving mutation. New --pause-resume-smoke-test and a rewritten --quit-to-menu-smoke-test drive the real buttons. BATCH143, no pin moved. Open: Map buttons 0 (ServiceMissions) and 2 (InfoAchievements) and the OptionControls/OptionGameSettings switches stop loudly (GotFocus unported); the world session builds a fresh achievement state instead of taking the menu's; no Windows key for Android Back/Menu; CityRender has no pause (no StateMachine or HUD routing there)."
+    },
+    {
+      "id": "OG-479",
+      "status": "TODO",
+      "description": "In-game menu follow-ups: port ServiceMissions and InfoAchievements GotFocus (Map buttons 0x102d/0x102f) and the OptionControls/OptionGameSettings menus reached from OptionVolumes; carry the menu's AchievementManager into the next world session (the original singleton); map a Windows key to the Android Back/Menu touch (keys 4 and 82 at (33,33)).",
+      "notes": "From the OG-478 review."
     }
   ],
   "orchestrator_resources": [

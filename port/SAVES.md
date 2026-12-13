@@ -370,8 +370,8 @@ own changes: block 4 respawned to the nearest Respawn object
 and stats, Respawn_01). The run writes nothing to the save directory.
 
 OG-476: the `--save-dir` with a session save must also hold the smoke marker
-(see "Save and menu follow-ups (OG-476)"). The in-process New Game, quit and
-Continue is `--quit-to-menu-smoke-test` (OG-476).
+(see "Save and menu follow-ups (OG-476)"). The in-process Continue, quit and
+Continue is `--quit-to-menu-smoke-test` (OG-476, OG-478).
 
 ### Save and menu follow-ups (OG-476)
 
@@ -426,18 +426,37 @@ lambda then destroys the `ApplicationWorld` (SoundManager clear), clears
 the touch screen, and calls `MenuRuntime::enterMainMenu` (GSMainMenu::ctor:
 the menu's LoadAndApply, `push("MainMenu", true)`).
 
-Not ported: Menus::Map's GotFocus 0x2e90cd, LostFocus 0x2e92f5 and Update
-UI. Pushing "Map" still throws in the port, so production cannot reach the
-quit. `--quit-to-menu-smoke-test --retail-session` (fresh, empty
-`--save-dir`) stands in for the in-game menu: New Game, run until the HUD is
-shown (update 587, script 94's handoff to 17), 30 more updates, then
-GSInGameMenu's `SetDrawAll(false)` and `CHudManager::hide`, then the quit.
-It checks that the world is gone, Gangstar2.sav was written (1792 bytes),
-the HUD is hidden and the main menu shows Continue. It then presses
-Continue in the same process and runs the session Continue checks (script
-17 running, +0x5c 0, the resampled file equal to the quit save except
-blocks 4 / 14), and checks that GS3DStuff::ctor shows the HUD again. The
-CityRender start has no in-game menu, so the flag needs `--retail-session`.
+OG-478: Menus::Map's GotFocus 0x2e90cd, LostFocus 0x2e92f5 and Update
+0x2ebb31 are ported (MENUS.md "In-game menu (OG-478)"), so production reaches
+the quit: the HUD pause button (the MiniMap) pushes GSInGameMenu, which pushes
+"Map"; IGMenu button 3 pushes Confirm, and its btnYes sets Map +0x68 for
+Map::Update's confirmed branch. That branch calls `ApplicationWorld::quitToMainMenu`
+through the world's quit owner (`bindQuitToMainMenu`) inside MenuManager::update, as
+the original's switchState<GSMainMenu> runs inside Map::Update. The world object
+is released once that update has returned (`retiredWorld`), so its RetailAudio
+ends after GSMainMenu::ctor's `enterMainMenu`. That is a documented order
+difference: the world's sounds are already paused by the in-game menu and
+SoundManager::endCutscene has run. The main menu's LoadAndApply now applies over the
+live AchievementManager, with no reset (GSMainMenu::ctor 0x2e3014; GS3DStuff::unload
+makes no AchievementManager call). `ApplicationWorld::quitToMainMenu` hands the
+session's achievements to the menu (`MenuRuntime::adoptAchievements`).
+
+`--quit-to-menu-smoke-test --retail-session` (fresh, empty `--save-dir`) no
+longer stands in for GSInGameMenu. main.cpp copies the game data's
+Gangstar2.sav into the save directory, and the run presses Continue (the session
+Continue checks). It then taps the screen centre once a second while script
+17's cutscene hides the HUD (9 dialog taps). Once the HUD pause button has been
+up for 30 frames, it sends Win32 left-button touches: the MiniMap (GSInGameMenu,
+Menus::Map), IGMenu btnMenu3 (Confirm) and btnYes. It checks that
+GS3DStuff::lastTime and the player position stay frozen under the menu, that
+the world is gone, that Gangstar2.sav was written (1816 bytes), that the HUD is
+hidden and that the main menu shows Continue. It then presses Continue in the
+same process and runs the session Continue checks again. New Game's opening keeps
+the HUD hidden (cinematics, blocking tutorials) for 6000 frames without input,
+so the smoke starts from the shipped save. `--pause-resume-smoke-test
+--retail-session` runs the same pause, then IGMenu btnBack: GSInGameMenu's phase
+2 shows the HUD, and its popState gives GS3DStuff::resume's lastTime restamp. The
+CityRender start has no in-game menu, so both flags need `--retail-session`.
 
 **A save cut short: what the New Game keeps.** ScriptManager::resetGame
 0x33ed95 does not touch ammo directly, but its `lockAllWeapons` 0x33ee48
@@ -447,7 +466,7 @@ CityRender start has no in-game menu, so the flag needs `--retail-session`.
 - 0x3319b6 previousIndex (+0x1c) = -1;
 - 0x3319be..0x3319da `Weapon::lock` 0x330465 on list entries 1..9 (entry 0,
   the Fists, is never locked). `Weapon::lock` calls
-  `AchievementManager::onWeapon(type, true)` 0x345935, which clears the
+  `AchievementManager::recordWeapon(type, true)` 0x345935, which clears the
   weapon type's bit in stat 28;
 - 0x3319dc..0x3319f6 that context's seven ammo counts (+0xc) = 0;
 - 0x331a00 `CHudManager::toggleWeaponSelector(false)`.

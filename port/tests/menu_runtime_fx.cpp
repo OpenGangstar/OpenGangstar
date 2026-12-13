@@ -242,7 +242,13 @@ class FakeMenuHost final : public RetailMenuHost {
 public:
     std::function<int32_t()> depthOf;
     int32_t depth() override { return depthOf ? depthOf() : 0; }
-    double timeStamp() override { unexpected("timeStamp"); }
+    // OG-478: StateMachine::getTimeStamp (Menus::Map::Update); negative: unexpected.
+    double stamp = -1;
+    double timeStamp() override
+    {
+        if (stamp < 0) unexpected("timeStamp");
+        return stamp;
+    }
     std::vector<int32_t> touches() override { unexpected("touches"); }
     RetailMenuTouch touch(int32_t) override { unexpected("touch"); }
     bool touchInZone(const RetailMenuZone&) override { unexpected("touchInZone"); }
@@ -381,6 +387,14 @@ public:
     void notifyPause() override { sound("notifyPause"); }
     void openBrowser(const char* url) override { sound(std::string("browser ") + url); }
     int32_t missionState() override { return sound("missionState"), mission; }
+    // OG-478: the Menus::Map callees outside the menu, recorded into `volumes` too.
+    int32_t objective = -1;
+    int32_t lastObjectiveText() override { return sound("lastObjectiveText"), objective; }
+    void initMap() override { sound("initMap"); }
+    void updateMap() override { sound("updateMap"); }
+    void updateMarkers() override { sound("updateMarkers"); }
+    void cleanupMap() override { sound("cleanupMap"); }
+    void quitToMainMenu() override { sound("quitToMainMenu"); }
     int32_t currentPack() override { return sound("currentPack"), pack; }
     void loadPack(int32_t value) override { sound("loadPack " + std::to_string(value)); }
     void switchPack(int32_t value) override { sound("switchPack " + std::to_string(value)), pack = value; }
@@ -494,6 +508,9 @@ const std::set<uint32_t> portedStateOverrides{
     0x2ea479, // Menus::MainMenu::Notify (OG-398)
     0x2e78ad, // Menus::Map::Notify (OG-398)
     0x2e8c15, // Menus::OptionLanguage::GotFocus (OG-398)
+    0x2e90cd, // Menus::Map::GotFocus (OG-478)
+    0x2e92f5, // Menus::Map::LostFocus (OG-478)
+    0x2ebb31, // Menus::Map::Update (OG-478)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -521,6 +538,12 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ed6a1, // Widgets::Language::Show (OG-398)
     0x2efc31, // Widgets::Language::OnEvent (OG-398)
     0x2ed615, // Widgets::Language::UpdateLocalization (OG-398)
+    0x2ecf79, // Widgets::Objective::Show (OG-478)
+    0x2ef901, // Widgets::Objective::OnEvent (OG-478)
+    0x2edc1d, // Widgets::Objective::UpdateLocalization (OG-478)
+    0x2ecf0d, // Widgets::MapLegend::Show (OG-478)
+    0x2ed299, // Widgets::MapLegend::OnEvent (OG-478)
+    0x2edb61, // Widgets::MapLegend::UpdateLocalization (OG-478)
 };
 
 void staticRows()
@@ -1998,6 +2021,15 @@ void mainMenuRows()
         igMenu.setWord(0x48, 7);
         require(map.notify(&igMenu, 2) == 1 && o.rig.menu.depth() == 0, "another button returns 1 and pushes nothing");
         rejects([&] { igMenu.setWord(0x48, 0), map.notify(&igMenu, 2); }, "Menus::ServiceMissions");
+        // OG-478 review: button 2 (0x102f) pushes InfoAchievements, whose GotFocus is unported: it stops too (on a
+        // fresh rig: the refused ServiceMissions stays on the stack, and its LostFocus is unported as well).
+        {
+            OptionRig fresh;
+            auto& freshMap = *fresh.rig.menu.getState("Map");
+            auto& freshIgMenu = fresh.igMenu();
+            rejects([&] { freshIgMenu.setWord(0x48, 2), freshMap.notify(&freshIgMenu, 2); },
+                    "Menus::InfoAchievements::GotFocus");
+        }
         require(map.notify(o.rig.menu.widget(0), 2) == 0 && map.notify(&igMenu, 3) == 0,
                 "only widget 1's message 2 is Map's");
     }
@@ -2058,6 +2090,129 @@ void mainMenuRows()
     }
 }
 
+// OG-478: Menus::Map::GotFocus 0x2e90cd / LostFocus 0x2e92f5 / Update 0x2ebb31 and its widgets 2 / 4
+// (Widgets::Objective 0x2ecf79 / 0x2ef901 / 0x2edc1d, Widgets::MapLegend 0x2ecf0d / 0x2ed299 / 0x2edb61).
+void mapRows()
+{
+    const auto labelled = [](OptionRig& o, const std::string& path, const char* label) {
+        const auto row = "anim " + std::to_string(o.rig.world.index(o.at(path))) + " " + label + " ";
+        return std::any_of(o.rig.world.log.begin(), o.rig.world.log.end(),
+                           [&](const std::string& logged) { return logged.rfind(row, 0) == 0; });
+    };
+    // GSInGameMenu::update's push("Map", false) at depth 0.
+    for (const int32_t objective : {-1, 0x2000}) {
+        OptionRig o;
+        o.name("widgetObjective.btnObjective", "btnObjective");
+        o.name("widgetMapLegend.btnLegend", "btnLegend");
+        o.rig.menuHost.objective = objective;
+        // A previously active IGMenu button (+0x44) is left "activated" by GotFocus's SetActiveButton(5).
+        if (objective != -1) o.igMenu().setWord(0x44, 2);
+        o.rig.manager.push("Map", false);
+        auto& map = *o.rig.menu.getState("Map");
+        auto& igMenu = o.igMenu();
+        auto& objectiveWidget = *o.rig.menu.widget(2);
+        auto& legend = *o.rig.menu.widget(4);
+        require(std::strcmp(objectiveWidget.kind.className, "Widgets::Objective") == 0 &&
+                    std::strcmp(legend.kind.className, "Widgets::MapLegend") == 0,
+                "widgets 2 / 4 are Objective / MapLegend");
+        const std::vector<std::string> expected =
+            objective == -1 ? std::vector<std::string>{"sound 0xdf", "lastObjectiveText", "initMap"}
+                            : std::vector<std::string>{"sound 0xdf", "lastObjectiveText", "lastObjectiveText", "initMap"};
+        require(o.calls == expected, "push Map: the push sound, getLastObjectiveText (twice unless -1), initMap");
+        require(o.rig.manager.mapView == 1 && map.word(0x6c) == 250 && map.byte(0x69) == 1 && map.byte(0x68) == 0,
+                "Menus::Map::GotFocus: +0x6c = 250, +0x69 = 1; MenuManager +0x44 the Map depth");
+        require(igMenu.listener == &map && igMenu.word(0x14) == 0x102d && igMenu.word(0x1c) == 0x102e &&
+                    igMenu.word(0x24) == 0x102f && igMenu.word(0x2c) == 0x1009 && igMenu.byte(0x18) == 1 &&
+                    igMenu.byte(0x30) == 1 && igMenu.word(0x3c) == 0x1051 && igMenu.word(0x40) == 0x1026 &&
+                    igMenu.word(0x44) == 5,
+                "Menus::Map::GotFocus: IGMenu listener, SetButtonInfo 0x102d / 0x102e / 0x102f / 0x1009, title 0x1051, "
+                "back 0x1026, SetActiveButton(5)");
+        require(labelled(o, "widgetIGMenu.groupBoutons", "Show4"), "Menus::Map::GotFocus: IGMenu GoToFrame(\"Show4\")");
+        require(objective == -1 || labelled(o, "widgetIGMenu.groupBoutons.btnMenu2", "activated"),
+                "Menus::Map::GotFocus: SetActiveButton(5) leaves the previous button 2 \"activated\"");
+        require(objectiveWidget.word(0x14) == (objective == -1 ? 0x1055 : objective),
+                "Widgets::Objective::SetObjectiveText: the last objective, else 0x1055");
+        require(o.rig.menu.widget(0x1b)->word(0x14) == 1, "Menus::Map::GotFocus: BlackBox::SetState(1)");
+        // Widgets::Objective::Show / MapLegend::Show (closed: "close", arrow "down"); the refresh's texts.
+        require(labelled(o, "widgetObjective.btnObjective", "close") && labelled(o, "widgetObjective.arrow", "down") &&
+                    labelled(o, "widgetMapLegend.btnLegend", "close") && !labelled(o, "widgetMapLegend.arrow", "up") &&
+                    !labelled(o, "widgetMapLegend.arrow", "down"),
+                "Objective::Show / MapLegend::Show frames (no legend arrow)");
+        const auto objectiveText = objective == -1 ? std::string("S0x1055") : "S" + hex(static_cast<uint32_t>(objective));
+        require(o.texts["widgetObjective.text"] == objectiveText &&
+                    o.texts["widgetObjective.btnObjective.text"] == "S0x1038" &&
+                    o.texts["widgetMapLegend.group.txt0"] == "S0x105c" &&
+                    o.texts["widgetMapLegend.group.txt2"] == "S0x1054" &&
+                    o.texts["widgetMapLegend.group.txt7"] == "S0x1058" &&
+                    o.texts["widgetMapLegend.btnLegend.text"] == "S0x1052",
+                "Widgets::Objective / MapLegend::UpdateLocalization texts (html)");
+        // Menus::Map::OnEvent: events are dropped while +0x6c > 0.
+        o.rig.world.log.clear();
+        auto dropped = o.send("widgetObjective.btnObjective", 6);
+        require(dropped.handled && o.calls.empty() && objectiveWidget.byte(0x18) == 0,
+                "Menus::Map::OnEvent drops events while +0x6c > 0");
+        // Menus::Map::Update: +0x6c = d2iz(i2d(+0x6c) - timestamp), then updateMap / updateMarkers.
+        o.rig.menuHost.stamp = 33.4;
+        o.calls.clear();
+        map.update();
+        require(map.word(0x6c) == 216 && o.calls == std::vector<std::string>{"updateMap", "updateMarkers"},
+                "Menus::Map::Update: 250 - 33.4 truncates (__aeabi_d2iz) to 216; updateMap, updateMarkers");
+        o.rig.menuHost.stamp = 300.5;
+        o.calls.clear();
+        map.update();
+        require(map.word(0x6c) == -84, "Menus::Map::Update keeps counting below 0 (216 - 300.5 truncates to -84)");
+        o.rig.manager.consumeCursor();
+        o.calls.clear();
+        map.update();
+        require(o.calls.empty(), "Menus::Map::Update: no map update while MenuManager::consumedCursors > 0");
+        o.rig.manager.consumedCursorCount = 0;
+        // Widgets::Objective::OnEvent: sound 0xdc, +0x18 ^= 1, the frames, UpdateLocalization.
+        o.rig.world.log.clear();
+        o.texts.clear();
+        auto opened = o.send("widgetObjective.btnObjective", 6);
+        require(opened.handled && o.calls == std::vector<std::string>{"sound 0xdc"} && objectiveWidget.byte(0x18) == 1 &&
+                    labelled(o, "widgetObjective.btnObjective", "open") && labelled(o, "widgetObjective.arrow", "up") &&
+                    o.texts["widgetObjective.btnObjective.text"] == "S0x1038",
+                "Widgets::Objective::OnEvent: sound 0xdc, open, arrow up, UpdateLocalization");
+        o.send("widgetObjective.btnObjective", 2);
+        require(o.calls.empty() && objectiveWidget.byte(0x18) == 1, "Widgets::Objective::OnEvent handles only a release");
+        o.send("widgetObjective.btnObjective", 6);
+        require(objectiveWidget.byte(0x18) == 0, "Widgets::Objective::OnEvent closes again");
+        // Widgets::MapLegend::OnEvent: sound 0xdc, +0x34 ^= 1, the frames (arrow "down" when open), no texts.
+        o.rig.world.log.clear();
+        o.texts.clear();
+        auto legendEvent = o.send("widgetMapLegend.btnLegend", 6);
+        require(legendEvent.handled && o.calls == std::vector<std::string>{"sound 0xdc"} && legend.byte(0x34) == 1 &&
+                    labelled(o, "widgetMapLegend.btnLegend", "open") && labelled(o, "widgetMapLegend.arrow", "down") &&
+                    o.texts.empty(),
+                "Widgets::MapLegend::OnEvent: sound 0xdc, open, arrow down, no UpdateLocalization");
+        o.rig.world.log.clear();
+        o.send("widgetMapLegend.btnLegend", 6);
+        require(legend.byte(0x34) == 0 && labelled(o, "widgetMapLegend.arrow", "up"), "MapLegend closes: arrow up");
+        // The quit confirm (+0x68): refused -> sound 0xdb, then the map update; confirmed -> the quit, and return.
+        // (MenuManager::update zeroes +0x19c each frame; the handled events above consumed cursors.)
+        o.rig.manager.consumedCursorCount = 0;
+        map.setByte(0x68, 1);
+        o.calls.clear();
+        map.update();
+        require(map.byte(0x68) == 0 && o.calls == std::vector<std::string>{"sound 0xdb", "updateMap", "updateMarkers"},
+                "Menus::Map::Update: a refused quit plays 0xdb and clears +0x68");
+        o.rig.menu.getState("Confirm")->setByte(0x6c, 1);
+        map.setByte(0x68, 1);
+        o.calls.clear();
+        map.update();
+        require(map.byte(0x68) == 0 && o.calls == std::vector<std::string>{"quitToMainMenu"},
+                "Menus::Map::Update: a confirmed quit runs the quit and returns");
+        o.rig.menu.getState("Confirm")->setByte(0x6c, 0);
+        // Menus::Map::LostFocus: MenuManager::cleanupMap; widget 1 keeps its listener.
+        o.calls.clear();
+        o.rig.manager.pop(false);
+        require(o.calls == std::vector<std::string>{"cleanupMap", "sound 0xda"} && o.rig.manager.mapView == 0 &&
+                    igMenu.listener == &map,
+                "pop Map: Menus::Map::LostFocus's cleanupMap (widget 1 keeps its listener), then sound 0xda");
+    }
+}
+
 int main()
 {
     try {
@@ -2072,6 +2227,7 @@ int main()
         volumesEventRows();
         optionVolumesRows();
         mainMenuRows();
+        mapRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

@@ -4,6 +4,7 @@
 #include "retail_minimap.h"
 #include "retail_player_object.h"
 #include "retail_sprite.h"
+#include "retail_libgcc.h"
 
 #include "TouchScreenBase.h"
 #include "win32_touch.h"
@@ -98,4 +99,94 @@ void RetailMenuMapWorldHost::updateTrackedFrame(int32_t object) {
         throw std::out_of_range("RetailMenuMapHost::updateTrackedFrame: MiniMap +0x3c entry " + std::to_string(object) +
                                 " is not in the tracking list.");
     std::next(tracked.begin(), object)->marker.update(o.minimapSprite);
+}
+
+// ---------------------------------------------------------------- OG-478: the in-game pause map
+
+RetailMenuInGameMap::RetailMenuInGameMap(RetailMenuInGameMapOwners owners)
+    : o(std::move(owners)), host(o.world) {}
+
+template <class Step> void RetailMenuInGameMap::run(Step step) {
+    // Map +0x0 getSize, +0x4 rotation, +0x8 scale, +0xc / +0x10 offset, +0x14 / +0x18 pixel, +0x1c..+0x28 clip,
+    // +0x2c..+0x38 bounds; TargetMarker +0xc angle, +0x10 / +0x14 position, +0x18 enabled.
+    RetailMenuMapState map;
+    map.textureWidth = static_cast<int32_t>(o.map.textureWidth);
+    map.textureHeight = static_cast<int32_t>(o.map.textureHeight);
+    map.rotation = o.map.rotation;
+    map.scale = o.map.scale;
+    map.offsetX = o.map.offset[0];
+    map.offsetY = o.map.offset[1];
+    map.viewX = o.map.pixel[0];
+    map.viewY = o.map.pixel[1];
+    map.source = o.map.clip;
+    map.worldMinX = o.map.minX;
+    map.worldMinY = o.map.minY;
+    map.worldMaxX = o.map.maxX;
+    map.worldMaxY = o.map.maxY;
+    RetailMapMarker marker{o.targetMarker.angle, o.targetMarker.x, o.targetMarker.y, o.targetMarker.enabled};
+    RetailMenuMapView view(host, map, marker);
+    view.view = o.fields;
+    step(view);
+    o.fields = view.view;
+    o.map.rotation = map.rotation;
+    o.map.scale = map.scale;
+    o.map.offset = {map.offsetX, map.offsetY};
+    o.map.pixel = {map.viewX, map.viewY};
+    o.map.clip = map.source;
+    o.targetMarker.angle = marker.heading;
+    o.targetMarker.x = marker.x;
+    o.targetMarker.y = marker.y;
+    o.targetMarker.enabled = marker.visible;
+}
+
+void RetailMenuInGameMap::initMap() { run([](RetailMenuMapView &view) { view.initMap(); }); }
+void RetailMenuInGameMap::updateMap() { run([](RetailMenuMapView &view) { view.updateMap(); }); }
+void RetailMenuInGameMap::updateMarkers() { run([](RetailMenuMapView &view) { view.updateMarkers(); }); }
+void RetailMenuInGameMap::cleanupMap() { o.targetMarker.enabled = true; }
+
+void retailMenuDrawMap(const RetailMenuMap &fields, const RetailMapState &map, RetailMiniMap &minimap,
+                       const RetailTargetMarker &targetMarker, const RetailSprite &sprite, int32_t wantedLevel,
+                       const std::function<RetailMinimapObject(uint64_t)> &object, RetailHudDrawList &out) {
+    RetailMenuMapState scaled;
+    scaled.textureWidth = static_cast<int32_t>(map.textureWidth);
+    scaled.textureHeight = static_cast<int32_t>(map.textureHeight);
+    scaled.scale = map.scale;
+    const auto size = retailMapScaledSize(scaled); // Map::getScaledSize 0x2e6565
+    for (auto &entry : minimap.tracked) {
+        if (!object) throw std::logic_error("MenuManager::_drawMap 0x2e6ab1 has tracked objects but no object source.");
+        const auto value = object(entry.object);
+        if (value.category == 13 && !value.itemUnlocked) continue;                                // Shop::unlocked
+        if (value.category == 15 && value.itemKind == 3 && (wantedLevel <= 0 || !value.itemUnlocked)) continue;
+        const int32_t x = retailF2iz(static_cast<float>(size[0]) *
+                                     ((value.position.x - map.minX) / (map.maxX - map.minX)));
+        const float yFraction = static_cast<float>(size[1]) * ((-value.position.y - map.minY) / (map.maxY - map.minY));
+        if (x < fields.left) continue;
+        const int32_t y = retailF2iz(yFraction);
+        if (y < fields.top || x > fields.right || y > fields.bottom) continue;
+        entry.marker.x = static_cast<float>(fields.screenOffset - fields.left + x);
+        entry.marker.y = static_cast<float>(y - fields.top);
+        entry.marker.z = 0.0f;
+        entry.marker.draw(sprite, out);
+    }
+    targetMarker.draw(sprite, out);
+}
+
+RetailMenuInGameBinding::RetailMenuInGameBinding(RetailMenuInGameOwners owners, RetailMenuInGameMap &map)
+    : o(std::move(owners)), map(map) {}
+
+int32_t RetailMenuInGameBinding::missionState() {
+    if (!o.missionState) throw std::logic_error("RetailMenuInGameHost::missionState: Mission::getState 0x335c99 is unbound.");
+    return o.missionState();
+}
+
+int32_t RetailMenuInGameBinding::lastObjectiveText() {
+    if (!o.lastObjectiveText)
+        throw std::logic_error("RetailMenuInGameHost::lastObjectiveText: Mission::getLastObjectiveText 0x335c35 is unbound.");
+    return o.lastObjectiveText();
+}
+
+void RetailMenuInGameBinding::quitToMainMenu() {
+    if (!o.quitToMainMenu)
+        throw std::logic_error("RetailMenuInGameHost::quitToMainMenu: Menus::Map::Update's quit is unbound.");
+    o.quitToMainMenu();
 }

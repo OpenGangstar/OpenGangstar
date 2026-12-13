@@ -233,6 +233,63 @@ missing for a genuine production flow:
 - A live `RetailPlayer` / Character for the player in the city loop: the city uses `CityPlayback`,
   and its repair-shop and weapon-shop flows are opening-mission code outside this task.
 
+## In-game menu (OG-478)
+
+The retail session (`--retail-session`, ApplicationWorld) pauses through the original path:
+
+- The pause button is the HUD MiniMap: a VirtualButton of EvVButton::ButtonType 7. MiniMap's vtable
+  0x4ac4b8 keeps VirtualButton::processTouch 0x32c729 (vt+0x28) and processTouchRelease 0x32c68d
+  (vt+0x2c), and its +8 update is MiniMap::update 0x3294b9. CHudManager::update's routing pass therefore
+  raises EvVirtualButton(Released, 7), and the on-foot or driving control handler runs
+  `SoundManager::pauseAllSounds` and `pushState<GSInGameMenu>` 0x2d40ad. `RetailMiniMap::element` is a
+  `RetailHudVirtualButton(type 7)`, and `RetailHud::bindInput` binds it.
+- GSInGameMenu (ctor 0x2e28d5, update 0x2e2725, dtor 0x2e2885; retail_gs_menus.cpp) pushes "Map".
+  StateMachine::update runs the top state alone, so GS3DStuff::update (the world, its ScriptManager
+  and the GS3DStuff::lastTime clock) does not run under the menu. The dtor resumes the
+  ScriptManager. The pop's `GS3DStuff::resume` 0x2dc361 restamps lastTime with the device clock and
+  clears the touch screen.
+- Menus::Map: GotFocus 0x2e90cd, LostFocus 0x2e92f5 and Update 0x2ebb31 (menu_runtime_fx.cpp).
+  - GotFocus sets +0x6c = 250 and +0x69 = 1, sets the IGMenu SetButtonInfo rows 0x102d / 0x102e /
+    0x102f / 0x1009, title 0x1051 and back 0x1026, and plays "Show4". It writes
+    Widgets::Objective::SetObjectiveText 0x2ebe99 with Mission::getLastObjectiveText 0x335c35
+    (0x1055 when it returns -1; the original calls it twice), then calls MenuManager::initMap,
+    BlackBox::SetState(1) and SetActiveButton(5).
+  - LostFocus calls cleanupMap and keeps the IGMenu listener.
+  - Update runs the `+0x6c -= getTimeStamp` d2iz countdown and the +0x68 Confirm answer: the quit
+    (SAVES.md "Save and menu follow-ups"), or sound 0xdb. If no MenuManager cursor was consumed, it
+    then runs updateMap and updateMarkers.
+- Widgets::Objective (Show 0x2ecf79, OnEvent 0x2ef901, UpdateLocalization 0x2edc1d) and
+  Widgets::MapLegend (Show 0x2ecf0d, OnEvent 0x2ed299, UpdateLocalization 0x2edb61): btnObjective and
+  btnLegend toggle open / close with sound 0xdc. Objective's arrow is "up" when open. MapLegend's
+  arrow is "down" when open, and its OnEvent does not refresh the texts.
+- MenuManager::draw 0x2e4695's map branch runs beginScene2D, Map::draw, and then _drawMap 0x2e6ab1 while
+  the Map is the top state. _drawMap draws the MiniMap's tracked objects by category, then
+  TargetMarker::draw. Category 13 needs Shop::unlocked 0x305cc4. Category 15 of kind 3 needs a wanted
+  level and the Item unlocked. The branch ends with endScene2D, and RenderFX then draws over it
+  (`retailMenuDrawMap`, `RetailMenuInGameMap` in menu_runtime_map.h, over the HUD's Map and TargetMarker
+  and MenuManager +0x4..+0x40). MenuManager::MenuManager 0x2e477c's minZoom 0.5f and zoomSpeed 0.01f
+  are the RetailMenuMap defaults.
+
+Not covered:
+- The Android Back and Menu keys (4 and 82). GS3DStuff turns them into a touch at (33, 33), which is
+  the MiniMap. The Windows build has no key for them. A left-button touch on the MiniMap is the pause.
+- The CityRender start (the default) has no GSInGameMenu. Its world is CityPlayback, not a
+  StateMachine with GS3DStuff, the HUD pause button raises no EvVirtualButton there (CityRender runs
+  no CHudManager::update routing pass), and there is no application StateMachine to push the state
+  on. A CityRender pause would be a new mechanism with no original to port.
+- The quit's order difference: the ended world's RetailAudio is destroyed after GSMainMenu::ctor
+  (SAVES.md).
+- OG-478 review: of the Map's IGMenu buttons (Menus::Map::Notify 0x2e78ad), button 1 (OptionVolumes)
+  and button 3 (Quit, then Confirm) work, and btnBack resumes. Button 0 pushes ServiceMissions and
+  button 2 pushes InfoAchievements. Their GotFocus (0x2e8fe9, 0x2e89c1) is unported, so the push throws
+  RetailMenuError, naming the override, out of MenuManager::update and the session stops. That is a loud
+  stop, not a silent no-op (tests/menu_runtime_fx.cpp). Inside OptionVolumes, Options::Notify's
+  switchTo("OptionControls") and switchTo("OptionGameSettings") stop the same way
+  (Menus::OptionControls::GotFocus 0x2e8c65, Menus::OptionGameSettings::GotFocus 0x2e8b75).
+- OG-478 review: ApplicationWorld's destructor stops the process if it runs inside the world's own
+  update(). The quit to the main menu runs inside that update, so presentImages keeps the world in
+  retiredWorld until update() has returned.
+
 ## Limitations
 
 - `MenuFX` itself is an endpoint: the state objects, `GetCurrentState`, `GetState`, the
@@ -271,8 +328,8 @@ missing for a genuine production flow:
   MenuManager, ScriptManager +0x4e and CHudManager): vulkan.cpp binds it with MenuRuntime::bindPreferences next to
   each bindMenu and unbinds it in quitApplication; MenuRuntime writes the file with sampleAndSaveRetailPreferences
   into the save directory. The application's ScriptManager and CHudManager are the world session's, so on the main
-  menu (no session bound) the save tail throws naming the unbound owner. The original callers that push
-  OptionVolumes (Menus::MainMenu::Notify 0x2ea5be, Menus::Map::Notify 0x2e794e) are still unported;
+  menu (no session bound) the save tail throws naming the unbound owner. OG-478: the retail session's
+  in-game menu reaches OptionVolumes through Menus::Map::Notify 0x2e794e;
   tests/world_host_menu.cpp reaches the screen with MenuManager::push("OptionVolumes") on MenuRuntime.
 - `updateWidgetVisibility` and the tutorial check read widget slots that the original dereferences
   without a null check. The port throws `RetailMenuError` where the original would crash: fewer

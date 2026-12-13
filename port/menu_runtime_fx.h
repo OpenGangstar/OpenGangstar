@@ -134,6 +134,9 @@ public:
     void blackBoxSetState(int32_t state);                                // Widgets::BlackBox::SetState 0x2ecd0d
     // OG-398: Widgets::MainMenu::SetButtonInfo 0x2ec181 (Menus::MainMenu::GotFocus 0x2e87f5).
     void mainMenuSetButtonInfo(int32_t button, int32_t id, bool enabled, bool show);
+    // OG-478: Widgets::Objective::SetObjectiveText 0x2ebe99 (`str r1, [r0, #0x14]`; Menus::Map::GotFocus 0x2e9172 /
+    // 0x2e91bc).
+    void objectiveSetText(int32_t id) { setWord(0x14, id); }
 
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
@@ -189,6 +192,14 @@ private:
     void mainMenuUpdateLocalization();
     void languageOnEvent(RetailFxEvent& event);
     void languageUpdateLocalization();
+    // OG-478: the Menus::Map widgets 2 and 4: Widgets::Objective::Show 0x2ecf79 / OnEvent 0x2ef901 / UpdateLocalization
+    // 0x2edc1d and Widgets::MapLegend::Show 0x2ecf0d / OnEvent 0x2ed299 / UpdateLocalization 0x2edb61.
+    void objectiveShow();
+    void objectiveOnEvent(RetailFxEvent& event);
+    void objectiveUpdateLocalization();
+    void mapLegendShow();
+    void mapLegendOnEvent(RetailFxEvent& event);
+    void mapLegendUpdateLocalization();
     // MenuManager::setMenuFXText(const char*, ...) 0x2e462c / RenderFX::SetText(const char*, ...) 0x3eec4c on a path.
     // `id` names the StringManager::getString 0x34bb5d id in the NULL-text stop.
     void setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site);
@@ -268,6 +279,10 @@ private:
     void mainMenuUpdate();
     int32_t mapNotify(const RetailMenuWidget* source, int32_t message);
     void optionLanguageGotFocus();
+    // OG-478: Menus::Map::GotFocus 0x2e90cd, LostFocus 0x2e92f5 and Update 0x2ebb31.
+    void mapGotFocus();
+    void mapLostFocus();
+    void mapUpdate();
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };

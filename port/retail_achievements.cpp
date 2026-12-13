@@ -199,11 +199,18 @@ void RetailAchievementState::restore(const std::vector<SaveBlock>& blocks)
 
 bool RetailAchievementState::loadAndApply(const std::vector<uint8_t>& file)
 {
-    reset();
     AchievementRestoreTarget target(*this, stats.size(), achievementComplete.size());
     const bool loaded = retailLoadAndApply(file, target);
     notifications.clear();
     return loaded;
+}
+
+RetailAchievementState RetailAchievementState::detached(bool gameLoaded) const
+{
+    RetailAchievementState copy(*this);
+    copy.gameLoadedSource = nullptr;
+    copy.ownGameLoaded = gameLoaded;
+    return copy;
 }
 
 void RetailAchievementState::applyLoadGameFallback(const RetailSavedState& state)
@@ -483,10 +490,11 @@ std::optional<RetailAchievementState> loadMenuAchievementState(ResourceFileSyste
     return state;
 }
 
-std::optional<RetailAchievementState> loadMenuAchievementSave(ResourceFileSystem& files, const char* filename)
+namespace {
+// GSMainMenu::ctor 0x2e3014: SaveGame::LoadAndApply opens the file (FileStream(name, 1), IsValid) and returns
+// before any block when it is absent or FileStream::Size() <= 0.
+std::optional<SaveBytes> readMenuSave(ResourceFileSystem& files, const char* filename)
 {
-    // GSMainMenu::ctor 0x2e3014: SaveGame::LoadAndApply opens the file (FileStream(name, 1), IsValid) and returns
-    // before any block when it is absent or FileStream::Size() <= 0.
     const std::unique_ptr<IFileStream> save(files.openSavedFile(filename));
     if (!save || save->size() <= 0) return std::nullopt;
     if (save->size() > 16 * 1024 * 1024) throw RetailSaveError("Retail save exceeds the supported size.");
@@ -494,8 +502,24 @@ std::optional<RetailAchievementState> loadMenuAchievementSave(ResourceFileSystem
     save->seek(0);
     if (save->read(bytes.data(), bytes.size()) != bytes.size())
         throw RetailSaveError(std::string("Could not read ") + filename + '.');
+    return bytes;
+}
+} // namespace
+
+std::optional<RetailAchievementState> loadMenuAchievementSave(ResourceFileSystem& files, const char* filename)
+{
+    const auto bytes = readMenuSave(files, filename);
+    if (!bytes) return std::nullopt;
     RetailAchievementState state(readRetailAchievements(files));
     state.setGameLoaded(false); // the main menu: GSLoading::s_bGameLoaded clear
-    (void)state.loadAndApply(bytes); // the result is not read (GSMainMenu::ctor ignores it)
+    (void)state.loadAndApply(*bytes); // the result is not read (GSMainMenu::ctor ignores it)
     return state;
+}
+
+bool applyMenuAchievementSave(ResourceFileSystem& files, const char* filename, RetailAchievementState& live)
+{
+    const auto bytes = readMenuSave(files, filename);
+    if (!bytes) return false;
+    (void)live.loadAndApply(*bytes); // over the live AchievementManager, no reset
+    return true;
 }

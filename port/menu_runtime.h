@@ -16,6 +16,8 @@ class RetailMaterialRendererRegistry;
 struct MenuNavigation;
 struct RetailHudText;
 class RetailMenuHost;
+class RetailMenuInGameHost;
+class RetailAchievementState;
 class RetailMenuManager;
 class RetailPreferencesSource;
 class StateMachine;
@@ -89,6 +91,16 @@ public:
     void bindGameLoaded(const bool&& gameLoaded) = delete;
     // OG-288: the word's owner (the world session's loader) ends before the runtime: unbound, the read throws again.
     void unbindGameLoaded();
+    // OG-478: the world's owners of the Menus::Map callees outside the menu (Mission::getState / getLastObjectiveText,
+    // MenuManager::initMap / updateMap / updateMarkers / cleanupMap over the HUD's Map and TargetMarker, and the quit
+    // to the main menu of Map::Update); nullptr unbinds. Unbound, those RetailMenuHost reads throw. The owner outlives
+    // the binding.
+    void bindInGame(RetailMenuInGameHost* inGame);
+    // OG-478: the application-lifetime AchievementManager after a quit to the menu: the state the world leaves, read by
+    // the next enterMainMenu's LoadAndApply with no reset (GSMainMenu::ctor 0x2e3014).
+    void adoptAchievements(const RetailAchievementState& live);
+    // The menu's AchievementManager (nullptr until a save or a quit provides one).
+    const RetailAchievementState* achievements() const;
     // OG-288: MenuManager's SoundManager::playEx (RetailMenuHost::playSound) on the application's SoundManager
     // while one is bound (the retail-session ApplicationWorld's RetailAudio); nullptr unbinds. Unbound (the main
     // menu and the default CityRender path) it plays on this runtime's own RetailAudio, a second output that

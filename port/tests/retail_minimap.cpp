@@ -419,6 +419,52 @@ RetailSprite loadSprite(const std::filesystem::path& root)
 }
 
 // Sprite-free math: the texture transform and Irrlicht helpers against values from the draw traces.
+// OG-478: MiniMap is a VirtualButton of EvVButton::ButtonType 7 (the HUD pause button). Its vtable 0x4ac4b8 keeps
+// VirtualButton::processTouch 0x32c729 (vt+0x28) and processTouchRelease 0x32c68d (vt+0x2c): CHudManager::update's
+// routing pass raises EvVirtualButton through the RetailHudInput RetailHud::bindInput binds.
+void pauseButton(const RetailSprite& sprite)
+{
+    struct Events final : RetailHudOracleInput {
+        std::vector<std::pair<int32_t, int32_t>> raised;
+        void raiseVirtualButton(int32_t action, int32_t type) override { raised.emplace_back(action, type); }
+    } input;
+    RetailHud hud(sprite);
+    auto& button = hud.minimap().element;
+    expectEqual("MiniMap button type", button.buttonType, 7);
+    expect(button.input == nullptr, "MiniMap has an input before RetailHud::bindInput.");
+    hud.bindInput(&input);
+    expect(button.input == &input, "RetailHud::bindInput does not bind the MiniMap.");
+    // Hidden: VirtualButton::processTouch / processTouchRelease return at once.
+    button.hide();
+    button.processTouch(0);
+    expect(input.raised.empty() && !button.isUsed(), "A hidden MiniMap raised a button event.");
+    button.show();
+    button.processTouch(0);
+    button.processTouch(0);
+    button.wasInRegionLastFrame = true;
+    button.processTouchRelease();
+    button.processTouchRelease(); // not used any more: nothing
+    using Raised = std::vector<std::pair<int32_t, int32_t>>;
+    expect(input.raised == Raised{{retailHudButtonPressed, 7}, {retailHudButtonHeld, 7}, {retailHudButtonReleased, 7}},
+           "MiniMap press / hold / release did not raise Pressed, Held, Released of type 7.");
+    expect(!button.isUsed(), "processTouchRelease left the MiniMap used.");
+    input.raised.clear();
+    button.processTouch(0);
+    button.wasInRegionLastFrame = false;
+    button.processTouchRelease();
+    expect(input.raised == Raised{{retailHudButtonPressed, 7}, {retailHudButtonCanceled, 7}},
+           "A release outside the MiniMap region did not raise Canceled.");
+    hud.bindInput(nullptr);
+    bool threw = false;
+    try {
+        button.processTouch(0);
+    } catch (const std::logic_error& error) {
+        threw = std::string(error.what()).find("VirtualButton::processTouch 0x32c729") != std::string::npos;
+    }
+    expect(threw, "An unbound MiniMap touch did not throw naming VirtualButton::processTouch 0x32c729.");
+    ++checks;
+}
+
 void math()
 {
     const auto identity = retailTextureTransform(0.0f, {0, 0}, {0, 0}, {1, 1});
@@ -464,7 +510,8 @@ int wmain(int argc, wchar_t** argv)
             const auto sprite = loadSprite(assets);
             for (const auto& [name, test] : std::vector<std::pair<const char*, void (*)(const RetailSprite&)>>{
                      {"ctor", ctor}, {"registry", registry}, {"display", displayOnMinimap}, {"update", update},
-                     {"offsets", offsets}, {"draw2d", draws}, {"hud", hudIntegration}}) {
+                     {"offsets", offsets}, {"draw2d", draws}, {"hud", hudIntegration},
+                     {"pause button", pauseButton}}) {
                 try {
                     test(sprite);
                 } catch (const std::exception& error) {

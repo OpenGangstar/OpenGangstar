@@ -272,7 +272,7 @@ public:
     // list entries 1..9 are locked (Weapon::lock 0x330465; entry 0 stays as it is), and that context's seven ammo
     // counts (+0xc) become 0. The other context keeps its weapons and ammo. Not modelled (not saved, or not
     // the codec's): previousIndex (+0x1c) = -1, CHudManager::toggleWeaponSelector(false), and Weapon::lock's
-    // AchievementManager::onWeapon(type, true) 0x345935, which clears the weapon type's bit of stat 28 (the codec
+    // AchievementManager::recordWeapon(type, true) 0x345935, which clears the weapon type's bit of stat 28 (the codec
     // holds no weapon catalogue for Weapon::getType 0x330355). OG-476: before, every held weapon was locked and the
     // ammo kept.
     void lockAllWeapons() override;

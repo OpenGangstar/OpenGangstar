@@ -1151,6 +1151,7 @@ void RetailHud::bindInput(RetailHudInput* value)
         if (button) button->input = value;
     radioToggle.input = value;
     radio.input = value;
+    minimapComponent->element.input = value; // OG-478: MiniMap is VirtualButton type 7 (the pause button)
     // OG-141b: the AnimatedButtons are VirtualButtons; Cash::draw2d's StringManager and the routing pass.
     weaponSelector.input = weaponSelectorExtra.input = radioButton.input = value;
     input = value;

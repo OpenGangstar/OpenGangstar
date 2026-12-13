@@ -242,7 +242,7 @@ void RetailMapState::draw(RetailHudDrawList& out) const
 
 RetailMiniMap::RetailMiniMap(const RetailSprite& spriteTables, RetailTargetMarker& targetMarker, int32_t frame,
                              int32_t markerFrame, int32_t targetFrame, int32_t north)
-    : element(retailHudVirtualButton(spriteTables, frame, true)), northFrame(north), sprite(&spriteTables)
+    : element(spriteTables, frame, 7, true), northFrame(north), sprite(&spriteTables)
 {
     targetMarker.markerFrame = markerFrame;
     targetMarker.targetFrame = targetFrame;

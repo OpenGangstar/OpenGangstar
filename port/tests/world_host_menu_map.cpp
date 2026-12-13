@@ -448,12 +448,144 @@ void renderFXHost(const std::filesystem::path &dir) {
     requireThrows("orientation without a render handler", [&] { host.orientation(); },
                   {"gameswf::get_render_handler", hex(original("UpdateCursor get_render_handler target"))});
 }
+// ---------------------------------------------------------------- OG-478: the in-game pause map
+// RetailMenuInGameMap over the HUD's Map / TargetMarker and MenuManager's fields, retailMenuDrawMap (MenuManager::_drawMap
+// 0x2e6ab1) and RetailMenuInGameBinding.
+void inGameMap() {
+    TestScreen screen;
+    RetailSprite sprite = minimapSprite();
+    RetailTargetMarker targetMarker;
+    RetailMiniMap minimap(sprite, targetMarker);
+    RetailMapState map;
+    RetailMenuMap fields;
+    require(fields.minZoom == 0.5f && fields.zoomSpeed == 0.01f,
+            "MenuManager::MenuManager 0x2e477c: +0x28 = 0.5f, +0x40 = 0.01f");
+    RetailPlayerObject *player = nullptr;
+    RetailMenuInGameMap inGame({{[] { return std::array<std::int32_t, 2>{480, 320}; }, [&] { return player; }, screen,
+                                 minimap, sprite},
+                                map, targetMarker, fields});
+    requireThrows("MenuManager::initMap before the Player", [&] { inGame.initMap(); }, {"PlayerTest::GetPlayer"});
+    // MenuManager::cleanupMap 0x2e66b5: TargetMarker +0x18 = 1.
+    targetMarker.enabled = false;
+    inGame.cleanupMap();
+    require(targetMarker.enabled, "cleanupMap shows the TargetMarker again");
+
+    // updateMap through the HUD Map: MenuManager's fields persist between calls, the source rectangle is the Map's
+    // clip (+0x1c..+0x28), and the Map words updateMap does not write keep their values.
+    map.textureWidth = map.textureHeight = 1024;
+    map.scale = 1.0f;
+    map.rotation = 0.25f;
+    map.offset = {0.5f, 0.75f};
+    map.pixel = {160, 0};
+    map.texture = 77;
+    fields.viewWidth = fields.viewHeight = 320;
+    fields.screenOffset = 160;
+    fields.left = 100;
+    fields.right = 420;
+    fields.top = 100;
+    fields.bottom = 420;
+    screen.update(1.0);
+    const long a = screen.id(7);
+    screen.touchBegan(Point2D<short>(200, 100), a);
+    inGame.updateMap();
+    require(fields.mode == 1 && fields.lastX == 200 && fields.lastY == 100, "updateMap arms scrolling in +0x3c / +0x30");
+    screen.touchMoved(Point2D<short>(210, 90), a);
+    inGame.updateMap();
+    require(fields.left == 90 && fields.right == 410 && fields.top == 110 && fields.bottom == 430 &&
+                map.clip == std::array<int32_t, 4>{90, 110, 410, 430},
+            "updateMap scrolls MenuManager +0xc..+0x18 and publishes the Map clip");
+    require(map.rotation == 0.25f && map.scale == 1.0f && map.offset == std::array<float, 2>{0.5f, 0.75f} &&
+                map.pixel == std::array<int32_t, 2>{160, 0} && map.texture == 77 && map.textureWidth == 1024,
+            "updateMap leaves the Map words it does not write");
+    screen.touchEnded(Point2D<short>(210, 90), a);
+    screen.update(1.0);
+
+    // MenuManager::_drawMap: the MiniMap's tracked objects by category, placed by the Map bounds and the view.
+    map.minX = 0;
+    map.maxX = 1024;
+    map.minY = 0;
+    map.maxY = 1024;
+    fields.left = 100;
+    fields.right = 420;
+    fields.top = 100;
+    fields.bottom = 420;
+    fields.screenOffset = 160;
+    struct Object {
+        int32_t category, kind;
+        bool unlocked;
+        float x, y;
+    };
+    // id: 1 drawn; 2 a locked Shop; 3 an unlocked Shop; 4 a special Item (wanted 0); 5 left of the view (x 99);
+    // 6 at the left edge (x 100); 7 below the bottom (y 421); 8 an ordinary Item (kind 1, locked: drawn).
+    const std::vector<Object> objects{{0, 0, false, 300.9f, -200.f}, {13, 0, false, 300, -200},
+                                      {13, 0, true, 310, -210},       {15, 3, true, 320, -220},
+                                      {0, 0, false, 99.9f, -200},     {0, 0, false, 100, -100},
+                                      {0, 0, false, 300, -421},       {15, 1, false, 400, -300}};
+    for (std::uint64_t id = 1; id <= objects.size(); ++id)
+        require(minimap.registerForMapTracking(100 + id, 0, false), "tracked object " + std::to_string(id));
+    for (auto &entry : minimap.tracked)
+        entry.marker.x = entry.marker.y = -1;
+    const auto source = [&](std::uint64_t id) {
+        const auto &o = objects.at(static_cast<size_t>(id - 101));
+        RetailMinimapObject value;
+        value.category = o.category;
+        value.itemKind = o.kind;
+        value.itemUnlocked = o.unlocked;
+        value.position = {o.x, o.y, 0};
+        return value;
+    };
+    targetMarker.x = 50;
+    targetMarker.y = 60;
+    for (const int32_t wanted : {0, 2}) {
+        RetailHudDrawList out;
+        retailMenuDrawMap(fields, map, minimap, targetMarker, sprite, wanted, source, out);
+        const std::vector<std::array<float, 2>> placed{
+            {360, 100}, {-1, -1}, {370, 110}, {wanted > 0 ? 380.f : -1.f, wanted > 0 ? 120.f : -1.f},
+            {-1, -1},   {160, 0}, {-1, -1},   {460, 200}};
+        RetailHudDrawList expected;
+        size_t index = 0;
+        for (const auto &entry : minimap.tracked) {
+            require(entry.marker.x == placed[index][0] && entry.marker.y == placed[index][1],
+                    "_drawMap places tracked object " + std::to_string(index + 1) + " at (" +
+                        std::to_string(entry.marker.x) + ", " + std::to_string(entry.marker.y) + ") with wanted " +
+                        std::to_string(wanted));
+            if (placed[index][0] >= 0) entry.marker.draw(sprite, expected);
+            ++index;
+        }
+        targetMarker.draw(sprite, expected);
+        require(out.size() == expected.size() && !out.empty(),
+                "_drawMap draws the placed markers, then TargetMarker::draw");
+        for (auto &entry : minimap.tracked)
+            entry.marker.x = entry.marker.y = -1;
+    }
+    requireThrows("_drawMap without an object source",
+                  [&] {
+                      RetailHudDrawList out;
+                      retailMenuDrawMap(fields, map, minimap, targetMarker, sprite, 0, nullptr, out);
+                  },
+                  {"MenuManager::_drawMap 0x2e6ab1"});
+
+    // RetailMenuInGameBinding: Mission::getState / getLastObjectiveText / the quit, the map rows on RetailMenuInGameMap.
+    int quits = 0;
+    RetailMenuInGameBinding binding({[] { return 4; }, [] { return 0x2001; }, [&] { ++quits; }}, inGame);
+    targetMarker.enabled = false;
+    binding.cleanupMap();
+    binding.quitToMainMenu();
+    require(binding.missionState() == 4 && binding.lastObjectiveText() == 0x2001 && quits == 1 && targetMarker.enabled,
+            "RetailMenuInGameBinding forwards to its owners");
+    RetailMenuInGameBinding unbound({}, inGame);
+    requireThrows("missionState (unbound)", [&] { unbound.missionState(); }, {"Mission::getState 0x335c99"});
+    requireThrows("lastObjectiveText (unbound)", [&] { unbound.lastObjectiveText(); },
+                  {"Mission::getLastObjectiveText 0x335c35"});
+    requireThrows("quitToMainMenu (unbound)", [&] { unbound.quitToMainMenu(); }, {"Menus::Map::Update"});
+}
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
     try {
         oracleFacts();
         mapHost();
+        inGameMap();
         std::cout << "K43 menu map host and oracle checks passed (" << checks << ").\n";
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)

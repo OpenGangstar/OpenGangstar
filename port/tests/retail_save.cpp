@@ -282,11 +282,29 @@ void verifyLoadGameFallbackAchievements()
     require(menu->stat(7) == 9 && menu->stat(24) == 4 && menu->stat(11) == 0 && menu->completed(6) &&
                 menu->completed(2) && menu->completedCount() == 2 && menu->takeNotifications().empty(),
             "The menu's LoadAndApply did not keep the stat and achievement blocks read before the short read.");
-    require(!menu->loadAndApply(SaveBytes{}) && menu->completedCount() == 0 && menu->stat(7) == 0,
-            "The menu's LoadAndApply over an empty file kept an earlier state.");
+    // OG-478: GSMainMenu::ctor's LoadAndApply runs over the live AchievementManager with no reset: an empty file
+    // changes nothing.
+    require(!menu->loadAndApply(SaveBytes{}) && menu->completedCount() == 2 && menu->stat(7) == 9 &&
+                menu->stat(24) == 4,
+            "The menu's LoadAndApply over an empty file reset the live state.");
     // A whole file: the same, with the last stat.
     file = std::make_unique<SaveBytes>(encodeRetailSave(*blocks));
     require(menu->loadAndApply(*file) && menu->stat(11) == 3, "The menu's LoadAndApply refused a whole save.");
+    // OG-478: what no block writes keeps the live value (a stat and an achievement the game set after the save), and
+    // the completed-achievement queue the blocks fill is drained.
+    {
+        auto live = std::make_unique<RetailAchievementState>(*makeCatalog());
+        live->setStat(30, 8);
+        live->complete(5);
+        live->setStat(7, 1);
+        auto detached = std::make_unique<RetailAchievementState>(live->detached(false));
+        require(!detached->gameLoaded() && detached->stat(30) == 8 && detached->completed(5),
+                "RetailAchievementState::detached did not copy the live state with its own cleared word.");
+        require(detached->loadAndApply(*file) && detached->stat(30) == 8 && detached->completed(5) &&
+                    detached->stat(7) == 9 && detached->stat(11) == 3 && detached->completed(6) &&
+                    detached->completed(2) && detached->completedCount() == 3 && detached->takeNotifications().empty(),
+                "The menu's LoadAndApply over a live state reset what the save does not write.");
+    }
 
     // The game-loaded fallback.
     auto saved = std::make_unique<RetailSavedState>();

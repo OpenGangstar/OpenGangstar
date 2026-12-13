@@ -280,6 +280,7 @@ int wmain(int argc, wchar_t** argv)
     bool continueTest = false;     // OG-183: --continue-smoke-test (writes its own checkpoint)
     std::optional<bool> continueFallbackEmpty; // OG-474: --continue-fallback-smoke-test <empty|truncated>
     bool quitToMenuTest = false;   // OG-476: --quit-to-menu-smoke-test (with --retail-session)
+    bool pauseResumeTest = false;  // OG-478: --pause-resume-smoke-test (with --retail-session)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -288,7 +289,7 @@ int wmain(int argc, wchar_t** argv)
         std::cerr << "Usage: gangstar-wch.exe <extracted game data folder> [--language <name>] [--save-dir <folder>] "
                      "[--texture <file>] [--smoke-test | --opening-smoke-test | --opening-retry-smoke-test | "
                      "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
-                     "<empty|truncated> | --quit-to-menu-smoke-test] [--retail-session]\n";
+                     "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test] [--retail-session]\n";
         return 2;
     }
 
@@ -326,11 +327,19 @@ int wmain(int argc, wchar_t** argv)
                 openingSmokeTest = true;
                 continueFallbackEmpty = std::wcscmp(argv[++i], L"empty") == 0;
             } else if (std::wcscmp(argv[i], L"--quit-to-menu-smoke-test") == 0) {
-                // OG-476: New Game on the retail session, the in-game menu's quit to the main menu, then Continue,
-                // in one process over a fresh --save-dir.
+                // OG-476: the in-game menu's quit to the main menu on the retail session, then Continue, in one
+                // process over a fresh --save-dir. OG-478: it starts with Continue over the game data's Gangstar2.sav,
+                // and the pause, Quit and Confirm are real touches on the HUD pause button and the Menus::Map /
+                // Confirm widgets.
                 smokeTest = true;
                 openingSmokeTest = true;
                 quitToMenuTest = true;
+            } else if (std::wcscmp(argv[i], L"--pause-resume-smoke-test") == 0) {
+                // OG-478: Continue on the retail session over the game data's Gangstar2.sav, the HUD pause button
+                // (GSInGameMenu, Menus::Map), then the IGMenu btnBack back to GS3DStuff, over a fresh --save-dir.
+                smokeTest = true;
+                openingSmokeTest = true;
+                pauseResumeTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -345,7 +354,8 @@ int wmain(int argc, wchar_t** argv)
                 throw std::runtime_error("Expected --language <name>, --save-dir <folder>, --smoke-test, "
                                          "--opening-smoke-test, --opening-retry-smoke-test, --lost-race-smoke-test, "
                                          "--continue-smoke-test, --continue-fallback-smoke-test <empty|truncated>, "
-                                         "--quit-to-menu-smoke-test, --retail-session, or --texture <file>.");
+                                         "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --retail-session, or "
+                                         "--texture <file>.");
             }
         }
         if (openingSmokeTest && !texture.empty())
@@ -361,14 +371,20 @@ int wmain(int argc, wchar_t** argv)
         // OG-476: the in-game menu's quit exists on the retail session alone (the CityRender start has no GSInGameMenu
         // / Menus::Map, MENUS.md).
         if (quitToMenuTest && (!retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
-            throw std::runtime_error("--quit-to-menu-smoke-test runs the retail session's New Game, quit and Continue "
+            throw std::runtime_error("--quit-to-menu-smoke-test runs the retail session's Continue, quit and Continue "
+                                     "alone (with --retail-session).");
+        if (pauseResumeTest && (!retailSession || quitToMenuTest || openingRetryTest || lostRaceTest || continueTest ||
+                                continueFallbackEmpty))
+            throw std::runtime_error("--pause-resume-smoke-test runs the retail session's Continue, pause and resume "
                                      "alone (with --retail-session).");
         // OG-474: --continue-smoke-test --retail-session: Continue on the session over a real Gangstar2.sav
         // (presentStartup's sessionContinueTest, writeSessionContinueSave). OG-476: with
         // --continue-fallback-smoke-test, over a Gangstar2.sav LoadAndApply refuses (writeSessionContinueFallbackSave).
         const bool sessionContinueTest = (continueTest || continueFallbackEmpty) && retailSession;
         // OG-476: the run whose save directory a later session smoke may continue leaves the smoke marker there.
-        const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty;
+        // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
+        const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
+                                         !quitToMenuTest && !pauseResumeTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -376,10 +392,19 @@ int wmain(int argc, wchar_t** argv)
                                      "give a fresh, empty --save-dir.");
         const bool markSaves = sessionNewGameSmoke && isFreshSaveDirectory(saves);
         if (quitToMenuTest) requireFreshSaveDirectory(saves, "--quit-to-menu-smoke-test");
+        if (pauseResumeTest) requireFreshSaveDirectory(saves, "--pause-resume-smoke-test");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         if (markSaves) markSmokeSaveDirectory(saves);
         ResourceFileSystem assets(argv[1], saves);
         if (continueTest && retailSession) writeSessionContinueSave(assets, saves);
+        if (quitToMenuTest || pauseResumeTest) {
+            // OG-478: the in-game menu smokes Continue from the game data's Gangstar2.sav, copied into the fresh
+            // --save-dir (the HUD pause button is up there; New Game's opening hides the HUD without player input).
+            const auto bytes = readShippedRetailSave(assets);
+            assets.replaceSaveFile(retailSaveFilename, bytes);
+            std::cout << "Copied the game data's Gangstar2.sav (" << bytes.size()
+                      << " bytes) to the fresh save directory for the in-game menu smoke test.\n" << std::flush;
+        }
         if (continueTest && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
         if (continueFallbackEmpty && retailSession)
             writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
@@ -416,7 +441,8 @@ int wmain(int argc, wchar_t** argv)
             IntroMovie movie(resourceRoot / "intro.mp4");
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
-                           lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest);
+                           lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
+                           pauseResumeTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

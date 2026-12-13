@@ -50,6 +50,7 @@
 #include "retail_menu.h"             // OG-331
 #include "retail_random48.h"         // OG-332
 #include "menu_runtime_fx.h"          // OG-288: MenuManager +0x1a4 widgets (RetroEffect)
+#include "menu_runtime_map.h"         // OG-478: the in-game Menus::Map callees (RetailMenuInGameMap)
 #include "retail_controls.h"          // OG-288: RetailControlHudDrawables
 #include "retail_level_object_kinds.h" // OG-288: MiniMap object identity, Item
 #include "retail_sprite_globals.h"    // OG-288: retailDriverDraw2DImage
@@ -9762,6 +9763,11 @@ class ApplicationWorld {
     // CHudManager::init). The caller then destroys this world (unload's SoundManager::clear) and runs
     // switchState<GSMainMenu>'s ctor (MenuRuntime::enterMainMenu). Runs once, on a loaded game.
     void quitToMainMenu();
+    // OG-478: who runs Menus::Map::Update's confirmed quit (RetailMenuHost::quitToMainMenu) when the in-game menu
+    // reaches it: the application loop, which runs quitToMainMenu() and switchState<GSMainMenu>'s ctor
+    // (MenuRuntime::enterMainMenu) inside that MenuManager::update, as the original does (Map::Update 0x2ebc36), and
+    // destroys this world once update() has returned.
+    void bindQuitToMainMenu(std::function<void()> quit) { quitToMainMenuRequest = std::move(quit); }
     ApplicationWorld(const ApplicationWorld&) = delete;
     ApplicationWorld& operator=(const ApplicationWorld&) = delete;
 
@@ -9784,6 +9790,7 @@ class ApplicationWorld {
 
   private:
     RetailWorldSession& require(const char* row);
+    RetailMission& missionState(const char* row); // OG-478: ScriptManager::getMission 0x33d08d
     // CHudManager's per-frame reads (HealthBar / ArmorBar / CarBar / Ammo / MiniMap / WantedMeter / Cash), from
     // the session's owners; the MiniMap scene lives in hudMinimap* until the next call.
     RetailHud::Frame hudFrame(double elapsedMs);
@@ -9961,6 +9968,15 @@ class ApplicationWorld {
     RetailVideoDriver2D driver2D{app.driver().orientation.ortho};
     // OG-354: ScriptManager::draw 0x33fe71 over the session (and the setup sprites' textures).
     std::unique_ptr<RetailWorldScriptManagerDraw> scriptManagerDraw;
+    // OG-478: the Menus::Map callees outside the menu (MenuRuntime::bindInGame): Mission::getState /
+    // getLastObjectiveText of the session, MenuManager's pause map over the application HUD's Map / TargetMarker /
+    // MiniMap, and the quit of Map::Update (quitToMainMenuRequest).
+    std::optional<RetailMenuInGameMap> menuMap;
+    std::optional<RetailMenuInGameBinding> menuInGame;
+    std::function<void()> quitToMainMenuRequest;
+    // OG-478 review: true while update() runs. The quit owner (bindQuitToMainMenu) runs inside that update, so this
+    // world must outlive it (presentImages' retiredWorld); the destructor stops the process if it does not.
+    bool updating = false;
 };
 
 RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
@@ -10038,11 +10054,57 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     app.gsMenus().bindWorldRows(&gsMenuRows);
     app.gsMenus().bindWorldOwners(&world->hud(), &audio, &camera); // OG-353
     app.gsMenus().bindVideoDriver2D(&driver2D);                    // OG-361: the GS* states' draw2DRectangle
+    // OG-478: GSInGameMenu's "Map" state (Menus::Map::GotFocus 0x2e90cd / Update 0x2ebb31 / LostFocus 0x2e92f5 and
+    // Notify 0x2e78ad's Mission::getState) reaches this world's owners.
+    menuMap.emplace(RetailMenuInGameMapOwners{
+        RetailMenuMapOwners{[this] { return app.screenDimensions(); },
+                            [this]() -> RetailPlayerObject* {
+                                return require("PlayerTest::GetPlayer 0x300dc9 (MenuManager's pause map)").player().get();
+                            },
+                            touch, hud.minimap(), hudSprite},
+        hud.map(), hud.targetMarker(), menu.menuManager().map});
+    menuInGame.emplace(
+        RetailMenuInGameOwners{
+            [this] { return missionState("Menus::Map::Notify 0x2e78ad Mission::getState 0x335c99").getState(); },
+            [this] {
+                return missionState("Menus::Map::GotFocus 0x2e915a Mission::getLastObjectiveText 0x335c35")
+                    .getLastObjectiveText();
+            },
+            [this] {
+                if (!quitToMainMenuRequest)
+                    throw std::logic_error("Menus::Map::Update 0x2ebb96: the quit to the main menu has no application "
+                                           "owner (ApplicationWorld::bindQuitToMainMenu).");
+                quitToMainMenuRequest();
+            }},
+        *menuMap);
+    menu.bindInGame(&*menuInGame);
+}
+
+// ScriptManager::getInstance 0x33d361 ->getMission 0x33d08d: ScriptManager +0x3c, NULL before GS3DStuff::load step 11's
+// loadMissions.
+RetailMission& ApplicationWorld::missionState(const char* row)
+{
+    auto* mission = require(row).host().mission();
+    if (!mission)
+        throw std::logic_error(std::string(row) + ": ScriptManager +0x3c (the Mission) is NULL before GS3DStuff::load "
+                                                  "step 11's loadMissions.");
+    return *mission;
 }
 
 // OG-385: the application's quit sequence (presentImages, after the Win32 message loop) calls quit() before
 // MenuManager::tearDown; a world destroyed any other way (an exception out of presentImages) runs it here.
-ApplicationWorld::~ApplicationWorld() { quit(); }
+ApplicationWorld::~ApplicationWorld()
+{
+    // OG-478 review: a world released inside its own update() (Menus::Map::Update's quit reaches the application
+    // loop's quitToMainMenu there) would return through freed members: refuse it loudly in every build.
+    if (updating) {
+        std::cerr << "ApplicationWorld destroyed inside its own update() (the quit to the main menu must retire the "
+                     "world until update() has returned).\n"
+                  << std::flush;
+        std::abort();
+    }
+    quit();
+}
 
 void ApplicationWorld::quit()
 {
@@ -10052,13 +10114,20 @@ void ApplicationWorld::quit()
     // ScriptManager::resume 0x33cffd through it.
     // OG-288: the bindings into the application's MenuRuntime / GS* menus end with the world. OG-398: the
     // application's RetailHud outlives this world's control objects (hudControls), so their binding is released.
-    app.gsMenus().bindWorldRows(nullptr);
-    app.gsMenus().bindWorldOwners(nullptr, nullptr, nullptr); // OG-353
-    app.gsMenus().bindVideoDriver2D(nullptr);                 // OG-361
+    // OG-478: the Menus::Map callees end first (MenuManager::popAll has run: Map::Update's quit, or the quit sequence
+    // after the MenuManager stack's last frame).
+    menu.bindInGame(nullptr);
     menu.bindSoundManager(nullptr);
     menu.unbindGameLoaded();
     scriptManagerDraw.reset();
+    // OG-478: the GS* menu rows and owners stay bound while ~RetailWorldSession's popState loop runs: a GSInGameMenu
+    // still on the StateMachine (a quit from its Map state, or the application quit while paused) reaches
+    // CHudManager::unlock 0x3235ed (the session's RetailWorldHud, alive until the loop ends) and
+    // CameraManager::setTouchScreenInputs 0x331de5 in its dtor 0x2e2885. They are released right after.
     world.reset();
+    app.gsMenus().bindWorldRows(nullptr);
+    app.gsMenus().bindWorldOwners(nullptr, nullptr, nullptr); // OG-353
+    app.gsMenus().bindVideoDriver2D(nullptr);                 // OG-361
     current = nullptr;
     hud.releaseControls();
     // OG-476: CHudManager +0x9c Ammo +0x38 (Ammo::setWeapon 0x325ed5) points at a Weapon of the WeaponManager. The
@@ -10106,6 +10175,9 @@ void ApplicationWorld::quitToMainMenu()
     // 0x2ebbcc..0x2ebbf0: MenuManager::setText(0, -1, 0) 0x2e564d, then setText(1..16, -1, 0).
     auto& manager = menu.menuManager();
     for (int32_t slot = 0; slot <= 16; ++slot) manager.setText(slot, -1, nullptr);
+    // OG-478: the AchievementManager singleton outlives GS3DStuff::unload (no unload step reaches it): the menu keeps
+    // this world's state for GSMainMenu::ctor's LoadAndApply, which runs over it with no reset.
+    menu.adoptAchievements(session.achievementState());
     // 0x2ebbf6: MenuManager::enableAnims(false) 0x2e3f79 (+0x199 = 0; GSMainMenu::update 0x2e2fa9 sets it again).
     manager.animsEnabled = false;
     // 0x2ebbfe: MenuManager::popAll(false) 0x2e6461 (the Confirm and Map states).
@@ -10154,6 +10226,11 @@ bool ApplicationWorld::update(int32_t milliseconds)
     // caller; GS3DStuff::update 0x2e078d does not call it).
     // OG-358: appRun 0x2d26cc's os::Timer::tick 0x1e0a00 precedes Application::Update (nothing reads the virtual
     // timer between them).
+    struct Updating {
+        bool& flag;
+        explicit Updating(bool& value) : flag(value) { flag = true; }
+        ~Updating() { flag = false; }
+    } updatingScope(updating); // OG-478 review: see ~ApplicationWorld
     world->virtualTimer().tick();
     const auto elapsed = static_cast<double>(milliseconds);
     std::vector<RetailHudText> texts;
@@ -10295,9 +10372,41 @@ void ApplicationWorld::drawOverlays(Image& frame)
     // SetViewport(0, 0, w, h), Render.
     auto& manager = menu.menuManager();
     if (manager.allWidgetsHidden && manager.visibleTextCount == 0) return;
-    if (manager.mapView != 0)
-        throw std::logic_error("MenuManager::draw 0x2e4695: the Map view (_drawMap 0x2e6ab1, Map::draw) is not "
-                               "ported.");
+    if (manager.mapView != 0) {
+        // OG-478: 0x2e46b8..0x2e4762: beginScene2D (vt+0x28), Map::draw 0x328c49 (the HUD's Map singleton), then
+        // _drawMap 0x2e6ab1 when MenuManager::getDepth() == MenuFX::GetState("Map")->GetDepth() (MenuState +0x64),
+        // endScene2D (vt+0x2c) and glFlush; RenderFX's render follows as on every other frame.
+        driver2D.beginScene2D(frame);
+        RetailHudDrawList mapDraw;
+        hud.map().draw(mapDraw);
+        auto& host = menu.menuHost();
+        if (host.depth() == host.stateDepth("Map")) {
+            auto& session = require("MenuManager::_drawMap 0x2e6ab1");
+            retailMenuDrawMap(manager.map, hud.map(), hud.minimap(), hud.targetMarker(), hudSprite,
+                              session.host().wantedInstance().level, [](std::uint64_t id) {
+                                  // The tracked id is the LevelObject itself (retailMinimapObjectId), as hudFrame's.
+                                  auto& tracked = *reinterpret_cast<RetailLevelObject*>(static_cast<std::uintptr_t>(id));
+                                  RetailMinimapObject value;
+                                  value.category = tracked.getSpawnType(); // LevelObject::s_type[metatype]
+                                  if (value.category == 13) {
+                                      value.itemUnlocked = tracked.enabled(); // Shop::unlocked 0x305cc5: +4 & 1
+                                  } else if (value.category == 15) {
+                                      const auto* item = dynamic_cast<const RetailItem*>(&tracked);
+                                      if (!item)
+                                          throw std::logic_error("MenuManager::_drawMap 0x2e6ab1: a category-15 "
+                                                                 "object is not an Item.");
+                                      value.itemKind = item->itemType();      // +0x58
+                                      value.itemUnlocked = item->unlocked();  // Item::unlocked 0x2fc12d
+                                  }
+                                  const auto position = tracked.getPosition();
+                                  value.position = {position[0], position[1], position[2]};
+                                  return value;
+                              },
+                              mapDraw);
+        }
+        paintHud(mapDraw);
+        driver2D.endScene2D();
+    }
     frame = menu.draw(frame);
 }
 
@@ -10391,7 +10500,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    ResourceFileSystem* assets = nullptr, RetailLanguage language = RetailLanguage::english,
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
-                   bool quitToMenuTest = false)
+                   bool quitToMenuTest = false, bool pauseResumeTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -10502,6 +10611,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // order.
     std::unique_ptr<MenuRuntime> menu;
     std::unique_ptr<ApplicationWorld> applicationWorld;
+    // OG-478: the world Menus::Map::Update's quit ended inside its own ApplicationWorld::update (MenuManager::update),
+    // destroyed once that update has returned (updateWorld).
+    std::unique_ptr<ApplicationWorld> retiredWorld;
     // OG-286b: the switch-on 3D frame of the ApplicationWorld's session (built at its first recorded draw, released
     // before the world).
     std::unique_ptr<SessionFrameRenderer> sessionFrame;
@@ -10618,6 +10730,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (menu) menu->bindPreferences(nullptr); // OG-395
         if (cityRender && cityRender->menu) cityRender->menu->bindPreferences(nullptr);
         cityRender.reset();
+        retiredWorld.reset(); // OG-478: a world a quit to the menu ended (only left by an exception out of its update)
         menu.reset(); // MenuManager::tearDown 0x2e6148
         applicationWorld.reset(); // Map::clean 0x328b10, CarSounds::Clean 0x35020c, SoundManager::clear 0x352750
         if (application) application->bindHud(nullptr);
@@ -10627,15 +10740,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // SoundManager::endCutscene, GS3DStuff::unload), then StateMachine::switchState<GSMainMenu> 0x2e3771 (0x2ebc36):
     // GSMainMenu::ctor 0x2e2ff5 over the application's MenuManager (TouchScreenBase::clear, the menu's
     // SaveGame::LoadAndApply, push("MainMenu", true), MenuRuntime::enterMainMenu). The application, its CHudManager
-    // and MenuManager stay; a later Continue or New Game builds the next ApplicationWorld over them. Nothing in
-    // production reaches it yet: Menus::Map's GotFocus / LostFocus / Update are unported (menu_runtime_fx.cpp), so the
-    // in-game menu cannot be shown on the session (SAVES.md "Quit to the main menu (OG-476)").
+    // and MenuManager stay; a later Continue or New Game builds the next ApplicationWorld over them. OG-478: it is the
+    // ApplicationWorld's quit owner (bindQuitToMainMenu), reached from Menus::Map::Update inside the world's
+    // MenuManager::update, as the original's switchState<GSMainMenu> runs inside Map::Update (0x2ebc36). The world
+    // object outlives that update (retiredWorld): its RetailAudio (GS3DStuff::unload's SoundManager::clear 0x352750)
+    // ends after GSMainMenu::ctor here (documented order difference: the ctor's startSoundThread starts this
+    // runtime's own SoundManager, a second RetailAudio, while the world's is silent: its sounds were paused by the
+    // in-game menu and SoundManager::endCutscene ran).
     const auto quitToMainMenu = [&] {
         if (!applicationWorld || !menu || !application)
             throw std::logic_error("OG-476: the quit to the main menu needs the retail session's world and menu runtime.");
         sessionFrame.reset(); // OG-286b: the switch-on 3D frame borrows the world's session
         applicationWorld->quitToMainMenu();
-        applicationWorld.reset(); // GS3DStuff::unload's SoundManager::clear 0x352750: the world's RetailAudio
+        retiredWorld = std::move(applicationWorld);
         application->touchScreen().clear(); // GSMainMenu::ctor 0x2e3000: TouchScreenBase::clear 0x34c399
         touch->clearMenuPointerEvents();
         menu->enterMainMenu();
@@ -10691,7 +10808,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         applicationClock += milliseconds;
         const auto elapsed = static_cast<int32_t>(applicationClock);
         applicationClock -= elapsed;
-        if (!applicationWorld->update(elapsed)) drawState();
+        const bool switched = applicationWorld->update(elapsed);
+        // OG-478: a quit to the main menu ran inside that update (quitToMainMenu): the world is released now that its
+        // update has returned. The top state changed (GSMainMenu), so Application::Update skips _Draw.
+        if (retiredWorld) {
+            retiredWorld.reset();
+            return false;
+        }
+        if (!switched) drawState();
         return false;
     };
     const auto update = [&](double milliseconds, bool scriptedPress = false) {
@@ -13397,6 +13521,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                                           // application's is the steady_clock.
                                                                           smokeTest || openingSmokeTest ? &smokeClock
                                                                                                         : nullptr);
+                    applicationWorld->bindQuitToMainMenu(quitToMainMenu); // OG-478: Menus::Map::Update's quit
                     touch->clearMenuPointerEvents();
                     menu->enterGame();
                     applicationWorld->enterLoading();
@@ -13926,7 +14051,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto runSession = [&](const char* what, const std::function<bool()>& done, int32_t limit = 400) {
                 for (int32_t updates = 1; updates <= limit; ++updates) {
                     smokeClock.advance(33);
-                    if (!applicationWorld->update(33)) drawState();
+                    const bool switched = applicationWorld->update(33);
+                    if (retiredWorld) {
+                        // OG-478: a quit to the main menu ran inside that update; the world ends once it returned.
+                        retiredWorld.reset();
+                        if (done()) return updates;
+                        throw std::runtime_error(std::string("The retail session smoke test quit to the main menu "
+                                                             "before ") + what + '.');
+                    }
+                    if (!switched) drawState();
                     if (done()) return updates;
                 }
                 throw std::runtime_error(std::string("The retail session smoke test did not reach ") + what + '.');
@@ -14076,7 +14209,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto loadedAt = runSession("GS3DStuff::load step 12", [&] { return session.loading().step() >= 12; });
                 const auto resampled = retailSampleAndSave(session.saveSource());
                 if (!resampled) throw std::runtime_error("The session Continue fallback left no loaded game.");
-                // Stat 28 (AchievementManager::onWeapon 0x345935's unlocked-type mask): each Weapon::lock of
+                // Stat 28 (AchievementManager::recordWeapon 0x345935's unlocked-type mask): each Weapon::lock of
                 // lockAllWeapons clears its weapon type's bit (Weapon::getType 0x330355, the session's catalogue).
                 if (const auto stat28 = expectedStats.find(28); stat28 != expectedStats.end()) {
                     auto* weapons = session.weaponManager();
@@ -14165,36 +14298,137 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                              "kept what resetGame does not reset.\n" << std::flush;
                 return;
             }
-            if (openingSmokeTest && retailSession && quitToMenuTest) {
-                // OG-476: New Game, the in-game menu's quit to the main menu, then Continue, in one process over a fresh
-                // save directory. The quit is Menus::Map::Update's confirmed branch (quitToMainMenu); Menus::Map is
-                // unported, so the smoke stands in for the in-game menu's push and the Quit / Confirm presses with
-                // what GSInGameMenu leaves behind it: update 0x2e2725's phase 0 -> 1 (as it pushes "Map")
-                // Application::SetDrawAll(false) 0x2d3c95 (0x2e2858) and CHudManager::hide 0x323d69 (0x2e2860), which
-                // neither its dtor 0x2e2885 nor the quit undoes (its ctor's ScriptManager::pause / hideTexts /
-                // CHudManager::lock are undone by that dtor in the quit's popState loop), then the confirmed branch.
-                if (menu->canContinue())
-                    throw std::runtime_error("The quit-to-menu smoke test starts a New Game: use a fresh save directory.");
-                update(0); // the opening smoke's load start: New Game (MainMenu +0x68 0)
-                if (!applicationWorld) throw std::runtime_error("New Game built no RetailWorldSession.");
-                {
-                    auto& session = applicationWorld->session();
-                    const auto switchedAt = runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
-                    // The in-game menu on the first update with the HUD shown (script 94's handoff to script 17
-                    // shows it), so the quit starts from a shown application HUD.
-                    const auto quitAt = switchedAt + runSession("the application HUD shown", [&] {
-                        return applicationHud->hud.isVisible();
-                    }, 1000);
-                    const bool hudShown = applicationHud->hud.isVisible();
-                    if (!hudShown) throw std::logic_error("The quit-to-menu smoke test quits with the HUD hidden.");
-                    application->gsMenus().setDrawAll(false); // GSInGameMenu::update 0x2e2858: SetDrawAll(false)
-                    application->gsMenus().hideHud(); // GSInGameMenu::update 0x2e2860: CHudManager::hide 0x323d69
-                    std::cout << "Quit-to-menu smoke: New Game switched to GS3DStuff at update " << switchedAt
-                              << "; the in-game menu at update " << quitAt << " (the HUD " << (hudShown ? "shown" : "hidden")
-                              << ", then CHudManager::hide).\n" << std::flush;
+            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest)) {
+                // OG-478: Continue on the retail session, then the in-game menu through the production input path: a
+                // Win32 left-button touch on the HUD pause button (the MiniMap, VirtualButton type 7: the on-foot /
+                // driving control handler's released pause runs SoundManager::pauseAllSounds and
+                // StateMachine::pushState<GSInGameMenu> 0x2d40ad), GSInGameMenu::update 0x2e2725's push("Map"), and
+                // touches on the Menus::Map widgets that MenuManager::update 0x2e4e7d reads from the same touch screen.
+                // --quit-to-menu-smoke-test: IGMenu button 3 (Quit, Menus::Map::Notify 0x2e78ad), the Confirm dialog's
+                // btnYes, Menus::Map::Update 0x2ebb31's confirmed quit, then Continue in the same process (OG-476).
+                // --pause-resume-smoke-test: the IGMenu btnBack (Menus::InGameMenu::Notify 0x2e7815's pop),
+                // GSInGameMenu's phase 2 fade and popState, GS3DStuff::resume 0x2dc361.
+                // The run starts with Continue over the game data's Gangstar2.sav, which main.cpp copied into the fresh
+                // save directory (script 17 running, the player on foot with the HUD up): New Game's opening keeps
+                // the HUD hidden (its cinematics and blocking tutorials) for as long as no player input drives it.
+                const char* smoke = quitToMenuTest ? "Quit-to-menu smoke" : "Pause smoke";
+                sessionContinue(readSessionSave());
+                auto* session = &applicationWorld->session();
+                const auto switchedAt = runSession("GS3DStuff", [&] { return session->gameState() != nullptr; });
+                // Application::Update frames of 33 ms through updateWorld (which releases a world a quit ended, and
+                // draws the session frame: the pause map's MenuManager::draw included).
+                int32_t frame = 0;
+                const auto step = [&] {
+                    smokeClock.advance(33);
+                    ++frame;
+                    updateWorld(33);
+                };
+                const auto frames = [&](const char* what, int32_t limit, const std::function<bool()>& done) {
+                    for (int32_t updates = 1; updates <= limit; ++updates) {
+                        step();
+                        if (done()) return updates;
+                    }
+                    throw std::runtime_error(std::string(smoke) + " did not reach " + what + '.');
+                };
+                // A Win32 left-button touch at a touch-screen point (Win32TouchInput maps the client area onto its
+                // width x height touch screen): WM_LBUTTONDOWN, three frames held, WM_LBUTTONUP, then frames until
+                // `done`.
+                const auto tap = [&](float x, float y, const char* what, const std::function<bool()>& done) {
+                    RECT client{};
+                    if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
+                        throw std::runtime_error(std::string(smoke) + ": the window has no client area.");
+                    const int width = touch->getRightBound() + 1, height = touch->getBottomBound() + 1;
+                    const auto at = MAKELPARAM(int((x + 0.5f) * float(client.right) / float(width)),
+                                               int((y + 0.5f) * float(client.bottom) / float(height)));
+                    touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                    for (int held = 0; held < 3; ++held) step();
+                    touch->message(window, WM_LBUTTONUP, 0, at);
+                    return frames(what, 200, done);
+                };
+                // The HUD pause button takes touches while CHudManager is shown and unlocked and the MiniMap is
+                // shown (CHudManager::update's routing pass, VirtualButton::processTouch's visible test). Script 17's
+                // cutscene after the Continue hides the HUD and waits on its dialogs: a player's tap on the screen
+                // centre every second (the left-button touch the dialogs and ScriptManager read) plays it through.
+                int32_t steady = 0, waited = 0, dialogTaps = 0;
+                const auto pauseButtonUp = [&] {
+                    const auto& hud = applicationHud->hud;
+                    steady = hud.isVisible() && !hud.isLocked() && hud.minimap().element.isVisible() ? steady + 1 : 0;
+                    return steady == 30;
+                };
+                while (!pauseButtonUp()) {
+                    if (++waited > 6000) throw std::runtime_error(std::string(smoke) + " did not reach the HUD pause button.");
+                    if (waited % 30 == 0 && !applicationHud->hud.isVisible()) {
+                        ++dialogTaps;
+                        tap(240, 160, "a dialog tap", [] { return true; });
+                    } else {
+                        step();
+                    }
                 }
-                quitToMainMenu();
-                if (applicationWorld) throw std::runtime_error("The quit to the main menu left the world.");
+                const auto shownAt = frame;
+                const auto tapMenu = [&](const char* name, const char* what, const std::function<bool()>& done) {
+                    const auto centre = menu->centreOf(name);
+                    if (!centre) throw std::runtime_error(std::string(smoke) + ": the in-game menu shows no " + name + '.');
+                    return tap(float(centre->first), float(centre->second), what, done);
+                };
+                const auto mapShown = [&] {
+                    auto& host = menu->menuHost();
+                    return host.depth() > 0 && host.currentStateName() == "Map";
+                };
+                // The pause: the HUD pause button is the MiniMap's touch region (CHudManager +0x88, VirtualButton 7).
+                const auto& region = applicationHud->hud.minimap().element.touchRegion;
+                const auto mapAt = tap((region[0] + region[2]) / 2, (region[1] + region[3]) / 2,
+                                       "the Map state of GSInGameMenu", mapShown);
+                if (application->drawAll() || applicationHud->hud.isVisible())
+                    throw std::runtime_error(std::string(smoke) + ": GSInGameMenu's push(\"Map\") left Application::"
+                                             "SetDrawAll or the HUD shown.");
+                // The world stands still under the menu: GS3DStuff::update does not run (GS3DStuff::lastTime keeps its
+                // value) and the ScriptManager is paused, while Menus::Map::Update and the pause map draw every frame
+                // (Menus::Map::OnEvent drops input for its first 250 ms).
+                const auto frozen = session->lastTime();
+                RetailPlayerObject* const player = session->player().get(); // not a share: the world owns it
+                if (!player) throw std::runtime_error(std::string(smoke) + ": no PlayerTest under the in-game menu.");
+                const auto position = player->getPosition();
+                int32_t held = 0;
+                frames("the Map input delay", 30, [&] { return ++held == 15; });
+                if (session->lastTime() != frozen || player->getPosition() != position || !mapShown())
+                    throw std::runtime_error(std::string(smoke) + ": the world moved under GSInGameMenu (GS3DStuff::"
+                                             "lastTime " + std::to_string(frozen) + " -> " +
+                                             std::to_string(session->lastTime()) + ").");
+                std::cout << smoke << ": Continue switched to GS3DStuff at update " << switchedAt
+                          << ", the HUD pause button up from frame " << shownAt - 29 << " after " << dialogTaps
+                          << " dialog taps; its release pushed GSInGameMenu "
+                          << "and Menus::Map " << mapAt << " frames after its release; GS3DStuff::lastTime stayed "
+                          << frozen << " for " << held << " frames under the menu.\n" << std::flush;
+                if (pauseResumeTest) {
+                    // btnBack: Menus::InGameMenu::Notify's pop of the Map, GSInGameMenu phase 2 (CHudManager::show,
+                    // the 350 ms fade), its popState: the dtor (ScriptManager::resume, CHudManager::unlock, the camera
+                    // inputs) and GS3DStuff::resume's setLastTime(getRealTime) restamp.
+                    const auto resumedAt = tapMenu("btnBack", "GS3DStuff resumed", [&] {
+                        return menu->menuHost().depth() == 0 && application->drawAll() && session->lastTime() != frozen;
+                    });
+                    if (!applicationHud->hud.isVisible())
+                        throw std::runtime_error("Pause smoke: GSInGameMenu's phase 2 did not show the HUD again.");
+                    // GS3DStuff::resume stamps lastTime with the device clock, so the first GS3DStuff::update after it
+                    // sees one frame, not the whole pause.
+                    const auto resumed = session->lastTime();
+                    if (resumed - frozen < 33u * static_cast<uint32_t>(held))
+                        throw std::runtime_error("Pause smoke: GS3DStuff::resume did not restamp lastTime.");
+                    frames("GS3DStuff updates after the resume", 30, [&] { return session->lastTime() >= resumed + 33u * 10; });
+                    std::cout << "Pause smoke: btnBack resumed GS3DStuff " << resumedAt
+                              << " frames after its release (Application::SetDrawAll, the HUD shown, GS3DStuff::"
+                                 "lastTime " << frozen << " -> " << resumed << ", then advancing again).\n"
+                              << std::flush;
+                    quitApplication();
+                    std::cout << "Pause smoke: the HUD pause button, Menus::Map and btnBack paused and resumed the world.\n"
+                              << std::flush;
+                    return;
+                }
+                // Quit: IGMenu button 3 (Menus::Map::Notify 0x2e78ad pushes Confirm), then btnYes (Confirm's yes
+                // pops it with +0x6c set; Menus::Map::Update 0x2ebb31 reads it and runs the quit).
+                const auto confirmAt = tapMenu("btnMenu3", "the Confirm dialog", [&] {
+                    return menu->menuHost().currentStateName() == "Confirm";
+                });
+                const auto quitAt = tapMenu("btnYes", "the quit to the main menu", [&] { return !applicationWorld; });
                 if (!menu->canContinue())
                     throw std::runtime_error("The quit to the main menu wrote no Gangstar2.sav (Menus::Map::Update's "
                                              "SaveGame::SampleAndSave).");
@@ -14204,20 +14438,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!menu->centreOf("btnMain0"))
                     throw std::runtime_error("The quit to the main menu did not show the main menu.");
                 const auto saved = readSessionSave();
-                std::cout << "Quit-to-menu smoke: Menus::Map::Update's quit saved Gangstar2.sav (" << saved.size()
-                          << " bytes) and GSMainMenu::ctor showed the main menu with Continue.\n" << std::flush;
+                std::cout << "Quit-to-menu smoke: btnMenu3 showed Confirm " << confirmAt << " frames after its release; "
+                          << "btnYes ran Menus::Map::Update's quit " << quitAt << " frames after its release, saved "
+                          << "Gangstar2.sav (" << saved.size() << " bytes), and GSMainMenu::ctor showed the main menu "
+                          << "with Continue.\n" << std::flush;
                 // The second session in the same process: Continue over the save the quit wrote.
                 sessionContinue(saved);
-                auto& session = applicationWorld->session();
-                const auto shownAt = runSession("GS3DStuff in the second session",
-                                                [&] { return session.gameState() != nullptr; });
+                session = &applicationWorld->session();
+                const auto secondAt = runSession("GS3DStuff in the second session",
+                                                 [&] { return session->gameState() != nullptr; });
                 if (!applicationHud->hud.isVisible())
                     throw std::runtime_error("GS3DStuff::ctor did not show the application HUD in the second session.");
-                std::cout << "Quit-to-menu smoke: the second session switched to GS3DStuff " << shownAt
+                std::cout << "Quit-to-menu smoke: the second session switched to GS3DStuff " << secondAt
                           << " updates after step 12, with the application HUD shown again.\n" << std::flush;
                 quitApplication();
-                std::cout << "Quit-to-menu smoke: New Game, the quit to the main menu and Continue ran in one process.\n"
-                          << std::flush;
+                std::cout << "Quit-to-menu smoke: Continue, the in-game menu's quit to the main menu and Continue again "
+                             "ran in one process.\n" << std::flush;
                 return;
             }
             if (openingSmokeTest && retailSession) {
@@ -19032,11 +19268,12 @@ void presentImage(HWND window, const Image& image, bool smokeTest)
 void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, const SplashFrames& splash,
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
-                    bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest)
+                    bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
+                    bool pauseResumeTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
-                  quitToMenuTest);
+                  quitToMenuTest, pauseResumeTest);
 }
 
 bool retailSessionRequested()

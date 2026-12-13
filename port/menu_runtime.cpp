@@ -117,6 +117,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // 0x2e574d, run by the constructor).
     RetailMenuFX menuFX{renderFX, fxHost, *static_cast<RetailMenuFXHost*>(this), menuManager};
     const bool* gameLoadedWord = nullptr;   // GSLoading::s_bGameLoaded (bindGameLoaded)
+    RetailMenuInGameHost* inGameHost = nullptr; // OG-478 bindInGame: the world's Menus::Map callees
     // OG-398: Application +0x44 StringManager, borrowed (RetailApplication::strings): MenuManager's getString and
     // Widgets::Language's loadPack / switchPack run on the application's one StringManager.
     RetailStringManager& strings;
@@ -169,9 +170,13 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
         // a checkpoint the save codec refuses (a block cut short) still applies its blocks 8 / 16 up to the short
         // read. Without an OpenGangstar.sav the CityRender menu keeps reading an imported Gangstar2.sav (port-only,
         // SAVES.md "Save and menu follow-ups (OG-476)").
-        achievements.reset();
+        // OG-478: after a quit to the menu the AchievementManager is the live one the game left (adoptAchievements):
+        // LoadAndApply runs over it with no reset, as GSMainMenu::ctor does (a quit with Mission::getState() == 4
+        // saves nothing, so the game's unsaved progress stays until a later save is read over it).
         try {
-            achievements = loadMenuAchievementSave(assets, canContinue ? saveName : retailSaveFilename);
+            const char* file = canContinue ? saveName : retailSaveFilename;
+            if (achievements) (void)applyMenuAchievementSave(assets, file, *achievements);
+            else achievements = loadMenuAchievementSave(assets, file);
             if (achievements)
                 std::cout << "Restored " << achievements->completedCount() << " retail achievements.\n";
         } catch (const std::runtime_error& error) {
@@ -480,6 +485,21 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // checkpoint (OpenGangstar.sav), not Gangstar2.sav, so its presence is the answer (SAVES.md). The world
     // session's Continue reads Gangstar2.sav, so there that file's presence is the answer (the constructor).
     bool saveGameExists() override { return canContinue; }
+    // OG-478: the Menus::Map callees outside the menu, on the world bound with MenuRuntime::bindInGame.
+    RetailMenuInGameHost& inGameOwner(const char* read)
+    {
+        if (!inGameHost)
+            throw RetailMenuError(std::string("RetailMenuHost::") + read + " has no in-game owner: no world is bound "
+                                  "with MenuRuntime::bindInGame.");
+        return *inGameHost;
+    }
+    int32_t missionState() override { return inGameOwner("missionState").missionState(); }
+    int32_t lastObjectiveText() override { return inGameOwner("lastObjectiveText").lastObjectiveText(); }
+    void initMap() override { inGameOwner("initMap").initMap(); }
+    void updateMap() override { inGameOwner("updateMap").updateMap(); }
+    void updateMarkers() override { inGameOwner("updateMarkers").updateMarkers(); }
+    void cleanupMap() override { inGameOwner("cleanupMap").cleanupMap(); }
+    void quitToMainMenu() override { inGameOwner("quitToMainMenu").quitToMainMenu(); }
     // StateMachine::switchState<GSLoading> 0x2e7479: the request vulkan.cpp's application loop takes (the
     // switch happens there, outside MenuManager::update, as the original's deferred switchState does).
     void switchToLoading() override { loadRequested = true; }
@@ -805,6 +825,22 @@ void MenuRuntime::bindGameLoaded(const bool& gameLoaded)
 void MenuRuntime::unbindGameLoaded()
 {
     runtime->gameLoadedWord = nullptr;
+}
+
+void MenuRuntime::bindInGame(RetailMenuInGameHost* inGame)
+{
+    runtime->inGameHost = inGame;
+}
+
+void MenuRuntime::adoptAchievements(const RetailAchievementState& live)
+{
+    // GS3DStuff::unload 0x2de919 has set GSLoading::s_bGameLoaded clear (0x2deaba) before GSMainMenu::ctor.
+    runtime->achievements = live.detached(false);
+}
+
+const RetailAchievementState* MenuRuntime::achievements() const
+{
+    return runtime->achievements ? &*runtime->achievements : nullptr;
 }
 
 void MenuRuntime::bindSoundManager(RetailAudio* soundManager)

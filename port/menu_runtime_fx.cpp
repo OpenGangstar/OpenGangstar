@@ -133,14 +133,12 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         // OG-395: Widgets::IGMenu::Show 0x2ed005, Disable 0x2ef065, OnEvent 0x2edd6d and UpdateLocalization 0x2edc7d are
         // ported.
         {"Widgets::IGMenu", "widgetIGMenu", 0x4c, {}},
-        {"Widgets::Objective", "widgetObjective", 0x1c,
-         {{0x4, "Widgets::Objective::Show", 0x2ecf79}, {0x14, "Widgets::Objective::OnEvent", 0x2ef901},
-          {0x18, "Widgets::Objective::UpdateLocalization", 0x2edc1d}}},
+        // OG-478: Widgets::Objective::Show 0x2ecf79, OnEvent 0x2ef901 and UpdateLocalization 0x2edc1d are ported.
+        {"Widgets::Objective", "widgetObjective", 0x1c, {}},
         {"Widgets::Shop", "widgetShop", 0x4c,
          {{0x14, "Widgets::Shop::OnEvent", 0x2ed17d}, {0x18, "Widgets::Shop::UpdateLocalization", 0x2ed6bd}}},
-        {"Widgets::MapLegend", "widgetMapLegend", 0x38,
-         {{0x4, "Widgets::MapLegend::Show", 0x2ecf0d}, {0x14, "Widgets::MapLegend::OnEvent", 0x2ed299},
-          {0x18, "Widgets::MapLegend::UpdateLocalization", 0x2edb61}}},
+        // OG-478: Widgets::MapLegend::Show 0x2ecf0d, OnEvent 0x2ed299 and UpdateLocalization 0x2edb61 are ported.
+        {"Widgets::MapLegend", "widgetMapLegend", 0x38, {}},
         {"Widgets::Corruption", "widgetCorruption", 0x18,
          {{0x14, "Widgets::Corruption::OnEvent", 0x2ed139},
           {0x18, "Widgets::Corruption::UpdateLocalization", 0x2ef0b1}}},
@@ -219,10 +217,9 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         // OG-398: Menus::MainMenu::GotFocus 0x2e87f5, LostFocus 0x2e9285, Update 0x2ea699 and Notify 0x2ea479 are
         // ported in RetailMenuState.
         {"Menus::MainMenu", "MainMenu", 0x6c, {0, 0x14}, {}},
-        // OG-398: Menus::Map::Notify 0x2e78ad is ported in RetailMenuState.
-        {"Menus::Map", "Map", 0x70, {0x1b, 1, 2, 4},
-         {{0x14, "Menus::Map::GotFocus", 0x2e90cd}, {0x18, "Menus::Map::LostFocus", 0x2e92f5},
-          {0x1c, "Menus::Map::Update", 0x2ebb31}}},
+        // OG-398: Menus::Map::Notify 0x2e78ad is ported in RetailMenuState. OG-478: so are Menus::Map::GotFocus
+        // 0x2e90cd, LostFocus 0x2e92f5 and Update 0x2ebb31.
+        {"Menus::Map", "Map", 0x70, {0x1b, 1, 2, 4}, {}},
         {"Menus::ServiceMissions", "ServiceMissions", 0x68, {0x1b, 1, 0x11, 0x13, 6, 0x12, 0xf},
          {{0x14, "Menus::ServiceMissions::GotFocus", 0x2e8fe9}, {0x18, "Menus::ServiceMissions::LostFocus", 0x2e92c9},
           {0x34, "Menus::ServiceMissions::Notify", 0x2eb9dd}}},
@@ -450,6 +447,14 @@ void RetailMenuWidget::show()
         volumesShow();
         return;
     }
+    if (cls == "Widgets::Objective") {
+        objectiveShow(); // OG-478: its MenuWidget::Show is the first call there
+        return;
+    }
+    if (cls == "Widgets::MapLegend") {
+        mapLegendShow();
+        return;
+    }
     baseShow();
     if (cls == "Widgets::IGMenu") {
         igMenuShowButtons(); // OG-395: Widgets::IGMenu::Show 0x2ed005: MenuWidget::Show, then ShowButtons 0x2ec33d
@@ -536,6 +541,10 @@ void RetailMenuWidget::onEvent(RetailFxEvent& event)
         mainMenuOnEvent(event);
     } else if (cls == "Widgets::Language") {
         languageOnEvent(event);
+    } else if (cls == "Widgets::Objective") {
+        objectiveOnEvent(event);
+    } else if (cls == "Widgets::MapLegend") {
+        mapLegendOnEvent(event);
     }
 }
 
@@ -659,6 +668,10 @@ void RetailMenuWidget::updateLocalization()
         mainMenuUpdateLocalization();
     } else if (cls == "Widgets::Language") {
         languageUpdateLocalization();
+    } else if (cls == "Widgets::Objective") {
+        objectiveUpdateLocalization();
+    } else if (cls == "Widgets::MapLegend") {
+        mapLegendUpdateLocalization();
     }
 }
 
@@ -987,6 +1000,86 @@ void RetailMenuWidget::igMenuUpdateLocalization()
     }
     igMenuBackText(site);
     retailMenuClearFocus(menu);
+}
+
+// ---------------------------------------------------------------- OG-478: Widgets::Objective / Widgets::MapLegend
+
+// Widgets::Objective::Show 0x2ecf79: MenuWidget::Show, then on the widget's RenderFX (+0x8), all with play false:
+// GotoFrame(character, byte +0x18 ? "open" 0x41aa98 : "close" 0x41aaa0) 0x3ec219, GotoFrame("widgetObjective.btnObjective"
+// 0x41aac4, the same label) 0x3ee1c1 and GotoFrame("widgetObjective.arrow" 0x41aaec, +0x18 ? "up" 0x406164 : "down"
+// 0x41aae4). The byte is read again before each call.
+void RetailMenuWidget::objectiveShow()
+{
+    baseShow();
+    menu.renderFX.gotoFrame(character, byte(0x18) ? "open" : "close", false);
+    menu.gotoFrame("widgetObjective.btnObjective", byte(0x18) ? "open" : "close", false);
+    menu.gotoFrame("widgetObjective.arrow", byte(0x18) ? "up" : "down", false);
+}
+
+// Widgets::Objective::OnEvent 0x2ef901: MenuWidget::OnEvent (nothing); a release (type 6) named "btnObjective" (strcmp):
+// SoundManager +0x8c = 1, playEx(0xdc, NULL, false, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0; byte +0x18 ^= 1;
+// the three GotoFrames of Show with the new value; this vt+0x18 (UpdateLocalization); the event is handled (+0x24 = 1).
+void RetailMenuWidget::objectiveOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6 || event.name != "btnObjective") return;
+    menu.manager.renderFx().playSound(0xdc);
+    setByte(0x18, byte(0x18) ^ 1);
+    menu.renderFX.gotoFrame(character, byte(0x18) ? "open" : "close", false);
+    menu.gotoFrame("widgetObjective.btnObjective", byte(0x18) ? "open" : "close", false);
+    menu.gotoFrame("widgetObjective.arrow", byte(0x18) ? "up" : "down", false);
+    updateLocalization();
+    event.handled = true;
+}
+
+// Widgets::Objective::UpdateLocalization 0x2edc1d: MenuWidget::UpdateLocalization (nothing); when +0x14 != -1
+// RenderFX::SetText("widgetObjective.text", StringManager::getString(+0x14), true) 0x3eec4d; then
+// SetText("widgetObjective.btnObjective.text", getString(0x1038), true).
+void RetailMenuWidget::objectiveUpdateLocalization()
+{
+    const char* site = "Widgets::Objective::UpdateLocalization 0x2edc1d";
+    const int32_t id = word(0x14);
+    if (id != -1) setPathText("widgetObjective.text", localizedString(id, site), true, id, site);
+    setPathText("widgetObjective.btnObjective.text", localizedString(0x1038, site), true, 0x1038, site);
+}
+
+// Widgets::MapLegend::Show 0x2ecf0d: MenuWidget::Show, then (play false) GotoFrame(character, byte +0x34 ? "open" :
+// "close") and GotoFrame("widgetMapLegend.btnLegend" 0x41aaa8, the same label). No arrow frame here.
+void RetailMenuWidget::mapLegendShow()
+{
+    baseShow();
+    menu.renderFX.gotoFrame(character, byte(0x34) ? "open" : "close", false);
+    menu.gotoFrame("widgetMapLegend.btnLegend", byte(0x34) ? "open" : "close", false);
+}
+
+// Widgets::MapLegend::OnEvent 0x2ed299: MenuWidget::OnEvent; a release named "btnLegend" (0x41aab8): sound 0xdc in the
+// +0x8c bracket, byte +0x34 ^= 1, then (play false) GotoFrame(character, new ? "open" : "close"),
+// GotoFrame("widgetMapLegend.btnLegend", new ? "open" : "close"), GotoFrame("widgetMapLegend.arrow" 0x41ab58, new ?
+// "down" : "up") (the reverse of Objective's arrow), and the event is handled. No UpdateLocalization call.
+void RetailMenuWidget::mapLegendOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6 || event.name != "btnLegend") return;
+    menu.manager.renderFx().playSound(0xdc);
+    setByte(0x34, byte(0x34) ^ 1);
+    menu.renderFX.gotoFrame(character, byte(0x34) ? "open" : "close", false);
+    menu.gotoFrame("widgetMapLegend.btnLegend", byte(0x34) ? "open" : "close", false);
+    menu.gotoFrame("widgetMapLegend.arrow", byte(0x34) ? "down" : "up", false);
+    event.handled = true;
+}
+
+// Widgets::MapLegend::UpdateLocalization 0x2edb61: for row 0..7 whose id (+0x14 + 4 * row, constructed 0x105c, 0x105b,
+// 0x1054, 0x1056, 0x1057, 0x105a, 0x1059, 0x1058) is not -1: sprintf(buf, "widgetMapLegend.group.txt%d", row) and
+// RenderFX::SetText(buf, getString(id), true); then SetText("widgetMapLegend.btnLegend.text", getString(0x1052), true).
+void RetailMenuWidget::mapLegendUpdateLocalization()
+{
+    const char* site = "Widgets::MapLegend::UpdateLocalization 0x2edb61";
+    for (int32_t row = 0; row < 8; ++row) {
+        const int32_t id = word(0x14 + 4 * static_cast<uint32_t>(row));
+        if (id == -1) continue;
+        char path[0x40];
+        std::snprintf(path, sizeof path, "widgetMapLegend.group.txt%d", row);
+        setPathText(path, localizedString(id, site), true, id, site);
+    }
+    setPathText("widgetMapLegend.btnLegend.text", localizedString(0x1052, site), true, 0x1052, site);
 }
 
 // Widgets::BlackBox::SetState 0x2ecd0d: when MenuWidget::IsVisible and +0x14 != state: +0x14 = state, then
@@ -1508,6 +1601,11 @@ void RetailMenuState::gotFocus()
         optionLanguageGotFocus();
         return;
     }
+    // OG-478: Menus::Map::GotFocus 0x2e90cd runs MenuState::GotFocus inside Menus::InGameMenu::GotFocus.
+    if (cls == "Menus::Map") {
+        mapGotFocus();
+        return;
+    }
     baseGotFocus();
     // OG-398: Menus::MainMenu::GotFocus 0x2e87f5.
     if (cls == "Menus::MainMenu") {
@@ -1552,6 +1650,8 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
         // OG-398: Menus::MainMenu::LostFocus 0x2e9285: MenuState::LostFocus, then widget 0 (NULL while +0x1a8 <= 0)
         // SetListener(NULL).
         setWidgetListener(menu, 0, nullptr, "Menus::MainMenu::LostFocus 0x2e9285");
+    } else if (cls == "Menus::Map") {
+        mapLostFocus(); // OG-478: Menus::Map::LostFocus 0x2e92f5
     } else if (cls == "Menus::OptionControls" || cls == "Menus::OptionLanguage" || cls == "Menus::InfoAbout" ||
                cls == "Menus::InfoStatistics") {
         // OG-395: Menus::InGameMenu::LostFocus 0x2e9309 (their vt+0x18): MenuState::LostFocus, then widget 1 (NULL while
@@ -1564,6 +1664,7 @@ void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
 {
     if (overridden(0x1c)) unported(0x1c);
     if (std::strcmp(kind.className, "Menus::MainMenu") == 0) mainMenuUpdate(); // OG-398: 0x2ea699
+    else if (std::strcmp(kind.className, "Menus::Map") == 0) mapUpdate();      // OG-478: 0x2ebb31
 }
 
 void RetailMenuState::update(int32_t) // MenuFX::State::Update(int) 0x2e7329: vt+0x1c
@@ -1934,6 +2035,82 @@ int32_t RetailMenuState::mapNotify(const RetailMenuWidget* source, int32_t messa
     default: break;
     }
     return 1;
+}
+
+// OG-478: Menus::Map::GotFocus 0x2e90cd (+0x6c the input delay, +0x69, +0x68 the quit confirm):
+//   Menus::InGameMenu::GotFocus 0x2e88a9; +0x6c = 250 (0xfa); the byte +0x69 = 1;
+//   widget 1 (Widgets::IGMenu; NULL while +0x1a8 <= 1): SetButtonInfo(0, 0x102d, true), (1, 0x102e, true),
+//     (2, 0x102f, true), (3, 0x1009, true) 0x2ec115, SetTitleText(0x1051) 0x2ebe8d (+0x3c), SetBackButtonText(0x1026)
+//     0x2ebe91 (+0x40), GoToFrame("Show4" 0x419f0c) 0x2ecb9d;
+//   widget 2 (Widgets::Objective; NULL while +0x1a8 <= 2): SetObjectiveText 0x2ebe99 of ScriptManager::getInstance
+//     0x33d361 ->getMission 0x33d08d ->Mission::getLastObjectiveText 0x335c35, read a second time when the first is not
+//     -1 (0x2e9162), else 0x1055;
+//   MenuManager::initMap 0x2e7165;
+//   Widgets::BlackBox::SetState(widget 0x1b, NULL while +0x1a8 <= 0x1b, 1) 0x2ecd0d;
+//   Widgets::IGMenu::SetActiveButton(widget 1, 5, false) 0x2ecc4d (5: no button is selected).
+void RetailMenuState::mapGotFocus()
+{
+    const char* site = "Menus::Map::GotFocus 0x2e90cd";
+    inGameMenuGotFocus();
+    setWord(0x6c, 0xfa);
+    setByte(0x69, 1);
+    auto* igMenu = menuWidgetAt(menu, 1);
+    if (!igMenu)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 1 and "
+                                                  "Widgets::IGMenu::SetButtonInfo 0x2ec115 writes +0x14 of NULL.");
+    igMenu->igMenuSetButtonInfo(0, 0x102d, true);
+    igMenu->igMenuSetButtonInfo(1, 0x102e, true);
+    igMenu->igMenuSetButtonInfo(2, 0x102f, true);
+    igMenu->igMenuSetButtonInfo(3, 0x1009, true);
+    igMenu->setWord(0x3c, 0x1051); // Widgets::IGMenu::SetTitleText 0x2ebe8d
+    igMenu->setWord(0x40, 0x1026); // Widgets::IGMenu::SetBackButtonText 0x2ebe91
+    igMenu->igMenuGoToFrame("Show4");
+    auto* objective = menuWidgetAt(menu, 2);
+    auto& host = menu.manager.renderFx();
+    const int32_t text = host.lastObjectiveText() == -1 ? 0x1055 : host.lastObjectiveText();
+    if (!objective)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 2 and "
+                                                  "Widgets::Objective::SetObjectiveText 0x2ebe99 writes +0x14 of NULL.");
+    objective->objectiveSetText(text);
+    host.initMap();
+    auto* blackBox = menuWidgetAt(menu, 0x1b);
+    if (!blackBox)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 0x1b and "
+                                                  "Widgets::BlackBox::SetState 0x2ecd0d calls MenuWidget::IsVisible on "
+                                                  "NULL.");
+    blackBox->blackBoxSetState(1);
+    igMenu->igMenuSetActiveButton(5, false);
+}
+
+// Menus::Map::LostFocus 0x2e92f5: MenuState::LostFocus 0x2e9281 (nothing), then MenuManager::cleanupMap 0x2e66b5. It
+// leaves widget 1's listener (Menus::InGameMenu::LostFocus 0x2e9309 is not called).
+void RetailMenuState::mapLostFocus()
+{
+    menu.manager.renderFx().cleanupMap();
+}
+
+// Menus::Map::Update 0x2ebb31: MenuState::Update 0x2e9511 (nothing); +0x6c = d2iz(i2d(+0x6c) - StateMachine::
+// getTimeStamp 0x2d6195) (the application StateMachine, 0x2ebb5a); then when the byte +0x68 is set: +0x68 = 0 and
+// Menus::Confirm::Confirmed 0x2e7385 of MenuManager::getState("Confirm"):
+//   true: the quit to the main menu (0x2ebb96..0x2ebc36, RetailMenuHost::quitToMainMenu) and return (0x2ebc38);
+//   false: SoundManager +0x8c = 1, playEx(0xdb, NULL, false, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0.
+// Then, while MenuManager::consumedCursors 0x2e3f19 (+0x19c) <= 0: MenuManager::updateMap 0x2e6fe1 and updateMarkers
+// 0x2e6949.
+void RetailMenuState::mapUpdate()
+{
+    auto& host = menu.manager.renderFx();
+    setWord(0x6c, retailD2iz(static_cast<double>(word(0x6c)) - host.timeStamp()));
+    if (byte(0x68)) {
+        setByte(0x68, 0);
+        if (retailMenuConfirmConfirmed(menu.getState("Confirm"))) {
+            host.quitToMainMenu();
+            return;
+        }
+        host.playSound(0xdb);
+    }
+    if (menu.manager.consumedCursorCount > 0) return;
+    host.updateMap();
+    host.updateMarkers();
 }
 
 // Menus::OptionLanguage::GotFocus 0x2e8c15: Menus::Options::GotFocus 0x2e8ac9; Widgets::IGMenu::SetActiveButton(widget 1,

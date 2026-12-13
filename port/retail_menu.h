@@ -312,6 +312,49 @@ public:
         throw RetailMenuError("RetailMenuHost::missionState: ScriptManager::getMission 0x33d08d -> Mission::getState "
                               "0x335c99 has no owner on this host.");
     }
+    // OG-478: the callees of Menus::Map::GotFocus 0x2e90cd / LostFocus 0x2e92f5 / Update 0x2ebb31 outside the menu.
+    // ScriptManager::getInstance 0x33d361 -> getMission 0x33d08d -> Mission::getLastObjectiveText 0x335c35
+    // (GotFocus 0x2e915a / 0x2e916a / 0x2e91b0).
+    virtual int32_t lastObjectiveText()
+    {
+        throw RetailMenuError("RetailMenuHost::lastObjectiveText: ScriptManager::getMission 0x33d08d -> "
+                              "Mission::getLastObjectiveText 0x335c35 has no owner on this host.");
+    }
+    // MenuManager::initMap 0x2e7165 (GotFocus 0x2e9178 / 0x2e91c2), updateMap 0x2e6fe1 and updateMarkers 0x2e6949
+    // (Update 0x2ebc78 / 0x2ebc7e), cleanupMap 0x2e66b5 (LostFocus 0x2e9300: TargetMarker::getInstance()->+0x18 = 1).
+    // The MenuManager map fields (+0x4..+0x40) are the host's with the Map and TargetMarker singletons and the
+    // RetailMenuMapHost callees (RetailMenuMapView).
+    virtual void initMap()
+    {
+        throw RetailMenuError("RetailMenuHost::initMap: MenuManager::initMap 0x2e7165 (the Map / TargetMarker "
+                              "singletons, the player) has no owner on this host.");
+    }
+    virtual void updateMap()
+    {
+        throw RetailMenuError("RetailMenuHost::updateMap: MenuManager::updateMap 0x2e6fe1 (the Map singleton, the "
+                              "touch screen) has no owner on this host.");
+    }
+    virtual void updateMarkers()
+    {
+        throw RetailMenuError("RetailMenuHost::updateMarkers: MenuManager::updateMarkers 0x2e6949 (the TargetMarker, "
+                              "the MiniMap's tracked objects) has no owner on this host.");
+    }
+    virtual void cleanupMap()
+    {
+        throw RetailMenuError("RetailMenuHost::cleanupMap: MenuManager::cleanupMap 0x2e66b5 (TargetMarker::getInstance "
+                              "+0x18) has no owner on this host.");
+    }
+    // Menus::Map::Update 0x2ebb31's confirmed quit, 0x2ebb96..0x2ebc36: the quit save unless Mission::getState() is 4
+    // (SaveGame::SampleAndSave 0x344821), PlayerTest::switchContext(0, false) 0x301a75, MenuManager::setText(0..16, -1,
+    // 0), enableAnims(false), popAll(false), the StateMachine::popState loop, SoundManager::endCutscene 0x352a55,
+    // GS3DStuff::unload 0x2de919 and StateMachine::switchState<GSMainMenu> 0x2e3771 (through the GOT, 0x2ebc36).
+    // Map::Update returns right after it (0x2ebc38).
+    virtual void quitToMainMenu()
+    {
+        throw RetailMenuError("RetailMenuHost::quitToMainMenu: Menus::Map::Update 0x2ebb31's quit (SaveGame::"
+                              "SampleAndSave, GS3DStuff::unload 0x2de919, switchState<GSMainMenu> 0x2e3771) has no "
+                              "owner on this host.");
+    }
     // Application +0x44 StringManager: +0x4 (the current pack), loadPack 0x34bb9d, switchPack 0x34b315.
     virtual int32_t currentPack()
     {
@@ -338,6 +381,20 @@ public:
     }
 };
 
+// MenuManager's map fields (+0x4..+0x40).
+struct RetailMenuMap {
+    int32_t viewWidth = 0, viewHeight = 0;             // +0x4, +0x8
+    int32_t left = 0, top = 0, right = 0, bottom = 0;  // +0xc..+0x18
+    int32_t screenOffset = 0;                          // +0x1c
+    // OG-478: MenuManager::MenuManager 0x2e477c stores +0x28 = 0.5f (0x3f000000) and +0x40 = 0.01f (0x3c23d70a);
+    // initMap 0x2e7165 sets neither.
+    float zoom = 0, maxZoom = 0, minZoom = 0.5f;       // +0x20, +0x24, +0x28
+    int32_t lastX = 0, lastY = 0;                      // +0x30, +0x34
+    int32_t pinch = 0;                                 // +0x38
+    int32_t mode = 0;                                  // +0x3c (getMapMode: touches last update)
+    float zoomSpeed = 0.01f;                           // +0x40
+};
+
 class RetailMenuManager {
 public:
     explicit RetailMenuManager(RetailMenuHost& host);
@@ -362,6 +419,9 @@ public:
     RetailMenuHost& renderFx() const { return host; }  // +0xbc (showDialogArrow's RenderFX::SetVisible)
 
     // state, by original offset
+    // OG-478: +0x4..+0x40, the pause-map fields RetailMenuMapView reads and writes (initMap 0x2e7165 / updateMap /
+    // updateMarkers) and MenuManager::_drawMap 0x2e6ab1 reads.
+    RetailMenuMap map;
     int32_t mapView = 0;                               // +0x44 (depth of the "Map" state, isInGameMenu)
     std::array<int32_t, 2> tutorialIds{-1, -1};        // +0x48 / +0x4c (the ctor 0x2e47b2 / 0x2e47b4 store -1)
     int32_t repairCost = 0;                            // +0x50
@@ -412,18 +472,6 @@ struct RetailMenuMapState {
     float worldMinX = 0, worldMinY = 0, worldMaxX = 0, worldMaxY = 0; // +0x2c..+0x38
 };
 
-// MenuManager's map fields (+0x4..+0x40).
-struct RetailMenuMap {
-    int32_t viewWidth = 0, viewHeight = 0;             // +0x4, +0x8
-    int32_t left = 0, top = 0, right = 0, bottom = 0;  // +0xc..+0x18
-    int32_t screenOffset = 0;                          // +0x1c
-    float zoom = 0, maxZoom = 0, minZoom = 0;          // +0x20, +0x24, +0x28
-    int32_t lastX = 0, lastY = 0;                      // +0x30, +0x34
-    int32_t pinch = 0;                                 // +0x38
-    int32_t mode = 0;                                  // +0x3c (getMapMode: touches last update)
-    float zoomSpeed = 0;                               // +0x40
-};
-
 struct RetailMapMarker {                               // TargetMarker
     float heading = 0;                                 // +0xc
     int32_t x = 0, y = 0;                              // +0x10, +0x14
@@ -468,6 +516,21 @@ private:
     RetailMenuMapHost& host;
     RetailMenuMapState& map;
     RetailMapMarker& marker;
+};
+
+// OG-478: the in-game owners of the Menus::Map callees outside the menu (RetailMenuHost::missionState,
+// lastObjectiveText, initMap, updateMap, updateMarkers, cleanupMap and quitToMainMenu), which MenuRuntime forwards to
+// while a world binds them (MenuRuntime::bindInGame). Unbound (the front end), those RetailMenuHost reads throw.
+class RetailMenuInGameHost {
+public:
+    virtual ~RetailMenuInGameHost() = default;
+    virtual int32_t missionState() = 0;      // ScriptManager::getMission 0x33d08d -> Mission::getState 0x335c99
+    virtual int32_t lastObjectiveText() = 0; // Mission::getLastObjectiveText 0x335c35
+    virtual void initMap() = 0;              // MenuManager::initMap 0x2e7165
+    virtual void updateMap() = 0;            // MenuManager::updateMap 0x2e6fe1
+    virtual void updateMarkers() = 0;        // MenuManager::updateMarkers 0x2e6949
+    virtual void cleanupMap() = 0;           // MenuManager::cleanupMap 0x2e66b5
+    virtual void quitToMainMenu() = 0;       // Menus::Map::Update 0x2ebb96..0x2ebc36
 };
 
 // ---------------------------------------------------------------- Shop

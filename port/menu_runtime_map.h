@@ -30,20 +30,27 @@
 //                      RetailAnimObject::update (Update 0x349639 is UpdateFrame) over the MiniMap's sprite. An
 //                      object is the entry's position in the list.
 //
-// Front end only: no production state pushes the MenuFX "Map" state yet (MENUS.md), so nothing calls
-// RetailMenuMapView in the game; RetailWorldSession or the in-game menu composes this host when it does.
+// OG-478: GSInGameMenu::update 0x2e2725 pushes the MenuFX "Map" state in the retail session; its Menus::Map::GotFocus /
+// Update / LostFocus reach RetailMenuMapView through RetailMenuInGameMap below (the ApplicationWorld's
+// RetailMenuInGameHost, MenuRuntime::bindInGame).
 
 #include "retail_menu.h"
 
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 class RetailCharacterVehicle;
 class RetailMiniMap;
 class RetailPlayerObject;
 class TouchScreenBase;
 struct RetailSprite;
+struct RetailMapState;
+struct RetailTargetMarker;
+struct RetailMinimapObject;
+struct RetailHudCommand;
+using RetailHudDrawList = std::vector<RetailHudCommand>;
 
 struct RetailMenuMapOwners {
     // Application::GetScreenDimensions 0x2d483d: {width, height}.
@@ -74,4 +81,73 @@ class RetailMenuMapWorldHost final : public RetailMenuMapHost {
     RetailPlayerObject &player(const char *read);
     RetailCharacterVehicle &vehicle(const char *read);
     RetailMenuMapOwners o;
+};
+
+// OG-478: MenuManager's pause-map code over the application's singletons. The Map singleton is CHudManager's (the
+// RetailMapState the MiniMap draws, retail_minimap.h) and the TargetMarker the MiniMap initialised
+// (RetailTargetMarker); RetailMenuMapView keeps its own field views of both (RetailMenuMapState / RetailMapMarker: the
+// same words, Map +0x0..+0x38 and TargetMarker +0xc..+0x18), so each call copies them in, runs, and copies them back.
+// MenuManager +0x4..+0x40 is RetailMenuManager::map.
+struct RetailMenuInGameMapOwners {
+    RetailMenuMapOwners world;
+    RetailMapState &map;               // Map::getInstance
+    RetailTargetMarker &targetMarker;  // TargetMarker::getInstance
+    RetailMenuMap &fields;             // MenuManager +0x4..+0x40
+};
+
+class RetailMenuInGameMap {
+  public:
+    explicit RetailMenuInGameMap(RetailMenuInGameMapOwners owners);
+    void initMap();       // MenuManager::initMap 0x2e7165
+    void updateMap();     // MenuManager::updateMap 0x2e6fe1
+    void updateMarkers(); // MenuManager::updateMarkers 0x2e6949
+    // MenuManager::cleanupMap 0x2e66b5: TargetMarker::getInstance 0x32bf2d ->+0x18 = 1 (the HUD's arrow shows again).
+    void cleanupMap();
+
+  private:
+    template <class Step> void run(Step step);
+    RetailMenuInGameMapOwners o;
+    RetailMenuMapWorldHost host;
+};
+
+// OG-478: MenuManager::_drawMap 0x2e6ab1 (MenuManager::draw 0x2e4695 while the Map state is the top one), drawn after
+// Map::draw 0x328c49 (RetailMapState::draw). Map::getScaledSize 0x2e6565 (w, h) and the Map bounds +0x2c..+0x38; for
+// each node of CHudManager +0x88 MiniMap +0x3c, in list order, the node's object (+0x8) by LevelObject::s_type[byte
+// +0x24]:
+//   13: drawn only when Shop::unlocked 0x305cc5 (LevelObject +4 bit 0, `object.itemUnlocked` here);
+//   15 with +0x58 == 3: drawn only when WantedLevelManager +8 > 0 and Item::unlocked 0x2fc12d;
+//   any other: drawn.
+// A drawn object's GetPosition (vt+0x30): x = f2iz(i2f(w) * ((pos.x - minX) / (maxX - minX))), the y fraction
+// ((-pos.y - minY) / (maxY - minY)) times i2f(h); outside left (+0xc) by x the node is skipped before y's f2iz; then
+// y < top (+0x10), x > right (+0x14) or y > bottom (+0x18) skip it. Else AnimObject::SetPosition(i2f(+0x1c - left + x),
+// i2f(y - top), 0) 0x3493c1 on the node's marker (+0xc) and AnimObject::Draw 0x34950d. Then TargetMarker::draw 0x32be75.
+// `object` reads a tracked object (category, item kind and unlock, position) as MiniMap::draw2d's scene does; for a
+// category-13 object it reports Shop::unlocked in itemUnlocked.
+void retailMenuDrawMap(const RetailMenuMap &fields, const RetailMapState &map, RetailMiniMap &minimap,
+                       const RetailTargetMarker &targetMarker, const RetailSprite &sprite, int32_t wantedLevel,
+                       const std::function<RetailMinimapObject(uint64_t)> &object, RetailHudDrawList &out);
+
+// OG-478: the RetailMenuInGameHost a world binds into MenuRuntime (MenuRuntime::bindInGame): Mission::getState /
+// getLastObjectiveText and the quit of Menus::Map::Update through its owners, the pause map through
+// RetailMenuInGameMap.
+struct RetailMenuInGameOwners {
+    std::function<int32_t()> missionState;      // ScriptManager::getMission 0x33d08d -> Mission::getState 0x335c99
+    std::function<int32_t()> lastObjectiveText; // Mission::getLastObjectiveText 0x335c35
+    std::function<void()> quitToMainMenu;       // Menus::Map::Update 0x2ebb96..0x2ebc36
+};
+
+class RetailMenuInGameBinding final : public RetailMenuInGameHost {
+  public:
+    RetailMenuInGameBinding(RetailMenuInGameOwners owners, RetailMenuInGameMap &map);
+    int32_t missionState() override;
+    int32_t lastObjectiveText() override;
+    void initMap() override { map.initMap(); }
+    void updateMap() override { map.updateMap(); }
+    void updateMarkers() override { map.updateMarkers(); }
+    void cleanupMap() override { map.cleanupMap(); }
+    void quitToMainMenu() override;
+
+  private:
+    RetailMenuInGameOwners o;
+    RetailMenuInGameMap &map;
 };

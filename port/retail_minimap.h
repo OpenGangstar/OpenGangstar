@@ -133,7 +133,11 @@ public:
     void draw2d(RetailMapState& map, RetailTargetMarker& targetMarker, const RetailMinimapScene& scene,
                 RetailHudDrawList& out);
 
-    RetailHudElement element; // VirtualButton base: flags, touch region
+    // VirtualButton base: flags, touch region. OG-478: a VirtualButton of EvVButton::ButtonType 7 (the HUD pause
+    // button): MiniMap's vtable 0x4ac4b8 keeps VirtualButton::processTouch 0x32c729 (vt+0x28) and
+    // processTouchRelease 0x32c68d (vt+0x2c), which CHudManager::update's routing pass calls, so a release in the
+    // region raises EvVirtualButton(Released, 7) through the bound RetailHudInput (RetailHud::bindInput).
+    RetailHudVirtualButton element;
     int32_t inset = 18;
     float scale = 1.0f;
     float minimumSpeed = 30.0f, maximumSpeed = 100.0f, minimumScale = 1.5f, maximumScale = 2.5f;

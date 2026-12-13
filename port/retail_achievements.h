@@ -53,9 +53,15 @@ public:
     void reset();
     void restore(const std::vector<SaveBlock>& blocks);
     // OG-476: SaveGame::LoadAndApply 0x34425d over an opened file with GSLoading::s_bGameLoaded clear (GSMainMenu::ctor
-    // 0x2e3014): after reset(), retailLoadAndApply, so only the stat (8) and achievement (16) blocks apply, in file
-    // order and up to a block cut short (the blocks read before it stay applied). Returns LoadAndApply's result.
+    // 0x2e3014): retailLoadAndApply, so only the stat (8) and achievement (16) blocks apply, in file order and up to a
+    // block cut short (the blocks read before it stay applied). Returns LoadAndApply's result. OG-478: over the live
+    // state, with no reset (GSMainMenu::ctor resets nothing first, and LoadAndApply clears no stat or achievement):
+    // what no block writes keeps its value, and an empty file changes nothing. The completed-achievement queue is
+    // drained (LoadAndApply's hasNewCompletedAchievements / popCompletedAchievement loop).
     bool loadAndApply(const std::vector<uint8_t>& file); // SaveBytes
+    // OG-478: the state the world leaves when it ends, as an application-lifetime AchievementManager: a copy reading its
+    // own GSLoading::s_bGameLoaded word (`gameLoaded`) instead of the world loader's.
+    RetailAchievementState detached(bool gameLoaded) const;
     // OG-476: AchievementManager after ScriptManager::loadGame 0x33ef25 when SaveGame::LoadAndApply returned false
     // (game loaded): reset(), then the stat (8) and achievement (16) blocks that `state` holds (the ones LoadAndApply
     // applied before the short read; resetGame never clears the others), then loadGame's resetGame(false, -1) 0x33ef74
@@ -141,3 +147,6 @@ std::optional<RetailAchievementState> loadMenuAchievementState(ResourceFileSyste
 // stat and achievement blocks up to the short read. nullopt when the file is absent or empty (LoadAndApply applies
 // nothing). Throws RetailSaveError where LoadAndApply does not terminate or writes before s_stats.
 std::optional<RetailAchievementState> loadMenuAchievementSave(ResourceFileSystem& files, const char* filename);
+// OG-478: the same LoadAndApply over a live state (the AchievementManager a quit to the menu leaves, MenuRuntime), with
+// no reset. False, and nothing applied, when the file is absent or empty.
+bool applyMenuAchievementSave(ResourceFileSystem& files, const char* filename, RetailAchievementState& live);
