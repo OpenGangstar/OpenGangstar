@@ -14,6 +14,7 @@ void verifyFightUpdateSplit()
     playback->random48 = random.get();
     playback->player = CityPlayerPose{{0, -400, 0}, 0};
     playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+    playback->payphoneEnabled["Loco_00"] = playback->nextListZeroAdd(); // OG-482: script 17's Enable
     // Run the attacker in until the player takes a punched reaction.
     int frames = 0;
     for (; frames < 400 && playback->playerCombat.clock.animation == -1; ++frames)
@@ -50,7 +51,7 @@ void verifyFightUpdateSplit()
 
 // OG-480: updateFightNpcs split per NPC for the list-0 walk in Add order. spawnFightOpponent (Enable: LevelObject::enable
 // 0x316faa -> GameObjectList::Add 0x314b0c) stamps the next list-0 sequence; fightNpcObjects lists the payphone attacker
-// (sequence 0) and the enabled fight opponents (actor order, each with its stamp; a disabled one is out of list 0);
+// (OG-482: at its Enable's place) and the enabled fight opponents (actor order, each with its stamp; a disabled one is out of list 0);
 // the per-NPC updates after advanceMeleeClock are frame for frame updateFightNpcs.
 void verifyFightNpcListZero()
 {
@@ -119,20 +120,82 @@ void verifyFightNpcListZero()
         require(same, "The per-NPC updateFightNpc after advanceMeleeClock differs from updateFightNpcs.");
     }
     require(whole.random->state() != RetailRandom48().state(), "The fight drew no lrand48 to compare the split on.");
-    // The payphone attacker: in list 0 once ActorAttack(attacker, Player) issued, sequence 0, first.
+    // The payphone attacker: in list 0 once ActorAttack(attacker, Player) issued.
     auto payphone = std::make_unique<CityOpening>(meleeTestOpening(0));
     auto attacker = std::make_unique<CityPlayback>();
     attacker->player = CityPlayerPose{{0, -400, 0}, 0};
     objects->clear();
     attacker->fightNpcObjects(*payphone, *objects);
     require(objects->empty(), "fightNpcObjects listed the payphone attacker before its ActorAttack.");
+    // OG-482: listed at its Enable's place (script 17's, payphoneEnabled), after the SpawnPoint objects added before;
+    // an attack with no Enable stops.
     attacker->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
-    attacker->fightNpcObjects(*payphone, *objects);
-    require(objects->size() == 1 && objects->front().kind == Kind::payphoneAttacker && objects->front().added == 0,
-            "fightNpcObjects did not list the payphone attacker at sequence 0.");
     bool threw = false;
+    try { attacker->fightNpcObjects(*payphone, *objects); } catch (const std::logic_error&) { threw = true; }
+    require(threw && objects->empty(), "fightNpcObjects listed the payphone attacker with no Enable.");
+    attacker->listZeroAdds = 40; // SpawnPoint objects added before the Enable
+    attacker->payphoneEnabled["Loco_00"] = attacker->nextListZeroAdd();
+    attacker->fightNpcObjects(*payphone, *objects);
+    require(objects->size() == 1 && objects->front().kind == Kind::payphoneAttacker && objects->front().added == 41,
+            "fightNpcObjects did not list the payphone attacker at its Enable's list-0 place.");
+    threw = false;
     try { attacker->updateFightNpc(*payphone, *terrain, 16, {0, Kind::spawnSlot, 0}); } catch (const std::logic_error&) { threw = true; }
     require(threw, "updateFightNpc took a SpawnPoint slot.");
+}
+
+// OG-482: NPC::Update 0x2ffe84 in a cinematic (CityPlayback::inCinematic): an NPC without a controller (no AIManager::addAI
+// controller: +428 not 5) whose +428 is not 3 and whose +356 has the attack's 0x40 clears that 0x40 (0x300492) and raises
+// EvNPC 0xd; outside a cinematic, with +428 3 or with a controller it attacks on. NPC::_detect's +356 0x800000 follows the
+// cinematic (it was false in every frame before).
+void verifyCinematicNpcUpdate()
+{
+    const auto terrain = std::make_unique<CityTerrain>(flatTerrain());
+    // The payphone attacker (no controller; meleeTestRecord's +428 is 6) after its ActorAttack(Loco_00, Player).
+    const auto attacker = [&](bool cinematic, int32_t category) {
+        auto opening = std::make_unique<CityOpening>(meleeTestOpening(0));
+        opening->actors.front().npcRecord->fields[0] = category;
+        auto random = std::make_unique<RetailRandom48>();
+        auto playback = std::make_unique<CityPlayback>();
+        playback->random48 = random.get();
+        playback->player = CityPlayerPose{{0, -400, 0}, 0};
+        playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback->payphoneEnabled["Loco_00"] = playback->nextListZeroAdd(); // OG-482: script 17's Enable
+        playback->updateLocoFight(*opening, *terrain, 16);
+        require((playback->payphoneMelee.flags356 & 0x40u) && !playback->fightAiState("Loco_00"),
+                "The payphone attacker's ActorAttack did not set +356 0x40, or it has a controller.");
+        playback->inCinematic = cinematic;
+        playback->updateLocoFight(*opening, *terrain, 16);
+        return playback->payphoneMelee.flags356;
+    };
+    require(!(attacker(true, 6) & 0x40u), "A controller-less attacking NPC kept attacking in a cinematic (0x2ffe84).");
+    require(attacker(false, 6) & 0x40u, "The attacking NPC stopped attacking outside a cinematic.");
+    require(attacker(true, 3) & 0x40u, "An NPC whose +428 is 3 stopped attacking in a cinematic (0x300478 skips it).");
+    // A GuardController NPC (+428 5: AIManager::addAI at its Enable) attacking: no EvNPC 0xd; _detect's 0x800000.
+    auto factions = std::make_unique<RetailFactions>();
+    factions->init();
+    const auto armedTerrain = std::make_unique<CityTerrain>(armedTestTerrain());
+    const auto guard = [&](bool cinematic) {
+        auto opening = std::make_unique<CityOpening>(armedTestOpening(180));
+        opening->actors.front().npcRecord->fields[0] = 5;
+        auto random = std::make_unique<RetailRandom48>();
+        auto playback = std::make_unique<CityPlayback>();
+        playback->random48 = random.get();
+        playback->factions = factions.get();
+        playback->cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback->cameraLookAt = std::array<float, 3>{0, 0, 100};
+        playback->player = CityPlayerPose{{0, 1500, 0}, 0};
+        playback->spawnFightOpponent(*opening, *armedTerrain, {0, "Loco_00", {0, 300, 0}, {0, 0, 0}, true}, true);
+        playback->updateLocoFight(*opening, *armedTerrain, 16);
+        require(playback->fightAiState("Loco_00") && (playback->locoOpponents.at("Loco_00").melee.flags356 & 0x40u),
+                "The +428 5 fight NPC has no controller or did not attack.");
+        playback->inCinematic = cinematic;
+        playback->updateLocoFight(*opening, *armedTerrain, 16);
+        return playback->locoOpponents.at("Loco_00").melee.flags356;
+    };
+    const auto guarded = guard(true), outside = guard(false);
+    require(guarded & 0x40u, "An NPC with a controller stopped attacking in a cinematic (0x2ffe8c tests +0x1c).");
+    require((guarded & 0x800000u) && !(outside & 0x800000u),
+            "NPC::_detect's +356 0x800000 does not follow the cinematic.");
 }
 
 void verifyMeleeAi()
@@ -148,6 +211,7 @@ void verifyMeleeAi()
         playback.updateLocoFight(opening, terrain, 16);
         require(!playback.payphonePursuer, "Pursuit began before ActorAttack.");
         playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback.payphoneEnabled["Loco_00"] = playback.nextListZeroAdd(); // OG-482: script 17's Enable
         const auto& melee = playback.payphoneMelee;
         playback.updateLocoFight(opening, terrain, 16);
         require(playback.payphonePursuer && (melee.flags356 & 0x40u) && melee.target == std::optional<std::string>("Player"),
@@ -217,6 +281,7 @@ void verifyMeleeAi()
         playback.random48 = &random;
         playback.player = CityPlayerPose{{0, -100, 0}, 0};
         playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback.payphoneEnabled["Loco_00"] = playback.nextListZeroAdd(); // OG-482: script 17's Enable
         int frames = 0;
         for (; frames < 40 && playback.playerHealth == 300; ++frames) playback.updateLocoFight(opening, terrain, 16);
         require(playback.playerHealth == 288 && frames >= 15 && frames <= 22,
@@ -232,6 +297,7 @@ void verifyMeleeAi()
         playback.random48 = &random;
         playback.player = CityPlayerPose{{0, -400, 0}, 0};
         playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback.payphoneEnabled["Loco_00"] = playback.nextListZeroAdd(); // OG-482: script 17's Enable
         for (int step = 0; step < 40; ++step) playback.updateLocoFight(opening, walled, 16);
         require(playback.payphonePursuer && playback.payphonePursuer->position[1] > -40 &&
                     playback.payphoneMelee.clock.animation == 39 && playback.playerHealth == 300,
@@ -251,6 +317,7 @@ void verifyMeleeAi()
             fighter.player = CityPlayerPose{{0, 0, 0}, 0};
             fighter.payphonePursuer = CityPlayerPose{{0, 80, 0}, 0};
             fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+            fighter.payphoneEnabled["Loco_00"] = fighter.nextListZeroAdd(); // OG-482: script 17's Enable
             fighter.payphoneMelee.flags4 = flags4;
             // OG-453: standing (civil_man_idle 36): at -1 Character::isDown holds, and PlayerTest::attack kicks.
             fighter.payphoneMelee.clock.animation = 36;
@@ -326,6 +393,7 @@ void verifyArmedNpc()
         playback.cameraPosition = std::array<float, 3>{0, 500, 300};
         playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
         playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback.payphoneEnabled["Loco_00"] = playback.nextListZeroAdd(); // OG-482: script 17's Enable
     };
     [&] {
         // The range switch: out of Fists range the NPC equips its +392 Beretta (equipWeapon, goToCombatIdle 50);

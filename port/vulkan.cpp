@@ -1252,6 +1252,9 @@ struct CityRender : CityMaterialPipelines {
     // with a fight NPC present; `listZeroNpcsAfterSpawns`: list-0 walks in which a fight NPC took its NPC::Update after
     // a SpawnPoint object (an NPC enabled after that object spawned).
     unsigned cinematicObjectPasses = 0, cinematicTrafficSteps = 0, cinematicFightFrames = 0, listZeroNpcsAfterSpawns = 0;
+    // OG-482: `sceneEndObjectPasses`: a scene's last frames whose object pass ran as a cinematic frame's before the
+    // scene's end; `heldObjectPasses`: mission title (Mission states 1 / 2) and script FadeOut frames that ran it.
+    unsigned sceneEndObjectPasses = 0, heldObjectPasses = 0;
     // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
     // (loadCityRespawnTargets, at the world load).
     std::vector<CityCinematicPlacement> respawnTargets;
@@ -1311,6 +1314,7 @@ struct CityRender : CityMaterialPipelines {
     RetailMissionCarMarks missionCarMarks;
     bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
     CityCinematicRun payphoneTeleports, missionCommands; // OG-179, OG-232
+    CityCinematicRun payphoneEnables;                    // OG-482: the payphone NPCs' Enable / Disable cues
     std::optional<RetailScriptExecution> nextMissionScript;
     std::optional<RetailScriptExecution> hummerRouteScript;
     bool hummerTutorialVisible = false;
@@ -5306,7 +5310,7 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
 // on that loop), and the Cooper's VehicleController drives in every frame; CityRender runs its script programs and the
 // Cooper chase only in the walking block, so a cinematic frame that has one stops here instead of pausing it. None
 // is alive in a cinematic frame of the checkpoint matrix (VEHICLE.md "OG-480").
-void requireCityCinematicObjectPass(const CityRender& city)
+void requireCityCinematicObjectPass(const CityRender& city, const char* frame)
 {
     const std::pair<const char*, bool> programs[] = {
         {"postLcWalkScript", city.postLcWalkScript.has_value()}, {"postLcFightScript", city.postLcFightScript.has_value()},
@@ -5333,10 +5337,10 @@ void requireCityCinematicObjectPass(const CityRender& city)
     for (const auto& [name, alive] : programs)
         if (alive)
             throw RetailScriptError(std::string("unbound host: ScriptManager::update 0x0033f511 (the script program ") + name +
-                                    " runs in a cinematic frame; CityRender steps it only in the walking frames)");
+                                    " runs in " + frame + "; CityRender steps it only in the walking frames)");
     if (city.locoCooper && city.locoCooperChasing && city.locoCooperBody.physics)
-        throw RetailScriptError("unbound host: Vehicle::Update 0x00313b01 (the Cooper's VehicleController in a cinematic frame; "
-                                "CityRender steps the Cooper only in the walking frames)");
+        throw RetailScriptError(std::string("unbound host: Vehicle::Update 0x00313b01 (the Cooper's VehicleController in ") +
+                                frame + "; CityRender steps the Cooper only in the walking frames)");
 }
 
 void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
@@ -11244,11 +11248,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // the object pass of this frame's walking block (below) with no title, fade or held failure. OG-480: and in a
             // cinematic too (NPC::Update has no cinematic pause: 0x2ffe84 / 0x2ffea4 only skip CheckDestination), as the
             // cinematic frames' object pass runs PlayerTest::Update's melee part.
+            // OG-482: nor do the mission title and the script FadeOut before it: Mission states 1 / 2 (Mission::update
+            // 0x3365f1, inside ScriptManager::update) and the FadeOut (42: CControlManager::lock 0x33ae90) push no state,
+            // so GS3DStuff::update 0x2e078d runs in their frames. `cinematicAtStart` / `heldAtStart`: the cinematic (the
+            // payphone's or a mission scene) and the title or its FadeOut as the previous frame's ScriptManager::update
+            // left them, which is what this frame's object pass sees (it precedes ScriptManager::update).
+            const bool cinematicAtStart = cityRender->payphoneCinematic.has_value() || cityRender->postFightCinematic.has_value();
+            const bool heldAtStart = cityRender->nextMissionFadeMs.has_value() ||
+                                     (cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender));
             const auto fightMovement = cityRender->opening.movementMs;
             const bool fightNpcs = fightMovement && playback.elapsedMs >= *fightMovement &&
-                !cityRender->terrain.ground.empty() && (!playback.missionFailure || playback.rewindPending()) &&
-                !cityRender->nextMissionFadeMs &&
-                !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender));
+                !cityRender->terrain.ground.empty() && (!playback.missionFailure || playback.rewindPending());
+            // OG-482: ScriptManager::isInCinematic as the frame's NPC::Update reads it (0x2ffe84, 0x2ffea4, NPC::_detect).
+            playback.inCinematic = cityInCinematic(*cityRender);
             captureCitySpawnFrame(*cityRender, delta, fightNpcs);
             // OG-324: PlayerTest::Update 0x304ec9's floor (GetHeight 0x3053bc) precedes ScriptManager::update,
             // so a MoveTo(Player) teleport reaches the ground in the next game frame.
@@ -11284,6 +11296,146 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                           !citySpawnsRun(*cityRender));
                 return rewound;
             };
+            const bool lockPressed = touch->takeTargetLockPress();
+            const bool punchPressed = touch->takePunchPress();
+            const bool punchReleased = touch->takePunchRelease();
+            const int radioStep = touch->takeRadioStep();
+            const auto cameraDrag = touch->takeCameraDrag();
+            const auto cameraTaps = touch->takeCameraTaps();
+            const auto cameraTouchReleases = touch->takeCameraTouchReleases();
+            const bool recenterCamera = touch->takeCameraRecenter();
+            // OG-480: the frame's Vehicle part of GS3DStuff::update, shared by the walking frames' object pass and the
+            // cinematic frames' (below): PlayerTest::Update's car interaction and the Vehicle updates and physics
+            // (CityPlayback::drive's world frame, else the AI traffic world step), the ambient sound and the door feed.
+            // `driveInput` / `driveInteract`: the frame's events that reach CDrivingControlHandler / COnFootControlHandler.
+            // OG-482: `inCinematic`: ScriptManager::isInCinematic as this object pass's PlayerTest::Update reads it (its
+            // updateCarInteraction's cinematic door variants, the native PlayerTest's door feed).
+            const auto stepFrameVehicles = [&](const std::array<float, 2>& driveInput, bool driveInteract, bool runDrive,
+                                               bool inCinematic) {
+                // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
+                // SoundManager (Vehicle::collision / playDriveSfx).
+                playback.random48 = cityRender->random48;
+                playback.audio = cityRender->audio.get();
+                // OG-435: ContactListener::Add's EventManager::raise(EvPlayer) reaches CityRender's EvPlayer receiver,
+                // the WantedLevelManager (as CityWantedHost::raisePlayerEvent).
+                // OG-463: the raise goes through the session's AIManager EventManager (CityPlayback::raisePlayerEvent),
+                // whose first receiver is the WantedLevelManager (attached for 22, 16 and 19 at world load), so one
+                // raise reaches it and every controller in attach order.
+                playback.playerEvent = [render = cityRender.get()](int32_t state) { raiseCityPlayerEvent(*render, state); };
+                bindCityAiManager(*cityRender);
+                const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
+                const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
+                const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
+                // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
+                // car interaction); it drops the car button under the lock itself (carButtonAccepted).
+                // OG-473: none while GSBlockingTutorial was on top as the frame started (cityGs3dUpdateBlocked): the
+                // frame after a press pops the state without a GS3DStuff::update.
+                const auto doorSounds = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender)
+                    ? playback.drive(cityRender->opening, cityRender->terrain, driveInput, delta, driveInteract)
+                    : CityDoorSounds{};
+                // OG-469: the AI traffic cars' world frame when drive() stepped none (no playback car, or drive skipped).
+                stepCityAiTrafficWorld(*cityRender, trafficWorldFrames, delta);
+                cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
+                // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
+                // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
+                // first step (a scene's Disable of the player's car leaves the player on foot).
+                feedCityPlayerDoorAnimation(*cityRender, inCinematic);
+                return doorSounds;
+            };
+            // OG-480: PlayerTest::Update's melee part (CControlManager::update's attack input, which drops the presses
+            // under a lock, and the punched reaction), shared by both object passes. OG-482: `eventsReach` false: no
+            // attack, lock or release event reaches a handler this frame; `stickActive` / `stickHeld`: the virtual stick
+            // reaches the on-foot handler, and the movement is held.
+            const auto stepFrameFight = [&](bool eventsReach, bool stickActive, bool stickHeld) {
+                const bool framePunchPressed = eventsReach && punchPressed, frameLockPressed = eventsReach && lockPressed,
+                           framePunchReleased = eventsReach && punchReleased;
+                // OG-415: the melee AI draws from the application lrand48 stream and plays through SoundManager.
+                playback.random48 = cityRender->random48;
+                // OG-423: Factions::s_factions for getAttackableTarget / isHostileTo (the renderer's one table).
+                playback.factions = &cityRender->factions;
+                // OG-422: CameraManager::getPosition / getLookAt for Character::shoot's hit warning (the last
+                // camera update's values).
+                if (cityRender->cameraLoaded) {
+                    playback.cameraPosition = cityRender->camera.manager.position();
+                    playback.cameraLookAt = cityRender->camera.manager.lookAt();
+                }
+                // OG-457: the on-foot WASD / gamepad stick movement is the original's virtual stick: a move this
+                // frame is an EvStickMove with a magnitude above 0 (COnFootControlHandler::handleStickMove 0x32e615).
+                // OG-461: in a cinematic onEvent drops it (0x32ed5d). The movement going back to none is the
+                // stick's EvStickReleased (handleStickReleased(false) 0x32e5ed).
+                const auto [stickMoved, stickReleased] = cityStickEvents(stickActive, stickHeld, cityRender->stickWasHeld);
+                // OG-470 review: no PlayerTest::Update or NPC::Update (the melee and the fight AI) while
+                // GSBlockingTutorial held this frame (StateMachine::update 0x2d6368 updates only the top state).
+                if (!cityGs3dUpdateBlocked(*cityRender)) {
+                    if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
+                        cityRender->vanProtectionScript || cityRender->script20RetreatScript)
+                        playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, framePunchPressed,
+                                                   frameLockPressed, framePunchReleased, stickMoved, stickReleased);
+                    else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
+                                                       framePunchPressed, cityRender->payphoneTargetLocked, framePunchReleased,
+                                                       stickMoved, [&] {
+                        // OG-457: the buffered press's acquireTarget, as at the press above (WaitForLock's attacker).
+                        if (!cityRender->payphoneLockTarget || cityRender->payphoneRevealMs) return false;
+                        cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
+                            cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
+                        if (cityRender->payphoneTargetLocked)
+                            playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
+                        return cityRender->payphoneTargetLocked;
+                    }, stickReleased);
+                    // OG-477: PlayerTest::Update's reaction; the fight NPCs took their NPC::Update in the frame's
+                    // list-0 walk (captureCitySpawnFrame).
+                    playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
+                    if (playback.payphoneAttack || !playback.locoOpponents.empty()) {
+                        ++cityRender->fightFrames;
+                        if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
+                    }
+                }
+                if (cityRender->audio)
+                    for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
+                playback.meleeSounds.clear();
+            };
+            const auto playDoorSounds = [&](const CityDoorSounds& doorSounds) {
+                if (cityRender->audio && (doorSounds.closed || doorSounds.opening)) {
+                    try {
+                        if (doorSounds.closed) cityRender->audio->play(CityDoorSounds::closeId, false);
+                        if (doorSounds.opening) cityRender->audio->play(CityDoorSounds::openId, false);
+                    } catch (const std::runtime_error& error) {
+                        std::cerr << error.what() << '\n';
+                    }
+                }
+            };
+            // OG-482: the object pass of a frame that started in a cinematic, the mission title or its script FadeOut, here,
+            // before the frame's ScriptManager::update parts (the title's and the fade's steps below, the cinematic's advance
+            // with its placements, teleports, staged poses and scene-end commands, the handed-off programs), as
+            // GS3DStuff::update 0x2e078d runs the list-0 walk, PlayerTest::Update (0x2e08a4) and every Vehicle update and the
+            // physics loop (0x2e08f0..0x2e0a12) before ScriptManager::update (0x2e0a46). A scene's last frame is therefore a
+            // cinematic frame for it (ScriptManager::update ends the cinematic only after it): drive() and the melee part run
+            // there before the scene-end commands, and OG-297's gates are gone. No input event reaches PlayerTest: in a
+            // cinematic onEvent drops every event under the cinematic lock (ScriptManager::setState 0x33f288) and
+            // CControlManager::update returns at once (0x32d73e, controlUpdateSkipped); in the FadeOut its CControlManager
+            // lock (0x33ae90) drops them; in the title Mission::start 0x3363d1 has hidden the HUD (CHudManager::hide 0x323d69:
+            // each HudElement's flags &= ~3, so AnalogStick::update and the buttons take no touch; Mission calls no
+            // CControlManager::lock), and CControlManager::update runs (no cinematic). A frame that becomes a cinematic later
+            // (a scene's or the payphone's start) keeps its pass after the start (the late cinematic pass below).
+            bool earlyPassRan = false;
+            if ((cinematicAtStart || heldAtStart) && fightNpcs) {
+                requireCityCinematicObjectPass(*cityRender, cinematicAtStart ? "a cinematic frame" :
+                    cityRender->nextMissionFadeMs ? "a script FadeOut frame" : "a mission title frame");
+                const auto trafficBefore = cityAiTrafficWorldFrames(*cityRender);
+                const auto fightsBefore = cityRender->fightFrames;
+                playDoorSounds(stepFrameVehicles({0.f, 0.f}, false, true, cinematicAtStart));
+                playback.controlUpdateSkipped = cinematicAtStart;
+                stepFrameFight(false, false, false);
+                playback.controlUpdateSkipped = false;
+                if (cinematicAtStart) {
+                    ++cityRender->cinematicObjectPasses;
+                    if (trafficBefore && cityAiTrafficWorldFrames(*cityRender) != trafficBefore) ++cityRender->cinematicTrafficSteps;
+                    if (cityRender->fightFrames != fightsBefore) ++cityRender->cinematicFightFrames;
+                } else {
+                    ++cityRender->heldObjectPasses;
+                }
+                objectPassRan = earlyPassRan = true;
+            }
             // OG-473: the caption as the frame started (cityGs3dUpdateBlocked), as for every step below.
             const bool titleEnded = !rewindPending && !cityGs3dUpdateBlocked(*cityRender) &&
                                     stepCityMission(*cityRender, delta, pressed);
@@ -11501,14 +11653,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // script FadeOut / FadeIn lock) as the previous frame left them: onEvent 0x32ed5d reads the lock word from
             // the event pump, before this frame's states update.
             playback.syncScriptControlLock(cityInCinematic(*cityRender), cityScriptFadeRunning(*cityRender));
-            const bool lockPressed = touch->takeTargetLockPress();
-            const bool punchPressed = touch->takePunchPress();
-            const bool punchReleased = touch->takePunchRelease();
-            const int radioStep = touch->takeRadioStep();
-            const auto cameraDrag = touch->takeCameraDrag();
-            const auto cameraTaps = touch->takeCameraTaps();
-            const auto cameraTouchReleases = touch->takeCameraTouchReleases();
-            const bool recenterCamera = touch->takeCameraRecenter();
             const auto movement = cityRender->opening.movementMs;
             // OG-176: script 17's payphone checkpoint is followed by StopObject(Player) (99, no exit),
             // HideTutorial and the cinematic's own FadeOut, so the cinematic starts with the player
@@ -11517,6 +11661,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 !cityRender->payphoneCinematic && !cityRender->payphoneGameplayMs) {
                 cityRender->payphoneCinematic.emplace();
                 cityRender->payphoneTeleports = {};
+                cityRender->payphoneEnables = {};
             }
             const bool cinematic = cityRender->payphoneCinematic.has_value();
             const auto payphoneBefore = cinematic ? cityRender->payphoneCinematic->elapsedMs() : 0.;
@@ -11529,6 +11674,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (cue.playerTeleport && payphoneBefore <= cue.timeMs && elapsed >= cue.timeMs &&
                         cityRender->payphoneTeleports.first(cue))
                         teleportCityPlayer(*cityRender, cue, true); // script 17: 57 cinematic start, 63 MoveTo
+                // OG-482: script 17's Enable / Disable of a payphone NPC at its time, in ScriptManager::update (after the list-0
+                // walk, before SpawnPoint::Update's spawns): the first visible cue of a disabled NPC is its Enable
+                // (LevelObject::enable 0x316f55: GameObjectManager::Add 0x31502c appends it to list 0; an enabled object
+                // returns at once, isEnabled 0x31683d); a hidden cue its Disable. The payphone attacker walks at that place.
+                cityRender->payphoneEnables.frame(&*cityRender->opening.payphone, elapsed);
+                for (const auto& cue : cityRender->opening.payphone->cinematicPlacements) {
+                    if (cue.actor == "Player" || payphoneBefore > cue.timeMs || elapsed < cue.timeMs ||
+                        !cityRender->payphoneEnables.first(cue))
+                        continue;
+                    if (!cue.visible) playback.payphoneEnabled.erase(cue.actor);
+                    else if (!playback.payphoneEnabled.count(cue.actor))
+                        playback.payphoneEnabled.emplace(cue.actor, playback.nextListZeroAdd());
+                }
             }
             if (payphoneFinished) {
                 const auto& route = *cityRender->opening.payphone;
@@ -12447,9 +12605,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // cinematic end (16, 0x33b3e6) returns true and the same Script::execute 0x33cf55 call goes on
             // with the next commands. A program handed off at a scene's end therefore takes its first step
             // in the scene's last frame (tests/retail_script_scene_end.cpp). The object, PlayerTest and
-            // Vehicle updates precede ScriptManager::update (GSGameplay, STATE_MACHINE.md). In that frame the
-            // native PlayerTest update and the script steps run; the walk, drive, fight, camera, payphone, repair
-            // shop and radio updates stay under the cinematic, as in the scene's earlier frames.
+            // Vehicle updates precede ScriptManager::update (GSGameplay, STATE_MACHINE.md). OG-482: that frame's object
+            // pass (drive(), the melee part, the native PlayerTest's door feed) ran as a cinematic frame's before the
+            // scene advanced (earlyPassRan); the walk, the presses, camera, payphone, repair shop and radio updates stay
+            // under the cinematic, as in the scene's earlier frames.
             const bool sceneEnded = postFight && !cityRender->postFightCinematic;
             // OG-468: walking and occupied are measured again after a deferred rewind (stepDeferredCityMission).
             bool walking = movement && playback.elapsedMs >= *movement && !cityRender->terrain.ground.empty();
@@ -12458,101 +12617,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 hummerArrivalFadeDuration(*cityRender) != 0 ||
                 (cityRender->missionTitleIndex >= 4 && cityRender->pendingHummerCinematic);
             const auto input = scriptedArrival ? std::array<float, 2>{} : touch->movement(occupied);
-            // OG-480: the frame's Vehicle part of GS3DStuff::update, shared by the walking frames' object pass and the
-            // cinematic frames' (below): PlayerTest::Update's car interaction and the Vehicle updates and physics
-            // (CityPlayback::drive's world frame, else the AI traffic world step), the ambient sound and the door feed.
-            // `driveInput` / `driveInteract`: the frame's events that reach CDrivingControlHandler / COnFootControlHandler.
-            const auto stepFrameVehicles = [&](const std::array<float, 2>& driveInput, bool driveInteract, bool runDrive) {
-                // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
-                // SoundManager (Vehicle::collision / playDriveSfx).
-                playback.random48 = cityRender->random48;
-                playback.audio = cityRender->audio.get();
-                // OG-435: ContactListener::Add's EventManager::raise(EvPlayer) reaches CityRender's EvPlayer receiver,
-                // the WantedLevelManager (as CityWantedHost::raisePlayerEvent).
-                // OG-463: the raise goes through the session's AIManager EventManager (CityPlayback::raisePlayerEvent),
-                // whose first receiver is the WantedLevelManager (attached for 22, 16 and 19 at world load), so one
-                // raise reaches it and every controller in attach order.
-                playback.playerEvent = [render = cityRender.get()](int32_t state) { raiseCityPlayerEvent(*render, state); };
-                bindCityAiManager(*cityRender);
-                const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
-                const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
-                const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
-                // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
-                // car interaction); it drops the car button under the lock itself (carButtonAccepted).
-                // OG-473: none while GSBlockingTutorial was on top as the frame started (cityGs3dUpdateBlocked): the
-                // frame after a press pops the state without a GS3DStuff::update.
-                const auto doorSounds = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender)
-                    ? playback.drive(cityRender->opening, cityRender->terrain, driveInput, delta, driveInteract)
-                    : CityDoorSounds{};
-                // OG-469: the AI traffic cars' world frame when drive() stepped none (no playback car, or drive skipped).
-                stepCityAiTrafficWorld(*cityRender, trafficWorldFrames, delta);
-                cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
-                // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
-                // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
-                // first step (a scene's Disable of the player's car leaves the player on foot).
-                feedCityPlayerDoorAnimation(*cityRender, cinematic);
-                return doorSounds;
-            };
-            // OG-480: PlayerTest::Update's melee part (CControlManager::update's attack input, which drops the presses
-            // under a lock, and the punched reaction), shared by both object passes.
-            const auto stepFrameFight = [&] {
-                // OG-415: the melee AI draws from the application lrand48 stream and plays through SoundManager.
-                playback.random48 = cityRender->random48;
-                // OG-423: Factions::s_factions for getAttackableTarget / isHostileTo (the renderer's one table).
-                playback.factions = &cityRender->factions;
-                // OG-422: CameraManager::getPosition / getLookAt for Character::shoot's hit warning (the last
-                // camera update's values).
-                if (cityRender->cameraLoaded) {
-                    playback.cameraPosition = cityRender->camera.manager.position();
-                    playback.cameraLookAt = cityRender->camera.manager.lookAt();
-                }
-                // OG-457: the on-foot WASD / gamepad stick movement is the original's virtual stick: a move this
-                // frame is an EvStickMove with a magnitude above 0 (COnFootControlHandler::handleStickMove 0x32e615).
-                // OG-461: in a cinematic onEvent drops it (0x32ed5d). The movement going back to none is the
-                // stick's EvStickReleased (handleStickReleased(false) 0x32e5ed).
-                const auto [stickMoved, stickReleased] = cityStickEvents(
-                    !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
-                    input[0] != 0.f || input[1] != 0.f, cityRender->stickWasHeld);
-                // OG-470 review: no PlayerTest::Update or NPC::Update (the melee and the fight AI) while
-                // GSBlockingTutorial held this frame (StateMachine::update 0x2d6368 updates only the top state).
-                if (!cityGs3dUpdateBlocked(*cityRender)) {
-                    if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
-                        cityRender->vanProtectionScript || cityRender->script20RetreatScript)
-                        playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed,
-                                                   lockPressed, punchReleased, stickMoved, stickReleased);
-                    else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
-                                                       punchPressed, cityRender->payphoneTargetLocked, punchReleased,
-                                                       stickMoved, [&] {
-                        // OG-457: the buffered press's acquireTarget, as at the press above (WaitForLock's attacker).
-                        if (!cityRender->payphoneLockTarget || cityRender->payphoneRevealMs) return false;
-                        cityRender->payphoneTargetLocked = playback.acquirePayphoneLock(
-                            cityRender->opening, cityRender->terrain, *cityRender->payphoneLockTarget);
-                        if (cityRender->payphoneTargetLocked)
-                            playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
-                        return cityRender->payphoneTargetLocked;
-                    }, stickReleased);
-                    // OG-477: PlayerTest::Update's reaction; the fight NPCs took their NPC::Update in the frame's
-                    // list-0 walk (captureCitySpawnFrame).
-                    playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
-                    if (playback.payphoneAttack || !playback.locoOpponents.empty()) {
-                        ++cityRender->fightFrames;
-                        if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
-                    }
-                }
-                if (cityRender->audio)
-                    for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
-                playback.meleeSounds.clear();
-            };
-            const auto playDoorSounds = [&](const CityDoorSounds& doorSounds) {
-                if (cityRender->audio && (doorSounds.closed || doorSounds.opening)) {
-                    try {
-                        if (doorSounds.closed) cityRender->audio->play(CityDoorSounds::closeId, false);
-                        if (doorSounds.opening) cityRender->audio->play(CityDoorSounds::openId, false);
-                    } catch (const std::runtime_error& error) {
-                        std::cerr << error.what() << '\n';
-                    }
-                }
-            };
             // OG-480: a cinematic frame's object pass. GS3DStuff::update 0x2e078d has no isInCinematic test: in a payphone or
             // mission cinematic frame it runs the list-0 walk (captureCitySpawnFrame: the fight NPCs' NPC::Update, whose two
             // isInCinematic branches 0x2ffe84 / 0x2ffea4 only skip CheckDestination, not ported for them, and raise EvNPC
@@ -12565,21 +12629,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // The walking frames' other parts (the stick walk, the shop and car-entry presses, the camera touches, the
             // mission sites and the script programs) stay in the walking block: their input is dropped under the lock, and
             // requireCityCinematicObjectPass stops strictly on a script program or a Cooper chase in a cinematic frame.
-            // The frame's object pass conditions as it started (fightNpcs: the list-0 walk's) and now: a frame whose start
-            // the title or a fade held runs no object pass (the title's end frame starts the opening scene without one).
-            const bool cinematicObjectPass = fightNpcs && walking && (!playback.missionFailure || rewindPending) &&
+            // OG-482: this late pass runs only in a frame that became a cinematic in this frame (the payphone's or a scene's
+            // start); a frame that started in one ran its pass above (earlyPassRan). The frame's object pass conditions as
+            // it started (fightNpcs: the list-0 walk's) and now. Deviation (VEHICLE.md "OG-482", open): in the original
+            // that frame's object pass precedes ScriptManager::update, which starts the cinematic, so it is a walking
+            // frame's pass (the previous frame's lock, PlayerTest's input); the port runs this cinematic pass after the start.
+            const bool cinematicObjectPass = !earlyPassRan && !cinematicAtStart && !heldAtStart && fightNpcs && walking &&
+                (!playback.missionFailure || rewindPending) &&
                 (cinematic || (postFight && !sceneEnded)) && !cityRender->nextMissionFadeMs &&
                 !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender));
             if (cinematicObjectPass) {
-                requireCityCinematicObjectPass(*cityRender);
+                requireCityCinematicObjectPass(*cityRender, "a cinematic frame");
                 ++cityRender->cinematicObjectPasses;
                 const auto trafficBefore = cityAiTrafficWorldFrames(*cityRender);
-                playDoorSounds(stepFrameVehicles({0.f, 0.f}, false, true));
+                playDoorSounds(stepFrameVehicles({0.f, 0.f}, false, true, cinematic));
                 if (trafficBefore && cityAiTrafficWorldFrames(*cityRender) != trafficBefore) ++cityRender->cinematicTrafficSteps;
                 const auto fightsBefore = cityRender->fightFrames;
                 // OG-480 review: CControlManager::update 0x32d72d returns at once in a cinematic (0x32d73e).
                 playback.controlUpdateSkipped = true;
-                stepFrameFight();
+                stepFrameFight(true, !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
+                               input[0] != 0.f || input[1] != 0.f);
                 playback.controlUpdateSkipped = false;
                 if (cityRender->fightFrames != fightsBefore) ++cityRender->cinematicFightFrames;
             }
@@ -12621,11 +12690,27 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!sceneEnded && playback.playerHealth > 0 && playback.carButtonAccepted() &&
                     !cityGs3dUpdateBlocked(*cityRender) && interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
-                // OG-480: the scene's last frame keeps OG-297's gates: the port runs that frame's scene-end commands (the
-                // handoffs, the staged poses) before this object pass, where ScriptManager::update follows the Vehicle and
-                // PlayerTest updates, so drive() and the melee part, which would run after them, stay off in it.
-                const auto doorSounds = stepFrameVehicles(input, interact && !enterShop && !scriptedArrival, !sceneEnded);
-                if (!sceneEnded) stepFrameFight();
+                // OG-482: a scene's last frame ran its object pass (drive(), the melee part, the door feed) above as a
+                // cinematic frame's, before the scene's end and its commands (earlyPassRan). A scene that started and ended
+                // in this one frame never had a cinematic frame start: its object pass would be the start frame's walking
+                // pass before ScriptManager::update, which the port does not run, so it stops here.
+                if (earlyPassRan != sceneEnded) {
+                    // OG-482 review: a scene that was running as the frame started but whose early pass was held by the
+                    // frame-start conditions (fightNpcs) did not start and end in this frame; that is not the unbound case.
+                    if (sceneEnded && cinematicAtStart)
+                        throw std::logic_error("OG-482: a scene's last frame ran no early object pass (the frame-start "
+                                               "object pass conditions held it) but reached the walking frame.");
+                    if (sceneEnded)
+                        throw RetailScriptError("unbound host: GS3DStuff::update 0x002e078d (a mission scene started and "
+                                                "ended in one frame; its object pass precedes the scene's start)");
+                    throw std::logic_error("OG-482: a walking frame after this frame's early object pass ended no scene.");
+                }
+                if (sceneEnded) ++cityRender->sceneEndObjectPasses;
+                const auto doorSounds = earlyPassRan ? CityDoorSounds{}
+                    : stepFrameVehicles(input, interact && !enterShop && !scriptedArrival, true, cinematic);
+                if (!earlyPassRan)
+                    stepFrameFight(true, !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
+                                   input[0] != 0.f || input[1] != 0.f);
                 // OG-468: the object pass is over (GS3DStuff::update's PlayerTest::Update 0x2e08a4 and Vehicle steps
                 // 0x2e08f0..0x2e0a12); a pending rewind's ScriptManager::update (0x2e0a46) runs now, and the script
                 // sites below run on the rewound attempt as before. The frame's edges (the checkpoint, the seat, the
@@ -18815,6 +18900,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << render.cinematicTrafficSteps << " AI traffic world steps, " << render.cinematicFightFrames
                                   << " with a fight NPC); " << render.listZeroNpcsAfterSpawns
                                   << " list-0 walks ran a fight NPC after a SpawnPoint object.\n" << std::flush;
+                        std::cout << "OG-482: " << render.sceneEndObjectPasses << " scene-end frames ran the cinematic "
+                                  << "object pass before the scene's end; " << render.heldObjectPasses
+                                  << " mission title or script FadeOut frames ran the object pass.\n" << std::flush;
                         std::cout << "OG-477: " << render.cinematicSpawnWalks << " cinematic frames walked the SpawnPoints at "
                                   << "their start (" << render.cinematicSpawnUpdates << " SpawnPoint updates); "
                                   << render.fightFrames << " fight frames ran the fight NPCs in the frame-start walk.\n"

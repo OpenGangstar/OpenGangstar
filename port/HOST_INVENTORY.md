@@ -901,20 +901,20 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGs3dWorld::playerMoveToTarget` (world_host_gs3d.h:86) | routed | frame | PlayerTest +368 | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerFlags240` (world_host_gs3d.h:87) | routed | frame | PlayerTest +240 (Character +236) | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerHasVehicle` (world_host_gs3d.h:88) | routed | frame | `Character::getVehicle` 0x2f1459 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:7637 | recorded 1 |  |
+| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:7641 | recorded 1 |  |
 | `RetailGs3dWorld::outerCenterCivilian` (world_host_gs3d.h:92) | routed | frame | `SpawnPoint::s_outterCenterCiv` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::outerCenterCar` (world_host_gs3d.h:93) | routed | frame | `SpawnPoint::s_outterCenterCar` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::despawn` (world_host_gs3d.h:94) | routed | frame | `GameObjectManager::despawn` 0x316579; `GS3DStuff::gom` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::vehicleCount` (world_host_gs3d.h:96) | routed | frame | `GS3DStuff::update` 0x2e078d | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:7657 | real 1 |  |
+| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:7661 | real 1 |  |
 | `RetailGs3dWorld::pickableCount` (world_host_gs3d.h:98) | routed | frame | (no comment) | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:7659 | real 1 |  |
+| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:7663 | real 1 |  |
 | `RetailGs3dWorld::isDoorClear` (world_host_gs3d.h:102) | routed | frame | `Vehicle::isDoorClear` 0x30a731; `GS3DStuff::playerTest` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudIsNearShop` (world_host_gs3d.h:103) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNearCar` (world_host_gs3d.h:104) | routed | frame | `CHudManager::nearCar` 0x323aa5 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNotNearCar` (world_host_gs3d.h:105) | routed | frame | `CHudManager::notNearCar` 0x323a8d | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::isInCinematic` (world_host_gs3d.h:106) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d; `ScriptManager::getInstance` 0x33d361 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:7665 | recorded 1 |  |
+| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:7669 | recorded 1 |  |
 | `RetailWorldMissionSession::inCinematic` (world_host_mission.h:120) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::blockingCommandsSkipped` (world_host_mission.h:121) | routed | frame | `ScriptManager::areBlockingCommandsSkipped` 0x33d03d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::resetWantedLevel` (world_host_mission.h:122) | routed | frame | `WantedLevelManager::resetWantedLevel` 0x342f7d; `WantedLevelManager::getInstance` 0x2dba05 | RetailWorldMissionSessionBinding | real 1 |  |
@@ -1087,7 +1087,7 @@ boundary (OG-191, cluster K02)"). The Prod impl column names each method's nativ
 | `RetailBulletTraceHost::drawTriangles` (retail_weapon_effects.h:203) | partial | frame | (no comment) | no address at retail_weapon_effects.cpp:345 | mixed 1; notReached 2; real 1; recorded 1 | prod impl: BulletHost -> RetailBulletTraceDraw (recorded draw, takeBulletTraceDraws) |
 | `RetailBulletTraceSceneNode::automaticCulling` (retail_weapon_effects.h:212) | routed | frame | `ISceneNode::getAutomaticCulling` 0x272a39 | BulletSceneNode | real 2 |  |
 | `RetailBulletTraceSceneNode::setAutomaticCulling` (retail_weapon_effects.h:213) | routed | frame | `ISceneNode::setAutomaticCulling` 0x272a31 | BulletSceneNode | real 2 |  |
-| `RetailBulletTraceSceneNode::registerNodeForRendering` (retail_weapon_effects.h:216) | partial | frame | `CSceneManager::registerNodeForRendering` 0x2196fd | 0x2196fd at city_view.cpp:5157 | real 1; recorded 1 |  |
+| `RetailBulletTraceSceneNode::registerNodeForRendering` (retail_weapon_effects.h:216) | partial | frame | `CSceneManager::registerNodeForRendering` 0x2196fd | 0x2196fd at city_view.cpp:5169 | real 1; recorded 1 |  |
 <!-- END GENERATED: table K02 -->
 
 ### K03 Lock and targeting (Lock singleton, LevelObject target / highlight hosts) (13 host methods: routed 10, partial 3; open load 1, teardown 0)
@@ -1238,7 +1238,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackWorld::targets` (world_host_player_attack.h:60) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5 | RetailWorldPlayerAttack | real 1 |  |
 | `RetailPlayerAttackWorld::isDying` (world_host_player_attack.h:61) | routed | frame | `Character::isDying` 0x2f15a1 | RetailWorldPlayerAttack | recorded 1 |  |
 | `RetailPlayerAttackWorld::npcCategory428` (world_host_player_attack.h:62) | partial | frame | NPC +428 (+0x1ac) | no address at city_view.cpp:4475 | real 1 |  |
-| `RetailPlayerAttackWorld::front` (world_host_player_attack.h:63) | partial | frame | `LevelObject::GetFront` 0x31782d | 0x31782d at city_view.cpp:5353 | recorded 1 |  |
+| `RetailPlayerAttackWorld::front` (world_host_player_attack.h:63) | partial | frame | `LevelObject::GetFront` 0x31782d | 0x31782d at city_view.cpp:5365 | recorded 1 |  |
 | `RetailPlayerAttackWorld::isDown` (world_host_player_attack.h:64) | routed | frame | `Character::isDown` 0x2f1581 | RetailWorldPlayerAttack | recorded 1 |  |
 | `RetailPlayerAttackWorld::photographed` (world_host_player_attack.h:65) | partial | frame | vt+0x60 photographed | no address at city_view.cpp:4482 | recorded 1 |  |
 | `RetailPlayerAttackWorld::isEnabled` (world_host_player_attack.h:66) | routed | frame | `LevelObject::isEnabled` 0x31683d | RetailWorldPlayerAttack | recorded 1 |  |
@@ -1263,7 +1263,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::setTarget` (world_host_player_attack.h:103) | routed | frame | `PlayerTest::_SetTarget` 0x301261 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::requestLock` (world_host_player_attack.h:104) | routed | frame | +0x161 = 1 | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::targetLocked` (world_host_player_attack.h:105) | routed | frame | +0x162 | PlayerSide | real 1 |  |
-| `RetailPlayerAttackSelf::isFacingTarget` (world_host_player_attack.h:106) | partial | frame | `PlayerTest::isFacingTarget` 0x3025cd | 0x3025cd at city_view.cpp:5334 | recorded 1 |  |
+| `RetailPlayerAttackSelf::isFacingTarget` (world_host_player_attack.h:106) | partial | frame | `PlayerTest::isFacingTarget` 0x3025cd | 0x3025cd at city_view.cpp:5346 | recorded 1 |  |
 | `RetailPlayerAttackSelf::movementFlags` (world_host_player_attack.h:107) | routed | frame | +0xf0 | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::photoTargetCount` (world_host_player_attack.h:109) | routed | frame | +0x1e4 / +0x1ec photo targets (read in place: the count is r | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::photoTarget` (world_host_player_attack.h:110) | routed | frame | (no comment) | PlayerSide | real 1 |  |
@@ -1274,7 +1274,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10724 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10728 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -2885,7 +2885,7 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailReviveHost::clearContextArmor` (retail_mission_lifecycle.h:258) | routed | frame | `PlayerTest::setContextArmor` | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::skipButtonVisible` (retail_mission_lifecycle.h:259) | routed | frame | `ScriptManager::isSkipButtonVisible` 0x33d071 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::hideSkipButton` (retail_mission_lifecycle.h:260) | routed | frame | `ScriptManager::hideSkipButton` 0x33d195 | RetailWorldReviveHost | real 1 |  |
-| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:4026 | real 1 |  |
+| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:4030 | real 1 |  |
 | `RetailReviveHost::lockSwitchWeapon` (retail_mission_lifecycle.h:262) | routed | frame | `PlayerTest::lockSwitchWeapon` 0x300e6d | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::unlockSwitchWeapon` (retail_mission_lifecycle.h:263) | routed | frame | `PlayerTest::unlockSwitchWeapon` 0x300e79 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::switchHudWeapon` (retail_mission_lifecycle.h:264) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldReviveHost | real 1 |  |
@@ -3622,10 +3622,10 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::playerAmbientSound` (retail_application.h:103) | routed | frame | `PlayerTest::getAmbientSound` 0x300e0d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::subPlayerCash` (retail_application.h:104) | routed | frame | `PlayerTest::subCash` 0x30189d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::stopVehicle` (retail_application.h:105) | routed | frame | `Vehicle::Stop` 0x309ead | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:106) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:10100 | recorded 1 |  |
+| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:106) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:10104 | recorded 1 |  |
 | `RetailApplicationWorldRows::updateCarSounds` (retail_application.h:107) | routed | frame | `Vehicle::UpdateCarSounds` 0x30822d | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:108) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:10106 | recorded 1 |  |
-| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:109) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:10107 | recorded 1 |  |
+| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:108) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:10110 | recorded 1 |  |
+| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:109) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:10111 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:110) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:220) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:221) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:279 | notReached 3; real 7 |  |

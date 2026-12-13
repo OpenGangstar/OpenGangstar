@@ -2080,7 +2080,7 @@ call sites; none is on GS3DStuff::update's own path.
 
 ## Deviations and open items (OG-480)
 
-- **Open gap (OG-480 review): the scene's last frame (sceneEnded) runs no player-car drive() and no melee part.** In the
+- Resolved by OG-482 (see "OG-482"): the scene's last frame (sceneEnded) runs no player-car drive() and no melee part. In the
   original that frame is still a cinematic frame for GS3DStuff::update: the list-0 walk, PlayerTest::Update (no input,
   CControlManager::update returning at once) and every Vehicle::Update and the physics loop run *before*
   ScriptManager::update ends the cinematic and the handed-off program takes its first step (OG-297). The port advances
@@ -2088,8 +2088,8 @@ call sites; none is on GS3DStuff::update's own path.
   pass, so running drive() and the melee after them would step the car after the staging (cp31's fourth arrival then
   does not stage the final van reentry). OG-297's gates therefore stay: one frame of player-car physics and melee is
   lost at every scene end (the AI traffic world still steps). The fix is to run that frame's cinematic object pass
-  before the scene advance; not done here.
-- **Open gap (OG-480 review): the mission title and the next-mission fade run no object pass, unlike the original.**
+  before the scene advance; not done here (OG-482 does it).
+- Resolved by OG-482 (see "OG-482"): the mission title and the next-mission fade run no object pass, unlike the original.
   Neither is a pushed state: the title is Mission states 1 / 2, updated by Mission::update 0x3365f1 from
   ScriptManager::update inside GS3DStuff::update (Mission::start pushes no state), and the fade is the script FadeOut
   (42: CControlManager::lock 0x33ae90, no StateMachine::pushState; GSFade is pushed only by
@@ -2099,9 +2099,10 @@ call sites; none is on GS3DStuff::update's own path.
 - Script programs, the Cooper chase and the race in a cinematic frame stop loudly instead of running; none is alive in a
   cinematic frame of the checkpoint matrix (a census of every cinematic frame: no native script program, no Cooper, no
   race; the player car never moves; AI traffic cars in most frames; fight NPCs in 228 frames of cp20 and cp25..cp27).
-- NPC::Update's cinematic EvNPC 0xd (no CityRender NPC sets +0x164 0x40) and the CheckDestination skips are not ported.
+- NPC::Update's cinematic EvNPC 0xd (no CityRender NPC sets +0x164 0x40) and the CheckDestination skips are not ported
+  (OG-482 ports EvNPC 0xd and checks the skips).
 - The payphone attacker takes sequence 0 (before every SpawnPoint object); its real Add time is the payphone level
-  load.
+  load (OG-482: it is script 17's Enable, now its list-0 place).
 - The released car's check still runs before the list-0 NPCs, as in OG-477.
 - The mission-site logic (advancePayphone, the repair shop, the camera touches) does not run in cinematic frames.
 - PlayerTest::updateCarInteraction 0x30406d (six isInCinematic tests: the door sequence's unlock and open-from-inside
@@ -2140,3 +2141,115 @@ call sites; none is on GS3DStuff::update's own path.
   SpawnPoint stamp (only the probe's list-0 count moves). isDead back to `exploded` is missed by the matrix (no matrix
   frame despawns a burning, unexploded playback car); OG-480 review: the predicate is `cityVehicleIsDead` (city_view.h)
   and `checkListZeroAddOrder` checks a burning, unexploded car is dead, which catches it.
+
+# OG-482: the CityRender frame order in cinematic, title and FadeOut frames
+
+## Original logic
+
+- GS3DStuff::update 0x2e078d runs, every frame and with no cinematic, title or fade gate: the list-0 walk (fight NPCs,
+  SpawnPoint objects), PlayerTest::Update 0x2e08a4, every Vehicle::Update and the physics loop 0x2e08f0..0x2e0a12, then
+  ScriptManager::update 0x2e0a46 (Mission::update, the scripts, the cinematic's end), then SpawnPoint::Update 0x2e0a8e.
+  So a scene's last frame is still a cinematic frame for the object pass: ScriptManager::update ends the cinematic only
+  after it, and the handed-off program takes its first step after it (OG-297).
+- The mission title is Mission states 1 / 2 (Mission::update 0x3365f1, inside ScriptManager::update). Mission::start
+  0x3363d1 pushes no state and calls no CControlManager::lock: it calls CameraManager::setTouchScreenInputs(false),
+  CHudManager::hide 0x323d69 when the HUD is visible (each HudElement's vt+0x20 hide clears flags & 3 and raises no
+  release event; AnalogStick::update and the buttons take touches only with flags & 1) and playPriorityAudio(14). The
+  script FadeOut (42) locks CControlManager (0x33ae90) while it runs and unlocks at its end unless in a cinematic.
+  CControlManager::update 0x32d72d returns at once only in a cinematic (0x32d73e).
+- NPC::Update 0x2ffe84: in a cinematic, an NPC with no controller (+0x1c == 0) goes to 0x300478: when +0x1ac (428) != 3
+  and +0x164 (flags356) & 0x40, it clears 0x40 and raises EvNPC 0xd through Application+0x38's EventManager (0x35494c),
+  which ends its attack. 0x2ffea4: in a cinematic with !(flags356 & 0x2800) the adjusted destination is the destination
+  (CheckDestination skipped); PlayerTest 0x304f46 skips CheckDestination in a cinematic the same way. NPC::_detect sets
+  flags356 0x800000 in a cinematic.
+- LevelObject::enable 0x316f55 returns at once for an enabled object (isEnabled 0x31683d: +4 & 1); otherwise it takes
+  the object out of its list and appends it to list 0 (GameObjectManager::Add 0x31502c). The payphone attacker Loco_00
+  (shared_gameplay.gmap, type 5) has +4 0x244, bit 0 clear: it is disabled at load, so its list-0 Add is script 17's
+  Enable cue in the payphone cinematic.
+
+## Port
+
+- vulkan.cpp, frame loop: `cinematicAtStart` (the payphone cinematic or a mission scene as the previous frame left it)
+  and `heldAtStart` (the script FadeOut or the mission title as the previous frame left it) are taken before the list-0
+  walk. The list-0 walk now runs the fight NPCs in title and FadeOut frames too. The touch takes move ahead of the mission
+  step. A frame that starts in any of them runs its object pass (the early pass) before the mission step, the title's
+  and fade's steps, the cinematic advance and the scene-end commands: drive() with no input (`stepFrameVehicles({0, 0},
+  false, true, cinematicAtStart)`), the AI traffic world, and the melee part with no input events (`stepFrameFight(false,
+  false, false)`; in a cinematic `controlUpdateSkipped`, CControlManager::update returning at once).
+- The scene's last frame therefore runs drive() and the melee part before the scene's end. OG-297's gates in the walking
+  block are gone (that frame's walking block skips drive() and the melee, which already ran). cp31's final van reentry
+  still stages: the pin check (Randomizer 0x26bca1ea, lrand48 0x9749c46e6294) is unchanged and passes.
+- `requireCityCinematicObjectPass` names the frame kind ("a cinematic frame", "a script FadeOut frame", "a mission
+  title frame"). It stops loudly on a script program or a Cooper chase in any of them.
+- A walking frame that ended a scene with no early pass throws `unbound host: GS3DStuff::update 0x002e078d (a mission
+  scene started and ended in one frame; ...)`. An early pass followed by a walking frame that ended no scene throws a
+  logic_error, as does (OG-482 review) a scene running at the frame's start that ended with its early pass held by the
+  frame-start conditions (not the same-frame case).
+- city_view.cpp: `CityPlayback::inCinematic` (ScriptManager::isInCinematic as the frame's NPC::Update reads it) feeds
+  NPC::_detect's host (it returned false always). updateMeleeNpc raises EvNPC 0xd for a cinematic NPC with no
+  controller (no fight AI state), +428 != 3 and flags356 & 0x40, clearing 0x40. The CheckDestination skips need no code:
+  the port has no CheckDestination and uses the destination always, which is the cinematic behaviour.
+- The payphone attacker walks at its Enable's list-0 place: script 17's visible Enable / hidden Disable cues stamp
+  `CityPlayback::payphoneEnabled` (`CityRender::payphoneEnables`, in the cinematic block after the teleports, so after
+  the list-0 walk and before the SpawnPoint spawns). fightNpcObjects throws a logic_error when the attacker attacks with
+  no Enable.
+- The Continue smoke and the probe print `OG-482: N scene-end frames ran the cinematic object pass before the scene's
+  end; M mission title or script FadeOut frames ran the object pass.`
+
+## Deviations and open items (OG-482)
+
+- **Open gap: a frame that becomes a cinematic in that frame (a scene's or the payphone's start) runs its object pass
+  after the start, as a cinematic pass (the late pass).** In the original its object pass precedes ScriptManager::update,
+  which starts the cinematic, so it is a walking frame's pass: the previous frame's lock and PlayerTest's input apply.
+- Checked (OG-482 review): no throttle or walk latches on the device. CControlManager::lock 0x32d1bd calls the active
+  handler's vt+0x14, CDrivingControlHandler::releaseKeyboardKeys 0x32d8bd, which zeroes Vehicle +984 / +988 (the only
+  axis Vehicle::Update 0x313dc8 / 0x313de2 re-applies every frame; on Android no keyboard writes it), and onEvent 0x32dab2
+  drops the events under the lock or a cinematic. The touch pedals (buttons 4 / 5) and the stick call accelerate / brake /
+  turn per event, and Vehicle::step 0x30c035 clears flags344 & 15 after every frame, so a frame with no event coasts.
+  CHudManager::hide 0x323d69 first resets its reset elements (AnalogStick::reset zeroes the displacement) and the hidden
+  pedal raises no Held event. The on-foot move state does persist without EvStickReleased (COMBAT.md "Walking under a
+  lock"), but every title and entrance FadeOut follows a checkpoint with +96 set or a StopObject(Player), which stops
+  PlayerTest. The early pass's zero input is therefore the device's.
+- **Open gap: PlayerTest::getVehicle 0x301231 returns NULL in a cinematic unless +0x178; PlayerTest::updateCarInteraction
+  0x30406d's six isInCinematic tests (door unlock and open-from-inside variants) are not modelled.** The early pass feeds
+  the door animation `isInCinematic` (feedCityPlayerDoorAnimation's cinematic flag is now true for mission scenes, not
+  only the payphone's), but drive() still finds the player's car. The matrix has the player car never moving in a
+  cinematic frame.
+- **Open gap: the mission-site logic (advancePayphone, the repair shop, the camera touches, the radio) and the script
+  programs do not run in cinematic, title or FadeOut frames.** Script programs and the Cooper chase stop loudly there
+  (requireCityCinematicObjectPass); the site logic stays gated by `!sceneEnded` and the walking block.
+- **Open gap: the released production car's check still runs at its load place in the walk, before the list-0 NPCs**
+  (OG-477). A level object enabled at load keeps its load place (LevelObject::enable returns for an enabled object), so
+  this is faithful only if the car is enabled at load; not checked.
+- Ranged-model opponents (CityRender's armed NPCs) are not subject to EvNPC 0xd; only the melee model is.
+- The player's CheckDestination skip is vacuous: the city player has no destination walk in a cinematic.
+- A scene that starts and ends in one frame throws (see above); none does in the matrix.
+- The payphone fight is in no matrix case; the --opening-retry-smoke-test runs it (OG-482 review, a diagnostic print:
+  script 17's Enable(Loco_00) at 500 ms takes list-0 place 1, before any SpawnPoint add, and ActorAttack finds it), so its
+  order equals the old sequence 0 there.
+
+## Evidence (OG-482)
+
+- Unit tests (`city_collision_test`): `verifyCinematicNpcUpdate` (the payphone attacker, category 6, in a cinematic
+  clears 0x40; outside one keeps it; category 3 keeps it; a GuardController opponent with +428 5 keeps 0x40; NPC::_detect
+  sets 0x800000 only in a cinematic) and `verifyFightNpcListZero` (the attacker at its Enable's place, 41 after 40
+  SpawnPoint objects; an attack with no Enable throws).
+- A diagnostic build (`scripts/instrument.py`, toggles OG482_OLD_EARLY, OG482_OLD_HELD, OG482_OLD_NPC,
+  OG482_OLD_ATTACKER): with all of them every case prints its b146 output (the probe line aside); with none it prints the
+  shipped build's. OLD_NPC alone moves nothing; OLD_ATTACKER alone moves nothing (no matrix case runs the payphone
+  fight). OLD_HELD alone brings cp26_3, cp27_4 and cp28_5 back to b146 exactly: their moves are the title and FadeOut
+  frames' object pass. cp25_2 needs OLD_EARLY and OLD_HELD together (each alone leaves other values).
+- Matrix against b146 / b147 (b147 is byte-identical to b146; three runs of the shipped build identical); moved values:
+  - cp25_2: Cooper +344 0xe01800 -> 0xd01800, 19989.2 -> 19506 became 19989.2 -> 19506.3 cm; Script 27 637 / 132 -> 600 /
+    120 fight frames / lost; Script 28 368 -> 380 vitals before the shop, 243 -> 244 title frames, 696 / 172 -> 698 / 120;
+  - cp26_3: Cooper 0xe01800 -> 0xd01800, 19489.1 -> 19506.3 cm; Script 27 648 / 156 -> 693 / 144; Script 28 344 -> 356
+    before the shop, 694 / 252 -> 696 / 172, armed NPC shots 8 -> 7;
+  - cp27_4: Script 27 668 / 156 -> 674 / 144; Script 28 344 -> 356 before the shop, 243 -> 244 title frames, 698 / 200 ->
+    698 / 240;
+  - cp28_5: the car entered Van -> Viper, exit at frame 157 -> 146, 696 / 212 -> 698 / 200;
+  - cp31's pins hold; every other case only adds the OG-482 probe line (and moves the OG-477 / OG-480 probe counts).
+  The opening digest, the retail session (369 frames, 0x19f2e91478d27796 / 0x34cf3e141d84bb0e) and every smoke are
+  unchanged against s147 (the Continue smoke's OG-480 count 2314 -> 2318 aside).
+- `scripts/mutations.py` (`logs/mutations.txt`): 7 of 7 unit mutations caught (no EvNPC 0xd, EvNPC ignoring the
+  controller, ignoring +428 3, outside a cinematic, NPC::_detect never cinematic, the attacker at 0, no throw without an
+  Enable). The game-side mutations are the diagnostic toggles above (no early pass, no held pass): each moves the matrix.

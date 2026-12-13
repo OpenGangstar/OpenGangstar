@@ -4564,8 +4564,9 @@ void meleeDetect(MeleeNpc& npc)
         }
         void arrest() override { meleeUnported("NPC::_arrest 0x2fd6c1"); }
         void raiseDetectEvent(std::int32_t state) override { n.raiseNpcEvent(state, n.combatSelf()); }
-        // ScriptManager::isInCinematic 0x33d04d: updateFightNpcs runs only outside the cinematics (vulkan.cpp).
-        bool inCinematic() override { return false; }
+        // ScriptManager::isInCinematic 0x33d04d. OG-482: the fight NPCs take their NPC::Update in cinematic frames too
+        // (OG-480), so _detect's +356 0x800000 follows the frame's cinematic.
+        bool inCinematic() override { return n.playback.inCinematic; }
         bool objectHasSceneNode(RetailAiObject) override { return true; }
         std::int32_t objectCategory(RetailAiObject object) override { return n.objectCategory(object); }
         std::uint32_t objectMovementFlags(RetailAiObject object) override { return n.objectMovementFlags(object); }
@@ -4596,6 +4597,17 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     const auto isDown = [&] {
         return (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
     };
+    // OG-482: NPC::Update 0x2ffe84 (before step 3): in a cinematic (isInCinematic 0x33d04d) an NPC without a controller
+    // (+0x1c, the controller AIManager::addAI gave it: fightAiState) whose +428 is not 3 (0x300478) and whose +356 has
+    // 0x40 (an attack: 0x30048c) clears that 0x40 (0x300492) and raises EvNPC 0xd (EventManager::raise 0x35494c, the
+    // event's state 0xd at 0x3004b8) through the application's EventManager (Application +0x38: the session's AIManager
+    // one, raiseNpcEvent). Step 4's cinematic branch (0x2ffea4: without +356 0x2800 the adjusted destination is the
+    // destination, no CheckDestination) is this port's CheckDestination in every frame (the movement branch below).
+    if (playback.inCinematic && !playback.fightAiState(self.name) && npc.record().fields[0] != 3 &&
+        (melee.flags356 & 0x40u)) {
+        melee.flags356 &= ~0x40u;
+        npc.raiseNpcEvent(0xd, npc.combatSelf());
+    }
     // OG-439: NPC::Update step 3 (0x2ffe94, NPC.md): NPC::isOutsideSearchRadius 0x2fd565 (+428 5 only: the NPC more
     // than sqrt(+388) from its +360 search origin) with a typed weapon (vt+0xd8 getWeapon, getWeaponType != 0) whose
     // Character::isTargetInRange 0x2f3d41 (float(getRange() * 2), float(getCone())) fails raises EvNPC 26 (0x3003e4).
@@ -5499,8 +5511,14 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
 void CityPlayback::fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const
 {
     if (!player || !opening.payphone) return;
-    if (payphoneAttack && payphoneAttack->target == "Player")
-        objects.push_back({0, CityListZeroObject::Kind::payphoneAttacker, 0});
+    if (payphoneAttack && payphoneAttack->target == "Player") {
+        // OG-482: at its Enable's place (payphoneEnabled), not ahead of every SpawnPoint object.
+        const auto enabled = payphoneEnabled.find(payphoneAttack->attacker);
+        if (enabled == payphoneEnabled.end())
+            throw std::logic_error("OG-482: the payphone attacker " + payphoneAttack->attacker +
+                                   " attacks with no Enable (LevelObject::enable 0x316f55) giving its list-0 place.");
+        objects.push_back({enabled->second, CityListZeroObject::Kind::payphoneAttacker, 0});
+    }
     for (size_t index = 0; index < opening.actors.size(); ++index) {
         const auto& actor = opening.actors[index];
         const auto entry = locoOpponents.find(actor.name);

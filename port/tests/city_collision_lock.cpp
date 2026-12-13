@@ -968,6 +968,7 @@ void verifyPlayerCombatInput()
         auto fOwner = std::make_unique<PunchFixture>(false);
         auto& f = *fOwner;
         f.fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        f.fighter.payphoneEnabled["Loco_00"] = f.fighter.nextListZeroAdd(); // OG-482: script 17's Enable
         f.fighter.payphonePursuer = CityPlayerPose{{0, -80, 0}, 180};
         f.fighter.payphoneMelee.clock = RetailAnimationClock{}; // the attacker's AI selects its own clips
         f.fighter.player = CityPlayerPose{{0, 0, 0}, 0};

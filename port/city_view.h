@@ -778,10 +778,13 @@ struct CityPlayback {
     // Character::m_bloodSplash position last shown (not drawn: open item).
     uint32_t meleeRealTimeMs = 0;
     // OG-480: GameObjectList::Add 0x314b0c's order of list 0: the last sequence number handed out (nextListZeroAdd) to
-    // an object appended to list 0 (a SpawnPoint spawn, a fight opponent's Enable). The payphone attacker takes 0: it
-    // is enabled before the payphone gameplay starts the port's SpawnPoint traffic (VEHICLE.md "OG-480").
+    // an object appended to list 0 (a SpawnPoint spawn, a fight opponent's Enable, a payphone NPC's Enable).
     std::uint64_t listZeroAdds = 0;
     std::uint64_t nextListZeroAdd() { return ++listZeroAdds; }
+    // OG-482: the list-0 place of each payphone cinematic NPC script 17 enabled (its Enable: LevelObject::enable
+    // 0x316f55 appends a disabled object through GameObjectManager::Add 0x31502c; Loco_00's level record has +4 0x244,
+    // bit 0 clear, so it is disabled until then). A Disable takes it out. The payphone attacker's list-0 place.
+    std::map<std::string, std::uint64_t, std::less<>> payphoneEnabled;
     RetailRandom48* random48 = nullptr;
     std::vector<int32_t> meleeSounds;
     int32_t combatSfxTimer = 0;
@@ -943,6 +946,11 @@ struct CityPlayback {
     // around PlayerTest::Update's melee part, so only the frame's events (dropped under the cinematic lock) reach the
     // attack input then.
     bool controlUpdateSkipped = false;
+    // OG-482: ScriptManager::isInCinematic 0x33d04d as this frame's list-0 walk reads it (the frame loop sets it as
+    // the frame starts, from the cinematic the previous frame's ScriptManager::update left): NPC::Update's cinematic
+    // branches (0x2ffe84: a controller-less attacking NPC stops attacking and raises EvNPC 0xd; 0x2ffea4: the
+    // adjusted destination is the destination) and NPC::_detect's +356 0x800000.
+    bool inCinematic = false;
     // OG-461: PlayerTest +0x148, which PlayerTest::resumeAttacking 0x3015b9 sets to 1 (the ctor 0x30375c zeroes it);
     // no function of the library reads it.
     int32_t playerResumeAttack = 0;

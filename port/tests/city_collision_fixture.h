@@ -425,6 +425,7 @@ void verifyFailureScreenStop();
 void verifyMeleeAi();
 void verifyFightUpdateSplit();
 void verifyFightNpcListZero();
+void verifyCinematicNpcUpdate();
 void verifyArmedNpc();
 void verifyFightAllyAndSearchRange();
 void verifyFightAi();

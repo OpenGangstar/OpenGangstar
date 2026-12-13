@@ -10595,9 +10595,9 @@
     },
     {
       "id": "OG-482",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender frame-order gaps after OG-480: run the scene-end frame's cinematic object pass (PlayerTest, vehicles, physics) before the scene advance, as ScriptManager::update ends the cinematic last, removing the kept OG-297 gates on that frame; run the object pass on mission-title (Mission states 1/2) and script FadeOut (opcode 42) frames, which push no state in the original; port NPC::Update EvNPC 0xd (0x2ffe84) and the CheckDestination skips (0x2ffea4, 0x304f46); the payphone attacker add time (payphone level load) instead of sequence 0; the released-car check position in the list-0 walk; mission-site logic in cinematic frames; the latched throttle, PlayerTest::getVehicle NULL and updateCarInteraction cinematic door variants.",
-      "notes": "From the OG-480 review."
+      "notes": "From the OG-480 review. Done: a frame that starts in a cinematic, the mission title (Mission::start 0x3363d1 hides the HUD, no lock, no state) or a script FadeOut (CControlManager::lock 0x33ae90, which releases the driving keys) runs its object pass before the mission step and the scene advance, as GS3DStuff::update runs PlayerTest, the vehicles and physics before ScriptManager::update; the scene-end frame no longer keeps the OG-297 gates. Zero input on those frames matches the device (reviewer: releaseKeyboardKeys 0x32d8bd, Vehicle::step clears flags344). EvNPC 0xd (NPC::Update 0x2ffe84) and NPC::_detect in cinematics are ported; the payphone attacker walks at its script 17 Enable (Loco_00 flags 0x244, disabled at load). Fights moved in cp25_2..cp28_5 (worst case 240 of 500, cp27_4; cp28_5 harness enters a Viper); cp31 unchanged. BATCH148. Open: the frame that starts a cinematic still runs its pass after the start; PlayerTest::getVehicle NULL and updateCarInteraction cinematic doors; mission-site logic and script programs in cinematic, title and fade frames (they throw); the released car check position assumes the car is enabled at load."
     },
     {
       "id": "OG-483",
