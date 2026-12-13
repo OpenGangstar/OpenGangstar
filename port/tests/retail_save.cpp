@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -203,7 +204,7 @@ void verifyScriptManagerRestore()
 
     // The production handoffs, and an explicit stop for every other running set.
     using Running = std::vector<SaveScriptCompletion>;
-    for (const int32_t script : {18, 19, 20, 25, 26, 27, 28, 29, 30, 31, 32})
+    for (const int32_t script : {18, 19, 20, 25, 26, 27, 28, 29, 30, 31, 32, 33})
         require(windowsCheckpointHandoff(Running{{script, -1}}) == script, "A staged checkpoint lost its handoff.");
     require(windowsCheckpointHandoff(Running{{36, -1}, {43, -1}}) == 36 &&
                 windowsCheckpointHandoff(Running{{37, -1}, {43, -1}}) == 37,
@@ -336,6 +337,215 @@ void verifyFile(const std::filesystem::path& path, const std::filesystem::path& 
     if (file->read(original.data(), original.size()) != original.size() || serialized != original)
         throw std::runtime_error("Retail save round trip changed the file bytes.");
     std::cout << blocks.size() << " save blocks round-tripped byte for byte.\n";
+}
+
+// OG-474: Continue over an OpenGangstar.sav. SaveGame::LoadAndApply 0x34425d returns false for an empty file
+// (FileStream::Size() <= 0, before its resetGame) and for a block cut short (Persistence::ReadBlock); then
+// ScriptManager::loadGame 0x33ef25 runs resetGame(false, -1) at 0x33ef74 and Continue is a New Game. Whatever
+// LoadAndApply accepts loads as in the original: another version word, a missing version block, a trailing
+// partial block header, a payload size word that disagrees with the block type, no cash or armor block.
+void verifyContinueFallback(ResourceFileSystem& files, const CityScriptProgram& program)
+{
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto put = [&](const SaveBytes& bytes) { files.replaceSaveFile(windowsCheckpointFilename, bytes); };
+    // loadGame's move_idle, LoadAndApply's resetGame(true, -1) unless the file is empty, then loadGame's
+    // resetGame(false, -1): 7 CityRender callees each.
+    const auto refuses = [&](const SaveBytes& bytes) {
+        put(bytes);
+        const auto game = loadWindowsCheckpointGame(files, program);
+        return game && !game->loaded && game->cityCalls.size() == (bytes.empty() ? 8u : 15u);
+    };
+    auto checkpoint = std::make_unique<RetailSavedState>();
+    checkpoint->cash = 700;
+    checkpoint->context = 0;
+    checkpoint->position = SavePosition{4.f, 5.f, 6.f};
+    checkpoint->armor[0] = 20;
+    checkpoint->completedScripts = {{windowsPostLcCheckpointScript, -1}};
+    const auto whole = std::make_unique<SaveBytes>(
+        encodeRetailSave(sampleRetailSave(*checkpoint, windowsOpeningCheckpointVersion, 0)));
+
+    // Refused: empty, and a cut into the last block's payload (block 12, 12 bytes: its 8-byte header stays whole,
+    // so Persistence::PeekBlock succeeds and ReadBlock comes up short).
+    require(refuses(SaveBytes{}), "An empty OpenGangstar.sav was not a New Game.");
+    for (const size_t cut : {size_t{1}, size_t{3}, size_t{4}}) {
+        auto truncated = std::make_unique<SaveBytes>(*whole);
+        truncated->resize(whole->size() - cut);
+        require(refuses(*truncated), "A truncated OpenGangstar.sav was not a New Game.");
+    }
+    // The menu still offers it (FileStream::Exist): the file is there, and the codec read refuses it.
+    put(SaveBytes{});
+    bool menuRefused = false;
+    try {
+        readWindowsOpeningCheckpoint(files);
+    } catch (const std::runtime_error&) {
+        menuRefused = true;
+    }
+    require(menuRefused && std::unique_ptr<IFileStream>(files.openSavedFile(windowsCheckpointFilename)) != nullptr,
+            "The empty checkpoint vanished or the codec accepted it.");
+
+    // Loaded: the whole file, and the same file with a trailing partial block header (Persistence::PeekBlock fails,
+    // the loop ends with the result true).
+    const auto loads = [&](const SaveBytes& bytes) {
+        put(bytes);
+        auto game = loadWindowsCheckpointGame(files, program);
+        require(game && game->loaded && game->cityCalls.size() == 8, "LoadAndApply refused a checkpoint it accepts.");
+        return std::move(game->state);
+    };
+    auto state = std::make_unique<RetailSavedState>(loads(*whole));
+    require(state->cash == 700 && state->armor[0] == 20 && requireWindowsCheckpointHandoff(*state) == windowsPostLcCheckpointScript,
+            "The whole checkpoint lost its fields.");
+    for (const size_t extra : {size_t{1}, size_t{7}}) {
+        auto trailing = std::make_unique<SaveBytes>(*whole);
+        trailing->insert(trailing->end(), extra, 0x2a);
+        state = std::make_unique<RetailSavedState>(loads(*trailing));
+        require(state->cash == 700 && requireWindowsCheckpointHandoff(*state) == windowsPostLcCheckpointScript,
+                "A trailing partial block header changed the checkpoint.");
+    }
+    // A cut that leaves less than the last block's header: the same, without that block (block 12, context 0).
+    for (const size_t cut : {size_t{5}, size_t{11}}) {
+        auto truncated = std::make_unique<SaveBytes>(*whole);
+        truncated->resize(whole->size() - cut);
+        state = std::make_unique<RetailSavedState>(loads(*truncated));
+        require(state->cash == 700 && !state->context && state->position == checkpoint->position,
+                "A cut inside the last block header did not load the earlier blocks.");
+    }
+    // Another version word, then no version block: LoadAndApply never compares block -1.
+    auto blocks = std::make_unique<std::vector<SaveBlock>>(sampleRetailSave(*checkpoint, 0x12345, 0));
+    state = std::make_unique<RetailSavedState>(loads(encodeRetailSave(*blocks)));
+    require(state->cash == 700, "Another version word was refused.");
+    blocks->erase(blocks->begin());
+    state = std::make_unique<RetailSavedState>(loads(encodeRetailSave(*blocks)));
+    require(state->cash == 700, "A checkpoint without the version block was refused.");
+    // A cash block whose payload size word says 8: Persistence::ReadBlock reads by the block type and never
+    // checks that word, so LoadAndApply restores the cash and reads the next block from the following bytes.
+    auto sized = std::make_unique<SaveBytes>(*whole);
+    for (size_t at = 0; at + 12 <= sized->size();) {
+        int32_t id, size;
+        std::memcpy(&id, sized->data() + at, 4);
+        std::memcpy(&size, sized->data() + at + 4, 4);
+        if (id == 1) {
+            (*sized)[at + 4] = 8;
+            break;
+        }
+        at += 8 + static_cast<size_t>(size);
+    }
+    state = std::make_unique<RetailSavedState>(loads(*sized));
+    require(state->cash == 700 && requireWindowsCheckpointHandoff(*state) == windowsPostLcCheckpointScript,
+            "A disagreeing payload size word changed what LoadAndApply restores.");
+    // No cash and no armor block: resetGame's 0 (unset).
+    checkpoint->cash.reset();
+    checkpoint->armor[0].reset();
+    state = std::make_unique<RetailSavedState>(
+        loads(encodeRetailSave(sampleRetailSave(*checkpoint, windowsOpeningCheckpointVersion, 0))));
+    require(!state->cash && !state->armor[0], "A checkpoint without cash or armor was refused.");
+    // Still refused (no CityRender owner): context 1, and a negative cash.
+    for (const auto& unsupported : {std::vector<SaveBlock>{{-1, int32_t{windowsOpeningCheckpointVersion}},
+                                                           {0, int32_t{19}}, {4, SavePosition{1.f, 1.f, 1.f}},
+                                                           {12, int32_t{1}}},
+                                    std::vector<SaveBlock>{{0, int32_t{19}}, {1, int32_t{-5}},
+                                                           {4, SavePosition{1.f, 1.f, 1.f}}}}) {
+        put(encodeRetailSave(unsupported));
+        bool refused = false;
+        try {
+            loadWindowsCheckpointGame(files, program);
+        } catch (const std::runtime_error& error) {
+            refused = std::string(error.what()).rfind("Unsupported Windows opening checkpoint: ", 0) == 0;
+        }
+        require(refused, "A checkpoint the CityRender start cannot restore was not refused.");
+    }
+}
+
+// OG-474: requireCheckpointResetState, the production check after Continue's restoreOpeningCheckpoint.
+void verifyCheckpointResetState()
+{
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    auto scripts = scriptTable(40);
+    const auto file = std::make_unique<SaveBytes>(encodeRetailSave(
+        {{-1, int32_t{windowsOpeningCheckpointVersion}}, {0, int32_t{windowsPostLcCheckpointScript}},
+         {1, int32_t{5}}, {2, SaveWeapon{0, -1, -1, 0, 0}}, {2, SaveWeapon{3, 8, 2, 0, 1}},
+         {4, SavePosition{1.f, 2.f, 3.f}}, {8, SavePair{24, 2}}, {8, SavePair{49, 3}}, {8, SavePair{49, 4}},
+         {16, int32_t{1}}, {16, int32_t{9}}}));
+    const auto game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(*file, *scripts));
+    require(game->loaded, "The reset-state fixture did not load.");
+    // The state restoreOpeningCheckpoint leaves after the LC handoff.
+    const auto good = [] {
+        auto city = std::make_unique<RetailCheckpointCityState>();
+        city->shopUnlocked = true;
+        city->playerHealth = city->playerMaxHealth = 300;
+        city->playerOnFoot = true;
+        city->missionStats = std::array<int32_t, 2>{2, 4};
+        city->missionAchievements = std::array<bool, 6>{false, true, false, false, false, false};
+        return city;
+    };
+    requireCheckpointResetState(*game, *good());
+    auto noCatalogue = good();
+    noCatalogue->missionStats.reset();
+    noCatalogue->missionAchievements.reset();
+    requireCheckpointResetState(*game, *noCatalogue);
+
+    const auto stops = [&](const RetailCheckpointGame& checked, const RetailCheckpointCityState& city,
+                           const char* call) {
+        try {
+            requireCheckpointResetState(checked, city);
+        } catch (const std::logic_error& error) {
+            return std::string(error.what()).find(call) != std::string::npos;
+        }
+        return false;
+    };
+    using Edit = void (*)(RetailCheckpointCityState&);
+    const std::vector<std::pair<Edit, const char*>> broken{
+        {[](RetailCheckpointCityState& c) { c.missionState = 3; }, "ScriptManager::missionIdle"},
+        {[](RetailCheckpointCityState& c) { c.missionId = 1; }, "ScriptManager::missionIdle"},
+        {[](RetailCheckpointCityState& c) { c.missionConditions = 1; }, "ScriptManager::missionIdle"},
+        {[](RetailCheckpointCityState& c) { c.shopUnlocked = false; }, "GameObjectManager::GetFirst"},
+        {[](RetailCheckpointCityState& c) { c.shopTriggered = true; }, "GameObjectManager::GetFirst"},
+        {[](RetailCheckpointCityState& c) { c.shopOpen = true; }, "GameObjectManager::GetFirst"},
+        {[](RetailCheckpointCityState& c) { c.playerHealth = 299; }, "getMaxHealth"},
+        {[](RetailCheckpointCityState& c) { c.wantedLevel = 1; }, "WantedLevelManager +8 = 0"},
+        {[](RetailCheckpointCityState& c) { c.wantedPursuit = true; }, "WantedLevelManager +8 = 0"},
+        {[](RetailCheckpointCityState& c) { c.playerOnFoot = false; }, "move_idle"},
+        {[](RetailCheckpointCityState& c) { (*c.missionStats)[0] = 0; }, "resetNumMissionStat"},
+        {[](RetailCheckpointCityState& c) { (*c.missionStats)[1] = 3; }, "resetNumMissionStat"},
+        {[](RetailCheckpointCityState& c) { (*c.missionAchievements)[1] = false; }, "resetNumMissionStat"},
+        {[](RetailCheckpointCityState& c) { (*c.missionAchievements)[0] = true; }, "resetNumMissionStat"}};
+    for (const auto& [edit, call] : broken) {
+        auto city = good();
+        edit(*city);
+        require(stops(*game, *city, call), "A broken reset value passed the Continue reset-state check.");
+    }
+    // The opening checkpoint (script 18) keeps the weapon shop locked.
+    scripts = scriptTable(40);
+    auto opening = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(
+        encodeRetailSave({{0, int32_t{windowsOpeningCheckpointScript}}, {4, SavePosition{1.f, 2.f, 3.f}}}), *scripts));
+    auto city = good();
+    city->missionStats = std::array<int32_t, 2>{0, 0};
+    city->missionAchievements = std::array<bool, 6>{};
+    require(stops(*opening, *city, "GameObjectManager::GetFirst"), "Script 18 accepted an unlocked weapon shop.");
+    city->shopUnlocked = false;
+    requireCheckpointResetState(*opening, *city);
+    // A weapon the save unlocks (other than Fists, weapon 0): the CityRender player has Fists alone.
+    scripts = scriptTable(40);
+    auto armed = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(
+        encodeRetailSave({{0, int32_t{windowsOpeningCheckpointScript}}, {2, SaveWeapon{3, 8, 2, 0, 0}},
+                          {4, SavePosition{1.f, 2.f, 3.f}}}), *scripts));
+    require(stops(*armed, *city, "switchWeapon(true)"), "An unlocked saved weapon passed the unarmed check.");
+    // The recorded calls: out of order, missing, unknown, or a New Game fallback.
+    auto reordered = std::make_unique<RetailCheckpointGame>(*opening);
+    std::swap(reordered->cityCalls[1], reordered->cityCalls[2]);
+    require(stops(*reordered, *city, "out of the original order"), "Reordered loadGame calls passed.");
+    reordered = std::make_unique<RetailCheckpointGame>(*opening);
+    reordered->cityCalls.pop_back();
+    require(stops(*reordered, *city, "out of the original order"), "A missing loadGame call passed.");
+    reordered = std::make_unique<RetailCheckpointGame>(*opening);
+    reordered->cityCalls.push_back("PlayerTest::unknown");
+    require(stops(*reordered, *city, "out of the original order"), "An unknown loadGame call passed.");
+    reordered = std::make_unique<RetailCheckpointGame>(*opening);
+    reordered->loaded = false;
+    require(stops(*reordered, *city, "New Game"), "A New Game fallback was checked as a restored checkpoint.");
 }
 
 void verifySaveDirectory()
@@ -549,9 +759,11 @@ void verifySaveDirectory()
     checkpoint.completedScripts = {{59, -1}};
     writeWindowsOpeningCheckpoint(files, checkpoint);
     auto program = std::make_unique<CityScriptProgram>(106, std::vector<CityScriptCommand>{{15u, {}}});
-    const auto postScript58 = loadWindowsCheckpointGame(files, *program);
+    const auto postScript58Game = loadWindowsCheckpointGame(files, *program);
+    const auto* postScript58 = postScript58Game && postScript58Game->loaded ? &postScript58Game->state : nullptr;
     program->resize(59);
-    const auto shortTable = loadWindowsCheckpointGame(files, *program);
+    const auto shortTableGame = loadWindowsCheckpointGame(files, *program);
+    const auto* shortTable = shortTableGame && shortTableGame->loaded ? &shortTableGame->state : nullptr;
     const auto menuRead = readWindowsOpeningCheckpoint(files);
     if (!postScript58 || postScript58->completedScripts.size() != 1 ||
         postScript58->completedScripts.front().script != 59 || postScript58->cash != checkpoint.cash ||
@@ -567,9 +779,10 @@ void verifySaveDirectory()
     try {
         loadWindowsCheckpointGame(files, *program);
     } catch (const std::runtime_error& error) {
-        refused = std::string(error.what()) == "Unsupported Windows opening checkpoint.";
+        refused = std::string(error.what()).rfind("Unsupported Windows opening checkpoint: no block 4", 0) == 0;
     }
     if (!refused) throw std::runtime_error("Continue loaded a checkpoint without the player fields.");
+    verifyContinueFallback(files, *program);
     ResourceFileSystem fresh(data, scratch.path / "fresh");
     if (loadWindowsCheckpointGame(fresh, *program) || readWindowsOpeningCheckpoint(fresh))
         throw std::runtime_error("An absent Windows checkpoint was loaded.");
@@ -608,6 +821,7 @@ try {
     verifyCodec();
     verifyRestore();
     verifyScriptManagerRestore();
+    verifyCheckpointResetState();
     verifyAchievementState();
     verifySaveDirectory();
     if (argc >= 2) verifyFile(argv[1], argc == 3 ? argv[2] : L"");

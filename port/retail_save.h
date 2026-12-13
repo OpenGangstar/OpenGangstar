@@ -93,13 +93,14 @@ void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const Retail
 // ScriptManager of the loaded allscripts.gmap. Which restored scripts production can stage is
 // windowsCheckpointHandoff's question, asked when Continue loads the game, not here.
 std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files);
-// OpenGangstar.sav's bytes in the save directory; nullopt when it is absent.
+// OpenGangstar.sav's bytes in the save directory; nullopt when it is absent. An empty file is read as no
+// bytes (OG-474: FileStream::IsValid holds for it; SaveGame::LoadAndApply's Size() test refuses it).
 std::optional<SaveBytes> readWindowsCheckpointBytes(const ResourceFileSystem& files);
-// The fields every production checkpoint stores (saveOpeningCheckpoint, vulkan.cpp): the version block
-// first (0x30500), context 0, a finite position, cash >= 0 and the context-0 armor in 0..200. `blocks` is
-// decodeRetailSave of the file and `state` what LoadAndApply restored from it. Otherwise it throws
-// "Unsupported Windows opening checkpoint.".
-void requireWindowsCheckpointState(const std::vector<SaveBlock>& blocks, const RetailSavedState& state);
+// What the CityRender start can restore from the state LoadAndApply left (OG-474): context 0 (block 12
+// absent or 0), a finite position (block 4), and cash and the context-0 armor not negative. An absent
+// cash or armor is resetGame's 0. The version block is not checked, as LoadAndApply does not check it.
+// Otherwise it throws "Unsupported Windows opening checkpoint: <reason>.".
+void requireWindowsCheckpointState(const RetailSavedState& state);
 // OG-315: the scripts a Windows checkpoint leaves running (SaveGame::LoadAndApply 0x34425d after
 // ScriptManager::resetGame(true, -1) 0x33ed95: every script locked, then Script::setState(2, context)
 // 0x33922d per restored block 0 / 15) mapped to the production handoff that stages them: the
@@ -261,8 +262,11 @@ public:
     RetailSavedState state;
     int32_t resets = 0; // ScriptManager::resetGame(true, -1) calls
     bool gameLoaded() override { return true; }
-    // ScriptManager::resetGame(true, -1) 0x33ed95 over the state model: every field the save can set
-    // returns to unset (the reset values) and the context to the reset one.
+    // ScriptManager::resetGame(true, -1) 0x33ed95 over the state model: the model starts again (every field
+    // unset) and the context returns to the reset one. That is more than the original resets: its resetGame
+    // keeps the stats and the achievements but for AchievementManager::resetNumMissionStat 0x344ff1 (stats
+    // 24 / 49, achievements 0..5). The difference never shows, because LoadAndApply calls it before any
+    // block, on a model that holds nothing yet (OG-315 review finding 3).
     void resetGame() override;
     // WeaponManager::lockAllWeapons 0x3319a1: every weapon the model holds is locked.
     void lockAllWeapons() override;

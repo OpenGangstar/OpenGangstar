@@ -362,37 +362,51 @@ void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const Retail
 
 std::optional<SaveBytes> readWindowsCheckpointBytes(const ResourceFileSystem& files)
 {
+    // OG-474: SaveGame::LoadAndApply 0x34425d's FileStream(name, 1): IsValid is the file's existence, and an
+    // empty file is still a valid stream (its Size() <= 0 test returns false later, in retailLoadAndApply).
     const std::unique_ptr<IFileStream> file(files.openSavedFile(windowsCheckpointFilename));
     if (!file) return std::nullopt;
-    return readSaveBytes(*file);
+    if (file->size() > maxSaveBytes) throw std::runtime_error("Invalid retail save size.");
+    SaveBytes bytes(static_cast<size_t>(file->size()));
+    file->seek(0);
+    if (!bytes.empty() && (file->tell() != 0 || file->read(bytes.data(), bytes.size()) != bytes.size()))
+        throw std::runtime_error("Could not read retail save.");
+    return bytes;
 }
 
 std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files)
 {
     const auto file = readWindowsCheckpointBytes(files);
     if (!file) return std::nullopt;
-    const auto blocks = decodeRetailSave(*file);
-    const auto state = restoreRetailSavedState(blocks, 0);
-    requireWindowsCheckpointState(blocks, state);
+    const auto state = restoreRetailSavedState(decodeRetailSave(*file), 0);
+    requireWindowsCheckpointState(state);
     return state;
 }
 
-void requireWindowsCheckpointState(const std::vector<SaveBlock>& blocks, const RetailSavedState& state)
+void requireWindowsCheckpointState(const RetailSavedState& state)
 {
-    if (blocks.empty() || blocks.front().id != -1 ||
-        std::get<int32_t>(blocks.front().value) != windowsOpeningCheckpointVersion ||
-        state.context != 0 || !state.position || !state.cash || *state.cash < 0 ||
-        !state.armor[0] || *state.armor[0] < 0 || *state.armor[0] > 200 ||
-        !std::all_of(state.position->begin(), state.position->end(), [](float value) {
-            return std::isfinite(value);
-        }))
-        throw std::runtime_error("Unsupported Windows opening checkpoint.");
+    // OG-474: SaveGame::LoadAndApply 0x34425d reads the version block (-1) and never compares it, and
+    // ScriptManager::resetGame 0x33ed95 leaves cash 0 and the active armor 0 for a save without blocks 1 / 17
+    // (RetailSavedState's unset value). The rest has no CityRender owner.
+    const auto refuse = [](const char* reason) {
+        throw std::runtime_error(std::string("Unsupported Windows opening checkpoint: ") + reason + '.');
+    };
+    if (state.context.value_or(0) != 0)
+        refuse("block 12 switches PlayerTest +0x1ac to context 1, and the CityRender player has context 0 alone");
+    if (!state.position)
+        refuse("no block 4, so the player keeps the world load's PlayerTest position, which the CityRender start "
+               "does not have");
+    if (!std::all_of(state.position->begin(), state.position->end(), [](float value) { return std::isfinite(value); }))
+        refuse("the block 4 position is not finite");
+    if (state.cash.value_or(0) < 0) refuse("the block 1 cash is negative");
+    if (state.armor[0].value_or(0) < 0) refuse("the block 17 armor is negative");
 }
 
 std::optional<int32_t> windowsCheckpointHandoff(const std::vector<SaveScriptCompletion>& running)
 {
     // saveOpeningCheckpoint (vulkan.cpp) writes the next mission script, and at scripts 33 / 36 the
-    // still-running Script 43 after it, each as block 0 (context -1).
+    // still-running Script 43 after it, each as block 0 (context -1). The pair is matched in that writer
+    // order, so {43, 37} is refused (fails closed) although the running set itself has no order.
     if (std::any_of(running.begin(), running.end(), [](const auto& script) { return script.context != -1; }))
         return std::nullopt;
     if (running.size() == 2) {

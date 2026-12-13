@@ -1281,6 +1281,17 @@ void RetailScriptExecution::freezeRunningScripts(std::optional<uint32_t> except,
 
 // ---------------------------------------------------------------- OG-183: Continue on the CityRender start
 namespace {
+// The CityRender callees recorded in RetailCheckpointGame::cityCalls (OG-474: requireCheckpointResetState checks
+// each against the CityRender state).
+constexpr const char* moveIdleCall = "PlayerTest setAnimation(\"move_idle\")";
+constexpr const char* missionIdleCall = "ScriptManager::missionIdle 0x33d2e1";
+constexpr const char* objectListCall = "GameObjectManager::GetFirst(s_gom, 0) 0x314ff5";
+constexpr const char* maxHealthCall = "PlayerTest +0xe0 = getMaxHealth()";
+constexpr const char* unarmedCall = "PlayerTest::switchWeapon(true) 0x3016b5";
+constexpr const char* wantedLevelCall = "WantedLevelManager +8 = 0";
+constexpr const char* processWantedCall = "WantedLevelManager::_processWantedLevel 0x342e05";
+constexpr const char* resetMissionStatCall = "AchievementManager::resetNumMissionStat 0x344ff1";
+
 // ScriptManager::loadGame 0x33ef25's ScriptManager / WantedLevelManager callees (RetailScriptGameManager)
 // on the CityRender start: the Script table is `scripts`.
 class CheckpointScriptManager final : public RetailScriptGameManager {
@@ -1291,13 +1302,13 @@ public:
     {
     }
     // ScriptManager::missionIdle 0x33d2e1 (Mission::idle 0x3365a5 when +0x3c is set): CityRender's mission state.
-    void missionIdle() override { calls.push_back("ScriptManager::missionIdle 0x33d2e1"); }
+    void missionIdle() override { calls.push_back(missionIdleCall); }
     // WantedLevelManager::getInstance 0x2dba05 ()->+8 = level, then _processWantedLevel 0x342e05: CityRender's wanted.
     void setWantedLevel(int32_t level) override
     {
         calls.push_back("WantedLevelManager +8 = " + std::to_string(level));
     }
-    void processWantedLevel() override { calls.push_back("WantedLevelManager::_processWantedLevel 0x342e05"); }
+    void processWantedLevel() override { calls.push_back(processWantedCall); }
     // The resetGame Script loop (retailResetGameScriptLoop through RetailScriptVm::resetScripts): every script
     // locked, so no restored script survives it. resetGame's two callers pass -1.
     int32_t resetScripts(bool skipAutomaticScripts, int32_t scriptId) override
@@ -1356,7 +1367,7 @@ public:
     // restoreOpeningCheckpoint resets the level objects it stages itself (the Shop +0x68, the markers).
     RetailScriptObject firstGameObject() override
     {
-        game.cityCalls.push_back("GameObjectManager::GetFirst(s_gom, 0) 0x314ff5");
+        game.cityCalls.push_back(objectListCall);
         return 0;
     }
     RetailScriptObject nextGameObject(RetailScriptObject) override { throw emptyList("LevelObject +0xc"); }
@@ -1370,7 +1381,7 @@ public:
     // PlayerTest +0xe0 = (+4)->getMaxHealth() (vt+0x4c): one recorded store (CityPlayback{} starts at full
     // health); the model has no PlayerTest, so the value it passes is not a health.
     int32_t playerMaxHealth() override { return 0; }
-    void setPlayerHealth(int32_t) override { game.cityCalls.push_back("PlayerTest +0xe0 = getMaxHealth()"); }
+    void setPlayerHealth(int32_t) override { game.cityCalls.push_back(maxHealthCall); }
     // PlayerTest::setCash(0) 0x300ded: the saved cash returns to its reset value.
     void setPlayerCash(int32_t cash) override
     {
@@ -1397,7 +1408,7 @@ public:
     void lockAllWeapons() override { save.lockAllWeapons(); } // WeaponManager::lockAllWeapons 0x3319a1
     void resetNumMissionStat() override
     {
-        game.cityCalls.push_back("AchievementManager::resetNumMissionStat 0x344ff1");
+        game.cityCalls.push_back(resetMissionStatCall);
     }
     // (PlayerTest::GetPlayer() +4) vt+0x8c: CityPlayback{}'s player starts in its idle pose.
     void playerSetAnimation(const char* name, int32_t, bool, bool, bool) override
@@ -1434,16 +1445,99 @@ RetailCheckpointGame retailCheckpointLoadGame(const SaveBytes& file, RetailScrip
     return game;
 }
 
-std::optional<RetailSavedState> loadWindowsCheckpointGame(const ResourceFileSystem& files,
-                                                          const CityScriptProgram& program)
+std::optional<RetailCheckpointGame> loadWindowsCheckpointGame(const ResourceFileSystem& files,
+                                                              const CityScriptProgram& program)
 {
     const auto file = readWindowsCheckpointBytes(files);
     if (!file) return std::nullopt; // FileStream::Exist false: the main menu offers no Continue
-    const auto blocks = decodeRetailSave(*file);
     RetailScriptExecution scripts(program);
     auto game = retailCheckpointLoadGame(*file, scripts);
-    requireWindowsCheckpointState(blocks, game.state);
-    return std::move(game.state);
+    // OG-474: LoadAndApply returned false (an empty file or a block cut short): loadGame ran resetGame(false, -1),
+    // a New Game, and nothing of the file is restored. Only a loaded save is checked.
+    if (game.loaded) requireWindowsCheckpointState(game.state);
+    return game;
+}
+
+void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailCheckpointCityState& city)
+{
+    if (!game.loaded)
+        throw std::logic_error("requireCheckpointResetState: LoadAndApply returned false, so Continue is a New Game "
+                               "and restores no checkpoint.");
+    const auto unmet = [](const std::string& call, const std::string& what) {
+        throw std::logic_error("Continue: the CityRender state does not hold the reset value of the recorded " + call +
+                               ": " + what + '.');
+    };
+    // The calls ScriptManager::loadGame 0x33ef25 made: setAnimation("move_idle") first, then the CityRender
+    // callees of LoadAndApply's resetGame(true, -1) 0x33ed95, once each and in that order.
+    const std::vector<std::string> expected{
+        moveIdleCall, missionIdleCall, objectListCall, maxHealthCall, unarmedCall, wantedLevelCall,
+        processWantedCall, resetMissionStatCall};
+    if (game.cityCalls != expected) {
+        std::string calls;
+        for (const auto& call : game.cityCalls) calls += (calls.empty() ? "" : ", ") + call;
+        throw std::logic_error("Continue: ScriptManager::loadGame 0x33ef25 reached the CityRender callees out of the "
+                               "original order: [" + calls + "].");
+    }
+    const auto handoff = requireWindowsCheckpointHandoff(game.state);
+    // The saved stat value LoadAndApply's block 8 left, after resetGame's 0.
+    const auto savedStat = [&](int32_t id) {
+        int32_t value = 0;
+        for (const auto& stat : game.state.statUpdates)
+            if (stat.first == id) value = stat.second;
+        return value;
+    };
+    for (const auto& call : game.cityCalls) {
+        if (call == moveIdleCall) {
+            if (!city.playerOnFoot) unmet(call, "the player is not on foot in its idle pose");
+        } else if (call == missionIdleCall) {
+            // Mission::idle 0x3365a5: currentMissionId -1, the conditions cleared, state 0.
+            if (city.missionState != 0 || city.missionId != -1 || city.missionConditions != 0)
+                unmet(call, "a mission is running (state " + std::to_string(city.missionState) + ", mission " +
+                                std::to_string(city.missionId) + ", " + std::to_string(city.missionConditions) +
+                                " conditions)");
+        } else if (call == objectListCall) {
+            // Shop::lock 0x306341 on every list-0 Shop; the restored handoff unlocks the weapon shop after script 18
+            // (activatePostLcCheckpoint and the later handoffs), and no Shop is entered (+0x68).
+            const bool unlocked = handoff != windowsOpeningCheckpointScript;
+            if (city.shopUnlocked != unlocked || city.shopTriggered || city.shopOpen)
+                unmet(call, std::string("the weapon shop is ") + (city.shopUnlocked ? "unlocked" : "locked") +
+                                (city.shopTriggered ? ", triggered" : "") + (city.shopOpen ? ", open" : "") +
+                                " after handoff " + std::to_string(handoff));
+        } else if (call == maxHealthCall) {
+            if (city.playerHealth != city.playerMaxHealth)
+                unmet(call, "the player health is " + std::to_string(city.playerHealth) + " of " +
+                                std::to_string(city.playerMaxHealth));
+        } else if (call == unarmedCall) {
+            // The CityRender player holds Fists alone (no WeaponManager): the original's switchWeapon(true) state, as
+            // long as the save unlocks no other weapon the original player could switch to.
+            for (const auto& [key, weapon] : game.state.weapons)
+                if (weapon.id != 0 && !weapon.locked)
+                    unmet(call, "the save unlocks weapon " + std::to_string(weapon.id) + " (context " +
+                                    std::to_string(key.first) + "), and the CityRender player has Fists alone");
+        } else if (call == wantedLevelCall || call == processWantedCall) {
+            if (city.wantedLevel != 0 || city.wantedPursuit)
+                unmet(call, "the wanted level is " + std::to_string(city.wantedLevel) +
+                                (city.wantedPursuit ? " with cops pursuing" : ""));
+        } else if (call == resetMissionStatCall) {
+            // Stats 24 / 49 and achievements 0..5 cleared, then the save's blocks 8 / 16 applied again.
+            if (!city.missionStats || !city.missionAchievements) continue; // no AchievementManager catalogue loaded
+            const std::array<int32_t, 2> stats{24, 49};
+            for (size_t i = 0; i < stats.size(); ++i)
+                if ((*city.missionStats)[i] != savedStat(stats[i]))
+                    unmet(call, "stat " + std::to_string(stats[i]) + " is " + std::to_string((*city.missionStats)[i]) +
+                                    ", the save leaves " + std::to_string(savedStat(stats[i])));
+            for (int32_t id = 0; id < 6; ++id) {
+                const auto& saved = game.state.completedAchievements;
+                const bool completed = std::find(saved.begin(), saved.end(), id) != saved.end();
+                if ((*city.missionAchievements)[static_cast<size_t>(id)] != completed)
+                    unmet(call, "achievement " + std::to_string(id) + " is " +
+                                    ((*city.missionAchievements)[static_cast<size_t>(id)] ? "complete" : "not complete") +
+                                    " against the save");
+            }
+        } else {
+            throw std::logic_error("Continue: no production check for the recorded CityRender call " + call + '.');
+        }
+    }
 }
 
 void RetailScriptExecution::skipCutscene(RetailScriptHost& host)

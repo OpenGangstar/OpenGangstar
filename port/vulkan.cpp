@@ -6394,8 +6394,10 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     playback.player->position[2] = ground->height;
     // OG-148: a checkpoint load is a world load: enterMode(0, player, 0, 0) (FollowCamera::init).
     placeCityFollowCamera(city);
-    playback.playerCash = *checkpoint.cash;
-    playback.playerArmor = *checkpoint.armor[0];
+    // OG-474 review: requireWindowsCheckpointState accepts a save without block 1 / 17, whose cash and active armor
+    // keep ScriptManager::resetGame 0x33ed95's 0 (the unset RetailSavedState value).
+    playback.playerCash = checkpoint.cash.value_or(0);
+    playback.playerArmor = checkpoint.armor[0].value_or(0);
     playback.openingMissionsPaid[0] = true;
     playback.elapsedMs = opening.durationMs;
     playback.nextDialogue = opening.dialogue.size();
@@ -6442,6 +6444,31 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     } else {
         activateNextMissionCheckpoint(city);
     }
+}
+
+// OG-474: the CityRender state the recorded ScriptManager::loadGame / resetGame calls of Continue rely on
+// (requireCheckpointResetState), read after restoreOpeningCheckpoint.
+RetailCheckpointCityState checkpointCityState(const CityRender& city)
+{
+    RetailCheckpointCityState state;
+    state.missionState = city.mission.getState();
+    state.missionId = city.mission.fields().currentMissionId;
+    state.missionConditions = city.mission.registeredConditions();
+    state.shopUnlocked = city.weaponShopUnlocked;
+    state.shopTriggered = city.weaponShopTriggered;
+    state.shopOpen = city.weaponShopOpen;
+    state.playerHealth = city.playback.playerHealth;
+    state.playerMaxHealth = CityPlayback::playerMaxHealth;
+    state.wantedLevel = city.wanted.level();
+    state.wantedPursuit = city.wanted.beingPursued();
+    state.playerOnFoot = city.playback.player && !(city.playback.vehicle && city.playback.vehicle->occupied);
+    if (city.achievements) {
+        state.missionStats = std::array<int32_t, 2>{city.achievements->stat(24), city.achievements->stat(49)};
+        std::array<bool, 6> completed{};
+        for (size_t id = 0; id < completed.size(); ++id) completed[id] = city.achievements->completed(id);
+        state.missionAchievements = completed;
+    }
+    return state;
 }
 
 const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
@@ -10232,7 +10259,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    const SplashFrames* splash = nullptr, Win32TouchInput* touch = nullptr,
                    ResourceFileSystem* assets = nullptr, RetailLanguage language = RetailLanguage::english,
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
-                   bool lostRaceTest = false)
+                   bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -13194,6 +13221,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 return true;
             }
             const bool continueGame = menu->takeContinueRequest();
+            bool restoredContinue = false; // OG-474: false for a New Game, and for Continue's New Game fallback
             if (openingSmokeTest || continueGame || menu->takeNewGameRequest()) {
                 if (retailSession) {
                     // OG-284: Menus::MainMenu::Notify 0x2ea478's load start: MainMenu +0x68 (Continue only), then
@@ -13219,13 +13247,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-183: retailScriptManagerLoadGame (the world session's loadGame) over a ScriptManager of
                     // that program and the Windows checkpoint (loadWindowsCheckpointGame).
                     auto scriptProgram = loadCityScriptProgram(*assets);
+                    std::optional<RetailCheckpointGame> continued;
                     std::optional<RetailSavedState> checkpoint;
                     if (continueGame) {
-                        checkpoint = loadWindowsCheckpointGame(*assets, scriptProgram);
-                        if (!checkpoint) throw std::runtime_error("The Windows checkpoint is missing.");
-                        // OG-315: the restored running scripts must have a production site before the load.
-                        requireWindowsCheckpointHandoff(*checkpoint);
+                        continued = loadWindowsCheckpointGame(*assets, scriptProgram);
+                        if (continued && continued->loaded) {
+                            checkpoint = continued->state;
+                            // OG-315: the restored running scripts must have a production site before the load.
+                            requireWindowsCheckpointHandoff(*checkpoint);
+                        } else {
+                            // OG-474: SaveGame::LoadAndApply 0x34425d returned false (no file, an empty file or a
+                            // block cut short), so ScriptManager::loadGame 0x33ef25 ran resetGame(false, -1) at
+                            // 0x33ef74: the New Game start. OG-474 review: for a block cut short the original
+                            // keeps what the blocks before it applied and resetGame(false, -1) does not reset
+                            // (block 3 ammo, block 8 stats but 24 / 49, block 12 context, block 13, block 14,
+                            // block 16 achievements but 0..5); this start drops them (SAVES.md, OG-474).
+                            std::cout << "Continue: SaveGame::LoadAndApply refused OpenGangstar.sav ("
+                                      << (continued ? "an empty file or a block cut short" : "no file")
+                                      << "); ScriptManager::loadGame ran resetGame(false, -1), a New Game.\n"
+                                      << std::flush;
+                        }
                     }
+                    restoredContinue = checkpoint.has_value();
                     const auto city = loadCityAssets(*assets);
                     // OG-389: the load's one animation-library owner (CResFileManager stand-in), shared by the
                     // opening, the SpawnPoint actors / cars and Vehicle::loadExplosion's CColladaDatabase.
@@ -13551,6 +13594,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         restoreOpeningCheckpoint(*render, *checkpoint);
                         // SaveGame::LoadAndApply's PlayerTest::Respawn (0x3447ee): Factions::init (0x304ba0).
                         render->factions.init();
+                        // OG-474: the reset values the recorded resetGame / loadGame calls rely on.
+                        requireCheckpointResetState(*continued, checkpointCityState(*render));
                     }
                     cityRender = std::move(render);
                     size_t scenes = 0;
@@ -13582,7 +13627,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::cout << "Presented " << cityRender->indexCount / 3
                               << " retail opening scene triangles with Vulkan depth testing.\n" << std::flush;
                     touch->clearMenuPointerEvents();
-                    if (continueGame) touch->stopMenuPointer();
+                    if (restoredContinue) touch->stopMenuPointer();
                     else touch->startMenuPointer();
                     touch->takePress();
                     touch->takeCutsceneSkip();
@@ -13693,6 +13738,109 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 menu->pointer(centre->first, centre->second, false);
                 menuFrames(30);
             };
+            if (openingSmokeTest && retailSession && sessionContinueTest) {
+                // OG-474: the retail session's Continue over a real Gangstar2.sav in the save directory: the one the
+                // session wrote itself in an earlier --opening-smoke-test --retail-session run (Mission::start's
+                // SaveGame::SampleAndSave through the session's RetailWorldSave), or the game data's shipped save that
+                // main.cpp copied there. The main menu offers Continue (FileStream::Exist), and Continue loads the save
+                // through RetailSessionHost::loadScript -> ScriptManager::loadGame(false) 0x33ef25 -> SaveGame::
+                // LoadAndApply 0x34425d. After GS3DStuff::load step 11 the session's SampleAndSave source must give
+                // back the file it loaded, with LoadAndApply's own changes alone.
+                const auto runSession = [&](const char* what, const std::function<bool()>& done) {
+                    for (int32_t updates = 1; updates <= 400; ++updates) {
+                        smokeClock.advance(33);
+                        // Application::Update, then _Draw (the session frame; the light pass needs the draw).
+                        if (!applicationWorld->update(33)) drawState();
+                        if (done()) return updates;
+                    }
+                    throw std::runtime_error(std::string("The session Continue smoke test did not reach ") + what + '.');
+                };
+                const std::unique_ptr<IFileStream> savedFile(assets->openSavedFile(retailSaveFilename));
+                if (!savedFile || !menu->canContinue())
+                    throw std::runtime_error("The main menu did not offer Continue over the save directory's Gangstar2.sav.");
+                SaveBytes saved(static_cast<size_t>(savedFile->size()));
+                savedFile->seek(0);
+                if (saved.empty() || savedFile->read(saved.data(), saved.size()) != saved.size())
+                    throw std::runtime_error("The save directory's Gangstar2.sav could not be read.");
+                const auto savedState = restoreRetailSavedState(decodeRetailSave(saved), 0);
+                touchMenu("btnMain0");
+                if (!menu->hasPendingRequest()) throw std::runtime_error("Menu navigation did not activate Continue.");
+                update(0);
+                if (!applicationWorld) throw std::runtime_error("Continue built no RetailWorldSession.");
+                auto& session = applicationWorld->session();
+                // GS3DStuff::load step 11 (setGameLoaded, loadMissions, loadScript -> loadGame) has run once the
+                // loader reports step 12.
+                const auto loadedAt = runSession("GS3DStuff::load step 12", [&] {
+                    return session.loading().step() >= 12;
+                });
+                const auto* scripts = session.host().scripts();
+                const auto resampled = retailSampleAndSave(session.saveSource());
+                if (!scripts || !resampled) throw std::runtime_error("Continue left no ScriptManager or no loaded game.");
+                const auto restored = restoreRetailSavedState(decodeRetailSave(*resampled), 0);
+                std::string running;
+                for (const auto& script : restored.completedScripts)
+                    running += (running.empty() ? "" : ", ") + std::to_string(script.script) + " (context " +
+                               std::to_string(script.context) + ")";
+                std::cout << "Session Continue smoke: step 12 at update " << loadedAt << ", ScriptManager +0x5c "
+                          << session.host().scriptUnknown92() << ", running scripts [" << running << "], cash "
+                          << restored.cash.value_or(0) << ", wanted level " << session.host().wanted().level()
+                          << ", resampled save " << (*resampled == saved ? "identical" : "different") << ".\n"
+                          << std::flush;
+                {
+                    // The blocks the resampled save differs in (by position in the file), for the log.
+                    const auto before = decodeRetailSave(saved);
+                    const auto after = decodeRetailSave(*resampled);
+                    for (size_t i = 0; i < std::max(before.size(), after.size()); ++i)
+                        if (i >= before.size() || i >= after.size() || before[i].id != after[i].id ||
+                            encodeRetailSave({before[i]}) != encodeRetailSave({after[i]}))
+                            std::cout << "Session Continue smoke: resampled block " << i << " differs (id "
+                                      << (i < before.size() ? before[i].id : -2) << " -> "
+                                      << (i < after.size() ? after[i].id : -2) << ").\n" << std::flush;
+                }
+                // Block 4: Character::SetPosition, then PlayerTest::Respawn 0x3049e5, which teleports the player to the
+                // Respawn object of GameObjectManager list 2 nearest to that position (0x304ac4..0x304b7a, OG-468).
+                if (!session.city() || !savedState.position)
+                    throw std::runtime_error("The session Continue smoke test has no city or no saved position.");
+                const auto respawns = loadCityRespawnTargets(*session.city());
+                const auto nearest = cityNearestRespawnTarget(respawns, *savedState.position);
+                if (!nearest) throw std::runtime_error("The city has no Respawn object for LoadAndApply's block 4.");
+                const auto respawned = respawns[*nearest].position;
+                std::cout << "Session Continue smoke: block 4 saved (" << (*savedState.position)[0] << ", "
+                          << (*savedState.position)[1] << ", " << (*savedState.position)[2] << "), Respawn object "
+                          << respawns[*nearest].actor << " (" << respawned[0] << ", " << respawned[1] << ", "
+                          << respawned[2] << "), resampled (" << restored.position.value_or(SavePosition{})[0] << ", "
+                          << restored.position.value_or(SavePosition{})[1] << ", "
+                          << restored.position.value_or(SavePosition{})[2] << ").\n" << std::flush;
+                // LoadAndApply returned true: its resetGame(true, -1) left +0x5c 0 (loadGame's New Game reset would
+                // count the automatic scripts it starts), the saved scripts run with their saved context, and the
+                // session samples back the file it loaded but for LoadAndApply's own changes: the respawned block 4,
+                // and block 14, whose case stores 1 in PlayerTest +0x17f whatever the saved value (`movs r2, #1;
+                // strb` at 0x344442), so SampleAndSave writes 1 back.
+                auto expectedBlocks = decodeRetailSave(saved);
+                for (auto& block : expectedBlocks) {
+                    if (block.id == 4) block.value = SavePosition{respawned[0], respawned[1], respawned[2]};
+                    if (block.id == 14) block.value = int32_t{1};
+                }
+                const bool sameFile = encodeRetailSave(expectedBlocks) == *resampled;
+                std::cout << "Session Continue smoke: the resampled save is " << (sameFile ? "" : "not ")
+                          << "the loaded file with the respawned block 4 and block 14 set.\n" << std::flush;
+                const auto sameScripts = std::equal(
+                    restored.completedScripts.begin(), restored.completedScripts.end(),
+                    savedState.completedScripts.begin(), savedState.completedScripts.end(),
+                    [](const auto& left, const auto& right) {
+                        return left.script == right.script && left.context == right.context;
+                    });
+                if (session.host().scriptUnknown92() != 0 || !sameScripts ||
+                    savedState.completedScripts.empty() || session.host().wanted().level() != 0 || !sameFile)
+                    throw std::runtime_error("The session's Continue did not restore the save directory's Gangstar2.sav.");
+                for (const auto& script : savedState.completedScripts)
+                    if (scripts->vm().state(static_cast<uint32_t>(script.script)) != RetailScriptVm::State::running)
+                        throw std::runtime_error("Continue did not restart saved script " + std::to_string(script.script) + '.');
+                quitApplication();
+                std::cout << "Session Continue smoke: Continue restored the save directory's Gangstar2.sav through "
+                             "ScriptManager::loadGame(false).\n" << std::flush;
+                return;
+            }
             if (openingSmokeTest && retailSession) {
                 // OG-284 switch-on smoke: the opening smoke's load start (New Game: the fresh save directory has no
                 // Continue) over the application's RetailWorldSession, then Application::Update frames of 33 ms.
@@ -13926,8 +14074,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("The opening retry smoke test starts a New Game: use a fresh save directory.");
                 if (lostRaceTest && !menu->canContinue())
                     throw std::runtime_error("The lost-race smoke test continues a script 33 checkpoint: none was found.");
-                if (menu->canContinue()) {
-                    const auto checkpoint = loadWindowsCheckpointGame(*assets, loadCityScriptProgram(*assets));
+                if (menu->canContinue() && !continueFallbackTest) {
+                    // OG-474 (OG-315 review finding 4): the expected values are the save codec's read of the
+                    // checkpoint (the main menu's), not a second allscripts.gmap load and ScriptManager::loadGame
+                    // next to the one Continue itself runs below.
+                    const auto checkpoint = readWindowsOpeningCheckpoint(*assets);
                     if (!checkpoint) throw std::runtime_error("The Continue smoke test checkpoint is missing.");
                     const auto savedAchievements = loadMenuAchievementState(*assets, &*checkpoint);
                     touchMenu("btnMain0");
@@ -17401,9 +17552,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 menu->navigate({0, false, true}); // ProcessKeyEvent type 1: the btnBack touch
                 menuFrames(30);
                 if (!menu->centreOf("btnMain1")) throw std::runtime_error("The back key did not return to MainMenu.");
-                touchMenu("btnMain1");
-                if (!menu->takeNewGameRequest())
-                    throw std::runtime_error("Menu navigation did not activate New Game.");
+                if (continueFallbackTest) {
+                    // OG-474: Continue from an OpenGangstar.sav LoadAndApply refuses: ScriptManager::loadGame's
+                    // resetGame(false, -1) New Game, which the rest of this smoke checks frame for frame.
+                    if (!menu->canContinue())
+                        throw std::runtime_error("The main menu did not offer Continue for an existing OpenGangstar.sav.");
+                    touchMenu("btnMain0");
+                    if (!menu->hasPendingRequest())
+                        throw std::runtime_error("Menu navigation did not activate Continue.");
+                } else {
+                    touchMenu("btnMain1");
+                    if (!menu->takeNewGameRequest())
+                        throw std::runtime_error("Menu navigation did not activate New Game.");
+                }
                 // StringManager's colour tags for "\0" and "\1" reach the raster captions.
                 const auto marked = rasterCaption({0, 0, {}, retailStringSheetText("White \\0yellow\\1")}, true);
                 const auto yellow = [](uint32_t pixel) {
@@ -18445,10 +18606,11 @@ void presentImage(HWND window, const Image& image, bool smokeTest)
 
 void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, const SplashFrames& splash,
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
-                    bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest)
+                    bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
+                    bool continueFallbackTest, bool sessionContinueTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
-                  retailSession, openingRetryTest, lostRaceTest);
+                  retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest);
 }
 
 bool retailSessionRequested()

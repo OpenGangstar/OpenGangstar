@@ -377,7 +377,8 @@ private:
 // WantedLevelManager, Mission or AchievementManager for resetGame's stores into them: each such call
 // is recorded in cityCalls, in call order, with its original callee. The CityRender state holds their
 // reset values: Continue builds a fresh CityRender (its wanted state at 0) and restoreOpeningCheckpoint
-// (vulkan.cpp) starts a fresh CityPlayback (full health, unarmed, idle) and resets the Shop +0x68.
+// (vulkan.cpp) starts a fresh CityPlayback (full health, unarmed, idle) and resets the Shop +0x68;
+// requireCheckpointResetState (below, OG-474) checks each recorded call against that state.
 // resetGame's stores into the saved fields (cash 0, the active context's armor 0 and the seven
 // tutorial / cutscene flags cleared) return those RetailSavedState fields to unset, the reset value.
 struct RetailCheckpointGame {
@@ -388,10 +389,38 @@ struct RetailCheckpointGame {
 };
 RetailCheckpointGame retailCheckpointLoadGame(const SaveBytes& file, RetailScriptExecution& scripts);
 // Continue's load of the Windows checkpoint: nullopt when OpenGangstar.sav is absent; otherwise
-// retailCheckpointLoadGame over a ScriptManager of `program` (the loaded allscripts.gmap), checked by
-// requireWindowsCheckpointState (a file the save codec refuses throws first, as the main menu's read).
-std::optional<RetailSavedState> loadWindowsCheckpointGame(const ResourceFileSystem& files,
-                                                          const CityScriptProgram& program);
+// retailCheckpointLoadGame over a ScriptManager of `program` (the loaded allscripts.gmap). OG-474: when
+// SaveGame::LoadAndApply returns false (an empty file, or a block cut short: retailLoadAndApply) the result
+// has loaded == false and Continue is the New Game loadGame's resetGame(false, -1) 0x33ef74 makes. A loaded
+// save is checked by requireWindowsCheckpointState. The file is never decoded by the save codec here, so
+// anything LoadAndApply accepts (a trailing partial block, another version word) loads as in the original.
+std::optional<RetailCheckpointGame> loadWindowsCheckpointGame(const ResourceFileSystem& files,
+                                                              const CityScriptProgram& program);
+// OG-474: the CityRender state after restoreOpeningCheckpoint (vulkan.cpp) that the recorded cityCalls rely on.
+struct RetailCheckpointCityState {
+    int32_t missionState = 0;      // Mission +28 (Mission::getState 0x335c99)
+    int32_t missionId = -1;        // Mission +4
+    int32_t missionConditions = 0; // Mission +228
+    bool shopUnlocked = false;     // CityRender::weaponShopUnlocked
+    bool shopTriggered = false;    // the weapon shop's Shop +0x68
+    bool shopOpen = false;         // GSWeaponShopMenu shown
+    int32_t playerHealth = 0;      // PlayerTest +0xe0 (CityPlayback::playerHealth)
+    int32_t playerMaxHealth = 0;   // getMaxHealth (CityPlayback::playerMaxHealth)
+    int32_t wantedLevel = 0;       // WantedLevelManager +8
+    bool wantedPursuit = false;    // pursuing cops
+    bool playerOnFoot = false;     // a player pose, out of any car (the move_idle pose)
+    // AchievementManager stats 24 / 49 and achievements 0..5; nullopt when no catalogue is loaded.
+    std::optional<std::array<int32_t, 2>> missionStats;
+    std::optional<std::array<bool, 6>> missionAchievements;
+};
+// OG-474: the production check after Continue's restoreOpeningCheckpoint. game.cityCalls must be loadGame's
+// calls in the original order (move_idle, then resetGame(true, -1)'s), and the CityRender state must hold each
+// call's reset value, with the restored save's blocks applied on top: no running mission (Mission::idle), the
+// weapon shop locked unless the handoff unlocks it and not entered (Shop::lock), full health, Fists alone and no
+// weapon the save unlocks (switchWeapon(true)), wanted level 0 and no pursuit, stats 24 / 49 and achievements
+// 0..5 as the save leaves them (resetNumMissionStat). Throws std::logic_error naming the call otherwise, and
+// for a recorded call it has no check for.
+void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailCheckpointCityState& city);
 
 // World callees of ScriptManager::update 0x0033f511 outside the Script VM, in source order.
 // Every method names its original callee; there are no defaults.

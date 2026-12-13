@@ -162,9 +162,11 @@ OG-315 / OG-183: Continue loads `OpenGangstar.sav` through
 below): `loadWindowsCheckpointGame` runs `retailScriptManagerLoadGame` over a
 ScriptManager of the loaded `allscripts.gmap`. The main menu's
 `readWindowsOpeningCheckpoint` is the save codec alone
-(`RetailSavedStateTarget`, which records every block 0 / 15 script). Both
-check only the player fields (`requireWindowsCheckpointState`), so Continue
-is offered for every well-formed checkpoint. `windowsCheckpointHandoff` maps the running set to
+(`RetailSavedStateTarget`, which records every block 0 / 15 script); since
+OG-474 it only restores the menu achievements, and Continue is offered
+whenever the file exists. Both check only the player fields
+(`requireWindowsCheckpointState`; Continue only for a save LoadAndApply
+accepts, see "Continue follow-ups (OG-474)"). `windowsCheckpointHandoff` maps the running set to
 the production handoff (18, 19, 20, 25..33, 36 + 43, 37 + 43). Any other
 set (for example script 59 or 62) makes Continue stop with
 `requireWindowsCheckpointHandoff`'s `unbound host: ScriptManager::update
@@ -284,6 +286,99 @@ armor 0, the shipped `Gangstar2.sav` player position from the game data,
 which is never written). It loads the checkpoint back through
 `loadWindowsCheckpointGame` and the menu's read, then runs the opening smoke
 test, which takes the Continue branch from that checkpoint.
+
+### Continue follow-ups (OG-474)
+
+**When LoadAndApply returns false.** `SaveGame::LoadAndApply` 0x34425d
+(llvm-objdump `--mcpu=arm1136jf-s`):
+
+- `FileStream(name, 1)` 0x344274, then `IsValid` 0x34427c: no file returns
+  false (0x344284, r4 = 0).
+- `FileStream::Size` 0x3442cc `<= 0` (`bgt`, else 0x34471c r4 = 0): an
+  empty file returns false, before resetGame and lockAllWeapons.
+- The block loop: r5 = 1 (0x3442f0), `Persistence::PeekBlock` 0x3442fa; a
+  failed peek (fewer than 8 bytes left) ends the loop with r5 still 1, so the
+  result is true. An id outside -1..19 (`cmp r3, #0x14; bhi` 0x344308) goes
+  back to the peek without reading: the original never terminates (the port
+  throws `RetailSaveError`). Otherwise `Persistence::ReadBlock`, whose result
+  is r5; a short read (0x34432a `cmp r0, #0`) ends the loop with false.
+- No header or version check: block -1 is read and not applied, and the
+  payload size word is read and never compared (ReadBlock reads by the block
+  type).
+
+So the New Game fallback (`ScriptManager::loadGame` 0x33ef25:
+`cmp r0, #0; bne` past `resetGame(false, -1)` at 0x33ef74) runs for no file,
+an empty file, or a last block whose 8-byte header is whole and whose
+payload is cut. A file cut inside the last header, a trailing partial
+header, another version word, no version block, or a size word that
+disagrees with the type all load, with the blocks read before.
+
+**The CityRender start.** `readWindowsCheckpointBytes` reads an empty
+`OpenGangstar.sav` as no bytes (it threw before). `loadWindowsCheckpointGame`
+no longer runs the save codec's `decodeRetailSave` first; it returns the
+whole `RetailCheckpointGame`. When `loaded` is false, vulkan.cpp logs
+`Continue: SaveGame::LoadAndApply refused OpenGangstar.sav ...` and starts
+the New Game, the same start as the menu's New Game (same frames, same
+digests: `--continue-fallback-smoke-test <empty|truncated>`). The main menu
+offers Continue on the file's existence alone (`FileStream::Exist`, as on
+the session). `requireWindowsCheckpointState` (a loaded save only) no longer
+checks the version block and takes an absent cash or armor as resetGame's
+0. It still refuses context 1, no position, a non-finite position, and a
+negative cash or armor, which the CityRender start cannot hold; the message
+names the reason.
+
+Known difference (OG-474 review): for a block cut short the original has
+already applied the blocks before it, and `resetGame(false, -1)` does not
+reset all of them (block 3 ammo, block 8 stats other than 24 / 49, blocks
+12, 13 and 14, block 16 achievements other than 0..5). The CityRender New
+Game fallback drops them. A production checkpoint is never cut short.
+
+**The reset state the recorded calls rely on.** After
+`restoreOpeningCheckpoint` (and Factions::init) the Continue path calls
+`requireCheckpointResetState(game, checkpointCityState(render))`. It throws
+`std::logic_error` unless `cityCalls` is exactly loadGame's (move_idle, then
+resetGame(true, -1)'s seven callees, in order) and the CityRender state
+holds each call's reset value under the restored save:
+
+| Recorded call | Checked |
+|---|---|
+| `setAnimation("move_idle")` | a player pose, not in a car |
+| `ScriptManager::missionIdle` | Mission state 0, mission -1, no condition |
+| `GameObjectManager::GetFirst` (Shop::lock) | weapon shop unlocked iff the handoff is past script 18, Shop +0x68 clear, the shop menu closed |
+| `PlayerTest +0xe0 = getMaxHealth()` | `playerHealth == playerMaxHealth` |
+| `PlayerTest::switchWeapon(true)` | no weapon but Fists (id 0) unlocked by the save (CityRender's player has Fists alone) |
+| `WantedLevelManager +8 = 0`, `_processWantedLevel` | wanted level 0, no pursuit |
+| `AchievementManager::resetNumMissionStat` | stats 24 / 49 and achievements 0..5 as the save's blocks 8 / 16 leave them (skipped without a catalogue) |
+
+A call with no check throws too.
+
+**Session Continue smoke.** `--continue-smoke-test --retail-session`
+continues over a real `Gangstar2.sav`: the one the session wrote itself in
+an earlier `--opening-smoke-test --retail-session` run into a fresh
+directory (the `--save-dir` must hold that file alone), or a copy of the
+game data's shipped save in a fresh, empty directory. It presses Continue
+through the menu and runs the session to GS3DStuff::load step 12. Then
+ScriptManager +0x5c must be 0 (LoadAndApply's resetGame(true, -1); a New
+Game would count the automatic scripts), the saved scripts must run, the
+wanted level must be 0, and `retailSampleAndSave` over the session's
+`RetailWorldSave` must give back the loaded file except for LoadAndApply's
+own changes: block 4 respawned to the nearest Respawn object
+(PlayerTest::Respawn, OG-468) and block 14 set to 1 (`movs r2, #1; strb` at
+0x344442, whatever the saved value). Both saves pass: the session's own
+(script 17, Respawn_00) and the shipped one (script 17, cash 381, weapons
+and stats, Respawn_01). The run writes nothing to the save directory.
+
+An in-process New Game, quit and Continue is not possible yet: after the quit
+sequence the application's CHudManager stays shown, and the second session's
+RetailHud::bindControls stops.
+
+**OG-315 review nits.** The opening smoke's Continue branch read its
+expected values through a second `loadCityScriptProgram` and
+ScriptManager::loadGame next to the one Continue runs; it now uses the
+codec read (`readWindowsOpeningCheckpoint`). The handoff test loop includes
+33, the paired 36 / 37 + 43 order is documented as the writer's, and the
+`RetailSavedStateTarget::resetGame` comment no longer claims the original
+reset clears the achievements.
 
 ## Mission binding
 

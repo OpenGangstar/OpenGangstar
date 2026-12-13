@@ -776,10 +776,10 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailLevelObjectFactory::constructNode` (retail_level_object.h:52) | partial | load | `CColladaDatabase::constructNode` 0x2971c9 | 0x2971c9 at city_vehicle_physics.cpp:84 | real 8; recorded 2; throw 15 |  |
-| `RetailMissionPlayer::playerFlags240` (retail_mission.h:544) | routed | frame | `?` 0x338236 | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
-| `RetailMissionPlayer::playerHasVehicle` (retail_mission.h:547) | routed | frame | `PlayerTest::getVehicle` 0x301231; `non-virtual thunk to PlayerTest::getVehicle` 0x30121c | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
-| `RetailMissionPlayer::playerVehiclePosition` (retail_mission.h:550) | partial | frame | `PlayerTest::getVehicle` 0x301231; `?` 0x33824e | 0x301231 at world_host_mission.cpp:81 | mixed 1; throw 1 |  |
-| `RetailMissionPlayer::playerPosition` (retail_mission.h:551) | routed | frame | `?` 0x338288 | RetailWorldMissionSessionBinding | real 2 |  |
+| `RetailMissionPlayer::playerFlags240` (retail_mission.h:573) | routed | frame | `?` 0x338236 | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
+| `RetailMissionPlayer::playerHasVehicle` (retail_mission.h:576) | routed | frame | `PlayerTest::getVehicle` 0x301231; `non-virtual thunk to PlayerTest::getVehicle` 0x30121c | RetailWorldMissionSessionBinding | real 1; throw 1 |  |
+| `RetailMissionPlayer::playerVehiclePosition` (retail_mission.h:579) | partial | frame | `PlayerTest::getVehicle` 0x301231; `?` 0x33824e | 0x301231 at world_host_mission.cpp:81 | mixed 1; throw 1 |  |
+| `RetailMissionPlayer::playerPosition` (retail_mission.h:580) | routed | frame | `?` 0x338288 | RetailWorldMissionSessionBinding | real 2 |  |
 | `RetailScenePoolTimer::getRealTime` (retail_scene_pool.h:23) | routed | load | (no comment) | Clock, IndexCreators, RetailDeviceTimer, RetailSimulatedClock, RetailWallClockTimer | real 44; recorded 2 |  |
 | `RetailGSLoadingHost::disableTouchScreen` (retail_state_machine.h:82) | routed | frame | `TouchScreenBase::disable` 0x34c5e9 | LoadingCallees | empty 1; real 1 |  |
 | `RetailGSLoadingHost::enableTouchScreen` (retail_state_machine.h:83) | routed | frame | `TouchScreenBase::enable` 0x34c5dd | LoadingCallees | empty 1; real 1 |  |
@@ -899,20 +899,20 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailGs3dWorld::playerMoveToTarget` (world_host_gs3d.h:86) | routed | frame | PlayerTest +368 | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerFlags240` (world_host_gs3d.h:87) | routed | frame | PlayerTest +240 (Character +236) | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::playerHasVehicle` (world_host_gs3d.h:88) | routed | frame | `Character::getVehicle` 0x2f1459 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:7366 | recorded 1 |  |
+| `RetailGs3dWorld::playerVehiclePosition` (world_host_gs3d.h:90) | partial | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at vulkan.cpp:7393 | recorded 1 |  |
 | `RetailGs3dWorld::outerCenterCivilian` (world_host_gs3d.h:92) | routed | frame | `SpawnPoint::s_outterCenterCiv` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::outerCenterCar` (world_host_gs3d.h:93) | routed | frame | `SpawnPoint::s_outterCenterCar` | RetailWorldGs3d | real 1 |  |
 | `RetailGs3dWorld::despawn` (world_host_gs3d.h:94) | routed | frame | `GameObjectManager::despawn` 0x316579; `GS3DStuff::gom` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::vehicleCount` (world_host_gs3d.h:96) | routed | frame | `GS3DStuff::update` 0x2e078d | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:7388 | real 1 |  |
+| `RetailGs3dWorld::vehicle` (world_host_gs3d.h:97) | partial | frame | (no comment) | no address at vulkan.cpp:7415 | real 1 |  |
 | `RetailGs3dWorld::pickableCount` (world_host_gs3d.h:98) | routed | frame | (no comment) | RetailWorldGs3d | real 1 |  |
-| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:7390 | real 1 |  |
+| `RetailGs3dWorld::pickable` (world_host_gs3d.h:99) | partial | frame | (no comment) | no address at vulkan.cpp:7417 | real 1 |  |
 | `RetailGs3dWorld::isDoorClear` (world_host_gs3d.h:102) | routed | frame | `Vehicle::isDoorClear` 0x30a731; `GS3DStuff::playerTest` | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudIsNearShop` (world_host_gs3d.h:103) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNearCar` (world_host_gs3d.h:104) | routed | frame | `CHudManager::nearCar` 0x323aa5 | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::hudNotNearCar` (world_host_gs3d.h:105) | routed | frame | `CHudManager::notNearCar` 0x323a8d | RetailWorldGs3d | recorded 1 |  |
 | `RetailGs3dWorld::isInCinematic` (world_host_gs3d.h:106) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d; `ScriptManager::getInstance` 0x33d361 | RetailWorldGs3d | recorded 1 |  |
-| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:7396 | recorded 1 |  |
+| `RetailGs3dWorld::pickup` (world_host_gs3d.h:107) | partial | frame | `Item::pickup` 0x2fcff9 | 0x2fcff9 at vulkan.cpp:7423 | recorded 1 |  |
 | `RetailWorldMissionSession::inCinematic` (world_host_mission.h:120) | routed | frame | `ScriptManager::isInCinematic` 0x33d04d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::blockingCommandsSkipped` (world_host_mission.h:121) | routed | frame | `ScriptManager::areBlockingCommandsSkipped` 0x33d03d | RetailWorldMissionSessionBinding | real 1 |  |
 | `RetailWorldMissionSession::resetWantedLevel` (world_host_mission.h:122) | routed | frame | `WantedLevelManager::resetWantedLevel` 0x342f7d; `WantedLevelManager::getInstance` 0x2dba05 | RetailWorldMissionSessionBinding | real 1 |  |
@@ -1272,7 +1272,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10184 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:10211 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -2705,41 +2705,41 @@ Files: `port/world_host_script_manager.cpp`. Depends on: K28.
 <!-- BEGIN GENERATED: table K29 -->
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailScriptManagerHost::vehicleNameAnimation` (retail_mission.h:401) | routed | frame | vehicleNameAnimation->animation | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::vehicleNameAnimationOver` (retail_mission.h:402) | routed | frame | `AnimObject::IsAnimOver` 0x349445 | RetailWorldScriptManagerHost | real 4; throw 1 |  |
-| `RetailScriptManagerHost::updateVehicleNameAnimation` (retail_mission.h:403) | routed | frame | `AnimObject::Update` 0x349639 | RetailWorldScriptManagerHost | real 2; recorded 2; throw 1 |  |
-| `RetailScriptManagerHost::setVehicleNameAnimation` (retail_mission.h:404) | routed | frame | `AnimObject::SetAnim` | RetailWorldScriptManagerHost | real 1; recorded 3; throw 1 |  |
-| `RetailScriptManagerHost::setText` (retail_mission.h:405) | routed | frame | `MenuManager::setText` | RetailWorldScriptManagerHost | real 1; recorded 3; throw 1 |  |
-| `RetailScriptManagerHost::textId` (retail_mission.h:406) | routed | frame | `MenuManager::getTextId` 0x2e3f31 | RetailWorldScriptManagerHost | real 4; throw 1 |  |
-| `RetailScriptManagerHost::playerVehicleNameText` (retail_mission.h:407) | routed | frame | `PlayerTest::getVehicle` 0x301231 | RetailWorldScriptManagerHost | real 4; throw 1 |  |
-| `RetailScriptManagerHost::cinematicState` (retail_mission.h:408) | routed | frame | ScriptManager +16 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::setInCutscene` (retail_mission.h:409) | routed | frame | bIsInCutscene = true | RetailWorldScriptManagerHost | empty 2; real 2; recorded 1 |  |
-| `RetailScriptManagerHost::updateSkipButton` (retail_mission.h:410) | routed | frame | skipButton->update(0.0) | RetailWorldScriptManagerHost | empty 2; real 2; recorded 1 |  |
-| `RetailScriptManagerHost::skipButtonTouched` (retail_mission.h:411) | routed | frame | getTouchIDInitiatedInRegion(skip region) != -1 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::checkScreenPress` (retail_mission.h:412) | routed | frame | `ScriptManager::checkScreenPress` 0x33f4c9 | RetailWorldScriptManagerHost | empty 1; real 2; recorded 2 |  |
-| `RetailScriptManagerHost::setBarsAnimation` (retail_mission.h:413) | routed | frame | cinematicBars->SetAnim(id, 0) | RetailWorldScriptManagerHost | empty 1; real 2; recorded 2 |  |
-| `RetailScriptManagerHost::barsAnimation` (retail_mission.h:414) | routed | frame | cinematicBars->animation | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::barsAnimationOver` (retail_mission.h:415) | routed | frame | cinematicBars->IsAnimOver | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::updateBars` (retail_mission.h:416) | routed | frame | cinematicBars->Update | RetailWorldScriptManagerHost | empty 1; real 2; recorded 2 |  |
-| `RetailScriptManagerHost::setManagerState` (retail_mission.h:417) | partial | frame | `ScriptManager::setState` 0x33f1ed | 0x33f1fa at world_host_script_manager.cpp:322 | real 2; recorded 3 |  |
-| `RetailScriptManagerHost::playerFlags` (retail_mission.h:418) | routed | frame | PlayerTest flags240 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::playerUnknown424` (retail_mission.h:419) | routed | frame | PlayerTest unknown424 byte | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::missionState` (retail_mission.h:420) | routed | frame | `Mission::getState` 0x335c99 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::enterFailure` (retail_mission.h:423) | routed | frame | `Mission::idle` 0x3365a5 | RetailWorldScriptManagerHost -> RetailScriptManagerMissionFlow::enterFailure | real 2; recorded 2; throw 1 |  |
-| `RetailScriptManagerHost::missionUpdate` (retail_mission.h:424) | routed | frame | `Mission::update` 0x3365f1 | RetailWorldScriptManagerHost | real 2; recorded 3 |  |
-| `RetailScriptManagerHost::hasNewCompletedAchievements` (retail_mission.h:425) | routed | frame | AchievementManager | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::showNextAchievement` (retail_mission.h:426) | strict | frame | pop, SetAchievement, widget 10 Show/UpdateLocalization, soun | 0x33f848 at world_host_script_manager.cpp:415 | real 2; recorded 2; throw 1 |  |
-| `RetailScriptManagerHost::hideAchievement` (retail_mission.h:427) | strict | frame | widget 10 Hide(true) | no address at world_host_script_manager.cpp:425 | real 1; recorded 3; throw 1 |  |
-| `RetailScriptManagerHost::tutorialsEnabled` (retail_mission.h:428) | routed | frame | ScriptManager +78 | RetailWorldScriptManagerHost -> RetailScriptManagerTutorials::tutorialsEnabled | real 5 |  |
-| `RetailScriptManagerHost::menuDepth` (retail_mission.h:429) | routed | frame | `MenuManager::getDepth` 0x2e465d | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::hudMessageDisplayed` (retail_mission.h:430) | routed | frame | `CHudManager::isAnyMessageDisplayed` 0x2e7639 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::playerFlag383` (retail_mission.h:431) | routed | frame | PlayerTest flag383 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::hudWeaponVisible` (retail_mission.h:432) | routed | frame | `CHudManager::isWeaponVisible` 0x323635 | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::showWeaponTutorial` (retail_mission.h:434) | strict | frame | `CHudManager::blink` 0x323705 | 0x33f758 at world_host_script_manager.cpp:443 | real 2; recorded 2; throw 1 |  |
-| `RetailScriptManagerHost::introAnimation` (retail_mission.h:435) | routed | frame | introAnimation->animation | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::introAnimationOver` (retail_mission.h:436) | routed | frame | (no comment) | RetailWorldScriptManagerHost | real 5 |  |
-| `RetailScriptManagerHost::updateIntroAnimation` (retail_mission.h:437) | routed | frame | (no comment) | RetailWorldScriptManagerHost | real 2; recorded 2; throw 1 |  |
-| `RetailScriptManagerHost::updateRevive` (retail_mission.h:438) | routed | frame | revive && revive->update(); true deletes it | RetailWorldScriptManagerHost -> RetailScriptManagerMissionFlow::updateRevive | real 5 |  |
+| `RetailScriptManagerHost::vehicleNameAnimation` (retail_mission.h:430) | routed | frame | vehicleNameAnimation->animation | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::vehicleNameAnimationOver` (retail_mission.h:431) | routed | frame | `AnimObject::IsAnimOver` 0x349445 | RetailWorldScriptManagerHost | real 4; throw 1 |  |
+| `RetailScriptManagerHost::updateVehicleNameAnimation` (retail_mission.h:432) | routed | frame | `AnimObject::Update` 0x349639 | RetailWorldScriptManagerHost | real 2; recorded 2; throw 1 |  |
+| `RetailScriptManagerHost::setVehicleNameAnimation` (retail_mission.h:433) | routed | frame | `AnimObject::SetAnim` | RetailWorldScriptManagerHost | real 1; recorded 3; throw 1 |  |
+| `RetailScriptManagerHost::setText` (retail_mission.h:434) | routed | frame | `MenuManager::setText` | RetailWorldScriptManagerHost | real 1; recorded 3; throw 1 |  |
+| `RetailScriptManagerHost::textId` (retail_mission.h:435) | routed | frame | `MenuManager::getTextId` 0x2e3f31 | RetailWorldScriptManagerHost | real 4; throw 1 |  |
+| `RetailScriptManagerHost::playerVehicleNameText` (retail_mission.h:436) | routed | frame | `PlayerTest::getVehicle` 0x301231 | RetailWorldScriptManagerHost | real 4; throw 1 |  |
+| `RetailScriptManagerHost::cinematicState` (retail_mission.h:437) | routed | frame | ScriptManager +16 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::setInCutscene` (retail_mission.h:438) | routed | frame | bIsInCutscene = true | RetailWorldScriptManagerHost | empty 2; real 2; recorded 1 |  |
+| `RetailScriptManagerHost::updateSkipButton` (retail_mission.h:439) | routed | frame | skipButton->update(0.0) | RetailWorldScriptManagerHost | empty 2; real 2; recorded 1 |  |
+| `RetailScriptManagerHost::skipButtonTouched` (retail_mission.h:440) | routed | frame | getTouchIDInitiatedInRegion(skip region) != -1 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::checkScreenPress` (retail_mission.h:441) | routed | frame | `ScriptManager::checkScreenPress` 0x33f4c9 | RetailWorldScriptManagerHost | empty 1; real 2; recorded 2 |  |
+| `RetailScriptManagerHost::setBarsAnimation` (retail_mission.h:442) | routed | frame | cinematicBars->SetAnim(id, 0) | RetailWorldScriptManagerHost | empty 1; real 2; recorded 2 |  |
+| `RetailScriptManagerHost::barsAnimation` (retail_mission.h:443) | routed | frame | cinematicBars->animation | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::barsAnimationOver` (retail_mission.h:444) | routed | frame | cinematicBars->IsAnimOver | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::updateBars` (retail_mission.h:445) | routed | frame | cinematicBars->Update | RetailWorldScriptManagerHost | empty 1; real 2; recorded 2 |  |
+| `RetailScriptManagerHost::setManagerState` (retail_mission.h:446) | partial | frame | `ScriptManager::setState` 0x33f1ed | 0x33f1fa at world_host_script_manager.cpp:322 | real 2; recorded 3 |  |
+| `RetailScriptManagerHost::playerFlags` (retail_mission.h:447) | routed | frame | PlayerTest flags240 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::playerUnknown424` (retail_mission.h:448) | routed | frame | PlayerTest unknown424 byte | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::missionState` (retail_mission.h:449) | routed | frame | `Mission::getState` 0x335c99 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::enterFailure` (retail_mission.h:452) | routed | frame | `Mission::idle` 0x3365a5 | RetailWorldScriptManagerHost -> RetailScriptManagerMissionFlow::enterFailure | real 2; recorded 2; throw 1 |  |
+| `RetailScriptManagerHost::missionUpdate` (retail_mission.h:453) | routed | frame | `Mission::update` 0x3365f1 | RetailWorldScriptManagerHost | real 2; recorded 3 |  |
+| `RetailScriptManagerHost::hasNewCompletedAchievements` (retail_mission.h:454) | routed | frame | AchievementManager | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::showNextAchievement` (retail_mission.h:455) | strict | frame | pop, SetAchievement, widget 10 Show/UpdateLocalization, soun | 0x33f848 at world_host_script_manager.cpp:415 | real 2; recorded 2; throw 1 |  |
+| `RetailScriptManagerHost::hideAchievement` (retail_mission.h:456) | strict | frame | widget 10 Hide(true) | no address at world_host_script_manager.cpp:425 | real 1; recorded 3; throw 1 |  |
+| `RetailScriptManagerHost::tutorialsEnabled` (retail_mission.h:457) | routed | frame | ScriptManager +78 | RetailWorldScriptManagerHost -> RetailScriptManagerTutorials::tutorialsEnabled | real 5 |  |
+| `RetailScriptManagerHost::menuDepth` (retail_mission.h:458) | routed | frame | `MenuManager::getDepth` 0x2e465d | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::hudMessageDisplayed` (retail_mission.h:459) | routed | frame | `CHudManager::isAnyMessageDisplayed` 0x2e7639 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::playerFlag383` (retail_mission.h:460) | routed | frame | PlayerTest flag383 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::hudWeaponVisible` (retail_mission.h:461) | routed | frame | `CHudManager::isWeaponVisible` 0x323635 | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::showWeaponTutorial` (retail_mission.h:463) | strict | frame | `CHudManager::blink` 0x323705 | 0x33f758 at world_host_script_manager.cpp:443 | real 2; recorded 2; throw 1 |  |
+| `RetailScriptManagerHost::introAnimation` (retail_mission.h:464) | routed | frame | introAnimation->animation | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::introAnimationOver` (retail_mission.h:465) | routed | frame | (no comment) | RetailWorldScriptManagerHost | real 5 |  |
+| `RetailScriptManagerHost::updateIntroAnimation` (retail_mission.h:466) | routed | frame | (no comment) | RetailWorldScriptManagerHost | real 2; recorded 2; throw 1 |  |
+| `RetailScriptManagerHost::updateRevive` (retail_mission.h:467) | routed | frame | revive && revive->update(); true deletes it | RetailWorldScriptManagerHost -> RetailScriptManagerMissionFlow::updateRevive | real 5 |  |
 | `RetailNpcScriptPart::taggedKilled` (world_host_npc.h:202) | partial | frame | `ScriptManager::taggedKilled` 0x33cfed | 0x33cfed at world_session.cpp:338 | real 1 |  |
 <!-- END GENERATED: table K29 -->
 
@@ -2953,7 +2953,7 @@ RetailWeaponManagerHost::characterSceneNode.
 | `RetailDriveWellHost::useDriveWellBackground` (retail_side_mission.h:347) | routed | frame | `CHudManager::useDriveWellBGInSpyGauge` 0x323831 | State -> RetailSpyGaugeHud::useDriveWellBGInSpyGauge | real 1 | native owner: RetailHud::useDriveWellBGInSpyGauge (OG-242) |
 | `RetailDriveWellHost::useSpyBackground` (retail_side_mission.h:348) | routed | frame | `CHudManager::useSpyBGInSpyGauge` 0x323811 | State -> RetailSpyGaugeHud::useSpyBGInSpyGauge | real 1 | native owner: RetailHud::useSpyBGInSpyGauge (OG-242) |
 | `RetailDriveWellHost::setSpyGauge` (retail_side_mission.h:349) | routed | frame | `Gauge::setPercentage` 0x327f91 | State -> RetailSpyGaugeHud::setSpyGaugePercentage | real 1 | native owner: RetailHud::setSpyGaugePercentage (OG-242; RetailHudSpyGauge::setPercentage); callee: `Gauge::setPercentage` 0x327f91 (CHudManager +0x98) |
-| `RetailDriveWellHost::log` (retail_side_mission.h:351) | partial | frame | printf(format, value): the evaluate penalty log (`kind` inde | no address at retail_mission.cpp:1832 | real 1 | native owner: native: std::printf or RetailMissionHooks::driveWellLog; callee: printf(retailDriveWellLog[kind], value); owner: libc |
+| `RetailDriveWellHost::log` (retail_side_mission.h:351) | partial | frame | printf(format, value): the evaluate penalty log (`kind` inde | no address at retail_mission.cpp:1926 | real 1 | native owner: native: std::printf or RetailMissionHooks::driveWellLog; callee: printf(retailDriveWellLog[kind], value); owner: libc |
 | `RetailWantedHost::raise` (retail_wanted.h:32) | routed | frame | `EventManager::raise` 0x35494d | RetailWorldWantedHost, WantedWorld -> RetailWantedHost::raise | real 3; recorded 1 | native owner: native: RetailEventManager::raise (the session's, RetailWorldWantedSession::events); prod impl: RetailWorldWantedHost:real (the session binds its WantedLevelManager to it, OG-240) |
 | `RetailWantedHost::attach` (retail_wanted.h:34) | routed | frame | `EventManager::attach` 0x354a01 | RetailWorldWantedHost -> RetailEventManager::attach, WantedWorld -> RetailWantedHost::attach | real 2; recorded 2 | native owner: native: RetailEventManager::attach with RetailSessionHost::wantedReceiver; prod impl: RetailWorldWantedHost:real (as raise) |
 | `RetailWantedHost::detach` (retail_wanted.h:35) | routed | frame | (no comment) | RetailWorldWantedHost -> RetailEventManager::detach, WantedWorld -> RetailWantedHost::detach | real 2; recorded 2 | native owner: native: RetailEventManager::detach with RetailSessionHost::wantedReceiver; prod impl: RetailWorldWantedHost:real (as raise); callee: EventManager::detach (WantedLevelManager::clean 0x342ad5); owner: EventManager |
@@ -3441,39 +3441,39 @@ Files: `port/world_host_save.cpp`. Depends on: K13, K14.
 <!-- BEGIN GENERATED: table K41 -->
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailSaveSource::gameLoaded` (retail_save.h:147) | routed | frame | `GSLoading::isGameLoaded` 0x2e2b19 | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::scriptCount` (retail_save.h:148) | routed | frame | ScriptManager +0x08 | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::savedScript` (retail_save.h:151) | partial | frame | `ScriptManager::findScript` 0x33d021; `Script::getParent` 0x339109 | 0x33d021 at world_host_save.cpp:38 | real 6 | real 3 |
-| `RetailSaveSource::cash` (retail_save.h:152) | routed | frame | PlayerTest +0x1a4 | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::ammo` (retail_save.h:153) | routed | frame | `WeaponManager::getAmmo` 0x331409 | RetailWeaponSaveSource -> RetailWeaponManager::getAmmo, RetailWorldSave | real 6 | real 2 |
-| `RetailSaveSource::weapon` (retail_save.h:155) | routed | frame | `WeaponManager::getWeaponInList` 0x3314d5 | RetailWeaponSaveSource, RetailWorldSave | mixed 1; real 5 | real 2 |
-| `RetailSaveSource::contextArmor` (retail_save.h:156) | partial | frame | PlayerTest +0x1fc[context] | no address at world_host_save.cpp:40 | real 6 | real 3 |
-| `RetailSaveSource::position` (retail_save.h:157) | routed | frame | PlayerTest +4 vtable +0x30 (GetPosition) | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::flag` (retail_save.h:158) | routed | frame | (no comment) | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::statCount` (retail_save.h:159) | routed | frame | `AchievementManager::s_statCount` | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::stat` (retail_save.h:160) | partial | frame | `AchievementManager::Stat::getValue` 0x344d8d | 0x344d8d at world_host_save.cpp:44 | real 5; throw 1 | real 3 |
-| `RetailSaveSource::achievementCount` (retail_save.h:161) | routed | frame | `AchievementManager::s_achievementCount` | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::achievementCompleted` (retail_save.h:162) | partial | frame | getAchievementFromID(id) +0x14 bit 1 | 0x344d91 at world_host_save.cpp:46 | real 5; throw 1 | real 3 |
-| `RetailSaveSource::context` (retail_save.h:163) | routed | frame | PlayerTest +0x1ac | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailSaveSource::weaponLimit` (retail_save.h:164) | routed | frame | `WeaponManager::getWeaponLimitedTo` 0x3311d1 | RetailWeaponSaveSource, RetailWorldSave | real 6 | real 2 |
-| `RetailSaveSource::playerFlag383` (retail_save.h:165) | routed | frame | PlayerTest +0x17f (byte) | RetailWorldSave, WeaponReads | real 6 | real 3 |
-| `RetailPreferencesSource::steeringMode` (retail_save.h:313) | routed | frame | CHudManager +0x18 | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesSource::throttleMode` (retail_save.h:314) | routed | frame | CHudManager +0x1c | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesSource::languagePack` (retail_save.h:315) | routed | frame | StringManager +0x04 | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesSource::scriptFlag4e` (retail_save.h:316) | routed | frame | ScriptManager +0x4e (byte) | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesSource::effectsVolume` (retail_save.h:317) | routed | frame | SoundManager +0x60 | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesSource::musicVolume` (retail_save.h:318) | routed | frame | SoundManager +0x5c | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesSource::orientation` (retail_save.h:319) | routed | frame | `Menus::OptionGameSettings::GetOrientation` 0x2e7355 | RetailWorldPreferences | real 2 | real 1 |
-| `RetailPreferencesTarget::setSteeringMode` (retail_save.h:325) | routed | frame | `CHudManager::setSteeringMode` 0x2ebd29 | RetailWorldPreferences | real 3 | real 1 |
-| `RetailPreferencesTarget::setThrottleMode` (retail_save.h:326) | routed | frame | `CHudManager::setThrottleMode` 0x2ebc9d | RetailWorldPreferences | real 3 | real 1 |
-| `RetailPreferencesTarget::loadPack` (retail_save.h:327) | routed | frame | `StringManager::loadPack` 0x34bb9d | RetailWorldPreferences | real 3 | real 1 |
-| `RetailPreferencesTarget::switchPack` (retail_save.h:328) | routed | frame | `StringManager::switchPack` 0x34b315 | RetailWorldPreferences | empty 1; real 3 | real 1 |
-| `RetailPreferencesTarget::enableAsianFont` (retail_save.h:329) | routed | frame | `MenuManager::enableAsianFont` 0x2e3f61 | RetailWorldPreferences | empty 1; real 2 | real 1 |
-| `RetailPreferencesTarget::preloadGlyphs` (retail_save.h:330) | routed | frame | `MenuManager::preloadGlyphs` 0x2e5e4d | RetailWorldPreferences | empty 1; real 2 | real 1 |
-| `RetailPreferencesTarget::setScriptFlag4e` (retail_save.h:331) | routed | frame | ScriptManager +0x4e | RetailWorldPreferences | real 3 | real 1 |
-| `RetailPreferencesTarget::setSfxVolume` (retail_save.h:332) | routed | frame | `SoundManager::setSfxVolume` 0x352bbd | RetailWorldPreferences | real 3 | real 1 |
-| `RetailPreferencesTarget::setMusicVolume` (retail_save.h:333) | routed | frame | `SoundManager::setMusicVolume` 0x352d29 | RetailWorldPreferences | real 3 | real 1 |
-| `RetailPreferencesTarget::setOrientation` (retail_save.h:334) | routed | frame | `Menus::OptionGameSettings::SetOrientation` 0x2e7611 | RetailWorldPreferences | empty 1; real 3 | real 1 |
+| `RetailSaveSource::gameLoaded` (retail_save.h:148) | routed | frame | `GSLoading::isGameLoaded` 0x2e2b19 | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::scriptCount` (retail_save.h:149) | routed | frame | ScriptManager +0x08 | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::savedScript` (retail_save.h:152) | partial | frame | `ScriptManager::findScript` 0x33d021; `Script::getParent` 0x339109 | 0x33d021 at world_host_save.cpp:38 | real 6 | real 3 |
+| `RetailSaveSource::cash` (retail_save.h:153) | routed | frame | PlayerTest +0x1a4 | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::ammo` (retail_save.h:154) | routed | frame | `WeaponManager::getAmmo` 0x331409 | RetailWeaponSaveSource -> RetailWeaponManager::getAmmo, RetailWorldSave | real 6 | real 2 |
+| `RetailSaveSource::weapon` (retail_save.h:156) | routed | frame | `WeaponManager::getWeaponInList` 0x3314d5 | RetailWeaponSaveSource, RetailWorldSave | mixed 1; real 5 | real 2 |
+| `RetailSaveSource::contextArmor` (retail_save.h:157) | partial | frame | PlayerTest +0x1fc[context] | no address at world_host_save.cpp:40 | real 6 | real 3 |
+| `RetailSaveSource::position` (retail_save.h:158) | routed | frame | PlayerTest +4 vtable +0x30 (GetPosition) | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::flag` (retail_save.h:159) | routed | frame | (no comment) | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::statCount` (retail_save.h:160) | routed | frame | `AchievementManager::s_statCount` | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::stat` (retail_save.h:161) | partial | frame | `AchievementManager::Stat::getValue` 0x344d8d | 0x344d8d at world_host_save.cpp:44 | real 5; throw 1 | real 3 |
+| `RetailSaveSource::achievementCount` (retail_save.h:162) | routed | frame | `AchievementManager::s_achievementCount` | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::achievementCompleted` (retail_save.h:163) | partial | frame | getAchievementFromID(id) +0x14 bit 1 | 0x344d91 at world_host_save.cpp:46 | real 5; throw 1 | real 3 |
+| `RetailSaveSource::context` (retail_save.h:164) | routed | frame | PlayerTest +0x1ac | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailSaveSource::weaponLimit` (retail_save.h:165) | routed | frame | `WeaponManager::getWeaponLimitedTo` 0x3311d1 | RetailWeaponSaveSource, RetailWorldSave | real 6 | real 2 |
+| `RetailSaveSource::playerFlag383` (retail_save.h:166) | routed | frame | PlayerTest +0x17f (byte) | RetailWorldSave, WeaponReads | real 6 | real 3 |
+| `RetailPreferencesSource::steeringMode` (retail_save.h:317) | routed | frame | CHudManager +0x18 | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesSource::throttleMode` (retail_save.h:318) | routed | frame | CHudManager +0x1c | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesSource::languagePack` (retail_save.h:319) | routed | frame | StringManager +0x04 | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesSource::scriptFlag4e` (retail_save.h:320) | routed | frame | ScriptManager +0x4e (byte) | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesSource::effectsVolume` (retail_save.h:321) | routed | frame | SoundManager +0x60 | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesSource::musicVolume` (retail_save.h:322) | routed | frame | SoundManager +0x5c | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesSource::orientation` (retail_save.h:323) | routed | frame | `Menus::OptionGameSettings::GetOrientation` 0x2e7355 | RetailWorldPreferences | real 2 | real 1 |
+| `RetailPreferencesTarget::setSteeringMode` (retail_save.h:329) | routed | frame | `CHudManager::setSteeringMode` 0x2ebd29 | RetailWorldPreferences | real 3 | real 1 |
+| `RetailPreferencesTarget::setThrottleMode` (retail_save.h:330) | routed | frame | `CHudManager::setThrottleMode` 0x2ebc9d | RetailWorldPreferences | real 3 | real 1 |
+| `RetailPreferencesTarget::loadPack` (retail_save.h:331) | routed | frame | `StringManager::loadPack` 0x34bb9d | RetailWorldPreferences | real 3 | real 1 |
+| `RetailPreferencesTarget::switchPack` (retail_save.h:332) | routed | frame | `StringManager::switchPack` 0x34b315 | RetailWorldPreferences | empty 1; real 3 | real 1 |
+| `RetailPreferencesTarget::enableAsianFont` (retail_save.h:333) | routed | frame | `MenuManager::enableAsianFont` 0x2e3f61 | RetailWorldPreferences | empty 1; real 2 | real 1 |
+| `RetailPreferencesTarget::preloadGlyphs` (retail_save.h:334) | routed | frame | `MenuManager::preloadGlyphs` 0x2e5e4d | RetailWorldPreferences | empty 1; real 2 | real 1 |
+| `RetailPreferencesTarget::setScriptFlag4e` (retail_save.h:335) | routed | frame | ScriptManager +0x4e | RetailWorldPreferences | real 3 | real 1 |
+| `RetailPreferencesTarget::setSfxVolume` (retail_save.h:336) | routed | frame | `SoundManager::setSfxVolume` 0x352bbd | RetailWorldPreferences | real 3 | real 1 |
+| `RetailPreferencesTarget::setMusicVolume` (retail_save.h:337) | routed | frame | `SoundManager::setMusicVolume` 0x352d29 | RetailWorldPreferences | real 3 | real 1 |
+| `RetailPreferencesTarget::setOrientation` (retail_save.h:338) | routed | frame | `Menus::OptionGameSettings::SetOrientation` 0x2e7611 | RetailWorldPreferences | empty 1; real 3 | real 1 |
 <!-- END GENERATED: table K41 -->
 
 ### K44 Control host C: camera / HUD / menu / tutorial / sound callees (59 host methods: routed 53, partial 4, strict 2; open load 0, teardown 0)
@@ -3620,10 +3620,10 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::playerAmbientSound` (retail_application.h:101) | routed | frame | `PlayerTest::getAmbientSound` 0x300e0d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::subPlayerCash` (retail_application.h:102) | routed | frame | `PlayerTest::subCash` 0x30189d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::stopVehicle` (retail_application.h:103) | routed | frame | `Vehicle::Stop` 0x309ead | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:104) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:9798 | recorded 1 |  |
+| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:104) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:9825 | recorded 1 |  |
 | `RetailApplicationWorldRows::updateCarSounds` (retail_application.h:105) | routed | frame | `Vehicle::UpdateCarSounds` 0x30822d | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:106) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:9804 | recorded 1 |  |
-| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:107) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:9805 | recorded 1 |  |
+| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:106) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:9831 | recorded 1 |  |
+| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:107) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:9832 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:108) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:173) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:174) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:190 | notReached 3; real 7 |  |

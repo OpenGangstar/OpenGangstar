@@ -10547,15 +10547,21 @@
     },
     {
       "id": "OG-474",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Continue follow-ups: a --retail-session Continue smoke over a real Gangstar2.sav written by the session itself; a truncated or empty OpenGangstar.sav falls back to New Game as LoadAndApply returning false does; assert the restoreOpeningCheckpoint reset state (wanted level 0, full health) that the recorded cityCalls rely on; the OG-315 review nits (double script load near the Continue path).",
-      "notes": "From the OG-183 review."
+      "notes": "From the OG-183 review. Done: LoadAndApply 0x34425d refuses only a missing file, Size <= 0 (before resetGame(true) at 0x344734) or a short ReadBlock; a partial header or trailing bytes still load, no version check. The CityRender Continue now leaves the decision to LoadAndApply and falls back to New Game (resetGame(false,-1) at 0x33ef74); requireWindowsCheckpointState keeps only loud port-only limits; the menu offers Continue when the file exists (GotFocus 0x2e8820). requireCheckpointResetState checks every recorded cityCall against the CityRender state after restoreOpeningCheckpoint. New --continue-fallback-smoke-test <empty|truncated> and --continue-smoke-test --retail-session (own and shipped save). The opening smoke's double loadGame is removed. Reviewer fix: a save without cash or armor reads 0 in restoreOpeningCheckpoint. BATCH140, no pin moved. Open: a mid-block truncation keeps ammo, other stats, blocks 12-14 and other achievements in the original (dropped by the port's fallback); menu achievements for a codec-refused file; ammo/weapon limit/flag383 not modelled on CityRender; quit-to-menu then a second session needs the HUD hidden on quit."
     },
     {
       "id": "OG-475",
       "status": "TODO",
       "description": "DriveWell lifetime follow-ups: bind a release in the world session's Vehicle destruction (RetailScriptFlowFacadeWorld); check whether port car-removal sites other than hummerRemovalReady correspond to an original despawn while a condition holds the car (scripts 2/45) and apply the repair there; persistent NPC and player bodies in CityVehicleWorld (Character::initPhysic 0x2f4465, PlayerTest ctor 0x303701) with the contact hosts, re-pinning lrand48 with draw-order evidence.",
       "notes": "From the OG-472 review."
+    },
+    {
+      "id": "OG-476",
+      "status": "TODO",
+      "description": "Save and menu follow-ups: on a mid-block truncated save keep what the earlier blocks applied that resetGame(false,-1) does not reset (ammo, stats other than 24/49, blocks 12-14, achievements other than 0..5); menu achievements for a codec-refused OpenGangstar.sav from blocks 8/16 up to the short read; hide the application HUD on quit so New Game, quit and Continue can run in one process (RetailHud::bindControls stop); tighten which save dirs the session Continue smoke accepts.",
+      "notes": "From the OG-474 review."
     }
   ],
   "orchestrator_resources": [

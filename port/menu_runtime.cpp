@@ -120,8 +120,8 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // OG-398: Application +0x44 StringManager, borrowed (RetailApplication::strings): MenuManager's getString and
     // Widgets::Language's loadPack / switchPack run on the application's one StringManager.
     RetailStringManager& strings;
-    // The Windows checkpoint (OpenGangstar.sav, readWindowsOpeningCheckpoint) answers the main menu's
-    // FileStream::Exist(SaveGame::GetDefaultFilename()) (saveGameExists below): the port's Continue resumes it.
+    // The Windows checkpoint (OpenGangstar.sav) answers the main menu's FileStream::Exist(SaveGame::
+    // GetDefaultFilename()) (saveGameExists below) by its existence (OG-474): the port's Continue resumes it.
     // On the world session (--retail-session) Gangstar2.sav answers it, as in the original (OG-183 review).
     bool canContinue = false;
     // OG-398: StateMachine::switchState<GSLoading> 0x2e7479 (Menus::MainMenu::Notify / Update) and
@@ -504,11 +504,18 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
         // checkpoint) restores the achievements from that same file.
         const std::unique_ptr<IFileStream> save(assets.openSavedFile(retailSaveFilename));
         runtime->canContinue = save != nullptr;
-    } else try {
-        checkpoint = readWindowsOpeningCheckpoint(assets);
-        runtime->canContinue = checkpoint.has_value();
-    } catch (const std::runtime_error& error) {
-        std::cerr << "Could not load the Windows checkpoint: " << error.what() << '\n';
+    } else {
+        // OG-474: FileStream::Exist 0x34edd9 alone, as on the session: an OpenGangstar.sav LoadAndApply refuses
+        // (empty, or a block cut short) still offers Continue, which then starts the New Game of
+        // ScriptManager::loadGame's resetGame(false, -1) (loadWindowsCheckpointGame). The codec read below only
+        // restores the menu achievements.
+        const std::unique_ptr<IFileStream> save(assets.openSavedFile(windowsCheckpointFilename));
+        runtime->canContinue = save != nullptr;
+        try {
+            checkpoint = readWindowsOpeningCheckpoint(assets);
+        } catch (const std::runtime_error& error) {
+            std::cerr << "Could not load the Windows checkpoint: " << error.what() << '\n';
+        }
     }
     try {
         runtime->achievements = loadMenuAchievementState(assets, checkpoint ? &*checkpoint : nullptr);
