@@ -10492,15 +10492,21 @@
     },
     {
       "id": "OG-465",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Combat input coverage and remainder: a real-input smoke that holds the stick and presses F through a script fade (vulkan.cpp mutants V1 no syncScriptControlLock and V3 walk gate on playerPunching survive every smoke and matrix case); the original keeps PlayerTest running in its last direction under a lock (releaseKeyboardKeys only zeroes +0x17a..+0x17d), the port stops; the door lock as part of the lock word; car entry, shop entry and door sounds still gated on playerPunching; merge the city AttackControl into RetailControlManager.",
-      "notes": "From the OG-461 review."
+      "notes": "From the OG-461 review. Done: the retry smoke continues past the payphone handoff with real W/F key messages through script 17's FadeIn lock (kills the OG-461 vulkan.cpp mutants V1 and V3); fixed the missing tutorialsEnabled binding on the payphone lock hooks (HudHighlight 0x339de8 threw unbound host); the door action is part of the lock word (beginDoorAction/endDoorAction); car entry and drive()'s interact gated on the lock (handleEnterCarPressed 0x32e5d9 -> initDriving 0x301911) and canEnterShop on the lock, not playerPunching; car entry replaces an interruptible clip (moveTo setAnim 0x3024a2) and clears combatMode (onTargetReached 0x3017b8). This moves cp25_2's Script 28 fight from 172 to 132 of 500 lost and cp26_3 from 698 to 696 frames (the combat idle no longer survives the drive). Walking under a lock is unobservable on Play (documented); the AttackControl merge is not safe yet (COMBAT.md). Reviewed with the combatMode fix, BATCH131 with the full matrix."
     },
     {
       "id": "OG-466",
       "status": "TODO",
       "description": "Retry remainder: Respawn's metatype-125 teleport, weapon steps and exitCar camera, and GSFailure's camera after a death in a scripted mission; Vehicle::disable's player branch (enterMode(0), setVehicle(NULL)) so the door-feed guard can go; track which car the running script enabled; the press's cutscene scripts 0x5a/0x5b/0x5c, the +4 bit 7 despawn and the MiniMap store; the opening and missions 1-3 still rebuild the playback on retry; rewind-frame order (the original steps objects before ScriptManager::update); fixtures for cityRewindPlayerSeatedInCar (car health) and cityPlayerTestStop (surviving mutants m3, m6).",
       "notes": "From the OG-462 review."
+    },
+    {
+      "id": "OG-467",
+      "status": "TODO",
+      "description": "Wire CityPlayerCarHost::lockControls/unlockControls (the native door feed) to the lock word, then drop beginDoorAction/endDoorAction's own lock calls and add finishedStopDriving's in-cinematic unlock skip (0x301e9a); confirm the 359/370 checkpoint +0x60 count with an independent probe; check the entrance FadeOut runs in the same tick as the stopping WaitCheckpoint.",
+      "notes": "From the OG-465 review."
     }
   ],
   "orchestrator_resources": [

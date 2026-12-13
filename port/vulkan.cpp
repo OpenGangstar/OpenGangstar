@@ -10644,6 +10644,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
                     // OG-404 review: script 17 103 HudHighlight(3) blinks the attack button (CHudManager +76).
                     mission.blinkHud = [&](int32_t element) { blinkCityHud(*cityRender, element); };
+                    // OG-465: HudHighlight 0x339de8 blinks only with ScriptManager +78 (tutorials enabled) set, as at
+                    // the fight and shop sites. Unbound here, the lock program's first step (script 17's 111, the
+                    // frame after the payphone FadeIn) threw "unbound host"; the real-input smoke found it.
+                    mission.tutorialsEnabled = [&] { return application->scriptManagerTutorials().tutorialsEnabled(); };
                     mission.actorLocked = [&](std::string_view) { return cityRender->payphoneTargetLocked; };
                     mission.actorKilled = [&](std::string_view target) {
                         return target == cityRender->payphoneLockTarget->actor && playback.payphoneOpponentHealth == 0;
@@ -11549,9 +11553,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto previousSpeed = playback.highestVehicleSpeedKmh;
                 const auto previousDistance = playback.drivenKilometers;
                 // OG-332: an enter press nearest a parked SpawnPoint car makes it the CityPlayback car, which drive()
-                // then enters; a traffic car (driver hijack) stops strictly.
-                if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunching() && !cityBlockingTutorialShown(*cityRender) &&
-                    interact && !enterShop && !scriptedArrival)
+                // then enters; a traffic car (driver hijack) stops strictly. OG-465: the car button is dropped only
+                // under a CControlManager lock (COnFootControlHandler::onEvent 0x32ed5d), not during a punch
+                // (handleEnterCarPressed 0x32e5d9 -> PlayerTest::initDriving 0x301911 tests only isInCinematic).
+                if (!sceneEnded && playback.playerHealth > 0 && playback.carButtonAccepted() &&
+                    !cityBlockingTutorialShown(*cityRender) && interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
                 // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
                 // SoundManager (Vehicle::collision / playDriveSfx).
@@ -11564,8 +11570,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 };
                 const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
                 const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
-                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunching() &&
-                    !cityBlockingTutorialShown(*cityRender)
+                // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
+                // car interaction); it drops the car button under the lock itself (carButtonAccepted).
+                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !cityBlockingTutorialShown(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
@@ -17436,6 +17443,82 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::cout << "Mission host callees without a production backend:";
                     for (const auto& [callee, calls] : render.missionUnboundCalls) std::cout << " " << callee << " x" << calls << ";";
                     std::cout << "\n" << std::flush;
+                    // OG-465: the CControlManager lock (OG-461) through the frame loop's own call sites, with real
+                    // input (the W and F keys of the window): CityPlayback::syncScriptControlLock (script 17's FadeIn
+                    // after the payphone cinematic locks at each step, 0x33aeea / 0x33c9f2, and its end unlocks,
+                    // 0x33c95a -> 0x33cb9c) and the walk's stick gate (COnFootControlHandler::onEvent 0x32ed5d passes
+                    // EvStickMove to handleStickMove 0x32e615 only with unknown12 set and no lock). W is held and F
+                    // pressed through the FadeIn: both are dropped. After its end the held stick walks, F punches, the
+                    // walk stays off while unknown12 is clear (the press 0x32e7cc until CControlManager::update
+                    // 0x32d856 sees no punch and no buffered press) and comes back with it. These steps follow the
+                    // retry smoke's own lines, so its earlier output is unchanged.
+                    {
+                        if (!route.gameplayFadeMs || !render.payphoneRevealMs || seated() || !playback.player ||
+                            playback.playerHealth <= 0)
+                            throw std::runtime_error("OG-465 smoke: the payphone handoff has no script 17 FadeIn with the "
+                                                     "player on foot.");
+                        const auto lockedAt = playback.player->position;
+                        SendMessageW(window, WM_KEYDOWN, 'W', 0);
+                        int lockedFrames = 0, lockedPresses = 0;
+                        for (int frame = 0; frame < 1000 && render.payphoneRevealMs; ++frame) {
+                            const bool press = frame % 8 == 0;
+                            if (press) SendMessageW(window, WM_KEYDOWN, 'F', 0);
+                            update(16);
+                            if (press) SendMessageW(window, WM_KEYUP, 'F', 0);
+                            // The FadeIn's last frame ends it at the timer advance, before this frame's lock sync.
+                            if (!render.payphoneRevealMs) break;
+                            ++lockedFrames;
+                            lockedPresses += press;
+                            if (!playback.controlsLocked() || playback.player->position != lockedAt ||
+                                playback.player->walking || playback.playerPunching() || playback.attackControl.combatMode)
+                                throw std::runtime_error("OG-465 smoke: under script 17's FadeIn lock the held stick walked "
+                                                         "or the F press reached COnFootControlHandler (frame " +
+                                                         std::to_string(frame) + ").");
+                        }
+                        if (render.payphoneRevealMs || lockedFrames < 8 || playback.controlsLocked())
+                            throw std::runtime_error("OG-465 smoke: script 17's FadeIn did not run or did not unlock at its end.");
+                        const auto unlockedAt = playback.player->position;
+                        for (int frame = 0; frame < 30; ++frame) update(16);
+                        const auto walked = std::hypot(playback.player->position[0] - unlockedAt[0],
+                                                       playback.player->position[1] - unlockedAt[1]);
+                        if (!playback.player->walking || walked < 100)
+                            throw std::runtime_error("OG-465 smoke: the held stick did not walk after the FadeIn's unlock.");
+                        SendMessageW(window, WM_KEYDOWN, 'F', 0);
+                        update(16);
+                        SendMessageW(window, WM_KEYUP, 'F', 0);
+                        if (!playback.attackControl.combatMode || !playback.playerPunching() ||
+                            playback.attackControl.stickEnabled || playback.player->walking)
+                            throw std::runtime_error("OG-465 smoke: the F press after the unlock did not punch.");
+                        // A frame after the punch clip with unknown12 still clear (the combat idle 89 until the
+                        // update's 0x32d856) tells the stick gate from the old punch-clip stand-in (playerPunching).
+                        int disabledFrames = 0, disabledIdleFrames = 0, resumedFrame = -1;
+                        for (int frame = 0; frame < 300; ++frame) {
+                            const bool enabled = playback.attackControl.stickEnabled; // as this frame's walk sees it
+                            const bool punching = playback.playerPunching();
+                            update(16);
+                            if (!enabled) {
+                                ++disabledFrames;
+                                disabledIdleFrames += !punching;
+                                if (playback.player->walking)
+                                    throw std::runtime_error("OG-465 smoke: the held stick walked with unknown12 clear (frame " +
+                                                             std::to_string(frame) + ").");
+                            } else if (playback.player->walking) {
+                                resumedFrame = frame;
+                                break;
+                            }
+                        }
+                        SendMessageW(window, WM_KEYUP, 'W', 0);
+                        update(16);
+                        if (!disabledIdleFrames || resumedFrame < 0)
+                            throw std::runtime_error("OG-465 smoke: no frame had unknown12 clear after the punch clip, or the "
+                                                     "walk did not come back once it was set again.");
+                        std::cout << "OG-465: script 17's FadeIn locked the controls for " << lockedFrames
+                                  << " frames: the held W did not walk and " << lockedPresses
+                                  << " F presses did not punch; after its unlock W walked " << int(walked)
+                                  << " cm, F punched, and the walk stayed off for " << disabledFrames
+                                  << " frames with unknown12 clear (" << disabledIdleFrames << " after the punch clip).\n"
+                                  << std::flush;
+                    }
                     return;
                 }
 

@@ -2131,6 +2131,17 @@ void CityAmbientDrive::advance(const CityTerrain& terrain, CityPlayerPose& pose,
     }
 }
 
+// OG-453 / OG-457: PlayerTest's run (PlayerTest::move 0x3026b9, PlayerTest::moveTo 0x302361's setAnim at 0x3024a2)
+// replaces any clip Character::setAnimation may interrupt (89, 96, a flinch 83..85, 162, a punch); the player's clock
+// goes back to PlayerTest's own animations (-1). Over 86 / 164 it is refused. OG-465: walk and the car entry share it.
+static void cityPlayerRunReplacesClip(CityPlayback& playback)
+{
+    auto& combat = playback.playerCombat;
+    if (combat.clock.animation == -1 || !retailAnimationCanBeInterrupted(combat.clock.animation)) return;
+    combat.lastAnimation = combat.clock.animation;
+    guardRetailAnimationSelection(combat.clock, {-1, 1.f, false, false, false}, combat.movementFlags, false);
+}
+
 void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
                         std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward)
 {
@@ -2175,11 +2186,7 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
     // over a looped clip); the player's clock goes back to PlayerTest's own animations (-1). OG-457: PlayerTest::move
     // 0x3026b9 returns only over an animation canAnimationBeInterrupted refuses (86, 164: no walk then), so the run
     // replaces any other clip on the clock: 96, a flinch 83..85, 162.
-    if (moving && playerCombat.clock.animation != -1 && retailAnimationCanBeInterrupted(playerCombat.clock.animation)) {
-        playerCombat.lastAnimation = playerCombat.clock.animation;
-        guardRetailAnimationSelection(playerCombat.clock, {-1, 1.f, false, false, false}, playerCombat.movementFlags,
-                                      false);
-    }
+    if (moving) cityPlayerRunReplacesClip(*this);
     if (timeAfterCheckpointMs) {
         *timeAfterCheckpointMs += deltaMs;
     } else if (opening.checkpoint && elapsedMs >= opening.durationMs) {
@@ -2191,8 +2198,7 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
 
 bool CityPlayback::canEnterShop(const CityCheckpoint& entrance) const
 {
-    if (!player || playerHealth <= 0 || playerPunching() || (vehicle && (vehicle->occupied || vehicle->doorAction)))
-        return false;
+    if (!player || playerHealth <= 0 || controlsLocked() || (vehicle && vehicle->occupied)) return false;
     const auto offset = add(player->position, scale(entrance.position, -1));
     return std::sqrt(dot(offset, offset)) < entrance.radius;
 }
@@ -2264,19 +2270,22 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
         (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return {};
     auto& car = *vehicle;
     if (car.exploded) return {};
+    // OG-465: the frame's events precede the updates (onEvent from the event pump): the car button is dropped under the
+    // lock as it stood before this frame's door progress.
+    interact = interact && carButtonAccepted();
     CityDoorSounds sounds;
     if (car.doorAction) {
         car.doorAction->elapsedMs += deltaMs;
         if (!vehicleDoorFrame(actor, car, opening).first) {
             const auto& door = *car.doorAction;
             sounds.closed = door.exiting || doorClip(actor, door.side, "car_close_door");
-            car.doorAction.reset();
+            endDoorAction();
         }
         if (car.doorAction && opening.vehicleCharacterClips) return sounds;
     }
     const auto startDoorAction = [&](size_t side, bool exiting) {
         if (!doorClip(actor, side, exiting ? "car_exit_car" : "car_open_door")) return;
-        car.doorAction = CityVehiclePose::DoorAction{side, exiting, 0};
+        beginDoorAction(side, exiting);
         sounds.opening = true;
     };
     // OG-148: the camera changes belong to PlayerTest's car interaction (CControlManager::enterCar
@@ -2285,6 +2294,13 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
     if (interact && !car.occupied) {
         const auto distance = add(player->position, scale(car.position, -1));
         if (std::hypot(distance[0], distance[1]) <= 350 && std::abs(distance[2]) <= 180) {
+            // OG-465: the press is PlayerTest::initDriving(true); the approach's run (PlayerTest::moveTo 0x3024a2)
+            // replaces a punch or the combat idle before the door clips, which this immediate entry compresses.
+            cityPlayerRunReplacesClip(*this);
+            // OG-465 review: the walk's end, PlayerTest::onTargetReached 0x3017b0, clears combatMode (+0x164 = 0 at
+            // 0x3017b8) before the door clips, as RetailPlayer::onTargetReached does: the 5000 ms combat exit's
+            // goFromCombatToIdle does not wait for the exit.
+            attackControl.combatMode = false;
             car.occupied = true;
             enteredVehicle = true;
             const auto yaw = car.yaw * radians;
@@ -4971,7 +4987,24 @@ CityStickEvents cityStickEvents(bool active, bool held, bool& wasHeld)
 
 bool CityPlayback::controlsLocked() const
 {
-    return controlLockWord || (vehicle && vehicle->doorAction);
+    return controlLockWord;
+}
+
+bool CityPlayback::carButtonAccepted() const
+{
+    return !controlsLocked();
+}
+
+void CityPlayback::beginDoorAction(size_t side, bool exiting)
+{
+    vehicle->doorAction = CityVehiclePose::DoorAction{side, exiting, 0};
+    controlLock(); // Character::openVehicleDoor 0x2f508c / 0x2f50be, updateCarInteraction 0x3041a2, stopDriving 0x3047c6
+}
+
+void CityPlayback::endDoorAction()
+{
+    vehicle->doorAction.reset();
+    controlUnlock(); // PlayerTest::updateCarInteraction 0x304288, PlayerTest::finishedStopDriving 0x301e9a
 }
 
 void CityPlayback::controlLock()
@@ -5352,7 +5385,7 @@ static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening,
 //   combat (PlayerTest +0x164) PlayerTest::resumeAttacking 0x3015b9 (retailPlayerResumeAttacking), unknown13 = 0. The
 //   press's handleStickReleased(true) runs the same resumeAttacking before PlayerTest::attack;
 // * the car door action's end is CControlManager::unlock (PlayerTest::updateCarInteraction 0x304288,
-//   finishedStopDriving 0x301e9a): controlUnlock, which also clears the lock word;
+//   finishedStopDriving 0x301e9a): OG-465: drive()'s endDoorAction, its start's lock is beginDoorAction;
 // * CControlManager::update, before its Fists part: !targetLocked (PlayerTest +0x162) && combatMode && now >=
 //   combatTimestamp + 5000 (0x32d778..0x32d794) -> exitCombat 0x32d1ec (combatMode = 0) and
 //   Character::goFromCombatToIdle 0x2f27c9 (0x32d79e); with no punch clip and no buffered press it sets unknown12
@@ -5366,9 +5399,6 @@ static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool rel
 {
     auto& control = playback.attackControl;
     const auto now = playback.meleeRealTimeMs;
-    const bool door = playback.vehicle && playback.vehicle->doorAction;
-    if (control.doorLocked && !door) playback.controlUnlock(); // the door's end: CControlManager::unlock 0x32d445
-    control.doorLocked = door;
     const bool locked = playback.controlsLocked();
     // handleStickReleased 0x32e5ed: PlayerTest::stopMoving(fast), resumeAttacking in combat (0x32e604), unknown13 = 0.
     const auto stickRelease = [&] {

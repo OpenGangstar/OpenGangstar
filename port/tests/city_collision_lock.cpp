@@ -754,7 +754,7 @@ void verifyPlayerCombatInput()
         f.press();
         f.advance(620);
         f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
-        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, false, 0};
+        f.fighter.beginDoorAction(0, false); // OG-465: the door's lock is the word
         require(f.fighter.controlsLocked(), "The car door action is no CControlManager lock.");
         f.release();
         require(!f.fighter.attackControl.releaseMs && f.fighter.attackControl.combatMs == std::optional<uint32_t>(0u),
@@ -768,7 +768,7 @@ void verifyPlayerCombatInput()
         // only CControlManager::unlock does.
         f.fighter.attackControl.stickEnabled = false;
         f.fighter.attackControl.buffered = f.fighter.attackControl.autoPressed = true;
-        f.fighter.vehicle->doorAction.reset();
+        f.fighter.endDoorAction();
         f.frame(false, false, false);
         require(f.fighter.attackControl.stickEnabled && !f.fighter.controlsLocked(),
                 "The lock's end did not set unknown12 (CControlManager::unlock).");
@@ -786,7 +786,7 @@ void verifyPlayerCombatInput()
         f.release();
         const auto stamp = f.fighter.attackControl.releaseMs;
         f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
-        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, false, 0};
+        f.fighter.beginDoorAction(0, false);
         f.stick();
         require(stamp && f.fighter.attackControl.releaseMs == stamp,
                 "A stick move during a CControlManager lock reached handleStickMove.");
@@ -1051,13 +1051,13 @@ void verifyPlayerControlLocks()
         auto fOwner = std::make_unique<PunchFixture>(false);
         auto& f = *fOwner;
         f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
-        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, true, 0};
+        f.fighter.beginDoorAction(0, true);
         f.frame(false, false, false);
         f.fighter.controlLock();
-        f.fighter.vehicle->doorAction.reset();
         require(f.fighter.controlsLocked(), "The lock word did not hold beside the car door action.");
-        f.frame(false, false, false);
-        require(!f.fighter.controlLockWord && !f.fighter.controlsLocked(), "The car door's end did not unlock.");
+        f.fighter.endDoorAction();
+        require(!f.fighter.controlLockWord && !f.fighter.controlsLocked() && !f.fighter.vehicle->doorAction,
+                "The car door's end did not unlock.");
     }
     // The script locks: a cinematic locks at its start and unlocks at its end (ScriptManager::setState 0x33f288 /
     // 0x33f42a); a FadeOut / FadeIn locks while it runs and unlocks at its end, unless a cinematic runs then.
@@ -1203,6 +1203,104 @@ void verifyPlayerControlLocks()
     std::cout << "The CControlManager lock word: lock / unlock, the 164 end and the door's end unlock it, the script "
                  "cinematic and fade locks, the walk on unknown12, the stick's release and resumeAttacking, the press "
                  "with no payphone attacker and the lock button under a lock.\n";
+}
+
+// OG-465: the rest of the player's CControlManager input. The car door action's lock is the lock word (lock at the
+// door's start: Character::openVehicleDoor 0x2f508c / 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2,
+// PlayerTest::stopDriving 0x3047c6; unlock at its end: updateCarInteraction 0x304288, finishedStopDriving 0x301e9a),
+// so any unlock during it ends it. The car and shop buttons are dropped under the lock only
+// (COnFootControlHandler::onEvent 0x32ed5d), not during a punch: handleEnterCarPressed 0x32e5d9 -> PlayerTest::initDriving
+// 0x301911 tests only isInCinematic, handleEnterShopPressed 0x32e5bd -> Shop::trigger(true). drive() runs during a punch
+// and its entry replaces the punch clip (PlayerTest::moveTo's run, 0x3024a2). Fixtures on the heap, each case in its own
+// lambda frame.
+void verifyPlayerControlLockRemainder()
+{
+    // The door's lock is the word: an unlock during the door action (the 164 end, a fade's end) ends it, and a door
+    // action no beginDoorAction locked (teleportTo's abandoned +372) is no lock by itself.
+    [] {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.beginDoorAction(1, true);
+        require(f.fighter.vehicle->doorAction && f.fighter.vehicle->doorAction->side == 1 &&
+                    f.fighter.vehicle->doorAction->exiting && f.fighter.controlLockWord && f.fighter.controlsLocked(),
+                "beginDoorAction did not start the door action under CControlManager::lock.");
+        f.fighter.controlUnlock(); // CControlManager::unlock 0x32d445 from another caller
+        require(f.fighter.vehicle->doorAction && !f.fighter.controlsLocked() && f.fighter.attackControl.stickEnabled,
+                "An unlock during the car door action did not end its lock (the door lock is a state).");
+        const auto stamp = f.fighter.attackControl.releaseMs;
+        f.release();
+        require(f.fighter.attackControl.releaseMs != stamp,
+                "The attack button stayed dropped after an unlock during the car door action.");
+        f.fighter.vehicle->doorAction.reset();
+        f.fighter.vehicle->doorAction = CityVehiclePose::DoorAction{0, false, 0};
+        require(!f.fighter.controlsLocked(), "A door action by itself locked the controls.");
+    }();
+    // The car button: accepted during a punch (unknown12 clear), dropped under the lock word and the door's lock.
+    [] {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.press();
+        require(f.fighter.playerPunching() && !f.fighter.attackControl.stickEnabled && f.fighter.carButtonAccepted(),
+                "The car button was dropped during a punch (initDriving tests only isInCinematic).");
+        f.fighter.controlLock();
+        require(!f.fighter.carButtonAccepted(), "The car button reached handleEnterCarPressed under the lock word.");
+        f.fighter.controlUnlock();
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.beginDoorAction(0, false);
+        require(!f.fighter.carButtonAccepted(), "The car button reached its handler during the car door action.");
+        f.fighter.endDoorAction();
+        require(f.fighter.carButtonAccepted(), "The car button stayed dropped after the door's end.");
+    }();
+    // The shop button: inside the entrance, on foot and alive, also during a punch; not under the lock or seated.
+    [] {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        CityCheckpoint entrance{};
+        entrance.name = "WeaponShop";
+        entrance.position = {0, 0, 0};
+        entrance.radius = 100;
+        f.press();
+        require(f.fighter.playerPunching() && f.fighter.canEnterShop(entrance),
+                "The shop button was dropped during a punch (handleEnterShopPressed has no unknown12 test).");
+        f.fighter.controlLock();
+        require(!f.fighter.canEnterShop(entrance), "The shop button reached handleEnterShopPressed under the lock word.");
+        f.fighter.controlUnlock();
+        f.fighter.vehicle = CityVehiclePose{{500, 500, 0}, 0};
+        f.fighter.beginDoorAction(0, true);
+        require(!f.fighter.canEnterShop(entrance), "The shop button reached its handler during the car door action.");
+        f.fighter.endDoorAction();
+        require(f.fighter.canEnterShop(entrance), "The shop button stayed dropped after the door's end.");
+        f.fighter.vehicle->occupied = true;
+        require(!f.fighter.canEnterShop(entrance), "The shop button reached the on-foot handler while seated.");
+    }();
+    // drive(): the car press during a punch enters (drive() runs whatever the punch) and the entry replaces the punch
+    // clip; under the lock the press is dropped and the car stays empty.
+    [] {
+        for (const bool locked : {false, true}) {
+            auto fOwner = std::make_unique<PunchFixture>(false);
+            auto& f = *fOwner;
+            f.opening.vehicleActor = 0;
+            auto& checkpoint = f.opening.checkpoint.emplace();
+            checkpoint.position = {0, 0, 0};
+            f.fighter.nextMissionVehicleActive = true;
+            f.fighter.vehicle = CityVehiclePose{{200, 0, 0}, 0};
+            f.press();
+            require(f.fighter.playerPunching(), "The fixture's press did not punch.");
+            if (locked) f.fighter.controlLock();
+            f.fighter.drive(f.opening, f.terrain, {0, 0}, 16, true);
+            if (locked)
+                require(!f.fighter.vehicle->occupied && f.fighter.playerPunching(),
+                        "drive() took the car button under a CControlManager lock.");
+            else
+                require(f.fighter.vehicle->occupied && f.fighter.enteredVehicle && f.clip() == -1 &&
+                            !f.fighter.playerPunching() && !f.fighter.attackControl.combatMode,
+                        "drive() refused the car press during a punch, kept the punch clip on the entry or kept "
+                        "combatMode (PlayerTest::onTargetReached 0x3017b8 clears it).");
+        }
+    }();
+    std::cout << "The CControlManager remainder: the door's lock is the word, the car and shop buttons follow the lock "
+                 "and not the punch, and the entry replaces the punch clip.\n";
 }
 
 } // namespace city_collision

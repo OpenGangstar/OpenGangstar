@@ -708,11 +708,9 @@ struct CityPlayback {
     // lock holds (controlsLocked); PlayerTest::move 0x3026b9 returns over 86 / 164 (playerReactionLocked).
     bool playerStickAccepted() const;
     // OG-457 / OG-461: the CControlManager lock (+0x14). While it holds, COnFootControlHandler::onEvent 0x32ed5d
-    // returns: no stick move, stick release, attack press or release or lock press reaches a handler. On this path it
-    // is the lock word (`controlLockWord`: controlLock / controlUnlock) or the player's car door action, which is kept
-    // as a state (Character::openVehicleDoor 0x2f508c / 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2 and
-    // PlayerTest::stopDriving 0x3047c6 lock; its end, PlayerTest::updateCarInteraction 0x304288 /
-    // PlayerTest::finishedStopDriving 0x301e9a, unlocks: the attack button's update calls controlUnlock when it ends).
+    // returns: no stick move, stick release, attack press or release or lock press reaches a handler. OG-465: it is
+    // the lock word alone (`controlLockWord`: controlLock / controlUnlock); the car door action locks and unlocks it
+    // (beginDoorAction / endDoorAction) like the script locks, so any unlock during the door action ends it.
     bool controlsLocked() const;
     // OG-461: CControlManager::lock 0x32d1bd: the active handler's releaseKeyboardKeys (the on-foot handler's four
     // movement keys: the port reads the movement from Win32TouchInput each frame and the lock drops it, so there is
@@ -766,8 +764,6 @@ struct CityPlayback {
         // set): the ctor sets it, handleAttackPressed clears it (0x32e7cc), CControlManager::update sets it when no
         // punch clip runs and no press is buffered (0x32d856), CControlManager::unlock sets it.
         bool stickEnabled = true;
-        // OG-461: the car door action at the last update; its end is CControlManager::unlock (controlUnlock).
-        bool doorLocked = false;
     };
     AttackControl attackControl;
     // OG-461: PlayerTest +0x148, which PlayerTest::resumeAttacking 0x3015b9 sets to 1 (the ctor 0x30375c zeroes it);
@@ -837,12 +833,28 @@ struct CityPlayback {
     // (or target - player with a target); cityCameraMoveForward supplies it.
     void walk(const CityOpening& opening, const CityTerrain& terrain,
               std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward);
+    // OG-465: the shop button (COnFootControlHandler::onEvent 0x32ed5d, button released -> handleEnterShopPressed
+    // 0x32e5bd -> Shop::trigger(true) of PlayerTest's closest shop): on foot, alive, inside the entrance marker and no
+    // CControlManager lock (onEvent drops every button but the skip under one). A punch does not refuse it.
     bool canEnterShop(const CityCheckpoint& entrance) const;
     bool creditOpeningMission(size_t mission, int32_t reward);
     bool buyShopService(CityShopService service, uint32_t price);
     void damagePlayer(int32_t amount, bool bypassArmor = false);
+    // OG-465: `interact` is the car button's press (enter or exit) as the frame's event pump delivered it:
+    // COnFootControlHandler / CDrivingControlHandler::onEvent drop it under a CControlManager lock (carButtonAccepted).
+    // drive() itself runs every frame, punch or not: GS3DStuff::update steps every Vehicle and PlayerTest::Update
+    // its car interaction. An entry over an interruptible clip replaces it (PlayerTest::moveTo's run, 0x3024a2).
     CityDoorSounds drive(const CityOpening& opening, const CityTerrain& terrain,
                          std::array<float, 2> input, double deltaMs, bool interact);
+    // OG-465: whether the car button reaches its handler (COnFootControlHandler::onEvent 0x32ed5d -> handleEnterCarPressed
+    // 0x32e5d9 -> PlayerTest::initDriving(true); CDrivingControlHandler::onEvent's exit): no CControlManager lock. No
+    // punch gate: initDriving 0x301911 tests only isInCinematic.
+    bool carButtonAccepted() const;
+    // OG-465: the car door action and its CControlManager lock, the word (Character::openVehicleDoor 0x2f508c /
+    // 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2 and PlayerTest::stopDriving 0x3047c6 lock at its start;
+    // PlayerTest::updateCarInteraction 0x304288 and finishedStopDriving 0x301e9a unlock at its end).
+    void beginDoorAction(size_t side, bool exiting);
+    void endDoorAction();
     // OG-425: one game frame of the car's original Vehicle (CityVehiclePhysics) with the drive input (throttle
     // input[1], screen-right steering input[0]; zero for an empty car), and the pose / statistics it writes.
     void stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,

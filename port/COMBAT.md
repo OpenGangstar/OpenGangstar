@@ -820,7 +820,8 @@ Checked in the ARM build (`llvm-objdump --mcpu=arm1136jf-s`, listings in port/bu
   unlock 0x32d445 sets COnFootControlHandler unknown12 when the on-foot handler is the active one (`[r0] == [r0 + 4]`)
   and stores +0x14 = 0. `CityPlayback::controlLockWord` is the word (controlLock / controlUnlock); `controlsLocked()`
   is the word or the car door action, which stays a state (its end, PlayerTest::updateCarInteraction 0x304288 /
-  finishedStopDriving 0x301e9a, calls controlUnlock from the attack button's update). Every unlock clears the whole
+  finishedStopDriving 0x301e9a, calls controlUnlock from the attack button's update; OG-465: the door locks and
+  unlocks the word itself, and `controlsLocked()` is the word alone). Every unlock clears the whole
   word: the player's 164 end (0x2f555a, `MeleeNpc::controlUnlock`), the door's end, the script locks' ends and
   GSFailure::dtor 0x2e1fc2 (PlayerTest::Respawn 0x304b96) at the retry. releaseKeyboardKeys has no CityPlayback
   counterpart: the movement is read from Win32TouchInput each frame and the lock drops it.
@@ -866,10 +867,105 @@ Checked in the ARM build (`llvm-objdump --mcpu=arm1136jf-s`, listings in port/bu
   (s_failure 5, GSFailure on top: no PlayerTest::Update), so only the death frame and a death outside the fight
   scripts differ. Kept, as before.
 
-Deviations and open items:
-* The car door lock is a state, not a word: an unlock during the door action (unreachable: the 164 end, a fade end)
-  does not end it.
-* PlayerTest::move keeps the player running when the stick's events stop under a lock (its last direction until
-  stopMoving); the port's walk stops with them.
+Deviations and open items (OG-465 closes the first two; see below):
+* ~~The car door lock is a state, not a word~~ (OG-465: the word).
+* ~~PlayerTest::move keeps the player running when the stick's events stop under a lock~~ (OG-465: checked, not
+  reachable on the default Play path).
 * The order of one frame's input and the locks is approximated: the script locks are synced before the input, the
-  door's end and the 164 end at the attack button's update.
+  door's end in drive() and the 164 end at the fight update.
+
+## The rest of the player's CControlManager input (OG-465)
+
+Checked in the ARM build (`llvm-objdump --mcpu=arm1136jf-s`, listings in port/build/reviews/OG-465/logs/arm):
+
+* **Real-input coverage of the frame loop's call sites.** `--opening-retry-smoke-test` goes on past the payphone
+  handoff with the window's W and F keys. W is held and F pressed every 8th frame through script 17's FadeIn after
+  the payphone cinematic (FadeIn 41 locks at each step, 0x33aeea / 0x33c9f2; its end unlocks, 0x33c95a -> 0x33cb9c).
+  For its 15 locked frames the player neither moves nor punches. After the unlock the held W walks (205 cm in 30
+  frames) and F punches. The walk then stays off for the 15 frames unknown12 is clear: 14 under the punch clip 144
+  and one over the combat idle 89, until CControlManager::update 0x32d856 sets unknown12 again. That idle frame
+  tells the stick gate from the old `playerPunching` stand-in. The two vulkan.cpp mutants the OG-461 review built
+  now fail it:
+  * V1 (no `syncScriptControlLock` call) fails at the FadeIn's first frame;
+  * V3 (the walk gate back on `playerPunching`) fails at the idle frame.
+
+  The new lines follow the retry smoke's own lines, so its earlier output is unchanged. The step runs under
+  `vulkan_validation_opening-retry-smoke-test` too.
+* **Found by it: script 17's lock program needed ScriptManager +78.** HudHighlight 111 0x339de8 blinks only with
+  tutorials enabled. The payphone lock script's hooks did not bind `tutorialsEnabled`, so its first step (the frame
+  after the FadeIn) threw "unbound host". It is now bound as at the fight and shop sites
+  (`scriptManagerTutorials().tutorialsEnabled()`). No earlier smoke or matrix case ran that frame.
+* **The door lock is the word.** `beginDoorAction` / `endDoorAction` (drive()'s door action) lock and unlock the word,
+  as Character::openVehicleDoor 0x2f508c / 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2 / 0x304288,
+  PlayerTest::stopDriving 0x3047c6 and finishedStopDriving 0x301e9a do. `controlsLocked()` is the word alone, so:
+  * any unlock during the door action ends the lock (the 164 end, a fade's end);
+  * a door action that teleportTo abandons (+372 = 0) leaves the word to the next unlock, which is the scene's
+    setState or fade end.
+
+  `AttackControl::doorLocked` and its edge test are gone. finishedStopDriving unlocks only outside a cinematic. drive()
+  never runs in one (the frame's walk block excludes cinematics and the scene-end frame), so the unconditional
+  `endDoorAction` agrees. The native door feed's own calls (CityPlayerCarHost::lockControls / unlockControls,
+  RetailPlayer::updateCarInteraction / stopDriving / finishedStopDriving) stay counted-only. They belong to the door
+  feed (OG-462's resource), and wiring them would make two writers of the word. See the follow-up below.
+* **The car and shop buttons follow the lock, not the punch.** COnFootControlHandler::onEvent drops every button but
+  the skip under the lock or a cinematic. Otherwise:
+  * a car button release is handleEnterCarPressed 0x32e5d9 -> PlayerTest::initDriving(true) 0x301911, which tests
+    only isInCinematic;
+  * a shop button release is handleEnterShopPressed 0x32e5bd -> Shop::trigger(true) of the closest shop.
+
+  Neither reads unknown12 or the punch. Hence:
+  * `carButtonAccepted()` (no lock) gates cityPlaybackCarEntry and drive()'s `interact`;
+  * `canEnterShop` tests `controlsLocked()` in place of `playerPunching()` and the door action.
+
+  drive() runs during a punch: GS3DStuff::update steps every Vehicle (a parked car coasts) and PlayerTest::Update runs
+  its car interaction. Before, the punch skipped the whole drive(), so the door sounds and the coast stopped. An entry
+  over an interruptible clip replaces it, as PlayerTest::moveTo's run does on the way to the door (setAnim at
+  0x3024a2). This is `cityPlayerRunReplacesClip`, shared with walk(). The walk's end, PlayerTest::onTargetReached
+  0x3017b0, clears combatMode (+0x164 at 0x3017b8; RetailPlayer::onTargetReached does too), so the entry clears
+  `attackControl.combatMode` (OG-465 review). Before, the stale combatMode ran the 5000 ms combat exit's
+  goFromCombatToIdle on the first on-foot frame after the exit; over the clock's -1 it changes no clip, and the matrix
+  logs are unchanged by it.
+
+  Every entry in the matrix's checkpoints 25 and 26 happens over the combat idle 89 with combatMode set, left from
+  the fight before the drive. Before, that idle stayed on the player's clock through the drive into script 28's guard
+  fight. Now the fight starts from PlayerTest's own animation:
+  * cp25_2 loses 132 of 500 vitals instead of 172;
+  * cp26_3 fights 696 frames instead of 698.
+
+  A build without the entry's replacement gives b129's logs exactly. drive() running during punches and the door
+  lock in the word change nothing there: in punch frames the parked car never moves and draws no lrand48.
+* **Walking under a lock: checked, not reachable on the Play path, not ported.** The original keeps running:
+  * releaseKeyboardKeys 0x32e55c zeroes only PlayerTest +0x17a..+0x17d;
+  * PlayerTest::Update 0x3051c4..0x3051ec calls PlayerTest::move each frame for a set key, and nothing else when
+    none is set;
+  * the stick's EvStickMove / EvStickReleased and the key-up stopMoving are dropped under the lock.
+
+  So PlayerTest keeps the move state of its last PlayerTest::move until a stopMoving 0x3019c9 or Stop 0x301a3d. Every
+  lock the port's walk block sees starts with PlayerTest stopped:
+  * script 17's FadeIn and script 19's FadeIn follow a cinematic, whose setState calls goToIdle, or a seated player;
+  * the door lock starts at a car press, which seats the player;
+  * every entrance FadeOut follows a WaitCheckpoint / WaitCheckpointCar whose checkpoint has +96 set (case 64
+    0x33a8fe calls LevelObject::Stop on the player), or a StopObject(Player).
+
+  359 of the 370 retail checkpoints have +96 set, CheckpointMission_LC (the mission marker) among them
+  (logs/arm/checkpoint_stops.txt). The 11 without it are not on the route. The port's walk stopping with the stick's
+  events can therefore not be told apart, and the persistent move state is not added.
+* **The city AttackControl stays beside RetailControlManager.** It duplicates RetailControlManager's melee state
+  (combatTimestamp, unknown28[2..3], unknown44 / 45) and its on-foot handler. Folding it in is not safe here:
+  * RetailControlManager needs a RetailControlHost of about 60 virtuals (vehicle, camera, radio, menu, HUD, sniper)
+    and a RetailEventManager the city frame does not raise into;
+  * the city path's WASD is the virtual stick (OG-457), while RetailOnFootControlHandler models the keyboard keys
+    (setMovementKey / stopMoving on key up);
+  * AttackControl's unset timestamps (`std::optional`, the city's real time starts at 0) stand in for the original's
+    0 against a device time that is never small;
+  * the fights' lost vitals (212 of 500 in cp28_5) run through it.
+
+  A merge has to bind a CityPlayback RetailControlHost and route the city input through the event manager, driving
+  included. That is its own task.
+
+Open items:
+* Wire CityPlayerCarHost::lockControls / unlockControls to the word once the door feed (OG-462) settles, and drop
+  `beginDoorAction` / `endDoorAction`'s own lock then. finishedStopDriving's in-cinematic skip comes with it.
+* The car entry is immediate (no PlayerTest::moveTo approach), so the punch clip is replaced at the press, not when
+  the approach starts. Whether Character::setAnimation keeps +240's 0x10000000 when the run interrupts a punch is
+  not modelled (switchCombatAnimation clears it only at the clip's end); the run helper keeps walk()'s behaviour.

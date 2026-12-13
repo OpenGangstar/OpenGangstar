@@ -88,6 +88,7 @@ int wmain(int argc, wchar_t** argv)
         verifyPlayerPunchSwing();
         verifyPlayerCombatInput();
         verifyPlayerControlLocks();
+        verifyPlayerControlLockRemainder();
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();
