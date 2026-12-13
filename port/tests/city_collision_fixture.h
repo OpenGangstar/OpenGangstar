@@ -368,6 +368,7 @@ void verifyMaterialModes();
 void checkSpawnRules();
 void checkSpawnScheduler();
 void checkSpawnFrameCenters();
+void checkBlockingTutorialFrame();
 void checkAmbientPedestrianWalk();
 void checkAmbientVehicleDrive();
 void checkNavigationWaypoint();

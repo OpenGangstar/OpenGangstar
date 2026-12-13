@@ -872,7 +872,12 @@ struct CityRender : CityMaterialPipelines {
     // cleared with spawnFrame). StateMachine::update 0x2d6368 picks the state once per Application::_Update: a caption
     // pushed by this frame's ScriptManager::update (0x2e0a46) leaves the rest of that GS3DStuff::update running
     // (CameraManager::update, updateVisibility's SpawnPoint::Update), and the frame a press dismisses it runs none.
-    std::optional<bool> blockingTutorialAtFrameStart;
+    // OG-473: with the press's menu pop and the next update's state pop (CityBlockingTutorialFrame, city_view.h).
+    CityBlockingTutorialFrame blockingTutorialFrame;
+    // OG-473: whether GSFailure was the top state as this gameplay update started (captureCitySpawnFrame; cleared with
+    // spawnFrame). Its press frame pops it (popState 0x2e2206) after StateMachine::update chose it, so that frame runs no
+    // GS3DStuff::update although the press already made the rewind pending.
+    std::optional<bool> failureStateAtFrameStart;
     // OG-332: each SpawnPoint car metatype as the player's car (loadCitySpawnCars: its Structs::Car record and
     // the player's car clips), its CityActor appended to opening.actors after prepareCityView (no opening
     // surface or skin range refers to it: the spawn slot's mesh draws the car).
@@ -928,10 +933,9 @@ struct CityRender : CityMaterialPipelines {
     std::optional<RetailScriptExecution> locoCooperScript;
     bool cooperRemovalPending = false;
     // OG-320: hummerRemovalPending is the mission car's LevelObject +4 bit 0x400 (Release, Script case 23);
-    // GS3DStuff::checkForDespawn (cityReleasedCarCheck) decides its despawn, which hummerRemovalReady applies
-    // at the next update. LevelObject::enable clears the bit (the script Enable sites reset both).
+    // GS3DStuff::checkForDespawn (cityReleasedCarCheck) decides its despawn and, OG-473, applies it at once in the
+    // frame-start walk. LevelObject::enable clears the bit (the script Enable sites reset it).
     bool hummerRemovalPending = false;
-    bool hummerRemovalReady = false;
     // OG-320: Vehicle +240 of each named level car (Vehicle::Load 0x310078: Structs::Vehicle +72 of its level
     // record), read by GS3DStuff::checkForDespawn 0x2dd290.
     std::map<std::string, int32_t, std::less<>> levelVehicleKind240;
@@ -1221,6 +1225,9 @@ struct CityRender : CityMaterialPipelines {
     // OG-468: the last rewind (rewindRunningScripts, the first ScriptManager::update after GSFailure's press) ran after
     // that frame's object pass, as GS3DStuff::update orders them (0x2e08a4 before 0x2e0a46). Checked by the retry smokes.
     bool rewindAfterObjectPass = false;
+    // OG-473: the rewinding frame's SpawnPoint walk ran at its start (GS3DStuff::update's list-0 walk precedes the
+    // rewinding ScriptManager::update), not as updateCitySpawns' fallback after the rewind cleared the failure.
+    bool rewindSpawnWalkAtStart = false;
     // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
     // (loadCityRespawnTargets, at the world load).
     std::vector<CityCinematicPlacement> respawnTargets;
@@ -4125,10 +4132,28 @@ bool cityBlockingTutorialShown(const CityRender& city)
 }
 
 // OG-470 review: whether this frame's GS3DStuff::update does not run because GSBlockingTutorial was the top state at the
-// frame's start (CityRender::blockingTutorialAtFrameStart); outside a gameplay update, the caption as it is now.
+// frame's start (CityRender::blockingTutorialFrame); outside a gameplay update, the caption as it is now.
 bool cityGs3dUpdateBlocked(const CityRender& city)
 {
-    return city.blockingTutorialAtFrameStart.value_or(cityBlockingTutorialShown(city));
+    return city.blockingTutorialFrame.blocked(cityBlockingTutorialShown(city));
+}
+
+// OG-473: StateMachine::update 0x2d6368 at the start of one CityRender gameplay update. The caption as the frame starts
+// decides the frame (cityGs3dUpdateBlocked); a caption whose menu an earlier press popped (MenuManager::update after that
+// frame's StateMachine::update) is popped now by GSBlockingTutorial::update 0x2e0c89 (the +4 >= getDepth test, popState):
+// the dtor's ScriptManager::resume lets the script go on in the next GS3DStuff::update, which is the next frame's.
+void startCityBlockingTutorialFrame(CityRender& city)
+{
+    if (!city.blockingTutorialFrame.frameStart(cityBlockingTutorialShown(city))) return;
+    city.hummerTutorialVisible = false;
+    city.postLcTailTutorial.reset();
+}
+
+// OG-473: a press while a GSBlockingTutorial caption is up: Menus::BlockingTutorial::Notify 0x2ea3b9's MenuManager::pop in
+// this frame's MenuManager::update; the state itself pops in the next StateMachine::update.
+void pressCityBlockingTutorial(CityRender& city)
+{
+    city.blockingTutorialFrame.press(cityBlockingTutorialShown(city));
 }
 
 int32_t cityScriptMenuDepth(CityRender& city)
@@ -5102,10 +5127,19 @@ bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot)
 // update's own conditions (presentCity), and no GSBlockingTutorial caption (StateMachine::update 0x2d6368 updates only
 // the top state, whose GSBlockingTutorial::update 0x2e0c89 runs no GS3DStuff::update: no checkForDespawn, no
 // updateVisibility's SpawnPoint::Update).
+// OG-473: GSFailure is the top state only until its press (popState 0x2e2206); a failure waiting for its rewind
+// (CityPlayback::rewindPending) has GS3DStuff::update running again, whose list-0 walk precedes the rewinding
+// ScriptManager::update (MISSIONS.md "OG-468"), so that frame's walk runs at its start too. Within a gameplay update the
+// state as the frame started (CityRender::failureStateAtFrameStart): the press frame itself stays GSFailure's.
+bool cityFailureStateOnTop(const CityRender& city)
+{
+    return city.failureStateAtFrameStart.value_or(city.playback.missionFailure && !city.playback.rewindPending());
+}
+
 bool citySpawnsRun(const CityRender& city)
 {
     return city.spawnScheduler && city.payphoneGameplayMs && !city.payphoneRevealMs && !city.payphoneCinematic &&
-           !city.postFightCinematic && !city.playback.missionFailure && !cityGs3dUpdateBlocked(city);
+           !city.postFightCinematic && !cityFailureStateOnTop(city) && !cityGs3dUpdateBlocked(city);
 }
 
 // OG-470: GS3DStuff::update's checkForDespawn walk over the SpawnPoint objects (list 0, 0x2e0872..0x2e089a and
@@ -5118,8 +5152,16 @@ void despawnCitySpawns(CityRender& city, const CitySpawnCenters& centers)
     if (!city.spawnScheduler) return;
     for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
         auto& pose = city.spawnPoses[slot];
-        if (!pose || citySpawnSlotIsPlaybackCar(city, slot) || !centers.despawns(pose->objectType, pose->motion.position))
-            continue;
+        if (!pose || citySpawnSlotIsPlaybackCar(city, slot)) continue;
+        // OG-473: checkForDespawn's other keeps cannot hold a SpawnPoint object on this path (VEHICLE.md "OG-473"): every
+        // SpawnPoint object is s_type 3 or 5 (bindSpawnGroups binds no other record type), so the s_type 12 (Rocket)
+        // despawn does not apply; the 15000 cm keep needs a cop NPC's +356 0x200 (NPC::_detect 0x2ff4ea, reached only with
+        // the CopController's +356 0x80) or a cop car's +344 0x1000 (CopVehicleController 0x34179a / 0x341baa), and no
+        // SpawnPoint object here has those controllers; PlayerTest +312 / +316 / +368 is only ever the playback car.
+        if (pose->objectType != 3 && pose->objectType != 5)
+            throw std::logic_error("OG-473: a SpawnPoint object of s_type " + std::to_string(pose->objectType) +
+                                   " reached GS3DStuff::checkForDespawn 0x2dd0c1 (only 3 and 5 are modelled).");
+        if (!centers.despawns(pose->objectType, pose->motion.position)) continue;
         city.spawnScheduler->release(slot);
         pose.reset();
     }
@@ -5134,15 +5176,23 @@ void despawnCitySpawns(CityRender& city, const CitySpawnCenters& centers)
 //    and the physics loop. So every SpawnPoint despawn precedes the frame's Vehicle updates (CityPlayback::drive's world
 //    frame, stepCityAiTrafficWorld, stepAiVehicleWorld), its physics and the mission step: the walk runs here. A
 //    despawned car takes no Update, no physics step and draws nothing this frame; a despawned pedestrian takes no walk.
+//  - OG-473: StateMachine::update first (startCityBlockingTutorialFrame): GSBlockingTutorial on top as the frame starts
+//    blocks the whole GS3DStuff::update, and a caption whose menu was popped pops now;
+//  - OG-473: the released production car (a level object, so ahead of the SpawnPoint objects in list 0) is checked with
+//    the same frame-start centres, and its despawn (LevelObject::disable) applies at once: no Update, no physics step.
+void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
 void captureCitySpawnFrame(CityRender& city)
 {
     city.spawnFrame.reset();
-    city.blockingTutorialAtFrameStart = cityBlockingTutorialShown(city);
+    city.failureStateAtFrameStart.reset();
+    city.failureStateAtFrameStart = cityFailureStateOnTop(city);
+    startCityBlockingTutorialFrame(city);
     const auto& playback = city.playback;
     if (!playback.player) return;
     const auto& node = city.camera.manager.node;
     city.spawnFrame = CityRender::SpawnFrame{CitySpawnCenters::capture(CityCameraPose{node.position, node.target},
         *playback.player, playback.vehicle ? &*playback.vehicle : nullptr)};
+    if (!cityGs3dUpdateBlocked(city) && !cityFailureStateOnTop(city)) cityReleasedCarCheck(city, city.spawnFrame->centers);
     if (citySpawnsRun(city)) {
         city.spawnFrame->despawned = true;
         despawnCitySpawns(city, city.spawnFrame->centers);
@@ -5218,7 +5268,7 @@ void bindCitySpawnPlaybackCar(CityRender& city, size_t slot)
     opening.vehicleSeated = found->second.seated;
     opening.vehicleCharacterClips = found->second.clips;
     city.terrain.vehicleFootprint = city.spawnMeshes.at(slot).footprint;
-    city.hummerRemovalPending = city.hummerRemovalReady = false;
+    city.hummerRemovalPending = false;
     playback.postLcVehicleActive = true; // CityPlayback::drive's car gate after the LC mission
     playback.scriptedVehicleExit = false;
     city.spawnPlaybackCar = binding;
@@ -6242,7 +6292,7 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     travel.driveWellVehicle = [&city](std::string_view name) { return (*city.driveWellVehicles)(name); };
     // OG-472: the original never frees a Vehicle a DriveWell condition holds (despawn disables it or returns it to
     // its spawn point); the port destroys its RetailVehicle wherever it drops the car, so every destruction freezes
-    // the car's adapter first (RetailDriveWellVehicleOf::freeze). A despawn says so itself (hummerRemovalReady).
+    // the car's adapter first (RetailDriveWellVehicleOf::freeze). A despawn says so itself (cityReleasedCarCheck).
     cityBindVehicleReleased(city.terrain, retailDriveWellReleaseObserver(std::weak_ptr(city.driveWellVehicles)));
     bindCityEscapeObjects(city, travel);
 }
@@ -6508,7 +6558,7 @@ const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
         city.terrain.vehicleFootprint = *footprint;
         // OG-320: the released bit (LevelObject +4 0x400, hummerRemovalPending) belongs to the car this one
         // replaces; the newly enabled mission car's +4 has no 0x400 (LevelObject::enable clears it).
-        city.hummerRemovalPending = city.hummerRemovalReady = false;
+        city.hummerRemovalPending = false;
         opening.vehicleActor = actor - opening.actors.begin();
         opening.vehicleSeated = seated;
         opening.vehicleCharacterClips = clips;
@@ -6619,6 +6669,7 @@ void activatePostLcDrive(CityRender& city)
     city.postLcTailMs.reset();
     city.postLcTailTutorialsPushed = 0;
     city.postLcTailTutorial.reset();
+    city.blockingTutorialFrame.clear(); // OG-473
     city.hummerArrivalFadeMs.reset();
     city.pendingHummerCinematic = nullptr;
     auto& script = city.hummerRouteScript.emplace(CityScriptProgram{{{89, mission.postLcVehicleWait},
@@ -6663,6 +6714,7 @@ void activateNextMissionVehicle(CityRender& city)
     city.weaponShopTutorialVisible = false;
     city.weaponShopOpen = false;
     city.hummerTutorialVisible = false;
+    city.blockingTutorialFrame.clear(); // OG-473
     if (checkpoint.vehicleCheckpoint) {
         // OG-295: script 18's drive program starts in the intro scene's last frame (OG-297), where the
         // frame skips drive(), and its first command, WaitStolen(aHummer_00) 0x33a2aa, reads the car's
@@ -7336,8 +7388,8 @@ private:
 
 class CityReleasedCarWorld final : public RetailGs3dWorld {
 public:
-    CityReleasedCarWorld(CityRender& owner, const CityCameraPose& cameraPose, CityReleasedCarObject& released)
-        : city(owner), camera(cameraPose), object(released) {}
+    CityReleasedCarWorld(CityRender& owner, const CitySpawnCenters& frameCenters, CityReleasedCarObject& released)
+        : city(owner), centers(frameCenters), object(released) {}
     bool despawned = false;
 
     std::uint32_t flags4(RetailGs3dObject o) override
@@ -7397,11 +7449,9 @@ public:
     }
     RetailGs3dPoint outerCenterCar() override
     {
-        // SpawnPoint::UpdateSpawnCenters 0x307101 over the camera, as updateCitySpawns computes it.
-        const auto& car = *city.playback.vehicle;
-        const auto& position = car.occupied ? car.position : city.playback.player->position;
-        const auto speed = car.occupied ? std::optional{std::abs(car.speed)} : std::nullopt;
-        return CitySpawnGroup{3, {}}.spawnCenters(camera.eye, camera.target, position[2], speed)[1];
+        // OG-473: s_outterCenterCar as this frame's SpawnPoint::UpdateSpawnCenters 0x307101 (0x2e07fe) wrote it, from the
+        // frame-start camera (CityRender::spawnFrame), as the SpawnPoint walk reads it.
+        return centers.outerCenter(3);
     }
     RetailGs3dObject despawn(RetailGs3dObject o) override
     {
@@ -7424,7 +7474,7 @@ public:
 
 private:
     CityRender& city;
-    const CityCameraPose& camera;
+    const CitySpawnCenters& centers;
     CityReleasedCarObject& object;
 
     CityVehiclePose& car(RetailGs3dObject o, const char* callee)
@@ -7444,14 +7494,24 @@ private:
 };
 
 // One GS3DStuff::update list-0 visit of the released production car. A despawn is LevelObject::disable of
-// the car: the playback leaves it at the start of the next update (hummerRemovalReady).
-void cityReleasedCarCheck(CityRender& city, const CityCameraPose& camera)
+// the car. OG-473: the visit is part of the frame-start walk (captureCitySpawnFrame, the frame-start centres), and the
+// disable applies at once, so the car takes no Update or physics step in the frame that despawns it.
+void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers)
 {
     if (!city.hummerRemovalPending || !city.playback.vehicle || !city.playback.player || !city.opening.vehicleActor) return;
     CityReleasedCarObject object(city.opening.actors.at(*city.opening.vehicleActor).name);
-    CityReleasedCarWorld world(city, camera, object);
+    CityReleasedCarWorld world(city, centers, object);
     retailGs3dCheckForDespawn(world, &object);
-    if (world.despawned) city.hummerRemovalReady = true;
+    if (!world.despawned) return;
+    auto& playback = city.playback;
+    // OG-472: GS3DStuff::checkForDespawn's GameObjectManager::despawn 0x316579 repairs the car it disables
+    // (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78), which a DriveWell
+    // condition holding it goes on reading.
+    if (city.driveWellVehicles && playback.vehicle->physics)
+        city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
+    playback.vehicle.reset();
+    playback.postLcVehicleActive = false;
+    city.hummerRemovalPending = false;
 }
 
 bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
@@ -7463,7 +7523,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         ~SpawnFrameEnd()
         {
             city.spawnFrame.reset();
-            city.blockingTutorialAtFrameStart.reset();
+            city.blockingTutorialFrame.frameEnd();
+            city.failureStateAtFrameStart.reset();
         }
     } spawnFrameEnd{city};
     configureCityFrameProbe(city);
@@ -7499,7 +7560,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     // vehicle and script updates), then everything reads the camera node only.
     // OG-470 review: none while GSBlockingTutorial held this frame (no GS3DStuff::update); GS3DStuff::resume 0x2dc361
     // restamps the update clock (GOT +0x1290) when the caption pops, so the held time is dropped, not replayed.
-    if (city.blockingTutorialAtFrameStart.value_or(false)) city.cameraElapsedMs = 0;
+    if (city.blockingTutorialFrame.blockedAtStart.value_or(false)) city.cameraElapsedMs = 0;
     else stepCityCamera(city);
     const auto& cameraNode = city.camera.manager.node;
     const std::array<float, 3> cameraEye = cameraNode.position;  // absolute position (no parent)
@@ -7508,8 +7569,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const auto aspect = float(size.width) / size.height;
     const auto camera = cityCameraMatrix(cameraNode, aspect, updateSpawns ? &spawnQuery : nullptr);
     if (updateSpawns) updateCitySpawns(city, cameraPose, spawnQuery, *player, vehicle, spawnElapsedMs);
-    // OG-320: GS3DStuff::update's checkForDespawn walk (0x2e0880) over the released production car.
-    cityReleasedCarCheck(city, cameraPose);
+    // OG-320: GS3DStuff::update's checkForDespawn walk (0x2e0880) over the released production car: OG-473, at the
+    // frame's start (captureCitySpawnFrame).
     // OG-138: the original frame. updateVisibility and the batch grid see the CameraManager
     // camera node: position, target, up, FOV, near and far (OG-148) and the device aspect.
     // OG-378: between them, the root walk's billboard-root OnAnimate runs on the CityStaticBatches'
@@ -10550,17 +10611,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (!smokeTest) touch->pollGamepad(window);
             auto& playback = cityRender->playback;
             playback.bulletTraceView = cityRender->combatDraw.get(); // OG-431: the BulletTraceManager impacts
-            if (cityRender->hummerRemovalReady) {
-                // OG-472: GS3DStuff::checkForDespawn's GameObjectManager::despawn 0x316579 repairs the car it disables
-                // (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78), which a DriveWell
-                // condition holding it goes on reading.
-                if (cityRender->driveWellVehicles && playback.vehicle && playback.vehicle->physics)
-                    cityRender->driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
-                playback.vehicle.reset();
-                playback.postLcVehicleActive = false;
-                cityRender->hummerRemovalReady = false;
-                cityRender->hummerRemovalPending = false;
-            }
             const auto previous = playback.elapsedMs;
             const auto now = std::chrono::steady_clock::now();
             const auto delta = openingSmokeTest ? milliseconds :
@@ -10689,14 +10739,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!rewindPending || std::exchange(deferredMissionStepped, true)) return false;
                 // The rewind tick returns the Mission to idle (Mission::idle 0x3365a5) and the rewound opening's
                 // MissionStart only begins the title (state 1), so no title can end in this step.
-                if (!cityBlockingTutorialShown(*cityRender) && stepCityMission(*cityRender, delta, pressed))
+                if (!cityGs3dUpdateBlocked(*cityRender) && stepCityMission(*cityRender, delta, pressed))
                     throw std::logic_error("OG-468: a Mission title ended in the deferred rewind step.");
                 const bool rewound = !playback.missionFailure;
                 // The frame-order record the retry smokes check: the rewinding update followed this frame's object pass.
                 if (rewound) cityRender->rewindAfterObjectPass = objectPassRan;
+                // OG-473 review: GSFailure was off the top as this frame started (failureStateAtFrameStart false), so
+                // the frame's walk ran at its start unless another of citySpawnsRun's conditions held.
+                if (rewound)
+                    cityRender->rewindSpawnWalkAtStart = cityRender->failureStateAtFrameStart == false &&
+                                                         (!cityRender->spawnFrame || cityRender->spawnFrame->despawned ||
+                                                          !citySpawnsRun(*cityRender));
                 return rewound;
             };
-            const bool titleEnded = !rewindPending && !cityBlockingTutorialShown(*cityRender) &&
+            // OG-473: the caption as the frame started (cityGs3dUpdateBlocked), as for every step below.
+            const bool titleEnded = !rewindPending && !cityGs3dUpdateBlocked(*cityRender) &&
                                     stepCityMission(*cityRender, delta, pressed);
             if (titleEnded && cityRender->missionTitleIndex != 0) {
                 // The script after the blocking MissionStart: the mission's opening cinematic and
@@ -10740,7 +10797,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 } else if (cityRender->missionTitleIndex >= 3) {
                     const auto& scene = cityRender->missionTitleIndex == 4 ? next.cooperNextIntro : next.locoNextIntro;
                     cityRender->activeMissionCinematic = &scene;
-                    cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
+                    cityRender->hummerRemovalPending = false;
                     cityRender->locoCooper.reset();
                     cityRender->locoCooperBody = {}; // OG-435
                     cityRender->locoCooperChasing = false;
@@ -11323,6 +11380,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->postLcTailMs = 0;
                         cityRender->postLcTailTutorialsPushed = 0;
                         cityRender->postLcTailTutorial.reset();
+                        cityRender->blockingTutorialFrame.clear(); // OG-473
                         clearCityMissionConditions(*cityRender);
                         for (const auto& [opcode, payload] : handoff.nextCheckpoint->postLcTailConditions)
                             registerCityMissionCondition(*cityRender, {opcode, payload});
@@ -11395,7 +11453,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         playback.vehicle.reset();
                         playback.postLcVehicleActive = false;
-                        cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
+                        cityRender->hummerRemovalPending = false;
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanMissionIntro) {
                         const auto& route = *handoff.nextCheckpoint;
                         const auto& actor = bindMissionVehicle(*cityRender, "aVan_00", cityRender->vanGeometry,
@@ -11725,7 +11783,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // keeps a released car that is PlayerTest +316 and otherwise despawns it by its
                         // distance from s_outterCenterCar (cityReleasedCarCheck).
                         cityRender->hummerRemovalPending = playback.vehicle.has_value();
-                        cityRender->hummerRemovalReady = false;
                         if (route.elToroUnlockedScript == windowsPostCooperDeliveryCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
                             if (!smokeTest)
@@ -11878,7 +11935,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // attack press until CControlManager::update sees no punch clip and no buffered press) and no
                 // CControlManager lock holds (the car door action, the script locks). PlayerTest::move itself returns
                 // over 86 / 164 (playerReactionLocked).
-                if (!sceneEnded && !scriptedArrival && !cityBlockingTutorialShown(*cityRender) && !occupied &&
+                if (!sceneEnded && !scriptedArrival && !cityGs3dUpdateBlocked(*cityRender) && !occupied &&
                     playback.playerHealth > 0 && playback.playerStickAccepted())
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
@@ -11905,7 +11962,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // under a CControlManager lock (COnFootControlHandler::onEvent 0x32ed5d), not during a punch
                 // (handleEnterCarPressed 0x32e5d9 -> PlayerTest::initDriving 0x301911 tests only isInCinematic).
                 if (!sceneEnded && playback.playerHealth > 0 && playback.carButtonAccepted() &&
-                    !cityBlockingTutorialShown(*cityRender) && interact && !enterShop && !scriptedArrival)
+                    !cityGs3dUpdateBlocked(*cityRender) && interact && !enterShop && !scriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
                 // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
                 // SoundManager (Vehicle::collision / playDriveSfx).
@@ -11923,7 +11980,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
                 // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
                 // car interaction); it drops the car button under the lock itself (carButtonAccepted).
-                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !cityBlockingTutorialShown(*cityRender)
+                // OG-473: none while GSBlockingTutorial was on top as the frame started (cityGs3dUpdateBlocked): the
+                // frame after a press pops the state without a GS3DStuff::update.
+                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
@@ -11950,7 +12009,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-461: in a cinematic onEvent drops it (0x32ed5d). The movement going back to none is the
                     // stick's EvStickReleased (handleStickReleased(false) 0x32e5ed).
                     const auto [stickMoved, stickReleased] = cityStickEvents(
-                        !occupied && !cityBlockingTutorialShown(*cityRender) && !cityInCinematic(*cityRender),
+                        !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
                         input[0] != 0.f || input[1] != 0.f, cityRender->stickWasHeld);
                     // OG-470 review: no PlayerTest::Update or NPC::Update (the melee and the fight AI) while
                     // GSBlockingTutorial held this frame (StateMachine::update 0x2d6368 updates only the top state).
@@ -12520,7 +12579,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // classifies it (more than 499 ms: drag; a tap within 499 ms of the last: double tap) and a tap
                     // runs tappedTarget (cityCameraTap): the target under the point is locked, tapped again let go.
                     // GSBlockingTutorial is a pushed GameState: GSGameplay (CHudManager) does not see its press.
-                    cityRender->cameraTouchOpen = !cameraCinematic && !cityBlockingTutorialShown(*cityRender);
+                    cityRender->cameraTouchOpen = !cameraCinematic && !cityGs3dUpdateBlocked(*cityRender);
                     for (const auto& touchRelease : cameraTouchReleases) {
                         if (!cityRender->cameraTouchOpen ||
                             touchRelease.sequence <= cityRender->cameraTouchClosedSequence)
@@ -12952,10 +13011,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     bindMissionLifecycle(*cityRender, tutorials); // OG-149: the Mission owns the conditions at this site too
                     // OG-409: ScriptManager +0x4e is the application's word (RetailApplication::scriptManagerTutorials).
                     tutorials.tutorialsEnabled = [&] { return application->scriptManagerTutorials().tutorialsEnabled(); };
+                    // OG-473: opcode 112's own call pushes GSBlockingTutorial (pushState<GSBlockingTutorial> 0x3391f1); the
+                    // paused execution's later calls ask whether it popped. A press only pops its menu (MenuManager::update);
+                    // GSBlockingTutorial::update pops the state in the next frame's StateMachine::update
+                    // (startCityBlockingTutorialFrame), whose ScriptManager::resume lets the script go on in the next
+                    // GS3DStuff::update: the first frame not blocked at its start.
                     tutorials.blockingTutorial = [&](const CityScriptTutorial&) {
-                        const bool dismissed = cityRender->hummerTutorialVisible && (pressed || interact || skip);
-                        cityRender->hummerTutorialVisible = !dismissed;
-                        return dismissed;
+                        if (!script.blockingTutorialPending()) {
+                            cityRender->hummerTutorialVisible = true;
+                            return false;
+                        }
+                        if (cityRender->hummerTutorialVisible) {
+                            if (pressed || interact || skip) pressCityBlockingTutorial(*cityRender);
+                            return false;
+                        }
+                        return !cityGs3dUpdateBlocked(*cityRender);
                     };
                     bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
@@ -13031,8 +13101,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-409: script 25 102 blocking ShowTutorial 0x339dbc pushed GSBlockingTutorial over the
                     // gameplay: the tail (the script's Wait 5000 and the Locos' motions) holds until a press
                     // pops it, as script 18's vehicle tutorial does (hummerRouteScript's blockingTutorial).
-                    if (pressed || interact || skip) cityRender->postLcTailTutorial.reset();
-                } else if (!playback.missionFailure && playback.player) {
+                    // OG-473: the press pops the menu; the state pops in the next StateMachine::update
+                    // (startCityBlockingTutorialFrame) and the tail goes on in the GS3DStuff::update after that.
+                    if (pressed || interact || skip) pressCityBlockingTutorial(*cityRender);
+                } else if (!cityGs3dUpdateBlocked(*cityRender) && !playback.missionFailure && playback.player) {
                     auto next = time + (postFight ? 0 : delta);
                     const auto& tutorials = tail.blockingTutorials;
                     auto& pushed = cityRender->postLcTailTutorialsPushed;
@@ -14197,8 +14269,42 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Wait (57), the blocking vehicle tutorial (112, dismissed by a press), the protection
                         // condition (70), then WaitCheckpointCar (105) activates the pier checkpoint.
                         // The tutorial's GSBlockingTutorial stays up over the running program until a press.
-                        for (int step = 0; step < 2000 && (!render.hummerRouteMarker || render.hummerTutorialVisible); ++step)
-                            update(16, step % 20 == 0);
+                        // OG-473 (the frame-start gate's regression probe): a frame that starts under the caption runs no
+                        // GS3DStuff::update (the gate counts it and the seated Hummer does not move), the frame after the
+                        // press still does (GSBlockingTutorial::update pops it there), and only then does the world go on.
+                        uint64_t gatedFrames = 0;
+                        bool pressedUnderCaption = false;
+                        for (int step = 0; step < 2000 && (!render.hummerRouteMarker || render.hummerTutorialVisible || pressedUnderCaption);
+                             ++step) {
+                            const bool captionAtStart = render.hummerTutorialVisible;
+                            const auto blockedBefore = render.blockingTutorialFrame.blockedFrames;
+                            const auto heldAt = hummer.position;
+                            const auto worldFrames = hummer.physics ? hummer.physics->worldFrames() : 0;
+                            const bool markerBefore = render.hummerRouteMarker.has_value();
+                            const auto commandBefore = render.hummerRouteScript ? render.hummerRouteScript->vm().commandIndex(0) : -1;
+                            const bool pausedBefore = render.hummerRouteScript && render.hummerRouteScript->blockingTutorialPending();
+                            const bool press = step % 20 == 0;
+                            update(16, press);
+                            const bool gated = render.blockingTutorialFrame.blockedFrames != blockedBefore;
+                            // Under the gate: no drive() world frame, and the paused script does not reach its next
+                            // commands (70, 105's marker) before the GS3DStuff::update after the state's pop.
+                            if (gated && ((hummer.physics ? hummer.physics->worldFrames() : 0) != worldFrames ||
+                                          (!markerBefore && render.hummerRouteMarker) ||
+                                          (render.hummerRouteScript ? render.hummerRouteScript->vm().commandIndex(0) : -1) !=
+                                              commandBefore ||
+                                          (pausedBefore && (!render.hummerRouteScript || !render.hummerRouteScript->blockingTutorialPending()))))
+                                throw std::runtime_error("OG-473: Script 18's world or script ran under GSBlockingTutorial.");
+                            if (gated != captionAtStart || (gated && hummer.position != heldAt))
+                                throw std::runtime_error("OG-473: Script 18's GSBlockingTutorial gate did not hold exactly the "
+                                                         "frames that started under the caption.");
+                            if (pressedUnderCaption && !gated)
+                                throw std::runtime_error("OG-473: Script 18's caption popped on its press frame.");
+                            // A press (or the car button, or a skip) that popped the caption's menu this frame.
+                            pressedUnderCaption = render.blockingTutorialFrame.menuPopped;
+                            gatedFrames += gated;
+                        }
+                        if (gatedFrames < 2)
+                            throw std::runtime_error("OG-473: Script 18's GSBlockingTutorial gate held no frame.");
                         if (!render.hummerRouteMarker || !render.hummerRouteScript || render.hummerTutorialVisible ||
                             !hummer.occupied || !mission.vehicleCheckpoint)
                             throw std::runtime_error("Script 18 did not activate its pier drive checkpoint after the entry.");
@@ -14434,6 +14540,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto tailStart = cityTailingActorPosition(tail, "Loco_00", render.terrain, 0);
                         std::optional<std::array<float, 3>> tailMiddle;
                         int tailFrames = 0, tutorialFrames = 0;
+                        // OG-473: the frame-start gate holds exactly the frames that start under the caption (the press
+                        // frame's next frame included: GSBlockingTutorial::update pops the state there).
+                        const auto tailGateBefore = render.blockingTutorialFrame.blockedFrames;
                         // OG-409: 102 blocking ShowTutorial holds the tail (GSBlockingTutorial) until a press;
                         // 107 / 108 WaitPathEnded hold the walks to the d markers until both paths end.
                         if (tail.blockingTutorials.size() != 1 || render.postLcTailTutorialCaptions.size() != 1 ||
@@ -14486,6 +14595,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             *tailMiddle == *tailStart || citySpyGaugeShown(render) ||
                             render.activeMissionCinematic != &mission.postLcConfrontation || !render.postFightCinematic)
                             throw std::runtime_error("Script 25 tail did not follow Loco and start the confrontation.");
+                        if (render.blockingTutorialFrame.blockedFrames - tailGateBefore != static_cast<uint64_t>(tutorialFrames))
+                            throw std::runtime_error("OG-473: Script 25's GSBlockingTutorial gate did not hold exactly the "
+                                                     "tail's caption frames.");
                         if (!tutorialFrames || render.postLcTailTutorial ||
                             render.postLcTailTutorialsPushed != tail.blockingTutorials.size())
                             throw std::runtime_error("Script 25 tail did not show and dismiss its blocking tutorial.");
@@ -16922,6 +17034,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // (PlayerTest::Update 0x2e08a4, the Vehicle steps).
                             if (!render.rewindAfterObjectPass)
                                 throw std::runtime_error("Lost-race smoke: the rewind ran before its frame's object pass.");
+                            if (!render.rewindSpawnWalkAtStart) // OG-473
+                                throw std::runtime_error("Lost-race smoke: the rewinding frame's SpawnPoint walk did not run "
+                                                         "at its start.");
                             std::cout << "OG-468: the lost race's rewind ran after its frame's object pass.\n" << std::flush;
                             std::cout << "OG-462: the press left the lost race to the next ScriptManager::update, which "
                                          "rewound it " << rewindFrames << " frame(s) later: the Lincoln was disabled (the "
@@ -17924,6 +18039,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.rewindAfterObjectPass)
                             throw std::runtime_error("Opening retry smoke: the rewind ran before its frame's object pass "
                                                      "(GS3DStuff::update runs PlayerTest::Update before ScriptManager::update).");
+                        if (!render.rewindSpawnWalkAtStart) // OG-473
+                            throw std::runtime_error("Opening retry smoke: the rewinding frame's SpawnPoint walk did not run "
+                                                     "at its start.");
                         std::cout << "OG-468: the rewind ran after its frame's object pass (PlayerTest::Update, the "
                                      "Vehicle steps, then ScriptManager::update).\n" << std::flush;
                         // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);

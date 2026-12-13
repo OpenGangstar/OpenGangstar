@@ -1778,15 +1778,15 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-470/scripts/ar
   (punchLocoOpponent / punchPayphoneOpponent / updateLocoFight) and presentCity's `stepCityCamera` do nothing; the held
   camera time is dropped (GS3DStuff::resume 0x2dc361 restamps the update clock, GOT +0x1290, when the caption pops).
   drive() keeps its own live test (it runs before the frame's script sites, so it agrees except when the mission step
-  pushes the caption earlier in the same frame).
+  pushes the caption earlier in the same frame). OG-473: drive() and the other steps now use the frame-start gate.
 
 ## Deviations and open items (OG-470)
 
 - The released production car's check (`cityReleasedCarCheck`) still runs in presentCity with this frame's camera,
-  under the caption too.
+  under the caption too. (OG-473: moved into the frame-start walk; see "OG-473".)
 - Under the caption the port still advances the playback clock (CityPlayback::advance) and reads the caption press;
   the stick events are dropped by their live caption test. The dismissal frame is the press frame (the original pops
-  GSBlockingTutorial in the next StateMachine::update, one frame later).
+  GSBlockingTutorial in the next StateMachine::update, one frame later). (OG-473: ported; see "OG-473".)
 - Fallback frames (the walk runs in updateCitySpawns, still with the frame-start centres) when citySpawnsRun turns
   true during the frame (for example the OG-468 rewind clearing missionFailure after the object pass): frames whose walk
   despawned something cp25_2 8 of 6197 walk frames, cp26_3 4, cp28_5 2, cp31 1, cp36 2; all fallback walks (OG-470
@@ -1813,3 +1813,104 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-470/scripts/ar
   its OG-469 output, so each move comes from these two changes.
 - Matrix (`logs/matrix`): cp31 re-pinned (lrand48 0x4dae0a9d4a37 -> 0x1312f25a0376, Randomizer unchanged); the moved
   cases are identical over three runs.
+
+# GSBlockingTutorial's dismissal frame, the rewind frame's walk and the released car's check (OG-473)
+
+## The original
+
+Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-473/scripts/arm_dump.sh`, dumps in `arm/`):
+- `Application::_Update` 0x2d4a01: the updatables, `StateMachine::update` 0x2d6368 (the top state's vt+0x18 only), then
+  `MenuManager::update` 0x2e4e7d. The frame's touches reach the menus only there: `RenderFX::UpdateCursor` 0x3ef511
+  (called at 0x2e4f6e) dispatches them (`RenderFX::SendEvent` 0x3ef139 at 0x3ef96e / 0x3ef9f0 / 0x3efa5c / ...) ->
+  `Widgets::BlockingTutorial::OnEvent` 0x2eebc5 -> `Menus::BlockingTutorial::Notify` 0x2ea3b9 -> `MenuManager::pop`
+  (0x2ea3fc). So the press frame D only pops the caption's menu, after that frame's StateMachine::update.
+- Frame D + 1: `GSBlockingTutorial::update` 0x2e0c89 sees `+4 >= MenuManager::getDepth()` and calls `popState`; the dtor
+  0x2e0cd1 runs showTexts, CHudManager::unlock and `ScriptManager::resume` 0x33cffd; popState runs `GS3DStuff::resume`
+  0x2dc361. D + 1 still has no GS3DStuff::update (one top-state update per _Update).
+- Frame D + 2 is the first GS3DStuff::update again, and its ScriptManager::update is the first to run the paused script.
+- `GS3DStuff::checkForDespawn` 0x2dd0c1's branches the port did not model (`arm/checkfordespawn.txt`,
+  `world_host_gs3d.cpp` `retailGs3dCheckForDespawn` ports all of them for the released car):
+  - the 15000 cm keep of a live s_type-5 object with +428 == 3 and +356 & 0x200: +428 3 is the Cop NPC (AI.md, addAI by
+    +428), and +356 0x200 is written only by `NPC::_detect` 0x2ff4ea (`arm/npc_detect_0x200.txt`), which NPC::Update runs
+    only with +356 0x80 (CopController 0x341198 / 0x341440 and GuardController write 0x80 / 0x180);
+  - the 15000 cm keep of a live s_type-3 object with +240 == 3 and +344 & 0x1000: written by `CopVehicleController`
+    (switchState 0x34179a, onEvent 0x341baa) and by the script's VehicleChasePlayer (0x33b07e, a level car, not a
+    SpawnPoint object);
+  - s_type 12 always despawns: s_type 12 is the Rocket (world_host_contacts.h);
+  - the player-car keep (+368 / +312 / +316).
+
+## The port
+
+- `CityBlockingTutorialFrame` (city_view.h): `press` is the menu pop of the press frame, `frameStart` is the next
+  StateMachine::update (it returns whether GSBlockingTutorial pops there), `blocked` is the frame-start gate,
+  `blockedFrames` the gate's count (the regression probe). `startCityBlockingTutorialFrame` runs it first in
+  `captureCitySpawnFrame`; `pressCityBlockingTutorial` is the press at the Hummer tutorial's hook and the post-LC tail.
+  Script 18's blockingTutorial hook is the push (opcode 112's own call: `RetailScriptExecution::blockingTutorialPending`
+  is still false) and then the paused execution's poll: it returns true only once the caption is gone and the frame is
+  not blocked, so the script goes on in D + 2. The tail's timeline advances under the same frame-start gate.
+- drive(), the on-foot walk, the car entry, the fights' stick events, the Mission step (titleEnded and the OG-468
+  deferred step) and the camera touch use `cityGs3dUpdateBlocked` (the frame-start caption) instead of the live caption.
+  Before, the press frame dismissed the caption and the world ran again in D + 1, the script in D.
+- `citySpawnsRun` tests `cityFailureStateOnTop` (GSFailure on top as the frame started: `failureStateAtFrameStart`)
+  instead of `missionFailure`: the OG-468 rewind frame (rewindPending) walks at its start, and the press frame, which
+  StateMachine::update gave to GSFailure, still runs no SpawnPoint walk or spawn. The retry and lost-race smokes check
+  `rewindSpawnWalkAtStart`.
+- `cityReleasedCarCheck` runs in the frame-start walk with the frame's `CitySpawnCenters` (`outerCenter(3)`), ahead of
+  the SpawnPoint objects (level objects precede them in list 0), and its despawn applies at once (OG-472's repair and
+  DriveWell release included); `hummerRemovalReady` is gone. It runs when GS3DStuff::update does: not under the
+  caption, not while GSFailure is on top, not on the shop-menu frames. Before, it ran at the end of presentCity with the
+  camera after that frame's CameraManager::update and applied at the next update's start.
+- `despawnCitySpawns` throws for a SpawnPoint object of an s_type other than 3 or 5. The unmodelled branches cannot hold
+  a SpawnPoint object on this path: `bindSpawnGroups` (city_assets.cpp) binds only record types 3 and 5 to the spawn
+  groups (so no s_type 12); no SpawnPoint NPC has a CopController (+356 0x80, so no +356 0x200) and no SpawnPoint car a
+  CopVehicleController (+344 0x1000); PlayerTest +312 / +316 / +368 is only ever the playback car, whose slot the walk
+  skips (updateCitySpawns checks the binding).
+
+## Deviations and open items (OG-473)
+
+- The caption is still drawn in the press frame (the original's MenuManager::pop removes it before that frame's draw).
+- The fallback walk in updateCitySpawns stays, for two causes (OG-473 probe, `logs/fallbacks_new.txt`):
+  - the frame a cinematic ends (postFightCinematic at the frame start, cleared by the scene's end before presentCity):
+    cp18 4, cp19 5, cp20 5, cp25_2 13, cp26_3 8, cp27_4 6, cp28_5 3, cp29_6 5, cp30_7 5, cp31 12, cp32 1, cp33 3,
+    cp33_lost 2, cp36 8. The port pauses the SpawnPoint walk and spawns during cinematics (`citySpawnsRun`), where the
+    original's GS3DStuff::update walks every frame; the fallback keeps the walk ahead of that frame's spawns;
+  - updateCitySpawns calls with no captured frame (the checkpoint smokes' direct calls: cp31 200).
+  No fallback is left for the rewind frame (OG-470 review: cp36 9 fallback walks, cp31 12 before) or the tutorial.
+- Object-list order (OG-470 item 3, not changed). In the original the list-0 walk runs each kept non-vehicle's
+  NPC::Update right after its checkForDespawn (the fight NPCs, level objects, first; then the SpawnPoint pedestrians),
+  then PlayerTest::Update, then s_vehicles' Vehicle::Update and the physics loop. What the port needs:
+  - the pedestrian walk (`CityPedestrianWalk::advance` and its cop contact / `pursuing` reset) moved out of
+    updateCitySpawns into the frame-start walk, right after each slot's despawn test, with that frame's spawnElapsedMs
+    and the frame-start player position as the pursuit target; the pursuer count (`city.wanted.setPursuers`) would then
+    need the contacts of that point, not presentCity's;
+  - the fight AI (`updateLocoFight`, the NPC side of `punchLocoOpponent` / `punchPayphoneOpponent`) split from the
+    player's melee (PlayerTest::Update) and run before walk / drive(); today one call does both after drive();
+  - both move application lrand48 draws (`walkRandom`, the fights) ahead of the cars' draws (arrival GetNextRandomPos,
+    horn, collision sound), so cp31's lrand48 pin and the fight outcomes move and need re-pinning with draw-order
+    evidence. Not local: left open.
+- Still not ported: the pedestrians' `addAI(npc, 0)` controllers 0x306966, cop traffic (CopVehicleController 0x340398:
+  WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject), the wrecked spawn car's explosion, `retailCityExplosion`'s
+  EvNPC through the shared AIManager. With the cop controllers the 15000 cm keeps become reachable and the walk must
+  use `retailGs3dCheckForDespawn`.
+- A wrecked playback SpawnPoint car is kept by the walk; the original's keeps skip dead cars (isDead), so it would
+  despawn by distance.
+
+## Evidence (OG-473)
+
+- `city_collision_test` "blocking tutorial frame" (`checkBlockingTutorialFrame`: push frame not blocked, press frame
+  blocked with only the menu popped, D + 1 blocked and popping, D + 2 running, press without a caption, clear) and the
+  `outerCenter` checks in "spawn frame centres".
+- Smoke probes (the gate's regression probe): the opening smoke's script 18 loop requires the gate to hold exactly the
+  frames that start under the caption, the frame after a press included, with no world frame, no Hummer move, no
+  marker, no script command and the paused script still paused under it (the cp18 trace counts 10 gated frames); cp25:2's tail requires the gate count to equal the tail's caption
+  frames (21: the D + 1 frame added); the retry and lost-race smokes require the rewind frame's walk at its start
+  (OG-473 review: and GSFailure off the top as that frame started, so a `cityFailureStateOnTop` that ignores
+  rewindPending fails the lost-race smoke instead of passing through `!citySpawnsRun`).
+- Draw traces of a diagnostic build (`scripts/instrument.py`, `scripts/fallbacks.py`, `logs/fallbacks_new.txt`,
+  `logs/fallbacks_old.txt`): no lrand48 / Randomizer draw of the world steps in a gated frame; the instrumented
+  build's matrix output is identical to the shipped build's.
+- `scripts/mutations.py` (`logs/mutations.txt`): 9 of 9 caught (the caption popping without its state, the gate's
+  count, the pop on the press frame, drive()'s live caption, the script going on in the pop frame, no StateMachine pop,
+  no gate, the tail without the gate, the rewind frame's late walk).
+- Matrix (`logs/matrix`): identical to b140 except cp25_2's tutorial count (20 -> 21 frames under the tail's caption,
+  2626 -> 2627 tail frames); cp25_2, cp31 and cp36 identical over three runs. No pin moved.

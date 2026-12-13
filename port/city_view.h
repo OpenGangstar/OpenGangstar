@@ -488,10 +488,50 @@ struct CitySpawnCenters {
 
     static CitySpawnCenters capture(const CityCameraPose& camera, const CityPlayerPose& player,
                                     const CityVehiclePose* vehicle);
+    // OG-473: the outer centre checkForDespawn reads for an object of this s_type (3: s_outterCenterCar GOT +0x44e0,
+    // otherwise s_outterCenterCiv +0x2b94).
+    std::array<float, 3> outerCenter(int32_t objectType) const;
     // GS3DStuff::checkForDespawn 0x2dd0c1's distance test of a SpawnPoint object (objectType 3: a car, its class's outer
     // centre s_outterCenterCar; otherwise s_outterCenterCiv): despawned once the squared distance reaches 32397042
     // (a car) or 9000000.
     bool despawns(int32_t objectType, const std::array<float, 3>& position) const;
+};
+
+// OG-473: GSBlockingTutorial's frame timing on CityRender's path. Application::_Update 0x2d4a01 runs the updatables,
+// StateMachine::update 0x2d6368 (the top state's vt+0x18 only), then MenuManager::update 0x2e4e7d, whose
+// RenderFX::UpdateCursor 0x3ef511 dispatches the frame's touches (RenderFX::SendEvent 0x3ef139 -> MenuFX::OnEvent ->
+// Widgets::BlockingTutorial::OnEvent 0x2eebc5 -> Menus::BlockingTutorial::Notify 0x2ea3b9: MenuManager::pop). So:
+//  - the frame a press dismisses the caption still has GSBlockingTutorial on top (no GS3DStuff::update): its press only
+//    pops the menu (`press`);
+//  - the next frame's StateMachine::update runs GSBlockingTutorial::update 0x2e0c89, which sees MenuManager::getDepth
+//    back at its +4 and pops the state (dtor 0x2e0cd1: ScriptManager::resume; popState runs GS3DStuff::resume 0x2dc361);
+//    that frame has no GS3DStuff::update either (`frameStart` returns true: pop now);
+//  - the frame after it runs GS3DStuff::update again (and ScriptManager::update, so the paused script goes on).
+// `blocked` is whether this frame's GS3DStuff::update does not run: GSBlockingTutorial on top as the frame started
+// (`frameStart`'s `shown`); outside a frame, the caption as it is now. `blockedFrames` counts the frames frameStart
+// found blocked (the regression probe of the gate).
+struct CityBlockingTutorialFrame {
+    bool menuPopped = false;
+    std::optional<bool> blockedAtStart;
+    std::uint64_t blockedFrames = 0;
+
+    // StateMachine::update of one Application::_Update: `shown` is whether a GSBlockingTutorial caption is the top state.
+    // Returns whether GSBlockingTutorial::update pops it in this update (its menu was popped by an earlier press).
+    bool frameStart(bool shown)
+    {
+        blockedAtStart = shown;
+        if (shown) ++blockedFrames;
+        return std::exchange(menuPopped, false) && shown;
+    }
+    // MenuManager::update's dispatch of a press while the caption is up: Menus::BlockingTutorial::Notify's pop.
+    void press(bool shown)
+    {
+        if (shown) menuPopped = true;
+    }
+    bool blocked(bool shownNow) const { return blockedAtStart.value_or(shownNow); }
+    void frameEnd() { blockedAtStart.reset(); }
+    // A production reset that removes the caption outright (no state pop pending).
+    void clear() { menuPopped = false; }
 };
 
 enum class CityShopService { health, vest };

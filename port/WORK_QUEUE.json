@@ -10541,9 +10541,9 @@
     },
     {
       "id": "OG-473",
-      "status": "TODO",
+      "status": "DONE",
       "description": "World-update follow-ups: object-list order (list-0 NPCs and pedestrians update before PlayerTest and the vehicle loop; the port runs cars before the fights and the pedestrian walk); pedestrian controllers addAI(npc, 0) 0x306966; cop traffic (CopVehicleController 0x340398 with WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject); the wrecked spawn car explosion; retailCityExplosion EvNPC through the shared AIManager; the unmodelled checkForDespawn branches (state-3 keep within 15000 cm, type 0xc always despawns, the player-car keep); run the OG-468 rewind frame walk at the frame start (the remaining fallback walks); dismiss the tutorial one frame later and put drive() on the frame-start flag; cityReleasedCarCheck on the frame-start camera; a regression probe for the frame-start gate.",
-      "notes": "From the OG-470 review."
+      "notes": "From the OG-470 review. Done (items 1-5): Application::_Update runs StateMachine::update (top state) then MenuManager::update 0x2e4e7d, so a caption press in frame D pops only the menu; D+1 GSBlockingTutorial::update 0x2e0c89 pops the state (ScriptManager::resume, GS3DStuff::resume 0x2dc361 restamps the clock); D+2 is the first world frame. CityBlockingTutorialFrame models this and drive, walk, car entry, stick events, the mission step, titleEnded and the camera touch use cityGs3dUpdateBlocked. The OG-468 rewind frame walks at its start (failureStateAtFrameStart); cityReleasedCarCheck runs in the frame-start walk with the frame-start outer centre (hummerRemovalReady removed; OG-472 release with repair kept). The unreachable checkForDespawn keeps are guarded by a throw. Reviewer strengthened the rewind-walk probe. No pin moved; cp25_2 counts 21 tutorial frames (was 20). BATCH141. Open: the object-list order (item 6, written up in VEHICLE.md, also gated on +0x10 vt+0x48); spawns paused during cinematics is a port deviation that keeps the updateCitySpawns fallback; the caption drawn in the press frame and the playback clock under it; a wrecked playback SpawnPoint car is not despawned."
     },
     {
       "id": "OG-474",
@@ -10562,6 +10562,12 @@
       "status": "TODO",
       "description": "Save and menu follow-ups: on a mid-block truncated save keep what the earlier blocks applied that resetGame(false,-1) does not reset (ammo, stats other than 24/49, blocks 12-14, achievements other than 0..5); menu achievements for a codec-refused OpenGangstar.sav from blocks 8/16 up to the short read; hide the application HUD on quit so New Game, quit and Continue can run in one process (RetailHud::bindControls stop); tighten which save dirs the session Continue smoke accepts.",
       "notes": "From the OG-474 review."
+    },
+    {
+      "id": "OG-477",
+      "status": "TODO",
+      "description": "World-update order and cinematics: run the SpawnPoint walk during cinematics as GS3DStuff::update does (no cinematic test before the list-0 walk) and remove the updateCitySpawns fallback; the object-list order (pedestrian walk inside the frame-start walk after each slot's despawn check, fight NPC AI split from the player melee and run before walk/drive, the +0x10 vt+0x48 gate) with lrand48 re-pinning by draw-order evidence; despawn a wrecked playback SpawnPoint car as the original skips the keeps for dead cars.",
+      "notes": "From the OG-473 review."
     }
   ],
   "orchestrator_resources": [

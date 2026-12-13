@@ -308,6 +308,9 @@ public:
     const RetailScriptWorldFields& worldFields() const { return fields; }
     // OG-327: ScriptManager +0x4d cutsceneSkipped for ScriptManager::setState 0x33f1ed (State3 / State6 read and clear).
     RetailScriptWorldFields& worldFields() { return fields; }
+    // OG-473: a pushed GSBlockingTutorial pauses this execution (ScriptManager::pause from its ctor) until the
+    // blockingTutorial hook reports it popped. False inside the hook's push call (opcode 112's own call).
+    bool blockingTutorialPending() const { return blockingTutorial.has_value(); }
     // Returns the loop's +0x5c count (opcode-4 scripts started); throws for a startScript outside
     // the loaded scripts.
     int32_t reset(int32_t playerContext, bool restoringSave, std::optional<uint32_t> startScript = {},

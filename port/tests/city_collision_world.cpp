@@ -570,6 +570,55 @@ void checkSpawnFrameCenters()
     camera->eye = {100000, 0, 0};
     camera->target = {100000, 100, 0};
     require(!seated->despawns(3, {0, 4900 + 5691, 70}), "CitySpawnCenters did not keep the captured camera.");
+    // OG-473: outerCenter is the centre despawns tests (the released production car reads the car centre from it).
+    const auto carCenter = seated->outerCenter(3), civilianCenter = seated->outerCenter(5);
+    require(carCenter == std::array<float, 3>{0, 4900, 70} && civilianCenter == std::array<float, 3>{0, 1700, 70} &&
+                walking->outerCenter(3) == std::array<float, 3>{0, 3900, 55},
+            "CitySpawnCenters::outerCenter is not s_outterCenterCar / s_outterCenterCiv.");
+}
+
+// OG-473: GSBlockingTutorial's frame timing (CityBlockingTutorialFrame): a press pops the menu (MenuManager::update after
+// that frame's StateMachine::update), the next StateMachine::update pops the state (GSBlockingTutorial::update 0x2e0c89)
+// and the GS3DStuff::update after that is the first to run again.
+void checkBlockingTutorialFrame()
+{
+    const auto frame = std::make_unique<CityBlockingTutorialFrame>();
+    bool shown = false; // the caption (GSBlockingTutorial on the stack)
+    // Outside a frame the gate is the caption as it is now.
+    require(!frame->blocked(false) && frame->blocked(true) && frame->blockedFrames == 0,
+            "The GSBlockingTutorial gate outside a frame is not the live caption.");
+    // Frame P: no caption at its start; its ScriptManager::update pushes one: the rest of P is not blocked.
+    require(!frame->frameStart(shown), "A frame without a caption popped one.");
+    shown = true;
+    require(!frame->blocked(shown), "The push frame's own GS3DStuff::update was blocked by the caption it pushed.");
+    frame->frameEnd();
+    // Frame P + 1: blocked; no press.
+    require(!frame->frameStart(shown) && frame->blocked(false) && frame->blockedFrames == 1,
+            "A frame under the caption was not blocked at its start.");
+    frame->frameEnd();
+    // Frame D: blocked; the press pops only the menu.
+    require(!frame->frameStart(shown), "The caption popped before its press.");
+    frame->press(shown);
+    require(frame->menuPopped && frame->blocked(shown), "The press frame is not blocked, or its press popped nothing.");
+    frame->frameEnd();
+    // Frame D + 1: still blocked at its start (GSBlockingTutorial on top), and its StateMachine::update pops it.
+    require(frame->frameStart(shown) && !frame->menuPopped && frame->blocked(false) && frame->blockedFrames == 3,
+            "The frame after the press did not pop GSBlockingTutorial, or ran GS3DStuff::update.");
+    shown = false;
+    frame->frameEnd();
+    // Frame D + 2: GS3DStuff::update runs again.
+    require(!frame->frameStart(shown) && !frame->blocked(true) && frame->blockedFrames == 3,
+            "GS3DStuff::update did not resume two frames after the press.");
+    frame->frameEnd();
+    // A press with no caption up pops nothing, and clear drops a pending pop.
+    frame->press(false);
+    require(!frame->menuPopped, "A press without a caption popped a menu.");
+    frame->press(true);
+    frame->clear();
+    require(!frame->frameStart(true), "clear left a pending GSBlockingTutorial pop.");
+    // A popped menu whose caption a reset already removed pops nothing more.
+    frame->press(true);
+    require(!frame->frameStart(false) && !frame->menuPopped, "A popped menu without its caption popped a state.");
 }
 
 void checkAmbientPedestrianWalk()
