@@ -48,6 +48,93 @@ void verifyFightUpdateSplit()
     require(idle->meleeRealTimeMs == 0, "updateFightNpcs advanced the clock without a player.");
 }
 
+// OG-480: updateFightNpcs split per NPC for the list-0 walk in Add order. spawnFightOpponent (Enable: LevelObject::enable
+// 0x316faa -> GameObjectList::Add 0x314b0c) stamps the next list-0 sequence; fightNpcObjects lists the payphone attacker
+// (sequence 0) and the enabled fight opponents (actor order, each with its stamp; a disabled one is out of list 0);
+// the per-NPC updates after advanceMeleeClock are frame for frame updateFightNpcs.
+void verifyFightNpcListZero()
+{
+    const auto terrain = std::make_unique<CityTerrain>(armedTestTerrain());
+    auto factions = std::make_unique<RetailFactions>();
+    factions->init();
+    auto opening = std::make_unique<CityOpening>(armedTestOpening(180));
+    for (const auto* name : {"Juan_00", "Loco_01", "Loco_02"}) {
+        auto& actor = opening->actors.emplace_back(opening->actors.front());
+        actor.name = name;
+        actor.npcRecord->fields[4] = std::string_view(name) == "Juan_00" ? 1 : 2;
+        actor.npcFaction = actor.npcRecord->fields[4];
+    }
+    opening->actors.front().npcRecord->fields[4] = 2;
+    opening->actors.front().npcFaction = 2;
+    struct Side { std::unique_ptr<RetailRandom48> random; std::unique_ptr<CityPlayback> playback; };
+    const auto make = [&] {
+        Side side{std::make_unique<RetailRandom48>(), std::make_unique<CityPlayback>()};
+        auto& playback = *side.playback;
+        playback.random48 = side.random.get();
+        playback.factions = factions.get();
+        playback.cameraPosition = std::array<float, 3>{0, 500, 300};
+        playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+        playback.player = CityPlayerPose{{0, 1500, 0}, 0};
+        playback.listZeroAdds = 40; // SpawnPoint objects added before
+        // Enabled out of actor order: Loco_01, Juan_00, Loco_00, Loco_02 (then disabled).
+        playback.spawnFightOpponent(*opening, *terrain, {0, "Loco_01", {0, 300, 0}, {0, 0, 0}, true}, false);
+        playback.spawnFightOpponent(*opening, *terrain, {0, "Juan_00", {0, -300, 0}, {0, 0, 180}, true}, false);
+        playback.spawnFightOpponent(*opening, *terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+        playback.spawnFightOpponent(*opening, *terrain, {0, "Loco_02", {300, 0, 0}, {0, 0, 0}, true}, false);
+        playback.locoOpponents.at("Loco_02").disabled = true;
+        playback.factionsAttack(*opening, *terrain);
+        return side;
+    };
+    auto whole = make(), split = make();
+    const auto& opponents = whole.playback->locoOpponents;
+    require(opponents.at("Loco_01").listZeroAdded == 41 && opponents.at("Juan_00").listZeroAdded == 42 &&
+                opponents.at("Loco_00").listZeroAdded == 43 && opponents.at("Loco_02").listZeroAdded == 44 &&
+                whole.playback->listZeroAdds == 44,
+            "spawnFightOpponent did not append the NPC to list 0 (the next Add sequence).");
+    auto objects = std::make_unique<std::vector<CityListZeroObject>>();
+    split.playback->fightNpcObjects(*opening, *objects);
+    using Kind = CityListZeroObject::Kind;
+    const auto listed = [&](size_t i, const char* name, std::uint64_t added) {
+        const auto& object = (*objects)[i];
+        return object.kind == Kind::fightOpponent && opening->actors.at(object.index).name == name && object.added == added &&
+               (i == 0 || (*objects)[i - 1].index < object.index);
+    };
+    require(objects->size() == 3 && listed(0, "Loco_00", 43) && listed(1, "Juan_00", 42) && listed(2, "Loco_01", 41),
+            "fightNpcObjects is not the enabled fight opponents in actor order with their Add sequence.");
+    for (int frame = 0; frame < 300; ++frame) {
+        whole.playback->updateFightNpcs(*opening, *terrain, 16);
+        split.playback->advanceMeleeClock(16);
+        objects->clear();
+        split.playback->fightNpcObjects(*opening, *objects);
+        for (const auto& npc : *objects) split.playback->updateFightNpc(*opening, *terrain, 16, npc);
+        bool same = whole.random->state() == split.random->state() &&
+                    whole.playback->meleeRealTimeMs == split.playback->meleeRealTimeMs &&
+                    whole.playback->playerHealth == split.playback->playerHealth;
+        for (const auto& [name, opponent] : whole.playback->locoOpponents) {
+            const auto& other = split.playback->locoOpponents.at(name);
+            same = same && opponent.health == other.health && opponent.pose.position == other.pose.position &&
+                   opponent.melee.clock.animation == other.melee.clock.animation;
+        }
+        if (!same) std::cerr << "frame " << frame << '\n';
+        require(same, "The per-NPC updateFightNpc after advanceMeleeClock differs from updateFightNpcs.");
+    }
+    require(whole.random->state() != RetailRandom48().state(), "The fight drew no lrand48 to compare the split on.");
+    // The payphone attacker: in list 0 once ActorAttack(attacker, Player) issued, sequence 0, first.
+    auto payphone = std::make_unique<CityOpening>(meleeTestOpening(0));
+    auto attacker = std::make_unique<CityPlayback>();
+    attacker->player = CityPlayerPose{{0, -400, 0}, 0};
+    objects->clear();
+    attacker->fightNpcObjects(*payphone, *objects);
+    require(objects->empty(), "fightNpcObjects listed the payphone attacker before its ActorAttack.");
+    attacker->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+    attacker->fightNpcObjects(*payphone, *objects);
+    require(objects->size() == 1 && objects->front().kind == Kind::payphoneAttacker && objects->front().added == 0,
+            "fightNpcObjects did not list the payphone attacker at sequence 0.");
+    bool threw = false;
+    try { attacker->updateFightNpc(*payphone, *terrain, 16, {0, Kind::spawnSlot, 0}); } catch (const std::logic_error&) { threw = true; }
+    require(threw, "updateFightNpc took a SpawnPoint slot.");
+}
+
 void verifyMeleeAi()
 {
     auto terrain = flatTerrain();

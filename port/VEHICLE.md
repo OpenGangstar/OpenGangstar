@@ -1977,7 +1977,8 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-477/scripts/ar
 
 - The rest of the CityRender world still pauses in cinematics: the playback (fight NPCs, player, drive(), the AI traffic
   world) and the mission step run only on the walking frames; the original's GS3DStuff::update runs them every frame.
-  Spawned cars that cannot move in a cinematic stand where they spawned until it ends.
+  Spawned cars that cannot move in a cinematic stand where they spawned until it ends. OG-480: resolved; the cinematic
+  frames run the Vehicle and melee parts of the object pass (see "OG-480").
 - The SpawnPoint traffic still starts with the payphone gameplay (`payphoneGameplayMs`, no walk during the reveal fade,
   `payphoneRevealMs`), as before.
 - The fight conditions are the port's own (`fightNpcs`), now tested as the frame starts: a frame whose mission step
@@ -1992,9 +1993,10 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-477/scripts/ar
   application lrand48 (GetNextRandomPos at a walk arrival, the melee AI), so on a frame where both draw, the port's
   order can hand them each other's values. Modelling it needs a list-0 insertion sequence for the slots and the fight
   NPCs and a per-NPC split of updateFightNpcs. The re-pinned fight values (cp25_2..cp28_5) carry this approximation.
+  OG-480: resolved; list 0 is walked in Add order (see "OG-480").
 - OG-477 review: `walkCitySpawns` tests the playback car's isDead as `exploded`, as cityReleasedCarCheck does (OG-473).
   Vehicle::isDead 0x307b71 is health (+0x398) <= 0, so in the burning window (health <= 0, not yet exploded) the
-  original already skips the player-car keep and the port does not.
+  original already skips the player-car keep and the port does not. OG-480: resolved; isDead is health <= 0.
 
 ## Evidence (OG-477)
 
@@ -2026,3 +2028,115 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-477/scripts/ar
   pedestrians not walked). Missed: 1 ms more pedestrian walk time (no observable change) and presentCity spawning
   without the frame-start walk (no matrix frame reaches presentCity's spawns without it; updateCitySpawns' throw
   stays as the guard).
+
+# The world in cinematic frames, list 0 in Add order and the dead car (OG-480)
+
+## The original
+
+Checked with `llvm-objdump --mcpu=arm1136jf-s` (dumps in `build/reviews/OG-480/arm/`). isInCinematic 0x33d04d has 61
+call sites; none is on GS3DStuff::update's own path.
+- `GS3DStuff::update` 0x2e078d has no cinematic test (see "OG-477"): in a payphone or mission cinematic it runs the list-0
+  walk, `PlayerTest::Update` (0x2e08a4), every Vehicle::Update and the physics loop, then ScriptManager::update.
+- `NPC::Update` 0x2ffe0d has two cinematic branches. At 0x2ffe84, in a cinematic with no controller (+0x1c 0), when
+  +0x1ac != 3 and +0x164 has 0x40, it clears 0x40 and raises EvNPC 0xd. At 0x2ffea4, in a cinematic and
+  !(+0x164 & 0x2800), it copies +0x5c..+0x64 to +0x68..+0x70 and skips CheckDestination. The rest of the update (the AI,
+  the melee) runs.
+- `PlayerTest::Update` 0x304ec9: at 0x304f46, unless +0xf0 has 0x1000, it copies +0x60.. to +0x6c.. and skips
+  CheckDestination; it still calls CControlManager::update 0x304fc2, which returns at once in a cinematic (isInCinematic
+  at 0x32d73e, before the combat exit, the combo window and the buffered press; OG-480 review: the port's cinematic
+  object pass skips that part, `CityPlayback::controlUpdateSkipped`; the frame's events are dropped under the cinematic
+  lock by the handlers' onEvent); 0x305228 calls _SetTarget(NULL, !inCinematic); 0x3052d6 clears +0x170.
+- Vehicle::Update has no isInCinematic test (only Vehicle::onCameraEnter has one): every car drives on, the player's
+  car without input.
+- `ScriptManager::update` 0x33f511 executes every running Script each frame (loop 0x33f6b8..0x33f6dc); its isInCinematic
+  at 0x33f65e only concerns a +0x68 timer.
+- List 0 is in Add order: `GameObjectList::Add` 0x314b0c appends at the tail; `SpawnPoint::getSpawnObject` adds at the
+  spawn (GameObjectManager::Add 0x3067b0) and `LevelObject::enable` 0x316faa at a script Enable.
+- `Vehicle::isDead` 0x307b71 (vt+0x54) is health (+0x398) <= 0; `checkForDespawn` 0x2dd0c1 tests it (0x2dd1b4).
+
+## The port
+
+- A cinematic frame runs an object pass (vulkan.cpp, `cinematicObjectPass`): the frame-start list-0 walk (the fight NPCs
+  and the SpawnPoint objects, captureCitySpawnFrame), then `stepFrameVehicles` (drive() with no input and no
+  interaction, else the AI traffic world step, the ambient sound and the door feed) and `stepFrameFight` (the melee part
+  of PlayerTest::Update; OG-480 review: with `controlUpdateSkipped` set, as CControlManager::update returns at once in a
+  cinematic). The walking block uses the same two helpers. The fight NPCs' frame-start condition
+  (`fightNpcs`) no longer excludes the payphone and post-fight cinematics.
+- The walking block's other parts (the stick walk, the shop and car-entry presses, the camera touches, the mission sites
+  and the script programs) stay in the walking block: their input is dropped under the cinematic lock in the original.
+  `requireCityCinematicObjectPass` throws `RetailScriptError` if a walking-block script program (25 of them) is alive or
+  the Cooper chases in a cinematic frame; the race throws before its stepping if it runs in a post-fight cinematic.
+- List 0 in Add order: `CityPlayback::listZeroAdds` / `nextListZeroAdd()` stamp each SpawnPoint object at its spawn
+  (`SpawnPose::listZeroAdded`) and each fight opponent at its Enable (`CityFightOpponent::listZeroAdded`).
+  `walkCityListZero` (city_view.cpp) stable-sorts the objects by that stamp and walks them: an NPC takes its
+  `updateFightNpc`, a slot its despawn check, node gate and update. `updateFightNpcs` is now the clock
+  (`advanceMeleeClock`), `fightNpcObjects` and one `updateFightNpc` per object; the payphone attacker is at sequence 0.
+- The dead car: `cityPlaybackCarDead` is health <= 0 (it throws "unbound host: Vehicle::isDead 0x00307b71" without a
+  vehicle health), used by walkCitySpawns' despawn check and CityReleasedCarWorld::isDead.
+- The pedestrian walk's elapsed time is `cityPedestrianWalkElapsedMs`: clamp(delta, 0, 250), truncated to ms.
+- Probes printed at the end of the Continue smoke: the cinematic object passes, those with an AI traffic world step and
+  with a fight NPC, and the list-0 walks that ran a fight NPC after a SpawnPoint object. A Continue run whose cinematic
+  frames walked but ran no object pass throws.
+
+## Deviations and open items (OG-480)
+
+- **Open gap (OG-480 review): the scene's last frame (sceneEnded) runs no player-car drive() and no melee part.** In the
+  original that frame is still a cinematic frame for GS3DStuff::update: the list-0 walk, PlayerTest::Update (no input,
+  CControlManager::update returning at once) and every Vehicle::Update and the physics loop run *before*
+  ScriptManager::update ends the cinematic and the handed-off program takes its first step (OG-297). The port advances
+  the scene and runs its scene-end commands (the handoffs, the staged poses) earlier in the frame, before its object
+  pass, so running drive() and the melee after them would step the car after the staging (cp31's fourth arrival then
+  does not stage the final van reentry). OG-297's gates therefore stay: one frame of player-car physics and melee is
+  lost at every scene end (the AI traffic world still steps). The fix is to run that frame's cinematic object pass
+  before the scene advance; not done here.
+- **Open gap (OG-480 review): the mission title and the next-mission fade run no object pass, unlike the original.**
+  Neither is a pushed state: the title is Mission states 1 / 2, updated by Mission::update 0x3365f1 from
+  ScriptManager::update inside GS3DStuff::update (Mission::start pushes no state), and the fade is the script FadeOut
+  (42: CControlManager::lock 0x33ae90, no StateMachine::pushState; GSFade is pushed only by
+  pushState<GSFade> 0x346cc1, which no script command calls). GS3DStuff::update 0x2e078d has no gate for either, so
+  the original runs the list-0 walk, PlayerTest::Update and the Vehicle updates in those frames. The port skips them
+  (as before OG-480, the walking block too).
+- Script programs, the Cooper chase and the race in a cinematic frame stop loudly instead of running; none is alive in a
+  cinematic frame of the checkpoint matrix (a census of every cinematic frame: no native script program, no Cooper, no
+  race; the player car never moves; AI traffic cars in most frames; fight NPCs in 228 frames of cp20 and cp25..cp27).
+- NPC::Update's cinematic EvNPC 0xd (no CityRender NPC sets +0x164 0x40) and the CheckDestination skips are not ported.
+- The payphone attacker takes sequence 0 (before every SpawnPoint object); its real Add time is the payphone level
+  load.
+- The released car's check still runs before the list-0 NPCs, as in OG-477.
+- The mission-site logic (advancePayphone, the repair shop, the camera touches) does not run in cinematic frames.
+- PlayerTest::updateCarInteraction 0x30406d (six isInCinematic tests: the door sequence's unlock and open-from-inside
+  variants) and PlayerTest::getVehicle 0x301231 (NULL in a cinematic unless +0x178) are not modelled in the cinematic
+  drive(); the matrix census has the player car never moving in a cinematic frame, and no door action was checked.
+
+## Evidence (OG-480)
+
+- Unit tests (`city_collision_test`): `checkListZeroAddOrder` (a mixed Add-order walk, the slot-order wrapper, the walk
+  elapsed time) and `verifyFightNpcListZero` (the Enable stamps, fightNpcObjects' order, the per-NPC split equal to the
+  whole over 300 frames, the payphone attacker at 0, the spawnSlot throw).
+- A diagnostic build (`scripts/instrument.py`, toggles OG480_OLD_CINEMATIC, OG480_OLD_ORDER and OG480_OLD_DEAD): with all
+  three every case prints its b145 output (the probe line aside); with none it prints the shipped build's. OLD_DEAD alone
+  moves nothing. OLD_ORDER alone moves cp25_2 and cp27_4 back. OLD_CINEMATIC alone moves every other case back to b145,
+  cp31 included; cp26_3, cp27_4 and cp36 then still differ through the Add order.
+- Matrix (`logs/m1`..`m3`, three runs identical) against b145; moved values:
+  - cp31 re-pinned: Randomizer 0x34323f30 -> 0x26bca1ea, lrand48 0x65f0f95c9a3c -> 0x9749c46e6294;
+  - cp36: ram from rest 160 -> 161 frames; 25.0273 -> 25.2513 and 24.6908 -> 24.6896 km/h; car (22695.9, -34306) ->
+    (22697, -34308); the seated explosion's amount 437 -> 439;
+  - cp25_2: Cooper 19987.6 -> 19489.1 became 19989.2 -> 19506 cm; Script 27 fight 631 -> 637 frames (132 lost);
+    Script 28 244 -> 243 title frames, 698 / 160 -> 696 / 172 of 500 lost (the worker's build without the review's
+    CControlManager fix: guard frames 241 -> 249, Script 27 683 / 156, Script 28 344 before the shop, 80 lost);
+  - cp26_3: Cooper +344 0xd01800 -> 0xe01800, 19489.8 -> 19489.1 cm, armed shot 142 -> 15 frames; Script 27 727 / 144 ->
+    648 / 156; Script 28 356 -> 344 before the shop, 243 -> 244 title frames, 698 / 80 -> 694 / 252 of 500 lost (the
+    worst case; 200 lost before the review's CControlManager fix). The armed shot: OG480_OLD_CINEMATIC alone brings
+    142 back; the Script 26 guard (enabled in the intro cinematic) now takes its NPC::Update in the cinematic frames
+    too, so its GuardController state and Beretta draw are as warm as on cp25_2's path, which already shot after 15
+    frames at b145;
+  - cp27_4: Script 27 671 / 132 -> 668 / 156; Script 28 368 -> 344 before the shop, 244 -> 243 title frames;
+  - cp28_5: Script 28 698 / 200 -> 696 / 212 of 500 lost;
+  - every other case only adds the OG-480 probe line (and OG-477's fight-frame count); the opening digest and the retail
+    session are unchanged.
+- `scripts/mutations.py` (`logs/mutations.txt`): 10 of 11 caught. Unit: the walk in slot order, no Enable stamp, the
+  payphone attacker after sequence 0, 1 ms more walk time, disabled opponents listed. Game: no cinematic pass and the
+  pass without drive() (cp31's pin), the pass without the melee part and no fight NPCs in cinematics (cp26_3), no
+  SpawnPoint stamp (only the probe's list-0 count moves). isDead back to `exploded` is missed by the matrix (no matrix
+  frame despawns a burning, unexploded playback car); OG-480 review: the predicate is `cityVehicleIsDead` (city_view.h)
+  and `checkListZeroAddOrder` checks a burning, unexploded car is dead, which catches it.

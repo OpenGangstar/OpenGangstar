@@ -1233,10 +1233,19 @@ bool CitySpawnCenters::checkForDespawn(int32_t objectType, const std::array<floa
     return despawns(objectType, position);
 }
 
-std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks& hooks)
+std::vector<size_t> walkCityListZero(std::vector<CityListZeroObject> objects, const CitySpawnWalkHooks& hooks,
+                                     const std::function<void(const CityListZeroObject&)>& updateNpc)
 {
+    // GameObjectList::Add 0x314b0c appends: list 0 runs in Add order (equal sequences keep the caller's order).
+    std::stable_sort(objects.begin(), objects.end(),
+                     [](const CityListZeroObject& a, const CityListZeroObject& b) { return a.added < b.added; });
     std::vector<size_t> vehicles; // s_vehicles (GOT +0x6a38), cleared before the pass (0x2e084e..0x2e085a)
-    for (size_t slot = 0; slot < slots; ++slot) {
+    for (const auto& object : objects) {
+        if (object.kind != CityListZeroObject::Kind::spawnSlot) {
+            updateNpc(object);                      // 0x2e0b44: NPC::Update(elapsed)
+            continue;
+        }
+        const auto slot = object.index;
         if (!hooks.occupied(slot)) continue;
         if (hooks.despawn(slot)) continue;          // 0x2e0880: GameObjectManager::despawn hands over the next object
         if (!hooks.nodeVisible(slot)) continue;     // 0x2e0b1a..0x2e0b2a: +0x10 null or vt+0x48 false
@@ -1244,6 +1253,15 @@ std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks&
         else hooks.update(slot);                    // 0x2e0b44: vt+0x6c Update(elapsed)
     }
     return vehicles;
+}
+
+std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks& hooks)
+{
+    std::vector<CityListZeroObject> objects;
+    for (size_t slot = 0; slot < slots; ++slot) objects.push_back({slot, CityListZeroObject::Kind::spawnSlot, slot});
+    return walkCityListZero(std::move(objects), hooks, [](const CityListZeroObject&) {
+        throw std::logic_error("OG-480: walkCitySpawnObjects has no NPC.");
+    });
 }
 
 CityMaterialMode citySurfaceMaterialMode(const CityMaterial& material, bool placedCity)
@@ -5387,6 +5405,8 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
         opponent.pose.position[2] = ground->height;
         opponent.pose.groundTriangle = ground->triangle;
     }
+    // OG-480: Enable 0x33b490 -> LevelObject::enable 0x316faa -> GameObjectList::Add 0x314b0c appends it to list 0.
+    opponent.listZeroAdded = nextListZeroAdd();
     locoOpponents.insert_or_assign(placement.actor, std::move(opponent));
     // OG-423: Enable 0x33b490 -> AIManager::addAI(NPC*, 0) 0x340455 for an NPC whose +428 is neither -1 nor 6 (the
     // fight records: +428 5, GuardController 0x3420cc in state 3: clearOnAlert, goToIdle, SetTarget(Player),
@@ -5459,14 +5479,45 @@ void CityPlayback::updatePlayerFight(const CityOpening& opening, const CityTerra
 
 // OG-477: the fight NPCs' NPC::Update in the list-0 walk (GS3DStuff::update 0x2e0b44): the payphone attacker and every
 // fight opponent. `advanceClock`: the frame's elapsed time advances the melee clock first (false: the caller did).
+void CityPlayback::advanceMeleeClock(double deltaMs)
+{
+    meleeRealTimeMs += static_cast<uint32_t>(std::clamp(deltaMs, 0., 1000.));
+}
+
 void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
                                    bool advanceClock)
 {
     if (!player || !opening.payphone) return;
+    if (advanceClock) advanceMeleeClock(deltaMs);
+    // OG-480: the payphone attacker, then the fight opponents in actor order (the order before the list-0 walk's Add
+    // order; updateLocoFight and the unit tests keep it).
+    std::vector<CityListZeroObject> npcs;
+    fightNpcObjects(opening, npcs);
+    for (const auto& npc : npcs) updateFightNpc(opening, terrain, deltaMs, npc);
+}
+
+void CityPlayback::fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const
+{
+    if (!player || !opening.payphone) return;
+    if (payphoneAttack && payphoneAttack->target == "Player")
+        objects.push_back({0, CityListZeroObject::Kind::payphoneAttacker, 0});
+    for (size_t index = 0; index < opening.actors.size(); ++index) {
+        const auto& actor = opening.actors[index];
+        const auto entry = locoOpponents.find(actor.name);
+        if (!actor.payphoneOnly || entry == locoOpponents.end() || entry->second.disabled) continue;
+        objects.push_back({entry->second.listZeroAdded, CityListZeroObject::Kind::fightOpponent, index});
+    }
+}
+
+void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
+                                  const CityListZeroObject& npc)
+{
+    if (!player || !opening.payphone) return;
     const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
-    if (advanceClock) meleeRealTimeMs += static_cast<uint32_t>(elapsed);
+    if (npc.kind == CityListZeroObject::Kind::spawnSlot)
+        throw std::logic_error("OG-480: a SpawnPoint slot reached CityPlayback::updateFightNpc.");
     // The payphone attacker: ActorAttack(attacker, Player) 0x33b186: setNextAnimation(-1), NPC::attackTarget(Player).
-    if (payphoneAttack && payphoneAttack->target == "Player") {
+    if (npc.kind == CityListZeroObject::Kind::payphoneAttacker && payphoneAttack && payphoneAttack->target == "Player") {
         const auto& route = *opening.payphone;
         if (payphoneOpponentHealth == 0) {
             payphoneDefeatMs += std::max(0., deltaMs);
@@ -5493,13 +5544,16 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
             }
         }
     }
-    for (const auto& actor : opening.actors) {
+    if (npc.kind != CityListZeroObject::Kind::fightOpponent) return;
+    // One fight opponent (the loop body of updateFightNpcs before OG-480; `return` was `continue`).
+    [&] {
+        const auto& actor = opening.actors.at(npc.index);
         const auto entry = locoOpponents.find(actor.name);
-        if (!actor.payphoneOnly || entry == locoOpponents.end() || entry->second.disabled) continue;
+        if (!actor.payphoneOnly || entry == locoOpponents.end() || entry->second.disabled) return;
         auto& opponent = entry->second;
         if (opponent.health == 0) {
             opponent.defeatMs += std::max(0., deltaMs);
-            continue;
+            return;
         }
         using Side = CityFightOpponent::Side;
         MeleeBody body{&opponent.melee, &opponent.pose, &opponent.health, &actor, &opponent, actor.name, false};
@@ -5507,7 +5561,7 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
             // AttackAsGood / AttackAsBad's unarmed team member: opcode 46 0x33ac02 (factionsAttack) issued its
             // NPC::attackTarget(NULL) (OG-423: no longer issued here).
             updateMeleeNpc(*this, opening, terrain, body, elapsed);
-            continue;
+            return;
         }
         if ((opponent.rangedTarget || opponent.side != Side::neutral) && actor.scriptedRangedWeapon) {
             opponent.pose.walking = false;
@@ -5543,7 +5597,7 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
                         consider(candidate.pose.position, candidate.health);
             }
             opponent.aiming = targetPosition != nullptr;
-            if (!targetPosition) continue;
+            if (!targetPosition) return;
             opponent.shotCooldownMs = std::max(0., opponent.shotCooldownMs - deltaMs);
             const auto offset = add(*targetPosition, scale(opponent.pose.position, -1));
             if (offset[0] != 0 || offset[1] != 0)
@@ -5554,7 +5608,7 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
                 else *targetHealth -= std::min(*targetHealth, weapon.damage);
                 opponent.shotCooldownMs = std::max(1, 1000 / weapon.shootFrequency);
             }
-            continue;
+            return;
         }
         // ActorAttack 29 0x33b186 (spawnFightOpponent's `attacking`, or an ActorAttack the ranged model above did not
         // take: rangedTarget): NPC::attackTarget(target) at the first update. OG-423: a hit no longer starts an
@@ -5569,10 +5623,10 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
         // A fight NPC without an attack or a controller keeps its cinematic pose until it has animated.
         if (!opponent.attacking && opponent.melee.lastAnimation == -1 && !fightAiState(actor.name)) {
             opponent.pose.clipTimeMs += std::max(0., deltaMs);
-            continue;
+            return;
         }
         updateMeleeNpc(*this, opening, terrain, body, elapsed);
-    }
+    }();
 }
 
 // OG-453: PlayerTest::attack(first) 0x305a1d on the city player (Fists): acquireTarget 0x3035d1 (`acquire`, the
@@ -5668,6 +5722,8 @@ static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool rel
         if (released) release();
         if (pressed) press(false);
     }
+    // OG-480 review: CControlManager::update 0x32d72d returns at 0x32d742 in a cinematic (controlUpdateSkipped).
+    if (playback.controlUpdateSkipped) return;
     if (control.combatMode && (!control.combatMs || now >= *control.combatMs + 5000u) && !targetLocked()) {
         control.combatMode = false;
         combatToIdle();

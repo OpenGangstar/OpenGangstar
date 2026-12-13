@@ -10583,15 +10583,21 @@
     },
     {
       "id": "OG-480",
-      "status": "TODO",
+      "status": "DONE",
       "description": "World-update follow-ups after OG-477: run the traffic world step, playback and fight NPCs during cinematics as GS3DStuff::update does (only NPC::Update and PlayerTest::Update consult isInCinematic) so spawned cars do not freeze; model the list-0 add order (GameObjectList::Add 0x314b0c appends; getSpawnObject 0x3067b0 and LevelObject::enable 0x316faa) for pedestrians and fight NPCs with a per-NPC split of updateFightNpcs; treat a car as dead at health <= 0 (Vehicle::isDead 0x307b71) once the port's car health mirrors the original; a unit test pinning the pedestrian walk elapsed time.",
-      "notes": "From the OG-477 review."
+      "notes": "From the OG-477 review. Done: cinematic frames run an object pass as GS3DStuff::update does (no cinematic gate): the list-0 walk with the fight NPCs, the vehicles (drive() with no input, else AI traffic) and melee; CControlManager::update returns at once in a cinematic (0x32d73e), so the player attack update is skipped there (reviewer fix). Script programs or the Cooper alive in a cinematic frame throw. List 0 runs in Add order (listZeroAdds stamps, stable sort, per-NPC updateFightNpc). Dead car = health <= 0 (cityVehicleIsDead, Vehicle::isDead 0x307b71), unit-tested. Pedestrian walk time clamp(delta,0,250) unit-tested. Re-pinned cp31 Randomizer 0x26bca1ea / lrand48 0x9749c46e6294; fights moved (worst case 252 of 500, cp26_3); cp36 ram 161 frames, explosion 439. BATCH146. Open in OG-482."
     },
     {
       "id": "OG-481",
       "status": "TODO",
       "description": "Pause and info submenu owners that still throw: the mission start owners (teleport, skipFadeIn, missionSkipFadeOut, finishReviveAnims) reached from ServiceMissions once a save lists missions; the cheat page owners; launchTwitter (decide the faithful Windows equivalent or a documented refusal); the unported ServiceWeaponShop, CarRental, Corruption, InfoStatistics, Help and About GotFocus (reachable from Services and Infos, e.g. Infos button 4); route the UpdateAchievements fscommand to InfoAchievements::OnFSCommand through the GameSWF fork; retire the documented Application::Update draw-skip gap now that retailStateMachineTop exists.",
       "notes": "From the OG-479 review."
+    },
+    {
+      "id": "OG-482",
+      "status": "TODO",
+      "description": "CityRender frame-order gaps after OG-480: run the scene-end frame's cinematic object pass (PlayerTest, vehicles, physics) before the scene advance, as ScriptManager::update ends the cinematic last, removing the kept OG-297 gates on that frame; run the object pass on mission-title (Mission states 1/2) and script FadeOut (opcode 42) frames, which push no state in the original; port NPC::Update EvNPC 0xd (0x2ffe84) and the CheckDestination skips (0x2ffea4, 0x304f46); the payphone attacker add time (payphone level load) instead of sequence 0; the released-car check position in the list-0 walk; mission-site logic in cinematic frames; the latched throttle, PlayerTest::getVehicle NULL and updateCarInteraction cinematic door variants.",
+      "notes": "From the OG-480 review."
     }
   ],
   "orchestrator_resources": [

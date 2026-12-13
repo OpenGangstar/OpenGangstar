@@ -463,6 +463,10 @@ struct CityVehiclePose {
     DamageEffect damageEffect() const;
 };
 
+// OG-480: Vehicle::isDead 0x307b71 (vt+0x54) on a CityVehiclePose: health (+0x398) <= 0. A burning car that has not
+// exploded yet is dead; `exploded` plays no part.
+inline bool cityVehicleIsDead(const CityVehiclePose& car) { return car.health <= 0; }
+
 struct CityDoorSounds {
     static constexpr unsigned openId = 122;
     static constexpr unsigned closeId = 113;
@@ -503,6 +507,19 @@ struct CitySpawnCenters {
     bool checkForDespawn(int32_t objectType, const std::array<float, 3>& position, bool playerCar, bool dead) const;
 };
 
+// OG-480: one object of GameObjectManager list 0 on CityRender's path, in the list's Add order. GameObjectList::Add
+// 0x314b0c appends at the tail (InsertAfter(tail)), so the list is in Add order: SpawnPoint::getSpawnObject adds a
+// SpawnPoint object at its spawn (GameObjectManager::Add 0x3067b0), LevelObject::enable a level object at its Enable
+// (0x316faa, selector 0); a despawn or disable removes it, a later Enable appends it again. `added` is the object's
+// place in that sequence (CityPlayback::listZeroAdds); `kind` and `index` name it: a SpawnPoint slot, the payphone
+// attacker, or a fight opponent (its CityOpening::actors index).
+struct CityListZeroObject {
+    enum class Kind { spawnSlot, payphoneAttacker, fightOpponent };
+    std::uint64_t added = 0;
+    Kind kind = Kind::spawnSlot;
+    size_t index = 0;
+};
+
 // OG-477: GS3DStuff::update's list-0 pass (0x2e0872..0x2e089a, 0x2e0b18..0x2e0b8e) over CityRender's SpawnPoint slots,
 // in slot order. For each occupied slot: checkForDespawn 0x2dd0c1 first (`despawn` decides and releases; a despawned
 // object takes nothing more this frame); then, kept, only when its +0x10 scene node is visible (vt+0x48, 0x2e0b26): a
@@ -516,6 +533,17 @@ struct CitySpawnWalkHooks {
     std::function<void(size_t)> update;
 };
 std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks& hooks);
+// OG-480: the elapsed time of the frame's SpawnPoint pedestrian walks (their NPC::Update in the list-0 walk) and of
+// presentCity's SpawnPoint::Update: GS3DStuff::update's frame time clamped to 0..250 ms, truncated to whole ms.
+inline uint32_t cityPedestrianWalkElapsedMs(double deltaMs)
+{
+    return static_cast<uint32_t>(deltaMs < 0 ? 0. : deltaMs > 250 ? 250. : deltaMs);
+}
+// OG-480: the same pass over list 0 in Add order (`objects`, stably sorted by `added`): a SpawnPoint slot as above, a
+// fight NPC (a level object: no SpawnPoint despawn on this path, its node visible) takes its NPC::Update
+// (`updateNpc`) at its place. Returns s_vehicles in order.
+std::vector<size_t> walkCityListZero(std::vector<CityListZeroObject> objects, const CitySpawnWalkHooks& hooks,
+                                     const std::function<void(const CityListZeroObject&)>& updateNpc);
 
 // OG-473: GSBlockingTutorial's frame timing on CityRender's path. Application::_Update 0x2d4a01 runs the updatables,
 // StateMachine::update 0x2d6368 (the top state's vt+0x18 only), then MenuManager::update 0x2e4e7d, whose
@@ -664,6 +692,9 @@ struct CityFightOpponent {
     bool disabled = false;
     // OG-181: NPC +424 (the actor's NPC::Load faction word; AttackAsGood/Bad store 1 / 2).
     std::optional<int32_t> faction;
+    // OG-480: the NPC's place in GameObjectManager list 0: the CityPlayback::listZeroAdds sequence its Enable
+    // (LevelObject::enable 0x316faa -> GameObjectList::Add 0x314b0c, which appends) took (spawnFightOpponent).
+    std::uint64_t listZeroAdded = 0;
 };
 
 // OG-435: the Vehicle (VEHICLE.md "OG-435") of a CityRender car that is not the CityPlayback car: a SpawnPoint traffic
@@ -746,6 +777,11 @@ struct CityPlayback {
     // (SoundManager playEx ids, drained by the renderer), NPC::triggerCombatSFX's s_combatSFXTimer and the
     // Character::m_bloodSplash position last shown (not drawn: open item).
     uint32_t meleeRealTimeMs = 0;
+    // OG-480: GameObjectList::Add 0x314b0c's order of list 0: the last sequence number handed out (nextListZeroAdd) to
+    // an object appended to list 0 (a SpawnPoint spawn, a fight opponent's Enable). The payphone attacker takes 0: it
+    // is enabled before the payphone gameplay starts the port's SpawnPoint traffic (VEHICLE.md "OG-480").
+    std::uint64_t listZeroAdds = 0;
+    std::uint64_t nextListZeroAdd() { return ++listZeroAdds; }
     RetailRandom48* random48 = nullptr;
     std::vector<int32_t> meleeSounds;
     int32_t combatSfxTimer = 0;
@@ -902,6 +938,11 @@ struct CityPlayback {
         bool stickEnabled = true;
     };
     AttackControl attackControl;
+    // OG-480 review: CControlManager::update 0x32d72d returns at once in a cinematic (isInCinematic at 0x32d73e, before
+    // the combat exit, the 500 ms combo window and the buffered press). The cinematic frames' object pass sets this
+    // around PlayerTest::Update's melee part, so only the frame's events (dropped under the cinematic lock) reach the
+    // attack input then.
+    bool controlUpdateSkipped = false;
     // OG-461: PlayerTest +0x148, which PlayerTest::resumeAttacking 0x3015b9 sets to 1 (the ctor 0x30375c zeroes it);
     // no function of the library reads it.
     int32_t playerResumeAttack = 0;
@@ -1092,12 +1133,20 @@ struct CityPlayback {
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     // OG-477: updateLocoFight split as GS3DStuff::update runs it. updateFightNpcs is the fight NPCs' NPC::Update (the
     // payphone attacker and every fight opponent): updated in the list-0 walk right after their checkForDespawn
-    // (0x2e0b44), ahead of PlayerTest::Update and the Vehicle updates (the port runs them ahead of the SpawnPoint
-    // pedestrians too; the original's list 0 is in Add order, VEHICLE.md "OG-477" deviations); it
+    // (0x2e0b44), ahead of PlayerTest::Update and the Vehicle updates (OG-480: the frame's walk interleaves them with
+    // the SpawnPoint objects in list 0's Add order through updateFightNpc below; this whole-frame form keeps the
+    // payphone attacker, then actor order); it
     // advances the melee clock (meleeRealTimeMs) for the frame. updatePlayerFight is PlayerTest::Update's part
     // (0x2e08a4): the player's punched reaction (updateAnim / switchAnim), then the BulletTraceManager animate pass. It
     // does not advance the clock. updateLocoFight is both, in its pre-OG-477 order (the reaction first).
     void updateFightNpcs(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, bool advanceClock = true);
+    // OG-480: updateFightNpcs split per NPC, for the list-0 walk in Add order. fightNpcObjects appends the fight NPCs
+    // in list 0 (the payphone attacker once ActorAttack(attacker, Player) issued, every fight opponent not disabled) with
+    // their Add sequence; updateFightNpc is one of them's NPC::Update (updateFightNpcs' body for it, with the frame's
+    // clock already advanced: advanceMeleeClock).
+    void fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const;
+    void updateFightNpc(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, const CityListZeroObject& npc);
+    void advanceMeleeClock(double deltaMs);
     void updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     // The payphone fight's attack button (`locked`: the caller's payphone lock). OG-457: `stickMoved` as for
     // punchLocoOpponent; `acquireLock` is PlayerTest::attack's acquireTarget 0x3035d1 for a press the caller did not

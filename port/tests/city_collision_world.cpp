@@ -624,6 +624,58 @@ void checkSpawnListZeroWalk()
     require(threw, "checkForDespawn took a SpawnPoint object of an unmodelled s_type.");
 }
 
+// OG-480: list 0 in Add order (walkCityListZero): GameObjectList::Add 0x314b0c appends, so a fight NPC enabled after
+// a pedestrian spawned is updated after it, the SpawnPoint objects go in spawn order, not slot order, and equal sequences
+// keep the caller's order. The pedestrian walk's elapsed time is the frame time clamped to 0..250 ms.
+void checkListZeroAddOrder()
+{
+    struct Slot { bool occupied, despawns; int32_t type; };
+    auto slots = std::make_unique<std::vector<Slot>>(std::vector<Slot>{
+        {true, false, 5}, {true, false, 3}, {true, false, 5}, {false, false, 5}, {true, true, 5}});
+    auto calls = std::make_unique<std::vector<std::string>>();
+    CitySpawnWalkHooks hooks;
+    hooks.occupied = [&](size_t slot) { return (*slots)[slot].occupied; };
+    hooks.despawn = [&](size_t slot) { calls->push_back("check" + std::to_string(slot)); return (*slots)[slot].despawns; };
+    hooks.nodeVisible = [](size_t) { return true; };
+    hooks.objectType = [&](size_t slot) { return (*slots)[slot].type; };
+    hooks.update = [&](size_t slot) { calls->push_back("update" + std::to_string(slot)); };
+    using Kind = CityListZeroObject::Kind;
+    auto objects = std::make_unique<std::vector<CityListZeroObject>>(std::vector<CityListZeroObject>{
+        {9, Kind::spawnSlot, 0}, {0, Kind::payphoneAttacker, 0}, {5, Kind::fightOpponent, 3}, {2, Kind::spawnSlot, 2},
+        {7, Kind::spawnSlot, 1}, {0, Kind::spawnSlot, 3}, {12, Kind::fightOpponent, 1}, {12, Kind::fightOpponent, 0},
+        {4, Kind::spawnSlot, 4}});
+    const auto vehicles = walkCityListZero(*objects, hooks, [&](const CityListZeroObject& npc) {
+        calls->push_back((npc.kind == Kind::payphoneAttacker ? "payphone" : "npc") + std::to_string(npc.index));
+    });
+    const std::vector<std::string> expected{"payphone0", "check2", "update2", "check4", "npc3", "check1",
+                                            "check0", "update0", "npc1", "npc0"};
+    require(*calls == expected, "The list-0 walk is not in Add order (NPCs at their Enable's place, SpawnPoint objects "
+                                "in spawn order, ties in the caller's order).");
+    require(vehicles == std::vector<size_t>{1}, "s_vehicles is not the kept cars in Add order.");
+    // walkCitySpawnObjects is the walk in slot order and has no NPC.
+    calls->clear();
+    walkCitySpawnObjects(slots->size(), hooks);
+    require(*calls == std::vector<std::string>{"check0", "update0", "check1", "check2", "update2", "check4"},
+            "walkCitySpawnObjects is not the slot-order walk.");
+    // The pedestrian walk's elapsed time (GS3DStuff::update's frame time, clamped as presentCity's spawn time).
+    require(cityPedestrianWalkElapsedMs(-5) == 0 && cityPedestrianWalkElapsedMs(0) == 0 &&
+                cityPedestrianWalkElapsedMs(16.9) == 16 && cityPedestrianWalkElapsedMs(33.34) == 33 &&
+                cityPedestrianWalkElapsedMs(249.99) == 249 && cityPedestrianWalkElapsedMs(250) == 250 &&
+                cityPedestrianWalkElapsedMs(1000) == 250,
+            "The pedestrian walk's elapsed time is not clamp(delta, 0, 250) truncated to ms.");
+    // OG-480 review: Vehicle::isDead 0x307b71 is health <= 0, whether or not the car has exploded (the burning window).
+    CityVehiclePose burning, exploded, healthy, wrecked;
+    burning.health = 0;
+    exploded.health = -40;
+    exploded.exploded = true;
+    healthy.health = 1;
+    wrecked.health = 1;
+    wrecked.exploded = true;
+    require(cityVehicleIsDead(burning) && cityVehicleIsDead(exploded) && !cityVehicleIsDead(healthy) &&
+                !cityVehicleIsDead(wrecked),
+            "Vehicle::isDead is not health <= 0 (a burning, unexploded car is dead).");
+}
+
 // OG-473: GSBlockingTutorial's frame timing (CityBlockingTutorialFrame): a press pops the menu (MenuManager::update after
 // that frame's StateMachine::update), the next StateMachine::update pops the state (GSBlockingTutorial::update 0x2e0c89)
 // and the GS3DStuff::update after that is the first to run again.
