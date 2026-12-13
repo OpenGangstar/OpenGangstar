@@ -202,11 +202,10 @@ void writeRetailBlock(SaveBytes& bytes, int32_t id, const SaveValue& value)
     }, value);
 }
 
-RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext,
-                                         std::optional<int32_t> scriptCount)
+RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext)
 {
-    // SaveGame::LoadAndApply's dispatch into the reset-then-restore state model.
-    RetailSavedStateTarget target(resetContext, scriptCount);
+    // SaveGame::LoadAndApply's dispatch into the save codec's state model.
+    RetailSavedStateTarget target(resetContext);
     applyRetailSaveBlocks(blocks, target);
     return std::move(target.state);
 }
@@ -361,13 +360,25 @@ void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const Retail
                           encodeRetailSave(sampleRetailSave(state, windowsOpeningCheckpointVersion, 0)));
 }
 
-std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files,
-                                                             std::optional<int32_t> scriptCount)
+std::optional<SaveBytes> readWindowsCheckpointBytes(const ResourceFileSystem& files)
 {
     const std::unique_ptr<IFileStream> file(files.openSavedFile(windowsCheckpointFilename));
     if (!file) return std::nullopt;
-    const auto blocks = readRetailSave(*file);
-    auto state = restoreRetailSavedState(blocks, 0, scriptCount);
+    return readSaveBytes(*file);
+}
+
+std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files)
+{
+    const auto file = readWindowsCheckpointBytes(files);
+    if (!file) return std::nullopt;
+    const auto blocks = decodeRetailSave(*file);
+    const auto state = restoreRetailSavedState(blocks, 0);
+    requireWindowsCheckpointState(blocks, state);
+    return state;
+}
+
+void requireWindowsCheckpointState(const std::vector<SaveBlock>& blocks, const RetailSavedState& state)
+{
     if (blocks.empty() || blocks.front().id != -1 ||
         std::get<int32_t>(blocks.front().value) != windowsOpeningCheckpointVersion ||
         state.context != 0 || !state.position || !state.cash || *state.cash < 0 ||
@@ -376,7 +387,6 @@ std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileS
             return std::isfinite(value);
         }))
         throw std::runtime_error("Unsupported Windows opening checkpoint.");
-    return state;
 }
 
 std::optional<int32_t> windowsCheckpointHandoff(const std::vector<SaveScriptCompletion>& running)
@@ -730,11 +740,10 @@ bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& t
     return retailLoadAndApply(file, target);
 }
 
-RetailSavedStateTarget::RetailSavedStateTarget(int32_t resetContext, std::optional<int32_t> scriptCount)
-    : resetContext(resetContext), context(resetContext), scriptCount(scriptCount)
+RetailSavedStateTarget::RetailSavedStateTarget(int32_t resetContext)
+    : resetContext(resetContext), context(resetContext)
 {
     if (resetContext < 0 || resetContext > 1) throw std::runtime_error("Invalid save player context.");
-    if (scriptCount && *scriptCount < 0) throw std::runtime_error("Invalid ScriptManager script count.");
 }
 
 void RetailSavedStateTarget::resetGame()
@@ -747,16 +756,6 @@ void RetailSavedStateTarget::resetGame()
 void RetailSavedStateTarget::lockAllWeapons()
 {
     for (auto& [key, weapon] : state.weapons) weapon.locked = 1;
-}
-
-bool RetailSavedStateTarget::findScript(int32_t id)
-{
-    if (!scriptCount) return true;
-    if (*scriptCount <= id) return false; // ble 0x33d030: NULL
-    if (id < 0)
-        throw RetailSaveError("ScriptManager::findScript 0x0033d021: script ID " + std::to_string(id) +
-                              " reads before the script table.");
-    return true;
 }
 
 void RetailSavedStateTarget::completeScript(int32_t id, int32_t scriptContext)

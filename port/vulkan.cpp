@@ -13205,12 +13205,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return false;
                 }
                 try {
-                    // GS3DStuff::load step 11's ScriptManager::loadScript, then (Continue) loadGame(false):
-                    // SaveGame::LoadAndApply over that ScriptManager (findScript bounds it at +8).
+                    // GS3DStuff::load step 11's ScriptManager::loadScript, then (Continue) loadGame(false) 0x33ef25:
+                    // OG-183: retailScriptManagerLoadGame (the world session's loadGame) over a ScriptManager of
+                    // that program and the Windows checkpoint (loadWindowsCheckpointGame).
                     auto scriptProgram = loadCityScriptProgram(*assets);
                     std::optional<RetailSavedState> checkpoint;
                     if (continueGame) {
-                        checkpoint = readWindowsOpeningCheckpoint(*assets, static_cast<int32_t>(scriptProgram.size()));
+                        checkpoint = loadWindowsCheckpointGame(*assets, scriptProgram);
                         if (!checkpoint) throw std::runtime_error("The Windows checkpoint is missing.");
                         // OG-315: the restored running scripts must have a production site before the load.
                         requireWindowsCheckpointHandoff(*checkpoint);
@@ -13609,7 +13610,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if (frame != last) return false;
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
-            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings());
+            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
             // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
@@ -13657,7 +13658,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     if (smokeTest) {
         if (logo) {
             update(logoDuration);
-            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings());
+            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
             // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
@@ -13916,8 +13917,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (lostRaceTest && !menu->canContinue())
                     throw std::runtime_error("The lost-race smoke test continues a script 33 checkpoint: none was found.");
                 if (menu->canContinue()) {
-                    const auto checkpoint = readWindowsOpeningCheckpoint(
-                        *assets, static_cast<int32_t>(loadCityScriptProgram(*assets).size()));
+                    const auto checkpoint = loadWindowsCheckpointGame(*assets, loadCityScriptProgram(*assets));
                     if (!checkpoint) throw std::runtime_error("The Continue smoke test checkpoint is missing.");
                     const auto savedAchievements = loadMenuAchievementState(*assets, &*checkpoint);
                     touchMenu("btnMain0");

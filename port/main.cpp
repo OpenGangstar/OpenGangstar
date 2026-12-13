@@ -1,5 +1,7 @@
 #include "retail_save.h"
 #include "retail_constants.h"
+#include "retail_mission.h"
+#include "city_assets.h"
 #include "filesystem.h"
 #include "intro_movie.h"
 #include "menu_swf.h"
@@ -18,6 +20,36 @@
 #include <utility>
 
 namespace {
+// OG-183: --continue-smoke-test writes its own Windows checkpoint (OpenGangstar.sav) into the fresh, empty
+// --save-dir before the menu reads it: script 18 (the opening checkpoint) at the shipped Gangstar2.sav's player
+// position (read from the game data, never written), as the matrix's make_checkpoint does. The opening smoke
+// test then takes Continue from it: ScriptManager::loadGame(false) 0x33ef25 over the checkpoint.
+void writeContinueSmokeCheckpoint(ResourceFileSystem& assets, const std::filesystem::path& saves)
+{
+    if (saves.empty() || (std::filesystem::exists(saves) && !std::filesystem::is_empty(saves)))
+        throw std::runtime_error("--continue-smoke-test writes its own checkpoint: give a fresh, empty --save-dir.");
+    const std::unique_ptr<IFileStream> shipped(assets.openResource(retailSaveFilename));
+    if (!shipped) throw std::runtime_error("--continue-smoke-test needs the game data's Gangstar2.sav position.");
+    const auto position = restoreRetailSavedState(readRetailSave(*shipped), 0).position;
+    if (!position) throw std::runtime_error("The game data's Gangstar2.sav has no player position.");
+    RetailSavedState state;
+    state.cash = 5000;
+    state.context = 0;
+    state.position = position;
+    state.armor[0] = 0;
+    state.completedScripts = {{windowsOpeningCheckpointScript, -1}};
+    writeWindowsOpeningCheckpoint(assets, state);
+    const auto menu = readWindowsOpeningCheckpoint(assets);
+    const auto loaded = loadWindowsCheckpointGame(assets, loadCityScriptProgram(assets));
+    if (!menu || !loaded || loaded->cash != state.cash || loaded->position != state.position ||
+        loaded->armor != state.armor || loaded->completedScripts.size() != 1 ||
+        loaded->completedScripts.front().script != windowsOpeningCheckpointScript ||
+        requireWindowsCheckpointHandoff(*loaded) != windowsOpeningCheckpointScript)
+        throw std::runtime_error("The Continue smoke test checkpoint did not load back through ScriptManager::loadGame.");
+    std::cout << "Wrote a script 18 Windows checkpoint to the fresh save directory for the Continue smoke test.\n"
+              << std::flush;
+}
+
 Image readSplashBitmap(FileSystemBase& assets, const SwfBitmap& layer, uint32_t width, uint32_t height, bool overlay)
 {
     const std::unique_ptr<IFileStream> stream(assets.openResource(layer.texture.c_str()));
@@ -125,6 +157,7 @@ int wmain(int argc, wchar_t** argv)
     bool openingSmokeTest = false;
     bool openingRetryTest = false; // OG-452: --opening-retry-smoke-test
     bool lostRaceTest = false;     // OG-460: --lost-race-smoke-test (with a script 33 checkpoint)
+    bool continueTest = false;     // OG-183: --continue-smoke-test (writes its own checkpoint)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -132,7 +165,7 @@ int wmain(int argc, wchar_t** argv)
     if (argc < 2) {
         std::cerr << "Usage: gangstar-wch.exe <extracted game data folder> [--language <name>] [--save-dir <folder>] "
                      "[--texture <file>] [--smoke-test | --opening-smoke-test | --opening-retry-smoke-test | "
-                     "--lost-race-smoke-test] [--retail-session]\n";
+                     "--lost-race-smoke-test | --continue-smoke-test] [--retail-session]\n";
         return 2;
     }
 
@@ -156,6 +189,12 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 lostRaceTest = true;
+            } else if (std::wcscmp(argv[i], L"--continue-smoke-test") == 0) {
+                // OG-183: the opening smoke's Continue from a script 18 checkpoint this run writes into the fresh
+                // --save-dir (writeContinueSmokeCheckpoint).
+                smokeTest = true;
+                openingSmokeTest = true;
+                continueTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -169,7 +208,7 @@ int wmain(int argc, wchar_t** argv)
             } else {
                 throw std::runtime_error("Expected --language <name>, --save-dir <folder>, --smoke-test, "
                                          "--opening-smoke-test, --opening-retry-smoke-test, --lost-race-smoke-test, "
-                                         "--retail-session, or --texture <file>.");
+                                         "--continue-smoke-test, --retail-session, or --texture <file>.");
             }
         }
         if (openingSmokeTest && !texture.empty())
@@ -178,8 +217,11 @@ int wmain(int argc, wchar_t** argv)
             throw std::runtime_error("--opening-retry-smoke-test runs the City path's New Game, not --retail-session.");
         if (lostRaceTest && (retailSession || openingRetryTest))
             throw std::runtime_error("--lost-race-smoke-test runs the City path's Continue alone.");
+        if (continueTest && (retailSession || openingRetryTest || lostRaceTest))
+            throw std::runtime_error("--continue-smoke-test runs the City path's Continue from its own checkpoint alone.");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         ResourceFileSystem assets(argv[1], saves);
+        if (continueTest) writeContinueSmokeCheckpoint(assets, saves);
         if (!language) {
             try {
                 const std::unique_ptr<IFileStream> file(assets.openSavedFile(retailPreferencesFilename));

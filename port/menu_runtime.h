@@ -30,8 +30,10 @@ class TouchScreenBase;
 class MenuRuntime {
 public:
     // `strings` is Application +0x44 (RetailApplication::strings), borrowed: it outlives the runtime.
+    // `retailSession`: the world session (--retail-session) loads Continue from Gangstar2.sav, so the main
+    // menu's FileStream::Exist answer is that file's (OG-183 review); otherwise the Windows checkpoint's.
     MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
-                RetailStringManager& strings);
+                RetailStringManager& strings, bool retailSession = false);
     ~MenuRuntime();
     void advance(double milliseconds);
     // A touch (MenuManager::update's cursor 0): down while pressed. Moves without a press are not
@@ -44,7 +46,8 @@ public:
     // its +0x68 GameContinue byte: Continue (1) or New Game (0). Each take clears the request.
     bool takeNewGameRequest();
     bool takeContinueRequest();
-    // The Windows checkpoint exists (Menus::MainMenu::GotFocus's FileStream::Exist answer).
+    // Menus::MainMenu::GotFocus's FileStream::Exist answer: the Windows checkpoint exists (the CityRender
+    // start), or Gangstar2.sav exists (the world session).
     bool canContinue() const;
     // Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5 requested by Menus::MainMenu::Update.
     bool takeExitRequest();

@@ -2,6 +2,7 @@
 
 #include "city_assets.h"
 #include "retail_player_object_word.h"
+#include "retail_save.h"
 #include "retail_side_mission.h"
 #include "retail_vehicle_explosion.h"
 #include "retail_wanted.h"
@@ -315,7 +316,6 @@ public:
     // freezeRunningScripts) with Script::setState and the AnyContext target reading
     // PlayerTest::GetPlayer() +428 = playerContext.
     void freezeRunningScripts(std::optional<uint32_t> except, int32_t context, int32_t playerContext);
-    void restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext);
     // ScriptManager::update 0x0033f511 script loop. `dispatch` is retained for source
     // compatibility and is never called: the VM interprets every opcode. A true
     // skipBlockingCommands is ScriptManager::skipCutscene 0x0033d3f1 (it acts only in a
@@ -365,6 +365,31 @@ private:
     // (script, command index) of the fused command whose native hook already ran.
     std::optional<std::pair<uint32_t, int32_t>> fusedCommand;
 };
+
+// OG-183: Continue on the CityRender start (SAVES.md "Continue (OG-183)"). ScriptManager::loadGame(false) 0x33ef25
+// is retailScriptManagerLoadGame, the same loadGame / resetGame 0x33ed95 / SaveGame::LoadAndApply
+// 0x34425d code the world session's RetailSessionHost::loadGame runs. Here its ScriptManager is
+// `scripts` (findScript 0x33d021: id < +8, a negative id throws; the resetGame Script loop; Script::
+// setState(2, context) 0x33922d reading the model's player context), and LoadAndApply's other callees
+// go to a RetailSavedStateTarget (state, below). The CityRender start has no PlayerTest, GameObjectManager,
+// WantedLevelManager, Mission or AchievementManager for resetGame's stores into them: each such call
+// is recorded in cityCalls, in call order, with its original callee. The CityRender state holds their
+// reset values: Continue builds a fresh CityRender (its wanted state at 0) and restoreOpeningCheckpoint
+// (vulkan.cpp) starts a fresh CityPlayback (full health, unarmed, idle) and resets the Shop +0x68.
+// resetGame's stores into the saved fields (cash 0, the active context's armor 0 and the seven
+// tutorial / cutscene flags cleared) return those RetailSavedState fields to unset, the reset value.
+struct RetailCheckpointGame {
+    RetailSavedState state;           // what LoadAndApply restored after the reset
+    bool loaded = false;              // SaveGame::LoadAndApply's result (false: loadGame's resetGame(false, -1) ran)
+    int32_t unknown92 = 0;            // ScriptManager +0x5c after loadGame
+    std::vector<std::string> cityCalls;
+};
+RetailCheckpointGame retailCheckpointLoadGame(const SaveBytes& file, RetailScriptExecution& scripts);
+// Continue's load of the Windows checkpoint: nullopt when OpenGangstar.sav is absent; otherwise
+// retailCheckpointLoadGame over a ScriptManager of `program` (the loaded allscripts.gmap), checked by
+// requireWindowsCheckpointState (a file the save codec refuses throws first, as the main menu's read).
+std::optional<RetailSavedState> loadWindowsCheckpointGame(const ResourceFileSystem& files,
+                                                          const CityScriptProgram& program);
 
 // World callees of ScriptManager::update 0x0033f511 outside the Script VM, in source order.
 // Every method names its original callee; there are no defaults.

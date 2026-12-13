@@ -464,6 +464,14 @@ NATIVE_KINDS = ('real', 'empty', 'recorded')
 # application body (the CityRender City* hosts, city_view.cpp / city_assets.cpp) is the old CityRender path that
 # OG-289 / OG-290 retire, binds nothing in RetailWorldSession, and leaves the method `unbound`.
 APP_SESSION = {('vulkan.cpp', 'GSMenuRows'): 'ApplicationWorld::GSMenuRows'}
+# OG-183: library classes that serve only the CityRender start (Continue's ScriptManager::loadGame over the Windows
+# checkpoint, retailCheckpointLoadGame in retail_mission.cpp). They are counted with the CityRender application
+# bodies, never as the session's routing.
+CITY_LIB = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld')}
+
+
+def _city(e):
+    return _file(e) in APP_FILES or (_file(e), e['cls']) in CITY_LIB
 
 
 def resolve_impls(P, clf):
@@ -820,8 +828,8 @@ def backing(x, library_only=False):
     prod = x['production']
     if library_only:
         prod = [e for e in prod if not _file(e).startswith(HOST_FILES)]
-    lib = [e for e in prod if _file(e) not in APP_FILES and (_file(e), e['cls']) not in FALLBACK]
-    app = [e for e in prod if _file(e) in APP_FILES]
+    lib = [e for e in prod if not _city(e) and (_file(e), e['cls']) not in FALLBACK]
+    app = [e for e in prod if _city(e)]
     fb = [e for e in prod if (_file(e), e['cls']) in FALLBACK]
     lk = {k for e in lib for k in base_kind(e['kind']).split('/')}
     ak = {k for e in app for k in base_kind(e['kind']).split('/')}
@@ -853,7 +861,7 @@ def status_entries(x, b):
     application body (any other vulkan.cpp / city_view.cpp / city_assets.cpp class) is never one."""
     if b == 'app':
         return [e for e in x['production'] if (_file(e), e['cls']) in APP_SESSION]
-    return [e for e in x['production'] if _file(e) not in APP_FILES and (_file(e), e['cls']) not in FALLBACK]
+    return [e for e in x['production'] if not _city(e) and (_file(e), e['cls']) not in FALLBACK]
 
 
 def app_backing(entries):
@@ -1347,7 +1355,7 @@ def status_of(x, b):
             sorted({APP_SESSION[(_file(e), e['cls'])] + ' ' + e['at'] for e in lib})) + ')'
     # Only CityRender-path bodies: still unbound (no RetailWorldSession binding); the detail says what that
     # body would be, so the CityRender implementation is visible without counting as routed.
-    city = [e for e in x['production'] if _file(e) in APP_FILES]
+    city = [e for e in x['production'] if _city(e)]
     st, _ = _status(city, app_backing(city))
     return 'unbound', 'only the CityRender path implements it (' + ', '.join(
         sorted({e['cls'] + ' ' + e['at'] for e in city})) + ': ' + st + ' there); no RetailWorldSession override'
@@ -1389,6 +1397,8 @@ def strict_stop(x, b):
     that forward never names the stop of a method whose status the library bodies decide."""
     for e in x['production']:
         if b != 'app' and _file(e) in APP_FILES and e.get('via'):
+            continue
+        if b != 'app' and (_file(e), e['cls']) in CITY_LIB:
             continue
         if 'throw' not in e['kind'] and 'mixed' not in e['kind']:
             continue
@@ -1549,7 +1559,7 @@ def assemble(P, recs, port, queue_path):
         if st == 'routed':
             rec['routed_to'] = sorted({e['cls'] + (' -> ' + ', '.join(e['via']) if e.get('via') else '')
                                        for e in (status_entries(x, b) if b == 'app' else
-                                                 [e for e in x['production'] if _file(e) not in APP_FILES])})
+                                                 [e for e in x['production'] if not _city(e)])})
         rec['consolidation_target'] = APP_DUP.get(x['interface'])
         out.append(rec)
 

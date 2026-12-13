@@ -1279,18 +1279,171 @@ void RetailScriptExecution::freezeRunningScripts(std::optional<uint32_t> except,
     withHost(call, [&](RetailScriptHost&) { machine->freezeRunningScripts(except, context); });
 }
 
-void RetailScriptExecution::restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext)
-{
-    // SaveGame applies script records to an already reset world.
-    auto context = resetContext;
-    for (const auto& block : blocks) {
-        if (block.id == 12) context = std::get<int32_t>(block.value);
-        if (block.id != 0 && block.id != 15) continue;
-        const auto record = block.id == 0 ? SavePair{std::get<int32_t>(block.value), -1}
-                                         : std::get<SavePair>(block.value);
-        if (record.first >= 0 && static_cast<size_t>(record.first) < machine->scriptCount())
-            unlock(static_cast<uint32_t>(record.first), record.second, context);
+// ---------------------------------------------------------------- OG-183: Continue on the CityRender start
+namespace {
+// ScriptManager::loadGame 0x33ef25's ScriptManager / WantedLevelManager callees (RetailScriptGameManager)
+// on the CityRender start: the Script table is `scripts`.
+class CheckpointScriptManager final : public RetailScriptGameManager {
+public:
+    CheckpointScriptManager(RetailScriptExecution& scripts, RetailSavedStateTarget& save,
+                            std::vector<std::string>& calls)
+        : scripts(scripts), save(save), calls(calls)
+    {
     }
+    // ScriptManager::missionIdle 0x33d2e1 (Mission::idle 0x3365a5 when +0x3c is set): CityRender's mission state.
+    void missionIdle() override { calls.push_back("ScriptManager::missionIdle 0x33d2e1"); }
+    // WantedLevelManager::getInstance 0x2dba05 ()->+8 = level, then _processWantedLevel 0x342e05: CityRender's wanted.
+    void setWantedLevel(int32_t level) override
+    {
+        calls.push_back("WantedLevelManager +8 = " + std::to_string(level));
+    }
+    void processWantedLevel() override { calls.push_back("WantedLevelManager::_processWantedLevel 0x342e05"); }
+    // The resetGame Script loop (retailResetGameScriptLoop through RetailScriptVm::resetScripts): every script
+    // locked, so no restored script survives it. resetGame's two callers pass -1.
+    int32_t resetScripts(bool skipAutomaticScripts, int32_t scriptId) override
+    {
+        save.state.completedScripts.clear();
+        return scripts.reset(save.playerContext(), skipAutomaticScripts,
+                             scriptId == -1 ? std::nullopt
+                                            : std::optional<uint32_t>(static_cast<uint32_t>(scriptId)));
+    }
+    // ScriptManager::findScript 0x33d021: `+8 > id ? scripts[id] : NULL` (signed compare, ble 0x33d030); the
+    // loaded scripts are non-null. A negative id reads before the Script array in the original.
+    bool findScript(int32_t id) override
+    {
+        if (id < 0)
+            throw RetailSaveError("ScriptManager::findScript 0x0033d021: script ID " + std::to_string(id) +
+                                  " reads before the script table.");
+        return id < static_cast<int32_t>(scripts.vm().scriptCount());
+    }
+    // Script::setState(2, context) 0x33922d, reading PlayerTest +0x1ac as the model holds it; the restored
+    // script is also recorded in the saved state (completedScripts, for the production handoff).
+    void completeScript(int32_t id, int32_t context) override
+    {
+        scripts.unlock(static_cast<uint32_t>(id), context, save.playerContext());
+        save.completeScript(id, context);
+    }
+
+private:
+    RetailScriptExecution& scripts;
+    RetailSavedStateTarget& save;
+    std::vector<std::string>& calls;
+};
+
+std::optional<bool>& savedFlag(RetailSavedState& state, RetailSaveFlag flag)
+{
+    switch (flag) {
+    case RetailSaveFlag::callContactTutorial: return state.callContactTutorial;
+    case RetailSaveFlag::wantedTutorial: return state.wantedTutorial;
+    case RetailSaveFlag::deathCutscene: return state.deathCutscene;
+    case RetailSaveFlag::bustedCutscene: return state.bustedCutscene;
+    case RetailSaveFlag::failedMissionCutscene: return state.failedMissionCutscene;
+    case RetailSaveFlag::cameraTutorial: return state.cameraTutorial;
+    case RetailSaveFlag::sniperTutorial: return state.sniperTutorial;
+    }
+    throw std::invalid_argument("No tutorial / cutscene static has save block " +
+                                std::to_string(static_cast<int32_t>(flag)) + '.');
+}
+
+// ScriptManager::loadGame / resetGame's other callees on the CityRender start (RetailScriptGameWorld).
+class CheckpointScriptWorld final : public RetailScriptGameWorld {
+public:
+    CheckpointScriptWorld(const SaveBytes& file, RetailSavedStateTarget& save, RetailCheckpointGame& game)
+        : file(file), save(save), game(game)
+    {
+    }
+    // GameObjectManager::GetFirst(s_gom, 0) 0x314ff5: the CityRender start holds no GameObjectManager list;
+    // restoreOpeningCheckpoint resets the level objects it stages itself (the Shop +0x68, the markers).
+    RetailScriptObject firstGameObject() override
+    {
+        game.cityCalls.push_back("GameObjectManager::GetFirst(s_gom, 0) 0x314ff5");
+        return 0;
+    }
+    RetailScriptObject nextGameObject(RetailScriptObject) override { throw emptyList("LevelObject +0xc"); }
+    int32_t objectCategory(RetailScriptObject) override { throw emptyList("LevelObject::s_type"); }
+    void displayOnMinimap(RetailScriptObject, bool, bool) override
+    {
+        throw emptyList("ScriptManager::displayOnMinimap 0x33e975");
+    }
+    void setSceneNodeVisible(RetailScriptObject, bool) override { throw emptyList("ISceneNode::setVisible"); }
+    void shopLock(RetailScriptObject) override { throw emptyList("Shop::lock 0x306341"); }
+    // PlayerTest +0xe0 = (+4)->getMaxHealth() (vt+0x4c): one recorded store (CityPlayback{} starts at full
+    // health); the model has no PlayerTest, so the value it passes is not a health.
+    int32_t playerMaxHealth() override { return 0; }
+    void setPlayerHealth(int32_t) override { game.cityCalls.push_back("PlayerTest +0xe0 = getMaxHealth()"); }
+    // PlayerTest::setCash(0) 0x300ded: the saved cash returns to its reset value.
+    void setPlayerCash(int32_t cash) override
+    {
+        if (cash != 0) throw std::logic_error("ScriptManager::resetGame stores only cash 0.");
+        save.state.cash.reset();
+    }
+    void playerSwitchWeapon(bool unarmed) override
+    {
+        game.cityCalls.push_back(std::string("PlayerTest::switchWeapon(") + (unarmed ? "true" : "false") +
+                                 ") 0x3016b5");
+    }
+    // PlayerTest +0x1fc[+0x1ac] = 0: the active context's saved armor returns to its reset value.
+    void setPlayerActiveContextArmor(int32_t value) override
+    {
+        if (value != 0) throw std::logic_error("ScriptManager::resetGame stores only armor 0.");
+        save.state.armor.at(static_cast<size_t>(save.playerContext())).reset();
+    }
+    // The `strb` stores of the tutorial / cutscene statics: false is their reset value.
+    void setFlag(RetailSaveFlag flag, bool value) override
+    {
+        if (value) throw std::logic_error("ScriptManager::resetGame clears the tutorial / cutscene statics.");
+        savedFlag(save.state, flag).reset();
+    }
+    void lockAllWeapons() override { save.lockAllWeapons(); } // WeaponManager::lockAllWeapons 0x3319a1
+    void resetNumMissionStat() override
+    {
+        game.cityCalls.push_back("AchievementManager::resetNumMissionStat 0x344ff1");
+    }
+    // (PlayerTest::GetPlayer() +4) vt+0x8c: CityPlayback{}'s player starts in its idle pose.
+    void playerSetAnimation(const char* name, int32_t, bool, bool, bool) override
+    {
+        game.cityCalls.push_back(std::string("PlayerTest setAnimation(\"") + name + "\")");
+    }
+    // SaveGame::LoadAndApply(SaveGame::GetDefaultFilename()) 0x34425d over the opened checkpoint.
+    bool loadAndApplySave(RetailSaveTarget& target) override
+    {
+        game.loaded = retailLoadAndApply(file, target);
+        return game.loaded;
+    }
+    RetailSaveTarget& saveWorld() override { return save; }
+
+private:
+    static std::logic_error emptyList(const char* callee)
+    {
+        return std::logic_error(std::string(callee) + ": the CityRender start's GameObjectManager list 0 is empty.");
+    }
+    const SaveBytes& file;
+    RetailSavedStateTarget& save;
+    RetailCheckpointGame& game;
+};
+} // namespace
+
+RetailCheckpointGame retailCheckpointLoadGame(const SaveBytes& file, RetailScriptExecution& scripts)
+{
+    RetailCheckpointGame game;
+    RetailSavedStateTarget save(0); // PlayerTest +0x1ac: production's one context
+    CheckpointScriptManager manager(scripts, save, game.cityCalls);
+    CheckpointScriptWorld world(file, save, game);
+    retailScriptManagerLoadGame(manager, world, game.unknown92, false);
+    game.state = std::move(save.state);
+    return game;
+}
+
+std::optional<RetailSavedState> loadWindowsCheckpointGame(const ResourceFileSystem& files,
+                                                          const CityScriptProgram& program)
+{
+    const auto file = readWindowsCheckpointBytes(files);
+    if (!file) return std::nullopt; // FileStream::Exist false: the main menu offers no Continue
+    const auto blocks = decodeRetailSave(*file);
+    RetailScriptExecution scripts(program);
+    auto game = retailCheckpointLoadGame(*file, scripts);
+    requireWindowsCheckpointState(blocks, game.state);
+    return std::move(game.state);
 }
 
 void RetailScriptExecution::skipCutscene(RetailScriptHost& host)

@@ -766,9 +766,11 @@ void verifyMissionCompletion()
 {
     RetailScriptExecution execution({{{67, {}}}, {{60, scriptWord(1)}}, {{60, scriptWord(1)}}, {{60, scriptWord(1)}}});
     using State = RetailScriptState;
-    execution.restoreUnlocks({{0, int32_t{0}}, {15, SavePair{1, 1}},
-                              {12, int32_t{1}}, {15, SavePair{2, 0}},
-                              {0, int32_t{3}}, {0, int32_t{100}}}, 0);
+    // OG-183: ScriptManager::loadGame(false) 0x33ef25 over the save (retailCheckpointLoadGame).
+    retailCheckpointLoadGame(encodeRetailSave({{0, int32_t{0}}, {15, SavePair{1, 1}},
+                                               {12, int32_t{1}}, {15, SavePair{2, 0}},
+                                               {0, int32_t{3}}, {0, int32_t{100}}}),
+                             execution);
     require(execution.state(0) == State::active && execution.state(1) == State::frozen &&
             execution.state(2) == State::frozen && execution.state(3) == State::active,
             "Saved scripts did not respect the ordered player context.");

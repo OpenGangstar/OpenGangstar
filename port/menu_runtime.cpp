@@ -122,6 +122,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailStringManager& strings;
     // The Windows checkpoint (OpenGangstar.sav, readWindowsOpeningCheckpoint) answers the main menu's
     // FileStream::Exist(SaveGame::GetDefaultFilename()) (saveGameExists below): the port's Continue resumes it.
+    // On the world session (--retail-session) Gangstar2.sav answers it, as in the original (OG-183 review).
     bool canContinue = false;
     // OG-398: StateMachine::switchState<GSLoading> 0x2e7479 (Menus::MainMenu::Notify / Update) and
     // Application::Quit 0x2d4cd0 + nativeExit 0x2d18c5 (Menus::MainMenu::Update): the application's state machine
@@ -442,7 +443,8 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
 
     // ---- OG-398: the application callees of Menus::MainMenu, Menus::Map::Notify and Widgets::Language.
     // FileStream::Exist(SaveGame::GetDefaultFilename 0x343f65) 0x34edd9: the port's Continue resumes the Windows
-    // checkpoint (OpenGangstar.sav), not Gangstar2.sav, so its presence is the answer (SAVES.md).
+    // checkpoint (OpenGangstar.sav), not Gangstar2.sav, so its presence is the answer (SAVES.md). The world
+    // session's Continue reads Gangstar2.sav, so there that file's presence is the answer (the constructor).
     bool saveGameExists() override { return canContinue; }
     // StateMachine::switchState<GSLoading> 0x2e7479: the request vulkan.cpp's application loop takes (the
     // switch happens there, outside MenuManager::update, as the original's deferred switchState does).
@@ -490,11 +492,19 @@ bool menuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm
 }
 
 MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
-                         RetailStringManager& strings)
+                         RetailStringManager& strings, bool retailSession)
     : runtime(std::make_unique<Runtime>(assets, strings))
 {
     std::optional<RetailSavedState> checkpoint;
-    try {
+    if (retailSession) {
+        // OG-183 review: the world session's Continue is RetailSessionHost::loadScript -> loadGame(false) 0x33ef25,
+        // whose SaveGame::LoadAndApply reads Gangstar2.sav (RetailWorldScriptGame::loadAndApplySave). The
+        // original enables Continue on FileStream::Exist 0x34edd9 of SaveGame::GetDefaultFilename 0x343f65
+        // (Gangstar2.sav) alone; the Windows checkpoint is not read. loadMenuAchievementState (below, no
+        // checkpoint) restores the achievements from that same file.
+        const std::unique_ptr<IFileStream> save(assets.openSavedFile(retailSaveFilename));
+        runtime->canContinue = save != nullptr;
+    } else try {
         checkpoint = readWindowsOpeningCheckpoint(assets);
         runtime->canContinue = checkpoint.has_value();
     } catch (const std::runtime_error& error) {

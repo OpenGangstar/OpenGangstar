@@ -132,8 +132,11 @@ void poseRetailDoor(const std::filesystem::path& root)
         require(scripts.state(id) == ScriptState::active, "Retail chapter startup could not be activated.");
     }
     if (const std::unique_ptr<IFileStream> save(assets.openResource(retailSaveFilename)); save) {
-        scripts.reset(0, true);
-        scripts.restoreUnlocks(readRetailSave(*save), 0);
+        // OG-183: ScriptManager::loadGame(false) 0x33ef25 over the shipped save (retailCheckpointLoadGame).
+        SaveBytes bytes(static_cast<size_t>(save->size()));
+        save->seek(0);
+        require(save->read(bytes.data(), bytes.size()) == bytes.size(), "Could not read the shipped retail save.");
+        require(retailCheckpointLoadGame(bytes, scripts).loaded, "SaveGame::LoadAndApply refused the shipped save.");
         require(scripts.state(17) == ScriptState::active && scripts.state(94) == ScriptState::locked,
                 "Supplied retail save did not restore script 17 in place of new-game startup.");
     }

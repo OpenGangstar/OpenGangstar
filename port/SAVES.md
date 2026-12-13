@@ -131,7 +131,7 @@ place either way.
 - `RetailPersistenceReader` (`peekBlock`, `readBlock`, `seekBlock`) and
   `writeRetailBlock`: Persistence itself.
 - `applyRetailSaveBlocks(blocks, target)`: the same dispatch over decoded
-  blocks. `restoreRetailSavedState` (Windows checkpoint) and
+  blocks. `restoreRetailSavedState` (the main menu's Windows checkpoint read) and
   `RetailAchievementState::restore` (the main-menu path, with
   `gameLoaded() == false`) use it.
 - `retailPreferencesSampleAndSave`, `retailPreferencesLoadAndApply`,
@@ -157,23 +157,133 @@ before an armor pair so that LoadAndApply puts the armor in the right
 context. `OpenGangstar.sav` is a Windows file, so it does not have to match
 SampleAndSave's fixed layout. It uses the same block writer.
 
-OG-315: Continue reads `OpenGangstar.sav` as `ScriptManager::loadGame(false)`
-0x33ef25 would: `restoreRetailSavedState(blocks, 0, scriptCount)` runs the
-LoadAndApply dispatch over a ScriptManager of the loaded `allscripts.gmap`
-count. `RetailSavedStateTarget::resetGame` (`resetGame(true, -1)` 0x33ed95)
-returns the model to its reset state, with every script locked;
-`findScript` is `ScriptManager::findScript` 0x33d021 (NULL from +8 on, a
-negative id throws); `completeScript` (`Script::setState(2, context)`)
-leaves the restored running set. Without a count the target is the save
-codec alone and records every block 0 / 15 script. `readWindowsOpeningCheckpoint`
-validates only the player fields, so Continue is offered for every
-well-formed checkpoint. `windowsCheckpointHandoff` maps the running set to
+OG-315 / OG-183: Continue loads `OpenGangstar.sav` through
+`ScriptManager::loadGame(false)` 0x33ef25 itself (see "Continue (OG-183)"
+below): `loadWindowsCheckpointGame` runs `retailScriptManagerLoadGame` over a
+ScriptManager of the loaded `allscripts.gmap`. The main menu's
+`readWindowsOpeningCheckpoint` is the save codec alone
+(`RetailSavedStateTarget`, which records every block 0 / 15 script). Both
+check only the player fields (`requireWindowsCheckpointState`), so Continue
+is offered for every well-formed checkpoint. `windowsCheckpointHandoff` maps the running set to
 the production handoff (18, 19, 20, 25..33, 36 + 43, 37 + 43). Any other
 set (for example script 59 or 62) makes Continue stop with
 `requireWindowsCheckpointHandoff`'s `unbound host: ScriptManager::update
 0x0033f511 / Script::execute 0x0033cf55` error, which names the scripts,
 before the world loads. It never falls back to the opening checkpoint. The
 scripts themselves need the world session's ScriptManager (OG-183).
+
+## Continue (OG-183)
+
+### The original flow
+
+1. `Menus::MainMenu::Notify` 0x2ea478: `Widgets::MainMenu::GetPressedButton`
+   0x2ec011 returns 0 (Continue). The handler stores 1 in MainMenu +0x68
+   (`strb` 0x2ea4ee) and starts the load, `StateMachine::switchState<GSLoading>`
+   0x2e7479. Continue is enabled only when `FileStream::Exist` 0x34edd9 of
+   `SaveGame::GetDefaultFilename()` 0x343f65 (`Gangstar2.sav`) is true.
+2. `GS3DStuff::load` steps 0 to 10 build the world. Step 9 constructs the
+   Player (`PlayerTest::PlayerTest` 0x303701, called at 0x2e022a).
+3. Step 11 calls `GSLoading::setGameLoaded(true)` 0x2e2b2d (at 0x2e02fc) and
+   `ScriptManager::loadMissions` 0x33e91d (at 0x2e0314). It reads
+   `MenuManager::getState("MainMenu")` and `MainMenu::GameContinue` 0x2e738d
+   (the +0x68 byte, at 0x2e0324), then calls
+   `ScriptManager::loadScript(path, continuing)` 0x33ef8d (at 0x2e0330).
+4. `loadScript` builds the Script table. It sets +0x5c to 0, runs the opcode-4
+   `Script::setState(2)` loop and calls `addScript`, then
+   `loadGame(!continuing)` (at 0x33f090).
+5. `ScriptManager::loadGame(false)` 0x33ef25:
+   - `PlayerTest +4` vt+0x8c `setAnimation("move_idle", 1, false, false, false)`.
+   - `SaveGame::SaveGame` 0x343ff1, then
+     `LoadAndApply(GetDefaultFilename())` 0x34425d (at 0x33ef62).
+   - When LoadAndApply returns false (no file, an empty file, or a short
+     block), it calls `getInstance()->resetGame(false, -1)` 0x33ed95 (at
+     0x33ef74), which is a New Game.
+   - `~SaveGame` 0x343fd1 at the end.
+6. `SaveGame::LoadAndApply`: the game is loaded, so it first calls
+   `ScriptManager::getInstance()->resetGame(true, -1)` and
+   `WeaponManager::lockAllWeapons` 0x3319a1. The reset leaves every script
+   locked and starts none. It then applies the blocks in file order, using
+   the table above. The checkpoint writes -1, then 0 or 15 (the scripts,
+   which `findScript` 0x33d021 bounds by +8 and `Script::setState(2,
+   context)` 0x33922d restarts, reading the player context current at that
+   block), then 1, 3, 2, 12, 17, 4 (`SetPosition` and `Respawn` 0x3049e5),
+   6, 7, 8, 9, 10, 11, 13, 14, 16, 18 and 19. Finally it pops the new
+   completed achievements.
+7. Steps 12 and 13 follow (the BulletTraceManager, TrailMgr, fog, sound
+   buffers and controls). The restored scripts first run at the first
+   `GS3DStuff::update` (`ScriptManager::update` 0x33f511).
+
+The save is applied inside the world load, after the Player and the level
+objects exist and before the first update.
+
+### The port
+
+There is one implementation of loadGame, resetGame and LoadAndApply:
+`retailScriptManagerLoadGame`, `retailScriptManagerResetGame` and
+`retailLoadAndApply`. It has two hosts:
+
+- The world session (`--retail-session`). `RetailSessionHost::loadScript`
+  calls `loadGame(!mainMenuGameContinue())` over the session's ScriptManager
+  and the K29 `RetailWorldScriptGame` world. That world's `loadAndApplySave`
+  reads `Gangstar2.sav` in the save directory.
+- The CityRender start (the default). `loadWindowsCheckpointGame(files,
+  program)` returns nullopt when `OpenGangstar.sav` is absent. Otherwise it
+  calls `retailCheckpointLoadGame(file, scripts)`, which is
+  `retailScriptManagerLoadGame` over:
+  - A `RetailScriptExecution` of the program: `findScript` (a negative id
+    throws), the real resetGame Script loop, and `Script::setState`
+    reading the model's player context.
+  - A `RetailSavedStateTarget` for every other LoadAndApply callee.
+
+  resetGame's stores into the saved fields return those `RetailSavedState`
+  fields to unset, their reset value: cash 0, the active context's armor 0,
+  and the seven tutorial and cutscene flags.
+
+  resetGame's stores into owners CityRender does not have (Mission::idle,
+  the GameObjectManager list 0, PlayerTest health and switchWeapon, the
+  WantedLevelManager level and `_processWantedLevel`, and
+  `AchievementManager::resetNumMissionStat`) are recorded in
+  `RetailCheckpointGame::cityCalls`, in call order. loadGame's `move_idle`
+  is recorded there too. The CityRender state holds their reset values:
+  Continue builds a fresh CityRender (its wanted state at 0), and
+  `restoreOpeningCheckpoint` (vulkan.cpp) starts a fresh `CityPlayback`
+  (full health, unarmed, idle) and resets the Shop +0x68 and the markers it
+  stages.
+
+OG-183 removed the duplicates:
+
+- The ScriptManager model inside `RetailSavedStateTarget`: the
+  `scriptCount` bound on `findScript`, and the `scriptCount` parameters of
+  `restoreRetailSavedState` and `readWindowsOpeningCheckpoint`.
+- `RetailScriptExecution::restoreUnlocks`, a test-only replay of the block
+  0, 15 and 12 records. Its tests now load through `retailCheckpointLoadGame`.
+
+**Why Continue is not the world session's loadGame yet.** Production does not
+construct `RetailSessionHost` on the default path. vulkan.cpp builds it only
+behind `--retail-session` (`ApplicationWorld`, STATE_MACHINE.md "OG-284").
+The CityRender start has no ScriptManager table that runs every script: it
+stages per-site `RetailScriptExecution`s through `windowsCheckpointHandoff`.
+It also has no `RetailScriptGameWorld` owners: the GameObjectManager lists,
+the Shop, PlayerTest, WeaponManager and AchievementManager. Retiring
+CityRender (OG-288 to OG-290) removes the CityRender host. Continue is then
+`RetailSessionHost::loadGame` alone.
+
+**Each host's menu gate reads the file its Continue loads.** On
+`--retail-session` the session's LoadAndApply reads `Gangstar2.sav`, which
+the session writes itself (Mission::start's SampleAndSave,
+world_host_mission.cpp; the retail-session opening smoke leaves one in its
+save directory). There `MenuRuntime` (constructed with `retailSession`)
+answers `FileStream::Exist` 0x34edd9 from `Gangstar2.sav` alone, as the
+original does, and restores the menu achievements from it. It does not read
+the Windows checkpoint. The CityRender start keeps the `OpenGangstar.sav`
+gate (`readWindowsOpeningCheckpoint`).
+
+**Smoke.** `--continue-smoke-test` (main.cpp) refuses a `--save-dir` that is
+not fresh and empty. It writes a script 18 checkpoint there (cash 5000,
+armor 0, the shipped `Gangstar2.sav` player position from the game data,
+which is never written). It loads the checkpoint back through
+`loadWindowsCheckpointGame` and the menu's read, then runs the opening smoke
+test, which takes the Continue branch from that checkpoint.
 
 ## Mission binding
 

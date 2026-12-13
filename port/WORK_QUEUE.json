@@ -6738,8 +6738,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
-      "notes": " No-op resetGame/findScript replaced by OG-315."
+      "status": "DONE",
+      "notes": "No-op resetGame/findScript replaced by OG-315. Done (partial routing): the CityRender Continue now runs the shared retailScriptManagerLoadGame / ResetGame / retailLoadAndApply (loadGame 0x33ef25: move_idle, SaveGame, LoadAndApply 0x34425d, resetGame(false,-1) on failure; LoadAndApply: resetGame(true,-1), lockAllWeapons, blocks in file order) through loadWindowsCheckpointGame over allscripts.gmap; resetGame calls on owners CityRender lacks are recorded in cityCalls, each satisfied by the fresh CityRender / restoreOpeningCheckpoint state (reviewed). The scriptCount model and RetailScriptExecution::restoreUnlocks are removed. New --continue-smoke-test writes its own save in a fresh dir only. Reviewer fix: on --retail-session the menu offers Continue only when Gangstar2.sav exists, as the original. BATCH138, no pin moved. Open: full routing through RetailSessionHost::loadGame needs CityRender retired (OG-288..290); no smoke presses Continue on the session over a real save; a truncated OpenGangstar.sav stops instead of falling back (OG-315 behaviour); production assert after restoreOpeningCheckpoint (wanted 0, full health)."
     },
     {
       "id": "OG-185",
@@ -10544,6 +10544,12 @@
       "status": "TODO",
       "description": "World-update follow-ups: object-list order (list-0 NPCs and pedestrians update before PlayerTest and the vehicle loop; the port runs cars before the fights and the pedestrian walk); pedestrian controllers addAI(npc, 0) 0x306966; cop traffic (CopVehicleController 0x340398 with WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject); the wrecked spawn car explosion; retailCityExplosion EvNPC through the shared AIManager; the unmodelled checkForDespawn branches (state-3 keep within 15000 cm, type 0xc always despawns, the player-car keep); run the OG-468 rewind frame walk at the frame start (the remaining fallback walks); dismiss the tutorial one frame later and put drive() on the frame-start flag; cityReleasedCarCheck on the frame-start camera; a regression probe for the frame-start gate.",
       "notes": "From the OG-470 review."
+    },
+    {
+      "id": "OG-474",
+      "status": "TODO",
+      "description": "Continue follow-ups: a --retail-session Continue smoke over a real Gangstar2.sav written by the session itself; a truncated or empty OpenGangstar.sav falls back to New Game as LoadAndApply returning false does; assert the restoreOpeningCheckpoint reset state (wanted level 0, full health) that the recorded cityCalls rely on; the OG-315 review nits (double script load near the Continue path).",
+      "notes": "From the OG-183 review."
     }
   ],
   "orchestrator_resources": [

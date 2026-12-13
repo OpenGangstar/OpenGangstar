@@ -1,6 +1,8 @@
 #include "filesystem.h"
 #include "retail_save.h"
 #include "retail_achievements.h"
+#include "retail_mission.h"
+#include "retail_script_vm.h"
 
 #include <windows.h>
 
@@ -83,35 +85,107 @@ void verifyRestore()
     throw std::runtime_error("Invalid save context was accepted.");
 }
 
-// OG-315: SaveGame::LoadAndApply over a ScriptManager (findScript 0x33d021 bounded by +8, the
-// resetGame(true, -1) reset) and the production checkpoint handoffs.
+// OG-183: a ScriptManager of `count` scripts, the allscripts.gmap shape: each script is one command, opcode 4
+// (an automatic script, which resetGame(false, -1) starts) for the ids in `automatic`, else opcode 15.
+std::unique_ptr<RetailScriptExecution> scriptTable(int32_t count, std::vector<int32_t> automatic = {})
+{
+    auto program = std::make_unique<CityScriptProgram>(static_cast<size_t>(count));
+    for (int32_t id = 0; id < count; ++id) {
+        const bool start = std::find(automatic.begin(), automatic.end(), id) != automatic.end();
+        (*program)[static_cast<size_t>(id)].push_back({start ? 4u : 15u, {}});
+    }
+    return std::make_unique<RetailScriptExecution>(std::move(*program));
+}
+
+bool running(const RetailScriptExecution& scripts, uint32_t id)
+{
+    return scripts.vm().state(id) == RetailScriptVm::State::running;
+}
+
+// OG-183: Continue's ScriptManager::loadGame(false) 0x33ef25 (retailScriptManagerLoadGame) over a ScriptManager
+// table and the checkpoint (retailCheckpointLoadGame): resetGame(true, -1) 0x33ed95 locks every script and starts
+// none, SaveGame::LoadAndApply 0x34425d restarts the saved ones (findScript 0x33d021 bounded by +8), and a failed
+// LoadAndApply ends in resetGame(false, -1), a New Game. Then the production checkpoint handoffs (OG-315).
 void verifyScriptManagerRestore()
 {
     const auto require = [](bool condition, const char* message) {
         if (!condition) throw std::runtime_error(message);
     };
-    // A ScriptManager of 106 scripts (allscripts.gmap): 105 is the last; 106 and 200 are NULL.
-    RetailSavedStateTarget target(0, 106);
-    require(applyRetailSaveBlocks({{1, int32_t{5}}, {2, SaveWeapon{3, 8, 2, 0, 0}}, {0, int32_t{59}},
-                                   {0, int32_t{106}}, {15, SavePair{105, 1}}, {15, SavePair{200, -1}},
-                                   {0, int32_t{105}}}, target),
-            "LoadAndApply over a ScriptManager failed.");
-    const auto& running = target.state.completedScripts;
-    require(target.resets == 1, "LoadAndApply did not call ScriptManager::resetGame once.");
-    require(running.size() == 2 && running[0].script == 59 && running[0].context == -1 &&
-                running[1].script == 105 && running[1].context == -1,
+    const std::vector<std::string> resetCalls{
+        "ScriptManager::missionIdle 0x33d2e1", "GameObjectManager::GetFirst(s_gom, 0) 0x314ff5",
+        "PlayerTest +0xe0 = getMaxHealth()", "PlayerTest::switchWeapon(true) 0x3016b5", "WantedLevelManager +8 = 0",
+        "WantedLevelManager::_processWantedLevel 0x342e05", "AchievementManager::resetNumMissionStat 0x344ff1"};
+    auto loadCalls = std::make_unique<std::vector<std::string>>(1, "PlayerTest setAnimation(\"move_idle\")");
+    loadCalls->insert(loadCalls->end(), resetCalls.begin(), resetCalls.end());
+
+    // A ScriptManager of 106 scripts (allscripts.gmap): 105 is the last; 106 and 200 are NULL. Script 3 is
+    // automatic, and script 7 runs before the load.
+    auto scripts = scriptTable(106, {3});
+    scripts->unlock(7, -1, 0);
+    const auto checkpoint = std::make_unique<std::vector<SaveBlock>>(std::vector<SaveBlock>{
+        {-1, int32_t{windowsOpeningCheckpointVersion}}, {0, int32_t{59}}, {1, int32_t{5}},
+        {2, SaveWeapon{3, 8, 2, 0, 0}}, {0, int32_t{106}}, {15, SavePair{105, 1}}, {15, SavePair{200, -1}},
+        {0, int32_t{105}}, {17, SavePair{0, 150}}, {4, SavePosition{1.f, 2.f, 3.f}}, {6, int32_t{1}},
+        {8, SavePair{49, 4}}, {12, int32_t{0}}});
+    const auto file = std::make_unique<SaveBytes>(encodeRetailSave(*checkpoint));
+    auto game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(*file, *scripts));
+    const auto& restored = game->state.completedScripts;
+    require(game->loaded && game->unknown92 == 0, "LoadAndApply failed, or resetGame(true, -1) started a script.");
+    require(game->cityCalls == *loadCalls,
+            "loadGame / resetGame did not reach the CityRender callees once each, in the original order.");
+    require(restored.size() == 2 && restored[0].script == 59 && restored[0].context == -1 &&
+                restored[1].script == 105 && restored[1].context == -1,
             "findScript did not bound the restored scripts by the ScriptManager count, or a restarted "
             "script did not keep one entry with its last context.");
-    require(target.state.cash == 5 && !target.state.weapons.at({0, 3}).locked, "LoadAndApply lost the player fields.");
-    target.lockAllWeapons();
-    require(target.state.weapons.at({0, 3}).locked, "lockAllWeapons did not lock the held weapons.");
-    target.resetGame();
-    require(target.resets == 2 && running.empty() && !target.state.cash && target.state.weapons.empty(),
-            "resetGame did not return the saved fields and the script table to the reset state.");
+    require(running(*scripts, 59) && running(*scripts, 105) && scripts->vm().context(105) == 0 &&
+                !running(*scripts, 3) && !running(*scripts, 7) &&
+                scripts->vm().state(7) == RetailScriptVm::State::locked,
+            "The Script table is not the reset table with the saved scripts restarted.");
+    require(game->state.cash == 5 && !game->state.weapons.at({0, 3}).locked && game->state.armor[0] == 150 &&
+                game->state.position == SavePosition{1.f, 2.f, 3.f} && game->state.callContactTutorial == true &&
+                game->state.statUpdates.size() == 1 && game->state.context == 0,
+            "LoadAndApply lost the player fields.");
+
+    // A save whose last block is cut short: LoadAndApply restores the whole blocks and returns false, so
+    // loadGame's resetGame(false, -1) returns the saved fields to their reset values, locks every script and
+    // starts the automatic ones (+0x5c counts them). The stat blocks stay (resetGame stores no stat).
+    auto truncated = std::make_unique<SaveBytes>(*file);
+    truncated->pop_back();
+    scripts = scriptTable(106, {3, 9});
+    game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(*truncated, *scripts));
+    loadCalls->insert(loadCalls->end(), resetCalls.begin(), resetCalls.end());
+    require(!game->loaded && game->unknown92 == 2 && game->cityCalls == *loadCalls,
+            "A failed LoadAndApply did not end in resetGame(false, -1).");
+    require(game->state.completedScripts.empty() && !running(*scripts, 59) && !running(*scripts, 105) &&
+                running(*scripts, 3) && running(*scripts, 9),
+            "resetGame(false, -1) did not lock the restored scripts and start the automatic ones.");
+    require(!game->state.cash && !game->state.armor[0] && !game->state.callContactTutorial &&
+                game->state.weapons.at({0, 3}).locked && game->state.position && game->state.statUpdates.size() == 1,
+            "resetGame did not return cash, the active armor, the flags and the weapons to their reset values.");
+
+    // An empty save: LoadAndApply returns false without its reset, then loadGame's resetGame(false, -1).
+    scripts = scriptTable(4, {0});
+    game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(SaveBytes{}, *scripts));
+    require(!game->loaded && game->unknown92 == 1 && running(*scripts, 0) &&
+                game->cityCalls.size() == 1 + resetCalls.size(),
+            "An empty save did not run loadGame's resetGame(false, -1) once.");
+
+    // The player context the restored scripts read: block 12 switches it between the script blocks.
+    scripts = scriptTable(4);
+    game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(
+        encodeRetailSave({{0, int32_t{0}}, {15, SavePair{1, 1}}, {12, int32_t{1}}, {15, SavePair{2, 0}},
+                          {0, int32_t{3}}, {0, int32_t{100}}}),
+        *scripts));
+    using ScriptState = RetailScriptVm::State;
+    require(scripts->vm().state(0) == ScriptState::running && scripts->vm().state(1) == ScriptState::frozen &&
+                scripts->vm().state(2) == ScriptState::frozen && scripts->vm().state(3) == ScriptState::running &&
+                scripts->vm().context(3) == 1 && game->state.completedScripts.size() == 4,
+            "Saved scripts did not read the player context block 12 left.");
+
     bool negative = false;
     try {
-        RetailSavedStateTarget before(0, 106);
-        applyRetailSaveBlocks({{0, int32_t{-1}}}, before);
+        scripts = scriptTable(106);
+        retailCheckpointLoadGame(encodeRetailSave({{0, int32_t{-1}}}), *scripts);
     } catch (const RetailSaveError& error) {
         negative = std::string(error.what()).find("ScriptManager::findScript 0x0033d021") != std::string::npos;
     }
@@ -119,8 +193,13 @@ void verifyScriptManagerRestore()
     // The codec alone (no ScriptManager) keeps every saved script.
     require(restoreRetailSavedState({{0, int32_t{200}}}, 0).completedScripts.size() == 1,
             "The save codec dropped a saved script without a ScriptManager.");
-    require(restoreRetailSavedState({{0, int32_t{200}}}, 0, 106).completedScripts.empty(),
-            "A script past the ScriptManager table was restored.");
+    RetailSavedStateTarget target(0);
+    applyRetailSaveBlocks({{1, int32_t{5}}, {2, SaveWeapon{3, 8, 2, 0, 0}}}, target);
+    target.lockAllWeapons();
+    require(target.resets == 1 && target.state.weapons.at({0, 3}).locked, "lockAllWeapons did not lock the held weapons.");
+    target.resetGame();
+    require(target.resets == 2 && !target.state.cash && target.state.weapons.empty(),
+            "The codec's resetGame did not return the saved fields to the reset state.");
 
     // The production handoffs, and an explicit stop for every other running set.
     using Running = std::vector<SaveScriptCompletion>;
@@ -466,14 +545,34 @@ void verifySaveDirectory()
 
     // OG-315: a checkpoint past script 37 is read (Continue is offered) with its running scripts
     // as LoadAndApply restores them over the ScriptManager; the stop is Continue's handoff.
+    // OG-183: Continue's load is ScriptManager::loadGame(false) over a ScriptManager of the program.
     checkpoint.completedScripts = {{59, -1}};
     writeWindowsOpeningCheckpoint(files, checkpoint);
-    const auto postScript58 = readWindowsOpeningCheckpoint(files, 106);
-    const auto shortTable = readWindowsOpeningCheckpoint(files, 59);
+    auto program = std::make_unique<CityScriptProgram>(106, std::vector<CityScriptCommand>{{15u, {}}});
+    const auto postScript58 = loadWindowsCheckpointGame(files, *program);
+    program->resize(59);
+    const auto shortTable = loadWindowsCheckpointGame(files, *program);
+    const auto menuRead = readWindowsOpeningCheckpoint(files);
     if (!postScript58 || postScript58->completedScripts.size() != 1 ||
         postScript58->completedScripts.front().script != 59 || postScript58->cash != checkpoint.cash ||
+        !menuRead || postScript58->statUpdates.size() != menuRead->statUpdates.size() ||
+        postScript58->statUpdates.back().second != menuRead->statUpdates.back().second ||
+        postScript58->position != checkpoint.position ||
         !shortTable || !shortTable->completedScripts.empty() || windowsCheckpointHandoff(postScript58->completedScripts))
         throw std::runtime_error("A script 59 checkpoint was not restored over the ScriptManager table.");
+    // A checkpoint without the player fields is refused by Continue's load as by the menu's read.
+    files.replaceSaveFile(windowsCheckpointFilename,
+                          encodeRetailSave({{-1, int32_t{windowsOpeningCheckpointVersion}}, {1, int32_t{5}}}));
+    bool refused = false;
+    try {
+        loadWindowsCheckpointGame(files, *program);
+    } catch (const std::runtime_error& error) {
+        refused = std::string(error.what()) == "Unsupported Windows opening checkpoint.";
+    }
+    if (!refused) throw std::runtime_error("Continue loaded a checkpoint without the player fields.");
+    ResourceFileSystem fresh(data, scratch.path / "fresh");
+    if (loadWindowsCheckpointGame(fresh, *program) || readWindowsOpeningCheckpoint(fresh))
+        throw std::runtime_error("An absent Windows checkpoint was loaded.");
 
     if (files.openSavedFile("../retail/Gangstar2.sav") || files.openSavefile("../retail/Gangstar2.sav"))
         throw std::runtime_error("A save filename escaped the save directory.");
