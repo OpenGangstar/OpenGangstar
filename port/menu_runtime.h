@@ -62,6 +62,10 @@ public:
     // GSMainMenu::dtor 0x2e2fc9: MenuManager::popAll(true); the texts stay live. Touches and keys then
     // reach MenuManager::update through the application's TouchScreenBase only.
     void enterGame();
+    // OG-476: GSMainMenu::ctor 0x2e2ff5 after a quit to the menu (Menus::Map::Update's switchState<GSMainMenu>
+    // 0x2ebc36): SaveGame::LoadAndApply with the game unloaded (the menu achievements and the Continue answer), then
+    // MenuManager::push("MainMenu", true). Throws unless enterGame ran and the world's bindings have ended.
+    void enterMainMenu();
     // MenuManager::setText(eText, int, int*) 0x2e564d / setText(eText, const char*, int*) 0x2e51fd.
     void setText(const RetailHudText& text);
     // MenuManager::showDialogArrow 0x2e41cd / hideDialogArrow 0x2e41a9: both are

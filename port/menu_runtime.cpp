@@ -142,8 +142,42 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailPreferencesSource* preferencesSource = nullptr; // OG-395 bindPreferences: the application's Preferences
     std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
 
-    Runtime(ResourceFileSystem& assets, RetailStringManager& strings)
-        : strings(strings), assets(assets), menuSound(assets) {}
+    // The world session (--retail-session) loads Continue from Gangstar2.sav, the CityRender start from the Windows
+    // checkpoint (MenuRuntime's constructor).
+    const bool retailSession;
+
+    Runtime(ResourceFileSystem& assets, RetailStringManager& strings, bool session)
+        : strings(strings), assets(assets), menuSound(assets), retailSession(session) {}
+
+    // GSMainMenu::ctor 0x2e2ff5 (the constructor, and MenuRuntime::enterMainMenu after a quit to the menu):
+    // SaveGame::LoadAndApply(SaveGame::GetDefaultFilename()) 0x2e3014 with GSLoading::s_bGameLoaded clear restores the
+    // menu achievements; the main menu's FileStream::Exist 0x34edd9 of the same name (Menus::MainMenu::GotFocus
+    // 0x2e881c, run by the push that follows) answers canContinue.
+    void loadSavedGame()
+    {
+        // OG-183 review: the world session's Continue is RetailSessionHost::loadScript -> loadGame(false) 0x33ef25,
+        // whose SaveGame::LoadAndApply reads Gangstar2.sav (RetailWorldScriptGame::loadAndApplySave): the original's
+        // GetDefaultFilename. OG-474: the CityRender start's Continue loads the Windows checkpoint (OpenGangstar.sav,
+        // loadWindowsCheckpointGame), so FileStream::Exist answers from it: one LoadAndApply refuses (empty, or a
+        // block cut short) still offers Continue, which then starts the New Game of loadGame's resetGame(false, -1).
+        const char* saveName = retailSession ? retailSaveFilename : windowsCheckpointFilename;
+        {
+            const std::unique_ptr<IFileStream> save(assets.openSavedFile(saveName));
+            canContinue = save != nullptr;
+        }
+        // OG-476: the achievements are GSMainMenu::ctor's LoadAndApply over that same file (loadMenuAchievementSave):
+        // a checkpoint the save codec refuses (a block cut short) still applies its blocks 8 / 16 up to the short
+        // read. Without an OpenGangstar.sav the CityRender menu keeps reading an imported Gangstar2.sav (port-only,
+        // SAVES.md "Save and menu follow-ups (OG-476)").
+        achievements.reset();
+        try {
+            achievements = loadMenuAchievementSave(assets, canContinue ? saveName : retailSaveFilename);
+            if (achievements)
+                std::cout << "Restored " << achievements->completedCount() << " retail achievements.\n";
+        } catch (const std::runtime_error& error) {
+            std::cerr << "Could not restore saved achievements. " << error.what() << '\n';
+        }
+    }
 
     // RenderFX::EventListener: MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275 (the state handler of the
     // event character, RetailMenuFX).
@@ -493,37 +527,9 @@ bool menuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm
 
 MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
                          RetailStringManager& strings, bool retailSession)
-    : runtime(std::make_unique<Runtime>(assets, strings))
+    : runtime(std::make_unique<Runtime>(assets, strings, retailSession))
 {
-    std::optional<RetailSavedState> checkpoint;
-    if (retailSession) {
-        // OG-183 review: the world session's Continue is RetailSessionHost::loadScript -> loadGame(false) 0x33ef25,
-        // whose SaveGame::LoadAndApply reads Gangstar2.sav (RetailWorldScriptGame::loadAndApplySave). The
-        // original enables Continue on FileStream::Exist 0x34edd9 of SaveGame::GetDefaultFilename 0x343f65
-        // (Gangstar2.sav) alone; the Windows checkpoint is not read. loadMenuAchievementState (below, no
-        // checkpoint) restores the achievements from that same file.
-        const std::unique_ptr<IFileStream> save(assets.openSavedFile(retailSaveFilename));
-        runtime->canContinue = save != nullptr;
-    } else {
-        // OG-474: FileStream::Exist 0x34edd9 alone, as on the session: an OpenGangstar.sav LoadAndApply refuses
-        // (empty, or a block cut short) still offers Continue, which then starts the New Game of
-        // ScriptManager::loadGame's resetGame(false, -1) (loadWindowsCheckpointGame). The codec read below only
-        // restores the menu achievements.
-        const std::unique_ptr<IFileStream> save(assets.openSavedFile(windowsCheckpointFilename));
-        runtime->canContinue = save != nullptr;
-        try {
-            checkpoint = readWindowsOpeningCheckpoint(assets);
-        } catch (const std::runtime_error& error) {
-            std::cerr << "Could not load the Windows checkpoint: " << error.what() << '\n';
-        }
-    }
-    try {
-        runtime->achievements = loadMenuAchievementState(assets, checkpoint ? &*checkpoint : nullptr);
-        if (runtime->achievements)
-            std::cout << "Restored " << runtime->achievements->completedCount() << " retail achievements.\n";
-    } catch (const std::runtime_error& error) {
-        std::cerr << "Could not restore saved achievements. " << error.what() << '\n';
-    }
+    runtime->loadSavedGame();
     const std::unique_ptr<IFileStream> file(assets.openResource(menuFile));
     if (!file || !file->size() || file->size() > 16 * 1024 * 1024)
         throw std::runtime_error("Could not open the retail SWF menu.");
@@ -578,6 +584,10 @@ void MenuRuntime::advance(double milliseconds)
     // MenuFX::Update 0x3f0139: RenderFX::Update 0x3f0041 (the movie advances, then the clicks whose
     // release animation stopped are sent), the top state's Update(int), and the hide of the
     // registered states whose "hide" animation stopped.
+    // OG-476: GSMainMenu::update 0x2e2fa9 (the main menu's application state, before Application::_Update's
+    // MenuManager::update): MenuManager::enableAnims(true) 0x2e3f79 unless areAnimsEnabled 0x2e3f85 (Menus::Map::Update's
+    // quit cleared it).
+    if (!runtime->inGame && !runtime->menuManager.animsEnabled) runtime->menuManager.animsEnabled = true;
     runtime->menuFX.update(static_cast<int32_t>(milliseconds), false);
     if (runtime->backTouchHeld) {
         // ProcessKeyEvent type 1's posted touch ends with the next update (navigate).
@@ -714,6 +724,32 @@ void MenuRuntime::enterGame()
     runtime->inGame = true;
     runtime->held.reset();
     runtime->backTouchHeld = false;
+}
+
+void MenuRuntime::enterMainMenu()
+{
+    // OG-476: StateMachine::switchState<GSMainMenu> 0x2e3771 (Menus::Map::Update's quit to the menu, 0x2ebc36) runs
+    // GSMainMenu::ctor 0x2e2ff5: TouchScreenBase::clear 0x34c399 of Application +0x2c (0x2e3000, the caller's
+    // touch screen), SaveGame::LoadAndApply(SaveGame::GetDefaultFilename()) 0x2e3014 with the game unloaded
+    // (loadSavedGame: the menu achievements, and the FileStream::Exist answer the push reads), MenuManager::push(
+    // "MainMenu", true) 0x2e3026 (Menus::MainMenu::GotFocus 0x2e87f5) and Application::startSoundThread 0x2e302c
+    // (this runtime's SoundManager streams again in advance). The application's SoundManager binding (the world's)
+    // must have ended with the world (ApplicationWorld::quit).
+    if (!runtime->inGame)
+        throw std::logic_error("MenuRuntime::enterMainMenu: GSMainMenu::ctor 0x2e2ff5 runs after a quit to the menu; "
+                               "the main menu is already shown.");
+    if (runtime->soundManager)
+        throw std::logic_error("MenuRuntime::enterMainMenu: the world's SoundManager is still bound "
+                               "(ApplicationWorld::quit unbinds it before the main menu returns).");
+    if (runtime->menuFX.depth() != 0)
+        throw std::logic_error("MenuRuntime::enterMainMenu: Menus::Map::Update's MenuManager::popAll(false) 0x2e6461 "
+                               "leaves the MenuFX stack empty before GSMainMenu::ctor.");
+    runtime->loadSavedGame();
+    runtime->inGame = false;
+    runtime->loadRequested = false;
+    runtime->held.reset();
+    runtime->backTouchHeld = false;
+    runtime->menuManager.push("MainMenu", true);
 }
 
 void MenuRuntime::setText(const RetailHudText& text)

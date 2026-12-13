@@ -1540,6 +1540,42 @@ void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailC
     }
 }
 
+std::vector<std::string> retailCheckpointFallbackUnmodelled(const RetailCheckpointGame& game)
+{
+    if (game.loaded)
+        throw std::logic_error("retailCheckpointFallbackUnmodelled: LoadAndApply returned true, so no New Game ran.");
+    const auto& state = game.state;
+    const int32_t context = state.context.value_or(0);
+    std::vector<std::string> unmodelled;
+    for (const auto& [key, count] : state.ammo)
+        if (count != 0)
+            unmodelled.push_back("ammo type " + std::to_string(key.second) + " of context " + std::to_string(key.first) +
+                                 ": " + std::to_string(count) + " (block 3)");
+    for (const auto& [key, weapon] : state.weapons) {
+        const bool unlocked = weapon.id != 0 && !weapon.locked;
+        if (unlocked || weapon.clip > 0)
+            unmodelled.push_back("weapon " + std::to_string(weapon.id) + " of context " + std::to_string(key.first) +
+                                 (unlocked ? " unlocked" : " locked") + ", clip " + std::to_string(weapon.clip) + " of " +
+                                 std::to_string(weapon.clipSize) + " (block 2)");
+    }
+    if (state.position)
+        unmodelled.push_back("the respawn at the Respawn object nearest (" + std::to_string((*state.position)[0]) + ", " +
+                             std::to_string((*state.position)[1]) + ", " + std::to_string((*state.position)[2]) +
+                             ") (block 4)");
+    if (context != 0) unmodelled.push_back("player context " + std::to_string(context) + " (block 12)");
+    if (state.weaponLimit && *state.weaponLimit != -1)
+        unmodelled.push_back("the weapon limit " + std::to_string(*state.weaponLimit) + " (block 13)");
+    if (state.playerFlag383) unmodelled.push_back("PlayerTest +0x17f set (block 14)");
+    for (size_t other = 0; other < state.armor.size(); ++other)
+        if (static_cast<int32_t>(other) != context && state.armor[other].value_or(0) != 0)
+            unmodelled.push_back("armor " + std::to_string(*state.armor[other]) + " of context " + std::to_string(other) +
+                                 " (block 17)");
+    for (const auto& [id, value] : state.statUpdates)
+        if (id == 28 && value != 0)
+            unmodelled.push_back("stat 28 keeps the bits lockAllWeapons' Weapon::lock clears (block 8)");
+    return unmodelled;
+}
+
 void RetailScriptExecution::skipCutscene(RetailScriptHost& host)
 {
     // ScriptManager::skipCutscene 0x0033d3f1 (hideSkipButton is the native skip button's).

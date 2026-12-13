@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 
@@ -228,6 +229,80 @@ void verifyScriptManagerRestore()
     require(stopped, "A script 59 checkpoint did not stop explicitly at ScriptManager::update.");
 }
 
+// OG-476: the AchievementManager the original leaves after a refused save. RetailAchievementState::loadAndApply is
+// GSMainMenu::ctor's SaveGame::LoadAndApply (game not loaded): the stat (8) and achievement (16) blocks read before a
+// short read stay applied. applyLoadGameFallback is the game-loaded ScriptManager::loadGame fallback: the blocks the
+// refused LoadAndApply applied, then resetGame(false, -1)'s resetNumMissionStat (stats 24 / 49, achievements 0..5).
+// OG-476: WeaponManager::lockAllWeapons 0x3319a1 over the save codec's model: the active context alone, list
+// entries 1..9 locked (entry 0 stays), the active context's ammo 0; the other context keeps both.
+void verifyLockAllWeaponsModel()
+{
+    for (const int32_t active : {0, 1}) {
+        auto target = std::make_unique<RetailSavedStateTarget>(0);
+        target->restoreWeapon(0, active, -1, -1, true);
+        target->restoreWeapon(3, active, 4, 6, true);
+        target->restoreWeapon(9, active, 0, 0, true);
+        target->restoreWeapon(4, 1 - active, 2, 8, true);
+        target->setAmmo(1, 20, active);
+        target->setAmmo(1, 25, 1 - active);
+        target->switchContext(active);
+        target->lockAllWeapons();
+        const auto& state = target->state;
+        const auto weapon = [&](int32_t context, int32_t id) { return state.weapons.at({context, id}); };
+        if (weapon(active, 0).locked || !weapon(active, 3).locked || !weapon(active, 9).locked ||
+            weapon(active, 3).clip != 4 || weapon(active, 3).clipSize != 6 || weapon(1 - active, 4).locked ||
+            state.ammo.at({active, 1}) != 0 || state.ammo.at({1 - active, 1}) != 25)
+            throw std::runtime_error("lockAllWeapons did not lock the active context's weapons 1..9 and zero its ammo "
+                                     "alone (context " + std::to_string(active) + ").");
+    }
+}
+
+void verifyLoadGameFallbackAchievements()
+{
+    const auto makeCatalog = [] {
+        auto catalog = std::make_unique<RetailAchievements>();
+        catalog->stats.resize(50);
+        catalog->missionCount = 10;
+        catalog->missionPercent = 80;
+        catalog->achievements.assign(8, RetailAchievement{0, {}, 0, 0});
+        return catalog;
+    };
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    // The menu read over a save cut inside its last block: everything before the cut is applied.
+    const auto blocks = std::make_unique<std::vector<SaveBlock>>(std::vector<SaveBlock>{
+        {-1, int32_t{0x30302}}, {8, SavePair{7, 9}}, {16, int32_t{6}}, {8, SavePair{24, 4}}, {16, int32_t{2}},
+        {1, int32_t{500}}, {8, SavePair{11, 3}}});
+    auto file = std::make_unique<SaveBytes>(encodeRetailSave(*blocks));
+    file->pop_back(); // block 8 {11, 3} comes up short
+    auto menu = std::make_unique<RetailAchievementState>(*makeCatalog());
+    menu->setGameLoaded(false);
+    require(!menu->loadAndApply(*file), "LoadAndApply accepted a save cut inside its last block.");
+    require(menu->stat(7) == 9 && menu->stat(24) == 4 && menu->stat(11) == 0 && menu->completed(6) &&
+                menu->completed(2) && menu->completedCount() == 2 && menu->takeNotifications().empty(),
+            "The menu's LoadAndApply did not keep the stat and achievement blocks read before the short read.");
+    require(!menu->loadAndApply(SaveBytes{}) && menu->completedCount() == 0 && menu->stat(7) == 0,
+            "The menu's LoadAndApply over an empty file kept an earlier state.");
+    // A whole file: the same, with the last stat.
+    file = std::make_unique<SaveBytes>(encodeRetailSave(*blocks));
+    require(menu->loadAndApply(*file) && menu->stat(11) == 3, "The menu's LoadAndApply refused a whole save.");
+
+    // The game-loaded fallback.
+    auto saved = std::make_unique<RetailSavedState>();
+    saved->statUpdates = {{7, 9}, {24, 5}, {49, 3}, {28, 7}};
+    saved->completedAchievements = {2, 6, 5};
+    auto game = std::make_unique<RetailAchievementState>(*makeCatalog());
+    game->setStat(30, 8); // replaced: the state starts again
+    game->applyLoadGameFallback(*saved);
+    require(game->stat(7) == 9 && game->stat(24) == 0 && game->stat(49) == 0 && game->stat(28) == 7 &&
+                game->stat(30) == 0,
+            "applyLoadGameFallback did not keep the stats but 24 / 49.");
+    require(!game->completed(2) && !game->completed(5) && game->completed(6) && game->completedCount() == 1 &&
+                game->takeNotifications().empty(),
+            "applyLoadGameFallback did not keep the achievements but 0..5.");
+}
+
 void verifyAchievementState()
 {
     RetailAchievements catalog;
@@ -294,6 +369,7 @@ void verifyAchievementState()
     });
     if (state.completed(0) || !state.completed(1) || state.stat(0) != 12 || !state.takeNotifications().empty())
         throw std::runtime_error("Achievement save order, reset, or notification suppression failed.");
+    verifyLoadGameFallbackAchievements();
 }
 
 void verifyFile(const std::filesystem::path& path, const std::filesystem::path& saveDirectory)
@@ -331,6 +407,40 @@ void verifyFile(const std::filesystem::path& path, const std::filesystem::path& 
                 throw std::runtime_error("Main-menu restore lost a completed achievement.");
         std::cout << state->completedCount() << " achievements restored through the main-menu loader.\n";
     }
+    if (std::filesystem::exists(full.parent_path() / "Achievements.gmap")) {
+        // OG-476: the menu's LoadAndApply over an OpenGangstar.sav the codec refuses (the retail save cut inside its
+        // last block): the stat and achievement blocks before the cut apply, as GSMainMenu::ctor 0x2e3014 does.
+        namespace fs = std::filesystem;
+        struct Scratch {
+            fs::path path;
+            ~Scratch()
+            {
+                std::error_code ignored;
+                fs::remove_all(path, ignored);
+            }
+        } scratch{fs::temp_directory_path() / ("OpenGangstar-menu-save-" + std::to_string(GetCurrentProcessId()) + '-' +
+                   std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
+        ResourceFileSystem menuFiles(full.parent_path(), scratch.path);
+        SaveBytes cut(static_cast<size_t>(file->size()));
+        file->seek(0);
+        if (file->read(cut.data(), cut.size()) != cut.size()) throw std::runtime_error("Could not read the retail save.");
+        cut.pop_back();
+        menuFiles.replaceSaveFile(windowsCheckpointFilename, cut);
+        const auto menu = loadMenuAchievementSave(menuFiles, windowsCheckpointFilename);
+        if (!menu) throw std::runtime_error("The menu's LoadAndApply skipped a truncated OpenGangstar.sav.");
+        RetailSavedStateTarget applied(0);
+        if (retailLoadAndApply(cut, applied)) throw std::runtime_error("LoadAndApply accepted the truncated save.");
+        std::map<int32_t, int32_t> stats;
+        for (const auto& stat : applied.state.statUpdates) stats[stat.first] = stat.second;
+        for (const auto& [id, value] : stats)
+            if (menu->stat(static_cast<size_t>(id)) != value)
+                throw std::runtime_error("The menu's LoadAndApply lost stat " + std::to_string(id) + '.');
+        for (const auto id : applied.state.completedAchievements)
+            if (!menu->completed(static_cast<size_t>(id)))
+                throw std::runtime_error("The menu's LoadAndApply lost achievement " + std::to_string(id) + '.');
+        std::cout << menu->completedCount() << " achievements and " << stats.size()
+                  << " stats applied from a truncated OpenGangstar.sav by the main-menu LoadAndApply.\n";
+    }
     const auto serialized = encodeRetailSave(blocks);
     SaveBytes original(static_cast<size_t>(file->size()));
     file->seek(0);
@@ -344,6 +454,64 @@ void verifyFile(const std::filesystem::path& path, const std::filesystem::path& 
 // ScriptManager::loadGame 0x33ef25 runs resetGame(false, -1) at 0x33ef74 and Continue is a New Game. Whatever
 // LoadAndApply accepts loads as in the original: another version word, a missing version block, a trailing
 // partial block header, a payload size word that disagrees with the block type, no cash or armor block.
+// OG-476: a checkpoint cut inside its last block. The blocks before the cut stay applied, and loadGame's
+// resetGame(false, -1) resets only what it stores: the New Game keeps the other context's ammo, the weapons' clips
+// (locked on the active context), the position, the stats and achievements, the weapon limit and +0x17f.
+// retailCheckpointFallbackUnmodelled lists what the CityRender start cannot hold.
+void verifyCheckpointFallbackKeeps(ResourceFileSystem& files, const CityScriptProgram& program)
+{
+    const auto require = [](bool condition, const std::string& message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto blocks = std::make_unique<std::vector<SaveBlock>>(std::vector<SaveBlock>{
+        {-1, int32_t{windowsOpeningCheckpointVersion}}, {0, int32_t{19}}, {1, int32_t{700}},
+        {2, SaveWeapon{0, -1, -1, 0, 0}}, {2, SaveWeapon{3, 6, 4, 0, 0}}, {2, SaveWeapon{4, 8, 2, 1, 0}},
+        {3, SaveAmmo{1, 0, 20}}, {3, SaveAmmo{1, 1, 25}}, {4, SavePosition{4.f, 5.f, 6.f}},
+        {8, SavePair{7, 9}}, {8, SavePair{24, 5}}, {16, int32_t{6}}, {16, int32_t{2}}, {13, int32_t{3}},
+        {14, int32_t{0}}, {17, SavePair{0, 30}}, {12, int32_t{0}}});
+    auto file = std::make_unique<SaveBytes>(encodeRetailSave(*blocks));
+    file->pop_back(); // block 12 comes up short
+    files.replaceSaveFile(windowsCheckpointFilename, *file);
+    const auto game = loadWindowsCheckpointGame(files, program);
+    require(game && !game->loaded, "A checkpoint cut inside block 12 was not refused.");
+    const auto& state = game->state;
+    require(!state.cash && !state.armor[0] && state.completedScripts.empty(),
+            "loadGame's resetGame(false, -1) left the cash, the armor or the scripts.");
+    require(state.ammo.at({0, 1}) == 0 && state.ammo.at({1, 1}) == 25,
+            "lockAllWeapons did not zero the active context's ammo alone.");
+    require(!state.weapons.at({0, 0}).locked && state.weapons.at({0, 3}).locked && state.weapons.at({0, 3}).clip == 4 &&
+                !state.weapons.at({1, 4}).locked,
+            "lockAllWeapons did not lock the active context's weapons 1..9 alone.");
+    require(state.position == SavePosition{4.f, 5.f, 6.f} && state.weaponLimit == 3 && state.playerFlag383 &&
+                state.statUpdates.size() == 2 && state.completedAchievements.size() == 2,
+            "The refused checkpoint's New Game lost what resetGame(false, -1) does not reset.");
+    const auto unmodelled = retailCheckpointFallbackUnmodelled(*game);
+    const auto has = [&](const std::string& prefix) {
+        return std::any_of(unmodelled.begin(), unmodelled.end(),
+                           [&](const std::string& line) { return line.rfind(prefix, 0) == 0; });
+    };
+    require(unmodelled.size() == 6 && has("ammo type 1 of context 1: 25") && has("weapon 3 of context 0 locked, clip 4") &&
+                has("weapon 4 of context 1 unlocked, clip 2") && has("the respawn at the Respawn object nearest") &&
+                has("the weapon limit 3") && has("PlayerTest +0x17f set"),
+            "retailCheckpointFallbackUnmodelled did not list the kept values the CityRender start drops (" +
+                std::to_string(unmodelled.size()) + " lines).");
+    // An empty file keeps nothing.
+    files.replaceSaveFile(windowsCheckpointFilename, SaveBytes{});
+    const auto empty = loadWindowsCheckpointGame(files, program);
+    require(empty && !empty->loaded && retailCheckpointFallbackUnmodelled(*empty).empty(),
+            "An empty checkpoint's New Game kept a value.");
+    // A loaded checkpoint ran no New Game.
+    auto loaded = std::make_unique<RetailCheckpointGame>();
+    loaded->loaded = true;
+    bool refused = false;
+    try {
+        (void)retailCheckpointFallbackUnmodelled(*loaded);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "retailCheckpointFallbackUnmodelled accepted a loaded checkpoint.");
+}
+
 void verifyContinueFallback(ResourceFileSystem& files, const CityScriptProgram& program)
 {
     const auto require = [](bool condition, const char* message) {
@@ -455,6 +623,7 @@ void verifyContinueFallback(ResourceFileSystem& files, const CityScriptProgram& 
         }
         require(refused, "A checkpoint the CityRender start cannot restore was not refused.");
     }
+    verifyCheckpointFallbackKeeps(files, program);
 }
 
 // OG-474: requireCheckpointResetState, the production check after Continue's restoreOpeningCheckpoint.
@@ -783,6 +952,11 @@ void verifySaveDirectory()
     }
     if (!refused) throw std::runtime_error("Continue loaded a checkpoint without the player fields.");
     verifyContinueFallback(files, *program);
+    // OG-476: GSMainMenu::ctor's LoadAndApply returns before any block for an absent or empty file.
+    files.replaceSaveFile(windowsCheckpointFilename, SaveBytes{});
+    if (loadMenuAchievementSave(files, windowsCheckpointFilename) ||
+        loadMenuAchievementSave(files, "OpenGangstar-absent.sav"))
+        throw std::runtime_error("The menu's LoadAndApply read an absent or empty save.");
     ResourceFileSystem fresh(data, scratch.path / "fresh");
     if (loadWindowsCheckpointGame(fresh, *program) || readWindowsOpeningCheckpoint(fresh))
         throw std::runtime_error("An absent Windows checkpoint was loaded.");
@@ -819,6 +993,7 @@ try {
         return 2;
     }
     verifyCodec();
+    verifyLockAllWeaponsModel();
     verifyRestore();
     verifyScriptManagerRestore();
     verifyCheckpointResetState();

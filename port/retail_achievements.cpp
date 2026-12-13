@@ -197,6 +197,25 @@ void RetailAchievementState::restore(const std::vector<SaveBlock>& blocks)
     notifications.clear();
 }
 
+bool RetailAchievementState::loadAndApply(const std::vector<uint8_t>& file)
+{
+    reset();
+    AchievementRestoreTarget target(*this, stats.size(), achievementComplete.size());
+    const bool loaded = retailLoadAndApply(file, target);
+    notifications.clear();
+    return loaded;
+}
+
+void RetailAchievementState::applyLoadGameFallback(const RetailSavedState& state)
+{
+    std::vector<SaveBlock> blocks;
+    for (const auto& [id, value] : state.statUpdates) blocks.push_back({8, SavePair{id, value}});
+    for (const auto id : state.completedAchievements) blocks.push_back({16, id});
+    restore(blocks);
+    resetNumMissionStat();
+    notifications.clear();
+}
+
 void RetailAchievementState::capture(RetailSavedState& state) const
 {
     // SampleAndSave writes every stat, then the completed achievement IDs, in ID order.
@@ -461,5 +480,22 @@ std::optional<RetailAchievementState> loadMenuAchievementState(ResourceFileSyste
     RetailAchievementState state(readRetailAchievements(files));
     state.setGameLoaded(false);
     state.restore(readRetailSave(*save));
+    return state;
+}
+
+std::optional<RetailAchievementState> loadMenuAchievementSave(ResourceFileSystem& files, const char* filename)
+{
+    // GSMainMenu::ctor 0x2e3014: SaveGame::LoadAndApply opens the file (FileStream(name, 1), IsValid) and returns
+    // before any block when it is absent or FileStream::Size() <= 0.
+    const std::unique_ptr<IFileStream> save(files.openSavedFile(filename));
+    if (!save || save->size() <= 0) return std::nullopt;
+    if (save->size() > 16 * 1024 * 1024) throw RetailSaveError("Retail save exceeds the supported size.");
+    SaveBytes bytes(static_cast<size_t>(save->size()));
+    save->seek(0);
+    if (save->read(bytes.data(), bytes.size()) != bytes.size())
+        throw RetailSaveError(std::string("Could not read ") + filename + '.');
+    RetailAchievementState state(readRetailAchievements(files));
+    state.setGameLoaded(false); // the main menu: GSLoading::s_bGameLoaded clear
+    (void)state.loadAndApply(bytes); // the result is not read (GSMainMenu::ctor ignores it)
     return state;
 }

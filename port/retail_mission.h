@@ -424,6 +424,15 @@ struct RetailCheckpointCityState {
 // 0..5 as the save leaves them (resetNumMissionStat). Throws std::logic_error naming the call otherwise, and
 // for a recorded call it has no check for.
 void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailCheckpointCityState& city);
+// OG-476: Continue over a Windows checkpoint SaveGame::LoadAndApply refused (game.loaded false). In the original the
+// blocks read before the short read stay applied, and loadGame's resetGame(false, -1) 0x33ef74 resets only what it
+// stores, so the New Game keeps the rest. The CityRender New Game models the stats and achievements alone
+// (RetailAchievementState::applyLoadGameFallback); this lists, one line each, every kept value it cannot hold, for
+// Continue to print: the other context's ammo (block 3; lockAllWeapons 0x3319a1 zeroes the active context's),
+// weapons other than Fists left unlocked or holding a clip (block 2), the respawned position (block 4), a context
+// other than 0 (block 12), the weapon limit (block 13), PlayerTest +0x17f (block 14), an armor of the other context
+// (block 17), and stat 28's bits of the locked weapon types. Empty when nothing was kept. Throws on a loaded game.
+std::vector<std::string> retailCheckpointFallbackUnmodelled(const RetailCheckpointGame& game);
 
 // World callees of ScriptManager::update 0x0033f511 outside the Script VM, in source order.
 // Every method names its original callee; there are no defaults.

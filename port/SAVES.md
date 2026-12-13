@@ -327,11 +327,12 @@ checks the version block and takes an absent cash or armor as resetGame's
 negative cash or armor, which the CityRender start cannot hold; the message
 names the reason.
 
-Known difference (OG-474 review): for a block cut short the original has
-already applied the blocks before it, and `resetGame(false, -1)` does not
-reset all of them (block 3 ammo, block 8 stats other than 24 / 49, blocks
-12, 13 and 14, block 16 achievements other than 0..5). The CityRender New
-Game fallback drops them. A production checkpoint is never cut short.
+Known difference (OG-474 review, narrowed by OG-476): for a block cut short
+the original has already applied the blocks before it, and
+`resetGame(false, -1)` does not reset all of them. OG-476 keeps the stats
+and achievements on the CityRender start and prints every other kept value
+it drops; see "Save and menu follow-ups (OG-476)". A production checkpoint
+is never cut short.
 
 **The reset state the recorded calls rely on.** After
 `restoreOpeningCheckpoint` (and Factions::init) the Continue path calls
@@ -368,9 +369,138 @@ own changes: block 4 respawned to the nearest Respawn object
 (script 17, Respawn_00) and the shipped one (script 17, cash 381, weapons
 and stats, Respawn_01). The run writes nothing to the save directory.
 
-An in-process New Game, quit and Continue is not possible yet: after the quit
-sequence the application's CHudManager stays shown, and the second session's
-RetailHud::bindControls stops.
+OG-476: the `--save-dir` with a session save must also hold the smoke marker
+(see "Save and menu follow-ups (OG-476)"). The in-process New Game, quit and
+Continue is `--quit-to-menu-smoke-test` (OG-476).
+
+### Save and menu follow-ups (OG-476)
+
+**Quit to the main menu (retail session).** Menus::Map::Update 0x2ebb31,
+the confirmed quit branch (the in-game menu's Quit button sets +0x68 = 1 in
+Menus::Map::Notify 0x2e78ad, Confirm pushes "Confirm"):
+
+- 0x2ebb96..0x2ebba4 `getMission()->getState() != 4` (no mission running),
+  then 0x2ebbaa..0x2ebbbc `SaveGame` ctor, `SampleAndSave(GetDefaultFilename)`
+  0x344821, dtor.
+- 0x2ebbc8 `PlayerTest::switchContext(0, false)`.
+- 0x2ebbd6..0x2ebbf0 `MenuManager::setText(0..16, -1, 0)`.
+- 0x2ebbf6 `enableAnims(false)` (`strb r1, [r0, #0x199]`), 0x2ebbfe
+  `popAll(false)`.
+- 0x2ebc04..0x2ebc1c `StateMachine::popState` while the stack is not empty.
+- 0x2ebc26 `SoundManager::endCutscene`, 0x2ebc2a `GS3DStuff::unload`
+  0x2de919, 0x2ebc2e..0x2ebc36 `switchState<GSMainMenu>` 0x2e3771 (reached
+  through the GOT, 0x4b4648).
+
+GS3DStuff::unload's application-owner steps: 0x2de968..0x2de974 the
+CHudManager +0x88 MiniMap's `deregisterAllForMapTracking` 0x329565,
+0x2de97c `CHudManager::init` 0x3235a5 (+0xcc = NULL, activeHud = the walking
+HUD; it does not hide the HUD), `GSLoading::setGameLoaded` 0x2deaba,
+`SoundManager::clear` / `init` 0x2deb02 / 0x2deb08. GSMainMenu::ctor
+0x2e2ff5: `TouchScreenBase::clear`, `SaveGame::LoadAndApply` 0x2e3014 (game
+not loaded: blocks 8 / 16 only), `push("MainMenu", true)`,
+`startSoundThread`. GSMainMenu::update 0x2e2fa9 enables the anims again.
+
+Why the HUD is hidden after a quit: GSInGameMenu::update 0x2e2725's phase
+0 -> 1 runs `Application::SetDrawAll(false)` (0x2e2858) and
+`CHudManager::hide` (0x2e2860) as it pushes "Map". GSInGameMenu's dtor
+0x2e2885 only unlocks the HUD, and GS3DStuff's dtor 0x2dad05 is empty, so the
+HUD stays hidden until the next GS3DStuff::ctor shows it (0x2dbf38).
+
+The port: `ApplicationWorld::quitToMainMenu` (vulkan.cpp) runs the
+confirmed branch: the quit save through the session's `RetailWorldSave`
+(only when the mission state is not 4), `switchContext(0, false)`, the 17
+`setText` calls, anims off and `popAll(false)`, `endCutscene`, then the
+world's teardown (`quit()`; the popState loop is fused into
+`~RetailWorldSession`, so `endCutscene` runs before it rather than after:
+a documented order difference), the MiniMap's
+`deregisterAllForMapTracking` and `CHudManager::init`. The application HUD
+drops its Ammo +0x38 weapon pointer with the world (`ApplicationWorld`
+dtor). In the original the WeaponManager is the application's (Application
++0x50), but unload's `WeaponManager::clean` 0x3311e9 deletes its Weapons, so
+the original's pointer dangles too; only `Ammo::draw2d` reads it, and the HUD
+stays hidden until the next session's switchWeapon has set it again.
+Natively the HUD frame reads it every frame, shown or not
+(`RetailWorldHud::ammoWeapon`), so the dangling pointer crashed the second
+session's first HUD frame. The vulkan.cpp `quitToMainMenu`
+lambda then destroys the `ApplicationWorld` (SoundManager clear), clears
+the touch screen, and calls `MenuRuntime::enterMainMenu` (GSMainMenu::ctor:
+the menu's LoadAndApply, `push("MainMenu", true)`).
+
+Not ported: Menus::Map's GotFocus 0x2e90cd, LostFocus 0x2e92f5 and Update
+UI. Pushing "Map" still throws in the port, so production cannot reach the
+quit. `--quit-to-menu-smoke-test --retail-session` (fresh, empty
+`--save-dir`) stands in for the in-game menu: New Game, run until the HUD is
+shown (update 587, script 94's handoff to 17), 30 more updates, then
+GSInGameMenu's `SetDrawAll(false)` and `CHudManager::hide`, then the quit.
+It checks that the world is gone, Gangstar2.sav was written (1792 bytes),
+the HUD is hidden and the main menu shows Continue. It then presses
+Continue in the same process and runs the session Continue checks (script
+17 running, +0x5c 0, the resampled file equal to the quit save except
+blocks 4 / 14), and checks that GS3DStuff::ctor shows the HUD again. The
+CityRender start has no in-game menu, so the flag needs `--retail-session`.
+
+**A save cut short: what the New Game keeps.** ScriptManager::resetGame
+0x33ed95 does not touch ammo directly, but its `lockAllWeapons` 0x33ee48
+(`WeaponManager::lockAllWeapons` 0x3319a1) works on the active context
+(PlayerTest +0x1ac) alone:
+
+- 0x3319b6 previousIndex (+0x1c) = -1;
+- 0x3319be..0x3319da `Weapon::lock` 0x330465 on list entries 1..9 (entry 0,
+  the Fists, is never locked). `Weapon::lock` calls
+  `AchievementManager::onWeapon(type, true)` 0x345935, which clears the
+  weapon type's bit in stat 28;
+- 0x3319dc..0x3319f6 that context's seven ammo counts (+0xc) = 0;
+- 0x331a00 `CHudManager::toggleWeaponSelector(false)`.
+
+So after a refused save the New Game keeps: the other context's ammo and
+weapons, the weapons' clips, the respawned position (block 4), the stats
+other than 24 / 49 (with stat 28's locked-type bits cleared), the
+achievements other than 0..5, the context (12), the weapon limit (13) and
+PlayerTest +0x17f (14). `RetailSavedStateTarget::lockAllWeapons` now models
+the active context, entries 1..9 and the ammo (before, it locked every held
+weapon and kept the ammo). It does not model stat 28 (no weapon catalogue).
+
+- Session: already faithful through the shared `retailScriptManagerLoadGame`.
+  `--continue-fallback-smoke-test <empty|truncated> --retail-session` writes
+  an empty Gangstar2.sav, or the shipped one minus its last byte, into a
+  fresh `--save-dir`, presses Continue, and at step 12 compares the
+  session's resample with the codec's model of the applied blocks plus
+  resetGame's stores (stat 28 from the session's weapon types). Truncated:
+  14 ammo counts, 20 weapons, 50 stats, 2 achievements, +0x17f 1, all held;
+  +0x5c 1 (the New Game's automatic script).
+- CityRender: `RetailAchievementState::applyLoadGameFallback` restores the
+  stats and achievements the refused load applied, then
+  `resetNumMissionStat`. Everything else it cannot hold is listed by
+  `retailCheckpointFallbackUnmodelled` and printed on stderr as
+  `Continue: the original's New Game keeps N values ... they are DROPPED
+  here` with one `dropped:` line each: the other context's ammo, weapons
+  other than Fists unlocked or with a clip, the respawn position, a context
+  other than 0, the weapon limit, +0x17f, the other context's armor, and
+  stat 28's locked-type bits (kept as saved). stdout gets one summary line
+  (`Continue: kept N stats and M achievements ...; K other kept values
+  dropped.`).
+
+**Menu achievements over a refused OpenGangstar.sav.** GSMainMenu::ctor's
+LoadAndApply runs with the game not loaded, so blocks 8 / 16 apply in file
+order up to the short read. `MenuRuntime::loadSavedGame` now reads the
+achievements from the session's save (Gangstar2.sav on the retail session,
+OpenGangstar.sav on CityRender when it exists, else Gangstar2.sav) through
+`loadMenuAchievementSave` (`RetailAchievementState::loadAndApply`). Before,
+a codec-refused OpenGangstar.sav fell back to the save directory's
+Gangstar2.sav. Now a truncated OpenGangstar.sav gives its own achievements
+(`Restored N retail achievements.`), and an empty one gives none. The same
+function runs again on each return to the main menu (`enterMainMenu`).
+
+**Save-dir guard.** A run of `--opening-smoke-test --retail-session` or
+`--quit-to-menu-smoke-test` into a fresh (absent or empty) `--save-dir`
+writes the marker `OpenGangstar.smoke-save-dir` (fixed text) there first;
+both refuse a `--save-dir` that already holds files (OG-476 review: before,
+the session opening smoke started a New Game in any directory and
+overwrote its Gangstar2.sav).
+`--continue-smoke-test --retail-session` accepts a non-empty `--save-dir`
+only when it holds exactly `Gangstar2.sav` and that marker with its exact
+text; a user save directory never holds it. A fresh, empty directory still
+gets a copy of the shipped save.
 
 **OG-315 review nits.** The opening smoke's Continue branch read its
 expected values through a second `loadCityScriptProgram` and

@@ -9755,6 +9755,13 @@ class ApplicationWorld {
     // SoundManager::clear) are the quit sequence's (presentImages). Runs once; the destructor runs it if the
     // sequence did not.
     void quit();
+    // OG-476: the in-game menu's quit to the main menu, Menus::Map::Update 0x2ebb31's confirmed branch (Map::Notify
+    // button 3 set +0x68, Menus::Confirm::Confirmed 0x2e7385 true), 0x2ebb96..0x2ebc36, over this world and the
+    // application's MenuManager: the quit save, PlayerTest::switchContext(0, false), the MenuManager texts / anims /
+    // popAll, the popState loop, SoundManager::endCutscene and GS3DStuff::unload (quit() releases the session, then
+    // CHudManager::init). The caller then destroys this world (unload's SoundManager::clear) and runs
+    // switchState<GSMainMenu>'s ctor (MenuRuntime::enterMainMenu). Runs once, on a loaded game.
+    void quitToMainMenu();
     ApplicationWorld(const ApplicationWorld&) = delete;
     ApplicationWorld& operator=(const ApplicationWorld&) = delete;
 
@@ -10054,12 +10061,75 @@ void ApplicationWorld::quit()
     world.reset();
     current = nullptr;
     hud.releaseControls();
+    // OG-476: CHudManager +0x9c Ammo +0x38 (Ammo::setWeapon 0x325ed5) points at a Weapon of the WeaponManager. The
+    // original's WeaponManager is the application's (Application::Init news it into Application +0x50 at 0x2d567c), but
+    // GS3DStuff::unload's WeaponManager::clean 0x3311e9 (0x2deab4) deletes both contexts' Weapons (vt+0x10), so the
+    // original's pointer dangles too. It is never read there: Ammo::draw2d 0x325f95 is its only reader, and the HUD
+    // stays hidden until the next GS3DStuff::ctor shows it, after PlayerTest's switchWeapon has set it again.
+    // Natively the WeaponManager is this world's and the HUD frame reads the pointer every frame, shown or not
+    // (RetailWorldHud::ammoWeapon), so the application HUD drops it with the world (no weapon, as before any
+    // setWeapon).
+    hud.ammo.setWeapon(nullptr);
     app.bindScriptManager(nullptr);
     // The late-built views borrow parts of the destroyed session: drop them before the binding they reach.
     playerCombat.source.reset();
     playerRespawn.respawner.reset();
     hudControls.binding.reset();
     scriptManager.reset();
+}
+
+// OG-476: Menus::Map::Update 0x2ebb31 (llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so), the branch
+// taken when Map +0x68 is set (Map::Notify 0x2e78ad, button 3) and Menus::Confirm::Confirmed 0x2e7385 of
+// MenuManager::getState("Confirm") is true. GSInGameMenu::update 0x2e2725 has hidden the HUD before (phase 0 -> 1:
+// push("Map"), SetDrawAll(false), CHudManager::hide 0x323d69 at 0x2e2860), and neither GSInGameMenu::dtor 0x2e2885
+// (CHudManager::unlock) nor GS3DStuff::dtor 0x2dad05 (empty) shows it again: after the quit the application HUD is
+// hidden until the next GS3DStuff::ctor 0x2dbef9 shows it (0x2dbf38). So the next world's RetailHud::bindControls
+// (CHudManager::CHudManager builds the controls before any IHud show) holds.
+void ApplicationWorld::quitToMainMenu()
+{
+    auto& session = require("Menus::Map::Update 0x2ebb31 (the quit to the main menu)");
+    // 0x2ebb96..0x2ebba4: ScriptManager::getInstance 0x33d361 ->getMission 0x33d08d ->Mission::getState 0x335c99.
+    auto* mission = session.host().mission();
+    if (!mission)
+        throw std::logic_error("Menus::Map::Update 0x2ebb9e: Mission::getState 0x335c99 reads ScriptManager +0x3c, "
+                               "which is NULL before GS3DStuff::load step 11's loadMissions.");
+    // 0x2ebba6..0x2ebbbc: unless the state is 4, SaveGame game (0x343ff1); game.SampleAndSave(SaveGame::
+    // GetDefaultFilename() 0x343f65) 0x344821; ~SaveGame 0x343fd1. The session's SampleAndSave source writes
+    // <save dir>/Gangstar2.sav (nothing while no game is loaded, retailSampleAndSave).
+    if (mission->getState() != 4) (void)RetailSaveGame(files, session.saveSource()).sampleAndSave();
+    // 0x2ebbc0..0x2ebbc8: PlayerTest::GetPlayer 0x300dc9 ->switchContext(0, false) 0x301a75.
+    const auto& player = session.player();
+    if (!player)
+        throw std::logic_error("Menus::Map::Update 0x2ebbc8: PlayerTest::switchContext 0x301a75 on "
+                               "PlayerTest::s_player NULL (GS3DStuff::load step 9 has not run).");
+    player->switchContext(0, false);
+    // 0x2ebbcc..0x2ebbf0: MenuManager::setText(0, -1, 0) 0x2e564d, then setText(1..16, -1, 0).
+    auto& manager = menu.menuManager();
+    for (int32_t slot = 0; slot <= 16; ++slot) manager.setText(slot, -1, nullptr);
+    // 0x2ebbf6: MenuManager::enableAnims(false) 0x2e3f79 (+0x199 = 0; GSMainMenu::update 0x2e2fa9 sets it again).
+    manager.animsEnabled = false;
+    // 0x2ebbfe: MenuManager::popAll(false) 0x2e6461 (the Confirm and Map states).
+    manager.popAll(false);
+    // 0x2ebc26: SoundManager::getInstance 0x2d40cd ->endCutscene 0x352a55. The original runs it after the popState
+    // loop (0x2ebc04..0x2ebc1c); natively that loop is ~RetailWorldSession's, fused with the unload below, so it runs
+    // first here (documented order difference: the popped states' dtors read no cutscene sound state, and unload's
+    // SoundManager::clear 0x352750 deletes the SoundManager it reset).
+    audio.endCutscene();
+    // 0x2ebc04..0x2ebc1c StateMachine::getInstance 0x2d44c5 ->popState 0x2d63f9 while the stack is not empty, then
+    // 0x2ebc2a GS3DStuff::unload 0x2de919: quit() (~RetailWorldSession pops the session's states, then releases every
+    // world owner in GS3DStuff::tearDown's order, WORLD_LOAD.md; unload's own world steps, ScriptManager::unload
+    // 0x33fcb0 included, end with those owners). Unload's application-owner steps, after the world's (the original
+    // runs the first two between SceneNodeManager::tearDown 0x2de964 and freeGameData 0x2de9d2):
+    //   0x2de968..0x2de974 CHudManager +0x88 MiniMap (when set) ->deregisterAllForMapTracking 0x329565: the
+    //            tracked level objects of the unloaded world leave the application MiniMap, below.
+    //   0x2de97c CHudManager::init 0x3235a5: +0xcc = NULL, activeHud (+4) = +8 (the walking HUD), below.
+    //   0x2dea58 Map::clean 0x328b10: not modelled, as in Application::Quit (the Map texture ends with the driver).
+    //   0x2deaba GSLoading::setGameLoaded(false): the loader's word ends with the session (quit() unbinds it).
+    //   0x2deb02..0x2deb2e SoundManager::clear / init / allocBuffers / the volumes: the world's RetailAudio ends with
+    //            this ApplicationWorld (the caller destroys it); the next world builds its own with the saved volumes.
+    quit();
+    hud.minimap().deregisterAllForMapTracking();
+    hud.init();
 }
 
 RetailWorldSession& ApplicationWorld::require(const char* row)
@@ -10320,7 +10390,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    const SplashFrames* splash = nullptr, Win32TouchInput* touch = nullptr,
                    ResourceFileSystem* assets = nullptr, RetailLanguage language = RetailLanguage::english,
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
-                   bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false)
+                   bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
+                   bool quitToMenuTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -10550,6 +10621,25 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         menu.reset(); // MenuManager::tearDown 0x2e6148
         applicationWorld.reset(); // Map::clean 0x328b10, CarSounds::Clean 0x35020c, SoundManager::clear 0x352750
         if (application) application->bindHud(nullptr);
+    };
+    // OG-476: the in-game menu's quit to the main menu on the retail session: Menus::Map::Update 0x2ebb31's confirmed
+    // branch (ApplicationWorld::quitToMainMenu: the quit save, the MenuManager steps, the popState loop,
+    // SoundManager::endCutscene, GS3DStuff::unload), then StateMachine::switchState<GSMainMenu> 0x2e3771 (0x2ebc36):
+    // GSMainMenu::ctor 0x2e2ff5 over the application's MenuManager (TouchScreenBase::clear, the menu's
+    // SaveGame::LoadAndApply, push("MainMenu", true), MenuRuntime::enterMainMenu). The application, its CHudManager
+    // and MenuManager stay; a later Continue or New Game builds the next ApplicationWorld over them. Nothing in
+    // production reaches it yet: Menus::Map's GotFocus / LostFocus / Update are unported (menu_runtime_fx.cpp), so the
+    // in-game menu cannot be shown on the session (SAVES.md "Quit to the main menu (OG-476)").
+    const auto quitToMainMenu = [&] {
+        if (!applicationWorld || !menu || !application)
+            throw std::logic_error("OG-476: the quit to the main menu needs the retail session's world and menu runtime.");
+        sessionFrame.reset(); // OG-286b: the switch-on 3D frame borrows the world's session
+        applicationWorld->quitToMainMenu();
+        applicationWorld.reset(); // GS3DStuff::unload's SoundManager::clear 0x352750: the world's RetailAudio
+        application->touchScreen().clear(); // GSMainMenu::ctor 0x2e3000: TouchScreenBase::clear 0x34c399
+        touch->clearMenuPointerEvents();
+        menu->enterMainMenu();
+        touch->startMenuPointer();
     };
 
     double nextMenuFrame = 0;
@@ -13330,10 +13420,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         } else {
                             // OG-474: SaveGame::LoadAndApply 0x34425d returned false (no file, an empty file or a
                             // block cut short), so ScriptManager::loadGame 0x33ef25 ran resetGame(false, -1) at
-                            // 0x33ef74: the New Game start. OG-474 review: for a block cut short the original
-                            // keeps what the blocks before it applied and resetGame(false, -1) does not reset
-                            // (block 3 ammo, block 8 stats but 24 / 49, block 12 context, block 13, block 14,
-                            // block 16 achievements but 0..5); this start drops them (SAVES.md, OG-474).
+                            // 0x33ef74: the New Game start. For a block cut short the original keeps what the blocks
+                            // before it applied and resetGame(false, -1) does not reset. OG-476: the CityRender New
+                            // Game keeps the stats and achievements (applyLoadGameFallback, below) and prints every
+                            // other kept value it cannot hold (retailCheckpointFallbackUnmodelled; SAVES.md, OG-476).
                             std::cout << "Continue: SaveGame::LoadAndApply refused OpenGangstar.sav ("
                                       << (continued ? "an empty file or a block cut short" : "no file")
                                       << "); ScriptManager::loadGame ran resetGame(false, -1), a New Game.\n"
@@ -13371,6 +13461,27 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->achievements.emplace(readRetailAchievements(*assets));
                     } catch (const std::runtime_error& error) {
                         std::cerr << "Could not load retail achievements. " << error.what() << '\n';
+                    }
+                    if (continued && !continued->loaded) {
+                        // OG-476: the stats (block 8) and achievements (block 16) LoadAndApply applied before the
+                        // short read, after resetGame(false, -1)'s resetNumMissionStat 0x344ff1.
+                        if (render->achievements) render->achievements->applyLoadGameFallback(continued->state);
+                        else if (!continued->state.statUpdates.empty() || !continued->state.completedAchievements.empty())
+                            std::cerr << "Continue: no AchievementManager catalogue, so the "
+                                      << continued->state.statUpdates.size() << " stats and "
+                                      << continued->state.completedAchievements.size()
+                                      << " achievements the refused save applied are dropped.\n";
+                        const auto unmodelled = retailCheckpointFallbackUnmodelled(*continued);
+                        if (!unmodelled.empty()) {
+                            std::cerr << "Continue: the original's New Game keeps " << unmodelled.size()
+                                      << " values the refused OpenGangstar.sav applied that the CityRender start cannot "
+                                         "hold; they are DROPPED here (SAVES.md, OG-476):\n";
+                            for (const auto& value : unmodelled) std::cerr << "  dropped: " << value << '\n';
+                        }
+                        std::cout << "Continue: kept " << continued->state.statUpdates.size() << " stats and "
+                                  << continued->state.completedAchievements.size()
+                                  << " achievements the refused OpenGangstar.sav applied; " << unmodelled.size()
+                                  << " other kept values dropped.\n" << std::flush;
                     }
                     bindCityWanted(*render);
                     render->startup.emplace(std::move(scriptProgram), opening.startupScript);
@@ -13810,30 +13921,33 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 menu->pointer(centre->first, centre->second, false);
                 menuFrames(30);
             };
-            if (openingSmokeTest && retailSession && sessionContinueTest) {
-                // OG-474: the retail session's Continue over a real Gangstar2.sav in the save directory: the one the
-                // session wrote itself in an earlier --opening-smoke-test --retail-session run (Mission::start's
-                // SaveGame::SampleAndSave through the session's RetailWorldSave), or the game data's shipped save that
-                // main.cpp copied there. The main menu offers Continue (FileStream::Exist), and Continue loads the save
-                // through RetailSessionHost::loadScript -> ScriptManager::loadGame(false) 0x33ef25 -> SaveGame::
-                // LoadAndApply 0x34425d. After GS3DStuff::load step 11 the session's SampleAndSave source must give
-                // back the file it loaded, with LoadAndApply's own changes alone.
-                const auto runSession = [&](const char* what, const std::function<bool()>& done) {
-                    for (int32_t updates = 1; updates <= 400; ++updates) {
-                        smokeClock.advance(33);
-                        // Application::Update, then _Draw (the session frame; the light pass needs the draw).
-                        if (!applicationWorld->update(33)) drawState();
-                        if (done()) return updates;
-                    }
-                    throw std::runtime_error(std::string("The session Continue smoke test did not reach ") + what + '.');
-                };
+            // OG-474 / OG-476: Application::Update frames of 33 ms on the retail session until `done` (Application::Update,
+            // then _Draw: the session frame; the light pass needs the draw). Returns the update that met it.
+            const auto runSession = [&](const char* what, const std::function<bool()>& done, int32_t limit = 400) {
+                for (int32_t updates = 1; updates <= limit; ++updates) {
+                    smokeClock.advance(33);
+                    if (!applicationWorld->update(33)) drawState();
+                    if (done()) return updates;
+                }
+                throw std::runtime_error(std::string("The retail session smoke test did not reach ") + what + '.');
+            };
+            // The save directory's Gangstar2.sav, the file the session's SaveGame::LoadAndApply reads.
+            const auto readSessionSave = [&] {
                 const std::unique_ptr<IFileStream> savedFile(assets->openSavedFile(retailSaveFilename));
-                if (!savedFile || !menu->canContinue())
-                    throw std::runtime_error("The main menu did not offer Continue over the save directory's Gangstar2.sav.");
+                if (!savedFile) throw std::runtime_error("The save directory has no Gangstar2.sav.");
                 SaveBytes saved(static_cast<size_t>(savedFile->size()));
                 savedFile->seek(0);
-                if (saved.empty() || savedFile->read(saved.data(), saved.size()) != saved.size())
+                if (savedFile->read(saved.data(), saved.size()) != saved.size())
                     throw std::runtime_error("The save directory's Gangstar2.sav could not be read.");
+                return saved;
+            };
+            // OG-474: the retail session's Continue over `saved`, the save directory's Gangstar2.sav. The main menu offers
+            // Continue (FileStream::Exist), and Continue loads the save through RetailSessionHost::loadScript ->
+            // ScriptManager::loadGame(false) 0x33ef25 -> SaveGame::LoadAndApply 0x34425d. After GS3DStuff::load step 11
+            // the session's SampleAndSave source must give back the file it loaded, with LoadAndApply's own changes alone.
+            const auto sessionContinue = [&](const SaveBytes& saved) {
+                if (saved.empty() || !menu->canContinue())
+                    throw std::runtime_error("The main menu did not offer Continue over the save directory's Gangstar2.sav.");
                 const auto savedState = restoreRetailSavedState(decodeRetailSave(saved), 0);
                 touchMenu("btnMain0");
                 if (!menu->hasPendingRequest()) throw std::runtime_error("Menu navigation did not activate Continue.");
@@ -13908,9 +14022,202 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 for (const auto& script : savedState.completedScripts)
                     if (scripts->vm().state(static_cast<uint32_t>(script.script)) != RetailScriptVm::State::running)
                         throw std::runtime_error("Continue did not restart saved script " + std::to_string(script.script) + '.');
+            };
+            if (openingSmokeTest && retailSession && sessionContinueTest && !continueFallbackTest) {
+                // OG-474: the session's Continue over the save directory's Gangstar2.sav: the one the session wrote itself
+                // in an earlier --opening-smoke-test --retail-session run (Mission::start's SaveGame::SampleAndSave
+                // through the session's RetailWorldSave), or the game data's shipped save that main.cpp copied there.
+                sessionContinue(readSessionSave());
                 quitApplication();
                 std::cout << "Session Continue smoke: Continue restored the save directory's Gangstar2.sav through "
                              "ScriptManager::loadGame(false).\n" << std::flush;
+                return;
+            }
+            if (openingSmokeTest && retailSession && sessionContinueTest && continueFallbackTest) {
+                // OG-476: the session's Continue over a Gangstar2.sav SaveGame::LoadAndApply refuses (main.cpp's
+                // writeSessionContinueFallbackSave): empty (Size() <= 0, nothing applied) or cut inside its last block
+                // (the blocks before the cut applied). ScriptManager::loadGame 0x33ef25 then runs resetGame(false, -1)
+                // 0x33ed95 at 0x33ef74, which resets only what it stores: cash 0, the active context's armor 0, the
+                // seven tutorial / cutscene statics, WeaponManager::lockAllWeapons 0x3319a1 on the active context
+                // (weapons 1..9 locked, its ammo 0, stat 28's bits of the locked weapon types cleared), stats 24 / 49
+                // and achievements 0..5 (resetNumMissionStat), and the scripts (the New Game's automatic ones start).
+                // The rest of what the blocks applied stays: the other context's ammo (3) and weapons, the weapons'
+                // clips (2), the respawned position (4), the other stats (8) and achievements (16), the context (12),
+                // the weapon limit (13) and +0x17f (14).
+                const auto saved = readSessionSave();
+                if (!menu->canContinue())
+                    throw std::runtime_error("The main menu did not offer Continue over the save directory's Gangstar2.sav.");
+                // What the blocks before the cut applied (the save codec's state model under LoadAndApply), then
+                // resetGame(false, -1)'s stores.
+                RetailSavedStateTarget applied(0);
+                if (retailLoadAndApply(saved, applied))
+                    throw std::runtime_error("SaveGame::LoadAndApply accepted the session Continue fallback save.");
+                applied.lockAllWeapons(); // WeaponManager::lockAllWeapons 0x3319a1 (0x33ee48): the active context
+                auto expected = applied.state;
+                expected.cash.reset();
+                expected.armor.at(static_cast<size_t>(applied.playerContext())).reset();
+                for (auto* flag : {&expected.callContactTutorial, &expected.wantedTutorial, &expected.deathCutscene,
+                                   &expected.bustedCutscene, &expected.failedMissionCutscene, &expected.cameraTutorial,
+                                   &expected.sniperTutorial})
+                    flag->reset();
+                expected.completedScripts.clear();
+                std::map<int32_t, int32_t> expectedStats;
+                for (const auto& stat : expected.statUpdates) expectedStats[stat.first] = stat.second;
+                for (const int32_t mission : {24, 49})
+                    if (expectedStats.count(mission)) expectedStats[mission] = 0;
+                std::set<int32_t> expectedAchievements;
+                for (const auto id : expected.completedAchievements)
+                    if (id < 0 || id > 5) expectedAchievements.insert(id);
+                touchMenu("btnMain0");
+                if (!menu->hasPendingRequest()) throw std::runtime_error("Menu navigation did not activate Continue.");
+                update(0);
+                if (!applicationWorld) throw std::runtime_error("Continue built no RetailWorldSession.");
+                auto& session = applicationWorld->session();
+                const auto loadedAt = runSession("GS3DStuff::load step 12", [&] { return session.loading().step() >= 12; });
+                const auto resampled = retailSampleAndSave(session.saveSource());
+                if (!resampled) throw std::runtime_error("The session Continue fallback left no loaded game.");
+                // Stat 28 (AchievementManager::onWeapon 0x345935's unlocked-type mask): each Weapon::lock of
+                // lockAllWeapons clears its weapon type's bit (Weapon::getType 0x330355, the session's catalogue).
+                if (const auto stat28 = expectedStats.find(28); stat28 != expectedStats.end()) {
+                    auto* weapons = session.weaponManager();
+                    if (!weapons) throw std::runtime_error("The session Continue fallback has no WeaponManager.");
+                    const auto context = applied.playerContext();
+                    auto mask = static_cast<uint32_t>(stat28->second);
+                    if (weapons->hasWeaponList(context))
+                        for (int32_t id = 1; id < 10; ++id)
+                            if (const auto* weapon = weapons->weapons(context)[static_cast<size_t>(id)]) {
+                                const auto type = static_cast<uint32_t>(weapon->weaponType()) & 0xffu;
+                                if (type < 32) mask &= ~(1u << type);
+                            }
+                    stat28->second = static_cast<int32_t>(mask);
+                }
+                const auto restored = restoreRetailSavedState(decodeRetailSave(*resampled), 0);
+                std::map<int32_t, int32_t> restoredStats;
+                for (const auto& stat : restored.statUpdates) restoredStats[stat.first] = stat.second;
+                const std::set<int32_t> restoredAchievements(restored.completedAchievements.begin(),
+                                                             restored.completedAchievements.end());
+                std::vector<std::string> unmet;
+                if (restored.cash.value_or(0) != 0) unmet.push_back("cash");
+                if (restored.armor.at(static_cast<size_t>(restored.context.value_or(0))).value_or(0) != 0)
+                    unmet.push_back("armor");
+                for (const auto& [key, count] : expected.ammo) {
+                    const auto found = restored.ammo.find(key);
+                    if (found == restored.ammo.end() || found->second != count)
+                        unmet.push_back("ammo type " + std::to_string(key.second) + " context " + std::to_string(key.first) +
+                                        " (" + std::to_string(count) + " -> " +
+                                        (found == restored.ammo.end() ? std::string("none") : std::to_string(found->second)) + ')');
+                }
+                for (const auto& [key, weapon] : expected.weapons) {
+                    const auto found = restored.weapons.find(key);
+                    if (found == restored.weapons.end() || !found->second.locked != !weapon.locked ||
+                        found->second.clip != weapon.clip ||
+                        found->second.clipSize != weapon.clipSize)
+                        unmet.push_back("weapon " + std::to_string(key.second) + " context " + std::to_string(key.first) +
+                                        " (clip " + std::to_string(weapon.clip) + '/' + std::to_string(weapon.clipSize) +
+                                        " -> " + (found == restored.weapons.end() ? std::string("none") :
+                                        std::to_string(found->second.clip) + '/' + std::to_string(found->second.clipSize) +
+                                        (found->second.locked ? " locked" : " unlocked")) + ')');
+                }
+                for (const auto& [id, value] : expectedStats) {
+                    const auto found = restoredStats.find(id);
+                    if (found == restoredStats.end() || found->second != value)
+                        unmet.push_back("stat " + std::to_string(id) + " (" + std::to_string(value) + " -> " +
+                                        (found == restoredStats.end() ? std::string("none") : std::to_string(found->second)) + ')');
+                }
+                for (const auto id : expectedAchievements)
+                    if (!restoredAchievements.count(id)) unmet.push_back("achievement " + std::to_string(id));
+                for (int32_t id = 0; id <= 5; ++id)
+                    if (restoredAchievements.count(id)) unmet.push_back("achievement " + std::to_string(id) + " not reset");
+                if (restored.context.value_or(0) != expected.context.value_or(0)) unmet.push_back("context");
+                if (expected.weaponLimit && restored.weaponLimit != expected.weaponLimit) unmet.push_back("weapon limit");
+                // SampleAndSave writes block 14 with the byte itself (0x344c02), and the codec's state model reads any
+                // block 14 as set (LoadAndApply's `movs r2, #1`), so the byte is the resampled block's value.
+                std::optional<int32_t> resampledFlag;
+                for (const auto& block : decodeRetailSave(*resampled))
+                    if (block.id == 14) resampledFlag = std::get<int32_t>(block.value);
+                if (resampledFlag != int32_t{expected.playerFlag383 ? 1 : 0})
+                    unmet.push_back("PlayerTest +0x17f (" + std::to_string(expected.playerFlag383) + " -> " +
+                                    (resampledFlag ? std::to_string(*resampledFlag) : std::string("none")) + ')');
+                if (session.host().scriptUnknown92() == 0) unmet.push_back("ScriptManager +0x5c (no New Game scripts)");
+                if (expected.position) {
+                    if (!session.city()) throw std::runtime_error("The session Continue fallback smoke test has no city.");
+                    const auto respawns = loadCityRespawnTargets(*session.city());
+                    const auto nearest = cityNearestRespawnTarget(respawns, *expected.position);
+                    if (!nearest) throw std::runtime_error("The city has no Respawn object for LoadAndApply's block 4.");
+                    const auto respawned = respawns[*nearest].position;
+                    if (restored.position != SavePosition{respawned[0], respawned[1], respawned[2]})
+                        unmet.push_back("respawned position");
+                }
+                std::string missed;
+                for (const auto& what : unmet) missed += (missed.empty() ? "" : ", ") + what;
+                std::cout << "Session Continue fallback smoke: step 12 at update " << loadedAt << ", ScriptManager +0x5c "
+                          << session.host().scriptUnknown92() << ", kept " << expected.ammo.size() << " ammo, "
+                          << expected.weapons.size() << " weapons, " << expectedStats.size() << " stats, "
+                          << expectedAchievements.size() << " achievements, context " << expected.context.value_or(0)
+                          << ", weapon limit " << expected.weaponLimit.value_or(-1) << ", +0x17f "
+                          << expected.playerFlag383 << "; " << (missed.empty() ? std::string("all held") : "not held: " + missed)
+                          << ".\n" << std::flush;
+                if (!unmet.empty())
+                    throw std::runtime_error("The session's Continue fallback did not keep what the blocks before the "
+                                             "cut applied: " + missed + '.');
+                quitApplication();
+                std::cout << "Session Continue fallback smoke: ScriptManager::loadGame's resetGame(false, -1) New Game "
+                             "kept what resetGame does not reset.\n" << std::flush;
+                return;
+            }
+            if (openingSmokeTest && retailSession && quitToMenuTest) {
+                // OG-476: New Game, the in-game menu's quit to the main menu, then Continue, in one process over a fresh
+                // save directory. The quit is Menus::Map::Update's confirmed branch (quitToMainMenu); Menus::Map is
+                // unported, so the smoke stands in for the in-game menu's push and the Quit / Confirm presses with
+                // what GSInGameMenu leaves behind it: update 0x2e2725's phase 0 -> 1 (as it pushes "Map")
+                // Application::SetDrawAll(false) 0x2d3c95 (0x2e2858) and CHudManager::hide 0x323d69 (0x2e2860), which
+                // neither its dtor 0x2e2885 nor the quit undoes (its ctor's ScriptManager::pause / hideTexts /
+                // CHudManager::lock are undone by that dtor in the quit's popState loop), then the confirmed branch.
+                if (menu->canContinue())
+                    throw std::runtime_error("The quit-to-menu smoke test starts a New Game: use a fresh save directory.");
+                update(0); // the opening smoke's load start: New Game (MainMenu +0x68 0)
+                if (!applicationWorld) throw std::runtime_error("New Game built no RetailWorldSession.");
+                {
+                    auto& session = applicationWorld->session();
+                    const auto switchedAt = runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
+                    // The in-game menu on the first update with the HUD shown (script 94's handoff to script 17
+                    // shows it), so the quit starts from a shown application HUD.
+                    const auto quitAt = switchedAt + runSession("the application HUD shown", [&] {
+                        return applicationHud->hud.isVisible();
+                    }, 1000);
+                    const bool hudShown = applicationHud->hud.isVisible();
+                    if (!hudShown) throw std::logic_error("The quit-to-menu smoke test quits with the HUD hidden.");
+                    application->gsMenus().setDrawAll(false); // GSInGameMenu::update 0x2e2858: SetDrawAll(false)
+                    application->gsMenus().hideHud(); // GSInGameMenu::update 0x2e2860: CHudManager::hide 0x323d69
+                    std::cout << "Quit-to-menu smoke: New Game switched to GS3DStuff at update " << switchedAt
+                              << "; the in-game menu at update " << quitAt << " (the HUD " << (hudShown ? "shown" : "hidden")
+                              << ", then CHudManager::hide).\n" << std::flush;
+                }
+                quitToMainMenu();
+                if (applicationWorld) throw std::runtime_error("The quit to the main menu left the world.");
+                if (!menu->canContinue())
+                    throw std::runtime_error("The quit to the main menu wrote no Gangstar2.sav (Menus::Map::Update's "
+                                             "SaveGame::SampleAndSave).");
+                if (applicationHud->hud.isVisible())
+                    throw std::runtime_error("The application HUD is still shown on the main menu.");
+                menuFrames(30);
+                if (!menu->centreOf("btnMain0"))
+                    throw std::runtime_error("The quit to the main menu did not show the main menu.");
+                const auto saved = readSessionSave();
+                std::cout << "Quit-to-menu smoke: Menus::Map::Update's quit saved Gangstar2.sav (" << saved.size()
+                          << " bytes) and GSMainMenu::ctor showed the main menu with Continue.\n" << std::flush;
+                // The second session in the same process: Continue over the save the quit wrote.
+                sessionContinue(saved);
+                auto& session = applicationWorld->session();
+                const auto shownAt = runSession("GS3DStuff in the second session",
+                                                [&] { return session.gameState() != nullptr; });
+                if (!applicationHud->hud.isVisible())
+                    throw std::runtime_error("GS3DStuff::ctor did not show the application HUD in the second session.");
+                std::cout << "Quit-to-menu smoke: the second session switched to GS3DStuff " << shownAt
+                          << " updates after step 12, with the application HUD shown again.\n" << std::flush;
+                quitApplication();
+                std::cout << "Quit-to-menu smoke: New Game, the quit to the main menu and Continue ran in one process.\n"
+                          << std::flush;
                 return;
             }
             if (openingSmokeTest && retailSession) {
@@ -18725,10 +19032,11 @@ void presentImage(HWND window, const Image& image, bool smokeTest)
 void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, const SplashFrames& splash,
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
-                    bool continueFallbackTest, bool sessionContinueTest)
+                    bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
-                  retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest);
+                  retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
+                  quitToMenuTest);
 }
 
 bool retailSessionRequested()

@@ -52,6 +52,16 @@ public:
     bool gameLoaded() const { return gameLoadedSource ? *gameLoadedSource : ownGameLoaded; }
     void reset();
     void restore(const std::vector<SaveBlock>& blocks);
+    // OG-476: SaveGame::LoadAndApply 0x34425d over an opened file with GSLoading::s_bGameLoaded clear (GSMainMenu::ctor
+    // 0x2e3014): after reset(), retailLoadAndApply, so only the stat (8) and achievement (16) blocks apply, in file
+    // order and up to a block cut short (the blocks read before it stay applied). Returns LoadAndApply's result.
+    bool loadAndApply(const std::vector<uint8_t>& file); // SaveBytes
+    // OG-476: AchievementManager after ScriptManager::loadGame 0x33ef25 when SaveGame::LoadAndApply returned false
+    // (game loaded): reset(), then the stat (8) and achievement (16) blocks that `state` holds (the ones LoadAndApply
+    // applied before the short read; resetGame never clears the others), then loadGame's resetGame(false, -1) 0x33ef74
+    // -> resetNumMissionStat 0x344ff1 (stats 24 / 49, achievements 0..5). Stat 28's bits of the weapon types
+    // lockAllWeapons 0x3319a1 locks are not cleared here (no Weapon::getType catalogue): the caller reports it.
+    void applyLoadGameFallback(const RetailSavedState& state);
     void capture(RetailSavedState& state) const;
     void setStat(size_t id, int32_t value);
     void recordJump(int32_t meters);
@@ -125,3 +135,9 @@ private:
 
 std::optional<RetailAchievementState> loadMenuAchievementState(ResourceFileSystem& files,
                                                                 const RetailSavedState* checkpoint = nullptr);
+// OG-476: the main menu's achievements, GSMainMenu::ctor 0x2e2ff5's SaveGame::LoadAndApply(SaveGame::
+// GetDefaultFilename()) 0x2e3014 with the game unloaded, over `filename` in the save directory (RetailAchievementState::
+// loadAndApply): a file the save codec refuses (a block cut short, a trailing partial header) still applies its
+// stat and achievement blocks up to the short read. nullopt when the file is absent or empty (LoadAndApply applies
+// nothing). Throws RetailSaveError where LoadAndApply does not terminate or writes before s_stats.
+std::optional<RetailAchievementState> loadMenuAchievementSave(ResourceFileSystem& files, const char* filename);

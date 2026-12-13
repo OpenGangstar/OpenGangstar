@@ -769,7 +769,10 @@ void RetailSavedStateTarget::resetGame()
 
 void RetailSavedStateTarget::lockAllWeapons()
 {
-    for (auto& [key, weapon] : state.weapons) weapon.locked = 1;
+    for (auto& [key, weapon] : state.weapons)
+        if (key.first == context && key.second >= 1 && key.second <= 9) weapon.locked = 1; // 0x3319be..0x3319da
+    for (auto& [key, count] : state.ammo)
+        if (key.first == context) count = 0; // 0x3319dc..0x3319f6
 }
 
 void RetailSavedStateTarget::completeScript(int32_t id, int32_t scriptContext)

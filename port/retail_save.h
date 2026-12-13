@@ -268,7 +268,13 @@ public:
     // 24 / 49, achievements 0..5). The difference never shows, because LoadAndApply calls it before any
     // block, on a model that holds nothing yet (OG-315 review finding 3).
     void resetGame() override;
-    // WeaponManager::lockAllWeapons 0x3319a1: every weapon the model holds is locked.
+    // WeaponManager::lockAllWeapons 0x3319a1 on the model's active context (PlayerTest +0x1ac, 0x3319a4..0x3319ac):
+    // list entries 1..9 are locked (Weapon::lock 0x330465; entry 0 stays as it is), and that context's seven ammo
+    // counts (+0xc) become 0. The other context keeps its weapons and ammo. Not modelled (not saved, or not
+    // the codec's): previousIndex (+0x1c) = -1, CHudManager::toggleWeaponSelector(false), and Weapon::lock's
+    // AchievementManager::onWeapon(type, true) 0x345935, which clears the weapon type's bit of stat 28 (the codec
+    // holds no weapon catalogue for Weapon::getType 0x330355). OG-476: before, every held weapon was locked and the
+    // ammo kept.
     void lockAllWeapons() override;
     // The save codec has no ScriptManager (ScriptManager::findScript 0x33d021 is retailCheckpointLoadGame's):
     // every saved script is recorded.
