@@ -34,6 +34,7 @@
 #include "city_vehicle_fixture.h"
 #include "city_assets.h"
 #include "filesystem.h"
+#include "retail_ai.h"
 #include "retail_random48.h"
 #include "retail_randomizer.h"
 #include "retail_vehicle.h"
@@ -670,6 +671,9 @@ void chaseFoot(const CityActor& car, const CityActor& cooperActor, std::uint32_t
 {
     Rig rig(car, 0, {0, 0, 0});
     rig.physics().setDriving(false); // the player is on foot by the parked car
+    rig.owner->vehicle->occupied = false;
+    // OG-463: the session's AIManager reads PlayerTest from the CityPlayback (on foot: no seat, no getVehicle).
+    CityPlayback::AiScope scope(*rig.owner, rig.world, rig.terrain);
     const std::array<float, 3> player{0, -2000, 0};
     OtherCar cooper(cooperActor, rig.terrain, {0, -14000, 0}, 180, false); // yaw 180 faces +y, towards the player
     auto& v = cooper.vehicle();
@@ -712,6 +716,7 @@ void chaseCar(const CityActor& car, const CityActor& cooperActor)
     // Seated: the target is the player's car (PlayerTest +240 0x400 and its vehicle).
     Rig rig(car, 0, {0, 0, 0});
     OtherCar cooper(cooperActor, rig.terrain, {0, 20000, 0}, 0, false); // behind the player, both facing -y
+    CityPlayback::AiScope scope(*rig.owner, rig.world, rig.terrain); // OG-463: PlayerTest is the seated CityPlayback
     CityActor playerActor{};
     playerActor.name = "Player";
     cooper.body.physics->chasePlayer(rig.random48, playerActor, {0, 0, 0});
@@ -737,6 +742,89 @@ void chaseCar(const CityActor& car, const CityActor& cooperActor)
             "Vehicle::playHorn did not resolve +972 from -1 to lrand48() % 2.");
     std::cout << "chase car: the Cooper closes from " << start << " to " << closest << " cm on the player's car; horn at "
               << "frame " << *horn << " (+972 " << behavior << " -> " << v.tuning().driverBehavior << ")\n";
+}
+
+// OG-463: the session's one AIManager (CityAiManager, CityPlayback::ai). The CityPlayback's vehicle world binds it
+// (stepVehiclePhysics), so the Cooper's VehicleController is in the manager the fight NPCs use, and one
+// EventManager::raise reaches the WantedLevelManager (attached first for 22, 16 and 19) and then the controllers:
+//  - EvPlayer 9 (PlayerTest::startDriving 0x303b0e, after setVehicle): VehicleController::onEvent 0x342585 case 22
+//    retargets a state-8 pursuit of the player to getVehicle; EvPlayer 10 (stopDriving 0x304828, the seat bit cleared,
+//    getVehicle still the car) back to the player;
+//  - the pursuit's EvNPCVehicle raises (Vehicle::Update) reach the WantedLevelManager too (it attaches 19);
+//  - the vehicle world cannot move to another AIManager while its cars hold controllers.
+void sharedAiManager(const CityActor& car, const CityActor& cooperActor)
+{
+    auto rig = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, 0, 0});
+    rig->physics().setDriving(false);
+    rig->owner->vehicle->occupied = false;
+    bool holdsCar = false;
+    rig->owner->playerHoldsCar = [&holdsCar] { return holdsCar; };
+    auto cooper = std::make_unique<OtherCar>(cooperActor, rig->terrain, std::array<float, 3>{0, -14000, 0}, 180.f, false);
+    auto& v = cooper->vehicle();
+    auto manager = rig->owner->aiManager();
+    struct Delivery {
+        std::int32_t id, value;
+        RetailLevelObject* cooperTarget; // the Cooper's +140 when the WantedLevelManager got the event
+    };
+    std::vector<Delivery> wanted;
+    manager->wanted = [&](const RetailAiEvent& e) { wanted.push_back({e.eventId(), e.value(), v.aiTarget()}); };
+    CityPlayback::AiScope scope(*rig->owner, rig->world, rig->terrain);
+    CityActor playerActor{};
+    playerActor.name = "Player";
+    playerActor.scale = {1, 1, 1};
+    cooper->body.physics->chasePlayer(rig->random48, playerActor, {0, -2000, 0});
+    require(manager->manager().vehicleControllers().size() == 1 && cooper->body.physics->aiState() == std::optional<std::uint32_t>{8},
+            "The Cooper's VehicleController is not in the CityPlayback's AIManager.");
+    require(v.aiTarget() == manager->playerObject(), "The on-foot pursuit's target is not the AIManager's player.");
+    // A controller attached and removed again before any raise (both only queued) is not left in a group.
+    {
+        auto passing = std::make_unique<OtherCar>(cooperActor, rig->terrain, std::array<float, 3>{3000, -14000, 0}, 180.f, false);
+        passing->body.physics->chasePlayer(rig->random48, playerActor, {0, -2000, 0});
+        require(manager->manager().vehicleControllers().size() == 2, "The second pursuit is not in the AIManager.");
+    }
+    require(manager->manager().vehicleControllers().size() == 1, "The removed car's controller is still in the AIManager.");
+    auto& events = manager->eventManager();
+    events.refresh();
+    for (std::int32_t g = 0; g < events.groupCount(); ++g)
+        if (events.groupEventId(g) == 22)
+            require(events.receivers(g).size() == 2,
+                    "EvPlayer has " + std::to_string(events.receivers(g).size()) +
+                        " receivers, not the WantedLevelManager and the Cooper (a removed controller stayed attached).");
+    // PlayerTest::startDriving: setVehicle (getVehicle answers the car), the seat, then EvPlayer 9.
+    holdsCar = true;
+    rig->owner->vehicle->occupied = true;
+    rig->owner->raisePlayerEvent(rig->world, rig->terrain, 9);
+    require(wanted.size() == 1 && wanted[0].id == 22 && wanted[0].value == 9,
+            "EvPlayer 9 did not reach the WantedLevelManager once.");
+    require(wanted[0].cooperTarget == manager->playerObject(),
+            "The WantedLevelManager did not get EvPlayer 9 before the Cooper's controller (attach order).");
+    require(v.aiTarget() == &rig->vehicle(), "EvPlayer 9 did not retarget the state-8 pursuit to the player's car.");
+    // PlayerTest::stopDriving: the seat bit goes, getVehicle still names the car, then EvPlayer 10.
+    rig->owner->vehicle->occupied = false;
+    rig->owner->raisePlayerEvent(rig->world, rig->terrain, 10);
+    require(wanted.size() == 2 && wanted[1].value == 10 && v.aiTarget() == manager->playerObject(),
+            "EvPlayer 10 did not retarget the pursuit back to the player.");
+    holdsCar = false;
+    // The pursuit's own EvNPCVehicle raises (24 by the player, 23 at the freeze's stop) reach the WantedLevelManager.
+    for (int frame = 0; frame < 1500 && cooper->body.physics->aiState() != std::optional<std::uint32_t>{11}; ++frame) {
+        manager->placePlayer({0, -2000, 0});
+        rig->frame(16, 0, 0);
+    }
+    const auto vehicleEvents = std::count_if(wanted.begin(), wanted.end(), [](const Delivery& d) { return d.id == 19; });
+    require(cooper->body.physics->aiState() == std::optional<std::uint32_t>{11} && vehicleEvents >= 2,
+            "The Cooper's EvNPCVehicle raises did not reach the WantedLevelManager (" + std::to_string(vehicleEvents) +
+                ").");
+    // Another AIManager cannot take the world while the Cooper holds a controller.
+    auto other = std::make_unique<CityPlayback>();
+    bool refused = false;
+    try {
+        other->bindAiWorld(rig->terrain);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "A second AIManager took the vehicle world while its car held a controller.");
+    std::cout << "shared AIManager: EvPlayer 9 / 10 retarget the Cooper (WantedLevelManager first), " << vehicleEvents
+              << " EvNPCVehicle raises reached the WantedLevelManager\n";
 }
 
 // OG-441: SpawnPoint::spawn 0x3067d5's traffic part (CityVehiclePhysics::spawnTraffic, not yet called by CityRender):
@@ -896,6 +984,7 @@ int main(int argc, char** argv) try {
     chaseFoot(car, cityRetailVehicleActor(opening, "aCooper_00"), 0x200000u);
     chaseFoot(car, cityRetailVehicleActor(opening, "aCooper_00"), 0x100000u);
     chaseCar(car, cityRetailVehicleActor(opening, "aCooper_00"));
+    sharedAiManager(car, cityRetailVehicleActor(opening, "aCooper_00"));
     trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
 
     const auto key = [](WPARAM code, WPARAM throttle = 'W') {

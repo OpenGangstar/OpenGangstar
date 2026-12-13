@@ -1,5 +1,6 @@
 // city_collision_test (OG-448 split): the NPC melee and armed fight AI.
 #include "city_collision_fixture.h"
+#include "retail_ai.h"
 
 namespace city_collision {
 void verifyMeleeAi()
@@ -740,6 +741,19 @@ void verifyFightAi()
         spawn(playback, opening, "Loco_00", {0, 0, 0}, 0);
         require(playback.fightAi && playback.fightAiState("Loco_00") == std::optional<uint32_t>(3),
                 "A guard spawned after the clear did not get a fresh GuardController in state 3.");
+        // OG-463: NPC::disable 0x2fec29's AIManager::removeAI (0x2fec50): a disabled guard's controller leaves the
+        // session's one AIManager before the next AI event (an EvPlayer here) could reach it.
+        {
+            auto held = std::make_unique<CityPlayback>();
+            auto& copy = *held;
+            prepare(copy, {1900, 1900, 0});
+            auto& guard = spawn(copy, opening, "Loco_00", {0, 0, 0}, 0);
+            require(copy.fightAiState("Loco_00") == std::optional<uint32_t>(3), "The second guard has no controller.");
+            guard.disabled = true;
+            copy.raisePlayerEvent(opening, terrain, 4);
+            require(!copy.fightAiState("Loco_00") && copy.aiManager()->manager().npcControllers().empty(),
+                    "A disabled guard kept its AIManager controller.");
+        }
         // OG-444: a test step's copy (detachedCopy) never shares the AIManager: one holding a controller cannot be
         // copied (refused), and a copy of one without controllers gets its own.
         bool refused = false;

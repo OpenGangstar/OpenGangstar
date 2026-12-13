@@ -2748,6 +2748,22 @@ struct CityHeightmapContext {
     }
 };
 
+// OG-463: PlayerTest as the session's AIManager controllers read it, over one CityPlayback: GetPlayer() names the
+// playback's player, +240 & 0x400 is the seat (the car's occupancy, as MeleeNpc's), getVehicle 0x301231 the CityPlayback
+// car's Vehicle while the renderer's PlayerTest answers it (CityPlayback::playerHoldsCar; the occupancy without one).
+struct CityPlaybackAiPlayer final : CityAiManager::Player {
+    explicit CityPlaybackAiPlayer(CityPlayback& p) : playback(p) {}
+    bool exists() override { return playback.player.has_value(); }
+    bool seated() override { return playback.vehicle && playback.vehicle->occupied; }
+    RetailVehicle* vehicle() override
+    {
+        if (!playback.vehicle) return nullptr;
+        const bool holds = playback.playerHoldsCar ? playback.playerHoldsCar() : playback.vehicle->occupied;
+        return holds && playback.vehicle->physics ? &playback.vehicle->physics->vehicle() : nullptr;
+    }
+    CityPlayback& playback;
+};
+
 // OG-425: the CityPlayback car's original Vehicle. The pose words drive() wrote last frame tell another owner's
 // changes apart: a moved pose is a placement (SetRotation / SetPosition / Stop / PhysicAttributes::Init), a zeroed
 // speed Vehicle::Stop 0x309ead, a changed health or deformation another owner's damage or repair.
@@ -2808,6 +2824,11 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
     callees.killPlayer = [this] { playerHealth = 0; };
     callees.raisePlayerEvent = playerEvent; // OG-435: ContactListener::Add's EvPlayer 4 (empty: throws when reached)
+    // OG-463: the world's cars reach the session's AIManager (their controllers, EvNPCVehicle's WantedLevelManager)
+    // with this playback as PlayerTest.
+    context.vehicleWorld().bindAi(aiManager());
+    CityPlaybackAiPlayer aiPlayer(*this);
+    CityAiManager::PlayerScope aiScope(*ai, aiPlayer);
     const auto frame = physics.advance(deltaMs, car.occupied ? input[1] : 0.f, car.occupied ? input[0] : 0.f,
                                        callees, statistics);
     drivenCentimeters = statistics.distanceDriven;
@@ -4616,12 +4637,16 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
 }
 } // namespace
 
-// OG-423: AIManager 0x340129 of the CityPlayback fight NPCs: Enable 0x33b490's AIManager::addAI(NPC*, 0) 0x340455
+// OG-423: the CityPlayback fight NPCs' AIManager controllers: Enable 0x33b490's AIManager::addAI(NPC*, 0) 0x340455
 // (an NPC whose +428 is neither -1 nor 6; the fight records give +428 5, a GuardController in state 3) over the ported
-// controllers (retail_ai.cpp), with an EventManager of its own for the EvNPC raises of the fight bodies. The
-// controllers reach a fight NPC through CityFightAi::Npc (a RetailAiNpc resolved by name in the playback that raised
-// the event, CityFightAi::scope); the operations no fight NPC reaches stay unported (throw).
-struct CityFightAi {
+// controllers (retail_ai.cpp). The controllers reach a fight NPC through CityFightAi::Npc (a RetailAiNpc resolved by name
+// in the playback that raised the event, CityFightAi::scope); the operations no fight NPC reaches stay unported (throw).
+// OG-463: the NPC side of the session's one AIManager (CityAiManager, CityPlayback::ai) instead of an AIManager and
+// EventManager of its own. The fight bodies are MeleeNpc tokens; the manager's player is its one LevelObject
+// (GetPlayer() + 4) and the player's car its Vehicle, so the NPC adapter translates: the player's token is the player
+// object to the controllers, and the player object or his car is the player's token to MeleeNpc (whose player stands
+// for his seat, as MeleeNpc::objectVehicle).
+struct CityFightAi final : CityAiManager::Side {
     struct Scope {
         CityPlayback* playback = nullptr;
         const CityOpening* opening = nullptr;
@@ -4631,9 +4656,10 @@ struct CityFightAi {
     class ScopeGuard {
     public:
         ScopeGuard(CityFightAi& ai, CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
-            : ai(ai), saved(ai.scope)
+            : ai(ai), saved(ai.scope), player(playback), playerScope(*ai.owner, player)
         {
             ai.scope = Scope{&playback, &opening, &terrain};
+            if (!saved) ai.removeDisabled(playback);
         }
         ~ScopeGuard() { ai.scope = saved; }
         ScopeGuard(const ScopeGuard&) = delete;
@@ -4642,6 +4668,8 @@ struct CityFightAi {
     private:
         CityFightAi& ai;
         std::optional<Scope> saved;
+        CityPlaybackAiPlayer player;
+        CityAiManager::PlayerScope playerScope;
     };
 
     // Run `f` with the MeleeNpc of a fight body (the player when `name` is "Player").
@@ -4692,7 +4720,10 @@ struct CityFightAi {
             return o.melee.flags4 | (o.taggedForKill ? 4u : 0u);
         }
         std::uint32_t& movementFlags() override { return need().melee.movementFlags; }
-        RetailAiObject target() override { return ai.with(name, [](MeleeNpc& n) { return n.combatTarget(); }); }
+        RetailAiObject target() override
+        {
+            return ai.fromMelee(ai.with(name, [](MeleeNpc& n) { return n.combatTarget(); }));
+        }
         RetailAiPoint searchOrigin() override
         {
             auto& o = need();
@@ -4715,11 +4746,13 @@ struct CityFightAi {
         }
         void setTarget(RetailAiObject object) override
         {
-            ai.with(name, [&](MeleeNpc& n) { n.npcSetTarget(object); });
+            const auto token = ai.toMelee(object);
+            ai.with(name, [&](MeleeNpc& n) { n.npcSetTarget(token); });
         }
         void attackTarget(RetailAiObject object) override
         {
-            ai.with(name, [&](MeleeNpc& n) { retailNpcAttackTarget(n, object); });
+            const auto token = ai.toMelee(object);
+            ai.with(name, [&](MeleeNpc& n) { retailNpcAttackTarget(n, token); });
             auto& o = need();
             o.attacking = true;
             o.melee.attackIssued = true;
@@ -4731,7 +4764,10 @@ struct CityFightAi {
         void goToIdle() override { ai.with(name, [](MeleeNpc& n) { n.combatGoToIdle(); }); }
         bool canSeeLevelObject(RetailAiObject object, RetailAiPoint& point) override
         {
-            return ai.with(name, [&](MeleeNpc& n) { return n.canSee(n.combatSelf(), object, point); });
+            // LevelObject::canSeeLevelObject 0x317381 reads the object (GuardController's EvPlayer 9 / 10 pass getVehicle).
+            if (!object) throw std::logic_error("OG-463: LevelObject::canSeeLevelObject 0x317381 of a NULL object.");
+            const auto token = ai.toMelee(object);
+            return ai.with(name, [&](MeleeNpc& n) { return n.canSee(n.combatSelf(), token, point); });
         }
         void setRotation(const std::array<float, 4>&) override { meleeUnported("NPC vt+0x48 SetRotation"); }
         std::int32_t weaponType() override { return ai.with(name, [](MeleeNpc& n) { return n.weapon().weaponType(); }); }
@@ -4751,72 +4787,78 @@ struct CityFightAi {
         const std::string name;
     };
 
-    class World final : public RetailAiWorld {
-    public:
-        explicit World(CityFightAi& ai) : ai(ai) {}
-        RetailAiObject player() override
-        {
-            auto& playback = *requireScope().playback;
-            return playback.player ? meleeToken(playback.playerCombat) : nullptr;
+    // ---- CityAiManager::Side
+    RetailAiNpc* npc(RetailAiObject object) override
+    {
+        for (auto& [name, adapter] : npcs)
+            if (object && adapter->object() == object) return adapter.get();
+        return nullptr;
+    }
+    std::optional<std::array<float, 3>> objectPosition(RetailAiObject object) override
+    {
+        if (!scope) return std::nullopt;
+        return with("Player", [&](MeleeNpc& n) { return n.objectPosition(object); });
+    }
+    RetailRandom48* random48() override { return scope ? scope->playback->random48 : nullptr; }
+    // NPC +428 of a fight body (its record's first field, as Npc::category428), for the WantedLevelManager's EvNPC.
+    std::optional<std::int32_t> npcCategory(RetailAiObject object) override
+    {
+        if (!scope || !object) return std::nullopt;
+        for (auto& [name, opponent] : scope->playback->locoOpponents) {
+            if (meleeToken(opponent.melee) != object) continue;
+            const auto* actor = meleeActorNamed(*scope->opening, name);
+            if (actor && actor->npcRecord) return actor->npcRecord->fields[0];
         }
-        // PlayerTest +240 (the Player's Character +236): the CityPlayback player's word, the seat bit 0x400.
-        std::uint32_t playerFlags240() override
-        {
-            auto& playback = *requireScope().playback;
-            return playback.vehicle && playback.vehicle->occupied ? 0x400u : 0u;
-        }
-        // getVehicle: the CityPlayback car has no LevelObject of its own; the player stands for its seat (as
-        // MeleeNpc::objectVehicle), so ridingTarget is the player either way.
-        RetailAiObject playerVehicle() override
-        {
-            auto& playback = *requireScope().playback;
-            return playback.vehicle && playback.vehicle->occupied ? player() : nullptr;
-        }
-        RetailAiPoint objectPosition(RetailAiObject object) override
-        {
-            return ai.with("Player", [&](MeleeNpc& n) { return n.objectPosition(object); });
-        }
-        RetailAiObject playerUnknown312() override { meleeUnported("PlayerTest +312"); }
-        RetailAiObject playerUnknown368() override { meleeUnported("PlayerTest +368"); }
-        bool playerUnknown372() override { meleeUnported("PlayerTest +372 (AI)"); }
-        std::int32_t& wantedLevel() override { meleeUnported("WantedLevelManager +8"); }
-        void processWantedLevel() override { meleeUnported("WantedLevelManager::_processWantedLevel 0x342e05"); }
-        std::int32_t lrand48() override
-        {
-            auto& playback = *requireScope().playback;
-            if (!playback.random48) throw std::logic_error("CityPlayback AIManager: no application lrand48 stream.");
-            return static_cast<std::int32_t>(playback.random48->lrand48());
-        }
-        RetailAiNpc* spawnNpcInVehicle(RetailAiVehicle&, std::int32_t, std::int32_t) override
-        {
-            meleeUnported("GameObjectManager::spawnNPCInVehicle 0x316331");
-        }
-        void gomRemove(RetailAiNpc&) override { meleeUnported("GameObjectManager Remove"); }
-        void gomAdd(RetailAiNpc&, std::int32_t) override { meleeUnported("GameObjectManager::Add 0x31502d"); }
-        void invalidAiType(std::int32_t type) override
-        {
-            throw std::logic_error("AIManager was asked to addAI on an invalid AI Type: " + std::to_string(type));
-        }
-        RetailAiNpc* npc(RetailAiObject object) override
-        {
-            for (auto& [name, adapter] : ai.npcs)
-                if (object && adapter->object() == object) return adapter.get();
-            return nullptr;
-        }
-        RetailAiVehicle* vehicle(RetailAiObject) override { return nullptr; }
+        return std::nullopt;
+    }
+    // The CityPlayback player's MeleeNpc position (the car's pose while he is seated, MeleeNpc::objectPosition).
+    std::optional<std::array<float, 3>> playerPosition() override
+    {
+        if (!scope || !scope->playback->player) return std::nullopt;
+        const auto token = meleeToken(scope->playback->playerCombat);
+        return with("Player", [&](MeleeNpc& n) { return n.objectPosition(token); });
+    }
 
-    private:
-        const Scope& requireScope()
-        {
-            if (!ai.scope) throw std::logic_error("CityPlayback AIManager: a world read outside a raise or addAI.");
-            return *ai.scope;
-        }
-        CityFightAi& ai;
-    };
+    // The MeleeNpc token of an AIManager object: the player's object or his car is the player's token.
+    MeleeObject toMelee(RetailAiObject object)
+    {
+        if (!object || !scope) return object;
+        if (object == owner->playerObject() || object == owner->playerVehicleObject())
+            return scope->playback->player ? meleeToken(scope->playback->playerCombat) : nullptr;
+        return object;
+    }
+    RetailAiObject fromMelee(MeleeObject object)
+    {
+        if (object && scope && object == meleeToken(scope->playback->playerCombat)) return owner->playerObject();
+        return object;
+    }
 
-    CityFightAi() : world(*this), manager(binding, world) {}
-    // AIManager::clean 0x3406a9 (the controllers detach and go) before the EventManager goes.
-    ~CityFightAi() { manager.clean(); }
+    // OG-463: NPC::disable 0x2fec29 calls AIManager::removeAI(NPC*) (0x2fec50) for an enabled NPC: a disabled fight NPC
+    // has no controller, so no later raise reaches it (with one AIManager an EvPlayer reaches every NPC controller).
+    // CityRender disables a fight body by its CityFightOpponent::disabled word at many sites; the controller goes at the
+    // next outermost AIManager call of the playback (no AI event reaches it in between).
+    void removeDisabled(CityPlayback& playback)
+    {
+        for (auto it = npcs.begin(); it != npcs.end();) {
+            const auto found = playback.locoOpponents.find(it->first);
+            if (found != playback.locoOpponents.end() && found->second.disabled) {
+                owner->manager().removeAI(*it->second);
+                it = npcs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    explicit CityFightAi(std::shared_ptr<CityAiManager> manager) : owner(std::move(manager)) { owner->setNpcSide(this); }
+    // NPC::clean 0x2fd869's AIManager::removeAI 0x3407e5 of every fight NPC (the controllers detach and go), then the
+    // side leaves the manager.
+    ~CityFightAi() override
+    {
+        for (auto& [name, adapter] : npcs) owner->manager().removeAI(*adapter);
+        npcs.clear();
+        owner->setNpcSide(nullptr);
+    }
     CityFightAi(const CityFightAi&) = delete;
     CityFightAi& operator=(const CityFightAi&) = delete;
 
@@ -4824,7 +4866,7 @@ struct CityFightAi {
     {
         ScopeGuard guard(*this, playback, opening, terrain);
         auto& adapter = *npcs.insert_or_assign(name, std::make_unique<Npc>(*this, name)).first->second;
-        manager.addAI(adapter, 0);
+        owner->manager().addAI(adapter, 0);
     }
     // AIManager::removeAI 0x3407e5 of a respawned NPC's earlier controller.
     void remove(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, const std::string& name)
@@ -4832,33 +4874,66 @@ struct CityFightAi {
         const auto found = npcs.find(name);
         if (found == npcs.end()) return;
         ScopeGuard guard(*this, playback, opening, terrain);
-        manager.removeAI(*found->second);
+        owner->manager().removeAI(*found->second);
         npcs.erase(found);
     }
     std::optional<uint32_t> state(std::string_view name) const
     {
         const auto found = npcs.find(name);
         if (found == npcs.end()) return std::nullopt;
-        for (const auto& controller : manager.npcControllers())
+        for (const auto& controller : owner->manager().npcControllers())
             if (&controller->controlled() == found->second.get()) return controller->stateValue();
         return std::nullopt;
     }
 
-    RetailEventManager events;
-    RetailAiEventManagerBinding binding{events};
+    std::shared_ptr<CityAiManager> owner;
     std::optional<Scope> scope;
-    World world;
     std::map<std::string, std::unique_ptr<Npc>, std::less<>> npcs;
-    RetailAiManager manager;
 };
 
 void MeleeNpc::raiseNpcEvent(std::int32_t state, MeleeObject npc)
 {
-    // EventManager::raise(EvNPC(state, npc)): only the controllers of CityFightAi receive EvNPC (16).
+    // EventManager::raise(EvNPC(state, npc)) 0x35494d. OG-463: through the session's AIManager, so the WantedLevelManager
+    // (attached first) and every EvNPC receiver get it. Without fight NPCs (no fightAi) no fight NPC raised it.
     if (!playback.fightAi) return;
     auto& ai = *playback.fightAi;
     CityFightAi::ScopeGuard guard(ai, playback, opening, terrain);
-    ai.binding.raise(RetailAiEvent(16, state, npc));
+    ai.owner->raise(RetailAiEvent(16, state, npc));
+}
+
+std::shared_ptr<CityAiManager> CityPlayback::aiManager()
+{
+    if (!ai) ai = std::make_shared<CityAiManager>(); // AIManager::getInstance 0x2dbae9's first call
+    return ai;
+}
+
+struct CityPlayback::AiScope::FightScope {
+    CityFightAi::ScopeGuard guard;
+};
+
+CityPlayback::AiScope::AiScope(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
+    : held(playback.aiManager()), player(std::make_unique<CityPlaybackAiPlayer>(playback)),
+      scope(std::make_unique<CityAiManager::PlayerScope>(*held, *player)), fight(playback.fightAi)
+{
+    if (fight) fightScope.reset(new FightScope{{*fight, playback, opening, terrain}});
+}
+
+CityPlayback::AiScope::~AiScope()
+{
+    fightScope.reset();
+    scope.reset();
+}
+
+void CityPlayback::raisePlayerEvent(const CityOpening& opening, const CityTerrain& terrain, int32_t state)
+{
+    AiScope scope(*this, opening, terrain);
+    scope.manager().raise(RetailAiEvent(22, state, nullptr)); // EvPlayer {22, +8 = state}
+}
+
+void CityPlayback::bindAiWorld(const CityTerrain& terrain)
+{
+    if (!terrain.heightmap) return; // no vehicle world (no retail heightmap): no CityRender car has a Vehicle
+    terrain.heightmap->vehicleWorld().bindAi(aiManager());
 }
 
 std::optional<uint32_t> CityPlayback::fightAiState(std::string_view name) const
@@ -4869,11 +4944,14 @@ std::optional<uint32_t> CityPlayback::fightAiState(std::string_view name) const
 CityPlayback CityPlayback::detachedCopy() const
 {
     CityPlayback copy = *this;
-    if (fightAi) {
-        if (!fightAi->manager.npcControllers().empty() || !fightAi->manager.vehicleControllers().empty())
+    if (ai) {
+        if (!ai->manager().npcControllers().empty() || !ai->manager().vehicleControllers().empty())
             throw std::logic_error("CityPlayback::detachedCopy: the AIManager holds a controller (not copyable).");
-        // An AIManager without controllers: EvNPC 16 reaches no receiver (it attaches 17, 18, 20 and 21 only).
-        copy.fightAi = std::make_shared<CityFightAi>();
+        // OG-463: an AIManager of its own without controllers (EvNPC 16 then reaches only its WantedLevelManager
+        // forwarder, which the copy leaves unbound: the copy's raises cannot reach this playback's WantedLevelManager).
+        copy.fightAi.reset();
+        copy.ai = std::make_shared<CityAiManager>();
+        if (fightAi) copy.fightAi = std::make_shared<CityFightAi>(copy.ai);
     }
     // OG-438 review: nor the BulletTraceManager (not copyable) and the renderer's impact scenes (OG-431
     // bulletTraceView): the copy's first armed shot creates its own manager, so its shots and its OnAnimate
@@ -4886,7 +4964,8 @@ CityPlayback CityPlayback::detachedCopy() const
 void CityPlayback::clearFightOpponents()
 {
     locoOpponents.clear();
-    // ~CityFightAi runs AIManager::clean 0x3406a9 once the last playback sharing it lets go.
+    // ~CityFightAi runs AIManager::removeAI 0x3407e5 of every fight NPC once the last playback sharing it lets go
+    // (OG-463: the session's AIManager stays, with any VehicleController of the CityRender cars).
     fightAi.reset();
 }
 
@@ -5212,7 +5291,7 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
     if (actor->npcRecord) {
         const auto category = actor->npcRecord->fields[0];
         if (category != -1 && category != 6) {
-            if (!fightAi) fightAi = std::make_shared<CityFightAi>();
+            if (!fightAi) fightAi = std::make_shared<CityFightAi>(aiManager());
             fightAi->add(*this, opening, terrain, placement.actor);
         }
     }

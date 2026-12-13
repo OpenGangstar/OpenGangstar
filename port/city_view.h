@@ -685,6 +685,37 @@ struct CityPlayback {
     // OG-423: the AIManager (EventManager, controllers) of the fight NPCs Enable gave a controller (city_view.cpp);
     // created at the first one. Copies of this playback share it (detachedCopy does not).
     std::shared_ptr<CityFightAi> fightAi;
+    // OG-463: the session's one AIManager and EventManager (CityAiManager, city_vehicle_physics.h): the fight NPCs'
+    // controllers (fightAi is its NPC side) and the CityRender cars' VehicleControllers (the vehicle world binds it in
+    // stepVehiclePhysics / bindAiWorld). Created at the first use; copies share it (detachedCopy does not).
+    std::shared_ptr<CityAiManager> ai;
+    std::shared_ptr<CityAiManager> aiManager();
+    // OG-463: PlayerTest::getVehicle 0x301231 as the AI reads it (the CityPlayback car while it answers true). The
+    // renderer binds the native PlayerTest's (cityPlayerVehicleIsPlaybackCar); empty: the car's occupancy.
+    std::function<bool()> playerHoldsCar;
+    // OG-463: the AIManager calls of one CityPlayback (its PlayerTest answers and the fight NPCs' scope) installed for
+    // the guard's lifetime; nests.
+    class AiScope {
+    public:
+        AiScope(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain);
+        ~AiScope();
+        AiScope(const AiScope&) = delete;
+        AiScope& operator=(const AiScope&) = delete;
+        CityAiManager& manager() { return *held; }
+
+    private:
+        std::shared_ptr<CityAiManager> held;
+        std::unique_ptr<CityAiManager::Player> player;
+        std::unique_ptr<CityAiManager::PlayerScope> scope;
+        std::shared_ptr<CityFightAi> fight;
+        struct FightScope;
+        std::unique_ptr<FightScope> fightScope;
+    };
+    // OG-463: EventManager::raise(EvPlayer {22, state}) 0x35494d through the session's AIManager: the WantedLevelManager
+    // (CityAiManager::wanted), the fight NPCs' controllers and the VehicleControllers, in attach order.
+    void raisePlayerEvent(const CityOpening& opening, const CityTerrain& terrain, int32_t state);
+    // OG-463: bind the vehicle world of `terrain` to this playback's AIManager (before an AI call on its cars).
+    void bindAiWorld(const CityTerrain& terrain);
     // OG-444: a copy for a test step to update on its own (the script 36 harness): its own AIManager instead of this
     // playback's, so its updates cannot move this playback's controllers. A RetailAiManager cannot be copied, so a
     // playback whose AIManager holds a controller is refused (logic_error) rather than shared. The copy also starts

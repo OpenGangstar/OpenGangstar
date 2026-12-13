@@ -39,6 +39,95 @@ class RetailHeightTerrain;
 class RetailIrrlichtRandomizer;
 class RetailRandom48;
 class RetailVehicle;
+class RetailAiEvent;
+class RetailAiManager;
+class RetailEventManager;
+class RetailAiNpc;
+class RetailAiVehicle;
+class RetailEventReceiver;
+class RetailLevelObject;
+
+// OG-463: the AIManager singleton (AIManager::getInstance 0x2dbae9, AIManager() 0x340129) of one CityRender session and
+// the application EventManager its controllers attach to. The original has one AIManager for every AI object: its NPC
+// list (+4) holds the fight NPCs' controllers (city_view.cpp CityFightAi, OG-423) and its vehicle list (+12) the
+// VehicleControllers of the CityRender cars (CityVehicleWorld, OG-441); one EventManager::raise 0x35494d reaches the
+// WantedLevelManager and every controller in attach order. See VEHICLE.md "OG-463".
+//  - The WantedLevelManager attaches 22, 16 and 19 in its constructor (world load, before any controller); the
+//    manager attaches a forwarder for it first, which calls `wanted` (CityRender binds WantedLevelManager::onEvent
+//    0x343141). Nothing is called while `wanted` is empty (unit tests without a WantedLevelManager).
+//  - The controllers' RetailAiWorld is one world: PlayerTest's answers come from the installed Player (the
+//    CityPlayback, PlayerScope), the NPC and Vehicle lookups from the side that holds the object.
+//  - GetPlayer() + 4 is one LevelObject (`playerObject`), the identity every controller compares targets with; it has a
+//    scene node (the root node of the player's model, `adoptPlayerScene`) once a vehicle pursuit needs its position.
+class CityAiManager {
+  public:
+    // PlayerTest as the controllers read it.
+    class Player {
+      public:
+        virtual ~Player() = default;
+        virtual bool exists() = 0;            // GetPlayer() names a player (the CityPlayback player pose)
+        virtual bool seated() = 0;            // PlayerTest +240 & 0x400 (the seat bit)
+        virtual RetailVehicle *vehicle() = 0; // PlayerTest::getVehicle 0x301231 (vt+0x1c): the car's Vehicle or NULL
+    };
+    // The objects of one side of the manager (the NPC list's or the vehicle list's).
+    class Side {
+      public:
+        virtual ~Side() = default;
+        virtual RetailAiNpc *npc(RetailLevelObject *) { return nullptr; }
+        virtual RetailAiVehicle *vehicle(RetailLevelObject *) { return nullptr; }
+        // vt+0x30 GetPosition of an object only this side knows (a fight NPC token); nullopt otherwise.
+        virtual std::optional<std::array<float, 3>> objectPosition(RetailLevelObject *) { return std::nullopt; }
+        // The application lrand48 stream as this side reaches it (NULL when it has none at this call).
+        virtual RetailRandom48 *random48() { return nullptr; }
+        // PlayerTest's position when this side has the player (the fight NPCs' CityPlayback player).
+        virtual std::optional<std::array<float, 3>> playerPosition() { return std::nullopt; }
+        // NPC +428 of an NPC this side knows (an EvNPC subject); nullopt otherwise.
+        virtual std::optional<std::int32_t> npcCategory(RetailLevelObject *) { return std::nullopt; }
+    };
+
+    CityAiManager();
+    ~CityAiManager();
+    CityAiManager(const CityAiManager &) = delete;
+    CityAiManager &operator=(const CityAiManager &) = delete;
+
+    RetailAiManager &manager();
+    RetailEventManager &eventManager(); // the controllers' EventManager (Application +0x38's)
+    const RetailAiManager &manager() const;
+    void raise(const RetailAiEvent &event); // EventManager::raise 0x35494d
+    // The WantedLevelManager's onEvent 0x343141 (attached first for 22, 16 and 19).
+    std::function<void(const RetailAiEvent &)> wanted;
+    // NPC +428 of an EvNPC subject (the WantedLevelManager reads it), through the NPC side.
+    std::int32_t npcCategory(RetailLevelObject *npc);
+
+    void setNpcSide(Side *side);     // CityFightAi (one at a time)
+    void setVehicleSide(Side *side); // a CityVehicleWorld (one at a time)
+    Side *vehicleSide() const;
+    // The Player the controllers read during a call (PlayerScope); `fallback` answers outside every scope (a manager a
+    // CityVehicleWorld created for itself, without a CityPlayback).
+    class PlayerScope {
+      public:
+        PlayerScope(CityAiManager &ai, Player &player);
+        ~PlayerScope();
+        PlayerScope(const PlayerScope &) = delete;
+        PlayerScope &operator=(const PlayerScope &) = delete;
+
+      private:
+        CityAiManager &ai;
+        Player *saved;
+    };
+    Player *fallback = nullptr;
+
+    RetailLevelObject *playerObject(); // GetPlayer() + 4 (always the same object)
+    RetailLevelObject *playerVehicleObject(); // the installed Player's getVehicle, NULL without one
+    void adoptPlayerScene(const CityActor &player);
+    bool playerHasScene() const;
+    void placePlayer(const std::array<float, 3> &position); // LevelObject::SetPosition (vt+0x40), with a scene only
+
+    struct Impl;
+
+  private:
+    std::unique_ptr<Impl> state;
+};
 
 // One GS3DStuff::CreateStaticBodies 0x2ddf79 body branch the default path's scene walk reached (a Plane or
 // Jump mesh node with four vertices in an AddXRef'd scene), with the values that branch reads.
@@ -88,6 +177,11 @@ class CityVehicleWorld {
     // OG-441: the player's LevelObject position (the CityRender player pose) for an on-foot pursuit target
     // (CityVehiclePhysics::chasePlayer); ignored before a chase created it.
     void setPlayerPosition(const std::array<float, 3> &position);
+    // OG-463: the session's one AIManager (CityPlayback::aiManager). A world that reaches the AI before any bind
+    // creates a manager of its own (unit tests), whose Player is this world's driving car. Rebinding a world whose cars
+    // hold controllers in another manager throws.
+    void bindAi(std::shared_ptr<CityAiManager> manager);
+    CityAiManager &aiManager();
 
     struct Impl;
     Impl &impl() { return *state; }

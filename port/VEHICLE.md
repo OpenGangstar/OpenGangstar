@@ -1368,6 +1368,7 @@ bound it to CityRender's cars.
   a `RetailEventManager`, `RetailAiEventManagerBinding`, `RetailAiManager`, one `RetailAiVehicleBinding` per AI car
   and the `RetailAiWorld` / `RetailAiVehicleBindingHost` / `RetailRandomPositionSource` callees. Deviation: the
   original has one AIManager for every AI object; CityRender's fight AI (CityFightAi, OG-415/423) keeps its own.
+  (Resolved by OG-463: one AIManager, see "OG-463" below.)
 - Host callees bound for every car of the world: `raiseVehicleEvent` (EvNPCVehicle to the controllers),
   `vehicleDestroyed` (EvVehicleDestroyed: removeAI), `objectSpeed` (the target's GetSpeed: Vehicle km/h, 0 for the
   on-foot player), `randomizerRand` (`CityVehicleCallees::randomizer`, the application Randomizer),
@@ -1405,7 +1406,7 @@ bound it to CityRender's cars.
   `hasNode(repairLight)`, which CityRender's Vehicle host answers false (its effects are CityVehiclePose's, which a
   SpawnPoint car does not have).
 - `EvPlayer` 9 / 10 (the player getting in / out, VehicleController::onEvent 22 retargeting a state-8 pursuit) is
-  not raised by CityRender; `CityVehicleWorld::raisePlayerEvent` is the entry for it.
+  not raised by CityRender; `CityVehicleWorld::raisePlayerEvent` is the entry for it. (Resolved by OG-463.)
 - Frame size (OG-441 review, resolved by OG-464): the rival left the course at waypoint 30 / 31 in 100 and 250 ms
   frames. That was a port deviation (the hull's ContactFilter box stayed at the load pose, so the cliff strips of the
   hill road did not stop it), not frame-size behaviour of the original; see "OG-464" below. It now finishes in 33,
@@ -1495,3 +1496,116 @@ vertical test, not frame-size behaviour of the original.
   (before OG-464 it drove through).
 - The script 33 smoke drives the rival in 100 ms frames past waypoint 33.
 - `build/reviews/OG-464/scripts/mutations.py` (`logs/mutations.txt`).
+
+# One AIManager for the CityRender session (OG-463)
+
+Before OG-463 CityRender had two AIManagers: the fight NPCs' (CityFightAi, OG-423: its own EventManager and
+RetailAiManager) and the vehicle half (CityVehicleWorld::Impl::Ai, OG-441: another EventManager and RetailAiManager).
+The EvPlayer raises (PlayerTest, ContactListener::Add) went straight to `CityRender::wanted.onEvent`. The OG-441 review
+found nothing diverging then, but asked for one manager before EvPlayer 9 / 10 or cop traffic.
+
+## The original
+
+- One AIManager singleton (getInstance 0x2dbae9, AIManager() 0x340129 attaches 17, 18, 20, 21): its list +4 holds the
+  NPC controllers (addAI(NPC*) 0x340455), +12 the vehicle controllers (addAI(Vehicle*) 0x340305). There is no
+  AIManager::update; every controller is an IEventReceiver of Application +0x38's one EventManager.
+- WantedLevelManager() (world load) attaches 22, 16 and 19 (OG-278), before any controller, so one
+  EventManager::raise 0x35494d reaches it first and then the controllers in attach order. Its onEvent 0x343141 runs for
+  every EvNPCVehicle too (the cop counter for types 18 / 19, then the level tail, a no-op when the level is unchanged)
+  and for EvNPC (subject +428 == 3 only).
+- PlayerTest::startDriving 0x303ab9: SoundManager::stop(ambient), vt+0x10 setVehicle(+312) (so getVehicle answers the
+  car), then EventManager::raise(EvPlayer {0x16, 9}) (0x303b04..0x303b0e), Vehicle::startDriving, hideMesh.
+- PlayerTest::stopDriving 0x304701: Vehicle::stopDriving (0x3047ba), CControlManager::lock, showMesh, +240 &= ~0x400
+  (0xfffffbff at 0x304884, 0x3047ee), +372 = state, then EvPlayer {0x16, 10} (0x304820..0x304828) while getVehicle
+  (0x301231: +192 outside cinematics) still names the car; ScriptManager::playerDrives(NULL).
+- The receivers of 9 / 10: VehicleController::onEvent 0x342585 case 22 (state 8: the pursuit's +140 player <-> getVehicle),
+  GuardController::onEvent (canSeeLevelObject(getVehicle), setTarget(9 ? getVehicle : player), then +356 |= 0x80 or
+  |= 0x180 and switchState(3, 19)), CivPassive / CivAgressive / Cop controllers (not on this path), the WantedLevelManager
+  (escape timer = 0).
+
+Disassembly: `build/reviews/OG-463/arm/` (startDriving.s, stopDriving.s, getVehicle.s; the Character raises in
+char_player_range.s are EvNPC, not EvPlayer).
+
+## The port
+
+- `CityAiManager` (city_vehicle_physics.h): one RetailEventManager, a WantedLevelManager forwarder attached first for
+  22 / 16 / 19 (`wanted`, bound by vulkan.cpp's `bindCityAiManager` to `CityRender::wanted.onEvent`; EvNPC's +428 through
+  the NPC side), then the RetailAiManager, and one RetailAiWorld:
+  - PlayerTest from the installed `Player` (`PlayerScope`): GetPlayer() + 4 is the manager's one LevelObject
+    (OG-441's on-foot target moved here, its scene adopted by the first pursuit); +240 & 0x400 is the CityPlayback car's
+    occupancy (as MeleeNpc's seat); getVehicle is the CityPlayback car's Vehicle while `CityPlayback::playerHoldsCar`
+    answers (vulkan.cpp binds cityPlayerVehicleIsPlaybackCar, the native PlayerTest's word with the car clips).
+  - npc / vehicle lookups from the side that holds the object; GetPosition of the player (and of his car while he is
+    seated) from the NPC side's MeleeNpc (as OG-423 read it), of a car from its Vehicle; lrand48 from the side's
+    application stream.
+- `CityPlayback::ai` owns it (created at the first use; copies share it, `detachedCopy` gives the copy a fresh one, still
+  refused while a controller exists). `CityFightAi` is its NPC side: its controllers go into the manager's NPC list and
+  its EvNPC raises through the manager's EventManager. `~CityFightAi` (clearFightOpponents) removes only its NPCs'
+  controllers (NPC::clean's removeAI), not the vehicle list.
+- `CityVehicleWorld::bindAi` makes a world the vehicle side of the playback's manager (stepVehiclePhysics, and vulkan.cpp
+  before raceOpponent / chasePlayer / stepAiVehicleWorld via `CityPlayback::bindAiWorld`). A world never bound creates a
+  manager of its own whose PlayerTest is its driving car (unit tests). A world whose cars hold controllers cannot be
+  rebound (logic_error).
+- `CityPlayback::AiScope` installs the playback as PlayerTest (and the fight NPCs' scope) for every AI call;
+  `CityPlayback::raisePlayerEvent` raises EvPlayer through the manager. vulkan.cpp's `raiseCityPlayerEvent` is now the
+  one EvPlayer path: CityPlayerCarHost::raisePlayerEvent (RetailPlayer::startDriving's 9, stopDriving's 10, the
+  applyDamage 8, ...), ContactListener::Add's 4 (`playback.playerEvent`) and PlayerTest::Respawn's 0xb.
+- NPC::disable 0x2fec29 calls AIManager::removeAI(NPC*) (0x2fec50) for an enabled NPC. CityRender disables a fight
+  body with its `CityFightOpponent::disabled` word at many sites, so `CityFightAi::removeDisabled` drops those
+  controllers at the playback's next outermost AI call (`ScopeGuard`), before any AI event of that call. With one
+  manager an EvPlayer reaches every NPC controller, so a dead guard's GuardController would otherwise get it.
+- EventManager::attach 0x354861 and detach 0x35488d only queue. refresh 0x3548d9 (raise's first call) applies the
+  detaches and then the attaches, so a receiver attached and detached between two raises stays in its group. The
+  original has the same queue and deletes the controller: removeAI(Vehicle*) 0x340671 / removeAI(NPC*) 0x3407e5 call
+  the deleting destructor (vt+4, 0x340692 / 0x340804), whose detaches only queue (VehicleController 0x342a14: 19, 22).
+  The original survives this because the binary has 88 calls of EventManager::raise 0x35494d (NPC::Update,
+  NPC::_detect, Vehicle::_processAIFlags, CControlManager::update, the touch controls, ...). A controller's queued
+  attach is applied long before the controller goes.
+  This EventManager is raised only by the AI events the port has. A controller created and gone between two of them
+  (in cp26_3 the guard's GuardController and the Cooper's VehicleController, attached and removed again before the
+  player's entry) was left dangling, and the next EvPlayer called the deleted controller (an access violation). The
+  manager's binding therefore applies the queue at each detach (`refresh`, which does nothing inside a raise). This is
+  a deviation; see "Deviations and open items".
+- The fight adapter translates identities: the player's MeleeNpc token is the manager's player object to the
+  controllers (Npc::target), and the player object or his car is the player's token to MeleeNpc (setTarget,
+  attackTarget, canSeeLevelObject), as MeleeNpc's player stands for his seat (OG-423's World answered getVehicle with
+  the player's token).
+
+## Deviations and open items
+
+- Refresh before detach (port only, OG-463 review): `CityAiManager::Impl::Binding::detach` runs EventManager::refresh
+  0x3548d9 before queueing the detach; the original detach 0x35488d only queues. Outside a raise this applies the
+  pending detaches and attaches at the detach instead of at the next raise. Which receivers each raise reaches, and in
+  what order, change only in two cases:
+  - a receiver attached and detached with no raise between: the original leaves the deleted receiver in its group,
+    the port removes it;
+  - a receiver already in its group, attached again and then detached: the original keeps it, the port removes it.
+    No controller attaches twice.
+  Receivers are still appended in queue order, so the WantedLevelManager forwarder (attached first, in the
+  CityAiManager constructor) stays the first receiver of 22, 16 and 19. Inside a raise refresh does nothing, as in the
+  original, so a controller attached and removed within one raise would still stay in its group (no path does this).
+- EvNPC of `retailCityExplosion`'s victims (vulkan.cpp, applyExplosionDamage's receivers) still goes to the
+  WantedLevelManager alone, not through the manager (the explosion's EventManager::raise would reach the fight NPCs'
+  controllers too).
+- Without the player car clips (no native PlayerTest) nothing raises EvPlayer 9 / 10; the retail data has the clips.
+- GetPosition of the player's car while he is seated is the CityPlayback pose MeleeNpc reads (the Vehicle's position
+  after the last world frame), not a fresh LevelObject read.
+- Civilian traffic AI (OG-441's `spawnTraffic` from updateCitySpawns), cop traffic, the wrecked SpawnPoint car's
+  explosion, the Cooper driver's exit (state 11) and the on-foot horn stay open. Each fails loudly or is stated in
+  the OG-441 "Deviations and open items" above:
+  - traffic and cop traffic: `spawnTraffic` is not called, and the cop callees throw `unreachable`;
+  - the explosion: `hasNode(repairLight)` answers false;
+  - the driver's exit: `driverNpc` is NULL, so state 11 only stores the state;
+  - the on-foot horn: no player body.
+  The reasons are in `build/reviews/OG-463/notes.md`.
+
+## Evidence (OG-463)
+
+- `city_vehicle_steering_test --assets` "shared AIManager": the Cooper's controller is in the CityPlayback's manager;
+  EvPlayer 9 (getVehicle the car) retargets its state-8 pursuit to the player's car and EvPlayer 10 (seat cleared,
+  getVehicle still the car) back to the player object; the WantedLevelManager gets each raise first (the Cooper's
+  target unchanged when it runs); the pursuit's EvNPCVehicle raises reach it; a second playback cannot rebind the world.
+  The OG-441 chase tests now run inside a `CityPlayback::AiScope` (the playback is PlayerTest).
+- The script 26 smoke checks the Cooper is VehicleChasePlayer's pursuit (state 8, +344 0x401800 with one side bit, +140
+  the manager's player object) and that the distance to the player shrinks over 60 frames.
+- `build/reviews/OG-463/scripts/mutations.py` (`logs/mutations.txt`).

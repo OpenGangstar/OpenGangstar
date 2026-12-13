@@ -10480,9 +10480,9 @@
     },
     {
       "id": "OG-463",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Vehicle AI remainder: traffic AI (spawnTraffic from updateCitySpawns; cop traffic needs WantedLevelManager, spawnNPCInVehicle and canSeeLevelObject bindings); the wrecked spawn car explosion (5000 ms death timer, repair-light node, a pose for spawn cars); the Cooper driver exit (state 11) once CityRender has a driver NPC; unify the vehicle AIManager with CityFightAi's and the EvPlayer receivers, then raise EvPlayer 9/10; tighten the script 26 smoke (AI state 8, flags, distance shrinking); the on-foot horn has no player body in the vehicle world.",
-      "notes": "From the OG-441 review."
+      "notes": "From the OG-441 review. Done (subset): one CityAiManager (AIManager ctor 0x340129, NPC list +4 / vehicle list +12) with one event manager, a WantedLevelManager forwarder attached first for 22/16/19; CityFightAi and the vehicle world are its two sides; raiseCityPlayerEvent is the only EvPlayer route (9 at startDriving 0x303b0e, 10 at stopDriving 0x304828, plus 8, 4, 0xb); disabled fight NPCs lose their controller (NPC::disable 0x2fec29 removeAI); the script 26 smoke checks Cooper state 8, flags and a shrinking distance. Fixed a use-after-free (a controller attached and removed with no raise in between): the binding refreshes before each detach, a documented deviation (the original has the same latent issue but raises from 88 sites). No pin moved. Reviewed with doc fixes, BATCH133 with the full matrix. Open: civilian and cop traffic, the wrecked spawn car explosion, the Cooper driver exit, the on-foot horn, the explosion EvNPC route, EvPlayer 9/10 without clips."
     },
     {
       "id": "OG-464",
@@ -10513,6 +10513,12 @@
       "status": "TODO",
       "description": "Retry frame order and remaining Respawn: move the City rewind after the per-frame PlayerTest/vehicle updates as GS3DStuff::update orders them (PlayerTest::Update 0x2e08a4 before ScriptManager::update 0x2e0a46) so the door-feed guard can drop its {5,6,9,14} cases; Respawn's teleport to the nearest metatype-125 object (0x304ac4..0x304b7a, needs list-2 objects in the City view); the press's failure cutscene scripts 0x5b/0x5a/0x5c (once-only, setState(2,-1), skipped while script 17 is in state 2); the +4 bit 7 despawn; track which car each running script enabled; a rewindable opening instead of the playback rebuild.",
       "notes": "From the OG-466 review."
+    },
+    {
+      "id": "OG-469",
+      "status": "TODO",
+      "description": "Civilian traffic AI: call spawnTraffic from updateCitySpawns as SpawnPoint::spawn does (0x3067d5, setSpeed 0x3069ac, addAI 0x3069ba). Every spawn draws lrand48, so every matrix stream after the first spawn moves, including cp31: re-pin only with evidence of the original per-frame draw order, 3 identical runs per case, and the race still winnable. Then cop traffic (spawnNPCInVehicle, EvNPCVehicle 18/19 with flags344 0x2000, canSeeLevelObject), the wrecked spawn car explosion (5000 ms timer, repair-light node, spawn pose), and route the explosion EvNPC through the shared AIManager.",
+      "notes": "From the OG-463 review."
     }
   ],
   "orchestrator_resources": [

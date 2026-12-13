@@ -3605,9 +3605,11 @@ class CityWantedHost final : public RetailWantedHost {
 public:
     explicit CityWantedHost(CityRender& owner) : city(owner) {}
 
-    // EventManager::raise 0x35494d / attach 0x354a01 / detach: production has no EventManager.
-    // Nothing receives EvWantedLevelChanged/EvWantedEscaped; the native cops read
-    // WantedLevelManager +8 (city.wanted.level()) directly in updateCitySpawns.
+    // EventManager::raise 0x35494d / attach 0x354a01 / detach: these WantedLevelManager callees have no
+    // production backend. OG-463: the session's AIManager EventManager (CityAiManager) attaches a
+    // WantedLevelManager forwarder for 22 / 16 / 19 in its own constructor, so these attaches stay counted
+    // as unbound. Nothing receives EvWantedLevelChanged/EvWantedEscaped (no Cop controller); the native cops
+    // read WantedLevelManager +8 (city.wanted.level()) directly in updateCitySpawns.
     void raise(int32_t eventId) override
     {
         unbound(eventId == retailWantedEvLevelChanged ? "EventManager::raise 0x35494d (EvWantedLevelChanged 23)"
@@ -3675,6 +3677,39 @@ void bindCityWanted(CityRender& city)
     city.wantedHost = std::make_unique<CityWantedHost>(city);
     city.wanted.bindHost(city.wantedHost.get());
     city.wanted.manager().construct(*city.wantedHost);
+}
+
+bool cityPlayerVehicleIsPlaybackCar(CityRender& city);
+
+// OG-463: the session's AIManager (CityPlayback::aiManager) as CityRender binds it: the WantedLevelManager is its
+// EventManager's first receiver of EvPlayer 22, EvNPCVehicle 19 and EvNPC 16 (WantedLevelManager() attaches them at world
+// load, before any controller; onEvent 0x343141 reads the +8 word, and for EvNPC the subject's NPC +428), and PlayerTest::
+// getVehicle 0x301231 is the native PlayerTest's (cityPlayerVehicleIsPlaybackCar). Bound before every raise and AI
+// call, so a playback whose AIManager is new still reaches the WantedLevelManager.
+void bindCityAiManager(CityRender& city)
+{
+    auto manager = city.playback.aiManager();
+    manager->wanted = [render = &city](const RetailAiEvent& event) {
+        switch (event.eventId()) {
+        case 22: render->wanted.onEvent({retailWantedEvPlayer, event.value(), 0}); break;
+        case 19: render->wanted.onEvent({retailWantedEvNpcVehicle, event.value(), 0}); break;
+        case 16:
+            render->wanted.onEvent(
+                {retailWantedEvNpc, event.value(), render->playback.aiManager()->npcCategory(event.subject())});
+            break;
+        default:
+            throw std::logic_error("OG-463: the WantedLevelManager forwarder got event " + std::to_string(event.eventId()));
+        }
+    };
+    city.playback.playerHoldsCar = [render = &city] { return cityPlayerVehicleIsPlaybackCar(*render); };
+}
+
+// OG-463: EventManager::raise(EvPlayer {22, state}) 0x35494d through the session's AIManager EventManager: the
+// WantedLevelManager first, then the fight NPCs' and the cars' controllers in attach order.
+void raiseCityPlayerEvent(CityRender& city, int32_t state)
+{
+    bindCityAiManager(city);
+    city.playback.raisePlayerEvent(city.opening, city.terrain, state);
 }
 
 void cityMissionAudio(CityRender& city, const std::function<void(RetailAudio&)>& call)
@@ -4599,7 +4634,9 @@ public:
     void setTouchScreenInputs(bool enabled) override { city.camera.manager.setTouchScreenInputs(enabled); }
     // EventManager::raise(EvPlayer(id)) 0x35494d. OG-162: its one production receiver is the
     // WantedLevelManager (attached to 22), whose onEvent 0x343141 reads the +8 state.
-    void raisePlayerEvent(int32_t id) override { city.wanted.onEvent({retailWantedEvPlayer, id, 0}); }
+    // OG-463: through the session's AIManager EventManager (CityPlayback::raisePlayerEvent): the WantedLevelManager
+    // first, then the fight NPCs' and the cars' controllers (EvPlayer 9 / 10 retarget a pursuit).
+    void raisePlayerEvent(int32_t id) override { raiseCityPlayerEvent(city, id); }
     void playSound(int32_t sound, bool loop) override
     {
         // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
@@ -4975,6 +5012,10 @@ void stepAiVehicleWorld(CityRender& city, CityVehicleBody& body, double deltaMs)
         callees.randomizer = &retailApplicationRandomizer();
         callees.raisePlayerEvent = city.playback.playerEvent;
         CityVehicleStatistics statistics;
+        // OG-463: the world's controllers are the session's AIManager's, with the CityPlayback as PlayerTest.
+        bindCityAiManager(city);
+        city.playback.bindAiWorld(city.terrain);
+        CityPlayback::AiScope scope(city.playback, city.opening, city.terrain);
         physics.advance(deltaMs, 0, 0, callees, statistics);
     }
     city.aiWorldFrame = physics.worldFrames();
@@ -5471,7 +5512,7 @@ void cityPlayerClearTarget(CityRender& city)
 // cityRewindPlayerSeatedInCar) disables the car of a scripted mission as it does with the clips (OG-462 review).
 void cityRespawnPlayer(CityRender& city, bool vehicleWord)
 {
-    city.wanted.onEvent({retailWantedEvPlayer, 0xb, 0});
+    raiseCityPlayerEvent(city, 0xb); // OG-463: the session's EventManager
     if (city.opening.vehicleCharacterClips) city.scriptPlayerCar.flags240 = 0;
     cityPlayerClearTarget(city);
     auto& wanted = city.wanted.manager();
@@ -11614,9 +11655,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.audio = cityRender->audio.get();
                 // OG-435: ContactListener::Add's EventManager::raise(EvPlayer) reaches CityRender's EvPlayer receiver,
                 // the WantedLevelManager (as CityWantedHost::raisePlayerEvent).
-                playback.playerEvent = [render = cityRender.get()](int32_t state) {
-                    render->wanted.onEvent({retailWantedEvPlayer, state, 0});
-                };
+                // OG-463: the raise goes through the session's AIManager EventManager (CityPlayback::raisePlayerEvent),
+                // whose first receiver is the WantedLevelManager (attached for 22, 16 and 19 at world load), so one
+                // raise reaches it and every controller in attach order.
+                playback.playerEvent = [render = cityRender.get()](int32_t state) { raiseCityPlayerEvent(*render, state); };
+                bindCityAiManager(*cityRender);
                 const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
                 const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
                 // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
@@ -12010,6 +12053,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 [](const CityActor& actor) { return actor.name == "Player"; });
                             CityActor player{};
                             player.name = "Player";
+                            // OG-463: the session's AIManager, with the CityPlayback as PlayerTest.
+                            bindCityAiManager(*cityRender);
+                            playback.bindAiWorld(cityRender->terrain);
+                            CityPlayback::AiScope scope(playback, cityRender->opening, cityRender->terrain);
                             body.physics->chasePlayer(*playback.random48, found != actors.end() ? *found : player,
                                                       playback.player->position);
                             cityRender->locoCooperChasing = true;
@@ -12756,6 +12803,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                       false);
                 auto& rivalPhysics = *race.rivalBody.physics;
                 if (!race.rivalStarted) {
+                    bindCityAiManager(*cityRender); // OG-463: the session's AIManager
+                    playback.bindAiWorld(cityRender->terrain);
+                    CityPlayback::AiScope scope(playback, cityRender->opening, cityRender->terrain);
                     rivalPhysics.raceOpponent(route.script33RivalPath, route.script33RivalSpeedKmh);
                     race.rivalStarted = true;
                 }
@@ -14338,10 +14388,44 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.locoCooperScript || playback.playerCash != cashBeforeEscape ||
                             !render.locoCooper->occupied || playback.missionFailure)
                             throw std::runtime_error("Script 26 did not wait for the live Cooper escape distance.");
+                        // OG-463: the Cooper is VehicleChasePlayer's pursuit (0x33afda): the AIManager's controller in
+                        // state 8 (addAI(car, 8)), +344 with 0x400800 and 0x1000 (a target: +776 = +188) and exactly
+                        // one side bit of the opcode's lrand48 (0x200000 / 0x100000), its +140 target the player on
+                        // foot (GetPlayer() + 4, the AIManager's player object); and it closes on the player.
+                        const auto cooperPursuit = [&](const char* when) {
+                            auto& body = render.locoCooperBody;
+                            if (!render.locoCooperChasing || !body.physics)
+                                throw std::runtime_error(std::string("Script 26 Cooper has no pursuit Vehicle ") + when + ".");
+                            auto& vehicle = body.physics->vehicle();
+                            const auto flags = vehicle.aiFlags();
+                            const auto side = flags & 0x300000u;
+                            const auto state = body.physics->aiState();
+                            if (state != std::optional<uint32_t>{8} || (flags & 0x401800u) != 0x401800u ||
+                                (side != 0x100000u && side != 0x200000u) || !playback.ai ||
+                                vehicle.aiTarget() != playback.ai->playerObject())
+                                throw std::runtime_error(std::string("Script 26 Cooper is not VehicleChasePlayer's state-8 "
+                                                                     "pursuit of the player ") + when + " (state " +
+                                                         (state ? std::to_string(*state) : std::string("none")) +
+                                                         ", +344 " + std::to_string(flags) + ").");
+                            return flags;
+                        };
+                        const auto cooperDistance = [&] {
+                            const auto& c = render.locoCooper->position;
+                            const auto& p = playback.player->position;
+                            return std::hypot(c[0] - p[0], c[1] - p[1]);
+                        };
+                        const auto pursuitFlags = cooperPursuit("at the escape wait");
                         const auto chaseFrom = render.locoCooper->position;
+                        const auto distanceFrom = cooperDistance();
                         for (int step = 0; step < 60; ++step) update(16);
-                        if (render.locoCooper->position == chaseFrom)
-                            throw std::runtime_error("Script 26 Cooper did not chase the player.");
+                        cooperPursuit("after 60 chase frames");
+                        const auto distanceTo = cooperDistance();
+                        if (render.locoCooper->position == chaseFrom || !(distanceTo < distanceFrom))
+                            throw std::runtime_error("Script 26 Cooper did not chase the player (" +
+                                                     std::to_string(distanceFrom) + " -> " + std::to_string(distanceTo) +
+                                                     " cm).");
+                        std::cout << "Script 26 Cooper pursuit: state 8, +344 0x" << std::hex << pursuitFlags << std::dec
+                                  << ", " << distanceFrom << " -> " << distanceTo << " cm in 60 frames\n";
                         if (!(placeFromCooper(escapeCm + 1) >= escapeCm))
                             throw std::runtime_error("Script 26 escape placement is not outside the escape distance.");
                         int escapeFrames = 0;
