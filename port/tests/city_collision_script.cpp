@@ -1396,3 +1396,108 @@ void verifyRetryRewind()
 }
 
 } // namespace city_collision
+
+namespace city_collision {
+
+// OG-466: Script::rewind 0x3399f1's keep test (cityRewindKeepsPlayerCar, behind cityRewindPlayerSeatedInCar), in its
+// order: not Vehicle::isDead 0x307b71 (+920 health > 0, 0x339be2), PlayerTest::getVehicle is the car (0x339c04),
+// flags240 & 0x400 (0x339c1a), Character::getVehicle set (0x339c26). A dead car goes to Vehicle::disable even under a
+// seated player (the burning car a ProtectCar failure leaves); without the player car clips the occupancy is the state.
+void verifyRetrySeatTest()
+{
+    {
+        // Without the clips (no native PlayerTest).
+        auto car = std::make_unique<std::optional<CityVehiclePose>>();
+        require(!cityRewindKeepsPlayerCar(*car, nullptr, false), "Script::rewind kept a car that does not exist.");
+        car->emplace();
+        (*car)->occupied = true;
+        (*car)->health = 1;
+        require(cityRewindKeepsPlayerCar(*car, nullptr, false),
+                "Script::rewind disabled the live car the player is seated in (no clips).");
+        (*car)->health = 0;
+        require(!cityRewindKeepsPlayerCar(*car, nullptr, false),
+                "Script::rewind kept a dead car (Vehicle::isDead, +920 <= 0) under a seated player (no clips).");
+        (*car)->health = -25;
+        require(!cityRewindKeepsPlayerCar(*car, nullptr, false), "Script::rewind kept a car below 0 health (no clips).");
+        (*car)->health = 80;
+        (*car)->occupied = false;
+        require(!cityRewindKeepsPlayerCar(*car, nullptr, false),
+                "Script::rewind kept a live car the player is not seated in (no clips).");
+    }
+    {
+        // With the clips: the native PlayerTest's seat bit and vehicle word.
+        auto car = std::make_unique<std::optional<CityVehiclePose>>(CityVehiclePose{});
+        auto player = std::make_unique<RetailPlayer>();
+        (*car)->health = 80;
+        (*car)->occupied = false; // the clips' state is the PlayerTest, not the pose
+        player->flags240 = RetailPlayer::inVehicleFlag;
+        player->vehicle = RetailPlayerObjectWord(1);
+        require(cityRewindKeepsPlayerCar(*car, player.get(), true),
+                "Script::rewind disabled the live car the player is seated in (clips).");
+        require(!cityRewindKeepsPlayerCar(*car, player.get(), false),
+                "Script::rewind kept a car that is not PlayerTest::getVehicle (clips).");
+        (*car)->health = 0;
+        require(!cityRewindKeepsPlayerCar(*car, player.get(), true),
+                "Script::rewind kept a dead car (Vehicle::isDead) under a seated player (clips).");
+        (*car)->health = 80;
+        player->flags240 = 0;
+        require(!cityRewindKeepsPlayerCar(*car, player.get(), true),
+                "Script::rewind kept a car without the 0x400 seat bit (mid-exit, clips).");
+        player->flags240 = RetailPlayer::inVehicleFlag;
+        player->vehicle = RetailPlayerObjectWord{};
+        require(!cityRewindKeepsPlayerCar(*car, player.get(), true),
+                "Script::rewind kept a car without the Character vehicle word (clips).");
+    }
+    {
+        // GSFailure::update's camera test (0x2e21c4..0x2e21e2, cityFailureCameraSeated): the seat bit and the vehicle
+        // word only; a dead car under a seated player still gets enterMode(2, ...).
+        auto car = std::make_unique<std::optional<CityVehiclePose>>();
+        require(!cityFailureCameraSeated(*car, nullptr), "GSFailure's camera followed a car that does not exist.");
+        car->emplace();
+        (*car)->health = 0;
+        (*car)->occupied = true;
+        require(cityFailureCameraSeated(*car, nullptr),
+                "GSFailure's camera test read Vehicle::isDead (no clips): a seated player gets enterMode(2).");
+        (*car)->occupied = false;
+        require(!cityFailureCameraSeated(*car, nullptr), "GSFailure's camera followed an empty car (no clips).");
+        auto player = std::make_unique<RetailPlayer>();
+        player->flags240 = RetailPlayer::inVehicleFlag;
+        player->vehicle = RetailPlayerObjectWord(1);
+        require(cityFailureCameraSeated(*car, player.get()),
+                "GSFailure's camera test read Vehicle::isDead or the pose (clips): seat bit and word give enterMode(2).");
+        player->flags240 = 0;
+        require(!cityFailureCameraSeated(*car, player.get()), "GSFailure's camera test ignored the 0x400 seat bit.");
+        player->flags240 = RetailPlayer::inVehicleFlag;
+        player->vehicle = RetailPlayerObjectWord{};
+        require(!cityFailureCameraSeated(*car, player.get()),
+                "GSFailure's camera test ignored the Character vehicle word.");
+    }
+}
+
+// OG-466: GSFailure::dtor 0x2e1f65's playback statements (CityPlayback::failureScreenDestroyed): CControlManager::unlock
+// (0x2e1fc2), then PlayerTest::Stop 0x301a3d (0x2e1fce): Character::Stop ends the walk, Vehicle::Stop on the Character
+// vehicle word's car (0x301a4a..0x301a52) and _SetTarget(NULL, false) (0x301a68) drops the fight lock.
+void verifyFailureScreenStop()
+{
+    for (const bool word : {true, false}) {
+        auto playback = std::make_unique<CityPlayback>();
+        playback->player = CityPlayerPose{{5, 6, 7}, 45};
+        playback->player->walking = true;
+        playback->vehicle.emplace();
+        playback->vehicle->speed = 12.5f;
+        playback->locoLockTarget = "aLoco_00";
+        playback->controlLockWord = true;
+        playback->failureScreenDestroyed(word);
+        require(!playback->controlLockWord, "GSFailure::dtor did not unlock the controls (CControlManager::unlock).");
+        require(!playback->player->walking, "GSFailure::dtor's PlayerTest::Stop did not end the walk (Character::Stop).");
+        require(!playback->locoLockTarget,
+                "GSFailure::dtor's PlayerTest::Stop kept the lock target (_SetTarget(NULL, false)).");
+        require(playback->vehicle->speed == (word ? 0.f : 12.5f),
+                word ? "PlayerTest::Stop did not stop the Character vehicle word's car (Vehicle::Stop)."
+                     : "PlayerTest::Stop stopped a car the player does not hold (+0xc0 clear).");
+        require(playback->player->position == std::array<float, 3>{5, 6, 7},
+                "PlayerTest::Stop moved the player.");
+    }
+}
+
+} // namespace city_collision

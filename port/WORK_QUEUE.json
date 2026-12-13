@@ -10498,15 +10498,21 @@
     },
     {
       "id": "OG-466",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retry remainder: Respawn's metatype-125 teleport, weapon steps and exitCar camera, and GSFailure's camera after a death in a scripted mission; Vehicle::disable's player branch (enterMode(0), setVehicle(NULL)) so the door-feed guard can go; track which car the running script enabled; the press's cutscene scripts 0x5a/0x5b/0x5c, the +4 bit 7 despawn and the MiniMap store; the opening and missions 1-3 still rebuild the playback on retry; rewind-frame order (the original steps objects before ScriptManager::update); fixtures for cityRewindPlayerSeatedInCar (car health) and cityPlayerTestStop (surviving mutants m3, m6).",
-      "notes": "From the OG-462 review."
+      "notes": "From the OG-462 review. Done (subset): fixtures kill OG-462 survivors m3/m6 (cityRewindKeepsPlayerCar with isDead 0x307b71, CityPlayback::failureScreenDestroyed); Vehicle::disable 0x310fa9 player branch as RetailPlayer::vehicleDisabled (seated: stopDriving(7,1), setAnimation 165, walking, exitCar(1); else enterMode(0, player, 0.3f); then setVehicle(NULL) and the +0xc8/+0x108/+0x170/+0x138 clears); the door-feed guard narrowed to +372 in {1,3,12} or {5,6,9,14} or a set vehicle word (exact per the jump table; stays because the port rewinds before PlayerTest::Update, 0x2e08a4 vs 0x2e0a46); every press runs GSFailure's camera test (0x2e21c4, no isDead) so a living player seated in a dead car keeps mode 2, and a death gets mode 0 at 0x2e230c; the retry smoke checks the dtor's PlayerTest::Stop. Reviewed with a smoke check, BATCH132 with the full matrix (identical to b131 but the new camera line). Open: Respawn teleport to metatype 125, +4 bit 7 despawn, cutscene scripts 0x5a/0x5b/0x5c, tracking the script-enabled car, the opening rebuild, rewind frame order."
     },
     {
       "id": "OG-467",
       "status": "TODO",
       "description": "Wire CityPlayerCarHost::lockControls/unlockControls (the native door feed) to the lock word, then drop beginDoorAction/endDoorAction's own lock calls and add finishedStopDriving's in-cinematic unlock skip (0x301e9a); confirm the 359/370 checkpoint +0x60 count with an independent probe; check the entrance FadeOut runs in the same tick as the stopping WaitCheckpoint.",
       "notes": "From the OG-465 review."
+    },
+    {
+      "id": "OG-468",
+      "status": "TODO",
+      "description": "Retry frame order and remaining Respawn: move the City rewind after the per-frame PlayerTest/vehicle updates as GS3DStuff::update orders them (PlayerTest::Update 0x2e08a4 before ScriptManager::update 0x2e0a46) so the door-feed guard can drop its {5,6,9,14} cases; Respawn's teleport to the nearest metatype-125 object (0x304ac4..0x304b7a, needs list-2 objects in the City view); the press's failure cutscene scripts 0x5b/0x5a/0x5c (once-only, setState(2,-1), skipped while script 17 is in state 2); the +4 bit 7 despawn; track which car each running script enabled; a rewindable opening instead of the playback rebuild.",
+      "notes": "From the OG-466 review."
     }
   ],
   "orchestrator_resources": [

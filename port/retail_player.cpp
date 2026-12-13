@@ -411,6 +411,35 @@ void RetailPlayer::setNextAnimation(int32_t id)
     if (!(flags240 & 0x800u)) nextAnimation = id;
 }
 
+bool RetailPlayer::vehicleDisabled(RetailPlayerHost& host, RetailPlayerObjectWord car)
+{
+    // Vehicle::disable 0x310fa9, after LevelObject::isEnabled (0x310fb6) and the +344 bit-25 tagForKill (0x31107c):
+    // the PlayerTest statements, in order.
+    bool cameraToPlayer = false;
+    if (car && getVehicle(host) == car) { // PlayerTest::GetPlayer()->vt+0x1c getVehicle (0x310fd2 / 0x310fd6)
+        // Application +0x4c (CHudManager) +0x88 (the MiniMap) +0x44 = the player (0x3110a8): the caller's (CityRender
+        // derives the MiniMap's followed object from the occupancy each frame).
+        if ((flags240 & inVehicleFlag) && vehicle) { // 0x3110ae, Character vt+0xbc getVehicle (0x3110f0)
+            stopDriving(host, RetailPlayerCarState::movingOut, true);              // 0x3110fc
+            host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false); // Character vt+0xa0 (0x311114)
+            host.hudWalking();                                                     // CHudManager::walking 0x31111c
+            host.exitCar(true);                                                    // CControlManager::exitCar 0x311128
+        } else {
+            cameraToPlayer = true; // CameraManager::enterMode(0, player + 4, 0.3f, 0) (0x3110c0): the caller's
+        }
+        host.setVehicle(RetailPlayerObjectWord{}); // vt+0x10 PlayerTest::setVehicle(NULL) (0x3110cc): returns at 0x301f16
+        vehicle.reset();                           // Character::setVehicle(NULL) 0x2f14ad (0x301f10)
+    }
+    // 0x310fd8..0x310ffe, whether or not the player held it: +0xc8 == car -> 0 (no port field); +0x108 (the lock
+    // target) == car -> Character vt+0xdc(0) and _SetTarget(NULL, true) (the port's lock targets are never cars);
+    // +0x170 (+368) and +0x138 (+312) == car -> 0. +372 (carState) is not touched.
+    if (script && car) {
+        if (moveToTarget() == car) moveToTarget().reset(); // 0x31108e
+        if (nearVehicle() == car) nearVehicle().reset();   // 0x311082
+    }
+    return cameraToPlayer;
+}
+
 void RetailPlayer::resetPlayerTest(RetailPlayerHost& host)
 {
     // PlayerTest::ResetPlayerTest 0x3013bd (PlayerTest.cpp:401); its bool argument is unused.
@@ -478,9 +507,29 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
     // CameraManager::enterMode(0, player, 0.3f, 0) (0x3110c0) and PlayerTest::setVehicle(NULL) (vt+0x10, 0x3110cc:
     // the vehicle word goes), and LevelObject::disable (0x311064) takes the car off the enabled lists. The port
     // removes the car (CityPlayback::rewindFailedAttempt) and this reset returns the player to foot; what the
-    // original's +372 dispatch does next with the NULL word, and that camera call, are not ported (MISSIONS.md
-    // "OG-462"). The retry press itself no longer removes the car.
-    if (!observed.vehicle && fed != Phase::onFoot && player.carState != RetailPlayerCarState::none) carRemoved();
+    // original's +372 dispatch does next with the NULL word, and that camera call, were not ported (MISSIONS.md
+    // "OG-462"; OG-466 below ports both). The retry press itself no longer removes the car.
+    // OG-466: Vehicle::disable's player branch is ported (RetailPlayer::vehicleDisabled: the camera, setVehicle(NULL),
+    // +312 / +368 cleared), so the dispatch runs as the original's next PlayerTest::Update does whenever it reads no word
+    // naming the removed car: 7 / 11 / 16 finishedStopDriving 0x301df9 (NULL-safe: Vehicle::mobilize only behind
+    // +0xc0, 0x301e58), 8 / 10 / 15 the animation tests, 2 / 4 / 13 nothing. The reset stays only for a dispatch that
+    // would read the removed car: the vehicle word still set (the opening's rebuild runs no Vehicle::disable), +312
+    // (cases 1, 3, 12) or the vehicle word (cases 5, 6, 9, 14). The original never reaches those with the cleared word:
+    // GS3DStuff::update 0x2e078d runs PlayerTest::Update (0x2e08a4) before ScriptManager::update (0x2e0a46), so the
+    // rewind frame's object pass consumes +372 = 6 / 9 (stopDriving's exit press, after the dispatch) before
+    // rewindRunningScripts' Vehicle::disable. The port rewinds before this frame's object pass (MISSIONS.md "OG-466",
+    // the rewind frame's order), so +372 = 6 can wait here with the NULL word: case 6 would immobilize NULL.
+    const auto dispatchReadsRemovedCar = [&] {
+        using namespace RetailPlayerCarState;
+        if (player.vehicle) return true;
+        switch (player.carState) {
+        case atDoor: case enter: case pullDriver: case entered: case exitDoor: case jumpOut: case thrownOut: return true;
+        default: return false;
+        }
+    };
+    if (!observed.vehicle && fed != Phase::onFoot && player.carState != RetailPlayerCarState::none &&
+        dispatchReadsRemovedCar())
+        carRemoved();
     // PlayerTest::Update: the +372 dispatch precedes updateAnim.
     player.update(host);
     if (!observed.vehicle && fed != Phase::onFoot) carRemoved();

@@ -5408,37 +5408,33 @@ void cityNoClipsAmbientSound(CityRender& city, const CityVehiclePose* car, bool 
 // OG-462: Script::rewind 0x3399f1's test of an action-active Vehicle the rewound script enabled (0x339be0..0x339c32):
 // not Vehicle::isDead 0x307b71 (+920 health > 0), the object is PlayerTest::getVehicle (vt+0x1c), flags240 & 0x400 and
 // Character::getVehicle 0x2f1459 (+0xbc) set: then +4 |= 0x400 and the car stays; otherwise Vehicle::disable (vt+0x78
-// 0x310fa9 at 0x339afa). GSFailure::update's camera test (0x2e21c4..0x2e21e2) is the same seat test. With the player
+// 0x310fa9 at 0x339afa). (OG-466: GSFailure::update's camera test 0x2e21c4..0x2e21e2 is not this test: it reads neither
+// isDead nor which car the word names, cityFailureCameraSeated.) With the player
 // car clips the native PlayerTest's seat bit and word; without them the car's occupancy is the whole state.
 bool cityRewindPlayerSeatedInCar(CityRender& city)
 {
-    const auto& car = city.playback.vehicle;
-    if (!car || car->health <= 0) return false;
-    if (!city.opening.vehicleCharacterClips) return car->occupied;
-    const auto& player = city.scriptPlayerCar;
-    return (player.flags240 & RetailPlayer::inVehicleFlag) && player.vehicle && cityPlayerVehicleIsPlaybackCar(city);
+    // OG-466: the test itself is cityRewindKeepsPlayerCar (city_view.cpp, unit-tested); this binds its inputs.
+    const bool clips = city.opening.vehicleCharacterClips.has_value();
+    return cityRewindKeepsPlayerCar(city.playback.vehicle, clips ? &city.scriptPlayerCar : nullptr,
+                                    clips && city.playback.vehicle && cityPlayerVehicleIsPlaybackCar(city));
 }
 
-// OG-462: PlayerTest::_SetTarget(NULL, false) 0x301261 from PlayerTest::Respawn (0x304a3c) and PlayerTest::Stop
-// (0x301a68): the player's lock target goes (the fight lock and the payphone pursuer lock); with changeCamera false the
-// camera returns to the player only from mode 1 (enterMode(0, player, 0.3, 0), CityPlayerCarHost::setTarget).
-void cityPlayerClearTarget(CityRender& city)
+// OG-462: PlayerTest::_SetTarget(NULL, false) 0x301261's CityRender part, after CityPlayback::clearPlayerTarget (the
+// fight lock): the payphone pursuer lock goes, and with changeCamera false the camera returns to the player only from
+// mode 1 (enterMode(0, player, 0.3, 0), CityPlayerCarHost::setTarget).
+void cityPlayerClearTargetScene(CityRender& city)
 {
-    city.playback.locoLockTarget.reset();
     city.payphoneTargetLocked = false;
     if (city.camera.manager.mode == 1)
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
-// OG-462: GSFailure::dtor's PlayerTest::Stop 0x301a3d (0x2e1fce): Character::Stop (the walk), with the Character
-// vehicle word (+0xc0) the car's vt+0x70 Vehicle::Stop 0x309ead (its speed: Vehicle::Stop zeroes the motion, as
-// stopObject does), the body velocity +0xb8 +0x40..+0x48 = 0, then _SetTarget(NULL, false).
-void cityPlayerTestStop(CityRender& city)
+// OG-462: PlayerTest::_SetTarget(NULL, false) 0x301261 from PlayerTest::Respawn (0x304a3c): the player's lock target
+// goes (the fight lock and the payphone pursuer lock), then the camera test.
+void cityPlayerClearTarget(CityRender& city)
 {
-    auto& playback = city.playback;
-    if (playback.player) playback.player->walking = false;
-    if (cityPlayerHoldsVehicleWord(city) && playback.vehicle) playback.vehicle->speed = 0;
-    cityPlayerClearTarget(city);
+    city.playback.clearPlayerTarget();
+    cityPlayerClearTargetScene(city);
 }
 
 // PlayerTest::Respawn 0x3049e5, run by GSFailure::update's press for a dead player (0x2e226a). In order:
@@ -5452,9 +5448,9 @@ void cityPlayerTestStop(CityRender& city)
 //   +0xe0 (health) = vt+0x4c Character::getMaxHealth (0x304a5c);
 //   with the Character vehicle word set (`vehicleWord`, cityPlayerHoldsVehicleWord, 0x304a5e), OG-458's branch:
 //     +324 (door) = 0 (0x304a6a);
-//     CControlManager::exitCar(true) (0x304a70): restoreWalkingCamera's enterMode(0, player, 0.3, 0). Not run: in the
-//       opening the next ScriptManager::update's rebuild drops the player pose and the rewound opening's camera takes
-//       over; in a scripted mission (no rebuild) the call is missing (open);
+//     CControlManager::exitCar(true) (0x304a70): restoreWalkingCamera's enterMode(0, player, 0.3, 0) (OG-466: run,
+//       CityPlayerCarHost::exitCar; without the clips the same camera call). GSFailure::update's camera selection
+//       (0x2e21c4) follows the Respawn and replaces it with enterMode(0, player, 0.0f, 0);
 //     vt+0x10 setVehicle(NULL) (0x304a7c): PlayerTest::setVehicle 0x301f01 stores Character +188 = NULL and returns
 //       on NULL before the +316 bookkeeping (CityPlayerCarHost::setVehicle);
 //     +316 (lastUsedVehicle) = 0 (0x304a82), which GS3DStuff::checkForDespawn reads;
@@ -5489,6 +5485,7 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
         city.scriptPlayerDoorFeed.respawned();
         if (vehicleWord) {
             player.door = RetailPlayerDoor::none;
+            host.exitCar(true); // OG-466: CControlManager::exitCar(true) 0x304a70
             player.vehicle.reset();
             host.setVehicle(RetailPlayerObjectWord{});
             city.scriptPlayerLastUsedVehicle.reset();
@@ -5496,11 +5493,50 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
             host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
         }
     } else if (vehicleWord && city.playback.vehicle) {
+        // OG-466: exitCar(true)'s restoreWalkingCamera (0x304a70), then setVehicle(NULL) (0x304a7c).
+        cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
         city.playback.vehicle->occupied = false;
     }
     if (vehicleWord) city.missionHost->playSound(city.missionHost->ambientSound(), true);
     city.playback.controlUnlock();
     city.factions.init();
+}
+
+// OG-466: Vehicle::disable 0x310fa9's PlayerTest statements (RetailPlayer::vehicleDisabled) for the CityPlayback car a
+// scripted mission's rewind disables (Script::rewind's vt+0x78 at 0x339afa), before the car goes. With
+// PlayerTest::getVehicle still the car (0x310fd6): with the seat bit and the vehicle word (a dead car under a seated
+// player: Script::rewind's isDead test, 0x339be2) stopDriving(7, true), setAnimation(165), CHudManager::walking and
+// CControlManager::exitCar(true); without the seat bit (mid-exit) CameraManager::enterMode(0, player, 0.3f, 0)
+// (0x3110c0); then setVehicle(NULL) (0x3110cc). +368 / +312 naming the car are cleared (0x31108e / 0x311082); +372 is
+// not touched, so the exit in progress goes on to its finishedStopDriving with the NULL word, as the original's next
+// PlayerTest::Update does (RetailPlayerDoorFeed::frame). The MiniMap's player store (0x3110a8) is equivalent:
+// CityRender derives the MiniMap's followed object from the occupancy each frame (OG-124), the player after this. stopDriving(7)'s Vehicle::stopDriving leaves the seat at once (no exit animation), as teleportTo's does
+// (CityPlayerCarHost::teleporting). Without the player car clips the occupancy is the word: setVehicle(NULL) is the
+// cityRespawnPlayer no-clips clear, and the seat branch's camera is exitCar(true)'s restoreWalkingCamera.
+void cityVehicleDisablePlayer(CityRender& city)
+{
+    auto& car = city.playback.vehicle;
+    if (!car || !city.opening.vehicleActor) return;
+    if (!city.opening.vehicleCharacterClips) {
+        if (!car->occupied) return;
+        car->occupied = false;
+        cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
+        return;
+    }
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    city.scriptPlayerCar.script = &city.scriptPlayer;
+    auto& host = static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost); // the one production host
+    const auto word = cityPlayerObjectWord(city, city.opening.actors.at(*city.opening.vehicleActor).name);
+    bool cameraToPlayer = false;
+    host.teleporting = true;
+    try {
+        cameraToPlayer = city.scriptPlayerCar.vehicleDisabled(host, word);
+    } catch (...) {
+        host.teleporting = false;
+        throw;
+    }
+    host.teleporting = false;
+    if (cameraToPlayer) cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
 // OG-462: ScriptManager::rewindRunningScripts 0x33ec05 as the Play path's mission sites stand for it, run by the first
@@ -5517,8 +5553,13 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
 void rewindCityMissionAttempt(CityRender& city)
 {
     bindCityMission(city);
-    if (!city.playback.rewindFailedAttempt(city.opening, city.mission, *city.missionHost,
-                                           cityRewindPlayerSeatedInCar(city)))
+    const bool seated = cityRewindPlayerSeatedInCar(city);
+    // OG-466: Script::rewind's disable of the script's car (rewindFailedAttempt drops it) runs Vehicle::disable's
+    // player branch first.
+    if (city.playback.missionFailure && city.playback.failureAcknowledged && city.playback.nextMissionVehicleActive &&
+        !seated)
+        cityVehicleDisablePlayer(city);
+    if (!city.playback.rewindFailedAttempt(city.opening, city.mission, *city.missionHost, seated))
         return;
     if (city.missionTitleIndex >= 4) {
         city.basketballTutorialVisible = false;
@@ -10521,14 +10562,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         cityRespawnPlayer(*cityRender, respawnFromVehicle);
                         cityRender->playerDeathFailure = false;
-                    } else {
-                        // OG-462: a living player (a lost race, a failed condition) gets no Respawn: GSFailure::update
-                        // 0x2e21c4 only selects the camera, CameraManager::enterMode(2, PlayerTest::getVehicle(), 0.0f,
-                        // 0) when flags240 & 0x400 and Character::getVehicle (vt+0xbc), else enterMode(0, player,
-                        // 0.0f, 0) (0x2e230c). (After a death's Respawn the player is on foot, enterMode(0, ...): not
-                        // run; in the opening the next update's rebuild drops the pose, in a scripted mission it is
-                        // missing: open.)
-                        const bool seated = cityRewindPlayerSeatedInCar(*cityRender);
+                    }
+                    // OG-462: a living player (a lost race, a failed condition) gets no Respawn. OG-466: every press
+                    // reaches GSFailure::update's camera selection (0x2e21c4; a death's branch after Respawn and the
+                    // +4 bit 7 despawn loop, 0x2e2284 / 0x2e228a): CameraManager::enterMode(2, PlayerTest::getVehicle(),
+                    // 0.0f, 0) (0x2e21fa) when flags240 & 0x400 (0x2e21ce) and Character::getVehicle (vt+0xbc,
+                    // 0x2e21dc), else enterMode(0, player, 0.0f, 0) (0x2e230c). The test has no Vehicle::isDead
+                    // (cityFailureCameraSeated, not Script::rewind's keep test). After a death's Respawn (flags240 = 0)
+                    // it is mode 0 on the player, in the opening (whose next update's rebuild then drops the pose) and
+                    // in a scripted mission alike. Not run (open, MISSIONS.md "OG-466"): the once-only failure cutscene
+                    // scripts 0x5a / 0x5b / 0x5c (0x2e2168..0x2e22f6: no production script table) and the death
+                    // branch's GameObjectManager::despawn of +4 bit 7 objects (0x2e2290: the ambient spawns).
+                    {
+                        const bool clips = cityRender->opening.vehicleCharacterClips.has_value();
+                        const bool seated = cityFailureCameraSeated(playback.vehicle, clips ? &cityRender->scriptPlayerCar : nullptr);
                         cityCameraEnterMode(cityRender->camera, cityCameraScene(*cityRender), seated ? 2 : 0,
                                             seated ? CityCameraWorld::vehicle : CityCameraWorld::player, 0.f, 0);
                     }
@@ -10538,10 +10585,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // (Mission +hudWasVisible) and never showed it, so CHudManager +164 WantedMeter stayed off.
                     cityRender->missionHost->showHud();
                     cityRender->missionManager.resume();
-                    // OG-461: GSFailure::dtor's CControlManager::unlock (0x2e1fc2).
-                    playback.controlUnlock();
-                    // OG-462: GSFailure::dtor's last statement, the player's vt+0xc PlayerTest::Stop 0x301a3d (0x2e1fce).
-                    cityPlayerTestStop(*cityRender);
+                    // OG-461: GSFailure::dtor's CControlManager::unlock (0x2e1fc2). OG-462: its last statement, the
+                    // player's vt+0xc PlayerTest::Stop 0x301a3d (0x2e1fce). OG-466: both are
+                    // CityPlayback::failureScreenDestroyed; Stop's _SetTarget(NULL, false) ends with the CityRender's
+                    // part (the payphone lock, the camera from mode 1).
+                    playback.failureScreenDestroyed(cityPlayerHoldsVehicleWord(*cityRender));
+                    cityPlayerClearTargetScene(*cityRender);
                     // OG-456: no sound is stopped here. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
                     // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or
                     // nativeUnloadAllSounds (MISSIONS.md "OG-456"): GSFailure::ctor's priority sound (18 or 22) plays
@@ -17232,6 +17281,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Mission::start calls resetWantedLevel) runs at the next ScriptManager::update. Harness
                         // shortcut: a wanted level of 2 is staged on the failure screen.
                         render.wanted.manager().level = 2;
+                        // OG-466 review: GSFailure::dtor's PlayerTest::Stop (0x2e1fce -> Character::Stop 0x301a42) is the
+                        // press's only statement that ends the walk (Respawn does not), so a walk is staged here too
+                        // (harness shortcut) and checked after the press (CityPlayback::failureScreenDestroyed).
+                        if (!playback.player)
+                            throw std::runtime_error("Opening retry smoke: no player pose on the failure screen.");
+                        playback.player->walking = true;
+                        const auto failureCameraMode = render.camera.manager.mode;
                         // A touch every 256 ms, in 16 ms frames (each frame's GSFailure::draw2d is recorded).
                         for (; touches < 80 && !playback.failureAcknowledged; ++touches) {
                             pressSounds = playingSounds();
@@ -17301,6 +17357,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             pressSoundsAfter != std::vector<unsigned>{0x12, 101})
                             throw std::runtime_error("Opening retry smoke: the press rewound the attempt, or did not run "
                                                      "PlayerTest::Respawn's health and wanted-level reset.");
+                        // OG-466: after Respawn (flags240 = 0) GSFailure::update's camera selection takes the on-foot
+                        // branch, CameraManager::enterMode(0, player, 0.0f, 0) (0x2e230c), after Respawn's
+                        // exitCar(true) restoreWalkingCamera (0x304a70): the press's 0.0 s transition replaces exitCar's 0.3 s.
+                        const auto pressCamera = render.camera.manager;
+                        if (pressCamera.mode != 0 || pressCamera.target != CityCameraWorld::player ||
+                            pressCamera.positionTransition.duration != 0.f || pressCamera.targetTransition.duration != 0.f)
+                            throw std::runtime_error("Opening retry smoke: the press after a death did not select "
+                                                     "GSFailure's on-foot camera (enterMode(0, player, 0.0f, 0)).");
+                        if (playback.player->walking || playback.controlLockWord || playback.locoLockTarget)
+                            throw std::runtime_error("Opening retry smoke: the press did not run GSFailure::dtor's "
+                                                     "CControlManager::unlock and PlayerTest::Stop (the staged walk, the "
+                                                     "lock or the lock target remained).");
                         // The next ScriptManager::update: rewindRunningScripts (the opening rebuild), Mission::idle, then
                         // the rewound script's MissionStart after Mission::update.
                         int rewindFrames = 0;
@@ -17322,6 +17390,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (const auto id : pressSoundsAfter) std::cout << " " << id;
                         std::cout << "; wanted level " << render.wanted.level() << "); it was rewound " << rewindFrames
                                   << " frame(s) later.\n" << std::flush;
+                        std::cout << "OG-466: the press after the death set the camera from mode " << failureCameraMode
+                                  << " to mode " << pressCamera.mode << " on the player, transition "
+                                  << pressCamera.positionTransition.duration << " s (Respawn's exitCar, then "
+                                     "GSFailure::update's enterMode(0, player, 0.0f, 0)).\n" << std::flush;
                         std::cout << "OG-452: the failure screen took touch " << touches << "; revive "
                                   << render.revive.has_value() << ".\n" << std::flush;
                     }

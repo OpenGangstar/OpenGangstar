@@ -2193,3 +2193,119 @@ Open:
   nextMissionVehicleActive mission as the running script's action-active car.
 - Other top-state changes (GSBlockingTutorial, shop menus) still do not skip the frame's draw; the no-clips seat and
   exit of scripted paths still do not play or stop 101 (OG-460's open items).
+
+## OG-466: the retry's remaining statements on the default Play path
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in `port/build/reviews/OG-466/disasm/`):
+
+- **Vehicle::disable 0x310fa9** (Vehicle vtable +0x78, Script::rewind's disable at 0x339afa). After
+  LevelObject::isEnabled (0x310fb6) and the +344 bit-25 tagForKill (0x31107c): PlayerTest::GetPlayer()->vt+0x1c
+  getVehicle == this (0x310fd6) branches to 0x311094, which stores the player in CHudManager +0x88 (the MiniMap) +0x44
+  (0x3110a8), then:
+  - with flags240 & 0x400 (0x3110ae) and Character vt+0xbc getVehicle (0x3110f0): stopDriving(7, true) (0x3110fc),
+    Character vt+0xa0 setAnimation(165, 1.0, 0, 0, 0) (0x311114), CHudManager::walking (0x31111c),
+    CControlManager::exitCar(true) (0x311128);
+  - otherwise CameraManager::enterMode(0, player + 4, 0.3f, 0) (0x3110c0);
+  - both then vt+0x10 PlayerTest::setVehicle(NULL) (0x3110cc; 0x301f01 stores the Character word and returns at
+    0x301f16).
+
+  Back at 0x310fd8, whoever held it: PlayerTest +0xc8 == this -> 0 (0x31108a); +0x108 (the lock target) == this ->
+  Character vt+0xdc(0) and _SetTarget(NULL, true) (0x3110d0..0x3110e2); +0x170 (+368) == this -> 0 (0x311090);
+  +0x138 (+312) == this -> 0 (0x311084). Then the car's own cleanup (sounds, target detection, repair, Stop, vt+0x80,
+  vt+0xa0, +0x8c = 0, EventManager event 0x15, +0x158 = 0x800000) and LevelObject::disable (0x311064). +372 is not
+  touched.
+- **What follows with the NULL word.** PlayerTest::finishedStopDriving 0x301df9 is NULL-safe: Vehicle::mobilize only
+  behind +0xc0 (0x301e58), setVehicle(NULL) returns at once. So +372 = 7 / 11 / 16 finish the exit, 8 / 10 / 15 wait on
+  their animations, 2 / 4 / 13 do nothing. Cases 1 / 3 / 12 (+312) and 5 / 6 / 9 / 14 (the vehicle word) would
+  dereference NULL. The original never meets those: GS3DStuff::update 0x2e078d runs PlayerTest::Update (0x2e08a4) before
+  ScriptManager::update (0x2e0a46), so the rewind frame's object pass consumes a +372 = 6 / 9 that an exit press of the
+  failure frame left (stopDriving runs after the dispatch) before rewindRunningScripts reaches Vehicle::disable.
+- **The seat tests.** Script::rewind's keep test (0x339be0..0x339c32) reads Vehicle::isDead 0x307b71 (`ble`: +920 <= 0
+  is dead) first, then getVehicle == the object, flags240 & 0x400 and Character vt+0xbc. GSFailure::update's camera test
+  (0x2e21c4..0x2e21e2) is not the same test: flags240 & 0x400 (0x2e21ce) and Character vt+0xbc (0x2e21dc) only, then
+  enterMode(2, getVehicle(), 0.0f, 0) (0x2e21fa), else enterMode(0, player, 0.0f, 0) (0x2e230c). A dead car under a
+  seated player therefore gets the vehicle camera at the press and Vehicle::disable's seated branch at the rewind.
+- **GSFailure::update's press after a death** (0x2e220c..0x2e2284): recordNbArrests for an arrest, the achievement 3/4
+  gate and respawnFromBustedOrDie, the MiniMap store (0x2e2264), PlayerTest::Respawn (0x2e226a), the despawn loop over
+  GameObjectManager::GetFirst(0) of objects with +4 bit 7 (0x2e2290: GameObjectManager::despawn 0x316579), then the
+  camera selection at 0x2e21c4 that every press reaches. After Respawn flags240 is 0, so it is enterMode(0, player,
+  0.0f, 0).
+- **PlayerTest::Respawn's teleport** (0x304ac4..0x304b7a): GameObjectManager::getObjectList(2), first to last, the
+  objects whose LevelObject::GetMetatype is 0x7d (125); the squared distance (dx*dx + dy*dy) + dz*dz from the player;
+  the first object is taken, later ones only when strictly nearer (`__aeabi_fcmplt`); teleportTo(LevelObject*) 0x304895
+  when one exists. Then vt+0x20 getWeapon, Weapon::show (0x304b88) and switchWeapon(true) (0x304b90; switchWeapon's
+  unarmed branch is CHudManager::switchWeapon(0), retailPlayerSwitchWeapon).
+- **The failure cutscene scripts** (0x2e2168..0x2e22f6): unless findScript(17)->getState() == 2, the press starts at
+  most one of three once-only scripts with setState(2, -1): 0x5b for a dead player (static byte GOT 0x34cc), else 0x5a
+  for an arrested one (GOT 0x465c), else 0x5c (GOT 0x125c) unconditionally, and sets that byte.
+- **PlayerTest::Stop 0x301a3d**: Character::Stop (0x301a42), vt+0x70 Vehicle::Stop of the +0xc0 word (0x301a4a /
+  0x301a52), the body velocity +0x40/+0x44/+0x48 = 0, _SetTarget(NULL, false) (0x301a68).
+
+Port:
+
+- **Fixtures for the OG-462 survivors.** The two retry tests are now unit code in city_view.cpp:
+  `cityRewindKeepsPlayerCar` (Script::rewind's keep test, behind vulkan.cpp's `cityRewindPlayerSeatedInCar`) and
+  `CityPlayback::failureScreenDestroyed` (GSFailure::dtor's CControlManager::unlock then PlayerTest::Stop:
+  `playerTestStop`, `clearPlayerTarget`). The CityRender part of Stop's _SetTarget (the payphone lock, the camera from
+  mode 1) is `cityPlayerClearTargetScene`. tests/city_collision_script.cpp `verifyRetrySeatTest` and
+  `verifyFailureScreenStop` kill the review's m3 (no Stop in the dtor) and m6 (the seat test ignores the car's health).
+- **Vehicle::disable's player branch** is `RetailPlayer::vehicleDisabled` (retail_player.cpp), run by
+  `cityVehicleDisablePlayer` from `rewindCityMissionAttempt` before rewindFailedAttempt drops the car of a
+  nextMissionVehicleActive mission that fails the keep test. It returns whether the caller owes enterMode(0, player,
+  0.3f, 0) (the port calls it after setVehicle(NULL), not before; neither reads the other). The seated branch's
+  stopDriving(7) leaves the seat through Vehicle::stopDriving at once, as teleportTo's does (CityPlayerCarHost
+  `teleporting`). +0xc8 has no port field, and the port's lock targets are never cars (the +0x108 branch). The MiniMap
+  store is equivalent: CityRender derives the MiniMap's followed object each frame from the occupancy (OG-124), and after
+  the branch the player is on foot. Without the player car clips the occupancy is the word: the seated branch clears it
+  with exitCar(true)'s camera (enterMode(0, player, 0.3f, 0)).
+- **The door feed's early reset (OG-460) is narrowed, not removed.** It now runs only when the +372 dispatch would read
+  the removed car: the vehicle word still set (the opening's rebuild runs no Vehicle::disable), or cases 1 / 3 / 12 /
+  5 / 6 / 9 / 14. Every other state is dispatched as the original's next PlayerTest::Update does, so a seated disable
+  (+372 = 7, the feed still seated) finishes through finishedStopDriving (touch inputs, exitCar, unlock,
+  setVehicle(NULL)) instead of the reset. The remaining reset is kept because the port rewinds before the frame's
+  object pass (Open, below): a +372 = 6 left by the failure frame's exit press can wait at the rewind with the NULL
+  word, and case 6 would immobilize NULL (tests/retail_player.cpp `testVehicleDisabled`: mutation g3, case 6 left out
+  of the reset, dereferences NULL; g2, no reset, acts on the removed car in testDoorFeedCarRemovedDuringExit).
+- **The press's camera after a death.** The camera selection now runs on every press, after the death branch, with
+  GSFailure's own test (`cityFailureCameraSeated`: no isDead, no car identity); after Respawn it is enterMode(0, player,
+  0.0f, 0), in the opening and in a scripted mission. Respawn's exitCar(true) restoreWalkingCamera (enterMode(0,
+  player, 0.3f, 0)) runs in its vehicle branch (CityPlayerCarHost::exitCar; without the clips the same call), and the
+  press's enterMode replaces it in the same frame. Before, a living player's camera used Script::rewind's keep test, so
+  a dead car under a seated player got the on-foot camera.
+- **Weapon steps.** CityRender has no production player weapon (the player fights with Fists only), so Weapon::show
+  and switchWeapon(true)'s CHudManager::switchWeapon(0) select what is already selected. The host's showWeapon is a
+  presentation no-op (CityPlayerCarHost::showWeapon).
+
+`--opening-retry-smoke-test` adds one line and one check: the press after the death moves the camera from mode 2 (the
+driver's) to mode 0 on the player with a 0 s transition (exitCar's 0.3 s one is replaced in the same frame). `--lost-race-smoke-test` (33+lost) is unchanged: the player is on foot at the press
+and at the rewind, so the camera is mode 0 either way and Vehicle::disable's player branch is not taken. (Review:
+the retry smoke also stages a walk on the failure screen and checks after the press that GSFailure::dtor's unlock and
+PlayerTest::Stop ran: no walk, no lock, no lock target. Respawn does not end the walk, so the check covers the dtor's
+failureScreenDestroyed call, which no smoke checked before. The check prints nothing.)
+
+tests/retail_player.cpp `testVehicleDisabled`: mid-exit (+372 = 7: only setVehicle(NULL), the camera owed, then case 7's
+finishedStopDriving with the NULL word and no call on the car), seated in a dead car (stopDriving(7), setAnimation(165),
+walking, exitCar(true), setVehicle(NULL) in that order, then finishedStopDriving), +372 = 6 (the reset, no call on the
+car), and a car the player does not hold (only +312 / +368 naming it cleared). tests/city_collision_script.cpp
+`verifyRetrySeatTest` (the keep test with and without the clips, health 1 / 0 / -25, each condition alone; the camera
+test reading neither isDead nor the pose) and `verifyFailureScreenStop`.
+
+Open:
+
+- PlayerTest::Respawn's metatype-125 teleport on CityRender. RetailPlayerObject::respawn (world session) ports it over
+  GameObjectManager list 2; CityRender has no list-2 objects with metatypes and positions, nor a LevelObject teleport
+  target for them, so in a scripted mission a dead player still respawns where he died. In the opening the next
+  update's rebuild places him. No smoke dies in a scripted mission.
+- The despawn of +4 bit 7 objects after a Respawn (0x2e2290) touches the ambient spawns (OG-463's traffic area) and is
+  not run.
+- The failure cutscene scripts 0x5a / 0x5b / 0x5c: production has no ScriptManager script table for them (the mission
+  host's scriptState 17 / 90 / 91 are unbound), so the once-only scripts do not start.
+- Which car the running script enabled is still not tracked: rewindFailedAttempt and the player branch treat the
+  CityPlayback car of any nextMissionVehicleActive mission as the running script's action-active car. Each mission's
+  Enable command and the script that issued it would have to be bound per site (bindMissionVehicle).
+- The opening and missions 1..3 without nextMissionVehicleActive still rebuild the playback on retry. The opening is a
+  CityPlayback timeline, not a rewound Script, so there is no command-0 restart to stand on; a non-death opening retry
+  still moves the player back to the handoff.
+- The rewind frame's order: the port runs the rewind (stepCityMission) before the frame's object pass (the playback's
+  drive, the door feed, the vehicles), the original after it (0x2e08a4 before 0x2e0a46). The object pass is spread over
+  presentImages after the mission sites, so it is not a local reorder. It is what keeps the narrowed door-feed reset.

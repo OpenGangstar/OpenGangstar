@@ -728,6 +728,19 @@ struct CityPlayback {
     // a cinematic runs (0x33c936 -> 0x33cb54, 0x33c95a -> 0x33cb9c). `inCinematic` is ScriptManager::isInCinematic,
     // `fadeRunning` a script FadeOut / FadeIn in progress.
     void syncScriptControlLock(bool inCinematic, bool fadeRunning);
+    // OG-466: GSFailure::dtor 0x2e1f65's statements that reach the playback, in its order: CControlManager::unlock
+    // (0x2e1fc2, controlUnlock), then the player's vt+0xc PlayerTest::Stop 0x301a3d (0x2e1fce, playerTestStop). The
+    // dtor's CHudManager::show (0x2e1fb0) and ScriptManager::resume (0x2e1fb8) precede them; the CityRender owns both,
+    // and the CityRender's part of Stop's _SetTarget (cityPlayerClearTargetScene) follows. `holdsVehicleWord`: the
+    // Character vehicle word +0xc0 is set (cityPlayerHoldsVehicleWord).
+    void failureScreenDestroyed(bool holdsVehicleWord);
+    // OG-466: PlayerTest::Stop 0x301a3d on the playback, in order: Character::Stop 0x2f1d3d (0x301a42: the walk ends);
+    // with the Character vehicle word +0xc0 (0x301a4a) the car's vt+0x70 Vehicle::Stop 0x309ead (0x301a52: its speed);
+    // the body velocity +0xb8 +0x40/+0x44/+0x48 = 0 (0x301a5c..0x301a64: the pose's walk is its only motion); then
+    // _SetTarget(NULL, false) (0x301a68): clearPlayerTarget.
+    void playerTestStop(bool holdsVehicleWord);
+    // OG-466: PlayerTest::_SetTarget(NULL, false) 0x301261 on the playback: the player's fight lock target goes.
+    void clearPlayerTarget();
     // OG-461: CControlManager +0x14 as lock / unlock write it (the ctor and GS3DStuff::load 0x2e04a6 clear it).
     bool controlLockWord = false;
     // OG-461: the cinematic and the script fade syncScriptControlLock saw last frame.
@@ -986,6 +999,20 @@ struct CityPlayback {
     std::optional<float> payphoneBearing(const CityOpening& opening) const;
     std::optional<std::array<float, 3>> vehicleObjectivePosition(const CityOpening& opening) const;
 };
+
+// OG-466: Script::rewind 0x3399f1's keep test of an action-active Vehicle the rewound script enabled
+// (0x339be0..0x339c32), on the CityPlayback car `car`. In order: not Vehicle::isDead 0x307b71 (vt+0x54: +920 health
+// > 0); the car is PlayerTest::getVehicle (vt+0x1c, `getVehicleIsCar`); flags240 & 0x400 == 0x400 (0x339c1a);
+// Character::getVehicle (vt+0xbc, the vehicle word) set. True: +4 |= 0x400 (0x339c32) and the car stays; false: Vehicle::disable (vt+0x78 at 0x339afa). `player` is the
+// native PlayerTest with the player car clips; without them (nullptr) the car's occupancy is the whole state.
+bool cityRewindKeepsPlayerCar(const std::optional<CityVehiclePose>& car, const RetailPlayer* player,
+                              bool getVehicleIsCar);
+// OG-466: GSFailure::update's camera test on the press (0x2e21c4..0x2e21e2): flags240 & 0x400 (0x2e21ce) and
+// Character::getVehicle (vt+0xbc, 0x2e21dc) select CameraManager::enterMode(2, PlayerTest::getVehicle(), 0.0f, 0)
+// (0x2e21fa), else enterMode(0, player, 0.0f, 0) (0x2e230c). Unlike Script::rewind's keep test it reads neither
+// Vehicle::isDead nor which car the word names. `player` as for cityRewindKeepsPlayerCar (nullptr without the clips:
+// the CityPlayback car's occupancy).
+bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player);
 
 class CityPayphonePlayback {
 public:

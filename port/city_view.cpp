@@ -5018,6 +5018,41 @@ void CityPlayback::controlUnlock()
     controlLockWord = false;
 }
 
+void CityPlayback::failureScreenDestroyed(bool holdsVehicleWord)
+{
+    controlUnlock();                  // CControlManager::unlock 0x2e1fc2
+    playerTestStop(holdsVehicleWord); // vt+0xc PlayerTest::Stop 0x2e1fce
+}
+
+void CityPlayback::playerTestStop(bool holdsVehicleWord)
+{
+    if (player) player->walking = false;              // Character::Stop 0x301a42
+    if (holdsVehicleWord && vehicle) vehicle->speed = 0; // Vehicle::Stop 0x301a52
+    clearPlayerTarget();                              // _SetTarget(NULL, false) 0x301a68
+}
+
+void CityPlayback::clearPlayerTarget()
+{
+    locoLockTarget.reset();
+}
+
+bool cityRewindKeepsPlayerCar(const std::optional<CityVehiclePose>& car, const RetailPlayer* player,
+                              bool getVehicleIsCar)
+{
+    if (!car || car->health <= 0) return false; // Vehicle::isDead 0x307b71 (vt+0x54, 0x339be2)
+    if (!player) return car->occupied;
+    return getVehicleIsCar &&                                       // vt+0x1c (0x339c04)
+           (player->flags240 & RetailPlayer::inVehicleFlag) &&      // flags240 & 0x400 (0x339c1a)
+           static_cast<bool>(player->vehicle);                      // Character vt+0xbc (0x339c26)
+}
+
+bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player)
+{
+    if (!player) return car && car->occupied;
+    return (player->flags240 & RetailPlayer::inVehicleFlag) && // 0x2e21ce
+           static_cast<bool>(player->vehicle);                 // Character vt+0xbc (0x2e21dc)
+}
+
 void CityPlayback::syncScriptControlLock(bool inCinematic, bool fadeRunning)
 {
     if (inCinematic && !scriptLockCinematic) controlLock();   // ScriptManager::setState 0x33f288

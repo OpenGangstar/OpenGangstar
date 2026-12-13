@@ -251,6 +251,10 @@ public:
     void resetPlayerTest(RetailPlayerHost& host);
     RetailPlayerObjectWord getVehicle(RetailPlayerHost& host) const;
     void setNextAnimation(int32_t id);
+    // OG-466: Vehicle::disable 0x310fa9's PlayerTest statements for the car `car` being disabled (a retry's
+    // Script::rewind, vt+0x78 at 0x339afa). Returns true when the caller owes CameraManager::enterMode(0, player,
+    // 0.3f, 0) (0x3110c0: the player held the car without the seat bit, mid-exit).
+    bool vehicleDisabled(RetailPlayerHost& host, RetailPlayerObjectWord car);
 
     RetailPlayerObjectWord& nearVehicle() { return scriptState().nearVehicle; }
     RetailPlayerObjectWord& moveToTarget() { return scriptState().moveToTarget; }

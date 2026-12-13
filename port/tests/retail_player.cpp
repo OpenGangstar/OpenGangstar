@@ -1325,6 +1325,113 @@ void testDoorFeedCarRemovedDuringExit()
             "the car's removal during the exit did not leave the player on foot");
 }
 
+// OG-466: Vehicle::disable 0x310fa9's PlayerTest statements (RetailPlayer::vehicleDisabled), run by a retry's
+// Script::rewind for the script's car, and the frames after it (the car is gone).
+void testVehicleDisabled()
+{
+    const auto index = [](const std::vector<std::string>& log, const std::string& prefix) {
+        for (size_t i = 0; i < log.size(); ++i)
+            if (log[i].rfind(prefix, 0) == 0) return static_cast<std::ptrdiff_t>(i);
+        return std::ptrdiff_t{-1};
+    };
+    const auto noCarCall = [](const std::vector<std::string>& log, const char* what) {
+        for (const auto& call : log)
+            require(call.find("(car") == std::string::npos, std::string(what) + " acted on the disabled car: " + call);
+    };
+    const auto removed = RetailPlayerDoorObservation{Phase::onFoot, RetailPlayerObjectWord{}, RetailPlayerDoor::left, false};
+    {
+        // Mid-exit (+372 = 7, the seat bit cleared by stopDriving at the exit press): enterMode(0, player, 0.3f, 0)
+        // (0x3110c0, the caller's) and setVehicle(NULL) (0x3110cc); +372 stays, so the next PlayerTest::Update runs
+        // case 7's finishedStopDriving 0x301df9 with the NULL word, as the original does.
+        auto w = std::make_unique<DoorWorld>();
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
+                                 Phase::seated, Phase::exiting, Phase::exiting, Phase::onFoot})
+            w->frame(phase);
+        require(w->player.carState == RetailPlayerCarState::movingOut && w->player.vehicle == testWord("car") &&
+                    !(w->player.flags240 & RetailPlayer::inVehicleFlag),
+                "vehicleDisabled fixture did not reach +372 = 7 holding the car");
+        w->host.log.clear();
+        require(w->player.vehicleDisabled(w->host, testWord("car")),
+                "Vehicle::disable of a held car without the seat bit owes no enterMode(0, player, 0.3f, 0)");
+        // PlayerTest::getVehicle 0x301231 (vt+0x1c) asks ScriptManager::isInCinematic first.
+        require(w->host.log == std::vector<std::string>{"ScriptManager::isInCinematic()", "PlayerTest::setVehicle(null)"} &&
+                    !w->player.vehicle &&
+                    w->player.carState == RetailPlayerCarState::movingOut,
+                "Vehicle::disable mid-exit: only setVehicle(NULL), +372 kept");
+        w->host.log.clear();
+        w->feed.frame(w->player, w->host, removed);
+        noCarCall(w->host.log, "the frame after Vehicle::disable (mid-exit)");
+        require(index(w->host.log, "CControlManager::exitCar(1)") >= 0 && index(w->host.log, "CControlManager::unlock()") >= 0 &&
+                    w->player.carState == 0 && w->feed.phase() == Phase::onFoot && w->player.vehicleVisibleInCinematic,
+                "the frame after Vehicle::disable did not run case 7's finishedStopDriving with the NULL word");
+    }
+    {
+        // Seated in a dead car (Script::rewind's isDead test sent it to Vehicle::disable): stopDriving(7, true),
+        // setAnimation(165), CHudManager::walking, CControlManager::exitCar(true), then setVehicle(NULL).
+        auto w = std::make_unique<DoorWorld>();
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
+            w->frame(phase);
+        require(w->player.carState == 0 && (w->player.flags240 & RetailPlayer::inVehicleFlag) && w->player.vehicle,
+                "vehicleDisabled fixture did not seat the player");
+        w->host.log.clear();
+        require(!w->player.vehicleDisabled(w->host, testWord("car")),
+                "Vehicle::disable under a seated player owes no enterMode(0, player, 0.3f, 0)");
+        const auto& log = w->host.log;
+        const auto stop = index(log, "Vehicle::stopDriving(car)"), anim = index(log, "Character::setAnimation(165,"),
+                   walk = index(log, "CHudManager::walking()"), exit = index(log, "CControlManager::exitCar(1)"),
+                   word = index(log, "PlayerTest::setVehicle(null)");
+        require(stop >= 0 && stop < anim && anim < walk && walk < exit && exit < word,
+                "Vehicle::disable's seated branch order (stopDriving, setAnimation, walking, exitCar, setVehicle)");
+        require(w->player.carState == RetailPlayerCarState::movingOut && !w->player.vehicle &&
+                    !(w->player.flags240 & RetailPlayer::inVehicleFlag),
+                "Vehicle::disable's stopDriving(7) did not leave +372 = 7 without the seat");
+        w->host.log.clear();
+        w->feed.frame(w->player, w->host, removed);
+        noCarCall(w->host.log, "the frame after Vehicle::disable (seated)");
+        // The feed had the player seated (fed seated, +372 = 7 with the NULL word): the dispatch runs case 7's
+        // finishedStopDriving 0x301df9 (the touch inputs, exitCar, unlock, setVehicle(NULL)) before the feed's reset.
+        require(index(w->host.log, "CameraManager::setTouchScreenInputs(1)") >= 0 &&
+                    index(w->host.log, "CControlManager::unlock()") >= 0 &&
+                    index(w->host.log, "PlayerTest::setVehicle(null)") >= 0 && w->player.carState == 0 &&
+                    w->feed.phase() == Phase::onFoot && w->player.vehicleVisibleInCinematic,
+                "the frame after the seated disable did not run case 7's finishedStopDriving with the NULL word");
+    }
+    {
+        // +372 = 6 waiting (the exit press of the failure frame; the port rewinds before the object pass): case 6
+        // would immobilize the NULL word, so the feed's reset precedes the dispatch.
+        auto w = std::make_unique<DoorWorld>();
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
+                                 Phase::seated, Phase::exiting})
+            w->frame(phase);
+        require(w->player.carState == RetailPlayerCarState::exitDoor, "vehicleDisabled fixture did not reach +372 = 6");
+        require(w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.vehicle, "disable at +372 = 6");
+        w->host.log.clear();
+        w->feed.frame(w->player, w->host, removed);
+        noCarCall(w->host.log, "the frame after Vehicle::disable (+372 = 6)");
+        require(w->player.carState == 0 && w->feed.phase() == Phase::onFoot && w->player.door == RetailPlayerDoor::none,
+                "the disable at +372 = 6 did not leave the player on foot");
+    }
+    {
+        // The player does not hold it: no player statements; +312 / +368 naming it are cleared (0x311082 / 0x31108e),
+        // another car's are not.
+        auto w = std::make_unique<DoorWorld>();
+        w->frame(Phase::onFoot);
+        w->player.nearVehicle() = testWord("car");
+        w->player.moveToTarget() = testWord("car");
+        w->host.log.clear();
+        require(!w->player.vehicleDisabled(w->host, testWord("car")) &&
+                    w->host.log == std::vector<std::string>{"ScriptManager::isInCinematic()"} &&
+                    !w->player.nearVehicle() && !w->player.moveToTarget(),
+                "Vehicle::disable of a car the player does not hold");
+        w->player.nearVehicle() = testWord("other");
+        w->player.moveToTarget() = testWord("other");
+        require(!w->player.vehicleDisabled(w->host, testWord("car")) && w->player.nearVehicle() == testWord("other") &&
+                    w->player.moveToTarget() == testWord("other"),
+                "Vehicle::disable cleared another car's +312 / +368");
+    }
+    std::cout << "Vehicle::disable's PlayerTest branch and the frames after it: original statements\n";
+}
+
 void testDoorFeedTeleport()
 {
     // OG-179: a MoveTo(Player) teleport while seated leaves the car through teleportTo, not through
@@ -1518,6 +1625,7 @@ int main()
         testDoorFeedTransitions();
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();
+        testVehicleDisabled();
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();
     } catch (const std::exception& error) {
