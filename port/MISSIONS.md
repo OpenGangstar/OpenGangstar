@@ -2059,3 +2059,137 @@ Open:
   stop 101.
 - After the lost-race retry the playback is rebuilt from the opening handoff (the port's rewind stand-in), so script 33
   does not replay its own MissionStart in this step. That is the existing retry rebuild, not changed here.
+
+## OG-462: the retry follows GSFailure's press and the next ScriptManager::update's rewind
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in `port/build/reviews/OG-462/disasm/`):
+
+- **The failure frame and the entry.** A failure (a death: flags240 0x4000 without 0x2000; Mission state 6; the
+  arrest byte +0x1a8) is seen by ScriptManager::update 0x33f511 (0x33f5c6..0x33f5e0), which sets s_failure, runs
+  ScriptManager::setState(0), MenuManager::popAll, Mission::idle (0x33f5fe), setText(2, -1), hideDialogArrow and the
+  character SetAnim(-1), then pushes GSFailure. GSFailure::ctor pauses the ScriptManager (+0x4c), and
+  StateMachine::update 0x2d6369 updates only the top state, so neither GS3DStuff::update (the objects, PlayerTest
+  included) nor ScriptManager::update runs while GSFailure is on top: the world, a car exit included, is frozen.
+- **The press** (GSFailure::update 0x2e20dd, once +8 <= 0 and checkScreenPress): SoundManager::endCutscene (0x2e2164);
+  unless script 17 is in state 2 the first unseen failure cutscene script (0x5b death, 0x5a arrest, 0x5c mission
+  failure; one static byte each) is set to state 2; then only for a dead (vt+0x54) or arrested (+0x1a8) player
+  (0x2e21a4..0x2e21c2 -> 0x2e220c): recordNbArrests (arrest), respawnFromBustedOrDie 0x33e7ed (a Revive) unless
+  achievement 3 is complete and 4 is not, the MiniMap's player (+0x88 +0x44), PlayerTest::Respawn 0x3049e5
+  (0x2e226a) and the despawn of every GameObject with +4 bit 7. Every press then sets the camera at 0x2e21c4:
+  enterMode(2, getVehicle(), 0.0f, 0) when flags240 & 0x400 and Character::getVehicle (vt+0xbc), else enterMode(0,
+  player, 0.0f, 0), and popState (0x2e2206). A living player (a lost race, a failed condition) gets no Respawn: he
+  stays where he is, with his car interaction state, health and cash.
+- **GSFailure::dtor 0x2e1f65** (from popState): texts 4, 5, 6 = -1, the AnimObject deleted, CHudManager::show
+  (0x2e1fb0), ScriptManager::resume (0x2e1fb8), CControlManager::unlock (0x2e1fc2), then the player's vt+0xc,
+  PlayerTest::Stop 0x301a3d (0x2e1fce): Character::Stop, with the vehicle word (+0xc0) the car's vt+0x70
+  Vehicle::Stop 0x309ead (its motion zeroed), the body velocity (+0xb8 +0x40..+0x48) = 0 and _SetTarget(NULL, false).
+  Application::Update skips this frame's _Draw (OG-460).
+- **The rewind** is the next ScriptManager::update (the next frame's GS3DStuff::update, after the GameObjectManager
+  update, so a frozen exit takes one more step first): with s_failure set it calls rewindRunningScripts 0x33ec05
+  (0x33f6a2) and clears s_failure (0x33f6a8), then Mission::update (0x33f6ae) and the script loop. rewindRunningScripts
+  stores -999 in two fade statics, then for each script whose context (+0x38) is the player's (+0x1ac): running
+  (state 2) Script::rewind 0x3399f1, then state 0 if it has a parent (Script::getParent, 0x33ec94); frozen (1) or
+  waiting for a child (3) Script::rewind and state 2; then Mission::idle 0x3365a5 (0x33ec66: +4 = -1, the timers,
+  setTextToPrint(-1), clearConditions, texts 10 and 9 = -1, Message::clearMessage(true), state 0). Script::rewind of
+  a script not ended: Race::reset when the race state != 0 (0x339c5a), then for each action object: an action-active
+  one (bit 0) that is a Vehicle (s_type 3), not
+  Vehicle::isDead 0x307b71 (+920 > 0), PlayerTest::getVehicle (vt+0x1c), with flags240 & 0x400 and
+  Character::getVehicle 0x2f1459 set gets +4 |= 0x400 (0x339c32) and stays; any other active object gets its vt+0x78
+  (Vehicle::disable 0x310fa9 for a car, 0x339afa); highlights -1, minimap blips off, shop locks undone, the race's
+  WantedLevelManager unlock / restoreWantedLevel, kill tags, the weapon limit, the placed items and a cinematic's
+  camera (setState 3 or 6, setSceneCamera(0), enterMode(2 or 0), touch inputs on). Then +0x20 = 0, +0x48 = 0, +0x44 = 0,
+  +0x28 = -1 (command 0), and a SpyGauge above 0 is hidden. The rewound script then runs from its first command in the
+  same update's script loop.
+- **What survives.** Nothing in the rewind touches the player's position, health, cash, weapons or the paid missions;
+  a death's Respawn (at the press) sets the health (+0xe0 = getMaxHealth), clears the vehicle word and teleports to the
+  nearest metatype-125 object. The car the player is seated in survives the rewind; a car the running script enabled
+  is disabled otherwise. PlayerTest::stopDriving 0x304701 clears flags240 0x400 at the exit press, so a car left
+  mid-exit is disabled while PlayerTest still holds its word. Vehicle::disable 0x310fa9 then sees PlayerTest::getVehicle
+  == the car (0x310fd6): it stores the MiniMap's player, and without the seat bit calls CameraManager::enterMode(0,
+  player, 0.3f, 0) (0x3110c0) and PlayerTest::setVehicle(NULL) (vt+0x10, 0x3110cc), so the vehicle word goes (with the
+  seat bit: stopDriving(7, true), CHudManager::walking and CControlManager::exitCar(true)); LevelObject::disable
+  (0x311064) then takes the car off the enabled lists, so it is no longer drawn. (OG-462 review: corrected; the worker's
+  first text said the exit finishes on the live Vehicle.)
+- **The opening (script 17).** A death: Respawn at the press, the rewind at the next update restarts script 17 at
+  command 0 (the port's handoff: its MissionStart). A non-death failure (ProtectCar of a wrecked car with the player
+  outside) takes the same rewind with no Respawn.
+- **Script 33's race.** A race lost by the exit fails the Mission in the frame finishedStopDriving clears the vehicle
+  word (OG-460), so at the rewind the player is on foot: Script::rewind resets the race, disables aLincoln_00 (33:8
+  Enable) and the rival, and script 33 is back at 0 WaitCheckpoint (CheckpointMission_C3M1). The player stays where the
+  exit left him. A race lost while seated (the rival finished first) keeps the Lincoln with the player in it. So the
+  Lincoln does not survive the lost-race retry made by the exit.
+
+Port:
+
+- **The press** (presentImages' failure branch) is GSFailure::update's and its dtor's statements only.
+  `CityPlayback::acknowledgeFailure(deltaMs, pressed)` takes the press (failureAcknowledged) and rewinds nothing; the
+  branch runs endCutscene, for a death the Revive and `cityRespawnPlayer`, for a living player the camera's
+  enterMode(2 / 0, 0.0 s), then CHudManager::show, ScriptManager resume, CControlManager::unlock and
+  `cityPlayerTestStop` (PlayerTest::Stop: the walk, the held car's speed, _SetTarget(NULL, false)).
+  `playback.missionFailure` stays set until the rewind, so nothing else of the world runs in the press frame (before,
+  the rebuilt playback ran in the press frame).
+- **The rewind** is `CityMissionHost::rewindRunningScripts` (RetailMissionManager::update calls it at the first
+  ScriptManager::update with s_failure set, as 0x33f6a2): `rewindCityMissionAttempt` (CityPlayback::rewindFailedAttempt,
+  then the per-site resets that used to run at the press) and Mission::idle. The opening's rewound MissionStart is a
+  script command: it runs after that update's Mission::update (`rewoundMissionStart`, stepCityMission), not in the
+  press frame.
+- **rewindFailedAttempt.** In a scripted mission whose script enabled the car (`nextMissionVehicleActive`) the playback
+  is not rebuilt: the player's pose, health, cash and paid missions stay, and the car stays only when
+  `cityRewindPlayerSeatedInCar` (Script::rewind's test: car health > 0, the player's seat bit 0x400 and vehicle word on
+  the CityPlayback car; without the player car clips its occupancy). It no longer resets the health (a living player's
+  is untouched; a death's Respawn set it at the press). Otherwise the playback is still rebuilt from the opening
+  handoff, the port's stand-in for the rewound opening script, but it now keeps the cash and the paid missions (no
+  rewind statement stores them; before, the rebuild zeroed them, and a rebuild in a later mission then reactivated the
+  post-LC checkpoint instead of the mission's entrance). `postLcVehicleActive` follows the kept car.
+- **Respawn** (`cityRespawnPlayer`, the press of a dead player): EvPlayer(0x16, state 0xb) to the WantedLevelManager
+  (the Play path's EvPlayer receiver), flags240 = 0, _SetTarget(NULL, false), WantedLevelManager +8 = 0 and
+  _processWantedLevel, health = getMaxHealth, OG-458's vehicle branch and OG-456's ambient loop, CControlManager::unlock
+  and Factions::init. +0x1a8 has no production field (no arrest: CityMissionHost::playerUnknown424 is false).
+- **The door feed's early car-removed reset** (OG-460, retail_player.cpp) stays, reworded: the retry press no longer
+  removes the car, but the rewind disables (the port removes) a script's car that the player is leaving, as
+  Script::rewind does mid-exit; the original's Vehicle::disable clears the player's vehicle word (setVehicle(NULL)) and
+  hides the car, the port's feed returns the player to foot at once. testDoorFeedCarRemovedDuringExit still covers it.
+- **Respawn without the player car clips** (OG-462 review): the car's occupancy is the vehicle word, so
+  `cityRespawnPlayer` clears it (setVehicle(NULL)); otherwise the next update's rewind kept a scripted mission's car
+  for a player who died in it, where Script::rewind disables it (Respawn cleared flags240 and the word).
+
+Both smokes also check that the press frame's skipped draw cleared GSFailure's drawn rectangle, title and prompt (the
+OG-460 reviewer's r4). `--opening-retry-smoke-test` now checks the press frame and the rewind separately: at the press PlayerTest::Respawn's
+health and wanted-level reset are done (a wanted level 2 staged on the failure screen, a labelled harness shortcut, is
+0) and its vehicle branch ran, while the playback still holds the wrecked car and the player, the Mission is idle and
+only 18 and 101 play; the next ScriptManager::update (a frame or two later) rebuilds the playback with the spy gauge
+binding and runs the rewound MissionStart (Mission state 1, sound 14 joins 18 and 101).
+
+`--lost-race-smoke-test` (matrix `33+lost`) now lowers the player's health by 100 on the frozen failure screen (a
+labelled harness shortcut, restored after the checks, so a Respawn's getMaxHealth would show) and checks that the press
+leaves the race, the Lincoln, the player's pose and health and the idle Mission alone, and that the rewind then disables the Lincoln (the player is on foot after the
+exit), keeps the player's pose, health, cash and paid missions, and leaves script 33 at its entrance checkpoint with no
+MissionStart; then no second failure in 24 s as before.
+
+tests/city_collision_script.cpp `verifyRetryRewind`: the press without a rewind, a second press refused, the rewind
+keeping or disabling the car by the seat test, the player, cash, paid missions and health kept, no second rewind, and
+the opening rebuild keeping the cash and paid missions.
+
+Open:
+
+- PlayerTest::Respawn's metatype-125 teleport (0x304af2 / 0x304b7a), its weapon steps (Weapon::show, switchWeapon) and
+  exitCar(true)'s camera: in the opening the next update's rebuild places the player and the rewound opening's camera
+  owns the view. GSFailure::update's camera call after a death's Respawn is not run either; a living player's is. In a
+  scripted mission (nextMissionVehicleActive, no rebuild) a dead player therefore stays where he died, with no camera
+  call (OG-462 review: as before OG-462, which reset only the car and the health there).
+- Frame order of the rewind frame: the original's GS3DStuff::update runs the GameObjectManager update (PlayerTest::Update
+  0x2e08a4, the vehicle steps) before ScriptManager::update (0x2e0a46), so the objects take one step before the rewind;
+  the port's presentImages runs stepCityMission (the rewind) before the playback's advance, so the world steps after it.
+  No reachable smoke differs (the lost race's exit is already finished at the failure).
+- Vehicle::disable's player branch for a car the player still holds (the MiniMap store, enterMode(0, player, 0.3f, 0),
+  setVehicle(NULL) or the seated exit) is not ported; the port removes the car and the door feed resets.
+- The failure cutscene scripts 0x5a / 0x5b / 0x5c started by the press, the despawn of +4 bit 7 objects and the
+  MiniMap's player store are not run on the Play path.
+- The opening (and missions 1..3 without nextMissionVehicleActive) still rebuild the playback, so a non-death opening
+  retry moves the player back to the handoff instead of leaving him where he stood.
+- The disabled car of a mid-exit rewind is removed rather than disabled (the door feed's reset returns the player to
+  foot); the original's +372 dispatch after Vehicle::disable's setVehicle(NULL) is not verified.
+- Which car a Play-path mission's script enabled is not tracked: rewindFailedAttempt treats the CityPlayback car of a
+  nextMissionVehicleActive mission as the running script's action-active car.
+- Other top-state changes (GSBlockingTutorial, shop menus) still do not skip the frame's draw; the no-clips seat and
+  exit of scripted paths still do not play or stop 101 (OG-460's open items).

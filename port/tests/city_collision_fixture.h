@@ -413,6 +413,7 @@ void verifyMissionConditions();
 void verifyMissionConditionOrder();
 void verifyLostRaceFailure();
 void verifyFailureReason();
+void verifyRetryRewind();
 
 // city_collision_fight.cpp: the NPC melee and armed fight AI.
 void verifyMeleeAi();

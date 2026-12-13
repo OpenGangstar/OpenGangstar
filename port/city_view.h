@@ -791,6 +791,10 @@ struct CityPlayback {
     RetailMissionConditions missionConditions;
     bool protectionRegistered = false;
     std::optional<int32_t> missionFailure;
+    // OG-462: GSFailure::update's press popped the failure screen (popState 0x2e2206); the failed attempt waits for
+    // the next ScriptManager::update's rewindRunningScripts (0x33f6a2), which rewindFailedAttempt stands for.
+    // missionFailure stays set until then, so the world stays as GSFailure left it in the press frame.
+    bool failureAcknowledged = false;
     uint32_t missionFailureCount = 0;
     int32_t longestJumpMeters = 0;
     uint32_t visitedJumpRamps = 0;
@@ -810,13 +814,23 @@ struct CityPlayback {
     std::function<void(int32_t)> playerEvent;
     double failureElapsedMs = 0;
 
-    // OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions
+    // OG-456: the press is GSFailure::update 0x2e20dd's: taken once its +8 timer (1000 ms) has run out, whether or not
+    // the caption animation is over. OG-462: the press only pops GSFailure (failureAcknowledged); it rewinds nothing.
+    // GSFailure::update calls no ScriptManager rewind and the dtor only resumes the ScriptManager (0x2e1fb8).
+    bool acknowledgeFailure(double deltaMs, bool pressed);
+    // OG-462: the failed attempt's rewind, at the first ScriptManager::update after the press (s_failure set:
+    // rewindRunningScripts 0x33ec05 at 0x33f6a2, then s_failure = 0). Returns false unless a press acknowledged the
+    // failure. OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions
     // (retailMissionClearConditions is the only clear). OG-443: a retry that rebuilds the playback keeps
-    // missionConditions' CHudManager and PlayerTest bindings (the Application owns both). OG-456: the press is
-    // GSFailure::update 0x2e20dd's: taken once its +8 timer (1000 ms) has run out, whether or not the caption
-    // animation is over.
-    bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed,
-                            RetailMission& mission, RetailMissionHost& missionHost);
+    // missionConditions' CHudManager and PlayerTest bindings (the Application owns both).
+    // With nextMissionVehicleActive (a scripted mission whose script enabled the car) the playback is not rebuilt: the
+    // player, the cash, the paid missions and the health stay, and the car stays only when `playerSeatedInCar`, the
+    // Script::rewind 0x3399f1 test of an action-active Vehicle (0x339be0..0x339c32: not Vehicle::isDead, it is
+    // PlayerTest::getVehicle, flags240 & 0x400 and Character::getVehicle): then +4 |= 0x400, else Vehicle::disable
+    // (vt+0x78 at 0x339afa). Otherwise the playback is rebuilt from the opening handoff (the port's stand-in for the
+    // rewound opening script; MISSIONS.md "OG-462").
+    bool rewindFailedAttempt(const CityOpening& opening, RetailMission& mission, RetailMissionHost& missionHost,
+                             bool playerSeatedInCar);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);
     void advance(const std::vector<CityDialogue>& dialogue, uint32_t durationMs, double deltaMs, bool pressed);
     // `forward`: PlayerTest::move's horizontal basis, player - CameraManager::getPosition()

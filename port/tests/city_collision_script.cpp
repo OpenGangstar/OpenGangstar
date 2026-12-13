@@ -1336,4 +1336,63 @@ void verifyFailureReason()
     }
 }
 
+// OG-462: GSFailure's press only pops the failure screen; the next ScriptManager::update's rewind (rewindFailedAttempt)
+// rewinds the attempt. In a scripted mission (nextMissionVehicleActive) nothing is rebuilt: the player, the cash, the
+// paid missions and the health stay, and Script::rewind 0x3399f1 keeps the script's car only for a player seated in it
+// (+4 |= 0x400 at 0x339c32), else disables it (Vehicle::disable, vt+0x78 at 0x339afa).
+void verifyRetryRewind()
+{
+    const auto opening = heapOpening([] { return CityOpening{}; });
+    for (const bool seated : {false, true}) {
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        playback->player = CityPlayerPose{{120, -40, 3}, 30};
+        playback->vehicle.emplace();
+        playback->vehicle->occupied = seated;
+        playback->nextMissionVehicleActive = playback->nextMissionVehicleAcquired = true;
+        playback->playerCash = 777;
+        playback->openingMissionsPaid[10] = true;
+        playback->playerHealth = 120;
+        playback->missionFailure = -1;
+        playback->missionFailureCount = 1;
+        require(!playback->rewindFailedAttempt(*opening, mission->mission, *mission, seated),
+                "A failure was rewound before GSFailure's press.");
+        require(!playback->acknowledgeFailure(999, true) && !playback->failureAcknowledged,
+                "GSFailure took the press before its 1000 ms timer.");
+        require(playback->acknowledgeFailure(1, true) && playback->failureAcknowledged && playback->missionFailure &&
+                    playback->vehicle && playback->nextMissionVehicleAcquired,
+                "GSFailure's press rewound the attempt instead of only popping the failure screen.");
+        require(!playback->acknowledgeFailure(16, true), "A second press was taken after GSFailure was popped.");
+        require(playback->rewindFailedAttempt(*opening, mission->mission, *mission, seated) &&
+                    !playback->missionFailure && !playback->failureAcknowledged && playback->failureElapsedMs == 0,
+                "The rewind did not end the failed attempt.");
+        require(playback->vehicle.has_value() == seated,
+                seated ? "The rewind disabled the car the player is seated in (Script::rewind keeps it)."
+                       : "The rewind kept the script's car the player is not seated in (Script::rewind disables it).");
+        require(playback->player && playback->player->position == std::array<float, 3>{120, -40, 3} &&
+                    playback->playerCash == 777 && playback->openingMissionsPaid[10] && playback->playerHealth == 120 &&
+                    playback->missionFailureCount == 1 && !playback->nextMissionVehicleAcquired &&
+                    playback->nextMissionVehicleActive,
+                "The scripted mission's rewind moved the player or reset the cash, the paid missions or the health.");
+        require(!playback->rewindFailedAttempt(*opening, mission->mission, *mission, seated),
+                "The rewind ran twice for one failure.");
+    }
+    {
+        // The opening's rebuild (the rewound opening script) keeps the cash and the paid missions as well.
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        playback->player = CityPlayerPose{{1, 2, 3}, 0};
+        playback->vehicle.emplace();
+        playback->playerCash = 55;
+        playback->openingMissionsPaid[0] = true;
+        playback->missionFailure = -1;
+        playback->missionFailureCount = 2;
+        require(playback->acknowledgeFailure(1000, true) &&
+                    playback->rewindFailedAttempt(*opening, mission->mission, *mission, true) && !playback->vehicle &&
+                    !playback->player && playback->playerCash == 55 && playback->openingMissionsPaid[0] &&
+                    playback->missionFailureCount == 2 && !playback->missionFailure,
+                "The opening rebuild lost the cash or the paid missions, or kept the failed attempt.");
+    }
+}
+
 } // namespace city_collision

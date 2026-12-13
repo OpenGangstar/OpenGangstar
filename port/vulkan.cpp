@@ -1184,6 +1184,9 @@ struct CityRender : CityMaterialPipelines {
     // draw, and the state's first update is the next frame's. The press gate stays CityPlayback::failureElapsedMs.
     int32_t failureTimerMs = 0;
     bool failureTimerEntryFrame = false;
+    // OG-462: the rewound opening script's MissionStart, run after the rewinding ScriptManager::update's Mission::update
+    // (the scripts run after it, 0x33f6ae..0x33f6c8).
+    bool rewoundMissionStart = false;
     // OG-458: what this frame's GSFailure::draw2d drew (presentCity; the smokes read them): the rectangle's SColor
     // (nullopt: none) and text 4's id once the caption animation is over (nullopt: not yet, or no GSFailure).
     std::optional<uint32_t> drawnFailureRectangle;
@@ -3733,6 +3736,10 @@ struct CityFailureCutsceneHost {
 // RetailMissionHost and the ScriptManager::update host over the production state. Each method
 // names the CityRender/CityPlayback field it reads or writes. A callee without a production
 // backend is counted in CityRender::missionUnboundCalls (MISSIONS.md, "Still unbound").
+void rewindCityMissionAttempt(CityRender& city);
+void activatePostLcDrive(CityRender& city);
+void activateNextMissionVehicle(CityRender& city);
+
 class CityMissionHost final : public RetailMissionHost, public RetailMissionManagerHost {
 public:
     explicit CityMissionHost(CityRender& owner) : city(owner) {}
@@ -3862,9 +3869,13 @@ public:
         CityFailureCutsceneHost cutscene{city};
         retailGSFailureEnterCutscene(cutscene);
     }
-    // ScriptManager::rewindRunningScripts: the production failure acknowledgement resets the
-    // per-site script executions itself (presentImages' acknowledgeFailure branch).
-    void rewindRunningScripts() override {}
+    // ScriptManager::rewindRunningScripts 0x33ec05 (OG-462): the Play path's rewind of the failed attempt
+    // (rewindCityMissionAttempt), then Mission::idle 0x3365a5 (0x33ec66).
+    void rewindRunningScripts() override
+    {
+        rewindCityMissionAttempt(city);
+        city.mission.idle(*this);
+    }
     bool updateRevive(int32_t elapsed) override
     {
         if (!city.revive || !city.revive->update(*city.reviveHost, elapsed)) return false;
@@ -4454,6 +4465,9 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
     for (const auto elapsed : city.missionClock->advance(deltaMs)) {
         const bool intro = city.mission.getState() == 2;
         city.missionManager.update(city.mission, *city.missionHost, *city.missionManagerHost, elapsed);
+        // OG-462: the rewound opening script's MissionStart (ScriptManager::missionStart 0x33e8e9) runs in the script
+        // loop after the rewinding update's Mission::update, so Mission::start's first Mission::update is the next one.
+        if (std::exchange(city.rewoundMissionStart, false)) beginMissionTitle(city);
         feedCityHudMessage(city);
         titleEnded |= intro && city.mission.getState() != 2;
     }
@@ -5391,40 +5405,201 @@ void cityNoClipsAmbientSound(CityRender& city, const CityVehiclePose* car, bool 
     else city.missionHost->playSound(sound, true);
 }
 
-// OG-458: PlayerTest::Respawn 0x3049e5 on the native PlayerTest, run by the retry press after
-// CityPlayback::acknowledgeFailure rebuilt the playback (no car, no player pose yet). Respawn stores flags240 = 0
-// (+0xf0, Character +0xec, at 0x304a2e: the dead driver's seat bit 0x400 and death bit 0x4000 go). Its other
-// statements before the vehicle test (EvPlayer(22, 11), +0x1a8 = 0, _SetTarget, the wanted level, the health) are
-// the rebuild's and the press branch's. Then, with the Character vehicle word set (`vehicleWord`,
-// cityPlayerHoldsVehicleWord, read before the rebuild), the branch before its ambient playEx (0x304a66..0x304a8e):
-//   +324 (door) = 0 (0x304a6a);
-//   CControlManager::exitCar(true) (0x304a70): restoreWalkingCamera's enterMode(0, player, 0.3, 0). The rebuilt
-//     playback has no player pose for the camera to follow; the rewound opening's camera takes over (open);
-//   vt+0x10 setVehicle(NULL) (0x304a7c): PlayerTest::setVehicle 0x301f01 stores Character +188 = NULL and returns
-//     on NULL before the +316 bookkeeping (CityPlayerCarHost::setVehicle);
-//   +316 (lastUsedVehicle) = 0 (0x304a82): a plain store (CityRender::scriptPlayerLastUsedVehicle), which
-//     GS3DStuff::checkForDespawn reads;
-//   +372 (the car state) = 0 (0x304a8a);
-//   ResetPlayerTest(false) 0x3013bd (0x304a8e, RetailPlayer::resetPlayerTest): GetFront into the facing and the
-//     (0, 1, 0) camera offset are the rebuilt CityPlayback's own values (no pose to read the front from),
-//     Character::setAnimation(165) reaches the native PlayerTest, and resetCollisions has no production body.
-// Without the player car clips there is no native PlayerTest: the rebuild removes the car whose occupancy is the
-// word (cityPlayerHoldsVehicleWord).
-void cityRespawnPlayerTest(CityRender& city, bool vehicleWord)
+// OG-462: Script::rewind 0x3399f1's test of an action-active Vehicle the rewound script enabled (0x339be0..0x339c32):
+// not Vehicle::isDead 0x307b71 (+920 health > 0), the object is PlayerTest::getVehicle (vt+0x1c), flags240 & 0x400 and
+// Character::getVehicle 0x2f1459 (+0xbc) set: then +4 |= 0x400 and the car stays; otherwise Vehicle::disable (vt+0x78
+// 0x310fa9 at 0x339afa). GSFailure::update's camera test (0x2e21c4..0x2e21e2) is the same seat test. With the player
+// car clips the native PlayerTest's seat bit and word; without them the car's occupancy is the whole state.
+bool cityRewindPlayerSeatedInCar(CityRender& city)
 {
-    if (!city.opening.vehicleCharacterClips) return;
-    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
-    auto& player = city.scriptPlayerCar;
-    auto& host = *city.scriptPlayerCarHost;
-    player.flags240 = 0;
-    city.scriptPlayerDoorFeed.respawned();
-    if (!vehicleWord) return;
-    player.door = RetailPlayerDoor::none;
-    player.vehicle.reset();
-    host.setVehicle(RetailPlayerObjectWord{});
-    city.scriptPlayerLastUsedVehicle.reset();
-    player.carState = RetailPlayerCarState::none;
-    host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
+    const auto& car = city.playback.vehicle;
+    if (!car || car->health <= 0) return false;
+    if (!city.opening.vehicleCharacterClips) return car->occupied;
+    const auto& player = city.scriptPlayerCar;
+    return (player.flags240 & RetailPlayer::inVehicleFlag) && player.vehicle && cityPlayerVehicleIsPlaybackCar(city);
+}
+
+// OG-462: PlayerTest::_SetTarget(NULL, false) 0x301261 from PlayerTest::Respawn (0x304a3c) and PlayerTest::Stop
+// (0x301a68): the player's lock target goes (the fight lock and the payphone pursuer lock); with changeCamera false the
+// camera returns to the player only from mode 1 (enterMode(0, player, 0.3, 0), CityPlayerCarHost::setTarget).
+void cityPlayerClearTarget(CityRender& city)
+{
+    city.playback.locoLockTarget.reset();
+    city.payphoneTargetLocked = false;
+    if (city.camera.manager.mode == 1)
+        cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
+}
+
+// OG-462: GSFailure::dtor's PlayerTest::Stop 0x301a3d (0x2e1fce): Character::Stop (the walk), with the Character
+// vehicle word (+0xc0) the car's vt+0x70 Vehicle::Stop 0x309ead (its speed: Vehicle::Stop zeroes the motion, as
+// stopObject does), the body velocity +0xb8 +0x40..+0x48 = 0, then _SetTarget(NULL, false).
+void cityPlayerTestStop(CityRender& city)
+{
+    auto& playback = city.playback;
+    if (playback.player) playback.player->walking = false;
+    if (cityPlayerHoldsVehicleWord(city) && playback.vehicle) playback.vehicle->speed = 0;
+    cityPlayerClearTarget(city);
+}
+
+// PlayerTest::Respawn 0x3049e5, run by GSFailure::update's press for a dead player (0x2e226a). In order:
+//   EventManager::raise(EvPlayer {0x16, state 0xb}) (0x304a1c): the Play path's EvPlayer receiver is the
+//     WantedLevelManager (CityPlayerCarHost::raisePlayerEvent);
+//   flags240 (+0xf0, Character +0xec) = 0 (0x304a2e: the dead driver's seat bit 0x400 and death bit 0x4000 go);
+//   byte +0x1a8 (the arrest flag) = 0 (0x304a36): production has no arrest, so it is always clear
+//     (CityMissionHost::playerUnknown424);
+//   _SetTarget(NULL, false) (0x304a3c, cityPlayerClearTarget);
+//   WantedLevelManager +8 = 0 (0x304a48) and _processWantedLevel 0x342e05 (0x304a4a);
+//   +0xe0 (health) = vt+0x4c Character::getMaxHealth (0x304a5c);
+//   with the Character vehicle word set (`vehicleWord`, cityPlayerHoldsVehicleWord, 0x304a5e), OG-458's branch:
+//     +324 (door) = 0 (0x304a6a);
+//     CControlManager::exitCar(true) (0x304a70): restoreWalkingCamera's enterMode(0, player, 0.3, 0). Not run: in the
+//       opening the next ScriptManager::update's rebuild drops the player pose and the rewound opening's camera takes
+//       over; in a scripted mission (no rebuild) the call is missing (open);
+//     vt+0x10 setVehicle(NULL) (0x304a7c): PlayerTest::setVehicle 0x301f01 stores Character +188 = NULL and returns
+//       on NULL before the +316 bookkeeping (CityPlayerCarHost::setVehicle);
+//     +316 (lastUsedVehicle) = 0 (0x304a82), which GS3DStuff::checkForDespawn reads;
+//     +372 (the car state) = 0 (0x304a8a);
+//     ResetPlayerTest(false) 0x3013bd (0x304a8e, RetailPlayer::resetPlayerTest): GetFront into the facing and the
+//       (0, 1, 0) camera offset are not stored (in the opening the next update's rebuild owns them),
+//       Character::setAnimation(165) reaches the native PlayerTest, and resetCollisions has no production body;
+//     OG-456: SoundManager +140 = 1, playEx(getAmbientSound() 0x300e0d, NULL, true, ...) (0x304abe), +140 = 0:
+//       RetailAudio::play (CityMissionHost::playSound);
+//   the nearest metatype-125 object of GameObjectManager list 2 (0x304af2) is teleportTo 0x304895's target (0x304b7a):
+//     the port's opening rebuild (at the next ScriptManager::update) places the player instead; in a scripted
+//     mission (nextMissionVehicleActive, no rebuild) the player stays where he died (open);
+//   vt+0x20 getWeapon, Weapon::show and switchWeapon(true) (0x304b88 / 0x304b90): no production weapon (open);
+//   CControlManager::unlock (0x304b96); clearPhotoTargets (no photo targets on this path); Factions::init (0x304ba0);
+//   setAnimation(-1) and setAnimation(165), +0xf8 = -1 (no production reader).
+// Without the player car clips there is no native PlayerTest and the car's occupancy is the word
+// (cityPlayerHoldsVehicleWord): setVehicle(NULL) clears it, so the next update's rewind (Script::rewind's seat test,
+// cityRewindPlayerSeatedInCar) disables the car of a scripted mission as it does with the clips (OG-462 review).
+void cityRespawnPlayer(CityRender& city, bool vehicleWord)
+{
+    city.wanted.onEvent({retailWantedEvPlayer, 0xb, 0});
+    if (city.opening.vehicleCharacterClips) city.scriptPlayerCar.flags240 = 0;
+    cityPlayerClearTarget(city);
+    auto& wanted = city.wanted.manager();
+    wanted.level = 0;
+    wanted.processWantedLevel(city.wanted.host());
+    city.playback.playerHealth = CityPlayback::playerMaxHealth;
+    if (city.opening.vehicleCharacterClips) {
+        if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+        auto& player = city.scriptPlayerCar;
+        auto& host = *city.scriptPlayerCarHost;
+        city.scriptPlayerDoorFeed.respawned();
+        if (vehicleWord) {
+            player.door = RetailPlayerDoor::none;
+            player.vehicle.reset();
+            host.setVehicle(RetailPlayerObjectWord{});
+            city.scriptPlayerLastUsedVehicle.reset();
+            player.carState = RetailPlayerCarState::none;
+            host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
+        }
+    } else if (vehicleWord && city.playback.vehicle) {
+        city.playback.vehicle->occupied = false;
+    }
+    if (vehicleWord) city.missionHost->playSound(city.missionHost->ambientSound(), true);
+    city.playback.controlUnlock();
+    city.factions.init();
+}
+
+// OG-462: ScriptManager::rewindRunningScripts 0x33ec05 as the Play path's mission sites stand for it, run by the first
+// ScriptManager::update after GSFailure's press (s_failure set: 0x33f6a2, then s_failure = 0 at 0x33f6a8). The original
+// stores -999 in the script fade statics, then for every script of the player's context (+0x38 == PlayerTest +0x1ac)
+// Script::rewind 0x3399f1 (running: rewind, then state 0 if it is a child; frozen or waiting for a child: rewind, state 2)
+// and Mission::idle 0x3365a5 (0x33ec66). Script::rewind resets the race (Race::reset when its state != 0), drops each
+// action object (an enabled one disabled unless it is the car the player is seated in, highlights, minimap blips,
+// shop locks, the race's wanted lock, the kill tags, the weapon limit, the placed items, a cinematic's camera) and
+// restarts the script at command 0. The Play path has no ScriptManager for these scripts: the playback's
+// rewindFailedAttempt and the per-site resets below stand for it, and the rewound script's first commands (a
+// mission's entrance WaitCheckpoint, or the opening's MissionStart) are the route's activations. The opening's
+// MissionStart is a script command: it runs after this update's Mission::update (rewoundMissionStart, stepCityMission).
+void rewindCityMissionAttempt(CityRender& city)
+{
+    bindCityMission(city);
+    if (!city.playback.rewindFailedAttempt(city.opening, city.mission, *city.missionHost,
+                                           cityRewindPlayerSeatedInCar(city)))
+        return;
+    if (city.missionTitleIndex >= 4) {
+        city.basketballTutorialVisible = false;
+        city.basketballRouteScript.reset();
+        city.basketballMarker.reset();
+        city.postBasketballRouteScript.reset();
+        city.postBasketballMarker.reset();
+        city.postBasketballVehicleScript.reset();
+        city.postBasketballEscapeScript.reset();
+        city.missionCarDriveScript.reset();
+        city.missionCarDriveMarker.reset();
+        city.playback.script33Race.reset();
+        city.script36Travel = false;
+        city.script36PickupScript.reset();
+        city.script36SecondFight = false;
+        city.script20RetreatScript.reset();
+        city.script19FightObjectiveActive = false;
+        city.script19FightFadeMs.reset();
+        city.script19ReturnMarker.reset();
+        city.elToroDestinationScript.reset();
+        city.elToroDestinationMarker.reset();
+        city.elToroDriveScript.reset();
+        city.elToroDriveMarker.reset();
+        city.vanAcquisitionScript.reset();
+        city.vanDriveScript.reset();
+        city.vanDriveMarker.reset();
+        city.vanDriveLeg = 0;
+        city.vanPoliceWaitScript.reset();
+        city.vanPoliceEscapeScript.reset();
+        {
+            // OG-162: the native retry reset keeps the production host binding and
+            // the static WantedLevelManager::s_bTutoWantedLevel.
+            const bool tutorialShown = city.wanted.manager().tutorialShown;
+            city.wanted = {};
+            city.wanted.bindHost(city.wantedHost.get());
+            city.wanted.manager().tutorialShown = tutorialShown;
+        }
+        city.vanReentryScript.reset();
+        city.vanProtectionScript.reset();
+        city.vanHandshakeScript.reset();
+        city.deliveryScript.reset();
+        city.deliveryMarker.reset();
+        city.repairDriveScript.reset();
+        city.repairDriveMarker.reset();
+        city.repairTutorialVisible = false;
+        city.repairShop = CityRender::RepairShop::inactive;
+        city.repairShopMarker.reset();
+        city.taggedFightScript.reset();
+        city.taggedFightNextScene = nullptr;
+        city.playback.clearFightOpponents();
+        city.playback.locoLockTarget.reset();
+        city.pendingHummerCinematic = nullptr;
+        city.hummerArrivalFadeMs.reset();
+        city.hummerRouteScript.reset();
+        city.hummerRouteMarker.reset();
+        city.playback.postLcVehicleActive = city.playback.vehicle.has_value(); // OG-462: a kept car
+        activatePostLcCheckpoint(city);
+    } else if (city.locoGuardScript) {
+        city.locoGuardScript.reset();
+        city.locoGuardMarked = false; // the rewind's showHighlight(-1) of WaitKilled's action
+        city.playback.clearFightOpponents();
+        city.playback.locoLockTarget.reset();
+        city.playback.postLcVehicleActive = city.playback.vehicle.has_value(); // OG-462: a kept car
+        activatePostLcCheckpoint(city);
+    } else if (city.postLcIntroFinished) activatePostLcDrive(city);
+    else if (city.playback.nextMissionVehicleActive) activateNextMissionVehicle(city);
+    else {
+        city.nextAudio = std::lower_bound(city.opening.audio.begin(), city.opening.audio.end(), city.opening.handoffMs,
+            [](const CityAudioCue& cue, uint32_t time) { return cue.timeMs < time; }) - city.opening.audio.begin();
+        // The rewound opening script runs its MissionStart again at the handoff.
+        if (city.opening.missionTitle) {
+            city.missionTitleIndex = 0;
+            city.rewoundMissionStart = true;
+        }
+    }
+    city.restoreVehicleGeometry = !city.vehicleVertices.empty();
+    city.lastMinimapTarget.reset();
+    for (auto& effect : city.vehicleEffects) {
+        effect.elapsedMs = 0;
+        resetVehicleEffect(effect);
+    }
 }
 
 // OG-424: the CityRender LevelObjects Explosion::applyExplosionDamage 0x32f769 can reach, other than the exploding
@@ -10314,8 +10489,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             } else if (missionTitleActive(*cityRender)) {
                 // Mission states 1 and 2: the blocking MissionStart holds the opening playback.
             } else if (playback.missionFailure) {
-                const auto& opening = cityRender->opening;
-                // OG-456: PlayerTest::Respawn's vehicle-word test, read before the retry rebuilds the playback.
+                // OG-456: PlayerTest::Respawn's vehicle-word test (0x304a5e), read at the press.
                 const bool respawnFromVehicle = cityPlayerHoldsVehicleWord(*cityRender);
                 bindCityMission(*cityRender);
                 // OG-458: GSFailure::update 0x2e20dd's first statement, +8 = d2iz(i2d(+8) - timestamp) (0x2e210c), from
@@ -10324,134 +10498,56 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->failureTimerMs = retailD2iz(static_cast<double>(cityRender->failureTimerMs) - delta);
                 // OG-458: only GSFailure::update asks ScriptManager::checkScreenPress (0x2e2154), so a failure that no
                 // ScriptManager::update turned into GSFailure yet (the failure frame) takes no press.
-                if (playback.acknowledgeFailure(opening, delta, pressed && cityRender->failureStateEntered,
-                                                cityRender->mission, *cityRender->missionHost)) {
+                // OG-462: the press is GSFailure::update's and GSFailure::dtor's statements only. The failed attempt is
+                // rewound by the next ScriptManager::update (CityMissionHost::rewindRunningScripts,
+                // rewindCityMissionAttempt): until then playback.missionFailure stays set, so nothing else of the world
+                // runs in the press frame (StateMachine::update 0x2d6369 updated only GSFailure in it).
+                if (playback.acknowledgeFailure(delta, pressed && cityRender->failureStateEntered)) {
                     // OG-455: GSFailure::update's first statement on the press is SoundManager::endCutscene 0x352a55
                     // (0x2e2164), closing GSFailure::ctor's beginCutscene (CityMissionHost::enterFailure). The cutscene
                     // level of the ctor's playPriorityAudio stays open (its soundEndCallback never runs on Android).
-                    if (cityRender->failureStateEntered) {
-                        cityRender->failureStateEntered = false;
-                        // OG-460: GSFailure::update's popState (0x2e2206) changes the top state in this _Update.
-                        cityRender->stateMachineTopChanged = true;
-                        cityMissionAudio(*cityRender, [](RetailAudio& audio) { audio.endCutscene(); });
-                    }
+                    cityRender->failureStateEntered = false;
+                    // OG-460: GSFailure::update's popState (0x2e2206) changes the top state in this _Update.
+                    cityRender->stateMachineTopChanged = true;
+                    cityMissionAudio(*cityRender, [](RetailAudio& audio) { audio.endCutscene(); });
                     // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
                     // ScriptManager::respawnFromBustedOrDie(unknown424) 0x33e7ed (a new Revive) unless
-                    // achievement 3 is complete and 4 is not, then PlayerTest::Respawn; popState
-                    // resumes the ScriptManager that GSFailure::ctor paused.
+                    // achievement 3 is complete and 4 is not, then PlayerTest::Respawn (0x2e226a).
                     if (cityRender->playerDeathFailure) {
                         const auto& achievements = cityRender->achievements;
                         if (!achievements || !achievements->completed(3) || achievements->completed(4)) {
                             cityRender->revive.reset();
                             cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, false);
                         }
-                        // GSFailure::update's PlayerTest::Respawn (0x2e226a). OG-456: with the Character vehicle word
-                        // set (0x304a5e) it loops the player's ambient sound: SoundManager +140 = 1, playEx(GetPlayer()->
-                        // getAmbientSound() 0x300e0d, NULL, true, 1.0f, 0, true, 1.0f, NULL) at 0x304abe, +140 = 0, which
-                        // is RetailAudio::play (CityMissionHost::playSound). OG-458: that branch's other statements (door,
-                        // exitCar, setVehicle(NULL), +316, +372, ResetPlayerTest) run first. Then Factions::init (0x304ba0).
-                        // OG-458: Respawn's flags240 = 0 and the vehicle branch's statements before the playEx
-                        // (0x304a66..0x304a8e) on the native PlayerTest (cityRespawnPlayerTest).
-                        cityRespawnPlayerTest(*cityRender, respawnFromVehicle);
-                        if (respawnFromVehicle)
-                            cityRender->missionHost->playSound(cityRender->missionHost->ambientSound(), true);
-                        cityRender->factions.init();
+                        cityRespawnPlayer(*cityRender, respawnFromVehicle);
                         cityRender->playerDeathFailure = false;
+                    } else {
+                        // OG-462: a living player (a lost race, a failed condition) gets no Respawn: GSFailure::update
+                        // 0x2e21c4 only selects the camera, CameraManager::enterMode(2, PlayerTest::getVehicle(), 0.0f,
+                        // 0) when flags240 & 0x400 and Character::getVehicle (vt+0xbc), else enterMode(0, player,
+                        // 0.0f, 0) (0x2e230c). (After a death's Respawn the player is on foot, enterMode(0, ...): not
+                        // run; in the opening the next update's rebuild drops the pose, in a scripted mission it is
+                        // missing: open.)
+                        const bool seated = cityRewindPlayerSeatedInCar(*cityRender);
+                        cityCameraEnterMode(cityRender->camera, cityCameraScene(*cityRender), seated ? 2 : 0,
+                                            seated ? CityCameraWorld::vehicle : CityCameraWorld::player, 0.f, 0);
                     }
                     // OG-452: popState deletes the GSFailure; GSFailure::dtor 0x2e1f65 calls CHudManager::show 0x3235b1
                     // (0x2e1fb0), undoing its ctor's hide (CityMissionHost::enterFailure), before ScriptManager::resume
                     // (0x2e1fb8). Without it the HUD stayed hidden after a retry: the rewound MissionStart saw it hidden
                     // (Mission +hudWasVisible) and never showed it, so CHudManager +164 WantedMeter stayed off.
                     cityRender->missionHost->showHud();
-                    // OG-461: GSFailure::dtor's CControlManager::unlock (0x2e1fc2; PlayerTest::Respawn's at 0x304b96).
-                    playback.controlUnlock();
                     cityRender->missionManager.resume();
+                    // OG-461: GSFailure::dtor's CControlManager::unlock (0x2e1fc2).
+                    playback.controlUnlock();
+                    // OG-462: GSFailure::dtor's last statement, the player's vt+0xc PlayerTest::Stop 0x301a3d (0x2e1fce).
+                    cityPlayerTestStop(*cityRender);
                     // OG-456: no sound is stopped here. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
                     // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or
                     // nativeUnloadAllSounds (MISSIONS.md "OG-456"): GSFailure::ctor's priority sound (18 or 22) plays
                     // on over the retry until it ends, beside the rewound MissionStart's priority sound 14. The car's
                     // fire loop 119 keeps its tracker (fireSoundActive): the rebuilt playback has no burning car, so
                     // the next frame's fire update stops it as the car's sound (a no-op after the entry's unload).
-                    if (cityRender->missionTitleIndex >= 4) {
-                        cityRender->basketballTutorialVisible = false;
-                        cityRender->basketballRouteScript.reset();
-                        cityRender->basketballMarker.reset();
-                        cityRender->postBasketballRouteScript.reset();
-                        cityRender->postBasketballMarker.reset();
-                        cityRender->postBasketballVehicleScript.reset();
-                        cityRender->postBasketballEscapeScript.reset();
-                        cityRender->missionCarDriveScript.reset();
-                        cityRender->missionCarDriveMarker.reset();
-                        playback.script33Race.reset();
-                        cityRender->script36Travel = false;
-                        cityRender->script36PickupScript.reset();
-                        cityRender->script36SecondFight = false;
-                        cityRender->script20RetreatScript.reset();
-                        cityRender->script19FightObjectiveActive = false;
-                        cityRender->script19FightFadeMs.reset();
-                        cityRender->script19ReturnMarker.reset();
-                        cityRender->elToroDestinationScript.reset();
-                        cityRender->elToroDestinationMarker.reset();
-                        cityRender->elToroDriveScript.reset();
-                        cityRender->elToroDriveMarker.reset();
-                        cityRender->vanAcquisitionScript.reset();
-                        cityRender->vanDriveScript.reset();
-                        cityRender->vanDriveMarker.reset();
-                        cityRender->vanDriveLeg = 0;
-                        cityRender->vanPoliceWaitScript.reset();
-                        cityRender->vanPoliceEscapeScript.reset();
-                        {
-                            // OG-162: the native retry reset keeps the production host binding and
-                            // the static WantedLevelManager::s_bTutoWantedLevel.
-                            const bool tutorialShown = cityRender->wanted.manager().tutorialShown;
-                            cityRender->wanted = {};
-                            cityRender->wanted.bindHost(cityRender->wantedHost.get());
-                            cityRender->wanted.manager().tutorialShown = tutorialShown;
-                        }
-                        cityRender->vanReentryScript.reset();
-                        cityRender->vanProtectionScript.reset();
-                        cityRender->vanHandshakeScript.reset();
-                        cityRender->deliveryScript.reset();
-                        cityRender->deliveryMarker.reset();
-                        cityRender->repairDriveScript.reset();
-                        cityRender->repairDriveMarker.reset();
-                        cityRender->repairTutorialVisible = false;
-                        cityRender->repairShop = CityRender::RepairShop::inactive;
-                        cityRender->repairShopMarker.reset();
-                        cityRender->taggedFightScript.reset();
-                        cityRender->taggedFightNextScene = nullptr;
-                        playback.clearFightOpponents();
-                        playback.locoLockTarget.reset();
-                        cityRender->pendingHummerCinematic = nullptr;
-                        cityRender->hummerArrivalFadeMs.reset();
-                        cityRender->hummerRouteScript.reset();
-                        cityRender->hummerRouteMarker.reset();
-                        playback.postLcVehicleActive = false;
-                        activatePostLcCheckpoint(*cityRender);
-                    } else if (cityRender->locoGuardScript) {
-                        cityRender->locoGuardScript.reset();
-                        cityRender->locoGuardMarked = false; // the rewind's showHighlight(-1) of WaitKilled's action
-                        playback.clearFightOpponents();
-                        playback.locoLockTarget.reset();
-                        playback.postLcVehicleActive = false;
-                        activatePostLcCheckpoint(*cityRender);
-                    } else if (cityRender->postLcIntroFinished) activatePostLcDrive(*cityRender);
-                    else if (playback.nextMissionVehicleActive) activateNextMissionVehicle(*cityRender);
-                    else {
-                        cityRender->nextAudio = std::lower_bound(opening.audio.begin(), opening.audio.end(), opening.handoffMs,
-                            [](const CityAudioCue& cue, uint32_t time) { return cue.timeMs < time; }) - opening.audio.begin();
-                        // The rewound opening script runs its MissionStart again at the handoff.
-                        if (opening.missionTitle) {
-                            cityRender->missionTitleIndex = 0;
-                            beginMissionTitle(*cityRender);
-                        }
-                    }
-                    cityRender->restoreVehicleGeometry = !cityRender->vehicleVertices.empty();
-                    cityRender->lastMinimapTarget.reset();
-                    for (auto& effect : cityRender->vehicleEffects) {
-                        effect.elapsedMs = 0;
-                        resetVehicleEffect(effect);
-                    }
                 }
             } else playback.advance(cityRender->opening, delta, pressed);
             if (cityRender->audio && !missionTitleActive(*cityRender)) {
@@ -16179,12 +16275,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             bool rectangle = false, title = false, reason = false, prompt = false;
                             int touches = 0;
                             uint32_t pressPresented = 0;
-                            for (; touches < 80 && playback.missionFailure; ++touches) {
+                            // OG-462: the state GSFailure's press must leave alone (a living player: no Respawn).
+                            const auto poseBefore = playback.player ? std::optional<std::array<float, 3>>{
+                                playback.player->position} : std::nullopt;
+                            const auto cashBefore = playback.playerCash;
+                            const auto paidBefore = playback.openingMissionsPaid;
+                            // A labelled harness shortcut: the player's health is lowered by 100 on the failure screen
+                            // (the world is frozen under GSFailure), so a Respawn's +0xe0 = getMaxHealth (0x304a5c) would
+                            // show; it is restored after the rewind's checks.
+                            const auto healthAtFailure = playback.playerHealth;
+                            playback.playerHealth = healthAtFailure - 100;
+                            const auto healthBefore = playback.playerHealth;
+                            for (; touches < 80 && !playback.failureAcknowledged; ++touches) {
                                 tapScreen();
-                                for (int frame = 0; frame < 16 && playback.missionFailure; ++frame) {
+                                for (int frame = 0; frame < 16 && !playback.failureAcknowledged; ++frame) {
                                     pressPresented = render.probe.presented;
                                     update(16);
-                                    if (!playback.missionFailure) break;
+                                    if (playback.failureAcknowledged) break;
                                     rectangle |= render.drawnFailureRectangle.has_value();
                                     if (render.drawnFailureTitle) {
                                         if (*render.drawnFailureTitle != RetailGSFailure::missionCaption)
@@ -16202,18 +16309,53 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     prompt |= render.drawnFailurePrompt;
                                 }
                             }
-                            if (playback.missionFailure || rectangle || !title || !reason || !prompt)
+                            if (!playback.failureAcknowledged || rectangle || !title || !reason || !prompt)
                                 throw std::runtime_error("Lost-race smoke: the failure screen did not draw FAILED's text "
                                                          "0x304d and the prompt without a rectangle, or took no touch.");
                             if (render.probe.presented != pressPresented || !render.failureDrawSkipped ||
-                                render.failureStateEntered)
-                                throw std::runtime_error("Lost-race smoke: the press frame presented an image "
-                                                         "(Application::Update skips _Draw after the pop).");
+                                render.failureStateEntered || render.drawnFailureRectangle || render.drawnFailureTitle ||
+                                render.drawnFailurePrompt)
+                                throw std::runtime_error("Lost-race smoke: the press frame presented an image or kept "
+                                                         "GSFailure's drawn title, rectangle or prompt (Application::Update "
+                                                         "skips _Draw after the pop).");
                             std::cout << "OG-460: GSFailure of the lost race: FAILED, text 0x" << std::hex
                                       << RetailGSFailure::missionCaption << std::dec
                                       << ", no rectangle, text 5 -1; took touch " << touches << ".\n" << std::flush;
-                            // The retry: no second failure. The rebuilt playback has no race, so script 33's 104 no
-                            // longer calls ScriptManager::missionFail.
+                            // OG-462: GSFailure::update's press for a living player calls no PlayerTest::Respawn
+                            // (0x2e21a4..0x2e21c2 skip to the camera and popState): in the press frame the race, the
+                            // Lincoln, the player's pose, cash and health are as the failure left them, and the
+                            // Mission stays idle (state 0) until the next ScriptManager::update rewinds script 33.
+                            if (!playback.missionFailure || !playback.script33Race || !playback.vehicle ||
+                                !poseBefore || playback.player->position != *poseBefore ||
+                                playback.playerHealth != healthBefore || render.mission.getState() != 0)
+                                throw std::runtime_error("Lost-race smoke: the press rewound the attempt or respawned the "
+                                                         "living player.");
+                            int rewindFrames = 0;
+                            for (; rewindFrames < 4 && playback.missionFailure; ++rewindFrames) update(16);
+                            // The rewind (ScriptManager::rewindRunningScripts 0x33ec05): Script::rewind of script 33
+                            // resets the race and disables its aLincoln_00 (Enable 33:8), as the player is not seated
+                            // in it (the exit cleared flags240 0x400 and the vehicle word); the player stays where the
+                            // exit left him with his cash, paid missions and health; Mission::idle (state 0); script
+                            // 33 is back at its entrance WaitCheckpoint (CheckpointMission_C3M1, the paid flags select
+                            // script33CheckpointWait), so no MissionStart runs.
+                            if (playback.missionFailure || playback.failureAcknowledged || playback.script33Race ||
+                                playback.vehicle || !playback.player || playback.player->position != *poseBefore ||
+                                playback.playerCash != cashBefore || playback.openingMissionsPaid != paidBefore ||
+                                !playback.openingMissionsPaid[10] || playback.openingMissionsPaid[11] ||
+                                playback.playerHealth != healthBefore || render.mission.getState() != 0 ||
+                                !render.nextMissionScript || cityPlayerHoldsVehicleWord(render) ||
+                                render.scriptPlayerCar.carState != RetailPlayerCarState::none)
+                                throw std::runtime_error("Lost-race smoke: the rewind did not disable the Lincoln and leave "
+                                                         "the player, cash, paid missions and health where the exit left "
+                                                         "them with script 33 at its entrance checkpoint.");
+                            std::cout << "OG-462: the press left the lost race to the next ScriptManager::update, which "
+                                         "rewound it " << rewindFrames << " frame(s) later: the Lincoln was disabled (the "
+                                         "player not seated), the player stayed on foot at the exit with health "
+                                      << playback.playerHealth << " (lowered by 100 on the failure screen) and cash " << playback.playerCash
+                                      << ", and script 33 waits at its entrance checkpoint.\n" << std::flush;
+                            playback.playerHealth = healthAtFailure;
+                            // The retry: no second failure. The rewound script 33 has no race, so its 104 no longer
+                            // calls ScriptManager::missionFail.
                             const auto failuresAfter = render.mission.failureCount();
                             for (int step = 0; step < 1500; ++step) {
                                 update(16);
@@ -17000,7 +17142,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         return ids;
                     };
                     std::vector<unsigned> failureSounds, entrySounds, pressSounds, retrySounds;
-                    int entryDepth = 0, pressDepth = 0;
+                    int entryDepth = 0, pressDepth = 0, retryDepth = 0;
                     {
                         // The wreck. Harness shortcut: nothing within script 17's WaitEscape radius (1600 cm from the
                         // car's start) can wreck the Lincoln: the nearest wall is 20 m ahead (the run-up meets it
@@ -17078,14 +17220,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const bool death = render.playerDeathFailure;
                         int touches = 0;
                         uint32_t pressPresented = 0;
+                        // OG-462: Respawn's wanted-level reset (WantedLevelManager +8 = 0 and _processWantedLevel at
+                        // 0x304a48 / 0x304a4a) is observable at the press now that the rewound MissionStart (whose
+                        // Mission::start calls resetWantedLevel) runs at the next ScriptManager::update. Harness
+                        // shortcut: a wanted level of 2 is staged on the failure screen.
+                        render.wanted.manager().level = 2;
                         // A touch every 256 ms, in 16 ms frames (each frame's GSFailure::draw2d is recorded).
-                        for (; touches < 80 && playback.missionFailure; ++touches) {
+                        for (; touches < 80 && !playback.failureAcknowledged; ++touches) {
                             pressSounds = playingSounds();
                             tapScreen();
-                            for (int frame = 0; frame < 16 && playback.missionFailure; ++frame) {
+                            for (int frame = 0; frame < 16 && !playback.failureAcknowledged; ++frame) {
                                 pressPresented = render.probe.presented;
                                 update(16);
-                                if (!playback.missionFailure) break;
+                                if (playback.failureAcknowledged) break;
                                 rectangles.emplace_back(render.failureTimerMs, render.drawnFailureRectangle);
                                 if (render.drawnFailureTitle) deathTitle = render.drawnFailureTitle;
                                 // OG-460: a death has no reason line: text 5 is -1 with 0x305a, and unset before.
@@ -17117,21 +17264,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << rectangles.back().first << ", text 0x" << std::hex << *deathTitle << std::dec
                                   << " \"" << opening.vehicleProtection->deathTitle << "\", prompt " << prompt << ".\n"
                                   << std::flush;
-                        retrySounds = playingSounds();
+                        const auto pressSoundsAfter = playingSounds();
                         pressDepth = render.audio->cutsceneDepth();
-                        if (playback.missionFailure || render.playerDeathFailure)
+                        if (!playback.failureAcknowledged || render.failureStateEntered || render.playerDeathFailure)
                             throw std::runtime_error("Opening retry smoke: the failure screen did not take the touch.");
                         // OG-460: the press frame's popState (0x2e2206) changed the top state: no image is presented.
-                        if (!render.failureDrawSkipped || render.probe.presented != pressPresented)
-                            throw std::runtime_error("Opening retry smoke: the press frame presented an image "
-                                                     "(Application::Update skips _Draw after the pop).");
-                        // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);
-                        // the rebuilt playback keeps the list's CHudManager binding (OG-443).
-                        if (playback.missionConditions.spyGaugeHud() != &*render.hud || playback.missionConditions.size() ||
-                            gauge.fillFrame != gauge.spyFrame || playback.vehicle || playback.player ||
-                            playback.playerHealth != CityPlayback::playerMaxHealth || playback.missionFailureCount != 1)
-                            throw std::runtime_error("Opening retry smoke: the retry did not rebuild the playback with the "
-                                                     "spy gauge binding kept.");
+                        if (!render.failureDrawSkipped || render.probe.presented != pressPresented ||
+                            render.drawnFailureRectangle || render.drawnFailureTitle || render.drawnFailurePrompt)
+                            throw std::runtime_error("Opening retry smoke: the press frame presented an image or kept "
+                                                     "GSFailure's drawn title, rectangle or prompt (Application::Update "
+                                                     "skips _Draw after the pop).");
                         if (death && !render.revive)
                             throw std::runtime_error("Opening retry smoke: the driver's death did not start the Revive.");
                         // OG-458: PlayerTest::Respawn's vehicle branch (0x304a66..0x304a8e) on the native PlayerTest:
@@ -17142,6 +17284,37 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             respawned.currentAnimation != 165)
                             throw std::runtime_error("Opening retry smoke: the retry did not run PlayerTest::Respawn's vehicle "
                                                      "branch (door, vehicle word, +316, +372, ResetPlayerTest's animation).");
+                        // OG-462: the press is GSFailure::update's and its dtor's statements only. Respawn's health
+                        // (+0xe0 = getMaxHealth, 0x304a5c) and wanted reset are done; the failed attempt is not rewound
+                        // yet: the playback still has the wrecked car and the player's pose, the Mission is idle (no
+                        // MissionStart: its sound 14 does not play) and the failure stays until ScriptManager::update.
+                        if (!playback.missionFailure || !playback.vehicle || !playback.player ||
+                            playback.playerHealth != CityPlayback::playerMaxHealth || render.wanted.level() != 0 ||
+                            render.mission.getState() != 0 ||
+                            pressSoundsAfter != std::vector<unsigned>{0x12, 101})
+                            throw std::runtime_error("Opening retry smoke: the press rewound the attempt, or did not run "
+                                                     "PlayerTest::Respawn's health and wanted-level reset.");
+                        // The next ScriptManager::update: rewindRunningScripts (the opening rebuild), Mission::idle, then
+                        // the rewound script's MissionStart after Mission::update.
+                        int rewindFrames = 0;
+                        for (; rewindFrames < 4 && playback.missionFailure; ++rewindFrames) update(16);
+                        retrySounds = playingSounds();
+                        retryDepth = render.audio->cutsceneDepth();
+                        if (playback.missionFailure || playback.failureAcknowledged || render.mission.getState() != 1)
+                            throw std::runtime_error("Opening retry smoke: the ScriptManager::update after the press did not "
+                                                     "rewind the attempt and run the rewound MissionStart.");
+                        // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);
+                        // the rebuilt playback keeps the list's CHudManager binding (OG-443).
+                        if (playback.missionConditions.spyGaugeHud() != &*render.hud || playback.missionConditions.size() ||
+                            gauge.fillFrame != gauge.spyFrame || playback.vehicle || playback.player ||
+                            playback.playerHealth != CityPlayback::playerMaxHealth || playback.missionFailureCount != 1)
+                            throw std::runtime_error("Opening retry smoke: the retry did not rebuild the playback with the "
+                                                     "spy gauge binding kept.");
+                        std::cout << "OG-462: the press left the attempt to the next ScriptManager::update (sounds after "
+                                     "the press:";
+                        for (const auto id : pressSoundsAfter) std::cout << " " << id;
+                        std::cout << "; wanted level " << render.wanted.level() << "); it was rewound " << rewindFrames
+                                  << " frame(s) later.\n" << std::flush;
                         std::cout << "OG-452: the failure screen took touch " << touches << "; revive "
                                   << render.revive.has_value() << ".\n" << std::flush;
                     }
@@ -17162,7 +17335,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // is a WaveOut voice decoded in wall-clock time, so it is not checked). A stop added back to the
                         // press removes 18 (and 101 with a stop of all); a missing
                         // Respawn removes 101. MissionStart's playPriorityAudio(14) is one cutscene level, so
-                        // GSFailure::update's endCutscene (0x2e2164) leaves the depth where the entry left it. The
+                        // after GSFailure::update's endCutscene (0x2e2164) and the rewound MissionStart (OG-462: one
+                        // ScriptManager::update later) the depth is where the entry left it. The
                         // opening's handoff cue (script 17's priority loop) plays again.
                         const auto listed = [](const std::vector<unsigned>& ids) {
                             std::string text;
@@ -17190,6 +17364,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << handoffCue->soundId << " " << cueSound << ".\n" << std::flush;
                         std::cout << "OG-455: sounds after the failure entry:" << listed(entrySounds)
                                   << "; cutscene depth at the entry " << entryDepth << ", after the press " << pressDepth
+                                  << ", after the rewound MissionStart " << retryDepth
                                   << ".\n" << std::flush;
                         std::cout << "OG-456: after the press PlayerTest::Respawn's ambient loop 101 played throughout "
                                   << ambientLoop
@@ -17205,9 +17380,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!ambientLoop || !titleSound || !cueSound)
                             throw std::runtime_error("Opening retry smoke: after the retry the ambient loop 101 did not play "
                                                      "on, or the rewound opening's sounds did not play.");
-                        if (pressDepth != entryDepth)
+                        // OG-462: the press's endCutscene closes one level (entry - 1); the rewound MissionStart's
+                        // playPriorityAudio(14), at the next ScriptManager::update, opens one again.
+                        if (pressDepth != entryDepth - 1 || retryDepth != entryDepth)
                             throw std::runtime_error("Opening retry smoke: the press did not end GSFailure::ctor's cutscene "
-                                                     "(SoundManager::endCutscene 0x352a55).");
+                                                     "(SoundManager::endCutscene 0x352a55), or the rewound MissionStart "
+                                                     "did not open one.");
                     }
                     reachLincoln("Opening retry smoke after the retry");
                     if (!playback.player || playback.playerHealth != CityPlayback::playerMaxHealth || render.playerDeathFailure ||

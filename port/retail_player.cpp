@@ -469,9 +469,17 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
         player.vehicleVisibleInCinematic = true;
         fed = Phase::onFoot;
     };
-    // OG-460: a car removed in the middle of a door interaction (+372 != 0; a mission failure's playback rebuild
-    // during an exit, as a lost race left by the exit press) is gone before this frame's +372 dispatch, which
-    // would otherwise act on it (updateCarInteraction case 6: Vehicle::immobilize on the removed car).
+    // OG-460: a car removed in the middle of a door interaction (+372 != 0) is gone before this frame's +372 dispatch,
+    // which would otherwise act on it (updateCarInteraction case 6: Vehicle::immobilize on the removed car).
+    // OG-462: this stands in for the original's disable of a car the player is leaving. A retry's rewind
+    // (Script::rewind 0x3399f1) disables the car its script enabled unless the player is seated in it (flags240 &
+    // 0x400, which PlayerTest::stopDriving 0x304701 clears at the exit press): Vehicle::disable (vt+0x78 at 0x339afa),
+    // with PlayerTest::getVehicle still the car (0x310fd6), stores the MiniMap's player, then without the seat bit calls
+    // CameraManager::enterMode(0, player, 0.3f, 0) (0x3110c0) and PlayerTest::setVehicle(NULL) (vt+0x10, 0x3110cc:
+    // the vehicle word goes), and LevelObject::disable (0x311064) takes the car off the enabled lists. The port
+    // removes the car (CityPlayback::rewindFailedAttempt) and this reset returns the player to foot; what the
+    // original's +372 dispatch does next with the NULL word, and that camera call, are not ported (MISSIONS.md
+    // "OG-462"). The retry press itself no longer removes the car.
     if (!observed.vehicle && fed != Phase::onFoot && player.carState != RetailPlayerCarState::none) carRemoved();
     // PlayerTest::Update: the +372 dispatch precedes updateAnim.
     player.update(host);

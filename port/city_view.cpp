@@ -5654,25 +5654,36 @@ std::optional<std::array<float, 3>> CityPlayback::vehicleObjectivePosition(const
     return vehicle ? vehicle->position : opening.actors.at(*opening.vehicleActor).position;
 }
 
-bool CityPlayback::acknowledgeFailure(const CityOpening& opening, double deltaMs,
-                                      bool pressed, RetailMission& mission,
-                                      RetailMissionHost& missionHost)
+bool CityPlayback::acknowledgeFailure(double deltaMs, bool pressed)
 {
-    if (!missionFailure) return false;
+    if (!missionFailure || failureAcknowledged) return false;
     failureElapsedMs += deltaMs;
     // OG-456: GSFailure::update 0x2e20dd: +8 (1000 from GSFailure::ctor) -= the frame time (0x2e210c); while +8 > 0
     // it returns (0x2e211e / 0x2e2142) whether or not AnimObject::IsAnimOver; at +8 <= 0 it asks
     // ScriptManager::checkScreenPress (0x2e2154), also before the caption animation is over (that animation
     // only gates draw2d's texts).
     if (!pressed || failureElapsedMs < 1000) return false;
+    // OG-462: the press ends in popState (0x2e2206); the attempt is rewound by the next ScriptManager::update.
+    failureAcknowledged = true;
+    return true;
+}
+
+bool CityPlayback::rewindFailedAttempt(const CityOpening& opening, RetailMission& mission,
+                                       RetailMissionHost& missionHost, bool playerSeatedInCar)
+{
+    if (!missionFailure || !failureAcknowledged) return false;
     // OG-149: the retry deletes the failed attempt's conditions through the Mission (a no-op after
     // Mission::fail or Mission::idle, which already deleted them).
     retailMissionClearConditions(mission, missionHost, missionConditions);
     if (nextMissionVehicleActive) {
+        // OG-462: no rebuild. A scripted mission's rewind leaves the player where GSFailure left him (a non-death
+        // retry calls no PlayerTest::Respawn; a death's Respawn ran at the press) and keeps the cash, the paid
+        // missions and the health. Script::rewind 0x3399f1 of the action-active car: kept (+4 |= 0x400, 0x339c32)
+        // only for a player seated in it, else Vehicle::disable (vt+0x78, 0x339afa).
         missionFailure.reset();
+        failureAcknowledged = false;
         failureElapsedMs = 0;
-        vehicle.reset();
-        playerHealth = playerMaxHealth;
+        if (!playerSeatedInCar) vehicle.reset();
         nextMissionVehicleAcquired = false;
         return true;
     }
@@ -5683,10 +5694,17 @@ bool CityPlayback::acknowledgeFailure(const CityOpening& opening, double deltaMs
     // list's CHudManager and PlayerTest bindings (bindSpyGauge / bindPlayer).
     auto* const spyGauge = missionConditions.spyGaugeHud();
     auto* const missionPlayer = missionConditions.boundPlayer();
+    // OG-462: no rewind statement touches the player's cash (PlayerTest) or the paid missions: rewindRunningScripts,
+    // Script::rewind, Mission::idle and GSFailure's press store neither (a death's Revive took its penalty at the
+    // press). The rebuild keeps them.
+    const auto cash = playerCash;
+    const auto paid = openingMissionsPaid;
     *this = CityPlayback{};
     missionConditions.bindSpyGauge(spyGauge);
     missionConditions.bindPlayer(missionPlayer);
     missionFailureCount = failures;
+    playerCash = cash;
+    openingMissionsPaid = paid;
     elapsedMs = opening.handoffMs;
     nextDialogue = std::lower_bound(opening.dialogue.begin(), opening.dialogue.end(), elapsedMs,
         [](const CityDialogue& line, double time) { return line.startMs < time; }) - opening.dialogue.begin();
