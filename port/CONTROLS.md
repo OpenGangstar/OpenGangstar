@@ -225,6 +225,10 @@ visibility and CHudManager routing.
 | R | Finger on the radio toggle (type 8). |
 | Gamepad right stick | Finger landing at (240, 160) and moving `round(stick * 8)` pixels a frame (a camera drag; at the screen edge it lifts and lands again). |
 
+OG-479: the retail session (`--retail-session`) binds Esc / gamepad B to the Android Back key and the
+Applications key / gamepad Start to the Android Menu key instead (Application::appKeyPressed /
+appKeyReleased, MENUS.md "Android Back and Menu keys (OG-479)").
+
 The following are not forwarded:
 
 - **The original driving keyboard.** It writes +984/+988/+992 on the inverted

@@ -414,6 +414,11 @@ struct RetailWorldSessionOwners {
     // (Cash::drawCash 0x327a71, RetailWorldHudInput::bindStrings) and the K40 side missions' StringManager::getString
     // 0x34bb5d (RetailWorldSideMissions::bindStrings). NULL (no application): both throw naming the StringManager.
     RetailStringManager *strings = nullptr;
+    // OG-479: AchievementManager::s_achievementManager, the application-lifetime manager (Application::Init) the menus
+    // kept (MenuRuntime::achievementManager). The session's K13 AchievementManager is a copy of it reading the loader's
+    // GSLoading::s_bGameLoaded word, so the menu's progress carries into the game (the reverse of OG-478's
+    // MenuRuntime::adoptAchievements). NULL (no application): a fresh manager over the retail catalogue.
+    const RetailAchievementState *achievements = nullptr;
 };
 
 class RetailWorldSession;

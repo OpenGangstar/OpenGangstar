@@ -187,6 +187,13 @@ public:
         return boundOf(c);
     }
     std::function<RetailFxRect(RetailFxRef)> boundOf;
+    // OG-479: character vt+0x12c get_current_frame (Widgets::Achievements); unset, unexpected.
+    int32_t currentFrame(RetailFxRef c) override
+    {
+        if (!frameOf) unexpected("currentFrame");
+        return frameOf(c);
+    }
+    std::function<int32_t(RetailFxRef)> frameOf;
 
 private:
     World& w;
@@ -398,6 +405,32 @@ public:
     int32_t currentPack() override { return sound("currentPack"), pack; }
     void loadPack(int32_t value) override { sound("loadPack " + std::to_string(value)); }
     void switchPack(int32_t value) override { sound("switchPack " + std::to_string(value)), pack = value; }
+    // OG-479: the pause-menu submenu callees outside the menu, recorded into `volumes` too (the achievement reads are
+    // not recorded).
+    int32_t steering = 0x200000, throttle = 0x1c0000;
+    bool tutorials = true;
+    std::vector<uint32_t> scripts;
+    std::map<uint32_t, RetailMenuMissionRecord> missions;
+    std::vector<RetailMenuAchievement> achievementList;
+    int32_t steeringMode() override { return sound("steeringMode"), steering; }
+    int32_t throttleMode() override { return sound("throttleMode"), throttle; }
+    void setSteeringMode(int32_t mode) override { sound("setSteeringMode " + hex(static_cast<uint32_t>(mode))), steering = mode; }
+    void setThrottleMode(int32_t mode) override { sound("setThrottleMode " + hex(static_cast<uint32_t>(mode))), throttle = mode; }
+    bool showTutorials() override { return sound("showTutorials"), tutorials; }
+    void setShowTutorials(bool value) override { sound(std::string("setShowTutorials ") + (value ? "1" : "0")), tutorials = value; }
+    std::vector<uint32_t> availableMissionScripts() override { return sound("availableMissionScripts"), scripts; }
+    std::optional<RetailMenuMissionRecord> scriptMission(uint32_t script) override
+    {
+        sound("scriptMission " + std::to_string(script));
+        const auto found = missions.find(script);
+        if (found == missions.end()) return std::nullopt;
+        return found->second;
+    }
+    void startMissionScript(uint32_t script) override { sound("startMissionScript " + std::to_string(script)); }
+    void finishReviveAnims() override { sound("finishReviveAnims"); }
+    int32_t achievementCount() override { return static_cast<int32_t>(achievementList.size()); }
+    RetailMenuAchievement achievement(int32_t id) override { return achievementList.at(static_cast<size_t>(id)); }
+    void launchTwitter() override { sound("launchTwitter"); }
 
     // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
     std::function<void(int32_t)> onSound;
@@ -511,6 +544,19 @@ const std::set<uint32_t> portedStateOverrides{
     0x2e90cd, // Menus::Map::GotFocus (OG-478)
     0x2e92f5, // Menus::Map::LostFocus (OG-478)
     0x2ebb31, // Menus::Map::Update (OG-478)
+    0x2e8fe9, // Menus::ServiceMissions::GotFocus (OG-479)
+    0x2e92c9, // Menus::ServiceMissions::LostFocus (OG-479)
+    0x2eb9dd, // Menus::ServiceMissions::Notify (OG-479)
+    0x2e8c65, // Menus::OptionControls::GotFocus (OG-479)
+    0x2e8b75, // Menus::OptionGameSettings::GotFocus (OG-479)
+    0x2e93ad, // Menus::OptionGameSettings::LostFocus (OG-479)
+    0x2eac65, // Menus::OptionGameSettings::Notify (OG-479)
+    0x2eab21, // Menus::Infos::Update (OG-479; InfoHelp / InfoAbout / InfoAchievements / InfoStatistics)
+    0x2ea7f5, // Menus::Infos::Notify (OG-479; InfoAbout / InfoStatistics)
+    0x2e89c1, // Menus::InfoAchievements::GotFocus (OG-479)
+    0x2e9335, // Menus::InfoAchievements::LostFocus (OG-479)
+    0x2e7a25, // Menus::InfoAchievements::OnFSCommand (OG-479)
+    0x2ea925, // Menus::InfoAchievements::Notify (OG-479)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -544,6 +590,20 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ecf0d, // Widgets::MapLegend::Show (OG-478)
     0x2ed299, // Widgets::MapLegend::OnEvent (OG-478)
     0x2edb61, // Widgets::MapLegend::UpdateLocalization (OG-478)
+    0x2ed215, // Widgets::Mission::OnEvent (OG-479)
+    0x2ed8ad, // Widgets::Mission::UpdateLocalization (OG-479)
+    0x2efda5, // Widgets::Controls::OnEvent (OG-479)
+    0x2ee6ed, // Widgets::Controls::UpdateLocalization (OG-479)
+    0x2ece59, // Widgets::Achievements::Show (OG-479)
+    0x2ed10d, // Widgets::Achievements::Enable (OG-479)
+    0x2ef01d, // Widgets::Achievements::Disable (OG-479)
+    0x2eeda1, // Widgets::Achievements::OnEvent (OG-479)
+    0x2ee489, // Widgets::Achievements::UpdateLocalization (OG-479)
+    0x2ec0dd, // Widgets::Title::UpdateLocalization (OG-479)
+    0x2f0249, // Widgets::Arrows::OnEvent (OG-479)
+    0x2ecc15, // Widgets::Arrows::UpdateLocalization (OG-479)
+    0x2efafd, // Widgets::GameSetting::OnEvent (OG-479)
+    0x2ed575, // Widgets::GameSetting::UpdateLocalization (OG-479)
 };
 
 void staticRows()
@@ -1786,7 +1846,7 @@ void optionVolumesRows()
                 "LostFocus: widget 7 unlistened (widget 1 relistened by Options::GotFocus); Hide hid widget 7");
     }
     // The IGMenu btnMenu releases (Menus::Options::Notify: sound 0xde, switchTo the page of +0x48): btnMenu1 switches
-    // to OptionControls, whose GotFocus 0x2e8c65 is not ported; btnMenu0 switches OptionVolumes to itself.
+    // to OptionControls (OG-479: ported); btnMenu0 switches OptionVolumes to itself.
     {
         OptionRig o;
         o.rig.menuHost.lowFps = true; // no looped 0x23 / stop
@@ -1805,8 +1865,10 @@ void optionVolumesRows()
                     o.rig.menu.getCurrentState() == &o.state() && o.calls.size() > 2 && o.calls[0] == "sound 0xde" &&
                     o.calls[1] == "lowFps",
                 "btnMenu0: sound 0xde, switchTo(\"OptionVolumes\") (Hide, then Show again)");
-        rejects([&] { o.send("widgetIGMenu.groupBoutons.btnMenu1", 6); }, "Menus::OptionControls::GotFocus 0x2e8c65");
-        require(o.igMenu().word(0x48) == 1, "btnMenu1 stored at +0x48");
+        o.send("widgetIGMenu.groupBoutons.btnMenu1", 6);
+        require(o.igMenu().word(0x48) == 1 && o.rig.menu.getCurrentState()->name == "OptionControls" &&
+                    o.rig.menu.depth() == 1,
+                "btnMenu1 stored at +0x48 switches to OptionControls (OG-479)");
     }
     // Strict stops: a NULL getString on an edit text, and a NULL widget 7.
     {
@@ -1971,7 +2033,7 @@ void mainMenuRows()
         require(o.calls == std::vector<std::string>{"sound 0xdb"} && state.byte(0x6a) == 0 && state.byte(0x6b) == 1,
                 "+0x6a and +0x6b: the exit branch only (else if), +0x6b kept");
         state.setByte(0x6b, 0);
-        // Messages 2 / 4 (btnTwitter / btnMore); message 3 (btnInfo) pushes the unported InfoAchievements.
+        // Messages 2 / 4 (btnTwitter / btnMore); message 3 (btnInfo) pushes InfoAchievements (OG-479: ported).
         o.send("widgetMainMenu.btnTwitter", 6);
         require(o.calls == std::vector<std::string>{"sound 0xd6"}, "btnTwitter: message 2, sound 0xd6");
         o.send("widgetMainMenu.btnMore", 6);
@@ -1982,7 +2044,9 @@ void mainMenuRows()
         o.rig.renderFX.controllers[0].focus = o.at("widgetMainMenu.btnMore");
         o.send("widgetMainMenu.btnMore", 6);
         require(o.rig.renderFX.controllers[0].focus == nullptr, "btnMore: MenuManager::clearFocus drops the focus");
-        rejects([&] { o.send("widgetMainMenu.btnInfo", 6); }, "Menus::InfoAchievements");
+        o.send("widgetMainMenu.btnInfo", 6);
+        require(o.rig.menu.getCurrentState()->name == "InfoAchievements", "btnInfo: message 3 pushes InfoAchievements");
+        o.rig.manager.pop(true);
         // Button 2 (Options): push("OptionVolumes", false).
         OptionRig p;
         mainRig(p, exists);
@@ -2020,16 +2084,15 @@ void mainMenuRows()
         }
         igMenu.setWord(0x48, 7);
         require(map.notify(&igMenu, 2) == 1 && o.rig.menu.depth() == 0, "another button returns 1 and pushes nothing");
-        rejects([&] { igMenu.setWord(0x48, 0), map.notify(&igMenu, 2); }, "Menus::ServiceMissions");
-        // OG-478 review: button 2 (0x102f) pushes InfoAchievements, whose GotFocus is unported: it stops too (on a
-        // fresh rig: the refused ServiceMissions stays on the stack, and its LostFocus is unported as well).
-        {
-            OptionRig fresh;
-            auto& freshMap = *fresh.rig.menu.getState("Map");
-            auto& freshIgMenu = fresh.igMenu();
-            rejects([&] { freshIgMenu.setWord(0x48, 2), freshMap.notify(&freshIgMenu, 2); },
-                    "Menus::InfoAchievements::GotFocus");
-        }
+        // OG-479: buttons 0 / 2 push the ported ServiceMissions / InfoAchievements (og479Rows covers them).
+        igMenu.setWord(0x48, 0);
+        require(map.notify(&igMenu, 2) == 1 && o.rig.menu.getCurrentState()->name == "ServiceMissions",
+                "Map button 0 pushes ServiceMissions");
+        o.rig.manager.pop(true);
+        igMenu.setWord(0x48, 2);
+        require(map.notify(&igMenu, 2) == 1 && o.rig.menu.getCurrentState()->name == "InfoAchievements",
+                "Map button 2 pushes InfoAchievements");
+        o.rig.manager.pop(true);
         require(map.notify(o.rig.menu.widget(0), 2) == 0 && map.notify(&igMenu, 3) == 0,
                 "only widget 1's message 2 is Map's");
     }
@@ -2213,6 +2276,318 @@ void mapRows()
     }
 }
 
+// ---------------------------------------------------------------- OG-479: the pause-menu submenus
+
+namespace {
+// A rig at the in-game Map (GSInGameMenu's push("Map", false)), the pause menu's root, with the submenu callees.
+struct PauseRig : OptionRig {
+    PauseRig()
+    {
+        rig.menuHost.objective = -1;
+        rig.renderHost.frameOf = [](RetailFxRef) { return 0; }; // Widgets::Achievements::Disable under a modal
+        rig.menuHost.amountOf = [](int32_t amount, bool html, bool currency) {
+            return "$" + std::to_string(amount) + (html ? "h" : "") + (currency ? "c" : "");
+        };
+        name("widgetArrows.btnArrowLeft", "btnArrowLeft");
+        name("widgetArrows.btnArrowRight", "btnArrowRight");
+        name("widgetMission.btnStartMission", "btnStartMission");
+        name("widgetGameSetting.btnLeft", "btnLeft");
+        name("widgetGameSetting.btnRight", "btnRight");
+        name("widgetGameSetting.btnOk", "btnOk");
+        rig.manager.push("Map", false);
+        calls.clear();
+    }
+    bool labelled(const std::string& path, const char* label)
+    {
+        const auto row = "anim " + std::to_string(rig.world.index(at(path))) + " " + label + " ";
+        return std::any_of(rig.world.log.begin(), rig.world.log.end(),
+                           [&](const std::string& logged) { return logged.rfind(row, 0) == 0; });
+    }
+    bool framed(const std::string& path, int32_t frame)
+    {
+        const auto row = "frame " + std::to_string(rig.world.index(at(path))) + " " + std::to_string(frame);
+        return std::find(rig.world.log.begin(), rig.world.log.end(), row) != rig.world.log.end();
+    }
+    // A Map IGMenu button press (+0x48 = button, then Map::Notify's message 2 through Widgets::IGMenu::OnEvent).
+    void mapButton(int32_t button)
+    {
+        igMenu().setWord(0x44, 5);
+        rig.menu.getState("Map")->setWord(0x6c, 0); // Menus::Map::OnEvent drops events while +0x6c > 0
+        send("widgetIGMenu.groupBoutons.btnMenu" + std::to_string(button), 6);
+    }
+    RetailMenuState& top() { return *rig.menu.getCurrentState(); }
+};
+} // namespace
+
+void og479Rows()
+{
+    // Menus::ServiceMissions (Map button 0, 0x102d): Services::GotFocus, SetActiveButton(0), the record count, the
+    // arrows' SetPageCount(count, 0, true) whose Notify(2) fills page 0.
+    {
+        PauseRig o;
+        auto& host = o.rig.menuHost;
+        host.scripts = {4, 7, 9};
+        host.missions[4] = {1500, "npc_tony", 0x2001, 0x2002, 0x2003, 0x2004};
+        host.missions[9] = {250, "npc_vic", 0x2101, 0x2102, 0x2103, 0x2104};
+        o.texts.clear();
+        o.mapButton(0);
+        auto& state = o.top();
+        auto& igMenu = o.igMenu();
+        auto& arrows = *o.rig.menu.widget(0x12);
+        auto& mission = *o.rig.menu.widget(6);
+        auto& title = *o.rig.menu.widget(0xf);
+        require(state.name == "ServiceMissions" && igMenu.listener == &state && arrows.listener == &state,
+                "Map button 0 pushes ServiceMissions; widgets 1 and 0x12 listen to it");
+        require(igMenu.word(0x14) == 0x103d && igMenu.word(0x1c) == 0x1039 && igMenu.word(0x24) == 0x103a &&
+                    igMenu.word(0x2c) == 0x103c && igMenu.word(0x3c) == 0x1035 && igMenu.word(0x40) == 0x1027 &&
+                    igMenu.word(0x44) == 0 && o.labelled("widgetIGMenu.groupBoutons", "Show4"),
+                "Menus::Services::GotFocus: buttons 0x103d / 0x1039 / 0x103a / 0x103c, title 0x1035, back 0x1027, "
+                "Show4; SetActiveButton(0)");
+        require(arrows.word(0x14) == 2 && arrows.word(0x18) == 0 && mission.word(0x14) == 5 &&
+                    title.word(0x14) == 0x2001,
+                "two scripts with records: count 2, page 0 is script 4 (+0x14 = 5), title +16 = 0x2001");
+        require(o.texts["widgetMission.txtObjective"] == "S0x2003" && o.texts["widgetMission.txtLocationValue"] == "S0x2002" &&
+                    o.texts["widgetMission.txtTypeValue"] == "S0x2004" &&
+                    o.texts["widgetMission.txtCashRewardValue"] == "$1500c" &&
+                    o.texts["widgetMission.txtCashRewardTitle"] == "S0x1043" &&
+                    o.texts["widgetMission.btnStartMission.text"] == "S0x103e" && o.texts["widgetTitle.text"] == "S0x2001" &&
+                    o.texts["widgetArrows.text"] == "plain:1/2" && o.labelled("widgetMission.iconNPC", "npc_tony"),
+                "Widgets::Mission / Title / Arrows::UpdateLocalization of page 0");
+        // btnArrowRight: sound 0xdc, page (0 + 1) % 2, UpdateLocalization, Notify(1): the walk stops after the second
+        // record (script 9), the NULL record of script 7 between them is skipped.
+        o.texts.clear();
+        o.send("widgetArrows.btnArrowRight", 6);
+        require(o.calls.front() == "sound 0xdc" && arrows.word(0x18) == 1 && mission.word(0x14) == 10 &&
+                    title.word(0x14) == 0x2101 && o.texts["widgetArrows.text"] == "plain:2/2" &&
+                    o.labelled("widgetMission.iconNPC", "npc_vic"),
+                "btnArrowRight: page 1 is script 9");
+        o.send("widgetArrows.btnArrowRight", 6);
+        require(arrows.word(0x18) == 0 && mission.word(0x14) == 5, "btnArrowRight wraps to page 0");
+        o.send("widgetArrows.btnArrowLeft", 6);
+        require(arrows.word(0x18) == 1 && mission.word(0x14) == 10, "btnArrowLeft wraps below 0 to count - 1");
+        // btnStartMission: the start, popTo("Map", true, true) (the Map too) and finishReviveAnims.
+        o.calls.clear();
+        auto start = o.send("widgetMission.btnStartMission", 6);
+        require(start.handled && o.rig.menu.depth() == 0 &&
+                    std::find(o.calls.begin(), o.calls.end(), "startMissionScript 9") != o.calls.end() &&
+                    o.calls.back() == "finishReviveAnims",
+                "btnStartMission: start script 9, popTo(\"Map\", true, true), finishReviveAnims");
+    }
+    // No available record: count 0, the message 0x104b and title 0x104a; the last record read is the NULL one.
+    {
+        PauseRig o;
+        o.rig.menuHost.scripts = {3};
+        o.texts.clear();
+        o.mapButton(0);
+        auto& mission = *o.rig.menu.widget(6);
+        require(o.rig.menu.widget(0x12)->word(0x14) == 0 && mission.word(0x14) == 0 &&
+                    o.rig.menu.widget(0xf)->word(0x14) == 0x104a && o.texts["widgetMission.txtMessage"] == "S0x104b" &&
+                    o.texts.count("widgetMission.txtObjective") == 0,
+                "no record: count 0, NULL script, title 0x104a, message 0x104b");
+        o.calls.clear();
+        auto start = o.send("widgetMission.btnStartMission", 6);
+        require(start.handled && o.calls.empty() && o.rig.menu.depth() == 2, "btnStartMission without a script: handled only");
+        // btnBack: InGameMenu::Notify (sound 0xdb above the Map, pop); ServiceMissions::LostFocus unlistens 0x12 only.
+        o.calls.clear();
+        o.send("widgetIGMenu.btnBack", 6);
+        require(o.rig.menu.depth() == 1 && o.top().name == "Map" && o.calls.front() == "sound 0xdb" &&
+                    o.rig.menu.widget(0x12)->listener == nullptr,
+                "btnBack pops ServiceMissions back to the Map");
+        // Services::Notify: another service button switches (ServiceCorruption's GotFocus is not ported).
+        o.mapButton(0);
+        o.igMenu().setWord(0x44, 0);
+        rejects([&] { o.send("widgetIGMenu.groupBoutons.btnMenu3", 6); }, "Menus::ServiceCorruption::GotFocus");
+    }
+
+    // Menus::InfoAchievements (Map button 2, 0x102f).
+    {
+        PauseRig o;
+        auto& host = o.rig.menuHost;
+        host.achievementList = {{0, 0x3001, 0x3002, true},  {1, 0x3011, 0x3012, false}, {0, 0x3021, 0x3022, false},
+                                {2, 0x3031, 0x3032, true},  {1, 0x3041, 0x3042, true}};
+        o.texts.clear();
+        o.rig.world.log.clear();
+        o.mapButton(2);
+        auto& state = o.top();
+        auto& igMenu = o.igMenu();
+        auto& arrows = *o.rig.menu.widget(0x12);
+        auto& title = *o.rig.menu.widget(0xf);
+        auto& list = *o.rig.menu.widget(0xb);
+        require(state.name == "InfoAchievements" && arrows.listener == &state && igMenu.word(0x14) == 0x105e &&
+                    igMenu.word(0x2c) == 0x100e && igMenu.word(0x3c) == 0x1037 && igMenu.word(0x44) == 0 &&
+                    o.labelled("widgetIGMenu.groupBoutons", "Show5"),
+                "Menus::Infos::GotFocus: buttons 0x105e.. 0x100e, title 0x1037, Show5; SetActiveButton(0)");
+        require(arrows.word(0x14) == 3 && title.word(0x14) == 0x308d && o.labelled("widgetTitle.icon", "story") &&
+                    list.word(0x24) == 0 && list.word(0x8c) == 2 && list.word(0x2c) == 0 && list.word(0x30) == 2,
+                "page 0: the story title / icon; SetCategory(0) collects ids 0 and 2");
+        // Widgets::Achievements::Show ran before the category (count 0: rows empty); refresh the rows now.
+        o.texts.clear();
+        o.rig.world.log.clear();
+        list.setWord(0x14, 0);
+        list.updateLocalization();
+        const std::string e0 = "widgetAchievements.content.anim.btnScroll.entry0";
+        const std::string e2 = "widgetAchievements.content.anim.btnScroll.entry2";
+        require(o.texts[e0 + ".txtTitle"] == "S0x3002" &&
+                    o.texts[e0 + ".txtDescription"] == "<font color=\"#FFFF99\">S0x3001</font>" &&
+                    o.texts["widgetAchievements.content.anim.btnScroll.entry1.txtDescription"] == "S0x3021" &&
+                    o.texts[e2 + ".txtTitle"] == "plain:" && o.labelled(e0 + ".icon", "unlock") &&
+                    o.labelled("widgetAchievements.content.anim.btnScroll.entry1.icon", "lock"),
+                "Widgets::Achievements::UpdateLocalization: completed rows wrapped, rows past the count empty");
+        // btnArrowRight: category 1 (ids 1 and 4), Reset (+0x14 = count) and the rows.
+        o.send("widgetArrows.btnArrowRight", 6);
+        require(arrows.word(0x18) == 1 && title.word(0x14) == 0x309a && o.labelled("widgetTitle.icon", "discovery") &&
+                    list.word(0x8c) == 2 && list.word(0x2c) == 1 && list.word(0x30) == 4 && list.word(0x14) == 2,
+                "page 1: discovery; SetCategory(1) ids 1 / 4; Reset +0x14 = 2");
+        // Menus::InfoAchievements::OnFSCommand "UpdateAchievements": Update(+0x69 = 1) with a stopped anim (play
+        // state 1 in the fake): nothing but +0x69 = 0.
+        state.onFSCommand("UpdateAchievements", "");
+        require(state.byte(0x69) == 0 && list.word(0x14) == 2, "UpdateAchievements: a stopped anim keeps the page; +0x69 = 0");
+        // Button 4 (0x100e) without a loaded game: clearFocus, launchTwitter.
+        o.igMenu().setWord(0x44, 0);
+        o.send("widgetIGMenu.groupBoutons.btnMenu4", 6);
+        require(std::find(o.calls.begin(), o.calls.end(), "launchTwitter") != o.calls.end() && state.byte(0x68) == 0,
+                "Infos button 4 without a loaded game: launchTwitter");
+        // With a loaded game: +0x68 = 1, the Confirm (0x1020), and Infos::Update's refused confirm plays 0xdb.
+        o.rig.fxHost.loaded = true;
+        o.send("widgetIGMenu.groupBoutons.btnMenu4", 6);
+        require(state.byte(0x68) == 1 && o.top().name == "Confirm" && o.rig.menu.widget(0x15)->word(0x14) == 0x1020,
+                "Infos button 4 with a loaded game: the twitter Confirm");
+        o.rig.manager.pop(true);
+        o.calls.clear();
+        state.update();
+        require(state.byte(0x68) == 0 && o.calls == std::vector<std::string>{"sound 0xdb"},
+                "Menus::Infos::Update: a refused confirm plays 0xdb");
+        // btnBack: Title::SetIcon(NULL) (frame 0), widgets 1 / 0x12 unlistened, back on the Map.
+        o.rig.world.log.clear();
+        o.send("widgetIGMenu.btnBack", 6);
+        require(o.top().name == "Map" && arrows.listener == nullptr && o.framed("widgetTitle.icon", 0),
+                "btnBack pops InfoAchievements (LostFocus: SetIcon(NULL), listeners cleared)");
+    }
+    // Widgets::Achievements::OnEvent: a "btnScroll" drag (the world matrix, /20 frames, 70 frames a page).
+    {
+        PauseRig o;
+        auto& list = *o.rig.menu.widget(0xb);
+        list.setWord(0x8c, 6);
+        list.setWord(0x14, 3);
+        o.rig.renderHost.matrix = RetailFxMatrix{1, 0, 0, 0, 1, 0};
+        o.rig.renderHost.frameOf = [](RetailFxRef) { return 10; };
+        o.rig.menuHost.achievementList = {{0, 0x3001, 0x3002, false}};
+        RetailFxEvent drag;
+        drag.character = o.at("widgetAchievements.content.anim.btnScroll");
+        drag.name = "btnScroll";
+        drag.type = 5;
+        drag.y = 100.0f; // y / 20 = 5: +0x18 = f2iz(5 + 10) = 15, +0x1c = 2
+        list.updateLocalization();
+        list.onEvent(drag);
+        // offset = f2iz(15 + 100 / -20) = 10: pages 0, page (2 + 0) % 8 = 2 (changed), frame 10.
+        require(drag.handled && list.word(0x18) == 15 && list.word(0x1c) == 2 && list.word(0x14) == 2 &&
+                    list.word(0x20) == 10,
+                "btnScroll drag: +0x18 15, +0x1c 2, page 2, frame 10");
+        drag.handled = false;
+        drag.y = 2000.0f; // offset = f2iz(15 - 100) = -85: pages -1 - 1 = -2, page 0, frame 69 - 15 = 54
+        list.onEvent(drag);
+        require(list.word(0x14) == 0 && list.word(0x20) == 54, "a negative offset: page 0, frame 54");
+        RetailFxEvent release;
+        release.character = drag.character;
+        release.name = "btnScroll";
+        release.type = 1;
+        list.onEvent(release);
+        require(release.handled && list.word(0x18) == -1 && list.word(0x14) == 1,
+                "focus out: +0x18 = -1, +0x14 = (0 + 1) % 8");
+        o.rig.menuHost.achievementList.assign(25, RetailMenuAchievement{});
+        rejects([&] { list.achievementsSetCategory(0); }, "more than the 24 achievement ids");
+    }
+
+    // Menus::OptionControls (OptionVolumes button 1): SetActiveButton(1); Widgets::Controls::Show's UpdateLocalization.
+    {
+        PauseRig o;
+        o.mapButton(1);
+        o.igMenu().setWord(0x44, 0);
+        o.texts.clear();
+        o.send("widgetIGMenu.groupBoutons.btnMenu1", 6);
+        auto& controls = *o.rig.menu.widget(8);
+        require(o.top().name == "OptionControls" && o.igMenu().word(0x44) == 1 && controls.word(0x14) == 0 &&
+                    controls.word(0x18) == 0 && o.texts["widgetControls.steering.txtValue"] == "S0x101b" &&
+                    o.texts["widgetControls.throttle.txtTitle"] == "S0x1019" &&
+                    o.texts["widgetControls.throttle.txtValue"] == "S0x101b",
+                "OptionControls: steering 0x200000 / throttle 0x1c0000 are choices 0 / 0");
+        // btnRight under "steering": sound 0xdc, choice 1 (0x800000), the save, the texts.
+        const RetailFxRef steering = o.at("widgetControls.steering");
+        const RetailFxRef throttle = o.at("widgetControls.throttle");
+        const RetailFxRef right = built(o.rig.world, 900, "btnRight", steering);
+        const RetailFxRef left = built(o.rig.world, 901, "btnLeft", throttle);
+        o.calls.clear();
+        o.texts.clear();
+        auto event = sendEvent(o.rig, right, 6);
+        require(event.handled && o.calls == std::vector<std::string>{"sound 0xdc", "setSteeringMode 0x800000", "save"} &&
+                    controls.word(0x14) == 1 && o.texts["widgetControls.steering.txtValue"] == "S0x101a",
+                "steering btnRight: choice 1, setSteeringMode(0x800000), Preferences::SampleAndSave");
+        sendEvent(o.rig, right, 6);
+        sendEvent(o.rig, right, 6);
+        require(controls.word(0x14) == 0, "steering wraps % 3");
+        o.calls.clear();
+        sendEvent(o.rig, left, 6);
+        require(controls.word(0x18) == 1 && o.calls == std::vector<std::string>{"sound 0xdc", "setThrottleMode 0x30004", "save"},
+                "throttle btnLeft: 0 - 1 below 0 is 1 (0x30004)");
+        // A HUD steering mode outside the table stops at UpdateLocalization.
+        controls.setWord(0x14, -1);
+        o.rig.menuHost.steering = 5;
+        rejects([&] { controls.updateLocalization(); }, "outside s_choiceSteerings");
+    }
+
+    // Menus::OptionGameSettings (Options button 3): page 0 "Show Tutorials" only (no cheats).
+    {
+        PauseRig o;
+        o.mapButton(1);
+        o.igMenu().setWord(0x44, 0);
+        o.texts.clear();
+        o.send("widgetIGMenu.groupBoutons.btnMenu3", 6);
+        auto& state = o.top();
+        auto& setting = *o.rig.menu.widget(0x1a);
+        auto& arrows = *o.rig.menu.widget(0x12);
+        require(state.name == "OptionGameSettings" && o.rig.manager.cheatsUnlockAllowed && arrows.word(0x14) == 1 &&
+                    setting.listener == &state && setting.word(0x14) == 0x100b && setting.word(0x18) == 0x1029 &&
+                    o.texts["widgetGameSetting.txtTitle"] == "S0x100b" && o.texts["widgetGameSetting.txtValue"] == "S0x1029",
+                "OptionGameSettings: one page, Show Tutorials on (0x1029)");
+        o.calls.clear();
+        o.send("widgetGameSetting.btnRight", 6);
+        require(o.calls == std::vector<std::string>{"sound 0xdc", "setShowTutorials 0"} && state.word(0x68) == 0 &&
+                    setting.word(0x18) == 0x102a && o.texts["widgetGameSetting.txtValue"] == "S0x102a",
+                "btnRight: selection wraps 1 + 1 to 0, ScriptManager +0x4e cleared, 0x102a (no save yet)");
+        o.calls.clear();
+        o.send("widgetGameSetting.btnOk", 6);
+        require(o.calls == std::vector<std::string>{"sound 0xd6"}, "btnOk on setting 0: sound 0xd6, nothing else");
+        // btnBack: LostFocus's SetListener(NULL) on widget 0x1a notifies message 0: Preferences::SampleAndSave.
+        o.calls.clear();
+        o.send("widgetIGMenu.btnBack", 6);
+        require(o.top().name == "Map" && !o.rig.manager.cheatsUnlockAllowed && setting.listener == nullptr &&
+                    std::find(o.calls.begin(), o.calls.end(), "save") != o.calls.end(),
+                "btnBack: LostFocus saves the preferences (message 0 from widget 0x1a)");
+    }
+    // With cheats unlocked and a loaded game: seven pages; the Weapons choice; a cheat toggle reaches its owner.
+    {
+        PauseRig o;
+        o.rig.fxHost.loaded = true;
+        o.rig.manager.cheatsUnlocked = true;
+        o.mapButton(1);
+        o.igMenu().setWord(0x44, 0);
+        o.send("widgetIGMenu.groupBoutons.btnMenu3", 6);
+        auto& arrows = *o.rig.menu.widget(0x12);
+        auto& setting = *o.rig.menu.widget(0x1a);
+        require(arrows.word(0x14) == 7, "seven pages with the game loaded and cheats unlocked");
+        arrows.setWord(0x18, 3); // past the cheat toggles (their reads have no owner in this fake)
+        o.texts.clear();
+        o.send("widgetArrows.btnArrowRight", 6);
+        // Page 4 is "CHEAT\nWeapons" (type 2): reached through the arrows' Notify(1).
+        require(arrows.word(0x18) == 4 && setting.word(0x18) == -1, "page 4: SetValue leaves +0x18 = -1");
+        o.send("widgetGameSetting.btnRight", 6);
+        require(o.texts["widgetGameSetting.txtValue"] == "All", "Weapons btnRight: All");
+        rejects([&] { o.send("widgetGameSetting.btnOk", 6); }, "WeaponManager::unlockAllWeapons");
+        arrows.setWord(0x18, 0);
+        rejects([&] { o.send("widgetArrows.btnArrowRight", 6); }, "PlayerTest +0x17e (damageDisabled)");
+    }
+}
+
 int main()
 {
     try {
@@ -2228,6 +2603,7 @@ int main()
         optionVolumesRows();
         mainMenuRows();
         mapRows();
+        og479Rows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

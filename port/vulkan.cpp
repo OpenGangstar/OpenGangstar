@@ -9885,6 +9885,8 @@ class ApplicationWorld {
     // OG-407: the HUD draw list the last drawOverlays rasterised (CHudManager's draw2d calls, in issue order): the
     // retail-session smoke pins it (the frame's pixels over the GPU's 3D readback are not reproducible across devices).
     const RetailHudDrawList& lastHudDraw() const { return hudDrawn; }
+    // OG-479: bIsInCutscene 0x4b67b0 as this world's session writes it (Application::appKeyPressed / appKeyReleased).
+    bool inCutscene() const { return hudInCutscene; }
 
   private:
     RetailWorldSession& require(const char* row);
@@ -10128,7 +10130,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
         app.stateMachine(), app.loadingScreen(), deviceClock, app.drawAllWord(), &virtualTimer,
-        &app.scriptManagerTutorials(), &app.strings()});
+        &app.scriptManagerTutorials(), &app.strings(), &menu.achievementManager()});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -10173,6 +10175,31 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                     throw std::logic_error("Menus::Map::Update 0x2ebb96: the quit to the main menu has no application "
                                            "owner (ApplicationWorld::bindQuitToMainMenu).");
                 quitToMainMenuRequest();
+            },
+            // OG-479: Menus::ServiceMissions' ScriptManager::getAvailableMissionScripts 0x33fc01 and Mission::mission
+            // (Script::getMissionId 0x3390c9) 0x335c19, and Menus::InfoAchievements' AchievementManager (the K13 one).
+            [this] {
+                const char* row = "Menus::ServiceMissions::GotFocus 0x2e9032 ScriptManager::getAvailableMissionScripts";
+                const auto* scripts = require(row).host().scripts();
+                if (!scripts) throw std::logic_error(std::string(row) + ": ScriptManager has no loaded scripts.");
+                std::vector<uint32_t> out;
+                (void)retailGetAvailableMissionScripts(scripts->vm(), &missionState(row), out);
+                return out;
+            },
+            [this](uint32_t script) -> std::optional<RetailMenuMissionRecord> {
+                const char* row = "Menus::ServiceMissions::Notify 0x2eba4e Mission::mission 0x335c19";
+                const auto* scripts = require(row).host().scripts();
+                if (!scripts) throw std::logic_error(std::string(row) + ": ScriptManager has no loaded scripts.");
+                if (script >= scripts->vm().scriptCount())
+                    throw std::out_of_range(std::string(row) + ": script " + std::to_string(script) +
+                                            " is outside the ScriptManager table.");
+                const auto* def = missionState(row).mission(scripts->vm().missionId(script));
+                if (!def) return std::nullopt;
+                return RetailMenuMissionRecord{def->cashReward, def->contact, def->field16,
+                                               def->field20,    def->field28, def->field32};
+            },
+            [this]() -> const RetailAchievementState& {
+                return require("Menus::InfoAchievements AchievementManager").achievementState();
             }},
         *menuMap);
     menu.bindInGame(&*menuInGame);
@@ -10826,6 +10853,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             application->bindSoundManager(nullptr);
         }
         if (menu) menu->bindPreferences(nullptr); // OG-395
+        if (menu) menu->bindPreferenceTarget(nullptr); // OG-479
         if (cityRender && cityRender->menu) cityRender->menu->bindPreferences(nullptr);
         cityRender.reset();
         retiredWorld.reset(); // OG-478: a world a quit to the menu ended (only left by an exception out of its update)
@@ -10901,8 +10929,39 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // skip covers only the change the session reports (GSLoading -> GS3DStuff). A GS* menu push / pop on the
     // application StateMachine still draws on its change frame (documented gap until StateMachine exposes the top).
     double applicationClock = 0;
+    // OG-479: the Android hardware keys of the retail session (wrapper.cpp appOnKeyDown / appOnKeyUp ->
+    // Application::appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad -> ProcessKeyEvent 0x2d40fd): Win32TouchInput
+    // queues Esc / gamepad B as KEYCODE_BACK and the Applications key / gamepad Start as KEYCODE_MENU from the game
+    // window's messages only; each runs here, before the Application::Update it precedes, and its touch goes through
+    // the same left-button path as a mouse click (postEventFromUser's MouseInputEvent). GSMainMenu (kind 18) is the
+    // menu runtime's main menu: the port runs it without a GSMainMenu state on the application StateMachine.
+    if (retailSession && application) {
+        touch->startAndroidKeys();
+        application->bindKeyOwners(RetailApplicationKeyOwners{
+            [&] { return menu && !applicationWorld; },
+            // bIsInCutscene is the world's word; without a world (the main menu) the cutscene the world ended is over.
+            [&] { return applicationWorld && applicationWorld->inCutscene(); },
+            [&](std::int16_t x, std::int16_t y, bool pressed) {
+                // The touch screen point back to the client area Win32TouchInput maps onto it (the inverse of its
+                // coordinate * bound / extent, at the point's centre).
+                RECT client{};
+                if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return;
+                const int width = touch->getRightBound() + 1, height = touch->getBottomBound() + 1;
+                const auto at = MAKELPARAM(int((x + 0.5f) * float(client.right) / float(width)),
+                                           int((y + 0.5f) * float(client.bottom) / float(height)));
+                touch->message(window, pressed ? WM_LBUTTONDOWN : WM_LBUTTONUP, pressed ? MK_LBUTTON : 0, at);
+            }});
+    }
+    const auto applicationKeyEvents = [&] {
+        if (!retailSession || !application) return;
+        for (const auto& event : touch->takeAndroidKeys()) {
+            if (event.down) application->keys().pressed(event.key);
+            else application->keys().released(event.key);
+        }
+    };
     const auto updateWorld = [&](double milliseconds) {
         if (!smokeTest) touch->pollGamepad(window);
+        applicationKeyEvents();
         applicationClock += milliseconds;
         const auto elapsed = static_cast<int32_t>(applicationClock);
         applicationClock -= elapsed;
@@ -10918,6 +10977,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     };
     const auto update = [&](double milliseconds, bool scriptedPress = false) {
         if (applicationWorld) return updateWorld(milliseconds);
+        applicationKeyEvents(); // OG-479: before the main menu's touches (MenuManager::update reads them)
         machine.update(milliseconds);
         if (cityRender) {
             if (!smokeTest) touch->pollGamepad(window);
@@ -14094,6 +14154,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 menu->soundManager().setBusVolumes(saved.effects, saved.music);
             }
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
+            menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             touch->startMenuPointer();
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
@@ -14142,6 +14203,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 menu->soundManager().setBusVolumes(saved.effects, saved.music);
             }
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
+            menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             menu->advance(1000.0 / 30);
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
@@ -14512,6 +14574,58 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                           << "and Menus::Map " << mapAt << " frames after its release; GS3DStuff::lastTime stayed "
                           << frozen << " for " << held << " frames under the menu.\n" << std::flush;
                 if (pauseResumeTest) {
+                    // OG-479: the pause submenus through the same touches: IGMenu button 0 (0x102d) pushes
+                    // ServiceMissions, button 2 (0x102f) InfoAchievements, button 1 OptionVolumes, whose button 1
+                    // switches to OptionControls and whose button 3 to OptionGameSettings (Options::Notify); each
+                    // btnBack (Menus::InGameMenu::Notify 0x2e7815) pops back to the Map. OptionGameSettings::LostFocus
+                    // saves Gangstar2.preferences into the smoke's fresh save directory.
+                    const auto stateIs = [&](const char* name) {
+                        return [&, name] { return menu->menuHost().currentStateName() == name; };
+                    };
+                    const auto submenu = [&](const char* button, const char* name) {
+                        const auto at = tapMenu(button, name, stateIs(name));
+                        frames("the submenu settling", 30, [&, n = 0]() mutable { return ++n == 10; });
+                        if (!stateIs(name)()) throw std::runtime_error(std::string(smoke) + ": " + name + " did not stay.");
+                        std::cout << smoke << ": " << button << " showed " << name << ' ' << at
+                                  << " frames after its release.\n" << std::flush;
+                    };
+                    const auto back = [&](const char* to) {
+                        const auto at = tapMenu("btnBack", to, stateIs(to));
+                        frames("the menu settling", 30, [&, n = 0]() mutable { return ++n == 10; });
+                        std::cout << smoke << ": btnBack returned to " << to << ' ' << at
+                                  << " frames after its release.\n" << std::flush;
+                    };
+                    const auto depth = menu->menuHost().depth();
+                    submenu("btnMenu0", "ServiceMissions");
+                    if (auto* arrows = menu->menuHost().menuFXStack().widget(0x12))
+                        std::cout << smoke << ": ServiceMissions lists " << arrows->word(0x14)
+                                  << " available mission scripts (Widgets::Arrows +0x14).\n" << std::flush;
+                    back("Map");
+                    submenu("btnMenu2", "InfoAchievements");
+                    back("Map");
+                    submenu("btnMenu1", "OptionVolumes");
+                    submenu("btnMenu1", "OptionControls");
+                    submenu("btnMenu3", "OptionGameSettings");
+                    back("Map");
+                    if (menu->menuHost().depth() != depth)
+                        throw std::runtime_error("Pause smoke: the submenus did not return to the Map's depth.");
+                    // The Android Back key (Esc, Win32TouchInput -> Application::appKeyPressed / appKeyReleased): above
+                    // GSInGameMenu's root it is ProcessKeyEvent type 1, the btnBack touch (20, 313).
+                    const auto key = [&](WPARAM vk, const char* what, const std::function<bool()>& done) {
+                        touch->message(window, WM_KEYDOWN, vk, 0);
+                        for (int held = 0; held < 3; ++held) step();
+                        touch->message(window, WM_KEYUP, vk, 0);
+                        return frames(what, 200, done);
+                    };
+                    submenu("btnMenu2", "InfoAchievements");
+                    const auto escAt = key(VK_ESCAPE, "the Map after Esc", stateIs("Map"));
+                    frames("the menu settling", 30, [&, n = 0]() mutable { return ++n == 10; });
+                    std::cout << smoke << ": Esc (KEYCODE_BACK, ProcessKeyEvent type 1) returned from InfoAchievements "
+                              << "to the Map " << escAt << " frames after its release.\n" << std::flush;
+                    if (!std::unique_ptr<IFileStream>(assets->openSavedFile(retailPreferencesFilename)))
+                        throw std::runtime_error("Pause smoke: OptionGameSettings::LostFocus saved no Gangstar2.preferences.");
+                    if (session->lastTime() != frozen || player->getPosition() != position)
+                        throw std::runtime_error("Pause smoke: the world moved under the pause submenus.");
                     // btnBack: Menus::InGameMenu::Notify's pop of the Map, GSInGameMenu phase 2 (CHudManager::show,
                     // the 350 ms fade), its popState: the dtor (ScriptManager::resume, CHudManager::unlock, the camera
                     // inputs) and GS3DStuff::resume's setLastTime(getRealTime) restamp.
@@ -14526,9 +14640,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (resumed - frozen < 33u * static_cast<uint32_t>(held))
                         throw std::runtime_error("Pause smoke: GS3DStuff::resume did not restamp lastTime.");
                     frames("GS3DStuff updates after the resume", 30, [&] { return session->lastTime() >= resumed + 33u * 10; });
-                    std::cout << "Pause smoke: btnBack resumed GS3DStuff " << resumedAt
-                              << " frames after its release (Application::SetDrawAll, the HUD shown, GS3DStuff::"
-                                 "lastTime " << frozen << " -> " << resumed << ", then advancing again).\n"
+                    // OG-479: the Android Menu key (the Applications key) under GS3DStuff is ProcessKeyEvent type 2,
+                    // the (33, 33) touch on the HUD pause button (the MiniMap); at GSInGameMenu's root the Back key is
+                    // type 3, the (66, 240) touch on IGMenu button 3 (Quit), whose Confirm btnNo keeps the game.
+                    const auto menuKeyAt = key(VK_APPS, "the Map after the Menu key", mapShown);
+                    frames("the Map input delay", 30, [&, n = 0]() mutable { return ++n == 15; });
+                    const auto rootEscAt = key(VK_ESCAPE, "the quit Confirm after Esc", stateIs("Confirm"));
+                    const auto noAt = tapMenu("btnNo", "the Map after btnNo", mapShown);
+                    frames("the menu settling", 60, [&, n = 0]() mutable { return ++n == 30; });
+                    // GSInGameMenu pushed the Map over a MenuManager state the game had up (iAdditionMenuDepth): the
+                    // resume pops back to that depth.
+                    const auto under = application->menuStatics().additionMenuDepth;
+                    const auto againAt = tapMenu("btnBack", "GS3DStuff resumed again", [&] {
+                        return menu->menuHost().depth() == under && application->drawAll();
+                    });
+                    std::cout << "Pause smoke: the Menu key (KEYCODE_MENU, ProcessKeyEvent type 2) pushed GSInGameMenu "
+                              << menuKeyAt << " frames after its release; Esc at its root (type 3) showed the quit "
+                              << "Confirm " << rootEscAt << " frames after its release; btnNo returned to the Map "
+                              << noAt << " and btnBack resumed " << againAt << " frames after their releases.\n"
                               << std::flush;
                     quitApplication();
                     std::cout << "Pause smoke: the HUD pause button, Menus::Map and btnBack paused and resumed the world.\n"

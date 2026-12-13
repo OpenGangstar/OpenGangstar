@@ -10577,15 +10577,21 @@
     },
     {
       "id": "OG-479",
-      "status": "TODO",
+      "status": "DONE",
       "description": "In-game menu follow-ups: port ServiceMissions and InfoAchievements GotFocus (Map buttons 0x102d/0x102f) and the OptionControls/OptionGameSettings menus reached from OptionVolumes; carry the menu's AchievementManager into the next world session (the original singleton); map a Windows key to the Android Back/Menu touch (keys 4 and 82 at (33,33)).",
-      "notes": "From the OG-478 review."
+      "notes": "From the OG-478 review. Done: the pause submenus Services/ServiceMissions, Infos/InfoAchievements (Widgets::Achievements with categories, rows and the btnScroll drag), OptionControls and OptionGameSettings (s_gameSettings 0x47b114, identical to the .so table) are ported in menu_runtime_fx; settings save only through sampleAndSaveRetailPreferences into the save dir (%LOCALAPPDATA%\\OpenGangstar\\Saves by default, the existing location). The world session attaches the menu's AchievementManager (RetailAchievementState::attached). Application::appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad / ProcessKeyEvent 0x2d40fd are ported as RetailApplicationKeys: Esc / pad B = Android Back (4), VK_APPS / pad Start = Menu (82), posting touches (20,313), (33,33), (66,240) through Win32TouchInput from the game window only. MainMenu::SetPause type 4 / nativeNotifyPause are documented no-ops (Android backgrounding). BATCH145, no pin moved. Open: OG-481."
     },
     {
       "id": "OG-480",
       "status": "TODO",
       "description": "World-update follow-ups after OG-477: run the traffic world step, playback and fight NPCs during cinematics as GS3DStuff::update does (only NPC::Update and PlayerTest::Update consult isInCinematic) so spawned cars do not freeze; model the list-0 add order (GameObjectList::Add 0x314b0c appends; getSpawnObject 0x3067b0 and LevelObject::enable 0x316faa) for pedestrians and fight NPCs with a per-NPC split of updateFightNpcs; treat a car as dead at health <= 0 (Vehicle::isDead 0x307b71) once the port's car health mirrors the original; a unit test pinning the pedestrian walk elapsed time.",
       "notes": "From the OG-477 review."
+    },
+    {
+      "id": "OG-481",
+      "status": "TODO",
+      "description": "Pause and info submenu owners that still throw: the mission start owners (teleport, skipFadeIn, missionSkipFadeOut, finishReviveAnims) reached from ServiceMissions once a save lists missions; the cheat page owners; launchTwitter (decide the faithful Windows equivalent or a documented refusal); the unported ServiceWeaponShop, CarRental, Corruption, InfoStatistics, Help and About GotFocus (reachable from Services and Infos, e.g. Infos button 4); route the UpdateAchievements fscommand to InfoAchievements::OnFSCommand through the GameSWF fork; retire the documented Application::Update draw-skip gap now that retailStateMachineTop exists.",
+      "notes": "From the OG-479 review."
     }
   ],
   "orchestrator_resources": [

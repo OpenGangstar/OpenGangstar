@@ -109,6 +109,13 @@ public:
         throw RetailMenuError("RetailRenderFXHost::bound: gameswf::character vt+0x120 get_bound (character::get_bound "
                               "0x3a9779) has no owner on this host.");
     }
+    // OG-479: character vt+0x12c get_current_frame (sprite_instance: m_current_frame; character: -1). Widgets::
+    // Achievements::Disable 0x2ef01d and OnEvent 0x2eeda1 read it. A host without GameSWF characters keeps the throw.
+    virtual int32_t currentFrame(RetailFxRef)
+    {
+        throw RetailMenuError("RetailRenderFXHost::currentFrame: gameswf::character vt+0x12c get_current_frame has no "
+                              "owner on this host.");
+    }
     // RenderFX::EventListener (RenderFX +0xc8)
     virtual void onEvent(RetailFxEvent& event) = 0;                       // vt+0x0
     virtual bool canHandleEvent(RetailFxEvent& event) = 0;                // vt+0x8
@@ -166,6 +173,25 @@ extern const std::array<int32_t, 8> retailMenuCheatSequence;
 struct RetailMenuTouch { int32_t id; int16_t x, y, originX, originY; };
 
 class RetailMenuFX; // menu_runtime_fx.h: MenuManager +0xbc (OG-285a)
+
+// OG-479: the Structs::Mission fields Menus::ServiceMissions and Widgets::Mission read (CityMissionDefinition).
+struct RetailMenuMissionRecord {
+    int32_t cashReward = 0;  // +4
+    std::string contact;     // +12 (the widgetMission.iconNPC frame label)
+    int32_t title = 0;       // +16 (Widgets::Title::SetTextId)
+    int32_t location = 0;    // +20
+    int32_t objective = 0;   // +28
+    int32_t type = 0;        // +32
+};
+
+// OG-479: AchievementManager::Achievement (getAchievementFromID 0x344d91): +0 category, +12 description text id,
+// +16 title text id, +20 flags bit 1 (2) completed.
+struct RetailMenuAchievement {
+    int32_t category = 0;
+    int32_t description = 0;
+    int32_t title = 0;
+    bool completed = false;
+};
 
 class RetailMenuHost {
 public:
@@ -371,6 +397,62 @@ public:
         throw RetailMenuError("RetailMenuHost::switchPack: StringManager::switchPack 0x34b315 (Application +0x44) has "
                               "no owner on this host.");
     }
+    // OG-479: the callees of the pause-menu submenus (Menus::ServiceMissions, Menus::InfoAchievements,
+    // Menus::OptionControls, Menus::OptionGameSettings and their widgets) outside the menu. A host without the owner
+    // keeps these explicit throws.
+    [[noreturn]] static void noOwner(const char* callee)
+    {
+        throw RetailMenuError(std::string("RetailMenuHost: ") + callee + " has no owner on this host.");
+    }
+    // ScriptManager::getInstance 0x33d361 ->getAvailableMissionScripts(std::vector<Script*>&) 0x33fc01 into an empty
+    // vector (Menus::ServiceMissions::GotFocus 0x2e9032 / Notify 0x2eba4e): the Script identities, in table order.
+    virtual std::vector<uint32_t> availableMissionScripts()
+    {
+        noOwner("ScriptManager::getAvailableMissionScripts 0x33fc01");
+    }
+    // ScriptManager::getMission 0x33d08d ->Mission::mission(Script::getMissionId 0x3390c9) 0x335c19: the
+    // Structs::Mission record of a script (empty for the NULL record).
+    virtual std::optional<RetailMenuMissionRecord> scriptMission(uint32_t)
+    {
+        noOwner("Script::getMissionId 0x3390c9 -> Mission::mission 0x335c19");
+    }
+    // Widgets::Mission::OnEvent 0x2ed215's start (a "btnStartMission" release with a script): Script::peekCommand(0)
+    // 0x3390e5; for opcode 64 ScriptManager::findObject(name, false) and, for a found object, PlayerTest::teleportTo
+    // 0x304895, GSInGameMenu::skipFadeIn 0x2e2665 and ScriptManager::missionSkipFadeOut. The menu then pops to "Map"
+    // and calls finishReviveAnims.
+    virtual void startMissionScript(uint32_t)
+    {
+        noOwner("Widgets::Mission::OnEvent 0x2ed215 (PlayerTest::teleportTo 0x304895, ScriptManager::missionSkipFadeOut)");
+    }
+    virtual void finishReviveAnims() { noOwner("ScriptManager::finishReviveAnims"); }
+    // Application +0x4c CHudManager +0x18 / +0x1c and setSteeringMode 0x2ebd29 / setThrottleMode 0x2ebc9d
+    // (Widgets::Controls::UpdateLocalization 0x2ee6ed / OnEvent 0x2efda5).
+    virtual int32_t steeringMode() { noOwner("CHudManager +0x18 (steeringMode)"); }
+    virtual int32_t throttleMode() { noOwner("CHudManager +0x1c (throttleMode)"); }
+    virtual void setSteeringMode(int32_t) { noOwner("CHudManager::setSteeringMode 0x2ebd29"); }
+    virtual void setThrottleMode(int32_t) { noOwner("CHudManager::setThrottleMode 0x2ebc9d"); }
+    // ScriptManager +0x4e, "Show Tutorials" (Menus::OptionGameSettings::Notify 0x2eac65, setting 0).
+    virtual bool showTutorials() { noOwner("ScriptManager +0x4e (Show Tutorials)"); }
+    virtual void setShowTutorials(bool) { noOwner("ScriptManager +0x4e (Show Tutorials) store"); }
+    // The cheat settings 1..7 of Menus::OptionGameSettings::Notify 0x2eac65 (pages 1..6, shown only while
+    // MenuManager +0x19a cheatsUnlocked).
+    virtual bool playerDamageDisabled() { noOwner("PlayerTest +0x17e (damageDisabled)"); }
+    virtual void setPlayerDamageDisabled(bool) { noOwner("PlayerTest +0x17e (damageDisabled) store"); }
+    virtual bool ammoUnlimited() { noOwner("WeaponManager::areAmmoUnlimited"); }
+    virtual void setAmmoUnlimited(bool) { noOwner("WeaponManager::unlimitedAmmo"); }
+    virtual bool richAsCroesus() { noOwner("PlayerTest::isRichAsCroesus 0x300de5"); }
+    virtual void setRichAsCroesus(bool) { noOwner("PlayerTest::richAsCroesus"); }
+    virtual void unlockAllWeapons() { noOwner("WeaponManager::unlockAllWeapons"); }
+    virtual void lockAllWeapons() { noOwner("WeaponManager::lockAllWeapons 0x3319a1"); }
+    virtual void reachRunningCommand(int32_t) { noOwner("ScriptManager::reachRunningCommand"); }
+    virtual void rewindRunningScripts() { noOwner("ScriptManager::rewindRunningScripts 0x33ec05"); }
+    virtual void resetGame(bool, int32_t) { noOwner("ScriptManager::resetGame"); }
+    // AchievementManager::s_achievementCount 0x4bb3ec and getAchievementFromID 0x344d91 (Widgets::Achievements::
+    // SetCategory 0x2ee67d / UpdateLocalization 0x2ee489).
+    virtual int32_t achievementCount() { noOwner("AchievementManager::s_achievementCount 0x4bb3ec"); }
+    virtual RetailMenuAchievement achievement(int32_t) { noOwner("AchievementManager::getAchievementFromID 0x344d91"); }
+    // launchTwitter (Menus::Infos::Notify 0x2ea7f5 button 4, Menus::Infos::Update 0x2eab21): the Android JNI intent.
+    virtual void launchTwitter() { noOwner("launchTwitter (Android JNI)"); }
     // OG-285b: MenuManager +0xbc, the MenuFX the GS* menu states' MenuManager callees run on
     // (getState 0x2e4229, topSetVisible 0x2e4669, showTexts / hideTexts, Menus::Dialog::SetMessage 0x2e75dd,
     // Menus::ConfirmPayment::SetPrice 0x2e8529, Menus::Confirm::Confirmed 0x2e7385; menu_runtime_fx.h).
@@ -531,6 +613,29 @@ public:
     virtual void updateMarkers() = 0;        // MenuManager::updateMarkers 0x2e6949
     virtual void cleanupMap() = 0;           // MenuManager::cleanupMap 0x2e66b5
     virtual void quitToMainMenu() = 0;       // Menus::Map::Update 0x2ebb96..0x2ebc36
+    // OG-479: the world callees of the pause-menu submenus (the RetailMenuHost rows of the same name). The ones a
+    // world does not own yet keep the explicit throws.
+    virtual std::vector<uint32_t> availableMissionScripts() = 0;                  // 0x33fc01
+    virtual std::optional<RetailMenuMissionRecord> scriptMission(uint32_t script) = 0; // 0x3390c9 -> 0x335c19
+    virtual int32_t achievementCount() = 0;                                        // 0x4bb3ec
+    virtual RetailMenuAchievement achievement(int32_t id) = 0;                     // 0x344d91
+    virtual void startMissionScript(uint32_t)
+    {
+        RetailMenuHost::noOwner("Widgets::Mission::OnEvent 0x2ed215's start (PlayerTest::teleportTo 0x304895, "
+                                "GSInGameMenu::skipFadeIn 0x2e2665, ScriptManager::missionSkipFadeOut) in this world");
+    }
+    virtual void finishReviveAnims() { RetailMenuHost::noOwner("ScriptManager::finishReviveAnims in this world"); }
+    virtual bool playerDamageDisabled() { RetailMenuHost::noOwner("PlayerTest +0x17e (damageDisabled) in this world"); }
+    virtual void setPlayerDamageDisabled(bool) { RetailMenuHost::noOwner("PlayerTest +0x17e store in this world"); }
+    virtual bool ammoUnlimited() { RetailMenuHost::noOwner("WeaponManager::areAmmoUnlimited in this world"); }
+    virtual void setAmmoUnlimited(bool) { RetailMenuHost::noOwner("WeaponManager::unlimitedAmmo in this world"); }
+    virtual bool richAsCroesus() { RetailMenuHost::noOwner("PlayerTest::isRichAsCroesus 0x300de5 in this world"); }
+    virtual void setRichAsCroesus(bool) { RetailMenuHost::noOwner("PlayerTest::richAsCroesus in this world"); }
+    virtual void unlockAllWeapons() { RetailMenuHost::noOwner("WeaponManager::unlockAllWeapons in this world"); }
+    virtual void lockAllWeapons() { RetailMenuHost::noOwner("WeaponManager::lockAllWeapons 0x3319a1 in this world"); }
+    virtual void reachRunningCommand(int32_t) { RetailMenuHost::noOwner("ScriptManager::reachRunningCommand in this world"); }
+    virtual void rewindRunningScripts() { RetailMenuHost::noOwner("ScriptManager::rewindRunningScripts 0x33ec05 in this world"); }
+    virtual void resetGame(bool, int32_t) { RetailMenuHost::noOwner("ScriptManager::resetGame in this world"); }
 };
 
 // ---------------------------------------------------------------- Shop

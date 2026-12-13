@@ -160,7 +160,10 @@ and the D-pad do not move a focus or select a button there, because the
 original game has no key focus path for these screens (on Android its
 hardware keys only post touches). B or Esc is the Android back key: on an
 Options or confirmation screen it presses the screen's back button, and on
-the main menu itself it does nothing.
+the main menu itself it does nothing. With `--retail-session`, Esc and B are
+the Android Back key and the Applications key and Start the Android Menu key
+in game too: Menu or Back pauses, Back leaves a pause submenu, and Back on
+the pause map asks to quit (MENUS.md "Android Back and Menu keys").
 Driving uses simplified handling on the
 retail height mesh. After leaving the parking lot, follow the on-screen
 arrow to the retail payphone checkpoint. Reaching it clears the marker.

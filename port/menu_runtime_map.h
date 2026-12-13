@@ -39,7 +39,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
+
+class RetailAchievementState;
 
 class RetailCharacterVehicle;
 class RetailMiniMap;
@@ -134,6 +137,11 @@ struct RetailMenuInGameOwners {
     std::function<int32_t()> missionState;      // ScriptManager::getMission 0x33d08d -> Mission::getState 0x335c99
     std::function<int32_t()> lastObjectiveText; // Mission::getLastObjectiveText 0x335c35
     std::function<void()> quitToMainMenu;       // Menus::Map::Update 0x2ebb96..0x2ebc36
+    // OG-479: ScriptManager::getAvailableMissionScripts 0x33fc01 (the Script table indices) and Mission::mission(
+    // Script::getMissionId 0x3390c9) 0x335c19 of one; the world's K13 AchievementManager.
+    std::function<std::vector<uint32_t>()> availableMissionScripts;
+    std::function<std::optional<RetailMenuMissionRecord>(uint32_t)> scriptMission;
+    std::function<const RetailAchievementState &()> achievements;
 };
 
 class RetailMenuInGameBinding final : public RetailMenuInGameHost {
@@ -146,6 +154,10 @@ class RetailMenuInGameBinding final : public RetailMenuInGameHost {
     void updateMarkers() override { map.updateMarkers(); }
     void cleanupMap() override { map.cleanupMap(); }
     void quitToMainMenu() override;
+    std::vector<uint32_t> availableMissionScripts() override;
+    std::optional<RetailMenuMissionRecord> scriptMission(uint32_t script) override;
+    int32_t achievementCount() override;
+    RetailMenuAchievement achievement(int32_t id) override;
 
   private:
     RetailMenuInGameOwners o;

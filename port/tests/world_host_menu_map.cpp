@@ -10,6 +10,7 @@
 #include "menu_raster.h"
 #include "menu_runtime_map.h"
 #include "menu_runtime_renderfx.h"
+#include "retail_achievements.h"
 #include "retail_hud.h"
 #include "retail_minimap.h"
 #include "retail_sprite.h"
@@ -578,6 +579,35 @@ void inGameMap() {
     requireThrows("lastObjectiveText (unbound)", [&] { unbound.lastObjectiveText(); },
                   {"Mission::getLastObjectiveText 0x335c35"});
     requireThrows("quitToMainMenu (unbound)", [&] { unbound.quitToMainMenu(); }, {"Menus::Map::Update"});
+
+    // OG-479: the service missions and the achievements of the pause submenus.
+    auto catalog = std::make_unique<RetailAchievements>();
+    catalog->stats.resize(1);
+    catalog->achievements = {{3, {}, 0x3001, 0x3002}, {1, {}, 0x3011, 0x3012}};
+    auto achievements = std::make_unique<RetailAchievementState>(*catalog);
+    achievements->complete(1);
+    RetailMenuInGameBinding missions(
+        {[] { return 4; }, [] { return 0x2001; }, [] {},
+         [] { return std::vector<uint32_t>{2, 5}; },
+         [](uint32_t script) -> std::optional<RetailMenuMissionRecord> {
+             if (script != 5) return std::nullopt;
+             return RetailMenuMissionRecord{900, "npc", 1, 2, 3, 4};
+         },
+         [&]() -> const RetailAchievementState & { return *achievements; }},
+        inGame);
+    const auto first = missions.achievement(0), second = missions.achievement(1);
+    require(missions.availableMissionScripts() == std::vector<uint32_t>{2, 5} && !missions.scriptMission(2) &&
+                missions.scriptMission(5)->cashReward == 900 && missions.scriptMission(5)->contact == "npc" &&
+                missions.achievementCount() == 2 && first.category == 3 && first.description == 0x3001 &&
+                first.title == 0x3002 && !first.completed && second.completed && second.category == 1,
+            "RetailMenuInGameBinding forwards the mission scripts and the AchievementManager");
+    requireThrows<RetailMenuError>("achievement past the catalogue", [&] { missions.achievement(2); },
+                  {"AchievementManager::getAchievementFromID(2) 0x344d91"});
+    requireThrows("availableMissionScripts (unbound)", [&] { unbound.availableMissionScripts(); },
+                  {"ScriptManager::getAvailableMissionScripts 0x33fc01"});
+    requireThrows("scriptMission (unbound)", [&] { unbound.scriptMission(0); }, {"Mission::mission 0x335c19"});
+    requireThrows("achievementCount (unbound)", [&] { unbound.achievementCount(); }, {"AchievementManager"});
+    requireThrows<RetailMenuError>("startMissionScript (no world owner)", [&] { unbound.startMissionScript(0); }, {"in this world"});
 }
 } // namespace
 

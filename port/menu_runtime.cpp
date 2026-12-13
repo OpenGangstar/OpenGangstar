@@ -141,6 +141,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailAudio menuSound;
     RetailAudio* soundManager = nullptr;  // OG-288 bindSoundManager: the application's SoundManager
     RetailPreferencesSource* preferencesSource = nullptr; // OG-395 bindPreferences: the application's Preferences
+    RetailPreferencesTarget* preferenceTarget = nullptr;  // OG-479 bindPreferenceTarget: its stores
     std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
 
     // The world session (--retail-session) loads Continue from Gangstar2.sav, the CityRender start from the Windows
@@ -500,6 +501,70 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     void updateMarkers() override { inGameOwner("updateMarkers").updateMarkers(); }
     void cleanupMap() override { inGameOwner("cleanupMap").cleanupMap(); }
     void quitToMainMenu() override { inGameOwner("quitToMainMenu").quitToMainMenu(); }
+    // OG-479: the pause-menu submenu callees. The service missions, the mission start and the cheats are the bound
+    // world's; the achievements are the world's while one is bound (its K13 AchievementManager), else the menu's
+    // (achievementManager); the controls and "Show Tutorials" are the application's Preferences source / target.
+    std::vector<uint32_t> availableMissionScripts() override
+    {
+        return inGameOwner("availableMissionScripts").availableMissionScripts();
+    }
+    std::optional<RetailMenuMissionRecord> scriptMission(uint32_t script) override
+    {
+        return inGameOwner("scriptMission").scriptMission(script);
+    }
+    void startMissionScript(uint32_t script) override { inGameOwner("startMissionScript").startMissionScript(script); }
+    void finishReviveAnims() override { inGameOwner("finishReviveAnims").finishReviveAnims(); }
+    bool playerDamageDisabled() override { return inGameOwner("playerDamageDisabled").playerDamageDisabled(); }
+    void setPlayerDamageDisabled(bool v) override { inGameOwner("setPlayerDamageDisabled").setPlayerDamageDisabled(v); }
+    bool ammoUnlimited() override { return inGameOwner("ammoUnlimited").ammoUnlimited(); }
+    void setAmmoUnlimited(bool v) override { inGameOwner("setAmmoUnlimited").setAmmoUnlimited(v); }
+    bool richAsCroesus() override { return inGameOwner("richAsCroesus").richAsCroesus(); }
+    void setRichAsCroesus(bool v) override { inGameOwner("setRichAsCroesus").setRichAsCroesus(v); }
+    void unlockAllWeapons() override { inGameOwner("unlockAllWeapons").unlockAllWeapons(); }
+    void lockAllWeapons() override { inGameOwner("lockAllWeapons").lockAllWeapons(); }
+    void reachRunningCommand(int32_t c) override { inGameOwner("reachRunningCommand").reachRunningCommand(c); }
+    void rewindRunningScripts() override { inGameOwner("rewindRunningScripts").rewindRunningScripts(); }
+    void resetGame(bool keep, int32_t chapter) override { inGameOwner("resetGame").resetGame(keep, chapter); }
+    RetailAchievementState& menuAchievements()
+    {
+        if (!achievements) {
+            achievements.emplace(readRetailAchievements(assets));
+            achievements->setGameLoaded(false); // the front end: GSLoading::s_bGameLoaded clear
+        }
+        return *achievements;
+    }
+    int32_t achievementCount() override
+    {
+        if (inGameHost) return inGameHost->achievementCount();
+        const auto count = menuAchievements().achievementCount();
+        if (count > 0x7fffffffu) throw std::length_error("AchievementManager::s_achievementCount exceeds an int.");
+        return static_cast<int32_t>(count);
+    }
+    RetailMenuAchievement achievement(int32_t id) override
+    {
+        if (inGameHost) return inGameHost->achievement(id);
+        return retailMenuAchievement(menuAchievements(), id);
+    }
+    RetailPreferencesSource& preferenceSource(const char* read)
+    {
+        if (!preferencesSource)
+            throw RetailMenuError(std::string("RetailMenuHost::") + read + ": the application's Preferences source is "
+                                  "not bound (MenuRuntime::bindPreferences).");
+        return *preferencesSource;
+    }
+    RetailPreferencesTarget& preferencesTarget(const char* store)
+    {
+        if (!preferenceTarget)
+            throw RetailMenuError(std::string("RetailMenuHost::") + store + ": the application's Preferences target is "
+                                  "not bound (MenuRuntime::bindPreferenceTarget).");
+        return *preferenceTarget;
+    }
+    int32_t steeringMode() override { return preferenceSource("steeringMode").steeringMode(); }   // CHudManager +0x18
+    int32_t throttleMode() override { return preferenceSource("throttleMode").throttleMode(); }   // CHudManager +0x1c
+    void setSteeringMode(int32_t mode) override { preferencesTarget("setSteeringMode").setSteeringMode(mode); }
+    void setThrottleMode(int32_t mode) override { preferencesTarget("setThrottleMode").setThrottleMode(mode); }
+    bool showTutorials() override { return preferenceSource("showTutorials").scriptFlag4e() != 0; } // ScriptManager +0x4e
+    void setShowTutorials(bool value) override { preferencesTarget("setShowTutorials").setScriptFlag4e(value); }
     // StateMachine::switchState<GSLoading> 0x2e7479: the request vulkan.cpp's application loop takes (the
     // switch happens there, outside MenuManager::update, as the original's deferred switchState does).
     void switchToLoading() override { loadRequested = true; }
@@ -843,6 +908,11 @@ const RetailAchievementState* MenuRuntime::achievements() const
     return runtime->achievements ? &*runtime->achievements : nullptr;
 }
 
+const RetailAchievementState& MenuRuntime::achievementManager()
+{
+    return runtime->menuAchievements();
+}
+
 void MenuRuntime::bindSoundManager(RetailAudio* soundManager)
 {
     runtime->soundManager = soundManager;
@@ -856,6 +926,11 @@ RetailAudio& MenuRuntime::soundManager()
 void MenuRuntime::bindPreferences(RetailPreferencesSource* preferences)
 {
     runtime->preferencesSource = preferences;
+}
+
+void MenuRuntime::bindPreferenceTarget(RetailPreferencesTarget* target)
+{
+    runtime->preferenceTarget = target;
 }
 
 RetailMaterialRendererRegistry& MenuRuntime::materialRenderers()

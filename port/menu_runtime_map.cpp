@@ -1,4 +1,6 @@
 #include "menu_runtime_map.h"
+#include "menu_runtime_fx.h" // retailMenuAchievement
+#include "retail_achievements.h"
 
 #include "retail_character.h"
 #include "retail_minimap.h"
@@ -183,6 +185,33 @@ int32_t RetailMenuInGameBinding::lastObjectiveText() {
     if (!o.lastObjectiveText)
         throw std::logic_error("RetailMenuInGameHost::lastObjectiveText: Mission::getLastObjectiveText 0x335c35 is unbound.");
     return o.lastObjectiveText();
+}
+
+std::vector<uint32_t> RetailMenuInGameBinding::availableMissionScripts() {
+    if (!o.availableMissionScripts)
+        throw std::logic_error("RetailMenuInGameHost::availableMissionScripts: ScriptManager::getAvailableMissionScripts "
+                               "0x33fc01 is unbound.");
+    return o.availableMissionScripts();
+}
+
+std::optional<RetailMenuMissionRecord> RetailMenuInGameBinding::scriptMission(uint32_t script) {
+    if (!o.scriptMission)
+        throw std::logic_error("RetailMenuInGameHost::scriptMission: Mission::mission 0x335c19 is unbound.");
+    return o.scriptMission(script);
+}
+
+int32_t RetailMenuInGameBinding::achievementCount() {
+    if (!o.achievements)
+        throw std::logic_error("RetailMenuInGameHost::achievementCount: AchievementManager is unbound.");
+    const auto count = o.achievements().achievementCount();
+    if (count > 0x7fffffffu) throw std::length_error("AchievementManager::s_achievementCount exceeds an int.");
+    return static_cast<int32_t>(count);
+}
+
+RetailMenuAchievement RetailMenuInGameBinding::achievement(int32_t id) {
+    if (!o.achievements)
+        throw std::logic_error("RetailMenuInGameHost::achievement: AchievementManager is unbound.");
+    return retailMenuAchievement(o.achievements(), id);
 }
 
 void RetailMenuInGameBinding::quitToMainMenu() {

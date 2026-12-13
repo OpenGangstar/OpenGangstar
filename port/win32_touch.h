@@ -6,6 +6,7 @@
 #include <xinput.h>
 
 #include <array>
+#include <utility>
 #include <vector>
 
 struct MenuPointerEvent {
@@ -32,6 +33,13 @@ struct CameraTouchRelease {
     short x = 0, y = 0;
     std::array<int, 2> travel{};
     unsigned sequence = 0;  // counts the left touches (1 for the first)
+};
+
+// OG-479: one Android hardware key event (wrapper.cpp appOnKeyDown / appOnKeyUp): 4 KEYCODE_BACK, 82 KEYCODE_MENU.
+struct AndroidKeyEvent {
+    int key;
+    bool down;
+    bool operator==(const AndroidKeyEvent& other) const { return key == other.key && down == other.down; }
 };
 
 struct TouchIDList {
@@ -67,11 +75,22 @@ public:
     void startMenuPointer();
     void stopMenuPointer() { menuPointer = false; pointerEvents.clear(); navigation = {}; }
     MenuNavigation takeMenuNavigation();
+    // OG-479: the Android hardware keys of the retail session (RetailApplicationKeys): with them on, Esc and gamepad B
+    // are KEYCODE_BACK (4) and the Applications key and gamepad Start are KEYCODE_MENU (82), each press and release
+    // queued for takeAndroidKeys; Esc and B then no longer set the menu back key or the cutscene skip. Only the game
+    // window's own messages and its foreground gamepad reach them (message / pollGamepad). Focus loss queues the
+    // releases of the keys still held (Android delivers the key up).
+    void startAndroidKeys() { androidKeys = true; }
+    std::vector<AndroidKeyEvent> takeAndroidKeys() { return std::exchange(androidKeyEvents, {}); }
     const std::vector<MenuPointerEvent>& menuPointerEvents() const { return pointerEvents; }
     void clearMenuPointerEvents() { pointerEvents.clear(); }
 
 private:
     void recordPointer(MenuPointerEvent event);
+    void androidKey(int key, bool down);
+    bool androidKeys = false;
+    std::array<bool, 2> androidHeld{}; // Back, Menu
+    std::vector<AndroidKeyEvent> androidKeyEvents;
     short width;
     short height;
     long mouseSlot = -1;

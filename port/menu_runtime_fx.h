@@ -137,6 +137,23 @@ public:
     // OG-478: Widgets::Objective::SetObjectiveText 0x2ebe99 (`str r1, [r0, #0x14]`; Menus::Map::GotFocus 0x2e9172 /
     // 0x2e91bc).
     void objectiveSetText(int32_t id) { setWord(0x14, id); }
+    // OG-479: the setters the pause-menu submenus call.
+    int32_t arrowsCurrentPage() const { return word(0x18); }                // Widgets::Arrows::GetCurrentPage 0x2ebf01
+    void titleSetTextId(int32_t id) { setWord(0x14, id); }                  // Widgets::Title::SetTextId 0x2ebe6d
+    void titleSetIcon(const char* icon);                                    // Widgets::Title::SetIcon 0x2ecbdd
+    // Widgets::Mission::SetScript 0x2ebf05 (+0x14 the Script*): the script identity + 1 here, 0 for NULL.
+    void missionSetScript(std::optional<uint32_t> script);
+    void achievementsSetCategory(int32_t category);                         // Widgets::Achievements::SetCategory 0x2ee67d
+    void achievementsReset();                                               // Widgets::Achievements::Reset 0x2ec3b5
+    void achievementsUpdate(bool advanceFirst);                             // Widgets::Achievements::Update 0x2ebf79
+    void gameSettingSetTitleId(int32_t id) { setWord(0x14, id); }           // Widgets::GameSetting::SetTitleId 0x2ebf29
+    void gameSettingSetValueId(int32_t id) { setWord(0x18, id); }           // Widgets::GameSetting::SetValueId 0x2ebf2d
+    void gameSettingSetValue(const char* value);                            // Widgets::GameSetting::SetValue 0x2ec08d
+    void gameSettingSetTitle(const char* title);                            // Widgets::GameSetting::SetTitle 0x2ec0b5
+    void gameSettingShowSelection();                                        // 0x2ec271
+    void gameSettingHideSelection();                                        // 0x2ec21d
+    void gameSettingShowButtonOk();                                         // 0x2ed5cd
+    void gameSettingHideButtonOk();                                         // 0x2ec1fd
 
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
@@ -200,6 +217,20 @@ private:
     void mapLegendShow();
     void mapLegendOnEvent(RetailFxEvent& event);
     void mapLegendUpdateLocalization();
+    // OG-479
+    void arrowsOnEvent(RetailFxEvent& event);
+    void arrowsUpdateLocalization();
+    void titleUpdateLocalization();
+    void missionOnEvent(RetailFxEvent& event);
+    void missionUpdateLocalization();
+    void controlsOnEvent(RetailFxEvent& event);
+    void controlsUpdateLocalization();
+    void gameSettingOnEvent(RetailFxEvent& event);
+    void gameSettingUpdateLocalization();
+    void achievementsShow();
+    void achievementsDisable();
+    void achievementsOnEvent(RetailFxEvent& event);
+    void achievementsUpdateLocalization();
     // MenuManager::setMenuFXText(const char*, ...) 0x2e462c / RenderFX::SetText(const char*, ...) 0x3eec4c on a path.
     // `id` names the StringManager::getString 0x34bb5d id in the NULL-text stop.
     void setMenuFXPathText(const char* path, const char* text, int32_t id, const char* site);
@@ -283,6 +314,22 @@ private:
     void mapGotFocus();
     void mapLostFocus();
     void mapUpdate();
+    // OG-479: Menus::Services / ServiceMissions, Menus::Infos / InfoAchievements, Menus::OptionControls and
+    // Menus::OptionGameSettings.
+    void servicesGotFocus();                                                       // 0x2e8d19
+    int32_t servicesNotify(const RetailMenuWidget* source, int32_t message);       // 0x2eb5d9
+    void serviceMissionsGotFocus();                                                // 0x2e8fe9
+    int32_t serviceMissionsNotify(const RetailMenuWidget* source, int32_t message); // 0x2eb9dd
+    void infosGotFocus();                                                          // 0x2e88d5
+    int32_t infosNotify(const RetailMenuWidget* source, int32_t message);          // 0x2ea7f5
+    void infosUpdate();                                                            // 0x2eab21
+    void infoAchievementsGotFocus();                                               // 0x2e89c1
+    void infoAchievementsLostFocus();                                              // 0x2e9335
+    int32_t infoAchievementsNotify(const RetailMenuWidget* source, int32_t message); // 0x2ea925
+    void optionControlsGotFocus();                                                 // 0x2e8c65
+    void optionGameSettingsGotFocus();                                             // 0x2e8b75
+    void optionGameSettingsLostFocus();                                            // 0x2e93ad
+    int32_t optionGameSettingsNotify(const RetailMenuWidget* source, int32_t message); // 0x2eac65
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };
@@ -391,3 +438,8 @@ void retailMenuConfirmPaymentSetPrice(RetailMenuFX& menu, int32_t price);
 // Menus::Confirm::Confirmed 0x2e7385: the byte +0x6c of the state (a NULL state or a class without the
 // field throws).
 bool retailMenuConfirmConfirmed(const RetailMenuState* confirm);
+
+class RetailAchievementState;
+// OG-479: AchievementManager::getAchievementFromID(id) 0x344d91 over a RetailAchievementState (+0 category, +12
+// description, +16 title, +20 flags bit 1 completed); an id outside the catalogue throws.
+RetailMenuAchievement retailMenuAchievement(const RetailAchievementState& state, int32_t id);

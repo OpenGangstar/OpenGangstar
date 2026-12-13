@@ -20,6 +20,7 @@ class RetailMenuInGameHost;
 class RetailAchievementState;
 class RetailMenuManager;
 class RetailPreferencesSource;
+class RetailPreferencesTarget;
 class StateMachine;
 class TouchScreenBase;
 
@@ -101,6 +102,10 @@ public:
     void adoptAchievements(const RetailAchievementState& live);
     // The menu's AchievementManager (nullptr until a save or a quit provides one).
     const RetailAchievementState* achievements() const;
+    // OG-479: AchievementManager::s_achievementManager as the application holds it (Application::Init builds it before
+    // any save is read): the menu's state, made a fresh one over the retail catalogue (nothing completed) when no save or
+    // quit provided one. The next world session keeps a copy of it (RetailWorldSessionOwners::achievements).
+    const RetailAchievementState& achievementManager();
     // OG-288: MenuManager's SoundManager::playEx (RetailMenuHost::playSound) on the application's SoundManager
     // while one is bound (the retail-session ApplicationWorld's RetailAudio); nullptr unbinds. Unbound (the main
     // menu and the default CityRender path) it plays on this runtime's own RetailAudio, a second output that
@@ -114,6 +119,10 @@ public:
     // (RetailApplication::preferences) into this runtime's ResourceFileSystem save directory; nullptr unbinds.
     // Unbound, RetailMenuHost::sampleAndSavePreferences keeps its explicit throw. The source outlives the binding.
     void bindPreferences(RetailPreferencesSource* preferences);
+    // OG-479: the application's Preferences target (RetailApplication::preferences: CHudManager::setSteeringMode /
+    // setThrottleMode, ScriptManager +0x4e), for Widgets::Controls::OnEvent 0x2efda5 and Menus::OptionGameSettings::
+    // Notify 0x2eac65's stores; the reads go through the bound source. nullptr unbinds; unbound, those stores throw.
+    void bindPreferenceTarget(RetailPreferencesTarget* target);
     // OG-288: the video driver's MaterialRenderer registry (Application::Init's createMaterialRenderers and the
     // GameSWF render handler, id 27), built once by this runtime's renderer; the retail-session world borrows it
     // rather than building a second one.

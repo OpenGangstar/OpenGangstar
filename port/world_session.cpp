@@ -1670,9 +1670,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.files, levelTables, *scenePools, actorGraph, *levelTargetHost, *levelTargetHost, *cGameFactory,
         *canonicalCreators, physicsWorld, *sessionHost});
     // OG-239 (K13): AchievementManager over the retail catalogue, reading the loader's
-    // GSLoading::s_bGameLoaded at each completion (addCompletedAchievement 0x34520d).
+    // GSLoading::s_bGameLoaded at each completion (addCompletedAchievement 0x34520d). OG-479: the application's
+    // manager (the menus' state) when one is given, attached to the same word.
     achievementStatePart =
-        std::make_unique<RetailAchievementState>(readRetailAchievements(o.files), worldLoader->gameLoadedWord());
+        o.achievements
+            ? std::make_unique<RetailAchievementState>(o.achievements->attached(worldLoader->gameLoadedWord()))
+            : std::make_unique<RetailAchievementState>(readRetailAchievements(o.files), worldLoader->gameLoadedWord());
     worldAchievements = std::make_unique<RetailWorldAchievements>(*achievementStatePart);
     // OG-219 (K32): WantedLevelManager's callees over the session (events, cinematic, the Player
     // context), its K11 CHudManager WantedMeter and its K13 AchievementManager.

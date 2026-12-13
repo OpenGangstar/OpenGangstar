@@ -95,6 +95,37 @@ int main() try {
     input.message(nullptr, WM_KEYDOWN, VK_ESCAPE, 0);
     require(input.takeMenuNavigation().back && !input.takeCutsceneSkip(),
             "Menu escape leaked into cutscene input.");
+    input.message(nullptr, WM_KEYUP, VK_ESCAPE, 0);
+    require(input.takeAndroidKeys().empty(), "Esc queued Android keys before startAndroidKeys.");
+    // OG-479: the Android hardware keys: Esc / gamepad B are KEYCODE_BACK (4), Applications / Start KEYCODE_MENU (82).
+    {
+        using Keys = std::vector<AndroidKeyEvent>;
+        Win32TouchInput keys(480, 320);
+        keys.startMenuPointer();
+        keys.startAndroidKeys();
+        keys.message(nullptr, WM_KEYDOWN, VK_ESCAPE, 0);
+        keys.message(nullptr, WM_KEYDOWN, VK_ESCAPE, 0); // auto-repeat
+        keys.message(nullptr, WM_KEYUP, VK_ESCAPE, 0);
+        keys.message(nullptr, WM_KEYDOWN, VK_APPS, 0);
+        keys.message(nullptr, WM_KEYUP, VK_APPS, 0);
+        require(keys.takeAndroidKeys() == Keys{{4, true}, {4, false}, {82, true}, {82, false}} &&
+                    !keys.takeMenuNavigation().back && !keys.takeCutsceneSkip(),
+                "Esc / Applications did not map to the Android Back / Menu keys alone.");
+        XINPUT_GAMEPAD pad{};
+        pad.wButtons = XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START;
+        keys.updateGamepad(pad);
+        keys.updateGamepad(pad);
+        pad.wButtons = XINPUT_GAMEPAD_START;
+        keys.updateGamepad(pad);
+        require(keys.takeAndroidKeys() == Keys{{4, true}, {82, true}, {4, false}} && !keys.takeMenuNavigation().back,
+                "Gamepad B / Start did not map to the Android Back / Menu keys.");
+        keys.message(nullptr, WM_KEYDOWN, VK_ESCAPE, 0);
+        keys.message(nullptr, WM_KILLFOCUS, 0, 0);
+        require(keys.takeAndroidKeys() == Keys{{4, true}, {4, false}, {82, false}},
+                "Focus loss did not release the held Android keys.");
+        keys.message(nullptr, WM_KEYDOWN, 'E', 0);
+        require(keys.takeAndroidKeys().empty(), "Another key queued an Android key.");
+    }
     verifyCameraTouchReleases();
     return 0;
 } catch (const std::exception& error) {

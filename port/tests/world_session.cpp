@@ -2249,7 +2249,19 @@ void retail(const std::filesystem::path &directory) {
         // A session whose owners pass no device virtual timer has none of its own.
         auto owners = app->owners();
         owners.virtualTimer = nullptr;
+        // OG-479: the application's AchievementManager (the menu's state) is the session's K13 manager, copied and
+        // attached to the session loader's GSLoading::s_bGameLoaded word.
+        auto menuAchievements = std::make_unique<RetailAchievementState>(readRetailAchievements(app->files));
+        menuAchievements->complete(3);
+        menuAchievements->setGameLoaded(false);
+        owners.achievements = menuAchievements.get();
         auto orphan = std::make_unique<RetailWorldSession>(owners);
+        // Checked after the teardown below (a failed require here would skip it).
+        const bool adopted = &orphan->achievementState() != menuAchievements.get() &&
+                             orphan->achievementState().completed(3) &&
+                             orphan->achievementState().completedCount() == 1 &&
+                             orphan->achievementState().gameLoaded() == orphan->loader().gameLoaded() &&
+                             &orphan->achievements().state() == &orphan->achievementState();
         app->session = orphan.get();
         std::string message;
         try {
@@ -2261,6 +2273,7 @@ void retail(const std::filesystem::path &directory) {
                 "OG-367: a session without the device virtual timer throws: " + message);
         // OG-372 (failure mode a): the AIManager the first teardown built reaches this session's EventManager.
         retailNeverLoadedTeardown(*app, std::move(orphan), false);
+        require(adopted, "OG-479: the session's AchievementManager is the application's, attached to the loader's word");
     }
     app->clock.now += 33;
     auto *session = new RetailWorldSession(app->owners());

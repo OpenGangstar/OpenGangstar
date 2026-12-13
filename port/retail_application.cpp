@@ -320,3 +320,111 @@ void RetailApplicationGSMenus::drawRectangle(std::uint32_t color, std::int32_t w
 }
 // StateMachine::getInstance 0x2d44c5 ->popState 0x2d63f9: Application +0x40.
 void RetailApplicationGSMenus::popApplicationState() { app.stateMachine().popState(); }
+
+// ---------------------------------------------------------------- OG-479: the Android hardware keys
+namespace {
+// StateMachine::states is private and the decompiled StateMachine.h declares no accessor or friend (Application reads
+// StateMachine +0x10 inline at 0x2d4732); an explicit instantiation may
+// name a private member, which hands its pointer to retailStateMachineTop without changing the decompiled header.
+template <class Tag, typename Tag::type member> struct RetailPrivateMember {
+    friend typename Tag::type retailMemberOf(Tag) { return member; }
+};
+struct StateMachineStates {
+    using type = StateStackPrefix StateMachine::*;
+    friend type retailMemberOf(StateMachineStates);
+};
+template struct RetailPrivateMember<StateMachineStates, &StateMachine::states>;
+} // namespace
+
+StateBase *retailStateMachineTop(StateMachine &machine)
+{
+    const StateStackPrefix &states = machine.*retailMemberOf(StateMachineStates{});
+    return states.size() ? states.back() : nullptr;
+}
+
+void RetailApplicationKeys::pressed(std::int32_t key)
+{
+    // 0x2d470e: bIsInCutscene, then lastPressedKey == key; lastPressedKey = key.
+    if (h.inCutscene() || lastKey == key) return;
+    lastKey = key;
+    route(true, key);
+}
+
+void RetailApplicationKeys::released(std::int32_t key)
+{
+    // 0x2d45b2: states.back()->isKindOf(19) || bIsInCutscene; lastPressedKey = -1.
+    if (h.topIsKindOf(19) || h.inCutscene()) return;
+    lastKey = -1;
+    if (key == keyBack && !h.topIsKindOf(16) && !h.topIsKindOf(18) && !h.topIsKindOf(1) && !h.topIsKindOf(23) &&
+        !h.topIsKindOf(22) && h.topIsKindOf(21)) {
+        h.notifyPause(); // GSSplash: nativeNotifyPause 0x2d1835 (release only)
+        return;
+    }
+    route(false, key);
+}
+
+void RetailApplicationKeys::route(bool pressed, std::int32_t key)
+{
+    // The kind tests of appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad, in their order (the first kind that matches
+    // decides, as the if / else-if chain does).
+    const auto rootless = [&] { return h.menuDepth() - h.additionMenuDepth() > 1; };
+    if (key == keyMenu) {
+        if (h.topIsKindOf(16)) {
+            if (!rootless()) processKeyEvent(pressed, 1);
+        } else if (h.topIsKindOf(1)) {
+            processKeyEvent(pressed, 2);
+        }
+    } else if (key == keyBack) {
+        if (h.topIsKindOf(16)) {
+            processKeyEvent(pressed, rootless() ? 1 : 3);
+        } else if (h.topIsKindOf(18)) {
+            processKeyEvent(pressed, rootless() ? 1 : 4);
+        } else if (h.topIsKindOf(1)) {
+            processKeyEvent(pressed, 2);
+        } else if (h.topIsKindOf(23) || h.topIsKindOf(22)) {
+            processKeyEvent(pressed, 1);
+        }
+    }
+}
+
+void RetailApplicationKeys::processKeyEvent(bool pressed, std::int32_t type)
+{
+    switch (type) {
+    case 1: h.postTouch(20, 313, pressed); return;  // TYPE_KEY_BACK
+    case 2: h.postTouch(33, 33, pressed); return;   // TYPE_KEY_TO_IGM
+    case 3: h.postTouch(66, 240, pressed); return;  // TYPE_KEY_TO_MM
+    case 4:                                          // TYPE_KEY_TO_DEVICE: the release pauses the main menu
+        if (!pressed) h.mainMenuSetPause();
+        return;
+    default: return; // "TYPE_KEY_TO_DEVICE:postEventFromUser" with no event
+    }
+}
+
+bool RetailApplicationKeyBinding::topIsKindOf(std::int32_t kind)
+{
+    if (kind == 18 && o.mainMenu && o.mainMenu()) return true; // GSMainMenu: the menu runtime's main menu
+    auto *top = retailStateMachineTop(app.stateMachine());
+    return top && top->isKindOf(kind);
+}
+
+// MenuManager::getInstance 0x2e4895 ->getDepth 0x2e465d (MenuFX +0xe4).
+std::int32_t RetailApplicationKeyBinding::menuDepth()
+{
+    return app.menuHost("Application::appKeyPressed MenuManager::getDepth 0x2e465d").depth();
+}
+
+std::int32_t RetailApplicationKeyBinding::additionMenuDepth() { return app.menuStatics().additionMenuDepth; }
+
+bool RetailApplicationKeyBinding::inCutscene() { return o.inCutscene && o.inCutscene(); }
+
+void RetailApplicationKeyBinding::postTouch(std::int16_t x, std::int16_t y, bool pressed)
+{
+    if (o.postTouch) o.postTouch(x, y, pressed);
+}
+
+// Menus::MainMenu::SetPause(true) 0x2e7395 makes Menus::MainMenu::Update call nativeNotifyPause 0x2d1835, which sends
+// the Android activity to the background. A Windows window has no such activity: deliberately nothing (MENUS.md).
+void RetailApplicationKeyBinding::mainMenuSetPause() {}
+
+// nativeNotifyPause 0x2d1835 (GSSplash's Back release): the Android activity's background, none on Windows; nothing.
+void RetailApplicationKeyBinding::notifyPause() {}

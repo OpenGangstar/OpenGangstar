@@ -56,6 +56,8 @@
 #include "retail_text.h"
 
 #include <array>
+#include <functional>
+#include <utility>
 #include <cstdint>
 #include <memory>
 
@@ -195,6 +197,87 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     RetailVideoDriver2D *videoDriver2D = nullptr; // Application +0x24 device vt+0x18 (bindVideoDriver2D)
 };
 
+// ---------------------------------------------------------------- OG-479: the Android hardware keys
+// Application::appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad (wrapper.cpp appOnKeyDown / appOnKeyUp, the Android
+// key codes: 4 KEYCODE_BACK, 82 KEYCODE_MENU) and Application::ProcessKeyEvent 0x2d40fd. A key press or release
+// only posts an Irrlicht left-button event (device->postEventFromUser, the same touch path as a finger) at a fixed
+// screen point, chosen by the top state's kind (StateMachine::states.back()->isKindOf):
+//   type 1 (20, 313)  the menus' btnBack            type 2 (33, 33)  GS3DStuff's pause (the MiniMap)
+//   type 3 (66, 240)  GSInGameMenu at its root       type 4           Menus::MainMenu::SetPause(true) on release
+// Key 82: kind 16 (GSInGameMenu) with MenuManager::getDepth - iAdditionMenuDepth <= 1 -> type 1; kind 1
+// (GS3DStuff) -> type 2. Key 4: kind 16: depth - iAdditionMenuDepth > 1 -> type 1, else type 3; kind 18
+// (GSMainMenu): > 1 -> type 1, else type 4; kind 1 -> type 2; kind 23 (GSWeaponShopMenu) and kind 22 (GSUpsell)
+// -> type 1; on release only, kind 21 (GSSplash) -> nativeNotifyPause. A press is dropped while bIsInCutscene or
+// when it repeats the last pressed key (Application +lastPressedKey, -1 from the constructor 0x2d522a); a release
+// is dropped while bIsInCutscene or under kind 19, and otherwise clears lastPressedKey.
+class RetailApplicationKeyHost {
+  public:
+    virtual ~RetailApplicationKeyHost() = default;
+    virtual bool topIsKindOf(std::int32_t kind) = 0;  // StateMachine +states.back() vt+0x30 isKindOf
+    virtual std::int32_t menuDepth() = 0;              // MenuManager::getDepth (MenuFX +0xe4)
+    virtual std::int32_t additionMenuDepth() = 0;      // iAdditionMenuDepth .bss 0x4b67ac
+    virtual bool inCutscene() = 0;                     // bIsInCutscene .bss 0x4b67b0
+    // IrrlichtDevice::postEventFromUser: SEvent MouseInputEvent LeftPressed / LeftReleased at (x, y).
+    virtual void postTouch(std::int16_t x, std::int16_t y, bool pressed) = 0;
+    // ProcessKeyEvent type 4's release: MenuManager::getState("MainMenu") -> Menus::MainMenu::SetPause(true) 0x2e7395.
+    virtual void mainMenuSetPause() = 0;
+    virtual void notifyPause() = 0;                    // nativeNotifyPause 0x2d1835 (GSSplash's release)
+};
+
+class RetailApplicationKeys {
+  public:
+    static constexpr std::int32_t keyBack = 4, keyMenu = 82; // Android KEYCODE_BACK / KEYCODE_MENU
+    explicit RetailApplicationKeys(RetailApplicationKeyHost &host) : h(host) {}
+    void pressed(std::int32_t key);                   // Application::appKeyPressed 0x2d4709
+    void released(std::int32_t key);                  // Application::appKeyReleased 0x2d45ad
+    void processKeyEvent(bool pressed, std::int32_t type); // Application::ProcessKeyEvent 0x2d40fd
+    std::int32_t lastPressedKey() const { return lastKey; }
+
+  private:
+    void route(bool pressed, std::int32_t key);
+    RetailApplicationKeyHost &h;
+    std::int32_t lastKey = -1;
+};
+
+// StateMachine::states.back() (StateMachine +states, private in the decompiled StateMachine): the top state, or
+// NULL for an empty stack. Application::appKeyPressed / appKeyReleased read it inline (StateMachine +0x10 -4,
+// 0x2d4732); the decompiled StateMachine declares no accessor or friend for it.
+StateBase *retailStateMachineTop(StateMachine &machine);
+
+// The application's owners of the key callees outside RetailApplication, resolved per call (vulkan.cpp binds them):
+//   mainMenu    whether the menu runtime shows the main menu (GSMainMenu, kind 18: the port runs it in MenuRuntime with
+//               no GSMainMenu state on the StateMachine)
+//   inCutscene  bIsInCutscene 0x4b67b0, the world session's word (false without a world)
+//   postTouch   IrrlichtDevice::postEventFromUser's left-button event: Win32TouchInput's left-button touch at the
+//               screen point
+// An empty owner answers false / posts nothing.
+struct RetailApplicationKeyOwners {
+    std::function<bool()> mainMenu;
+    std::function<bool()> inCutscene;
+    std::function<void(std::int16_t, std::int16_t, bool)> postTouch;
+};
+
+class RetailApplication;
+
+// The production RetailApplicationKeyHost: the StateMachine's top state (retailStateMachineTop), MenuManager::getDepth
+// (the bound menu host) and iAdditionMenuDepth of the application, and its key owners.
+class RetailApplicationKeyBinding final : public RetailApplicationKeyHost {
+  public:
+    explicit RetailApplicationKeyBinding(RetailApplication &application) : app(application) {}
+    void bind(RetailApplicationKeyOwners owners) { o = std::move(owners); }
+    bool topIsKindOf(std::int32_t kind) override;
+    std::int32_t menuDepth() override;
+    std::int32_t additionMenuDepth() override;
+    bool inCutscene() override;
+    void postTouch(std::int16_t x, std::int16_t y, bool pressed) override;
+    void mainMenuSetPause() override;
+    void notifyPause() override;
+
+  private:
+    RetailApplication &app;
+    RetailApplicationKeyOwners o;
+};
+
 class RetailApplication {
   public:
     // Application::InitWin32 0x2d5821 -> Application::Init 0x2d5591 -> SetOrientation(GetOrientation()), the
@@ -256,6 +339,10 @@ class RetailApplication {
     // (+0x4e) and orientation(). An unbound owner throws naming the read. MenuRuntime::bindPreferences hands it to
     // Widgets::Volumes::OnEvent's and Widgets::Language::OnEvent's save tails.
     RetailWorldPreferences &preferences() { return *preferencesObject; }
+    // OG-479: Application::appKeyPressed / appKeyReleased (the Android Back / Menu keys) over this application's
+    // StateMachine, MenuManager and iAdditionMenuDepth, and the owners bindKeyOwners gives.
+    RetailApplicationKeys &keys() { return keysObject; }
+    void bindKeyOwners(RetailApplicationKeyOwners owners) { keyBinding.bind(std::move(owners)); }
 
   private:
     RetailApplicationOwners o;
@@ -278,4 +365,6 @@ class RetailApplication {
     RetailAudio *menuSoundManager = nullptr;  // OG-398: the menu's SoundManager (bindSoundManager)
     std::unique_ptr<RetailHudModes> hudModesObject; // OG-398: RetailApplicationHud over hud()
     std::unique_ptr<RetailWorldPreferences> preferencesObject; // OG-395: over the members above
+    RetailApplicationKeyBinding keyBinding{*this};             // OG-479
+    RetailApplicationKeys keysObject{keyBinding};               // OG-479: +lastPressedKey
 };

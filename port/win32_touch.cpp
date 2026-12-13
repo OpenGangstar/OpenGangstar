@@ -134,6 +134,15 @@ MenuNavigation Win32TouchInput::takeMenuNavigation()
     return std::exchange(navigation, {});
 }
 
+void Win32TouchInput::androidKey(int key, bool down)
+{
+    // One press, then one release: Android sends no repeat while the key is held as Windows auto-repeat does.
+    auto& held = androidHeld[key == 4 ? 0 : 1];
+    if (held == down) return;
+    held = down;
+    androidKeyEvents.push_back({key, down});
+}
+
 void Win32TouchInput::recordPointer(MenuPointerEvent event)
 {
     if (!menuPointer) return;
@@ -148,13 +157,25 @@ void Win32TouchInput::pollGamepad(HWND window)
     XINPUT_STATE state{};
     if (GetForegroundWindow() == window && XInputGetState(0, &state) == ERROR_SUCCESS)
         updateGamepad(state.Gamepad);
-    else
+    else {
+        // OG-479: a gamepad key held when the window lost the foreground is released (the game window only).
+        if (androidKeys && (gamepad.wButtons & XINPUT_GAMEPAD_B)) androidKey(4, false);
+        if (androidKeys && (gamepad.wButtons & XINPUT_GAMEPAD_START)) androidKey(82, false);
         gamepad = {};
+    }
 }
 
 void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
 {
     const auto pressed = state.wButtons & ~gamepad.wButtons;
+    if (androidKeys) {
+        const auto released = gamepad.wButtons & ~state.wButtons;
+        if (pressed & XINPUT_GAMEPAD_B) androidKey(4, true);
+        if (released & XINPUT_GAMEPAD_B) androidKey(4, false);
+        if (pressed & XINPUT_GAMEPAD_START) androidKey(82, true);
+        if (released & XINPUT_GAMEPAD_START) androidKey(82, false);
+    }
+    const bool padBack = !androidKeys && (pressed & XINPUT_GAMEPAD_B);
     if (!menuPointer && (gamepad.wButtons & ~state.wButtons & XINPUT_GAMEPAD_Y)) punchReleased = true;
     if (menuPointer) {
         if (pressed & XINPUT_GAMEPAD_DPAD_UP) --navigation.step;
@@ -162,12 +183,12 @@ void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
         if (pressed & XINPUT_GAMEPAD_DPAD_LEFT) --navigation.horizontal;
         if (pressed & XINPUT_GAMEPAD_DPAD_RIGHT) ++navigation.horizontal;
         if (pressed & XINPUT_GAMEPAD_A) navigation.accept = true;
-        if (pressed & XINPUT_GAMEPAD_B) navigation.back = true;
+        if (padBack) navigation.back = true;
     } else {
         if (pressed & XINPUT_GAMEPAD_A) vehiclePressed = true;
         if (pressed & XINPUT_GAMEPAD_X) targetLockPressed = true;
         if (pressed & XINPUT_GAMEPAD_Y) punchPressed = true;
-        if (pressed & XINPUT_GAMEPAD_B) cutsceneSkip = true;
+        if (padBack) cutsceneSkip = true;
         if (pressed & XINPUT_GAMEPAD_RIGHT_THUMB) cameraRecenter = true;
         if (pressed & XINPUT_GAMEPAD_DPAD_LEFT) --radioStep;
         if (pressed & XINPUT_GAMEPAD_DPAD_RIGHT) ++radioStep;
@@ -196,6 +217,11 @@ std::array<float, 2> Win32TouchInput::movement(bool driving) const
 bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordinates)
 {
     if ((type == WM_KEYDOWN || type == WM_KEYUP) && key < keys.size()) {
+        if (androidKeys && (key == VK_ESCAPE || key == VK_APPS)) {
+            androidKey(key == VK_ESCAPE ? 4 : 82, type == WM_KEYDOWN);
+            keys[key] = type == WM_KEYDOWN;
+            return false;
+        }
         if (type == WM_KEYDOWN && !keys[key]) {
             if (menuPointer) {
                 if (key == VK_UP) --navigation.step;
@@ -216,6 +242,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         return false;
     }
     if (type == WM_KILLFOCUS) {
+        if (androidHeld[0]) androidKey(4, false);
+        if (androidHeld[1]) androidKey(82, false);
         keys.fill(false);
         gamepad = {};
         navigation = {};

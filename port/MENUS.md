@@ -167,7 +167,9 @@ centre.
   presses and the next `advance` releases. At the root (Menus::MainMenu) ProcessKeyEvent type 4
   runs Menus::MainMenu::SetPause 0x2e7395, whose Update calls nativeNotifyPause 0x2d1835 (the Android
   activity goes to the background). Windows has no such activity, so the root back key is not posted;
-  `RetailMenuHost::notifyPause` keeps its throw.
+  `RetailMenuHost::notifyPause` keeps its throw. OG-479: the retail session runs the back key through
+  Application::appKeyPressed / appKeyReleased instead ("Android Back and Menu keys (OG-479)" below): the
+  touch is pressed with the key and released with it.
 - **Update.** `advance` is `RenderFX::Update`: the movie advances, then a click whose "released"
   (touch) or "clicked" (key; retail has no such label) animation has stopped is sent as event 2.
 - **Setup.** The controllers are enabled (MenuFX::MenuFX), the input behaviour is 4 (MenuManager::setup
@@ -271,24 +273,112 @@ The retail session (`--retail-session`, ApplicationWorld) pauses through the ori
   are the RetailMenuMap defaults.
 
 Not covered:
-- The Android Back and Menu keys (4 and 82). GS3DStuff turns them into a touch at (33, 33), which is
-  the MiniMap. The Windows build has no key for them. A left-button touch on the MiniMap is the pause.
 - The CityRender start (the default) has no GSInGameMenu. Its world is CityPlayback, not a
   StateMachine with GS3DStuff, the HUD pause button raises no EvVirtualButton there (CityRender runs
   no CHudManager::update routing pass), and there is no application StateMachine to push the state
   on. A CityRender pause would be a new mechanism with no original to port.
 - The quit's order difference: the ended world's RetailAudio is destroyed after GSMainMenu::ctor
   (SAVES.md).
-- OG-478 review: of the Map's IGMenu buttons (Menus::Map::Notify 0x2e78ad), button 1 (OptionVolumes)
-  and button 3 (Quit, then Confirm) work, and btnBack resumes. Button 0 pushes ServiceMissions and
-  button 2 pushes InfoAchievements. Their GotFocus (0x2e8fe9, 0x2e89c1) is unported, so the push throws
-  RetailMenuError, naming the override, out of MenuManager::update and the session stops. That is a loud
-  stop, not a silent no-op (tests/menu_runtime_fx.cpp). Inside OptionVolumes, Options::Notify's
-  switchTo("OptionControls") and switchTo("OptionGameSettings") stop the same way
-  (Menus::OptionControls::GotFocus 0x2e8c65, Menus::OptionGameSettings::GotFocus 0x2e8b75).
 - OG-478 review: ApplicationWorld's destructor stops the process if it runs inside the world's own
   update(). The quit to the main menu runs inside that update, so presentImages keeps the world in
   retiredWorld until update() has returned.
+
+## Pause submenus (OG-479)
+
+Every IGMenu button of the Map now reaches a ported state (menu_runtime_fx.cpp; the decompilation's
+MenuState.cpp / MenuWidget.cpp bodies, checked against llvm-objdump):
+
+- **Button 0 (0x102d): Menus::ServiceMissions.** Services::GotFocus 0x2e8d19 (buttons 0x103d / 0x1039 /
+  0x103a / 0x103c, title 0x1035, back 0x1027, "Show4") and ServiceMissions::GotFocus 0x2e8fe9:
+  ScriptManager::getAvailableMissionScripts 0x33fc01 (`retailGetAvailableMissionScripts`), the scripts
+  with a Mission record counted into Widgets::Arrows::SetPageCount. Notify 0x2eb9dd fills Widgets::Mission
+  (SetScript 0x2ebf05, UpdateLocalization 0x2ed8ad: objective, location, type, cash reward through
+  StringManager::formatAmount, the iconNPC frame label of the record's contact) and the Title (UpdateLocalization 0x2ec0dd)
+  from `Mission::mission(Script::getMissionId)` 0x335c19 (+4 / +12 / +16 / +20 / +28 / +32). With no record
+  the Mission shows 0x104b and the Title 0x104a. The arrows (OnEvent 0x2f0249, sound 0xdc, Notify(1)) page
+  through the records. LostFocus 0x2e92c9 unlistens widget 0x12. Services::Notify 0x2eb5d9 switches to the
+  other services (ServiceWeaponShop / CarRental / Corruption, whose GotFocus are not ported).
+- **Button 2 (0x102f): Menus::InfoAchievements.** Infos::GotFocus 0x2e88d5 (0x105e.. 0x100e, title 0x1037,
+  "Show5"), InfoAchievements::GotFocus 0x2e89c1 / LostFocus 0x2e9335 / Notify 0x2ea925 and
+  Widgets::Achievements (Show 0x2ece59, Disable 0x2ef01d, OnEvent 0x2eeda1, UpdateLocalization 0x2ee489,
+  SetCategory / Reset / Update): the three categories (story 0x308d, discovery 0x309a, performance 0x30a1),
+  the rows of AchievementManager::getAchievementFromID 0x344d91 (completed titles in `#FFFF99`, "unlock" /
+  "lock" icons) and the "btnScroll" drag (the world matrix, 20 frames a row, 70 a page). In a world the
+  rows are the world's AchievementManager; on the main menu, the menu's (MenuRuntime::achievementManager).
+  Infos::Notify 0x2ea7f5's button 4 is the Twitter launch (a Confirm 0x1020 with a loaded game; Infos::Update
+  0x2eab21 plays 0xdb for a refused one).
+- **Button 1, then OptionVolumes button 1: Menus::OptionControls.** GotFocus 0x2e8c65 and
+  Widgets::Controls (OnEvent 0x2efda5, UpdateLocalization 0x2ee6ed): the steering choices
+  {0x200000 0x101b, 0x800000 0x101a, 2 0x1018} and throttle choices {0x1c0000 0x101b, 0x30004 0x101c} over
+  CHudManager::setSteeringMode / setThrottleMode, each change followed by Preferences::SampleAndSave.
+  A HUD mode outside the tables stops at UpdateLocalization (RetailMenuError).
+- **OptionVolumes button 3: Menus::OptionGameSettings.** GotFocus 0x2e8b75 (MenuManager::allowCheatsUnlock),
+  LostFocus 0x2e93ad, Notify 0x2eac65 and Widgets::GameSetting (OnEvent 0x2efafd, UpdateLocalization
+  0x2ed575) over s_gameSettings 0x47b114: page 0 "Show Tutorials" (ScriptManager +0x4e, 0x1029 / 0x102a); the
+  six cheat pages only with a loaded game and MenuManager +0x19b. LostFocus's SetListener(NULL) on widget
+  0x1a notifies message 0, which is Preferences::SampleAndSave.
+
+The preference writes go through the application's Preferences (MenuRuntime::bindPreferences /
+bindPreferenceTarget) into the ResourceFileSystem save directory only (`Gangstar2.preferences`).
+
+`--pause-resume-smoke-test --retail-session` opens each of them through Win32 left-button touches
+(btnMenu0, btnMenu2, btnMenu1 then btnMenu1 and btnMenu3) and comes back with btnBack, checks that the world
+stays frozen and that OptionGameSettings saved the preferences into the fresh save directory.
+
+Not covered:
+- The mission start (Widgets::Mission::OnEvent's btnStartMission: PlayerTest::teleportTo 0x304895,
+  GSInGameMenu::skipFadeIn, ScriptManager::missionSkipFadeOut) and ScriptManager::finishReviveAnims have
+  no world owner: `RetailMenuInGameHost::startMissionScript` throws RetailMenuError. The smoke's Continue
+  lists no available mission script (Widgets::Arrows +0x14 = 0), so the button is not reached there.
+- The cheat pages' owners (PlayerTest +0x17e, WeaponManager, the running-script rewind, resetGame) throw
+  RetailMenuError in a world; they appear only with MenuManager +0x19b (the cheat sequence), which no
+  input path sets.
+- Infos button 4's Twitter launch (nativeLaunchTwitter) throws: Windows has no Twitter activity.
+- Menus::InfoAchievements::OnFSCommand 0x2e7a25 ("UpdateAchievements") is ported, but the GameSWF fork
+  routes no fscommand to MenuFX, so nothing calls it in production.
+- ServiceWeaponShop / CarRental / Corruption and InfoStatistics / InfoHelp / InfoAbout GotFocus are not
+  ported (their switch stops with RetailMenuError naming the override).
+
+## Achievements across sessions (OG-479)
+
+AchievementManager is an application-lifetime object (Application::Init). OG-478 copies the world's state
+into the menu after a quit (MenuRuntime::adoptAchievements). The reverse now holds: the next world session's
+K13 AchievementManager is a copy of the menu's (`RetailWorldSessionOwners::achievements`,
+`RetailAchievementState::attached`) reading that session's GSLoading::s_bGameLoaded word, so the progress
+the menu shows (its Gangstar2.sav LoadAndApply, the last session's play) carries into the game. Without a
+menu state (no save, no quit) the menu builds a fresh one over the retail catalogue
+(MenuRuntime::achievementManager).
+
+## Android Back and Menu keys (OG-479)
+
+The retail session maps Windows keys to the Android hardware keys of wrapper.cpp appOnKeyDown / appOnKeyUp:
+
+| Windows | Android | Original |
+| --- | --- | --- |
+| Esc, gamepad B | KEYCODE_BACK (4) | Application::appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad |
+| Applications key, gamepad Start | KEYCODE_MENU (82) | the same |
+
+Win32TouchInput queues them from the game window's messages only (and the gamepad only while the window
+is in the foreground); focus loss releases a held key. `RetailApplicationKeys` (retail_application.h) runs
+the original's kind tests on the application StateMachine's top state (`retailStateMachineTop`) and
+ProcessKeyEvent 0x2d40fd's touches, which go through the same left-button path as a mouse click
+(postEventFromUser's MouseInputEvent):
+
+- GS3DStuff (kind 1): either key is the (33, 33) touch, the HUD pause button (MiniMap).
+- GSInGameMenu (kind 16): Back is btnBack (20, 313) above its root (MenuManager depth - iAdditionMenuDepth > 1)
+  and (66, 240), IGMenu button 3 (Quit, then Confirm), at its root. Menu is btnBack at its root only.
+- GSMainMenu (kind 18): the port runs the main menu in MenuRuntime with no GSMainMenu state on the
+  StateMachine, so the key host answers kind 18 while the menu runtime has no world. Above the root, Back is
+  btnBack. At the root, ProcessKeyEvent type 4's Menus::MainMenu::SetPause (and GSSplash's
+  nativeNotifyPause) send the Android activity to the background: a Windows window has none, so nothing
+  happens.
+- GSWeaponShopMenu (23) / GSUpsell (22): Back is btnBack. Kind 19 drops a release, bIsInCutscene drops
+  both, and a repeated press is dropped until the release.
+
+With these keys on, Esc and gamepad B no longer set `MenuNavigation::back` or the cutscene skip in the
+retail session; the CityRender start keeps its bindings. The pause smoke presses Esc in InfoAchievements
+(type 1), the Applications key under GS3DStuff (type 2: GSInGameMenu) and Esc at the Map (type 3: the quit
+Confirm, answered with btnNo).
 
 ## Limitations
 

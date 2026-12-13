@@ -213,6 +213,13 @@ RetailAchievementState RetailAchievementState::detached(bool gameLoaded) const
     return copy;
 }
 
+RetailAchievementState RetailAchievementState::attached(const bool& gameLoaded) const
+{
+    RetailAchievementState copy(*this);
+    copy.gameLoadedSource = &gameLoaded;
+    return copy;
+}
+
 void RetailAchievementState::applyLoadGameFallback(const RetailSavedState& state)
 {
     std::vector<SaveBlock> blocks;

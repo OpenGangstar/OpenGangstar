@@ -86,6 +86,7 @@ class RetailMenuRenderFXHost final : public RetailRenderFXHost {
     void invokeASCallback(RetailFxRef character, const char *callback) override;
     void advance(float seconds, bool wholeFrames) override;
     RetailFxRect bound(RetailFxRef character) override;
+    int32_t currentFrame(RetailFxRef character) override;
     void onEvent(RetailFxEvent &event) override;
     bool canHandleEvent(RetailFxEvent &event) override;
 

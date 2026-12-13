@@ -62,6 +62,12 @@ public:
     // OG-478: the state the world leaves when it ends, as an application-lifetime AchievementManager: a copy reading its
     // own GSLoading::s_bGameLoaded word (`gameLoaded`) instead of the world loader's.
     RetailAchievementState detached(bool gameLoaded) const;
+    // OG-479: the reverse, the application-lifetime AchievementManager the next world session keeps: a copy reading the
+    // world loader's GSLoading::s_bGameLoaded word (`gameLoaded`, which outlives the copy).
+    RetailAchievementState attached(const bool& gameLoaded) const;
+    RetailAchievementState attached(const bool&& gameLoaded) const = delete;
+    // OG-479: AchievementManager::getAchievementFromID 0x344d91's catalogue entry (+0 category, +12 / +16 text ids).
+    const RetailAchievement& achievement(size_t id) const { return catalog.achievements.at(id); }
     // OG-476: AchievementManager after ScriptManager::loadGame 0x33ef25 when SaveGame::LoadAndApply returned false
     // (game loaded): reset(), then the stat (8) and achievement (16) blocks that `state` holds (the ones LoadAndApply
     // applied before the short read; resetGame never clears the others), then loadGame's resetGame(false, -1) 0x33ef74

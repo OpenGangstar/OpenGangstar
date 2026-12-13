@@ -163,6 +163,25 @@ void unitChecks() {
     Win32TouchInput touch(480, 320);
     RetailApplication app(RetailApplicationOwners{files, touch, RetailLanguage::german, {480, 320}});
     checkInitWin32(app, touch, "unit");
+    // OG-479: the application's key binding: an empty StateMachine and no owners post nothing; GSMainMenu (kind 18)
+    // is the mainMenu owner's answer, read with MenuManager::getDepth (the bound menu host) and iAdditionMenuDepth.
+    {
+        std::vector<std::string> posted;
+        app.keys().pressed(4);
+        app.keys().released(4);
+        require(app.keys().lastPressedKey() == -1, "keys without owners or states post nothing");
+        app.bindKeyOwners({[] { return true; }, [] { return false; },
+                           [&](std::int16_t x, std::int16_t y, bool down) {
+                               posted.push_back(std::to_string(x) + "," + std::to_string(y) + (down ? " down" : " up"));
+                           }});
+        requireThrows([&] { app.keys().pressed(4); }, {"MenuManager::getDepth 0x2e465d"},
+                      "GSMainMenu's Back without a MenuManager");
+        require(app.keys().lastPressedKey() == 4, "the press stored lastPressedKey before its depth read");
+        requireThrows([&] { app.keys().released(4); }, {"MenuManager::getDepth 0x2e465d"},
+                      "GSMainMenu's Back release without a MenuManager");
+        require(app.keys().lastPressedKey() == -1 && posted.empty(),
+                "the release cleared lastPressedKey before its depth read; nothing was posted");
+    }
     // StringManager: loadPack(+0x54), switchPack(+0x54) of the German pack (LANGUAGES index 2) without sheet
     // files; loadStyles read zero records.
     require(app.languagePack() == 2, "+0x54 is the German pack (2)");
@@ -652,9 +671,95 @@ void assetChecks(const std::filesystem::path &assets) {
 
 } // namespace
 
+// OG-479: Application::appKeyPressed 0x2d4709 / appKeyReleased 0x2d45ad / ProcessKeyEvent 0x2d40fd.
+void keyChecks() {
+    struct Host final : RetailApplicationKeyHost {
+        std::int32_t kind = 1, depth = 0, addition = 0;
+        bool cutscene = false;
+        std::vector<std::string> log;
+        bool topIsKindOf(std::int32_t k) override { return k == kind; }
+        std::int32_t menuDepth() override { return depth; }
+        std::int32_t additionMenuDepth() override { return addition; }
+        bool inCutscene() override { return cutscene; }
+        void postTouch(std::int16_t x, std::int16_t y, bool pressed) override {
+            log.push_back(std::string(pressed ? "down " : "up ") + std::to_string(x) + "," + std::to_string(y));
+        }
+        void mainMenuSetPause() override { log.push_back("SetPause"); }
+        void notifyPause() override { log.push_back("nativeNotifyPause"); }
+    };
+    auto host = std::make_unique<Host>();
+    auto keys = std::make_unique<RetailApplicationKeys>(*host);
+    const auto press = [&](std::int32_t key) {
+        host->log.clear();
+        keys->pressed(key);
+        keys->released(key);
+        return host->log;
+    };
+    using Log = std::vector<std::string>;
+    require(keys->lastPressedKey() == -1, "lastPressedKey starts -1 (Application() 0x2d522a)");
+    // GS3DStuff (kind 1): both keys post type 2 (33, 33).
+    require(press(82) == Log{"down 33,33", "up 33,33"} && press(4) == Log{"down 33,33", "up 33,33"},
+            "GS3DStuff: Menu and Back post the (33, 33) pause touch");
+    // GSInGameMenu (kind 16) at its root (getDepth - iAdditionMenuDepth <= 1): Menu type 1, Back type 3.
+    host->kind = 16;
+    host->depth = 4;
+    host->addition = 3;
+    require(press(82) == Log{"down 20,313", "up 20,313"} && press(4) == Log{"down 66,240", "up 66,240"},
+            "GSInGameMenu root: Menu posts btnBack (20, 313), Back posts (66, 240)");
+    // Above its root: Menu nothing, Back type 1.
+    host->depth = 5;
+    require(press(82).empty() && press(4) == Log{"down 20,313", "up 20,313"},
+            "GSInGameMenu submenu: Menu posts nothing, Back posts btnBack");
+    // GSMainMenu (kind 18): root -> type 4 (SetPause on the release only), above -> type 1.
+    host->kind = 18;
+    host->depth = 1;
+    host->addition = 0;
+    require(press(4) == Log{"SetPause"} && press(82).empty(), "GSMainMenu root: Back pauses on its release");
+    host->depth = 2;
+    require(press(4) == Log{"down 20,313", "up 20,313"}, "GSMainMenu above its root: Back posts btnBack");
+    // GSWeaponShopMenu (23) / GSUpsell (22): type 1; GSSplash (21): nativeNotifyPause on the release only.
+    host->kind = 23;
+    require(press(4) == Log{"down 20,313", "up 20,313"} && press(82).empty(), "GSWeaponShopMenu: Back posts btnBack");
+    host->kind = 22;
+    require(press(4) == Log{"down 20,313", "up 20,313"}, "GSUpsell: Back posts btnBack");
+    host->kind = 21;
+    require(press(4) == Log{"nativeNotifyPause"} && press(82).empty(), "GSSplash: Back's release is nativeNotifyPause");
+    // A repeated press is dropped until a release clears lastPressedKey; kind 19 drops the release and keeps it.
+    host->kind = 1;
+    host->log.clear();
+    keys->pressed(4);
+    keys->pressed(4);
+    require(host->log == Log{"down 33,33"} && keys->lastPressedKey() == 4, "a repeated press is dropped");
+    host->kind = 19;
+    keys->released(4);
+    require(host->log.size() == 1 && keys->lastPressedKey() == 4, "kind 19 drops the release");
+    host->kind = 1;
+    keys->released(4);
+    require(host->log.back() == "up 33,33" && keys->lastPressedKey() == -1, "the release clears lastPressedKey");
+    // bIsInCutscene drops both.
+    host->cutscene = true;
+    require(press(4).empty() && keys->lastPressedKey() == -1, "bIsInCutscene drops the press and the release");
+    host->cutscene = false;
+    // Other keys post nothing, but a release still clears lastPressedKey.
+    require(press(66).empty(), "other keys post nothing");
+    // retailStateMachineTop: StateMachine +states.back().
+    auto machine = std::make_unique<StateMachine>();
+    require(retailStateMachineTop(*machine) == nullptr, "an empty StateMachine has no top");
+    struct Kind final : StateBase {
+        bool isKindOf(int k) override { return k == 16; }
+    };
+    auto *pushed = new Kind;
+    machine->_pushState(pushed);
+    require(retailStateMachineTop(*machine) == pushed && retailStateMachineTop(*machine)->isKindOf(16),
+            "retailStateMachineTop answers StateMachine::states.back()");
+    machine->popState();
+    require(retailStateMachineTop(*machine) == nullptr, "popState empties it again");
+}
+
 int wmain(int argc, wchar_t **argv) {
     try {
         unitChecks();
+        keyChecks();
         if (argc == 3 && std::wstring(argv[1]) == L"--assets")
             assetChecks(argv[2]);
         else if (argc != 1)

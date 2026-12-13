@@ -304,6 +304,24 @@ void verifyLoadGameFallbackAchievements()
                     detached->stat(7) == 9 && detached->stat(11) == 3 && detached->completed(6) &&
                     detached->completed(2) && detached->completedCount() == 3 && detached->takeNotifications().empty(),
                 "The menu's LoadAndApply over a live state reset what the save does not write.");
+        // OG-479: the reverse, the next world session's copy of the menu's manager, reading the loader's word.
+        auto loaded = std::make_unique<bool>(false);
+        auto attached = std::make_unique<RetailAchievementState>(detached->attached(*loaded));
+        require(!attached->gameLoaded() && attached->stat(30) == 8 && attached->completed(5) &&
+                    attached->completed(6) && attached->completedCount() == 3,
+                "RetailAchievementState::attached did not copy the menu state.");
+        *loaded = true;
+        require(attached->gameLoaded() && !detached->gameLoaded(),
+                "RetailAchievementState::attached does not read the given word.");
+        bool threw = false;
+        try {
+            attached->setGameLoaded(false);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        require(threw, "RetailAchievementState::attached kept a word of its own.");
+        require(attached->achievement(0).category == makeCatalog()->achievements.at(0).category,
+                "RetailAchievementState::achievement did not answer the catalogue entry.");
     }
 
     // The game-loaded fallback.

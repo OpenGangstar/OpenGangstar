@@ -439,7 +439,10 @@ difference: the world's sounds are already paused by the in-game menu and
 SoundManager::endCutscene has run. The main menu's LoadAndApply now applies over the
 live AchievementManager, with no reset (GSMainMenu::ctor 0x2e3014; GS3DStuff::unload
 makes no AchievementManager call). `ApplicationWorld::quitToMainMenu` hands the
-session's achievements to the menu (`MenuRuntime::adoptAchievements`).
+session's achievements to the menu (`MenuRuntime::adoptAchievements`). OG-479:
+the next session starts from the menu's manager in turn
+(`RetailWorldSessionOwners::achievements`, MENUS.md "Achievements across sessions"),
+instead of a fresh catalogue state.
 
 `--quit-to-menu-smoke-test --retail-session` (fresh, empty `--save-dir`) no
 longer stands in for GSInGameMenu. main.cpp copies the game data's

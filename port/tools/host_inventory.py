@@ -1201,6 +1201,7 @@ IFACE_CLUSTER = {
     'RetailPlayerRespawnHost': 'K05',          # PlayerTest::Respawn 0x3049e5 callees (OG-275)
     'RetailGSMenusHost': 'K42',                # GSInGameMenu / GSCarRepairMenu / GSFade callees (OG-285b)
     'RetailApplicationWorldRows': 'K42',       # the GS* menu callees' world rows (OG-288)
+    'RetailApplicationKeyHost': 'K42',         # Application::appKeyPressed / appKeyReleased callees (OG-479)
     'RetailGSBlockingTutorialHost': 'K38',     # GSBlockingTutorial callees (OG-351; the K38 / K42 tutorial owner)
     'RetailScriptManagerDrawHost': 'K29',      # ScriptManager::draw 0x33fe71 callees (OG-354)
     'RetailRaycastHost': 'K21',                # canSeeLevelObject / CastRay owners (retail_raycast.h; AI sight)

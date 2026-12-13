@@ -198,6 +198,11 @@ void RetailMenuRenderFXHost::advance(float seconds, bool wholeFrames) {
 
 // OG-392: character vt+0x120 get_bound(rect*) (Widgets::Volumes::OnEvent 0x2effea..0x2efff8: the event character's
 // local bounds, m_x_min / m_x_max / m_y_min / m_y_max).
+// OG-479: vt+0x12c get_current_frame: sprite_instance m_current_frame, character -1 (as the fork's).
+int32_t RetailMenuRenderFXHost::currentFrame(RetailFxRef character) {
+    return live(character, "currentFrame").get_current_frame();
+}
+
 RetailFxRect RetailMenuRenderFXHost::bound(RetailFxRef character) {
     gameswf::rect bounds{};
     live(character, "bound").get_bound(&bounds);
