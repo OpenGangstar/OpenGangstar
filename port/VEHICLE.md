@@ -1397,11 +1397,10 @@ bound it to CityRender's cars.
 - The Cooper carries no driver NPC object (CityRender holds Loco only as the Cooper's occupant): the AI's
   `driverNpc` answers NULL, so state 11 only stores the state and the Cooper stays stopped by the player. The
   original's driver gets out and fights (VehicleController::switchState(11)).
-- Traffic is still CityAmbientDrive through the OG-435 follower. `spawnTraffic` is ported and unit-tested, but not
-  called by `updateCitySpawns`: traffic cars of kind 3 (cops) need the CopVehicleController's WantedLevelManager,
-  `spawnNPCInVehicle` and sight test (`canSeeLevelObject`, flags344 0x2000), which this AIManager half does not bind
-  (they throw `unreachable`), and civilian traffic AI changes every matrix case's lrand48 stream (one
-  GetNextRandomPos draw per arrival) and the traffic poses.
+- Traffic: since OG-469 the civilian SpawnPoint traffic is driven by its VehicleController (see "OG-469" below).
+  Traffic cars of kind 3 (cops) are still CityAmbientDrive through the OG-435 follower: they need the
+  CopVehicleController's WantedLevelManager, `spawnNPCInVehicle` and sight test (`canSeeLevelObject`, flags344
+  0x2000), which this AIManager half does not bind (they throw `unreachable`).
 - A wrecked SpawnPoint car does not explode: `Vehicle::Update`'s 5000 ms dead timer runs only when
   `hasNode(repairLight)`, which CityRender's Vehicle host answers false (its effects are CityVehiclePose's, which a
   SpawnPoint car does not have).
@@ -1590,10 +1589,10 @@ char_player_range.s are EvNPC, not EvPlayer).
 - Without the player car clips (no native PlayerTest) nothing raises EvPlayer 9 / 10; the retail data has the clips.
 - GetPosition of the player's car while he is seated is the CityPlayback pose MeleeNpc reads (the Vehicle's position
   after the last world frame), not a fresh LevelObject read.
-- Civilian traffic AI (OG-441's `spawnTraffic` from updateCitySpawns), cop traffic, the wrecked SpawnPoint car's
-  explosion, the Cooper driver's exit (state 11) and the on-foot horn stay open. Each fails loudly or is stated in
-  the OG-441 "Deviations and open items" above:
-  - traffic and cop traffic: `spawnTraffic` is not called, and the cop callees throw `unreachable`;
+- Cop traffic, the wrecked SpawnPoint car's explosion, the Cooper driver's exit (state 11) and the on-foot horn stay
+  open (civilian traffic AI: OG-469 below). Each fails loudly or is stated in the OG-441 "Deviations and open items"
+  above:
+  - cop traffic: kept as the OG-435 follower (CityVehicleBody::spawn), and the cop callees throw `unreachable`;
   - the explosion: `hasNode(repairLight)` answers false;
   - the driver's exit: `driverNpc` is NULL, so state 11 only stores the state;
   - the on-foot horn: no player body.
@@ -1609,3 +1608,98 @@ char_player_range.s are EvNPC, not EvPlayer).
 - The script 26 smoke checks the Cooper is VehicleChasePlayer's pursuit (state 8, +344 0x401800 with one side bit, +140
   the manager's player object) and that the distance to the player shrinks over 60 frames.
 - `build/reviews/OG-463/scripts/mutations.py` (`logs/mutations.txt`).
+
+# Civilian SpawnPoint traffic on the default Play path (OG-469)
+
+Before OG-469 `CityVehiclePhysics::spawnTraffic` (OG-441) had no caller: every SpawnPoint traffic car followed
+CityAmbientDrive through the OG-435 follower, and its Vehicle was created at the slot's first `updateCitySpawns` frame.
+
+## The original
+
+Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-469/scripts/arm_dump.sh`, dumps in `arm/`):
+- `GS3DStuff::update` 0x2e078d, in order: SceneNodeManager::update, `SpawnPoint::UpdateSpawnCenters` 0x2e07fe, the
+  GameObjectManager list-1 loop 0x2e0816..0x2e0824 (vt+0x6c: `Vehicle::Update` 0x313b01 and `NPC::Update` 0x2ffe0d,
+  read from `_ZTV7Vehicle` / `_ZTV3NPC`, in list order: GameObjectManager::Add appends), `checkForDespawn` over list 0
+  (0x2e0880), `PlayerTest::Update` 0x2e08a4, the fixed physics loop (`UpdatePhysic` 0x2e093c, `b2World::Step`
+  0x2e095a, `stepPhysic` 0x2e0976), `Vehicle::step` 0x2e09fc, `checkPickableProximity`, `ScriptManager::update`
+  0x2e0a46, `CameraManager::update` 0x2e0a5a, `TrailMgr::Update`, then `updateVisibility` 0x2e0a8e.
+- `updateVisibility` 0x2dd7e1 calls `SpawnPoint::Update(dt)` 0x2dda34 for every spawn point of the visible octree
+  nodes (SPAWN_POINT.md, VISIBILITY.md). `SpawnPoint::Update` 0x307781: a running timer counts down; otherwise
+  `canSpawn` 0x307451 (density: at most 6 spawned objects of types 3 / 11 / 5 / 16, the per-type cap, the inner /
+  outer spawn-centre distances, |dz| < 300, no close neighbour within 1000 cm for cars, the road direction test)
+  then `spawn` 0x3067d5 and `resetSpawnTime` with the respawn range, or `resetSpawnTime` with the retry range.
+- `spawn` 0x3067d5: `Randomizer::rand` 0x3067f6 picks the metatype (cop substitution with `r & 1` under the wanted
+  limit), `getSpawnObject`, `AddGameObjectOfType`, `setSpawnType`, `OnSpawn` (Vehicle::init -> CreateBody),
+  SetRotation / SetPosition, `PhysicAttributes::Init` 0x3068d2, `GetHeight` and SetPosition, then for a vehicle
+  (s_type 3, 0x3068fc) the +672 node pose (0x30696c..0x306996); a parked group (cmp #0xb at 0x3069a6) stops there;
+  a traffic group gets `Vehicle::setSpeed` 0x3069ac and `AIManager::addAI(vehicle, 0)` 0x3069ba (movs r2, #0). An
+  NPC (s_type 5) gets `addAI(npc, 0)` 0x306966.
+- `addAI(Vehicle*, 0)` 0x340305: kind (+240) 3 -> CopVehicleController (0x340398), 6 -> scripted_vehicle, 0 ->
+  VehicleController over civ_vehicle with state 0 -> 1 (0x34032c), whose switchState(1) runs `getNextPoint`:
+  `PhysicAttributes::GetNextRandomPos(0, 1)` 0x31cf75, one lrand48 (a second on its fallback).
+- Each frame `Vehicle::Update` runs `checkDestination` and `_processAIFlags` 0x312081: within 500 cm of the
+  destination it raises EvNPCVehicle {19, 1}; civ_vehicle's {1, 1} -> 1 runs `getNextPoint` again (one lrand48).
+- Despawn: `checkForDespawn` 0x2dd0c1 (the outer spawn centre: 32397042 cm^2 for cars, 9000000 otherwise; the player's
+  +312 / +316 / +368 car is kept) -> GameObjectManager::despawn -> `OnDespawn` 0x310e75 -> `clean` 0x310dcd, whose
+  first statement is `AIManager::removeAI` 0x340671.
+
+lrand48 / Randomizer draws of one frame, in the original's order (per stream: lrand48 and the Randomizer are separate):
+1. U: the list-1 loop, objects in list order: an AI car's arrival (GetNextRandomPos lrand48), a pursuing car's
+   Randomizer side (0x100000), the NPCs' own draws (fights, pedestrians' controllers).
+2. PlayerTest::Update.
+3. P: the physics loop: ContactListener::Add -> `Vehicle::collision`'s impact sound (lrand48 % 3 above 10 km/h),
+   `Vehicle::playHorn` (lrand48 % 7, and % 2 the first time).
+4. ScriptManager::update (e.g. VehicleChasePlayer's lrand48), CameraManager::update (the shake).
+5. V: SpawnPoint::Update: `spawn`'s Randomizer, then the traffic car's addAI lrand48; `resetSpawnTime`'s Randomizer.
+
+## The port
+
+- `CityVehicleBody::spawn` (city_view.cpp) is `spawn`'s car part: OnSpawn's Vehicle (attach) at the spawn pose; a
+  parked group (11) stops; a traffic group (3) runs `spawnTraffic` (setSpeed, addAI(vehicle, 0) in the CityPlayback's
+  one AIManager, inside its AiScope, with the application lrand48 stream). A kind-3 car keeps the OG-435 follower
+  (deviation below). It returns whether the vehicle AI drives the car.
+- `updateCitySpawns`' spawn callback (vulkan.cpp) calls it for every car at the spawn, in SpawnPoint::Update's place
+  (presentCity, after the frame's camera update), so the addAI draw is in phase V. Before OG-469 the Vehicle was
+  created one frame later, in the slot loop.
+- `SpawnPose::aiDriven`: an AI car is not a follower; each frame the slot takes its Vehicle's pose (moverFrame) and
+  CityAmbientDrive does not run for it. Its despawn destroys the Vehicle, whose destructor runs removeAI first.
+- `stepCityAiTrafficWorld` (vulkan.cpp, presentImages right after `CityPlayback::drive`): a frame in which drive()
+  did not step the vehicle world (no playback car, or drive skipped) is stepped by an AI traffic car's own advance,
+  as GS3DStuff::update steps every Vehicle. `stepAiVehicleWorld` (the rival, the Cooper) then sees the world stepped.
+- `CityPlayback::detachedCopy` (the script 36 harness) now refuses only NPC controllers: the vehicle controllers stay
+  with this playback's vehicle world, which refuses the copy's manager (bindAi throws).
+- `restoreOpeningCheckpoint` (OG-469 review): a checkpoint load is a level reload (GS3DStuff::tearDown 0x2df419's
+  AIManager clean and SpawnPoint::ClearAllSpawnInstances 0x307029), so every SpawnPoint object is released before the
+  new CityPlayback replaces the old one. Before, an AI traffic car kept its controller in the old AIManager and the
+  next bindAi threw ("bindAi while this world's cars hold controllers in another AIManager", reproduced with two AI
+  cars at a restore). The two existing callers restore with no spawned object, so their results are unchanged.
+
+## Deviations and open items (OG-469)
+
+- Per-frame draw order (`build/reviews/OG-469/scripts/draw_order.py` over traces of a diagnostic build,
+  `logs/draw_order.txt`): the car draws are in the world step (U then P, as RetailWorldUpdate runs Update then the
+  physics loop), the spawn draws in V. The port still differs from the original order in these known ways, all from
+  earlier placements, now met more often because AI cars horn and collide:
+  - the pedestrian walk (CityPedestrianWalk, OG-345) draws in updateCitySpawns, after the world step and the
+    scripts, where the original's pedestrian NPC draws are in U: a frame with a collision / horn (P) or a PlayerTest
+    draw and a pedestrian arrival has them in the opposite order (cp31: 2 of 94 lrand48 frames; cp25_2: 1 of 385);
+  - the fight NPCs (CityFightAi) draw after the world step, where the original's NPC::Update is in U before P
+    (cp28_5: 1 of 593 frames with a collision sound before a fight draw);
+  - within U the port draws the cars first, the original in GameObjectManager list-1 order (cp28_5: 5 frames with
+    a car arrival and a fight draw; cp33: 2 frames with a car arrival and a pedestrian arrival).
+  The pedestrians' own addAI(npc, 0) controllers (0x306966) are not ported (CityPedestrianWalk stands in).
+- Cop traffic (kind 3) keeps the OG-435 follower (CopVehicleController's callees unbound); see OG-441 above.
+- Frames that take another presentImages branch (cinematic scenes, the mission title, failure screens) step no
+  CityRender world, as before for every CityRender car; the original keeps updating GS3DStuff in its state.
+- A wrecked traffic car keeps its Vehicle where it stopped (no 5000 ms explosion: `hasNode(repairLight)` is false).
+- The explosion's EvNPC (`retailCityExplosion`) still goes to the WantedLevelManager alone (OG-463).
+
+## Evidence (OG-469)
+
+- `city_vehicle_steering_test --assets` "SpawnPoint cars": a parked car (group 11) and a kind-3 traffic car get no
+  controller and draw nothing (the cop follows its mover); a civilian traffic car draws one lrand48, is civ_vehicle
+  state 1 in the CityPlayback's AIManager with setSpeed's +776 and 0xc00, is not a follower, drives towards its
+  GetNextRandomPos destination with no draw before arriving and with its pose its Vehicle's, and its despawn removes
+  its controller; a second spawn into the slot throws.
+- Matrix (`build/reviews/OG-469/logs/matrix`): all cases pass, three runs identical; cp31 re-pinned.
+- `build/reviews/OG-469/scripts/mutations.py` (`logs/mutations.txt`).

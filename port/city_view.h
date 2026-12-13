@@ -29,6 +29,7 @@ struct CityActor;
 struct CityVehicleCamera;
 struct CityCheckpoint;
 struct CityOpening;
+struct CityPlayback; // OG-469: CityVehicleBody::spawn
 struct CityAnimationClip;
 struct CityHeightmapContext;
 struct CityBulletTraces; // OG-422
@@ -604,6 +605,14 @@ struct CityVehicleBody {
     bool follow(const CityTerrain& terrain, std::array<float, 3>& position, float& yaw,
                 std::optional<size_t>& groundTriangle, double deltaMs);
     CityVehicleFrame frame() const;
+    // OG-469: SpawnPoint::spawn 0x3067d5's car part. OnSpawn (attach: Vehicle::init -> CreateBody at the spawn pose,
+    // PhysicAttributes::Init on its ground triangle); a parked group (11, cmp #0xb at 0x3069a6) stops there. A traffic
+    // group (3) then gets Vehicle::setSpeed 0x3069ac and AIManager::addAI(vehicle, 0) 0x3069ba (spawnTraffic, one
+    // GetNextRandomPos lrand48 from playback.random48, inside the playback's AiScope), except a car of kind 3
+    // (+240, CopVehicleController): cop traffic keeps the OG-435 follower (VEHICLE.md OG-469, open). Returns true when
+    // the vehicle AI drives the car (its pose is then the Vehicle's: moverFrame answers false).
+    bool spawn(const CityActor& actor, const CityTerrain& terrain, const std::array<float, 3>& position, float yaw,
+               std::optional<size_t> groundTriangle, int32_t groupType, CityPlayback& playback, const CityOpening& opening);
 };
 
 struct CityRace {
@@ -718,7 +727,9 @@ struct CityPlayback {
     void bindAiWorld(const CityTerrain& terrain);
     // OG-444: a copy for a test step to update on its own (the script 36 harness): its own AIManager instead of this
     // playback's, so its updates cannot move this playback's controllers. A RetailAiManager cannot be copied, so a
-    // playback whose AIManager holds a controller is refused (logic_error) rather than shared. The copy also starts
+    // playback whose AIManager holds an NPC controller is refused (logic_error) rather than shared. OG-469: vehicle
+    // controllers (AI traffic) stay with this playback's vehicle world, which refuses the copy's manager (bindAi
+    // throws), so the copy cannot step those cars and its updates cannot reach them. The copy also starts
     // without bullet traces and without bulletTraceView (OG-438 review). playerPhysicAttributes stays shared.
     CityPlayback detachedCopy() const;
     // OG-423: opcode 46 0x33ac02: setNextAnimation(-1) and NPC::attackTarget(NULL) on every faction 1 / 2 NPC.

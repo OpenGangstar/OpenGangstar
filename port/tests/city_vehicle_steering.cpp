@@ -859,6 +859,116 @@ void trafficCar(const CityActor& car, const CityActor& trafficActor)
               << ", " << v.aiState().destination[1] << " (one lrand48)\n";
 }
 
+// OG-469: SpawnPoint::spawn 0x3067d5's car part on CityRender's default path (CityVehicleBody::spawn, which
+// updateCitySpawns' spawn callback calls): OnSpawn's Vehicle at the spawn pose, then for a traffic group (3)
+// setSpeed 0x3069ac and AIManager::addAI(vehicle, 0) 0x3069ba in the CityPlayback's one AIManager (one lrand48);
+// a parked group (11, cmp #0xb at 0x3069a6) gets no AI; a kind-3 car (CopVehicleController) keeps the OG-435
+// follower. The AI car then drives itself in the world's frames (each arrival's EvNPCVehicle {19, 1} runs
+// civ_vehicle's getNextPoint: one more GetNextRandomPos lrand48), its pose is its Vehicle's, and its despawn
+// (~Vehicle: clean's removeAI) takes its controller out of the AIManager.
+// Follows a stream from the libc default seed (RetailRandom48 cannot be copied): draws since the last sync.
+struct Lrand48Counter {
+    RetailRandom48 probe;
+    std::size_t sync(const RetailRandom48& stream)
+    {
+        std::size_t draws = 0;
+        for (; draws < 100000 && probe.state() != stream.state(); ++draws) probe.lrand48();
+        require(probe.state() == stream.state(), "The lrand48 stream did not advance by whole draws.");
+        return draws;
+    }
+};
+
+void spawnPointCars(const CityActor& car, const CityActor& trafficActor)
+{
+    auto rig = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, 6000, 0});
+    auto civ = std::make_unique<CityActor>(trafficActor);
+    civ->vehicleRecord->vehicleWords[0] = 0; // a SpawnPoint traffic record's kind 0 (see trafficCar)
+    auto cop = std::make_unique<CityActor>(trafficActor);
+    cop->vehicleRecord->vehicleWords[0] = 3; // a cop car's kind 3 (Structs::Car word 72 -> +240)
+    const auto ground = [&](const std::array<float, 3>& at) {
+        const auto contact = rig->terrain.groundContact(at);
+        require(contact.has_value(), "The flat fixture has no ground under a spawn point.");
+        return std::optional<size_t>{contact->triangle};
+    };
+    // The player's car settles first (its landing plays Vehicle::Update's impact sound: one lrand48).
+    for (int frame = 0; frame < 30; ++frame) rig->frame(33, 0, 0);
+    const auto controllers = rig->physics().worldAiControllers();
+    auto counter = std::make_unique<Lrand48Counter>();
+    counter->sync(rig->random48);
+
+    // Parked (group 11): the Vehicle alone, no draw, no controller.
+    auto parked = std::make_unique<CityVehicleBody>();
+    require(!parked->spawn(*civ, rig->terrain, {2400, -3000, 0}, 0, ground({2400, -3000, 0}), 11, *rig->owner, rig->world),
+            "A parked SpawnPoint car was given the vehicle AI.");
+    require(parked->physics && !parked->physics->following() && !parked->physics->aiState() &&
+                counter->sync(rig->random48) == 0 && rig->physics().worldAiControllers() == controllers,
+            "A parked SpawnPoint car drew lrand48, follows a mover or holds a controller.");
+
+    // Cop traffic (group 3, kind 3): the OG-435 follower, no draw, no controller.
+    auto police = std::make_unique<CityVehicleBody>();
+    require(!police->spawn(*cop, rig->terrain, {-2400, -6000, 0}, 0, ground({-2400, -6000, 0}), 3, *rig->owner, rig->world),
+            "A cop traffic car was given the civilian vehicle AI.");
+    require(police->physics->following() && !police->physics->aiState() && counter->sync(rig->random48) == 0 &&
+                rig->physics().worldAiControllers() == controllers,
+            "A cop traffic car does not follow its mover, drew lrand48 or holds a controller.");
+
+    // Civilian traffic (group 3, kind 0): setSpeed, addAI(vehicle, 0), one lrand48.
+    auto traffic = std::make_unique<CityVehicleBody>();
+    const std::array<float, 3> start{-2400, 0, 0};
+    require(traffic->spawn(*civ, rig->terrain, start, 90, ground(start), 3, *rig->owner, rig->world),
+            "A civilian traffic car was not given the vehicle AI.");
+    auto& v = traffic->physics->vehicle();
+    require(counter->sync(rig->random48) == 1, "SpawnPoint's addAI did not draw one lrand48.");
+    require(traffic->physics->aiState() == std::optional<std::uint32_t>{1} && !traffic->physics->following() &&
+                rig->physics().worldAiControllers() == controllers + 1 && (v.vehicleFlags() & 0xf80u) == 0xc00u &&
+                v.aiSpeed() == v.tuning().maxSpeed / 5.0f,
+            "The civilian traffic car is not civ_vehicle's state 1 with setSpeed's +776 and driveToLocation's 0xc00.");
+    require(rig->owner->aiManager()->manager().vehicleControllers().size() == controllers + 1,
+            "The traffic car's controller is not in the CityPlayback's AIManager.");
+    bool refused = false;
+    try {
+        traffic->spawn(*civ, rig->terrain, start, 90, ground(start), 3, *rig->owner, rig->world);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "SpawnPoint::spawn reused a car slot that holds a Vehicle.");
+
+    parked.reset();
+    police.reset();
+    // The world's frames drive it towards its GetNextRandomPos destination (the player's car stands still): its
+    // pose is its Vehicle's, and no frame draws lrand48 before the arrival (within 500 cm: EvNPCVehicle {19, 1} ->
+    // getNextPoint's next GetNextRandomPos). The flat fixture's two triangles have no neighbours, so the walk past
+    // the arrival is the live smoke's (retail navigation); the test stops 1500 cm short of it.
+    auto pose = start;
+    float yaw = 90;
+    auto triangle = ground(start);
+    const auto destination = v.aiState().destination;
+    const auto remaining = [&] { return std::hypot(destination[0] - pose[0], destination[1] - pose[1]); };
+    const auto initial = remaining();
+    int frames = 0;
+    for (; frames < 900 && remaining() > 1500; ++frames) {
+        rig->frame(33, 0, 0);
+        require(counter->sync(rig->random48) == 0, "A traffic car's frame drew lrand48 before its arrival (no collision "
+                                                   "here).");
+        require(v.aiState().destination == destination, "The traffic car's destination changed before its arrival.");
+        require(!traffic->moverFrame(rig->terrain, pose, yaw, triangle), "An AI traffic car followed a mover.");
+        const auto f = traffic->frame();
+        require(pose == f.position && yaw == f.yawDegrees, "The AI traffic car's pose is not its Vehicle's.");
+    }
+    require(initial > 1500 && remaining() <= 1500,
+            "The AI traffic car did not drive to its random destination (" + std::to_string(initial) + " -> " +
+                std::to_string(remaining()) + " cm).");
+    require(traffic->physics->aiState() == std::optional<std::uint32_t>{1}, "The traffic car left civ_vehicle's state 1.");
+
+    // Despawn: ~Vehicle runs clean's removeAI first.
+    traffic.reset();
+    require(rig->physics().worldAiControllers() == controllers &&
+                rig->owner->aiManager()->manager().vehicleControllers().size() == controllers,
+            "The despawned traffic car's controller stayed in the AIManager.");
+    std::cout << "SpawnPoint cars: parked and cop traffic without AI, civilian traffic civ_vehicle 1 (one lrand48), "
+              << initial << " -> " << remaining() << " cm in " << frames << " frames without a draw, controller gone at despawn\n";
+}
+
 // Holds a control for one second of 50 ms frames in a car already moving (forward, or backward when reverse)
 // under the chase camera and returns the side the car's path turned to as the camera saw it (+1 right, -1 left)
 // and the side the steered wheels lean to (+1 right: a negative CityVehiclePose::steering).
@@ -986,6 +1096,7 @@ int main(int argc, char** argv) try {
     chaseCar(car, cityRetailVehicleActor(opening, "aCooper_00"));
     sharedAiManager(car, cityRetailVehicleActor(opening, "aCooper_00"));
     trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    spawnPointCars(car, cityRetailVehicleActor(opening, "aPickup_00"));
 
     const auto key = [](WPARAM code, WPARAM throttle = 'W') {
         return [code, throttle](Win32TouchInput& input) {

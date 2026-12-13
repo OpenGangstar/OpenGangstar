@@ -2945,6 +2945,34 @@ CityVehicleFrame CityVehicleBody::frame() const
     return physics->frame();
 }
 
+bool CityVehicleBody::spawn(const CityActor& actor, const CityTerrain& terrain, const std::array<float, 3>& position,
+                            float yaw, std::optional<size_t> groundTriangle, int32_t groupType, CityPlayback& playback,
+                            const CityOpening& opening)
+{
+    // SpawnPoint::spawn 0x3067d5: OnSpawn (Vehicle::init -> CreateBody), SetRotation / SetPosition, PhysicAttributes::
+    // Init (0x3068d2) on the spawn point's ground triangle, then the node+672 pose (0x30696c..0x306996).
+    if (physics) throw std::logic_error("OG-469: SpawnPoint::spawn of a car slot that already holds a Vehicle.");
+    attach(actor, terrain, position, yaw, groundTriangle, false);
+    if (groupType == 11) return false; // cmp #0xb at 0x3069a6: a parked car gets no AI
+    if (groupType != 3)
+        throw std::logic_error("OG-469: SpawnPoint::spawn of a car in group " + std::to_string(groupType) +
+                               " (only the car groups 3 and 11 spawn Vehicles).");
+    if (physics->vehicle().kind240() == 3) {
+        // Deviation (VEHICLE.md OG-469, open): addAI would make a CopVehicleController (0x340398), whose callees
+        // (WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject) this AIManager does not bind. Cop traffic keeps
+        // the OG-435 follower.
+        physics->setFollowing(true);
+        return false;
+    }
+    if (!playback.random48)
+        throw std::logic_error("OG-469: AIManager::addAI(vehicle, 0) 0x3069ba draws GetNextRandomPos' lrand48 without the "
+                               "application stream.");
+    playback.bindAiWorld(terrain); // OG-463: the session's AIManager
+    CityPlayback::AiScope scope(playback, opening, terrain);
+    physics->spawnTraffic(*playback.random48); // setSpeed 0x3069ac, addAI(vehicle, 0) 0x3069ba
+    return true;
+}
+
 // The player's PhysicAttributes: one PhysicInfo, no supplied body and no jump composition (the
 // RetailActorPhysics owned controller's construction). It keeps its heightmap context alive.
 struct CityPlayerPhysicAttributes {
@@ -4945,8 +4973,11 @@ CityPlayback CityPlayback::detachedCopy() const
 {
     CityPlayback copy = *this;
     if (ai) {
-        if (!ai->manager().npcControllers().empty() || !ai->manager().vehicleControllers().empty())
-            throw std::logic_error("CityPlayback::detachedCopy: the AIManager holds a controller (not copyable).");
+        // OG-469: the vehicle controllers (the AI traffic, the rival, the Cooper) stay with this playback's manager and
+        // its vehicle world: the copy's fresh manager has none, and binding it to that world while they exist throws
+        // (CityVehicleWorld::bindAi), so the copy cannot step those cars.
+        if (!ai->manager().npcControllers().empty())
+            throw std::logic_error("CityPlayback::detachedCopy: the AIManager holds an NPC controller (not copyable).");
         // OG-463: an AIManager of its own without controllers (EvNPC 16 then reaches only its WantedLevelManager
         // forwarder, which the copy leaves unbound: the copy's raises cannot reach this playback's WantedLevelManager).
         copy.fightAi.reset();

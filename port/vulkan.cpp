@@ -849,9 +849,12 @@ struct CityRender : CityMaterialPipelines {
         CityAmbientDrive drive;
         bool pursuing = false;
         // OG-435: a car's Vehicle (SpawnPoint::spawn's OnSpawn: Vehicle::init 0x30fedd -> CreateBody 0x30fac9).
-        // Traffic (group 3) follows CityAmbientDrive; parked (group 11) is the Vehicle alone. Despawn
-        // (OnDespawn 0x310e75 -> clean 0x310dcd) destroys it with the slot.
+        // OG-469: created at the spawn (CityVehicleBody::spawn). Civilian traffic (group 3) is driven by its
+        // VehicleController (SpawnPoint::spawn's setSpeed / addAI(vehicle, 0)); cop traffic (kind 3) still follows
+        // CityAmbientDrive; parked (group 11) is the Vehicle alone. Despawn (OnDespawn 0x310e75 -> clean 0x310dcd:
+        // removeAI first) destroys it with the slot.
         CityVehicleBody body;
+        bool aiDriven = false; // OG-469: the vehicle AI drives the car (its pose is its Vehicle's)
     };
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
@@ -4998,6 +5001,22 @@ void syncCitySpawnPlaybackCar(CityRender& city)
     city.spawnPlaybackCar.reset();
 }
 
+// One world frame stepped by an AI car's own advance (no input: the car does not drive).
+void advanceCityAiVehicleWorld(CityRender& city, CityVehiclePhysics& physics, double deltaMs)
+{
+    CityVehicleCallees callees;
+    callees.random48 = city.random48;
+    callees.audio = city.audio.get();
+    callees.randomizer = &retailApplicationRandomizer();
+    callees.raisePlayerEvent = city.playback.playerEvent;
+    CityVehicleStatistics statistics;
+    // OG-463: the world's controllers are the session's AIManager's, with the CityPlayback as PlayerTest.
+    bindCityAiManager(city);
+    city.playback.bindAiWorld(city.terrain);
+    CityPlayback::AiScope scope(city.playback, city.opening, city.terrain);
+    physics.advance(deltaMs, 0, 0, callees, statistics);
+}
+
 // OG-441: GS3DStuff::update steps every Vehicle each frame. The CityPlayback car's advance (CityPlayback::drive) is
 // the world's frame; in a frame it did not run (no playback car Vehicle, or drive() skipped) an AI car's owner runs it
 // (`body`'s advance: no input, the car does not drive) so the AI keeps driving.
@@ -5005,20 +5024,34 @@ void stepAiVehicleWorld(CityRender& city, CityVehicleBody& body, double deltaMs)
 {
     if (!body.physics) return;
     auto& physics = *body.physics;
-    if (physics.worldFrames() == city.aiWorldFrame) {
-        CityVehicleCallees callees;
-        callees.random48 = city.random48;
-        callees.audio = city.audio.get();
-        callees.randomizer = &retailApplicationRandomizer();
-        callees.raisePlayerEvent = city.playback.playerEvent;
-        CityVehicleStatistics statistics;
-        // OG-463: the world's controllers are the session's AIManager's, with the CityPlayback as PlayerTest.
-        bindCityAiManager(city);
-        city.playback.bindAiWorld(city.terrain);
-        CityPlayback::AiScope scope(city.playback, city.opening, city.terrain);
-        physics.advance(deltaMs, 0, 0, callees, statistics);
-    }
+    if (physics.worldFrames() == city.aiWorldFrame) advanceCityAiVehicleWorld(city, physics, deltaMs);
     city.aiWorldFrame = physics.worldFrames();
+}
+
+// OG-469: the first SpawnPoint car the vehicle AI drives (its Vehicle is in the terrain's world), if any.
+CityVehiclePhysics* cityAiTrafficVehicle(CityRender& city)
+{
+    for (auto& pose : city.spawnPoses)
+        if (pose && pose->aiDriven && pose->body.physics) return pose->body.physics.get();
+    return nullptr;
+}
+
+// OG-469: the vehicle world's frame count before CityPlayback::drive (none without an AI traffic car).
+std::optional<std::uint64_t> cityAiTrafficWorldFrames(CityRender& city)
+{
+    const auto* traffic = cityAiTrafficVehicle(city);
+    return traffic ? std::optional{traffic->worldFrames()} : std::nullopt;
+}
+
+// OG-469: GS3DStuff::update steps every Vehicle each frame (its list-1 Update loop 0x2e0816 and the physics loop
+// before ScriptManager::update), so the AI traffic cars drive whether or not the player has a car. A frame whose
+// CityPlayback::drive did not step the world (`before`: the frame count before drive) is stepped here, right after
+// drive, by a traffic car's own advance. stepAiVehicleWorld (the race rival, the Cooper) then sees the world stepped.
+void stepCityAiTrafficWorld(CityRender& city, std::optional<std::uint64_t> before, double deltaMs)
+{
+    if (!before) return;
+    auto* traffic = cityAiTrafficVehicle(city);
+    if (traffic && traffic->worldFrames() == *before) advanceCityAiVehicleWorld(city, *traffic, deltaMs);
 }
 
 // OG-332: whether SpawnPoint slot `slot` is the car the player drives (the current spawnPlaybackCar binding).
@@ -6147,6 +6180,16 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
         throw std::runtime_error("This game data does not contain the saved opening checkpoint.");
     const auto ground = city.terrain.groundContact(*checkpoint.position);
     if (!ground) throw std::runtime_error("No walkable ground at the saved checkpoint.");
+    // OG-469 review: a checkpoint load is a level reload (GS3DStuff::tearDown 0x2df419: AIManager clean 0x2df426,
+    // SpawnPoint::ClearAllSpawnInstances 0x307029 at 0x2df4d4). The SpawnPoint objects leave before the new
+    // CityPlayback (and its AIManager) replaces this one: an AI traffic car's VehicleController would otherwise stay
+    // in the old AIManager and the next bindAi would throw. Its despawn (~Vehicle: clean's removeAI) runs here.
+    if (city.spawnScheduler)
+        for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot)
+            if (city.spawnPoses[slot]) {
+                city.spawnScheduler->release(slot);
+                city.spawnPoses[slot].reset();
+            }
     auto& playback = city.playback;
     playback = CityPlayback{};
     playback.bulletTraceView = city.combatDraw.get(); // OG-431
@@ -6704,12 +6747,13 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
         const auto* target = contact ? &position : nullptr;
         // OG-435: a car is a Vehicle of the CityPlayback car's world. A held traffic car (hit, dead or blocked:
         // CityVehiclePhysics::follow) and a parked car take the Vehicle's pose; the drive picks its way again from
-        // there once the hold ends.
+        // there once the hold ends. OG-469: a car the vehicle AI drives takes its Vehicle's pose every frame (the
+        // world's frame, Vehicle::Update's _processAIFlags, moved it).
         const bool car = pose.objectType == 3;
         bool moves = true;
         if (car) {
             pose.body.attach(citySpawnCarActor(city, slot), city.terrain, pose.motion.position, pose.motion.yaw,
-                             pose.motion.groundTriangle, pose.groupType == 3);
+                             pose.motion.groundTriangle, pose.groupType == 3 && !pose.aiDriven);
             moves = pose.body.moverFrame(city.terrain, pose.motion.position, pose.motion.yaw, pose.motion.groundTriangle);
             if (!moves) pose.drive = {};
         }
@@ -6736,8 +6780,17 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
             origin[2] = ground->height;
             CityPlayerPose motion{origin, point.rotation[2]};
             motion.groundTriangle = ground->triangle;
-            city.spawnPoses[slot] = CityRender::SpawnPose{motion, point.rotation, point.objectType,
-                point.objectType == 3 || point.objectType == 11 ? 3 : 5};
+            auto& spawned = city.spawnPoses[slot].emplace(CityRender::SpawnPose{motion, point.rotation,
+                point.objectType, point.objectType == 3 || point.objectType == 11 ? 3 : 5});
+            // OG-469: SpawnPoint::spawn's car part at the spawn (OnSpawn's body; traffic: setSpeed 0x3069ac and
+            // AIManager::addAI(vehicle, 0) 0x3069ba, whose GetNextRandomPos draws the frame's lrand48 here, in
+            // updateVisibility's SpawnPoint::Update after the frame's vehicle, script and camera updates).
+            if (spawned.objectType == 3) {
+                bindCityAiManager(city);
+                city.playback.random48 = city.random48; // the application lrand48 stream (presentImages binds it too)
+                spawned.aiDriven = spawned.body.spawn(citySpawnCarActor(city, slot), city.terrain, motion.position,
+                    motion.yaw, motion.groundTriangle, spawned.groupType, city.playback, city.opening);
+            }
             if (policeContact(slot, origin)) ++pursuers;
             return true;
         });
@@ -11662,12 +11715,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 bindCityAiManager(*cityRender);
                 const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
                 const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
+                const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
                 // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
                 // car interaction); it drops the car button under the lock itself (carButtonAccepted).
                 const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !cityBlockingTutorialShown(*cityRender)
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
+                // OG-469: the AI traffic cars' world frame when drive() stepped none (no playback car, or drive skipped).
+                stepCityAiTrafficWorld(*cityRender, trafficWorldFrames, delta);
                 cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
                 // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
@@ -14661,7 +14717,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                            opponent.pose.position[1] - playback.player->position[1]);
                                 if (d < nearest) nearest = d, target = &opponent, targetName = name;
                             }
-                            if (!target) break;
+                            if (!target) {
+                                // OG-469: the last Locos can fall together in the two frames that follow a kill (the
+                                // tag check below), so every target is down without the count having seen it.
+                                kills = static_cast<int>(std::count_if(playback.locoOpponents.begin(),
+                                    playback.locoOpponents.end(), [&](const auto& entry) {
+                                        return isTarget(entry.first) && entry.second.health <= 0; }));
+                                for (const auto& [name, opponent] : playback.locoOpponents)
+                                    if (opponent.health <= 0 && opponent.taggedForKill)
+                                        throw std::runtime_error("Script 27 did not clear a fallen Loco's tag.");
+                                break;
+                            }
                             if (const auto& lock = playback.locoLockTarget; lock && isTarget(*lock) &&
                                 playback.locoOpponents.at(*lock).health > 0) {
                                 targetName = *lock;
@@ -15868,9 +15934,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Vehicle::collision's impact sound; two draws on this path), and it moves differently from the
                         // scaffold, so the spawns drawn around it (SpawnPoint's Randomizer and lrand48 rolls) differ.
                         // Both states are deterministic across runs.
-                        if (randomizerState != 0x4a8de8du || lrand48State != 0x923dae607142ull)
+                        // OG-469 re-pin (was Randomizer 0x4a8de8d, lrand48 0x923dae607142): the civilian SpawnPoint
+                        // traffic is driven by its VehicleController. Each traffic spawn's addAI(vehicle, 0) 0x3069ba and
+                        // each arrival's getNextPoint draw GetNextRandomPos' lrand48, the AI cars' sensors play
+                        // Vehicle::playHorn (two lrand48) and their collisions Vehicle::collision's sound, and the cars'
+                        // own poses change the spawn densities (SpawnPoint's Randomizer). The per-frame draw order and
+                        // its known deviations are in VEHICLE.md "OG-469". Both states are deterministic across runs.
+                        if (randomizerState != 0x2a54c4e5u || lrand48State != 0x4dae0a9d4a37ull)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x4a8de8d, lrand48 0x923dae607142).");
+                                                     "(Randomizer 0x2a54c4e5, lrand48 0x4dae0a9d4a37).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;

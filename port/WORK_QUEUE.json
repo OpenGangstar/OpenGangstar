@@ -10516,9 +10516,15 @@
     },
     {
       "id": "OG-469",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Civilian traffic AI: call spawnTraffic from updateCitySpawns as SpawnPoint::spawn does (0x3067d5, setSpeed 0x3069ac, addAI 0x3069ba). Every spawn draws lrand48, so every matrix stream after the first spawn moves, including cp31: re-pin only with evidence of the original per-frame draw order, 3 identical runs per case, and the race still winnable. Then cop traffic (spawnNPCInVehicle, EvNPCVehicle 18/19 with flags344 0x2000, canSeeLevelObject), the wrecked spawn car explosion (5000 ms timer, repair-light node, spawn pose), and route the explosion EvNPC through the shared AIManager.",
-      "notes": "From the OG-463 review."
+      "notes": "From the OG-463 review. Done (civilian): SpawnPoint traffic drives with the original VehicleController through the shared AIManager (SpawnPoint::Update 0x307781 from updateVisibility 0x2e0a8e; spawn 0x3067d5, parked stop at 0x3069a6, setSpeed 0x3069ac, addAI(vehicle, 0) 0x3069ba; despawn clean 0x310dcd removeAI). Draw-order traces place the addAI and arrival draws in the original phases. Re-pinned cp31 Randomizer 0x2a54c4e5 / lrand48 0x4dae0a9d4a37; fights moved in cp25_2..cp28_5 (worst case now 160 of 500 lost), cp28_5 enters a Van (different parked Randomizer pick), cp36 +1 frame; opening and retail pins unchanged. detachedCopy refuses only NPC controllers; script 27 harness counts fallen targets. Reviewer fixed a real restore crash: restoreOpeningCheckpoint releases all SpawnPoint objects first, as GS3DStuff::tearDown 0x2df419 does. BATCH134 with the full matrix."
+    },
+    {
+      "id": "OG-470",
+      "status": "TODO",
+      "description": "Traffic follow-ups: move the SpawnPoint despawn to after the world Update phase using the start-of-frame spawn centres (checkForDespawn 0x2e0880; the port despawns after physics); gate the traffic step, the Cooper step and spawns under GSBlockingTutorial as drive() is (the original runs no GS3DStuff::update there); pedestrian controllers (addAI(npc, 0)) and the object-list update order (cars before NPCs today); cop traffic (CopVehicleController: WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject); the wrecked spawn car explosion; route retailCityExplosion's EvNPC through the shared AIManager.",
+      "notes": "From the OG-469 review."
     }
   ],
   "orchestrator_resources": [
