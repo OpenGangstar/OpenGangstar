@@ -39,6 +39,7 @@
 #include "retail_script_vm.h"
 #include "retail_collada_animator.h" // OG-294
 #include "retail_vehicle.h"          // OG-294
+#include "world_host_wanted.h"        // OG-175: RetailWorldDriveWellVehicles
 #include "retail_mission_car_marks.h" // OG-306
 #include "retail_mission_car_explosion.h" // OG-424
 #include "retail_scene_pool.h"       // OG-306
@@ -1230,6 +1231,10 @@ struct CityRender : CityMaterialPipelines {
     RetailPlayer scriptPlayerCar;
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
+    // OG-175: RetailTravelHooks::driveWellVehicle's adapters (one RetailDriveWellVehicleOf per RetailVehicle,
+    // world_host_wanted.h) over cityScriptRetailVehicle. Declared before `playback`: the DriveWell slots of
+    // playback.missionConditions read them until they are destroyed.
+    std::unique_ptr<RetailWorldDriveWellVehicles<RetailVehicle>> driveWellVehicles;
     // OG-320: PlayerTest +316 (unknown316, setLastUsedVehicle 0x301ebd): the last car the player drove. Only
     // the PlayerTest constructor and Respawn (with a vehicle) clear it; leaving a car keeps it.
     RetailPlayerObjectWord scriptPlayerLastUsedVehicle;
@@ -6152,6 +6157,12 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
         }
         throw RetailScriptError("unbound host: LevelObject::Stop 0x00316839 (" + std::string(name) + ")");
     };
+    // OG-175: the genuine Vehicle behind a script vehicle name (MissionConditionDriveWell 0x337151 of opcode 72, and
+    // opcode 86 DriveBad's Vehicle reads and +511 store): the CityPlayback car's RetailVehicle.
+    if (!city.driveWellVehicles)
+        city.driveWellVehicles = std::make_unique<RetailWorldDriveWellVehicles<RetailVehicle>>(
+            [&city](std::string_view name) { return cityScriptRetailVehicle(city.playback, city.opening, name); });
+    travel.driveWellVehicle = [&city](std::string_view name) { return (*city.driveWellVehicles)(name); };
     bindCityEscapeObjects(city, travel);
 }
 

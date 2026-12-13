@@ -134,6 +134,8 @@ struct RetailTravelHooks {
     // OG-166: the genuine Vehicle object behind a script vehicle name, for the MissionConditionDriveWell
     // of Script opcode 72 (RetailDriveWellVehicleOf<RetailVehicle>); null when the named vehicle is not
     // a RetailVehicle instance. The object must outlive the Mission condition slot that reads it.
+    // OG-175: also opcode 86 DriveBad's Vehicle reads (getHealth, +511 load/store, +506..509, +648); production
+    // binds it over CityRender::driveWellVehicles (vulkan.cpp bindRetailScriptWorld, cityScriptRetailVehicle).
     std::function<RetailDriveWellVehicle*(std::string_view)> driveWellVehicle;
     // OG-181: Factions::s_factions, the ONE application RetailFactions (production: CityRender's).
     // The Script VM's Factions::setFactionAsEnemy 0x002fbfcd (ActorAttack 29 on the Player,

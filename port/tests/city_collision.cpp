@@ -19,6 +19,7 @@ int wmain(int argc, wchar_t** argv)
             const auto& opening = *openingOwner;
             const auto& retailCar = cityRetailVehicleActor(opening);
             verifyDoorSounds(retailCar);
+            verifyScriptRetailVehicle(retailCar);
             verifyVehicleCameraAfterOpening(retailCar);
             std::cout << "city_collision vehicle fixtures passed\n";
             return 0;

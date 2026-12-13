@@ -43,6 +43,7 @@
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_script_vm.h"
+#include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
 
 #include <array>
 #include <cstdint>
@@ -168,7 +169,8 @@ class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {
   private:
     RetailScriptHost &h;
     RetailWorldSession &s;
-    std::map<const RetailVehicle *, std::unique_ptr<RetailDriveWellVehicle>> driveWell;
+    // OG-175: the one RetailDriveWellVehicleOf owner (world_host_wanted.h), one adapter per Vehicle.
+    RetailWorldDriveWellVehicles<RetailVehicle> driveWell;
 };
 
 // The ScriptManager / application owners of the K37 callees, read at every call (the originals are globals

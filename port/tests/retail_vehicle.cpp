@@ -6,6 +6,7 @@
 // compiled into libsanangeles.so).
 #include "retail_vehicle.h"
 #include "world_host_vehicle_attributes.h"
+#include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
 
 #include "retail_ai.h"
 #include "retail_character.h"
@@ -1181,7 +1182,9 @@ struct Outcome109 {
     std::uint32_t morphStores = 0;
 };
 
-Outcome109 run109(const OriginalScenario109 &t, bool trace) {
+// OG-175: `observe` sees the Vehicle after each scripted event (before the frame's physics).
+using EventObserver = std::function<void(const OriginalEvent &, RetailVehicle &)>;
+Outcome109 run109(const OriginalScenario109 &t, bool trace, const EventObserver &observe = {}) {
     const int baseCount = int(std::size(originalScenarios));
     const OriginalScenario &s = t.base < baseCount ? originalScenarios[t.base] : originalBases142[t.base - baseCount];
     Outcome109 out;
@@ -1359,6 +1362,8 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
             case 24: v.setAiSpeed(number(e.a)); break;
             default: throw std::logic_error("unknown OG-109 event");
             }
+            if (observe)
+                observe(e, v);
         }
         state.accumulatorSeconds = 0;
         vehicles.clear(); // 0x2e085c, then the s_type == 3 push_back of the GameObjectManager pass
@@ -2766,6 +2771,65 @@ void og252() {
 }
 } // namespace
 
+// ---- OG-175: Vehicle +511 bit 2 (mask 2) and the RetailDriveWellVehicle adapter over the genuine RetailVehicle.
+// Vehicle::collision 0x313385 stores +511 = 0 first (0x3133b0); its sound path (0x31385c, the car above 10 km/h after an
+// impact above 10 km/h) ORs 2 into +511 for a type-5 / type-8 contact (an NPC / the player: ldrb, orrs #2, strb at
+// 0x31381c..0x313820). MissionConditionDriveWell::evaluate (ldrb 0x336e42, bics / strb 0x3370b4..0x3370b6) and Script
+// opcode 86 DriveBad (ldrb 0x33c31c, bics / strb 0x33c322..0x33c324) read the bit and store +511 without it.
+// The oracle rows (og109_vehicle.py, frame hashes with +511) already pin collision; this replays every scripted
+// collision of them and checks the bit and the adapter both production Script VM paths read it through
+// (RetailWorldDriveWellVehicles<RetailVehicle>, world_host_wanted.h).
+namespace og175 {
+struct Counts {
+    std::size_t collisions = 0, set = 0, cleared = 0;
+};
+Counts run() {
+    Counts counts;
+    for (const auto &t : originalScenarios109) {
+        auto adapters = std::make_unique<RetailWorldDriveWellVehicles<RetailVehicle>>();
+        // A failed check is recorded and thrown after run109: an exception through its frame unwinds the rig with
+        // live Box2D bodies (a fail-fast exit instead of the message).
+        std::string failure;
+        const auto check = [&](bool value, const std::string &message) {
+            if (!value && failure.empty())
+                failure = message;
+        };
+        const auto observe = [&](const OriginalEvent &e, RetailVehicle &v) {
+            if (e.kind != 6 || !failure.empty())
+                return;
+            ++counts.collisions;
+            const auto type = static_cast<std::int32_t>(e.d);
+            const float a = number(e.a), b = number(e.b), c = number(e.c);
+            const float impactKmh = std::sqrt(a * a + b * b + c * c) / 1000.0f * 3600.0f;
+            const bool expected = (type == 5 || type == 8) && impactKmh > 10.0f && v.getSpeedKmh() > 10.0f;
+            const std::uint8_t flags = v.stopFlags();
+            check(((flags & 2) != 0) == expected,
+                  std::string("Vehicle::collision +511 bit 2 (0x313820) differs: ") + t.label);
+            // The adapter is one object per Vehicle and reads the RetailVehicle fields.
+            auto &adapter = adapters->of(v);
+            check(&adapters->of(v) == &adapter, "one RetailDriveWellVehicleOf per RetailVehicle");
+            check(adapter.flags511() == flags && adapter.health() == v.tuning().health &&
+                      adapter.speedKmh() == v.getSpeedKmh() && adapter.wheelContacts() == v.wheelContacts() &&
+                      adapter.skid() == v.skid(),
+                  std::string("RetailDriveWellVehicleOf reads differ from the RetailVehicle: ") + t.label);
+            if (!(flags & 2))
+                return;
+            ++counts.set;
+            // evaluate's / DriveBad's store: +511 without bit 2, the other bits kept (bit 0: the stop-drag).
+            adapter.setFlags511(static_cast<std::uint8_t>(flags & ~2));
+            check(v.stopFlags() == (flags & ~2) && adapter.flags511() == (flags & ~2),
+                  std::string("the +511 store through the adapter differs: ") + t.label);
+            ++counts.cleared;
+            v.setStopFlags(flags); // the oracle row continues with the original's +511
+        };
+        run109(t, false, observe);
+        require(failure.empty(), failure);
+    }
+    require(counts.set > 0, "no scripted type-5 / type-8 collision set +511 bit 2");
+    return counts;
+}
+} // namespace og175
+
 int main(int argc, char **argv) {
     try {
         if (argc == 3 && std::string(argv[1]) == "--dump-assets") {
@@ -2783,6 +2847,7 @@ int main(int argc, char **argv) {
         }
         contracts();
         og252();
+        const auto og175Counts = og175::run();
         const std::size_t disableRows = og308::run();
         og336UnboundDisable();
         const std::size_t enableRows = og329::run();
@@ -2852,6 +2917,9 @@ int main(int argc, char **argv) {
                   << enableRows << " compared rows.\n";
         std::cout << "Vehicle::OnSpawn / OnDespawn matched original execution: 7 scenarios, " << spawnRows
                   << " compared rows.\n";
+        std::cout << "OG-175 Vehicle +511 bit 2 (collision 0x313820) and RetailDriveWellVehicleOf: "
+                  << og175Counts.collisions << " scripted collisions, " << og175Counts.set << " set bit 2, "
+                  << og175Counts.cleared << " cleared through the adapter.\n";
         std::cout << "OG-360 / OG-370 Vehicle body node read (Box2DUserInfo +4, CastRay detailed): " << bodyNodeRows
                   << " checks.\n";
         return 0;

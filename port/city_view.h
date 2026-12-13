@@ -19,6 +19,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1454,6 +1455,12 @@ float cityVehicleGetSpeed(const CityVehiclePose& vehicle);
 // production owner: throws RetailScriptError "unbound host: <callee> (<vehicle> is not the production car)".
 CityVehiclePose& cityPlaybackCar(CityPlayback& playback, const CityOpening& opening, const std::string& vehicle,
                                  const char* callee);
+// OG-175: the genuine Vehicle (RetailVehicle) behind a script vehicle name in the CityRender path, the object
+// RetailTravelHooks::driveWellVehicle adapts (MissionConditionDriveWell 0x337151 and opcode 86 DriveBad read and
+// store its +511). Both scripts target PlayerTest::getVehicle, which is the CityPlayback car (the opening vehicle
+// actor); its Vehicle is CityVehiclePose::physics, which CityPlayback::drive creates at the car's first frame.
+// Null for any other name, and while that car has no Vehicle.
+RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening& opening, std::string_view vehicle);
 void updateCityVehicleSuspension(const CityActor& actor, CityVehiclePose& vehicle,
                                   const std::vector<CityWheelRange>& wheels, const CityTerrain& terrain,
                                   double deltaMs);

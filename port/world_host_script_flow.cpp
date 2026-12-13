@@ -177,11 +177,7 @@ void RetailScriptFlowFacadeWorld::playerTeleportTo(RetailScriptObject target) {
     player.teleportTo(destination);
 }
 RetailDriveWellVehicle &RetailScriptFlowFacadeWorld::driveWellVehicle(RetailScriptObject vehicle) {
-    auto &native = nativeVehicle(vehicle, "MissionConditionDriveWell(Vehicle*) 0x337151");
-    auto &slot = driveWell[&native];
-    if (!slot)
-        slot = std::make_unique<RetailDriveWellVehicleOf<RetailVehicle>>(native);
-    return *slot;
+    return driveWell.of(nativeVehicle(vehicle, "MissionConditionDriveWell(Vehicle*) 0x337151"));
 }
 void RetailScriptFlowFacadeWorld::vehicleExplode(RetailScriptObject vehicle) { h.vehicleExplode(vehicle); }
 

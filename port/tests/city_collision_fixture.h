@@ -443,6 +443,7 @@ void verifyGameplayMovementAxes();
 // city_collision_vehicles.cpp: vehicle lights, and the retail opening car's door sounds and camera (--vehicles).
 void verifyVehicleLights();
 void verifyDoorSounds(const CityActor& retailCar);
+void verifyScriptRetailVehicle(const CityActor& retailCar); // OG-175
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar);
 
 // city_collision_assets.cpp: the retail-data checks of the asset mode (scripts, opening, payphone, retry).

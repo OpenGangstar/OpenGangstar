@@ -387,11 +387,11 @@ pieces are in `retail_mission_production.h/.cpp`, which
   - OG-166: the Script VM's opcode 72 (DriveWell) registers a
     `RetailDriveWellSlot` through the same helper. It needs
     `RetailTravelHooks::driveWellVehicle` (the genuine RetailVehicle) and
-    `RetailMissionHooks::wanted`. No production site binds the first yet,
-    because the production cars are `CityVehiclePose`, not RetailVehicle
-    instances. Opcode 72 is then reported as `unbound host:
-    MissionConditionDriveWell(Vehicle*) 0x00337151 ...`, not as a
-    RetailMissionError.
+    `RetailMissionHooks::wanted`. OG-175: `bindRetailScriptWorld` binds the
+    first at every production site to the CityPlayback car's RetailVehicle
+    (SIDE_MISSIONS.md "OG-175"). A name without a RetailVehicle is reported
+    as `unbound host: MissionConditionDriveWell(Vehicle*) 0x00337151 ...`,
+    not as a RetailMissionError.
   - `bindMissionLifecycle` binds `mission`, `missionHost` and `conditions`
     together. The six Script VM sites that bound only `conditions` now bind
     the Mission as well:

@@ -701,7 +701,7 @@ ctor (PlayerTest.cpp:2199).
 | playerFlags | `objectMotion` (WaitForStop and other full reads). In 16/18 only bit 0x8000 matters (`playerScriptedMovement`). Elsewhere the VM tests only 0x400 (in a vehicle, `occupiedVehicle`) and clears 0x1000 (move-to-target, set only by PlayerTest's scripted moveTo, which no native path issues) |
 | setPlayerFlags, setPlayerCarState, controlLock/Unlock | accepted only when the native state already has the stored value |
 | playerCarState | `travel.playerCarState` |
-| speed, movementFlags, npcFlags | `objectMotion` |
+| speed, movementFlags, npcFlags | `objectMotion`; OG-175 review: `speed` of a name with a genuine Vehicle (`RetailTravelHooks::driveWellVehicle`) is `Vehicle::GetSpeed` 0x307ba5 (`RetailVehicle::getSpeedKmh`) |
 | playerContext, refreshEvents, saveGame | the call's arguments |
 | vehicle(player), isEnabled(occupied vehicle) | `travel.occupiedVehicle` |
 | enable in 64/105, and disable/isEnabled of an enabled checkpoint | `travel.setActive` |
@@ -1329,7 +1329,9 @@ There are three paths:
    always throw `unbound host: ...`, 46 that throw on some branches (mixed), 41 that work only when vulkan.cpp
    binds the `RetailMissionHooks` / `RetailTravelHooks` function for that call (hook), and 36 that are real
    (35) or recorded (1).
-   The table below classifies each opcode by the worst host method it can reach.
+   The table below classifies each opcode by the worst host method it can reach. OG-175 (after the audit): opcode
+   86's five Vehicle methods and `speed` (OG-175 review: Vehicle::GetSpeed 0x307ba5) read the CityPlayback car's RetailVehicle through `RetailTravelHooks::driveWellVehicle`
+   and throw only for a name without one, so its row is `mixed`; the counts above are the OG-317 audit's.
 3. **K33 facade (`RetailWorldScriptHost`, world_host_script_facade.h).** It routes all 182 methods to native
    owners, but nothing outside the tests composes it (retiring `RetailMissionScriptHost` is OG-289). Its
    direct strict stops on the executeCommand path are: `enable` / `disable` of a Vehicle (opcodes 21, 22,
@@ -1411,7 +1413,7 @@ commands, which have their own classes. Counts of retail commands (opcode table)
 | 83 | strict | `placeItem` | `position` | - |
 | 84 | strict | `removeAllPlacedItems` | - | - |
 | 85 | real | - | - | - |
-| 86 | strict | `setVehicleEventFlags`, `vehicleEventFlags`, `vehicleHealth`, `vehicleSkid`, `vehicleWheelContacts` | `vehicle` | `displayOnMinimap`, `missionObjective`, `showHighlight`, `wantedLevel` |
+| 86 | mixed | - | `setVehicleEventFlags`, `speed`, `vehicle`, `vehicleEventFlags`, `vehicleHealth`, `vehicleSkid`, `vehicleWheelContacts` | `displayOnMinimap`, `missionObjective`, `showHighlight`, `wantedLevel` |
 | 87 | mixed | - | `isDead`, `vehicleExplosionFinished` | `displayOnMinimap`, `showHighlight` |
 | 88 | strict | `isPhotographed` | - | `displayOnMinimap`, `showHighlight` |
 | 89 | mixed | - | `missionFail`, `vehicle` | `displayOnMinimap`, `moveObject`, `showHighlight`, `vehicleExploding` |

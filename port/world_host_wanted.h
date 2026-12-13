@@ -43,7 +43,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string_view>
+#include <utility>
 
 class RetailHudWantedMeter;
 class RetailWorldAchievements;
@@ -128,17 +130,26 @@ class RetailWorldWantedHost final : public RetailWantedHost {
 // name's Vehicle (K34, HOST_INVENTORY.md; null when the name is not a Vehicle). One
 // RetailDriveWellVehicleOf adapter per Vehicle, kept for this object's lifetime (a Mission condition
 // slot may read it until the Mission clears it); the Vehicle must outlive the slots reading it.
+// OG-175: the one adapter owner of both production Script VM paths. The CityRender path binds the
+// lookup (vulkan.cpp bindRetailScriptWorld over cityScriptRetailVehicle); the session path resolves its
+// LevelObject itself and calls of() (RetailScriptFlowFacadeWorld::driveWellVehicle).
 template <class Vehicle> class RetailWorldDriveWellVehicles {
   public:
     using Lookup = std::function<Vehicle *(std::string_view)>;
-    explicit RetailWorldDriveWellVehicles(Lookup lookup) : lookup(std::move(lookup)) {}
+    explicit RetailWorldDriveWellVehicles(Lookup lookup = {}) : lookup(std::move(lookup)) {}
     RetailDriveWellVehicle *operator()(std::string_view name)
     {
+        if (!lookup) throw std::logic_error("RetailWorldDriveWellVehicles: no script vehicle name lookup bound.");
         Vehicle *const vehicle = lookup(name);
         if (!vehicle) return nullptr;
-        auto &adapter = adapters[vehicle];
-        if (!adapter) adapter = std::make_unique<RetailDriveWellVehicleOf<Vehicle>>(*vehicle);
-        return adapter.get();
+        return &of(*vehicle);
+    }
+    // The adapter of `vehicle` (created at the first call, then the same object).
+    RetailDriveWellVehicle &of(Vehicle &vehicle)
+    {
+        auto &adapter = adapters[&vehicle];
+        if (!adapter) adapter = std::make_unique<RetailDriveWellVehicleOf<Vehicle>>(vehicle);
+        return *adapter;
     }
 
   private:
@@ -146,4 +157,5 @@ template <class Vehicle> class RetailWorldDriveWellVehicles {
     std::map<Vehicle *, std::unique_ptr<RetailDriveWellVehicleOf<Vehicle>>> adapters;
 };
 // Production: RetailWorldDriveWellVehicles<RetailVehicle> (retail_vehicle.h; world_host_wanted.cpp
-// instantiates it over the RetailVehicle accessors).
+// instantiates it over the RetailVehicle accessors). OG-175: CityRender::driveWellVehicles (vulkan.cpp)
+// and RetailScriptFlowFacadeWorld::driveWell (world_host_script_flow.h) are its two instances.

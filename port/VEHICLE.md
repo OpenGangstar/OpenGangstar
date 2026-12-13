@@ -1226,6 +1226,9 @@ in `logs/arm/`):
   `(int)(damageFactor × kmh / 100 × 90)` (0x313506). The player's car, a 0x1000 car or a scripted kind-6 car
   records it (recordDamage); any other car takes +511 |= 1 (0x31352a..0x313532). Then any car above 10 km/h
   draws lrand48 for its impact sound (0x313544, 0x313578); only the player's car or a type-8 car plays it.
+  OG-175: on that sound path a type-5 / type-8 contact also sets +511 |= 2 (0x31381c..0x313820). The bit is read
+  and cleared only by MissionConditionDriveWell::evaluate (0x336e42 / 0x3370b6) and Script opcode 86 DriveBad
+  (0x33c31c / 0x33c324), through RetailWorldDriveWellVehicles (SIDE_MISSIONS.md "OG-175").
 - +511 bit 0 makes `UpdatePhysic` skip the drive (0x30decc) and damp the wheel bodies (0x30eefc..) until the
   motion is below 0.001, then Stop and +511 = 0 (0x30efe6..0x30eff2). `Vehicle::Update` skips its speed < 0.1
   zeroing while the bit is set. VehicleController::onEvent has no collision event: the AI car just loses its

@@ -220,7 +220,15 @@ public:
         }
         unbound("LevelObject::Stop 0x00316839");
     }
-    float speed(Object object) override { return motion(object, "LevelObject::GetSpeed 0x002f1431").speed; }
+    // LevelObject::GetSpeed is virtual (vt+0x58). OG-175 review: on a Vehicle it is Vehicle::GetSpeed 0x00307ba5 (the
+    // _ZTV7Vehicle slot), which opcode 86 DriveBad reads at 0x0033c346 and MissionConditionDriveWell::evaluate at
+    // 0x00336e4c; a name with a genuine Vehicle (RetailTravelHooks::driveWellVehicle) answers RetailVehicle::GetSpeed.
+    float speed(Object object) override
+    {
+        if (t().driveWellVehicle)
+            if (auto* vehicle = t().driveWellVehicle(name(object))) return vehicle->speedKmh();
+        return motion(object, "LevelObject::GetSpeed 0x002f1431").speed;
+    }
     RetailScriptVec3 position(Object object) override
     {
         if (fusedOpcode()) return nan3();
@@ -435,10 +443,21 @@ public:
             if (const auto finished = t().vehicleExplosionFinished(target)) return *finished;
         unbound(("Vehicle +901 explosion finished (" + target + " is not a RetailVehicle)").c_str());
     }
-    uint8_t vehicleEventFlags(Object) override { unbound("Vehicle +511 event flags"); }
-    void setVehicleEventFlags(Object, uint8_t) override { unbound("Vehicle +511 event flags store"); }
-    std::array<bool, 4> vehicleWheelContacts(Object) override { unbound("Vehicle +506 wheel contacts"); }
-    float vehicleSkid(Object) override { unbound("Vehicle +648 skid"); }
+    // OG-175: Vehicle +511 of the genuine Vehicle (RetailVehicle::stopFlags / setStopFlags through the
+    // RetailTravelHooks::driveWellVehicle adapter). Opcode 86 DriveBad 0x0033a3a8 reads it (ldrb 0x0033c31c) and,
+    // when bit 2 (a type-5/8 contact, Vehicle::collision 0x00313820) is set, stores it without that bit
+    // (bics/strb 0x0033c322..0x0033c324).
+    uint8_t vehicleEventFlags(Object vehicle) override { return retailVehicle(vehicle, "Vehicle +511").flags511(); }
+    void setVehicleEventFlags(Object vehicle, uint8_t flags) override
+    {
+        retailVehicle(vehicle, "Vehicle +511 store").setFlags511(flags);
+    }
+    // OG-175: opcode 86's other Vehicle reads, the same fields MissionConditionDriveWell::evaluate reads.
+    std::array<bool, 4> vehicleWheelContacts(Object vehicle) override
+    {
+        return retailVehicle(vehicle, "Vehicle +506 wheel contacts").wheelContacts();
+    }
+    float vehicleSkid(Object vehicle) override { return retailVehicle(vehicle, "Vehicle +648 skid").skid(); }
     Object vehiclePath(Object) override { unbound("Vehicle::getPathToFollow 0x00307f29"); }
     int32_t vehicleWaypoint(Object) override { unbound("Vehicle::getCurrentWaypoint 0x00307f39"); }
     void vehicleSetPath(Object, Object) override { unbound("Vehicle::setPathToFollow 0x00307f69"); }
@@ -451,7 +470,11 @@ public:
         need(m().explodeVehicle, "Vehicle::explode 0x003130a1")(name(vehicle));
     }
     void vehicleStartDriving(Object) override { unbound("Vehicle::startDriving 0x00311149"); }
-    float vehicleHealth(Object) override { unbound("Vehicle::getHealth 0x00307b69"); }
+    // OG-175: Vehicle::getHealth (vt+0x50) 0x00307b69, the health field load (int, converted by the VM).
+    float vehicleHealth(Object vehicle) override
+    {
+        return static_cast<float>(retailVehicle(vehicle, "Vehicle::getHealth 0x00307b69").health());
+    }
 
     // ---- Path / Checkpoint / Shop / Lock ----
     int32_t pathSize(Object) override { unbound("Path::getSize 0x00300b11"); }
@@ -962,6 +985,16 @@ private:
     const RetailScriptExecution::Call& c;
     std::optional<uint32_t> lastPlayerFlags;
 
+    // OG-175: the genuine Vehicle (RetailVehicle) behind a script vehicle name, through
+    // RetailTravelHooks::driveWellVehicle; unbound when the hook is unset or the name has no RetailVehicle.
+    RetailDriveWellVehicle& retailVehicle(Object vehicle, const char* callee)
+    {
+        const std::string& car = name(vehicle);
+        const std::string where = std::string(callee) + " (RetailTravelHooks::driveWellVehicle)";
+        if (auto* found = need(t().driveWellVehicle, where.c_str())(car)) return *found;
+        unbound((std::string(callee) + ": " + car + " is not a RetailVehicle").c_str());
+    }
+
     // OG-166: Script opcode 72 DriveWell 0x0033a76c: `new MissionConditionDriveWell(vehicle)` 0x00337151
     // over the player's vehicle, then ScriptManager::missionRegisterCondition 0x0033e869 ->
     // Mission::registerCondition 0x00335c4d. The ctor runs first (it reads the Vehicle health and
@@ -970,10 +1003,7 @@ private:
     void registerDriveWell(const RetailScriptCondition& condition)
     {
         const std::string car = name(condition.target);
-        auto* vehicle = need(t().driveWellVehicle,
-                             "MissionConditionDriveWell(Vehicle*) 0x00337151 (RetailTravelHooks::driveWellVehicle)")(car);
-        if (!vehicle)
-            unbound(("MissionConditionDriveWell(Vehicle*) 0x00337151: " + car + " is not a RetailVehicle").c_str());
+        auto* vehicle = &retailVehicle(condition.target, "MissionConditionDriveWell(Vehicle*) 0x00337151");
         const auto& wantedState = wanted("WantedLevelManager +8 (MissionConditionDriveWell ctor 0x00337151)");
         auto& hud = spyGauge("CHudManager +152 SpyGauge (MissionConditionDriveWell ctor 0x00337151)");
         RetailDriveWellSlot slot(*vehicle, wantedState, hud, m().driveWellLog);

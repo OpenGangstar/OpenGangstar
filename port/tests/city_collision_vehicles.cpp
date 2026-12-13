@@ -1,5 +1,7 @@
 // city_collision_test (OG-448 split): vehicle lights, and the retail opening car's door sounds and camera (--vehicles).
 #include "city_collision_fixture.h"
+#include "retail_vehicle.h"
+#include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
 
 namespace city_collision {
 // OG-425 review: CityVehiclePose::updateLights (the brake / reverse light pairs Vehicle::UpdatePhysic selects) stays
@@ -298,6 +300,74 @@ void verifyDoorSounds(const CityActor& retailCar)
     require(cliffController && cliffController->bodies(0).size() == 1 && cliffController->bodies(0).front() &&
                 cliffPlayback.player->groundTriangle == size_t{0},
             "PhysicAttributes::Init next to a cliff did not create its local cliff body in s_world.");
+}
+
+// OG-175: the production RetailTravelHooks::driveWellVehicle target (vulkan.cpp bindRetailScriptWorld): the CityPlayback
+// car's RetailVehicle, by the opening vehicle actor's name, once CityPlayback::drive created it. A
+// MissionConditionDriveWell (ctor 0x337151, evaluate 0x336e11) over its adapter reads the genuine Vehicle +511: a set
+// bit 2 costs 20 points and evaluate stores +511 without it (0x3370b4..0x3370b6), the other bits kept.
+void verifyScriptRetailVehicle(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    for (auto& side : car.doorClips)
+        side = {{"car_open_door", 500, {}}, {"car_close_door", 750, {}}, {"car_exit_car", 1000, {}}};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    const std::string carName = world->actors[0].name;
+    require(!carName.empty(), "The retail opening car has no name.");
+    const auto terrain = cityVehicleFlatTerrain();
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    require(!cityScriptRetailVehicle(*playback, *world, carName), "A RetailVehicle before the car's first frame.");
+    // verifyDoorSounds' entry: open / close, open / close, then the seated entry (the door clip lengths above).
+    for (const auto& [delta, interact] : std::vector<std::pair<double, bool>>{
+             {0, true}, {500, false}, {749, false}, {1, false}, {1, false}, {0, true}, {999, false}, {1, false},
+             {1, false}, {0, true}, {1250, false}}) {
+        playback->elapsedMs += delta;
+        playback->drive(*world, terrain, {}, delta, interact);
+    }
+    for (int i = 0; i < 10; ++i) playback->drive(*world, terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->occupied && playback->vehicle->physics,
+            "The fixture car has no Vehicle after the entry.");
+    RetailVehicle* vehicle = cityScriptRetailVehicle(*playback, *world, carName);
+    require(vehicle == &playback->vehicle->physics->vehicle(),
+            "cityScriptRetailVehicle is not the CityPlayback car's RetailVehicle.");
+    require(!cityScriptRetailVehicle(*playback, *world, "Player") && !cityScriptRetailVehicle(*playback, *world, ""),
+            "cityScriptRetailVehicle answered a name that is not the CityPlayback car.");
+
+    auto adapters = std::make_unique<RetailWorldDriveWellVehicles<RetailVehicle>>(
+        [&](std::string_view name) { return cityScriptRetailVehicle(*playback, *world, name); });
+    RetailDriveWellVehicle* adapter = (*adapters)(carName);
+    require(adapter && (*adapters)(carName) == adapter && !(*adapters)("Player"),
+            "RetailWorldDriveWellVehicles: one adapter for the car, none for another name.");
+    auto wanted = std::make_unique<RetailWantedState>();
+    auto gauge = std::make_unique<TestSpyGauge>();
+    std::vector<std::pair<int32_t, double>> log;
+    RetailDriveWellSlot slot(*adapter, *wanted, *gauge, [&](int32_t kind, double value) { log.emplace_back(kind, value); });
+    require(slot.fields().vehicleHealth == vehicle->tuning().health && slot.hud().shown &&
+                slot.hud().driveWellBackground,
+            "MissionConditionDriveWell ctor 0x337151 over the CityPlayback car's RetailVehicle.");
+    const auto kept = static_cast<std::uint8_t>(vehicle->stopFlags() & ~2);
+    vehicle->setStopFlags(static_cast<std::uint8_t>(kept | 2)); // Vehicle::collision 0x313820's type-5/8 store
+    require(slot.evaluate(0), "evaluate failed after one pedestrian.");
+    require(vehicle->stopFlags() == kept && slot.fields().remainingScore == 980.0f,
+            "evaluate 0x336e11 did not take 20 points and store the RetailVehicle's +511 without bit 2.");
+    require(slot.evaluate(0) && slot.fields().remainingScore == 980.0f, "A cleared +511 bit 2 was counted again.");
+    slot.destroy();
 }
 
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar)

@@ -746,6 +746,77 @@ void testDriveWellUnbound()
     std::cout << "retail_mission_production: opcode 72 without a RetailVehicle or wanted owner is unbound\n";
 }
 
+// OG-175: Script opcode 86 DriveBad 0x0033a3a8 through the production RetailMissionScriptHost. Its Vehicle reads
+// (Vehicle::getHealth 0x00307b69, +511, +506..509, +648) reach the RetailDriveWellVehicle that
+// RetailTravelHooks::driveWellVehicle adapts (production: the CityPlayback car's RetailVehicle). A set +511 bit 2
+// (Vehicle::collision 0x00313820, a type-5/8 contact) costs 20 points and +511 is stored back without that bit
+// (ldrb 0x0033c31c, bics / strb 0x0033c322..0x0033c324); the other bits are kept. The first execution both arms the
+// action (the source is the player's vehicle) and scores it, so the gauge shows (1000 - 20) / 1000 after a pedestrian.
+void testDriveBadVehicle()
+{
+    size_t runs = 0;
+    for (const uint8_t flags : {uint8_t(0), uint8_t(1), uint8_t(2), uint8_t(3), uint8_t(6)}) {
+        auto site = std::make_unique<DriveWellSite>();
+        site->car.healthValue = 100;
+        site->car.flags = flags;
+        site->car.contacts = {true, true, true, true};
+        site->hooks.objectMotion = [](std::string_view) { return RetailScriptObjectMotion{3, 0, 0.0f, false}; };
+        site->run({86, {}});
+        const bool pedestrian = (flags & 2) != 0;
+        require(site->car.flags == static_cast<uint8_t>(flags & ~2),
+                "opcode 86 did not store Vehicle +511 without bit 2 (flags " + std::to_string(flags) + ")");
+        const float expected = (pedestrian ? 980.0f : 1000.0f) / 1000.0f;
+        require(site->spyGauge.lastPercentage && *site->spyGauge.lastPercentage == expected,
+                "opcode 86 DriveBad points after Vehicle +511 (flags " + std::to_string(flags) + ")");
+        // OG-175 review: getHealth (vt+0x50) at arming and scoring, then GetSpeed (vt+0x58 = Vehicle::GetSpeed
+        // 0x00307ba5, 0x0033c346) after the +511 test, never the objectMotion stand-in.
+        require(site->tokens == Tokens{{50, 200}, {50, 200}, {51, 200}},
+                "opcode 86 reads Vehicle::getHealth at arming and scoring, then Vehicle::GetSpeed");
+        ++runs;
+    }
+    // OG-175 review: the other Vehicle reads reach the adapter. With elapsed 16: GetSpeed above 75 km/h costs
+    // 16 * 25 / 1000 (0x0033c34a..), no wheel on the ground (+506..509 all 0) and a positive skid (+648) cost
+    // 16 * 50 / 1000 each.
+    struct Reads { float speed; std::array<bool, 4> contacts; float skid; float points; };
+    for (const Reads& r : {Reads{76.0f, {true, true, true, true}, 0.0f, 1000.0f - 400 / 1000.0f},
+                           Reads{75.0f, {true, true, true, true}, 0.0f, 1000.0f},
+                           Reads{0.0f, {false, false, false, false}, 0.0f, 1000.0f - 800 / 1000.0f},
+                           Reads{0.0f, {false, false, false, true}, 0.0f, 1000.0f},
+                           Reads{0.0f, {true, true, true, true}, 0.5f, 1000.0f - 800 / 1000.0f}}) {
+        auto site = std::make_unique<DriveWellSite>();
+        site->car.healthValue = 100;
+        site->car.speed = r.speed;
+        site->car.contacts = r.contacts;
+        site->car.skidAmount = r.skid;
+        site->hooks.objectMotion = [](std::string_view) -> RetailScriptObjectMotion {
+            throw std::logic_error("opcode 86 read the player car's speed through objectMotion");
+        };
+        site->run({86, {}});
+        require(site->spyGauge.lastPercentage && *site->spyGauge.lastPercentage == r.points / 1000.0f,
+                "opcode 86 DriveBad points after the Vehicle speed / wheel contact / skid reads");
+        ++runs;
+    }
+    // Without the production owner the Vehicle reads are unbound, never a fabricated value.
+    for (int variant = 0; variant < 2; ++variant) {
+        auto site = std::make_unique<DriveWellSite>();
+        site->hooks.objectMotion = [](std::string_view) { return RetailScriptObjectMotion{3, 0, 0.0f, false}; };
+        if (variant == 0) site->travel.driveWellVehicle = {};
+        if (variant == 1) site->driveWellVehicleBound = false;
+        std::string message;
+        try {
+            site->run({86, {}});
+        } catch (const RetailScriptError& error) {
+            message = error.what();
+        }
+        const std::string want = variant == 0
+            ? "unbound host: Vehicle::getHealth 0x00307b69 (RetailTravelHooks::driveWellVehicle)"
+            : std::string("unbound host: Vehicle::getHealth 0x00307b69: ") + DriveWellSite::carName + " is not a RetailVehicle";
+        require(message.rfind(want, 0) == 0, "opcode 86 without its RetailVehicle: " + message);
+    }
+    std::cout << "retail_mission_production: opcode 86 DriveBad reads and stores Vehicle +511 through the RetailVehicle "
+                 "adapter (" << runs << " cases; GetSpeed, +506..509 and +648 too; unbound without it)\n";
+}
+
 // With the retail assets: the three opcode-72 commands of the retail scripts decode and each one
 // registers a DriveWell slot through the Mission.
 void testDriveWellAssets(const std::string& path)
@@ -849,6 +920,7 @@ int main(int argc, char** argv)
         testManager();
         testDriveWellMission();
         testDriveWellUnbound();
+        testDriveBadVehicle();
         for (int i = 1; i + 1 < argc; ++i)
             if (std::string(argv[i]) == "--assets") {
                 testAssets(argv[i + 1]);

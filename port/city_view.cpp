@@ -6018,6 +6018,14 @@ CityVehiclePose& cityPlaybackCar(CityPlayback& playback, const CityOpening& open
     return *playback.vehicle;
 }
 
+RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening& opening, std::string_view vehicle)
+{
+    if (!playback.vehicle || !playback.vehicle->physics || !opening.vehicleActor || vehicle.empty() ||
+        opening.actors.at(*opening.vehicleActor).name != vehicle)
+        return nullptr;
+    return &playback.vehicle->physics->vehicle();
+}
+
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,
     std::string_view actor, const CityTerrain& terrain, double elapsedMs)
 {

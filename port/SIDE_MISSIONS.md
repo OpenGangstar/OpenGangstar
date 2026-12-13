@@ -373,26 +373,60 @@ it was reported unbound.
 | `useDriveWellBackground` / `useSpyBackground` | `SpyGauge::fillFrame` of the bound gauge (`hud().driveWellBackground`); production draws that fill frame (OG-264) |
 | `log` | `printf` of `retailDriveWellLog` to stdout, or `RetailMissionHooks::driveWellLog` when set |
 
+### OG-175: the production Vehicle
+
+Vehicle +511 bit 2 (mask 2) in the original (`llvm-objdump --mcpu=arm1136jf-s`, every `0x1ff`
+literal load of the binary):
+
+| Address | Function | Access |
+| --- | --- | --- |
+| 0x3133b0 | `Vehicle::collision` 0x313385 | +511 = 0 first |
+| 0x31381c..0x313820 | `Vehicle::collision`, sound path 0x31385c | `+511 \|= 2` for a type-5 / type-8 contact (an NPC / the player), car above 10 km/h after an impact above 10 km/h |
+| 0x336e42, 0x3370b4..0x3370b6 | `MissionConditionDriveWell::evaluate` 0x336e11 | reads bit 2; when set, -20 points and `+511 &= ~2` |
+| 0x33c31c, 0x33c322..0x33c324 | `Script::executeCommand` opcode 86 DriveBad (0x33a3a8) | reads bit 2; when set, -20 points and `+511 &= ~2` |
+| 0x30ab42, 0x31119e, 0x30eff2 | `Vehicle(int)`, `startDriving`, `UpdatePhysic` (stop-drag end) | +511 = 0 |
+| 0x30ff02 | `Vehicle::init` 0x30fedd (built `movs #0xfd; lsls #1` / literal 0x1fd, then `adds #2`: no `0x1ff` literal) | +511 = 0, with +506..+510 (`RetailVehicle::init`) |
+
+The other `0x1ff` loads (`UpdatePhysic` 0x30dec6 / 0x30dfc2 / 0x30eeee, `Update` 0x31405e /
+0x3148f6, `collision` 0x31352a) test or set bit 0 only. Neither reader has a failure cause of its
+own: DriveWell fails through `Mission::update` with cause -1 when its score drops below 0, and
+DriveBad completes its blocking command when its points reach 0. Both target the player's vehicle:
+opcode 72 0x33a76c passes `PlayerTest::GetPlayer()->getVehicle()` (vt+0x1c, 0x33a784..0x33a78c) to
+the ctor 0x337151, and opcode 86 stores the same vehicle as its source.
+
+The port keeps one adapter owner, `RetailWorldDriveWellVehicles<RetailVehicle>`
+(world_host_wanted.h), for both production Script VM paths:
+
+- CityRender path: `bindRetailScriptWorld` (vulkan.cpp) binds `RetailTravelHooks::driveWellVehicle`
+  at every script site to `CityRender::driveWellVehicles` over `cityScriptRetailVehicle`
+  (city_view.h). That is the CityPlayback car's RetailVehicle (`CityVehiclePose::physics`), named by
+  the opening vehicle actor. `RetailMissionScriptHost` (retail_mission.cpp) reads opcode 72's
+  Vehicle and opcode 86's `getHealth`, +511 load/store, +506..509 and +648 through it. OG-175 review:
+  `speed` (the virtual `LevelObject::GetSpeed`, vt+0x58) of such a name is `Vehicle::GetSpeed` 0x307ba5
+  (`_ZTV7Vehicle` slot; opcode 86 0x33c346, evaluate 0x336e4c): `RetailVehicle::getSpeedKmh`. Other
+  objects still use `objectMotion`.
+- Session path: `RetailScriptFlowFacadeWorld::driveWellVehicle` calls `of()` on the same class over
+  the LevelObject's RetailVehicle. The facade no longer keeps an adapter map of its own.
+
+Tests: `retail_vehicle_test` replays every scripted collision of the og109 oracle rows and checks
+bit 2 and the adapter's reads and store on the genuine RetailVehicle. `retail_mission_production_test`
+runs opcode 86 through the production host (`testDriveBadVehicle`). `city_collision_vehicles` runs a
+MissionConditionDriveWell over the CityPlayback car's RetailVehicle (`verifyScriptRetailVehicle`).
+
 ## Limitations
 
 - In retail the side-mission manager has no caller. It is ported and proven against the
   original code, but not wired, matching retail. The production binding above is written but
   not instantiated.
-- OG-166: DriveWell is a condition slot kind, but no production site supplies its Vehicle owner
-  yet:
-  - `RetailTravelHooks::driveWellVehicle`: the production cars are `CityVehiclePose`, not
-    RetailVehicle instances. vulkan.cpp is outside the task.
-  - `RetailMissionHooks::wanted` is bound at every production Script VM site (OG-162:
-    `bindMissionLifecycle` sets it to `CityRender::wanted`).
-
-  Until a site binds `driveWellVehicle`, opcode 72 is reported as `unbound host:
-  MissionConditionDriveWell(Vehicle*) 0x00337151 ...` (a site without `wanted` reports
-  `unbound host: WantedLevelManager +8 ...`). It never becomes a RetailMissionError, and no slot
-  is taken.
-- `RetailDriveWellVehicleOf<RetailVehicle>` is compiled (an explicit instantiation in
-  tests/retail_mission_production.cpp), but no test constructs a RetailVehicle for it. The
-  oracle comparison uses a vehicle double with the oracle's values.
+- OG-175: every production Script VM site binds `RetailTravelHooks::driveWellVehicle` (see
+  "OG-175: the production Vehicle" above). A name without a RetailVehicle is still reported as
+  `unbound host: MissionConditionDriveWell(Vehicle*) 0x00337151: <name> is not a RetailVehicle`
+  (a site without `wanted` reports `unbound host: WantedLevelManager +8 ...`). It never becomes a
+  RetailMissionError, and no slot is taken.
 - The spy-gauge background has no production owner (see the table above). The +511 store is `RetailVehicle::setStopFlags` (OG-219).
+- OG-175: in the CityRender path nothing sets +511 bit 2 yet. `Vehicle::collision` sets it only for a
+  contact with a type-5 (NPC) or type-8 (player) body, and the CityVehicleWorld holds no character
+  bodies (VEHICLE.md). The pedestrian penalty is reachable once pedestrians are bodies of that world.
 - The spy gauge is per slot: a slot presents only its own gauge. In the original, one CHudManager
   gauge is shared, so a DriveWell destructor would also hide a StayBetween gauge. The oracle
   cases have one condition kind only.
