@@ -1477,6 +1477,27 @@ void verifyRetrySeatTest()
 // OG-466: GSFailure::dtor 0x2e1f65's playback statements (CityPlayback::failureScreenDestroyed): CControlManager::unlock
 // (0x2e1fc2), then PlayerTest::Stop 0x301a3d (0x2e1fce): Character::Stop ends the walk, Vehicle::Stop on the Character
 // vehicle word's car (0x301a4a..0x301a52) and _SetTarget(NULL, false) (0x301a68) drops the fight lock.
+// OG-468: PlayerTest::Respawn 0x304ac4..0x304b7a: the first list-2 metatype-125 object is taken, a later one only when
+// its squared distance (dx * dx + dy * dy) + dz * dz is strictly less; an empty list skips teleportTo.
+void verifyRespawnNearest()
+{
+    const auto at = [](std::array<float, 3> position) {
+        CityCinematicPlacement target{};
+        target.position = position;
+        target.playerTeleport = true;
+        return target;
+    };
+    require(!cityNearestRespawnTarget({}, {0, 0, 0}), "Respawn teleported without a metatype-125 object.");
+    const std::vector<CityCinematicPlacement> tie{at({300, 0, 0}), at({0, 400, 0}), at({-300, 0, 0}), at({0, 0, 300})};
+    require(cityNearestRespawnTarget(tie, {0, 0, 0}) == size_t{0}, "Respawn did not keep the first of equal distances.");
+    const std::vector<CityCinematicPlacement> later{at({500, 0, 0}), at({0, 0, 499}), at({0, 499, 0})};
+    require(cityNearestRespawnTarget(later, {0, 0, 0}) == size_t{1}, "Respawn did not take a strictly nearer later object.");
+    // The z term counts: a marker below the player is farther than a level one at a smaller x/y distance.
+    const std::vector<CityCinematicPlacement> height{at({0, 0, -1000}), at({900, 0, 0})};
+    require(cityNearestRespawnTarget(height, {0, 0, 0}) == size_t{1}, "Respawn ignored the height difference.");
+    std::cout << "PlayerTest::Respawn's nearest metatype-125 object: first wins, later only strictly nearer\n";
+}
+
 void verifyFailureScreenStop()
 {
     for (const bool word : {true, false}) {

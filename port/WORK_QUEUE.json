@@ -10510,9 +10510,9 @@
     },
     {
       "id": "OG-468",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retry frame order and remaining Respawn: move the City rewind after the per-frame PlayerTest/vehicle updates as GS3DStuff::update orders them (PlayerTest::Update 0x2e08a4 before ScriptManager::update 0x2e0a46) so the door-feed guard can drop its {5,6,9,14} cases; Respawn's teleport to the nearest metatype-125 object (0x304ac4..0x304b7a, needs list-2 objects in the City view); the press's failure cutscene scripts 0x5b/0x5a/0x5c (once-only, setState(2,-1), skipped while script 17 is in state 2); the +4 bit 7 despawn; track which car each running script enabled; a rewindable opening instead of the playback rebuild.",
-      "notes": "From the OG-466 review."
+      "notes": "From the OG-466 review. Done (goals 1-2): the rewinding frame defers stepCityMission until after the object pass (GS3DStuff::update: PlayerTest::Update 0x2e08a4 and the vehicle steps before ScriptManager::update 0x2e0a46); other frames keep their order (titleEnded, fade timers and cinematic starts are ScriptManager statements). The door-feed guard drops state 14 (no production setter); 1/3/12/5/6/9 stay with ARM evidence (updateAnim stores 3/5 after the dispatch; case 3 reads +312 cleared at 0x311084; case 5 enterCar 0x304282/setDriver 0x3042c8). Respawn teleports to the strictly nearest list-2 metatype-125 object (0x304ac4..0x304b7a; 8 retail Respawn markers) through teleportCityPlayerTo (teleportTo order); Respawn clears the car occupancy with clips. Reviewed with no fixes, BATCH135 with the full matrix (only added smoke lines). Open: failure cutscene scripts 0x5a/0x5b/0x5c (no script table), the +4 bit 7 despawn (setter unidentified), the script-enabled car, the opening rebuild, the no-clips teleport path."
     },
     {
       "id": "OG-469",
@@ -10525,6 +10525,12 @@
       "status": "TODO",
       "description": "Traffic follow-ups: move the SpawnPoint despawn to after the world Update phase using the start-of-frame spawn centres (checkForDespawn 0x2e0880; the port despawns after physics); gate the traffic step, the Cooper step and spawns under GSBlockingTutorial as drive() is (the original runs no GS3DStuff::update there); pedestrian controllers (addAI(npc, 0)) and the object-list update order (cars before NPCs today); cop traffic (CopVehicleController: WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject); the wrecked spawn car explosion; route retailCityExplosion's EvNPC through the shared AIManager.",
       "notes": "From the OG-469 review."
+    },
+    {
+      "id": "OG-471",
+      "status": "TODO",
+      "description": "Retry leftovers: identify the +4 bit 7 setter and port the despawn after Respawn (0x2e2290); a production script table so the failure cutscene scripts 0x5b/0x5a/0x5c can start (once-only, setState(2,-1), skipped while script 17 is in state 2; scriptState 17/90/91 unbound); pass false for the cinematic flag into Respawn's teleport; a synthetic district fixture that kills the no-list-2-test mutation; the no-clips teleport path smoke; track which car each script enabled; a rewindable opening.",
+      "notes": "From the OG-468 review."
     }
   ],
   "orchestrator_resources": [

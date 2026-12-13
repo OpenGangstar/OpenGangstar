@@ -514,16 +514,26 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
     // naming the removed car: 7 / 11 / 16 finishedStopDriving 0x301df9 (NULL-safe: Vehicle::mobilize only behind
     // +0xc0, 0x301e58), 8 / 10 / 15 the animation tests, 2 / 4 / 13 nothing. The reset stays only for a dispatch that
     // would read the removed car: the vehicle word still set (the opening's rebuild runs no Vehicle::disable), +312
-    // (cases 1, 3, 12) or the vehicle word (cases 5, 6, 9, 14). The original never reaches those with the cleared word:
-    // GS3DStuff::update 0x2e078d runs PlayerTest::Update (0x2e08a4) before ScriptManager::update (0x2e0a46), so the
-    // rewind frame's object pass consumes +372 = 6 / 9 (stopDriving's exit press, after the dispatch) before
-    // rewindRunningScripts' Vehicle::disable. The port rewinds before this frame's object pass (MISSIONS.md "OG-466",
-    // the rewind frame's order), so +372 = 6 can wait here with the NULL word: case 6 would immobilize NULL.
+    // (cases 1, 3, 12) or the vehicle word (cases 5, 6, 9).
+    // OG-468: the port now rewinds after the frame's object pass, as GS3DStuff::update 0x2e078d does (PlayerTest::Update
+    // 0x2e08a4 before ScriptManager::update 0x2e0a46), so a state left by an earlier frame is dispatched on the live car
+    // before the rewind (tests/retail_player.cpp testRewindAfterObjectPass: +372 = 6 becomes 8). The reset still has
+    // reachable cases, set after that dispatch in the rewind frame itself:
+    // - PlayerTest::Update dispatches (updateCarInteraction 0x3054b2) before updateAnim (0x30539a, reached from 0x3054b6),
+    //   whose switchAnim leaves 3 (enter) or 5 (entered) for the next frame's dispatch. The original's next dispatch then
+    //   reads the cleared word: case 3 reads +312, which Vehicle::disable cleared (0x311084); case 5 calls
+    //   CControlManager::enterCar (0x304282) -> PlayerTest::startDriving with that +312, then Vehicle::setDriver on the
+    //   NULL word (0x3042c8). The original dereferences NULL there; the port resets instead (a checked adaptation).
+    // - The feed's exit step (stopDriving(6), or 9 above 18 speed, 0x304701) runs after the dispatch. In the original the
+    //   press is handled outside the frame (its own JNI entry, nativeOnTouch 0x2d13a1 -> appOnTouch 0x2d2511, not
+    //   nativeRender's Application::Update), so the next frame's dispatch consumes 6 / 9 before its ScriptManager::update.
+    // Case 14 (thrownOut) left the set: only Character's stopDriving(14) (a driver pulled out by an NPC) sets it, and
+    // no production path does; a removed car there now reaches case 14's require, which throws naming the case.
     const auto dispatchReadsRemovedCar = [&] {
         using namespace RetailPlayerCarState;
         if (player.vehicle) return true;
         switch (player.carState) {
-        case atDoor: case enter: case pullDriver: case entered: case exitDoor: case jumpOut: case thrownOut: return true;
+        case atDoor: case enter: case pullDriver: case entered: case exitDoor: case jumpOut: return true;
         default: return false;
         }
     };

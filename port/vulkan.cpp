@@ -1204,6 +1204,12 @@ struct CityRender : CityMaterialPipelines {
     // stack end at once); presentCity then presents nothing new (failureDrawSkipped) and clears it.
     bool stateMachineTopChanged = false;
     bool failureDrawSkipped = false;
+    // OG-468: the last rewind (rewindRunningScripts, the first ScriptManager::update after GSFailure's press) ran after
+    // that frame's object pass, as GS3DStuff::update orders them (0x2e08a4 before 0x2e0a46). Checked by the retry smokes.
+    bool rewindAfterObjectPass = false;
+    // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
+    // (loadCityRespawnTargets, at the world load).
+    std::vector<CityCinematicPlacement> respawnTargets;
     RetailReward reward{13};
     RetailAnimObject rewardAnimation;  // Reward::animation over huds.bsprite
     struct HudCash {                   // a Cash widget: SetCash/GetCash and show/hide
@@ -5197,15 +5203,15 @@ void cityPlaybackCarEntry(CityRender& city)
 // seated or on foot, through the door feed's teleport transition. `cinematic` is
 // ScriptManager::isInCinematic at the command. teleportTo stores +372 = 0, which ends the native
 // door animation that presents the +372 states. The playback pose follows from the host callees.
-void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, bool cinematic)
+// PlayerTest::teleportTo 0x304895 on the native PlayerTest (the door feed's teleport), shared by ScriptManager::moveObject
+// (teleportCityPlayer) and PlayerTest::Respawn (OG-468, cityRespawnPlayer).
+void teleportCityPlayerTo(CityRender& city, const RetailPlayerTeleportTarget& destination, bool cinematic)
 {
-    if (!cue.playerTeleport) return;
     if (!city.opening.vehicleCharacterClips)
         throw RetailScriptError("unbound host: PlayerTest::teleportTo (no native PlayerTest without the player car clips)");
     if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
-    const auto destination = cityTeleportTarget(cue);
     if (auto& car = city.playback.vehicle; car && car->doorAction) {
         // An entry in progress (+372 1..5, flag 0x400 still clear): drive() occupies the car at the
         // press, before PlayerTest seats the player; +372 = 0 abandons the entry.
@@ -5222,6 +5228,14 @@ void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, boo
         throw;
     }
     host.teleporting = false;
+}
+
+void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, bool cinematic)
+{
+    if (!cue.playerTeleport) return;
+    const auto destination = cityTeleportTarget(cue);
+    teleportCityPlayerTo(city, destination, cinematic);
+    auto& host = *city.scriptPlayerCarHost;
     // ScriptManager::moveObject 0x33f0f9 (ScriptManager.cpp:1902) after teleportTo:
     // object->getPhysicAttributes()->Init(target->GetMatID(), target->GetTriID(), object->GetPosition()).
     // (Its isEnabled early return: no scene enables or disables the Player, city_assets resolvePlacements.)
@@ -5535,8 +5549,10 @@ void cityPlayerClearTarget(CityRender& city)
 //     OG-456: SoundManager +140 = 1, playEx(getAmbientSound() 0x300e0d, NULL, true, ...) (0x304abe), +140 = 0:
 //       RetailAudio::play (CityMissionHost::playSound);
 //   the nearest metatype-125 object of GameObjectManager list 2 (0x304af2) is teleportTo 0x304895's target (0x304b7a):
-//     the port's opening rebuild (at the next ScriptManager::update) places the player instead; in a scripted
-//     mission (nextMissionVehicleActive, no rebuild) the player stays where he died (open);
+//     OG-468: CityRender::respawnTargets (loadCityRespawnTargets: the eight Respawn_* markers of the cityparts
+//     districts, in list order) and cityNearestRespawnTarget; teleportTo is the door feed's (teleportCityPlayerTo),
+//     without ScriptManager::moveObject's second PhysicAttributes::Init. In the opening the next update's rebuild then
+//     places the player at the handoff; in a scripted mission (no rebuild) he stays at the marker;
 //   vt+0x20 getWeapon, Weapon::show and switchWeapon(true) (0x304b88 / 0x304b90): no production weapon (open);
 //   CControlManager::unlock (0x304b96); clearPhotoTargets (no photo targets on this path); Factions::init (0x304ba0);
 //   setAnimation(-1) and setAnimation(165), +0xf8 = -1 (no production reader).
@@ -5565,6 +5581,12 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
             city.scriptPlayerLastUsedVehicle.reset();
             player.carState = RetailPlayerCarState::none;
             host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
+            // OG-468: the CityPlayback car's occupancy is what the door feed observes (observeCityDoorAnimation:
+            // seated) and what drive() steers. With the vehicle word gone the player no longer drives it, so the
+            // occupancy goes with the word, as without the clips (below). Before OG-468 nothing read it between the
+            // press and the rewind; now the rewind frame's object pass does, and a seated observation with the feed
+            // on foot (respawned) would replay an entry on the dead player's car.
+            if (city.playback.vehicle) city.playback.vehicle->occupied = false;
         }
     } else if (vehicleWord && city.playback.vehicle) {
         // OG-466: exitCar(true)'s restoreWalkingCamera (0x304a70), then setVehicle(NULL) (0x304a7c).
@@ -5572,6 +5594,24 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
         city.playback.vehicle->occupied = false;
     }
     if (vehicleWord) city.missionHost->playSound(city.missionHost->ambientSound(), true);
+    // OG-468: the teleport (0x304ac4..0x304b7a), after the vehicle branch and before Weapon::show (0x304b88).
+    if (!city.playback.player)
+        throw RetailScriptError("unbound host: LevelObject::GetPosition (PlayerTest::Respawn's teleport, no native player)");
+    if (const auto nearest = cityNearestRespawnTarget(city.respawnTargets, city.playback.player->position)) {
+        const auto destination = cityTeleportTarget(city.respawnTargets[*nearest]);
+        if (city.opening.vehicleCharacterClips) {
+            teleportCityPlayerTo(city, destination, city.scriptPlayerCinematic);
+        } else {
+            // Without the clips there is no native PlayerTest (flags240, +372, the animations, CHudManager::walking):
+            // teleportTo's pose statements on the production host: the target's GetRotation (vt+0x34) into the scene
+            // node (0x3048fa..0x304900), SetPosition (vt+0x40, 0x304916) and PhysicAttributes::Init (0x304944).
+            if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+            auto& host = *city.scriptPlayerCarHost;
+            host.setSceneRotation(destination.rotation);
+            host.setPosition(destination.position);
+            host.initPhysicAttributes(destination.material, destination.triangle, host.position());
+        }
+    }
     city.playback.controlUnlock();
     city.factions.init();
 }
@@ -10496,7 +10536,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // OG-409: GSBlockingTutorial::ctor 0x2e0cf4 calls ScriptManager::pause 0x33d104 (+0x4c = 1), and
             // ScriptManager::update 0x33f510 returns on entry while +0x4c is set, so Mission::update does not run
             // under either GSBlockingTutorial caption (StateMachine::update 0x2d6368 updates only the top state).
-            const bool titleEnded = !cityBlockingTutorialShown(*cityRender) && stepCityMission(*cityRender, delta, pressed);
+            // OG-468: after GSFailure's press (popState) the next ScriptManager::update rewinds the failed attempt
+            // (s_failure set: rewindRunningScripts 0x33ec05 at 0x33f6a2). GS3DStuff::update 0x2e078d runs it after the
+            // frame's object pass: the GameObjectManager lists, PlayerTest::Update (0x2e08a4), the Vehicle updates,
+            // physics steps and Vehicle::step (0x2e08f0..0x2e0a12), then ScriptManager::update (0x2e0a46). While that
+            // rewind is pending (CityPlayback::rewindPending) this frame's ScriptManager::update step is deferred to
+            // after the object pass (the playback's advance, the walk, drive() and the door feed, below:
+            // stepDeferredCityMission); every other frame keeps it here (MISSIONS.md "OG-468").
+            const bool rewindPending = playback.rewindPending();
+            bool deferredMissionStepped = false, objectPassRan = false;
+            const auto stepDeferredCityMission = [&] {
+                if (!rewindPending || std::exchange(deferredMissionStepped, true)) return false;
+                // The rewind tick returns the Mission to idle (Mission::idle 0x3365a5) and the rewound opening's
+                // MissionStart only begins the title (state 1), so no title can end in this step.
+                if (!cityBlockingTutorialShown(*cityRender) && stepCityMission(*cityRender, delta, pressed))
+                    throw std::logic_error("OG-468: a Mission title ended in the deferred rewind step.");
+                const bool rewound = !playback.missionFailure;
+                // The frame-order record the retry smokes check: the rewinding update followed this frame's object pass.
+                if (rewound) cityRender->rewindAfterObjectPass = objectPassRan;
+                return rewound;
+            };
+            const bool titleEnded = !rewindPending && !cityBlockingTutorialShown(*cityRender) &&
+                                    stepCityMission(*cityRender, delta, pressed);
             if (titleEnded && cityRender->missionTitleIndex != 0) {
                 // The script after the blocking MissionStart: the mission's opening cinematic and
                 // its vehicle, while Mission state 3 fades the screen back in.
@@ -10623,7 +10684,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
             } else if (missionTitleActive(*cityRender)) {
                 // Mission states 1 and 2: the blocking MissionStart holds the opening playback.
-            } else if (playback.missionFailure) {
+            } else if (playback.missionFailure && !rewindPending) {
+                // OG-468: GSFailure is on top (StateMachine::update 0x2d6369 updates only it). After its press
+                // (popState) GS3DStuff::update runs again, so a frame waiting for the rewind advances the playback.
                 // OG-456: PlayerTest::Respawn's vehicle-word test (0x304a5e), read at the press.
                 const bool respawnFromVehicle = cityPlayerHoldsVehicleWord(*cityRender);
                 bindCityMission(*cityRender);
@@ -11659,15 +11722,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // native PlayerTest update and the script steps run; the walk, drive, fight, camera, payphone, repair
             // shop and radio updates stay under the cinematic, as in the scene's earlier frames.
             const bool sceneEnded = postFight && !cityRender->postFightCinematic;
-            const bool walking = movement && playback.elapsedMs >= *movement && !cityRender->terrain.ground.empty();
-            const bool occupied = playback.vehicle && playback.vehicle->occupied;
+            // OG-468: walking and occupied are measured again after a deferred rewind (stepDeferredCityMission).
+            bool walking = movement && playback.elapsedMs >= *movement && !cityRender->terrain.ground.empty();
+            bool occupied = playback.vehicle && playback.vehicle->occupied;
             const bool scriptedArrival = cityRender->returnToLcFadeMs || cityRender->locoCooperPending ||
                 hummerArrivalFadeDuration(*cityRender) != 0 ||
                 (cityRender->missionTitleIndex >= 4 && cityRender->pendingHummerCinematic);
             const auto input = scriptedArrival ? std::array<float, 2>{} : touch->movement(occupied);
-            if (walking && !playback.missionFailure && !cinematic && (!postFight || sceneEnded) &&
+            // OG-468: a failure waiting for its rewind (GSFailure popped) no longer holds the object pass.
+            if (walking && (!playback.missionFailure || rewindPending) && !cinematic && (!postFight || sceneEnded) &&
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
-                const bool reached = playback.timeAfterCheckpointMs.has_value();
+                bool reached = playback.timeAfterCheckpointMs.has_value();
                 // OG-461: the walk is COnFootControlHandler's stick (handleStickMove 0x32e615 -> PlayerTest::move):
                 // onEvent 0x32ed5d passes it only while unknown12 is set (attackControl.stickEnabled: clear from an
                 // attack press until CControlManager::update sees no punch clip and no buffered press) and no
@@ -11691,10 +11756,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->weaponShopOpen = true;
                     touch->startMenuPointer();
                 }
-                const auto previousJump = playback.longestJumpMeters;
-                const auto previousRamps = playback.visitedJumpRamps;
-                const auto previousSpeed = playback.highestVehicleSpeedKmh;
-                const auto previousDistance = playback.drivenKilometers;
+                auto previousJump = playback.longestJumpMeters;
+                auto previousRamps = playback.visitedJumpRamps;
+                auto previousSpeed = playback.highestVehicleSpeedKmh;
+                auto previousDistance = playback.drivenKilometers;
                 // OG-332: an enter press nearest a parked SpawnPoint car makes it the CityPlayback car, which drive()
                 // then enters; a traffic car (driver hijack) stops strictly. OG-465: the car button is dropped only
                 // under a CControlManager lock (COnFootControlHandler::onEvent 0x32ed5d), not during a punch
@@ -11766,6 +11831,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (cityRender->audio)
                         for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
                     playback.meleeSounds.clear();
+                }
+                // OG-468: the object pass is over (GS3DStuff::update's PlayerTest::Update 0x2e08a4 and Vehicle steps
+                // 0x2e08f0..0x2e0a12); a pending rewind's ScriptManager::update (0x2e0a46) runs now, and the script
+                // sites below run on the rewound attempt as before. The frame's edges (the checkpoint, the seat, the
+                // achievements' maxima) are measured from the rewound state, as when the rewind ran first.
+                objectPassRan = true;
+                if (stepDeferredCityMission()) {
+                    walking = movement && playback.elapsedMs >= *movement && !cityRender->terrain.ground.empty();
+                    occupied = playback.vehicle && playback.vehicle->occupied;
+                    reached = playback.timeAfterCheckpointMs.has_value();
+                    previousJump = playback.longestJumpMeters;
+                    previousRamps = playback.visitedJumpRamps;
+                    previousSpeed = playback.highestVehicleSpeedKmh;
+                    previousDistance = playback.drivenKilometers;
                 }
                 if (cityRender->vanProtectionScript) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
@@ -12795,6 +12874,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!payphoneReached && playback.payphoneReached)
                     std::cout << "Reached retail checkpoint " << cityRender->opening.payphone->destination.name << ".\n" << std::flush;
             }
+            // OG-468: a frame without the object pass (a cinematic, a fade, the title) still runs the pending rewind's
+            // ScriptManager::update, after the frame's other world steps above.
+            if (stepDeferredCityMission()) walking = movement && playback.elapsedMs >= *movement && !cityRender->terrain.ground.empty();
             const bool missionAlreadyFailed = playback.missionFailure.has_value();
             const bool vehicleAlreadyExploded = playback.vehicle && playback.vehicle->exploded;
             if (cityRender->postLcTailMs) {
@@ -13045,6 +13127,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                          render->levelObjectHighlights->gameFactory, render->levelObjectHighlights->tables);
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
+                    render->respawnTargets = loadCityRespawnTargets(city); // OG-468: Respawn's list-2 objects
                     // OG-431: GS3DStuff::load step 12's BulletTraceManager() 0x2f0f89 scenes and the NPC Weapon scenes
                     // (CGameFactory, the load's animation library) the CityPlayback fight draws.
                     if (opening.payphone)
@@ -16560,6 +16643,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Lost-race smoke: the rewind did not disable the Lincoln and leave "
                                                          "the player, cash, paid missions and health where the exit left "
                                                          "them with script 33 at its entrance checkpoint.");
+                            // OG-468: the rewinding ScriptManager::update (0x2e0a46) followed its frame's object pass
+                            // (PlayerTest::Update 0x2e08a4, the Vehicle steps).
+                            if (!render.rewindAfterObjectPass)
+                                throw std::runtime_error("Lost-race smoke: the rewind ran before its frame's object pass.");
+                            std::cout << "OG-468: the lost race's rewind ran after its frame's object pass.\n" << std::flush;
                             std::cout << "OG-462: the press left the lost race to the next ScriptManager::update, which "
                                          "rewound it " << rewindFrames << " frame(s) later: the Lincoln was disabled (the "
                                          "player not seated), the player stayed on foot at the exit with health "
@@ -17443,6 +17531,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!playback.player)
                             throw std::runtime_error("Opening retry smoke: no player pose on the failure screen.");
                         playback.player->walking = true;
+                        const auto diedAt = playback.player->position; // OG-468: Respawn's nearest-object origin
                         const auto failureCameraMode = render.camera.manager.mode;
                         // A touch every 256 ms, in 16 ms frames (each frame's GSFailure::draw2d is recorded).
                         for (; touches < 80 && !playback.failureAcknowledged; ++touches) {
@@ -17503,6 +17592,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             respawned.currentAnimation != 165)
                             throw std::runtime_error("Opening retry smoke: the retry did not run PlayerTest::Respawn's vehicle "
                                                      "branch (door, vehicle word, +316, +372, ResetPlayerTest's animation).");
+                        // OG-468: Respawn's teleport (0x304ac4..0x304b7a): the nearest list-2 metatype-125 object.
+                        const auto respawnTarget = cityNearestRespawnTarget(render.respawnTargets, diedAt);
+                        if (render.respawnTargets.size() != 8 || !respawnTarget || !playback.player ||
+                            playback.player->position != render.respawnTargets[*respawnTarget].position)
+                            throw std::runtime_error("Opening retry smoke: PlayerTest::Respawn did not teleport the player "
+                                                     "to the nearest metatype-125 object of list 2.");
+                        std::cout << "OG-468: PlayerTest::Respawn teleported the player from (" << diedAt[0] << ", "
+                                  << diedAt[1] << ", " << diedAt[2] << ") to list-2 object " << *respawnTarget << " "
+                                  << render.respawnTargets[*respawnTarget].actor << " ("
+                                  << playback.player->position[0] << ", " << playback.player->position[1] << ", "
+                                  << playback.player->position[2] << ").\n" << std::flush;
                         // OG-462: the press is GSFailure::update's and its dtor's statements only. Respawn's health
                         // (+0xe0 = getMaxHealth, 0x304a5c) and wanted reset are done; the failed attempt is not rewound
                         // yet: the playback still has the wrecked car and the player's pose, the Mission is idle (no
@@ -17534,6 +17634,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (playback.missionFailure || playback.failureAcknowledged || render.mission.getState() != 1)
                             throw std::runtime_error("Opening retry smoke: the ScriptManager::update after the press did not "
                                                      "rewind the attempt and run the rewound MissionStart.");
+                        // OG-468: GS3DStuff::update runs the object pass (PlayerTest::Update 0x2e08a4, the Vehicle steps)
+                        // before the rewinding ScriptManager::update (0x2e0a46).
+                        if (!render.rewindAfterObjectPass)
+                            throw std::runtime_error("Opening retry smoke: the rewind ran before its frame's object pass "
+                                                     "(GS3DStuff::update runs PlayerTest::Update before ScriptManager::update).");
+                        std::cout << "OG-468: the rewind ran after its frame's object pass (PlayerTest::Update, the "
+                                     "Vehicle steps, then ScriptManager::update).\n" << std::flush;
                         // ~MissionConditionProtectCar 0x3378dc left the spy background (useSpyBGInSpyGauge 0x323810);
                         // the rebuilt playback keeps the list's CHudManager binding (OG-443).
                         if (playback.missionConditions.spyGaugeHud() != &*render.hud || playback.missionConditions.size() ||

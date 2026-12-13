@@ -779,6 +779,15 @@ struct CityCinematicPlacement {
 // 0xea5f) clears both. Returns {materialID, triangleID}.
 std::array<uint16_t, 2> cityTransformationTriangle(int32_t unknown72, int32_t unknown76);
 
+// OG-468: PlayerTest::Respawn 0x3049e5's teleport candidates (0x304ac4..0x304b7a): the objects of GameObjectManager list 2
+// whose LevelObject::GetMetatype is 125 (metatypes.gmap's "Respawn"), in list order. GS3DStuff::load step 5 loads every
+// cityparts district's objects in index order (loadCityGameObjects -> GameObjectManager::Load), and LevelObject::Load
+// links each object into list objectFields[1] at the tail; SpawnPoints (type 9) are never linked. Each is a
+// MoveTo-style teleport target of a Transformation (Structs::Marker +72 / +76: cityTransformationTriangle). The retail
+// city has eight, all type-10 markers named Respawn_*. A metatype-125 list-2 object that is not a Transformation
+// (type 6 / 10 / 13) has no production GetMatID / GetTriID and throws.
+std::vector<CityCinematicPlacement> loadCityRespawnTargets(const CityAssets& city);
+
 struct CityCinematicWalk {
     uint32_t startMs;
     uint32_t durationMs;

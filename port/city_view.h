@@ -846,6 +846,9 @@ struct CityPlayback {
     // the next ScriptManager::update's rewindRunningScripts (0x33f6a2), which rewindFailedAttempt stands for.
     // missionFailure stays set until then, so the world stays as GSFailure left it in the press frame.
     bool failureAcknowledged = false;
+    // OG-468: the press popped GSFailure and the rewind has not run yet: GS3DStuff::update 0x2e078d runs again, its
+    // object pass (PlayerTest::Update 0x2e08a4, the Vehicle steps) before the rewinding ScriptManager::update (0x2e0a46).
+    bool rewindPending() const { return missionFailure.has_value() && failureAcknowledged; }
     uint32_t missionFailureCount = 0;
     int32_t longestJumpMeters = 0;
     uint32_t visitedJumpRamps = 0;
@@ -1312,6 +1315,12 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
 // (RetailPlayerTeleportTarget): its rotation and position fields and its authored GetMatID /
 // GetTriID. Throws for a placement that is not a teleport.
 RetailPlayerTeleportTarget cityTeleportTarget(const CityCinematicPlacement& target);
+// OG-468: PlayerTest::Respawn's choice among the metatype-125 objects of GameObjectManager list 2 (0x304ac4..0x304b7a,
+// loadCityRespawnTargets): first to last, the squared distance (dx * dx + dy * dy) + dz * dz from the player's
+// GetPosition in floats; the first object is taken, a later one only when strictly nearer (__aeabi_fcmplt, so a NaN
+// never replaces). Returns its index, or nothing for an empty list (no teleportTo call).
+std::optional<size_t> cityNearestRespawnTarget(const std::vector<CityCinematicPlacement>& targets,
+                                               const std::array<float, 3>& position);
 const CityCinematicPlacement* cityPayphonePlacement(const CityPayphoneRoute& route,
                                                   std::string_view actor, double elapsedMs);
 const CityMissionCinematic::Motion* cityCinematicMotion(const CityMissionCinematic& scene,

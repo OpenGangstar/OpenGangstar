@@ -11,6 +11,38 @@ void verifyFailureTitles(const CityOpening::VehicleProtection& protection)
             "Opening failure did not load GSFailure's death and arrest titles (0x305a, 0x305d).");
 }
 
+// OG-468: PlayerTest::Respawn's teleport candidates in the retail data: GameObjectManager list 2's metatype-125
+// objects in load order (cityparts districts in index order, records in file order).
+void verifyRetailRespawnTargets(const CityAssets& city)
+{
+    require(city.metatypes.find("Respawn") == 125, "metatypes.gmap does not give Respawn metatype 125.");
+    const auto targets = loadCityRespawnTargets(city);
+    struct Expected {
+        const char* name;
+        std::array<float, 3> position;
+        float yaw;
+    };
+    const std::array<Expected, 8> expected{{
+        {"Respawn_00", {-46599, -30971, 682}, 0},  {"Respawn_01", {-25132, -26798, -10}, 40},
+        {"Respawn_00", {860, -17404, 116}, 80},    {"Respawn_01", {16004, -39990, 110}, -90},
+        {"Respawn_00", {54641, 7874, 67}, 180},    {"Respawn_01", {39531, -21234, -1392}, 0},
+        {"Respawn_00", {-28374, -1378, 1358}, 166}, {"Respawn_Prison01", {187409, 8958, 9}, -90},
+    }};
+    require(targets.size() == expected.size(), "The retail city does not have eight list-2 Respawn objects.");
+    for (size_t i = 0; i < targets.size(); ++i) {
+        const auto& target = targets[i];
+        require(target.actor == expected[i].name && target.position == expected[i].position &&
+                    target.rotationDegrees == std::array<float, 3>{0, 0, expected[i].yaw} && target.playerTeleport,
+                "A retail Respawn object is out of list order or has the wrong pose.");
+        // Each sits on the ground: Marker +72 / +76 name a heightmap triangle (cityTransformationTriangle).
+        require(target.targetMaterial < 60000, "A retail Respawn object has no heightmap reference.");
+    }
+    // The prison marker is nearest to the prison; a point between two markers takes the strictly nearer one.
+    require(cityNearestRespawnTarget(targets, {187000, 9000, 0}) == size_t{7}, "Respawn did not pick the prison.");
+    require(cityNearestRespawnTarget(targets, {0, -17000, 0}) == size_t{2}, "Respawn did not pick suburbs Respawn_00.");
+    std::cout << "OG-468: PlayerTest::Respawn's eight list-2 metatype-125 targets load in GameObjectManager order\n";
+}
+
 void poseRetailDoor(const std::filesystem::path& root)
 {
     ResourceFileSystem assets(root);
@@ -107,6 +139,7 @@ void poseRetailDoor(const std::filesystem::path& root)
     }
     const auto city = loadCityAssets(assets);
     require(!city.spawnGroups.empty(), "Retail spawn group table was empty.");
+    verifyRetailRespawnTargets(city);
     CitySpawnPool retailPool(city.spawnGroups);
     CityDrawData ambientGeometry;
     CityAnimationLibraries libraries(assets); // OG-389: the load's one owner, as the renderer's load passes it

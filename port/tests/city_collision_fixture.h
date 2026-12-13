@@ -447,4 +447,8 @@ void verifyVehicleCameraAfterOpening(const CityActor& retailCar);
 
 // city_collision_assets.cpp: the retail-data checks of the asset mode (scripts, opening, payphone, retry).
 void poseRetailDoor(const std::filesystem::path& root);
+void verifyRetailRespawnTargets(const CityAssets& city);
+
+// city_collision_script.cpp (OG-468): PlayerTest::Respawn's nearest metatype-125 object.
+void verifyRespawnNearest();
 } // namespace city_collision

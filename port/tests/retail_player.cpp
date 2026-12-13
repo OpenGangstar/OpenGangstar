@@ -1397,7 +1397,7 @@ void testVehicleDisabled()
                 "the frame after the seated disable did not run case 7's finishedStopDriving with the NULL word");
     }
     {
-        // +372 = 6 waiting (the exit press of the failure frame; the port rewinds before the object pass): case 6
+        // +372 = 6 waiting at the rewind (OG-468: the rewind frame's own exit step, after its dispatch): case 6
         // would immobilize the NULL word, so the feed's reset precedes the dispatch.
         auto w = std::make_unique<DoorWorld>();
         for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
@@ -1430,6 +1430,78 @@ void testVehicleDisabled()
                 "Vehicle::disable cleared another car's +312 / +368");
     }
     std::cout << "Vehicle::disable's PlayerTest branch and the frames after it: original statements\n";
+}
+
+// OG-468: the rewind (Script::rewind's Vehicle::disable) runs after the frame's object pass, as GS3DStuff::update 0x2e078d
+// orders PlayerTest::Update (0x2e08a4) before ScriptManager::update (0x2e0a46). A +372 left by an earlier frame is then
+// dispatched on the live car first; what the rewind frame's own steps leave after its dispatch still meets the feed's
+// reset. Case 14 is no longer reset: a removed car there throws at case 14's require.
+void testRewindAfterObjectPass()
+{
+    const auto removed = RetailPlayerDoorObservation{Phase::onFoot, RetailPlayerObjectWord{}, RetailPlayerDoor::left, false};
+    const auto noCarCall = [](const std::vector<std::string>& log, const char* what) {
+        for (const auto& call : log)
+            require(call.find("(car") == std::string::npos, std::string(what) + " acted on the disabled car: " + call);
+    };
+    {
+        // The failure frame's exit press left +372 = 6. The rewind frame's object pass dispatches it on the live car
+        // (case 6: immobilize, the door, car_exit -> 8), then the rewind disables the car (mid-exit: setVehicle(NULL)).
+        // The next frame's dispatch is case 8's animation test, which reads no car: the reset is not reached before it.
+        auto w = std::make_unique<DoorWorld>();
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
+                                 Phase::seated, Phase::exiting})
+            w->frame(phase);
+        require(w->player.carState == RetailPlayerCarState::exitDoor, "rewind-order fixture did not leave +372 = 6");
+        w->host.log.clear();
+        w->frame(Phase::exiting); // the rewind frame's object pass, the car still there
+        require(w->player.carState == RetailPlayerCarState::exiting &&
+                    std::find(w->host.log.begin(), w->host.log.end(), "Vehicle::immobilize(car)") != w->host.log.end(),
+                "the rewind frame's object pass did not dispatch +372 = 6 on the live car");
+        require(w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.vehicle,
+                "the rewind after the object pass did not clear the vehicle word (mid-exit)");
+        w->host.log.clear();
+        w->feed.frame(w->player, w->host, removed);
+        noCarCall(w->host.log, "the frame after the rewind (+372 = 8)");
+        require(!w->host.log.empty() && w->host.log.front() == "Character::isCurrentAnimation(15)" &&
+                    w->player.carState == 0 && w->feed.phase() == Phase::onFoot,
+                "the frame after the rewind did not dispatch case 8 before leaving the player on foot");
+    }
+    {
+        // The rewind frame's own entry step: switchAnim (updateAnim, after the dispatch) leaves +372 = 5 with +312 the
+        // car and no vehicle word. The rewind's Vehicle::disable clears +312 (0x311084); the original's next case 5
+        // would reach Vehicle::startDriving / setDriver on NULL. The feed's reset still precedes that dispatch.
+        auto w = std::make_unique<DoorWorld>();
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated})
+            w->frame(phase);
+        require(w->player.carState == RetailPlayerCarState::entered && !w->player.vehicle &&
+                    w->player.nearVehicle() == testWord("car"),
+                "rewind-order fixture did not leave +372 = 5 after the dispatch");
+        require(!w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.nearVehicle(),
+                "the rewind did not clear +312 of the entered car");
+        w->host.log.clear();
+        w->feed.frame(w->player, w->host, removed);
+        noCarCall(w->host.log, "the frame after the rewind (+372 = 5)");
+        require(w->player.carState == 0 && w->feed.phase() == Phase::onFoot && !w->player.vehicle &&
+                    !(w->player.flags240 & RetailPlayer::inVehicleFlag),
+                "the reset did not leave the player on foot after a rewind at +372 = 5");
+    }
+    {
+        // +372 = 14 has no production setter (Character's stopDriving(14)); a removed car there is not reset.
+        auto w = std::make_unique<DoorWorld>();
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
+            w->frame(phase);
+        require(!w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.vehicle,
+                "case-14 fixture did not clear the vehicle word");
+        w->player.carState = RetailPlayerCarState::thrownOut; // as Character's stopDriving(14) would leave it
+        bool threw = false;
+        try {
+            w->feed.frame(w->player, w->host, removed);
+        } catch (const RetailPlayerNullDereference& error) {
+            threw = std::string(error.what()).find("case 14") != std::string::npos;
+        }
+        require(threw, "a removed car at +372 = 14 did not reach case 14's require");
+    }
+    std::cout << "The rewind after the object pass: +372 = 6 dispatched on the live car, 5 still reset, 14 refused (original null dereference)\n";
 }
 
 void testDoorFeedTeleport()
@@ -1626,6 +1698,7 @@ int main()
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();
         testVehicleDisabled();
+        testRewindAfterObjectPass();
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();
     } catch (const std::exception& error) {

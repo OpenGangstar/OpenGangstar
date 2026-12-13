@@ -2309,3 +2309,117 @@ Open:
 - The rewind frame's order: the port runs the rewind (stepCityMission) before the frame's object pass (the playback's
   drive, the door feed, the vehicles), the original after it (0x2e08a4 before 0x2e0a46). The object pass is spread over
   presentImages after the mission sites, so it is not a local reorder. It is what keeps the narrowed door-feed reset.
+
+## OG-468: the rewind after the frame's object pass, and PlayerTest::Respawn's teleport
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in `port/build/reviews/OG-468/disasm/`):
+
+- **GS3DStuff::update 0x2e078d**, in order: Vehicle::initializeDriver of a pending driver (0x2e07ba);
+  SceneNodeManager::update (0x2e07d6); the timer's dt; SpawnPoint::UpdateSpawnCenters (0x2e07fe); GameObjectManager
+  list 1, each vt+0x6c Update(dt) (0x2e080c..0x2e0824); the static vehicle and item vectors cleared; list 0 with
+  checkForDespawn (0x2e0880 / 0x2e0894), each visible object either pushed to the vehicle vector (s_type 3) or updated
+  (vt+0x6c), +4 bit 3 pushed to the item vector (0x2e0b18..0x2e0b8e); **PlayerTest::Update (0x2e08a4)**; the vehicles'
+  vt+0x6c Update(dt) (0x2e08f0); the fixed-step loop on +0x60 (min(dt, 250) / 1000, steps of 1/60 = 0x3c888889):
+  Vehicle::UpdatePhysic (0x2e093c), b2World::Step(1/60, 10) (0x2e095a), Vehicle::stepPhysic (0x2e0976); the player
+  body's +0x40 / +0x44 = 0 (0x2e09c4); PlayerTest::UpdateSceneNode when not seated (0x2e0ad2); Vehicle::step
+  (0x2e09fc); checkVehicleProximity when not seated and +0x174 == 0 (0x2e0c00); checkPickableProximity (0x2e0a3c);
+  **ScriptManager::update (0x2e0a46)**; CameraManager::update (0x2e0a5a); the singleton's vt+0xc(dt) (0x2e0a76);
+  TrailMgr::Update (0x2e0a7e); updateVisibility (0x2e0a8e); EventManager::attach once (0x2e0ab0).
+- **PlayerTest::Update 0x304ec9**: CControlManager::update (0x304fc2), the +372 dispatch (updateCarInteraction
+  0x3054b2, or finishedStopDriving 0x30549e through 0x30535e), then updateAnim (0x30539a), whose switchAnim stores
+  the next +372 (3 / 5 during an entry, 11 at an exit's end). A value updateAnim stores is dispatched by the next frame.
+- **The press arrives outside the frame**: nativeOnTouch 0x2d13a1 -> appOnTouch 0x2d2511 is its own JNI entry, not
+  nativeRender's Application::Update (Application::_Update 0x2d4a01: the updatables, then the StateMachine). An exit
+  press's stopDriving(6) (or 9 above 18 speed, 0x304701) is therefore dispatched by the next frame's PlayerTest::Update
+  before that frame's ScriptManager::update.
+- **The rewind frame.** GSFailure's press pops it (0x2e2206); the next GS3DStuff::update runs the object pass first and
+  ScriptManager::update's rewindRunningScripts (0x33ec05) last, so Vehicle::disable (Script::rewind 0x339afa) clears
+  the vehicle word, +312 and +368 after that frame's dispatch.
+- **updateCarInteraction with the cleared words**: case 3 reads +312 (cleared by Vehicle::disable at 0x311084); case 5
+  calls CControlManager::enterCar (0x304282, PlayerTest::startDriving with +312) and Vehicle::setDriver on the vehicle
+  word (0x3042c8). The original dereferences NULL in both when updateAnim stored 3 / 5 in the rewind frame.
+- **PlayerTest::Respawn's teleport** (0x304ac4..0x304b7a, disasm/respawn_teleport.txt): getObjectList(2) (0x304ace),
+  GetFirst, each LevelObject::GetMetatype (0x304aee) compared with 0x7d; the player's vt+0x30 GetPosition and the
+  object's; (dx * dx + dy * dy) + dz * dz in floats; the first object taken (r10 == 0, 0x304b58), a later one only when
+  `__aeabi_fcmplt` (0x304b5e); teleportTo (0x304b7a) when one was found, after the vehicle branch and before
+  Weapon::show (0x304b88). teleportTo 0x304895 ends with the target's GetRotation (vt+0x34) into the scene node
+  (0x3048fa..0x304900), SetPosition (vt+0x40, 0x304916) and PhysicAttributes::Init(GetMatID, GetTriID, GetPosition)
+  (0x304944).
+- **Level data.** metatypes.gmap gives "Respawn" metatype 125. The cityparts districts hold eight of them, all type-10
+  markers with objectFields [3, 2, 400, -1] (list 2): santa_monica Respawn_00 (-46599, -30971, 682) and Respawn_01
+  (-25132, -26798, -10) yaw 40, suburbs Respawn_00 (860, -17404, 116) yaw 80 and Respawn_01 (16004, -39990, 110)
+  yaw -90, harbor Respawn_00 (54641, 7874, 67) yaw 180 and Respawn_01 (39531, -21234, -1392), downtown Respawn_00
+  (-28374, -1378, 1358) yaw 166, prison Respawn_Prison01 (187409, 8958, 9) yaw -90. GS3DStuff::load step 5 loads the
+  districts in index order and LevelObject::Load appends each object to list objectFields[1], so that is list 2's order.
+
+Port:
+
+- **The rewind's ScriptManager::update after the object pass.** presentImages' frame is not GS3DStuff::update's order:
+  its stepCityMission (Mission::update and, with it, the rewind) runs before the titleEnded block, the fade timers, the
+  pending cinematics and the walking block, and the object pass (the playback's walk and drive, the car entry, the door
+  feed with PlayerTest::Update, the fight) sits inside the walking block, before the script sites. Moving
+  stepCityMission after the object pass for every frame is not faithful: the sections between would then precede
+  Mission::update although they are ScriptManager::update's own script statements (the title's end, the fades, the
+  cinematic starts). Only the frame that rewinds moves: `CityPlayback::rewindPending` (the failure is acknowledged, its
+  rewind has not run) defers that frame's stepCityMission to `stepDeferredCityMission`, run once, right after the object
+  pass (before vanProtectionScript and the other script sites), or, in a frame without the object pass (a cinematic, a
+  fade, the walking gate closed), after the frame's other world steps. The failure branch is skipped while the rewind
+  is pending (GSFailure is gone), and the walking gate admits a failure whose rewind is pending (the original's object
+  pass runs). After the deferred rewind the frame's edges (walking, occupied, the checkpoint reached, the achievements'
+  previous maxima) are measured again, so the script sites below see the rewound attempt, as they did when the rewind
+  ran first. The mission clock steps in fixed ticks, so a pending rewind can last more than one render frame; each such
+  frame runs the object pass on the respawned player and tries the step again. Every other frame is unchanged.
+- **Moved outputs.** In the rewind frame the object pass now runs on the pre-rewind state (the respawned player, the
+  failed car) instead of the rebuilt or rewound one, then the rewind. The smokes' printed values do not change (the
+  retry smoke's and the lost-race smoke's lines and digests are the same); each adds one line and a check that the
+  rewind ran after its frame's object pass (`CityRender::rewindAfterObjectPass`). The spawn call (updateCitySpawns,
+  OG-469's area) is not moved.
+- **The car's occupancy in Respawn's vehicle branch.** With the clips, the branch cleared the native word but left the
+  CityPlayback car occupied; before, nothing read it between the press and the rewind. Now the rewind frame's object
+  pass does: the door feed would observe a seat with the feed on foot and replay an entry on the dead player's car, and
+  teleportTo's CHudManager::walking refuses an occupied car. The occupancy goes with the word, as without the clips.
+- **The door feed's reset (OG-460 / OG-466) keeps cases 1 / 3 / 12 / 5 / 6 / 9 and the set vehicle word, and drops 14.**
+  A +372 an earlier frame left is now dispatched on the live car before the rewind (+372 = 6 becomes 8, whose animation
+  test reads no car). What stays reachable is set after the rewind frame's dispatch: updateAnim's 3 / 5 (the original
+  dereferences NULL at its next dispatch; the port resets, a checked adaptation), +312 for 1 / 12, and the port feed's
+  exit step, which runs after the dispatch where the original press precedes the frame (6 / 9). Case 14 is set only by
+  Character's stopDriving(14) (an NPC pulling the driver out), which no production path runs; a removed car there now
+  reaches case 14's require and throws RetailPlayerNullDereference instead of a silent reset.
+- **PlayerTest::Respawn's teleport.** `loadCityRespawnTargets` (city_assets.cpp) reads the cityparts districts in index
+  order and keeps the records linked into list 2 (objectFields[1] == 2, SpawnPoints never linked) whose metatype is 125,
+  as MoveTo-style teleport targets (position, rotation in degrees, Marker +72 / +76 through cityTransformationTriangle);
+  a metatype-125 object that is not a Transformation throws. CityRender::respawnTargets holds them from the world load.
+  `cityNearestRespawnTarget` (city_view.cpp) is the selection. cityRespawnPlayer runs teleportTo after the vehicle
+  branch and before controlUnlock: with the clips the door feed's teleport (`teleportCityPlayerTo`, split out of
+  teleportCityPlayer without ScriptManager::moveObject's second PhysicAttributes::Init), without them teleportTo's three
+  pose statements on the production host (ResetPlayerTest's animation and walking have no host there). In the opening
+  the next update's rebuild still places the player at the handoff; in a scripted mission the player now respawns at
+  the nearest marker instead of where he died.
+
+`--opening-retry-smoke-test` adds two lines: the teleport from where the driver died, (-43691, -32937, 555.184), to list-2
+object 0, santa_monica Respawn_00 (-46599, -30971, 682), checked against cityNearestRespawnTarget; and the rewind after
+the object pass. `--lost-race-smoke-test` (33+lost) adds the rewind line.
+
+Tests: tests/retail_player.cpp `testRewindAfterObjectPass` (+372 = 6 dispatched on the live car in the rewind frame,
+then case 8 with no car call; +372 = 5 from switchAnim after the dispatch still reset; 14 with a removed car throws).
+tests/city_collision_script.cpp `verifyRespawnNearest` (empty list, first of equal distances, strictly nearer later
+object, the z term). tests/city_collision_assets.cpp `verifyRetailRespawnTargets` (the eight retail targets in list
+order with their poses and heightmap references, and two selections). Mutations (logs/mutations.log in the review):
+the reset without `entered` dereferences NULL in startDriving; the reset with 14 fails the require test; `<=` and a
+selection without the z term fail verifyRespawnNearest; dropping the list-2 test is equivalent on the retail data (all
+eight metatype-125 objects are in list 2) and survives; the deferral off (stepCityMission first) fails the retry
+smoke's order check; Respawn without the occupancy clear fails the retry smoke (CHudManager::walking with the native
+car occupied).
+
+Open:
+
+- The failure cutscene scripts 0x5a / 0x5b / 0x5c: still no production ScriptManager script table for them (the mission
+  host's scriptState 17 / 90 / 91 are unbound), so the once-only scripts do not start.
+- The despawn of +4 bit 7 objects after a Respawn (0x2e2290) is GameObjectManager::despawn over the ambient spawns,
+  OG-469's area; not run.
+- Which car each running script enabled is still not tracked (the CityPlayback car of any nextMissionVehicleActive
+  mission stands in). Each mission's Enable command would have to be bound to the script that issued it.
+- The opening still rebuilds its playback on retry (a CityPlayback timeline, not a rewound Script).
+- Without the clips, Respawn's teleport runs only teleportTo's pose statements (no native PlayerTest for
+  ResetPlayerTest and CHudManager::walking). No smoke runs without the clips.
+- The door feed's exit step still follows the dispatch (the press's position in the frame), so 6 / 9 keep the reset.

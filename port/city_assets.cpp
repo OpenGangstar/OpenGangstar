@@ -7002,3 +7002,41 @@ std::array<uint16_t, 2> cityTransformationTriangle(int32_t unknown72, int32_t un
     if (ids[0] > 59999) ids = {0, 0};
     return ids;
 }
+
+std::vector<CityCinematicPlacement> loadCityRespawnTargets(const CityAssets& city)
+{
+    // LevelObject::GetMetatype 0x316a51 is GameObjectManager::GetMetatypeFromName 0x315a41 over metatypes.gmap.
+    if (city.metatypes.records.empty())
+        throw std::runtime_error("PlayerTest::Respawn's metatype-125 lookup needs the metatypes.gmap catalogue.");
+    constexpr int32_t respawnMetatype = 125; // cmp 0x7d after LevelObject::GetMetatype (0x304ad8)
+    std::vector<CityCinematicPlacement> targets;
+    for (const auto& district : city.districts) {
+        CityDataReader map(district.objectsPath, district.objects);
+        const auto count = map.integer();
+        for (uint32_t i = 0; i < count; ++i) {
+            auto record = map.record();
+            const auto type = record.signedInteger();
+            if (type == 9) continue; // GameObjectManager::Load: a SpawnPoint returns NULL, never linked
+            CityGameObjectBasic object{};
+            readBasicObject(record, object);
+            if (object.objectFields[1] != 2 || city.metatypes.find(object.name) != respawnMetatype) continue;
+            if (type != 6 && type != 10 && type != 13)
+                throw std::runtime_error("PlayerTest::teleportTo target " + object.name + " (type " + std::to_string(type) +
+                                         ") is not a Transformation: no production GetMatID / GetTriID.");
+            CityCinematicPlacement target{};
+            target.actor = object.name;
+            target.position = object.position;        // LevelObject::Load: setPosition
+            target.rotationDegrees = object.rotation; // setRotationEuler (degrees)
+            target.visible = true;
+            target.playerTeleport = true;
+            // Structs::Marker +72 / +76 (Transformation::Load 0x30785d), after the GameObjectBasic fields.
+            const auto unknown72 = record.signedInteger();
+            const auto unknown76 = record.signedInteger();
+            const auto ids = cityTransformationTriangle(unknown72, unknown76);
+            target.targetMaterial = ids[0];
+            target.targetTriangle = ids[1];
+            targets.push_back(std::move(target));
+        }
+    }
+    return targets;
+}
