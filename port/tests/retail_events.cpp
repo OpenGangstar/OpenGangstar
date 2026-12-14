@@ -431,6 +431,100 @@ void testStopObjectAndCarCheckpoint()
             "WaitCheckpointCar did not re-enable its released checkpoint and complete in the van");
 }
 
+// OG-500: WaitCheckpointCar (105) through bindRetailCheckpointMarker, the one binding every CityRender drive site uses.
+// On a metatype 23 checkpoint the player leaving the car disables it (the marker resets) and every later frame on foot
+// tests LevelObject::isEnabled 0x31683d, answered false from the marker (no unbound stop); seated again outside the
+// radius the checkpoint is enabled again (the marker is set from the clock); inside it completes. On a plain checkpoint
+// (scripts 19 / 20: metatype 18) case 105 is case 64: no car test, no disable and no isEnabled while on foot.
+void testCheckpointMarkerBinding()
+{
+    for (const int32_t metatype : {23, 18}) {
+        RetailScriptObjectIndex objects;
+        objects.category.fill(-1);
+        objects.category[metatype] = 6;
+        RetailScriptObjectRecord gate;
+        gate.tag = 6;
+        gate.metatype = metatype;
+        gate.position = {100, 200, 0};
+        gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, true};
+        objects.objects.emplace("Gate", gate);
+        RetailMissionTextState missionText;
+        RetailPlayerScriptState player;
+        bool seated = true;
+        std::array<float, 3> position{1000, 2000, 0};
+        RetailTravelHooks travel;
+        travel.objects = &objects;
+        travel.missionText = &missionText;
+        travel.player = &player;
+        travel.occupiedVehicle = [&] { return seated ? std::string_view("aLincoln_00") : std::string_view{}; };
+        travel.objectPosition = [&](std::string_view name) -> std::optional<std::array<float, 3>> {
+            if (name == "Player" || name == "aLincoln_00") return position;
+            return std::nullopt;
+        };
+        travel.playerCarState = [] { return std::optional<int32_t>(0); };
+        std::vector<std::string> log;
+        travel.trackVehicle = [&](std::string_view name, bool tracked) {
+            log.push_back("track " + std::string(name) + (tracked ? " on" : " off"));
+        };
+        travel.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
+        std::optional<double> marker;
+        double clock = 100;
+        bindRetailCheckpointMarker(travel, "Gate", marker, [&] { return clock; }, nullptr);
+        int queries = 0;
+        const auto bound = travel.checkpointEnabled;
+        travel.checkpointEnabled = [&](std::string_view name) {
+            ++queries;
+            return bound(name);
+        };
+        RetailMissionHooks mission;
+        mission.wantedLevel = [] { return 0; };
+        mission.showObjective = [&](uint32_t id) { log.push_back("objective " + std::to_string(id)); };
+        const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue&) {};
+        auto payload = text("Gate");
+        const auto car = text("aLincoln_00");
+        payload.insert(payload.end(), car.begin(), car.end());
+        RetailScriptExecution drive({{{105, payload}}});
+        drive.unlock(0, -1, 0);
+        const auto tick = [&] { drive.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); };
+        tick(); // seated, outside the radius: enabled, waiting
+        require(marker == std::optional<double>(100) && drive.state(0) == RetailScriptState::active,
+                "WaitCheckpointCar seated did not enable its checkpoint through the marker binding");
+        seated = false;
+        clock = 200;
+        const int before = queries;
+        for (int frame = 0; frame < 4; ++frame) tick();
+        if (metatype == 23) {
+            require(!marker && drive.state(0) == RetailScriptState::active && queries - before == 4,
+                    "WaitCheckpointCar on foot did not disable its checkpoint and answer isEnabled from the marker");
+        } else {
+            require(marker == std::optional<double>(100) && drive.state(0) == RetailScriptState::active &&
+                        queries == before,
+                    "WaitCheckpointCar on a plain checkpoint tested the car or disabled it on foot");
+        }
+        seated = true;
+        clock = 300;
+        tick();
+        require(marker == std::optional<double>(metatype == 23 ? 300 : 100) && drive.state(0) == RetailScriptState::active,
+                "WaitCheckpointCar seated again did not enable its checkpoint again");
+        position = {120, 210, 0};
+        tick();
+        require(!marker && drive.state(0) == RetailScriptState::locked && !log.empty() && log.back() == "stop Player",
+                "WaitCheckpointCar did not complete at its checkpoint in the car");
+        // Another object's setActive: ignored with nullptr, a logic error with a `missing` text; the query answers
+        // only for its own checkpoint.
+        travel.setActive("Other", true);
+        require(!marker && !bound("Other"), "The checkpoint marker binding answered for another object");
+        bindRetailCheckpointMarker(travel, "Gate", marker, [&] { return clock; }, "Missing test checkpoint.");
+        bool threw = false;
+        try {
+            travel.setActive("Other", true);
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw && !marker, "The checkpoint marker binding did not reject another object");
+    }
+}
+
 void testFusedCommands()
 {
     // SetAnim2, ActorWalkTo, ActorWalkPath (34) and ActorRunPath (35) each reach their native hook once.
@@ -922,6 +1016,7 @@ int main(int argc, char** argv)
         testFusedCommands();
         testCheckpointCompletion();
     testStopObjectAndCarCheckpoint();
+        testCheckpointMarkerBinding();
         testScriptManagerUpdate();
         if (argc == 3 && std::string(argv[1]) == "--assets") testRetailOpening(argv[2]);
     } catch (const std::exception& error) {

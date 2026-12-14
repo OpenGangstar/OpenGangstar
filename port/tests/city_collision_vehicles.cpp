@@ -87,8 +87,19 @@ void verifyDoorSounds(const CityActor& retailCar)
     check(1, false, false, true);
     check(1, false, false, false);
     check(0, true, true, false);
-    check(999, false, false, false);
+    // OG-500: the exit's CControlManager lock (PlayerTest::stopDriving 0x3047c6) holds until the exit animation ends
+    // (finishedStopDriving 0x301e9a unlock); CDrivingControlHandler::onEvent 0x32dab2 / COnFootControlHandler::onEvent
+    // 0x32ed6a drop the car button under it, so a press during the exit neither re-enters nor plays a door.
+    require(!playback.vehicle->occupied && playback.vehicle->doorAction && playback.controlsLocked() &&
+                !playback.carButtonAccepted(),
+            "The exit press did not start the exit under a CControlManager lock.");
+    check(500, true, false, false);
+    require(!playback.vehicle->occupied && playback.vehicle->doorAction && playback.vehicle->doorAction->exiting,
+            "A car press during the exit animation's lock was not dropped.");
+    check(499, false, false, false);
     check(1, false, false, true);
+    require(!playback.vehicle->occupied && !playback.controlsLocked() && playback.carButtonAccepted(),
+            "The exit animation's end did not unlock the car button.");
     check(1, false, false, false);
     check(0, true, true, false);
     check(1250, false, false, true);

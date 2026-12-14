@@ -3435,6 +3435,9 @@ retail_weapon_effects.cpp's `retailApplyExplosionDamage`; the pedestrian death i
   press. The site now answers the checkpoint's +4 bit 0 from the marker setActive drives (`hummerRouteMarker`), as the
   van and car drive sites do (OG-174 / OG-261). `--explosion-victims-smoke-test` now leaves the Hummer, runs 120 frames
   with the checkpoint disabled, and re-enters it (the checkpoint is enabled again) before the explosion.
+  OG-500: every 105 site now binds its checkpoint through `bindRetailCheckpointMarker`; script 33's drive was the one
+  other site without it. The "first press after the exit" is dropped under the exit's CControlManager lock, as in the
+  original; the smoke now checks that (MISSIONS.md "OG-500").
 - **A dead pedestrian whose body NPC::Update had released was a strict stop within the blast.** Character +0xb4 is 0
   after the dead release (0x30001a), so the original's query never returns it; `cityExplosionVictims` now leaves a
   SpawnPoint pedestrian without a body (`CityPedestrianNpc::physic` false) out instead of passing it to OG-424's

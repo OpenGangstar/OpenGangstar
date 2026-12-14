@@ -6347,6 +6347,59 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
         throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian neither faded nor despawned in 24 s.");
 }
 
+// OG-500 (--leave-car-smoke-test): the player leaves the mission car while script 19, 20 or 33's drive waits in
+// WaitCheckpointCar (105), then gets back in. Everything is the game's own path with real input: the exit press
+// (PlayerTest::stopDriving 0x304701 and its CControlManager lock 0x3047c6), the end of the exit animation
+// (finishedStopDriving's unlock 0x301e9a), one enter press. Case 105 shares case 64's code (0x33a8fe); only a
+// metatype 23 checkpoint (CheckpointDrive_*) tests the required car: its not-in-car branch disables the checkpoint and
+// tests LevelObject::isEnabled 0x31683d in each later frame (script 33's drive stopped the run on "unbound host:
+// LevelObject::isEnabled 0x0031683d" before OG-500), and the seated branch enables it again. Scripts 19 and 20 drive to
+// plain checkpoints (Checkpoint_C2M1001 / Checkpoint_C2M1101, not metatype 23): they stay enabled with the player out.
+void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(double)>& update,
+                                  const std::function<void(WPARAM, bool)>& key, const char* label,
+                                  std::string_view checkpoint)
+{
+    auto& playback = render.playback;
+    const auto* record = render.scriptObjects ? render.scriptObjects->find(checkpoint) : nullptr;
+    if (!record) throw std::runtime_error(std::string("Leave-car smoke: no level object for ") + label + "'s checkpoint.");
+    const bool carCheckpoint = record->metatype == 23;
+    if (!playback.vehicle) throw std::runtime_error(std::string("Leave-car smoke: ") + label + " has no mission car.");
+    auto& car = *playback.vehicle;
+    const auto seated = [&] { return (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0; };
+    const auto unlocked = [&] { return !playback.controlsLocked() && !car.doorAction; };
+    for (int frame = 0; frame < 400 && !unlocked(); ++frame) update(16);
+    if (!render.missionCarDriveScript || !render.missionCarDriveMarker || !car.occupied || !seated() || !unlocked())
+        throw std::runtime_error(std::string("Leave-car smoke: ") + label + "'s drive is not waiting with the player seated.");
+    key('E', true);
+    update(16);
+    key('E', false);
+    if (car.occupied) throw std::runtime_error(std::string("Leave-car smoke: the exit press did not leave ") + label + "'s car.");
+    // The exit animation, then 60 frames on foot: WaitCheckpointCar tests isEnabled of its disabled checkpoint each frame.
+    int lockedFrames = 0;
+    for (; lockedFrames < 400 && !unlocked(); ++lockedFrames) update(16);
+    for (int frame = 0; frame < 60; ++frame) update(16);
+    if (!render.missionCarDriveScript || render.missionCarDriveMarker.has_value() != !carCheckpoint || seated())
+        throw std::runtime_error(std::string("Leave-car smoke: ") + label + "'s checkpoint (metatype " +
+                                 std::to_string(record->metatype) + ") is " +
+                                 (render.missionCarDriveMarker ? "enabled" : "disabled") + " with the player out.");
+    key('E', true);
+    update(16);
+    key('E', false);
+    if (!car.occupied)
+        throw std::runtime_error(std::string("Leave-car smoke: the first press after the exit's unlock did not enter ") +
+                                 label + "'s car.");
+    int entryFrames = 0;
+    for (; entryFrames < 400 && !(seated() && render.missionCarDriveMarker); ++entryFrames) update(16);
+    if (!render.missionCarDriveScript || !render.missionCarDriveMarker || !seated())
+        throw std::runtime_error(std::string("Leave-car smoke: getting back into ") + label +
+                                 "'s car did not enable its checkpoint again.");
+    std::cout << "OG-500: left " << label << "'s car during its WaitCheckpointCar (exit lock " << lockedFrames
+              << " frames); " << checkpoint << " (metatype " << record->metatype << ") stayed "
+              << (carCheckpoint ? "disabled" : "enabled") << " on foot; one press re-entered the car, the checkpoint "
+              << (carCheckpoint ? "enabled again " : "stayed enabled, the player seated ") << entryFrames
+              << " frames later.\n" << std::flush;
+}
+
 // OG-427 (--explosion-victims-smoke-test): the player's car explodes beside a SpawnPoint pedestrian and a traffic car on
 // the real assets after the Continue smoke's restore, the player seated in it. Labelled harness shortcuts: the car's
 // health is set to 0 with its Vehicle::Update dead timer at 4900 ms (as a script's
@@ -6385,14 +6438,24 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
     for (int frame = 0; frame < 120; ++frame) update(16);
     if (!render.hummerRouteScript || render.hummerRouteMarker)
         throw std::runtime_error("Explosion-victims smoke: WaitCheckpointCar kept its checkpoint with the player out.");
-    // Up to five presses 1 s apart: the first press after the exit does not seat the player (observed, not
-    // investigated here; the second does).
-    for (int presses = 0; presses < 5 && !car.occupied; ++presses) {
-        key('E', true);
-        update(16);
-        key('E', false);
-        for (int frame = 0; frame < 60 && !car.occupied; ++frame) update(16);
-    }
+    // OG-500: the exit's CControlManager lock (PlayerTest::stopDriving 0x3047c6) holds until the exit animation ends
+    // (PlayerTest::finishedStopDriving 0x301e9a); CDrivingControlHandler::onEvent 0x32dab2 drops every button but the
+    // skip under it. This press, 120 frames after the exit press, lands under the lock and is lost, in the original too;
+    // the press 60 frames later, after the unlock, seats the player.
+    if (!playback.controlsLocked() || !car.doorAction)
+        throw std::runtime_error("Explosion-victims smoke: the exit animation's lock ended before the first press.");
+    key('E', true);
+    update(16);
+    key('E', false);
+    if (car.occupied) throw std::runtime_error("Explosion-victims smoke: a press under the exit's lock entered the Hummer.");
+    for (int frame = 0; frame < 60; ++frame) update(16);
+    if (playback.controlsLocked() || car.doorAction)
+        throw std::runtime_error("Explosion-victims smoke: the exit animation's CControlManager lock did not end.");
+    key('E', true);
+    update(16);
+    key('E', false);
+    if (!car.occupied)
+        throw std::runtime_error("Explosion-victims smoke: the first press after the exit's unlock did not enter the Hummer.");
     for (int frame = 0; frame < 800 && !(car.occupied && !car.doorAction && render.hummerRouteMarker); ++frame) update(16);
     if (!car.occupied || car.doorAction || !render.hummerRouteMarker)
         throw std::runtime_error("Explosion-victims smoke: re-entering the Hummer did not enable the checkpoint again.");
@@ -8114,6 +8177,17 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     // the car's adapter first (RetailDriveWellVehicleOf::freeze). A despawn says so itself (cityReleasedCarCheck).
     cityBindVehicleReleased(city.terrain, retailDriveWellReleaseObserver(std::weak_ptr(city.driveWellVehicles)));
     bindCityEscapeObjects(city, travel);
+}
+
+// OG-500: bindRetailCheckpointMarker (retail_mission.h) over a CityRender route marker, set with the gameplay clock the
+// minimap and the checkpoint mesh read. Every WaitCheckpointCar (105) site binds its checkpoint through it: the
+// not-in-car branch's LevelObject::isEnabled 0x31683d then reads the marker setActive drives (OG-174 / OG-261 / OG-427
+// review / OG-500).
+static void bindRouteCheckpointMarker(CityRender& city, RetailTravelHooks& travel, std::string_view checkpoint,
+                                      std::optional<double>& marker, const char* missing)
+{
+    bindRetailCheckpointMarker(travel, checkpoint, marker, [&city] { return city.payphoneGameplayMs.value_or(0); },
+                               missing);
 }
 
 // OG-178: StopObject (opcode 99, Script.cpp case 99 -> LevelObject::Stop through vtable +0x70; for
@@ -12493,7 +12567,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
-                   bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false)
+                   bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
+                   bool leaveCarTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -15192,19 +15267,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     auto& marker = cooperDrive ? cityRender->elToroDriveMarker :
                         delivering ? cityRender->deliveryMarker : cityRender->repairDriveMarker;
                     RetailTravelHooks travel;
-                    travel.setActive = [&](std::string_view name, bool active) {
-                        if (name != checkpoint.name) throw std::logic_error("Missing retail mission car drive marker.");
-                        if (active) marker = cityRender->payphoneGameplayMs.value_or(0);
-                        else marker.reset();
-                    };
                     // OG-261: WaitCheckpointCar (105) disables the checkpoint while the player is out of the
                     // required car and tests LevelObject::isEnabled 0x31683d before enabling it again (the
                     // marker setActive drives, as at the van drive site), and highlights the car meanwhile
                     // (showHighlight 1 / -1), the same mission-car marker as the other drive sites.
-                    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
-                        if (name != checkpoint.name) return std::nullopt;
-                        return marker.has_value();
-                    };
+                    bindRouteCheckpointMarker(*cityRender, travel, checkpoint.name, marker,
+                                              "Missing retail mission car drive marker.");
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     auto& execution = cooperDrive ? cityRender->elToroDriveScript :
                         delivering ? cityRender->deliveryScript : cityRender->repairDriveScript;
@@ -15394,15 +15462,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& checkpoint = vanDriveCheckpoint(route, cityRender->vanDriveLeg);
                     RetailTravelHooks travel;
-                    travel.setActive = [&](std::string_view, bool active) {
-                        if (active) cityRender->vanDriveMarker = cityRender->payphoneGameplayMs.value_or(0);
-                        else cityRender->vanDriveMarker.reset();
-                    };
                     // OG-174: the checkpoint's enabled flag is the marker setActive drives.
-                    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
-                        if (name != checkpoint.name) return std::nullopt;
-                        return cityRender->vanDriveMarker.has_value();
-                    };
+                    bindRouteCheckpointMarker(*cityRender, travel, checkpoint.name, cityRender->vanDriveMarker, nullptr);
                     // OG-174: WaitCheckpointCar (105) highlights aVan_00 while the player is not in it
                     // (showHighlight/displayOnMinimap 0x316d09) and shows the 0x3021-0x3024 messages
                     // through ScriptManager::message -> Mission::message, as at the other drive sites.
@@ -15435,10 +15496,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         script20 ? route.script20DriveCheckpoint : route.script19DriveCheckpoint);
                     RetailTravelHooks travel;
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
-                    travel.setActive = [&](std::string_view, bool active) {
-                        if (active) cityRender->missionCarDriveMarker = cityRender->payphoneGameplayMs.value_or(0);
-                        else cityRender->missionCarDriveMarker.reset();
-                    };
+                    // OG-500: script 33's drive waits in WaitCheckpointCar (105) on CheckpointDrive_C3M01_START, a metatype
+                    // 23 checkpoint: the player leaving the Lincoln disables it and the next frames test
+                    // LevelObject::isEnabled 0x31683d, which this site left unbound (a normal-play stop). Scripts 19 and
+                    // 20 drive to plain checkpoints (metatype 18), where case 105 tests no car.
+                    bindRouteCheckpointMarker(*cityRender, travel, checkpoint.name, cityRender->missionCarDriveMarker, nullptr);
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-149: the Mission owns the conditions at this site too
                     mission.showObjective = [&](uint32_t) { cityRender->missionCarDriveObjectiveActive = true; };
@@ -15560,18 +15622,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     travel.trackVehicle = [&](std::string_view name, bool tracked) {
                         if (name == mission.targetVehicle && !tracked) playback.nextMissionVehicleAcquired = true;
                     };
-                    travel.setActive = [&](std::string_view name, bool active) {
-                        if (name != checkpoint.name) return;
-                        if (active) cityRender->hummerRouteMarker = cityRender->payphoneGameplayMs.value_or(0);
-                        else cityRender->hummerRouteMarker.reset();
-                    };
                     // OG-427 review: WaitCheckpointCar (105) disables the checkpoint while the player is out of the
                     // Hummer and tests LevelObject::isEnabled 0x31683d before enabling it again: the checkpoint's +4
                     // bit 0 is the marker setActive drives (OG-174 / OG-261, as at the van and car drive sites).
-                    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
-                        if (name != checkpoint.name) return std::nullopt;
-                        return cityRender->hummerRouteMarker.has_value();
-                    };
+                    bindRouteCheckpointMarker(*cityRender, travel, checkpoint.name, cityRender->hummerRouteMarker, nullptr);
                     auto& script = *cityRender->hummerRouteScript;
                     RetailMissionHooks tutorials;
                     bindMissionLifecycle(*cityRender, tutorials); // OG-149: the Mission owns the conditions at this site too
@@ -17559,6 +17613,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool postLc = postLoco || script == windowsPostLcCheckpointScript;
                     if (lostRaceTest && (!postScript32 || postScript33))
                         throw std::runtime_error("The lost-race smoke test needs the script 33 checkpoint (matrix case 33).");
+                    if (leaveCarTest && (!postVan || postScript33 || (postScript20 && !postScript32)))
+                        throw std::runtime_error("The leave-car smoke test needs the script 19, 20 or 33 checkpoint "
+                                                 "(matrix case 19, 20 or 33).");
                     if (cityRender->playback.openingMissionsPaid[12] != postScript36 ||
                         cityRender->playback.openingMissionsPaid[11] != postScript33 ||
                         cityRender->playback.openingMissionsPaid[10] != postScript32 ||
@@ -19885,6 +19942,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!car.occupied || !render.missionCarDriveMarker || !render.missionCarDriveObjectiveActive ||
                             render.opening.payphone->postFight.nextCheckpoint->script19DriveObjective.empty() || render.checkpointMeshes[26].empty())
                             throw std::runtime_error("Script 19 did not activate the first drive checkpoint.");
+                        if (leaveCarTest) // OG-500
+                            cityLeaveCarDuringDriveSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            }, "Script 19", route.script19DriveCheckpoint->name);
                         const auto& drive = *route.script19DriveCheckpoint;
                         if (drive.name != "Checkpoint_C2M1001")
                             throw std::runtime_error("Script 19 selected the wrong drive checkpoint.");
@@ -20075,6 +20136,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied || !render.missionCarDriveMarker || render.checkpointMeshes[28].empty())
                             throw std::runtime_error("Script 20 did not activate its first checkpoint after entry.");
+                        if (leaveCarTest) // OG-500
+                            cityLeaveCarDuringDriveSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            }, "Script 20", route.script20DriveCheckpoint->name);
                         const auto& target = *route.script20DriveCheckpoint;
                         if (target.name != "Checkpoint_C2M1101")
                             throw std::runtime_error("Script 20 loaded the wrong checkpoint.");
@@ -20299,6 +20364,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 33 did not activate its first drive checkpoint.");
                         for (int step = 0; step < 360 && car.doorAction; ++step) update(16);
                         if (car.doorAction) throw std::runtime_error("Script 33 Lincoln entry did not finish.");
+                        if (leaveCarTest) // OG-500
+                            cityLeaveCarDuringDriveSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            }, "Script 33", route.script33DriveCheckpoint->name);
                         car.position = route.script33DriveCheckpoint->position;
                         update(0);
                         if (render.missionCarDriveScript || render.missionCarDriveMarker ||
@@ -22399,11 +22468,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
-                    bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest)
+                    bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
+                    bool leaveCarTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
-                  quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest);
+                  quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
+                  leaveCarTest);
 }
 
 bool retailSessionRequested()

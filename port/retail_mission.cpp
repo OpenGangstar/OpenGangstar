@@ -2258,3 +2258,20 @@ std::optional<int32_t> RetailMissionConditions::wouldFail(bool cinematic, const 
     }
     return std::nullopt;
 }
+
+void bindRetailCheckpointMarker(RetailTravelHooks& travel, std::string_view checkpoint, std::optional<double>& marker,
+                                std::function<double()> clock, const char* missing)
+{
+    travel.setActive = [&marker, checkpoint, clock = std::move(clock), missing](std::string_view name, bool active) {
+        if (name != checkpoint) {
+            if (missing) throw std::logic_error(missing);
+            return;
+        }
+        if (active) marker = clock();
+        else marker.reset();
+    };
+    travel.checkpointEnabled = [&marker, checkpoint](std::string_view name) -> std::optional<bool> {
+        if (name != checkpoint) return std::nullopt;
+        return marker.has_value();
+    };
+}

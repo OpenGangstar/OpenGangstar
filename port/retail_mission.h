@@ -156,6 +156,16 @@ struct RetailTravelHooks {
     std::function<void(std::string_view, bool)> playbackDisplayOnMinimap;
 };
 
+// OG-500: the one binding of a checkpoint whose native marker is its LevelObject +4 bit 0. `setActive` is the enable /
+// disable a WaitCheckpoint(Car) (64 / 105) makes (LevelObject::enable 0x316f55: +4 |= 3; LevelObject::disable
+// 0x316e81: bit 0 cleared at 0x316eaa..0x316eae): it sets `marker` to clock() or resets it. `checkpointEnabled` is
+// LevelObject::isEnabled 0x31683d (+4 & 1) read back from the same marker, which WaitCheckpointCar's not-in-car
+// branch tests each frame after its disable (0x33a8fe, case 105 on a metatype 23 checkpoint). `missing` names a
+// setActive of another object as a logic error; nullptr ignores it (sites whose programs have no other WaitCheckpoint
+// source). checkpointEnabled answers only for `checkpoint`. `checkpoint` and `marker` must outlive the hooks.
+void bindRetailCheckpointMarker(RetailTravelHooks& travel, std::string_view checkpoint, std::optional<double>& marker,
+                                std::function<double()> clock, const char* missing);
+
 enum class RetailCinematicPhase {
     gameplay, enteringMission, mission, leavingMission, enteringStartup, startup, leavingStartup
 };

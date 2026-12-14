@@ -10697,14 +10697,26 @@
     },
     {
       "id": "OG-500",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Sweep every CityRender WaitCheckpointCar / opcode 105 site for a bound checkpointEnabled (OG-427 found the Hummer drive site unbound: leaving the car threw), and investigate the lost first E press when re-entering a car after leaving it during a drive.",
-      "notes": ""
+      "notes": "Done (BATCH169, no pin moved; matrix gains 19+leave, 20+leave, 33+leave): one shared bindRetailCheckpointMarker (retail_mission.*; LevelObject::isEnabled 0x31683d = +4 bit 0, disable 0x316e81, enable 0x316f55) for all four opcode-105 sites (hummer route 18/25/27, repair/delivery/El Toro 28/29/30, van 31, mission car 19/20/33); the mission-car site lacked checkpointEnabled, so leaving the Lincoln during script 33's drive (CheckpointDrive_C3M01_START, metatype 23) threw unbound LevelObject::isEnabled in normal play; 19/20 checkpoints are metatype 18 (no car test). The lost first E press after leaving a car is faithful: PlayerTest::stopDriving locks CControlManager (0x3047c6) until finishedStopDriving unlocks (0x301e9a); both onEvent handlers drop buttons while locked. New --leave-car-smoke-test. Open: RetailMissionScriptHost::disable lacks the 0x316e88 early return (unreachable); setActive for another checkpoint name ignored at three sites; rewindRunningScripts during a mission cinematic still throws in rewindCityMissionAttempt (unrelated, unreachable per review)."
     },
     {
       "id": "OG-501",
       "status": "TODO",
       "description": "Wrecked CityRender traffic / parked cars chain-explode after 5000 ms as Vehicle::Update 0x313b01 does (hasNode(repairLight) answered false today), and a pedestrian hit by an explosion that survives flees (CivController reaction to EvNPC 9).",
+      "notes": ""
+    },
+    {
+      "id": "OG-502",
+      "status": "TODO",
+      "description": "CityRender::hudVisible stays false after Mission::start hides the HUD, because CityRender mission cinematics never run ScriptManager::setState's CHudManager::show: the wanted-level meter (stars) is not drawn during script 18 gameplay (player-visible). Run the original show/hide faithfully and make the HUD elements follow it.",
+      "notes": ""
+    },
+    {
+      "id": "OG-503",
+      "status": "TODO",
+      "description": "Retail session HUD: huds.bsprite is laid out on a 568-wide canvas but drawn into a 480-wide image with no shift, so the right-side HUD (life bar, weapon button, Ammo) is partly off screen; apply the CityRender cityHudRightShift rule (OG-497 review) or the original's screen mapping.",
       "notes": ""
     }
   ],

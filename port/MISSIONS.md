@@ -2798,3 +2798,56 @@ Open:
 - **The octree root order** is the original's walk order; CityRender walks the districts' spawn points in load order,
   which differs only for points at exactly the same distance.
 - **The retail session** (world_host_script_manager.cpp) still leaves the relocation unowned (its own open item).
+
+## OG-500: the WaitCheckpointCar sites, and the car press after an exit
+
+**Original.** `LevelObject::isEnabled` 0x31683d is `ldr r0, [r0, #4]; ands r0, #1`: +4 bit 0. `LevelObject::enable`
+0x316f55 sets +4 |= 3; `LevelObject::disable` 0x316e81 returns at once when isEnabled is false (0x316e88), else clears
+bit 0 (0x316eaa..0x316eae) and takes the object off the enabled lists. WaitCheckpoint / WaitCheckpointCar (64 / 105,
+0x33a8fe; case 105 shares case 64's code) tests the required car only for a metatype 23 checkpoint (`CheckpointDrive_*`,
+GameObjectManager::GetMetatypeFromName 0x315a41's longest prefix): with the player out of that car it highlights the
+car, `if (isEnabled(checkpoint)) disable(checkpoint)` and shows 0x3059; seated again, `if (!isEnabled(checkpoint))
+enable(checkpoint)`. So every frame on foot tests isEnabled of a checkpoint the VM adapter no longer holds in
+`activeCheckpoints`.
+
+**Port.** `bindRetailCheckpointMarker` (retail_mission.h) is the one binding of such a checkpoint: `setActive` sets or
+resets the site's marker, and `checkpointEnabled` answers isEnabled from the same marker. vulkan.cpp's
+`bindRouteCheckpointMarker` wraps it with the CityRender gameplay clock; every 105 site binds its checkpoint through it
+(the three sites that had their own copy, OG-174 / OG-261 / OG-427 review, now share it).
+
+**Sweep** (full table in `build/reviews/OG-500/notes.md`). CityRender runs 105 at four execution sites:
+`hummerRouteScript` (script 18 pier / weapon shop / LC drives, script 25's drive, script 27's Cooper drive),
+`repairDriveScript` / `deliveryScript` / `elToroDriveScript` (one site), `vanDriveScript` (script 31's four legs) and
+`missionCarDriveScript` (scripts 19, 20 and 33). All but the last were bound. Script 33's drive goes to
+`CheckpointDrive_C3M01_START` (metatype 23), so leaving the Lincoln before it threw "unbound host: LevelObject::isEnabled
+0x0031683d" the next frame: a normal-play stop, fixed here. Scripts 19 and 20 drive to `Checkpoint_C2M1001` /
+`Checkpoint_C2M1101` (metatype 18): no car test, so the checkpoint stays enabled with the player out (as in the
+original), and nothing threw. The other isEnabled callers cannot reach the unbound throw in CityRender:
+- 64 alone (`nextMissionScript`, the basketball / post-basketball / El Toro destinations, the walking checkpoints, script
+  19's fight checkpoint) tests isEnabled only in its skip branch (`areBlockingCommandsSkipped`), and every CityRender
+  `execute` passes `skipBlockingCommands = false`.
+- WaitEscape (101) reads `playbackObject` (OG-293: the opponents, which `locoOpponents` never drops, Cooper, the
+  driver, the Markers).
+- CamDefault (13) and Script::rewind's cinematic action test isEnabled of the player's car only when
+  `occupiedVehicle` names it, which answers true.
+- Enable (21) is fused; VehicleChasePlayer (37) is in no CityRender program.
+- Failure / retry: `rewindCityMissionAttempt` resets the site executions (no Script::rewind of them), so no disable or
+  isEnabled runs then. A car destroyed during the wait fails the mission the same way.
+
+**The lost E press (OG-427 review).** Not a port bug: the original drops it too. PlayerTest::stopDriving locks the
+CControlManager at the exit press (0x3047c6) and PlayerTest::finishedStopDriving unlocks it when the exit animation ends
+(0x301e9a, outside a cinematic; CControlManager::exitCar 0x301e38 switches to the on-foot handler there).
+CDrivingControlHandler::onEvent 0x32dab2 and COnFootControlHandler::onEvent 0x32ed6a test `isLocked` (+0x14, 0x32d1e9)
+first and drop every button but the skip under the lock. The explosion smoke's first press came 120 frames (1.9 s) after
+the exit press, while the exit animation still held the lock (the leave-car smoke measures 146 locked frames for the
+script 19, 20 and 33 cars) (carState 8, `doorAction` set, measured); the
+second came after the unlock. CityPlayback::drive drops the press the same way (`carButtonAccepted`, OG-465).
+`--explosion-victims-smoke-test` keeps its two presses and now checks that the first lands under the lock
+and is dropped, and that the second, after the unlock, seats the player.
+
+**Tests.** `retail_events_test` `testCheckpointMarkerBinding`: 105 through the binding on a metatype 23 checkpoint
+(seated, then four frames on foot: disabled, isEnabled answered from the marker; seated again: enabled again; inside:
+completes) and on a metatype 18 one (no car test, no disable, no query). `city_collision_test --vehicles`
+`verifyDoorSounds`: a press during the exit's lock is dropped and the unlock comes with the exit's end.
+`--leave-car-smoke-test` (with a script 19, 20 or 33 checkpoint): the player leaves the car during the drive's 105,
+waits out the exit lock and 60 frames on foot, and gets back in with one press.
