@@ -304,6 +304,11 @@ void actualAssets(const std::filesystem::path& directory)
     require(world->firstItem(0) == cash && !world->firstItem(1) && (cash->flags() & 2u) && cash->sceneNode() &&
                 cash->sceneNode()->root().visible() && cash->billboard() && cash->billboard()->root().visible(),
             "Item::show did not move the Item to list 0 with its visible scene and glow.");
+    // OG-495 review: SpawnPoint::hasCloseNeighbors 0x306d2d reads the shown Item in list 0 (enabled, not a checkpoint).
+    const auto neighbours = world->listZeroNeighbors();
+    require(neighbours.size() == 1 && neighbours[0].position == at && (neighbours[0].flags & 1u) &&
+                neighbours[0].objectType != 6,
+            "CityItemWorld::listZeroNeighbors does not list the shown Item.");
     auto drawn = world->drawList(48, host->camera, at);
     require(!drawn.surfaces.empty() && transparentSurfaces(drawn) > 0,
             "The shown Item draws no model surface or no transparent glow surface.");

@@ -21,6 +21,7 @@ int wmain(int argc, wchar_t** argv)
             verifyDoorSounds(retailCar);
             verifyScriptRetailVehicle(retailCar);
             verifyUnreleasedDriveWellVehicle(retailCar);
+            verifyLastUsedCarRelocation(retailCar);
             verifyPedestrianBodies(retailCar);
             verifyFightNpcCarHits(retailCar);
             verifyVehicleCameraAfterOpening(retailCar);
@@ -97,6 +98,7 @@ int wmain(int argc, wchar_t** argv)
         verifyFightAi();
         verifyFightAllyAndSearchRange();
         verifyPlayerLock();
+        verifyFailureCinematicPlayerCallees(); // OG-495
         verifyCameraTapLock();
         verifyNoLockPunch();
         verifyCameraFinger();

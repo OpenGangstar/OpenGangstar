@@ -473,6 +473,8 @@ void verifyVehicleLights();
 void verifyDoorSounds(const CityActor& retailCar);
 void verifyScriptRetailVehicle(const CityActor& retailCar); // OG-175
 void verifyUnreleasedDriveWellVehicle(const CityActor& retailCar); // OG-472
+void verifyLastUsedCarRelocation(const CityActor& retailCar); // OG-495
+void verifyFailureCinematicPlayerCallees(); // OG-495
 void verifyPedestrianBodies(const CityActor& retailCar); // OG-442 / OG-487
 void verifyFightNpcCarHits(const CityActor& retailCar);  // OG-487
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar);

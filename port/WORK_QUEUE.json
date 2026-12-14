@@ -10667,9 +10667,9 @@
     },
     {
       "id": "OG-495",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender failure cinematic setState callees: port the PlayerTest +0x13c last-used-car relocation, setNextAnimation(-1), _SetTarget, goToIdle, updateUpVector and PlayerTest +0x179 for ScriptManager::setState 0x33f1ed state 1, and the script-enabled level object bits for forceDespawn(3)/(5), replacing the counted unbound calls from OG-491.",
-      "notes": ""
+      "notes": "Done (BATCH165, no pin moved): setCityFailureCinematicState runs ScriptManager::setState 0x33f1ed callees: State0 setNextAnimation(-1) 0x2f1f35; State1 _SetTarget(NULL) 0x301261 (cityPlayerClearTarget), goToIdle 0x2f1cfd (165), updateUpVector(0) 0x332081, forceDespawn(3)/(5) 0x2dc395 (+4 & 0x490; player words kept), the +0x13c last-used-car relocation 0x33f2b0..0x33f48e (driver/state 4, named car needs 0x400 from Release or Script::rewind's kept car, nearest free type-11 point with hasCloseNeighbors incl. dropped Items, GetHeight, SetRotation + SetPosition); State3/6 +0x179 = 0; cityRespawnPlayer no-clips vehicle branch clears the last-used car (0x304a82). Reviewer fixes: CityVehiclePose::rewindKept (0x339c32), CityItemWorld::listZeroNeighbors. Open: +0x13c naming the Cooper, no free point (original NULL read) and no Vehicle counted; OG-412 early van release read as hidden; heading-only placement; district vs octree search order (ties); retail session relocation unowned; canSpawn neighbour list lacks Items and the payphone attacker; showSkipButton counted."
     },
     {
       "id": "OG-496",

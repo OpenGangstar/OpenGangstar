@@ -2894,6 +2894,17 @@ size_t CitySpawnGroup::populationIndex() const
     }
 }
 
+bool citySpawnPointHasCloseNeighbors(const std::array<float, 3>& position, const std::vector<CitySpawnNeighbor>& objects)
+{
+    for (const auto& neighbor : objects) {
+        if (neighbor.objectType == 6 || !(neighbor.flags & 1)) continue; // s_type 6 (a checkpoint), +4 bit 0
+        const auto x = neighbor.position[0] - position[0];
+        const auto y = neighbor.position[1] - position[1];
+        if (x * x + y * y < 1000000.f) return true;
+    }
+    return false;
+}
+
 bool CitySpawnGroup::canSpawn(const CitySpawnPoint& point, const CitySpawnContext& context) const
 {
     struct SpawnLimits { unsigned cap; float innerSquared, outerSquared; };
@@ -2917,15 +2928,8 @@ bool CitySpawnGroup::canSpawn(const CitySpawnPoint& point, const CitySpawnContex
         distanceSquared(context.outerCenter) > limits.outerSquared)
         return false;
 
-    if (objectType == 3 || objectType == 11) {
-        // SpawnPoint::hasCloseNeighbors scans active objects, excluding checkpoints.
-        for (const auto& neighbor : context.nearbyObjects) {
-            if (neighbor.objectType == 6 || !(neighbor.flags & 1)) continue;
-            const auto x = neighbor.position[0] - point.position[0];
-            const auto y = neighbor.position[1] - point.position[1];
-            if (x * x + y * y < 1000000.f) return false;
-        }
-    }
+    if ((objectType == 3 || objectType == 11) && citySpawnPointHasCloseNeighbors(point.position, context.nearbyObjects))
+        return false;
     if (objectType != 3) return true;
     if (!context.traffic) return false;
     const auto& traffic = *context.traffic;

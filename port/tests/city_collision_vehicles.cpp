@@ -450,6 +450,173 @@ void verifyUnreleasedDriveWellVehicle(const CityActor& retailCar)
     require(threw, "A DriveWell read of a RetailVehicle destroyed without release did not throw.");
 }
 
+// OG-495: ScriptManager::setState State1's PlayerTest +0x13c relocation (0x33f2b0..0x33f48e) on the CityPlayback car
+// the player drove, left and then died away from (PlayerTest::Respawn without the vehicle word keeps +0x13c): the
+// type-11 SpawnPoint search over the scheduler's points (group table type, the `best && !(d < bestD)` order and
+// SpawnPoint::hasCloseNeighbors), the driver / Mission state 4 and name / Release tests, and the placement
+// (GetHeight, SetRotation, SetPosition, without Stop or PhysicAttributes::Init).
+void verifyLastUsedCarRelocation(const CityActor& retailCar)
+{
+    // The search alone: group 1 is a parked-car group (type 11), group 2 a traffic group (3) and group 3 a group whose
+    // table is type 3 although this point's own type is 11 (the table is the group's first point's).
+    {
+        auto assets = std::make_unique<CityAssets>();
+        assets->spawnGroups.emplace(1, CitySpawnGroup{11, {7}});
+        assets->spawnGroups.emplace(2, CitySpawnGroup{3, {7}});
+        assets->spawnGroups.emplace(3, CitySpawnGroup{3, {7}});
+        assets->districts.resize(1);
+        const auto add = [&](uint8_t group, std::array<float, 3> position, int32_t type) {
+            auto& point = assets->districts.front().spawnPoints.emplace_back();
+            point.group = group;
+            point.position = position;
+            point.objectType = type;
+        };
+        add(2, {100, 0, 0}, 3);     // 0: nearest, traffic group
+        add(3, {200, 0, 0}, 11);    // 1: type-11 point of a type-3 group table
+        add(1, {3000, 0, 0}, 11);   // 2: equal distance with 3, first in the walk
+        add(1, {-3000, 0, 0}, 11);  // 3
+        add(1, {1500, 0, 0}, 11);   // 4: nearest parked point, with a neighbour
+        add(1, {0, 2000, 900}, 11); // 5: farther in 3D (2000^2 + 900^2) than 4, nearer than 2
+        CityNavigation navigation;
+        navigation.buffers.resize(1);
+        navigation.buffers.front().roadFlags = {0};
+        const auto draw = [] { return 1u; };
+        CitySpawnScheduler scheduler(*assets, navigation, draw);
+        const std::array<float, 3> from{0, 0, 0};
+        const std::vector<CitySpawnNeighbor> neighbour{{{1500, 999, 5000}, 5, 1}}; // planar 999 cm: Z is ignored
+        require(cityNearestFreeParkedCarPoint(scheduler, from, {}) == std::optional<size_t>{4},
+                "The parked-car search did not take the nearest type-11 group point (group table, not point type).");
+        require(cityNearestFreeParkedCarPoint(scheduler, from, neighbour) == std::optional<size_t>{5},
+                "SpawnPoint::hasCloseNeighbors (planar < 1000 cm) or the 3D distance did not decide the next point.");
+        const std::vector<CitySpawnNeighbor> ignored{{{1500, 0, 0}, 6, 1}, {{1500, 0, 0}, 5, 0}, {{0, 2000, 0}, 5, 2}};
+        require(cityNearestFreeParkedCarPoint(scheduler, from, ignored) == std::optional<size_t>{4},
+                "hasCloseNeighbors counted a checkpoint (s_type 6) or an object without +4 bit 0.");
+        const std::vector<CitySpawnNeighbor> two{{{1500, 0, 0}, 5, 1}, {{0, 2000, 0}, 5, 1}};
+        require(cityNearestFreeParkedCarPoint(scheduler, from, two) == std::optional<size_t>{2},
+                "Of two free points at the same distance the walk did not keep the first (!(d < bestD) skips).");
+        const std::vector<CitySpawnNeighbor> all{{{1500, 0, 0}, 5, 1}, {{0, 2000, 0}, 5, 1}, {{3000, 0, 0}, 3, 1},
+                                                 {{-3000, 0, 0}, 3, 1}};
+        require(!cityNearestFreeParkedCarPoint(scheduler, from, all), "A parked-car search with no free point found one.");
+    }
+
+    // Drive the opening car, stop, get out and walk away: +0x13c names it, unoccupied.
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    const auto terrain = cityVehicleFlatTerrain();
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, terrain, {}, 0, true);
+    for (int i = 0; i < 20; ++i) playback->drive(*world, terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->occupied && playback->vehicle->physics,
+            "The relocation fixture car has no Vehicle after the drive.");
+    playback->vehicle->speed = 0;
+    playback->drive(*world, terrain, {}, 0, true);
+    require(!playback->vehicle->occupied, "The relocation fixture did not leave its car.");
+    for (int i = 0; i < 5; ++i) playback->drive(*world, terrain, {}, 16, false);
+    auto& vehicle = *playback->vehicle;
+    const auto parked = vehicle.position;
+    const auto parkedYaw = vehicle.yaw;
+    playback->player->position = {parked[0] + 400, parked[1], parked[2]}; // the player walked off and died here
+
+    auto assets = std::make_unique<CityAssets>();
+    assets->spawnGroups.emplace(1, CitySpawnGroup{11, {7}});
+    assets->districts.resize(1);
+    const auto addPoint = [&](std::array<float, 3> position, float yaw) {
+        auto& point = assets->districts.front().spawnPoints.emplace_back();
+        point.group = 1;
+        point.position = position;
+        point.rotation = {0, 0, yaw};
+        point.objectType = 11;
+    };
+    addPoint({parked[0] + 4000, parked[1] + 2000, 500}, 90); // nearest to the player
+    addPoint({parked[0] - 9000, parked[1], 0}, 0);
+    addPoint({parked[0] + 300, parked[1], 0}, 0); // nearest of all, beside the car and the player: not free
+    CityNavigation navigation;
+    navigation.buffers.resize(1);
+    navigation.buffers.front().roadFlags = {0};
+    const auto draw = [] { return 1u; };
+    CitySpawnScheduler scheduler(*assets, navigation, draw);
+    const auto from = playback->player->position;
+    const std::vector<CitySpawnNeighbor> objects{{from, 5, 1}, {vehicle.position, 3, 1}};
+    const auto unchanged = [&](const char* message) {
+        require(vehicle.position == parked && vehicle.yaw == parkedYaw, message);
+    };
+
+    // A driver (the player seated again) in Mission state 4 ends it; in any other state the relocation goes on.
+    vehicle.occupied = true;
+    require(cityRelocateLastUsedCar(vehicle, true, true, 4, scheduler, from, objects) ==
+                CityLastUsedCarRelocation::driverInMission,
+            "A driven car in Mission state 4 was not left alone (0x33f43e..0x33f44e).");
+    unchanged("A driven car in Mission state 4 moved.");
+    vehicle.occupied = false;
+    // A named car without Release's +4 0x400 stays.
+    require(cityRelocateLastUsedCar(vehicle, true, false, 3, scheduler, from, objects) ==
+                CityLastUsedCarRelocation::notReleased,
+            "A named car without +4 & 0x400 was relocated (0x33f434..0x33f43c).");
+    unchanged("A named car without +4 & 0x400 moved.");
+    // No free point: the original's NULL best dereference, reported to the caller.
+    const std::vector<CitySpawnNeighbor> crowded{{{parked[0] + 4000, parked[1] + 2000, 0}, 5, 1},
+                                                 {{parked[0] - 9000, parked[1], 0}, 5, 1},
+                                                 {{parked[0] + 300, parked[1], 0}, 5, 1}};
+    require(cityRelocateLastUsedCar(vehicle, false, false, 3, scheduler, from, crowded) ==
+                CityLastUsedCarRelocation::noFreePoint,
+            "A relocation with no free type-11 SpawnPoint did not report it.");
+    unchanged("A relocation with no free point moved the car.");
+    // No Vehicle yet (the car before its first drive frame): no PhysicAttributes for GetHeight.
+    {
+        CityVehiclePose fresh{};
+        fresh.position = {1, 2, 3};
+        require(cityRelocateLastUsedCar(fresh, false, false, 3, scheduler, from, objects) ==
+                    CityLastUsedCarRelocation::noVehicle && fresh.position == std::array<float, 3>{1, 2, 3},
+                "A car without its Vehicle was placed.");
+    }
+
+    // Released (named, +4 0x400) and unnamed (a SpawnPoint car): both go to the nearest free point.
+    for (const bool named : {true, false}) {
+        auto& physics = *vehicle.physics;
+        const auto height = physics.height({parked[0] + 4000, parked[1] + 2000, 500});
+        require(cityRelocateLastUsedCar(vehicle, named, named, 3, scheduler, from, objects) ==
+                    CityLastUsedCarRelocation::relocated,
+                "A released or unnamed last-used car was not relocated.");
+        const std::array<float, 3> expected{parked[0] + 4000, parked[1] + 2000, height};
+        const auto near = [&](const std::array<float, 3>& p) {
+            return std::abs(p[0] - expected[0]) < 0.01f && std::abs(p[1] - expected[1]) < 0.01f &&
+                   std::abs(p[2] - expected[2]) < 0.01f;
+        };
+        require(near(vehicle.position) && vehicle.position == physics.frame().position,
+                "The relocation did not place the car at the point with PhysicAttributes::GetHeight's Z.");
+        require(std::abs(vehicle.yaw - 90.f) < 0.01f && vehicle.physicsSync &&
+                    vehicle.physicsSync->position == vehicle.position && vehicle.physicsSync->yaw == vehicle.yaw,
+                "The relocation did not take the point's rotation or left a physics sync that reads as a teleport.");
+        // The next frame steps the placed Vehicle (no teleport, no Stop): it stays at the point.
+        playback->drive(*world, terrain, {}, 16, false);
+        require(std::abs(vehicle.position[0] - expected[0]) < 1.f && std::abs(vehicle.position[1] - expected[1]) < 1.f,
+                "The frame after the relocation did not keep the placed car.");
+        // Back to the parking place for the next case.
+        vehicle.physics->place(parked, parkedYaw);
+        vehicle.position = parked;
+        vehicle.yaw = parkedYaw;
+        vehicle.physicsSync->position = parked;
+        vehicle.physicsSync->yaw = parkedYaw;
+    }
+}
+
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar)
 {
     CityOpening world;

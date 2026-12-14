@@ -6732,6 +6732,69 @@ void CityPlayback::playerGoFromCombatToIdle(const CityOpening& opening, const Ci
     retailCharacterGoFromCombatToIdle(character);
 }
 
+bool CityPlayback::playerGoToIdle(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (!player || !opening.payphone) return false;
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    // isCurrentAnimation 0x2f1d0c reads +124, which the player's clock shows as -1 for PlayerTest's idle 165
+    // (combatAnimation); combatGoToIdle then selects it.
+    if (self.combatAnimation() != self.combatSpecificAnimation(165)) self.combatGoToIdle();
+    return true;
+}
+
+void CityPlayback::playerSetNextAnimation(int32_t id)
+{
+    if (!(playerCombat.movementFlags & 0x800u)) playerCombat.clock.nextAnimation = id;
+}
+
+bool cityScriptCharacterForceDespawned(uint32_t recordFlags4, bool released)
+{
+    const uint32_t flags4 = ((recordFlags4 & ~0x410u) | 3u) | (released ? 0x400u : 0u);
+    return (flags4 & 0x490u) != 0; // 0x2dc3c0: tst +4, #0x490
+}
+
+std::optional<size_t> cityNearestFreeParkedCarPoint(const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
+                                                    const std::vector<CitySpawnNeighbor>& objects)
+{
+    std::optional<size_t> best;
+    float bestDistance = 0.0f;
+    for (size_t index = 0; index < scheduler.pointCount(); ++index) {
+        const auto& point = scheduler.point(index);
+        if (scheduler.group(point.group).objectType != 11) continue; // 0x33f340..0x33f352
+        const float dx = from[0] - point.position[0], dy = from[1] - point.position[1], dz = from[2] - point.position[2];
+        const float distance = dx * dx + dy * dy + dz * dz;
+        if (best && !(distance < bestDistance)) continue;                          // 0x33f3a2..0x33f3ae
+        if (citySpawnPointHasCloseNeighbors(point.position, objects)) continue;    // 0x33f3b2
+        best = index;
+        bestDistance = distance;
+    }
+    return best;
+}
+
+CityLastUsedCarRelocation cityRelocateLastUsedCar(CityVehiclePose& car, bool named, bool released, int32_t missionState,
+                                                  const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
+                                                  const std::vector<CitySpawnNeighbor>& objects)
+{
+    if (car.occupied && missionState == 4) return CityLastUsedCarRelocation::driverInMission;
+    if (named && !released) return CityLastUsedCarRelocation::notReleased;
+    const auto best = cityNearestFreeParkedCarPoint(scheduler, from, objects);
+    if (!best) return CityLastUsedCarRelocation::noFreePoint;
+    if (!car.physics) return CityLastUsedCarRelocation::noVehicle;
+    const auto& point = scheduler.point(*best);
+    auto position = point.position;                // the point's +4..+0xc
+    position[2] = car.physics->height(position);   // 0x33f46e
+    car.physics->place(position, point.rotation[2]); // 0x33f47c SetRotation(+0x10), 0x33f48a SetPosition
+    const auto frame = car.physics->frame();
+    car.position = frame.position;
+    car.yaw = frame.yawDegrees;
+    if (car.physicsSync) {
+        car.physicsSync->position = car.position;
+        car.physicsSync->yaw = car.yaw;
+    }
+    return CityLastUsedCarRelocation::relocated;
+}
+
 namespace {
 // OG-453: the Player side of PlayerTest::attack 0x305a1d's melee tail (retailPlayerAttackMelee) on the city player:
 // `npc` is MeleeNpc over the player's body (Character::punch / kick / isTargetInRange / goToIdle on the Player through
@@ -7485,6 +7548,7 @@ bool CityPlayback::rewindFailedAttempt(const CityOpening& opening, RetailMission
         failureAcknowledged = false;
         failureElapsedMs = 0;
         if (!playerSeatedInCar) vehicle.reset();
+        else if (vehicle) vehicle->rewindKept = true; // OG-495 review: +4 |= 0x400 (0x339c32)
         nextMissionVehicleAcquired = false;
         return true;
     }

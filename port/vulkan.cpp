@@ -1276,6 +1276,8 @@ struct CityRender : CityMaterialPipelines {
     std::vector<int32_t> failureCutsceneDialogs;
     uint32_t failureCinematicUpdates = 0;
     unsigned failureCinematicDespawns = 0; // ScriptManager::setState State1's GS3DStuff::forceDespawn(3) / (5)
+    // OG-495: State1's PlayerTest +0x13c relocation as it ended (setCityFailureCinematicState), by outcome.
+    std::map<std::string, unsigned, std::less<>> failureCinematicRelocations;
     // OG-491: what this frame drew of the failure cutscene (presentCity; the smokes read them): the bars' animation and
     // frame, and the portrait.
     std::optional<std::pair<int32_t, size_t>> drawnFailureBars;
@@ -6746,6 +6748,9 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
         // OG-466: exitCar(true)'s restoreWalkingCamera (0x304a70), then setVehicle(NULL) (0x304a7c).
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
         city.playback.vehicle->occupied = false;
+        // OG-495: +316 (lastUsedVehicle) = 0 (0x304a82) in the same vehicle-word branch: script 91's
+        // ScriptManager::setState(1) then finds no car to relocate.
+        city.scriptPlayerLastUsedVehicle.reset();
     }
     if (vehicleWord) city.missionHost->playSound(city.missionHost->ambientSound(), true);
     // OG-468: the teleport (0x304ac4..0x304b7a), after the vehicle branch and before Weapon::show (0x304b88).
@@ -6802,14 +6807,68 @@ struct CityFailureCutsceneStartHost {
 
 // ---- OG-491: the failure cutscene scripts 90 / 91 / 92 on CityRender (MISSIONS.md "OG-491") ----
 
+// OG-495: Character::goToIdle 0x2f1cfd on the player (ScriptManager::setState State1): unless isCurrentAnimation
+// (getSpecificAnimation(165)), vt+0xa0 Character::setAnimation(165, 1, true, false, false). The player's Character clock
+// (CityPlayback::playerGoToIdle), and with the player car clips the native PlayerTest's +124 through CityPlayerCarHost's
+// isCurrentAnimation / specificAnimation / setAnimation (as Respawn's setAnimation(165)).
+void cityPlayerGoToIdle(CityRender& city)
+{
+    if (!city.playback.playerGoToIdle(city.opening, city.terrain))
+        ++city.missionUnboundCalls["Character::goToIdle 0x2f1cfd (ScriptManager::setState State1: no CityPlayback "
+                                   "player pose or payphone route for the player's Character clock)"];
+    if (!city.opening.vehicleCharacterClips) return;
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    auto& host = *city.scriptPlayerCarHost;
+    const auto idle = host.specificAnimation(165);
+    if (!host.isCurrentAnimation(idle)) host.setAnimation(RetailPlayerObjectWord{}, idle, 1.f, true, false, false);
+}
+
 // GS3DStuff::forceDespawn(int) 0x2dc395 on CityRender's path: GameObjectManager list 0 (GetFirst(0) 0x314ff5, then +0xc),
 // each object with +4 & 0x490 whose class category (the GOT +0x15dc table at its +0x24 byte) is `type`, except the
 // player's +0x170 / +0x138 / +0x13c words (0x2dc3e0..0x2dc3fc), goes through GameObjectManager::despawn 0x316579. Every
 // SpawnPoint object carries +4 bit 7 (LevelObject::OnSpawn's 0x81, cityListZeroObjectSpawned) and its s_type is the
 // category (3 a car, 5 a pedestrian), so each SpawnPoint object of that type goes, except the CityPlayback car while it
 // is the player's (citySpawnSlotIsPlaybackCar: the same words checkForDespawn keeps; forceDespawn has no isDead test).
-// The script-enabled level objects (the fight NPCs, the payphone attacker, the released car) carry +4 |= 3 from
-// LevelObject::enable; their 0x10 / 0x400 bits have no CityRender owner, so one of them in list 0 is counted unbound.
+// OG-495: the script-enabled level objects. LevelObject::enable 0x316f55 stores +4 &= ~0x400 and then |= 3; for a
+// Character (the fight NPCs, the payphone attacker) Character::enable's init clears 0x10 (Character::init 0x2f1715), so
+// their +4 is the NPC record's word (CityNpcRecord::flags4, LevelObject::Load) without 0x10 / 0x400, with 3, and with
+// 0x400 once Release (Script::executeCommand case 23, 0x33b342) ran. The only other 0x10 setter is Rocket::Update
+// (0x32fe8e, no Rocket on CityRender) and the only other 0x400 setter Script::rewind's kept seated car (0x339c32: a
+// car, CityVehiclePose::rewindKept, until the script's next Enable of it; OG-495 review). Release on CityRender is a
+// pending removal: a fight opponent's disablePending, the payphone attacker's payphoneDisablePending (both s_type 5,
+// NPC records), the mission car's hummerRemovalPending and the Cooper's cooperRemovalPending (both s_type 3, Vehicle
+// records). The despawn is the one GS3DStuff::checkForDespawn applies to them off camera (presentCity) or at its
+// list-0 visit (cityReleasedCarCheck), at once and with no distance or camera test.
+void despawnCityReleasedCar(CityRender& city)
+{
+    auto& playback = city.playback;
+    // OG-472: GS3DStuff::checkForDespawn's GameObjectManager::despawn 0x316579 repairs the car it disables
+    // (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78), which a DriveWell
+    // condition holding it goes on reading.
+    if (city.driveWellVehicles && playback.vehicle && playback.vehicle->physics)
+        city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
+    playback.vehicle.reset();
+    playback.postLcVehicleActive = false;
+    city.hummerRemovalPending = false;
+}
+
+void despawnCityCooper(CityRender& city)
+{
+    city.locoCooper.reset();
+    city.locoCooperBody = {}; // OG-435
+    city.locoCooperChasing = false;
+    city.cooperRemovalPending = false;
+}
+
+// GS3DStuff::forceDespawn 0x2dc3e0..0x2dc3fc: PlayerTest +0x170 (moveToTarget), +0x138 (nearVehicle) and +0x13c
+// (lastUsedVehicle) are kept.
+bool cityForceDespawnKeeps(CityRender& city, const std::string& name)
+{
+    const auto word = cityPlayerObjectWord(city, name);
+    return city.scriptPlayer.moveToTarget == word || city.scriptPlayer.nearVehicle == word ||
+           city.scriptPlayerLastUsedVehicle == word;
+}
+
 void forceDespawnCityObjects(CityRender& city, int32_t type)
 {
     for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
@@ -6818,11 +6877,143 @@ void forceDespawnCityObjects(CityRender& city, int32_t type)
         despawnCitySpawnSlot(city, slot, "GS3DStuff::forceDespawn 0x2dc395 (GameObjectManager::despawn)");
         ++city.failureCinematicDespawns;
     }
-    std::vector<CityListZeroObject> levelObjects;
-    city.playback.fightNpcObjects(city.opening, levelObjects);
-    if (!levelObjects.empty())
-        ++city.missionUnboundCalls["GS3DStuff::forceDespawn 0x2dc395 over a script-enabled level object (its +4 0x10 / "
-                                   "0x400 bits have no CityRender owner)"];
+    // A script-enabled Character's +4 & 0x490 (above): the record's 0x80, or Release's 0x400.
+    const auto npcDespawns = [&city](const CityActor* actor, bool released) {
+        if (!actor || !actor->npcRecord) {
+            ++city.missionUnboundCalls["GS3DStuff::forceDespawn 0x2dc3c0 (+4 of a fight NPC without its NPC record: "
+                                       "LevelObject::Load's word is not known)"];
+            return false;
+        }
+        return cityScriptCharacterForceDespawned(actor->npcRecord->flags4, released);
+    };
+    auto& playback = city.playback;
+    if (type == 5) {
+        std::vector<CityListZeroObject> npcs;
+        playback.fightNpcObjects(city.opening, npcs);
+        for (const auto& npc : npcs) {
+            if (npc.kind == CityListZeroObject::Kind::payphoneAttacker) {
+                const auto& name = playback.payphoneAttack->attacker;
+                const auto found = std::find_if(city.opening.actors.begin(), city.opening.actors.end(),
+                                                [&](const CityActor& entry) { return entry.payphoneOnly && entry.name == name; });
+                const CityActor* actor = found == city.opening.actors.end() ? nullptr : &*found;
+                if (cityForceDespawnKeeps(city, name) || !npcDespawns(actor, playback.payphoneDisablePending)) continue;
+                playback.payphoneDisablePending = false;
+                playback.payphoneOpponentDisabled = true;
+            } else if (npc.kind == CityListZeroObject::Kind::fightOpponent) {
+                const auto& actor = city.opening.actors.at(npc.index);
+                auto& opponent = playback.locoOpponents.at(actor.name);
+                if (cityForceDespawnKeeps(city, actor.name) || !npcDespawns(&actor, opponent.disablePending)) continue;
+                opponent.disabled = true;
+                opponent.disablePending = false;
+            } else {
+                throw std::logic_error("OG-495: CityPlayback::fightNpcObjects listed a SpawnPoint slot.");
+            }
+            ++city.failureCinematicDespawns;
+        }
+    } else if (type == 3) {
+        // The level car records' +4 is 0x244 (no 0x10 / 0x80 / 0x400) and LevelObject::enable adds 3: only Release's
+        // 0x400 selects a script-enabled car.
+        if (city.hummerRemovalPending && playback.vehicle && city.opening.vehicleActor &&
+            !cityForceDespawnKeeps(city, city.opening.actors.at(*city.opening.vehicleActor).name)) {
+            despawnCityReleasedCar(city);
+            ++city.failureCinematicDespawns;
+        } else if (playback.vehicle && playback.vehicle->rewindKept && city.opening.vehicleActor &&
+                   !cityForceDespawnKeeps(city, city.opening.actors.at(*city.opening.vehicleActor).name)) {
+            // OG-495 review: Script::rewind's +4 |= 0x400 (0x339c32) on the seated car it kept selects it too; its
+            // despawn while the rewound script still holds it as its car has no CityRender owner.
+            ++city.missionUnboundCalls["GS3DStuff::forceDespawn 0x2dc406 (the car Script::rewind kept with +4 0x400, "
+                                       "0x339c32)"];
+        }
+        if (city.cooperRemovalPending && city.locoCooper && city.cooperActor &&
+            !cityForceDespawnKeeps(city, city.opening.actors.at(*city.cooperActor).name)) {
+            despawnCityCooper(city);
+            ++city.failureCinematicDespawns;
+        }
+    }
+}
+
+// OG-495: GameObjectManager list 0 as SpawnPoint::hasCloseNeighbors 0x306d2d reads it for State1's relocation: the
+// objects CityRender holds there, each enabled (+4 bit 0): the player, the CityPlayback car (unless it exploded), the
+// Cooper, the fight opponents and the payphone attacker that are not disabled, the SpawnPoint objects left
+// (forceDespawn(3) / (5) ran first) and the dropped Items (CityItemWorld, OG-495 review). Checkpoints (s_type 6) are
+// skipped by the test itself, so none is listed.
+std::vector<CitySpawnNeighbor> cityListZeroNeighbors(const CityRender& city)
+{
+    std::vector<CitySpawnNeighbor> objects;
+    const auto& playback = city.playback;
+    if (playback.player) objects.push_back({playback.player->position, 5, 1});
+    if (playback.vehicle && !playback.vehicle->exploded) objects.push_back({playback.vehicle->position, 3, 1});
+    if (city.locoCooper) objects.push_back({city.locoCooper->position, 3, 1});
+    for (const auto& [name, actor] : playback.locoOpponents)
+        if (!actor.disabled) objects.push_back({actor.pose.position, 5, 1});
+    if (playback.payphonePursuer && playback.payphoneAttack && !playback.payphoneOpponentDisabled)
+        objects.push_back({playback.payphonePursuer->position, 5, 1});
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot)
+        if (const auto& pose = city.spawnPoses[slot]; pose && !citySpawnSlotIsPlaybackCar(city, slot))
+            objects.push_back({pose->motion.position, pose->objectType, 1});
+    // OG-495 review: the dropped Items Item::show moved to list 0 (Item::drop's +4 |= 0x101).
+    if (city.itemWorld)
+        for (const auto& item : city.itemWorld->listZeroNeighbors()) objects.push_back(item);
+    return objects;
+}
+
+// OG-495: ScriptManager::setState State1's PlayerTest +0x13c relocation (0x33f2b0..0x33f48e). +0x13c is
+// CityRender::scriptPlayerLastUsedVehicle (an opening actor's name word); NULL ends it (0x33f2be). The car it names:
+//   the CityPlayback car (the opening vehicle actor) while it exists: its scene node is shown (vt+0x48 isVisible), and
+//     cityRelocateLastUsedCar runs the driver, name and release tests, the search and the placement. A SpawnPoint car
+//     bound as the playback car (spawnPlaybackCar) has no name (+0x1c NULL); every other playback car is a level car;
+//   a car CityRender no longer holds: every path that drops the CityPlayback car or the Cooper is a Vehicle::disable
+//     or GameObjectManager::despawn of it (Script::rewind's disable of an unseated car, rewindFailedAttempt; GSFailure's
+//     despawn of a SpawnPoint car; checkForDespawn of a released car), each hiding its scene node (LevelObject::disable
+//     / Vehicle::OnDespawn), so vt+0x48 is false and the relocation ends (0x33f2cc). The one documented deviation is
+//     the van closing's early drop of a released car (MISSIONS.md "OG-495");
+//   the Cooper (CityRender::locoCooper, the cooperActor) or any other car: no CityRender owner for its Vehicle words
+//     here: counted unbound by name.
+void relocateCityLastUsedCar(CityRender& city)
+{
+    const auto word = city.scriptPlayerLastUsedVehicle;
+    if (!word) return;
+    const auto& name = cityPlayerObjectName(city, word, "ScriptManager::setState 0x33f2b0 (PlayerTest +0x13c)");
+    auto& playback = city.playback;
+    const auto outcome = [&](const char* label) { ++city.failureCinematicRelocations[label]; };
+    const bool playbackCar = playback.vehicle && city.opening.vehicleActor &&
+                             city.opening.actors.at(*city.opening.vehicleActor).name == name;
+    if (!playbackCar) {
+        if (city.locoCooper && city.cooperActor && city.opening.actors.at(*city.cooperActor).name == name) {
+            ++city.missionUnboundCalls["ScriptManager::setState 0x33f2c0..0x33f48e (PlayerTest +0x13c is the Cooper, "
+                                       "CityRender::locoCooper: no Vehicle +0x2b8 / +4 / PhysicAttributes owner)"];
+            return;
+        }
+        outcome("hidden (vt+0x48 isVisible false: the car was disabled or despawned)");
+        return;
+    }
+    if (!city.spawnScheduler) {
+        ++city.missionUnboundCalls["ScriptManager::setState 0x33f2ee (GS3DStuff::getSceneOctTree: no CityRender "
+                                   "SpawnPoints loaded)"];
+        return;
+    }
+    if (!playback.player)
+        throw RetailScriptError("unbound host: (PlayerTest +4) vt+0x30 GetPosition (ScriptManager::setState 0x33f302, "
+                                "no native player)");
+    const bool named = !city.spawnPlaybackCar;
+    // +4 & 0x400: Release's (hummerRemovalPending) or Script::rewind's on the seated car it kept (OG-495 review).
+    const bool released = city.hummerRemovalPending || playback.vehicle->rewindKept;
+    const auto result = cityRelocateLastUsedCar(*playback.vehicle, named, released,
+                                                city.mission.getState(), *city.spawnScheduler,
+                                                playback.player->position, cityListZeroNeighbors(city));
+    switch (result) {
+    case CityLastUsedCarRelocation::driverInMission: outcome("driver in Mission state 4"); break;
+    case CityLastUsedCarRelocation::notReleased: outcome("named and not released (+4 & 0x400 clear)"); break;
+    case CityLastUsedCarRelocation::relocated: outcome("relocated"); break;
+    case CityLastUsedCarRelocation::noFreePoint:
+        ++city.missionUnboundCalls["ScriptManager::setState 0x33f454 (no type-11 SpawnPoint without close neighbours: "
+                                   "the original reads +4 of the NULL best point)"];
+        break;
+    case CityLastUsedCarRelocation::noVehicle:
+        ++city.missionUnboundCalls["PhysicAttributes::GetHeight 0x31ff49 (ScriptManager::setState 0x33f46e: the "
+                                   "CityPlayback car has no Vehicle before its first frame)"];
+        break;
+    }
 }
 
 // ScriptManager::setState 0x33f1ed as the failure cutscene scripts drive ScriptManager +16 (their CinematicStart /
@@ -6835,10 +7026,18 @@ void forceDespawnCityObjects(CityRender& city, int32_t type)
 // PlayerTest +0x13c last-used Vehicle's relocation. State3 / State6 (0x33f3c6): hideSkipButton, (the skipped cutscene's
 // resumeBlockingCommands is RetailMissionScriptHost's), WantedLevelManager unlock / restoreWantedLevel, PlayerTest +0x179
 // = 0, bIsInCutscene = 0. Then +16 = state (0x33f214). CControlManager::lock / unlock is CityPlayback::
-// syncScriptControlLock over cityInCinematic, which reads failureCinematicState. The PlayerTest animation and target
-// callees, CameraManager::updateUpVector and +0x179 have no CityRender owner and are counted unbound; the skip button is
-// the flag Revive::update's hideSkipButton reads (CityReviveHost), not drawn: its press (ScriptManager::update's skip
-// button update before checkScreenPress) is not run on CityRender, which is counted with showSkipButton.
+// syncScriptControlLock over cityInCinematic, which reads failureCinematicState. The skip button is the flag
+// Revive::update's hideSkipButton reads (CityReviveHost), not drawn: its press (ScriptManager::update's skip button
+// update before checkScreenPress) is not run on CityRender, which is counted with showSkipButton.
+// OG-495: the PlayerTest callees on CityRender's player, whose Character words are the CityPlayback clock
+// (playerCombat: +0xec movementFlags, +124 animation, +0xf4 nextAnimation) and, with the player car clips, the native
+// PlayerTest (scriptPlayerCar: flags240, currentAnimation, nextAnimation, +0x179 unknown377):
+//   vt+0x98 setNextAnimation(-1) 0x2f1f35 (0x33f426): +0xf4 = -1 unless +0xec has 0x800, on both;
+//   _SetTarget(NULL, false) 0x301261: cityPlayerClearTarget (OG-462, as PlayerTest::Respawn's);
+//   Character::goToIdle 0x2f1cfd: CityPlayback::playerGoToIdle, and on the native PlayerTest (clips) its
+//     isCurrentAnimation(165) test and setAnimation(165) (CityPlayerCarHost::characterSetAnimation);
+//   CameraManager::updateUpVector(0) 0x332081: RetailCameraManager::updateUpVector (CameraManager +node up);
+//   +0x179 = 0 (0x33f3f0): scriptPlayerCar.unknown377.
 void setCityFailureCinematicState(CityRender& city, int32_t state)
 {
     if (state == city.failureCinematicState) return;
@@ -6847,8 +7046,8 @@ void setCityFailureCinematicState(CityRender& city, int32_t state)
         city.scriptInCutscene = false; // CHudManager::show 0x3235b1
         city.hudVisible = true;
         city.touchScreenInputs = true;
-        ++city.missionUnboundCalls["PlayerTest vt+0x98 Character::setNextAnimation(-1, 1, false, false, false) "
-                                   "0x2f1f35 (ScriptManager::setState State0)"];
+        city.playback.playerSetNextAnimation(-1);         // vt+0x98 setNextAnimation(-1, ...) 0x33f426
+        if (city.opening.vehicleCharacterClips) city.scriptPlayerCar.setNextAnimation(-1);
         break;
     case 4:
         city.scriptInCutscene = true;
@@ -6860,31 +7059,27 @@ void setCityFailureCinematicState(CityRender& city, int32_t state)
         city.failureSkipButtonVisible = true;
         ++city.missionUnboundCalls["ScriptManager::showSkipButton 0x33d1b9 (the failure cutscene's skip button is not "
                                    "drawn and its press is not run on CityRender)"];
-        ++city.missionUnboundCalls["PlayerTest::_SetTarget 0x301261 (NULL, false) (ScriptManager::setState State1)"];
-        ++city.missionUnboundCalls["Character::goToIdle 0x2f1cfd (ScriptManager::setState State1)"];
+        cityPlayerClearTarget(city); // PlayerTest::_SetTarget(NULL, false) 0x301261
+        cityPlayerGoToIdle(city);    // Character::goToIdle 0x2f1cfd
         city.touchScreenInputs = false;
-        ++city.missionUnboundCalls["CameraManager::updateUpVector 0x332081 (0) (ScriptManager::setState State1)"];
+        city.camera.manager.updateUpVector(0.f); // CameraManager::updateUpVector(0) 0x332081
         city.wanted.manager().storeWantedLevel();
         city.wanted.resetWantedLevel();
         city.wanted.manager().lock(0);
         forceDespawnCityObjects(city, 3);
         forceDespawnCityObjects(city, 5);
         // 0x33f2b0..0x33f48e: PlayerTest +0x13c (lastUsedVehicle) set relocates that car beside the nearest type-11
-        // SpawnPoint (after its scene node vt+0x48, Vehicle +0x2b8 / Mission::getState and +0x1c / +4 0x400 tests).
-        // PlayerTest::Respawn clears +0x13c only with the vehicle word (0x304a5e..0x304a82, cityRespawnPlayer), so a
-        // player who left a car and then died on foot after the opening reaches this in script 91's CinematicStart.
-        // OG-491 review: the relocation has no CityRender owner; it is counted unbound (the car stays where it is)
-        // instead of stopping the game in the middle of the death cutscene.
-        if (city.scriptPlayerLastUsedVehicle)
-            ++city.missionUnboundCalls["ScriptManager::setState 0x33f2c0..0x33f48e (the PlayerTest +0x13c last-used "
-                                       "Vehicle's relocation to the nearest type-11 SpawnPoint) in a failure cutscene"];
+        // SpawnPoint. PlayerTest::Respawn clears +0x13c only with the vehicle word (0x304a5e..0x304a82,
+        // cityRespawnPlayer), so a player who left a car and then died on foot reaches this in script 91's
+        // CinematicStart (OG-495: relocateCityLastUsedCar).
+        relocateCityLastUsedCar(city);
         break;
     case 3:
     case 6:
         city.failureSkipButtonVisible = false; // hideSkipButton 0x33d195
         city.wanted.manager().unlock();
         city.wanted.manager().restoreWantedLevel(city.wanted.host());
-        ++city.missionUnboundCalls["PlayerTest +0x179 = 0 (ScriptManager::setState State3 / State6)"];
+        city.scriptPlayerCar.unknown377 = false; // PlayerTest +0x179 = 0 (0x33f3f0)
         city.scriptInCutscene = false;
         break;
     default: break; // State2, State5: the store only
@@ -8840,15 +9035,7 @@ void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers)
     CityReleasedCarWorld world(city, centers, object);
     retailGs3dCheckForDespawn(world, &object);
     if (!world.despawned) return;
-    auto& playback = city.playback;
-    // OG-472: GS3DStuff::checkForDespawn's GameObjectManager::despawn 0x316579 repairs the car it disables
-    // (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78), which a DriveWell
-    // condition holding it goes on reading.
-    if (city.driveWellVehicles && playback.vehicle->physics)
-        city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
-    playback.vehicle.reset();
-    playback.postLcVehicleActive = false;
-    city.hummerRemovalPending = false;
+    despawnCityReleasedCar(city); // OG-495: shared with GS3DStuff::forceDespawn(3)
 }
 
 bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
@@ -9738,10 +9925,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     };
     if (city.cooperRemovalPending && cooperPose && outsideCamera(*cooperPose)) {
         cooperPose.reset();
-        city.locoCooper.reset();
-        city.locoCooperBody = {}; // OG-435
-        city.locoCooperChasing = false;
-        city.cooperRemovalPending = false;
+        despawnCityCooper(city); // OG-495: shared with GS3DStuff::forceDespawn(3)
     }
     if (city.playback.payphoneDisablePending && city.playback.payphonePursuer && city.playback.payphoneAttack) {
         const auto& position = city.playback.payphonePursuer->position;
@@ -20456,6 +20640,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                           << ", HUD " << render.hudVisible << ", controls locked "
                                           << playback.scriptLockCinematic << ", revive " << render.revive.has_value() << ", forceDespawn "
                                           << render.failureCinematicDespawns << ").\n" << std::flush;
+                                for (const auto& [outcome, count] : render.failureCinematicRelocations)
+                                    std::cout << "OG-495: State1's PlayerTest +0x13c relocation: " << outcome << " (" << count
+                                              << ").\n" << std::flush;
                                 if (render.failureCutsceneDialogs != std::vector<int32_t>{0x305c} ||
                                     render.failureCinematicState != 2 || !bars || bars->first != 0 ||
                                     render.drawnFailurePortrait != std::optional<int32_t>{2} || !render.menu->dialogArrowVisible() ||

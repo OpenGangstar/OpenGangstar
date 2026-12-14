@@ -2704,12 +2704,9 @@ Open:
 - **The skip button** is a flag only: showSkipButton is counted unbound, the button is not drawn, and the update's
   skip press is not run (a death's Revive hides it in its first update; 92 has no cinematic). Busted (90) is
   unreachable on CityRender (no arrest).
-- **Unbound setState callees** (counted): PlayerTest setNextAnimation(-1), _SetTarget, Character::goToIdle,
-  CameraManager::updateUpVector, PlayerTest +0x179, and the +0x13c last-used car relocation (OG-491 review: it threw;
-  PlayerTest::Respawn clears +0x13c only with the vehicle word, 0x304a5e..0x304a82, so a player who left a car and
-  then died on foot after the opening reached it in script 91's CinematicStart and the game stopped; now the car
-  stays where it is and the call is counted); forceDespawn over a script-enabled level object is counted (its +4
-  0x10 / 0x400 bits have no owner).
+- ~~**Unbound setState callees** (counted): PlayerTest setNextAnimation(-1), _SetTarget, Character::goToIdle,
+  CameraManager::updateUpVector, PlayerTest +0x179, the +0x13c last-used car relocation, and forceDespawn over a
+  script-enabled level object.~~ Done in OG-495 (section "OG-495").
 - **The save** keeps OG-492's gaps (blocks 2, 3, 6, 13, 14, 18, 19 and context 1's 17; block 15 as block 0) and
   refuses a running set no Windows handoff stages.
 - **The rewinding update's rewindRunningScripts** also rewinds a just-started 90 / 91 / 92 in the original (running in
@@ -2717,3 +2714,78 @@ Open:
   (`routeScripts`) does not see them.
 - **A seated player's CinematicEnd** (Vehicle::startDriving) stays unbound and throws; PlayerTest::Respawn leaves a
   dead player on foot, so no CityRender path reaches it.
+
+## OG-495: the failure cinematic's ScriptManager::setState callees on CityRender
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`; listings in `port/build/reviews/OG-495/arm/`):
+
+- **State0** (0x33f3fa): after CHudManager::show and setTouchScreenInputs(true), PlayerTest vt+0x98 (the Character
+  subobject's secondary vtable) is Character::setNextAnimation 0x2f1f35: Character +0xf4 = -1 unless +0xec has 0x800.
+- **State1** (0x33f246): _SetTarget(NULL, false) 0x301261, Character::goToIdle 0x2f1cfd (unless
+  isCurrentAnimation(getSpecificAnimation(165)), vt+0xa0 setAnimation(165, 1, true, false, false)),
+  CameraManager::updateUpVector(0) 0x332081 (up = rotate(angleAxis(0, look - eye), (0, 0, 1)), so (0, 0, 1)),
+  GS3DStuff::forceDespawn(3) and (5) 0x2dc395, then the PlayerTest +0x13c relocation 0x33f2b0..0x33f48e: car = +0x13c;
+  NULL, a NULL scene node (+0x10) or node vt+0x48 false ends it; a driver (+0x2b8) with Mission::getState() == 4 ends
+  it; a car with a non-empty name (+0x1c) needs +4 & 0x400; then the octree root walk (GS3DStuff::getSceneOctTree +4,
+  each root's +8 SpawnPoint) keeps the nearest point whose group table (s_metatypesSpawnCst[+0x26]) is type 11, the 3D
+  squared distance from (PlayerTest +4) vt+0x30 compared only once a point is kept (`best && !(d < bestD)` skips), and
+  SpawnPoint::hasCloseNeighbors 0x306d2d skipping a point with a list-0 neighbour (s_type != 6, +4 bit 0, planar d^2 <
+  1000000). No point: +4 of NULL is read (a crash). At the point: pos = +4..+0xc, pos.z = PhysicAttributes::GetHeight
+  (car +0x18, pos, 0, false) 0x31ff49, vt+0x48 SetRotation(point +0x10), vt+0x40 SetPosition(pos). No Stop, no
+  PhysicAttributes::Init.
+- **State3 / State6** (0x33f3c6): PlayerTest +0x179 = 0 (0x33f3f0).
+- **forceDespawn's +4 & 0x490** (0x2dc3c0) over script-enabled objects: LevelObject::enable 0x316f55 stores
+  `+4 &= ~0x400` and then `|= 3`; Character::init 0x2f1715 (Character::enable's init) clears 0x10. The other setters
+  (whole-library scans, `scripts/scan_*.py` in the review folder): 0x10 only Rocket::Update 0x32fe8e; 0x400 Release
+  (Script::executeCommand case 23, 0x33b342) and Script::rewind's kept seated car (0x339c32); 0x80 LevelObject::OnSpawn,
+  Character::switchMoveAnimation's nameless car, SideMission::stop, TaxiSideMission::dropOff. The level car records
+  carry 0x244, the city NPC records their own word (CityNpcRecord::flags4).
+- **PlayerTest::Respawn** clears +0x13c in its vehicle-word branch (0x304a82) only.
+
+Port:
+
+- `setCityFailureCinematicState`: State0 runs `CityPlayback::playerSetNextAnimation(-1)` (the player's Character clock,
+  playerCombat) and, with the player car clips, `RetailPlayer::setNextAnimation(-1)` on scriptPlayerCar. State1 runs
+  `cityPlayerClearTarget` (OG-462's _SetTarget(NULL, false)), `cityPlayerGoToIdle` (`CityPlayback::playerGoToIdle`: the
+  isCurrentAnimation test on combatAnimation, whose clock -1 is the idle 165, then MeleeNpc::combatGoToIdle; with the
+  clips CityPlayerCarHost's isCurrentAnimation / specificAnimation / setAnimation), `RetailCameraManager::updateUpVector
+  (0)`, forceDespawn(3) / (5), and `relocateCityLastUsedCar`. State3 / 6 store `scriptPlayerCar.unknown377 = false`.
+  The six counted unbound callees are gone.
+- `forceDespawnCityObjects`: besides the SpawnPoint slots, type 5 despawns a fight opponent (disabled) or the payphone
+  attacker (payphoneOpponentDisabled) whose +4 & 0x490 holds (`cityScriptCharacterForceDespawned`: the record's 0x80,
+  or Release's pending removal); type 3 despawns the released mission car (`despawnCityReleasedCar`, shared with
+  cityReleasedCarCheck) and the released Cooper (`despawnCityCooper`, shared with presentCity's off-camera removal).
+  Each keeps the player's +0x170 / +0x138 / +0x13c words. A fight NPC without its NPC record is counted unbound.
+- `relocateCityLastUsedCar`: the car +0x13c names is the CityPlayback car (the opening vehicle actor) while it exists;
+  `cityRelocateLastUsedCar` (city_view.cpp) runs the driver / Mission state 4 test (driver: occupied), the name test
+  (unnamed only for a bound SpawnPoint car, `spawnPlaybackCar`) with `hummerRemovalPending` or `rewindKept` as +4 &
+  0x400, `cityNearestFreeParkedCarPoint` over CitySpawnScheduler's points (district order) and `cityListZeroNeighbors`
+  (player, car, Cooper, fight NPCs, payphone attacker, remaining SpawnPoint objects, list-0 Items), then
+  `CityVehiclePhysics::height` and `CityVehiclePhysics::place` (SetRotation of the point's Z rotation as the CityRender heading, SetPosition) and
+  the pose / physics sync. A car CityRender no longer holds counts as the original's hidden scene node (every CityRender
+  drop of the playback car is a disable or despawn); the outcome is logged in `failureCinematicRelocations` and printed
+  by the cp36 smoke when present. `citySpawnPointHasCloseNeighbors` is shared with CitySpawnGroup::canSpawn.
+- `cityRespawnPlayer`: the no-clips vehicle-word branch now clears scriptPlayerLastUsedVehicle (0x304a82), as the
+  clips branch did.
+- OG-495 review: Script::rewind's +4 |= 0x400 (0x339c32) stays on the seated car it kept until the script's next
+  Enable of it (LevelObject::enable 0x316f5e clears it before its isEnabled return), so a player who failed seated, then
+  left the car and died on foot reaches State1 with a named car carrying 0x400: `CityVehiclePose::rewindKept` (set by
+  rewindFailedAttempt, cleared by the new pose of spawnVehicle) counts as released for the relocation, and
+  forceDespawn(3) of such a car that is not one of the kept words is counted unbound. The list-0 neighbours also take
+  the dropped Items (Item::drop's +4 |= 0x101, moved to list 0 by Item::show: `CityItemWorld::listZeroNeighbors`);
+  CitySpawnGroup::canSpawn's own neighbour list (updateCitySpawns) still omits the Items and the payphone attacker
+  (open, pre-existing).
+
+Open:
+
+- **The Cooper as +0x13c** (CityRender::locoCooper with the cooperActor's name) has no Vehicle +0x2b8 / +4 /
+  PhysicAttributes owner: counted unbound, the car stays.
+- **No free type-11 point** (the original's NULL read) and **a car without its Vehicle** (before its first frame) are
+  counted unbound; the car stays.
+- **The van closing** drops a released car at once (a CityRender deviation, OG-412); a +0x13c naming it is taken as
+  hidden, where the original's car is still shown and would be relocated.
+- **The spawn point's X / Y rotation**: CityVehiclePhysics places a car by heading only; SetRotation's full quaternion
+  is not kept (as for a SpawnPoint's parked car, CityRender's spawn).
+- **The octree root order** is the original's walk order; CityRender walks the districts' spawn points in load order,
+  which differs only for points at exactly the same distance.
+- **The retail session** (world_host_script_manager.cpp) still leaves the relocation unowned (its own open item).

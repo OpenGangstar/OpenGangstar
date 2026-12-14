@@ -391,6 +391,12 @@ class CityVehiclePhysics {
     // SetPosition 0x30bc4d resets the bodies), Stop 0x309ead and PhysicAttributes::Init on the ground triangle.
     void teleport(const std::array<float, 3> &position, float yawDegrees,
                   std::optional<CityNavigation::TriangleRef> ground);
+    // OG-495: a placement with only vt+0x48 SetRotation (Vehicle::SetRotation 0x30b649) and vt+0x40 SetPosition
+    // (Vehicle::SetPosition 0x30bc4d), as ScriptManager::setState's last-used car relocation does (0x33f47c / 0x33f48a):
+    // no Stop, no body wake-up and no PhysicAttributes::Init (the height controller keeps its triangle).
+    void place(const std::array<float, 3> &position, float yawDegrees);
+    // OG-495: PhysicAttributes::GetHeight 0x31ff49 (point, slot 0, detailed false) of the car's PhysicAttributes (+0x18).
+    float height(const std::array<float, 3> &point);
     void stop();                       // Vehicle::Stop 0x309ead
     void setHealth(std::int32_t value); // Vehicle +health (another owner's damage)
     // Vehicle::setDriver(player) + startDriving 0x311149 / stopDriving 0x309189.

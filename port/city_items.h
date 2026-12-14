@@ -129,6 +129,9 @@ class CityItemWorld final : public CityItemDrops {
     // The tests' and probes' reads.
     RetailGameObjectManager& manager();
     RetailItem* firstItem(int32_t list);
+    // OG-495 review: the Items in GameObjectManager list 0 (Item::drop's +4 |= 0x101, Item::show's move to list 0) as
+    // SpawnPoint::hasCloseNeighbors 0x306d2d reads them: s_type[+0x24], +4 and vt+0x30 GetPosition.
+    std::vector<CitySpawnNeighbor> listZeroNeighbors();
     std::size_t itemCount();
     // The last Item::drop's arguments and the Item it made (the smoke's report; the Item may be gone since).
     struct DropRecord {

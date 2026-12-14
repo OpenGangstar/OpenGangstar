@@ -94,6 +94,8 @@ public:
     const CitySpawnPool& spawnPool() const { return pool; }
     size_t pointCount() const { return entries.size(); }
     const CitySpawnPoint& point(size_t index) const { return entries.at(index).point; }
+    // OG-495: SpawnPoint::s_metatypesSpawnCst[group] (the group table SpawnPoint::Load built at the group's first point).
+    const CitySpawnGroup& group(uint8_t id) const { return groups.at(id); }
 
 private:
     struct Entry {
@@ -448,6 +450,10 @@ struct CityVehiclePose {
     // (CityPlayback::spawnVehicle). A SpawnPoint car keeps its spawn's place (SpawnPose::listZeroAdded).
     std::uint64_t listZeroAdded = 0;
     std::string listZeroActor;
+    // OG-495 review: LevelObject +4 0x400 as Script::rewind 0x3399f1 stores it on the action car the player is seated
+    // in (0x339c32, CityPlayback::rewindFailedAttempt's kept car). A new pose (the script's Enable, CityPlayback::
+    // spawnVehicle: LevelObject::enable 0x316f5e's &= ~0x400) clears it.
+    bool rewindKept = false;
     float rearDeformation = 0;
     float frontDeformation = 0;
     int gear = 1;
@@ -1110,6 +1116,14 @@ struct CityPlayback {
     // OG-453: PlayerTest::_SetTarget(target, true) 0x301261's Character::goToCombatIdle 0x2f2581 (0x3012c4) on the
     // player when a lock is taken (acquireTarget, the camera tap): Fists select 89 on the player's clock.
     void playerGoToCombatIdle(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-495: Character::goToIdle 0x2f1cfd on the player (ScriptManager::setState State1): unless isCurrentAnimation
+    // (getSpecificAnimation(165)) (+124: the clock's -1 is PlayerTest's idle 165), vt+0xa0 setAnimation(165, 1, true,
+    // false, false) under its guards (combatSetAnimation: a punched reaction it may not interrupt defers it to
+    // +0xf4). False: no player pose or no payphone route (MeleeNpc's Fists), so nothing was evaluated.
+    bool playerGoToIdle(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-495: PlayerTest vt+0x98 Character::setNextAnimation 0x2f1f35 on the player's Character clock: +0xf4
+    // (playerCombat.clock.nextAnimation) = id unless +0xec (movementFlags) has 0x800 (0x2f1f40).
+    void playerSetNextAnimation(int32_t id);
     // OG-453: the COnFootControlHandler / CControlManager words of the on-foot Fists attack button. The release
     // time (unknown28[2], handleAttackReleased 0x32e69d), unknown45 (CControlManager::update 0x32d72d: now <=
     // release + 500, the press's PlayerTest::attack(!unknown45) `first`), the buffered press unknown28[3] (a press
@@ -1402,6 +1416,42 @@ bool cityRewindKeepsPlayerCar(const std::optional<CityVehiclePose>& car, const R
 // Vehicle::isDead nor which car the word names. `player` as for cityRewindKeepsPlayerCar (nullptr without the clips:
 // the CityPlayback car's occupancy).
 bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player);
+
+// OG-495: ScriptManager::setState 0x33f1ed State1's search for the PlayerTest +0x13c car's new place (0x33f2ee..0x33f3c4):
+// the scene octree's root list (every SpawnPoint root: CitySpawnScheduler's points, in district order) is walked for
+// points whose group table (s_metatypesSpawnCst[+0x26]) has type 11 (a parked car); the 3D squared distance from
+// `from` (the player's (PlayerTest +4) vt+0x30 GetPosition) is compared only once a point was kept (`best &&
+// !(d < bestD)` skips), then SpawnPoint::hasCloseNeighbors 0x306d2d over `objects` (GameObjectManager list 0) skips a
+// point with a neighbour. The nearest free point's index, or none (the original then reads +4 of the NULL point).
+std::optional<size_t> cityNearestFreeParkedCarPoint(const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
+                                                    const std::vector<CitySpawnNeighbor>& objects);
+// OG-495: the rest of State1's PlayerTest +0x13c relocation (0x33f2c0..0x33f48e) on the CityPlayback car `car` that
+// the word names. In order: the car's scene node vt+0x48 isVisible (a CityVehiclePose that exists is drawn: false is
+// the caller's, for a car CityRender no longer holds); a driver (Vehicle +0x2b8: the CityPlayback car's occupant, the
+// player) with Mission::getState() == 4 (`missionState`) ends it; a named car (+0x1c non-empty: every level car; a
+// SpawnPoint car has no name) needs +4 & 0x400 (`released`: Release, Script case 23, or Script::rewind's kept seated
+// car 0x339c32); then the search above, and at the
+// nearest free point: pos = the point's +4..+0xc with pos.z = PhysicAttributes::GetHeight(car +0x18, pos, 0, false)
+// 0x31ff49, vt+0x48 SetRotation(the point's +0x10 rotation) and vt+0x40 SetPosition(pos) (CityVehiclePhysics::place;
+// the CityRender heading is the point's Z rotation, as the SpawnPoint spawn places a parked car). No Stop, no
+// PhysicAttributes::Init. The car pose and its physics sync take the placed pose (stepVehiclePhysics then sees no
+// other owner's teleport).
+// OG-495: GS3DStuff::forceDespawn 0x2dc395's +4 & 0x490 test of a script-enabled Character (a fight NPC, the payphone
+// attacker) on CityRender: LevelObject::Load's record word (`recordFlags4`, CityNpcRecord::flags4), LevelObject::enable
+// 0x316f55's &= ~0x400 then |= 3, Character::init 0x2f1715's &= ~0x10 (Character::enable's init of an NPC), and
+// Release's |= 0x400 (`released`, Script::executeCommand case 23 0x33b342).
+bool cityScriptCharacterForceDespawned(uint32_t recordFlags4, bool released);
+enum class CityLastUsedCarRelocation {
+    driverInMission, // Vehicle +0x2b8 set and Mission::getState() == 4 (0x33f43e..0x33f44e)
+    notReleased,     // a named car without +4 & 0x400 (0x33f434..0x33f43c)
+    noFreePoint,     // no type-11 SpawnPoint without close neighbours (the original's NULL best dereference)
+    noVehicle,       // no original Vehicle yet (CityPlayback::drive creates it at the car's first frame): no
+                     // PhysicAttributes for GetHeight
+    relocated,
+};
+CityLastUsedCarRelocation cityRelocateLastUsedCar(CityVehiclePose& car, bool named, bool released, int32_t missionState,
+                                                  const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
+                                                  const std::vector<CitySpawnNeighbor>& objects);
 
 class CityPayphonePlayback {
 public:

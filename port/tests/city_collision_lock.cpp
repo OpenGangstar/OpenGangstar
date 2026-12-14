@@ -153,6 +153,60 @@ struct PunchFixture {
 
 } // namespace
 
+// OG-495: ScriptManager::setState's PlayerTest callees on the city player's Character clock: State0's vt+0x98
+// setNextAnimation(-1) 0x2f1f35 (+0xf4 unless +0xec has 0x800) and State1's Character::goToIdle 0x2f1cfd (unless
+// +124 is the idle 165, which the clock shows as -1, setAnimation(165)); and GS3DStuff::forceDespawn's +4 & 0x490 test
+// of a script-enabled Character.
+void verifyFailureCinematicPlayerCallees()
+{
+    {
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        auto& combat = f.fighter.playerCombat;
+        combat.clock.nextAnimation = 77;
+        combat.movementFlags |= 0x800u;
+        f.fighter.playerSetNextAnimation(-1);
+        require(combat.clock.nextAnimation == 77, "setNextAnimation stored +0xf4 through +0xec 0x800.");
+        combat.movementFlags &= ~0x800u;
+        f.fighter.playerSetNextAnimation(-1);
+        require(combat.clock.nextAnimation == -1, "setNextAnimation(-1) did not store +0xf4.");
+    }
+    {
+        // At the idle (the clock's -1): isCurrentAnimation(165) holds, so no setAnimation (its accepted change would
+        // store +0xf4 = -1).
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        auto& clock = f.fighter.playerCombat.clock;
+        require(clock.animation == -1, "The player fixture does not start at the idle.");
+        clock.nextAnimation = 77;
+        require(f.fighter.playerGoToIdle(f.opening, f.terrain) && clock.animation == -1 && clock.nextAnimation == 77,
+                "goToIdle at the idle 165 ran setAnimation.");
+    }
+    {
+        // From the combat idle 89 (a lock's goToCombatIdle): setAnimation(165), the clock's -1.
+        auto fOwner = std::make_unique<PunchFixture>(false);
+        auto& f = *fOwner;
+        f.fighter.playerGoToCombatIdle(f.opening, f.terrain);
+        require(f.clip() == 89, "The combat idle fixture is not at 89.");
+        require(f.fighter.playerGoToIdle(f.opening, f.terrain) && f.clip() == -1,
+                "goToIdle from the combat idle 89 did not select the idle 165.");
+        // +0xec 0x800 refuses setAnimation 0x2f1d91.
+        f.fighter.playerGoToCombatIdle(f.opening, f.terrain);
+        f.fighter.playerCombat.movementFlags |= 0x800u;
+        require(f.fighter.playerGoToIdle(f.opening, f.terrain) && f.clip() == 89,
+                "goToIdle changed the animation through +0xec 0x800.");
+        // Without the payphone route there is no MeleeNpc for the player's clock: reported, nothing done.
+        f.opening.payphone.reset();
+        require(!f.fighter.playerGoToIdle(f.opening, f.terrain), "goToIdle without the payphone route reported a run.");
+    }
+    // LevelObject::Load's record word, LevelObject::enable (&= ~0x400, |= 3), Character::init (&= ~0x10), Release.
+    require(!cityScriptCharacterForceDespawned(0x244, false) && cityScriptCharacterForceDespawned(0x244, true),
+            "forceDespawn's +4 & 0x490 test missed Release's 0x400 or took an unreleased fight NPC.");
+    require(cityScriptCharacterForceDespawned(0x2c4, false), "forceDespawn's test missed a record's 0x80.");
+    require(!cityScriptCharacterForceDespawned(0x254, false) && !cityScriptCharacterForceDespawned(0x644, false),
+            "forceDespawn's test kept a record 0x10 (Character::init clears it) or 0x400 (LevelObject::enable clears it).");
+}
+
 // OG-447: the player's lock and punch in a fight. The punch press is PlayerTest::attack 0x305a1d: acquireTarget
 // 0x3035d1 first (no target: PlayerTest::getAttackableTarget 0x303315, the ported retailPlayerGetAttackableTarget,
 // becomes the lock), then the punch, whose contact passes Character::punch 0x2f710d's target filter

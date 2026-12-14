@@ -1500,6 +1500,8 @@ void verifyRetryRewind()
         require(playback->vehicle.has_value() == seated,
                 seated ? "The rewind disabled the car the player is seated in (Script::rewind keeps it)."
                        : "The rewind kept the script's car the player is not seated in (Script::rewind disables it).");
+        // OG-495 review: the kept car carries +4 0x400 (0x339c32) until a new pose (its next Enable).
+        require(!seated || playback->vehicle->rewindKept, "The car Script::rewind kept has no +4 0x400 (rewindKept).");
         require(playback->player && playback->player->position == std::array<float, 3>{120, -40, 3} &&
                     playback->playerCash == 777 && playback->openingMissionsPaid[10] && playback->playerHealth == 120 &&
                     playback->missionFailureCount == 1 && !playback->nextMissionVehicleAcquired &&

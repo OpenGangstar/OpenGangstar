@@ -1720,6 +1720,19 @@ void CityVehiclePhysics::teleport(const std::array<float, 3> &position, float ya
     }
 }
 
+void CityVehiclePhysics::place(const std::array<float, 3> &position, float yawDegrees) {
+    auto &v = vehicle();
+    v.setRotation(yawRotation(yawDegrees)); // vt+0x48 Vehicle::SetRotation 0x30b649
+    v.setPosition(position);                // vt+0x40 Vehicle::SetPosition 0x30bc4d
+}
+
+float CityVehiclePhysics::height(const std::array<float, 3> &point) {
+    auto *attributes = vehicle().physicAttributesObject();
+    if (!attributes)
+        throw std::logic_error("Vehicle PhysicAttributes +24 is NULL at PhysicAttributes::GetHeight 0x31ff49.");
+    return attributes->height(point, 0, false);
+}
+
 void CityVehiclePhysics::stop() { vehicle().stop(); }
 void CityVehiclePhysics::setHealth(std::int32_t value) { vehicle().setHealth(value); }
 

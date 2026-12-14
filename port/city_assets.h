@@ -379,6 +379,11 @@ struct CitySpawnGroup {
                                                    std::optional<float> vehicleSpeed) const;
 };
 
+// SpawnPoint::hasCloseNeighbors 0x306d2d over a SpawnPoint at `position`: a GameObjectManager list-0 object that is
+// not a checkpoint (s_type 6), is enabled (+4 bit 0) and lies within 1000 cm of it in the plane (Z zeroed:
+// xx + yy + 0 * 0 < 1000000). canSpawn's car groups and ScriptManager::setState's parking search (OG-495) share it.
+bool citySpawnPointHasCloseNeighbors(const std::array<float, 3>& position, const std::vector<CitySpawnNeighbor>& objects);
+
 struct CityWeaponMetatype {
     std::string name;
     int32_t ammoType, clipSize, cone, damage, dryShootFrequency;

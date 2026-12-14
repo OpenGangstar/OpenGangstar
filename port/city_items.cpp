@@ -562,6 +562,16 @@ RetailItem* CityItemWorld::firstItem(int32_t list)
 {
     return dynamic_cast<RetailItem*>(d->manager.lists().first(list));
 }
+std::vector<CitySpawnNeighbor> CityItemWorld::listZeroNeighbors()
+{
+    std::vector<CitySpawnNeighbor> objects;
+    for (auto* object = d->manager.lists().first(0); object; object = object->next()) {
+        auto& level = Impl::level(object, "SpawnPoint::hasCloseNeighbors 0x306d2d");
+        const auto p = level.getPosition();
+        objects.push_back({{p[0], p[1], p[2]}, d->tables.category[level.cachedMetatype()], level.flags()});
+    }
+    return objects;
+}
 std::size_t CityItemWorld::itemCount()
 {
     std::size_t count = 0;
