@@ -3079,10 +3079,9 @@ OG-489 records (`CityDroppedItem`, `CityPlayback::droppedItems`) are gone.
 
 ## Not ported, or different (open items)
 
-- **Weapon Item pickups have no WeaponManager in CityRender.** A weapon Item (types 4..9) is drawn and updated. Its
-  pickup is counted once per Item (`unboundWeaponPickups`, copied into `missionUnboundCalls` as "Item::pickup 0x2fcff9
-  of a weapon Item (type N: WeaponManager)"), and the Item stays. Item::add's weapon branch needs the Player's
-  WeaponManager, which CityRender does not own.
+- Weapon Item pickups: done by OG-493 (below). Without a payphone route CityRender builds no WeaponManager, and a
+  weapon Item's pickup is still counted once per Item (`unboundWeaponPickups`, "Item::pickup 0x2fcff9 of a weapon Item
+  (type N: WeaponManager)") with the Item kept.
 - **The blood puddle's ambient light is not registered.** blood_puddle.bdae has an "ambient-environment-light" node.
   CLightSceneNode::OnRegisterSceneNode 0x259335 / render 0x2596e1 (the driver's dynamic light) have no city Vulkan path,
   so retailActorSceneDrawListWithoutLights leaves the node out and counts it (`unregisteredLights`). The drawn surfaces
@@ -3126,3 +3125,113 @@ OG-489 records (`CityDroppedItem`, `CityPlayback::droppedItems`) are gone.
   apart from the new `OG-490:` probe line and the pedestrian-hit smoke's OG-490 line.
 - Matrix (15 cases): identical to orch b161 apart from the new `OG-490:` probe line (all zero counts; cp33_lost prints
   no probe lines). No pin moved.
+
+# OG-493: CityRender weapon Item pickups (the Player's WeaponManager)
+
+A dropped weapon Item (OG-490) is picked up with Item::add's weapon effects. CityRender's Player now has the
+WeaponManager the original keeps at Application +0x50: the retail session's `RetailWeaponManager` and `RetailWeaponState`
+(WeaponManager.cpp, Weapon.cpp), with no second implementation.
+
+## Original (`build/reviews/OG-493/arm`)
+
+- `Item::pickup` 0x2fcff9 (OG-490): unlocked, `Item::isUsable` 0x2fc495 (types 0 and 4..9 always), `Item::add`,
+  `Item::playPickupSound` (4..9: sound 143), `Item::lock`.
+- `Item::add` 0x2fca3d, the weapon cases (amount = `ldrsh +0x68`): 4 addWeapon(1) addAmmo(0) 0x2fcb1a; 5 (3, 1)
+  0x2fcb2e; 6 (4, 2) 0x2fcb42; 7 (5, 3) 0x2fcb56; 8 (7, 4) 0x2fcb6a; 9 (8, 5) 0x2fca8e.
+- `Item::addWeapon` 0x2fc941: `Application::GetInstance()+0x50` getWeaponInList(id, -1) 0x2fc954, Weapon::isLocked.
+  Locked (0x2fc9ca): Weapon::unlock 0x330835, then with getWeaponLimitedTo(-1) == -1 (`adds r0, #1; bne`) the current
+  weapon's type against the picked weapon's type (`cmp; bge`), and when below, or (second getCurrentWeapon) when the
+  current type is 9, `Application+0x4c` CHudManager::switchWeapon(int)(type) 0x2fca04. Unlocked: for id 1 the second
+  weapon 2 (0x2fc96e), for id 5 weapon 6 (0x2fca0a); a NULL or unlocked second returns; a locked one is unlocked and
+  the same switch test runs, still comparing against the first weapon's type (r7), switching to the second's type.
+- `Item::addAmmo` 0x2fc909: setAmmo(type, getAmmo(type, -1) + amount, -1).
+- `CHudManager::switchWeapon(int)` 0x323d19: getWeaponInList(id, -1), `+0xb8` AnimatedButton::setWeaponAnim(type),
+  WeaponManager::swapWeapon(id) 0x33197d (current = id; swapWeapon 0x3318e5: setRHWeapon, the left hand's removeAll for
+  a single gun, reloadRocket for type 7, setLHWeapon for a double / two-handed weapon or Fists), `+0x9c` Ammo::setWeapon.
+- `Weapon::unlock` 0x330835: AchievementManager::recordWeapon(type, false) (stat 28's bit), toggleWeaponSelector(true)
+  for a type other than 0, `+0x79 = 0`. `Weapon::lock` 0x330465: recordWeapon(type, true), `+0x79 = 1`.
+- `GS3DStuff::load` 0x2dfb15 step 9: `WeaponManager::init` 0x3312cd (both contexts' ten Weapons by
+  CreateGameObjectFromMetatype of {50, 8, 41, 0, 128, 155, 42, 123, 130, 11}, Fists unlocked, the ammunition zeroed,
+  toggleWeaponSelector(false)) and `WeaponManager::setPlayer` 0x331141. GS3DStuff::unload's `WeaponManager::clean`
+  0x3311e9 deletes the Weapons.
+- Revive (death, 0x338c41): `WeaponManager::lockAllWeapons` 0x3319a1 and `CHudManager::switchWeapon()` 0x3238ad
+  (nextWeapon(1)), as `RetailRevive` already calls them.
+
+## Port
+
+- `city_items.h/.cpp` `CityPlayerWeapons`: a RetailWeaponManager over CityRender's owners (`Owners`: the metatypes.gmap
+  weapon records, the RetailWeaponManagerHost PlayerTest reads and CHudManager::toggleWeaponSelector, the
+  RetailWeaponHud, the AchievementManager). Its RetailWeaponObjects makes each Weapon as a `RetailWeaponState` loaded
+  from its record (Weapon::Load's scalar part, `loadScalars`, as CityPlayback's NPC guns), locked as new Weapon(4)
+  leaves it; `clean` destroys them. The context word (PlayerTest +0x1ac) is 0. `load` is init + setPlayer, `reload` is
+  clean + load. `hudSwitchWeapon(id)` / `hudSwitchWeapon()` are `retailHudSwitchWeapon` (CHudManager::switchWeapon).
+- `vulkan.cpp`:
+  - `CityRenderWeaponsHost` (RetailWeaponManagerHost and RetailWeaponHud): the CHudManager (`city.hud`)
+    toggleWeaponSelector, `weaponSelector.setWeaponAnim`, `ammo.setWeapon`; PlayerTest +0xf0 bit 0x400 and getVehicle
+    from the seated car (the only bit isWeaponUsable reads); +0x1fc[0] is `playback.playerArmor`.
+  - GS3DStuff::load step 9 runs after `prepareCityTextures` (the CHudManager exists from there), when the opening has
+    its payphone route (the weapon records). `restoreOpeningCheckpoint` runs the reload's clean + init after the item
+    world's clearLevel, with CHudManager +0x9c Ammo cleared first (OG-476: the original's pointer dangles, unread).
+    The achievements restored from the checkpoint then overwrite stat 28, as SaveGame::LoadAndApply does after load.
+  - `CityRenderItemHost`: the K27 weapon callees (getWeaponInList, Weapon::isLocked / unlock, getWeaponLimitedTo,
+    getCurrentWeapon, getWeaponType, getAmmo, setAmmo with context -1, CHudManager::switchWeapon(int)) reach
+    CityPlayerWeapons, as RetailWorldKindsHost's reach the session's manager. `cityItemFrame` sets
+    `weaponManagerBound` once the manager is loaded, so CityItemWorld runs `retailItemPickup` for weapon Items.
+  - `CityReviveHost`: lockAllWeapons and switchHudWeapon reach CityPlayerWeapons (they were counted as unbound; the
+    retry smoke's unbound list loses "WeaponManager::lockAllWeapons 0x3319a1 x1").
+  - The smoke summary prints an `OG-493:` line (weapon Item pickups, unlocked weapons, current weapon type, ammunition,
+    counted gun switches).
+
+## Not ported, or different (open items)
+
+- **CityRender's Player cannot use the gun it picked up.** After a pickup the WeaponManager holds the gun as current
+  (as in the original), but CityRender's Player has no PlayerTest gun path: it keeps attacking, locking targets and
+  drawing with Fists, and no gun scene hangs from its hand (Weapon::Load's model is not built: LevelObject +16 is NULL,
+  so WeaponManager::setWeapon's `primary || type == 0` test attaches nothing). Each CHudManager::switchWeapon that
+  leaves a gun current is counted (`CityPlayerWeapons::gunSwitches`, copied into `missionUnboundCalls` as
+  "CHudManager::switchWeapon 0x323d19 / 0x3238ad to weapon type N: the city Player holds no gun scene and attacks with
+  Fists (no PlayerTest gun path)").
+- **The rocket launcher Item throws.** Its pickup (type 8: addWeapon(7)) switches to the projectile weapon, and
+  WeaponManager::swapWeapon's Weapon::reloadRocket makes a Rocket (CreateGameObjectFromMetatype(126)), which CityRender
+  does not own: the pickup stops with a logic_error naming it. No smoke or matrix case reaches it; the unit test does.
+  OG-493 review: not reachable in CityRender play. Only an NPC holding weapon 7 (the RPG, metatype 123, whose +4 0xb
+  has Weapon::dropsOnNPCDeath's bit 8) drops this Item. No NPC record in the cityparts levels has weapon 7 (their
+  NPC::Load word 10 is 0..5), and the only NPCWeapon(.., 7) in allscripts.gmap is script 41's Abuelita_00, a script
+  CityRender does not play. Weapon 8 (the Sniper, Item type 9) is given only by scripts 46, 51, 65 and 66, which
+  CityRender does not play either.
+- **LimitToWeapon is still dropped, so Item::addWeapon's limit test always passes.** CityRender drops the script
+  commands 80 / 81 (CHudManager::limitToWeapon 0x323cdd; MISSIONS.md), and the scripts it plays have LimitToWeapon(0)
+  windows (for example script 20 command 10, script 26 commands 5..28 and 36..48, script 36 commands 12..61). Inside
+  such a window the original unlocks a picked-up gun without the HUD switch. CityRender's getWeaponLimitedTo stays -1,
+  so the gun becomes current, and the switch is counted as above. The limit's own CHudManager::switchWeapon() and
+  grayOut are not run either. The pedestrian-hit smoke places script 26's guard with a harness shortcut; script 26
+  meets that guard at commands 31..34, outside its windows, where the original also switches.
+- **The walking HUD's weapon button and ammo are not drawn** (CityRender draws no walking HUD components); their
+  CHudManager state is set.
+- **The checkpoint save has no weapon blocks.** OG-492's CityRender save still leaves out blocks 2 / 3 / 13 (now
+  sampleable from CityPlayerWeapons); the restore re-inits the manager (all weapons but Fists locked, no ammunition).
+- **GS3DStuff::load's category-4 level Weapons** (`WeaponManager::addWeapon` 0x3315c5, which adds their clip sizes) are
+  not added: CityRender loads no level Weapon objects. Item::add reads no clip size.
+- The busted Revive's keepWeaponsCost still throws (CityRender has no busted path), and no CityRender cheat row reaches
+  this manager. CityRender's weapon shop (OG-404) sells only health and the vest, so no weapon purchase reaches it.
+
+## Evidence (`build/reviews/OG-493/logs`)
+
+- Unit tests (heap fixtures), `city_items` (tests/city_items.cpp):
+  - Synthetic weapon records: init (20 Weapons, Fists unlocked: stat 28 = 1, selector hidden, no ammunition, no
+    limit); Weapon::unlock (stat 28 bit 1, selector shown); CHudManager::switchWeapon(1) (current 1, setWeaponAnim(1),
+    Ammo::setWeapon, one gun switch counted; back to Fists not counted); the Rocket stop; CHudManager::switchWeapon()
+    on foot and seated (weapon 8 skipped in a car); Revive's lockAllWeapons + switchWeapon() (stat 28 back to 1, no
+    ammunition, Fists); the reload (fresh locked Weapons, 20 objects).
+  - `--assets` (real metatypes.gmap weapon records, real Items through RetailItem): the BerettaWeapon Item (metatype 9,
+    12 rounds) unlocks weapon 1 and switches to it, ammunition 12, sound 143, the Item destroyed; a second Beretta
+    unlocks the double Beretta (2) without a switch (24 rounds); a third adds only its rounds (36); the AK47 Item
+    (Item::drop(0) -> 1) under a weapon limit is unlocked without a switch (64 rounds); the shotgun Item (128 -> 129)
+    switches to weapon 4; the rocket launcher Item (123 -> 124) stops at its Rocket.
+- Mutations: `scripts/mutations.py`, 16 of 16 caught (`mutations.log`).
+- `--pedestrian-hit-smoke-test` (extended): the LocoGuard the car kills drops its Beretta Item under the car, and the
+  300 box picks it up: weapon 1 locked -> unlocked, current weapon type 1, ammunition 0 -> 12. Before OG-493 the Item
+  was counted and later despawned (OG-490: 2 pickups, 1 despawn; now 3 pickups, 0 despawns). Three identical runs.
+- Smokes: every smoke rc 0, identical to main's binary apart from the `OG-493:` lines, the pedestrian-hit smoke's
+  OG-490 line and the retry smoke's unbound list (lockAllWeapons bound).
+- Matrix (15 cases): identical to orch b163 apart from the new `OG-493:` line (no weapon pickups). No pin moved.

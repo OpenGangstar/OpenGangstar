@@ -10655,9 +10655,9 @@
     },
     {
       "id": "OG-493",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender weapon Item pickups: port the minimal WeaponManager part so a dropped weapon Item is collectible with the original's effects (Item::add for weapon metatypes), replacing the counted unbound call from OG-490.",
-      "notes": ""
+      "notes": "Done (BATCH164, no pin moved): weapon Item pickups run Item::add 0x2fca3d weapon cases (type 4..9 -> addWeapon 1/3/4/5/7/8, addAmmo 0..5), Item::addWeapon 0x2fc941 (unlock, HUD switch rule, second gun), Item::addAmmo 0x2fc909 through the retail RetailWeaponManager / RetailWeaponState (CityPlayerWeapons in city_items, loaded after prepareCityTextures with the payphone route; checkpoint restore re-inits); Revive lockAllWeapons 0x3319a1 + switchWeapon() bound. Smoke: killed LocoGuard drops a Beretta; weapon 1 unlocked, ammo 0 -> 12. Open: the player cannot use a picked gun (Fists attack/lock/draw, no gun model; switches counted); LimitToWeapon (cmds 80/81) dropped so a pickup inside a LimitToWeapon(0) window switches; rocket launcher (type 8, weapon 7) pickup throws at Rocket (unreachable in CityRender scripts); walking HUD weapon button/Ammo not drawn; no weapon save blocks 2/3/13; level weapon objects not added; busted keepWeaponsCost throws (no busted path)."
     },
     {
       "id": "OG-494",
@@ -10669,6 +10669,12 @@
       "id": "OG-495",
       "status": "TODO",
       "description": "CityRender failure cinematic setState callees: port the PlayerTest +0x13c last-used-car relocation, setNextAnimation(-1), _SetTarget, goToIdle, updateUpVector and PlayerTest +0x179 for ScriptManager::setState 0x33f1ed state 1, and the script-enabled level object bits for forceDespawn(3)/(5), replacing the counted unbound calls from OG-491.",
+      "notes": ""
+    },
+    {
+      "id": "OG-496",
+      "status": "TODO",
+      "description": "CityRender player gun use: when the WeaponManager current weapon is a gun, the player aims, locks, fires and draws the gun (hand-attached weapon scene, Weapon::fire, ammo, bullets through the existing shot path), the walking HUD draws the weapon button and Ammo, and LimitToWeapon (script commands 80/81) is honoured; replaces the counted gun switches from OG-493.",
       "notes": ""
     }
   ],

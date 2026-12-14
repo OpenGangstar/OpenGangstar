@@ -33,6 +33,8 @@
 #include "retail_material_renderer.h"
 #include "retail_scene.h"
 #include "retail_scene_pool.h"
+#include "retail_achievements.h"
+#include "retail_weapon_manager.h"
 
 #include <array>
 #include <cstdint>
@@ -63,9 +65,9 @@ struct CityItemFrame {
     std::uint32_t playerFlags240 = 0;
     bool playerHasVehicle = false;
     std::optional<std::array<float, 3>> playerPosition, playerVehiclePosition;
-    // Application +0x50 WeaponManager: whether the renderer has one for the Player. CityRender has none (VEHICLE.md
-    // "OG-490", open item): Item::pickup 0x2fcff9 of a weapon Item (itemType 4..9, Item::add's addWeapon / addAmmo)
-    // is then not run; the Item stays and unboundWeaponPickups() counts it once.
+    // Application +0x50 WeaponManager: whether the renderer has one for the Player (OG-493: CityRender's
+    // CityPlayerWeapons, once loaded). Without one, Item::pickup 0x2fcff9 of a weapon Item (itemType 4..9, Item::add's
+    // addWeapon / addAmmo) is not run; the Item stays and unboundWeaponPickups() counts it once.
     bool weaponManagerBound = false;
 };
 
@@ -135,6 +137,8 @@ class CityItemWorld final : public CityItemDrops {
     };
     const std::optional<DropRecord>& lastDrop() const { return lastDropRecord; }
     std::uint64_t pickups() const { return pickupCount; }
+    // OG-493: the weapon Items (itemType 4..9) among pickups(): Item::add's addWeapon / addAmmo ran.
+    std::uint64_t weaponPickups() const { return weaponPickupCount; }
     std::uint64_t despawns() const { return despawnCount; }
     // Weapon Item pickups not run for want of a WeaponManager, by Item type (each Item counted once).
     const std::map<std::int32_t, std::uint64_t>& unboundWeaponPickups() const { return unboundWeaponCounts; }
@@ -148,11 +152,75 @@ class CityItemWorld final : public CityItemDrops {
   private:
     class Impl;
     // Initialised before `d`: the Impl constructor writes puddlePool.
-    std::uint64_t pickupCount = 0, despawnCount = 0, lightsNotRegistered = 0;
+    std::uint64_t pickupCount = 0, weaponPickupCount = 0, despawnCount = 0, lightsNotRegistered = 0;
     std::optional<DropRecord> lastDropRecord;
     std::map<std::int32_t, std::uint64_t> unboundWeaponCounts;
     int puddlePool = -1;
     std::unique_ptr<Owners> source;
     std::unique_ptr<Impl> d;
     friend class Impl;
+};
+
+// OG-493: Application +0x50, the WeaponManager of CityRender's Player (VEHICLE.md "OG-493"). The retail session's
+// RetailWeaponManager (WeaponManager.cpp) over CityRender's owners, so Item::add 0x2fca3d's weapon branch
+// (Item::addWeapon 0x2fc941, Item::addAmmo 0x2fc909) runs the original WeaponManager and Weapon code:
+//   * GS3DStuff::load step 9 (0x2dfb15): WeaponManager::init 0x3312cd (both contexts' ten Weapons from
+//     retailWeaponTypeMetatypes, Fists unlocked: Weapon::unlock 0x330835's AchievementManager::recordWeapon(0, false);
+//     the ammunition zeroed; CHudManager::toggleWeaponSelector(false)) and WeaponManager::setPlayer 0x331141;
+//   * GS3DStuff::unload's WeaponManager::clean 0x3311e9 before a reload's step 9 (reload);
+//   * CHudManager::switchWeapon(int) 0x323d19 / switchWeapon() 0x3238ad (retailHudSwitchWeapon over the renderer's
+//     CHudManager +0xb8 AnimatedButton and +0x9c Ammo).
+// Each Weapon is a RetailWeaponState loaded from its metatypes.gmap record (Weapon::Load 0x330665's scalar part,
+// RetailWeaponState::loadScalars, as CityPlayback's NPC guns); the context word (PlayerTest +0x1ac) is 0, as
+// CityRender's Player never switches context. What CityRender cannot give is explicit:
+//   * Weapon::Load's gun scene (LevelObject::Load's model) is not built: LevelObject +16 is NULL, so
+//     WeaponManager::setWeapon 0x331821 hangs no gun from the Player's hand (its `primary || type == 0` test), and
+//     CityRender's Player keeps attacking, locking and drawing with Fists. Each CHudManager::switchWeapon that leaves a
+//     gun current is counted (gunSwitches(), by weapon type: VEHICLE.md "OG-493", open item);
+//   * the projectile weapon's Rocket (WeaponManager::swapWeapon 0x3318e5's Weapon::reloadRocket 0x330581,
+//     CreateGameObjectFromMetatype(126)) has no owner: reaching it throws;
+//   * the shooting, sound and flash callees of Weapon.cpp are not reached by these paths: reaching one throws.
+class CityPlayerWeapons final {
+  public:
+    // The renderer's owners, borrowed.
+    struct Owners {
+        // The metatypes.gmap type-4 records by metatype id (CityAssets::weaponMetatypes).
+        const std::map<uint32_t, CityWeaponMetatype>& metatypes;
+        // PlayerTest::GetPlayer's reads (+0xf0, getVehicle, +0x1fc[context]) and CHudManager::toggleWeaponSelector
+        // 0x3236e9 (WeaponManager::init / lockAllWeapons, Weapon::unlock 0x330835). Its two scene-node reads are not
+        // made: the Player's scene identities are CityPlayerWeapons' own (CityRender draws the Player from its skeleton).
+        RetailWeaponManagerHost& player;
+        RetailWeaponHud& hud; // CHudManager +0xb8 AnimatedButton::setWeaponAnim 0x326fa1, +0x9c Ammo::setWeapon 0x325ed5
+        // AchievementManager::s_achievementManager (Weapon::lock / unlock's recordWeapon 0x345935), when loaded.
+        std::optional<RetailAchievementState>& achievements;
+    };
+    explicit CityPlayerWeapons(Owners);
+    ~CityPlayerWeapons();
+    CityPlayerWeapons(const CityPlayerWeapons&) = delete;
+    CityPlayerWeapons& operator=(const CityPlayerWeapons&) = delete;
+
+    // GS3DStuff::load step 9: WeaponManager::init 0x3312cd, then setPlayer 0x331141 (the Player Character).
+    void load();
+    // A level reload: GS3DStuff::unload's WeaponManager::clean 0x3311e9, then load(). The caller drops the CHudManager
+    // +0x9c Ammo pointer first (OG-476: the original's dangles, never read).
+    void reload();
+    bool loaded() const;
+
+    RetailWeaponManager& manager();
+    // CHudManager::switchWeapon(int) 0x323d19: getWeaponInList(id), setWeaponAnim(type), swapWeapon(id), Ammo::setWeapon.
+    void hudSwitchWeapon(std::int32_t id);
+    // CHudManager::switchWeapon() 0x3238ad: nextWeapon(1), setWeaponAnim(type), swapWeapon(), Ammo::setWeapon.
+    void hudSwitchWeapon();
+    // CHudManager::switchWeapon calls that left a gun (weapon type != 0) current, by weapon type (the open item above).
+    const std::map<std::int32_t, std::uint64_t>& gunSwitches() const { return gunSwitchCounts; }
+    std::int32_t playerContext() const { return context; }
+    // The Weapon objects alive (the GameObjectManager's; both contexts' lists after init: 20).
+    std::size_t weaponObjects() const;
+
+  private:
+    void countGun();
+    class Impl;
+    std::int32_t context = 0; // PlayerTest +0x1ac (CityRender's Player stays in context 0)
+    std::map<std::int32_t, std::uint64_t> gunSwitchCounts;
+    std::unique_ptr<Impl> d;
 };

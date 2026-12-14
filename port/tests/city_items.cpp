@@ -6,6 +6,11 @@
 // weapon Item without a WeaponManager, the draw (model and glow billboard), the reservation, the blood puddle (grab,
 // placement under the Character's root, the fade's material type 25 and alpha, removal without a pool return) and a
 // level reload.
+// OG-493: CityPlayerWeapons (the Player's WeaponManager): synthetic weapon records for GS3DStuff::load step 9's
+// WeaponManager::init / setPlayer, CHudManager::switchWeapon(int) / switchWeapon() (the gun count, the Rocket stop),
+// Revive's lockAllWeapons and the reload's WeaponManager::clean; --assets: Item::pickup of real weapon Items over the
+// real metatypes.gmap weapon records through the retail RetailItem (Item::add's addWeapon: the unlock and HUD switch,
+// the second Beretta, the weapon limit, the shotgun switch, the rocket launcher's stop; Item::addAmmo).
 
 #include "city_assets.h"
 #include "city_items.h"
@@ -19,6 +24,7 @@
 #include "retail_scene.h"
 #include "world_session.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -33,8 +39,38 @@ void require(bool condition, const std::string& message)
     if (!condition) throw std::runtime_error(message);
 }
 
+// OG-493: CityPlayerWeapons' renderer side, recorded: the PlayerTest reads, CHudManager::toggleWeaponSelector and the
+// HUD's AnimatedButton / Ammo; AchievementManager::recordWeapon reaches a standalone RetailAchievementState (stat 28).
+struct WeaponsHost final : RetailWeaponManagerHost, RetailWeaponHud {
+    std::vector<bool> selector;                  // toggleWeaponSelector(show)
+    std::vector<std::int32_t> anims;             // setWeaponAnim(type)
+    std::vector<RetailWeaponState*> ammoWeapons; // Ammo::setWeapon
+    bool seated = false;
+    std::optional<RetailAchievementState> achievements;
+    WeaponsHost()
+    {
+        RetailAchievements catalog;
+        catalog.stats.assign(50, RetailAchievementStat{0, 0, 0});
+        achievements.emplace(std::move(catalog));
+    }
+    std::int32_t stat28() const { return achievements->stat(28); }
+    void toggleWeaponSelector(bool show) override { selector.push_back(show); }
+    std::uint32_t playerFlags240() override { return seated ? 0x400u : 0u; }
+    bool playerVehicle() override { return seated; }
+    std::int32_t playerContextArmor(std::int32_t) override { return 0; }
+    RetailWeaponNode playerSceneNode() override { throw std::logic_error("playerSceneNode (CityPlayerWeapons' own)"); }
+    RetailWeaponNode characterSceneNode(const void*) override { throw std::logic_error("characterSceneNode"); }
+    void setWeaponAnim(std::int32_t type) override { anims.push_back(type); }
+    void setAmmoWeapon(RetailWeaponState* weapon) override { ammoWeapons.push_back(weapon); }
+    CityPlayerWeapons::Owners owners(const std::map<uint32_t, CityWeaponMetatype>& records)
+    {
+        return {records, *this, *this, achievements};
+    }
+};
+
 // The renderer side, recorded.
 struct Host final : RetailItemPickupHost {
+    CityPlayerWeapons* weapons = nullptr; // OG-493: the Player's WeaponManager (null: none, as before OG-493)
     std::array<float, 3> camera{0, 0, 0}, player{0, 0, 0}, car{0, 0, 0}, outer{0, 0, 0};
     bool seated = false;
     std::int32_t wanted = 0, cash = 0, health = 100, armor = 0;
@@ -52,6 +88,7 @@ struct Host final : RetailItemPickupHost {
         f.playerHasVehicle = seated;
         f.playerPosition = player;
         if (seated) f.playerVehiclePosition = car;
+        f.weaponManagerBound = weapons && weapons->loaded();
         return f;
     }
     std::int32_t playerGetHealth() override { return health; }
@@ -72,15 +109,25 @@ struct Host final : RetailItemPickupHost {
     void recordArmor(std::int32_t) override { throw std::logic_error("recordArmor"); }
     void recordHealthPack(std::int32_t) override { throw std::logic_error("recordHealthPack"); }
     void recordBadgesEscaped(std::int32_t) override { throw std::logic_error("recordBadgesEscaped"); }
-    RetailWeaponState* getWeaponInList(std::int32_t) override { throw std::logic_error("getWeaponInList"); }
-    bool weaponIsLocked(RetailWeaponState&) override { throw std::logic_error("weaponIsLocked"); }
-    void weaponUnlock(RetailWeaponState&) override { throw std::logic_error("weaponUnlock"); }
-    std::int32_t getWeaponLimitedTo() override { throw std::logic_error("getWeaponLimitedTo"); }
-    RetailWeaponState* getCurrentWeapon() override { throw std::logic_error("getCurrentWeapon"); }
-    std::int32_t weaponType(RetailWeaponState&) override { throw std::logic_error("weaponType"); }
-    std::int32_t getAmmo(std::int32_t) override { throw std::logic_error("getAmmo"); }
-    void setAmmo(std::int32_t, std::int32_t) override { throw std::logic_error("setAmmo"); }
-    void hudSwitchWeapon(std::int32_t) override { throw std::logic_error("hudSwitchWeapon"); }
+    // OG-493: as CityRenderItemHost (vulkan.cpp): context -1 over CityPlayerWeapons.
+    RetailWeaponManager& manager()
+    {
+        if (!weapons) throw std::logic_error("A WeaponManager callee without CityPlayerWeapons.");
+        return weapons->manager();
+    }
+    RetailWeaponState* getWeaponInList(std::int32_t id) override { return manager().getWeaponInList(id, -1); }
+    bool weaponIsLocked(RetailWeaponState& weapon) override { return weapon.isLocked(); }
+    void weaponUnlock(RetailWeaponState& weapon) override { weapon.unlock(); }
+    std::int32_t getWeaponLimitedTo() override { return manager().getWeaponLimitedTo(-1); }
+    RetailWeaponState* getCurrentWeapon() override { return manager().getCurrentWeapon(); }
+    std::int32_t weaponType(RetailWeaponState& weapon) override { return weapon.weaponType(); }
+    std::int32_t getAmmo(std::int32_t type) override { return manager().getAmmo(type, -1); }
+    void setAmmo(std::int32_t type, std::int32_t count) override { manager().setAmmo(type, count, -1); }
+    void hudSwitchWeapon(std::int32_t type) override
+    {
+        manager();
+        weapons->hudSwitchWeapon(type);
+    }
     void playSound(std::int32_t id) override { sounds.push_back(id); }
 };
 
@@ -103,6 +150,113 @@ void spawnRootMatrix()
     require(std::abs(m[0]) < 1e-5f && std::abs(m[1] - 2) < 1e-5f && std::abs(m[4] + 2) < 1e-5f &&
                 std::abs(m[10] - 2) < 1e-5f && m[12] == 100 && m[13] == 200 && m[14] == 300 && m[15] == 1,
             "citySpawnRootMatrix is not the spawn placement (yaw 90, scale 2, position).");
+}
+
+// OG-493: synthetic metatypes.gmap weapon records for WeaponManager::init's ten metatypes (retailWeaponTypeMetatypes):
+// weapon type = list index, ammo type = the Item::add mapping (Beretta / double Beretta 0, ..., 7 the projectile),
+// clip size 10 + type; the double Beretta (2) is double.
+std::map<uint32_t, CityWeaponMetatype> syntheticWeapons()
+{
+    std::map<uint32_t, CityWeaponMetatype> records;
+    const std::array<std::int32_t, 10> ammoTypes{0, 0, 0, 1, 2, 3, 3, 4, 5, 6};
+    for (std::int32_t type = 0; type < 10; ++type) {
+        CityWeaponMetatype record{};
+        record.name = "weapon" + std::to_string(type);
+        record.weaponType = type;
+        record.ammoType = ammoTypes[size_t(type)];
+        record.clipSize = 10 + type;
+        record.range = 100;
+        record.doubleWeapon = type == 2;
+        records.emplace(static_cast<uint32_t>(retailWeaponTypeMetatypes[size_t(type)]), record);
+    }
+    return records;
+}
+
+void playerWeapons()
+{
+    const auto records = syntheticWeapons();
+    WeaponsHost host;
+    CityPlayerWeapons weapons(host.owners(records));
+    require(!weapons.loaded(), "CityPlayerWeapons is loaded before GS3DStuff::load step 9.");
+    bool refused = false;
+    try {
+        weapons.manager();
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "The WeaponManager was readable before GS3DStuff::load step 9.");
+    // WeaponManager::init: both contexts' ten Weapons, Fists unlocked (recordWeapon(0, false)) per context, the others
+    // locked, the ammunition 0, toggleWeaponSelector(false); setPlayer.
+    weapons.load();
+    auto& manager = weapons.manager();
+    require(host.stat28() == 1 && host.selector == std::vector<bool>{false},
+            "WeaponManager::init did not unlock Fists (stat 28 bit 0) and hide the weapon selector.");
+    for (std::int32_t context = 0; context < 2; ++context)
+        for (std::int32_t id = 0; id < 10; ++id) {
+            auto* weapon = manager.getWeaponInList(id, context);
+            require(weapon && weapon->weaponType() == id && weapon->clip() == 10 + id &&
+                        weapon->isLocked() == (id != 0),
+                    "WeaponManager::init's Weapon " + std::to_string(id) + " is not its record, locked except Fists.");
+        }
+    require(manager.getCurrentWeapon()->weaponType() == 0 && manager.getAmmo(0) == 0 && manager.getWeaponLimitedTo(-1) == -1 &&
+                weapons.weaponObjects() == 20,
+            "After init the Player does not hold Fists with no ammunition and no weapon limit, or not 20 Weapons exist.");
+    // CHudManager::switchWeapon(int)(1) on the unlocked Beretta: setWeaponAnim(1), swapWeapon(1), Ammo::setWeapon; a gun
+    // left current is counted (no gun scene on CityRender's Player).
+    auto* beretta = manager.getWeaponInList(1);
+    beretta->unlock(); // Weapon::unlock: recordWeapon(1, false), the selector shown
+    require(host.stat28() == 3 && host.selector.back(), "Weapon::unlock did not set stat 28 bit 1 and show the selector.");
+    weapons.hudSwitchWeapon(1);
+    require(manager.getCurrentWeapon() == beretta && manager.current(0) == 1 && host.anims == std::vector<std::int32_t>{1} &&
+                host.ammoWeapons == std::vector<RetailWeaponState*>{beretta},
+            "CHudManager::switchWeapon(1) did not make the Beretta current with the HUD button and Ammo set.");
+    require(weapons.gunSwitches() == std::map<std::int32_t, std::uint64_t>{{1, 1}},
+            "The switch to the Beretta was not counted once.");
+    weapons.hudSwitchWeapon(0);
+    require(manager.current(0) == 0 && weapons.gunSwitches().size() == 1, "The switch back to Fists was counted.");
+    // The projectile weapon's switch reaches Weapon::reloadRocket's CreateGameObjectFromMetatype(126): no owner.
+    refused = false;
+    try {
+        weapons.hudSwitchWeapon(7);
+    } catch (const std::logic_error& error) {
+        refused = std::string(error.what()).find("Rocket") != std::string::npos;
+    }
+    require(refused, "The rocket launcher's switch did not stop at its Rocket.");
+    // CHudManager::switchWeapon(): WeaponManager::nextWeapon(1) skips locked weapons and, seated in a car (PlayerTest
+    // +0xf0 0x400 and a vehicle: WeaponManager::isWeaponUsable), the types isWeaponUsableFromVehicle refuses (8).
+    manager.getWeaponInList(8)->unlock();
+    weapons.hudSwitchWeapon(0);
+    weapons.hudSwitchWeapon();
+    require(manager.current(0) == 1, "CHudManager::switchWeapon() from Fists did not reach the Beretta.");
+    weapons.hudSwitchWeapon();
+    require(manager.current(0) == 8, "CHudManager::switchWeapon() on foot did not reach weapon 8.");
+    host.seated = true;
+    weapons.hudSwitchWeapon(0);
+    weapons.hudSwitchWeapon();
+    weapons.hudSwitchWeapon();
+    require(manager.current(0) == 1, "CHudManager::switchWeapon() in a car did not skip weapon 8 (unusable from a car).");
+    host.seated = false;
+    manager.getWeaponInList(8)->lock();
+    weapons.hudSwitchWeapon(1);
+    manager.setAmmo(0, 30);
+    // Revive (death): WeaponManager::lockAllWeapons (weapons 1..9 locked: recordWeapon(type, true); the ammunition 0;
+    // the selector hidden), then CHudManager::switchWeapon(): nextWeapon(1) to Fists.
+    host.selector.clear();
+    manager.lockAllWeapons();
+    weapons.hudSwitchWeapon();
+    for (std::int32_t id = 1; id < 10; ++id)
+        require(manager.getWeaponInList(id)->isLocked(), "lockAllWeapons left weapon " + std::to_string(id) + " unlocked.");
+    require(host.stat28() == 1 && host.selector == std::vector<bool>{false} &&
+                manager.getAmmo(0) == 0 && manager.getAmmo(1) == 0 && manager.current(0) == 0 && host.anims.back() == 0,
+            "Revive's lockAllWeapons and CHudManager::switchWeapon() did not leave Fists with no ammunition.");
+    // A reload (restoreOpeningCheckpoint): WeaponManager::clean, then init again.
+    manager.getWeaponInList(1)->unlock();
+    weapons.reload();
+    require(weapons.loaded() && weapons.manager().getWeaponInList(1)->isLocked() &&
+                weapons.manager().getCurrentWeapon()->weaponType() == 0,
+            "The reload's WeaponManager::clean and init did not give fresh Weapons.");
+    require(weapons.weaponObjects() == 20, "The reload's WeaponManager::clean did not destroy the old Weapons.");
+    std::cout << "City Player weapons: init, the HUD switches, the rocket stop, Revive, reload.\n";
 }
 
 std::size_t transparentSurfaces(const RetailActorDrawList& list)
@@ -209,6 +363,72 @@ void actualAssets(const std::filesystem::path& directory)
     world->checkPickableProximity(host->frame());
     require(world->itemCount() == 1 && world->unboundWeaponPickups() == std::map<std::int32_t, std::uint64_t>{{4, 1}} && host->cash == 66,
             "The weapon Item's pickup without a WeaponManager was not counted once with the Item kept.");
+    // OG-493: with the Player's WeaponManager (the real metatypes.gmap weapon records) the same Item is picked up:
+    // Item::add's addWeapon(1) unlocks the Beretta and switches the HUD to it, addAmmo(0, 12), sound 143, Item::lock.
+    const auto cityAssets = loadCityAssets(*files);
+    auto weaponsHost = std::make_unique<WeaponsHost>();
+    auto weapons = std::make_unique<CityPlayerWeapons>(weaponsHost->owners(cityAssets.weaponMetatypes));
+    weapons->load();
+    host->weapons = weapons.get();
+    const auto pickupsBefore = world->pickups();
+    world->updateObjects(16, 180, host->frame());
+    world->checkPickableProximity(host->frame());
+    auto& manager = weapons->manager();
+    require(world->itemCount() == 0 && world->pickups() == pickupsBefore + 1 && world->weaponPickups() == 1 &&
+                host->sounds.back() == 143,
+            "The BerettaWeapon Item was not picked up with sound 143 and destroyed.");
+    require(!manager.getWeaponInList(1)->isLocked() && manager.getCurrentWeapon()->weaponType() == 1 &&
+                manager.getAmmo(0) == 12 && weaponsHost->anims == std::vector<std::int32_t>{1} &&
+                weapons->gunSwitches() == std::map<std::int32_t, std::uint64_t>{{1, 1}},
+            "The BerettaWeapon Item's Item::add did not unlock weapon 1, switch to it and add 12 rounds.");
+    std::cout << "BerettaWeapon Item: weapon 1 unlocked (clip size " << manager.getWeaponInList(1)->clipSize()
+              << "), ammunition 0 = " << manager.getAmmo(0) << ".\n";
+    // One more dropped weapon Item of `metatype` (Item::drop's remap), shown, then picked up on foot.
+    std::uint32_t clock = 196;
+    const auto pickupDropped = [&](std::int32_t metatype) -> RetailItem& {
+        world->dropItem(metatype, at, 0);
+        auto* item = world->firstItem(1);
+        require(item != nullptr, "Item::drop(" + std::to_string(metatype) + ") made no Item.");
+        world->updateObjects(16, clock += 16, host->frame());
+        world->checkPickableProximity(host->frame());
+        return *item;
+    };
+    // A second Beretta: weapon 1 is unlocked, so Item::addWeapon unlocks the double Beretta (2); its switch compares
+    // the current type 1 with weapon 1's type: no switch. 12 more rounds.
+    pickupDropped(8);
+    require(!manager.getWeaponInList(2)->isLocked() && manager.current(0) == 1 && weaponsHost->anims.size() == 1 &&
+                manager.getAmmo(0) == 24 && world->itemCount() == 0,
+            "The second Beretta Item did not unlock the double Beretta without a switch, with 24 rounds.");
+    // A third: both unlocked, only the rounds.
+    const auto stat28 = weaponsHost->stat28();
+    pickupDropped(8);
+    require(manager.getAmmo(0) == 36 && weaponsHost->stat28() == stat28 && weaponsHost->anims.size() == 1,
+            "The third Beretta Item did more than add its rounds.");
+    // The AK47 Item (Item::drop(0) -> metatype 1, type 5: addWeapon(3), addAmmo(1)) under a weapon limit: unlocked,
+    // no switch.
+    manager.limitToWeapon(1, -1);
+    pickupDropped(0);
+    require(!manager.getWeaponInList(3)->isLocked() && manager.current(0) == 1 && weaponsHost->anims.size() == 1 &&
+                manager.getAmmo(1) > 0,
+            "Under a weapon limit the AK47 Item switched the HUD, or was not unlocked with its rounds.");
+    manager.limitToWeapon(-1, -1);
+    // The shotgun Item (Item::drop(128) -> 129, type 6: addWeapon(4)): 1 < 4, the HUD switches to weapon 4.
+    pickupDropped(128);
+    require(manager.current(0) == 4 && weaponsHost->anims.back() == 4 && weapons->gunSwitches().at(4) == 1 &&
+                manager.getAmmo(2) > 0,
+            "The shotgun Item did not switch the HUD to weapon 4 with its rounds.");
+    // The rocket launcher Item (Item::drop(123) -> 124, type 8: addWeapon(7)): its switch reaches Weapon::reloadRocket's
+    // Rocket, which CityRender does not own.
+    bool stopped = false;
+    try {
+        pickupDropped(123);
+    } catch (const std::logic_error& error) {
+        stopped = std::string(error.what()).find("Rocket") != std::string::npos;
+    }
+    require(stopped, "The rocket launcher Item's pickup did not stop at Weapon::reloadRocket's Rocket.");
+    std::cout << "Weapon Items: double Beretta, 36 rounds, the AK47 under a limit (" << manager.getAmmo(1)
+              << " rounds), the shotgun switch (" << manager.getAmmo(2) << " rounds), the rocket launcher's stop.\n";
+    host->weapons = nullptr;
 
     // A level reload destroys every Item.
     world->clearLevel();
@@ -262,6 +482,7 @@ int main(int argc, char** argv)
 {
     try {
         spawnRootMatrix();
+        playerWeapons();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "City item checks passed.\n";
         return 0;

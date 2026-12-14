@@ -746,6 +746,9 @@ struct CityRender : CityMaterialPipelines {
         playback.itemDrops = nullptr;
         itemWorld.reset();
         itemHost.reset();
+        // OG-493: the WeaponManager's Weapons (CHudManager +0x9c Ammo may still point at one: never read again).
+        playerWeapons.reset();
+        playerWeaponsHost.reset();
         auto& vk = context;
         VK_CALL(vkDeviceWaitIdle)(vk.device);
         if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
@@ -1138,6 +1141,12 @@ struct CityRender : CityMaterialPipelines {
     std::map<std::int32_t, std::uint64_t> itemUnboundSeen; // recordCityUnboundWeaponPickups' last counts
     std::unique_ptr<CityItemWorld> itemWorld;
     bool itemRowsRan = false;
+    // OG-493: Application +0x50, the Player's WeaponManager (city_items.h CityPlayerWeapons) Item::add's weapon branch
+    // reaches, over its renderer host (CityRenderWeaponsHost); GS3DStuff::load step 9 runs after the CHudManager is
+    // built (prepareCityTextures). gunSwitchSeen: recordCityGunSwitches' last counts.
+    std::unique_ptr<RetailWeaponManagerHost> playerWeaponsHost;
+    std::unique_ptr<CityPlayerWeapons> playerWeapons;
+    std::map<std::int32_t, std::uint64_t> gunSwitchSeen;
     RetailActorDrawList actorFrame; // This frame's combined lists; queued draws point into it.
     VkBuffer actorBuffer = VK_NULL_HANDLE; // Host-visible vertices then 32-bit indices.
     VkDeviceMemory actorMemory = VK_NULL_HANDLE;
@@ -4212,7 +4221,12 @@ public:
         if (city.achievements) city.achievements->recordCashSpent(amount);
     }
     void setPlayerCash(int32_t amount) override { city.playback.playerCash = amount; }
-    void lockAllWeapons() override { unbound("WeaponManager::lockAllWeapons 0x3319a1"); }
+    // OG-493: the Player's WeaponManager (CityPlayerWeapons), once GS3DStuff::load step 9 built it.
+    void lockAllWeapons() override
+    {
+        if (!city.playerWeapons) return unbound("WeaponManager::lockAllWeapons 0x3319a1");
+        city.playerWeapons->manager().lockAllWeapons();
+    }
     void clearContextArmor() override { city.playback.playerArmor = 0; }
     // ScriptManager::isSkipButtonVisible: the production skip control is the startup cinematic's.
     // OG-491: or the failure cutscene's (ScriptManager::setState State1's showSkipButton, setCityFailureCinematicState).
@@ -4247,7 +4261,11 @@ public:
     }
     void lockSwitchWeapon() override { city.weaponSwitchLocked = true; }
     void unlockSwitchWeapon() override { city.weaponSwitchLocked = false; }
-    void switchHudWeapon() override { unbound("CHudManager::switchWeapon 0x3238ad"); }
+    void switchHudWeapon() override
+    {
+        if (!city.playerWeapons) return unbound("CHudManager::switchWeapon 0x3238ad");
+        city.playerWeapons->hudSwitchWeapon(); // OG-493: CHudManager::switchWeapon() 0x3238ad
+    }
     int32_t cash() override { return city.reviveCash.amount; } // Cash::GetCash (Cash::update is unported)
     void showCash() override { city.reviveCash.visible = true; }
     int32_t animation(Animation which) override { return anim(which).animation; }
@@ -4343,8 +4361,8 @@ void addCityPickupCash(CityRender& city, int32_t amount, int32_t durationMs)
 // OG-490: the renderer's state CityItemWorld's rows read (city_items.h CityItemFrame), taken at each call: Item::Update's
 // camera (nullopt before CameraManager's load), the wanted level, SpawnPoint::s_outterCenterCiv of this update
 // (nullopt outside the spawn walk's frame), and the pickable test's PlayerTest reads (CityPlayback's player and car;
-// PlayerTest +240 bit 0x400 is the seated car, the only bit checkPickableProximity reads). CityRender has no
-// WeaponManager (weaponManagerBound false).
+// PlayerTest +240 bit 0x400 is the seated car, the only bit checkPickableProximity reads). OG-493: the Player's
+// WeaponManager is CityPlayerWeapons once GS3DStuff::load step 9 ran (weaponManagerBound).
 CityItemFrame cityItemFrame(const CityRender& city)
 {
     CityItemFrame frame;
@@ -4356,12 +4374,12 @@ CityItemFrame cityItemFrame(const CityRender& city)
     frame.playerHasVehicle = seated;
     if (city.playback.player) frame.playerPosition = city.playback.player->position;
     if (seated) frame.playerVehiclePosition = city.playback.vehicle->position;
-    frame.weaponManagerBound = false;
+    frame.weaponManagerBound = city.playerWeapons && city.playerWeapons->loaded(); // OG-493
     return frame;
 }
 
 // OG-490: the weapon Item pickups CityItemWorld did not run (no WeaponManager) since the last call, into the unbound
-// counts (VEHICLE.md "OG-490", open item).
+// counts (VEHICLE.md "OG-490", open item). OG-493: only before CityPlayerWeapons is loaded (no payphone route).
 void recordCityUnboundWeaponPickups(CityRender& city, std::map<std::int32_t, std::uint64_t>& seen)
 {
     for (const auto& [type, count] : city.itemWorld->unboundWeaponPickups()) {
@@ -4372,6 +4390,76 @@ void recordCityUnboundWeaponPickups(CityRender& city, std::map<std::int32_t, std
         before = count;
     }
 }
+
+// OG-493: the CHudManager::switchWeapon calls that left a gun current in the Player's WeaponManager since the last
+// call, into the unbound counts: CityRender's Player has no gun scene in its hand and keeps attacking, locking and
+// drawing with Fists (VEHICLE.md "OG-493", open item).
+void recordCityGunSwitches(CityRender& city)
+{
+    if (!city.playerWeapons) return;
+    for (const auto& [type, count] : city.playerWeapons->gunSwitches()) {
+        auto& before = city.gunSwitchSeen[type];
+        if (count > before)
+            city.missionUnboundCalls["CHudManager::switchWeapon 0x323d19 / 0x3238ad to weapon type " +
+                                     std::to_string(type) + ": the city Player holds no gun scene and attacks with "
+                                     "Fists (no PlayerTest gun path)"] += count - before;
+        before = count;
+    }
+}
+
+// OG-493: the smoke summary of the Player's WeaponManager: the weapon Item pickups, the unlocked weapons, the current
+// weapon, the context's ammunition and the counted gun switches.
+std::string cityPlayerWeaponsSummary(const CityRender& city)
+{
+    std::string out = "OG-493: " + std::to_string(city.itemWorld->weaponPickups()) + " weapon Item pickups; unlocked weapons";
+    auto& manager = city.playerWeapons->manager();
+    for (std::int32_t id = 0; id < 10; ++id)
+        if (auto* weapon = manager.getWeaponInList(id); weapon && !weapon->isLocked()) out += ' ' + std::to_string(id);
+    out += "; current weapon type " + std::to_string(manager.getCurrentWeapon()->weaponType()) + "; ammunition";
+    for (std::int32_t type = 0; type < 7; ++type) out += ' ' + std::to_string(manager.getAmmo(type));
+    std::uint64_t switches = 0;
+    for (const auto& entry : city.playerWeapons->gunSwitches()) switches += entry.second;
+    return out + "; " + std::to_string(switches) + " gun switches (no gun scene, Fists attacks).\n";
+}
+
+// OG-493: CityPlayerWeapons' renderer callees: the PlayerTest reads WeaponManager::isWeaponUsable 0x33119d /
+// getKeepWeaponsWhenBustedCost make, CHudManager::toggleWeaponSelector 0x3236e9 and the CHudManager +0xb8
+// AnimatedButton / +0x9c Ammo (state only: CityRender does not draw the walking HUD's weapon button or ammo).
+class CityRenderWeaponsHost final : public RetailWeaponManagerHost, public RetailWeaponHud {
+public:
+    explicit CityRenderWeaponsHost(CityRender& owner) : city(owner) {}
+    void toggleWeaponSelector(bool show) override { hud("CHudManager::toggleWeaponSelector 0x3236e9").toggleWeaponSelector(show); }
+    // PlayerTest +0xf0: bit 0x400 (seated in a car) is the only bit WeaponManager::isWeaponUsable 0x33119d reads.
+    std::uint32_t playerFlags240() override { return seated() ? 0x400u : 0u; }
+    bool playerVehicle() override { return seated(); }
+    std::int32_t playerContextArmor(std::int32_t context) override
+    {
+        if (context != 0) throw std::logic_error("OG-493: PlayerTest +0x1fc of context " + std::to_string(context) +
+                                                 " (CityRender's Player stays in context 0).");
+        return city.playback.playerArmor;
+    }
+    // The Player's scene identities are CityPlayerWeapons' own (city_items.h).
+    RetailWeaponNode playerSceneNode() override { notMade("PlayerTest::GetPlayer +16 (swapWeapon)"); }
+    RetailWeaponNode characterSceneNode(const void*) override { notMade("Character +16 (setWeapon)"); }
+    void setWeaponAnim(std::int32_t type) override
+    {
+        hud("AnimatedButton::setWeaponAnim 0x326fa1").weaponSelector.setWeaponAnim(type);
+    }
+    void setAmmoWeapon(RetailWeaponState* weapon) override { hud("Ammo::setWeapon 0x325ed5").ammo.setWeapon(weapon); }
+
+private:
+    [[noreturn]] static void notMade(const char* read)
+    {
+        throw std::logic_error(std::string("OG-493: ") + read + " is CityPlayerWeapons' own scene identity.");
+    }
+    bool seated() const { return city.playback.vehicle && city.playback.vehicle->occupied; }
+    RetailHud& hud(const char* callee)
+    {
+        if (!city.hud) throw std::logic_error(std::string(callee) + " before the CHudManager (Application +0x4c).");
+        return *city.hud;
+    }
+    CityRender& city;
+};
 
 // OG-490: Item::pickup's callees on CityRender's path (Item::isUsable / Item::add / Item::playPickupSound).
 class CityRenderItemHost final : public RetailItemPickupHost {
@@ -4401,15 +4489,37 @@ public:
         if (city.achievements) city.achievements->recordHealthPack(id);
     }
     void recordBadgesEscaped(std::int32_t) override { noOwner("AchievementManager::recordBadgesEscaped (a badge)"); }
-    RetailWeaponState* getWeaponInList(std::int32_t) override { noOwner("WeaponManager::getWeaponInList 0x3314d5"); }
-    bool weaponIsLocked(RetailWeaponState&) override { noOwner("Weapon::isLocked 0x330379"); }
-    void weaponUnlock(RetailWeaponState&) override { noOwner("Weapon::unlock 0x330835"); }
-    std::int32_t getWeaponLimitedTo() override { noOwner("WeaponManager::getWeaponLimitedTo 0x3311d1"); }
-    RetailWeaponState* getCurrentWeapon() override { noOwner("WeaponManager::getCurrentWeapon 0x3314b9"); }
-    std::int32_t weaponType(RetailWeaponState&) override { noOwner("Weapon::getWeaponType 0x330355"); }
-    std::int32_t getAmmo(std::int32_t) override { noOwner("WeaponManager::getAmmo 0x331409"); }
-    void setAmmo(std::int32_t, std::int32_t) override { noOwner("WeaponManager::setAmmo 0x33161d"); }
-    void hudSwitchWeapon(std::int32_t) override { noOwner("CHudManager::switchWeapon 0x323d19"); }
+    // OG-493: Application +0x50 (Item::addWeapon 0x2fc94a, Item::addAmmo 0x2fc918), context -1, and the Weapon calls:
+    // the Player's CityPlayerWeapons (the retail RetailWeaponManager / RetailWeaponState).
+    RetailWeaponState* getWeaponInList(std::int32_t id) override
+    {
+        return weapons("WeaponManager::getWeaponInList 0x3314d5").getWeaponInList(id, RetailWeaponAmmo::anyContext);
+    }
+    bool weaponIsLocked(RetailWeaponState& weapon) override { return weapon.isLocked(); }
+    void weaponUnlock(RetailWeaponState& weapon) override { weapon.unlock(); }
+    std::int32_t getWeaponLimitedTo() override
+    {
+        return weapons("WeaponManager::getWeaponLimitedTo 0x3311d1").getWeaponLimitedTo(RetailWeaponAmmo::anyContext);
+    }
+    RetailWeaponState* getCurrentWeapon() override
+    {
+        return weapons("WeaponManager::getCurrentWeapon 0x3314b9").getCurrentWeapon();
+    }
+    std::int32_t weaponType(RetailWeaponState& weapon) override { return weapon.weaponType(); }
+    std::int32_t getAmmo(std::int32_t type) override
+    {
+        return weapons("WeaponManager::getAmmo 0x331409").getAmmo(type, RetailWeaponAmmo::anyContext);
+    }
+    void setAmmo(std::int32_t type, std::int32_t count) override
+    {
+        weapons("WeaponManager::setAmmo 0x33161d").setAmmo(type, count, RetailWeaponAmmo::anyContext);
+    }
+    // Application +0x4c CHudManager::switchWeapon(int) 0x323d19 (Item::addWeapon 0x2fc9c4 / 0x2fca04).
+    void hudSwitchWeapon(std::int32_t type) override
+    {
+        weapons("CHudManager::switchWeapon 0x323d19");
+        city.playerWeapons->hudSwitchWeapon(type);
+    }
     // SoundManager +0x8c = 1; playEx(id, ...); +0x8c = 0: RetailAudio::play (AUDIO.md).
     void playSound(std::int32_t id) override
     {
@@ -4418,10 +4528,17 @@ public:
 
 private:
     // NPC::die drops only cash (16) and weapons on this path; a badge, armour or health Item is never created, and a
-    // weapon Item's pickup stops before Item::add (CityItemFrame::weaponManagerBound).
+    // weapon Item's pickup without CityPlayerWeapons stops before Item::add (CityItemFrame::weaponManagerBound).
     [[noreturn]] static void noOwner(const char* callee)
     {
         throw std::logic_error(std::string("OG-490: ") + callee + " has no CityRender owner.");
+    }
+    RetailWeaponManager& weapons(const char* callee)
+    {
+        if (!city.playerWeapons || !city.playerWeapons->loaded())
+            throw std::logic_error(std::string("OG-493: ") + callee + " before GS3DStuff::load step 9 built the Player's "
+                                   "WeaponManager (CityItemFrame::weaponManagerBound).");
+        return city.playerWeapons->manager();
     }
     CityRender& city;
 };
@@ -6271,6 +6388,14 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
         throw std::runtime_error("Fight-NPC-hit smoke: the fight NPC a car hit under 50 km/h did not get up in 24 s.");
     // A hit at 50 km/h or more: NPC::applyDamage of max (held at 0), NPC::die(false) (+236 0x4000, EvNPCDeath), and the
     // dead NPC's car-hit clip to -1.
+    // OG-493: NPC::die's Item::drop of the LocoGuard's Beretta (metatype 8 -> the BerettaWeapon Item 9, type 4) lands
+    // under the car, whose 300 box (GS3DStuff::checkPickableProximity) picks it up: Item::add's addWeapon(1) unlocks
+    // weapon 1 and CHudManager::switchWeapon(1) makes it current (Fists' type 0 < 1), addAmmo(0, 12).
+    if (!render.itemWorld || !render.playerWeapons) throw std::runtime_error("Fight-NPC-hit smoke: no Player WeaponManager.");
+    auto& weapons = render.playerWeapons->manager();
+    const auto weaponPickups = render.itemWorld->weaponPickups();
+    const auto rounds = weapons.getAmmo(0);
+    const bool berettaLocked = weapons.getWeaponInList(1)->isLocked();
     runInto(50, 900, false);
     o = opponent();
     if (!o || playback.fightNpcDeaths == deaths || o->health != 0 || !(o->melee.movementFlags & 0x4000u))
@@ -6283,6 +6408,15 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
               << std::flush;
     if (o->melee.clock.animation != -1)
         throw std::runtime_error("Fight-NPC-hit smoke: the dead fight NPC's car-hit clip did not end.");
+    std::cout << "OG-493: the dead fight NPC's weapon Item: " << render.itemWorld->weaponPickups() - weaponPickups
+              << " picked up by the car; weapon 1 " << (berettaLocked ? "locked" : "unlocked") << " -> "
+              << (weapons.getWeaponInList(1)->isLocked() ? "locked" : "unlocked") << "; current weapon type "
+              << weapons.getCurrentWeapon()->weaponType() << "; ammunition 0 " << rounds << " -> " << weapons.getAmmo(0)
+              << ".\n" << std::flush;
+    if (render.itemWorld->weaponPickups() != weaponPickups + 1 || weapons.getWeaponInList(1)->isLocked() ||
+        weapons.getCurrentWeapon()->weaponType() != 1 || weapons.getAmmo(0) != rounds + 12)
+        throw std::runtime_error("Fight-NPC-hit smoke: the car did not pick up the dead fight NPC's Beretta Item with "
+                                 "Item::add's weapon effects.");
     playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     update(16);
@@ -7551,6 +7685,12 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     // OG-490: the reload's GameObjectManager::Clear (the Items) and the unloaded NPCs' Character::clean (their puddles).
     if (city.itemWorld) city.itemWorld->clearLevel();
     playback.itemDrops = city.itemWorld.get();
+    // OG-493: GS3DStuff::unload's WeaponManager::clean 0x3311e9 and the reload's step 9 (init, setPlayer); CHudManager
+    // +0x9c Ammo drops its Weapon first (OG-476: the original's pointer dangles, never read).
+    if (city.playerWeapons) {
+        if (city.hud) city.hud->ammo.setWeapon(nullptr);
+        city.playerWeapons->reload();
+    }
     city.weaponShopTriggered = false; // OG-404: the loaded level's Shop +0x68
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
@@ -12512,6 +12652,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->itemRowsRan = false;
                     cityRender->itemWorld->checkPickableProximity(cityItemFrame(*cityRender));
                     recordCityUnboundWeaponPickups(*cityRender, cityRender->itemUnboundSeen);
+                    recordCityGunSwitches(*cityRender); // OG-493
                 }
             };
             const auto playDoorSounds = [&](const CityDoorSounds& doorSounds) {
@@ -15606,6 +15747,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     prepareCityTargets(*render, info.imageFormat, size);
                     prepareCityTextures(*render, *assets, geometry, minimap ? &*minimap : nullptr,
                                         statusHud ? &*statusHud : nullptr, language);
+                    // OG-493: GS3DStuff::load step 9's WeaponManager::init 0x3312cd and setPlayer 0x331141 over the
+                    // metatypes.gmap weapon records (city_items.h CityPlayerWeapons), once the CHudManager exists.
+                    if (render->opening.payphone) {
+                        auto host = std::make_unique<CityRenderWeaponsHost>(*render);
+                        render->playerWeapons = std::make_unique<CityPlayerWeapons>(CityPlayerWeapons::Owners{
+                            render->opening.payphone->weaponMetatypes, *host, *host, render->achievements});
+                        render->playerWeaponsHost = std::move(host);
+                        render->playerWeapons->load();
+                    }
                     prepareCityPipeline(*render, size);
                     if (openingSmokeTest) verifyCityMaterialPixels(*render, info.imageFormat, size);
                     uploadCity(*render, geometry);
@@ -20577,6 +20727,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             std::cout << "OG-490: " << render.itemWorld->itemCount() << " Items in the world; "
                                       << render.itemWorld->pickups() << " pickups; " << render.itemWorld->despawns()
                                       << " Item despawns.\n" << std::flush;
+                        if (render.itemWorld && render.playerWeapons) std::cout << cityPlayerWeaponsSummary(render) << std::flush;
                         std::cout << "OG-487: " << render.playback.fightNpcCarHits << " car hits on a fight NPC; "
                                   << render.playback.fightNpcDeaths << " fight NPC deaths; " << render.playback.fightNpcGetUps
                                   << " fight NPC get-ups.\n" << std::flush;

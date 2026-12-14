@@ -280,7 +280,10 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
         }
         retailItemPickup(*item); // Item::pickup 0x2fcff9
         // Item::lock 0x2fc67d of a dropped Item (+4 0x100) destroys it; a placed one is locked (+96 = 0).
-        if (alive.expired() || !item->unlocked()) ++owner.pickupCount;
+        if (alive.expired() || !item->unlocked()) {
+            ++owner.pickupCount;
+            if (type >= 4 && type <= 9) ++owner.weaponPickupCount; // OG-493
+        }
     }
 
     // ---- GS3DStuff::update's Item rows
@@ -567,3 +570,180 @@ std::size_t CityItemWorld::itemCount()
     return count;
 }
 const RetailMaterialRendererRegistry& CityItemWorld::registry() const { return d->renderers; }
+
+// ================================================================ OG-493: CityPlayerWeapons
+namespace {
+[[noreturn]] void weaponUnreachable(const std::string& callee)
+{
+    throw std::logic_error("OG-493: " + callee + " is not reached by CityRender's WeaponManager (no owner on this path).");
+}
+} // namespace
+
+class CityPlayerWeapons::Impl final : private RetailWeaponHost,
+                                      private RetailWeaponObjects,
+                                      private RetailWeaponManagerHost {
+  public:
+    Impl(CityPlayerWeapons& owner, Owners source)
+        : metatypes(source.metatypes), player(source.player), hud(source.hud), achievements(source.achievements),
+          ammo(owner.context), weapons(ammo, *this, *this, *this)
+    {
+    }
+
+    // The Weapon game object of CityRender: its LevelObject words (+16 scene node: Weapon::Load's model is not built;
+    // +4: the record's objectFields[0], LevelObject::Load) and its Weapon state.
+    struct Weapon final : RetailWeaponSelf {
+        Weapon(const CityWeaponMetatype& record, RetailWeaponHost& scene, RetailWeaponObjects& objects)
+            : record(record), state(*this, scene, objects)
+        {
+        }
+        RetailWeaponNode sceneNode() override { return nullptr; }
+        std::uint32_t flags4() override { return static_cast<std::uint32_t>(record.object.objectFields[0]); }
+        RetailLevelObject* levelObject() override { return nullptr; }
+        const CityWeaponMetatype& record;
+        RetailWeaponState state;
+    };
+
+    // ---- RetailWeaponObjects
+    // GameObjectManager::CreateGameObjectFromMetatype 0x315969 of a weapon metatype: new Weapon(4) 0x330549 (locked),
+    // Weapon::Load 0x330665's scalar copy (clip = clipSize, flags bits 0 / 2).
+    RetailWeaponState* createWeapon(std::int32_t metatype) override
+    {
+        const auto found = metatypes.find(static_cast<uint32_t>(metatype));
+        if (found == metatypes.end())
+            throw std::runtime_error("OG-493: WeaponManager::init 0x3312cd: metatypes.gmap has no weapon metatype " +
+                                     std::to_string(metatype) + ".");
+        RetailWeaponHost& scene = *this;
+        RetailWeaponObjects& owner = *this;
+        auto weapon = std::make_unique<Weapon>(found->second, scene, owner);
+        weapon->state.loadScalars(found->second);
+        auto* state = &weapon->state;
+        objects.push_back(std::move(weapon));
+        return state;
+    }
+    RetailLevelObject* createRocket() override
+    {
+        weaponUnreachable("Weapon::reloadRocket 0x330581's CreateGameObjectFromMetatype(126) (a Rocket)");
+    }
+    void addGameObjectOfType(RetailLevelObject*) override
+    {
+        weaponUnreachable("GameObjectManager::AddGameObjectOfType of a Weapon (WeaponManager::createWeapon 0x33172d)");
+    }
+    // WeaponManager::clean 0x3311e9's `delete weapon` (vt+0x10): ~Weapon 0x3304f1 releases no scene here.
+    void destroyWeapon(RetailWeaponState& state) override
+    {
+        const auto found = std::find_if(objects.begin(), objects.end(),
+                                        [&](const std::unique_ptr<Weapon>& weapon) { return &weapon->state == &state; });
+        if (found == objects.end()) throw std::logic_error("OG-493: WeaponManager::clean of a Weapon it does not own.");
+        objects.erase(found);
+    }
+
+    // ---- RetailWeaponManagerHost
+    // RetailWeaponHost::toggleWeaponSelector (Weapon::unlock) and RetailWeaponManagerHost's: the one CHudManager call.
+    void toggleWeaponSelector(bool show) override { player.toggleWeaponSelector(show); }
+    std::uint32_t playerFlags240() override { return player.playerFlags240(); }
+    bool playerVehicle() override { return player.playerVehicle(); }
+    std::int32_t playerContextArmor(std::int32_t context) override { return player.playerContextArmor(context); }
+    // The Player Character's +16 scene node: CityRender draws the Player from its own skeleton, so the node is an
+    // identity whose getSceneNodeFromUID gives the hand identities (sceneNodeFromUid below).
+    RetailWeaponNode playerSceneNode() override { return &playerNode; }
+    RetailWeaponNode characterSceneNode(const void* character) override
+    {
+        if (character != &playerNode) throw std::logic_error("OG-493: WeaponManager::setPlayer was not given the Player.");
+        return &playerNode;
+    }
+
+    // ---- RetailWeaponHost
+    std::uint32_t realTime() override { weaponUnreachable("the device timer (Weapon::shoot / isReady)"); }
+    void playSound(std::int32_t) override { weaponUnreachable("SoundManager::playEx (a Weapon sound)"); }
+    void recordWeapon(std::int32_t type, bool locked) override
+    {
+        if (achievements) achievements->recordWeapon(type, locked);
+    }
+    void launchRocket(RetailLevelObject*, const RetailWeaponPoint&) override { weaponUnreachable("Rocket::launch 0x330015"); }
+    void playBulletTrace(const RetailWeaponPoint&, const RetailWeaponPoint&, bool, const RetailWeaponPoint&) override
+    {
+        weaponUnreachable("BulletManager::PlayBulletTrace 0x2f083d");
+    }
+    RetailWeaponPoint muzzleOrigin(RetailWeaponNode) override { weaponUnreachable("the muzzle's getAbsolutePosition"); }
+    void setPhotoTaken() override { weaponUnreachable("Weapon::photo"); }
+    // WeaponManager::setWeapon 0x331821 / swapWeapon 0x3318e5 on the hand nodes: with no gun scene (+16 NULL) only a
+    // Fists setWeapon's removeAll reaches them, and nothing hangs from CityRender's hands.
+    void setVisible(RetailWeaponNode, bool) override { weaponUnreachable("ISceneNode::setVisible of a gun scene"); }
+    void addChild(RetailWeaponNode, RetailWeaponNode) override { weaponUnreachable("ISceneNode::addChild of a gun scene"); }
+    void removeAll(RetailWeaponNode node) override
+    {
+        if (node != &rightHand && node != &leftHand)
+            throw std::logic_error("OG-493: ISceneNode::removeAll of a node that is not a Player hand.");
+    }
+    void remove(RetailWeaponNode) override { weaponUnreachable("ISceneNode::remove (a muzzle flash)"); }
+    void updateAbsolutePosition(RetailWeaponNode, bool) override { weaponUnreachable("ISceneNode::updateAbsolutePosition"); }
+    void drop(RetailWeaponNode) override { weaponUnreachable("IReferenceCounted::drop of a Weapon scene"); }
+    // getSceneNodeFromUID 0x273021 under the Player: its weapon hand nodes (WeaponManager.cpp's two uids).
+    RetailWeaponNode sceneNodeFromUid(RetailWeaponNode parent, std::string_view uid) override
+    {
+        if (parent != &playerNode) weaponUnreachable("getSceneNodeFromUID under a node that is not the Player");
+        if (uid == "r_h_weapon-node") return &rightHand;
+        if (uid == "l_h_weapon-node") return &leftHand;
+        weaponUnreachable("getSceneNodeFromUID(" + std::string(uid) + ") under the Player");
+    }
+    std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override { weaponUnreachable("getAnimators"); }
+    void setLoop(RetailWeaponTimeline, bool) override { weaponUnreachable("ITimelineController::setLoop"); }
+    void jumpToStart(RetailWeaponTimeline) override { weaponUnreachable("ITimelineController::jumpTo"); }
+    void jumpToEnd(RetailWeaponTimeline) override { weaponUnreachable("ITimelineController::jumpTo"); }
+    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override { weaponUnreachable("the flash callback"); }
+    RetailWeaponNode constructFlash(const std::string&) override { weaponUnreachable("the muzzle flash constructScene"); }
+    RetailWeaponNode constructSecondary(const std::string&) override { weaponUnreachable("the second gun constructScene"); }
+    void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override { weaponUnreachable("GS3DStuff::SetMaterialFlag"); }
+    void addToRoot(RetailWeaponNode) override { weaponUnreachable("the scene root's addChild"); }
+
+    const std::map<uint32_t, CityWeaponMetatype>& metatypes;
+    RetailWeaponManagerHost& player;
+    RetailWeaponHud& hud;
+    std::optional<RetailAchievementState>& achievements;
+    std::vector<std::unique_ptr<Weapon>> objects; // the GameObjectManager's Weapons (before `weapons`: clean reaches them)
+    char playerNode = 0, rightHand = 0, leftHand = 0; // the Player's scene identities
+    RetailWeaponAmmo ammo;
+    RetailWeaponManager weapons;
+    bool loaded = false;
+};
+
+CityPlayerWeapons::CityPlayerWeapons(Owners owners) : d(std::make_unique<Impl>(*this, owners))
+{
+}
+CityPlayerWeapons::~CityPlayerWeapons() = default;
+
+void CityPlayerWeapons::load()
+{
+    if (d->loaded) throw std::logic_error("OG-493: GS3DStuff::load step 9 twice without WeaponManager::clean.");
+    d->weapons.init();                // 0x3312cd
+    d->weapons.setPlayer(&d->playerNode); // 0x331141
+    d->loaded = true;
+}
+void CityPlayerWeapons::reload()
+{
+    d->weapons.clean(); // 0x3311e9
+    d->loaded = false;
+    load();
+}
+bool CityPlayerWeapons::loaded() const { return d->loaded; }
+std::size_t CityPlayerWeapons::weaponObjects() const { return d->objects.size(); }
+RetailWeaponManager& CityPlayerWeapons::manager()
+{
+    if (!d->loaded) throw std::logic_error("OG-493: Application +0x50 WeaponManager read before GS3DStuff::load step 9.");
+    return d->weapons;
+}
+void CityPlayerWeapons::countGun()
+{
+    auto* current = d->weapons.getCurrentWeapon();
+    if (current && current->weaponType() != 0) ++gunSwitchCounts[current->weaponType()];
+}
+void CityPlayerWeapons::hudSwitchWeapon(std::int32_t id)
+{
+    retailHudSwitchWeapon(manager(), d->hud, id); // 0x323d19
+    countGun();
+}
+void CityPlayerWeapons::hudSwitchWeapon()
+{
+    retailHudSwitchWeapon(manager(), d->hud); // 0x3238ad
+    countGun();
+}
