@@ -712,12 +712,14 @@ inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
 // OG-489: the clips a SpawnPoint pedestrian's own NPC code selects on CityRender's path (CityActor::combatClips of a
 // tag-5 spawn metatype): Character::hitByCar 0x2f6299's 17..21, Character::shooted 0x2f6b31's 84 / 85 (162 while down),
 // Character::die 0x2f2d95's 175 (86 with +236 0x08000000), NPC::Update's 164 get-up and switchCombatAnimation's idle
-// after it (getSpecificAnimation(165): context 1 36, context 2 42, context 0 165).
+// after it (getSpecificAnimation(165): context 1 36, context 2 42, context 0 165). OG-501: NPC::flee 0x2fea79's
+// Character::runToLocation 0x2f3fa5 run (getSpecificAnimation(188): context 1 39, context 2 44, context 0 188).
 inline constexpr CityMeleeClipName cityPedestrianClipNames[] = {
     {17, "car_hit_back01"}, {18, "car_hit_back02"}, {19, "car_hit_front"}, {20, "car_hit_left"}, {21, "car_hit_right"},
-    {36, "civil_man_idle"}, {42, "civil_woman_idle"}, {84, "combat_hand_flinch_01"}, {85, "combat_hand_flinch_02"},
-    {86, "combat_hand_flinch_03_to_hurt"}, {162, "move_hurt_flinch"}, {164, "move_hurt_to_idle"}, {165, "move_idle"},
-    {175, "move_idle_to_dead"}};
+    {36, "civil_man_idle"}, {39, "civil_man_run"}, {42, "civil_woman_idle"}, {44, "civil_woman_run"},
+    {84, "combat_hand_flinch_01"}, {85, "combat_hand_flinch_02"}, {86, "combat_hand_flinch_03_to_hurt"},
+    {162, "move_hurt_flinch"}, {164, "move_hurt_to_idle"}, {165, "move_idle"}, {175, "move_idle_to_dead"},
+    {188, "move_run"}};
 
 struct CityActor {
     std::string name;

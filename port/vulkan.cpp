@@ -6508,6 +6508,8 @@ std::array<float, 3> placeSmokePlayer(CityRender& city, std::array<float, 3> pos
 // Continue smoke's restore. A labelled harness shortcut places a live spawned pedestrian (its pose; Entry::sync moves its
 // body) in the car's path; everything after it is the game's own path: ContactListener::Add's characterVehicle, the NPC
 // branch (Character::hitByCar, NPC::die), NPC::Update's clip, down, isUnderCar, get-up, dead release and fade.
+// OG-501: the pedestrian the first hit leaves alive holds a CivPassiveController (SpawnPoint::spawn's addAI): its
+// notifyAttacked's EvNPC 9 and its get-up's EvNPC 21 run CivPassiveController::switchState(5)'s NPC::flee, and it runs.
 void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)>& update,
                             const std::function<void(WPARAM, bool)>& key)
 {
@@ -6524,9 +6526,11 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     for (int frame = 0; frame < 800 && (!car.occupied || car.doorAction); ++frame) update(16);
     if (!car.occupied || car.doorAction) throw std::runtime_error("Pedestrian-hit smoke: the player did not take the car.");
     const auto speedKmh = [&] { return car.physics->vehicle().getSpeedKmh(); };
+    bool controlledOnly = false; // OG-501's run: only a pedestrian with a CivPassiveController in state 1
     const auto livePedestrian = [&]() -> std::optional<size_t> {
         for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
             const auto& pose = render.spawnPoses[slot];
+            if (controlledOnly && playback.pedestrianAiState(slot) != 1u) continue;
             if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
                 pose->npc->melee.clock.animation == -1 && pose->npc->melee.lastAnimation == -1)
                 return slot;
@@ -6544,7 +6548,20 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
         for (int attempt = 0; attempt < 8; ++attempt) {
             std::optional<size_t> slot;
             for (int frame = 0; frame < 600 && !(slot = livePedestrian()); ++frame) update(16);
-            if (!slot) throw std::runtime_error("Pedestrian-hit smoke: no live SpawnPoint pedestrian with a body spawned.");
+            if (!slot) {
+                std::string held;
+                for (size_t i = 0; i < render.spawnPoses.size(); ++i)
+                    if (const auto& pose = render.spawnPoses[i]; pose && pose->npc) {
+                        const auto state = playback.pedestrianAiState(i);
+                        held += " " + std::to_string(i) + ":" + std::to_string(pose->npc->actor->npcRecord->fields[0]) +
+                                "/" + (state ? std::to_string(*state) : "-") + "/" + std::to_string(pose->npc->physic) +
+                                "/" + std::to_string(pose->npc->melee.flags356) + "/" +
+                                std::to_string(pose->npc->melee.clock.animation);
+                    }
+                throw std::runtime_error("Pedestrian-hit smoke: no live SpawnPoint pedestrian with a body spawned" +
+                                         std::string(controlledOnly ? " with a CivPassiveController in state 1" : "") +
+                                         " (slot:+428/state/body/+356/clip:" + held + ").");
+            }
             key('W', true);
             float best = 0;
             for (int frame = 0; frame < 900 && speedKmh() < targetKmh; ++frame) {
@@ -6598,6 +6615,7 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     const auto& firstNpc = *render.spawnPoses[first]->npc;
     const auto firstHealth = firstNpc.health;
     const auto getUps = playback.pedestrianGetUps;
+    const auto fleesAtHit = playback.pedestrianFlees; // OG-501: the hit's NPC::flee (EvNPC 9) ran already
     bool firstDespawned = false;
     for (int frame = 0; frame < 1500 && playback.pedestrianGetUps == getUps; ++frame) {
         update(16);
@@ -6613,6 +6631,25 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     if (playback.pedestrianGetUps == getUps && !firstDespawned)
         throw std::runtime_error("Pedestrian-hit smoke: the pedestrian a car hit under 50 km/h neither got up nor "
                                  "despawned in 24 s.");
+    // OG-501: its CivPassiveController and NPC::flee after the get-up.
+    std::optional<std::array<float, 3>> fleeFrom, fleePoint;
+    if (render.spawnPoses[first] && render.spawnPoses[first]->npc) {
+        const auto& npc = *render.spawnPoses[first]->npc;
+        const auto state = playback.pedestrianAiState(first);
+        std::cout << "OG-501: the pedestrian (+428 " << npc.actor->npcRecord->fields[0] << ") after the get-up: "
+                  << "CivPassiveController state " << (state ? std::to_string(*state) : "none") << ", +356 0x" << std::hex
+                  << npc.melee.flags356 << ", +236 0x" << npc.melee.movementFlags << std::dec << ", clip "
+                  << npc.melee.clock.animation << "; NPC::flee calls " << fleesAtHit << " by the hit, "
+                  << playback.pedestrianFlees - fleesAtHit << " after it.\n" << std::flush;
+        if (npc.actor->npcRecord->fields[0] != 0 && npc.actor->npcRecord->fields[0] != 6 && state)
+            throw std::runtime_error("Pedestrian-hit smoke: a controller for a pedestrian +428 that has no ported one.");
+        if (state == 5u && (npc.melee.flags356 & 4u)) {
+            fleeFrom = render.spawnPoses[first]->motion.position;
+            fleePoint = npc.melee.destination;
+        } else if (state) {
+            throw std::runtime_error("Pedestrian-hit smoke: the pedestrian's CivPassiveController did not flee.");
+        }
+    }
     // A hit at 50 km/h or more: NPC::die, the dead release at the clip's end, the fade and its despawn.
     // (The Hummer's top speed on this road is about 54 km/h.)
     const auto releases = playback.pedestrianBodyReleases, fades = playback.pedestrianFades;
@@ -6624,6 +6661,24 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     const auto second = runInto(50, 900);
     if (playback.pedestrianDeaths == deaths || !render.spawnPoses[second] || render.spawnPoses[second]->npc->health > 0)
         throw std::runtime_error("Pedestrian-hit smoke: a car hit at 50 km/h or more did not kill the pedestrian.");
+    // OG-501: the fleeing pedestrian's run during the second run (NPC::Update's root motion and movement branch).
+    if (fleeFrom) {
+        if (render.spawnPoses[first] && render.spawnPoses[first]->npc) {
+            const auto& now = render.spawnPoses[first]->motion.position;
+            const auto& npc = *render.spawnPoses[first]->npc;
+            std::cout << "OG-501: the fleeing pedestrian moved " << std::hypot(now[0] - (*fleeFrom)[0], now[1] - (*fleeFrom)[1])
+                      << " cm; " << std::hypot((*fleePoint)[0] - now[0], (*fleePoint)[1] - now[1])
+                      << " cm from its flee point (was "
+                      << std::hypot((*fleePoint)[0] - (*fleeFrom)[0], (*fleePoint)[1] - (*fleeFrom)[1]) << "), clip "
+                      << npc.melee.clock.animation << ", +356 0x" << std::hex << npc.melee.flags356 << std::dec << ", "
+                      << playback.pedestrianFleeArrivals << " arrivals.\n" << std::flush;
+        } else {
+            std::cout << "OG-501: the fleeing pedestrian despawned (SpawnPoint) during the second run.\n" << std::flush;
+        }
+    }
+    std::cout << "OG-501: so far " << playback.pedestrianRandomPositions << " pedestrian CivPassiveController "
+              << "GetNextRandomPos calls (switchState(5)), " << playback.pedestrianFlees << " NPC::flee of a live one, "
+              << playback.pedestrianFleeArrivals << " flee arrivals.\n" << std::flush;
     // OG-490: NPC::die's Item::drop made a cash Item (metatype 16) in the item world. GS3DStuff::checkPickableProximity's
     // 300 box in a car picks it up when the car is over it: at once when the body lay under the car, else the car backs
     // over it (the hit pedestrian lies ahead of the car, which braked past it) or drives forward over it. The pickup is
@@ -6670,6 +6725,70 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
               << " dropped Items.\n" << std::flush;
     if (playback.pedestrianFades == fades && !secondDespawned)
         throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian neither faded nor despawned in 24 s.");
+    // OG-501: a third run under 50 km/h, into a pedestrian with a CivPassiveController (+428 0 / 6; the same labelled
+    // harness shortcut places it). Its notifyAttacked's EvNPC 9 takes the controller 1 -> 5 (NPC::flee before the car-hit
+    // clip, which replaces the run clip); the 164 get-up's EvNPC 21 (5 -> 5) flees again, and it runs.
+    controlledOnly = true;
+    // Until one is held, drive on in 1 s bursts (new SpawnPoint objects spawn around the moving camera).
+    for (int burst = 0; burst < 40 && !livePedestrian(); ++burst) {
+        key('W', true);
+        for (int frame = 0; frame < 60; ++frame) update(16);
+        brake();
+    }
+    const auto fleesBefore = playback.pedestrianFlees, arrivalsBefore = playback.pedestrianFleeArrivals;
+    const auto reissuesBefore = playback.pedestrianRunReissues;
+    const auto third = runInto(25, 500);
+    const auto held3 = [&] { return render.spawnPoses[third] && render.spawnPoses[third]->npc; };
+    if (!held3() || render.spawnPoses[third]->npc->health <= 0)
+        throw std::runtime_error("Pedestrian-hit smoke: the car hit under 50 km/h killed the controlled pedestrian.");
+    const auto hitState = playback.pedestrianAiState(third);
+    const auto hitFlees = playback.pedestrianFlees - fleesBefore;
+    const auto getUps3 = playback.pedestrianGetUps;
+    // Back the car off the body (a body the car touches stays down: NPC::Update's +448 reset), then wait for the get-up.
+    key('S', true);
+    for (int frame = 0; frame < 60; ++frame) update(16);
+    key('S', false);
+    brake();
+    for (int frame = 0; frame < 1500 && playback.pedestrianGetUps == getUps3 && held3(); ++frame) update(16);
+    if (!held3()) {
+        std::cout << "OG-501: the controlled pedestrian (state " << (hitState ? std::to_string(*hitState) : "none")
+                  << ", " << hitFlees << " NPC::flee at the hit) despawned before its get-up.\n" << std::flush;
+        return;
+    }
+    auto& fleeNpc = *render.spawnPoses[third]->npc;
+    const auto upFrom = render.spawnPoses[third]->motion.position;
+    const auto upState = playback.pedestrianAiState(third);
+    std::cout << "OG-501: a car hit under 50 km/h on a pedestrian with a CivPassiveController (+428 "
+              << fleeNpc.actor->npcRecord->fields[0] << "): health " << fleeNpc.health << ", state "
+              << (hitState ? std::to_string(*hitState) : "none") << " with " << hitFlees << " NPC::flee at the hit; after "
+              << "the get-up state " << (upState ? std::to_string(*upState) : "none") << ", +356 0x" << std::hex
+              << fleeNpc.melee.flags356 << ", +236 0x" << fleeNpc.melee.movementFlags << std::dec << ", clip "
+              << fleeNpc.melee.clock.animation << ", " << playback.pedestrianFlees - fleesBefore << " NPC::flee.\n"
+              << std::flush;
+    if (hitState != 5u || hitFlees != 1 || upState != 5u || !(fleeNpc.melee.flags356 & 4u) ||
+        (fleeNpc.melee.movementFlags & 0xffu) != 4u)
+        throw std::runtime_error("Pedestrian-hit smoke: the controlled pedestrian's CivPassiveController did not flee.");
+    const auto runPoint = fleeNpc.melee.destination;
+    int ran = 0;
+    for (; ran < 180 && held3(); ++ran) update(16);
+    if (!held3()) {
+        std::cout << "OG-501: the fleeing pedestrian despawned (SpawnPoint) after " << ran << " frames.\n" << std::flush;
+        return;
+    }
+    const auto& now = render.spawnPoses[third]->motion.position;
+    const auto moved = std::hypot(now[0] - upFrom[0], now[1] - upFrom[1]);
+    std::cout << "OG-501: in " << ran << " frames the fleeing pedestrian moved " << moved << " cm; "
+              << std::hypot(runPoint[0] - now[0], runPoint[1] - now[1]) << " cm from its destination at the get-up (was "
+              << std::hypot(runPoint[0] - upFrom[0], runPoint[1] - upFrom[1]) << "), "
+              << std::hypot(fleeNpc.melee.destination[0] - now[0], fleeNpc.melee.destination[1] - now[1])
+              << " cm from its current one (Character::setDestination: NPC::flee's, or ContactListener's 500 cm "
+              << "retarget with its reissued runToLocation), clip "
+              << fleeNpc.melee.clock.animation << ", +356 0x" << std::hex << fleeNpc.melee.flags356 << std::dec << ", "
+              << playback.pedestrianFleeArrivals - arrivalsBefore << " arrivals, "
+              << playback.pedestrianRunReissues - reissuesBefore << " ContactListener runToLocation reissues, "
+              << playback.pedestrianFlees - fleesBefore << " NPC::flee in all.\n"
+              << std::flush;
+    if (moved < 100) throw std::runtime_error("Pedestrian-hit smoke: the fleeing pedestrian did not run.");
 }
 
 // OG-500 (--leave-car-smoke-test): the player leaves the mission car while script 19, 20 or 33's drive waits in
@@ -6735,6 +6854,10 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
 // The explode kills the seated driver, so the mission fails (CityRender in the explosion's own frame: VEHICLE.md
 // "OG-427" open items) and the failure holds the world; a killed pedestrian's NPC::Update death (NPC::die) then runs
 // only if its slot survives the screen touch's retry (Revive releases the SpawnPoint objects).
+// OG-501: a second live pedestrian, one with a CivPassiveController (SpawnPoint::spawn's addAI: +428 0 / 6), is placed
+// (the same labelled harness shortcut) about 650 cm from the car, where the blast leaves it alive: its EvNPC 9 takes the
+// controller 1 -> 5 (NPC::flee(GetNextRandomPos)), and it runs (Character::runToLocation, NPC::Update's movement
+// branch) while the world's object pass runs.
 void cityExplosionVictimSmoke(CityRender& render, const std::function<void(double)>& update,
                               const std::function<void(WPARAM, bool)>& key, const std::function<void()>& tapScreen)
 {
@@ -6786,9 +6909,12 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         throw std::runtime_error("Explosion-victims smoke: re-entering the Hummer did not enable the checkpoint again.");
     std::cout << "OG-427 review: left and re-entered the Hummer during script 18's WaitCheckpointCar.\n" << std::flush;
     // A live pedestrian with its body and a civilian traffic car (its VehicleController drives it) spawned near.
-    const auto livePedestrian = [&]() -> std::optional<size_t> {
+    const auto livePedestrian = [&](std::optional<size_t> other = std::nullopt) -> std::optional<size_t> {
         for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
             const auto& pose = render.spawnPoses[slot];
+            if (slot == other) continue;
+            // OG-501: the second one (`other` is the first) holds a CivPassiveController in state 1.
+            if (other && playback.pedestrianAiState(slot) != 1u) continue;
             if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
                 (pose->npc->melee.flags4 & 4u) && pose->npc->melee.clock.animation == -1 &&
                 pose->npc->melee.lastAnimation == -1)
@@ -6805,11 +6931,14 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         }
         return std::nullopt;
     };
-    std::optional<size_t> pedestrianSlot, carSlot;
-    for (int frame = 0; frame < 1200 && !((pedestrianSlot = livePedestrian()) && (carSlot = trafficCar())); ++frame)
+    std::optional<size_t> pedestrianSlot, carSlot, fleeSlot;
+    for (int frame = 0; frame < 1200 && !((pedestrianSlot = livePedestrian()) && (carSlot = trafficCar()) &&
+                                          (fleeSlot = livePedestrian(pedestrianSlot)));
+         ++frame)
         update(16);
-    if (!pedestrianSlot || !carSlot)
-        throw std::runtime_error("Explosion-victims smoke: no live pedestrian and civilian traffic car spawned in 19 s.");
+    if (!pedestrianSlot || !carSlot || !fleeSlot)
+        throw std::runtime_error("Explosion-victims smoke: no two live pedestrians (one with a CivPassiveController) and "
+                                 "civilian traffic car spawned in 19 s.");
     // The car dead with its dead timer near its end (the harness shortcut).
     car.health = 0;
     car.destroyedMs = 4900;
@@ -6827,7 +6956,12 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         if ((carAt = beside(offset[0], offset[1])) &&
             std::hypot(carAt->first[0] - pedestrianAt->first[0], carAt->first[1] - pedestrianAt->first[1]) > 300)
             break;
-    if (!pedestrianAt || !carAt) throw std::runtime_error("Explosion-victims smoke: no ground beside the car.");
+    std::optional<std::pair<std::array<float, 3>, size_t>> fleeAt;
+    for (const auto& offset : {std::array<float, 2>{-650, 0}, {650, 0}, {0, -650}, {0, 650}})
+        if ((fleeAt = beside(offset[0], offset[1])) && carAt &&
+            std::hypot(carAt->first[0] - fleeAt->first[0], carAt->first[1] - fleeAt->first[1]) > 300)
+            break;
+    if (!pedestrianAt || !carAt || !fleeAt) throw std::runtime_error("Explosion-victims smoke: no ground beside the car.");
     auto& pedestrian = *render.spawnPoses[*pedestrianSlot];
     pedestrian.motion.position = pedestrianAt->first; // the harness shortcut (labelled above)
     pedestrian.motion.groundTriangle = pedestrianAt->second;
@@ -6836,6 +6970,11 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
     traffic.body.physics->teleport(carAt->first, traffic.body.physics->frame().yawDegrees,
                                    render.terrain.groundNavigation[carAt->second]); // the harness shortcut
     traffic.motion.position = carAt->first;
+    auto& fleeing = *render.spawnPoses[*fleeSlot];
+    fleeing.motion.position = fleeAt->first; // the harness shortcut (labelled above)
+    fleeing.motion.groundTriangle = fleeAt->second;
+    const auto fleeHealth = fleeing.npc->health;
+    const auto flees = playback.pedestrianFlees, arrivals = playback.pedestrianFleeArrivals;
     const auto pedestrianHealth = pedestrian.npc->health;
     const auto trafficHealth = trafficVehicle.state().health;
     const auto deaths = playback.pedestrianDeaths, drops = playback.droppedItemCount;
@@ -6855,14 +6994,46 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         throw std::runtime_error("Explosion-victims smoke: the explosion did not damage the pedestrian beside the car.");
     if ((trafficVehicle.flags() & 4u) ? trafficAfter >= trafficHealth : trafficAfter != trafficHealth)
         throw std::runtime_error("Explosion-victims smoke: the traffic car's Vehicle::applyDamage does not match its +4.");
+    // OG-501: the surviving pedestrian's CivPassiveController and NPC::flee.
+    if (!render.spawnPoses[*fleeSlot] || !render.spawnPoses[*fleeSlot]->npc)
+        throw std::runtime_error("Explosion-victims smoke: the pedestrian 650 cm from the car despawned.");
+    auto& fleeNpc = *render.spawnPoses[*fleeSlot]->npc;
+    const auto fleeState = playback.pedestrianAiState(*fleeSlot);
+    const auto fleeFrom = render.spawnPoses[*fleeSlot]->motion.position;
+    const auto fleePoint = fleeNpc.melee.destination;
+    std::cout << "OG-501: pedestrian slot " << *fleeSlot << " (+428 "
+              << fleeNpc.actor->npcRecord->fields[0] << ") health " << fleeHealth << " -> " << fleeNpc.health
+              << "; CivPassiveController state " << (fleeState ? std::to_string(*fleeState) : "none") << ", +356 0x"
+              << std::hex << fleeNpc.melee.flags356 << ", +236 0x" << fleeNpc.melee.movementFlags << std::dec << ", clip "
+              << fleeNpc.melee.clock.animation << ", NPC::flee calls " << playback.pedestrianFlees - flees
+              << ", flee point (" << fleePoint[0] << ", " << fleePoint[1] << ") "
+              << std::hypot(fleePoint[0] - fleeFrom[0], fleePoint[1] - fleeFrom[1]) << " cm away.\n" << std::flush;
+    if (fleeNpc.health <= 0 || fleeNpc.health >= fleeHealth)
+        throw std::runtime_error("Explosion-victims smoke: the blast did not leave the pedestrian 650 cm away hurt and alive.");
+    if (fleeState != 5u || !(fleeNpc.melee.flags356 & 4u) || (fleeNpc.melee.movementFlags & 0xffu) != 4u ||
+        playback.pedestrianFlees == flees)
+        throw std::runtime_error("Explosion-victims smoke: the surviving pedestrian's CivPassiveController did not flee.");
     // The driver's death fails the mission: the failure cutscene and GSFailure follow (OG-491), and GSFailure holds
     // GS3DStuff::update, so the dead pedestrian's NPC::Update (Character::Update's death test, NPC::die) runs in the
     // world's next object pass: a cutscene frame's, or after the screen touch's retry if the slot is still held.
     int frames = 0, taps = 0;
     const auto held = [&] { return render.spawnPoses[*pedestrianSlot] && render.spawnPoses[*pedestrianSlot]->npc; };
+    // OG-501: the fleeing pedestrian's last pose and clip while its slot is held, and the frames it was held.
+    auto fleeLast = fleeFrom;
+    auto fleeClip = fleeNpc.melee.clock.animation;
+    auto fleeFlags = fleeNpc.melee.flags356;
+    int fleeFrames = 0;
+    const auto watchFlee = [&] {
+        if (!render.spawnPoses[*fleeSlot] || !render.spawnPoses[*fleeSlot]->npc) return;
+        fleeLast = render.spawnPoses[*fleeSlot]->motion.position;
+        fleeClip = render.spawnPoses[*fleeSlot]->npc->melee.clock.animation;
+        fleeFlags = render.spawnPoses[*fleeSlot]->npc->melee.flags356;
+        ++fleeFrames;
+    };
     if (*pedestrianAfter <= 0) {
         for (; frames < 3000 && playback.pedestrianDeaths == deaths && held(); ++frames) {
             update(16);
+            watchFlee();
             if (render.failureStateEntered && frames % 100 == 99) {
                 tapScreen();
                 ++taps;
@@ -6877,6 +7048,15 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
               << playback.droppedItemCount - drops << " dropped Items; the traffic car is "
               << (trafficDead ? "dead (Vehicle::isDead; its 5000 ms explosion is not CityRender's)" : "alive")
               << ".\n" << std::flush;
+    // OG-501: the fleeing pedestrian over those frames (its NPC::Update runs while the world's object pass does).
+    watchFlee();
+    std::cout << "OG-501: the fleeing pedestrian, held " << fleeFrames << " frames"
+              << (render.spawnPoses[*fleeSlot] ? "" : " (then released by the retry's Revive)") << ", moved "
+              << std::hypot(fleeLast[0] - fleeFrom[0], fleeLast[1] - fleeFrom[1]) << " cm; "
+              << std::hypot(fleePoint[0] - fleeLast[0], fleePoint[1] - fleeLast[1]) << " cm from its flee point (was "
+              << std::hypot(fleePoint[0] - fleeFrom[0], fleePoint[1] - fleeFrom[1]) << "), clip " << fleeClip << ", +356 0x"
+              << std::hex << fleeFlags << std::dec << ", arrivals " << playback.pedestrianFleeArrivals - arrivals << ".\n"
+              << std::flush;
 }
 
 // OG-487 (--pedestrian-hit-smoke-test, after OG-489's run): the player's car driven into a fight NPC on the real assets.
@@ -9582,6 +9762,9 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
                 spawned.npc = CityPedestrianNpc::spawned(*city.spawnMeshes[slot].actor, scheduler.spawnPool().metatype(slot));
                 bindCityPedestrians(city);
                 city.playback.spawnPedestrianBody(city.opening, city.terrain, slot);
+                // OG-501: SpawnPoint::spawn's AIManager::getInstance()->addAI(npc, 0) 0x306966 (after OnSpawn and
+                // PhysicAttributes::Init): +428 0 / 6 a CivPassiveController (CityPlayback::addPedestrianAi).
+                city.playback.addPedestrianAi(city.opening, city.terrain, slot);
             }
             // OG-469: SpawnPoint::spawn's car part at the spawn (OnSpawn's body; traffic: setSpeed 0x3069ac and
             // AIManager::addAI(vehicle, 0) 0x3069ba, whose GetNextRandomPos draws the frame's lrand48 here, in

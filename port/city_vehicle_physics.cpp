@@ -834,6 +834,7 @@ struct CityAiManager::Impl final : RetailAiWorld {
     WantedForwarder forwarder{owner};
     NativeCops nativeCops{*this};
     Side *npcSide = nullptr;
+    Side *pedestrianSide = nullptr; // OG-501
     Side *vehicleSide = nullptr;
     Player *installed = nullptr;
     // Declared last: AIManager() 0x340129 attaches 17, 18, 20 and 21 after the WantedLevelManager's attaches.
@@ -888,9 +889,10 @@ struct CityAiManager::Impl final : RetailAiWorld {
         }
         if (vehicleSide && vehicleSide->vehicle(object))
             return object->getPosition();
-        if (npcSide)
-            if (auto position = npcSide->objectPosition(object))
-                return *position;
+        for (auto *side : {npcSide, pedestrianSide})
+            if (side)
+                if (auto position = side->objectPosition(object))
+                    return *position;
         throw std::logic_error("OG-463: GetPosition of an AI object no side of the AIManager knows.");
     }
     RetailAiObject playerUnknown312() override { unreachable("PlayerTest +312 (AIManager)"); }
@@ -908,7 +910,7 @@ struct CityAiManager::Impl final : RetailAiWorld {
         owner.processWantedLevel();
     }
     std::int32_t lrand48() override {
-        for (auto *side : {npcSide, vehicleSide})
+        for (auto *side : {npcSide, pedestrianSide, vehicleSide})
             if (side)
                 if (auto *random = side->random48())
                     return static_cast<std::int32_t>(random->lrand48());
@@ -923,9 +925,10 @@ struct CityAiManager::Impl final : RetailAiWorld {
         throw std::logic_error("AIManager was asked to addAI on an invalid AI Type: " + std::to_string(type));
     }
     RetailAiNpc *npc(RetailAiObject object) override {
-        if (npcSide)
-            if (auto *found = npcSide->npc(object))
-                return found;
+        for (auto *side : {npcSide, pedestrianSide})
+            if (side)
+                if (auto *found = side->npc(object))
+                    return found;
         return vehicleSide ? vehicleSide->npc(object) : nullptr;
     }
     RetailAiVehicle *vehicle(RetailAiObject object) override {
@@ -943,15 +946,21 @@ RetailEventManager &CityAiManager::eventManager() { return state->binding.events
 const RetailAiManager &CityAiManager::manager() const { return *state->manager; }
 void CityAiManager::raise(const RetailAiEvent &event) { state->binding.raise(event); }
 std::int32_t CityAiManager::npcCategory(RetailLevelObject *object) {
-    if (state->npcSide)
-        if (const auto category = state->npcSide->npcCategory(object))
-            return *category;
+    for (auto *side : {state->npcSide, state->pedestrianSide})
+        if (side)
+            if (const auto category = side->npcCategory(object))
+                return *category;
     throw std::logic_error("OG-463: EvNPC from an NPC the AIManager's NPC side does not know (NPC +428).");
 }
 void CityAiManager::setNpcSide(Side *side) {
     if (side && state->npcSide && state->npcSide != side)
         throw std::logic_error("OG-463: a second NPC side for one AIManager.");
     state->npcSide = side;
+}
+void CityAiManager::setPedestrianSide(Side *side) {
+    if (side && state->pedestrianSide && state->pedestrianSide != side)
+        throw std::logic_error("OG-501: a second pedestrian side for one AIManager.");
+    state->pedestrianSide = side;
 }
 void CityAiManager::setVehicleSide(Side *side) {
     if (side && state->vehicleSide && state->vehicleSide != side)

@@ -41,6 +41,7 @@ class RetailWeaponManager;        // OG-496
 class RetailWeaponState;          // OG-496
 class RetailWeaponHost;           // OG-496
 struct CityFightAi;      // OG-423
+struct CityPedestrianAi; // OG-501
 struct CityPlayerPhysicAttributes;
 class RetailFactions;
 class RetailHeightController;
@@ -717,6 +718,16 @@ struct CityPedestrianNpc {
     // OG-489: NPC::Update 0x3007f4's GS3DStuff::SetMaterialType(node, 25) and SetAlpha(node, alpha, 0) of the fade
     // (nullopt: NPC::clean's 255 and material 0). OG-490: CityRender draws the spawn mesh with it (cityFadedSurface).
     std::optional<uint8_t> fadeAlpha;
+    // OG-501: the random-edge cursor of its PhysicAttributes' PhysicInfo[0] (RetailHeightState::RandomEdge: PhysicInfo
+    // Reset's words, SpawnPoint::spawn's PhysicAttributes::Init 0x3200f9), which PhysicAttributes::GetNextRandomPos
+    // 0x31cf75 reads and advances. Only the CivPassiveController's flee (switchState(5)) calls it on CityRender's path:
+    // the CityPedestrianWalk stand-in for NPC::goToNextPoint's walk keeps its own destination and does not advance it.
+    struct RandomEdge {
+        uint16_t edge = UINT16_MAX;
+        uint16_t buffer = UINT16_MAX, indexOffset = UINT16_MAX; // the cursor triangle (CityNavigation::TriangleRef)
+        uint16_t laneOrdinal = 1;
+        bool intersectionSeen = false;
+    } randomEdge;
     // CityPedestrianNpc from its metatype's actor at its spawn (throws without the actor's NPC record).
     static CityPedestrianNpc spawned(const CityActor& actor, uint8_t metatype);
 };
@@ -958,6 +969,10 @@ struct CityPlayback {
     // OG-423: the AIManager (EventManager, controllers) of the fight NPCs Enable gave a controller (city_view.cpp);
     // created at the first one. Copies of this playback share it (detachedCopy does not).
     std::shared_ptr<CityFightAi> fightAi;
+    // OG-501: the SpawnPoint pedestrians' side of the AIManager (city_view.cpp): the NPC of each controller
+    // SpawnPoint::spawn's AIManager::addAI(npc, 0) 0x306966 gave a pedestrian (addPedestrianAi). Created at the first
+    // one. Copies of this playback share it (detachedCopy does not).
+    std::shared_ptr<CityPedestrianAi> pedestrianAi;
     // OG-463: the session's one AIManager and EventManager (CityAiManager, city_vehicle_physics.h): the fight NPCs'
     // controllers (fightAi is its NPC side) and the CityRender cars' VehicleControllers (the vehicle world binds it in
     // stepVehiclePhysics / bindAiWorld). Created at the first use; copies share it (detachedCopy does not).
@@ -1008,8 +1023,17 @@ struct CityPlayback {
     void spawnPedestrianBody(const CityOpening& opening, const CityTerrain& terrain, size_t slot);
     // GameObjectManager::despawn 0x316579 -> NPC::OnDespawn 0x2fee69 -> Character::OnDespawn 0x2f2a0c -> vt+0x80
     // NPC::clean 0x2fd869 -> Character::clean 0x2f3039 -> cleanPhysic 0x2f2fe1 (DestroyBody), and every other release of
-    // the slot (ClearAllSpawnInstances). No body: nothing.
+    // the slot (ClearAllSpawnInstances). No body: nothing. OG-501: first NPC::OnDespawn's EvNPCDespawn (AIManager::onEvent
+    // 0x340741) / NPC::clean's AIManager::removeAI 0x3407e5 of the pedestrian's controller (none: nothing).
     void releasePedestrianBody(size_t slot);
+    // OG-501: SpawnPoint::spawn 0x3067d5's AIManager::getInstance()->addAI(npc, 0) (0x306966) for the s_type-5 object it
+    // spawned in `slot`, after its OnSpawn (spawnPedestrianBody). NPC +428 0 gets a CivPassiveController (civ_passive,
+    // state 1) and 6 one on npc_scripted (AIManager::addAI 0x340455), whose NPC is the pedestrian (CityPedestrianAi).
+    // Not ported (open items, VEHICLE.md "OG-501"): +428 1 / 2 (CivAgressiveController: attackTarget), 3 (the
+    // CopController: the OG-499 native cops stand in) and 5 (GuardController); those pedestrians keep no controller.
+    void addPedestrianAi(const CityOpening& opening, const CityTerrain& terrain, size_t slot);
+    // OG-501: the state of the controller of the pedestrian in `slot` (nullopt: it has none).
+    std::optional<uint32_t> pedestrianAiState(size_t slot) const;
     // NPC::Update 0x2ffe0d's body part for the pedestrian in `slot` (its list-0 update): the pose a placement moved is
     // placed (Character::SetPosition), the pose is the body's (NPC::UpdateSceneNode 0x2fffce), and alive its velocities
     // are zeroed (0x2ffef4..0x2ffefc) before the walk sets the root velocity. NULL: no body (none was made, or OG-489
@@ -1098,6 +1122,11 @@ struct CityPlayback {
     // released, and fades that ended in forceDespawn.
     std::uint64_t pedestrianDeaths = 0, pedestrianShotHits = 0, pedestrianGetUps = 0, pedestrianUnderCarDamage = 0,
                   pedestrianBodyReleases = 0, pedestrianFades = 0;
+    // OG-501: the probes' counts: a pedestrian controller's PhysicAttributes::GetNextRandomPos calls (CivPassiveController::
+    // switchState(5), each one lrand48 roll and more, alive or not), its NPC::flee 0x2fea79 calls that found the pedestrian
+    // alive, the arrivals of their run (NPC::Update's movement branch: EvNPC 1), and ContactListener's reissued
+    // Character::runToLocation of a fleeing pedestrian (its retarget against an ownerless body).
+    std::uint64_t pedestrianRandomPositions = 0, pedestrianFlees = 0, pedestrianFleeArrivals = 0, pedestrianRunReissues = 0;
     // OG-487: car hits on a fight NPC or the payphone attacker (ContactListener::Add's characterVehicle; also in
     // characterCarHits), the fight NPCs NPC::die reached (Character::hitByCar's die(false)), and their 164 get-ups that
     // ended after a car hit (switchCombatAnimation's setHitByCar(false)): the probes' counts.

@@ -117,6 +117,9 @@ class CityAiManager {
     std::int32_t npcCategory(RetailLevelObject *npc);
 
     void setNpcSide(Side *side);     // CityFightAi (one at a time)
+    // OG-501: the SpawnPoint pedestrians' side (CityPedestrianAi, one at a time): the NPCs of their controllers
+    // (SpawnPoint::spawn's AIManager::addAI(npc, 0) 0x306966), asked after the fight NPCs' side.
+    void setPedestrianSide(Side *side);
     void setVehicleSide(Side *side); // a CityVehicleWorld (one at a time)
     Side *vehicleSide() const;
     // The Player the controllers read during a call (PlayerScope); `fallback` answers outside every scope (a manager a

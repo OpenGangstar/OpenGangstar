@@ -1892,7 +1892,7 @@ Checked with `llvm-objdump --mcpu=arm1136jf-s` (`build/reviews/OG-473/scripts/ar
 - Still not ported: the pedestrians' `addAI(npc, 0)` controllers 0x306966, cop traffic (CopVehicleController 0x340398:
   WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject), the wrecked spawn car's explosion, `retailCityExplosion`'s
   EvNPC through the shared AIManager. With the cop controllers the 15000 cm keeps become reachable and the walk must
-  use `retailGs3dCheckForDespawn`.
+  use `retailGs3dCheckForDespawn`. OG-501: the +428 0 / 6 pedestrians' CivPassiveControllers are ported (see "OG-501").
 - A wrecked playback SpawnPoint car is kept by the walk; the original's keeps skip dead cars (isDead), so it would
   despawn by distance. OG-477: it does now.
 
@@ -3406,7 +3406,7 @@ retail_weapon_effects.cpp's `retailApplyExplosionDamage`; the pedestrian death i
   wrecked traffic car keeps its Vehicle where it stopped"). Follow-up ticket.
 - **The pedestrian's reaction to EvNPC 9 is not ported.** The event reaches the AIManager (`cityPedestrianRaise`), but
   CityRender's pedestrians walk with the stand-in walker, not a CivController, so a hit but living pedestrian does not
-  flee.
+  flee. OG-501: ported for the +428 0 / 6 pedestrians (CivPassiveController; see "OG-501").
 - The original's single 100-shape cap is split: the scratch query and the world query each return up to 100 shapes.
   Not reachable in the current scripts (6 shapes per Vehicle, one per pedestrian).
 - When the explode kills the seated driver, the mission fails in the next frame and the failure holds the world, so a
@@ -3596,3 +3596,123 @@ OG-496 review guard (counted, Fists).
 ## Evidence (`build/reviews/OG-498/logs`)
 
 See `build/reviews/OG-498/notes.md`.
+
+# OG-501: the SpawnPoint pedestrians' CivPassiveController and NPC::flee (a hurt pedestrian flees)
+
+A CityRender SpawnPoint pedestrian with NPC +428 0 or 6 now gets SpawnPoint::spawn's AIManager controller, so a car hit,
+a shot or a blast that leaves it alive makes it flee as in the original: notifyAttacked's EvNPC 9 (and the get-up's EvNPC 21:
+NPC::setHitByCar(false)) takes its CivPassiveController to state 5, whose NPC::flee runs it to a GetNextRandomPos point.
+The wrecked traffic / parked car's 5000 ms chain explosion (the ticket's other half) is not ported: see the open items.
+
+## Original (`build/reviews/OG-501/arm`)
+
+- `SpawnPoint::spawn` 0x3067d5: for an s_type-5 object, after OnSpawn and `PhysicAttributes::Init`,
+  `AIManager::getInstance()->addAI(npc, 0)` (0x306966). `AIManager::addAI` 0x340455 switches on NPC +428: 0 a
+  CivPassiveController on civ_passive, 1 / 2 CivAgressiveController, 3 CopController, 5 GuardController, 6 a
+  CivPassiveController on npc_scripted (initial 0 becomes 1; 5's 3).
+- `CivPassiveController` 0x340c75: state 1 runs `NPC::goToNextPoint(false)`; attaches 16 and 22. `onEvent` 0x340cd5
+  walks the transition table (`NPCController::onEvent` 0x34228d: EvNPC 16 whose subject is its NPC): civ_passive 0 / 1 on
+  6, 7, 8, 9, 21 -> 5, on 2, 3 -> 4; 4 on 4, 8, 9, 21 -> 5; 5 on 9, 21 -> 5, on 13 -> 1; ... EvPlayer 9 / 10 act only in
+  state 8. `switchState` 0x340b6d: 1 goToNextPoint(cond == 21), 2 wait(2), 4 freeze, 5
+  `NPC::flee(getPhysicAttributes()->GetNextRandomPos(0, 0, GetPosition()))` (0x340bb4: bl 0x31cf74, bl 0x2fea78).
+- `NPC::flee` 0x2fea79: returns when `isDead` (vt+0x54 `Character::isDead` 0x2f1f1d: +236 0x4000 or 0x2000, set by
+  NPC::die); +356 = (+356 & ~0x1c) | 0x400004; `setDestination(point, 100)`; `Character::runToLocation` 0x2f3fa5 (returns
+  when isDead or isDown; +236 mode 4, turnToward, setAnimation(getSpecificAnimation(188), loop, root motion): 39
+  civil_man_run in context 1, 44 civil_woman_run in 2); 34 -> 35; without +356 2 `SoundManager::playEx(+240 ? 91 : 65)`;
+  +356 |= 2.
+- `NPC::Update` 0x2ffe0d: the movement branch 0x300504 (+356 & 3 without 0x400 / the attack bits): turnToward, +149 = 1,
+  the arrival below the limit squared: +356 &= ~3, NPC::Stop unless 0x400000 (flee keeps the run going), |= 0x4000,
+  EvNPC 1. Then 0x30029a (after the AI part, or at once with 0x400): +356 & 4 with the current clip
+  getSpecificAnimation(165): +356 |= 0x8000, `NPC::goToNextPoint(false)` (0x3002c8).
+- `NPC::goToNextPoint` 0x2fe085: `NPC::getNextPoint` 0x2fdff1 (no path: `GetNextRandomPos(0, 0, GetPosition())`), then
+  +356 |= 0x400000 and `NPC::goToLocation` 0x2fd479 (0x8000: `NPC::runToLocation`, setMovementMode & 0xffffbfe2 | 2; else
+  walkToLocation & 0xffffbfe1 | 1; setDestination(point, 100)); no point: &= ~0x400000, goToIdle.
+- `PhysicAttributes::GetNextRandomPos` 0x31cf75: OG-441's `RetailRandomPosition::next` (one lrand48 roll per call, the
+  PhysicInfo[0] random-edge cursor; with no usable neighbour in mode 0 `GetRandomDestination` over the sidewalk).
+- `ContactListener` Add / Persist (OG-442): an eligible NPC's (+428 0 / 1 / 2, no path) retarget against an ownerless body
+  calls `Character::setDestination` and, with +356 & 4, re-issues `Character::runToLocation` (reissueRun).
+
+## Port
+
+- `city_vehicle_physics.h/.cpp`: `CityAiManager::setPedestrianSide` (a third Side, asked after the fight NPCs' for the
+  NPC lookup, GetPosition, +428 and lrand48).
+- `city_view.cpp`:
+  - `CityPedestrianAi` (the pedestrian side) and its `Npc` adapter (a RetailAiNpc per SpawnPoint slot, reaching the
+    pedestrian through its body entry: CityCharacterBodies::pedestrians, whose owner is the current playback, opening
+    and terrain). Ported calls: `flee` (retailNpcFlee over the pedestrian's MeleeNpc), `nextRandomPos`
+    (RetailRandomPosition::next on the pose's ground triangle and the pedestrian's own random-edge cursor, with the
+    playback's application lrand48), `position`, `freeze` (retailNpcFreeze), `wait`, `goToIdle`, `weaponType`,
+    `goToNextPoint` (below). The calls no CivPassiveController transition of a SpawnPoint pedestrian reaches (state 8's
+    target / SetTarget, attackTarget, goToVehicle, ...) stay `meleeUnported` (logic_error).
+  - `CityPlayback::addPedestrianAi` (SpawnPoint::spawn's addAI: +428 0 / 6; others keep no controller, as before) and
+    `pedestrianAiState`; `releasePedestrianBody` removes the controller first (NPC::OnDespawn / NPC::clean's removeAI);
+    NPC::die's EvNPCDeath removes it through RetailAiManager as for any NPC. `detachedCopy` accepts pedestrian controllers
+    (they stay with this playback; the copy has no pedestrian bodies).
+  - `cityPedestrianGoToNextPoint`: the stand-in for NPC::goToNextPoint (CityPedestrianWalk is the pedestrians' walk): a
+    pedestrian that never ran keeps NPC::init's words; after a run, setMovementMode's mask and walkToLocation's +236
+    mode 2 hand it back to the stand-in walk.
+  - `updatePedestrian`: with +236 mode 4 (a native run), Character::updateAnimation's root motion and the movement branch
+    (`cityNpcRootMotion` / `cityNpcMovementBranch`, extracted from the fight NPCs' `updateMeleeNpc`, which now call them
+    with unchanged behaviour), then 0x30029a's goToNextPoint; `cityPedestrianClip` shows the clock's clip during a run.
+  - `Entry::runToLocation` (ContactListener's reissueRun) runs Character::runToLocation for a pedestrian instead of
+    throwing; `Entry::setDestination` also stores the MeleeNpc destination words the movement branch reads.
+- `city_assets.h`: `cityPedestrianClipNames` gains 39 civil_man_run, 44 civil_woman_run and 188 move_run.
+- `vulkan.cpp`: the SpawnPoint pedestrian spawn calls `addPedestrianAi` after `spawnPedestrianBody`;
+  `--explosion-victims-smoke-test` and `--pedestrian-hit-smoke-test` gain OG-501 segments (Evidence).
+
+## Not ported, or different (open items)
+
+- **A wrecked traffic or parked car still does not chain-explode** (`Vehicle::Update` 0x313b01's 5000 ms dead timer).
+  CityRender's Vehicle host answers `hasNode(repairLight)` false (city_vehicle_physics.cpp), so the timer never runs.
+  Porting it needs, per CityRender car: the repairLight / repairGlass nodes and their setVisible / setColor (and fire
+  sound 119) as the car's scene; Vehicle::explode's CityRender effects for a car that is not the CityPlayback car (burned
+  colour, sound 110, drawExplosion, `CityMissionCarExplosion` generalised from `playback.vehicle` to any source:
+  `cityExplosionVictims` assumes the source is the mission car); the explode's `stopDriving` / `vehicleDestroyed` /
+  AI removal and the wreck's despawn. The mission car keeps its bespoke `CityMissionCarExplosion`.
+- **Only +428 0 and 6 get a controller.** +428 1 / 2 (CivAgressiveController: attackTarget, a pedestrian that fights),
+  3 (CopController: OG-499's native cops stand in) and 5 (GuardController) pedestrians keep none; the
+  `--pedestrian-hit-smoke-test` first pedestrian is +428 1 and does not flee.
+- **NPC::flee's isDead is MeleeNpc's `health <= 0`.** The original's `Character::isDead` reads only +236 0x4000 / 0x2000,
+  which NPC::die sets at the pedestrian's next NPC::Update, so a pedestrian the hit or blast kills still runs NPC::flee
+  in the original (its scream, sound 65 / 91, and +356 0x400006 before NPC::die clears them). Here it does not (shared
+  OG-427 / OG-489 proxy). GetNextRandomPos and its lrand48 roll still run for it (switchState calls it first).
+- **The walk is still CityPedestrianWalk** (OG-442): NPC::goToNextPoint's GetNextRandomPos point and lrand48 roll, the
+  0x8000 run to it, 0x400000 and the walk's +356 1 / 2 are not modelled; the stand-in does not advance the random-edge
+  cursor. The CivPassiveController's own walk transitions (state 1's EvNPC 1 -> goToNextPoint) never fire for that reason.
+- After the flee's arrival (no NPC::Stop: 0x400000) the run clip and its root motion go on along the last heading, as in
+  the original (CivPassiveController has no row for EvNPC 1 in state 5); the pedestrian despawns by distance.
+- (Review) The EvNPC senders of the civ_passive rows, from every EventManager::raise site of the library: 9
+  `NPC::notifyAttacked` 0x2fed45 (from `NPC::applyDamage` 0x2fed91: a shot, a car hit, a blast); 21
+  `NPC::setHitByCar(false)` 0x2fef75 (the get-up, from `Character::switchCombatAnimation`); 8 `Character::punched`
+  0x2f6c45 (a punch or kick; the CityRender player's punch reaches only its lock target, a fight NPC); 3 / 4
+  `NPC::notifyTargeted` 0x2fedad (the lock and weapon switch; no CityRender lock takes a pedestrian, so state 4's freeze
+  is not reached); 2, 6 and 7 have no sender. A nearby gunshot (PlayerTest::shoot / snipe and Vehicle::shoot's
+  EvPlayer 22 value 2) moves no CivPassiveController: its onEvent reads EvPlayer 22 only for 9 / 10 in state 8, and
+  NPCController::onEvent 0x34228d only EvNPC 16 of its own NPC. Not a gap.
+- The explosion-victims smoke's blast kills the seated driver, so the mission failure holds the world: the fleeing
+  pedestrian's state after the blast is checked there, its run in the pedestrian-hit smoke.
+
+## Evidence (`build/reviews/OG-501/logs`)
+
+- `city_collision_test --vehicles` `verifyPedestrianFlee` (heap fixture: a seated car, two +428 0 pedestrians at 250 /
+  650 cm and a +428 3 one, the flat ground as sidewalk): addAI (state 1 for +428 0, none for 3, NPC::init's words kept),
+  detachedCopy with pedestrian controllers, the blast's EvNPC 9 for both (1 -> 5), NPC::flee only for the survivor
+  (+356 0x400006, +236 mode 4, clip 39, setDestination(point, 100), sound 65 once), GetNextRandomPos's lrand48 and its
+  GetRandomDestination point and cursor, the killed one's controller removed by EvNPCDeath, the run toward the point
+  (6627.56 -> 6240.89 cm in 60 frames, no stand-in walk), the arrival (+356 0x404004, EvNPC 1, no NPC::Stop, state 5
+  kept), 0x30029a's goToNextPoint (+356 0x408000, +236 mode 2, the stand-in walk again) and the despawn's removeAI.
+  `city_collision_assets`: a SpawnPoint pedestrian actor's cityPedestrianClipNames clips (39 / 44 / 188 included) are
+  the anim_ingame.bdae clips of their ids.
+- Mutations (`scripts/mutations.py`, `logs/mutations.log`): 13 of 13 caught.
+- `--explosion-victims-smoke-test`: the second pedestrian (+428 0, a labelled harness placement 650 cm from the car):
+  "health 100 -> 41; CivPassiveController state 5, +356 0x400006, +236 0x4, clip 39, NPC::flee calls 1, flee point
+  ... 846.758 cm away". The mission failure then holds the world (it does not move before the retry's Revive).
+- `--pedestrian-hit-smoke-test` (three identical runs): the first hit's pedestrian is +428 1 (no controller: open item);
+  a new third run at 25 km/h into a +428 0 pedestrian: "state 5 with 1 NPC::flee at the hit; after the get-up state 5,
+  +356 0x400006, +236 0x4, clip 39, 2 NPC::flee", then "in 180 frames the fleeing pedestrian moved 866.011 cm" (its
+  destination is ContactListener's Persist retarget against a wall: 54 reissued runToLocation).
+- Matrix (18 cases): byte-identical to the orchestrator's b174 (out and err logs, frame timing lines aside): no matrix
+  case hurts a pedestrian, and an unhurt pedestrian's controller changes none of its words. The other smokes are
+  identical to OG-503's logs except `--pedestrian-hit-smoke-test` (the new segment and the counters after it, and the
+  killed pedestrian's GetNextRandomPos lrand48 roll) and `--explosion-victims-smoke-test` (the blast spot's pedestrians
+  and the new lines).

@@ -1344,6 +1344,192 @@ void verifyAmbientExplosionVictims(const CityActor& retailCar)
                  "Vehicle::applyDamage per shape, NPC::die).\n";
 }
 
+// OG-501: SpawnPoint::spawn's AIManager::addAI(npc, 0) 0x306966 for the CityRender pedestrians (a CivPassiveController
+// on civ_passive for +428 0, none for +428 3 here), and a pedestrian an explosion hits that survives: notifyAttacked's
+// EvNPC 9, CivPassiveController 1 -> 5 (switchState 0x340b6d: NPC::flee(GetNextRandomPos(0, 0, GetPosition())), NPC::flee
+// 0x2fea79 (+356 0x400006, Character::runToLocation's +236 mode 4 and run clip, sound 65), the run's root motion and
+// NPC::Update's movement branch toward the flee point, its arrival (EvNPC 1, no NPC::Stop: 0x400000), 0x30029a's
+// goToNextPoint at the idle, the killed pedestrian's controller going at its NPC::die (EvNPCDeath), the despawn's
+// removeAI and detachedCopy with pedestrian controllers. Fixtures on the heap.
+void verifyPedestrianFlee(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+    }
+    // The flat ground as LoadArrays' sidewalk buffer (MATERIAL_TYPE_SIDEWALK = buffer 0): GetNextRandomPos' mode-0
+    // fallback, PhysicAttributes::GetRandomDestination over the sidewalk, has the ground's two triangles to choose from
+    // (150 m: their centres' squared distances stay under its 1e9 initial best score).
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000, {1, 0, 2, 3, 4, 5, 6, 7}));
+    auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops;
+    playback->itemDrops = &drops;
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics && playback->vehicle->occupied,
+            "The flee fixture car has no Vehicle.");
+    RetailVehicle& source = playback->vehicle->physics->vehicle();
+    const auto at = playback->vehicle->position;
+
+    auto pedMan = std::make_unique<CityActor>();
+    pedMan->name = "PedMan";
+    pedMan->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
+    for (const auto& [id, name] : cityPedestrianClipNames) pedMan->combatClips.emplace(id, meleeTestClip(id, name));
+    auto copMan = std::make_unique<CityActor>(*pedMan);
+    copMan->npcRecord->fields[0] = 3;
+    struct Slot {
+        CityPlayerPose pose;
+        CityPedestrianNpc npc;
+    };
+    auto slots = std::make_unique<std::array<std::optional<Slot>, 4>>();
+    playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+        auto& s = slots->at(slot);
+        if (!s) return {};
+        return {&s->pose, &s->npc};
+    };
+    playback->recordNpcDeath = [](int32_t, bool) {};
+    std::vector<std::pair<int32_t, int32_t>> evNpc;
+    playback->aiManager()->wanted = [&](const RetailAiEvent& event) {
+        if (event.eventId() != 16) return;
+        const auto category = playback->pedestrianNpcCategory(event.subject());
+        require(category.has_value(), "EvNPC from a subject that is no pedestrian of the playback.");
+        evNpc.emplace_back(event.value(), *category);
+    };
+    const auto spawn = [&](size_t slot, const CityActor& actor, std::array<float, 3> position) {
+        auto& s = slots->at(slot).emplace(Slot{CityPlayerPose{position, 0}, CityPedestrianNpc::spawned(actor, 107)});
+        s.pose.groundTriangle = terrain->groundContact(position)->triangle;
+        playback->spawnPedestrianBody(*world, *terrain, slot);
+        playback->addPedestrianAi(*world, *terrain, slot);
+        return &s;
+    };
+    auto* killed = spawn(0, *pedMan, {at[0], at[1] + 250, 0});
+    auto* survivor = spawn(1, *pedMan, {at[0], at[1] + 650, 0});
+    auto* cop = spawn(2, *copMan, {at[0] + 3000, at[1], 0});
+    // The constructor's goToNextPoint (state 1) of a pedestrian that never ran leaves NPC::init's words.
+    require(playback->pedestrianAiState(0) == 1u && playback->pedestrianAiState(1) == 1u &&
+                !playback->pedestrianAiState(2) && playback->aiManager()->manager().npcControllers().size() == 2,
+            "addAI: a CivPassiveController in state 1 for each +428 0 pedestrian, none for the +428 3 one.");
+    require(survivor->npc.melee.flags356 == 0 && survivor->npc.melee.movementFlags == 0 && cop->npc.melee.flags356 == 0,
+            "The CivPassiveController's first goToNextPoint changed NPC::init's words.");
+    // OG-444's detachedCopy keeps working with pedestrian controllers (they stay this playback's).
+    {
+        auto copy = playback->detachedCopy();
+        require(!copy.pedestrianAi && copy.ai != playback->ai, "detachedCopy shared the pedestrians' controllers.");
+    }
+
+    // The explosion (radius 700, damage 800): the pedestrian at 250 cm dies, the one at 650 cm keeps 100 - 57.
+    std::vector<RetailCityExplosionVictim> victims;
+    playback->appendExplosionWorldVictims(*terrain, &source, victims);
+    const auto worldQuery = playback->explosionWorldQuery(*terrain, &source, victims);
+    RetailCityExplosionReceivers receivers;
+    receivers.wantedLevelManager = [](int32_t, int32_t) { throw std::logic_error("no fight NPC victim here"); };
+    receivers.stayBetween = [](std::string_view) { throw std::logic_error("no fight NPC victim here"); };
+    const auto randomBefore = random48->state();
+    const auto soundsBefore = playback->meleeSounds.size();
+    retailCityApplyExplosionDamage(victims, receivers, at, 700.f, 800, worldQuery);
+    require(killed->npc.health <= 0 && survivor->npc.health == 100 - 57, "The explosion's damage changed.");
+    require(evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 0}, {9, 0}}, "notifyAttacked's EvNPC 9 of both.");
+    // CivPassiveController 1 -> 5 for both; NPC::flee of the killed one returns at isDead (its GetNextRandomPos ran).
+    require(playback->pedestrianAiState(0) == 5u && playback->pedestrianAiState(1) == 5u,
+            "EvNPC 9 did not take the CivPassiveControllers 1 -> 5.");
+    require(killed->npc.melee.flags356 == 0 && (killed->npc.melee.movementFlags & 0xffu) != 4u,
+            "NPC::flee ran on the killed pedestrian.");
+    auto& m = survivor->npc.melee;
+    require(m.flags356 == 0x400006u && (m.movementFlags & 0xffu) == 4u && m.clock.animation == 39 && m.clock.loop &&
+                m.clock.rootMotion && m.destinationLimitSquared == 10000 && survivor->npc.destination &&
+                *survivor->npc.destination == m.destination && playback->pedestrianFlees == 1,
+            "NPC::flee of the surviving pedestrian: +356 0x400006, +236 mode 4, the run clip 39, setDestination(point, 100).");
+    require(playback->meleeSounds.size() == soundsBefore + 1 && playback->meleeSounds.back() == 65,
+            "NPC::flee's SoundManager::playEx(65) (+240 0) once.");
+    // GetNextRandomPos 0x31cf75 on the flat ground (no neighbour): one lrand48 roll per call, then the mode-0
+    // GetRandomDestination over the sidewalk, which takes the ground triangle whose centre is nearest (minimum = maximum
+    // = 0); the cursor holds that triangle with no edge.
+    require(random48->state() != randomBefore, "GetNextRandomPos did not draw the application lrand48 stream.");
+    const std::array<std::array<float, 3>, 2> centres{{{5000, -5000, 0}, {-5000, 5000, 0}}};
+    const auto distanceTo = [&](const std::array<float, 3>& c) {
+        return std::hypot(c[0] - survivor->pose.position[0], c[1] - survivor->pose.position[1]);
+    };
+    const auto& expected = distanceTo(centres[0]) <= distanceTo(centres[1]) ? centres[0] : centres[1];
+    require(std::abs(m.destination[0] - expected[0]) < 1 && std::abs(m.destination[1] - expected[1]) < 1,
+            "The flee point is not GetRandomDestination's nearest sidewalk triangle centre.");
+    require(survivor->npc.randomEdge.buffer == 0 && survivor->npc.randomEdge.edge == UINT16_MAX,
+            "GetNextRandomPos did not leave its cursor on the chosen sidewalk triangle.");
+    require(cityPedestrianClip(survivor->npc).first == &pedMan->combatClips.at(39),
+            "The fleeing pedestrian does not show its run clip.");
+
+    // The killed one's NPC::Update: NPC::die's EvNPCDeath removes its controller (AIManager::onEvent 0x340741).
+    playback->updatePedestrian(*world, *terrain, 0, 16);
+    require(!playback->pedestrianAiState(0) && playback->pedestrianAiState(1) == 5u,
+            "NPC::die's EvNPCDeath did not remove the killed pedestrian's controller.");
+
+    // The run: NPC::Update's root motion and movement branch toward the flee point (no stand-in walk).
+    const auto startDistance = distanceTo(m.destination);
+    for (int frame = 0; frame < 60; ++frame) {
+        const auto update = playback->updatePedestrian(*world, *terrain, 1, 16);
+        require(!update.walk, "The stand-in walk took a fleeing pedestrian.");
+        require(playback->stepCharacterWorld(*world, *terrain, 16, playback->characterWorldFrames(*terrain)),
+                "The Characters' world frame did not step.");
+    }
+    playback->updatePedestrian(*world, *terrain, 1, 16);
+    const auto ranDistance = distanceTo(m.destination);
+    require(ranDistance < startDistance - 200 && survivor->pose.walking && m.clock.animation == 39,
+            "The fleeing pedestrian did not run toward its flee point.");
+    std::cout << "OG-501: flee run " << startDistance << " -> " << ranDistance << " cm from the flee point\n";
+
+    // The arrival (harness: the flee point moved next to the pedestrian): +356 &= ~3, no NPC::Stop (0x400000), |= 0x4000,
+    // EvNPC 1 (CivPassiveController has no row for it in state 5), the run clip goes on.
+    m.destination = {survivor->pose.position[0] + 40, survivor->pose.position[1], survivor->pose.position[2]};
+    evNpc.clear();
+    playback->updatePedestrian(*world, *terrain, 1, 16);
+    require(m.flags356 == 0x404004u && playback->pedestrianFleeArrivals == 1 && m.clock.animation == 39 &&
+                evNpc == std::vector<std::pair<int32_t, int32_t>>{{1, 0}} && playback->pedestrianAiState(1) == 5u,
+            "The flee's arrival: +356 0x404004, EvNPC 1, no NPC::Stop, state 5 kept.");
+
+    // 0x30029a (harness: the idle a shot's flinch end selects during a flee, NPC::switchAnim): +356 |= 0x8000 and
+    // NPC::goToNextPoint: the run mask (0xffffbfe2) and walkToLocation's mode 2 hand the pedestrian to the stand-in walk.
+    m.clock.animation = 36;
+    m.clock.startMs = 36 * 10000;
+    m.clock.endMs = m.clock.startMs + 1000;
+    m.clock.cursor = 0;
+    m.clock.rate = 1;
+    m.clock.loop = true;
+    m.clock.rootMotion = false;
+    const auto update = playback->updatePedestrian(*world, *terrain, 1, 16);
+    require(m.flags356 == 0x408000u && (m.movementFlags & 0xffu) == 2u && update.walk &&
+                !cityPedestrianClip(survivor->npc).first,
+            "0x30029a's goToNextPoint did not end the flee.");
+
+    // The despawn: NPC::OnDespawn's EvNPCDespawn / NPC::clean's removeAI.
+    playback->releasePedestrianBody(1);
+    require(!playback->pedestrianAiState(1) && playback->aiManager()->manager().npcControllers().empty(),
+            "The despawn did not remove the pedestrian's controller.");
+    playback->releasePedestrianBody(0);
+    playback->releasePedestrianBody(2);
+    playback.reset();
+    std::cout << "OG-501: a SpawnPoint pedestrian's CivPassiveController and its flee (addAI, EvNPC 9, NPC::flee, "
+                 "GetNextRandomPos, the run, the arrival, goToNextPoint, EvNPCDeath, removeAI).\n";
+}
+
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC
 // branch over MeleeNpc: NPC::SetTarget of the car, Character::hitByCar with the NPC's maximum health, NPC::applyDamage
 // and notifyAttacked, the clip, NPC::setHitByCar, NPC::die), NPC::Update's down part and 164 get-up for a fight NPC, the

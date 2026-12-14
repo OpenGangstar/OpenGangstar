@@ -270,6 +270,20 @@ void retailDoorSpawns(RetailDoorContext& context)
                         "A SpawnPoint car binding did not load its Car door library.");
             }
         }
+        // OG-489 / OG-501: a SpawnPoint pedestrian's clips (cityPedestrianClipNames, with NPC::flee's run 39 / 44 / 188)
+        // are the anim_ingame.bdae clips of their Character animation ids.
+        size_t pedestrianActors = 0;
+        for (const auto& [id, actor] : spawnActors) {
+            if (!actor || !actor->npcRecord) continue;
+            ++pedestrianActors;
+            for (const auto& [clipId, name] : cityPedestrianClipNames) {
+                const auto clip = actor->combatClips.find(clipId);
+                require(clip != actor->combatClips.end() && clip->second.source &&
+                            clip->second.source->index == uint32_t(clipId) && clip->second.name == name,
+                        "A SpawnPoint pedestrian clip is not the anim_ingame.bdae clip of its Character animation id.");
+            }
+        }
+        require(pedestrianActors > 0, "No SpawnPoint pedestrian actor carries its NPC record.");
     }
     for (const auto metatype : {38, 48, 161}) {
         std::array<std::optional<size_t>, 3> police{};
