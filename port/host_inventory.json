@@ -13709,7 +13709,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:363 bindCityStopWaits",
-      "city_assets.cpp:3991 record",
+      "city_assets.cpp:3996 record",
       "city_assets.h:910 BlockingTutorial::?",
       "city_view.cpp:2739 std::sqrt",
       "city_view.h:931 AiScope::failureScreenDestroyed",
@@ -20874,8 +20874,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -21317,8 +21317,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -38376,7 +38376,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:7030 signedInteger",
+      "city_assets.cpp:7035 signedInteger",
       "city_assets.h:777 CityCinematicPlacement::cityTransformationTriangle",
       "retail_level_object_kinds.h:224 RetailTransformation::load",
       "retail_world_load.h:151 RetailCanonicalGameObjectFactory::createTransformation"
@@ -38402,8 +38402,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:4132 signedInteger",
-      "city_assets.cpp:7030 signedInteger",
+      "city_assets.cpp:4137 signedInteger",
+      "city_assets.cpp:7035 signedInteger",
       "city_assets.h:767 CityCinematicPlacement::?",
       "city_assets.h:777 CityCinematicPlacement::cityTransformationTriangle",
       "city_assets.h:786 CityCinematicPlacement::loadCityRespawnTargets",
@@ -43049,7 +43049,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:363 bindCityStopWaits",
-      "city_assets.cpp:3991 record",
+      "city_assets.cpp:3996 record",
       "city_assets.h:910 BlockingTutorial::?",
       "city_view.cpp:2739 std::sqrt",
       "city_view.h:931 AiScope::failureScreenDestroyed",
@@ -45160,7 +45160,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:363 bindCityStopWaits",
-      "city_assets.cpp:3991 record",
+      "city_assets.cpp:3996 record",
       "city_assets.h:910 BlockingTutorial::?",
       "city_view.cpp:2739 std::sqrt",
       "city_view.h:931 AiScope::failureScreenDestroyed",
@@ -55648,8 +55648,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -62781,8 +62781,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -74833,8 +74833,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -89114,8 +89114,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -89197,7 +89197,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:363 bindCityStopWaits",
-      "city_assets.cpp:3991 record",
+      "city_assets.cpp:3996 record",
       "city_assets.h:910 BlockingTutorial::?",
       "city_view.cpp:2739 std::sqrt",
       "city_view.h:931 AiScope::failureScreenDestroyed",
@@ -99563,7 +99563,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6011 std::runtime_error",
+      "city_assets.cpp:6016 std::runtime_error",
       "city_assets.h:763 CityCinematicPlacement::?",
       "city_assets.h:770 CityCinematicPlacement::?",
       "retail_player.cpp:388 stopDriving",
@@ -104050,8 +104050,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",
@@ -145212,8 +145212,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6123 find",
-      "city_assets.cpp:7006 std::runtime_error",
+      "city_assets.cpp:6128 find",
+      "city_assets.cpp:7011 std::runtime_error",
       "city_vehicle_physics.cpp:731 raisePlayerEvent4",
       "retail_level_object.h:177 RetailLevelObject::metatype",
       "world_host_ai.h:212 RetailWorldAiOwners::retailVehicleSetDriver",

@@ -3371,7 +3371,11 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                             CityAnimationLibraries& libraries)
 {
     const CityScriptMap scripts(assets);
-    CityOpening opening;
+    // OG-459: the opening, postFight (below), the CityPayphoneRoute and the MissionCheckpoint are built in place on
+    // the heap: Debug gives every local and temporary its own stack slot, and these four (72-79 KiB each) made most
+    // of a 432 KiB frame. The opening is moved out at the return (Debug already moved it; there is no NRVO at /Od).
+    const std::unique_ptr<CityOpening> openingOwner(new CityOpening);
+    auto& opening = *openingOwner;
     struct NamedMove {
         std::string first;
         std::string second;
@@ -3481,7 +3485,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     std::set<std::string> names;
     std::string previous;
     uint32_t elapsed = 0;
-    CityPostFightScene postFight;
+    const std::unique_ptr<CityPostFightScene> postFightOwner(new CityPostFightScene);
+    auto& postFight = *postFightOwner;
     std::string previousCinematicShot;
     std::optional<uint32_t> nextMissionObjectiveId;
     std::string weaponShopEntrance;
@@ -4211,11 +4216,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             if (miniMap.startMs != departureMs)
                 throw std::runtime_error("Invalid retail mini-map tutorial timing.");
             destination.nextTutorial = {0, 0, label(miniMap.title), payphoneObjective};
-            opening.payphone = CityPayphoneRoute{std::move(destination), departure.position,
-                                                 departureRadius, departureMs - vehicleMs,
-                                                 clearConditionsOnDeparture, {}, std::move(payphoneFades),
-                                                 resolveDialogue(payphoneDialogue), std::move(payphoneAudio),
-                                                 payphoneCinematicMs, {}, {}, {}, payphoneGameplayFadeMs};
+            opening.payphone = std::move(*std::unique_ptr<CityPayphoneRoute>(new CityPayphoneRoute{
+                std::move(destination), departure.position, departureRadius, departureMs - vehicleMs,
+                clearConditionsOnDeparture, {}, std::move(payphoneFades), resolveDialogue(payphoneDialogue),
+                std::move(payphoneAudio), payphoneCinematicMs, {}, {}, {}, payphoneGameplayFadeMs}));
             if (!fightObjectiveId || !fightTutorial)
                 throw std::runtime_error("Missing retail payphone fight text.");
             const char* fightObjective = sheetString(*fightObjectiveId, 4);
@@ -4245,8 +4249,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 const auto fadeMs = readFadeCommand(fade, 42, 0).durationMs;
                 const auto title = missionTitle(start.integer());
                 start.finish();
-                postFight.nextCheckpoint = CityPostFightScene::MissionCheckpoint{
-                    makeCheckpoint(checkpoint.object), std::move(payload), fadeMs, title};
+                postFight.nextCheckpoint = std::move(*std::unique_ptr<CityPostFightScene::MissionCheckpoint>(
+                    new CityPostFightScene::MissionCheckpoint{makeCheckpoint(checkpoint.object), std::move(payload),
+                                                              fadeMs, title}));
                 previousCinematicShot.clear();
                 auto& cinematic = postFight.nextCheckpoint->cinematic;
                 readCinematic(readCinematic, next, nextLength - 3, 0, cinematic, nextMissionMoves,
@@ -6985,7 +6990,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     }
                 }
                 opening.namedCameras = std::move(shots);
-                return opening;
+                return std::move(opening);
             }
         }
     }

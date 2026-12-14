@@ -43,9 +43,27 @@ void verifyRetailRespawnTargets(const CityAssets& city)
     std::cout << "OG-468: PlayerTest::Respawn's eight list-2 metatype-125 targets load in GameObjectManager order\n";
 }
 
-void poseRetailDoor(const std::filesystem::path& root)
+namespace {
+// OG-459: poseRetailDoor runs in phases (scripts, spawns, opening, retry, payphone, vehicle), in the original order;
+// the context carries what a phase builds and a later phase reads. Each phase is its own Debug frame (a single
+// function was 114.7 KiB at 3c958fd). The draw data a later phase poses is on the heap, built in place.
+struct RetailDoorContext {
+    ResourceFileSystem& assets;
+    const CityAssets& city;
+    CitySpawnPool& retailPool;
+    const CityDrawData& ambientGeometry;
+    CityAnimationLibraries& libraries;
+    const std::vector<CitySpawnMesh>& ambientMeshes;
+    const CityOpening* opening = nullptr;
+    std::unique_ptr<CityDrawData> markerDraw; // the opening phase's first prepareCityView
+    std::unique_ptr<CityDrawData> geometry;   // its second
+    const CityActor* actor = nullptr;         // the opening vehicle actor
+    double followReadyMs = 0;
+};
+
+// Script VM checks: actor movement commands, startup, script 17's mission title, chapter starts, the shipped save.
+void retailDoorScripts(ResourceFileSystem& assets)
 {
-    ResourceFileSystem assets(root);
     const auto inventory = auditCityScripts(assets);
     const auto program = loadCityScriptProgram(assets);
     RetailScriptExecution scripts(program);
@@ -140,13 +158,17 @@ void poseRetailDoor(const std::filesystem::path& root)
         require(scripts.state(17) == ScriptState::active && scripts.state(94) == ScriptState::locked,
                 "Supplied retail save did not restore script 17 in place of new-game startup.");
     }
-    const auto city = loadCityAssets(assets);
-    require(!city.spawnGroups.empty(), "Retail spawn group table was empty.");
-    verifyRetailRespawnTargets(city);
-    CitySpawnPool retailPool(city.spawnGroups);
-    CityDrawData ambientGeometry;
-    CityAnimationLibraries libraries(assets); // OG-389: the load's one owner, as the renderer's load passes it
-    const auto ambientMeshes = appendCitySpawnMeshes(ambientGeometry, city, retailPool, assets, libraries);
+}
+
+// The spawn pool: ambient idle clips, SpawnPoint car bindings, police slots, spawn group binding.
+void retailDoorSpawns(RetailDoorContext& context)
+{
+    auto& assets = context.assets;
+    const auto& city = context.city;
+    auto& retailPool = context.retailPool;
+    const auto& ambientGeometry = context.ambientGeometry;
+    auto& libraries = context.libraries;
+    const auto& ambientMeshes = context.ambientMeshes;
     require(ambientMeshes.size() == retailPool.capacity() && ambientGeometry.skins.empty(),
             "Ambient meshes did not retain their own skin ranges.");
     size_t animatedSlots = 0;
@@ -216,10 +238,16 @@ void poseRetailDoor(const std::filesystem::path& root)
                     "Retail spawn group modulo selection changed.");
         }
     }
-    // OG-448: on the heap (city_collision_fixture.h); a CityOpening is about 77 KiB of Debug stack.
-    const auto openingOwner =
-        heapOpening([&] { return loadCityOpening(assets, city, RetailLanguage::english, libraries); });
-    const auto& opening = *openingOwner;
+}
+
+// The loaded opening: locomotion, navigation, HUD, LOD, materials, markers, startup playback, factions, vehicle data.
+void retailDoorOpening(RetailDoorContext& context)
+{
+    auto& assets = context.assets;
+    const auto& city = context.city;
+    auto& retailPool = context.retailPool;
+    const auto& ambientMeshes = context.ambientMeshes;
+    const auto& opening = *context.opening;
     require(opening.walk.name == "move_walk" && opening.run.name == "move_run" &&
                 opening.walk.source && opening.walk.source->index == 202 &&
                 opening.run.source && opening.run.source->index == 188 &&
@@ -435,7 +463,8 @@ void poseRetailDoor(const std::filesystem::path& root)
                 }
             }
     require(hospitalBindings, "Retail fixture did not resolve a placed hospital instance.");
-    auto markerDraw = prepareCityView(city, opening);
+    context.markerDraw.reset(new CityDrawData(prepareCityView(city, opening)));
+    auto& markerDraw = *context.markerDraw;
     size_t hospitalSurfaces = 0, shadowSurfaces = 0;
     for (const auto& surface : markerDraw.surfaces) {
         require(surface.node != nullptr, "A rendered mesh buffer lost its original node sorting metadata.");
@@ -679,7 +708,8 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(opening.vehicleCharacterClips.has_value(), "Player vehicle clips are missing.");
     require(opening.vehicleSeated && opening.vehicleSeated->name == "car_seated_idle_low",
             "Retail Lincoln did not select the low seated clip.");
-    auto geometry = prepareCityView(city, opening);
+    context.geometry.reset(new CityDrawData(prepareCityView(city, opening)));
+    auto& geometry = *context.geometry;
     {
         // OG-181: the production-bound ActorAttack 29 on the Player. Every retail fight actor carries
         // its type-5 record's NPC +424 word (offset 88); a spawned opponent keeps it, AttackAsGood/Bad
@@ -779,6 +809,7 @@ void poseRetailDoor(const std::filesystem::path& root)
             "Vehicle footprint was outside the expected Lincoln proportions.");
     require(width != 188 || length != 488, "Vehicle footprint fell back to the synthetic defaults.");
     const auto& actor = opening.actors[*opening.vehicleActor];
+    context.actor = &actor;
     require(actor.suspension && actor.suspension->wheelMass == 425 && actor.suspension->springRate == 35000 &&
             actor.suspension->damping == 5 && actor.suspension->upperTravel == 15 &&
             std::abs(actor.suspension->lowerTravel - 130.f * 1000 / 3600) < 0.001f,
@@ -802,6 +833,7 @@ void poseRetailDoor(const std::filesystem::path& root)
     cameraPlayback.vehicle = CityVehiclePose{{100, 200, 300}, 90};
     cameraPlayback.vehicle->occupied = true;
     const auto followReadyMs = double(*opening.followCameraMs) + opening.followCameraBlendMs;
+    context.followReadyMs = followReadyMs;
     require(opening.followCameraBlendMs == 0, "Retail opening CamDefault was expected to switch immediately.");
     CityCameraWorld vehicleCamera;
     const CityCameraScene vehicleScene{opening, geometry.terrain, cameraPlayback};
@@ -820,6 +852,14 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(actor.collisionDamageScale == 19660.f / 65536,
             "Lincoln impact multiplier did not decode from the retail record.");
     std::cout << "Retail vehicle footprint " << width << " x " << length << " cm.\n";
+}
+
+// The opening's vehicle protection: failure on the explosion, the GSFailure press, the rewind and the retry.
+void retailDoorRetry(RetailDoorContext& context)
+{
+    const auto& opening = *context.opening;
+    const auto& actor = *context.actor;
+    const auto followReadyMs = context.followReadyMs;
     require(opening.vehicleProtection && opening.vehicleProtection->target == actor.name &&
             opening.vehicleProtection->startMs >= opening.handoffMs && actor.vehicleHealth == 500 &&
             actor.vehicleMaxHealth == 500 && actor.vehicleDamageEnabled,
@@ -922,7 +962,17 @@ void poseRetailDoor(const std::filesystem::path& root)
     protectedMission.update(16);
     require(protectedCar.missionFailureCount == 2 && protectedMission.mission.failureCount() == 2,
             "Second mission failure did not increment the failure count.");
+}
 
+// The payphone route: departure, script 18 and the Hummer route, the shop, the post-fight scene, the payphone
+// cinematic and WaitEscape.
+void retailDoorPayphone(RetailDoorContext& context)
+{
+    auto& assets = context.assets;
+    const auto& city = context.city;
+    const auto& opening = *context.opening;
+    auto& markerDraw = *context.markerDraw;
+    const auto& actor = *context.actor;
     require(opening.payphone && opening.payphone->clearConditionsOnDeparture,
             "Opening route lost its MissionClearConditions command.");
     const auto& payphoneTutorial = opening.payphone->destination.nextTutorial;
@@ -1562,7 +1612,16 @@ void poseRetailDoor(const std::filesystem::path& root)
     departing.player->position[2] -= 1;
     departing.advancePayphone(opening, 0, departingMission.mission, departingMission);
     require(departing.payphoneReached, "Checkpoint did not accept a position inside its radius.");
+}
 
+// The opening vehicle: failure artwork, smoke and particles, wheels and suspension, body morphs, doors, seated player.
+void retailDoorVehicle(RetailDoorContext& context)
+{
+    auto& assets = context.assets;
+    auto& libraries = context.libraries;
+    const auto& opening = *context.opening;
+    auto& geometry = *context.geometry;
+    const auto& actor = *context.actor;
     const auto failure = rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", "FAILED", 480, 320);
     require(failure.size() == 5 && failure.back().duration == 1 &&
             std::all_of(failure.begin(), failure.end() - 1, [](const auto& step) { return step.duration == 3; }),
@@ -1917,6 +1976,31 @@ void poseRetailDoor(const std::filesystem::path& root)
     const auto gestureStart = sampleGesture(gestures.front().startMs);
     const auto gestureMiddle = sampleGesture(gestures.front().startMs + gestures.front().first.durationMs / 2.);
     require(gestureStart != gestureMiddle, "Payphone gesture did not change the player skin pose.");
+}
+} // namespace
+
+void poseRetailDoor(const std::filesystem::path& root)
+{
+    ResourceFileSystem assets(root);
+    retailDoorScripts(assets);
+    const auto city = loadCityAssets(assets);
+    require(!city.spawnGroups.empty(), "Retail spawn group table was empty.");
+    verifyRetailRespawnTargets(city);
+    CitySpawnPool retailPool(city.spawnGroups);
+    CityDrawData ambientGeometry;
+    CityAnimationLibraries libraries(assets); // OG-389: the load's one owner, as the renderer's load passes it
+    const auto ambientMeshes = appendCitySpawnMeshes(ambientGeometry, city, retailPool, assets, libraries);
+    RetailDoorContext context{assets, city, retailPool, ambientGeometry, libraries, ambientMeshes};
+    retailDoorSpawns(context);
+    // OG-448: on the heap (city_collision_fixture.h); a CityOpening is about 77 KiB of Debug stack.
+    const auto openingOwner =
+        heapOpening([&] { return loadCityOpening(assets, city, RetailLanguage::english, libraries); });
+    const auto& opening = *openingOwner;
+    context.opening = &opening;
+    retailDoorOpening(context);
+    retailDoorRetry(context);
+    retailDoorPayphone(context);
+    retailDoorVehicle(context);
 }
 
 } // namespace city_collision

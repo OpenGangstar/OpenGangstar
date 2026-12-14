@@ -4,6 +4,18 @@
 #include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
 
 namespace city_collision {
+namespace {
+// OG-459: used by this TU only (moved from city_collision_fixture.h).
+std::array<float, 3> projectRows(const CityCameraMatrix& matrix, const std::array<float, 3>& point)
+{
+    std::array<float, 3> out{};
+    for (size_t row : {0u, 1u, 3u})
+        out[row == 3 ? 2 : row] = matrix[row][0] * point[0] + matrix[row][1] * point[1] +
+                                  matrix[row][2] * point[2] + matrix[row][3];
+    return out;
+}
+} // namespace
+
 // OG-425 review: CityVehiclePose::updateLights (the brake / reverse light pairs Vehicle::UpdatePhysic selects) stays
 // the default path's light owner; its checks move here from the removed scaffold drive test (driveAndReverse).
 void verifyVehicleLights()

@@ -10457,9 +10457,9 @@
     },
     {
       "id": "OG-459",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Debug stack in production: loadCityOpening has a 432.6 KiB Debug frame (city_collision_assets overflows at 512 KiB); split poseRetailDoor (1,860 lines) into opening / payphone / retry phases with a shared context; move projectRows into the vehicles TU.",
-      "notes": "From the OG-448 review."
+      "notes": "From the OG-448 review. Done: loadCityOpening builds CityOpening, CityPostFightScene and the CityPayphoneRoute / MissionCheckpoint temporaries on the heap (Debug frame 442,520 -> 142,328 B); poseRetailDoor split into scripts/spawns/opening/retry/payphone/vehicle phases with RetailDoorContext (117,432 -> 4,336 B driver, largest phase 39,416 B); projectRows moved into city_collision_vehicles.cpp. No target sets /STACK (1 MiB default); the Debug opening now fits 640 KiB. BATCH155, matrix and smokes byte-identical. Open: presentImages (104 KiB) and its update lambda (220 KiB) in vulkan.cpp; retailCityExplosionQuery keeps a b2World on the stack (102 KiB); 314 test functions over 64 KiB; loadCityOpening is still one 3,600-line function."
     },
     {
       "id": "OG-460",
@@ -10619,9 +10619,15 @@
     },
     {
       "id": "OG-487",
-      "title": "CityRender: a car hitting a fight NPC (NPC max health, NPC::setHitByCar, Character::die, SetTarget(car), PlayerTest::onObjectKilled) instead of the OG-485 throw",
       "status": "TODO",
+      "description": "CityRender: a car hitting a fight NPC (NPC max health, NPC::setHitByCar, Character::die, SetTarget(car), PlayerTest::onObjectKilled) instead of the OG-485 throw",
       "notes": "Follow-up of OG-485. Today the path throws; no matrix case reaches it (probe: 0 car hits on a Character). Also: share the camera centre between car frames and Character-only frames; unit-test the NPC angular-velocity reset."
+    },
+    {
+      "id": "OG-488",
+      "status": "TODO",
+      "description": "Debug stack follow-ups from OG-459: split vulkan.cpp presentImages (104 KiB) and its update lambda (220 KiB), the last frames keeping the Debug opening above 512 KiB; move retailCityExplosionQuery's b2World to the heap; split loadCityOpening (3,600 lines) with a context for its command vectors and lambdas.",
+      "notes": "From OG-459 and its review."
     }
   ],
   "orchestrator_resources": [

@@ -349,15 +349,6 @@ inline CityOpening armedTestOpening(float attackerYaw)
     return opening;
 }
 
-inline std::array<float, 3> projectRows(const CityCameraMatrix& matrix, const std::array<float, 3>& point)
-{
-    std::array<float, 3> out{};
-    for (size_t row : {0u, 1u, 3u})
-        out[row == 3 ? 2 : row] = matrix[row][0] * point[0] + matrix[row][1] * point[1] +
-                                  matrix[row][2] * point[2] + matrix[row][3];
-    return out;
-}
-
 // The suites, by translation unit. city_collision.cpp's wmain calls them in the original order.
 
 // city_collision_world.cpp: collision, walls, ground, navigation, spawning, scene assembly, materials, particles.
