@@ -36,6 +36,9 @@ struct CityHeightmapContext;
 struct CityCharacterBodies;
 struct CityBulletTraces; // OG-422
 class RetailBulletTraceHost;      // OG-431
+class RetailWeaponManager;        // OG-496
+class RetailWeaponState;          // OG-496
+class RetailWeaponHost;           // OG-496
 struct CityFightAi;      // OG-423
 struct CityPlayerPhysicAttributes;
 class RetailFactions;
@@ -733,6 +736,28 @@ public:
     virtual void removeBloodPuddle(void*& puddle) = 0;
 };
 
+// OG-496: Application +0x50, the Player's WeaponManager, as CityPlayback's player reaches it (CityRender's
+// CityPlayerWeapons, city_items.h). PlayerTest::getWeapon 0x301745 / WeaponManager::getCurrentWeapon 0x3314b9 is the
+// weapon the player attacks, locks and is drawn with; Weapon.cpp's device, sound and scene callees of the player's
+// Weapons (Weapon::isReady / shoot / reload / drawMuzzleFlash) reach the RetailWeaponHost the playback binds for the
+// call (bindWeaponScene); outside such a binding they throw.
+class CityPlayerArmory {
+public:
+    virtual ~CityPlayerArmory() = default;
+    // Application +0x50 after GS3DStuff::load step 9 (WeaponManager::init), else NULL.
+    virtual RetailWeaponManager* weaponManager() = 0;
+    // LevelObject::GetMetatype 0x316a51 of one of its Weapons (the metatype WeaponManager::init created it from).
+    virtual uint32_t weaponMetatype(const RetailWeaponState& weapon) = 0;
+    // The Weapon.cpp callees of the player's Weapons until the next call (NULL: none bound).
+    virtual void bindWeaponScene(RetailWeaponHost* host) = 0;
+};
+// OG-496: whether CityRender's player (`player`, its combatClips: cityMeleeClipNames) carries every clip Character.cpp
+// selects for a player (category 8) holding `weapon`: Character::ready 0x2f26ad, goToCombatIdle 0x2f257d, shoot
+// 0x2f55d1's shot clip, setReloadAnimation and goFromCombatToIdle 0x2f27c9's return, for a gun (Weapon::isGun 0x330399)
+// that Character::getSpecificAnimation leaves on the player's own clips (Weapon::isTwoHanded 0x330391 clear). Only the
+// one-handed gun clips are bound (weapon types 1 and 5): any other gun is not carried (open item, OG-496).
+bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weapon);
+
 // OG-422: the active BulletTraceManager records (0 .. activeTraces - 1) of a playback's armed NPC shots.
 struct CityBulletTraceRecord {
     std::array<float, 3> start, target;
@@ -1009,6 +1034,15 @@ struct CityPlayback {
     std::function<void(std::int32_t category, bool cop)> recordNpcDeath;
     // OG-490: Item::drop 0x2fc851's owner (the renderer's CityItemWorld). NULL: NPC::die's drop throws.
     CityItemDrops* itemDrops = nullptr;
+    // OG-496: Application +0x50, the Player's WeaponManager (the renderer's CityPlayerWeapons). NULL: the player has
+    // only Fists (MeleeFists, as before OG-496).
+    CityPlayerArmory* playerArmory = nullptr;
+    // OG-496: the probes' counts of the player's gun use: PlayerTest::shoot 0x303b6d calls that fired (Character::shoot
+    // returned true), Character::shooted calls of those shots on a Character, Character::checkForWeaponReload 0x2f207d
+    // reloads, and PlayerTest::attack presses / holds the player's current weapon refused (a weapon type whose clips
+    // CityRender's player does not carry: counted by type, open item).
+    std::uint64_t playerShots = 0, playerShotHits = 0, playerReloads = 0;
+    std::map<int32_t, std::uint64_t> playerUnboundGunAttacks;
     // OG-489 / OG-490: the probe count of the Item::drop calls NPC::die made on CityRender's path.
     std::uint64_t droppedItemCount = 0;
     // OG-489: the probes' counts: pedestrians NPC::die reached, pedestrians a shot's Character::shooted reached, 164
@@ -1147,8 +1181,20 @@ struct CityPlayback {
         // set): the ctor sets it, handleAttackPressed clears it (0x32e7cc), CControlManager::update sets it when no
         // punch clip runs and no press is buffered (0x32d856), CControlManager::unlock sets it.
         bool stickEnabled = true;
+        // OG-496: the gun branch's words. COnFootControlHandler +0x10 (handler state: 0 idle, 1 pressed, 2 held), and
+        // CControlManager +0x1c (handleAttackReleased 0x32e6e2 stores combatTimestamp there with a gun; the press
+        // 0x32e78e and CControlManager::update 0x32d844 zero it; update re-enables the stick 250 ms after it,
+        // 0x32d836), +0x20 (the press stores the previous combatTimestamp there, 0x32e79a) and +0x2e (the held
+        // button's 500 ms flag, handleAttackHeld 0x32e740; the press clears it, 0x32e794).
+        int32_t handlerState = 0;
+        std::optional<uint32_t> gunReleaseMs;
+        std::optional<uint32_t> previousCombatMs;
+        bool heldLong = false;
     };
     AttackControl attackControl;
+    // OG-496: the attack button (F, gamepad Y) is down this frame without being pressed in it: VirtualButton's
+    // EvVirtualButton Held (COnFootControlHandler::handleAttackHeld 0x32e6f9). Set by the renderer each frame.
+    bool attackButtonDown = false;
     // OG-480 review: CControlManager::update 0x32d72d returns at once in a cinematic (isInCinematic at 0x32d73e, before
     // the combat exit, the 500 ms combo window and the buffered press). The cinematic frames' object pass sets this
     // around PlayerTest::Update's melee part, so only the frame's events (dropped under the cinematic lock) reach the

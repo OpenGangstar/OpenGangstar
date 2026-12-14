@@ -602,13 +602,14 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
     // The Weapon game object of CityRender: its LevelObject words (+16 scene node: Weapon::Load's model is not built;
     // +4: the record's objectFields[0], LevelObject::Load) and its Weapon state.
     struct Weapon final : RetailWeaponSelf {
-        Weapon(const CityWeaponMetatype& record, RetailWeaponHost& scene, RetailWeaponObjects& objects)
-            : record(record), state(*this, scene, objects)
+        Weapon(uint32_t metatype, const CityWeaponMetatype& record, RetailWeaponHost& scene, RetailWeaponObjects& objects)
+            : metatype(metatype), record(record), state(*this, scene, objects)
         {
         }
         RetailWeaponNode sceneNode() override { return nullptr; }
         std::uint32_t flags4() override { return static_cast<std::uint32_t>(record.object.objectFields[0]); }
         RetailLevelObject* levelObject() override { return nullptr; }
+        uint32_t metatype; // LevelObject::GetMetatype 0x316a51 (the CreateGameObjectFromMetatype argument)
         const CityWeaponMetatype& record;
         RetailWeaponState state;
     };
@@ -624,7 +625,7 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
                                      std::to_string(metatype) + ".");
         RetailWeaponHost& scene = *this;
         RetailWeaponObjects& owner = *this;
-        auto weapon = std::make_unique<Weapon>(found->second, scene, owner);
+        auto weapon = std::make_unique<Weapon>(found->first, found->second, scene, owner);
         weapon->state.loadScalars(found->second);
         auto* state = &weapon->state;
         objects.push_back(std::move(weapon));
@@ -663,22 +664,36 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
     }
 
     // ---- RetailWeaponHost
-    std::uint32_t realTime() override { weaponUnreachable("the device timer (Weapon::shoot / isReady)"); }
-    void playSound(std::int32_t) override { weaponUnreachable("SoundManager::playEx (a Weapon sound)"); }
+    // OG-496: the shot's callees (Weapon::isReady / shoot / reload) go to the host CityPlayback bound for the call.
+    RetailWeaponHost& scene(const char* callee)
+    {
+        if (!bound) weaponUnreachable(callee);
+        return *bound;
+    }
+    std::uint32_t realTime() override { return scene("the device timer (Weapon::shoot / isReady)").realTime(); }
+    void playSound(std::int32_t id) override { scene("SoundManager::playEx (a Weapon sound)").playSound(id); }
     void recordWeapon(std::int32_t type, bool locked) override
     {
         if (achievements) achievements->recordWeapon(type, locked);
     }
     void launchRocket(RetailLevelObject*, const RetailWeaponPoint&) override { weaponUnreachable("Rocket::launch 0x330015"); }
-    void playBulletTrace(const RetailWeaponPoint&, const RetailWeaponPoint&, bool, const RetailWeaponPoint&) override
+    void playBulletTrace(const RetailWeaponPoint& start, const RetailWeaponPoint& target, bool flag,
+                         const RetailWeaponPoint& impact) override
     {
-        weaponUnreachable("BulletManager::PlayBulletTrace 0x2f083d");
+        scene("BulletManager::PlayBulletTrace 0x2f083d").playBulletTrace(start, target, flag, impact);
     }
-    RetailWeaponPoint muzzleOrigin(RetailWeaponNode) override { weaponUnreachable("the muzzle's getAbsolutePosition"); }
+    RetailWeaponPoint muzzleOrigin(RetailWeaponNode muzzle) override
+    {
+        return scene("the muzzle's getAbsolutePosition").muzzleOrigin(muzzle);
+    }
     void setPhotoTaken() override { weaponUnreachable("Weapon::photo"); }
     // WeaponManager::setWeapon 0x331821 / swapWeapon 0x3318e5 on the hand nodes: with no gun scene (+16 NULL) only a
-    // Fists setWeapon's removeAll reaches them, and nothing hangs from CityRender's hands.
-    void setVisible(RetailWeaponNode, bool) override { weaponUnreachable("ISceneNode::setVisible of a gun scene"); }
+    // Fists setWeapon's removeAll reaches them, and nothing hangs from CityRender's hands. OG-496: Weapon::shoot's
+    // drawMuzzleFlash shows the muzzle identity CityPlayback gave the Weapon for the call.
+    void setVisible(RetailWeaponNode node, bool visible) override
+    {
+        scene("ISceneNode::setVisible of a gun scene").setVisible(node, visible);
+    }
     void addChild(RetailWeaponNode, RetailWeaponNode) override { weaponUnreachable("ISceneNode::addChild of a gun scene"); }
     void removeAll(RetailWeaponNode node) override
     {
@@ -697,10 +712,16 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
         weaponUnreachable("getSceneNodeFromUID(" + std::string(uid) + ") under the Player");
     }
     std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override { weaponUnreachable("getAnimators"); }
-    void setLoop(RetailWeaponTimeline, bool) override { weaponUnreachable("ITimelineController::setLoop"); }
-    void jumpToStart(RetailWeaponTimeline) override { weaponUnreachable("ITimelineController::jumpTo"); }
+    void setLoop(RetailWeaponTimeline timeline, bool loop) override
+    {
+        scene("ITimelineController::setLoop").setLoop(timeline, loop);
+    }
+    void jumpToStart(RetailWeaponTimeline timeline) override { scene("ITimelineController::jumpTo").jumpToStart(timeline); }
     void jumpToEnd(RetailWeaponTimeline) override { weaponUnreachable("ITimelineController::jumpTo"); }
-    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override { weaponUnreachable("the flash callback"); }
+    void setFlashCallback(RetailWeaponTimeline timeline, RetailWeaponNode node) override
+    {
+        scene("the flash callback").setFlashCallback(timeline, node);
+    }
     RetailWeaponNode constructFlash(const std::string&) override { weaponUnreachable("the muzzle flash constructScene"); }
     RetailWeaponNode constructSecondary(const std::string&) override { weaponUnreachable("the second gun constructScene"); }
     void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override { weaponUnreachable("GS3DStuff::SetMaterialFlag"); }
@@ -715,6 +736,7 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
     RetailWeaponAmmo ammo;
     RetailWeaponManager weapons;
     bool loaded = false;
+    RetailWeaponHost* bound = nullptr; // OG-496: CityPlayerArmory::bindWeaponScene
 };
 
 CityPlayerWeapons::CityPlayerWeapons(Owners owners) : d(std::make_unique<Impl>(*this, owners))
@@ -742,18 +764,24 @@ RetailWeaponManager& CityPlayerWeapons::manager()
     if (!d->loaded) throw std::logic_error("OG-493: Application +0x50 WeaponManager read before GS3DStuff::load step 9.");
     return d->weapons;
 }
-void CityPlayerWeapons::countGun()
-{
-    auto* current = d->weapons.getCurrentWeapon();
-    if (current && current->weaponType() != 0) ++gunSwitchCounts[current->weaponType()];
-}
 void CityPlayerWeapons::hudSwitchWeapon(std::int32_t id)
 {
     retailHudSwitchWeapon(manager(), d->hud, id); // 0x323d19
-    countGun();
 }
 void CityPlayerWeapons::hudSwitchWeapon()
 {
     retailHudSwitchWeapon(manager(), d->hud); // 0x3238ad
-    countGun();
 }
+void CityPlayerWeapons::limitToWeapon(std::int32_t id)
+{
+    manager().limitToWeapon(id, -1); // 0x331495 (CHudManager::limitToWeapon's call at 0x323cf2)
+    hudSwitchWeapon();               // CHudManager::switchWeapon() 0x3238ad (0x323cfa)
+}
+RetailWeaponManager* CityPlayerWeapons::weaponManager() { return d->loaded ? &d->weapons : nullptr; }
+uint32_t CityPlayerWeapons::weaponMetatype(const RetailWeaponState& weapon)
+{
+    for (const auto& object : d->objects)
+        if (&object->state == &weapon) return object->metatype;
+    throw std::logic_error("OG-496: LevelObject::GetMetatype of a Weapon the Player's WeaponManager does not own.");
+}
+void CityPlayerWeapons::bindWeaponScene(RetailWeaponHost* host) { d->bound = host; }

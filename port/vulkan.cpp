@@ -747,6 +747,7 @@ struct CityRender : CityMaterialPipelines {
         itemWorld.reset();
         itemHost.reset();
         // OG-493: the WeaponManager's Weapons (CHudManager +0x9c Ammo may still point at one: never read again).
+        playback.playerArmory = nullptr; // OG-496
         playerWeapons.reset();
         playerWeaponsHost.reset();
         auto& vk = context;
@@ -1143,10 +1144,15 @@ struct CityRender : CityMaterialPipelines {
     bool itemRowsRan = false;
     // OG-493: Application +0x50, the Player's WeaponManager (city_items.h CityPlayerWeapons) Item::add's weapon branch
     // reaches, over its renderer host (CityRenderWeaponsHost); GS3DStuff::load step 9 runs after the CHudManager is
-    // built (prepareCityTextures). gunSwitchSeen: recordCityGunSwitches' last counts.
+    // built (prepareCityTextures).
     std::unique_ptr<RetailWeaponManagerHost> playerWeaponsHost;
     std::unique_ptr<CityPlayerWeapons> playerWeapons;
-    std::map<std::int32_t, std::uint64_t> gunSwitchSeen;
+    // OG-496: recordCityUnboundGunAttacks' last counts; CHudManager::limitToWeapon calls (cityHudLimitToWeapon); the
+    // last LimitToWeapon (80) / release (81) script command a scene ran ({script, command}), which the next scene
+    // does not run again (a command read both after one scene's end and inside the next).
+    std::map<std::int32_t, std::uint64_t> unboundGunAttackSeen;
+    std::uint64_t weaponLimitCalls = 0;
+    std::optional<std::pair<uint32_t, uint32_t>> lastWeaponLimitCommand;
     RetailActorDrawList actorFrame; // This frame's combined lists; queued draws point into it.
     VkBuffer actorBuffer = VK_NULL_HANDLE; // Host-visible vertices then 32-bit indices.
     VkDeviceMemory actorMemory = VK_NULL_HANDLE;
@@ -4395,24 +4401,53 @@ void recordCityUnboundWeaponPickups(CityRender& city, std::map<std::int32_t, std
     }
 }
 
-// OG-493: the CHudManager::switchWeapon calls that left a gun current in the Player's WeaponManager since the last
-// call, into the unbound counts: CityRender's Player has no gun scene in its hand and keeps attacking, locking and
-// drawing with Fists (VEHICLE.md "OG-493", open item).
-void recordCityGunSwitches(CityRender& city)
+// OG-496: PlayerTest::attack presses / holds refused for a current gun whose clips CityRender's player does not carry
+// (cityPlayerGunCarried: only the one-handed gun clips are bound) since the last call, into the unbound counts
+// (VEHICLE.md "OG-496", open item).
+void recordCityUnboundGunAttacks(CityRender& city)
 {
-    if (!city.playerWeapons) return;
-    for (const auto& [type, count] : city.playerWeapons->gunSwitches()) {
-        auto& before = city.gunSwitchSeen[type];
+    for (const auto& [type, count] : city.playback.playerUnboundGunAttacks) {
+        auto& before = city.unboundGunAttackSeen[type];
         if (count > before)
-            city.missionUnboundCalls["CHudManager::switchWeapon 0x323d19 / 0x3238ad to weapon type " +
-                                     std::to_string(type) + ": the city Player holds no gun scene and attacks with "
-                                     "Fists (no PlayerTest gun path)"] += count - before;
+            city.missionUnboundCalls["PlayerTest::attack 0x305a1d with weapon type " + std::to_string(type) +
+                                     ": CityRender's player carries no clips for it (only the one-handed gun clips)"] +=
+                count - before;
         before = count;
     }
 }
 
+// OG-496: CHudManager::limitToWeapon 0x323cdd: WeaponManager::limitToWeapon(id, -1) 0x331495 and
+// CHudManager::switchWeapon() 0x3238ad (CityPlayerWeapons::limitToWeapon), then AnimatedButton::grayOut(id != -1)
+// 0x326e41 on +0xb8 and +0xbc (0x323d06 / 0x323d10).
+void cityHudLimitToWeapon(CityRender& city, std::int32_t id)
+{
+    if (!city.playerWeapons || !city.playerWeapons->loaded())
+        throw std::logic_error("CHudManager::limitToWeapon 0x323cdd: Application +0x50 WeaponManager is NULL "
+                               "(original NULL dereference).");
+    if (!city.hud) throw std::logic_error("CHudManager::limitToWeapon 0x323cdd before the CHudManager (Application +0x4c).");
+    city.playerWeapons->limitToWeapon(id);
+    const bool gray = id != -1; // lsrs((-~id) | ~id, 31) at 0x323cfe
+    city.hud->weaponSelector.grayOut(gray);
+    city.hud->weaponSelectorExtra.grayOut(gray);
+    ++city.weaponLimitCalls;
+}
+
+// OG-496: a timeline scene's LimitToWeapon (80, Script::executeCommand 0x33a67c: CHudManager::limitToWeapon(weapon))
+// or release (81, 0x33a64c: CHudManager::limitToWeapon(-1) unless WeaponManager::getWeaponLimitedTo 0x3311d1 is -1).
+// A command the previous scene already ran (read after its end and inside this one) does not run again.
+void runCitySceneWeaponLimit(CityRender& city, const CityMissionCinematic::WeaponLimit& limit)
+{
+    const std::pair<uint32_t, uint32_t> command{limit.script, limit.command};
+    if (city.lastWeaponLimitCommand == command) return;
+    city.lastWeaponLimitCommand = command;
+    if (limit.weapon != -1) return cityHudLimitToWeapon(city, limit.weapon);
+    if (!city.playerWeapons || !city.playerWeapons->loaded())
+        throw std::logic_error("WeaponManager::getWeaponLimitedTo 0x3311d1: Application +0x50 WeaponManager is NULL.");
+    if (city.playerWeapons->manager().getWeaponLimitedTo(-1) != -1) cityHudLimitToWeapon(city, -1);
+}
+
 // OG-493: the smoke summary of the Player's WeaponManager: the weapon Item pickups, the unlocked weapons, the current
-// weapon, the context's ammunition and the counted gun switches.
+// weapon and the context's ammunition. OG-496: the weapon limit and the Player's shots.
 std::string cityPlayerWeaponsSummary(const CityRender& city)
 {
     std::string out = "OG-493: " + std::to_string(city.itemWorld->weaponPickups()) + " weapon Item pickups; unlocked weapons";
@@ -4421,9 +4456,11 @@ std::string cityPlayerWeaponsSummary(const CityRender& city)
         if (auto* weapon = manager.getWeaponInList(id); weapon && !weapon->isLocked()) out += ' ' + std::to_string(id);
     out += "; current weapon type " + std::to_string(manager.getCurrentWeapon()->weaponType()) + "; ammunition";
     for (std::int32_t type = 0; type < 7; ++type) out += ' ' + std::to_string(manager.getAmmo(type));
-    std::uint64_t switches = 0;
-    for (const auto& entry : city.playerWeapons->gunSwitches()) switches += entry.second;
-    return out + "; " + std::to_string(switches) + " gun switches (no gun scene, Fists attacks).\n";
+    const auto& p = city.playback;
+    return out + "; weapon limit " + std::to_string(manager.getWeaponLimitedTo(-1)) + "\nOG-496: " +
+           std::to_string(p.playerShots) + " Player shots, " + std::to_string(p.playerShotHits) + " shot hits, " +
+           std::to_string(p.playerReloads) + " reloads; " + std::to_string(city.weaponLimitCalls) +
+           " CHudManager::limitToWeapon calls.\n";
 }
 
 // OG-493: CityPlayerWeapons' renderer callees: the PlayerTest reads WeaponManager::isWeaponUsable 0x33119d /
@@ -4563,6 +4600,14 @@ void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
     // OG-307: Vehicle::explode 0x3130a1 of DestroyCar (106) and of SetUsUpTheBomb's condition (74, which
     // keeps a copy past this site: it captures only the CityRender).
     hooks.explodeVehicle = [&city](std::string_view name) { explodeCityMissionVehicle(city, name); };
+    // OG-496: LimitToWeapon (80, 0x33a67c) and its release (81, 0x33a64c; the script end's actionWeaponLimit) reach
+    // CHudManager::limitToWeapon 0x323cdd and WeaponManager::getWeaponLimitedTo 0x3311d1 of the Player's WeaponManager.
+    hooks.limitHudWeapon = [&city](std::int32_t id) { cityHudLimitToWeapon(city, id); };
+    hooks.weaponManagerLimit = [&city]() -> std::int32_t {
+        if (!city.playerWeapons || !city.playerWeapons->loaded())
+            throw std::logic_error("WeaponManager::getWeaponLimitedTo 0x3311d1: Application +0x50 WeaponManager is NULL.");
+        return city.playerWeapons->manager().getWeaponLimitedTo(-1);
+    };
 }
 
 // OG-331: the in-game MenuManager stack the Script VM's tutorial commands read and change, one owner for
@@ -6449,6 +6494,82 @@ void faceSmokePlayer(CityRender& city, const std::array<float, 3>& target)
     if (dx || dy) player.yaw = float(std::atan2(dx, -dy) * 57.29577951308232);
 }
 
+// OG-496 (--pedestrian-hit-smoke-test, after OG-493's Beretta pickup, on foot at script 18's weapon shop approach): a
+// labelled harness shortcut spawns the LocoGuard again (CityPlayback::spawnFightOpponent) four metres in front of the
+// player and turns the player toward it (faceSmokePlayer), and the attack button (F, real input) is pressed and held. Everything after the press is the game's own path: COnFootControlHandler's gun branches
+// (handleAttackPressed / handleAttackHeld), PlayerTest::attack's acquireTarget and gun tail, PlayerTest::shoot ->
+// Character::shoot over the WeaponManager's Beretta (Weapon::isReady, the 140 / 53 / 50 clips, LevelObject::CastRay,
+// Weapon::shoot's clip decrement, muzzle flash and bullet trace, Character::shooted on the hit, EvPlayer(22, 2)) and
+// Character::checkForWeaponReload once the clip is empty. The harness then clears the fight NPC so that script 18 goes
+// on as before.
+void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
+                        const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+    if (!route.locoGuardPlacement) throw std::runtime_error("Player-gun smoke: no LocoGuard placement.");
+    for (int frame = 0; frame < 600 && playback.controlsLocked(); ++frame) update(16);
+    if (!playback.player || (playback.vehicle && playback.vehicle->occupied) || playback.controlsLocked())
+        throw std::runtime_error(std::string("Player-gun smoke: the player is not on foot with the controls free (player ") +
+                                 (playback.player ? "yes" : "no") + ", seated " +
+                                 (playback.vehicle && playback.vehicle->occupied ? "yes" : "no") + ", locked " +
+                                 (playback.controlsLocked() ? "yes" : "no") + ").");
+    auto& weapons = render.playerWeapons->manager();
+    auto* gun = weapons.getCurrentWeapon();
+    if (!gun || gun->weaponType() != 1) throw std::runtime_error("Player-gun smoke: the Beretta is not the current weapon.");
+    auto placement = *route.locoGuardPlacement;
+    const auto& player = *playback.player;
+    const float yaw = player.yaw * 0.017453292519943295f;
+    std::array<float, 3> ahead{player.position[0] + std::sin(yaw) * 400.f, player.position[1] - std::cos(yaw) * 400.f,
+                               player.position[2]};
+    if (const auto ground = render.terrain.groundContact(ahead, std::nullopt, 300, 300)) ahead[2] = ground->height;
+    placement.position = ahead;
+    playback.clearFightOpponents();
+    playback.spawnFightOpponent(render.opening, render.terrain, placement, false); // the harness shortcut (labelled above)
+    faceSmokePlayer(render, ahead);
+    for (int frame = 0; frame < 10; ++frame) update(16);
+    const auto opponentHealth = [&] {
+        const auto found = playback.locoOpponents.find(placement.actor);
+        return found == playback.locoOpponents.end() ? -1 : found->second.health;
+    };
+    const auto health = opponentHealth();
+    const auto clip = gun->clip(), rounds = weapons.getAmmo(gun->ammoType());
+    const auto shots = playback.playerShots, hits = playback.playerShotHits, reloads = playback.playerReloads;
+    const auto wanted = render.wanted.level();
+    key('F', true);
+    int frames = 0;
+    std::optional<int32_t> lowestClip;
+    bool counted = true; // each frame before the reload: clip == the clip before the press - the shots fired since
+    size_t traces = 0;
+    for (; frames < 900 && playback.playerReloads == reloads; ++frames) {
+        update(16);
+        traces = std::max(traces, cityBulletTraces(playback).size());
+        if (playback.playerReloads != reloads) break;
+        lowestClip = std::min(lowestClip.value_or(gun->clip()), gun->clip());
+        counted &= static_cast<std::uint64_t>(clip - gun->clip()) == playback.playerShots - shots;
+    }
+    key('F', false);
+    for (int frame = 0; frame < 60; ++frame) update(16);
+    std::cout << "OG-496: the player fired the Beretta for " << frames << " frames: " << playback.playerShots - shots
+              << " shots (clip " << clip << " -> lowest " << lowestClip.value_or(clip) << " -> " << gun->clip()
+              << " after " << playback.playerReloads - reloads << " reload; ammunition " << rounds << " -> "
+              << weapons.getAmmo(gun->ammoType()) << "), " << playback.playerShotHits - hits << " shot hits; the "
+              << placement.actor << " health " << health << " -> " << opponentHealth() << "; wanted level " << wanted
+              << " -> " << render.wanted.level() << "; at most " << traces << " bullet traces active.\n" << std::flush;
+    if (playback.playerShots == shots || !counted || !traces)
+        throw std::runtime_error("Player-gun smoke: the held attack button fired no Beretta shot, the clip did not "
+                                 "count them down or no bullet trace played.");
+    if (playback.playerShotHits == hits || opponentHealth() >= health)
+        throw std::runtime_error("Player-gun smoke: no Beretta shot hit the fight NPC.");
+    if (playback.playerReloads == reloads || gun->clip() <= 0)
+        throw std::runtime_error("Player-gun smoke: the empty Beretta did not reload from the ammunition.");
+    std::cout << "OG-496: " << render.weaponLimitCalls << " CHudManager::limitToWeapon calls so far; weapon limit "
+              << weapons.getWeaponLimitedTo(-1) << ".\n" << std::flush;
+    playback.clearFightOpponents();
+    playback.locoLockTarget.reset();
+    update(16);
+}
+
 // OG-449: the fight harness's camera tap (real input): a left click, pressed and released at once, at the client
 // pixel `target` projects to through the camera frustum the next frame's tap ray uses (CityPlayback::viewFrustum,
 // the CMatrix4 row-vector transform: the inverse of getRayFromScreenCoordinates' dx / dy). A target outside the
@@ -7899,6 +8020,8 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
         if (city.hud) city.hud->ammo.setWeapon(nullptr);
         city.playerWeapons->reload();
     }
+    playback.playerArmory = city.playerWeapons.get(); // OG-496: the new playback's Player WeaponManager
+    city.lastWeaponLimitCommand.reset();
     city.weaponShopTriggered = false; // OG-404: the loaded level's Shop +0x68
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
@@ -12711,6 +12834,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const bool lockPressed = touch->takeTargetLockPress();
             const bool punchPressed = touch->takePunchPress();
             const bool punchReleased = touch->takePunchRelease();
+            const bool punchHeld = touch->punchHeld(); // OG-496
             const int radioStep = touch->takeRadioStep();
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
@@ -12778,6 +12902,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto stepFrameFight = [&](bool eventsReach, bool stickActive, bool stickHeld) {
                 const bool framePunchPressed = eventsReach && punchPressed, frameLockPressed = eventsReach && lockPressed,
                            framePunchReleased = eventsReach && punchReleased;
+                // OG-496: VirtualButton's Held (the attack button down, not pressed this frame) and the Player's
+                // WeaponManager (Application +0x50) the attack and the draw read.
+                playback.attackButtonDown = eventsReach && punchHeld && !punchPressed;
+                playback.playerArmory = cityRender->playerWeapons.get();
                 // OG-415: the melee AI draws from the application lrand48 stream and plays through SoundManager.
                 playback.random48 = cityRender->random48;
                 // OG-423: Factions::s_factions for getAttackableTarget / isHostileTo (the renderer's one table).
@@ -12828,7 +12956,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->itemRowsRan = false;
                     cityRender->itemWorld->checkPickableProximity(cityItemFrame(*cityRender));
                     recordCityUnboundWeaponPickups(*cityRender, cityRender->itemUnboundSeen);
-                    recordCityGunSwitches(*cityRender); // OG-493
+                    recordCityUnboundGunAttacks(*cityRender); // OG-496
                 }
             };
             const auto playDoorSounds = [&](const CityDoorSounds& doorSounds) {
@@ -13462,6 +13590,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto before = cinematicPlayback.elapsedMs();
                 const bool finished = cinematicPlayback.advance(scene, delta, pressed, playCue);
                 cityRender->missionCommands.frame(&scene, cinematicPlayback.elapsedMs());
+                // OG-496: the scene's LimitToWeapon / release commands at their time, once per run; those after the
+                // scene's last command in its command run, as it ends.
+                for (const auto& limit : scene.weaponLimits)
+                    if ((limit.atEnd ? finished : cinematicPlayback.elapsedMs() >= limit.timeMs) &&
+                        cityRender->missionCommands.firstCommand(&limit))
+                        runCitySceneWeaponLimit(*cityRender, limit);
                 // OG-232: Script::executeCommand case 67 (0x33a872) runs ScriptManager::missionOver ->
                 // Mission::end once and the script moves on. Mission::end keeps returning true until
                 // Mission::update state 5 clears currentMissionId, so a per-frame call repeats
@@ -15931,6 +16065,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render->opening.payphone->weaponMetatypes, *host, *host, render->achievements});
                         render->playerWeaponsHost = std::move(host);
                         render->playerWeapons->load();
+                        render->playback.playerArmory = render->playerWeapons.get(); // OG-496
                     }
                     prepareCityPipeline(*render, size);
                     if (openingSmokeTest) verifyCityMaterialPixels(*render, info.imageFormat, size);
@@ -17418,6 +17553,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 400 && !render.nextMissionMarker; ++step) update(16);
                         if (!render.nextMissionMarker)
                             throw std::runtime_error("Script 18 did not activate the weapon shop approach checkpoint.");
+                        // OG-496 (--pedestrian-hit-smoke-test): on foot at the shop approach with the Beretta the car
+                        // picked up (the shop scenes' LimitToWeapon / release kept it), the player fires it.
+                        if (pedestrianHitTest)
+                            cityPlayerGunSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            });
                         // OG-404 review fixture: a stale Shop +0x68 before the approach. The entrance's first
                         // WaitCheckpoint run (146) is Shop::trigger(false), which must clear it before the same
                         // frame's Shop::triggered read, or the entrance would pass without a press.

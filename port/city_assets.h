@@ -858,6 +858,20 @@ struct CityMissionCinematic {
     std::vector<CityCinematicPlacement> placements;
     std::map<std::string, int32_t, std::less<>> npcWeapons;
     std::vector<std::vector<uint8_t>> killTags;
+    // OG-496: the scene's LimitToWeapon (80, Script::executeCommand 0x33a67c: CHudManager::limitToWeapon(weapon)
+    // 0x323cdd) and release (81, 0x33a64c: limitToWeapon(-1) when WeaponManager::getWeaponLimitedTo 0x3311d1 is not -1)
+    // commands, at their scene time (weapon -1 for a release), each with its retail script and command index.
+    // pathWaits / stopWaits count the waits read before it (bindCityPathWaits / bindCityStopWaits delay it by those
+    // waits' extra time). atEnd: a command after the scene's last one that Script::executeCommand runs in the same
+    // command run (before the next world wait), so as the scene ends.
+    struct WeaponLimit {
+        uint32_t timeMs = 0;
+        int32_t weapon = -1;
+        uint32_t script = 0, command = 0;
+        size_t pathWaits = 0, stopWaits = 0;
+        bool atEnd = false;
+    };
+    std::vector<WeaponLimit> weaponLimits;
     std::map<std::string, std::vector<CityActorAnimation>> actorAnimations;
     struct Motion {
         CityCinematicWalk travel;

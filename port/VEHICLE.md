@@ -3184,7 +3184,7 @@ WeaponManager the original keeps at Application +0x50: the retail session's `Ret
 
 ## Not ported, or different (open items)
 
-- **CityRender's Player cannot use the gun it picked up.** After a pickup the WeaponManager holds the gun as current
+- (OG-496: resolved for the 1-handed guns, see "OG-496" below.) **CityRender's Player cannot use the gun it picked up.** After a pickup the WeaponManager holds the gun as current
   (as in the original), but CityRender's Player has no PlayerTest gun path: it keeps attacking, locking targets and
   drawing with Fists, and no gun scene hangs from its hand (Weapon::Load's model is not built: LevelObject +16 is NULL,
   so WeaponManager::setWeapon's `primary || type == 0` test attaches nothing). Each CHudManager::switchWeapon that
@@ -3199,7 +3199,7 @@ WeaponManager the original keeps at Application +0x50: the retail session's `Ret
   NPC::Load word 10 is 0..5), and the only NPCWeapon(.., 7) in allscripts.gmap is script 41's Abuelita_00, a script
   CityRender does not play. Weapon 8 (the Sniper, Item type 9) is given only by scripts 46, 51, 65 and 66, which
   CityRender does not play either.
-- **LimitToWeapon is still dropped, so Item::addWeapon's limit test always passes.** CityRender drops the script
+- (OG-496: the scene commands now run, see "OG-496" below.) **LimitToWeapon is still dropped, so Item::addWeapon's limit test always passes.** CityRender drops the script
   commands 80 / 81 (CHudManager::limitToWeapon 0x323cdd; MISSIONS.md), and the scripts it plays have LimitToWeapon(0)
   windows (for example script 20 command 10, script 26 commands 5..28 and 36..48, script 36 commands 12..61). Inside
   such a window the original unlocks a picked-up gun without the HUD switch. CityRender's getWeaponLimitedTo stays -1,
@@ -3235,3 +3235,116 @@ WeaponManager the original keeps at Application +0x50: the retail session's `Ret
 - Smokes: every smoke rc 0, identical to main's binary apart from the `OG-493:` lines, the pedestrian-hit smoke's
   OG-490 line and the retry smoke's unbound list (lockAllWeapons bound).
 - Matrix (15 cases): identical to orch b163 apart from the new `OG-493:` line (no weapon pickups). No pin moved.
+
+# OG-496: CityRender player gun use (completes OG-493)
+
+With a gun current in the Player's WeaponManager (OG-493), CityRender's Player aims, locks and fires it with the
+original's rules and ammunition. The shot is the existing NPC gun path (Character::shoot over a `RetailWeaponState`,
+OG-422), run on the WeaponManager's persistent Weapon. The hit is the existing Character::shooted path, and the gun is
+drawn from the Player's hand nodes as an armed NPC's is. The scene LimitToWeapon / release commands (80 / 81) run.
+Nothing is implemented twice.
+
+## Original (`build/reviews/OG-496/arm`)
+
+- `PlayerTest::attack` 0x305a1d, its gun tail 0x305a5a..0x305ae4: without Character +240 0x04000000 and not the first
+  call, `Character::ready(speed)` 0x2f26ad and return. A locked target (+0x162) not in front
+  (`PlayerTest::isFacingTarget` 0x3025cd: XY dot > 0.9) returns. Otherwise `PlayerTest::shoot(speed, first)`, with
+  speed 2.0 for the first call and 1.0 after it.
+- `PlayerTest::shoot` 0x303b6d: `Character::shoot(this + 4)` 0x2f55d1. When it fires, `EventManager::raise(EvPlayer(22,
+  2))` (Application +0x38) and return 1.
+- `PlayerTest::switchAnim` 0x303bb9: when `switchCombatAnimation` returns false, the jump table at 0x303c0c sends 50,
+  51, 52, 53, 89, 140, 141, 165, 55, 59, 64 and 73 to the common tail 0x303cac (+0xf0 &= ~0x200). The gun combat idles
+  take the tail 89 takes.
+- `PlayerTest::Update` 0x304ec9 calls `Character::checkForWeaponReload` 0x2f207d at 0x30510a, on foot after
+  CControlManager::update. With the gun's clip at 0 or less and its ammunition type held (getAmmo > 0, category 8), it
+  runs `Weapon::reload(false, ammo)` 0x330bf9 and the reload clip (setReloadAnimation: types 1 / 5 -> 51, looped).
+- `COnFootControlHandler`, the gun branches. `handleAttackReleased` 0x32e69d: +0x1c = combatTimestamp (0x32e6e2).
+  `handleAttackPressed` 0x32e76d: +0x1c = 0, +0x2e = 0, +0x20 = the old combatTimestamp (0x32e78e..0x32e79a), then the
+  Fists path without the buffered press. `handleAttackHeld` 0x32e6f9 (gun only): combatTimestamp = now, +0x2e once now
+  >= +0x20 + 500, then with unknown12 set handleStickReleased(true) and PlayerTest::attack(true), else attack(false).
+  `CControlManager::update` 0x32d72d's gun part (0x32d836..0x32d844): with +0x1c set and either now >= +0x1c + 250 or
+  +0x2e, it sets unknown12 and clears +0x1c. VirtualButton raises Pressed on the first touched frame and Held on each
+  frame after it.
+- `CHudManager::limitToWeapon` 0x323cdd: `WeaponManager::limitToWeapon(id, -1)` 0x331495 (0x323cf2), then
+  `CHudManager::switchWeapon()` 0x3238ad (0x323cfa). For id != -1 (lsrs 0x323cfe) it grays out the +0xb8 (0x323d06)
+  and +0xbc (0x323d10) AnimatedButtons. Script command 80 (0x33a67c) is limitToWeapon(weapon). Command 81 (0x33a64c)
+  and the script end's actionWeaponLimit are limitToWeapon(-1) unless `WeaponManager::getWeaponLimitedTo` 0x3311d1
+  is -1.
+- `WeaponManager::setWeapon` 0x331821 hangs the gun scene from r_h_weapon-node / l_h_weapon-node
+  (getRHWeaponNode / getLHWeaponNode).
+
+## Port
+
+- `world_host_player_attack.h/.cpp`: the gun tail is `retailPlayerAttackArmed`, split out of `retailPlayerAttack`
+  with no change in behaviour (its 300-case oracle is unchanged).
+- `city_view.h/.cpp`:
+  - `CityPlayerArmory` (implemented by `CityPlayerWeapons`) gives CityPlayback the renderer's WeaponManager, the
+    weapon's metatype (LevelObject::GetMetatype) and `bindWeaponScene`. `CityPlayback::playerArmory` is NULL in a
+    `detachedCopy`.
+  - `MeleeGun` for the Player runs every Weapon function on the WeaponManager's current gun (its persistent
+    `RetailWeaponState`: clip, last shot). It binds itself as the Weapon.cpp callees for the call and sets the same
+    muzzle identities an NPC gun uses. A Player shot counts `playerShots`, not `npcShots`. `MeleeNpc::objectShooted`
+    counts `playerShotHits` for the Player's shots.
+  - `MeleeNpc::weapon()` for the Player is the current gun when `cityPlayerGunCarried` holds: a 1-handed gun whose
+    Character.cpp clips (ready / idle / shoot / reload / exit) the Player carries. CityRender binds only 50..54 and
+    140, so this means types 1 and 5.
+    Any other current gun is Fists for the attack, the handlers, the lock and the draw (OG-496 review).
+  - `MeleePlayerAttack`: `targetLocked` (the caller's lock), `isFacingTarget`, `ready` (`retailCharacterReady`), and
+    `shoot` (PlayerTest::shoot: combatShoot, then `playerEvent(2)`).
+  - `cityPlayerAttack` takes the gun tail through `retailPlayerAttackArmed` after acquireTarget.
+    `cityPlayerAttackInput` takes the handlers' gun branches and the 250 ms rule above. Held is
+    `CityPlayback::attackButtonDown`: the attack button down this frame without a press.
+  - `cityPlayerCheckWeaponReload` (Character::checkForWeaponReload over `checkRetailCharacterWeaponReload`) runs after
+    each `punchPayphoneOpponent` / `punchLocoOpponent`.
+  - `updatePlayerReaction`: 50 / 55 / 59 / 64 / 73 take 89's tail (switchAnim's table).
+  - `playerAttackableTarget` reads the current gun (range, and the hostility filter for a gun).
+  - `poseCityActors` reports the Player's current gun (metatype, hand nodes, muzzle flash time) as a `CityArmedHand`.
+    CityCombatDraw draws it as it draws an armed NPC's gun.
+- `city_items.h/.cpp` `CityPlayerWeapons`: implements `CityPlayerArmory`. Each Weapon now records its metatype.
+  `limitToWeapon(id)` is CHudManager::limitToWeapon's WeaponManager part. The Weapon.cpp callees (timer, sound, bullet
+  trace, muzzle, flash timeline) go to the bound scene, and reaching one with no scene bound throws. The counted gun
+  switches are removed.
+- `city_assets.h/.cpp`: `CityMissionCinematic::weaponLimits`. The timeline reader records each 80 / 81 command with its
+  scene time, retail script and command index, and the path / stop waits read before it, which delay it as they
+  delay the scene's other entries. After a scene's stop command (or the post-fight UnlockScript), the 80 / 81 commands
+  Script::executeCommand runs in the same command run (up to the next world wait, `CityScriptMap::weaponLimitsAfter`)
+  are recorded `atEnd`.
+- `vulkan.cpp`:
+  - `cityHudLimitToWeapon` (CHudManager::limitToWeapon: CityPlayerWeapons::limitToWeapon and the grayOut of both
+    buttons) is bound to the VM hooks `limitHudWeapon` / `weaponManagerLimit` in `bindMissionLifecycle`.
+  - `cityPostFightPhase` runs a scene's weapon limits at their time, and the `atEnd` ones as the scene ends
+    (`runCitySceneWeaponLimit`). A command the previous scene already ran does not run again (`lastWeaponLimitCommand`).
+  - The F key / gamepad Y held (`Win32TouchInput::punchHeld`) sets `attackButtonDown`.
+  - An attack with a gun CityRender has no clips for is counted in `missionUnboundCalls`
+    (`recordCityUnboundGunAttacks`). The OG-493 summary line ends with the weapon limit and an `OG-496:` line (Player
+    shots, shot hits, reloads, CHudManager::limitToWeapon calls).
+
+## Not ported, or different (open items)
+
+- **Guns whose clips CityRender does not bind are not fired: the Player punches instead.** Duals (2 / 6: 59..63),
+  two-handed (3 / 4: 73..80), the sniper (8) and the projectile (7) need anim_ingame clips CityRender's Player does
+  not carry (`cityMeleeClipNames`). With one of them current, PlayerTest::attack's gun tail is not run and the attack
+  is counted ("PlayerTest::attack 0x305a1d with weapon type N", `missionUnboundCalls`). OG-496 review: the attack,
+  the input handlers, the lock and the draw then take the Fists path (as before OG-496), not a refusal. The dual is
+  reachable in CityRender play (a second Beretta Item with Fists current and the Beretta unlocked: Item::addWeapon's
+  switch to weapon 2), and with no weapon selector a refused attack would leave the Player with no attack at all
+  until the next LimitToWeapon or Revive. The gun is not drawn either.
+- **The walking HUD's weapon button, Ammo and weapon selector are not drawn or touchable.** Their CHudManager state is
+  set: setWeaponAnim, Ammo::setWeapon and grayOut. A switch reaches CHudManager::switchWeapon only through Item::add
+  and LimitToWeapon. No weapon-selector input exists.
+- **Some LimitToWeapon / release commands are still not run**: those outside the scene timelines CityRender reads.
+  These are script 17 commands 3, 59 and 96 (the payphone reader), script 25 command 204 (after the scene, past
+  PlayScript 80), script 31 command 146, and scripts 34, 35 and 37 (commands 25 / 39, 6 / 38 / 66 / 94, 9 / 56 / 114).
+  Scripts outside the route are not run either. The 53 scene entries recorded (script 84 command 4 and script 9 command 1 are child scripts that several scenes play)
+  are listed in
+  `build/reviews/OG-496/logs/scene_limits_diag.txt`.
+- **The checkpoint save still has no weapon blocks** (2 / 3 / 13, including getWeaponLimitedTo). A restore re-inits
+  the manager with no limit and clears `lastWeaponLimitCommand`.
+- **The player's gun drives no wanted level.** The shot's EvPlayer(22, 2) goes to the renderer's receivers as before.
+  GS3DStuff's gunshot pedestrian panic is not ported.
+- The gun scene is not attached to the Player's scene graph: LevelObject +16 is still NULL, as in OG-493. CityRender
+  draws the gun from the hand node matrices instead.
+
+## Evidence (`build/reviews/OG-496/logs`)
+
+See `build/reviews/OG-496/notes.md`.

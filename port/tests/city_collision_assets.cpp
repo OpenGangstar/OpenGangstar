@@ -1,6 +1,8 @@
 // city_collision_test (OG-448 split): the retail-data checks of the asset mode (scripts, opening, payphone, retry).
 #include "city_collision_fixture.h"
 
+#include <tuple> // OG-496
+
 namespace city_collision {
 // OG-458: GSFailure::draw2d's text 4 for a death (0x305a) and an arrest (0x305d) beside 0x304d, which presentCity
 // draws by RetailGSFailure::captionText.
@@ -1326,6 +1328,36 @@ void retailDoorPayphone(RetailDoorContext& context)
                 "Weapon shop walk did not bind its actor and authored travel endpoints.");
     }
     const auto& pierScene = hummerRoute.pierCinematic;
+    // OG-496: script 18's LimitToWeapon (80) / release (81) commands, recorded by the timeline reader with their retail
+    // command index: LimitToWeapon(0) at 5 (the Hummer scene), 119 (the weapon shop scene, 1000 ms) and 158 (the LC
+    // closing scene), the shop scene's release at 139 (3000 ms), and the release (script 84 command 4) of the child
+    // script the Hummer and LC closing scenes play; none after a scene's stop command in its command run.
+    {
+        std::vector<std::tuple<uint32_t, uint32_t, int32_t, bool>> limits;
+        for (const auto* scene : {&nextScene, &pierScene, &shopScene, &hummerRoute.lcClosingCinematic})
+            for (const auto& limit : scene->weaponLimits)
+                limits.emplace_back(limit.script, limit.command, limit.weapon, limit.atEnd);
+        std::sort(limits.begin(), limits.end());
+        const std::vector<std::tuple<uint32_t, uint32_t, int32_t, bool>> expected{
+            {18, 5, 0, false},  {18, 119, 0, false}, {18, 139, -1, false},
+            {18, 158, 0, false}, {84, 4, -1, false}, {84, 4, -1, false}};
+        std::string got;
+        for (const auto& [script, command, weapon, atEnd] : limits)
+            got += " " + std::to_string(script) + ":" + std::to_string(command) + ":" + std::to_string(weapon) +
+                   (atEnd ? ":end" : "");
+        require(limits == expected,
+                ("OG-496: script 18's scenes did not record its LimitToWeapon / release commands:" + got).c_str());
+        const auto times = [](const CityMissionCinematic& scene) {
+            std::vector<std::pair<uint32_t, uint32_t>> result;
+            for (const auto& limit : scene.weaponLimits) result.emplace_back(limit.command, limit.timeMs);
+            return result;
+        };
+        using Times = std::vector<std::pair<uint32_t, uint32_t>>;
+        require(times(nextScene) == Times{{5, 0}, {4, 13100}} && times(pierScene).empty() &&
+                    times(shopScene) == Times{{119, 1000}, {139, 3000}} &&
+                    times(hummerRoute.lcClosingCinematic) == Times{{158, 0}, {4, 6752}},
+                "OG-496: script 18's LimitToWeapon / release lost their scenes or scene times.");
+    }
     require(pierScene.cameras.size() == 4 && pierScene.cameras.front().startMs == 700 &&
             pierScene.dialogue.size() == 2 && pierScene.dialogue.front().startMs == 3200 &&
             pierScene.dialogue.back().startMs == 9800 && pierScene.followCameraMs == 10050 &&

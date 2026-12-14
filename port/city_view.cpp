@@ -3,6 +3,7 @@
 #include "retail_ai.h"
 #include "retail_animation.h"
 #include "retail_character.h"
+#include "retail_character_reload.h" // OG-496: Character::checkForWeaponReload
 #include "retail_actor_controller.h"
 #include "retail_actor_heading.h"
 #include "retail_npc.h"
@@ -3616,6 +3617,10 @@ RetailPhysicsZBounds meleeBodyBounds(const MeleeBody& body)
 // of a double weapon from l_h_weapon-node); its LevelObject::GetPosition is that node's absolute position, and the
 // muzzle flash's parent is the gun's flash_dummy_gun-node, whose absolute position starts Weapon::shoot's bullet
 // trace. The flash and the gun are not drawn by CityRender (open item): drawMuzzleFlash records the flash origin.
+// OG-496: the Player's Weapon is its WeaponManager's current one (PlayerTest::getWeapon 0x301745 /
+// WeaponManager::getCurrentWeapon 0x3314b9, CityPlayback::playerArmory) when that is a gun: every Weapon function runs
+// on that persistent RetailWeaponState (its clip and last shot are the WeaponManager's), with this object as the
+// Weapon.cpp callees for the call (CityPlayerArmory::bindWeaponScene) and the same muzzle identities as an NPC gun.
 class MeleeGun final : public RetailCombatWeapon,
                        private RetailWeaponSelf,
                        private RetailWeaponHost,
@@ -3644,16 +3649,41 @@ public:
         words.lastShot = state.lastShot();
     }
 
+    // OG-496: the Player's current gun in its WeaponManager (NULL: Fists, or no WeaponManager bound). OG-496 review:
+    // a gun whose clips CityRender's player does not carry (cityPlayerGunCarried) is NULL too: the Player attacks,
+    // locks and is drawn with Fists, as before OG-496 (counted, open item), so it is never left without an attack.
+    RetailWeaponState* playerWeapon() const
+    {
+        if (!owner.player || !playback.playerArmory) return nullptr;
+        auto* manager = playback.playerArmory->weaponManager();
+        auto* current = manager ? manager->getCurrentWeapon() : nullptr;
+        return current && current->weaponType() != 0 && cityPlayerGunCarried(*owner.actor, *current) ? current : nullptr;
+    }
+    uint32_t weaponMetatype() const
+    {
+        if (auto* weapon = playerWeapon()) return playback.playerArmory->weaponMetatype(*weapon);
+        return owner.melee->weapon.metatype;
+    }
+
     const CityWeaponMetatype& definition() const
     {
-        const auto found = route.weaponMetatypes.find(owner.melee->weapon.metatype);
+        const auto metatype = weaponMetatype();
+        const auto found = route.weaponMetatypes.find(metatype);
         if (found == route.weaponMetatypes.end())
-            throw std::runtime_error("Missing retail weapon metatype " + std::to_string(owner.melee->weapon.metatype));
+            throw std::runtime_error("Missing retail weapon metatype " + std::to_string(metatype));
         return found->second;
     }
 
-    std::int32_t weaponType() override { return owner.melee->weapon.type; }
-    std::int32_t clip() override { return owner.melee->weapon.clip; }
+    std::int32_t weaponType() override
+    {
+        if (auto* weapon = playerWeapon()) return weapon->weaponType();
+        return owner.melee->weapon.type;
+    }
+    std::int32_t clip() override
+    {
+        if (auto* weapon = playerWeapon()) return weapon->clip();
+        return owner.melee->weapon.clip;
+    }
     std::int32_t range() override { return definition().range; }
     std::int32_t cone() override { return definition().cone; }
     std::int32_t damage() override { return definition().damage; }
@@ -3677,7 +3707,19 @@ public:
     // OG-489: LevelObject +4 as Weapon::Load's LevelObject::Load left it: the record's objectFields[0] (Beretta 8: 0xb,
     // Weapon::dropsOnNPCDeath's bit 8 set).
     std::uint32_t flags4() override { return static_cast<std::uint32_t>(definition().object.objectFields[0]); }
-    std::int32_t metatype() override { return static_cast<std::int32_t>(owner.melee->weapon.metatype); }
+    std::int32_t metatype() override { return static_cast<std::int32_t>(weaponMetatype()); }
+
+    // OG-496: Character::checkForWeaponReload 0x2f207d's Weapon::reload(unlimited, ammo) 0x330bf9 on the Player's gun,
+    // with its playReloadSound reaching this object's SoundManager queue.
+    template <class F> void withPlayerWeapon(F&& body)
+    {
+        auto* weapon = playerWeapon();
+        if (!weapon) throw std::logic_error("OG-496: the Player's gun read with Fists current.");
+        run([&](RetailWeaponState& state) {
+            body(state);
+            return true;
+        });
+    }
 
     // OG-447: the Weapon object of these words (Fists included: metatype 50) as Weapon::Load leaves it, for the reads
     // PlayerTest::getAttackableTarget 0x303315 makes (getWeaponType 0x303330, getRange 0x3033c0).
@@ -3691,13 +3733,44 @@ public:
 private:
     template <class F> bool run(F&& body)
     {
+        if (auto* weapon = playerWeapon()) {
+            // OG-496: the persistent Weapon of the Player's WeaponManager, with this object's callees and muzzle
+            // identities for the call (Weapon::loadWeaponFlash's nodes are CityPlayback's, as for an NPC gun).
+            struct Binding {
+                CityPlayerArmory& armory;
+                RetailWeaponState& state;
+                RetailWeaponState::Nodes saved;
+                Binding(CityPlayerArmory& a, RetailWeaponState& s, RetailWeaponHost* host)
+                    : armory(a), state(s), saved(s.nodes())
+                {
+                    armory.bindWeaponScene(host);
+                }
+                ~Binding()
+                {
+                    state.nodes() = saved;
+                    armory.bindWeaponScene(nullptr);
+                }
+            } binding(*playback.playerArmory, *weapon, this);
+            setMuzzleNodes(*weapon);
+            return body(*weapon);
+        }
         auto& words = owner.melee->weapon;
         RetailWeaponState state(*this, *this, *this);
         state.loadScalars(definition());
         state.setClip(words.clip);
         state.setFlags(words.flags);
         state.setLastShot(words.lastShot);
-        const auto model = route.weaponModels.find(words.metatype);
+        setMuzzleNodes(state);
+        const bool result = body(state);
+        words.clip = state.clip();
+        words.flags = state.flags();
+        words.lastShot = state.lastShot();
+        return result;
+    }
+
+    void setMuzzleNodes(RetailWeaponState& state)
+    {
+        const auto model = route.weaponModels.find(weaponMetatype());
         const bool timeline = model != route.weaponModels.end() && model->second.muzzleTimeline;
         if (!definition().muzzle.empty()) {
             // Weapon::loadWeaponFlash 0x3305c9: the flash scene and its first animator's timeline.
@@ -3709,11 +3782,6 @@ private:
                 if (timeline) state.nodes().secondTimeline = &secondMuzzle;
             }
         }
-        const bool result = body(state);
-        words.clip = state.clip();
-        words.flags = state.flags();
-        words.lastShot = state.lastShot();
-        return result;
     }
 
     // ---- RetailWeaponSelf (sceneNode and flags4 are RetailCombatWeapon's above: the same LevelObject words)
@@ -3732,12 +3800,12 @@ private:
         playback.bulletTraces->random = playback.random48;
         playback.bulletTraces->view = playback.bulletTraceView; // OG-431
         playback.bulletTraces->manager.playBulletTrace(start, target, flag, impact);
-        ++playback.npcShots;
+        if (!owner.player) ++playback.npcShots; // OG-496: the Player's are CityPlayback::playerShots
     }
     RetailWeaponPoint muzzleOrigin(RetailWeaponNode muzzle) override
     {
         // muzzle->getParent()->getAbsolutePosition(): the gun's flash_dummy_gun-node under its hand node.
-        const auto model = route.weaponModels.find(owner.melee->weapon.metatype);
+        const auto model = route.weaponModels.find(weaponMetatype());
         if (model == route.weaponModels.end() || !model->second.flashDummy)
             throw std::logic_error("Weapon::loadWeaponFlash: the gun scene has no flash_dummy_gun-node.");
         const auto hand = meleeNodeWorld(owner, muzzle == &secondMuzzle ? "l_h_weapon-node" : "r_h_weapon-node");
@@ -3789,6 +3857,28 @@ private:
     char mainGun = 0, secondGun = 0, mainMuzzle = 0, secondMuzzle = 0;
 };
 
+} // namespace
+
+bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weapon)
+{
+    if (!weapon.isGun() || weapon.isTwoHanded()) return false;
+    std::array<int32_t, 5> clips{};
+    switch (weapon.weaponType()) {
+    case 1: clips = {140, 50, 53, 51, 54}; break;
+    case 5: clips = {140, 50, 52, 51, 54}; break;
+    case 2: clips = {142, 59, 62, 60, 63}; break;
+    case 6: clips = {142, 59, 61, 60, 63}; break;
+    case 3: clips = {146, 73, 78, 76, 80}; break;
+    case 4: clips = {146, 73, 77, 75, 80}; break;
+    default: return false; // 8: PlayerTest::attack's snipe (0x305b58), not Character::shoot
+    }
+    return std::all_of(clips.begin(), clips.end(), [&](int32_t id) {
+        const auto clip = player.combatClips.find(id);
+        return clip != player.combatClips.end() && clip->second.source;
+    });
+}
+
+namespace {
 class MeleeNpc final : public RetailNpcCombat, public RetailNpcCombatHost, public RetailAiNpcCore {
 public:
     MeleeNpc(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, MeleeBody self)
@@ -3801,12 +3891,20 @@ public:
     }
 
     RetailNpcCombatContext context() { return {*this, *this, characterGlobals, combatGlobals}; }
-    // OG-422: NPC +388, the equipped Weapon: Fists (type 0) or the gun createWeapon built.
+    // OG-422: NPC +388, the equipped Weapon: Fists (type 0) or the gun createWeapon built. OG-496: the Player's is its
+    // WeaponManager's current Weapon (PlayerTest::getWeapon 0x301745): a gun whose clips CityRender's player carries
+    // (cityPlayerGunCarried), else Fists (a gun without them: CityPlayback::playerUnboundGunAttacks, open item).
     RetailCombatWeapon& weapon()
     {
+        if (self.player) return playerGunCarried() ? static_cast<RetailCombatWeapon&>(gun) : fists;
         if (self.melee->weapon.type == 0) return fists;
         return gun;
     }
+    // OG-496: the Player's current gun, when CityRender's player carries every clip Character.cpp selects for its
+    // weapon type (Character::ready 0x2f26ad, goToCombatIdle 0x2f257d, shoot 0x2f55d1, setReloadAnimation,
+    // goFromCombatToIdle 0x2f27c9) and getSpecificAnimation leaves the player's own clips (Weapon::isTwoHanded clear).
+    RetailWeaponState* playerGun() { return gun.playerWeapon(); }
+    bool playerGunCarried() { return playerGun() != nullptr; }
 
     // ---- bodies
     std::optional<MeleeBody> body(MeleeObject object)
@@ -3983,7 +4081,7 @@ public:
             std::int32_t weaponType() override { return npc.weapon().weaponType(); }
             bool weaponTwoHanded() override // Weapon::isTwoHanded 0x330391 (Fists: false)
             {
-                return npc.self.melee->weapon.type != 0 && npc.gun.definition().twoHanded;
+                return npc.weapon().weaponType() != 0 && npc.gun.definition().twoHanded;
             }
         } host{*this, self.player ? 0 : record().fields[1]}; // the player's Character +212 is 0 (only NPC::Load sets it)
         return retailCharacterSpecificAnimation(request, host);
@@ -4470,6 +4568,7 @@ void meleeShooted(MeleeNpc& world, MeleeBody victim, int32_t amount, MeleeObject
 
 void MeleeNpc::objectShooted(MeleeObject object, std::int32_t amount, MeleeObject source)
 {
+    if (self.player) ++playback.playerShotHits; // OG-496: a Player shot's Vehicle::shooted / Character::shooted
     // OG-487: Character::shoot's hit on a car (category 3): vt+0x9c Vehicle::shooted 0x308e81: dead (vt+0x54 isDead)
     // returns; else vt+0x84 Vehicle::applyDamage 0x30a2e1(amount, source, false), then Lock::getInstance() +4 == this
     // sets the billboard byte (0x308ea8..0x308eb6): CityRender's lock (locoLockTarget) names only a fight Character, so
@@ -5184,7 +5283,9 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
             if (clock.animation == -1 && playback.playerHealth > 0)
                 meleeSetAnimation(player, 164, 1.f, false, false, false);
             return;
-        case 89:
+        // OG-496: the combat idles 50 / 55 / 59 / 64 / 73 (the gun loops goToCombatIdle selects) take the same tail as 89
+        // (the jump table's words for them are 0x303cac's).
+        case 89: case 50: case 55: case 59: case 64: case 73:
             playback.playerCombat.movementFlags &= ~0x200u;
             return;
         default:
@@ -6493,6 +6594,9 @@ CityPlayback CityPlayback::detachedCopy() const
     // OG-490 review: nor the renderer's item world (CityItemDrops): a copy's NPC::die must not create Items or grab
     // puddles in this playback's world (it throws instead, as an unbound item world does).
     copy.itemDrops = nullptr;
+    // OG-496: nor the renderer's WeaponManager: a copy's player attacks with Fists and cannot reach this playback's
+    // Weapons or their scene host.
+    copy.playerArmory = nullptr;
     // OG-485: nor the Characters' bodies (they stay this playback's, in its vehicle world).
     copy.characterBodies.reset();
     return copy;
@@ -6980,7 +7084,8 @@ namespace {
 // other row is off this path and throws.
 class MeleePlayerAttack final : public RetailPlayerAttackSelf, public RetailPlayerAttackWorld {
 public:
-    explicit MeleePlayerAttack(MeleeNpc& player) : npc(player) {}
+    // OG-496: `locked` is PlayerTest +0x162 (targetLocked) as the caller's lock holds it after acquireTarget.
+    MeleePlayerAttack(MeleeNpc& player, std::function<bool()> locked = {}) : npc(player), locked(std::move(locked)) {}
     RetailCharacterCombatContext context() { return npc.context().characterContext(); }
 
     // ---- RetailPlayerAttackSelf
@@ -6989,12 +7094,30 @@ public:
     RetailCombatObject target() override { return npc.combatTarget(); }
     void setTarget(RetailCombatObject) override { meleeUnported("PlayerTest::_SetTarget (the player's attack)"); }
     void requestLock() override { meleeUnported("PlayerTest +0x161 (the player's attack)"); }
-    bool targetLocked() override { meleeUnported("PlayerTest +0x162 (the player's attack)"); }
-    bool isFacingTarget() override { meleeUnported("PlayerTest::isFacingTarget (the player's attack)"); }
+    bool targetLocked() override
+    {
+        if (!locked) meleeUnported("PlayerTest +0x162 (the player's attack)");
+        return locked();
+    }
+    // OG-496: PlayerTest::isFacingTarget 0x3025cd (RetailPlayerObject::isFacingTarget): _GetTarget()->GetPosition minus
+    // the player's position and the player's front, each with z = 0 and normalised; facing when their dot is above
+    // 0.9f. The original dereferences a NULL target.
+    bool isFacingTarget() override
+    {
+        const auto target = npc.combatTarget();
+        if (!target) meleeUnported("PlayerTest::isFacingTarget 0x3025cd with no target (original NULL dereference)");
+        auto direction = add(npc.objectPosition(target), scale(npc.combatPosition(), -1));
+        direction[2] = 0.f;
+        direction = retailSceneNormalizeVector(direction);
+        auto front = npc.combatFront();
+        front[2] = 0.f;
+        front = retailSceneNormalizeVector(front);
+        return front[0] * direction[0] + front[1] * direction[1] + front[2] * direction[2] > 0.9f;
+    }
     std::uint32_t movementFlags() override { return npc.combatFlags240(); }
     std::size_t photoTargetCount() override { meleeUnported("PlayerTest photo targets (the player's attack)"); }
     RetailCombatObject photoTarget(std::size_t) override { meleeUnported("PlayerTest photo targets (the player's attack)"); }
-    void ready(float) override { meleeUnported("Character::ready (the player's attack)"); }
+    void ready(float speed) override { retailCharacterReady(context(), speed); } // Character::ready 0x2f26ad
     bool kick() override { return retailCharacterKick(context()); }   // Character::kick 0x2f6fb9
     bool punch() override { return retailCharacterPunch(context()); } // Character::punch 0x2f710d
     bool isTargetInRange(float range, float cone) override
@@ -7003,7 +7126,19 @@ public:
     }
     void showBloodSplash(const RetailCombatPoint&) override { meleeUnported("Character::showBloodSplash (attack)"); }
     void goToIdle() override { npc.combatGoToIdle(); } // Character::goToIdle 0x2f1cfd
-    bool shoot(float, bool) override { meleeUnported("PlayerTest::shoot (the player's attack)"); }
+    // OG-496: PlayerTest::shoot 0x303b6d: Character::shoot(this + 4) 0x2f55d1 (retailCharacterShoot over the player's
+    // gun); when it fired, EventManager::raise(EvPlayer(22, 2)) on Application +0x38 (0x303b98: the renderer's
+    // receivers, CityPlayback::playerEvent) and 1, else 0.
+    bool shoot(float speed, bool pressed) override
+    {
+        auto& playback = npc.playback;
+        if (!npc.combatShoot(speed, pressed)) return false;
+        ++playback.playerShots;
+        if (!playback.playerEvent)
+            throw std::logic_error("OG-496: PlayerTest::shoot's EvPlayer(22, 2) without the renderer's receivers.");
+        playback.playerEvent(2);
+        return true;
+    }
 
     // ---- RetailPlayerAttackWorld
     RetailAttackableTargetWorld& targets() override { meleeUnported("GameObjectManager list 0 (the player's attack)"); }
@@ -7042,6 +7177,7 @@ public:
 
 private:
     MeleeNpc& npc;
+    std::function<bool()> locked;
 };
 } // namespace
 
@@ -7353,20 +7489,38 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
 // then tests its target (0x2f71b4: none lands nothing), isTargetInRange(range, cone), the victim and calls
 // Character::punched with the selected clip (93 / 94 -> 84, 92 -> 85, 95 -> 86, 144 -> 83) and the damage.
 // Deviation (as before OG-453): PlayerTest::Update's orientTowards is not ported; the press faces a locked target.
+// OG-496: with a gun current in the Player's WeaponManager (WeaponManager::getCurrentWeapon 0x3314b9) the gun tail
+// retailPlayerAttackArmed (0x305a5a..0x305ae4) runs instead, over the same Character: without +240 0x04000000 and not
+// `first`, Character::ready(1.0f) 0x2f26ad; a held lock (`targetLocked`, +0x162) not faced (PlayerTest::isFacingTarget
+// 0x3025cd) returns; else PlayerTest::shoot 0x303b6d (Character::shoot 0x2f55d1 over the Player's Weapon: Weapon::isReady
+// 0x330a49, the ready / shoot clips, LevelObject::CastRay 0x3179d5 along the target or the front, Weapon::shoot 0x331021
+// with its clip decrement, muzzle flash, bullet trace and sound, Character::shooted on a hit, then EvPlayer(22, 2)). A
+// gun whose clips the player does not carry (cityPlayerGunCarried) is refused before acquireTarget and counted
+// (playerUnboundGunAttacks, open item).
+static int32_t cityPlayerWeaponType(const CityPlayback& playback);
 static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, bool first,
-                             const std::function<std::optional<std::string>()>& acquire)
+                             const std::function<std::optional<std::string>()>& acquire,
+                             const std::function<bool()>& targetLocked = {})
 {
-    const auto target = acquire();
-    playback.playerCombat.target = target; // Character +260
     MeleeBody body{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening), nullptr,
                    "Player", true};
     MeleeNpc npc(playback, opening, terrain, body);
+    MeleeGun weapon(playback, *opening.payphone, body);
+    auto* gun = weapon.playerWeapon();
+    // OG-496 review: a current gun CityRender's player carries no clips for is counted, and the attack is the Fists
+    // one (the pre-OG-496 path), so the player is never left with no attack (it has no weapon selector, open item).
+    if (const auto type = cityPlayerWeaponType(playback); type != 0 && !gun) ++playback.playerUnboundGunAttacks[type];
+    const auto target = acquire();
+    playback.playerCombat.target = target; // Character +260
     if (const auto object = npc.combatTarget()) {
         const auto offset = add(npc.objectPosition(object), scale(playback.player->position, -1));
         if (offset[0] || offset[1]) playback.player->yaw = std::atan2(offset[0], -offset[1]) / radians;
     }
-    MeleePlayerAttack attack(npc);
-    MeleeGun weapon(playback, *opening.payphone, body);
+    MeleePlayerAttack attack(npc, targetLocked);
+    if (gun) {
+        retailPlayerAttackArmed({npc, attack, attack}, first);
+        return;
+    }
     weapon.withLoaded([&](RetailWeaponState& fists) { // WeaponManager::getCurrentWeapon: Fists (metatype 50)
         return retailPlayerAttackMelee({npc, attack, attack}, fists, first);
     });
@@ -7403,43 +7557,104 @@ static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening,
 //   (0x32d856); CControlManager::unlock 0x32d445 sets unknown12 too.
 // `attack(first, buffered)`: buffered is the update's own Pressed raise. `targetLocked` is read at the update, after
 // the press's acquireTarget.
-static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool released, bool stickMoved,
-                                  bool stickReleased, const std::function<bool()>& targetLocked,
+// OG-496: with a gun current (WeaponManager::getCurrentWeapon's type != 0: cityPlayerWeaponType) the handlers take
+// their gun branches:
+// * a release, handleAttackReleased 0x32e69d: +0x10 = 0, combatTimestamp = now, +0x1c = combatTimestamp (0x32e6e2);
+// * a press, handleAttackPressed 0x32e76d: +0x10 = 1, +0x1c = 0, +0x2e = 0, +0x20 = the old combatTimestamp
+//   (0x32e78e..0x32e79a), then as with Fists: combatTimestamp = now, handleStickReleased(true),
+//   PlayerTest::attack(!unknown45), unknown12 = 0, enterCombat (no buffered press);
+// * the button held (VirtualButton's EvVirtualButton Held on every touched frame after the first: the attack button down
+//   this frame without a press, CityPlayback::attackButtonDown), handleAttackHeld 0x32e6f9: +0x10 = 2, then (gun only)
+//   combatTimestamp = now, +0x2e = 1 once now >= +0x20 + 500, and with unknown12 set handleStickReleased(true),
+//   unknown12 = 0, PlayerTest::attack(true), else PlayerTest::attack(false);
+// * CControlManager::update 0x32d72d's gun part (after the 5000 ms exit; unknown45 is not updated): +0x1c set and
+//   (now >= +0x1c + 250 or +0x2e) sets unknown12 and zeroes +0x1c (0x32d836..0x32d844).
+static int32_t cityPlayerWeaponType(const CityPlayback& playback)
+{
+    auto* manager = playback.playerArmory ? playback.playerArmory->weaponManager() : nullptr;
+    auto* weapon = manager ? manager->getCurrentWeapon() : nullptr;
+    return weapon ? weapon->weaponType() : 0;
+}
+// OG-496 review: the handlers' gun branches need a gun the Player attacks with (cityPlayerGunCarried); with any other
+// gun current the attack is the Fists one (cityPlayerAttack), so the Fists branches run.
+static bool cityPlayerCarriedGun(const CityPlayback& playback, const CityOpening& opening)
+{
+    auto* manager = playback.playerArmory ? playback.playerArmory->weaponManager() : nullptr;
+    auto* weapon = manager ? manager->getCurrentWeapon() : nullptr;
+    return weapon && weapon->weaponType() != 0 && cityPlayerGunCarried(openingPlayer(opening), *weapon);
+}
+
+static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& opening, bool pressed, bool released,
+                                  bool stickMoved, bool stickReleased, const std::function<bool()>& targetLocked,
                                   const std::function<void(bool, bool)>& attack,
                                   const std::function<void()>& combatToIdle)
 {
     auto& control = playback.attackControl;
     const auto now = playback.meleeRealTimeMs;
     const bool locked = playback.controlsLocked();
+    const bool gun = cityPlayerCarriedGun(playback, opening);
     // handleStickReleased 0x32e5ed: PlayerTest::stopMoving(fast), resumeAttacking in combat (0x32e604), unknown13 = 0.
     const auto stickRelease = [&] {
         playback.player->walking = false;
         if (control.combatMode) retailPlayerResumeAttacking(playback.playerResumeAttack, playback.playerCombat.movementFlags);
     };
     const auto release = [&] {
+        control.handlerState = 0;
         control.combatMs = now;
+        if (gun) {
+            control.gunReleaseMs = now;
+            return;
+        }
         if (control.autoPressed && control.buffered) control.autoPressed = control.buffered = false;
         control.releaseMs = now;
     };
     const auto press = [&](bool buffered) {
-        if ((playback.playerCombat.movementFlags & 0x10000000u) && !control.autoPressed) control.buffered = true;
+        control.handlerState = 1;
+        if (gun) {
+            control.gunReleaseMs.reset();
+            control.heldLong = false;
+            control.previousCombatMs = control.combatMs;
+        } else if ((playback.playerCombat.movementFlags & 0x10000000u) && !control.autoPressed) {
+            control.buffered = true;
+        }
         control.combatMs = now;
         stickRelease(); // handleStickReleased(true)
         attack(!control.combo, buffered);
         control.stickEnabled = false;
         control.combatMode = true; // CControlManager::enterCombat
     };
+    const auto held = [&] {
+        control.handlerState = 2;
+        if (!gun) return;
+        control.combatMs = now;
+        if (now >= control.previousCombatMs.value_or(0) + 500u) control.heldLong = true;
+        if (control.stickEnabled) {
+            stickRelease(); // handleStickReleased(true)
+            control.stickEnabled = false;
+            attack(true, false);
+        } else {
+            attack(false, false);
+        }
+    };
     if (!locked) {
         if (stickMoved && control.stickEnabled) control.releaseMs.reset();
         if (stickReleased && control.stickEnabled) stickRelease(); // EvStickReleased: handleStickReleased(false)
         if (released) release();
         if (pressed) press(false);
+        else if (playback.attackButtonDown) held();
     }
     // OG-480 review: CControlManager::update 0x32d72d returns at 0x32d742 in a cinematic (controlUpdateSkipped).
     if (playback.controlUpdateSkipped) return;
     if (control.combatMode && (!control.combatMs || now >= *control.combatMs + 5000u) && !targetLocked()) {
         control.combatMode = false;
         combatToIdle();
+    }
+    if (gun) {
+        if (control.gunReleaseMs && (now >= *control.gunReleaseMs + 250u || control.heldLong)) {
+            control.stickEnabled = true;
+            control.gunReleaseMs.reset();
+        }
+        return;
     }
     control.combo = control.releaseMs && now <= *control.releaseMs + 500u;
     if (playback.playerCombat.movementFlags & 0x10000000u) return;
@@ -7453,6 +7668,38 @@ static void cityPlayerAttackInput(CityPlayback& playback, bool pressed, bool rel
     }
     control.autoPressed = true;
     if (!locked) press(true);
+}
+
+// OG-496: PlayerTest::Update 0x304ec9's Character::checkForWeaponReload 0x2f207d (0x30510a, on foot, after
+// CControlManager::update): with the Player's current gun empty (Weapon::getClip <= 0) and its ammunition type held
+// (WeaponManager::getAmmo > 0: PlayerTest is category 8), Weapon::reload(false, ammo) 0x330bf9 (the WeaponManager's
+// store, Weapon::playReloadSound) and the reload clip (setReloadAnimation: type 1 / 5 -> 51, looped).
+static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
+{
+    MeleeBody body{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening), nullptr,
+                   "Player", true};
+    MeleeNpc npc(playback, opening, terrain, body);
+    if (!npc.playerGun()) return; // Fists: getWeaponType 0 returns (0x2f2090); a gun not carried never fires
+    struct Host final : RetailCharacterReloadHost {
+        MeleeNpc& npc;
+        RetailWeapon* weapon = nullptr;
+        explicit Host(MeleeNpc& n) : npc(n) {}
+        RetailWeapon* getWeapon() override { return weapon; }
+        std::int32_t levelCategory() override { return 8; } // PlayerTest (s_type 8)
+        std::int32_t npcCategory428() override { meleeUnported("NPC +428 of the Player (setReloadAnimation)"); }
+        void setAnimation(const RetailAnimationRequest& request) override
+        {
+            npc.combatSetAnimation(request.animation, request.speed, request.loop, request.rootMotion,
+                                   request.directionalMotion);
+        }
+    } host{npc};
+    auto& ammo = playback.playerArmory->weaponManager()->ammunitionStore();
+    npc.gun.withPlayerWeapon([&](RetailWeaponState& state) {
+        host.weapon = &state.weapon();
+        const auto before = state.clip();
+        checkRetailCharacterWeaponReload(host, ammo, state);
+        if (before <= 0 && state.clip() > 0) ++playback.playerReloads;
+    });
 }
 
 // OG-461: PlayerTest::attack 0x305a1d's acquireTarget 0x3035d1 with no target (Character +260): the first fight
@@ -7481,7 +7728,7 @@ void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityT
     // and plays its sound with no target (0x2f71b4).
     bool lock = locked;
     const auto targetLocked = [&] { return lock || (locoLockTarget && locoOpponents.count(*locoLockTarget)); };
-    cityPlayerAttackInput(*this, pressed, released, stickMoved, stickReleased, targetLocked,
+    cityPlayerAttackInput(*this, opening, pressed, released, stickMoved, stickReleased, targetLocked,
                           [&](bool first, bool buffered) {
         // OG-457: the update's buffered press is one more PlayerTest::attack, whose acquireTarget 0x3035d1 runs again
         // with no lock (the caller took the lock for the presses it saw: acquirePayphoneLock).
@@ -7492,8 +7739,9 @@ void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityT
             // getAttackableTarget over no Character (no fight Character, no payphone attacker) returns none.
             if (locoOpponents.empty()) return std::nullopt;
             return cityAcquireLocoTarget(*this, opening, terrain);
-        });
+        }, targetLocked);
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
+    cityPlayerCheckWeaponReload(*this, opening, terrain); // OG-496
 }
 
 void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
@@ -7533,10 +7781,12 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
     // target (Character +260), getAttackableTarget(this + 4, WeaponManager::getCurrentWeapon(), NULL) becomes the lock
     // (_SetTarget(target, true): Character::goToCombatIdle at 0x3012c4; lockRequested = 1). OG-451 / OG-453: with no
     // lock the punch still swings (its clip, lrand48 draw and swing sound) and lands on nothing (0x2f71b4).
-    cityPlayerAttackInput(*this, pressed, released, stickMoved, stickReleased,
-                          [&] { return locoLockTarget.has_value(); }, [&](bool first, bool) {
-        cityPlayerAttack(*this, opening, terrain, first, [&] { return cityAcquireLocoTarget(*this, opening, terrain); });
+    const auto targetLocked = [&] { return locoLockTarget.has_value(); };
+    cityPlayerAttackInput(*this, opening, pressed, released, stickMoved, stickReleased, targetLocked, [&](bool first, bool) {
+        cityPlayerAttack(*this, opening, terrain, first, [&] { return cityAcquireLocoTarget(*this, opening, terrain); },
+                         targetLocked);
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
+    cityPlayerCheckWeaponReload(*this, opening, terrain); // OG-496
     // OG-423: no once-hit trigger: the victim's NPC::notifyAttacked (meleeNotifyAttacked) raised EvNPC 9.
 }
 
@@ -7614,10 +7864,12 @@ std::optional<std::string> CityPlayback::playerAttackableTarget(const CityOpenin
     if (!factions) throw std::logic_error("PlayerTest::getAttackableTarget: CityPlayback has no Factions::s_factions.");
     return withCityLockObjects(*this, opening, payphoneLock, [&](std::vector<CityLockObject>& objects) {
         CityPlayerLockWorld world(objects, *factions, viewFrustum.get());
-        // The player's current Weapon (WeaponManager::getCurrentWeapon 0x3314b9): Fists on this path (Character
-        // +388's words, metatype 50), loaded as Weapon::Load leaves it.
+        // The player's current Weapon (WeaponManager::getCurrentWeapon 0x3314b9): Fists (Character +388's words,
+        // metatype 50, loaded as Weapon::Load leaves it) or (OG-496) the WeaponManager's current gun.
         MeleeGun weapon(*this, *opening.payphone, objects.back().body);
-        const auto found = weapon.withLoaded([&](RetailWeaponState& fists) {
+        auto* gun = weapon.playerWeapon();
+        const auto found = gun ? retailPlayerGetAttackableTarget(world, world, world.playerToken(), gun, nullptr)
+                               : weapon.withLoaded([&](RetailWeaponState& fists) {
             return retailPlayerGetAttackableTarget(world, world, world.playerToken(), &fists, nullptr);
         });
         if (!found) return std::optional<std::string>{};
@@ -8159,7 +8411,18 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         // 0x2fe269 / attachWeaponToHand 0x2fd4bd). A defeated body shows none (NPC::die's weapon drop is not ported).
         const auto* armed = loco && loco->health > 0 ? &loco->melee
             : pursuer && playback.payphoneOpponentHealth > 0 ? &playback.payphoneMelee : nullptr;
-        if (armedHands && armed && armed->weapon.type != 0 &&
+        // OG-496: the Player on foot holds its WeaponManager's current gun (WeaponManager::setWeapon 0x331821's hand
+        // nodes, WeaponManager::getRHWeaponNode / getLHWeaponNode: r_h_weapon-node / l_h_weapon-node), its muzzle flash
+        // shown by Weapon::shoot (the player's CityMeleeState::Weapon::muzzleShownMs, MeleeGun).
+        std::optional<uint32_t> playerGunMetatype;
+        if (player && playback.playerHealth > 0 && !(playback.vehicle && playback.vehicle->occupied) &&
+            playback.playerArmory)
+            if (auto* manager = playback.playerArmory->weaponManager())
+                if (auto* current = manager->getCurrentWeapon();
+                    current && current->weaponType() != 0 && cityPlayerGunCarried(actor, *current)) // OG-496 review
+                    playerGunMetatype = playback.playerArmory->weaponMetatype(*current);
+        if (playerGunMetatype) armed = &playback.playerCombat;
+        if (armedHands && armed && (armed->weapon.type != 0 || playerGunMetatype) &&
             std::none_of(armedHands->begin(), armedHands->end(), [&](const CityArmedHand& hand) { return hand.name == actor.name; })) {
             const auto right = meleeNodeIndex(actor, "r_h_weapon-node");
             const auto left = meleeNodeIndex(actor, "l_h_weapon-node");
@@ -8167,7 +8430,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
                 throw std::logic_error("CityRender: armed " + actor.name + " has no hand weapon nodes (NPC::Load's getSceneNodeFromName).");
             CityArmedHand hand;
             hand.name = actor.name;
-            hand.metatype = armed->weapon.metatype;
+            hand.metatype = playerGunMetatype ? *playerGunMetatype : armed->weapon.metatype;
             hand.rightHand = sceneMatrix(compose(world, transforms.at(*right)));
             hand.leftHand = sceneMatrix(compose(world, transforms.at(*left)));
             hand.muzzleShownMs = armed->weapon.muzzleShownMs;

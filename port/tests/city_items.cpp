@@ -13,6 +13,7 @@
 // the second Beretta, the weapon limit, the shotgun switch, the rocket launcher's stop; Item::addAmmo).
 
 #include "city_assets.h"
+#include "city_collision_fixture.h" // OG-496: the armed fight fixture (CityPlayback over synthetic Characters)
 #include "city_items.h"
 #include "filesystem.h"
 #include "retail_actor_material.h"
@@ -66,6 +67,41 @@ struct WeaponsHost final : RetailWeaponManagerHost, RetailWeaponHud {
     {
         return {records, *this, *this, achievements};
     }
+};
+
+// OG-496: the gun scene CityPlayback binds for a Weapon.cpp call (CityPlayerArmory::bindWeaponScene): the device timer
+// and the sound, recorded; the others are not reached by Weapon::isReady.
+struct WeaponScene final : RetailWeaponHost {
+    std::uint32_t now = 0;
+    std::vector<std::int32_t> sounds;
+    std::uint32_t realTime() override { return now; }
+    void playSound(std::int32_t id) override { sounds.push_back(id); }
+    [[noreturn]] static void unreached(const char* name) { throw std::logic_error(std::string("WeaponScene: ") + name); }
+    void recordWeapon(std::int32_t, bool) override { unreached("recordWeapon"); }
+    void toggleWeaponSelector(bool) override { unreached("toggleWeaponSelector"); }
+    void launchRocket(RetailLevelObject*, const RetailWeaponPoint&) override { unreached("launchRocket"); }
+    void playBulletTrace(const RetailWeaponPoint&, const RetailWeaponPoint&, bool, const RetailWeaponPoint&) override
+    {
+        unreached("playBulletTrace");
+    }
+    RetailWeaponPoint muzzleOrigin(RetailWeaponNode) override { unreached("muzzleOrigin"); }
+    void setPhotoTaken() override { unreached("setPhotoTaken"); }
+    void setVisible(RetailWeaponNode, bool) override { unreached("setVisible"); }
+    void addChild(RetailWeaponNode, RetailWeaponNode) override { unreached("addChild"); }
+    void removeAll(RetailWeaponNode) override { unreached("removeAll"); }
+    void remove(RetailWeaponNode) override { unreached("remove"); }
+    void updateAbsolutePosition(RetailWeaponNode, bool) override { unreached("updateAbsolutePosition"); }
+    void drop(RetailWeaponNode) override { unreached("drop"); }
+    RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view) override { unreached("sceneNodeFromUid"); }
+    std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override { unreached("firstTimeline"); }
+    void setLoop(RetailWeaponTimeline, bool) override { unreached("setLoop"); }
+    void jumpToStart(RetailWeaponTimeline) override { unreached("jumpToStart"); }
+    void jumpToEnd(RetailWeaponTimeline) override { unreached("jumpToEnd"); }
+    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override { unreached("setFlashCallback"); }
+    RetailWeaponNode constructFlash(const std::string&) override { unreached("constructFlash"); }
+    RetailWeaponNode constructSecondary(const std::string&) override { unreached("constructSecondary"); }
+    void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override { unreached("setMaterialFlag"); }
+    void addToRoot(RetailWeaponNode) override { unreached("addToRoot"); }
 };
 
 // The renderer side, recorded.
@@ -166,6 +202,8 @@ std::map<uint32_t, CityWeaponMetatype> syntheticWeapons()
         record.ammoType = ammoTypes[size_t(type)];
         record.clipSize = 10 + type;
         record.range = 100;
+        record.shootFrequency = 4;    // OG-496: Weapon::isReady 0x330a49's 1000 / 4 = 250 ms
+        record.dryShootFrequency = 2; // 500 ms between dry clicks
         record.doubleWeapon = type == 2;
         records.emplace(static_cast<uint32_t>(retailWeaponTypeMetatypes[size_t(type)]), record);
     }
@@ -201,8 +239,8 @@ void playerWeapons()
     require(manager.getCurrentWeapon()->weaponType() == 0 && manager.getAmmo(0) == 0 && manager.getWeaponLimitedTo(-1) == -1 &&
                 weapons.weaponObjects() == 20,
             "After init the Player does not hold Fists with no ammunition and no weapon limit, or not 20 Weapons exist.");
-    // CHudManager::switchWeapon(int)(1) on the unlocked Beretta: setWeaponAnim(1), swapWeapon(1), Ammo::setWeapon; a gun
-    // left current is counted (no gun scene on CityRender's Player).
+    // CHudManager::switchWeapon(int)(1) on the unlocked Beretta: setWeaponAnim(1), swapWeapon(1), Ammo::setWeapon. OG-496:
+    // no longer counted (CityPlayback fires the current gun).
     auto* beretta = manager.getWeaponInList(1);
     beretta->unlock(); // Weapon::unlock: recordWeapon(1, false), the selector shown
     require(host.stat28() == 3 && host.selector.back(), "Weapon::unlock did not set stat 28 bit 1 and show the selector.");
@@ -210,10 +248,49 @@ void playerWeapons()
     require(manager.getCurrentWeapon() == beretta && manager.current(0) == 1 && host.anims == std::vector<std::int32_t>{1} &&
                 host.ammoWeapons == std::vector<RetailWeaponState*>{beretta},
             "CHudManager::switchWeapon(1) did not make the Beretta current with the HUD button and Ammo set.");
-    require(weapons.gunSwitches() == std::map<std::int32_t, std::uint64_t>{{1, 1}},
-            "The switch to the Beretta was not counted once.");
+    // OG-496: the CityPlayerArmory face: the manager while loaded, the Beretta's metatype (8, retailWeaponTypeMetatypes),
+    // and Weapon::isReady's timer and dry sound through the bound scene only.
+    CityPlayerArmory& armory = weapons;
+    require(armory.weaponManager() == &manager && armory.weaponMetatype(*beretta) == 8u &&
+                armory.weaponMetatype(*manager.getWeaponInList(0)) ==
+                    static_cast<std::uint32_t>(retailWeaponTypeMetatypes[0]),
+            "CityPlayerArmory does not give the loaded WeaponManager or the Weapons' metatypes.");
+    refused = false;
+    try {
+        beretta->isReady(false);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "Weapon::isReady reached a device timer with no gun scene bound.");
+    WeaponScene scene;
+    armory.bindWeaponScene(&scene);
+    scene.now = 1000;
+    require(beretta->isReady(false) && scene.sounds.empty(), "The loaded Beretta was not ready through the bound scene.");
+    beretta->setClip(0);
+    require(!beretta->isReady(false) && scene.sounds == std::vector<std::int32_t>{258},
+            "The empty Beretta's Weapon::isReady did not play dry sound 258 through the bound scene.");
+    scene.now += 100;
+    require(!beretta->isReady(false) && scene.sounds.size() == 1, "The dry click repeated inside 1000 / 2 ms.");
+    armory.bindWeaponScene(nullptr);
+    beretta->setClip(beretta->clipSize());
     weapons.hudSwitchWeapon(0);
-    require(manager.current(0) == 0 && weapons.gunSwitches().size() == 1, "The switch back to Fists was counted.");
+    require(manager.current(0) == 0, "The switch back to Fists did not make Fists current.");
+    // OG-496: CHudManager::limitToWeapon(1) 0x323cdd: WeaponManager::limitToWeapon(1, -1), then CHudManager::switchWeapon()
+    // (nextWeapon(1) under the limit reaches the Beretta); limitToWeapon(-1) frees it and switchWeapon() moves on.
+    const auto animsBefore = host.anims.size();
+    weapons.limitToWeapon(1);
+    require(manager.getWeaponLimitedTo(-1) == 1 && manager.current(0) == 1 && host.anims.size() == animsBefore + 1 &&
+                host.anims.back() == 1,
+            "CHudManager::limitToWeapon(1) did not limit to and switch to the Beretta.");
+    weapons.hudSwitchWeapon();
+    require(manager.current(0) == 1, "CHudManager::switchWeapon() left the weapon the limit holds.");
+    weapons.limitToWeapon(0);
+    require(manager.getWeaponLimitedTo(-1) == 0 && manager.current(0) == 0,
+            "CHudManager::limitToWeapon(0) did not hold Fists.");
+    weapons.limitToWeapon(-1);
+    require(manager.getWeaponLimitedTo(-1) == -1 && host.anims.size() == animsBefore + 4,
+            "CHudManager::limitToWeapon(-1) did not free the limit with its switchWeapon().");
+    weapons.hudSwitchWeapon(0);
     // The projectile weapon's switch reaches Weapon::reloadRocket's CreateGameObjectFromMetatype(126): no owner.
     refused = false;
     try {
@@ -256,7 +333,130 @@ void playerWeapons()
                 weapons.manager().getCurrentWeapon()->weaponType() == 0,
             "The reload's WeaponManager::clean and init did not give fresh Weapons.");
     require(weapons.weaponObjects() == 20, "The reload's WeaponManager::clean did not destroy the old Weapons.");
-    std::cout << "City Player weapons: init, the HUD switches, the rocket stop, Revive, reload.\n";
+    std::cout << "City Player weapons: init, the HUD switches, the armory and its bound scene, LimitToWeapon, the rocket "
+                 "stop, Revive, reload.\n";
+}
+
+// OG-496: CityPlayback's Player with the WeaponManager's Beretta current (playerArmory), over the armed fight fixture
+// (tests/city_collision_fixture.h: Characters 120 cm weapon nodes, a skinned box, the metatypes.gmap Beretta). The
+// attack button's press and hold (COnFootControlHandler::handleAttackPressed 0x32e76d / handleAttackHeld 0x32e6f9)
+// reach PlayerTest::attack 0x305a1d's gun tail (retailPlayerAttackArmed), PlayerTest::shoot 0x303b6d (Character::shoot
+// 0x2f55d1 over the WeaponManager's Weapon: Weapon::isReady, the 140 / 53 / 50 clips, LevelObject::CastRay,
+// Weapon::shoot's round, Character::shooted on the NPC, EvPlayer(22, 2)) and Character::checkForWeaponReload 0x2f207d;
+// poseCityActors draws the Beretta from the Player's hand nodes. A gun whose clips CityRender does not bind (here the
+// synthetic weapon 3) refuses the attack and is counted.
+void playerGunFight()
+{
+    const auto terrain = city_collision::armedTestTerrain();
+    auto opening = city_collision::armedTestOpening(0);
+    opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x244, 0); // category 6, faction 2, Fists
+    opening.actors.front().npcFaction = 2;
+    auto records = syntheticWeapons();
+    records[8] = opening.payphone->weaponMetatypes.at(8);
+    records[50] = opening.payphone->weaponMetatypes.at(50);
+    WeaponsHost host;
+    CityPlayerWeapons weapons(host.owners(records));
+    weapons.load();
+    auto& manager = weapons.manager();
+    auto* beretta = manager.getWeaponInList(1);
+    beretta->unlock();
+    weapons.hudSwitchWeapon(1);
+    manager.setAmmo(1, 24);
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    CityPlayback playback;
+    playback.random48 = &random;
+    playback.factions = &factions;
+    playback.cameraPosition = std::array<float, 3>{0, -900, 300};
+    playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+    playback.player = CityPlayerPose{{0, -400, 0}, 0};
+    playback.viewFrustum = std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum({{0, -900, 300}, {0, 0, 90}}));
+    playback.playerArmory = &weapons;
+    std::vector<std::int32_t> events;
+    playback.playerEvent = [&](std::int32_t id) { events.push_back(id); };
+    playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+    auto& loco = playback.locoOpponents.at("Loco_00");
+    // Opcode 46 (FactionsAttack): the faction 2 Loco attacks the Player, so NPC::isHostileTo 0x2fe0e9 holds and the
+    // gun's PlayerTest::getAttackableTarget 0x303315 takes it (Fists take any NPC).
+    playback.playerHealth = 100000;
+    playback.factionsAttack(opening, terrain);
+    // Press, then hold: shots until the clip is empty and Character::checkForWeaponReload reloads it.
+    playback.punchLocoOpponent(opening, terrain, 0, true, false);
+    std::uint64_t counted = 0;
+    bool clipCounted = true;
+    std::size_t traces = 0;
+    for (int frame = 0; frame < 3000 && playback.playerReloads == 0; ++frame) {
+        playback.attackButtonDown = true;
+        const auto shots = playback.playerShots;
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        playback.updateLocoFight(opening, terrain, 16);
+        counted += playback.playerShots - shots;
+        traces = std::max(traces, cityBulletTraces(playback).size());
+        if (playback.playerReloads == 0) clipCounted &= beretta->clip() == 12 - static_cast<std::int32_t>(counted);
+    }
+    playback.attackButtonDown = false;
+    std::cout << "Player Beretta: " << playback.playerShots << " shots, " << playback.playerShotHits << " hits, "
+              << playback.playerReloads << " reloads; Loco_00 health " << loco.health << "; ammunition 1 "
+              << manager.getAmmo(1) << "; lock " << playback.locoLockTarget.value_or("none") << "; yaw "
+              << playback.player->yaw << ".\n";
+    require(playback.playerShots == 12 && clipCounted,
+            "The held attack did not fire the Beretta's 12 rounds one Weapon::shoot each.");
+    require(std::count(events.begin(), events.end(), 2) == 12, "PlayerTest::shoot did not raise EvPlayer(22, 2) per shot.");
+    require(playback.playerShotHits > 0 && loco.health < 100, "No Beretta shot hit the fight NPC (Character::shooted).");
+    require(playback.playerReloads == 1 && beretta->clip() == 12 && manager.getAmmo(1) == 12,
+            "Character::checkForWeaponReload did not reload the empty Beretta from the ammunition.");
+    require(traces > 0 && playback.npcShots == 0, "The Player's shots played no bullet trace, or counted as NPC shots.");
+    // The Beretta hangs from the Player's hand nodes (WeaponManager::setWeapon's r_h_weapon-node) on
+    // its combat clip.
+    {
+        std::vector<CityArmedHand> hands;
+        std::vector<CityVertex> vertices(16);
+        const auto drawnOwner = std::make_unique<CityOpening>(opening);
+        drawnOwner->actors[1].model.meshes.emplace_back();
+        poseCityActors(*drawnOwner, {CitySkinRange{1, 0, 0}}, playback, vertices.data(), 0.0, std::nullopt, nullptr,
+                       nullptr, &hands);
+        require(hands.size() == 1 && hands[0].name == "Player" && hands[0].metatype == 8 &&
+                    std::abs(hands[0].rightHand[14] - 120) < 1e-3f,
+                "poseCityActors did not draw the Player's current Beretta from its hand weapon node.");
+    }
+    // The synthetic weapon 3 has no CityRender clips: PlayerTest::attack's gun tail is not run (counted, nothing
+    // fires); OG-496 review: the press is the Fists attack instead (Character::punch's clip), so the player is never
+    // left without an attack, and no gun is drawn.
+    manager.getWeaponInList(3)->unlock();
+    weapons.hudSwitchWeapon(3);
+    const auto shots = playback.playerShots;
+    bool punched = false, fistsRelease = false;
+    for (int frame = 0; frame < 120; ++frame) {
+        playback.punchLocoOpponent(opening, terrain, 16, frame == 60, false, frame == 61);
+        const auto clip = playback.playerCombat.clock.animation;
+        punched |= clip == 92 || clip == 93 || clip == 94 || clip == 95 || clip == 144;
+        // handleAttackReleased's Fists branch (CControlManager +0x24), not the gun's +0x1c.
+        if (frame == 61)
+            fistsRelease = playback.attackControl.releaseMs.has_value() && !playback.attackControl.gunReleaseMs;
+    }
+    require(fistsRelease, "The attack input took its gun branches for a gun CityRender's player cannot fire.");
+    require(playback.playerShots == shots && playback.playerUnboundGunAttacks.count(3) &&
+                playback.playerUnboundGunAttacks.at(3) >= 1,
+            "An attack with a gun CityRender has no clips for fired or was not counted.");
+    require(punched, "An attack with a gun CityRender has no clips for did not fall back to the Fists punch.");
+    {
+        std::vector<CityArmedHand> hands;
+        std::vector<CityVertex> vertices(16);
+        const auto drawnOwner = std::make_unique<CityOpening>(opening);
+        drawnOwner->actors[1].model.meshes.emplace_back();
+        poseCityActors(*drawnOwner, {CitySkinRange{1, 0, 0}}, playback, vertices.data(), 0.0, std::nullopt, nullptr,
+                       nullptr, &hands);
+        require(hands.empty(), "poseCityActors drew a gun CityRender's Player cannot use.");
+    }
+    // cityPlayerGunCarried: the Beretta (type 1) needs Character.cpp's 140 / 50 / 53 / 51 / 54 on the Player; without
+    // the shoot clip 53 (52 is type 5's) it is not carried.
+    auto& playerActor = opening.actors[1];
+    require(cityPlayerGunCarried(playerActor, *beretta), "The Player carrying 50..54 / 140 does not carry the Beretta.");
+    playerActor.combatClips.erase(53);
+    require(!cityPlayerGunCarried(playerActor, *beretta), "The Player without clip 53 still carries the Beretta.");
+    playback.playerArmory = nullptr;
+    std::cout << "City Player gun: the Beretta drawn, fired, hit and reloaded; the unbound gun counted, punched with Fists.\n";
 }
 
 std::size_t transparentSurfaces(const RetailActorDrawList& list)
@@ -383,8 +583,7 @@ void actualAssets(const std::filesystem::path& directory)
                 host->sounds.back() == 143,
             "The BerettaWeapon Item was not picked up with sound 143 and destroyed.");
     require(!manager.getWeaponInList(1)->isLocked() && manager.getCurrentWeapon()->weaponType() == 1 &&
-                manager.getAmmo(0) == 12 && weaponsHost->anims == std::vector<std::int32_t>{1} &&
-                weapons->gunSwitches() == std::map<std::int32_t, std::uint64_t>{{1, 1}},
+                manager.getAmmo(0) == 12 && weaponsHost->anims == std::vector<std::int32_t>{1},
             "The BerettaWeapon Item's Item::add did not unlock weapon 1, switch to it and add 12 rounds.");
     std::cout << "BerettaWeapon Item: weapon 1 unlocked (clip size " << manager.getWeaponInList(1)->clipSize()
               << "), ammunition 0 = " << manager.getAmmo(0) << ".\n";
@@ -419,7 +618,7 @@ void actualAssets(const std::filesystem::path& directory)
     manager.limitToWeapon(-1, -1);
     // The shotgun Item (Item::drop(128) -> 129, type 6: addWeapon(4)): 1 < 4, the HUD switches to weapon 4.
     pickupDropped(128);
-    require(manager.current(0) == 4 && weaponsHost->anims.back() == 4 && weapons->gunSwitches().at(4) == 1 &&
+    require(manager.current(0) == 4 && weaponsHost->anims.back() == 4 &&
                 manager.getAmmo(2) > 0,
             "The shotgun Item did not switch the HUD to weapon 4 with its rounds.");
     // The rocket launcher Item (Item::drop(123) -> 124, type 8: addWeapon(7)): its switch reaches Weapon::reloadRocket's
@@ -488,6 +687,7 @@ int main(int argc, char** argv)
     try {
         spawnRootMatrix();
         playerWeapons();
+        playerGunFight();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "City item checks passed.\n";
         return 0;

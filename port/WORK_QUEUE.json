@@ -10673,8 +10673,26 @@
     },
     {
       "id": "OG-496",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender player gun use: when the WeaponManager current weapon is a gun, the player aims, locks, fires and draws the gun (hand-attached weapon scene, Weapon::fire, ammo, bullets through the existing shot path), the walking HUD draws the weapon button and Ammo, and LimitToWeapon (script commands 80/81) is honoured; replaces the counted gun switches from OG-493.",
+      "notes": "Done (BATCH167, no pin moved): with a carried 1-handed gun (types 1/5, clip 53) the player locks, aims and fires: PlayerTest::attack 0x305a1d gun tail (shared retailPlayerAttackArmed), isFacingTarget 0x3025cd, PlayerTest::shoot 0x303b6d (EvPlayer(22,2)), switchAnim 0x303c0c tail, checkForWeaponReload 0x2f207d, COnFootControlHandler press/held/release 0x32e76d/0x32e6f9/0x32e69d (F / gamepad Y held), MeleeGun on the WeaponManager Weapon via CityPlayerArmory, shots through the NPC gun shot path, gun drawn as CityArmedHand; LimitToWeapon cmds 80/81 (CHudManager::limitToWeapon 0x323cdd) via a timeline record per scene. Reviewer guard: a current gun CityRender cannot fire (duals 2/6, 3/4/7/8) is counted and the player punches; it is not drawn. Open: dual / two-handed / sniper / rocket clips not bound; empty gun cannot be put away (no weapon switch input, OG-497); HUD weapon button / Ammo / selector not drawn; some 80/81 commands not run (17 cmds 3/59/96, 25/204, 31/146, 34/35/37); 25/117 and 25/158 run twice (same end state); script 31 earlier gun lost to Fists; no weapon save blocks; gunshots raise no wanted level / panic; gun drawn from hand matrices."
+    },
+    {
+      "id": "OG-497",
+      "status": "TODO",
+      "description": "CityRender weapon switch input (priority: an empty gun cannot be put away today): port handleWeaponSwitched 0x32e588 / PlayerTest::switchWeapon 0x3016b4 / Character::switchWeapon with retailPlayerSwitchWeapon, the walking HUD weapon button and weapon selector drawing and touch/keyboard input, and the Ammo display.",
+      "notes": ""
+    },
+    {
+      "id": "OG-498",
+      "status": "TODO",
+      "description": "CityRender dual / two-handed / sniper gun use: bind anim_ingame.bdae combat_gun_duals_* 59..63, idle_to_combat_gun_duals 142 and the two-handed/sniper clips so weapon types 2/6/3/4/8 fire as in the original, replacing the OG-496 punch guard.",
+      "notes": ""
+    },
+    {
+      "id": "OG-499",
+      "status": "TODO",
+      "description": "Player gunshots raise the wanted level and pedestrian panic as in the original (OG-496 open item).",
       "notes": ""
     }
   ],

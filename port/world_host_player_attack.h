@@ -157,6 +157,11 @@ bool retailPlayerAttack(RetailPlayerAttackContext, bool first);
 // Character::goToIdle 0x2f1cfd (0x305b60) and Character::punch 0x2f710d is called (0x305b0c; PlayerTest has no punch
 // override: the call is a direct bl).
 bool retailPlayerAttackMelee(RetailPlayerAttackContext, RetailWeaponState &weapon, bool first);
+// PlayerTest::attack 0x305a1d's gun / projectile tail (0x305a5a..0x305ae4, a weapon isGun 0x330399 or isProjectile
+// 0x3303bd), shared by retailPlayerAttack and the CityPlayback player (OG-496): speed = first ? 2.0f : 1.0f; without
+// +0xf0 0x04000000 and not `first`, Character::ready(speed) 0x2f26ad and 0; a held lock (+0x162) not facing its
+// target (PlayerTest::isFacingTarget 0x3025cd) returns 0; else vt+0x14 PlayerTest::shoot(speed, first) 0x303b6d.
+bool retailPlayerAttackArmed(RetailPlayerAttackContext, bool first);
 // PlayerTest::resumeAttacking 0x3015b9 (OG-461: shared by RetailWorldControlsFoot and the CityPlayback player):
 // PlayerTest +0x148 = 1 (0x3015c0), then +0xf0 (Character +236 movementFlags) &= 0xfffffdff (0x3015c8).
 inline void retailPlayerResumeAttacking(std::int32_t &resumeAttack, std::uint32_t &movementFlags) {

@@ -239,7 +239,6 @@ bool retailPlayerPhoto(RetailPlayerAttackContext c, RetailWeaponState &weapon) {
 
 // PlayerTest::attack(bool first) 0x305a1d.
 bool retailPlayerAttack(RetailPlayerAttackContext c, bool first) {
-    const float speed = first ? 2.0f : 1.0f; // 0x40000000 / 0x3f800000
     auto &weapon = requireWeapon(c.world.currentWeapon(), "PlayerTest::attack 0x305a3e");
     if (weapon.weaponType() == 8 || weapon.weaponType() == 9) {
         if (!weapon.isReady(false)) // 0x305a84
@@ -253,17 +252,22 @@ bool retailPlayerAttack(RetailPlayerAttackContext c, bool first) {
         return false;
     }
     retailPlayerAcquireTarget(c); // 0x305a52
-    if (weapon.isGun() || weapon.isProjectile()) {
-        const std::uint32_t flags = c.player.movementFlags(); // +0xf0
-        if (!(flags & 0x04000000u) && !first) {                // 0x305a64 / 0x305ac2
-            c.player.ready(speed);                             // Character::ready 0x2f26ad
-            return false;
-        }
-        if (c.player.targetLocked() && !c.player.isFacingTarget()) // +0x162, PlayerTest::isFacingTarget 0x3025cd
-            return false;
-        return c.player.shoot(speed, first); // vt+0x14 PlayerTest::shoot 0x303b6d
-    }
+    if (weapon.isGun() || weapon.isProjectile())
+        return retailPlayerAttackArmed(c, first);
     return retailPlayerAttackMelee(c, weapon, first);
+}
+
+// PlayerTest::attack 0x305a1d's gun / projectile tail (0x305a5a..0x305ae4), after acquireTarget.
+bool retailPlayerAttackArmed(RetailPlayerAttackContext c, bool first) {
+    const float speed = first ? 2.0f : 1.0f;              // 0x40000000 / 0x3f800000
+    const std::uint32_t flags = c.player.movementFlags(); // +0xf0
+    if (!(flags & 0x04000000u) && !first) {                // 0x305a64 / 0x305ac2
+        c.player.ready(speed);                             // Character::ready 0x2f26ad
+        return false;
+    }
+    if (c.player.targetLocked() && !c.player.isFacingTarget()) // +0x162, PlayerTest::isFacingTarget 0x3025cd
+        return false;
+    return c.player.shoot(speed, first); // vt+0x14 PlayerTest::shoot 0x303b6d
 }
 
 // PlayerTest::attack 0x305a1d's melee tail (0x305ae6..0x305b64), after acquireTarget and the gun tests.

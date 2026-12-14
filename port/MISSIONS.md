@@ -782,7 +782,9 @@ Recorded, not changed:
 - LimitToWeapon(0) / release (80 / 81: 5, 41, 56, 94, 117, 158, 170, 204)
   are dropped by the timeline reader (city_assets readCinematic), as in the
   other missions' scenes. Their effect is the HUD weapon switch
-  (hudLimitToWeapon, CHudManager), HUD code that OG-407 owns.
+  (hudLimitToWeapon, CHudManager), HUD code that OG-407 owns. (OG-496: the timeline reader now records them
+  and CityRender runs them at their scene time, except 204, which runs after the scene in another command run;
+  VEHICLE.md "OG-496".)
 - Fight 228 / 229 NPCWeapon(Loco_00 / Loco_01, 0) are validated by the reader and, since OG-422,
   run at the fight handoff (`postLcFightWeapons`, `CityPlayback::setNpcWeapon`): both Locos keep
   Fists (their record weapon is the Beretta), and keep +392 = 0 into script 27 in a chain.
@@ -845,7 +847,8 @@ Stops found and ported:
 Recorded, not changed:
 
 - 5 / 36 LimitToWeapon(0) and 28 / 48 release (80 / 81) are dropped by the
-  timeline reader, as in every other scene (HUD, OG-407; see OG-409).
+  timeline reader, as in every other scene (HUD, OG-407; see OG-409). (OG-496: recorded and run at their
+  scene time; VEHICLE.md "OG-496".)
 - The Cooper's chase was `pursueCityVehicle` (straight pursuit at the scene's
   CarSetSpeed). Since OG-441 it is the vehicle AI VehicleChasePlayer 0x33afda
   installs (addAI(8), ai target, flags344; VEHICLE.md "OG-441").
@@ -913,7 +916,8 @@ Recorded, not changed:
   37 (25, 28, 29, 72); others: 0, 1, 2, 4, 5, 17, 34-36, 38, 39, 41, 42, 45,
   47-49, 51-66, 75. Each needs its own bind and live-frame check.
 - 5 / 26 LimitToWeapon(0) and 69 / 84's release (80 / 81) are dropped by the
-  timeline reader, as in every other scene (HUD, OG-407; see OG-409).
+  timeline reader, as in every other scene (HUD, OG-407; see OG-409). (OG-496: recorded and run at their
+  scene time; VEHICLE.md "OG-496".)
 - (Superseded by OG-423: 75, opcode 46 0x33ac02, sets the three Locos attacking
   the player at the fight's start, `factionsAttack`.) The Locos, like every
   CityRender fight opponent, started attacking only once hit

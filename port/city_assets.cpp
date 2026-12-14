@@ -337,6 +337,10 @@ static void bindCityPathWaits(CityMissionCinematic& scene)
         const uint32_t end = path->travel.startMs + path->travel.durationMs;
         if (end <= at) continue;
         const uint32_t extra = end - at;
+        // OG-496: the weapon limits read after this wait.
+        const auto waitIndex = static_cast<size_t>(&wait - scene.pathWaits.data());
+        for (auto& limit : scene.weaponLimits)
+            if (limit.pathWaits > waitIndex) limit.timeMs += extra;
         for (size_t i = wait.motions; i < scene.motions.size(); ++i) scene.motions[i].travel.startMs += extra;
         for (size_t i = wait.fades; i < scene.fades.size(); ++i) scene.fades[i].startMs += extra;
         for (size_t i = wait.audio; i < scene.audio.size(); ++i) scene.audio[i].timeMs += extra;
@@ -419,6 +423,10 @@ static void bindCityStopWaits(CityMissionCinematic& scene,
         const auto shift = [&](uint32_t& ms, bool readAfter) {
             if (ms > at || (readAfter && ms == at)) ms += extra;
         };
+        // OG-496: the weapon limits read after this wait.
+        const auto waitIndex = static_cast<size_t>(&wait - scene.stopWaits.data());
+        for (auto& limit : scene.weaponLimits)
+            if (limit.stopWaits > waitIndex) limit.timeMs += extra;
         for (auto& camera : scene.cameras) shift(camera.startMs, after.cameras);
         for (auto& fade : scene.fades) shift(fade.startMs, after.fades);
         for (auto& line : scene.dialogue) shift(line.startMs, after.dialogue);
@@ -594,6 +602,41 @@ public:
         return reader;
     }
 
+    // OG-180: the world waits (WaitForStop, WaitPathEnded, WaitCheckpoint, WaitKilled, WaitShot, WaitStolen,
+    // WaitWantedLevel, the tagged-kill wait 91, WaitEscape, the race-end wait 104, WaitCheckpointCar, WaitForLock,
+    // WaitIfNotPhotographed) and the cinematic end: Script::executeCommand returns to the world at them.
+    static bool worldWait(uint32_t opcode)
+    {
+        for (const auto wait : {5u, 16u, 49u, 64u, 87u, 88u, 89u, 90u, 91u, 101u, 104u, 105u, 108u, 116u})
+            if (opcode == wait) return true;
+        return false;
+    }
+
+    // OG-496: the LimitToWeapon (80) / release (81) commands Script::executeCommand runs in the same command run after
+    // command `index` of `script` (none when that command is itself a world wait): {command index, weapon (-1 for 81)}
+    // up to the next world wait or the script's end.
+    std::vector<std::pair<uint32_t, int32_t>> weaponLimitsAfter(uint32_t script, uint32_t index) const
+    {
+        std::vector<std::pair<uint32_t, int32_t>> limits;
+        const auto& offsets = records.at(script);
+        const auto opcodeAt = [&](uint32_t i, int32_t* weapon) {
+            CityDataReader reader(path, bytes);
+            reader.skip(offsets[i]);
+            auto command = reader.record();
+            const auto opcode = command.integer();
+            if (weapon && opcode == 80) *weapon = command.signedInteger();
+            return opcode;
+        };
+        if (worldWait(opcodeAt(index, nullptr))) return limits;
+        for (auto i = index + 1; i < offsets.size(); ++i) {
+            int32_t weapon = -1;
+            const auto opcode = opcodeAt(i, &weapon);
+            if (worldWait(opcode)) break;
+            if (opcode == 80 || opcode == 81) limits.emplace_back(i, weapon);
+        }
+        return limits;
+    }
+
     // OG-416: the script and command index of the record the loader reads at `position`.
     std::pair<uint32_t, uint32_t> commandAt(size_t position) const
     {
@@ -638,11 +681,7 @@ public:
             // The world waits (WaitForStop, WaitPathEnded, WaitCheckpoint, WaitKilled, WaitShot,
             // WaitStolen, WaitWantedLevel, the tagged-kill wait 91, WaitEscape, the race-end wait 104,
             // WaitCheckpointCar, WaitForLock, WaitIfNotPhotographed) and the cinematic end.
-            const auto worldWait = [](uint32_t opcode) {
-                for (const auto wait : {5u, 16u, 49u, 64u, 87u, 88u, 89u, 90u, 91u, 101u, 104u, 105u, 108u, 116u})
-                    if (opcode == wait) return true;
-                return false;
-            };
+            const auto worldWait = &CityScriptMap::worldWait;
             auto anchor = static_cast<uint32_t>(found - offsets.begin());
             // A scene read from its own trigger starts after it.
             while (anchor + 1 < commands && worldWait(read(anchor).opcode)) ++anchor;
@@ -3636,9 +3675,25 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             if (!depth && postFightTail && opcode == 3) {
                 postFightTail->unlockedScript = command.integer();
                 command.finish();
+                // OG-496: the weapon limits run after the UnlockScript in the same command run.
+                const auto [stopScript, stopIndex] = scripts.commandAt(position);
+                for (const auto& [index, weapon] : scripts.weaponLimitsAfter(stopScript, stopIndex)) {
+                    CityMissionCinematic::WeaponLimit limit{time, weapon, stopScript, index, scene.pathWaits.size(),
+                                                            scene.stopWaits.size()};
+                    limit.atEnd = true;
+                    scene.weaponLimits.push_back(limit);
+                }
                 return;
             }
             if (!depth && !postFightTail && opcode == stopOpcode) {
+                // OG-496: the weapon limits run after the scene's stop command in the same command run.
+                const auto [stopScript, stopIndex] = scripts.commandAt(position);
+                for (const auto& [index, weapon] : scripts.weaponLimitsAfter(stopScript, stopIndex)) {
+                    CityMissionCinematic::WeaponLimit limit{time, weapon, stopScript, index, scene.pathWaits.size(),
+                                                            scene.stopWaits.size()};
+                    limit.atEnd = true;
+                    scene.weaponLimits.push_back(limit);
+                }
                 if (opcode == 89 && cooperHandoff) {
                     auto payload = command.remainingBytes();
                     if (readScriptObject(command) != cooperHandoff->targetVehicle)
@@ -3754,6 +3809,12 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 auto payload = command.remainingBytes();
                 readScriptObject(command);
                 scene.killTags.push_back(std::move(payload));
+            } else if (opcode == 80 || opcode == 81) {
+                // OG-496: LimitToWeapon (80, 0x33a67c) / its release (81, 0x33a64c).
+                const auto weapon = opcode == 80 ? command.signedInteger() : -1;
+                command.finish();
+                const auto [script, index] = scripts.commandAt(position);
+                scene.weaponLimits.push_back({time, weapon, script, index, scene.pathWaits.size(), scene.stopWaits.size()});
             } else if (opcode == 82) {
                 auto actor = command.string();
                 const auto weaponType = command.signedInteger();

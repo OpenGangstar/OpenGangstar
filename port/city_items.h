@@ -177,13 +177,15 @@ class CityItemWorld final : public CityItemDrops {
 // RetailWeaponState::loadScalars, as CityPlayback's NPC guns); the context word (PlayerTest +0x1ac) is 0, as
 // CityRender's Player never switches context. What CityRender cannot give is explicit:
 //   * Weapon::Load's gun scene (LevelObject::Load's model) is not built: LevelObject +16 is NULL, so
-//     WeaponManager::setWeapon 0x331821 hangs no gun from the Player's hand (its `primary || type == 0` test), and
-//     CityRender's Player keeps attacking, locking and drawing with Fists. Each CHudManager::switchWeapon that leaves a
-//     gun current is counted (gunSwitches(), by weapon type: VEHICLE.md "OG-493", open item);
+//     WeaponManager::setWeapon 0x331821 hangs no gun from the Player's hand (its `primary || type == 0` test). OG-496:
+//     CityRender draws the current gun from the Player's r_h_weapon-node / l_h_weapon-node instead, as it draws an
+//     armed NPC's (CityArmedHand, city_combat_draw.h), and its muzzle identities are CityPlayback's (MeleeGun);
 //   * the projectile weapon's Rocket (WeaponManager::swapWeapon 0x3318e5's Weapon::reloadRocket 0x330581,
 //     CreateGameObjectFromMetatype(126)) has no owner: reaching it throws;
-//   * the shooting, sound and flash callees of Weapon.cpp are not reached by these paths: reaching one throws.
-class CityPlayerWeapons final {
+//   * OG-496: the device timer, sound, bullet trace, muzzle and flash-timeline callees of Weapon.cpp (Weapon::isReady
+//     0x330a49, Weapon::shoot 0x331021, Weapon::reload 0x330bf9's playReloadSound) reach the RetailWeaponHost
+//     CityPlayback binds for the call (CityPlayerArmory::bindWeaponScene, city_view.h); unbound, reaching one throws.
+class CityPlayerWeapons final : public CityPlayerArmory {
   public:
     // The renderer's owners, borrowed.
     struct Owners {
@@ -198,7 +200,7 @@ class CityPlayerWeapons final {
         std::optional<RetailAchievementState>& achievements;
     };
     explicit CityPlayerWeapons(Owners);
-    ~CityPlayerWeapons();
+    ~CityPlayerWeapons() override;
     CityPlayerWeapons(const CityPlayerWeapons&) = delete;
     CityPlayerWeapons& operator=(const CityPlayerWeapons&) = delete;
 
@@ -214,16 +216,21 @@ class CityPlayerWeapons final {
     void hudSwitchWeapon(std::int32_t id);
     // CHudManager::switchWeapon() 0x3238ad: nextWeapon(1), setWeaponAnim(type), swapWeapon(), Ammo::setWeapon.
     void hudSwitchWeapon();
-    // CHudManager::switchWeapon calls that left a gun (weapon type != 0) current, by weapon type (the open item above).
-    const std::map<std::int32_t, std::uint64_t>& gunSwitches() const { return gunSwitchCounts; }
+    // OG-496: CHudManager::limitToWeapon 0x323cdd's WeaponManager part: WeaponManager::limitToWeapon(id, -1)
+    // 0x331495, then CHudManager::switchWeapon() 0x3238ad (hudSwitchWeapon()). The caller grays the +0xb8 / +0xbc
+    // AnimatedButtons (id != -1).
+    void limitToWeapon(std::int32_t id);
     std::int32_t playerContext() const { return context; }
+
+    // ---- CityPlayerArmory (city_view.h)
+    RetailWeaponManager* weaponManager() override;
+    uint32_t weaponMetatype(const RetailWeaponState& weapon) override;
+    void bindWeaponScene(RetailWeaponHost* host) override;
     // The Weapon objects alive (the GameObjectManager's; both contexts' lists after init: 20).
     std::size_t weaponObjects() const;
 
   private:
-    void countGun();
     class Impl;
     std::int32_t context = 0; // PlayerTest +0x1ac (CityRender's Player stays in context 0)
-    std::map<std::int32_t, std::uint64_t> gunSwitchCounts;
     std::unique_ptr<Impl> d;
 };

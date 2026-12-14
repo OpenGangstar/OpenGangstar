@@ -79,6 +79,9 @@ public:
     bool takePunchPress();
     // OG-453: the attack button's release (F up, gamepad Y up): COnFootControlHandler::handleAttackReleased 0x32e69d.
     bool takePunchRelease();
+    // OG-496: the attack button is down (F held, gamepad Y held): VirtualButton's EvVirtualButton Held frames
+    // (COnFootControlHandler::handleAttackHeld 0x32e6f9). Never during the menu pointer.
+    bool punchHeld() const { return !menuPointer && (keys['F'] || (gamepad.wButtons & XINPUT_GAMEPAD_Y)); }
     int takeRadioStep();
     std::array<float, 2> takeCameraDrag();
     // OG-454: the sequence of the touch the last takeCameraDrag came from (the right button's, or the right stick's
