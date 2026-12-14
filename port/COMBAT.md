@@ -426,8 +426,10 @@ Deviations and open items:
 * The node box uses the clip CityRender shows the body with (the player: its rest pose, as its
   clock carries only the punched reactions).
 * Other weapon types (2 / 6 duals, 3 / 4 two-handed, 5 Uzi, 7 / 8) load and fire through the same
-  Weapon code, but only the one-handed gun clips (50..54, 140) are bound: no current CityPlayback
-  melee opponent uses another type, and a missing clip throws.
+  Weapon code. The one-handed gun clips (50..54, 140) and (OG-498, for the Player's guns) the dual
+  (59..63, 142) and rifle low (73, 75..78, 80, 146) clips are bound; the projectile / sniper clips
+  (64..71, 138, 145) are not: no current CityPlayback melee opponent uses another type, and a
+  missing clip throws.
 * Script 20 / 31 / 36's reinforcements keep the OG-327 scripted ranged approximation
   (`scriptedRangedWeapon`, city_assets.cpp calls metatype 41 the "shotgun"; it is the
   DoubleBeretta).

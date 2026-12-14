@@ -10685,9 +10685,9 @@
     },
     {
       "id": "OG-498",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender dual / two-handed / sniper gun use: bind anim_ingame.bdae combat_gun_duals_* 59..63, idle_to_combat_gun_duals 142 and the two-handed/sniper clips so weapon types 2/6/3/4/8 fire as in the original, replacing the OG-496 punch guard.",
-      "notes": ""
+      "notes": "Done (BATCH171, no pin moved): the CityRender player fires, reloads and draws dual guns (types 2/6: Weapon::shoot 0x331021 type 2 alternates guns, type 6 fires both; second gun on the left hand, WeaponManager::setWeapon 0x33189e) and two-handed guns (3/4) through the OG-496 path; clips 59-63, 142, 73, 75-78, 80, 146, 166, 189 bound; Character::getSpecificAnimation 0x2f1a31 (two-handed idle 166 / run 189 at the clip root speed); a second Beretta pickup makes the DoubleBeretta current (Item::addWeapon 0x2fc941). Shotgun has no spread in the original (reviewed). Open: sniper (8) needs enterSniping 0x32d299 / camera mode 4 / CHudManager sniping; RPG (7) needs a Rocket owner; both punch (counted). Walk clip 203 and idle/run transitions not bound. Latent: a deferred goToIdle storing 166 then a switch to a one-handed weapon before the reaction ends throws in PlayerTest::switchAnim (unreachable until two-handed guns are obtainable)."
     },
     {
       "id": "OG-499",
@@ -10717,6 +10717,12 @@
       "id": "OG-503",
       "status": "TODO",
       "description": "Retail session HUD: huds.bsprite is laid out on a 568-wide canvas but drawn into a 480-wide image with no shift, so the right-side HUD (life bar, weapon button, Ammo) is partly off screen; apply the CityRender cityHudRightShift rule (OG-497 review) or the original's screen mapping.",
+      "notes": ""
+    },
+    {
+      "id": "OG-504",
+      "status": "TODO",
+      "description": "CityRender player sniper rifle (type 8): port COnFootControlHandler attack -> CControlManager::lock + enterSniping 0x32d299, camera mode 4, PlayerTest::snipe 0x30577d, CHudManager sniping HUD and zoom, SniperControlHandler; remove its punch guard. Also fix the OG-498 latent: a deferred goToIdle that stored 166 must not throw after a switch to a one-handed weapon. Prerequisite for reachability: whatever gives a sniper in CityRender.",
       "notes": ""
     }
   ],

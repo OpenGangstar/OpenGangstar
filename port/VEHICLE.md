@@ -3321,7 +3321,8 @@ Nothing is implemented twice.
 
 ## Not ported, or different (open items)
 
-- **Guns whose clips CityRender does not bind are not fired: the Player punches instead.** Duals (2 / 6: 59..63),
+- (OG-498: resolved for the duals 2 / 6 and the two-handed 3 / 4, see "OG-498" below; the sniper 8 and the projectile
+  7 remain.) **Guns whose clips CityRender does not bind are not fired: the Player punches instead.** Duals (2 / 6: 59..63),
   two-handed (3 / 4: 73..80), the sniper (8) and the projectile (7) need anim_ingame clips CityRender's Player does
   not carry (`cityMeleeClipNames`). With one of them current, PlayerTest::attack's gun tail is not run and the attack
   is counted ("PlayerTest::attack 0x305a1d with weapon type N", `missionUnboundCalls`). OG-496 review: the attack,
@@ -3521,3 +3522,78 @@ the original's rules, and the button, its weapon icon and Ammo are drawn.
 ## Evidence (`build/reviews/OG-497/logs`)
 
 See `build/reviews/OG-497/notes.md`.
+
+# OG-498: CityRender dual and two-handed gun use (completes OG-496)
+
+The Player now fires, reloads and draws the dual guns (DoubleBeretta 2, DoubleUzi 6) and the two-handed guns (AK47 3,
+Shotgun 4) through the OG-496 gun path, with no second implementation: `cityMeleeClipNames` binds their
+anim_ingame.bdae clips and `cityPlayerGunCarried` accepts them. The sniper (8) and the projectile (7) stay under the
+OG-496 review guard (counted, Fists).
+
+## Original (`build/reviews/OG-498/arm`)
+
+- metatypes.gmap (Structs::Weapon flags, read by the retail loader): DoubleBeretta 41 (type 2, double, clip 24, ammo 0,
+  damage 40, 6 shots/s), DoubleUzi 42 (type 6, double, clip 128, ammo 3, damage 30, 9/s), AK47 0 (type 3, two-handed,
+  clip 64, ammo 1, damage 30, 9/s), Shotgun 128 (type 4, two-handed, clip 8, ammo 2, damage 100, 1/s, range 1000),
+  Sniper 130 (type 8, two-handed, clip 5), RPG 123 (type 7, two-handed, clip 1).
+- `Weapon::isDouble` 0x330389 (+0x58 bit 0), `isTwoHanded` 0x330391 (+0x58 bit 2), `isGun` 0x330399 (types 1..6 and 8).
+- `Character::goToCombatIdle` 0x2f2581 (2 / 6 -> 59, 3 / 4 -> 73), `Character::ready` 0x2f26ad (from
+  getSpecificAnimation(165) only: 2 / 6 -> 142, 3 / 4 -> 146), `Character::shoot` 0x2f55d1 (from 59: 2 -> 62, 6 -> 61;
+  from 73: 3 -> 78, 4 -> 77; its idle cases 165 / 166 / 169), `setReloadWeaponAnimation` 0x2f1f9d (2 / 6 -> 60, 3 -> 76,
+  4 -> 75), `switchCombatAnimation` 0x2f517d (61 / 62 -> shoot then 59, 77 / 78 -> 73, 142 / 146 readyThen 59 / 73,
+  60 / 75 / 76 -> goToCombatIdle, 63 / 80 -> getSpecificAnimation(165)), `goFromCombatToIdle` 0x2f27c9 (59 -> 63,
+  73 -> 80). These are the functions the port already shares (retail_character.cpp, retail_character_reload.cpp).
+- `Character::getSpecificAnimation` 0x2f1a31: in context 0 (PlayerTest), vt+0xd8 getWeapon (PlayerTest::getWeapon: the
+  WeaponManager's current weapon) of type 7 gives the rocket clips, else `isTwoHanded` gives 165 -> 166, 188 -> 189,
+  202 -> 203, 0 -> 205, ... (0x2f1a76..0x2f1a92 and the following blocks). PlayerTest's own idle and run therefore use
+  move_idle_armed2handed 166 / move_run_armed2handed 189 with a two-handed weapon.
+- `Weapon::shoot` 0x331021: type 2 (0x331036) alternates: with +0x58 bit 1 the second gun's flash and trace, bit 1
+  cleared; otherwise the main gun's, bit 1 set; one round each. Type 6 (0x33103a) shows both flashes, two traces, two
+  rounds. Every other type: the main gun, one round, one trace (the Shotgun has no pellet spread).
+- `WeaponManager::setWeapon` 0x331821: the gun under the right hand node, and for `isDouble` (0x33189e) the second gun
+  (Weapon +0x6c) under the left hand node.
+- `Item::addWeapon` 0x2fc941: a Beretta (1) or Uzi (5) Item with that gun already unlocked unlocks the dual (2 / 6) and
+  switches to it when no limit is set and the current weapon's type is below the gun's (0x2fc96e / 0x2fca0a).
+- The sniper: `COnFootControlHandler::onEvent` 0x32ed5d sends the attack press with weapon type 8 or 9 to
+  `CControlManager::lock` + `enterSniping(true)` 0x32d299 (0x32eeac..0x32eed2), not handleAttackPressed; and
+  `PlayerTest::attack` 0x305a1d with type 8 / 9 runs only `Weapon::isReady`, then needs CameraManager mode 4 (the sniper
+  camera) for `PlayerTest::snipe` 0x30577d (type 9: photo). The projectile (7) goes through Character::shoot's
+  shootProjectile (Rocket::launch).
+
+## Port
+
+- `city_assets.h` `cityMeleeClipNames`: 59..63, 142 (duals), 73, 75..78, 80, 146 (rifle low) and the two-handed idle 166
+  and run 189, bound on the Player and the fight NPCs (an NPC holding such a gun no longer meets a missing clip).
+- `city_view.cpp`:
+  - `cityPlayerGunCarried` accepts types 2 / 6 / 3 / 4 (their Character.cpp clips, plus 166 / 189 for a two-handed gun).
+    Only 7 and 8 (and 9) remain not carried.
+  - `cityPlayerSpecificAnimation` (new): getSpecificAnimation in context 0 over the weapon the Player attacks with.
+  - `MeleeNpc::objectAnimationOf` reports the Player's -1 as getSpecificAnimation(165) (166 with a two-handed gun), so
+    Character::ready and Character::shoot's idle tests hold; `combatSetAnimation` maps the specific idle (166) to
+    PlayerTest's own -1 as it did 165.
+  - `cityPlayerOwnClip` / `cityPlayerRunSpeed` (new): PlayerTest's own idle and run draw 166 / 189 with a two-handed gun
+    (`poseCityActors`, `cityPlayerRootHeight`), and the run travels at 189's root speed (`CityPlayback::walk`).
+  - The dual's second gun is drawn on l_h_weapon-node and its second muzzle origin is that hand's (CityArmedHand,
+    CityCombatDraw and MeleeGun already handled `isDouble` for armed NPCs).
+- `vulkan.cpp`: the unbound message names the remaining cause (no sniper mode, no Rocket); `--pedestrian-hit-smoke-test`
+  gains the DoubleBeretta segment (Evidence).
+
+## Not ported, or different (open items)
+
+- **The sniper (8) is not used: the Player punches instead (counted).** Its attack press is CControlManager::enterSniping
+  (sniper camera mode 4, CHudManager::sniping's sniper HUD, SniperControlHandler, the zoom), none of which CityRender
+  has; PlayerTest::snipe needs that camera. With the sniper current CityRender also gives getSpecificAnimation's
+  unarmed idle / run where the original gives 166 / 189, and draws no gun. Not reachable today: no CityRender script
+  or NPC gives the sniper (no weapon shop, no level weapon objects).
+- **The projectile (7, RPG) is not used: the Player punches instead (counted).** Character::shoot's shootProjectile
+  needs a Rocket owner (Rocket::launch, Weapon::reloadRocket); its pickup already throws at the Rocket stop (OG-493).
+  The rocket getSpecificAnimation clips (169, 192, 206) are not bound.
+- PlayerTest's walk (202 -> 203) and the idle / run transitions (167, 168, 190, 191, 204, 205) are not bound: CityRender's
+  player locomotion has only the full run and the idle (pre-existing simplification of PlayerTest::move).
+- The AK47 and Shotgun are not reachable in CityRender play today (no NPC on the route carries them, no shop); they are
+  covered by the heap fixture only. The dual Berettas are reachable (a second Beretta Item); the DoubleUzi needs an Uzi
+  Item, which no route NPC drops.
+
+## Evidence (`build/reviews/OG-498/logs`)
+
+See `build/reviews/OG-498/notes.md`.

@@ -30,6 +30,8 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -346,8 +348,8 @@ void playerWeapons()
 // reach PlayerTest::attack 0x305a1d's gun tail (retailPlayerAttackArmed), PlayerTest::shoot 0x303b6d (Character::shoot
 // 0x2f55d1 over the WeaponManager's Weapon: Weapon::isReady, the 140 / 53 / 50 clips, LevelObject::CastRay,
 // Weapon::shoot's round, Character::shooted on the NPC, EvPlayer(22, 2)) and Character::checkForWeaponReload 0x2f207d;
-// poseCityActors draws the Beretta from the Player's hand nodes. A gun whose clips CityRender does not bind (here the
-// synthetic weapon 3) refuses the attack and is counted.
+// poseCityActors draws the Beretta from the Player's hand nodes. A gun whose clips CityRender does not bind (OG-498: the
+// synthetic sniper, weapon 8) refuses the attack and is counted.
 void playerGunFight()
 {
     const auto terrain = city_collision::armedTestTerrain();
@@ -423,11 +425,11 @@ void playerGunFight()
                     std::abs(hands[0].rightHand[14] - 120) < 1e-3f,
                 "poseCityActors did not draw the Player's current Beretta from its hand weapon node.");
     }
-    // The synthetic weapon 3 has no CityRender clips: PlayerTest::attack's gun tail is not run (counted, nothing
-    // fires); OG-496 review: the press is the Fists attack instead (Character::punch's clip), so the player is never
-    // left without an attack, and no gun is drawn.
-    manager.getWeaponInList(3)->unlock();
-    weapons.hudSwitchWeapon(3);
+    // The synthetic weapon 8 (the sniper, OG-498: no sniper mode) is not carried: PlayerTest::attack's gun tail is not
+    // run (counted, nothing fires); OG-496 review: the press is the Fists attack instead (Character::punch's clip), so
+    // the player is never left without an attack, and no gun is drawn.
+    manager.getWeaponInList(8)->unlock();
+    weapons.hudSwitchWeapon(8);
     const auto shots = playback.playerShots;
     bool punched = false, fistsRelease = false;
     for (int frame = 0; frame < 120; ++frame) {
@@ -439,8 +441,8 @@ void playerGunFight()
             fistsRelease = playback.attackControl.releaseMs.has_value() && !playback.attackControl.gunReleaseMs;
     }
     require(fistsRelease, "The attack input took its gun branches for a gun CityRender's player cannot fire.");
-    require(playback.playerShots == shots && playback.playerUnboundGunAttacks.count(3) &&
-                playback.playerUnboundGunAttacks.at(3) >= 1,
+    require(playback.playerShots == shots && playback.playerUnboundGunAttacks.count(8) &&
+                playback.playerUnboundGunAttacks.at(8) >= 1,
             "An attack with a gun CityRender has no clips for fired or was not counted.");
     require(punched, "An attack with a gun CityRender has no clips for did not fall back to the Fists punch.");
     {
@@ -460,6 +462,229 @@ void playerGunFight()
     require(!cityPlayerGunCarried(playerActor, *beretta), "The Player without clip 53 still carries the Beretta.");
     playback.playerArmory = nullptr;
     std::cout << "City Player gun: the Beretta drawn, fired, hit and reloaded; the unbound gun counted, punched with Fists.\n";
+}
+
+// OG-498: the dual guns (DoubleBeretta 2, DoubleUzi 6) and the two-handed guns (AK47 3, Shotgun 4) on CityPlayback's
+// Player over the armed fight fixture, with their metatypes.gmap records (type, clip, ammunition type, damage, rate,
+// double / two-handed flags): the press and hold reach PlayerTest::attack 0x305a1d's gun tail (the lock's
+// goToCombatIdle 59 / 73 comes first, so Character::ready's 142 / 146 is skipped), Character::shoot 0x2f55d1's
+// 62 / 61 / 78 / 77 from the 59 / 73 loop and Weapon::shoot 0x331021 per type (the
+// DoubleBeretta alternates its muzzles, one round each; the DoubleUzi fires both, two rounds; the others the right
+// hand's), then Character::checkForWeaponReload's 60 / 76 / 75. poseCityActors draws the gun on the hands (a double
+// weapon's second gun on l_h_weapon-node). A two-handed gun gives PlayerTest's own idle and run getSpecificAnimation's
+// 166 / 189 (the Character::ready test, the run's root speed). The sniper (8) stays unbound: counted, Fists.
+struct PlayerGunRun {
+    std::uint64_t shots = 0, hits = 0, reloads = 0;
+    std::int32_t clipBefore = 0, clipAfter = 0, ammoAfter = 0;
+    std::set<std::int32_t> clips;              // the player's clock animations seen
+    std::array<std::uint64_t, 2> muzzle{};     // Weapon::drawMuzzleFlash shows of the right / left gun's flash
+    std::size_t traces = 0;                    // most bullet traces active at once
+    bool clipCounted = true;                   // clip == before - rounds per shot * shots, until the reload
+    std::vector<CityArmedHand> hands;          // poseCityActors' report after the fire
+    std::int32_t idle = 0;                     // the Player's getSpecificAnimation(165)
+    std::int32_t readyClip = -1;               // the clip after a press with no target (Character::shoot(first))
+    std::set<std::int32_t> exitClips;          // the clips of the 5000 ms combat exit (goFromCombatToIdle)
+    std::int32_t exitAnimation = 0;            // the player's clock after it (-1: PlayerTest's own idle)
+    float runSpeed = 0;                        // cm per s of a one-second full-stick run
+};
+
+PlayerGunRun firePlayerGun(std::int32_t type, const CityWeaponMetatype& record, std::int32_t roundsPerShot)
+{
+    const auto terrain = city_collision::armedTestTerrain();
+    auto opening = city_collision::armedTestOpening(0);
+    opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x244, 0);
+    opening.actors.front().npcFaction = 2;
+    const auto metatype = static_cast<uint32_t>(retailWeaponTypeMetatypes[size_t(type)]);
+    opening.runSpeed = 400; // the unarmed run's root speed (meleeTestClip's 188: 400 cm in 1000 ms)
+    auto& route = *opening.payphone;
+    route.weaponMetatypes[metatype] = record;
+    route.weaponModels[metatype] = route.weaponModels.at(8); // the flash dummy under each hand's gun
+    auto records = syntheticWeapons();
+    records[metatype] = record;
+    records[8] = route.weaponMetatypes.at(8);
+    records[50] = route.weaponMetatypes.at(50);
+    WeaponsHost host;
+    CityPlayerWeapons weapons(host.owners(records));
+    weapons.load();
+    auto& manager = weapons.manager();
+    auto* gun = manager.getWeaponInList(type);
+    gun->unlock();
+    weapons.hudSwitchWeapon(type);
+    manager.setAmmo(record.ammoType, record.clipSize);
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    CityPlayback playback;
+    playback.random48 = &random;
+    playback.factions = &factions;
+    playback.cameraPosition = std::array<float, 3>{0, -900, 300};
+    playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+    playback.player = CityPlayerPose{{0, -400, 0}, 0};
+    playback.viewFrustum = std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum({{0, -900, 300}, {0, 0, 90}}));
+    playback.playerArmory = &weapons;
+    std::uint64_t events = 0;
+    playback.playerEvent = [&](std::int32_t id) { events += id == 2; }; // PlayerTest::shoot's EvPlayer(22, 2)
+    PlayerGunRun run;
+    run.idle = cityPlayerSpecificAnimation(playback, opening.actors[1], 165);
+    // A press with no fight NPC (no lock), once Weapon::isReady's 1000 / frequency ms have passed: the gun tail's
+    // PlayerTest::shoot(first) -> Character::shoot 0x2f55d1 with `pressed`: goToIdle, Character::ready 0x2f26ad (only
+    // from getSpecificAnimation(165): 166 with a two-handed gun) to 142 / 146, switchCombatAnimation's readyThen to the
+    // 59 / 73 loop, then the shot clip 62 / 78 in the same call. Without that idle nothing is selected.
+    for (int frame = 0; frame < 60; ++frame) playback.updateLocoFight(opening, terrain, 16);
+    playback.punchLocoOpponent(opening, terrain, 0, true, false);
+    run.readyClip = playback.playerCombat.clock.animation;
+    playback.punchLocoOpponent(opening, terrain, 16, false, false, true);
+    playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+    playback.playerHealth = 100000;
+    playback.locoOpponents.at("Loco_00").health = 100000; // every round of the clip fired at a living target
+    playback.factionsAttack(opening, terrain);
+    run.clipBefore = gun->clip();
+    std::array<std::optional<std::uint32_t>, 2> lastShown{};
+    playback.punchLocoOpponent(opening, terrain, 0, true, false);
+    for (int frame = 0; frame < 6000 && playback.playerReloads == 0; ++frame) {
+        playback.attackButtonDown = true;
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        playback.updateLocoFight(opening, terrain, 16);
+        run.clips.insert(playback.playerCombat.clock.animation);
+        run.traces = std::max(run.traces, cityBulletTraces(playback).size());
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto& shown = playback.playerCombat.weapon.muzzleShownMs[i];
+            if (shown && shown != lastShown[i]) ++run.muzzle[i];
+            lastShown[i] = shown;
+        }
+        if (playback.playerReloads == 0)
+            run.clipCounted &= gun->clip() == run.clipBefore - roundsPerShot * static_cast<std::int32_t>(playback.playerShots);
+    }
+    playback.attackButtonDown = false;
+    for (int frame = 0; frame < 200; ++frame) {
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        playback.updateLocoFight(opening, terrain, 16);
+        run.clips.insert(playback.playerCombat.clock.animation);
+    }
+    run.shots = playback.playerShots;
+    run.clipCounted &= events == run.shots;
+    run.hits = playback.playerShotHits;
+    run.reloads = playback.playerReloads;
+    run.clipAfter = gun->clip();
+    run.ammoAfter = manager.getAmmo(record.ammoType);
+    {
+        std::vector<CityVertex> vertices(16);
+        const auto drawnOwner = std::make_unique<CityOpening>(opening);
+        drawnOwner->actors[1].model.meshes.emplace_back();
+        // The actor's idle track (CityRender's player is drawn from it out of a clip; a two-handed gun's 166 instead).
+        const auto idle = city_collision::meleeTestClip(165, "move_idle");
+        drawnOwner->actors[1].animations.push_back({0, idle, idle});
+        poseCityActors(*drawnOwner, {CitySkinRange{1, 0, 0}}, playback, vertices.data(), 0.0, std::nullopt, nullptr,
+                       nullptr, &run.hands);
+    }
+    // No target: CControlManager::update's 5000 ms combat exit, Character::goFromCombatToIdle (59 -> 63, 73 -> 80),
+    // then switchCombatAnimation's getSpecificAnimation(165): PlayerTest's own idle (-1 on the clock).
+    playback.clearFightOpponents();
+    playback.locoLockTarget.reset();
+    for (int frame = 0; frame < 450; ++frame) {
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        playback.updateLocoFight(opening, terrain, 16);
+        run.exitClips.insert(playback.playerCombat.clock.animation);
+    }
+    run.exitAnimation = playback.playerCombat.clock.animation;
+    // PlayerTest's run (CityPlayback::walk) at full stick for one second, out of combat.
+    const auto start = playback.player->position;
+    for (int frame = 0; frame < 20; ++frame) playback.walk(opening, terrain, {0, 1}, 50, {0, 1, 0});
+    run.runSpeed = std::hypot(playback.player->position[0] - start[0], playback.player->position[1] - start[1]);
+    playback.playerArmory = nullptr;
+    return run;
+}
+
+void playerDualAndTwoHandedGuns()
+{
+    // metatypes.gmap's records (name, ammo type, clip, cone, damage, dry frequency, muzzle, double, two-handed, range,
+    // frequency, type, model): DoubleBeretta 41, DoubleUzi 42, AK47 0, Shotgun 128 (cone and dry frequency as the
+    // fixture's Beretta).
+    const CityWeaponMetatype doubleBeretta{"DoubleBeretta", 0, 24, 35, 40, 1, "beretta_flash.bdae", true, false, 2000, 6, 2,
+                                           "gun_beretta.bdae"};
+    const CityWeaponMetatype doubleUzi{"DoubleUzi", 3, 128, 35, 30, 1, "beretta_flash.bdae", true, false, 2000, 9, 6,
+                                       "gun_uzi.bdae"};
+    const CityWeaponMetatype ak47{"AK47", 1, 64, 35, 30, 1, "beretta_flash.bdae", false, true, 2000, 9, 3, "gun_ak47.bdae"};
+    const CityWeaponMetatype shotgun{"Shotgun", 2, 8, 35, 100, 1, "beretta_flash.bdae", false, true, 1000, 1, 4,
+                                     "gun_customized_pgs.bdae"};
+    const auto report = [](const char* name, const PlayerGunRun& run) {
+        std::cout << "Player " << name << ": " << run.shots << " shots, " << run.hits << " hits, " << run.reloads
+                  << " reloads; clip " << run.clipBefore << " -> " << run.clipAfter << ", ammunition " << run.ammoAfter
+                  << "; clips";
+        for (const auto clip : run.clips) std::cout << ' ' << clip;
+        std::cout << "; muzzle flashes " << run.muzzle[0] << " / " << run.muzzle[1] << "; traces " << run.traces
+                  << "; idle " << run.idle << ", ready " << run.readyClip << ", exit";
+        for (const auto clip : run.exitClips) std::cout << ' ' << clip;
+        std::cout << " -> " << run.exitAnimation << "; run " << run.runSpeed << " cm/s.\n";
+    };
+    const auto has = [](const PlayerGunRun& run, std::initializer_list<std::int32_t> ids) {
+        return std::all_of(ids.begin(), ids.end(), [&](std::int32_t id) { return run.clips.count(id) != 0; });
+    };
+    const auto drawn = [](const PlayerGunRun& run, std::int32_t type) {
+        return run.hands.size() == 1 && run.hands[0].name == "Player" &&
+               run.hands[0].metatype == static_cast<uint32_t>(retailWeaponTypeMetatypes[size_t(type)]) &&
+               std::abs(run.hands[0].rightHand[14] - 120) < 1e-3f && std::abs(run.hands[0].leftHand[14] - 120) < 1e-3f;
+    };
+    // DoubleBeretta: 24 rounds, one per Weapon::shoot, from alternating hands (both muzzles, two trace origins).
+    const auto beretta = firePlayerGun(2, doubleBeretta, 1);
+    report("DoubleBeretta", beretta);
+    require(beretta.shots == 24 && beretta.clipCounted && beretta.reloads == 1 && beretta.clipAfter == 24 &&
+                beretta.ammoAfter == 0,
+            "The held attack did not fire the DoubleBeretta's 24 rounds one per shot and reload it.");
+    require(has(beretta, {62, 59, 60}) && !has(beretta, {53}) && !has(beretta, {61}),
+            "The DoubleBeretta did not play shoot 62 from the 59 loop and reload 60.");
+    require(beretta.muzzle[0] == 12 && beretta.muzzle[1] == 12 && beretta.traces > 0 && beretta.hits > 0,
+            "The DoubleBeretta did not alternate its muzzles (both hands' traces) or hit.");
+    require(beretta.readyClip == 62 && beretta.exitClips.count(63) && beretta.exitAnimation == -1,
+            "The DoubleBeretta's press with no target did not reach its shot clip 62 through Character::ready, or its "
+            "combat exit was not 63.");
+    require(drawn(beretta, 2) && beretta.idle == 165 && std::abs(beretta.runSpeed - 400) < 1,
+            "poseCityActors did not draw the DoubleBeretta on both hands, or a dual gun changed the idle / run.");
+    // DoubleUzi: both muzzles each shot, two rounds per Weapon::shoot (64 shots for 128 rounds).
+    const auto uzi = firePlayerGun(6, doubleUzi, 2);
+    report("DoubleUzi", uzi);
+    require(uzi.shots == 64 && uzi.clipCounted && uzi.reloads == 1 && uzi.clipAfter == 128 && has(uzi, {61, 59, 60}) &&
+                !has(uzi, {62}) && uzi.muzzle[0] == 64 && uzi.muzzle[1] == 64 && drawn(uzi, 6),
+            "The DoubleUzi did not fire two rounds per shot from both hands with 61 and reload with 60.");
+    // AK47: two-handed, the rifle low pose 146 / 78 / 73, reload 76; the idle 166 and the run 189's speed.
+    const auto ak = firePlayerGun(3, ak47, 1);
+    report("AK47", ak);
+    require(ak.shots == 64 && ak.clipCounted && ak.reloads == 1 && ak.clipAfter == 64 && has(ak, {78, 73, 76}) &&
+                !has(ak, {77, 75}) && ak.muzzle[0] == 64 && ak.muzzle[1] == 0 && ak.hits > 0 &&
+                drawn(ak, 3),
+            "The AK47 did not fire its 64 rounds from the right hand with 78 / 73 and reload with 76.");
+    require(ak.readyClip == 78 && ak.exitClips.count(80) && ak.exitAnimation == -1,
+            "The AK47's press with no target did not reach its shot clip 78 through Character::ready from the two-handed "
+            "idle 166, or its combat exit did not end in PlayerTest's own idle (80, then 166 as -1).");
+    require(ak.idle == 166 && std::abs(ak.runSpeed - 400.f * 1000 / 733) < 1,
+            "A two-handed gun did not give PlayerTest's idle 166 and its run 189's root speed.");
+    // Shotgun: 8 rounds at one per second, shoot 77 and reload 75.
+    const auto pgs = firePlayerGun(4, shotgun, 1);
+    report("Shotgun", pgs);
+    require(pgs.shots == 8 && pgs.clipCounted && pgs.reloads == 1 && pgs.clipAfter == 8 && has(pgs, {77, 73, 75}) &&
+                !has(pgs, {78, 76}) && drawn(pgs, 4) && pgs.idle == 166,
+            "The Shotgun did not fire its 8 rounds with 77 / 73 and reload with 75.");
+    // A two-handed gun needs the two-handed idle and run: without 166 the Player does not carry it.
+    {
+        auto opening = city_collision::armedTestOpening(0);
+        auto records = syntheticWeapons();
+        records[0] = ak47;
+        WeaponsHost host;
+        CityPlayerWeapons weapons(host.owners(records));
+        weapons.load();
+        auto& player = opening.actors[1];
+        require(cityPlayerGunCarried(player, *weapons.manager().getWeaponInList(3)),
+                "The Player with 73..80 / 146 / 166 / 189 does not carry the AK47.");
+        player.combatClips.erase(166);
+        require(!cityPlayerGunCarried(player, *weapons.manager().getWeaponInList(3)),
+                "The Player without the two-handed idle 166 still carries the AK47.");
+        player.combatClips = city_collision::meleeTestClips();
+        player.combatClips.erase(62);
+        weapons.manager().getWeaponInList(2)->unlock();
+        require(!cityPlayerGunCarried(player, *weapons.manager().getWeaponInList(2)),
+                "The Player without the dual shoot clip 62 still carries the DoubleBeretta.");
+    }
+    std::cout << "City Player dual / two-handed guns: fired, alternated, reloaded, drawn; the two-handed idle and run.\n";
 }
 
 // OG-497: the weapon button's COnFootControlHandler::handleWeaponSwitched 0x32e589 -> PlayerTest::switchWeapon(false)
@@ -822,6 +1047,7 @@ int main(int argc, char** argv)
         spawnRootMatrix();
         playerWeapons();
         playerGunFight();
+        playerDualAndTwoHandedGuns();
         playerWeaponSwitch();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "City item checks passed.\n";

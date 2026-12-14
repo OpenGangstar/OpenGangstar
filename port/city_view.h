@@ -761,10 +761,15 @@ public:
 };
 // OG-496: whether CityRender's player (`player`, its combatClips: cityMeleeClipNames) carries every clip Character.cpp
 // selects for a player (category 8) holding `weapon`: Character::ready 0x2f26ad, goToCombatIdle 0x2f257d, shoot
-// 0x2f55d1's shot clip, setReloadAnimation and goFromCombatToIdle 0x2f27c9's return, for a gun (Weapon::isGun 0x330399)
-// that Character::getSpecificAnimation leaves on the player's own clips (Weapon::isTwoHanded 0x330391 clear). Only the
-// one-handed gun clips are bound (weapon types 1 and 5): any other gun is not carried (open item, OG-496).
+// 0x2f55d1's shot clip, setReloadAnimation and goFromCombatToIdle 0x2f27c9's return, for a gun (Weapon::isGun 0x330399).
+// OG-498: the one-handed (1 / 5), dual (2 / 6) and two-handed (3 / 4) guns; a two-handed weapon (Weapon::isTwoHanded
+// 0x330391) also needs Character::getSpecificAnimation 0x2f1a31's two-handed idle 166 and run 189 (the player's own
+// idle and run with it). The sniper (8) and the projectile (7) are not carried (open items: no sniper mode, no Rocket).
 bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weapon);
+// OG-498: the Player's getSpecificAnimation(request) 0x2f1a31 in context 0 (PlayerTest's Character +212 is 0) with the
+// weapon it attacks with (MeleeGun::playerWeapon: a carried gun, else Fists): a carried two-handed gun maps 165 -> 166,
+// 188 -> 189 (and the other two-handed requests); otherwise the request itself.
+int32_t cityPlayerSpecificAnimation(const struct CityPlayback& playback, const CityActor& player, int32_t request);
 
 // OG-422: the active BulletTraceManager records (0 .. activeTraces - 1) of a playback's armed NPC shots.
 struct CityBulletTraceRecord {

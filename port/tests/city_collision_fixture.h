@@ -242,11 +242,23 @@ inline CityAnimationClip meleeTestClip(int32_t id, const char* name)
     case 53: duration = 200; break;
     case 54: duration = 267; break;
     case 140: duration = 134; break;
+    // OG-498: the dual / two-handed gun clips and the two-handed idle / run (anim_ingame lengths)
+    case 59: case 73: duration = 1000; break;
+    case 60: duration = 1400; break;
+    case 61: duration = 101; break;
+    case 62: duration = 267; break;
+    case 63: case 80: duration = 267; break;
+    case 75: case 76: duration = 867; break;
+    case 77: duration = 600; break;
+    case 78: duration = 99; break;
+    case 142: case 146: duration = 133; break;
+    case 166: duration = 2000; break;
+    case 189: duration = 733; break;
     default: break;
     }
     const int32_t start = id * 10000;
     CityAnimationClip clip{name, duration, {}, CityAnimationSource{uint32_t(id), start, start + int32_t(duration)}};
-    if (id == 39 || id == 40 || id == 188 || id == 202) {
+    if (id == 39 || id == 40 || id == 188 || id == 202 || id == 189) {
         CityAnimationChannel root{};
         root.transform = CityAnimationTransform::translation;
         root.target = "Bip01-node";

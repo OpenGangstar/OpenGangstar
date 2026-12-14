@@ -2251,6 +2251,9 @@ static void cityPlayerRunReplacesClip(CityPlayback& playback)
 // OG-485: PlayerTest's body as its run feeds it (NULL: none, or its collisions removed for the car); defined with
 // CityCharacterBodies.
 static CityCharacterBody* cityPlayerWalkBody(CityPlayback& playback);
+// OG-498: the run's root travel speed: the unarmed run's (CityOpening::runSpeed), or with a carried two-handed gun its
+// run 189's (getSpecificAnimation(188)); defined with cityPlayerOwnClip.
+static float cityPlayerRunSpeed(const CityPlayback& playback, const CityOpening& opening);
 
 void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
                         std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward)
@@ -2278,7 +2281,7 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
         const auto fx = forward[0] / planar, fy = forward[1] / planar;
         const auto x = (fy * input[0] + fx * input[1]) / length;
         const auto y = (-fx * input[0] + fy * input[1]) / length;
-        const auto distance = float(elapsed * 0.001) * opening.runSpeed * std::min(length, 1.f);
+        const auto distance = float(elapsed * 0.001) * cityPlayerRunSpeed(*this, opening) * std::min(length, 1.f);
         const auto step = [&](float dx, float dy) {
             if ((!dx && !dy) || distance <= 0) return false;
             auto next = add(pose.position, {dx*distance, dy*distance, 0});
@@ -3861,7 +3864,14 @@ private:
 
 bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weapon)
 {
-    if (!weapon.isGun() || weapon.isTwoHanded()) return false;
+    if (!weapon.isGun()) return false;
+    const auto has = [&](int32_t id) {
+        const auto clip = player.combatClips.find(id);
+        return clip != player.combatClips.end() && clip->second.source;
+    };
+    // OG-498: a two-handed weapon's idle and run (getSpecificAnimation 0x2f1a31: 165 -> 166, 188 -> 189), which
+    // PlayerTest's own idle and run select with it, and which Character::ready 0x2f26ad tests the idle against.
+    if (weapon.isTwoHanded() && (!has(166) || !has(189))) return false;
     std::array<int32_t, 5> clips{};
     switch (weapon.weaponType()) {
     case 1: clips = {140, 50, 53, 51, 54}; break;
@@ -3870,12 +3880,47 @@ bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weap
     case 6: clips = {142, 59, 61, 60, 63}; break;
     case 3: clips = {146, 73, 78, 76, 80}; break;
     case 4: clips = {146, 73, 77, 75, 80}; break;
-    default: return false; // 8: PlayerTest::attack's snipe (0x305b58), not Character::shoot
+    // 8: PlayerTest::attack's snipe (0x305b58) in sniper mode (CControlManager::enterSniping, open item), not
+    // Character::shoot; 7 (Weapon::isProjectile) and 9 are no gun.
+    default: return false;
     }
-    return std::all_of(clips.begin(), clips.end(), [&](int32_t id) {
-        const auto clip = player.combatClips.find(id);
-        return clip != player.combatClips.end() && clip->second.source;
-    });
+    return std::all_of(clips.begin(), clips.end(), has);
+}
+
+// OG-498: the clip of PlayerTest's own run (walking) or idle when getSpecificAnimation maps it (a carried two-handed
+// gun: 189 / 166, the Player's combatClips); NULL when the request stays 188 / 165 (the unarmed run, the actor's idle).
+static const CityAnimationClip* cityPlayerOwnClip(const CityPlayback& playback, const CityActor& player, bool walking)
+{
+    const int32_t request = walking ? 188 : 165;
+    const auto id = cityPlayerSpecificAnimation(playback, player, request);
+    if (id == request) return nullptr;
+    const auto clip = player.combatClips.find(id);
+    if (clip == player.combatClips.end() || !clip->second.source)
+        throw std::logic_error("OG-498: the Player has no clip for getSpecificAnimation(" + std::to_string(request) +
+                               ") = " + std::to_string(id) + ".");
+    return &clip->second;
+}
+
+static float cityPlayerRunSpeed(const CityPlayback& playback, const CityOpening& opening)
+{
+    if (const auto* run = cityPlayerOwnClip(playback, openingPlayer(opening), true)) return meleeRootSpeed(*run);
+    return opening.runSpeed;
+}
+
+int32_t cityPlayerSpecificAnimation(const CityPlayback& playback, const CityActor& player, int32_t request)
+{
+    struct Specific final : RetailSpecificAnimationHost {
+        const RetailWeaponState* gun = nullptr;
+        std::int32_t animationContext() override { return 0; } // PlayerTest's Character +212 (only NPC::Load sets it)
+        std::int32_t weaponType() override { return gun ? gun->weaponType() : 0; }
+        bool weaponTwoHanded() override { return gun && gun->isTwoHanded(); } // Weapon::isTwoHanded 0x330391
+    } host;
+    // MeleeGun::playerWeapon's rule: the current gun when the Player carries it, else Fists (type 0, not two-handed).
+    auto* manager = playback.playerArmory ? playback.playerArmory->weaponManager() : nullptr;
+    if (auto* current = manager ? manager->getCurrentWeapon() : nullptr;
+        current && current->weaponType() != 0 && cityPlayerGunCarried(player, *current))
+        host.gun = current;
+    return retailCharacterSpecificAnimation(request, host);
 }
 
 namespace {
@@ -3902,7 +3947,7 @@ public:
     }
     // OG-496: the Player's current gun, when CityRender's player carries every clip Character.cpp selects for its
     // weapon type (Character::ready 0x2f26ad, goToCombatIdle 0x2f257d, shoot 0x2f55d1, setReloadAnimation,
-    // goFromCombatToIdle 0x2f27c9) and getSpecificAnimation leaves the player's own clips (Weapon::isTwoHanded clear).
+    // goFromCombatToIdle 0x2f27c9); OG-498: a two-handed gun also needs getSpecificAnimation's 166 / 189.
     RetailWeaponState* playerGun() { return gun.playerWeapon(); }
     bool playerGunCarried() { return playerGun() != nullptr; }
 
@@ -4016,8 +4061,9 @@ public:
     int32_t objectAnimationOf(const MeleeBody& b)
     {
         // The player's clock carries only its punched reactions: -1 there is PlayerTest's other animations (an
-        // ended reaction's -1 selects 164 in the same switch, RetailPlayerObject), reported as 165.
-        if (b.player && b.melee->clock.animation == -1) return 165;
+        // ended reaction's -1 selects 164 in the same switch, RetailPlayerObject), reported as 165. OG-498: as the idle
+        // PlayerTest selects, getSpecificAnimation(165): 166 with a carried two-handed gun.
+        if (b.player && b.melee->clock.animation == -1) return cityPlayerSpecificAnimation(playback, *b.actor, 165);
         return b.melee->clock.animation;
     }
 
@@ -4050,9 +4096,11 @@ public:
     {
         // OG-453: the player's 165 (Character::goToIdle) is PlayerTest's own idle, which its clock shows as -1, under
         // Character::setAnimation 0x2f1d91's guards for 165 (a punched reaction it may not interrupt defers it).
-        if (self.player && id == 165) {
+        // OG-498: likewise the two-handed idle 166 getSpecificAnimation(165) gives a carried two-handed gun (the
+        // switchCombatAnimation returns 80 / 164 / 96, goToIdle): PlayerTest's own idle, drawn from its 166 clip.
+        if (self.player && (id == 165 || id == combatSpecificAnimation(165))) {
             auto& melee = *self.melee;
-            if (guardRetailAnimationSelection(melee.clock, {165, speed, loop, root, directional}, melee.movementFlags,
+            if (guardRetailAnimationSelection(melee.clock, {id, speed, loop, root, directional}, melee.movementFlags,
                                               false) != RetailAnimationSelection::accepted)
                 return false;
             meleeSetAnimation(self, -1, speed, loop, root, directional);
@@ -7712,8 +7760,8 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
 // 0x3025cd) returns; else PlayerTest::shoot 0x303b6d (Character::shoot 0x2f55d1 over the Player's Weapon: Weapon::isReady
 // 0x330a49, the ready / shoot clips, LevelObject::CastRay 0x3179d5 along the target or the front, Weapon::shoot 0x331021
 // with its clip decrement, muzzle flash, bullet trace and sound, Character::shooted on a hit, then EvPlayer(22, 2)). A
-// gun whose clips the player does not carry (cityPlayerGunCarried) is refused before acquireTarget and counted
-// (playerUnboundGunAttacks, open item).
+// gun whose clips the player does not carry (cityPlayerGunCarried; OG-498: the sniper and the projectile) is counted
+// (playerUnboundGunAttacks, open item) and the attack is the Fists one.
 static int32_t cityPlayerWeaponType(const CityPlayback& playback);
 static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, bool first,
                              const std::function<std::optional<std::string>()>& acquire,
@@ -7725,7 +7773,8 @@ static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening,
     MeleeGun weapon(playback, *opening.payphone, body);
     auto* gun = weapon.playerWeapon();
     // OG-496 review: a current gun CityRender's player carries no clips for is counted, and the attack is the Fists
-    // one (the pre-OG-496 path), so the player is never left with no attack (it has no weapon selector, open item).
+    // one (the pre-OG-496 path), so the player is never left with no attack. OG-498: only the sniper (8: no sniper
+    // mode) and the projectile (7: no Rocket) are left.
     if (const auto type = cityPlayerWeaponType(playback); type != 0 && !gun) ++playback.playerUnboundGunAttacks[type];
     const auto target = acquire();
     playback.playerCombat.target = target; // Character +260
@@ -8614,13 +8663,17 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
                 for (size_t i = 0; i < playback.dialogueHoldMs.size(); ++i)
                     if (opening.dialogue[i].startMs >= start) time += playback.dialogueHoldMs[i];
             const bool loop = entering || time >= animation.first.durationMs;
-            clip = player ? (player->walking ? &opening.run : &actor.animations.back().loop)
+            // OG-498: PlayerTest's own run / idle is getSpecificAnimation(188 / 165): with a carried two-handed gun its
+            // 189 / 166 clip (cityPlayerOwnClip), else the unarmed run and the actor's idle.
+            const auto* own = player ? cityPlayerOwnClip(playback, actor, player->walking) : nullptr;
+            clip = player ? (own ? own : player->walking ? &opening.run : &actor.animations.back().loop)
                           : (loop ? &animation.loop : &animation.first);
             const auto loopTime = entering ? time : time - animation.first.durationMs;
             clipTime = player ? std::fmod(player->clipTimeMs, clip->durationMs)
                               : (loop ? std::fmod(loopTime, clip->durationMs) : time);
         }
-        const bool removeRootMotion = (player && player->walking && clip == &opening.run) ||
+        const bool removeRootMotion = (player && player->walking &&
+                                       (clip == &opening.run || clip == cityPlayerOwnClip(playback, actor, true))) ||
             ((walk || pursuer || loco) && clip->name == "move_walk") || (motion && clip == &motion->clip);
         const auto transforms = animatedSkeleton(actor.model, *clip, clipTime, removeRootMotion);
         if (range.node) range.node->origin = point(world, transforms.at(range.nodeIndex)[3]);
@@ -9460,6 +9513,8 @@ float cityPlayerRootHeight(const CityOpening& opening, const CityPlayback& playb
         time = pose.clipTimeMs;
         if (cityPlayerCombatClip(actor, playback).first) {
             std::tie(clip, time) = cityPlayerCombatClip(actor, playback); // OG-453, OG-457: the clock's clip
+        } else if (const auto* own = cityPlayerOwnClip(playback, actor, pose.walking)) {
+            clip = own; // OG-498: a carried two-handed gun's run 189 / idle 166
         } else if (pose.walking) {
             clip = &opening.run;
         }

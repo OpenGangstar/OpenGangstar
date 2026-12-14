@@ -4464,15 +4464,15 @@ void recordCityUnboundWeaponPickups(CityRender& city, std::map<std::int32_t, std
 }
 
 // OG-496: PlayerTest::attack presses / holds refused for a current gun whose clips CityRender's player does not carry
-// (cityPlayerGunCarried: only the one-handed gun clips are bound) since the last call, into the unbound counts
-// (VEHICLE.md "OG-496", open item).
+// (cityPlayerGunCarried: OG-498: the one-handed, dual and two-handed guns are carried; the sniper 8 needs sniper mode
+// and the projectile 7 a Rocket) since the last call, into the unbound counts (VEHICLE.md "OG-498", open item).
 void recordCityUnboundGunAttacks(CityRender& city)
 {
     for (const auto& [type, count] : city.playback.playerUnboundGunAttacks) {
         auto& before = city.unboundGunAttackSeen[type];
         if (count > before)
             city.missionUnboundCalls["PlayerTest::attack 0x305a1d with weapon type " + std::to_string(type) +
-                                     ": CityRender's player carries no clips for it (only the one-handed gun clips)"] +=
+                                     ": CityRender's player carries no clips for it (no sniper mode, no Rocket)"] +=
                 count - before;
         before = count;
     }
@@ -6837,7 +6837,8 @@ void faceSmokePlayer(CityRender& city, const std::array<float, 3>& target)
 // Character::shoot over the WeaponManager's Beretta (Weapon::isReady, the 140 / 53 / 50 clips, LevelObject::CastRay,
 // Weapon::shoot's clip decrement, muzzle flash and bullet trace, Character::shooted on the hit, EvPlayer(22, 2)) and
 // Character::checkForWeaponReload once the clip is empty. The harness then clears the fight NPC so that script 18 goes
-// on as before.
+// on as before. OG-498: then a second Beretta Item (a labelled harness drop at the player's feet) makes the
+// DoubleBeretta current and the held attack fires it from alternating hands until it reloads (see below).
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
                         const std::function<void(WPARAM, bool)>& key)
 {
@@ -6982,6 +6983,85 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
               << playback.playerShots - punchShots << " shots).\n" << std::flush;
     if (!punchClip || playback.playerShots != punchShots)
         throw std::runtime_error("Player-gun smoke: the attack button with Fists did not punch.");
+    // OG-498: the dual Berettas. A labelled harness shortcut drops a second Beretta Item (Item::drop 0x2fc851 of the
+    // BerettaWeapon Item, metatype 9, 12 rounds, as NPC::die drops a LocoGuard's) at the player's feet; the game's own
+    // GS3DStuff::checkPickableProximity picks it up on foot and Item::add -> Item::addWeapon 0x2fc941, with the Beretta
+    // already unlocked, unlocks the DoubleBeretta (weapon 2) and, Fists (type 0) being current and no weapon limit set,
+    // CHudManager::switchWeapon(2) makes it current; addAmmo(0, 12). The harness then spawns the LocoGuard in front of
+    // the player again (as above) and the attack button (F, real input) is held: PlayerTest::attack's gun tail over the
+    // DoubleBeretta (Character::shoot's 59 / 62 clips, Weapon::shoot 0x331021 alternating the right and left guns'
+    // muzzles, one round each) until Character::checkForWeaponReload reloads it with the 60 clip.
+    if (!render.itemWorld) throw std::runtime_error("Player-gun smoke: no CityRender Item world for the second Beretta.");
+    const auto dualPickups = render.itemWorld->weaponPickups();
+    const auto dualRounds = weapons.getAmmo(0);
+    render.itemWorld->dropItem(9, playback.player->position, 12); // the harness shortcut (labelled above)
+    for (int frame = 0; frame < 120 && render.itemWorld->weaponPickups() == dualPickups; ++frame) update(16);
+    auto* duals = weapons.getCurrentWeapon();
+    std::cout << "OG-498: the second Beretta Item: " << render.itemWorld->weaponPickups() - dualPickups
+              << " picked up on foot; weapon 2 " << (weapons.getWeaponInList(2)->isLocked() ? "locked" : "unlocked")
+              << "; current weapon type " << (duals ? duals->weaponType() : -1) << "; ammunition 0 " << dualRounds
+              << " -> " << weapons.getAmmo(0) << "; button animation " << render.hud->weaponSelector.animation.animation
+              << ".\n" << std::flush;
+    if (render.itemWorld->weaponPickups() != dualPickups + 1 || !duals || duals->weaponType() != 2 ||
+        weapons.getAmmo(0) != dualRounds + 12)
+        throw std::runtime_error("Player-gun smoke: the second Beretta Item did not make the DoubleBeretta current "
+                                 "(Item::addWeapon's second gun).");
+    playback.clearFightOpponents();
+    {
+        const float dualYaw = playback.player->yaw * 0.017453292519943295f;
+        std::array<float, 3> front{playback.player->position[0] + std::sin(dualYaw) * 400.f,
+                                   playback.player->position[1] - std::cos(dualYaw) * 400.f, playback.player->position[2]};
+        if (const auto ground = render.terrain.groundContact(front, std::nullopt, 300, 300)) front[2] = ground->height;
+        placement.position = front;
+        playback.spawnFightOpponent(render.opening, render.terrain, placement, false); // the harness shortcut (above)
+        faceSmokePlayer(render, front);
+    }
+    for (int frame = 0; frame < 10; ++frame) update(16);
+    const auto dualHealth = opponentHealth();
+    const auto dualClip = duals->clip(), dualAmmo = weapons.getAmmo(duals->ammoType());
+    const auto dualShots = playback.playerShots, dualHits = playback.playerShotHits, dualReloads = playback.playerReloads;
+    std::array<std::uint64_t, 2> flashes{};
+    std::array<std::optional<std::uint32_t>, 2> lastFlash = playback.playerCombat.weapon.muzzleShownMs;
+    std::set<std::int32_t> dualClips;
+    bool dualCounted = true, dualDrawn = false;
+    key('F', true);
+    int dualFrames = 0;
+    for (; dualFrames < 1800 && playback.playerReloads == dualReloads; ++dualFrames) {
+        update(16);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto& shown = playback.playerCombat.weapon.muzzleShownMs[i];
+            if (shown && shown != lastFlash[i]) ++flashes[i];
+            lastFlash[i] = shown;
+        }
+        dualClips.insert(playback.playerCombat.clock.animation);
+        dualDrawn |= std::any_of(render.armedHands.begin(), render.armedHands.end(), [&](const CityArmedHand& hand) {
+            return hand.name == "Player" && hand.metatype == 41u;
+        });
+        if (playback.playerReloads == dualReloads)
+            dualCounted &= static_cast<std::uint64_t>(dualClip - duals->clip()) == playback.playerShots - dualShots;
+    }
+    key('F', false);
+    for (int frame = 0; frame < 120; ++frame) {
+        update(16);
+        dualClips.insert(playback.playerCombat.clock.animation);
+    }
+    std::string clipList;
+    for (const auto id : dualClips) clipList += ' ' + std::to_string(id);
+    std::cout << "OG-498: the player fired the DoubleBeretta for " << dualFrames << " frames: "
+              << playback.playerShots - dualShots << " shots (clip " << dualClip << " -> " << duals->clip() << " after "
+              << playback.playerReloads - dualReloads << " reload; ammunition " << dualAmmo << " -> "
+              << weapons.getAmmo(duals->ammoType()) << "), right / left muzzle flashes " << flashes[0] << " / "
+              << flashes[1] << ", " << playback.playerShotHits - dualHits << " shot hits; the " << placement.actor
+              << " health " << dualHealth << " -> " << opponentHealth() << "; player clips" << clipList
+              << "; drawn on both hands " << (dualDrawn ? "yes" : "no") << ".\n" << std::flush;
+    if (playback.playerShots == dualShots || !dualCounted || flashes[0] == 0 || flashes[1] == 0 ||
+        flashes[0] + flashes[1] != playback.playerShots - dualShots)
+        throw std::runtime_error("Player-gun smoke: the DoubleBeretta did not fire one round per shot from alternating "
+                                 "hands.");
+    if (playback.playerReloads == dualReloads || duals->clip() <= 0 || !dualClips.count(62) || !dualClips.count(60))
+        throw std::runtime_error("Player-gun smoke: the empty DoubleBeretta did not reload, or its 62 / 60 clips did "
+                                 "not play.");
+    if (!dualDrawn) throw std::runtime_error("Player-gun smoke: CityRender did not draw the DoubleBeretta.");
     playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     update(16);

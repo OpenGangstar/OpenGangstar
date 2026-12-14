@@ -695,6 +695,16 @@ inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
     // ready 140, shoot 53 (type 5's 52), the reload 51 and the return to idle 54.
     {50, "combat_gun_1handed_idle"}, {51, "combat_gun_1handed_reload"}, {52, "combat_gun_1handed_shoot2"},
     {53, "combat_gun_1handed_shoot"}, {54, "combat_gun_1handed_to_idle"}, {140, "idle_to_combat_gun_1handed"},
+    // OG-498: the dual guns' clips (weapon types 2 / 6): goToCombatIdle 59, ready 142, shoot 62 (type 6's 61), the
+    // reload 60 and the return to idle 63; the two-handed guns' (types 3 / 4, the rifle low pose): goToCombatIdle 73,
+    // ready 146, shoot 78 (type 4's 77), the reload 76 (type 4's 75) and the return to idle 80; and
+    // getSpecificAnimation 0x2f1a31's two-handed idle 166 (request 165) and run 189 (request 188), which a two-handed
+    // weapon (Weapon::isTwoHanded 0x330391) gives the player's own idle and run.
+    {59, "combat_gun_duals_idle"}, {60, "combat_gun_duals_reload"}, {61, "combat_gun_duals_shoot2"},
+    {62, "combat_gun_duals_shoot"}, {63, "combat_gun_duals_to_idle"}, {142, "idle_to_combat_gun_duals"},
+    {73, "combat_gun_rifle_low_idle"}, {75, "combat_gun_rifle_low_reload2"}, {76, "combat_gun_rifle_low_reload"},
+    {77, "combat_gun_rifle_low_shoot2"}, {78, "combat_gun_rifle_low_shoot"}, {80, "combat_gun_rifle_low_to_idle"},
+    {146, "idle_to_combat_rifle_low"}, {166, "move_idle_armed2handed"}, {189, "move_run_armed2handed"},
     // OG-487: Character::hitByCar 0x2f6299's clips by the impact direction (the jump table at 0x2f62e2, vt+0xa0
     // setAnimation 0x2f62f2..0x2f644a: 0 / 1 19, 2 18, 3 17, 6 / 7 20, 4 / 5 21) for the player (PlayerTest, OG-485's car
     // hit), the payphone attacker and the fight NPCs.
