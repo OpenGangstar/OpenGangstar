@@ -428,6 +428,7 @@ void verifyScriptFades();
 void verifyScriptActors();
 void verifyMissionStart();
 void verifyScriptDialogueAndWeaponHud();
+void verifyScriptDialogueMenuHooks(); // OG-491
 void verifyWaitStolen();
 void verifyStayBetween();
 void verifyStayWithin();

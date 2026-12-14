@@ -86,6 +86,7 @@ int wmain(int argc, wchar_t** argv)
         verifyScriptActors();
         verifyMissionStart();
         verifyScriptDialogueAndWeaponHud();
+        verifyScriptDialogueMenuHooks(); // OG-491
         verifyWaitStolen();
         verifyMeleeAi();
         verifyFightUpdateSplit();

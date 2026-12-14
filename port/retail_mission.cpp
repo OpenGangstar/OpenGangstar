@@ -640,6 +640,11 @@ public:
     // ---- Menu / HUD / text ----
     void setTextId(int32_t slot, int32_t text, int32_t* layout) override
     {
+        // OG-491: a run that presents the Dialog line itself (MenuManager::setText 0x2e564d, every id).
+        if (opcode() == 56 && m().menuText) {
+            m().menuText(slot, text, layout);
+            return;
+        }
         if (slot == dialogSlot && text == -1 && !layout) {
             need(m().clearDialogue, "MenuManager::setText 0x002e564d (clearDialogue)")();
             return;
@@ -647,14 +652,27 @@ public:
         unbound("MenuManager::setText(eText, int, int*) 0x002e564d");
     }
     void setTextString(int32_t, const std::string&) override { unbound("MenuManager::setText(eText, const char*, int*) 0x002e51fd"); }
-    int32_t textId(int32_t) override { unbound("MenuManager::getTextId 0x002e3f31"); }
-    void showDialogArrow() override { unbound("MenuManager::showDialogArrow 0x002e41cd"); }
+    int32_t textId(int32_t slot) override
+    {
+        if (opcode() == 56 && m().menuTextId) return m().menuTextId(slot); // OG-491
+        unbound("MenuManager::getTextId 0x002e3f31");
+    }
+    void showDialogArrow() override
+    {
+        if (opcode() == 56 && m().dialogArrow) return m().dialogArrow(true); // OG-491
+        unbound("MenuManager::showDialogArrow 0x002e41cd");
+    }
     void hideDialogArrow() override
     {
+        if (opcode() == 56 && m().dialogArrow) return m().dialogArrow(false); // OG-491
         if (opcode() == 56) return; // part of the clearDialogue reached through setText(-1)
         unbound("MenuManager::hideDialogArrow 0x002e41a9");
     }
-    int32_t dialogBottomLimit() override { unbound("MenuManager +416 dialog bottom limit"); }
+    int32_t dialogBottomLimit() override
+    {
+        if (opcode() == 56 && m().dialogBottomLimit) return m().dialogBottomLimit(); // OG-491
+        unbound("MenuManager +416 dialog bottom limit");
+    }
     void setTutorialIds(int32_t title, int32_t text) override
     {
         e.pendingTutorialTitle = title;
@@ -694,7 +712,16 @@ public:
         const auto& show = need(m().blockingTutorial, "StateMachine::pushState<GSBlockingTutorial> 0x003391f1");
         if (!show(tutorial)) e.blockingTutorial = tutorial;
     }
-    void screenDimensions(int32_t&, int32_t&) override { unbound("Application::GetScreenDimensions 0x002d483d"); }
+    void screenDimensions(int32_t& width, int32_t& height) override
+    {
+        if (opcode() == 56 && m().screenDimensions) { // OG-491
+            const auto size = m().screenDimensions();
+            width = size[0];
+            height = size[1];
+            return;
+        }
+        unbound("Application::GetScreenDimensions 0x002d483d");
+    }
     void hudLimitToWeapon(int32_t weapon) override
     {
         need(m().limitHudWeapon, "CHudManager::limitToWeapon 0x00323cdd")(weapon);
@@ -717,6 +744,7 @@ public:
     }
     void setDialogCharacterAnimation(int32_t animation) override
     {
+        if (opcode() == 56 && m().dialogCharacterAnimation) return m().dialogCharacterAnimation(animation); // OG-491
         if (opcode() == 56 && animation == -1) return; // part of clearDialogue
         unbound("AnimObject::SetAnim 0x003493d9 (cinematicCharacterAnimation)");
     }
@@ -943,7 +971,11 @@ public:
         set(cinematicPhaseOf(state), skipping);
     }
     bool tutorialsEnabled() override { return need(m().tutorialsEnabled, "ScriptManager +78 tutorials enabled")(); }
-    bool screenPressed() override { unbound("ScriptManager::checkScreenPress 0x0033f4c9"); }
+    bool screenPressed() override
+    {
+        if (opcode() == 56 && m().screenPressed) return m().screenPressed(); // OG-491: ScriptManager +24
+        unbound("ScriptManager::checkScreenPress 0x0033f4c9");
+    }
     void moveObject(Object object, Object target) override
     {
         need(m().placeActor, "ScriptManager::moveObject 0x0033f0f9 (placeActor)")(
@@ -1704,24 +1736,7 @@ void RetailScriptManager::update(RetailScriptVm& vm, RetailScriptManagerHost& wo
 
     // The cinematic bar animations chosen by Dialog live in the VM's ScriptManager fields.
     const auto& fields = vm.manager();
-    switch (world.cinematicState()) {
-    case 1:
-        world.setBarsAnimation(fields.unknown88);
-        if (world.barsAnimationOver()) world.setManagerState(2);
-        break;
-    case 3:
-        world.setBarsAnimation(fields.unknown84);
-        if (world.barsAnimationOver()) world.setManagerState(0);
-        break;
-    case 4: world.setManagerState(5); break;
-    case 6: world.setManagerState(0); break;
-    case 2:
-        if (world.barsAnimation() != -1 && world.barsAnimation() != fields.unknown88)
-            world.setBarsAnimation(fields.unknown88);
-        break;
-    default: break;
-    }
-    if (!world.barsAnimationOver()) world.updateBars(elapsed);
+    retailScriptManagerCinematicBarsStep(world, fields.unknown84, fields.unknown88, elapsed);
 
     if (!failureFlags) {
         const auto flags = world.playerFlags();

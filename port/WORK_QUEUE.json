@@ -10643,9 +10643,9 @@
     },
     {
       "id": "OG-491",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender failure cutscenes: run the scripts GSFailure selects (90 busted, 91 death, 92 mission failed: CinematicStart, Dialog slot 2, CinematicEnd, Wait), with the cinematic state and letterbox, the slot-2 dialogue hosts, Revive's wait on 90/91 and script 92's finalize (ScriptManager::saveGame); consume CityRender::failureCutsceneStarts.",
-      "notes": "From the OG-471 review. Today the selection is counted as an unbound callee and the cutscene is silently skipped (player-visible)."
+      "notes": "From the OG-471 review. Today the selection is counted as an unbound callee and the cutscene is silently skipped (player-visible). Done (BATCH163; cp36 and cp33_lost moved, diagnostic toggle restores b161/b162): CityRender runs failure scripts 90/91/92 through the Script VM: GSFailure setState(2,-1) 0x2e22ce; shared retailScriptManagerCinematicBarsStep (bar switch 0x33f91c..0x33f9a0); RetailMissionHooks Dialog hooks for opcode 56 (slot 2, layout, bars 0/1 or 7/8, portrait, +24 wait); setCityFailureCinematicState = ScriptManager::setState 0x33f1ed; Revive waits on 90 (0x338cdc) and 91 (0x338d66); Script::finalize 0x339c81 saveGame through openingCheckpointState / writeWindowsOpeningCheckpoint (refused, printed and counted when the running set is not a handoff set). Reviewer fix: the PlayerTest +0x13c last-used-car relocation in State1 is counted instead of thrown (reachable after driving then dying on foot). Open: skip button flag only (never drawn in the original either); setState callees setNextAnimation(-1), _SetTarget, goToIdle, updateUpVector, PlayerTest +0x179, +0x13c relocation counted; seated CinematicEnd startDriving throws (unreachable); forceDespawn on script-enabled level objects counted; save limited to OG-492 gaps."
     },
     {
       "id": "OG-492",
@@ -10663,6 +10663,12 @@
       "id": "OG-494",
       "status": "TODO",
       "description": "CityRender NPC shadows and fight-NPC blood puddles: give fight NPCs a Character root matrix so their puddle draws, and draw the NPC shadow as the original does (OG-490 open items).",
+      "notes": ""
+    },
+    {
+      "id": "OG-495",
+      "status": "TODO",
+      "description": "CityRender failure cinematic setState callees: port the PlayerTest +0x13c last-used-car relocation, setNextAnimation(-1), _SetTarget, goToIdle, updateUpVector and PlayerTest +0x179 for ScriptManager::setState 0x33f1ed state 1, and the script-enabled level object bits for forceDespawn(3)/(5), replacing the counted unbound calls from OG-491.",
       "notes": ""
     }
   ],

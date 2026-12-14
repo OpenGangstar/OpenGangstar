@@ -230,6 +230,16 @@ struct RetailMissionHooks {
     std::function<void(const CityScriptDialogue&)> showDialogue;
     std::function<bool()> dialogueComplete;
     std::function<void()> clearDialogue;
+    // OG-491: the Dialog (56, 0x33ad44) callees, for a run that presents the line itself (CityRender's failure
+    // cutscene scripts). When `menuText` is set, setText(slot, id, layout) of every id (-1 included) goes to it instead
+    // of clearDialogue, and the other Dialog callees go to their hooks (unset: unbound, as before).
+    std::function<int32_t(int32_t)> menuTextId;                      // MenuManager::getTextId 0x2e3f31
+    std::function<void(int32_t, int32_t, int32_t*)> menuText;        // MenuManager::setText(eText, int, int*) 0x2e564d
+    std::function<void(bool)> dialogArrow;                           // MenuManager::show / hideDialogArrow 0x2e41cd / 0x2e41a9
+    std::function<int32_t()> dialogBottomLimit;                      // MenuManager +416
+    std::function<std::array<int32_t, 2>()> screenDimensions;        // Application::GetScreenDimensions 0x2d483d
+    std::function<void(int32_t)> dialogCharacterAnimation;           // cinematicCharacterAnimation SetAnim 0x3493d9
+    std::function<bool()> screenPressed;                             // ScriptManager +24 (checkScreenPress 0x33f4c9)
     std::function<void(int32_t)> limitHudWeapon;
     std::function<int32_t()> weaponManagerLimit;
     std::function<void(std::string_view)> explodeVehicle;
@@ -478,6 +488,34 @@ public:
     virtual void updateIntroAnimation(int32_t elapsed) = 0;
     virtual bool updateRevive(int32_t elapsed) = 0;   // revive && revive->update(); true deletes it
 };
+
+// ScriptManager::update 0x33f511's cinematic state switch (0x33f91c..0x33f9a0): the +0x2c cinematicBars AnimObject
+// over ScriptManager +16. State 1 sets the Dialog-chosen +88 animation and, once it is over, State2; State 3 the +84
+// animation and then State0; 4 -> 5; 6 -> 0; State2 re-selects +88 when another bar animation is set. Then the bars
+// update while their animation is not over. One body for RetailScriptManager::update and CityRender's failure
+// cutscene run (OG-491). `World` provides cinematicState, setBarsAnimation, barsAnimation, barsAnimationOver,
+// updateBars and setManagerState with RetailScriptManagerHost's signatures.
+template <class World>
+void retailScriptManagerCinematicBarsStep(World& world, int32_t unknown84, int32_t unknown88, int32_t elapsed)
+{
+    switch (world.cinematicState()) {
+    case 1:
+        world.setBarsAnimation(unknown88);
+        if (world.barsAnimationOver()) world.setManagerState(2);
+        break;
+    case 3:
+        world.setBarsAnimation(unknown84);
+        if (world.barsAnimationOver()) world.setManagerState(0);
+        break;
+    case 4: world.setManagerState(5); break;
+    case 6: world.setManagerState(0); break;
+    case 2:
+        if (world.barsAnimation() != -1 && world.barsAnimation() != unknown88) world.setBarsAnimation(unknown88);
+        break;
+    default: break;
+    }
+    if (!world.barsAnimationOver()) world.updateBars(elapsed);
+}
 
 // ScriptManager::update 0x0033f511, pause 0x0033d105, resume 0x0033cffd and playerDrives
 // 0x0033d141. The script loop is RetailScriptVm::executeRunningScripts (the VM must be bound),

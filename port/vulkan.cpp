@@ -62,6 +62,7 @@
 #include "world_host_script_flow.h"   // OG-481: retailWorldMenuStartMissionScript
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
+#include "world_host_script_manager.h" // OG-491: retailScriptManagerAnimationOver (the failure cutscene's bars)
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -761,6 +762,8 @@ struct CityRender : CityMaterialPipelines {
         for (const auto& entry : portraits) destroyTexture(entry.second);
         for (const auto& caption : failureCaptions)
             for (const auto& frame : caption.textures) destroyTexture(frame);
+        for (const auto& bars : failureBars) // OG-491
+            for (const auto& frame : bars.textures) destroyTexture(frame);
         for (const auto& title : missionTitles) {
             for (const auto& frame : title.textures) destroyTexture(frame);
         }
@@ -1071,6 +1074,20 @@ struct CityRender : CityMaterialPipelines {
         return frameEnds.empty() || elapsedMs * retailFrameRate / 2000 + 0.5 >= frameEnds.back();
     }
     CityTexture cinematicBars;
+    // OG-491: the failure cutscene's +0x2c cinematicBars AnimObject draws (ScriptManager::draw's AnimObject::Draw while
+    // isInCinematic): cinematics_hud.bsprite's BARS_DOWN 0, BARS_UP 1, BARS_HIGHER_DOWN 7 and BARS_HIGHER_UP 8, by
+    // failureBarsIndex.
+    std::array<HudAnimation, 4> failureBars;
+    static std::optional<size_t> failureBarsIndex(int32_t animation)
+    {
+        switch (animation) {
+        case 0: return 0;
+        case 1: return 1;
+        case 7: return 2;
+        case 8: return 3;
+        default: return std::nullopt;
+        }
+    }
     CityTexture cinematicSkip;
     bool skipArmed = false;
     // OG-124: 0 MINIMAP_BG, 1 the map, 2 MINIMAP_PLAYER, 3 MINIMAP_NORTH.
@@ -1225,7 +1242,40 @@ struct CityRender : CityMaterialPipelines {
     // OG-471: GSFailure::s_bCutsceneDie / Busted / MissionFailed 0x4b6dbc..0x4b6dbe of this world (cleared by the
     // New Game's resetGame; the checkpoint save carries no blocks 9..11, so a Continue starts them clear too).
     RetailFailureCutsceneStatics failureCutscenes;
-    std::vector<int32_t> failureCutsceneStarts; // the scripts its presses selected (Script::setState(2, -1), unrun)
+    std::vector<int32_t> failureCutsceneStarts; // the scripts its presses started (Script::setState(2, -1))
+    // OG-491: the failure cutscene scripts 90 (busted), 91 (death) and 92 (mission failed) of allscripts.gmap, which
+    // GSFailure's press starts (CityFailureCutsceneStartHost) and stepCityMission runs in ScriptManager::update's order
+    // (runCityFailureCutsceneScripts). The program holds those three scripts at their ids (the others are empty and
+    // never run). Its Script::finalize's ScriptManager::saveGame is saveCityFailureCutsceneGame.
+    std::optional<RetailScriptExecution> failureCutsceneScripts;
+    std::vector<int32_t> failureCutscenePortraits; // their Dialogs' number(2) (cinematics_char.bsprite animations)
+    // OG-491: ScriptManager +16 (the cinematic state) as those scripts drive it (setCityFailureCinematicState, the
+    // CityRender ScriptManager::setState 0x33f1ed), the +0x2c cinematicBars AnimObject over ScriptManager +0x20's
+    // cinematics_hud.bsprite (retailScriptManagerCinematicBarsStep), +24 (checkScreenPress's result), the +0x38
+    // cinematicCharacterAnimation's animation (Dialog's portrait), the dialog arrow and the skip button's visibility.
+    int32_t failureCinematicState = 0;
+    std::optional<RetailSprite> cinematicsHudSprite;
+    RetailAnimObject failureCinematicBars;
+    bool failureScreenPressed = false;
+    int32_t failureDialogCharacter = -1;
+    bool failureDialogArrow = false;
+    bool failureSkipButtonVisible = false;
+    // OG-491: probes the smokes print: the scripts whose Script::finalize ran, the Dialog text ids shown, the game
+    // updates spent in the failure cinematic, the save each finalize sampled (saveCityFailureCutsceneGame) and
+    // whether it was written.
+    std::vector<int32_t> failureCutsceneFinalized;
+    std::vector<int32_t> failureCutsceneDialogs;
+    uint32_t failureCinematicUpdates = 0;
+    unsigned failureCinematicDespawns = 0; // ScriptManager::setState State1's GS3DStuff::forceDespawn(3) / (5)
+    // OG-491: what this frame drew of the failure cutscene (presentCity; the smokes read them): the bars' animation and
+    // frame, and the portrait.
+    std::optional<std::pair<int32_t, size_t>> drawnFailureBars;
+    std::optional<int32_t> drawnFailurePortrait;
+    std::optional<RetailSavedState> failureCutsceneSave;
+    unsigned failureCutsceneSavesWritten = 0;
+    // OG-491: where saveCityFailureCutsceneGame writes the Windows checkpoint (writeWindowsOpeningCheckpoint); null in
+    // the smoke tests, which never write a save (as every saveOpeningCheckpoint site).
+    const ResourceFileSystem* checkpointFiles = nullptr;
     // OG-455: the GSFailure that CityMissionHost::enterFailure (GSFailure::ctor's statements) entered and the
     // failure press (GSFailure::update) leaves; its beginCutscene is closed by that press's endCutscene only.
     bool failureStateEntered = false;
@@ -2293,7 +2343,27 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     if (ambushLines)
         for (const auto& dialogue : *ambushLines)
             if (dialogue.portrait >= 0) city.portraits.try_emplace(dialogue.portrait);
+    // OG-491: the failure cutscene scripts' Dialog portraits (+0x38 cinematicCharacterAnimation: Dialog's number(2)).
+    for (const auto portrait : city.failureCutscenePortraits) city.portraits.try_emplace(portrait);
     std::array<std::vector<RetailSpriteRasterStep>, 3> failure; // OG-456: END, FAILED, BUSTED (CityRender::failureCaptions)
+    // OG-491: ScriptManager +0x20 cinematics_hud.bsprite (the failure cutscene's bar AnimObject times over it) and the
+    // frames of its four bar animations (CityRender::failureBars).
+    std::array<std::vector<RetailSpriteRasterStep>, 4> failureBarFrames;
+    if (city.failureCutsceneScripts) {
+        const std::unique_ptr<IFileStream> stream(assets.openResource("cinematics_hud.bsprite"));
+        if (!stream) throw std::runtime_error("Missing retail sprite cinematics_hud.bsprite");
+        city.cinematicsHudSprite = readRetailSprite(*stream);
+        static constexpr std::array<std::pair<int32_t, const char*>, 4> bars{
+            {{0, "BARS_DOWN"}, {1, "BARS_UP"}, {7, "BARS_HIGHER_DOWN"}, {8, "BARS_HIGHER_UP"}}};
+        for (const auto& [animation, name] : bars) {
+            const auto& animations = city.cinematicsHudSprite->animations;
+            if (animations.size() <= static_cast<size_t>(animation) || animations[animation].name != name)
+                throw std::runtime_error(std::string("cinematics_hud.bsprite animation ") + std::to_string(animation) +
+                                         " is not " + name + ".");
+            failureBarFrames[*CityRender::failureBarsIndex(animation)] =
+                rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", name, 480, 320);
+        }
+    }
     const auto* next = city.opening.payphone && city.opening.payphone->postFight.nextCheckpoint
         ? &city.opening.payphone->postFight.nextCheckpoint->title : nullptr;
     const auto* nextMission = next ? &*city.opening.payphone->postFight.nextCheckpoint : nullptr;
@@ -2451,6 +2521,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                                           statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
                                              failure[0].size() + failure[1].size() + failure[2].size() + failureTitleCount + hasFailurePrompt +
+                                             failureBarFrames[0].size() + failureBarFrames[1].size() +
+                                             failureBarFrames[2].size() + failureBarFrames[3].size() +
                                              hasFailureRectangle +
                                              rewardFrames.size() + cashLabels + 1 +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + titleTextures + city.portraits.size() +
@@ -2532,6 +2604,16 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             upload(title.textures[i], frames[i].image);
             ticks += frames[i].duration;
             title.frameEnds.push_back(ticks);
+        }
+    }
+    for (size_t i = 0; i < failureBarFrames.size(); ++i) { // OG-491
+        auto& bars = city.failureBars[i];
+        bars.textures.resize(failureBarFrames[i].size());
+        uint32_t end = 0;
+        for (size_t frame = 0; frame < failureBarFrames[i].size(); ++frame) {
+            upload(bars.textures[frame], failureBarFrames[i][frame].image);
+            end += failureBarFrames[i][frame].duration;
+            bars.frameEnds.push_back(end);
         }
     }
     for (size_t caption = 0; caption < failure.size(); ++caption) {
@@ -3726,7 +3808,9 @@ bool missionTitleActive(const CityRender& city)
 // cinematic sections: the startup cinematic, the payphone cinematic and the mission cinematics.
 bool cityInCinematic(const CityRender& city)
 {
-    return city.startup.has_value() || city.payphoneCinematic.has_value() || city.postFightCinematic.has_value();
+    // OG-491: and the failure cutscene scripts' ScriptManager +16 in 1..6 (isInCinematic 0x33d04d).
+    return city.startup.has_value() || city.payphoneCinematic.has_value() || city.postFightCinematic.has_value() ||
+           (city.failureCinematicState >= 1 && city.failureCinematicState <= 6);
 }
 
 // OG-162: the WantedLevelManager callees (RetailWantedHost) over the production state. A callee
@@ -3935,6 +4019,8 @@ struct CityFailureCutsceneHost {
 // names the CityRender/CityPlayback field it reads or writes. A callee without a production
 // backend is counted in CityRender::missionUnboundCalls (MISSIONS.md, "Still unbound").
 void rewindCityMissionAttempt(CityRender& city);
+void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed);
+void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed);
 void activatePostLcDrive(CityRender& city);
 void activateNextMissionVehicle(CityRender& city);
 
@@ -4076,6 +4162,10 @@ public:
     }
     bool updateRevive(int32_t elapsed) override
     {
+        // OG-491: ScriptManager::update's script loop (0x33f6b8..0x33f6dc, under `if (!s_failure)`) precedes Revive
+        // (0x33f9c6); the achievement widget and weapon tutorial steps between them have no CityRender owner, so the
+        // failure cutscene scripts run here, right before Revive::update reads their states.
+        if (!city.missionManager.failure()) runCityFailureCutsceneScripts(city, elapsed);
         if (!city.revive || !city.revive->update(*city.reviveHost, elapsed)) return false;
         city.revive.reset();
         return true;
@@ -4125,15 +4215,34 @@ public:
     void lockAllWeapons() override { unbound("WeaponManager::lockAllWeapons 0x3319a1"); }
     void clearContextArmor() override { city.playback.playerArmor = 0; }
     // ScriptManager::isSkipButtonVisible: the production skip control is the startup cinematic's.
-    bool skipButtonVisible() override { return city.startup.has_value() && city.startup->canSkip(); }
-    void hideSkipButton() override { unbound("ScriptManager::hideSkipButton 0x33d195"); }
+    // OG-491: or the failure cutscene's (ScriptManager::setState State1's showSkipButton, setCityFailureCinematicState).
+    bool skipButtonVisible() override
+    {
+        return (city.startup.has_value() && city.startup->canSkip()) || city.failureSkipButtonVisible;
+    }
+    // ScriptManager::hideSkipButton 0x33d195 (skipButton->hide, setText(3, -1)): OG-491: the failure cutscene's button
+    // (setCityFailureCinematicState's flag; the button is not drawn on CityRender).
+    void hideSkipButton() override
+    {
+        if (!city.failureSkipButtonVisible) {
+            unbound("ScriptManager::hideSkipButton 0x33d195");
+            return;
+        }
+        city.failureSkipButtonVisible = false;
+    }
     int32_t scriptState(int32_t script) override
     {
         // findScript(id)->getState() 0x3390e1 (Revive::update 0x338c41 reads 17, 90 and 91). OG-471: the production
         // script table (CityRender::routeScripts, RetailScriptStateTable): script 17 is running from the startup
         // script 94's UnlockScript(17) to its own closing (the payphone handoff's UnlockScript(18) and Script::
-        // finalize); the failure cutscene scripts 90 / 91 never run on this path (CityFailureCutsceneStartHost), so they
-        // read Script::State0.
+        // finalize). OG-491: the failure cutscene scripts 90 / 91 are CityRender::failureCutsceneScripts' (running from
+        // GSFailure's press to their Script::finalize), so Revive waits on them as in the original (0x338cdc / 0x338d72).
+        if (script == 0x5a || script == 0x5b) {
+            if (!city.failureCutsceneScripts)
+                throw std::logic_error("Revive::update 0x338c41: findScript(" + std::to_string(script) +
+                                       ") without the failure cutscene scripts.");
+            return static_cast<int32_t>(city.failureCutsceneScripts->vm().state(static_cast<uint32_t>(script)));
+        }
         return static_cast<int32_t>(city.routeScripts.state(script));
     }
     void lockSwitchWeapon() override { city.weaponSwitchLocked = true; }
@@ -4696,7 +4805,8 @@ void syncCityMenuTexts(CityRender& city, const CityCaptionSelection& captions)
     }
     // The Dialog command 0x33ad44 calls MenuManager::showDialogArrow 0x2e41cd with every new line
     // and hideDialogArrow 0x2e41a9 when it clears slot 2 (SCRIPT_VM.md).
-    const bool arrow = captions.dialogue != nullptr;
+    // OG-491: or the failure cutscene's Dialog (CityRender::failureDialogArrow).
+    const bool arrow = captions.dialogue != nullptr || city.failureDialogArrow;
     if (city.menuDialogArrow != arrow) {
         city.menuDialogArrow = arrow;
         city.menu->setDialogArrow(arrow);
@@ -4783,6 +4893,7 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
     bool titleEnded = false;
     for (const auto elapsed : city.missionClock->advance(deltaMs)) {
         const bool intro = city.mission.getState() == 2;
+        beginCityFailureCinematicUpdate(city, elapsed); // OG-491: ScriptManager::update's head, before the failure test
         city.missionManager.update(city.mission, *city.missionHost, *city.missionManagerHost, elapsed);
         // OG-462: the rewound opening script's MissionStart (ScriptManager::missionStart 0x33e8e9) runs in the script
         // loop after the rewinding update's Mission::update, so Mission::start's first Mission::update is the next one.
@@ -6532,26 +6643,256 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
 // press. findScript(17)->getState() reads the production script table (CityRender::routeScripts: script 17 runs from
 // the startup's UnlockScript(17) to its closing), so the press in the opening starts nothing, as the original's. The
 // static bytes are CityRender::failureCutscenes. Character::isDead (vt+0x54) is the death production detected
-// (playerDeathFailure); +0x1a8 has no production field (no arrest: CityMissionHost::playerUnknown424). Script::setState(2,
-// -1) of 0x5b / 0x5a / 0x5c has no CityRender ScriptManager to run the script: 91 and 90 are CinematicStart (15),
-// Dialog(0, 2, 0x305c / 0x3060) and CinematicEnd (16) (90 also Wait(0)), which need ScriptManager +16's cinematic state,
-// its letterbox and the slot-2 dialogue hosts; 92 is Wait(0), whose finalize runs ScriptManager::saveGame. The start is
-// counted as an unbound callee and the table is left alone (a running entry nobody runs would hold Revive's wait on 91
-// and 90 forever and reach rewindRunningScripts' route restart). Open (MISSIONS.md "OG-471").
+// (playerDeathFailure); +0x1a8 has no production field (no arrest: CityMissionHost::playerUnknown424). OG-491:
+// Script::setState(2, -1) of 0x5b / 0x5a / 0x5c starts the script in CityRender::failureCutsceneScripts: 91 and 90 are
+// CinematicStart (15), Dialog(0, 2, 0x305c / 0x3060) and CinematicEnd (16) (90 also Wait(0)); 92 is Wait(0). Each is a
+// top-level script, so its Script::finalize runs ScriptManager::saveGame (saveCityFailureCutsceneGame). They stay out of
+// the route table (routeScripts): rewindRunningScripts' route restart never sees them (MISSIONS.md "OG-491").
 struct CityFailureCutsceneStartHost {
     CityRender& city;
     int32_t scriptState(int32_t id) { return static_cast<int32_t>(city.routeScripts.state(id)); }
     RetailFailureCutsceneStatics& cutscenes() { return city.failureCutscenes; }
     bool playerDead() { return city.playerDeathFailure; }
     bool playerArrested() { return false; }
+    // OG-491: Script::setState(2, -1) 0x33922d (0x2e22ce) in CityRender::failureCutsceneScripts: AnyContext is the
+    // player's context, 0. runCityFailureCutsceneScripts runs it from the next ScriptManager::update on.
     void startScript(int32_t id)
     {
-        ++city.missionUnboundCalls[id == 0x5b ? "Script::setState(2, -1) of failure cutscene script 91 (no CityRender ScriptManager)"
-                                   : id == 0x5a ? "Script::setState(2, -1) of failure cutscene script 90 (no CityRender ScriptManager)"
-                                                : "Script::setState(2, -1) of failure cutscene script 92 (no CityRender ScriptManager)"];
+        if (!city.failureCutsceneScripts)
+            throw std::logic_error("GSFailure::update 0x2e22ce: Script::setState(2, -1) of failure cutscene script " +
+                                   std::to_string(id) + " without the failure cutscene scripts.");
+        city.failureCutsceneScripts->unlock(static_cast<uint32_t>(id), RetailScriptVm::anyContext, 0);
         city.failureCutsceneStarts.push_back(id);
     }
 };
+
+// ---- OG-491: the failure cutscene scripts 90 / 91 / 92 on CityRender (MISSIONS.md "OG-491") ----
+
+// GS3DStuff::forceDespawn(int) 0x2dc395 on CityRender's path: GameObjectManager list 0 (GetFirst(0) 0x314ff5, then +0xc),
+// each object with +4 & 0x490 whose class category (the GOT +0x15dc table at its +0x24 byte) is `type`, except the
+// player's +0x170 / +0x138 / +0x13c words (0x2dc3e0..0x2dc3fc), goes through GameObjectManager::despawn 0x316579. Every
+// SpawnPoint object carries +4 bit 7 (LevelObject::OnSpawn's 0x81, cityListZeroObjectSpawned) and its s_type is the
+// category (3 a car, 5 a pedestrian), so each SpawnPoint object of that type goes, except the CityPlayback car while it
+// is the player's (citySpawnSlotIsPlaybackCar: the same words checkForDespawn keeps; forceDespawn has no isDead test).
+// The script-enabled level objects (the fight NPCs, the payphone attacker, the released car) carry +4 |= 3 from
+// LevelObject::enable; their 0x10 / 0x400 bits have no CityRender owner, so one of them in list 0 is counted unbound.
+void forceDespawnCityObjects(CityRender& city, int32_t type)
+{
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
+        const auto& pose = city.spawnPoses[slot];
+        if (!pose || pose->objectType != type || citySpawnSlotIsPlaybackCar(city, slot)) continue;
+        despawnCitySpawnSlot(city, slot, "GS3DStuff::forceDespawn 0x2dc395 (GameObjectManager::despawn)");
+        ++city.failureCinematicDespawns;
+    }
+    std::vector<CityListZeroObject> levelObjects;
+    city.playback.fightNpcObjects(city.opening, levelObjects);
+    if (!levelObjects.empty())
+        ++city.missionUnboundCalls["GS3DStuff::forceDespawn 0x2dc395 over a script-enabled level object (its +4 0x10 / "
+                                   "0x400 bits have no CityRender owner)"];
+}
+
+// ScriptManager::setState 0x33f1ed as the failure cutscene scripts drive ScriptManager +16 (their CinematicStart /
+// CinematicEnd and the update's bar switch, retailScriptManagerCinematicBarsStep). An unchanged state returns at once
+// (0x33f1fa..0x33f206). State0 (0x33f3fa): CHudManager::show (bIsInCutscene = 0, the HUD shown), touch inputs on,
+// PlayerTest vt+0x98 setNextAnimation(-1, 1, false, false, false), CControlManager::unlock. State4 (0x33f234): bIsInCutscene
+// = 1 and the bars' animation word -1, then State1's statements; State1 (0x33f246): bIsInCutscene = 1, CHudManager::hide,
+// showSkipButton, _SetTarget(player, 0, false), Character::goToIdle, touch inputs off, updateUpVector(0), CControlManager::
+// lock, WantedLevelManager storeWantedLevel / resetWantedLevel / lock(0), GS3DStuff::forceDespawn(3) and (5), and the
+// PlayerTest +0x13c last-used Vehicle's relocation. State3 / State6 (0x33f3c6): hideSkipButton, (the skipped cutscene's
+// resumeBlockingCommands is RetailMissionScriptHost's), WantedLevelManager unlock / restoreWantedLevel, PlayerTest +0x179
+// = 0, bIsInCutscene = 0. Then +16 = state (0x33f214). CControlManager::lock / unlock is CityPlayback::
+// syncScriptControlLock over cityInCinematic, which reads failureCinematicState. The PlayerTest animation and target
+// callees, CameraManager::updateUpVector and +0x179 have no CityRender owner and are counted unbound; the skip button is
+// the flag Revive::update's hideSkipButton reads (CityReviveHost), not drawn: its press (ScriptManager::update's skip
+// button update before checkScreenPress) is not run on CityRender, which is counted with showSkipButton.
+void setCityFailureCinematicState(CityRender& city, int32_t state)
+{
+    if (state == city.failureCinematicState) return;
+    switch (state) {
+    case 0:
+        city.scriptInCutscene = false; // CHudManager::show 0x3235b1
+        city.hudVisible = true;
+        city.touchScreenInputs = true;
+        ++city.missionUnboundCalls["PlayerTest vt+0x98 Character::setNextAnimation(-1, 1, false, false, false) "
+                                   "0x2f1f35 (ScriptManager::setState State0)"];
+        break;
+    case 4:
+        city.scriptInCutscene = true;
+        city.failureCinematicBars.animation = -1; // a plain store, not SetAnim
+        [[fallthrough]];
+    case 1:
+        city.scriptInCutscene = true;
+        city.hudVisible = false;
+        city.failureSkipButtonVisible = true;
+        ++city.missionUnboundCalls["ScriptManager::showSkipButton 0x33d1b9 (the failure cutscene's skip button is not "
+                                   "drawn and its press is not run on CityRender)"];
+        ++city.missionUnboundCalls["PlayerTest::_SetTarget 0x301261 (NULL, false) (ScriptManager::setState State1)"];
+        ++city.missionUnboundCalls["Character::goToIdle 0x2f1cfd (ScriptManager::setState State1)"];
+        city.touchScreenInputs = false;
+        ++city.missionUnboundCalls["CameraManager::updateUpVector 0x332081 (0) (ScriptManager::setState State1)"];
+        city.wanted.manager().storeWantedLevel();
+        city.wanted.resetWantedLevel();
+        city.wanted.manager().lock(0);
+        forceDespawnCityObjects(city, 3);
+        forceDespawnCityObjects(city, 5);
+        // 0x33f2b0..0x33f48e: PlayerTest +0x13c (lastUsedVehicle) set relocates that car beside the nearest type-11
+        // SpawnPoint (after its scene node vt+0x48, Vehicle +0x2b8 / Mission::getState and +0x1c / +4 0x400 tests).
+        // PlayerTest::Respawn clears +0x13c only with the vehicle word (0x304a5e..0x304a82, cityRespawnPlayer), so a
+        // player who left a car and then died on foot after the opening reaches this in script 91's CinematicStart.
+        // OG-491 review: the relocation has no CityRender owner; it is counted unbound (the car stays where it is)
+        // instead of stopping the game in the middle of the death cutscene.
+        if (city.scriptPlayerLastUsedVehicle)
+            ++city.missionUnboundCalls["ScriptManager::setState 0x33f2c0..0x33f48e (the PlayerTest +0x13c last-used "
+                                       "Vehicle's relocation to the nearest type-11 SpawnPoint) in a failure cutscene"];
+        break;
+    case 3:
+    case 6:
+        city.failureSkipButtonVisible = false; // hideSkipButton 0x33d195
+        city.wanted.manager().unlock();
+        city.wanted.manager().restoreWantedLevel(city.wanted.host());
+        ++city.missionUnboundCalls["PlayerTest +0x179 = 0 (ScriptManager::setState State3 / State6)"];
+        city.scriptInCutscene = false;
+        break;
+    default: break; // State2, State5: the store only
+    }
+    city.failureCinematicState = state;
+}
+
+// The +0x2c cinematicBars AnimObject callees of retailScriptManagerCinematicBarsStep over ScriptManager +0x20's
+// cinematics_hud.bsprite (CityRender::cinematicsHudSprite): SetAnim(int, 0) 0x349401, its +0x10 word, IsAnimOver
+// 0x349445 (retailScriptManagerAnimationOver, with its -1 record read) and Update 0x349639.
+struct CityFailureBarsWorld {
+    CityRender& city;
+    const RetailSprite& sprite() const
+    {
+        if (!city.cinematicsHudSprite)
+            throw std::logic_error("OG-491: ScriptManager +0x20 cinematics_hud.bsprite was not loaded.");
+        return *city.cinematicsHudSprite;
+    }
+    int32_t cinematicState() { return city.failureCinematicState; }
+    void setManagerState(int32_t state) { setCityFailureCinematicState(city, state); }
+    void setBarsAnimation(int32_t animation)
+    {
+        city.failureCinematicBars.setAnim(animation);
+        city.failureCinematicBars.frameLimit = 0;
+    }
+    int32_t barsAnimation() { return city.failureCinematicBars.animation; }
+    bool barsAnimationOver()
+    {
+        return retailScriptManagerAnimationOver(city.failureCinematicBars, sprite(), "ScriptManager +0x2c cinematicBars");
+    }
+    void updateBars(int32_t) { city.failureCinematicBars.update(sprite()); }
+};
+
+// The head of ScriptManager::update 0x33f511 for the failure cutscene scripts, before the failure test: in a cinematic
+// (isInCinematic 0x33d04d) setInCutscene and checkScreenPress 0x33f4c9 (+24 = the whole-screen press, then
+// TouchScreenBase::clear: this update's later checks read no press), then the bar switch (0x33f91c..0x33f9a0).
+void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed)
+{
+    if (!city.failureCutsceneScripts || city.missionManager.isPaused()) return; // 0x33f51e: a paused update returns
+    if (city.failureCinematicState >= 1 && city.failureCinematicState <= 6) {
+        city.scriptInCutscene = true;
+        city.failureScreenPressed = std::exchange(city.missionScreenPressed, false);
+        ++city.failureCinematicUpdates;
+    }
+    const auto& fields = city.failureCutsceneScripts->vm().manager();
+    CityFailureBarsWorld world{city};
+    retailScriptManagerCinematicBarsStep(world, fields.unknown84, fields.unknown88, elapsed);
+}
+
+// ScriptManager::saveGame 0x33e8fc (SaveGame ctor, GetDefaultFilename, SampleAndSave 0x344821) from Script::finalize
+// 0x339c81 of a failure cutscene script (a root script: no parent, 0x339cac). The state is the Windows checkpoint's
+// (openingCheckpointState, as every saveOpeningCheckpoint site writes): SampleAndSave's block 15 (every root script with
+// a state other than 0, with its context) is the checkpoint's block 0 of the running route scripts (CityRender::
+// routeScripts), which Continue can stage only as a Windows handoff set (windowsCheckpointHandoff); the other blocks are
+// OG-492's (SAVES.md "Checkpoint blocks (OG-492)"). Another running set has no checkpoint that reproduces it: nothing is
+// written, the refusal is counted unbound and printed. The smoke tests keep the sampled state and write nothing
+// (CityRender::checkpointFiles), as at every other save site.
+void saveCityFailureCutsceneGame(CityRender& city, int32_t script)
+{
+    city.failureCutsceneFinalized.push_back(script);
+    std::vector<SaveScriptCompletion> running;
+    for (const auto id : city.routeScripts.running()) running.push_back({id, -1});
+    if (!windowsCheckpointHandoff(running)) {
+        std::string ids;
+        for (const auto& entry : running) ids += (ids.empty() ? "" : ", ") + std::to_string(entry.script);
+        const auto refusal = "ScriptManager::saveGame 0x33e8fc after failure cutscene script " + std::to_string(script) +
+                             " (SaveGame::SampleAndSave 0x344821 of running scripts [" + ids +
+                             "], which no Windows checkpoint stages; nothing written)";
+        ++city.missionUnboundCalls[refusal];
+        std::cerr << "OG-491: " << refusal << ".\n";
+        return;
+    }
+    const auto state = openingCheckpointState(city, running[0].script,
+        running.size() == 2 ? std::optional<int32_t>(running[1].script) : std::nullopt);
+    if (!state) throw std::logic_error("OG-491: ScriptManager::saveGame without a player to sample.");
+    city.failureCutsceneSave = *state;
+    if (!city.checkpointFiles) return;
+    writeWindowsOpeningCheckpoint(*city.checkpointFiles, *state);
+    ++city.failureCutsceneSavesWritten;
+}
+
+// ScriptManager::update's script loop (0x33f6b8..0x33f6dc) over CityRender::failureCutsceneScripts, through the one
+// Script VM (RetailScriptExecution) and its RetailMissionScriptHost. The callees of their commands:
+//  - CinematicStart (15, 0x33b614) / CinematicEnd (16, 0x33b3e6): ScriptManager +16 (failureCinematicState) and
+//    setState (setCityFailureCinematicState); MenuManager::popTo(Tutorial) over CityRender's Tutorial captions;
+//    PlayerTest flags240 and getVehicle through bindRetailScriptWorld's occupancy;
+//  - Dialog (56, 0x33ad44): MenuManager slot 2 by id (MenuManager::setText(eText, int, int*) 0x2e564d of the in-game
+//    MenuRuntime, whose +0x1a0 is the dialog bottom limit), the dialog arrow, the 480 x 320 screen, the +0x38
+//    cinematicCharacterAnimation (a cinematics_char.bsprite portrait) and ScriptManager +24;
+//  - Wait (57, 0x33ad06): no callee;
+//  - Script::finalize: saveCityFailureCutsceneGame.
+void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel);
+void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
+{
+    if (!city.failureCutsceneScripts) return;
+    auto& scripts = *city.failureCutsceneScripts;
+    std::array<bool, 3> wasRunning{};
+    for (uint32_t i = 0; i < wasRunning.size(); ++i)
+        wasRunning[i] = scripts.vm().state(0x5a + i) == RetailScriptVm::State::running;
+    if (std::none_of(wasRunning.begin(), wasRunning.end(), [](bool running) { return running; })) return;
+    RetailTravelHooks travel;
+    bindRetailScriptWorld(city, travel);
+    RetailMissionHooks hooks;
+    hooks.cinematicPhase = [&city] { return static_cast<RetailCinematicPhase>(city.failureCinematicState); };
+    hooks.setCinematicPhase = [&city](RetailCinematicPhase phase, bool) {
+        setCityFailureCinematicState(city, static_cast<int32_t>(phase));
+    };
+    hooks.menuDepth = [&city] { return cityScriptMenuDepth(city); };
+    hooks.hideTutorial = [&city] { // MenuState::Hide of the one Tutorial state
+        city.basketballTutorialVisible = false;
+        city.weaponShopTutorialVisible = false;
+        city.repairTutorialVisible = false;
+    };
+    const auto menu = [&city]() -> RetailMenuManager& {
+        if (!city.menu)
+            throw RetailScriptError("unbound host: MenuManager::setText 0x002e564d (Dialog without the in-game "
+                                    "menu runtime)");
+        return city.menu->menuManager();
+    };
+    hooks.menuTextId = [menu](int32_t slot) { return menu().getTextId(slot); };
+    hooks.menuText = [&city, menu](int32_t slot, int32_t id, int32_t* layout) {
+        menu().setText(slot, id, layout);
+        city.menuTexts.setId(slot, id); // syncCityMenuTexts then finds the slot as set
+        if (id != -1) city.failureCutsceneDialogs.push_back(id);
+    };
+    hooks.dialogArrow = [&city](bool shown) { city.failureDialogArrow = shown; };
+    hooks.dialogBottomLimit = [menu] { return menu().dialogBottom; };
+    hooks.screenDimensions = [] { return std::array<int32_t, 2>{480, 320}; };
+    hooks.dialogCharacterAnimation = [&city](int32_t animation) { city.failureDialogCharacter = animation; };
+    hooks.screenPressed = [&city] { return city.failureScreenPressed; };
+    const std::function<void()> saveGame = [&] {
+        for (uint32_t i = 0; i < wasRunning.size(); ++i)
+            if (wasRunning[i] && scripts.vm().state(0x5a + i) == RetailScriptVm::State::locked) {
+                wasRunning[i] = false;
+                saveCityFailureCutsceneGame(city, static_cast<int32_t>(0x5a + i));
+                return;
+            }
+        throw std::logic_error("OG-491: ScriptManager::saveGame from no failure cutscene script.");
+    };
+    scripts.tick(elapsed, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, saveGame, false, &travel,
+                 {}, &hooks);
+}
 
 // OG-466: Vehicle::disable 0x310fa9's PlayerTest statements (RetailPlayer::vehicleDisabled) for the CityPlayback car a
 // scripted mission's rewind disables (Script::rewind's vt+0x78 at 0x339afa), before the car goes. With
@@ -9062,6 +9403,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         city.drawnFailureRectangle.reset();
         city.drawnFailureTitle.reset();
         city.drawnFailurePrompt = false;
+        city.drawnFailureBars.reset(); // OG-491
+        city.drawnFailurePortrait.reset();
         return false;
     }
     city.missionDraw = {};
@@ -9621,6 +9964,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     city.drawnFailureRectangle.reset();
     city.drawnFailureTitle.reset();
     city.drawnFailurePrompt = false;
+    city.drawnFailureBars.reset();    // OG-491
+    city.drawnFailurePortrait.reset();
     if (city.missionDraw.introFrame && currentTitle) {
         // OG-147: Mission::draw state 2's introAnimation.Draw (the AFrame of the intro animation,
         // whose steps are this title's textures). The title text (Mission field28) is MenuManager
@@ -9689,6 +10034,32 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
              (city.startup && city.startup->showsBars())) &&
             city.cinematicBars.descriptor)
             overlay(city.cinematicBars.descriptor, screen, city.cinematicBarsVertex, 6);
+        // OG-491: ScriptManager::draw's cinematicBars AnimObject::Draw while the failure cutscene's +16 is in a cinematic
+        // (isInCinematic), then the +0x38 cinematicCharacterAnimation (the Dialog portrait). The Dialog line is MenuManager
+        // slot 2 and its arrow (syncCityMenuTexts), drawn with the Texts layer.
+        if (city.failureCinematicState >= 1 && city.failureCinematicState <= 6) {
+            const auto& bars = city.failureCinematicBars;
+            if (const auto index = CityRender::failureBarsIndex(bars.animation)) {
+                const auto& animation = city.failureBars[*index];
+                if (!animation.textures.empty()) {
+                    const auto frame = std::upper_bound(animation.frameEnds.begin(), animation.frameEnds.end(),
+                                                        static_cast<uint32_t>(bars.frame));
+                    const auto drawn = std::min<size_t>(frame - animation.frameEnds.begin(), animation.textures.size() - 1);
+                    overlay(animation.textures[drawn].descriptor, screen, city.cinematicBarsVertex, 6);
+                    city.drawnFailureBars = std::pair<int32_t, size_t>{bars.animation, drawn};
+                }
+            } else if (bars.animation != -1) {
+                throw std::logic_error("OG-491: the failure cutscene selected cinematics_hud.bsprite animation " +
+                                       std::to_string(bars.animation) + ", which is no bar animation.");
+            }
+            if (city.failureDialogCharacter >= 0) {
+                const auto found = city.portraits.find(city.failureDialogCharacter);
+                if (found == city.portraits.end())
+                    throw std::logic_error("OG-491: the failure cutscene's Dialog portrait was not loaded.");
+                overlay(found->second.descriptor, screen, city.cinematicBarsVertex, 6);
+                city.drawnFailurePortrait = city.failureDialogCharacter;
+            }
+        }
         if (dialogueLine) {
             // The line itself is MenuManager slot 2 (syncCityMenuTexts), drawn with the Texts layer.
             if (const auto found = city.portraits.find(dialogueLine->portrait); found != city.portraits.end())
@@ -14971,6 +15342,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << " other kept values dropped.\n" << std::flush;
                     }
                     bindCityWanted(*render);
+                    {
+                        // OG-491: GSFailure's cutscene scripts 90..92 at their ids (CityRender::failureCutsceneScripts).
+                        if (scriptProgram.size() <= 0x5c)
+                            throw std::runtime_error("allscripts.gmap has no failure cutscene script 92.");
+                        CityScriptProgram failureProgram(0x5d);
+                        for (size_t id = 0x5a; id <= 0x5c; ++id) {
+                            failureProgram[id] = scriptProgram[id];
+                            for (const auto& command : failureProgram[id])
+                                if (command.opcode == 56) // Dialog(+40 time, portrait, text id)
+                                    if (const auto portrait = static_cast<int32_t>(decodeCityScriptDialogue(command).speaker);
+                                        portrait >= 0)
+                                        render->failureCutscenePortraits.push_back(portrait);
+                        }
+                        render->failureCutsceneScripts.emplace(std::move(failureProgram));
+                        render->checkpointFiles = smokeTest ? nullptr : assets;
+                    }
                     render->startup.emplace(std::move(scriptProgram), opening.startupScript);
                     render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
                     render->retailFrameRate = retailFrameRate;
@@ -19413,7 +19800,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                          "at its start.");
                             std::cout << "OG-468: the lost race's rewind ran after its frame's object pass.\n" << std::flush;
                             // OG-471: a living player's press: GSFailure::update's cutscene start selects the mission
-                            // failure script 92 (0x5c; unrun on CityRender), and no Respawn or despawn follows.
+                            // failure script 92 (0x5c; run by CityRender::failureCutsceneScripts, OG-491), and no Respawn
+                            // or despawn follows.
                             if (render.failureCutsceneStarts != std::vector<int32_t>{0x5c} || render.failureCutscenes.die ||
                                 !render.failureCutscenes.missionFailed || render.failureSpawnDespawns != 0)
                                 throw std::runtime_error("Lost race smoke: the press did not select script 92 alone, or despawned.");
@@ -19433,6 +19821,34 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             }
                             std::cout << "OG-471: the lost race's press selected failure cutscene script 92 (no Respawn, no "
                                          "despawn).\n" << std::flush;
+                            {
+                                // OG-491: script 92 is Wait(0): the rewinding update's script loop sets its +40 to 0, the
+                                // next update's lowers it below 0, and the script ends: Script::finalize's ScriptManager::
+                                // saveGame samples the checkpoint (33) with the mission failed byte (nothing written in the
+                                // smoke). No cinematic: the HUD, bars and Dialog are untouched.
+                                const auto cash = playback.playerCash;
+                                int waitFrames = 0;
+                                for (; waitFrames < 20 && render.failureCutsceneFinalized.empty(); ++waitFrames) update(16);
+                                const auto& save = render.failureCutsceneSave;
+                                std::cout << "OG-491: script 92's Wait(0) ended " << waitFrames << " frame(s) after the "
+                                             "rewind; ScriptManager::saveGame sampled running script(s)";
+                                if (save) for (const auto& script : save->completedScripts) std::cout << " " << script.script;
+                                std::cout << " with cash " << (save && save->cash ? *save->cash : -1)
+                                          << ", mission failed cutscene "
+                                          << (save && windowsCheckpointFlags(*save).failedMissionCutscene)
+                                          << ", written " << render.failureCutsceneSavesWritten << " (cinematic updates "
+                                          << render.failureCinematicUpdates << ", dialogs "
+                                          << render.failureCutsceneDialogs.size() << ").\n" << std::flush;
+                                if (render.failureCutsceneFinalized != std::vector<int32_t>{0x5c} || !save ||
+                                    windowsCheckpointHandoff(save->completedScripts) !=
+                                        std::optional<int32_t>{windowsPostScript32CheckpointScript} ||
+                                    !windowsCheckpointFlags(*save).failedMissionCutscene || save->cash != cash ||
+                                    render.failureCutsceneSavesWritten != 0 || render.failureCinematicUpdates != 0 ||
+                                    render.failureCinematicState != 0 || !render.failureCutsceneDialogs.empty() ||
+                                    render.failureCutsceneScripts->vm().state(0x5c) != RetailScriptVm::State::locked)
+                                    throw std::runtime_error("OG-491: script 92 did not end its Wait(0) and save the "
+                                                             "checkpoint (33) with the mission failed byte.");
+                            }
                             std::cout << "OG-462: the press left the lost race to the next ScriptManager::update, which "
                                          "rewound it " << rewindFrames << " frame(s) later: the Lincoln was disabled (the "
                                          "player not seated), the player stayed on foot at the exit with health "
@@ -19841,8 +20257,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (!entrySound || render.failureCaptionAnimation != 4 || render.failureStateEntered)
                                 throw std::runtime_error("Script 36's driver death did not enter GSFailure's cutscene with "
                                                          "priority sound 18 and END, or the press did not end it.");
-                            // OG-471: script 17 is finalized after the opening, so the press selected the death's once-only
-                            // cutscene script 91 (0x5b; unrun on CityRender, CityFailureCutsceneStartHost), then despawned every
+                            // OG-471: script 17 is finalized after the opening, so the press started the death's once-only
+                            // cutscene script 91 (0x5b; CityFailureCutsceneStartHost, OG-491), then despawned every
                             // SpawnPoint object (+4 bit 7) after Respawn.
                             std::cout << "OG-471: script 36's death press selected failure cutscene script";
                             for (const auto id : render.failureCutsceneStarts) std::cout << " " << id;
@@ -19866,6 +20282,77 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                           << std::flush;
                                 if (reloaded != cityCheckpointFlags(render) || !reloaded.deathCutscene)
                                     throw std::runtime_error("Script 36's death byte did not reload from its checkpoint.");
+                            }
+                            {
+                                // OG-491: script 91 runs from the rewinding ScriptManager::update on: CinematicStart (State1:
+                                // the HUD hidden, the bars coming down), then Dialog(0, 2, 0x305c) once the bars are down
+                                // (State2): MenuManager slot 2 0x305c, the arrow, portrait 2, waiting for a press (+40 = 0).
+                                // Revive::update waits on it (0x338cdc) with the death statements each update.
+                                int cinematicFrames = 0;
+                                for (; cinematicFrames < 100 && render.failureCutsceneDialogs.empty(); ++cinematicFrames)
+                                    update(100);
+                                update(100); // presentCity of the Dialog's line
+                                const auto& bars = render.drawnFailureBars;
+                                std::cout << "OG-491: script 91 showed Dialog 0x" << std::hex
+                                          << (render.failureCutsceneDialogs.empty() ? -1 : render.failureCutsceneDialogs.front())
+                                          << std::dec << " within " << render.failureCinematicUpdates
+                                          << " ScriptManager::update(s) of its cinematic (" << cinematicFrames
+                                          << " frame(s) after the press frame; state "
+                                          << render.failureCinematicState << ", bars "
+                                          << (bars ? std::to_string(bars->first) + ":" + std::to_string(bars->second) : "none")
+                                          << ", portrait " << render.drawnFailurePortrait.value_or(-1) << ", arrow "
+                                          << render.menu->dialogArrowVisible() << ", slot 2 0x" << std::hex
+                                          << render.menu->menuManager().getTextId(2) << std::dec
+                                          << ", HUD " << render.hudVisible << ", controls locked "
+                                          << playback.scriptLockCinematic << ", revive " << render.revive.has_value() << ", forceDespawn "
+                                          << render.failureCinematicDespawns << ").\n" << std::flush;
+                                if (render.failureCutsceneDialogs != std::vector<int32_t>{0x305c} ||
+                                    render.failureCinematicState != 2 || !bars || bars->first != 0 ||
+                                    render.drawnFailurePortrait != std::optional<int32_t>{2} || !render.menu->dialogArrowVisible() ||
+                                    render.menu->menuManager().getTextId(2) != 0x305c || render.hudVisible ||
+                                    !playback.scriptLockCinematic || !render.revive ||
+                                    render.failureCutsceneScripts->vm().state(0x5b) != RetailScriptVm::State::running)
+                                    throw std::runtime_error("OG-491: script 91 did not show its Dialog 0x305c with the bars, "
+                                                             "portrait 2 and the arrow while Revive waited.");
+                                // The Dialog waits for the press (ScriptManager +24): it holds without one.
+                                for (int hold = 0; hold < 20; ++hold) update(100);
+                                if (render.failureCutsceneDialogs.size() != 1 || !render.revive ||
+                                    render.failureCutsceneScripts->vm().state(0x5b) != RetailScriptVm::State::running ||
+                                    !render.failureCutsceneFinalized.empty())
+                                    throw std::runtime_error("OG-491: script 91's Dialog ended without a press.");
+                                // The press: Dialog clears slot 2, the arrow and the portrait; CinematicEnd (State3: the bars
+                                // go up, then State0: the HUD back); Script::finalize's ScriptManager::saveGame samples the
+                                // checkpoint (36 + 43, nothing written in the smoke); Revive then ends.
+                                update(100, true);
+                                int endFrames = 0;
+                                for (; endFrames < 100 && render.failureCutsceneFinalized.empty(); ++endFrames) update(100);
+                                const auto& save = render.failureCutsceneSave;
+                                std::cout << "OG-491: the press ended script 91's Dialog; CinematicEnd and Script::finalize "
+                                             "followed " << endFrames << " frame(s) later (state "
+                                          << render.failureCinematicState << ", HUD " << render.hudVisible << ", slot 2 "
+                                          << render.menu->menuManager().getTextId(2) << ", arrow "
+                                          << render.menu->dialogArrowVisible()
+                                          << "); ScriptManager::saveGame sampled running script(s)";
+                                if (save) for (const auto& script : save->completedScripts) std::cout << " " << script.script;
+                                std::cout << " with cash " << (save && save->cash ? *save->cash : -1)
+                                          << ", death cutscene " << (save && windowsCheckpointFlags(*save).deathCutscene)
+                                          << ", written " << render.failureCutsceneSavesWritten << ".\n" << std::flush;
+                                if (render.failureCutsceneFinalized != std::vector<int32_t>{0x5b} || !save ||
+                                    windowsCheckpointHandoff(save->completedScripts) !=
+                                        std::optional<int32_t>{windowsPostScript33CheckpointScript} ||
+                                    !windowsCheckpointFlags(*save).deathCutscene || save->cash != playback.playerCash ||
+                                    render.failureCutsceneSavesWritten != 0 || render.failureCinematicState != 0 ||
+                                    !render.hudVisible || render.menu->menuManager().getTextId(2) != -1 ||
+                                    render.failureDialogArrow || render.failureDialogCharacter != -1 ||
+                                    render.failureCutsceneScripts->vm().state(0x5b) != RetailScriptVm::State::locked)
+                                    throw std::runtime_error("OG-491: script 91's press did not end its cinematic and save "
+                                                             "the checkpoint (36 + 43) with the death byte.");
+                                RetailScriptExecution continueScripts(loadCityScriptProgram(*assets));
+                                const auto game =
+                                    retailCheckpointLoadGame(encodeWindowsOpeningCheckpoint(*save), continueScripts);
+                                if (!game.loaded || requireWindowsCheckpointHandoff(game.state) !=
+                                                        windowsPostScript33CheckpointScript)
+                                    throw std::runtime_error("OG-491: script 91's save did not reload as checkpoint 36 + 43.");
                             }
                             for (int step = 0; step < 400 && (render.revive || !render.nextMissionMarker); ++step) update(100);
                             if (render.revive || !render.nextMissionMarker || render.script36PickupScript ||

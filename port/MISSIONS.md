@@ -479,9 +479,11 @@ The opening smoke test prints that list. OG-149 leaves 11 entries:
    (`CityRender::routeScripts`, a `RetailScriptStateTable`). Script 17 is in it
    from the startup script 94's UnlockScript(17) to its closing (the payphone
    handoff's UnlockScript(18) and Script::finalize), so a death in the opening
-   takes Revive state 4 (`PlayerTest::setCash(0)`), as in the original. Scripts
-   90 and 91 (the busted and death cutscenes) never run on CityRender (section
-   "OG-471"), so they read State0.
+   takes Revive state 4 (`PlayerTest::setCash(0)`), as in the original. OG-491:
+   scripts 90 and 91 (the busted and death cutscenes) are read from
+   `CityRender::failureCutsceneScripts`, which runs them from GSFailure's press to
+   their Script::finalize, so Revive waits on them as in the original (section
+   "OG-491").
 9. Revive busted path: `WeaponManager::getKeepWeaponsWhenBustedCost` 0x331a09.
 10. Revive busted path: `PlayerTest::isRichAsCroesus` 0x300de5.
 11. Revive busted path: `pushState<GSBustedMenu>`.
@@ -2583,14 +2585,9 @@ store, fail retail_gs_failure.
 
 Open:
 
-- **The failure cutscene scripts 90 / 91 / 92 are selected but not run.** CityRender has no ScriptManager to run
-  them: 91 and 90 need ScriptManager +16's cinematic state (CinematicStart / CinematicEnd, the letterbox) and the
-  slot-2 dialogue hosts (MenuManager::setText with its layout, getTextId, the dialog arrow, the dialog character
-  animation, checkScreenPress, the screen size and +416); 92's finalize needs ScriptManager::saveGame. The start is
-  counted as an unbound callee (`Script::setState(2, -1) of failure cutscene script 9x`) and the table is left alone:
-  a running entry nobody runs would hold Revive's wait on 90 / 91 forever and reach rewindRunningScripts' route
-  restart (which throws for an id without an entrance). In the original the first death after the opening shows the
-  death dialogue before Revive's cash animation; here Revive starts at once.
+- ~~**The failure cutscene scripts 90 / 91 / 92 are selected but not run.**~~ Done in OG-491: they run in
+  `CityRender::failureCutsceneScripts` through the Script VM, with ScriptManager +16, the bars, the slot-2 Dialog
+  hosts and ScriptManager::saveGame (section "OG-491").
 - ~~**The checkpoint save carries no blocks 9..11**~~ (the cutscene bytes). Done in OG-492: saveOpeningCheckpoint
   writes blocks 7 and 9..11 in SampleAndSave 0x344821's places and restoreOpeningCheckpoint restores them
   (SAVES.md, "Checkpoint blocks (OG-492)"). Blocks 6, 18 and 19 stay unwritten: no CityRender setter.
@@ -2604,3 +2601,119 @@ Open:
 - **The opening still rebuilds its playback on retry.** The opening is a CityPlayback timeline, not a script run by
   a VM, so there is no command-0 restart to stand on; script 17 now has a table entry, but its commands are not
   executed from it.
+
+## OG-491: the failure cutscene scripts 90 / 91 / 92 on CityRender
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in `port/build/reviews/OG-491/arm/`):
+
+- **The start** is OG-471's: GSFailure::update's press calls Script::setState(2, -1) 0x33922d (0x2e22ce) on 91 for a
+  dead player, 90 for an arrested one, else 92, once each (the three GSFailure statics).
+- **The run** is ScriptManager::update 0x33f511's script loop (0x33f6b8..0x33f6dc, under `if (!s_failure)`), which
+  follows the failure block's rewind in the same update and precedes Revive::update (0x33f9c6). Before the failure
+  test, in a cinematic (isInCinematic 0x33d04d: +16 in 1..6), it calls setInCutscene, the skip button's update and
+  checkScreenPress 0x33f4c9 (+24 = whole-screen press, then TouchScreenBase::clear), then the bar switch
+  (0x33f91c..0x33f9a0): State1 SetAnim(+88, 0) and State2 once IsAnimOver; State3 SetAnim(+84, 0) and State0 once
+  over; 4 -> 5; 6 -> 0; State2 re-selects +88 over another bar animation; Update while not over.
+- **The commands.** 91 is CinematicStart (15, 0x33b614), Dialog(0, 2, 0x305c) (56, 0x33ad44) and CinematicEnd (16,
+  0x33b3e6); 90 is CinematicStart, Dialog(0, 2, 0x3060), CinematicEnd and Wait(0) (57, 0x33ad06); 92 is Wait(0).
+  CinematicStart outside a cinematic: MenuManager::popTo(Tutorial), setState(1) (2 when skipping), the cinematic
+  action; it returns once +16 is 2. Dialog's first call: setText(2, id, &layout), +88 / +84 = 0 / 1, or 7 / 8 when
+  `screen height - layout < MenuManager +416`, the +0x38 character animation SetAnim(number 2), +40 = number 1 (0:
+  wait for a press), showDialogArrow; then the +40 countdown; then on `!+44 || +24` setText(2, -1), hideDialogArrow,
+  SetAnim(-1), +88 / +84 = 0 / 1. CinematicEnd at State2: setState(3) (and 0 when skipping), flags240 &= ~0x8000,
+  Vehicle::startDriving of a seated player's car; it returns once +16 is 0.
+- **ScriptManager::setState 0x33f1ed** (`arm/scriptmanager_setstate.txt`): unchanged returns. State0: CHudManager::show,
+  touch inputs on, the player's setNextAnimation(-1), CControlManager::unlock. State4: bIsInCutscene, bars word -1,
+  then State1: bIsInCutscene, CHudManager::hide, showSkipButton, _SetTarget(player, 0, false), Character::goToIdle,
+  touch inputs off, updateUpVector(0), CControlManager::lock, WantedLevelManager store / reset / lock(0),
+  GS3DStuff::forceDespawn(3) and (5), and the PlayerTest +0x13c last-used car's relocation. State3 / 6: hideSkipButton,
+  a skipped cutscene's resumeBlockingCommands, WantedLevelManager unlock / restore, PlayerTest +0x179 = 0,
+  bIsInCutscene = 0.
+- **GS3DStuff::forceDespawn(int) 0x2dc395** (`arm/gs3d_forcedespawn_type.txt`): list 0, objects with `+4 & 0x490`
+  whose class category (GOT +0x15dc table at the +0x24 byte) is the type, except the player's +0x170 / +0x138 /
+  +0x13c words, go through GameObjectManager::despawn.
+- **Script::finalize 0x339c81** of these root scripts (no parent) runs ScriptManager::saveGame 0x33e8fc: SaveGame
+  ctor, GetDefaultFilename, SaveGame::SampleAndSave 0x344821. So 90, 91 and 92 all save when they end.
+- **Revive::update 0x338c41** waits while 90 (busted, 0x338cdc) or 91 (death, findScript(0x5b) at 0x338d66) is in
+  state 2; its death branch locks the weapons, switches the HUD weapon and clears the context armor on each update
+  while it waits.
+
+Port:
+
+- **The scripts** run in `CityRender::failureCutsceneScripts`, a `RetailScriptExecution` (the one Script VM) of a
+  program holding allscripts.gmap's 90..92 at their ids. `CityFailureCutsceneStartHost::startScript` unlocks the
+  script there (AnyContext, player context 0) and logs it in `failureCutsceneStarts`; the OG-471 unbound count is
+  gone. They stay out of `routeScripts`, so rewindRunningScripts' route restart never sees them.
+- **The update order.** `stepCityMission` calls `beginCityFailureCinematicUpdate` at the head of each retail update
+  (setInCutscene, +24 = `exchange(missionScreenPressed)` in a cinematic, then the bar switch), and
+  `CityMissionHost::updateRevive` runs `runCityFailureCutsceneScripts` right before Revive::update, when
+  `missionManager.failure()` is 0. The achievement widget and weapon tutorial steps between them have no CityRender
+  owner.
+- **The bar switch** is one body, `retailScriptManagerCinematicBarsStep` (retail_mission.h), for
+  RetailScriptManager::update and CityRender (`CityFailureBarsWorld`: a RetailAnimObject over cinematics_hud.bsprite,
+  `retailScriptManagerAnimationOver`). presentCity draws the AnimObject's frame from BARS_DOWN 0, BARS_UP 1,
+  BARS_HIGHER_DOWN 7 or BARS_HIGHER_UP 8 (`CityRender::failureBars`) while +16 is in 1..6, then the portrait.
+- **ScriptManager::setState** is `setCityFailureCinematicState`: the HUD (`hudVisible`), bIsInCutscene, touch inputs,
+  WantedLevelManager store / reset / lock and unlock / restore, forceDespawn(3) / (5) over the SpawnPoint slots
+  (`forceDespawnCityObjects`; the CityPlayback car is kept while it is the player's), and the skip button's flag that
+  Revive's hideSkipButton clears (`CityReviveHost`). CControlManager lock / unlock is
+  `CityPlayback::syncScriptControlLock` over `cityInCinematic`, which now includes +16 in 1..6.
+- **Dialog** goes through new `RetailMissionHooks` (menuTextId, menuText, dialogArrow, dialogBottomLimit,
+  screenDimensions, dialogCharacterAnimation, screenPressed); `RetailMissionScriptHost` uses them only for opcode 56
+  and when set, so every other run is unchanged. CityRender binds them to the in-game MenuRuntime's RetailMenuManager
+  (`setText(2, id, &layout)` and +0x1a0 `dialogBottom`), `menuTexts.setId(2, id)` so syncCityMenuTexts keeps the slot,
+  `failureDialogArrow` (syncCityMenuTexts' arrow), 480 x 320, the portrait (`failureDialogCharacter`, a
+  cinematics_char.bsprite animation added to `CityRender::portraits`) and +24.
+- **CinematicStart / End** use the cinematic hooks above, CityRender's Tutorial captions for popTo, and
+  bindRetailScriptWorld's occupancy for flags240 and getVehicle (a seated player's Vehicle::startDriving stays
+  unbound and throws).
+- **ScriptManager::saveGame** is `saveCityFailureCutsceneGame`: the Windows checkpoint of `openingCheckpointState`,
+  written with `writeWindowsOpeningCheckpoint` (not in the smoke tests, as every saveOpeningCheckpoint site). Its
+  block 0 is the running route scripts of `routeScripts`, SampleAndSave's block 15 as the checkpoint writes it
+  (SAVES.md "Checkpoint blocks (OG-492)"); cash, position, armor, stats, achievements and blocks 7 / 9..11 are
+  sampled at the finalize. A running set that is no Windows handoff (windowsCheckpointHandoff) has no faithful
+  checkpoint: nothing is written, and the refusal is printed and counted unbound.
+- **Revive** reads 90 / 91 from `failureCutsceneScripts` (`CityReviveHost::scriptState`).
+
+Moved outputs (each only from this change; logs in the review folder):
+
+- Matrix cp36: two added OG-491 lines (script 91's Dialog 0x305c in State2 with BARS_DOWN, portrait 2, the arrow,
+  slot 2 0x305c, the HUD hidden and the controls locked while Revive waits; the press ends it, CinematicEnd returns
+  to State0 one frame later and saveGame samples running scripts 36 + 43 with the death byte and cash 4800, nothing
+  written). OG-477's cinematic frame count goes 389 -> 412 (the 23 frames of the failure cinematic now walk as
+  cinematic frames), and the later counters move with the cutscene's frames (the smoke holds the Dialog 20 frames
+  without a press, then presses): OG-480 AI traffic world steps 344 -> 325 and list-0 walks 95 -> 89, OG-485
+  Character bodies 2 -> 1 and Character-only frames 185 -> 211, OG-442 pedestrian bodies 2 (41 made) -> 3 (42 made).
+- Matrix cp33_lost: one added OG-491 line (script 92's Wait(0) ends one frame after the rewind; saveGame samples
+  script 33 with the mission failed byte and cash 5000, nothing written; no cinematic).
+- No other matrix case and no smoke moves (frame timing lines aside); the retry smoke starts no cutscene (script 17
+  running).
+- Evidence: a diagnostic toggle (the OG-471 start: counted unbound, nothing run; the OG-491 probes skipped)
+  restores orch b161's cp36 and cp33_lost exactly; three identical runs of each moved case.
+
+Tests: tests/city_collision_script.cpp `verifyScriptDialogueMenuHooks` (heap fixtures): script 91's commands through
+the hooks (State1 / State2, text 0x305c with the arrow and portrait 2, no end without the press, the press's clears
+and CinematicEnd, the finalize's saveGame at State0), the 7 / 8 bars for a tall line, the unbound Dialog without the
+hooks, and `retailScriptManagerCinematicBarsStep`'s six states. world_host_script_manager's oracle replays cover the
+shared bar switch. Mutations: the setText routing removed fails verifyScriptDialogueMenuHooks; State1 -> 3 fails it
+and the world_host_script_manager oracle; the failure arrow dropped from syncCityMenuTexts, the save without the
+parallel script 43, and Revive reading 90 / 91 from the route table each fail cp36.
+
+Open:
+
+- **The skip button** is a flag only: showSkipButton is counted unbound, the button is not drawn, and the update's
+  skip press is not run (a death's Revive hides it in its first update; 92 has no cinematic). Busted (90) is
+  unreachable on CityRender (no arrest).
+- **Unbound setState callees** (counted): PlayerTest setNextAnimation(-1), _SetTarget, Character::goToIdle,
+  CameraManager::updateUpVector, PlayerTest +0x179, and the +0x13c last-used car relocation (OG-491 review: it threw;
+  PlayerTest::Respawn clears +0x13c only with the vehicle word, 0x304a5e..0x304a82, so a player who left a car and
+  then died on foot after the opening reached it in script 91's CinematicStart and the game stopped; now the car
+  stays where it is and the call is counted); forceDespawn over a script-enabled level object is counted (its +4
+  0x10 / 0x400 bits have no owner).
+- **The save** keeps OG-492's gaps (blocks 2, 3, 6, 13, 14, 18, 19 and context 1's 17; block 15 as block 0) and
+  refuses a running set no Windows handoff stages.
+- **The rewinding update's rewindRunningScripts** also rewinds a just-started 90 / 91 / 92 in the original (running in
+  the player's context). They are at command 0 with no actions, so it changes nothing; the port's route rewind
+  (`routeScripts`) does not see them.
+- **A seated player's CinematicEnd** (Vehicle::startDriving) stays unbound and throws; PlayerTest::Respawn leaves a
+  dead player on foot, so no CityRender path reaches it.

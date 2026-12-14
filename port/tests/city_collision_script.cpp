@@ -1099,6 +1099,135 @@ void verifyScriptDialogueAndWeaponHud()
             "Skipped Dialog or an already-unlimited weapon HUD changed.");
 }
 
+// OG-491: the Dialog (56, 0x33ad44) callees through RetailMissionHooks' menu hooks (CityRender's failure cutscene
+// scripts), over script 91's commands: CinematicStart, Dialog(0, 2, 0x305c), CinematicEnd, then Script::finalize's
+// saveGame. Also retailScriptManagerCinematicBarsStep, the bar switch RetailScriptManager::update and that run share.
+void verifyScriptDialogueMenuHooks()
+{
+    struct Fixture {
+        RetailScriptExecution scripts{CityScriptProgram{{{15, {}},
+            {56, {0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x30, 0x5c}}, {16, {}}}}}; // big-endian words
+        int32_t state = 0, textId = -1, character = -1, bottom = 260, layoutHeight = 40;
+        bool arrow = false, pressed = false;
+        unsigned saved = 0, hidden = 0;
+        std::vector<int32_t> states, texts;
+        RetailMissionHooks mission{};
+        RetailTravelHooks travel{};
+    };
+    const auto make = [] {
+        auto f = std::make_unique<Fixture>();
+        auto& x = *f;
+        x.mission.cinematicPhase = [&x] { return static_cast<RetailCinematicPhase>(x.state); };
+        x.mission.setCinematicPhase = [&x](RetailCinematicPhase phase, bool) {
+            x.state = static_cast<int32_t>(phase);
+            x.states.push_back(x.state);
+        };
+        x.mission.menuDepth = [] { return 0; };
+        x.mission.hideTutorial = [&x] { ++x.hidden; };
+        x.mission.menuTextId = [&x](int32_t slot) {
+            require(slot == 2, "Dialog read a slot other than 2.");
+            return x.textId;
+        };
+        x.mission.menuText = [&x](int32_t slot, int32_t id, int32_t* layout) {
+            require(slot == 2 && (id == -1) == (layout == nullptr), "Dialog set slot 2 without its layout rule.");
+            x.textId = id;
+            x.texts.push_back(id);
+            if (layout) *layout = x.layoutHeight;
+        };
+        x.mission.dialogArrow = [&x](bool shown) { x.arrow = shown; };
+        x.mission.dialogBottomLimit = [&x] { return x.bottom; };
+        x.mission.screenDimensions = [] { return std::array<int32_t, 2>{480, 320}; };
+        x.mission.dialogCharacterAnimation = [&x](int32_t animation) { x.character = animation; };
+        x.mission.screenPressed = [&x] { return x.pressed; };
+        x.travel.occupiedVehicle = [] { return std::string_view{}; };
+        x.scripts.unlock(0, -1, 0);
+        return f;
+    };
+    const auto tick = [](Fixture& x) {
+        x.scripts.tick(16, 0, noDispatch, [] {}, [&x] { ++x.saved; }, false, &x.travel, {}, &x.mission);
+    };
+    {
+        const auto owned = make();
+        auto& x = *owned;
+        tick(x); // CinematicStart: State1, waits for State2
+        require(x.states == std::vector<int32_t>{1} && x.texts.empty(), "CinematicStart did not enter State1 alone.");
+        x.state = 2; // the bars are down (ScriptManager::update's switch)
+        tick(x);     // CinematicStart returns; Dialog's first call
+        require(x.texts == std::vector<int32_t>{0x305c} && x.arrow && x.character == 2 &&
+                    x.scripts.vm().manager().unknown88 == 0 && x.scripts.vm().manager().unknown84 == 1,
+                "Dialog's first call did not set text 0x305c, the arrow, portrait 2 and bars 0 / 1.");
+        for (int i = 0; i < 5; ++i) tick(x);
+        require(x.texts.size() == 1 && x.arrow, "Dialog(0) ended without a press.");
+        x.pressed = true;
+        tick(x); // the press clears the line; CinematicEnd: State3
+        require(x.texts == std::vector<int32_t>({0x305c, -1}) && !x.arrow && x.character == -1 &&
+                    x.states == std::vector<int32_t>({1, 3}) && x.saved == 0,
+                "The press did not clear Dialog's line, arrow and portrait and run CinematicEnd.");
+        x.pressed = false;
+        x.state = 0; // the bars are up
+        tick(x);
+        require(x.saved == 1 && x.scripts.state(0) == RetailScriptState::locked,
+                "CinematicEnd at State0 did not finalize the root script through saveGame.");
+    }
+    {
+        // A line whose layout reaches below the dialog bottom limit takes the higher bars 7 / 8.
+        const auto owned = make();
+        auto& x = *owned;
+        x.layoutHeight = 100; // 320 - 100 < 260
+        tick(x);
+        x.state = 2;
+        tick(x);
+        require(x.scripts.vm().manager().unknown88 == 7 && x.scripts.vm().manager().unknown84 == 8,
+                "Dialog did not select BARS_HIGHER_DOWN / UP for a tall line.");
+    }
+    {
+        // Without the menu hooks a played Dialog stays unbound, as before.
+        const auto owned = make();
+        auto& x = *owned;
+        x.mission.menuText = nullptr;
+        x.mission.menuTextId = nullptr;
+        tick(x);
+        x.state = 2;
+        require(unboundMessage([&] { tick(x); }) ==
+                    "unbound host: MenuManager::getTextId 0x002e3f31 [script 0 opcode 56 record 1]",
+                "Dialog without the menu hooks did not stay unbound.");
+    }
+    {
+        // retailScriptManagerCinematicBarsStep: State1 sets +88 and moves to State2 once over; State3 sets +84 and moves
+        // to State0; State2 re-selects +88 over another bar animation; the bars update while not over.
+        struct World {
+            int32_t state = 1, animation = -1, updates = 0;
+            bool over = false;
+            std::vector<int32_t> set;
+            int32_t cinematicState() { return state; }
+            void setManagerState(int32_t s) { state = s; }
+            void setBarsAnimation(int32_t a) { animation = a, set.push_back(a); }
+            int32_t barsAnimation() { return animation; }
+            bool barsAnimationOver() { return over; }
+            void updateBars(int32_t) { ++updates; }
+        };
+        auto world = std::make_unique<World>();
+        retailScriptManagerCinematicBarsStep(*world, 8, 7, 16);
+        require(world->state == 1 && world->set == std::vector<int32_t>{7} && world->updates == 1,
+                "State1 did not set +88 and update the bars.");
+        world->over = true;
+        retailScriptManagerCinematicBarsStep(*world, 8, 7, 16);
+        require(world->state == 2 && world->updates == 1, "State1 did not reach State2 once the bars were over.");
+        world->animation = 0;
+        retailScriptManagerCinematicBarsStep(*world, 8, 7, 16);
+        require(world->animation == 7, "State2 did not re-select +88 over another bar animation.");
+        world->state = 3;
+        retailScriptManagerCinematicBarsStep(*world, 8, 7, 16);
+        require(world->state == 0 && world->animation == 8, "State3 did not set +84 and reach State0.");
+        world->state = 4;
+        retailScriptManagerCinematicBarsStep(*world, 8, 7, 16);
+        require(world->state == 5, "State4 did not move to State5.");
+        world->state = 6;
+        retailScriptManagerCinematicBarsStep(*world, 8, 7, 16);
+        require(world->state == 0, "State6 did not move to State0.");
+    }
+}
+
 void verifyWaitStolen()
 {
     const CityScriptCommand wait{89, {0, 0, 0, 4, 'C', 'a', 'r', 's'}};
