@@ -430,6 +430,7 @@ void verifyCinematicNpcUpdate();
 void verifyArmedNpc();
 void verifyFightAllyAndSearchRange();
 void verifyFightAi();
+void verifyCharacterBodies(); // OG-485
 
 // city_collision_lock.cpp: the player's lock, camera tap lock and punch.
 void verifyPlayerLock();

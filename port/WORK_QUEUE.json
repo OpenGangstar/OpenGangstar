@@ -10357,7 +10357,7 @@
       "id": "OG-442",
       "status": "TODO",
       "description": "Pedestrians as Box2D bodies that take car hits through the NPC branch of ContactListener::Add.",
-      "notes": "From the OG-435 review."
+      "notes": "From the OG-435 review. After OG-485: the body type, world and car-hit path exist (CityCharacterBody, retailCharacterHitByCar); remaining work is making SpawnPoint pedestrians (CityPedestrianWalk) bodies and porting the NPC car-hit branch."
     },
     {
       "id": "OG-443",
@@ -10607,15 +10607,21 @@
     },
     {
       "id": "OG-485",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Persistent character bodies: Character::initPhysic 0x2f4465 (circle 0.5, density 1, category 2 player / 4 others, SetMassFromShapes), PlayerTest ctor 0x303701 (SetMass 0.01), Character::updatePosition 0x2f42cd (position from the body after each step). Replace CityRender's on-foot movement for the player and the fight NPCs with the Box2D integration, wire the characterVehicle / retargetNpc hosts, and accept the Vehicle::collision lrand48 draws (0x313544 / 0x313578) when cars meet characters. Needs pin-move evidence.",
-      "notes": "From the OG-475 review."
+      "notes": "From the OG-475 review. Done (partial, OG-442 split out): CityRender's player (PlayerTest ctor 0x303701: allowSleep 1, circle 0.5, density 1, friction 0.3, category 2, mask 0xffff, mass 0.01) and fight NPCs / payphone attacker (Character::initPhysic 0x2f4465: allowSleep 0, category 4) are persistent Box2D bodies in the vehicle world (CityCharacterBody, CharacterBodyHost); GS3DStuff::update order: object updates, fixed physics loop, player velocity zeroed (0x2e09c4), UpdateSceneNode, Vehicle::step; NPC::Update zeroes a live NPC's linear and angular velocity (0x2ffef4); position = body x100; shared retailCharacterHitByCar (0x2f6299). BATCH154 moved cp25_2/26_3/27_4 fight prints, cp28_5 enters PickupGreen (exit frame 157), cp31 re-pinned Randomizer 0x06eef1fb / lrand48 0xc4d401eb7dca, cp36 only its OG-480 probe counters; retry smoke walk 205->207 cm. Host unbound 17 (CharacterBodyHost, CityRender-only; gate unchanged). Open: a car hitting a fight NPC throws (NPC max health, setHitByCar, Character::die, SetTarget(car), PlayerTest::onObjectKilled); one camera centre for car and Character-only frames; walk speed from the run clip root motion; no unit test for the angular reset."
     },
     {
       "id": "OG-486",
       "status": "DONE",
       "description": "Port ScriptManager::unload (GS3DStuff::unload 0x2de94c, before GameObjectManager::Clear 0x2de958) so the Mission and its conditions are deleted before the objects, restoring OG-472's throw on any read of a destroyed car; make the destroying observer path-aware so a mid-session RemoveAndDestroy of a held car throws.",
       "notes": "From the OG-475 review. Done: the retail quit to the main menu (Menus::Map::Update 0x2ebc2a -> GS3DStuff::unload 0x2de919) now runs CControlManager::lock, Race::reset, AIManager::clean and ScriptManager::unload 0x33fcb0 (the four SetAnim(-1), s_playerTest NULL, Race, Mission with clearConditions, scripts, statics) before GameObjectManager::Clear; Application::Quit keeps the tearDown order (Clear before ScriptManager::tearDown). OG-475's release is replaced by a path-aware destroy guard (RetailGameObjectManager::setDestroyGuard in preflightDestroy): destroying a car a live DriveWell holds throws outside the tearDown Clear, and a later read after tearDown throws OG-472. The second session starts from fresh VM state. BATCH152, no pin moved. Open: the PlayerTest delete before Clear (only the NULL store is ported); s_failureTime has no port field; the post-Clear unload steps keep tearDown order; the guard covers DriveWell only."
+    },
+    {
+      "id": "OG-487",
+      "title": "CityRender: a car hitting a fight NPC (NPC max health, NPC::setHitByCar, Character::die, SetTarget(car), PlayerTest::onObjectKilled) instead of the OG-485 throw",
+      "status": "TODO",
+      "notes": "Follow-up of OG-485. Today the path throws; no matrix case reaches it (probe: 0 car hits on a Character). Also: share the camera centre between car frames and Character-only frames; unit-test the NPC angular-velocity reset."
     }
   ],
   "orchestrator_resources": [

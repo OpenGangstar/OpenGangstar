@@ -126,7 +126,6 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     // water 6, death water 7). The Vehicle's water, cliff and death-water tests compare triangle buffers with them.
     RetailPhysicMaterialTypes materials;
     std::shared_ptr<RetailLevelObject> playerObject; // PlayerTest::GetPlayer's Character identity
-    RetailPhysicsOwnerState playerOwner{5, 0, 0, 0}; // its Box2DUserInfo owner (category 5)
     std::shared_ptr<RetailVehicle> car;
     // OG-441: the Path Race::addOpponent gives the car (Vehicle +300 setPathToFollow; ScriptManager owns the script's
     // Path objects in the original, this car owns its copy of the race's).
@@ -419,6 +418,60 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
 };
 
+// ---------------------------------------------------------------- OG-485: a Character's body
+struct CityCharacterBody::Impl {
+    CityVehicleWorld::Impl *world = nullptr; // NULL once the world went (~CityVehicleWorld destroyed the body)
+    b2World *physics = nullptr;
+    CityCharacterBody *self = nullptr;
+    bool player = false;
+    // The NPC's Box2DUserInfo owner (LevelObject::s_type category 5); the player's is the world's playerIdentity.
+    RetailPhysicsOwnerState ownerState{5, 0, 0, 0};
+    RetailPhysicsOwnerState *owner = &ownerState;
+    // initPhysic's `new PhysicAttributes(1, body)` of an NPC without one (0x2f45ea): its pool index + 1 is the group.
+    std::unique_ptr<RetailHeightController> ownAttributes;
+    // The live Box2DUserInfo reads ContactFilter::ShouldCollide makes (GetPosition().Z, the stored root height, the
+    // FindAMesh node's transformed box), as the owner last set them (setVertical).
+    struct Reads final : RetailPhysicsOwnerReads, RetailPhysicsNodeReads {
+        const RetailPhysicsOwnerState *identity = nullptr;
+        float z = 0, root = 0;
+        RetailPhysicsZBounds box{0, 0};
+        const RetailPhysicsOwnerState &ownerIdentity() const override { return *identity; }
+        float getPositionZCm() const override { return z; }
+        float storedRootHeightCm() const override { return root; }
+        RetailPhysicsZBounds transformedBoundingBoxCm() const override { return box; }
+    };
+    std::shared_ptr<Reads> reads = std::make_shared<Reads>();
+    std::unique_ptr<RetailPhysicsBodyData> data;
+    b2Body *body = nullptr;
+    b2FilterData filter{}; // the shape's filter as created (resetCollisions restores it)
+    bool removed = false;
+    CharacterBodyHost *host = nullptr;
+    // ContactListener::Add's Character record: +196 lastHitVehicle, PlayerTest +372.
+    RetailContactCharacterState contact{nullptr, 0};
+    // The NPC record of Add / Persist's retarget: +428, the path, +356 refreshed at each read; the accumulated normal
+    // (NPC +0x?? the Persist sum) kept between contacts.
+    RetailContactNpcState npc{0, false, 0, {0, 0, 0}};
+
+    CharacterBodyHost &requireHost(const char *callee) const {
+        if (!host)
+            throw std::logic_error(std::string("OG-485: ") + callee + " reached a Character body with no bound Character.");
+        return *host;
+    }
+    b2Body &requireBody(const char *callee) const {
+        if (!body)
+            throw std::logic_error(std::string("OG-485: ") + callee + " on a Character body whose world went.");
+        return *body;
+    }
+    void destroy() {
+        // Character::cleanPhysic 0x2f2fe1 deletes the user data (0x2f2ffa) before DestroyBody (0x2f300c); natively the
+        // body goes first so ContactListener::Remove still sees its record.
+        if (body && physics)
+            physics->DestroyBody(body);
+        body = nullptr;
+        data.reset();
+    }
+};
+
 // ---------------------------------------------------------------- the world part
 struct CityVehicleWorld::Impl final : RetailContactHost {
     RetailContactListener contactListener{*this};
@@ -436,7 +489,38 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     std::uint32_t lastMs = 0;
     std::uint64_t frames = 0; // OG-441: world frames stepped (CityVehiclePhysics::worldFrames)
     std::function<void(RetailVehicle &)> vehicleReleased; // OG-472: CityVehicleWorld::setVehicleReleased
-    RetailPhysicsOwnerState noPlayer{5, 0, 0, 0};
+    // OG-485: PlayerTest::GetPlayer()'s one Box2DUserInfo owner (LevelObject::s_type category 8): the player's body
+    // (CityCharacterBody) and every car's setDriver identity while the player drives it.
+    RetailPhysicsOwnerState playerIdentity{8, 0, 0, 0};
+    // OG-485: the Characters' bodies of this world in registration order.
+    std::vector<CityCharacterBody::Impl *> characters;
+    CityCharacterBody::Impl *characterOf(const RetailPhysicsOwnerState &owner) const {
+        for (auto *c : characters)
+            if (c->owner == &owner)
+                return c;
+        return nullptr;
+    }
+    CityCharacterBody::Impl &ownedCharacter(const RetailPhysicsOwnerState &owner, const char *callee) const {
+        auto *c = characterOf(owner);
+        if (!c)
+            unreachable(callee);
+        return *c;
+    }
+    CityCharacterBody::Impl *playerCharacter() const {
+        for (auto *c : characters)
+            if (c->player)
+                return c;
+        return nullptr;
+    }
+    // GS3DStuff::update's fixed loop exists once a car or a Character registered (RetailWorldUpdate over s_world).
+    void ensureUpdate(b2World &world) {
+        if (physicsWorld && physicsWorld != &world)
+            throw std::logic_error("OG-485: the bodies of a CityVehicleWorld share one PhysicAttributes::s_world.");
+        if (!update) {
+            physicsWorld = &world;
+            update = std::make_unique<RetailWorldUpdate>(world, stepState);
+        }
+    }
     b2World *staticWorld = nullptr;
     RetailJumpSurfaceSequence sequence; // GS3DStuff's function-local jump ID (one per heightmap context)
     // One CollisionBodyDef: an AddXRef'd scene instance's Plane definitions and Jump catalog, the bodies of
@@ -508,6 +592,11 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
         for (auto *c : cars)
             if (c->attributes.setCurrentJumpShape(owner, shape))
                 return;
+        // OG-485: a Character's owner +24 is its PhysicAttributes (initPhysic's); CityRender's Characters have no jump
+        // state (RetailJumpController) on theirs.
+        if (characterOf(owner))
+            unreachable("ContactFilter SetCurrentJumpShape 0x31ccf1 of a Character's PhysicAttributes (a CityRender "
+                        "Character entering a Jump surface)");
         unreachable("ContactFilter SetCurrentJumpShape of an owner that is no CityRender Vehicle");
     }
     CityVehiclePhysics::Impl *find(const RetailPhysicsOwnerState &owner) const {
@@ -537,46 +626,99 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
         auto *c = drivingCar();
         return c && c->callees && c->callees->playerVehicleHidden ? nullptr : c;
     }
-    void step(CityVehiclePhysics::Impl &advancing, double deltaMs, const CityVehicleCallees &callees,
-              CityVehicleStatistics &statistics, const std::function<void()> &input);
+    // OG-485: `advancing` NULL: a frame no car advances (stepCharacters), whose static bodies centre on `center`.
+    void step(CityVehiclePhysics::Impl *advancing, const std::array<float, 3> &center, double deltaMs,
+              const CityVehicleCallees &callees, CityVehicleStatistics &statistics, const std::function<void()> &input);
     void updateActiveBodies(const std::array<float, 3> &center, float halfExtentCm);
     bool touchesUnfollowedVehicle(CityVehiclePhysics::Impl &car) const;
-    RetailContactNpcState &npc(RetailPhysicsOwnerState &) override { unreachable("ContactListener NPC record"); }
+    // OG-485: the NPC record of Add / Persist's retarget (retargetNpc 0x320c06.., Persist 0x320d..): NPC +428, the
+    // path (+300 getPathToFollow), +356 as the Character's host reads them now; the accumulated normal is the body's.
+    RetailContactNpcState &npc(RetailPhysicsOwnerState &o) override {
+        auto &c = ownedCharacter(o, "ContactListener NPC record of an owner that is no CityRender NPC");
+        if (c.player)
+            unreachable("ContactListener NPC record of the player");
+        auto &host = c.requireHost("ContactListener NPC record");
+        c.npc.state428 = host.npcCategory428();
+        c.npc.hasPathToFollow = host.npcHasPathToFollow();
+        c.npc.flags356 = host.npcFlags356();
+        return c.npc;
+    }
     RetailContactVehicleState &vehicle(RetailPhysicsOwnerState &o) override {
         return owned(o, "ContactListener vehicle record of an owner that is no CityRender Vehicle").contactState();
     }
     RetailContactRocketState &rocket(RetailPhysicsOwnerState &) override { unreachable("ContactListener rocket record"); }
-    RetailContactCharacterState &character(RetailPhysicsOwnerState &) override {
-        unreachable("ContactListener character record");
+    // OG-485: the Character record (+196 lastHitVehicle, PlayerTest +372) of a Character's body.
+    RetailContactCharacterState &character(RetailPhysicsOwnerState &o) override {
+        auto &c = ownedCharacter(o, "ContactListener character record of an owner that is no CityRender Character");
+        if (c.player)
+            c.contact.playerWord372 = c.requireHost("ContactListener PlayerTest +372").playerCarState372();
+        return c.contact;
     }
-    // PlayerTest::GetPlayer's identity: the driving car's player (one PlayerTest; no body of this world is its owner).
-    RetailPhysicsOwnerState *playerOwner() override {
-        auto *c = drivingCar();
-        return c ? &c->playerOwner : &noPlayer;
-    }
+    // PlayerTest::GetPlayer's identity: one PlayerTest, the owner of the player's body (OG-485) and every car's driver
+    // identity while the player drives it.
+    RetailPhysicsOwnerState *playerOwner() override { return &playerIdentity; }
     RetailPhysicsOwnerState *playerVehicle() override {
         auto *c = playerVehicleCar(); // OG-484: ContactListener's GetPlayer()->getVehicle()
         return c ? &c->car->ownerIdentity() : nullptr;
     }
-    RetailContactVector position(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetPosition"); }
-    RetailContactVector front(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetFront"); }
-    RetailContactVector right(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetRight"); }
-    float speed(RetailPhysicsOwnerState &) override { unreachable("ContactListener GetSpeed"); }
-    bool dead(RetailPhysicsOwnerState &o) override { return owned(o, "ContactListener isDead").isDead(); }
-    bool dying(RetailPhysicsOwnerState &) override { unreachable("ContactListener isDying"); }
-    std::int32_t health(RetailPhysicsOwnerState &) override { unreachable("ContactListener getHealth"); }
+    // OG-485: the Character reads of characterVehicle and the retarget, through the body's bound Character.
+    CityCharacterBody::CharacterBodyHost &characterHost(RetailPhysicsOwnerState &o, const char *callee) {
+        return ownedCharacter(o, callee).requireHost(callee);
+    }
+    static RetailContactVector vector(const std::array<float, 3> &v) { return {v[0], v[1], v[2]}; }
+    static std::array<float, 3> array(const RetailContactVector &v) { return {v.x, v.y, v.z}; }
+    RetailContactVector position(RetailPhysicsOwnerState &o) override {
+        return vector(characterHost(o, "ContactListener GetPosition of an owner that is no CityRender Character").position());
+    }
+    RetailContactVector front(RetailPhysicsOwnerState &o) override {
+        return vector(characterHost(o, "ContactListener GetFront of an owner that is no CityRender Character").front());
+    }
+    RetailContactVector right(RetailPhysicsOwnerState &o) override {
+        return vector(characterHost(o, "ContactListener GetRight of an owner that is no CityRender Character").right());
+    }
+    // characterVehicle's vt+0x58 GetSpeed of the car (Vehicle::GetSpeed 0x307ba5, km/h).
+    float speed(RetailPhysicsOwnerState &o) override { return owned(o, "ContactListener GetSpeed of a Vehicle").getSpeed(); }
+    bool dead(RetailPhysicsOwnerState &o) override {
+        if (auto *c = characterOf(o))
+            return c->requireHost("ContactListener isDead").dead();
+        return owned(o, "ContactListener isDead").isDead();
+    }
+    bool dying(RetailPhysicsOwnerState &o) override {
+        return characterHost(o, "ContactListener isDying of an owner that is no CityRender Character").dying();
+    }
+    std::int32_t health(RetailPhysicsOwnerState &o) override {
+        return characterHost(o, "ContactListener getHealth of an owner that is no CityRender Character").health();
+    }
     std::int32_t metatype(RetailPhysicsOwnerState &o) override { return owned(o, "ContactListener GetMetatype").metatype(); }
-    RetailContactVector destination(RetailPhysicsOwnerState &) override { unreachable("ContactListener destination"); }
-    void setDestination(RetailPhysicsOwnerState &, RetailContactVector, int) override {
-        unreachable("ContactListener setDestination");
+    RetailContactVector destination(RetailPhysicsOwnerState &o) override {
+        return vector(characterHost(o, "ContactListener destination of an owner that is no CityRender NPC").destination());
     }
-    void runToLocationBase(RetailPhysicsOwnerState &, RetailContactVector) override { unreachable("ContactListener runToLocation"); }
-    void setTarget(RetailPhysicsOwnerState &, RetailPhysicsOwnerState &) override { unreachable("ContactListener setTarget"); }
-    void hitByCar(RetailPhysicsOwnerState &, int, float, RetailPhysicsOwnerState &) override {
-        unreachable("ContactListener hitByCar");
+    void setDestination(RetailPhysicsOwnerState &o, RetailContactVector value, int limitCm) override {
+        characterHost(o, "ContactListener Character::setDestination of an owner that is no CityRender NPC")
+            .setDestination(array(value), limitCm);
     }
-    void lockPlayerControls() override { unreachable("ContactListener lockPlayerControls"); }
-    void playerOnObjectKilled(RetailPhysicsOwnerState &) override { unreachable("ContactListener onObjectKilled"); }
+    void runToLocationBase(RetailPhysicsOwnerState &o, RetailContactVector value) override {
+        characterHost(o, "ContactListener Character::runToLocation of an owner that is no CityRender NPC")
+            .runToLocation(array(value));
+    }
+    void setTarget(RetailPhysicsOwnerState &o, RetailPhysicsOwnerState &vehicleOwner) override {
+        characterHost(o, "ContactListener SetTarget of an owner that is no CityRender NPC")
+            .setTarget(owned(vehicleOwner, "ContactListener SetTarget of a Vehicle"));
+    }
+    void hitByCar(RetailPhysicsOwnerState &o, int direction, float amount, RetailPhysicsOwnerState &vehicleOwner) override {
+        characterHost(o, "ContactListener Character::hitByCar of an owner that is no CityRender Character")
+            .hitByCar(direction, amount, owned(vehicleOwner, "ContactListener Character::hitByCar of a Vehicle"));
+    }
+    void lockPlayerControls() override {
+        auto *c = playerCharacter();
+        if (!c)
+            unreachable("ContactListener CControlManager::lock without the player's body");
+        c->requireHost("ContactListener CControlManager::lock").lockPlayerControls();
+    }
+    void playerOnObjectKilled(RetailPhysicsOwnerState &o) override {
+        characterHost(o, "ContactListener PlayerTest::onObjectKilled of an owner that is no CityRender NPC")
+            .killedByPlayerVehicle();
+    }
     // OG-441: ContactListener::Add's sensor branch (0x3206f8 / 0x320752): an AI car's (flags344 0x800) sensor touched
     // the player or the player's car: Vehicle::playHorn 0x312fb9 (retailVehiclePlayHorn) with the frame's lrand48
     // stream and SoundManager.
@@ -908,6 +1050,12 @@ struct CityVehicleWorld::Impl::Ai final : CityAiManager::Side, RetailAiVehicleBi
 };
 
 CityVehicleWorld::Impl::~Impl() {
+    // OG-485: a Character body outliving its world loses its b2Body (the world's owner destroys it first).
+    for (auto *c : characters) {
+        c->destroy();
+        c->world = nullptr;
+    }
+    characters.clear();
     ai.reset(); // AIManager::removeAI of this world's cars before the static bodies go
     if (boundAi && boundAi->fallback == drivingPlayer.get())
         boundAi->fallback = nullptr;
@@ -1013,6 +1161,206 @@ CityVehicleWorld::~CityVehicleWorld() = default;
 b2ContactListener &CityVehicleWorld::listener() { return state->contactListener; }
 b2ContactFilter &CityVehicleWorld::filter() { return state->contactFilter; }
 std::size_t CityVehicleWorld::vehicles() const { return state->cars.size(); }
+std::uint64_t CityVehicleWorld::frames() const { return state->frames; }
+std::size_t CityVehicleWorld::characterBodies() const { return state->characters.size(); }
+
+void CityVehicleWorld::stepCharacters(double deltaMs, const CityVehicleCallees &callees,
+                                      CityVehicleStatistics &statistics, const std::array<float, 3> &center) {
+    auto &s = *state;
+    if (s.cars.empty() && s.characters.empty())
+        throw std::logic_error("OG-485: CityVehicleWorld::stepCharacters without a registered Vehicle or Character.");
+    s.step(nullptr, center, deltaMs, callees, statistics, [] {});
+}
+
+// ---------------------------------------------------------------- OG-485: CityCharacterBody
+CityCharacterBody::CityCharacterBody(CityVehicleWorld &world, b2World &b2, RetailHeightTerrain &terrain, bool player,
+                                     const std::array<float, 3> &positionCm, const RetailHeightController *attributes)
+    : state(std::make_unique<Impl>()) {
+    auto &s = *state;
+    auto &w = world.impl();
+    if (player && w.playerCharacter())
+        throw std::logic_error("OG-485: a second body for PlayerTest::GetPlayer() (one PlayerTest per world).");
+    if (!std::isfinite(positionCm[0]) || !std::isfinite(positionCm[1]))
+        throw std::invalid_argument("OG-485: a Character body needs a finite position.");
+    w.ensureUpdate(b2);
+    s.world = &w;
+    s.physics = &b2;
+    s.self = this;
+    s.player = player;
+    s.owner = player ? &w.playerIdentity : &s.ownerState;
+    std::int16_t group = 0;
+    if (attributes) {
+        group = static_cast<std::int16_t>(attributes->groupIndex());
+    } else if (!player) {
+        // initPhysic 0x2f45ea: new PhysicAttributes(1, NULL) when +0x18 is NULL; group = its index + 1 (0x2f4580..).
+        s.ownAttributes = std::make_unique<RetailHeightController>(terrain, b2, 1);
+        group = static_cast<std::int16_t>(s.ownAttributes->groupIndex());
+    }
+    // (the player without a PhysicAttributes yet: CityRender's playerPhysicAttributes arrive later, setGroupIndex)
+    b2BodyDef definition;
+    if (player) {
+        // PlayerTest(b2World*) 0x303701: the def at (0, 0) (CityRender places the body at the pose at once) and
+        // allowSleep = r9 = 1 (its default).
+        definition.position.Set(positionCm[0] / 100.0f, positionCm[1] / 100.0f);
+    } else {
+        // initPhysic: GetPosition() / 100 (0x2f44e4 / 0x2f44fc), allowSleep 0 (+0x28 strb r6 = 0, 0x2f4502).
+        definition.position.Set(positionCm[0] / 100.0f, positionCm[1] / 100.0f);
+        definition.allowSleep = false;
+    }
+    const b2AABB box{{definition.position.x - 0.5f, definition.position.y - 0.5f},
+                     {definition.position.x + 0.5f, definition.position.y + 0.5f}};
+    if (!b2.InRange(box))
+        throw std::runtime_error("OG-485: a Character body's circle outside the world's proxy range.");
+    auto *body = b2.CreateBody(&definition);
+    if (!body)
+        throw std::runtime_error("OG-485: b2World::CreateBody gave no Character body.");
+    try {
+        b2CircleDef circle;
+        circle.localPosition.Set(0.0f, 0.0f);
+        circle.radius = 0.5f;          // 0x3f000000
+        circle.density = 1.0f;         // 0x3f800000
+        circle.friction = 0.3f;        // 0x3e99999a
+        circle.restitution = 0.0f;
+        circle.isSensor = false;
+        circle.filter.categoryBits = player ? 2 : 4; // 0x303956 / 0x2f45e6 player, 0x2f4572 others
+        circle.filter.maskBits = 0xffff;
+        circle.filter.groupIndex = group;
+        s.filter = circle.filter; // Character +0x32 / +0x34 / +0x36 (0x2f4596..0x2f45a4)
+        if (!body->CreateShape(&circle))
+            throw std::runtime_error("OG-485: b2Body::CreateShape gave no Character circle.");
+        body->SetMassFromShapes();
+        if (player) {
+            // PlayerTest 0x3039a0: SetMass({0.01, the shape centre, the shape inertia}).
+            b2MassData mass;
+            mass.mass = 0.01f; // 0x3c23d70a
+            mass.center = body->GetLocalCenter();
+            mass.I = body->GetInertia();
+            body->SetMass(&mass);
+        }
+        s.reads->identity = s.owner;
+        s.data = std::make_unique<RetailPhysicsBodyData>(RetailPhysicsBodyData{s.owner, std::nullopt, {0, 0, 0, 0}, false});
+        s.data->liveOwner = s.reads;
+        s.data->liveNode = s.reads;
+        body->SetUserData(s.data.get());
+        s.body = body;
+    } catch (...) {
+        b2.DestroyBody(body);
+        throw;
+    }
+    w.characters.push_back(&s);
+}
+
+CityCharacterBody::~CityCharacterBody() {
+    auto &s = *state;
+    if (s.world) {
+        auto &list = s.world->characters;
+        list.erase(std::remove(list.begin(), list.end(), &s), list.end());
+    }
+    s.destroy();
+    s.ownAttributes.reset();
+}
+
+bool CityCharacterBody::player() const { return state->player; }
+bool CityCharacterBody::alive() const { return state->body != nullptr; }
+void CityCharacterBody::bind(CharacterBodyHost *host) { state->host = host; }
+CityCharacterBody::CharacterBodyHost *CityCharacterBody::host() const { return state->host; }
+
+void CityCharacterBody::place(const std::array<float, 3> &positionCm) {
+    auto &s = *state;
+    auto &body = s.requireBody("Character::SetPosition");
+    // Character::SetPosition 0x2f2c61: SetXForm(position / 100, GetAngle()) then Refilter of every shape.
+    body.SetXForm(b2Vec2(positionCm[0] / 100.0f, positionCm[1] / 100.0f), body.GetAngle());
+    for (auto *shape = body.GetShapeList(); shape; shape = shape->GetNext())
+        s.physics->Refilter(shape);
+}
+
+void CityCharacterBody::setLinearVelocity(float x, float y) {
+    state->requireBody("b2Body::SetLinearVelocity").SetLinearVelocity(b2Vec2(x, y));
+}
+
+void CityCharacterBody::zeroNpcVelocity() {
+    auto &body = state->requireBody("NPC::Update's velocity reset");
+    body.SetAngularVelocity(0.0f); // +0x48 (0x2ffef4)
+    body.SetLinearVelocity(b2Vec2(0.0f, 0.0f)); // +0x44, +0x40 (0x2ffefa / 0x2ffefc)
+}
+
+std::array<float, 2> CityCharacterBody::linearVelocity() const {
+    const auto v = state->requireBody("b2Body::GetLinearVelocity").GetLinearVelocity();
+    return {v.x, v.y};
+}
+
+void CityCharacterBody::setRootVelocity(float x, float y) {
+    auto &body = state->requireBody("Character::updateAnimation");
+    if (x != 0.0f || y != 0.0f)
+        body.WakeUp();
+    body.SetLinearVelocity(b2Vec2(x, y));
+}
+
+void CityCharacterBody::wakeUp() { state->requireBody("b2Body::WakeUp").WakeUp(); }
+
+std::array<float, 2> CityCharacterBody::positionCm() const {
+    // Character::updatePosition 0x2f42cd: body +4 x 100, +8 x 100 (0x2f42f6..0x2f4304).
+    const auto &p = state->requireBody("Character::updatePosition").GetPosition();
+    return {p.x * 100.0f, p.y * 100.0f};
+}
+
+void CityCharacterBody::removeCollisions() {
+    auto &s = *state;
+    auto &body = s.requireBody("Character::removeCollisions");
+    // Character::removeCollisions 0x2f2b69: each shape whose mask is set gets a zero filter, then Refilter.
+    for (auto *shape = body.GetShapeList(); shape; shape = shape->GetNext()) {
+        auto filter = shape->GetFilterData();
+        if (filter.maskBits) {
+            filter.categoryBits = 0;
+            filter.maskBits = 0;
+            filter.groupIndex = 0;
+            shape->SetFilterData(filter);
+            s.physics->Refilter(shape);
+        }
+    }
+    s.removed = true;
+}
+
+void CityCharacterBody::resetCollisions() {
+    auto &s = *state;
+    auto &body = s.requireBody("Character::resetCollisions");
+    // Character::resetCollisions 0x2f3091: the filter saved at initPhysic (+0x32..+0x36), then Refilter.
+    for (auto *shape = body.GetShapeList(); shape; shape = shape->GetNext()) {
+        shape->SetFilterData(s.filter);
+        s.physics->Refilter(shape);
+    }
+    s.removed = false;
+}
+
+bool CityCharacterBody::collisionsRemoved() const { return state->removed; }
+
+void CityCharacterBody::setGroupIndex(std::int16_t group) {
+    auto &s = *state;
+    auto &body = s.requireBody("Character body group");
+    if (s.filter.groupIndex == group)
+        return;
+    s.filter.groupIndex = group;
+    if (s.removed)
+        return; // resetCollisions restores it
+    for (auto *shape = body.GetShapeList(); shape; shape = shape->GetNext()) {
+        shape->SetFilterData(s.filter);
+        s.physics->Refilter(shape);
+    }
+}
+
+void CityCharacterBody::setVertical(float positionZCm, float rootHeightCm, float boxLowerCm, float boxUpperCm) {
+    auto &r = *state->reads;
+    r.z = positionZCm;
+    r.root = rootHeightCm;
+    r.box = {boxLowerCm, boxUpperCm};
+}
+
+float CityCharacterBody::mass() const { return state->requireBody("b2Body::GetMass").GetMass(); }
+std::int16_t CityCharacterBody::groupIndex() const { return state->filter.groupIndex; }
+std::uint16_t CityCharacterBody::categoryBits() const { return state->filter.categoryBits; }
+const RetailPhysicsOwnerState &CityCharacterBody::owner() const { return *state->owner; }
+bool CityCharacterBody::hitByVehicle() const { return state->contact.lastHitVehicle != nullptr; }
+void CityCharacterBody::clearHitByVehicle() { state->contact.lastHitVehicle = nullptr; }
 
 std::uint32_t CityVehiclePhysics::Impl::realTime() { return contacts.impl().lastMs; }
 
@@ -1070,10 +1418,11 @@ bool CityVehicleWorld::Impl::touchesUnfollowedVehicle(CityVehiclePhysics::Impl &
 // the fixed loop's UpdatePhysic of each, b2World::Step and stepPhysic of each), then each Vehicle's step and the trail
 // manager. Every car reaches the frame's callees (the application lrand48 stream, SoundManager, the EvPlayer
 // receiver) and statistics (the AchievementManager calls), as the original's singletons.
-void CityVehicleWorld::Impl::step(CityVehiclePhysics::Impl &advancing, double deltaMs, const CityVehicleCallees &callees,
-                                  CityVehicleStatistics &statistics, const std::function<void()> &input) {
+void CityVehicleWorld::Impl::step(CityVehiclePhysics::Impl *advancing, const std::array<float, 3> &center,
+                                  double deltaMs, const CityVehicleCallees &callees, CityVehicleStatistics &statistics,
+                                  const std::function<void()> &input) {
     if (!update)
-        throw std::logic_error("OG-435: a CityRender Vehicle world frame without a registered Vehicle.");
+        throw std::logic_error("OG-435: a CityRender Vehicle world frame without a registered Vehicle or Character.");
     // The integer device milliseconds of the playback clock (RetailWorldUpdate's elapsed is their difference).
     clockMs += std::max(0.0, deltaMs);
     ++frames;
@@ -1106,9 +1455,30 @@ void CityVehicleWorld::Impl::step(CityVehiclePhysics::Impl &advancing, double de
     // GS3DStuff::update's updateVisibility (the CollisionBodyDef bodies around the car; GS3DStuff::load's far plane
     // 9000 cm, see CityVehicleWorld::updateActive) before the fixed physics loop.
     constexpr float collisionVisibilityCm = 9000;
-    const auto here = advancing.car->getPosition();
-    updateActiveBodies({here[0], here[1], here[2]}, collisionVisibilityCm);
+    std::array<float, 3> here = center;
+    if (advancing) {
+        const auto position = advancing->car->getPosition();
+        here = {position[0], position[1], position[2]};
+    }
+    if (staticWorld)
+        updateActiveBodies(here, collisionVisibilityCm);
+    else if (advancing)
+        throw std::logic_error("CityVehicleWorld::updateActive before createStaticBodies.");
+    // OG-485: a pose another owner placed reaches each Character's body before the fixed loop (Character::SetPosition).
+    for (auto *c : std::vector<CityCharacterBody::Impl *>(characters))
+        if (c->host)
+            c->host->beforePhysics(*c->self);
     update->advance(elapsed, vehicles);
+    // OG-485: after the fixed loop GS3DStuff::update zeroes GetPlayer()->+0xb8's linear velocity (0x2e09b8..0x2e09c6:
+    // +0x44 then +0x40) and, unless the player sits in a car getVehicle answers (+240 & 0x400, 0x2e09ce..0x2e09e2),
+    // calls PlayerTest::UpdateSceneNode 0x2e0ad2 (Character::updatePosition: the body's position), before the
+    // Vehicle::step loop. An NPC reads its body in its own NPC::Update (NPC::UpdateSceneNode), not here.
+    for (auto *c : std::vector<CityCharacterBody::Impl *>(characters)) {
+        if (c->player && c->body)
+            c->body->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+        if (c->host)
+            c->host->afterPhysics(*c->self);
+    }
     for (auto *c : cars) {
         c->car->step();   // GS3DStuff::update calls step after the fixed physics loop
         c->trails.update(); // GS3DStuff::update's s_TrailMgr->Update()
@@ -1265,10 +1635,7 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
     }
     // OG-435: the Vehicle joins the world's eligible vector (GS3DStuff::update steps it with every other car).
     s.self = s.car.get();
-    if (!part.update) {
-        part.physicsWorld = &world;
-        part.update = std::make_unique<RetailWorldUpdate>(world, part.stepState);
-    }
+    part.ensureUpdate(world);
     part.cars.push_back(&s);
 }
 
@@ -1327,7 +1694,9 @@ void CityVehiclePhysics::setDriving(bool value) {
     auto &s = *state;
     auto &v = vehicle();
     if (value) {
-        v.setDriver(s.playerObject.get(), &s.playerOwner); // Vehicle::setDriver 0x308e49 (the Player)
+        // Vehicle::setDriver 0x308e49 (the Player): OG-485, the world's one PlayerTest identity (the owner of the
+        // player's body).
+        v.setDriver(s.playerObject.get(), &s.contacts.impl().playerIdentity);
         s.driving = true;
         v.startDriving();
     } else {
@@ -1341,7 +1710,7 @@ CityVehicleFrame CityVehiclePhysics::advance(double deltaMs, float throttle, flo
                                              const CityVehicleCallees &callees, CityVehicleStatistics &statistics) {
     auto &s = *state;
     auto &v = vehicle();
-    s.contacts.impl().step(s, deltaMs, callees, statistics, [&] {
+    s.contacts.impl().step(&s, {}, deltaMs, callees, statistics, [&] {
         if (!isDriving)
             return;
         // CDrivingControlHandler::onEvent (0x32db4a..): the throttle event's positive is accelerate(amount), its

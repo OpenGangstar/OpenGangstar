@@ -2320,6 +2320,7 @@ call sites; none is on GS3DStuff::update's own path.
 
 ## Deviations and open items (OG-475)
 
+- (OG-485: ported for the player and the fight NPCs, see "OG-485"; the pedestrians stay open there.)
 - **Open gap: persistent NPC and player bodies in CityVehicleWorld are not ported.** In the original a Character's
   position is its body's after each step (`Character::updatePosition` 0x2f42cd) and the player's body has mass 0.01,
   so the bodies cannot just follow the CityPlayback pose: the player and the fight NPCs would have to walk by body
@@ -2530,3 +2531,112 @@ through the R_ARM_RELATIVE slots (GOT base 0x4b0048).
 - Mutations (`build/reviews/OG-486/scripts/mutations.py`: 10 of 10 killed), smokes (line-identical to s150) and the
   15-case matrix (30 of 30 files identical to b150): `build/reviews/OG-486/notes.md`. Review, rebased on OG-484: smokes
   line-identical to s151, matrix 30 of 30 identical to b151 (`build/reviews/OG-486/review/review.md`). No pins moved.
+
+# OG-485: persistent Character bodies in the vehicle world (with OG-442's car hits)
+
+## Original logic
+
+- `PlayerTest(b2World*)` 0x303701: `new PhysicAttributes(1, NULL)` 0x3038c4 (+0x1c), `b2World::CreateBody` 0x303900
+  (stored at +0xb8) with the def's allowSleep +0x28 = r9 = 1 (0x3038f8), a circle of radius 0.5, density 1, friction 0.3
+  (0x3e99999a), category 2 (0x303956), mask 0xffff (r1 = -1 at 0x303796, stored 0x303862), group = the PhysicAttributes
+  pool index + 1 (0x303960..0x303966), `SetMassFromShapes` 0x303986, then `SetMass` 0x3039a0 with {0.01 (0x3c23d70a),
+  the shape centre, the inertia +0x7c}.
+- `Character::initPhysic` 0x2f4465 (an NPC at its Enable: `Character::enable` 0x2f19d9 -> vt+0x7c `NPC::init` 0x2fdaad,
+  which calls it when +4 has bit 0 or 0x80): `new PhysicAttributes(1, NULL)` when +0x18 is NULL (0x2f45ea), `CreateBody`
+  0x2f4514 at `GetPosition() / 100` (0x2f44e4 / 0x2f44fc) with allowSleep 0 (0x2f4502), the same circle, category 4
+  (0x2f4572; 2 for `GetPlayer()+4`, 0x2f45e6), mask 0xffff, group = index + 1 (0x2f4580), the filter kept at +0x32..+0x36
+  (0x2f4596..0x2f45a4) for `resetCollisions`, `SetMassFromShapes` 0x2f45ac and the Box2DUserInfo {the Character,
+  FindAMesh(sceneNode)} at body +0x90 (0x2f45d8).
+- `Character::disable` 0x2f19b9 -> vt+0x80 `Character::clean` -> `cleanPhysic` 0x2f2fe1 (delete the user data, DestroyBody
+  0x2f300c); `NPC::Update` 0x2ffe0d releases a dead NPC's body once its animation is -1 (0x2fffe0..0x30001a).
+- `Character::updatePosition` 0x2f42cd: the Character's position is body +4 / +8 x 100 (0x2f42f6..0x2f4304) with the
+  scene Z (`LevelObject::SetPosition` 0x2f4320). `NPC::Update` calls it as `NPC::UpdateSceneNode` 0x2fffce (0x30042a when
+  down) after zeroing the live NPC's body velocities (0x2ffef4..0x2ffefc: the angular +0x48, then the linear +0x44 /
+  +0x40) and `Character::updateAnimation` 0x2f3489, whose root-motion store wakes a body for a non-zero velocity (the
+  inlined `b2Body::WakeUp` at 0x2f37cc..0x2f37d6: flags &= ~0x8, sleepTime = 0) before +0x40 / +0x44. The wait branch
+  zeroes the linear velocity too (0x30023c).
+- `GS3DStuff::update` 0x2e078d: after the fixed physics loop (0x2e0910..0x2e09b6) the player's body velocity is zeroed
+  (+0x44 then +0x40, 0x2e09c4 / 0x2e09c6) and, unless the player sits in the car `getVehicle` answers (+240 & 0x400,
+  0x2e09ce), `PlayerTest::UpdateSceneNode` 0x2e0ad2 reads the body; then the `Vehicle::step` loop and
+  `ScriptManager::update` 0x2e0a46.
+- `Character::getInVehicle` 0x2f390d calls `removeCollisions` 0x2f2b69 (each shape with a mask gets a zero filter,
+  Refilter) at the entry's start; `Character::Update` calls `resetCollisions` 0x2f3091 (the saved filter, Refilter) once the
+  exit clips are over (0x2f4116..0x2f4154); `switchCombatAnimation`'s 164 end calls it for an NPC.
+- `ContactListener::Add` 0x320351's characterVehicle (ported in retail_contacts.cpp): car speed > 18, no +196, not dying
+  or dead, the player's +372 guard (0x320404), the impact direction, `CControlManager::lock` (the player) or the NPC's
+  `SetTarget(car)`, +196 = the car, `Character::hitByCar` 0x2f6299, and `PlayerTest::onObjectKilled` 0x304c05 for an NPC the
+  player's car killed. `Character::hitByCar`: nothing while +236 has 0x10000; under 50 km/h max / 3 x 0.29999998 (the
+  player) or max x 0.29999998 and clip speed 1, else max / 3 or max and speed 2; `applyDamage(damage, car, true)`
+  (`PlayerTest::applyDamage` 0x30142d skips the armour with the flag); clips 19 / 18 / 17 / 20 / 21 by direction; the player
+  sets +384 and plays `lrand48() % 100 < 50 ? 151 : 129`; an NPC dies at no health and `NPC::setHitByCar(true)` 0x2fef75.
+
+## Port
+
+- `CityCharacterBody` (city_vehicle_physics.h/.cpp): the body above in the vehicle world's b2World (the heightmap context's
+  `PhysicAttributes::s_world`, the cars' and the static bodies' world). The player's owner is the world's one PlayerTest
+  identity (`playerIdentity`, category 8), which is also every car's `setDriver` identity while the player drives it (it
+  replaces OG-435's per-car owner); an NPC's owner is category 5. Its Box2DUserInfo is live (the owner's Z, root height
+  0, the skinned box set before a ray). `place` (Character::SetPosition's SetXForm + Refilter), `setRootVelocity`
+  (updateAnimation's wake + store), `positionCm` (updatePosition), `removeCollisions` / `resetCollisions`.
+- `CityVehicleWorld`: the contact host's Character records and reads (`character`, `npc`, `position`, `front`, `right`,
+  `dead`, `dying`, `health`, `setTarget`, `hitByCar`, `lockPlayerControls`, `playerOnObjectKilled`, `destination`,
+  `setDestination`, `runToLocationBase`) go to the body's bound
+  `CityCharacterBody::CharacterBodyHost`; `speed` is the car's `Vehicle::GetSpeed` 0x307ba5. Each world frame calls the
+  hosts' `beforePhysics` (a pose another owner moved is placed)
+  before the fixed loop, then zeroes the player's velocity and calls `afterPhysics` (PlayerTest::UpdateSceneNode) before the
+  `Vehicle::step` loop. `stepCharacters` is the frame without an advancing car (the static bodies around the player).
+- `CityPlayback::characterBodies` (city_view.cpp `CityCharacterBodies`): the renderer enables them
+  (`prepareCharacterBodies` in `stepFrameVehicles`): PlayerTest's body for the whole session (its group from the player's
+  PhysicAttributes once it exists), each fight opponent's and the payphone attacker's from its Enable until its disable,
+  removal or death (never made again after the death). The player's collisions are removed from a door action's start
+  (or the seat) until it ends. `walk` sets the body's root velocity instead of moving the pose; the pose follows the body
+  after the physics loop. `updateMeleeNpc` reads its body (NPC::UpdateSceneNode), zeroes a live NPC's angular and linear
+  velocities (`zeroNpcVelocity`) and sets the run / walk root velocity; an NPC::Update that does not reach it still reads
+  the body. `stepFrameVehicles` runs
+  `stepCharacterWorld` when no car stepped the world (`OG-485: N Character-only world frames` in the probe line).
+  `meleeRayWorld` uses the persistent bodies (placed and boxed first) instead of a per-ray body for a Character that has
+  one. `combatRemoveCollisions` / `combatResetCollisions` and the player's hit-by-car clear reach the body. A unit-test
+  playback that no renderer enabled keeps the pre-OG-485 poses; `detachedCopy` has no bodies.
+- `retailCharacterHitByCar` (retail_character.h/.cpp): `Character::hitByCar` over a victim; `RetailCharacter::hitByCar`
+  and the CityRender Characters use it. The CityRender player: `damagePlayer(amount, true)`, the clip on its clock,
+  `playerHitByCar` (+384), the sound through `meleeSounds`, the application lrand48 stream.
+
+## Deviations and open items
+
+- **Open gap: the pedestrians (OG-442) are not Box2D bodies.** The SpawnPoint pedestrians stay CityPedestrianWalk poses
+  (no NPC objects, OG-345); a car does not hit them through ContactListener::Add.
+- **Open gap: a car hitting a CityRender fight NPC stops loudly** (`Character::getMaxHealth` of an NPC: no NPC maximum
+  health; then `NPC::setHitByCar(true)`, `Character::die`, the NPC's `SetTarget(car)` and `PlayerTest::onObjectKilled`
+  are unported). No matrix case hits one (`0 car hits on a Character`).
+- **Deviation: CityRender's walk and run guards stay.** The velocity is set only for a step CityRender's ground contact and
+  `crossesWall` accept (the original has only the bodies: the static Plane bodies are active only around the advancing
+  car, and the walk speed is `opening.runSpeed`, not the run clip's root motion). The pose's Z and ground triangle are the
+  height under the body's XY (kept off the ground).
+- **Deviation: a dead fight NPC's body goes at its death,** not after its death clip: CityRender runs no NPC::Update for a
+  dead fight NPC, so its clock never reaches -1.
+- **Deviation: the bodies are created at the renderer's first prepare after the Enable** (the frame's object pass), and the
+  player's collisions follow CityRender's door action rather than `getInVehicle` / the exit clips. PlayerTest +372 is the
+  native PlayerTest's car state (0 without the player car clips).
+- **Deviation: a Character-only world frame centres the static bodies on the player** (GS3DStuff::updateVisibility's
+  camera); a car's own advance keeps OG-425's car centre.
+
+## Evidence
+
+- Moved values (the matrix vs b153, byte-identical to b152; three identical runs, `build/reviews/OG-485/logs`): cp25_2,
+  cp26_3, cp27_4, cp28_5 (the scripts 26 / 27 / 28 vitals, fight-frame and Cooper-distance prints; cp28_5 enters
+  PickupGreen instead of Viper) and cp31 (re-pinned: Randomizer 0x06eef1fb, lrand48 0xc4d401eb7dca, was 0x6c6db180 /
+  0x94589bc8f4e7). The diagnostic build (`scripts/instrument.py`) with OG485_OLD_BODIES reproduces b152 and b153 over the
+  whole matrix (15 of 15 cases). OG485_NO_PLAYER (the NPCs' bodies only) gives back b152's cp28_5 and cp31: those two come
+  from PlayerTest's body. OG485_NO_NPC (PlayerTest's body only) moves all five, and OG485_NO_PLAYER still moves cp25_2,
+  cp26_3 and cp27_4: either body alone moves the scripts 26 / 27 fight prints (notes.md). The opening digests are
+  unchanged; the retry smoke's walk after the FadeIn goes from 205 to 207 cm (the fixed-step integration).
+- Unit tests: city_collision `verifyCharacterBodies` (the PlayerTest and initPhysic parameters, the second PlayerTest
+  refusal, the integration of 3 fixed steps with the player's velocity reset, the sleep and the root velocity's wake,
+  SetPosition, removeCollisions / resetCollisions against the NPC's circle, the group, Character::hitByCar's damage, clips
+  and tails, the CityPlayback walk through the body, the detached copy and the dead NPC's release); retail_character's
+  hitByCar sequences unchanged. Mutations: `scripts/mutations.py`, 19 of 19 caught.
+- Review (`build/reviews/OG-485/review/review.md`): NPC::Update's reset also zeroes the angular velocity (+0x48 at
+  0x2ffef4, `CityCharacterBody::zeroNpcVelocity`); this moves the scripts 27 / 28 fight prints of cp25_2, cp26_3 and
+  cp27_4 again (cp28_5 and cp31 unchanged). The body's host interface is `CityCharacterBody::CharacterBodyHost` (it was
+  `Host`, which host_inventory merged with retail_vehicle.h's `Host`): 17 `unbound` methods (K23; only the CityRender
+  path implements them, none is session-reachable, the gate stays at 10).

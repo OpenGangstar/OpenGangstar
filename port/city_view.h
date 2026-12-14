@@ -33,6 +33,7 @@ struct CityOpening;
 struct CityPlayback; // OG-469: CityVehicleBody::spawn
 struct CityAnimationClip;
 struct CityHeightmapContext;
+struct CityCharacterBodies;
 struct CityBulletTraces; // OG-422
 class RetailBulletTraceHost;      // OG-431
 struct CityFightAi;      // OG-423
@@ -831,6 +832,33 @@ struct CityPlayback {
     // OG-463: PlayerTest::getVehicle 0x301231 as the AI reads it (the CityPlayback car while it answers true). The
     // renderer binds the native PlayerTest's (cityPlayerVehicleIsPlaybackCar); empty: the car's occupancy.
     std::function<bool()> playerHoldsCar;
+    // OG-485: PlayerTest +372 (the car-interaction state) as ContactListener::Add's player guard reads it (0x320404):
+    // the renderer binds the native PlayerTest's. Empty: reached by a contact, throws.
+    std::function<int32_t()> playerCarState372;
+    // OG-485: the Characters' persistent Box2D bodies in the vehicle world of the terrain's heightmap (VEHICLE.md
+    // "OG-485"): PlayerTest's (PlayerTest(b2World*) 0x303701) and each fight NPC's and the payphone attacker's from its
+    // Enable (Character::initPhysic 0x2f4465) until its disable or NPC::Update's dead release. A Character's position is
+    // its body's (Character::updatePosition 0x2f42cd): the player's after the world frame's physics loop
+    // (PlayerTest::UpdateSceneNode 0x2e0ad2), an NPC's in its NPC::Update (NPC::UpdateSceneNode 0x2fffce); its walk and
+    // root motion set the body's velocity. A copy (detachedCopy) has none; copies of a playback share them.
+    std::shared_ptr<CityCharacterBodies> characterBodies;
+    // OG-485: create, bind and release the bodies for this frame's Characters (no heightmap: none). `create` false (the
+    // walk's and the NPC::Update's calls): only while the renderer has enabled them (a playback stepped by no world
+    // frame, as a unit test's, keeps the pre-OG-485 poses).
+    void prepareCharacterBodies(const CityOpening& opening, const CityTerrain& terrain, bool create = true);
+    // OG-485: the vehicle world's frame count while this playback has a body (nullopt: no body).
+    std::optional<std::uint64_t> characterWorldFrames(const CityTerrain& terrain) const;
+    // OG-485: GS3DStuff::update's physics part when no car stepped the world since `before` (characterWorldFrames
+    // before the frame's drive): CityVehicleWorld::stepCharacters around the player. Returns whether it stepped.
+    bool stepCharacterWorld(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
+                            std::optional<std::uint64_t> before);
+    std::size_t characterBodyCount() const;
+    // OG-485: frames whose world frame stepCharacterWorld ran, and car hits ContactListener::Add's characterVehicle
+    // delivered to a CityPlayback Character (the smoke probes' counts).
+    std::uint64_t characterWorldSteps = 0;
+    std::uint64_t characterCarHits = 0;
+    // OG-485: PlayerTest +384 (Character::hitByCar's setPlayerHitByCar; switchCombatAnimation's 164 end clears it).
+    bool playerHitByCar = false;
     // OG-463: the AIManager calls of one CityPlayback (its PlayerTest answers and the fight NPCs' scope) installed for
     // the guard's lifetime; nests.
     class AiScope {

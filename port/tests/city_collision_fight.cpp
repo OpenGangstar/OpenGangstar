@@ -1,6 +1,9 @@
 // city_collision_test (OG-448 split): the NPC melee and armed fight AI.
 #include "city_collision_fixture.h"
 #include "retail_ai.h"
+#include "retail_character.h"
+#include "retail_height.h"
+#include "retail_physics.h"
 
 namespace city_collision {
 // OG-477: updateLocoFight split into the fight NPCs' NPC::Update (updateFightNpcs, the list-0 walk) and PlayerTest::Update's
@@ -979,4 +982,219 @@ void verifyFightAi()
               << " wait frames and returns to its post; no hit starts an attack.\n";
 }
 
+} // namespace city_collision
+
+namespace city_collision {
+// OG-485: the Characters' persistent bodies (CityCharacterBody, CityPlayback::characterBodies) and Character::hitByCar
+// 0x2f6299's damage (retailCharacterHitByCar). Fixtures on the heap.
+void verifyCharacterBodies()
+{
+    // The flat ground's heightmap (as armedTestTerrain) for the bodies' own PhysicAttributes.
+    auto mesh = std::make_unique<CityMesh>();
+    for (const auto& corner : std::vector<std::array<float, 3>>{{-2000, -2000, 0}, {2000, -2000, 0}, {2000, 2000, 0}, {-2000, 2000, 0}})
+        mesh->positions.push_back(corner);
+    mesh->buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
+    auto arrays = std::make_unique<CityNavigation>();
+    arrays->buffers.resize(3);
+    for (auto& buffer : arrays->buffers) {
+        const auto count = &buffer == &arrays->buffers[2] ? 2u : 0u;
+        buffer.roadFlags.assign(count, 0);
+        for (size_t lane = 0; lane < buffer.neighbors.size(); ++lane)
+            buffer.neighbors[lane].assign(count, lane < 6 ? UINT16_MAX : 0);
+        buffer.overlaps.resize(count);
+    }
+    arrays->cliffVertexKeys.assign(mesh->positions.size() * 2, 0);
+    {
+        b2AABB bounds;
+        bounds.lowerBound.Set(-1000, -1000);
+        bounds.upperBound.Set(1000, 1000);
+        auto vehicles = std::make_unique<CityVehicleWorld>(); // after the world: destroyed first
+        auto world = std::make_unique<b2World>(bounds, b2Vec2(0, 0), true);
+        world->SetContactListener(&vehicles->listener());
+        world->SetContactFilter(&vehicles->filter());
+        auto height = std::make_unique<RetailHeightTerrain>(*mesh, *arrays);
+        // PlayerTest(b2World*) 0x303701: category 2, mask 0xffff, no PhysicAttributes yet (group 0), SetMass 0.01.
+        auto player = std::make_unique<CityCharacterBody>(*vehicles, *world, *height, true, std::array<float, 3>{40, 300, 0},
+                                                          nullptr);
+        require(player->player() && player->alive() && player->categoryBits() == 2 && player->groupIndex() == 0 &&
+                    player->mass() == 0.01f && player->owner().levelCategory == 8 && vehicles->characterBodies() == 1,
+                "PlayerTest's body: category 2, group 0, mass 0.01 (SetMass 0x3039a0), owner category 8.");
+        const auto start = player->positionCm();
+        require(std::abs(start[0] - 40) < 1e-3f && std::abs(start[1] - 300) < 1e-3f, "PlayerTest's body is not at the pose.");
+        bool threw = false;
+        try {
+            CityCharacterBody second(*vehicles, *world, *height, true, {0, 0, 0}, nullptr);
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw && vehicles->characterBodies() == 1, "A second PlayerTest body in one world must throw.");
+        // Character::initPhysic 0x2f4465: category 4, group = its own PhysicAttributes' index + 1, SetMassFromShapes
+        // (density 1 x pi 0.5^2), owner category 5.
+        auto npc = std::make_unique<CityCharacterBody>(*vehicles, *world, *height, false, std::array<float, 3>{-300, -300, 0},
+                                                       nullptr);
+        require(!npc->player() && npc->categoryBits() == 4 && npc->groupIndex() >= 1 &&
+                    std::abs(npc->mass() - 0.785398f) < 1e-5f && npc->owner().levelCategory == 5 &&
+                    vehicles->characterBodies() == 2,
+                "An NPC's body: category 4, group index + 1, SetMassFromShapes, owner category 5.");
+        // The world frame integrates the root velocities: 60 ms is 3 fixed 1/60 s steps; the player's velocity is zeroed
+        // after the loop (0x2e09c4 / 0x2e09c6), an NPC's is not.
+        CityVehicleCallees callees;
+        CityVehicleStatistics statistics;
+        player->setRootVelocity(2, 0);
+        npc->setRootVelocity(0, 1);
+        vehicles->stepCharacters(60, callees, statistics, {0, 0, 0});
+        const auto moved = player->positionCm(), npcMoved = npc->positionCm();
+        require(vehicles->frames() == 1 && std::abs(moved[0] - 50) < 0.01f && std::abs(moved[1] - 300) < 0.01f &&
+                    player->linearVelocity() == std::array<float, 2>{0, 0},
+                "The player's body did not integrate 3 steps of 2 m/s (10 cm) and lose its velocity.");
+        require(std::abs(npcMoved[0] + 300) < 0.01f && std::abs(npcMoved[1] + 295) < 0.01f &&
+                    npc->linearVelocity() == std::array<float, 2>{0, 1},
+                "The NPC's body did not integrate 3 steps of 1 m/s (5 cm) and keep its velocity.");
+        // allowSleep (the PlayerTest def's +0x28 = 1): idle, the player's body sleeps; a plain velocity store does not
+        // wake it, Character::updateAnimation's root store does (the inlined WakeUp at 0x2f37cc).
+        npc->setLinearVelocity(0, 0);
+        for (int frame = 0; frame < 40; ++frame) vehicles->stepCharacters(50, callees, statistics, {0, 0, 0});
+        const auto asleep = player->positionCm();
+        player->setLinearVelocity(2, 0);
+        vehicles->stepCharacters(50, callees, statistics, {0, 0, 0});
+        require(player->positionCm() == asleep, "A velocity store moved the sleeping player's body.");
+        player->setRootVelocity(2, 0);
+        vehicles->stepCharacters(50, callees, statistics, {0, 0, 0});
+        require(player->positionCm()[0] > asleep[0] + 9, "The root velocity did not wake the player's body.");
+        // Character::SetPosition (place), removeCollisions / resetCollisions (the filter kept for the restore).
+        player->place({100, 200, 0});
+        require(std::abs(player->positionCm()[0] - 100) < 1e-3f && std::abs(player->positionCm()[1] - 200) < 1e-3f,
+                "Character::SetPosition did not place the body.");
+        // removeCollisions: the player's circle overlapping the NPC's is not pushed; resetCollisions: it is again.
+        // (ContactListener::Add reads the player's +372 for any pair with the player's body: a bound Character.)
+        struct Idle final : CityCharacterBody::CharacterBodyHost {
+            std::array<float, 3> front() override { return {0, -1, 0}; }
+            std::array<float, 3> right() override { return {1, 0, 0}; }
+            bool dying() override { return false; }
+            bool dead() override { return false; }
+            std::int32_t health() override { return 100; }
+            void hitByCar(std::int32_t, float, RetailVehicle&) override { throw std::logic_error("no car here"); }
+            void setTarget(RetailVehicle&) override { throw std::logic_error("no car here"); }
+            void lockPlayerControls() override { throw std::logic_error("no car here"); }
+            void killedByPlayerVehicle() override { throw std::logic_error("no car here"); }
+            std::uint32_t playerCarState372() override { return 0; }
+            std::int32_t npcCategory428() override { return 5; }
+            bool npcHasPathToFollow() override { return false; }
+            std::uint32_t npcFlags356() override { return 0; }
+            std::array<float, 3> position() override { return {0, 0, 0}; }
+            std::array<float, 3> destination() override { return {0, 0, 0}; }
+            void setDestination(const std::array<float, 3>&, std::int32_t) override {}
+            void runToLocation(const std::array<float, 3>&) override {}
+        };
+        auto idle = std::make_unique<Idle>();
+        player->bind(idle.get());
+        npc->bind(idle.get());
+        const auto npcAt = npc->positionCm();
+        player->removeCollisions();
+        require(player->collisionsRemoved() && player->categoryBits() == 2, "removeCollisions lost the saved filter.");
+        player->place({npcAt[0] + 60, npcAt[1], 0});
+        vehicles->stepCharacters(60, callees, statistics, {0, 0, 0});
+        require(std::abs(player->positionCm()[0] - (npcAt[0] + 60)) < 0.01f, "A body without collisions was pushed.");
+        player->resetCollisions();
+        require(!player->collisionsRemoved(), "resetCollisions did not restore the filter.");
+        for (int frame = 0; frame < 5; ++frame) vehicles->stepCharacters(60, callees, statistics, {0, 0, 0});
+        require(player->positionCm()[0] > npcAt[0] + 61, "resetCollisions' filter did not collide with the NPC again.");
+        player->setGroupIndex(3);
+        require(player->groupIndex() == 3, "The player's PhysicAttributes group did not reach the shape.");
+        player->bind(nullptr);
+        npc.reset();
+        require(vehicles->characterBodies() == 1, "Character::cleanPhysic did not remove the NPC's body.");
+        player.reset();
+    }
+    // Character::hitByCar 0x2f6299's damage, clip and tails.
+    struct Victim final : RetailHitByCarVictim {
+        bool isPlayerValue = true, seated = false;
+        int32_t max = 300, hp = 300, rand = 0;
+        std::vector<std::string> calls;
+        std::uint32_t movementFlags() override { return seated ? 0x10000u : 0u; }
+        bool isPlayer() override { return isPlayerValue; }
+        int32_t maxHealth() override { return max; }
+        void applyDamage(int32_t amount, bool bypass) override
+        {
+            hp -= amount;
+            calls.push_back("damage(" + std::to_string(amount) + "," + std::to_string(bypass) + ")");
+        }
+        int32_t health() override { return hp; }
+        void setAnimation(int32_t id, float speed) override
+        {
+            calls.push_back("anim(" + std::to_string(id) + "," + std::to_string(static_cast<int>(speed)) + ")");
+        }
+        void die() override { calls.push_back("die"); }
+        void setNpcHitByCar() override { calls.push_back("npcHit"); }
+        void setPlayerHitByCar() override { calls.push_back("playerHit"); }
+        void playSound(int32_t id) override { calls.push_back("sound(" + std::to_string(id) + ")"); }
+        int32_t lrand48() override { return rand; }
+    };
+    const auto run = [](Victim victim, int32_t direction, float speed) {
+        auto v = std::make_unique<Victim>(std::move(victim));
+        retailCharacterHitByCar(*v, direction, speed);
+        return v->calls;
+    };
+    using Calls = std::vector<std::string>;
+    // The player: max / 3 x 0.29999998 under 50 km/h (300 -> 29, the float truncation), max / 3 at 50 or more; the
+    // armour bypassed; clip speed 1 or 2; lrand48 % 100 < 50 plays 151, else 129.
+    require(run(Victim{}, 0, 30.f) == Calls{"damage(29,1)", "anim(19,1)", "playerHit", "sound(151)"},
+            "Player hit under 50 km/h.");
+    Victim fast;
+    fast.rand = 150;
+    require(run(fast, 2, 50.f) == Calls{"damage(100,1)", "anim(18,2)", "playerHit", "sound(129)"}, "Player hit at 50 km/h.");
+    require(run(Victim{}, 3, 30.f)[1] == "anim(17,1)" && run(Victim{}, 6, 30.f)[1] == "anim(20,1)" &&
+                run(Victim{}, 5, 30.f)[1] == "anim(21,1)" && run(Victim{}, 8, 30.f)[1] == "playerHit",
+            "Character::hitByCar's direction clips (17..21, none for 8).");
+    Victim seatedVictim;
+    seatedVictim.seated = true;
+    require(run(seatedVictim, 0, 99.f).empty(), "A seated Character (+236 0x10000) took a car hit.");
+    // An NPC: max x 0.29999998 under 50, max at 50 or more; die once its health is gone, then NPC::setHitByCar(true).
+    Victim npcVictim;
+    npcVictim.isPlayerValue = false;
+    npcVictim.max = 100;
+    npcVictim.hp = 100;
+    require(run(npcVictim, 1, 20.f) == Calls{"damage(29,1)", "anim(19,1)", "npcHit"}, "NPC hit under 50 km/h.");
+    require(run(npcVictim, 1, 80.f) == Calls{"damage(100,1)", "anim(19,2)", "die", "npcHit"}, "NPC killed by a car.");
+
+    // CityPlayback: bodies only once the renderer enables them; the walk feeds PlayerTest's body, the world frame moves
+    // the pose; a detached copy has none; a dead fight NPC's body is released and not made again.
+    auto terrain = std::make_unique<CityTerrain>(armedTestTerrain());
+    auto opening = std::make_unique<CityOpening>(meleeTestOpening(0));
+    opening->runSpeed = 300;
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, -400, 0}, 0};
+    playback->walk(*opening, *terrain, {0, 1}, 16, {0, 1, 0});
+    require(playback->characterBodyCount() == 0 && playback->player->position[1] > -400,
+            "Without the renderer's bodies the walk must move the pose (pre-OG-485).");
+    playback->player = CityPlayerPose{{0, -400, 0}, 0};
+    playback->prepareCharacterBodies(*opening, *terrain);
+    require(playback->characterBodyCount() == 1, "The renderer's prepare made no PlayerTest body.");
+    playback->walk(*opening, *terrain, {0, 1}, 16, {0, 1, 0});
+    require(playback->player->position[1] == -400 && playback->player->walking,
+            "With a body the walk moved the pose itself instead of the body's velocity.");
+    for (int frame = 0; frame < 10; ++frame) {
+        if (frame) playback->walk(*opening, *terrain, {0, 1}, 16, {0, 1, 0});
+        const auto before = playback->characterWorldFrames(*terrain);
+        require(playback->stepCharacterWorld(*opening, *terrain, 16, before), "No Character-only world frame.");
+    }
+    // 160 ms: 9 fixed steps of 3 m/s (5 cm each).
+    require(playback->characterWorldSteps == 10 && std::abs(playback->player->position[1] + 355) < 0.05f &&
+                std::abs(playback->player->position[0]) < 0.01f,
+            "PlayerTest::UpdateSceneNode did not read the integrated body (45 cm in 9 steps).");
+    require(playback->detachedCopy().characterBodyCount() == 0, "A detached copy kept the bodies.");
+    playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+    playback->payphonePursuer = CityPlayerPose{{300, 300, 0}, 0};
+    playback->payphoneOpponentHealth = 100;
+    playback->prepareCharacterBodies(*opening, *terrain);
+    require(playback->characterBodyCount() == 2, "The payphone attacker's Enable made no body.");
+    playback->payphoneOpponentHealth = 0;
+    playback->prepareCharacterBodies(*opening, *terrain);
+    playback->payphoneOpponentHealth = 100;
+    playback->prepareCharacterBodies(*opening, *terrain);
+    require(playback->characterBodyCount() == 1, "A dead NPC's body was not released, or was made again.");
+    playback.reset();
+    std::cout << "OG-485: Character bodies (PlayerTest and initPhysic parameters, integration, sleep and the root "
+                 "velocity's wake, SetPosition, collisions) and Character::hitByCar's damage.\n";
+}
 } // namespace city_collision

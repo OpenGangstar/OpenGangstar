@@ -3763,6 +3763,11 @@ void bindCityAiManager(CityRender& city)
         }
     };
     city.playback.playerHoldsCar = [render = &city] { return cityPlayerVehicleIsPlaybackCar(*render); };
+    // OG-485: PlayerTest +372 for ContactListener::Add's player guard: the native PlayerTest's car state (none without
+    // the player car clips: no native PlayerTest, +372 stays 0).
+    city.playback.playerCarState372 = [render = &city] {
+        return render->opening.vehicleCharacterClips ? render->scriptPlayerCar.carState : 0;
+    };
 }
 
 // OG-463: EventManager::raise(EvPlayer {22, state}) 0x35494d through the session's AIManager EventManager: the
@@ -11409,6 +11414,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
                 const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
                 const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
+                // OG-485: the Characters' bodies for this frame's world frame, and its count before drive().
+                playback.prepareCharacterBodies(cityRender->opening, cityRender->terrain);
+                const auto characterWorldFrames = playback.characterWorldFrames(cityRender->terrain);
                 // OG-484: PlayerTest::getVehicle 0x301231 as this pass's Vehicle updates read it: NULL in a cinematic
                 // while the native PlayerTest's +0x178 is clear (RetailPlayer::vehicleVisibleInCinematic: from
                 // stopDriving to finishedStopDriving, the exit's door sequence), no blocking commands being skipped
@@ -11426,6 +11434,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     : CityDoorSounds{};
                 // OG-469: the AI traffic cars' world frame when drive() stepped none (no playback car, or drive skipped).
                 stepCityAiTrafficWorld(*cityRender, trafficWorldFrames, delta);
+                // OG-485: GS3DStuff::update's physics part when no car stepped the world: the Characters' bodies (and
+                // every car of the world) still take the fixed loop.
+                if (!cityGs3dUpdateBlocked(*cityRender))
+                    playback.stepCharacterWorld(cityRender->opening, cityRender->terrain, delta, characterWorldFrames);
                 playback.playerVehicleHidden = false;
                 cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
@@ -18015,9 +18027,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // The diagnostic build's OG484_OLD_START toggle alone brings both states back to the OG-480 pins;
                         // OG484_OLD_HIDDEN (getVehicle's cinematic NULL) and OG484_OLD_RELEASED (the released car's
                         // list-0 place) alone do not move them. VEHICLE.md "OG-484". Deterministic across runs.
-                        if (randomizerState != 0x6c6db180u || lrand48State != 0x94589bc8f4e7ull)
+                        // OG-485 re-pin (was Randomizer 0x6c6db180, lrand48 0x94589bc8f4e7): the player and the fight
+                        // NPCs are persistent Box2D bodies in the vehicle world; the walk sets PlayerTest's body velocity
+                        // and the pose is the integrated body after the physics loop (PlayerTest::UpdateSceneNode
+                        // 0x2e0ad2), so the player reaches the van's scenes at other frames. The diagnostic build's
+                        // OG485_OLD_BODIES toggle brings both states back to the OG-484 pins; OG485_NO_NPC (PlayerTest's
+                        // body only) alone gives the new pins. VEHICLE.md "OG-485". Deterministic across runs.
+                        if (randomizerState != 0x06eef1fbu || lrand48State != 0xc4d401eb7dcaull)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x6c6db180, lrand48 0x94589bc8f4e7).");
+                                                     "(Randomizer 0x06eef1fb, lrand48 0xc4d401eb7dca).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
@@ -19257,6 +19275,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << "PlayerTest::getVehicle as NULL; " << render.releasedCarChecks
                                   << " released-car checks at the car's list-0 place (" << render.releasedCarChecksAfterObjects
                                   << " after another list-0 object).\n" << std::flush;
+                        std::cout << "OG-485: " << render.playback.characterBodyCount() << " Character bodies; "
+                                  << render.playback.characterWorldSteps << " Character-only world frames; "
+                                  << render.playback.characterCarHits << " car hits on a Character.\n" << std::flush;
                         std::cout << "OG-477: " << render.cinematicSpawnWalks << " cinematic frames walked the SpawnPoints at "
                                   << "their start (" << render.cinematicSpawnUpdates << " SpawnPoint updates); "
                                   << render.fightFrames << " fight frames ran the fight NPCs in the frame-start walk.\n"

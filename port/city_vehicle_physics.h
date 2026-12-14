@@ -46,6 +46,8 @@ class RetailAiNpc;
 class RetailAiVehicle;
 class RetailEventReceiver;
 class RetailLevelObject;
+class RetailHeightController;
+struct RetailPhysicsOwnerState;
 
 // OG-463: the AIManager singleton (AIManager::getInstance 0x2dbae9, AIManager() 0x340129) of one CityRender session and
 // the application EventManager its controllers attach to. The original has one AIManager for every AI object: its NPC
@@ -185,6 +187,121 @@ class CityVehicleWorld {
     // OG-472: called with each Vehicle of this world just before ~CityVehiclePhysics destroys it (the port frees
     // a car the original keeps: RetailWorldDriveWellVehicles::release). Empty: nothing is told.
     void setVehicleReleased(std::function<void(RetailVehicle &)> released);
+    // OG-485: the world frames stepped so far (by any car's advance or stepCharacters).
+    std::uint64_t frames() const;
+    // OG-485: the Characters' bodies registered in this world (CityCharacterBody), the player's included.
+    std::size_t characterBodies() const;
+    // OG-485: GS3DStuff::update 0x2e078d's physics part in a frame no car stepped the world: every Vehicle of the world
+    // (Update, the fixed UpdatePhysic / b2World::Step / stepPhysic loop, step), then the player's velocity zeroed and
+    // PlayerTest::UpdateSceneNode (CityCharacterBody::CharacterBodyHost::afterPhysics). `center` replaces the advancing
+    // car's position for updateVisibility's static bodies (the player's). Throws without a registered car or Character.
+    void stepCharacters(double deltaMs, const struct CityVehicleCallees &callees,
+                        struct CityVehicleStatistics &statistics, const std::array<float, 3> &center);
+
+    struct Impl;
+    Impl &impl() { return *state; }
+
+  private:
+    std::unique_ptr<Impl> state;
+};
+
+// OG-485: a Character's persistent Box2D body in PhysicAttributes::s_world (VEHICLE.md "OG-485").
+//  - Character::initPhysic 0x2f4465 (an NPC at its Enable: NPC::init 0x2fdaad calls it when +4 has bit 0 or 0x80):
+//    CreateBody 0x2f4514 at GetPosition() / 100 with allowSleep false (0x2f4502), a circle of radius 0.5
+//    (0x3f000000), density 1, friction 0.3, restitution 0, filter category 4 (0x2f4572; 2 for the player, 0x2f45e6),
+//    mask 0xffff, group = its PhysicAttributes' pool index + 1 (0x2f4580), SetMassFromShapes 0x2f45ac and its
+//    Box2DUserInfo {the Character, FindAMesh(sceneNode)}.
+//  - PlayerTest(b2World*) 0x303701: new PhysicAttributes(1, NULL) 0x3038c4, CreateBody 0x303900 at (0, 0) with
+//    allowSleep true (the def's +0x28 byte is r9 = 1), the same circle with category 2 (0x303956), mask 0xffff
+//    (r1 = -1, 0x303796) and group = PhysicAttributes index + 1 (0x303960..0x303966), SetMassFromShapes 0x303986,
+//    then SetMass 0x3039a0 with {0.01 (0x3c23d70a), the shape centre, the shape inertia (+0x7c)}: a car pushes the
+//    player and the player cannot push a car.
+//  - Character::updatePosition 0x2f42cd: the Character's position is body +4 / +8 x 100 (0x2f42f6..0x2f4320) with the
+//    scene Z kept; Character::cleanPhysic 0x2f2fe1 (Character::clean, from Character::disable 0x2f19b9) and NPC::Update's
+//    dead release (0x2fffe0..0x30001a, animation -1) delete the user data and DestroyBody.
+//  - Character::removeCollisions 0x2f2b69 / resetCollisions 0x2f3091: the shapes' filter zeroed (each shape whose mask
+//    is set) and restored, each with b2World::Refilter.
+// A body's CharacterBodyHost is the CityRender Character as ContactListener::Add 0x320351 and the world frame reach it;
+// it is bound by its owner before every world frame (an unbound body reached by a contact or a frame throws). Only the
+// CityRender path implements it (city_view.cpp CityCharacterBodies::Entry): host_inventory lists its methods `unbound`
+// (no RetailWorldSession binding; none is session-reachable, so the acceptance gate is unchanged).
+class CityCharacterBody {
+  public:
+    // The Character as ContactListener::Add's characterVehicle and retarget reach it (K23 contacts, as
+    // RetailContactHost's Character records) and the world frame's hooks.
+    class CharacterBodyHost {
+      public:
+        virtual ~CharacterBodyHost() = default;
+        // ContactListener::Add's characterVehicle (0x320a46..0x320bd0): LevelObject::GetFront / GetRight, isDying,
+        // isDead, getHealth, Character::hitByCar 0x2f6299 (after the record's +196 store), the NPC's SetTarget(the car)
+        // or, for the player, CControlManager::lock, and PlayerTest::onObjectKilled 0x304c05 of an NPC the player's
+        // car killed.
+        virtual std::array<float, 3> front() = 0;
+        virtual std::array<float, 3> right() = 0;
+        virtual bool dying() = 0;
+        virtual bool dead() = 0;
+        virtual std::int32_t health() = 0;
+        virtual void hitByCar(std::int32_t direction, float amount, RetailVehicle &vehicle) = 0;
+        virtual void setTarget(RetailVehicle &vehicle) = 0;
+        virtual void lockPlayerControls() = 0;
+        virtual void killedByPlayerVehicle() = 0;
+        // PlayerTest +372 (Add's player guard, 0x320404), read at each record read; the player's body only.
+        virtual std::uint32_t playerCarState372() = 0;
+        // Add / Persist's NPC retarget against a body without an owner (retargetNpc): NPC +428, the path, +356, and the
+        // destination calls. `position` is GetPosition.
+        virtual std::int32_t npcCategory428() = 0;
+        virtual bool npcHasPathToFollow() = 0;
+        virtual std::uint32_t npcFlags356() = 0;
+        virtual std::array<float, 3> position() = 0;
+        virtual std::array<float, 3> destination() = 0;
+        virtual void setDestination(const std::array<float, 3> &point, std::int32_t limitCm) = 0;
+        virtual void runToLocation(const std::array<float, 3> &point) = 0;
+        // The world frame's hooks: before the fixed loop (a pose another owner placed: Character::SetPosition's body
+        // part, place) and after it (PlayerTest::UpdateSceneNode for the player; after the velocity reset).
+        virtual void beforePhysics(CityCharacterBody &) {}
+        virtual void afterPhysics(CityCharacterBody &) {}
+    };
+
+    // `attributes`: the Character's PhysicAttributes whose pool index + 1 is the shape's group (NULL: a one-slot
+    // PhysicAttributes of the body's own, as initPhysic news one for an NPC without one, 0x2f45ea).
+    CityCharacterBody(CityVehicleWorld &world, b2World &b2, RetailHeightTerrain &terrain, bool player,
+                      const std::array<float, 3> &positionCm, const class RetailHeightController *attributes);
+    ~CityCharacterBody();
+    CityCharacterBody(const CityCharacterBody &) = delete;
+    CityCharacterBody &operator=(const CityCharacterBody &) = delete;
+
+    bool player() const;
+    bool alive() const; // false once the world went (its destructor destroyed the body)
+    void bind(CharacterBodyHost *host);
+    CharacterBodyHost *host() const;
+    // Character::SetPosition 0x2f2c61's body part: SetXForm(position / 100, angle) and Refilter of every shape.
+    void place(const std::array<float, 3> &positionCm);
+    void setLinearVelocity(float x, float y); // m/s (b2Body::SetLinearVelocity: a member store, no wake)
+    // NPC::Update 0x2ffe0d's reset of a live NPC's body (0x2ffef4..0x2ffefc): +0x48 (the angular velocity), then
+    // +0x44 / +0x40 (the linear velocity) = 0, member stores without a wake.
+    void zeroNpcVelocity();
+    // Character::updateAnimation 0x2f3489's root-motion store: a non-zero velocity first wakes the body (the inlined
+    // b2Body::WakeUp at 0x2f37cc..0x2f37d6: flags &= ~0x8 (e_sleepFlag), sleepTime = 0), then +0x40 / +0x44.
+    void setRootVelocity(float x, float y);
+    std::array<float, 2> linearVelocity() const;
+    void wakeUp();
+    std::array<float, 2> positionCm() const; // Character::updatePosition: body +4 / +8 x 100
+    void removeCollisions();
+    void resetCollisions();
+    bool collisionsRemoved() const;
+    void setGroupIndex(std::int16_t group); // the player's PhysicAttributes created after the body (CityRender)
+    // The Box2DUserInfo reads of ContactFilter::ShouldCollide 0x31dc7d: GetPosition().Z and the stored root height
+    // (the category-5 / player interval), and the FindAMesh node's transformed box.
+    void setVertical(float positionZCm, float rootHeightCm, float boxLowerCm, float boxUpperCm);
+    float mass() const;
+    std::int16_t groupIndex() const;
+    std::uint16_t categoryBits() const;
+    // The Box2DUserInfo owner (the player's: the world's PlayerTest identity, category 8; an NPC's: category 5).
+    const RetailPhysicsOwnerState &owner() const;
+    // ContactListener::Add's Character +196 (lastHitVehicle): set by characterVehicle, cleared by
+    // Character::switchCombatAnimation's 164 end (the player's hit-by-car clear) here.
+    bool hitByVehicle() const;
+    void clearHitByVehicle();
 
     struct Impl;
     Impl &impl() { return *state; }

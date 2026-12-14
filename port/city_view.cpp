@@ -2207,6 +2207,10 @@ static void cityPlayerRunReplacesClip(CityPlayback& playback)
     guardRetailAnimationSelection(combat.clock, {-1, 1.f, false, false, false}, combat.movementFlags, false);
 }
 
+// OG-485: PlayerTest's body as its run feeds it (NULL: none, or its collisions removed for the car); defined with
+// CityCharacterBodies.
+static CityCharacterBody* cityPlayerWalkBody(CityPlayback& playback);
+
 void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
                         std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward)
 {
@@ -2218,6 +2222,9 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
             player->groundTriangle = hit->triangle;
         }
     }
+    // OG-485: PlayerTest's body (created with the player), bound for this frame's world frame.
+    prepareCharacterBodies(opening, terrain, false);
+    auto* const body = cityPlayerWalkBody(*this);
     auto& pose = *player;
     const auto length = std::hypot(input[0], input[1]);
     const auto elapsed = std::clamp(deltaMs, 0., 50.);
@@ -2238,8 +2245,16 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
             if (!hit) return false;
             next[2] = hit->height;
             if (crossesWall(terrain, pose.position, next, 28)) return false;
-            pose.position = next;
-            pose.groundTriangle = hit->triangle;
+            if (body) {
+                // OG-485: PlayerTest::move's run sets the body's velocity (Character::updateAnimation 0x2f3489: the
+                // root displacement per second, m/s); the world frame integrates it and PlayerTest::UpdateSceneNode
+                // reads the position after the physics loop. CityRender's ground and wall guards decide the step.
+                const auto seconds = float(elapsed * 0.001);
+                body->setRootVelocity(dx * distance / seconds / 100.f, dy * distance / seconds / 100.f);
+            } else {
+                pose.position = next;
+                pose.groundTriangle = hit->triangle;
+            }
             pose.yaw = std::atan2(dx, -dy) / radians;
             return true;
         };
@@ -2846,6 +2861,62 @@ struct CityHeightmapContext {
     }
 };
 
+// OG-485: the CityPlayback Characters' persistent bodies (CityPlayback::characterBodies; VEHICLE.md "OG-485"). Each
+// Entry is the Character as its body's CityCharacterBody::CharacterBodyHost reaches it: the player ("Player"), a fight
+// opponent (its level name) or the payphone attacker ("payphone:" + its level name). `synced` is the pose XY its body last agreed
+// with (a placement or a readback): a pose another owner moved since is that owner's Character::SetPosition 0x2f2c61,
+// which places the body (SetXForm, Refilter) before the body is read or stepped again.
+struct CityCharacterBodies {
+    struct Entry final : CityCharacterBody::CharacterBodyHost {
+        CityCharacterBodies* owner = nullptr;
+        std::string name;
+        bool player = false, payphone = false;
+        std::optional<std::array<float, 2>> synced;
+        RetailPhysicsZBounds box{0, 0};
+        bool updated = false; // this NPC::Update read its body (cityNpcBodyUpdate)
+        std::unique_ptr<CityCharacterBody> body;
+        CityPlayerPose* pose() const;
+        // Character::SetPosition of a moved pose (no-op without a body or while its collisions are removed).
+        void sync();
+        // Character::updatePosition 0x2f42cd: the pose XY is the body's; Z and the ground triangle are the height
+        // under it (PhysicAttributes::GetHeight on CityRender's ground; kept off it).
+        void readBack();
+        std::array<float, 3> front() override;
+        std::array<float, 3> right() override;
+        bool dying() override;
+        bool dead() override;
+        std::int32_t health() override;
+        void hitByCar(std::int32_t direction, float amount, RetailVehicle& vehicle) override;
+        void setTarget(RetailVehicle& vehicle) override;
+        void lockPlayerControls() override;
+        void killedByPlayerVehicle() override;
+        std::uint32_t playerCarState372() override;
+        std::int32_t npcCategory428() override;
+        bool npcHasPathToFollow() override;
+        std::uint32_t npcFlags356() override;
+        std::array<float, 3> position() override;
+        std::array<float, 3> destination() override;
+        void setDestination(const std::array<float, 3>& point, std::int32_t limitCm) override;
+        void runToLocation(const std::array<float, 3>& point) override;
+        void beforePhysics(CityCharacterBody&) override;
+        void afterPhysics(CityCharacterBody&) override;
+    };
+    // Declared first: the bodies go before the world that holds them.
+    std::shared_ptr<CityHeightmapContext> context;
+    CityPlayback* playback = nullptr;
+    const CityOpening* opening = nullptr;
+    const CityTerrain* terrain = nullptr;
+    std::unique_ptr<Entry> player;
+    std::map<std::string, std::unique_ptr<Entry>> npcs;
+    std::set<std::string> released; // NPC::Update's dead release: no body again for that Character
+    Entry* find(const std::string& key) const
+    {
+        if (key == "Player") return player.get();
+        const auto found = npcs.find(key);
+        return found == npcs.end() ? nullptr : found->second.get();
+    }
+};
+
 // OG-463: PlayerTest as the session's AIManager controllers read it, over one CityPlayback: GetPlayer() names the
 // playback's player, +240 & 0x400 is the seat (the car's occupancy, as MeleeNpc's), getVehicle 0x301231 the CityPlayback
 // car's Vehicle while the renderer's PlayerTest answers it (CityPlayback::playerHoldsCar; the occupancy without one).
@@ -3320,6 +3391,12 @@ struct MeleeBody {
     bool player = false;
 };
 
+// OG-485: NPC::Update's body part for `self`, and the Character an Entry names (defined with CityCharacterBodies
+// below).
+CityCharacterBody* cityNpcBodyUpdate(CityPlayback& playback, const MeleeBody& self);
+CityCharacterBody* cityCharacterBodyOf(CityPlayback& playback, const MeleeBody& self);
+std::optional<MeleeBody> cityCharacterMeleeBody(const CityCharacterBodies& bodies, const CityCharacterBodies::Entry& e);
+
 const CityActor* meleeActorNamed(const CityOpening& opening, std::string_view name)
 {
     for (const auto& actor : opening.actors)
@@ -3764,9 +3841,18 @@ public:
         npcSetDestination(point, 100);
         npcCharacterRunToLocation(point);
     }
-    void combatRemoveCollisions() override { meleeUnported("Character::removeCollisions 0x2f2b69"); }
-    // Character::resetCollisions 0x2f3091 (164's end): a CityRender fight opponent has no Box2D body.
-    void combatResetCollisions() override {}
+    void combatRemoveCollisions() override
+    {
+        // OG-485: the Character's body (Character::removeCollisions 0x2f2b69).
+        auto* body = cityCharacterBodyOf(playback, self);
+        if (!body) meleeUnported("Character::removeCollisions 0x2f2b69 of a Character without a body");
+        body->removeCollisions();
+    }
+    // Character::resetCollisions 0x2f3091 (164's end). OG-485: the body's filter restored (none without a body).
+    void combatResetCollisions() override
+    {
+        if (auto* body = cityCharacterBodyOf(playback, self)) body->resetCollisions();
+    }
     void combatHide() override { meleeUnported("Character::hide 0x2f31bd"); }
     void combatSetNpcHitByCar(bool hit) override // NPC::setHitByCar 0x2fef75
     {
@@ -3939,9 +4025,14 @@ public:
     std::int32_t playerUnknown372() override { return playback.vehicle && playback.vehicle->doorAction ? 1 : 0; }
     std::uint32_t playerFlags240() override { meleeUnported("PlayerTest +240 (seat completion)"); }
     // OG-457: Character::switchCombatAnimation 0x2f517d's 164 end on the player: PlayerTest +lastHitVehicle = 0 and
-    // +384[0] = 0. Both words only record a car that hit the player (ContactListener::Add), which CityPlayback does not
-    // model: there is nothing to clear.
-    void playerClearHitByCar() override {}
+    // +384[0] = 0. OG-485: the words ContactListener::Add's characterVehicle and Character::hitByCar set on the
+    // player's body record and the playback.
+    void playerClearHitByCar() override
+    {
+        playback.playerHitByCar = false;
+        if (playback.characterBodies && playback.characterBodies->player && playback.characterBodies->player->body)
+            playback.characterBodies->player->body->clearHitByVehicle();
+    }
     // OG-423: Factions::s_factions, the renderer's table (CityPlayback::factions).
     const RetailFactions& factions() override
     {
@@ -4163,6 +4254,9 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         RetailPhysicsOwnerState owner{};
         std::unique_ptr<RetailPhysicsBodyData> data;
         b2Body* body = nullptr;
+        // OG-485: a Character with a persistent body (CityPlayback::characterBodies) takes the ray with it: its owner.
+        const RetailPhysicsOwnerState* persistent = nullptr;
+        const RetailPhysicsOwnerState* identity() const { return persistent ? persistent : &owner; }
     };
     struct Bodies {
         b2World& world;
@@ -4173,10 +4267,32 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
                 if (entry->body) world.DestroyBody(entry->body);
         }
     } bodies{world, {}};
+    // OG-485: the persistent bodies, each placed at a pose another owner moved (Character::SetPosition) and given its
+    // skinned box (the FindAMesh node's transformedBoundingBox the ray reads).
+    std::map<MeleeObject, CityCharacterBodies::Entry*> persistent;
+    if (auto* characters = playback.characterBodies.get()) {
+        const auto note = [&](CityCharacterBodies::Entry* e) {
+            if (!e || !e->body || !e->body->alive() || e->body->collisionsRemoved()) return;
+            const auto b = cityCharacterMeleeBody(*characters, *e);
+            if (!b || !b->actor) return;
+            e->sync();
+            e->box = meleeBodyBounds(*b);
+            e->body->setVertical(b->pose->position[2], 0.f, e->box.lowerCm, e->box.upperCm);
+            persistent[meleeToken(*b->melee)] = e;
+        };
+        note(characters->player.get());
+        for (auto& [name, e] : characters->npcs) note(e.get());
+    }
     const auto add = [&](MeleeObject token) {
         const auto b = npc.need(token);
         auto entry = std::make_unique<Body>();
         entry->object = token;
+        if (const auto found = persistent.find(token); found != persistent.end()) {
+            entry->persistent = &found->second->body->owner();
+            persistent.erase(found);
+            bodies.entries.push_back(std::move(entry));
+            return;
+        }
         entry->owner = {b.player ? 8 : 5, b.pose->position[2], 0, 0};
         entry->data = std::make_unique<RetailPhysicsBodyData>(
             RetailPhysicsBodyData{&entry->owner, meleeBodyBounds(b), {0, 0, 0, 0}, false});
@@ -4207,6 +4323,13 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         if (!opponent.disabled && opponent.health > 0 && meleeActorNamed(opening, name)) add(meleeToken(opponent.melee));
     if (playback.payphonePursuer && playback.payphoneAttack && playback.payphoneOpponentHealth > 0)
         add(meleeToken(playback.payphoneMelee));
+    // OG-485: a persistent body the ray may meet without being one of the above (the dead player's).
+    for (const auto& [token, e] : persistent) {
+        auto entry = std::make_unique<Body>();
+        entry->object = token;
+        entry->persistent = &e->body->owner();
+        bodies.entries.push_back(std::move(entry));
+    }
 
     const auto shooterBody = npc.need(shooter);
     RetailHeightController attributes(context.heightTerrain(), world, 1, nullptr);
@@ -4238,13 +4361,13 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         const RetailPhysicsOwnerState* ownerIdentity(RetailRayObject object) override
         {
             for (const auto& entry : bodies.entries)
-                if (entry->object == token(object)) return &entry->owner;
+                if (entry->object == token(object)) return entry->identity();
             return nullptr;
         }
         RetailRayObject ownerObject(const RetailPhysicsOwnerState& owner) override
         {
             for (const auto& entry : bodies.entries)
-                if (&entry->owner == &owner) return entry->object;
+                if (entry->identity() == &owner) return entry->object;
             throw std::logic_error("CastRay: a body owner that is no fight Character.");
         }
         RetailRayObject vehicleDriver(RetailRayObject) override { meleeUnported("CastRay Vehicle::getDriver"); }
@@ -4657,8 +4780,13 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     const auto run = npc.combatSpecificAnimation(188), walk = npc.combatSpecificAnimation(202);
     pose.walking = melee.clock.animation == run || melee.clock.animation == walk;
     pose.clipTimeMs += elapsed;
+    // OG-485: NPC::UpdateSceneNode 0x2fffce (0x30042a when down): the pose is the body's, integrated by the last world
+    // frame; alive, the body's velocity was zeroed before Character::updateAnimation (0x2ffef4..0x2ffefc).
+    auto* characterBody = cityNpcBodyUpdate(playback, self);
     if (isDown()) return; // 0x2fff40
     // The run / walk root motion along the front (the clip's Bip01-node speed), on the ground and short of walls.
+    // OG-485: with a body, Character::updateAnimation 0x2f3489's velocity (the root displacement per second, m/s) for
+    // the world frame to integrate; CityRender's ground and wall guards decide it as they decided the move.
     if (pose.walking && melee.clock.rootMotion && elapsed > 0) {
         const auto speed = meleeRootSpeed(self.actor->combatClips.at(melee.clock.animation));
         const auto front = npc.combatFront();
@@ -4667,8 +4795,12 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
         if (const auto ground = terrain.groundContact(next, pose.groundTriangle)) {
             next[2] = ground->height;
             if (!crossesWall(terrain, pose.position, next, 28)) {
-                pose.position = next;
-                pose.groundTriangle = ground->triangle;
+                if (characterBody) {
+                    characterBody->setRootVelocity(front[0] * speed / 100.f, front[1] * speed / 100.f);
+                } else {
+                    pose.position = next;
+                    pose.groundTriangle = ground->triangle;
+                }
             }
         }
     }
@@ -4707,9 +4839,10 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
             // a fight NPC's stays zero, so the call changes nothing.
         }
     } else if (melee.flags356 & 8u) {
-        // OG-439: the wait branch (0x30022a, NPC::wait's 8: GuardController state 2): the body's velocity zeroed (a
-        // CityPlayback fight NPC has no Box2D body), +352 += elapsed, and once +352 / 1000 (__aeabi_idiv) exceeds the
+        // OG-439: the wait branch (0x30022a, NPC::wait's 8: GuardController state 2): the body's velocity zeroed
+        // (OG-485: 0x30023c, the body's), +352 += elapsed, and once +352 / 1000 (__aeabi_idiv) exceeds the
         // +348 seconds, EvNPC 5 (0x300280; GuardController 2 -> 1) and +356 &= ~8.
+        if (characterBody) characterBody->setLinearVelocity(0.0f, 0.0f);
         melee.waitElapsed += elapsed;
         if (melee.waitElapsed / 1000 > melee.waitDuration) {
             npc.raiseNpcEvent(5, npc.combatSelf());
@@ -4775,6 +4908,350 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
     }
 }
 } // namespace
+
+// ---------------------------------------------------------------- OG-485: the Characters' bodies
+namespace {
+// The Character an Entry names, as the melee code reaches it (NULL: it is gone).
+std::optional<MeleeBody> cityCharacterMeleeBody(const CityCharacterBodies& bodies, const CityCharacterBodies::Entry& e)
+{
+    auto& p = *bodies.playback;
+    const auto& opening = *bodies.opening;
+    if (e.player) {
+        if (!p.player) return std::nullopt;
+        return MeleeBody{&p.playerCombat, &*p.player, &p.playerHealth, &openingPlayer(opening), nullptr, "Player", true};
+    }
+    if (e.payphone) {
+        if (!p.payphonePursuer || !p.payphoneAttack || "payphone:" + p.payphoneAttack->attacker != e.name)
+            return std::nullopt;
+        return MeleeBody{&p.payphoneMelee, &*p.payphonePursuer, &p.payphoneOpponentHealth,
+                         meleeActorNamed(opening, p.payphoneAttack->attacker), nullptr, p.payphoneAttack->attacker, false};
+    }
+    const auto found = p.locoOpponents.find(e.name);
+    if (found == p.locoOpponents.end()) return std::nullopt;
+    return MeleeBody{&found->second.melee, &found->second.pose, &found->second.health,
+                     meleeActorNamed(opening, e.name), &found->second, e.name, false};
+}
+
+MeleeBody cityCharacterNeed(const CityCharacterBodies::Entry& e, const char* callee)
+{
+    auto body = cityCharacterMeleeBody(*e.owner, e);
+    if (!body || !body->actor)
+        throw std::logic_error(std::string("OG-485: ") + callee + " reached the body of a Character that is gone (" +
+                               e.name + ").");
+    return *body;
+}
+
+bool cityCharacterCollisionsRemoved(const CityPlayback& p)
+{
+    // Character::getInVehicle 0x2f390d's removeCollisions (the entry's start) until Character::Update's
+    // resetCollisions after the exit clips (0x2f4116..0x2f4154): CityRender's door action and the seat.
+    return p.vehicle && (p.vehicle->occupied || p.vehicle->doorAction);
+}
+
+// The NPC part of NPC::Update 0x2ffe0d for a Character with a body: its pose follows the body (NPC::UpdateSceneNode
+// 0x2fffce: Character::updatePosition), and alive its velocity is zeroed (0x2ffef4..0x2ffefc) before
+// Character::updateAnimation's root motion sets it again. NULL: the Character has no body.
+CityCharacterBody* cityCharacterBodyOf(CityPlayback& playback, const MeleeBody& self)
+{
+    auto* bodies = playback.characterBodies.get();
+    if (!bodies) return nullptr;
+    auto* e = bodies->find(self.player ? std::string("Player")
+                                       : self.melee == &playback.payphoneMelee ? "payphone:" + self.name : self.name);
+    return e && e->body && e->body->alive() ? e->body.get() : nullptr;
+}
+
+CityCharacterBody* cityNpcBodyUpdate(CityPlayback& playback, const MeleeBody& self)
+{
+    auto* bodies = playback.characterBodies.get();
+    if (!bodies || self.player) return nullptr;
+    auto* e = bodies->find(self.melee == &playback.payphoneMelee ? "payphone:" + self.name : self.name);
+    if (!e || !e->body || !e->body->alive()) return nullptr;
+    e->updated = true;
+    e->sync();
+    e->readBack();
+    if (*self.health > 0) e->body->zeroNpcVelocity();
+    return e->body.get();
+}
+} // namespace
+
+CityPlayerPose* CityCharacterBodies::Entry::pose() const
+{
+    const auto body = cityCharacterMeleeBody(*owner, *this);
+    return body ? body->pose : nullptr;
+}
+
+void CityCharacterBodies::Entry::sync()
+{
+    auto* p = pose();
+    if (!p || !body || !body->alive() || body->collisionsRemoved()) return;
+    const std::array<float, 2> xy{p->position[0], p->position[1]};
+    if (synced && *synced == xy) return;
+    body->place(p->position);
+    synced = xy;
+}
+
+void CityCharacterBodies::Entry::readBack()
+{
+    auto* p = pose();
+    if (!p || !body || !body->alive()) return;
+    const auto xy = body->positionCm();
+    if (p->position[0] != xy[0] || p->position[1] != xy[1]) {
+        std::array<float, 3> next{xy[0], xy[1], p->position[2]};
+        if (const auto hit = owner->terrain->groundContact(next, p->groundTriangle)) {
+            next[2] = hit->height;
+            p->groundTriangle = hit->triangle;
+        }
+        p->position = next;
+    }
+    synced = xy;
+}
+
+std::array<float, 3> CityCharacterBodies::Entry::front()
+{
+    return meleeFront(meleeRotation(cityCharacterNeed(*this, "ContactListener GetFront").pose->yaw));
+}
+
+std::array<float, 3> CityCharacterBodies::Entry::right()
+{
+    return meleeRight(meleeRotation(cityCharacterNeed(*this, "ContactListener GetRight").pose->yaw));
+}
+
+bool CityCharacterBodies::Entry::dying()
+{
+    // Character::isDying 0x2f15a1: 86 or 175.
+    const auto a = cityCharacterNeed(*this, "ContactListener isDying").melee->clock.animation;
+    return a == 86 || a == 175;
+}
+
+bool CityCharacterBodies::Entry::dead() { return *cityCharacterNeed(*this, "ContactListener isDead").health <= 0; }
+std::int32_t CityCharacterBodies::Entry::health() { return *cityCharacterNeed(*this, "ContactListener getHealth").health; }
+
+void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, RetailVehicle&)
+{
+    auto& p = *owner->playback;
+    struct Victim final : RetailHitByCarVictim {
+        CityPlayback& p;
+        MeleeBody b;
+        Victim(CityPlayback& playback, MeleeBody body) : p(playback), b(std::move(body)) {}
+        std::uint32_t movementFlags() override
+        {
+            if (b.player) return p.vehicle && p.vehicle->occupied ? 0x10000u : 0u; // +236 0x10000: seated
+            return b.melee->movementFlags;
+        }
+        bool isPlayer() override { return b.player; }
+        std::int32_t maxHealth() override
+        {
+            if (b.player) return CityPlayback::playerMaxHealth;
+            meleeUnported("Character::getMaxHealth 0x2f146d of a CityRender NPC hit by a car (no NPC maximum health)");
+        }
+        void applyDamage(std::int32_t amount, bool bypass) override
+        {
+            if (!b.player) meleeUnported("NPC::applyDamage 0x2fed91 from Character::hitByCar");
+            p.damagePlayer(amount, bypass); // PlayerTest::applyDamage 0x30142d: the armour skipped with the flag
+        }
+        std::int32_t health() override { return *b.health; }
+        void setAnimation(std::int32_t id, float speed) override { meleeSetAnimation(b, id, speed, false, true, false); }
+        void die() override { meleeUnported("Character::die 0x2f2d95 (a CityRender NPC killed by a car)"); }
+        void setNpcHitByCar() override { meleeUnported("NPC::setHitByCar(true) 0x2fef75"); }
+        void setPlayerHitByCar() override { p.playerHitByCar = true; } // GetPlayer() +384 = 1
+        void playSound(std::int32_t id) override { p.meleeSounds.push_back(id); }
+        std::int32_t lrand48() override
+        {
+            if (!p.random48) throw std::logic_error("OG-485: Character::hitByCar's lrand48 without the application stream.");
+            return static_cast<std::int32_t>(p.random48->lrand48());
+        }
+    } victim{p, cityCharacterNeed(*this, "ContactListener Character::hitByCar")};
+    ++p.characterCarHits;
+    retailCharacterHitByCar(victim, direction, amount);
+}
+
+void CityCharacterBodies::Entry::setTarget(RetailVehicle&)
+{
+    meleeUnported("Character::SetTarget 0x2f147d of the car from ContactListener::Add (a CityRender NPC hit by a car)");
+}
+
+void CityCharacterBodies::Entry::lockPlayerControls() { owner->playback->controlLock(); } // CControlManager::lock
+
+void CityCharacterBodies::Entry::killedByPlayerVehicle()
+{
+    meleeUnported("PlayerTest::onObjectKilled 0x304c05 of an NPC the player's car killed");
+}
+
+std::uint32_t CityCharacterBodies::Entry::playerCarState372()
+{
+    auto& p = *owner->playback;
+    if (!p.playerCarState372)
+        throw std::logic_error("OG-485: ContactListener::Add's PlayerTest +372 read without the renderer's PlayerTest.");
+    return static_cast<std::uint32_t>(p.playerCarState372());
+}
+
+std::int32_t CityCharacterBodies::Entry::npcCategory428()
+{
+    const auto b = cityCharacterNeed(*this, "ContactListener NPC +428");
+    MeleeNpc npc(*owner->playback, *owner->opening, *owner->terrain, b);
+    return npc.combatCategory428();
+}
+
+// NPC +300 getPathToFollow: no CityPlayback fight NPC follows a path (NULL).
+bool CityCharacterBodies::Entry::npcHasPathToFollow() { return false; }
+
+std::uint32_t CityCharacterBodies::Entry::npcFlags356()
+{
+    return cityCharacterNeed(*this, "ContactListener NPC +356").melee->flags356;
+}
+
+std::array<float, 3> CityCharacterBodies::Entry::position()
+{
+    return cityCharacterNeed(*this, "ContactListener GetPosition").pose->position;
+}
+
+std::array<float, 3> CityCharacterBodies::Entry::destination()
+{
+    return cityCharacterNeed(*this, "ContactListener destination").melee->destination;
+}
+
+void CityCharacterBodies::Entry::setDestination(const std::array<float, 3>& point, std::int32_t limitCm)
+{
+    MeleeNpc npc(*owner->playback, *owner->opening, *owner->terrain, cityCharacterNeed(*this, "Character::setDestination"));
+    npc.npcSetDestination(point, limitCm);
+}
+
+void CityCharacterBodies::Entry::runToLocation(const std::array<float, 3>& point)
+{
+    MeleeNpc npc(*owner->playback, *owner->opening, *owner->terrain, cityCharacterNeed(*this, "Character::runToLocation"));
+    npc.npcCharacterRunToLocation(point);
+}
+
+void CityCharacterBodies::Entry::beforePhysics(CityCharacterBody& b)
+{
+    // ContactFilter::ShouldCollide's Box2DUserInfo reads (GetPosition().Z; the stored root height is 0 on CityRender's
+    // poses, as meleeRayWorld's bodies had it) and a pose another owner placed (Character::SetPosition).
+    sync();
+    if (auto* p = pose()) b.setVertical(p->position[2], 0.0f, box.lowerCm, box.upperCm);
+}
+
+void CityCharacterBodies::Entry::afterPhysics(CityCharacterBody& b)
+{
+    // PlayerTest::UpdateSceneNode 0x302684 (0x2e0ad2), unless the player sits in a car (+240 & 0x400 and getVehicle).
+    if (!player || b.collisionsRemoved()) return;
+    if (owner->playback->vehicle && owner->playback->vehicle->occupied) return;
+    readBack();
+}
+
+static CityCharacterBody* cityPlayerWalkBody(CityPlayback& playback)
+{
+    auto* bodies = playback.characterBodies.get();
+    auto* body = bodies && bodies->player ? bodies->player->body.get() : nullptr;
+    return body && body->alive() && !body->collisionsRemoved() ? body : nullptr;
+}
+
+void CityPlayback::prepareCharacterBodies(const CityOpening& opening, const CityTerrain& terrain, bool create)
+{
+    if (!create && !characterBodies) return;
+    if (!terrain.heightmap || !player) {
+        characterBodies.reset();
+        return;
+    }
+    if (!characterBodies || characterBodies->context != terrain.heightmap) {
+        characterBodies.reset();
+        characterBodies = std::make_shared<CityCharacterBodies>();
+        characterBodies->context = terrain.heightmap;
+    }
+    auto& bodies = *characterBodies;
+    bodies.playback = this;
+    bodies.opening = &opening;
+    bodies.terrain = &terrain;
+    auto& context = *terrain.heightmap;
+    auto& world = context.vehicleWorld();
+    const auto make = [&](const std::string& key, bool isPlayer, bool payphone, const CityPlayerPose& pose) {
+        auto e = std::make_unique<CityCharacterBodies::Entry>();
+        e->owner = &bodies;
+        e->name = key;
+        e->player = isPlayer;
+        e->payphone = payphone;
+        // GS3DStuff::load's CreateStaticBodies precede every Character body in the original's world.
+        world.createStaticBodies(context.physicAttributesWorld(), terrain.staticBodies);
+        e->body = std::make_unique<CityCharacterBody>(world, context.physicAttributesWorld(), context.heightTerrain(),
+                                                      isPlayer, pose.position,
+                                                      isPlayer ? playerPhysicAttributesController() : nullptr);
+        e->synced = std::array<float, 2>{pose.position[0], pose.position[1]};
+        e->body->bind(e.get());
+        return e;
+    };
+    // PlayerTest's body: PlayerTest(b2World*) 0x303701 (the player's whole session).
+    if (!bodies.player) bodies.player = make("Player", true, false, *player);
+    auto& self = *bodies.player->body;
+    if (const auto* attributes = playerPhysicAttributesController())
+        self.setGroupIndex(static_cast<std::int16_t>(attributes->groupIndex()));
+    const bool removed = cityCharacterCollisionsRemoved(*this);
+    if (removed && !self.collisionsRemoved()) {
+        self.removeCollisions();
+    } else if (!removed && self.collisionsRemoved()) {
+        self.resetCollisions();
+        bodies.player->synced.reset(); // positionAtDoor / the exit's SetXForm: the pose it left the car at
+        bodies.player->sync();
+    }
+    // The fight NPCs: Character::initPhysic 0x2f4465 at the Enable (NPC::init 0x2fdaad), Character::cleanPhysic
+    // 0x2f2fe1 at the disable (Character::clean) or NPC::Update's dead release (0x2fffe0..0x30001a). Deviation: CityRender
+    // stops a dead fight NPC's clock at its death (no NPC::Update after health 0), so the release is at the death, not
+    // after the death clip (animation -1).
+    std::set<std::string> wanted;
+    const auto want = [&](const std::string& key, bool payphone, const CityPlayerPose& pose, int32_t health) {
+        if (bodies.released.count(key)) return;
+        if (health <= 0) {
+            bodies.npcs.erase(key);
+            bodies.released.insert(key);
+            return;
+        }
+        wanted.insert(key);
+        if (!bodies.npcs.count(key)) bodies.npcs[key] = make(key, false, payphone, pose);
+    };
+    if (payphonePursuer && payphoneAttack && payphoneAttack->target == "Player" && meleeActorNamed(opening, payphoneAttack->attacker))
+        want("payphone:" + payphoneAttack->attacker, true, *payphonePursuer, payphoneOpponentHealth);
+    for (const auto& [name, opponent] : locoOpponents)
+        if (!opponent.disabled && meleeActorNamed(opening, name)) want(name, false, opponent.pose, opponent.health);
+    for (auto it = bodies.npcs.begin(); it != bodies.npcs.end();)
+        it = wanted.count(it->first) ? std::next(it) : bodies.npcs.erase(it);
+    // A Character enabled again after its disable is a new initPhysic (released only by death).
+}
+
+std::optional<std::uint64_t> CityPlayback::characterWorldFrames(const CityTerrain& terrain) const
+{
+    if (!characterBodies || !terrain.heightmap || characterBodies->context != terrain.heightmap) return std::nullopt;
+    return terrain.heightmap->vehicleWorld().frames();
+}
+
+bool CityPlayback::stepCharacterWorld(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
+                                      std::optional<std::uint64_t> before)
+{
+    if (!before || !characterBodies || !player) return false;
+    auto& context = *terrain.heightmap;
+    auto& world = context.vehicleWorld();
+    if (world.frames() != *before) return false; // a car's advance ran the frame's physics
+    prepareCharacterBodies(opening, terrain);
+    if (!characterBodyCount()) return false; // no Character body (yet) in this world: no frame of its own
+    CityVehicleStatistics statistics;
+    CityVehicleCallees callees;
+    callees.random48 = random48;
+    callees.randomizer = &retailApplicationRandomizer();
+    callees.audio = audio;
+    callees.killPlayer = [this] { playerHealth = 0; };
+    callees.raisePlayerEvent = playerEvent;
+    callees.playerVehicleHidden = playerVehicleHidden;
+    // As an AI car's own world frame (advanceCityAiVehicleWorld): the session's AIManager with this playback.
+    bindAiWorld(terrain);
+    AiScope scope(*this, opening, terrain);
+    // GS3DStuff::update's updateVisibility centres the static bodies on the camera's player (CityRender: the pose).
+    world.stepCharacters(deltaMs, callees, statistics, player->position);
+    ++characterWorldSteps;
+    return true;
+}
+
+std::size_t CityPlayback::characterBodyCount() const
+{
+    if (!characterBodies) return 0;
+    return (characterBodies->player ? 1u : 0u) + characterBodies->npcs.size();
+}
 
 // OG-423: the CityPlayback fight NPCs' AIManager controllers: Enable 0x33b490's AIManager::addAI(NPC*, 0) 0x340455
 // (an NPC whose +428 is neither -1 nor 6; the fight records give +428 5, a GuardController in state 3) over the ported
@@ -5100,6 +5577,8 @@ CityPlayback CityPlayback::detachedCopy() const
     // cannot reach this playback's traces or CityRender's CityCombatDraw.
     copy.bulletTraces.reset();
     copy.bulletTraceView = nullptr;
+    // OG-485: nor the Characters' bodies (they stay this playback's, in its vehicle world).
+    copy.characterBodies.reset();
     return copy;
 }
 
@@ -5542,6 +6021,32 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
     const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
     if (npc.kind == CityListZeroObject::Kind::spawnSlot)
         throw std::logic_error("OG-480: a SpawnPoint slot reached CityPlayback::updateFightNpc.");
+    // OG-485: the NPC's body (created at its Enable, released at its disable or death) as its NPC::Update reads it: an
+    // update that does not reach updateMeleeNpc's NPC::UpdateSceneNode still takes the body's position and, alive,
+    // its velocity reset (NPC::Update 0x2ffef4..0x2ffefc, 0x2fffce).
+    prepareCharacterBodies(opening, terrain, false);
+    struct BodyUpdate {
+        CityPlayback& playback;
+        CityCharacterBodies::Entry* entry = nullptr;
+        ~BodyUpdate()
+        {
+            if (!entry || entry->updated || !entry->body || !entry->body->alive()) return;
+            const auto body = cityCharacterMeleeBody(*entry->owner, *entry);
+            if (!body) return;
+            entry->sync();
+            entry->readBack();
+            if (*body->health > 0) entry->body->zeroNpcVelocity();
+        }
+    } bodyUpdate{*this};
+    if (characterBodies) {
+        std::string key;
+        if (npc.kind == CityListZeroObject::Kind::payphoneAttacker && payphoneAttack)
+            key = "payphone:" + payphoneAttack->attacker;
+        else if (npc.kind == CityListZeroObject::Kind::fightOpponent)
+            key = opening.actors.at(npc.index).name;
+        bodyUpdate.entry = key.empty() ? nullptr : characterBodies->find(key);
+        if (bodyUpdate.entry) bodyUpdate.entry->updated = false;
+    }
     // The payphone attacker: ActorAttack(attacker, Player) 0x33b186: setNextAnimation(-1), NPC::attackTarget(Player).
     if (npc.kind == CityListZeroObject::Kind::payphoneAttacker && payphoneAttack && payphoneAttack->target == "Player") {
         const auto& route = *opening.payphone;

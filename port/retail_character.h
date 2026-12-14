@@ -613,6 +613,25 @@ class RetailCharacterShootedVictim {
 };
 void retailCharacterShooted(RetailCharacterShootedVictim &, std::int32_t amount, RetailLevelObject *source); // 0x2f6b31
 
+// OG-485: Character::hitByCar 0x2f6299 over the Character it runs on (RetailCharacter::hitByCar and CityRender's
+// Characters, reached from ContactListener::Add's characterVehicle).
+class RetailHitByCarVictim {
+  public:
+    virtual ~RetailHitByCarVictim() = default;
+    virtual std::uint32_t movementFlags() = 0;                     // Character +236
+    virtual bool isPlayer() = 0;                                   // Character::isPlayer 0x2f1999
+    virtual std::int32_t maxHealth() = 0;                          // vt+0x4c getMaxHealth
+    virtual void applyDamage(std::int32_t amount, bool bypass) = 0; // vt+0x84 (the source is the car)
+    virtual std::int32_t health() = 0;                             // Character +220 (after the damage)
+    virtual void setAnimation(std::int32_t id, float speed) = 0;   // vt+0xa0(id, speed, false, true, false)
+    virtual void die() = 0;                                        // vt+0xa8 die(false)
+    virtual void setNpcHitByCar() = 0;                             // NPC::setHitByCar(true) 0x2fef75
+    virtual void setPlayerHitByCar() = 0;                          // GetPlayer() +384 = 1
+    virtual void playSound(std::int32_t id) = 0;                   // SoundManager::playEx(id, ...)
+    virtual std::int32_t lrand48() = 0;                            // the application lrand48 stream
+};
+void retailCharacterHitByCar(RetailHitByCarVictim &, std::int32_t direction, float speed); // 0x2f6299
+
 // Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn on the
 // Player, tests/world_host_player_script_seat.inc, and on an NPC, tests/world_host_npc_combat_binding_seat.inc).
 // OG-326: the one definition of the seat rotation / position: the K07 Player body (RetailWorldPlayerScript::

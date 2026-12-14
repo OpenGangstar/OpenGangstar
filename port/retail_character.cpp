@@ -732,43 +732,65 @@ void RetailCharacter::punched(std::int32_t animation, std::int32_t damage, Retai
     retailCharacterPunched(victim, animation, damage, attacker);
 }
 
-void RetailCharacter::hitByCar(std::int32_t direction, float speed, RetailLevelObject *source) {
-    if (movement.movementFlags & 0x10000)
+void retailCharacterHitByCar(RetailHitByCarVictim &c, std::int32_t direction, float speed) {
+    if (c.movementFlags() & 0x10000)
         return;
     std::int32_t damage = 0;
     if (speed < 50.f) {
-        if (isPlayer())
-            damage = static_cast<std::int32_t>(static_cast<float>(getMaxHealth()) / 3.f * 0.29999998f);
+        if (c.isPlayer())
+            damage = static_cast<std::int32_t>(static_cast<float>(c.maxHealth()) / 3.f * 0.29999998f);
         else
-            damage = static_cast<std::int32_t>(static_cast<float>(getMaxHealth()) * 0.29999998f);
+            damage = static_cast<std::int32_t>(static_cast<float>(c.maxHealth()) * 0.29999998f);
         speed = 1.f;
     } else if (speed >= 50.f) {
-        if (isPlayer())
-            damage = static_cast<std::int32_t>(static_cast<float>(getMaxHealth()) / 3.f);
+        if (c.isPlayer())
+            damage = static_cast<std::int32_t>(static_cast<float>(c.maxHealth()) / 3.f);
         else
-            damage = static_cast<std::int32_t>(static_cast<float>(getMaxHealth()));
+            damage = static_cast<std::int32_t>(static_cast<float>(c.maxHealth()));
         speed = 2.f;
     }
-    applyDamage(damage, source, true);
+    c.applyDamage(damage, true);
     switch (direction) {
-    case 0: case 1: setAnimation(19, speed, false, true, false); break;
-    case 2: setAnimation(18, speed, false, true, false); break;
-    case 3: setAnimation(17, speed, false, true, false); break;
-    case 6: case 7: setAnimation(20, speed, false, true, false); break;
-    case 4: case 5: setAnimation(21, speed, false, true, false); break;
+    case 0: case 1: c.setAnimation(19, speed); break;
+    case 2: c.setAnimation(18, speed); break;
+    case 3: c.setAnimation(17, speed); break;
+    case 6: case 7: c.setAnimation(20, speed); break;
+    case 4: case 5: c.setAnimation(21, speed); break;
     default: break;
     }
-    if (isPlayer()) {
-        auto *player = owners.host.player();
-        if (!player)
-            throw std::runtime_error("Player disappeared between GetPlayer calls.");
-        player->setPlayerHitByCar();
-        owners.host.playSound(owners.random.lrand48() % 100 < 50 ? 151 : 129);
+    if (c.isPlayer()) {
+        c.setPlayerHitByCar();
+        c.playSound(c.lrand48() % 100 < 50 ? 151 : 129);
     } else {
-        if (currentHealth <= 0)
-            die(false);
-        setNpcHitByCar(true);
+        if (c.health() <= 0)
+            c.die();
+        c.setNpcHitByCar();
     }
+}
+
+void RetailCharacter::hitByCar(std::int32_t direction, float speed, RetailLevelObject *source) {
+    struct Victim final : RetailHitByCarVictim {
+        RetailCharacter &c;
+        RetailLevelObject *source;
+        Victim(RetailCharacter &character, RetailLevelObject *s) : c(character), source(s) {}
+        std::uint32_t movementFlags() override { return c.movement.movementFlags; }
+        bool isPlayer() override { return c.isPlayer(); }
+        std::int32_t maxHealth() override { return c.getMaxHealth(); }
+        void applyDamage(std::int32_t amount, bool bypass) override { c.applyDamage(amount, source, bypass); }
+        std::int32_t health() override { return c.currentHealth; }
+        void setAnimation(std::int32_t id, float speed) override { c.setAnimation(id, speed, false, true, false); }
+        void die() override { c.die(false); }
+        void setNpcHitByCar() override { c.setNpcHitByCar(true); }
+        void setPlayerHitByCar() override {
+            auto *player = c.owners.host.player();
+            if (!player)
+                throw std::runtime_error("Player disappeared between GetPlayer calls.");
+            player->setPlayerHitByCar();
+        }
+        void playSound(std::int32_t id) override { c.owners.host.playSound(id); }
+        std::int32_t lrand48() override { return static_cast<std::int32_t>(c.owners.random.lrand48()); }
+    } victim{*this, source};
+    retailCharacterHitByCar(victim, direction, speed);
 }
 
 // ===========================================================================
