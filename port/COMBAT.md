@@ -711,15 +711,37 @@ punch. Before OG-447 the player's punch flinched any body and only the damage te
 
 Deviations and open items:
 * Spawned ambient pedestrians are not candidates (they are not Characters on this path).
-* OG-499: onObjectKilled (0x304c05) on a release by death is ported (`CityPlayback::updateLocoLock`, run by
-  punchLocoOpponent): the shared `cityPlayerOnNpcKilled` (lrand48 draw and
+* OG-499: onObjectKilled (0x304c05) on a release by death is ported (`CityPlayback::updateLocoLock`): the shared
+  `cityPlayerOnNpcKilled` (lrand48 draw and
   kill line for NPC +428 0 to 3; the city Locos are +428 6 and the LocoGuards +428 5, so none draws), then
   EvPlayer(22, 0 / 7 / 1) by +4 bit 7 and +428 through the session's AIManager. The release still uses health <= 0
-  as Character::isDead's (+236 0x2000 / 0x4000) proxy. The payphone attacker's own lock (the caller's
-  payphoneTargetLocked) is still released by WaitKilled's clearKilledTarget, without onObjectKilled, and
-  punchPayphoneOpponent (the attack path outside the fight scripts) runs no lock block at all (open items: running
-  updateLocoLock there moves the cp25_2..cp28_5 matrix pins, scripts 25..28's fights releasing dead targets sooner;
-  build/reviews/OG-499 notes.md, toggle 2).
+  as Character::isDead's (+236 0x2000 / 0x4000) proxy.
+* OG-507: the lock block runs once per frame on foot whatever the attack path (`CityPlayback::updatePlayerLock`,
+  from vulkan.cpp's stepFrameFight before punchLocoOpponent / punchPayphoneOpponent and updatePlayerFight).
+  On foot PlayerTest::Update runs checkForWeaponReload (0x30510a), the lock block (0x3051f0), updateAnim (0x30539a),
+  then CControlManager::update (0x30541e -> 0x304fc2); the presses (toggleLock, attack -> acquireTarget) reach
+  PlayerTest from the event pump before the states update and the list-0 walk. CityRender runs the presses after the
+  walk (inside the attack path), so the block runs between the walk and the presses: the original's cyclic order
+  (walk, lock block, presses) is kept, and every press follows a block that saw the deaths before it. The driving path (Character +0xec 0x800, 0x304f92) skips the block; the death bits do not
+  (0x30501e / 0x30505e go on to 0x304f84). The target is PlayerTest::_GetTarget's: locoLockTarget, else the payphone
+  attacker's lock (the caller's payphoneTargetLocked): its body once ActorAttack made one (dead: onObjectKilled with
+  its +428 and +4, then let go; hidden or near-vertical: let go), else WaitForLock's placement (hidden or
+  near-vertical: let go). WaitKilled's showHighlight(-1) (0x316d09: material flags and animators) no longer drops the
+  lock. Scripts 25..28 fight through punchPayphoneOpponent, so their dead targets are now let go and the next press
+  acquires another (build/reviews/OG-507 notes.md for the moved pins).
+* OG-507 review: the lock block's hidden test is the scene node's isVisible (ISceneNode vtable +0x48 = 0x272881), and
+  LevelObject::disable 0x316e81 hides the node (setVisible(false), vt+0x50, 0x316eb8). Disable also lets the lock go
+  itself: when PlayerTest +0x108 is the disabled object it calls Character::SetTarget(NULL) (vt+0xdc = 0x2f147d, a bare
+  store to +0x108, 0x316f16..0x316f26; no _SetTarget, no onObjectKilled), and Lock::setTarget(NULL) when Lock +4 is it
+  (0x316f28..0x316f38). So a disabled target never stays locked in the original, and a lock cannot outlive its
+  script's Disable. The port lets the next lock block release a disabled target (the same release without
+  onObjectKilled, one block later). Open: in an occupied car or a GSBlockingTutorial frame the port keeps the disabled
+  lock until the next on-foot block, where the original drops it at the Disable.
+* OG-507: Character::die (0x2f2e9c..0x2f2eae) runs Lock::setTarget(NULL) only, when Lock +4 names the dying
+  Character: Lock +4 and the billboard, not PlayerTest +0x108. MeleeNpc's die keeps locoLockTarget and records
+  `lockTargetDied`, which hides the lock from Lock +4's CityRender reader (LevelObject::CastRay's lock test) until the
+  lock block lets the target go. NPC attackers have their own release in NPC::attackTarget() (0x2ff602..0x2ff642: a
+  dead +260 is stored NULL), already in the ported `retailNpcAttackCurrentTarget`.
 * OG-451 removed the no-lock nearest-opponent punch. (OG-453: the swing draw and sound are now modelled, with or
   without a target.)
 * PlayerTest::Update's continuous orientTowards on the locked target is not ported. The punch still faces its body.

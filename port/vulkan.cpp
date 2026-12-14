@@ -7342,9 +7342,10 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
         throw std::runtime_error("Player-gun smoke: the empty DoubleBeretta did not reload, or its 62 / 60 clips did "
                                  "not play.");
     if (!dualDrawn) throw std::runtime_error("Player-gun smoke: CityRender did not draw the DoubleBeretta.");
-    // OG-499: the two LocoGuard kills above leave the wanted level as it was. The shop approach attacks through
-    // punchPayphoneOpponent, which does not run PlayerTest::Update's lock block (open item, CityPlayback::updateLocoLock):
-    // its onObjectKilled would raise EvPlayer(22, 1) for a LocoGuard (+428 5 without +4 bit 7), which changes nothing.
+    // OG-499: the two LocoGuard kills above leave the wanted level as it was. OG-507: the shop approach attacks through
+    // punchPayphoneOpponent, and PlayerTest::Update's lock block (CityPlayback::updatePlayerLock) runs every frame
+    // whatever the path: onObjectKilled raises EvPlayer(22, 1) for a LocoGuard (+428 5 without +4 bit 7), which changes
+    // nothing.
     std::cout << "OG-499: " << playback.playerLockKills << " PlayerTest::onObjectKilled of a dead locked fight NPC on "
               << "this path; wanted level " << wanted << " -> " << render.wanted.level() << ".\n" << std::flush;
     if (render.wanted.level() != wanted)
@@ -13948,6 +13949,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-470 review: no PlayerTest::Update or NPC::Update (the melee and the fight AI) while
                 // GSBlockingTutorial held this frame (StateMachine::update 0x2d6368 updates only the top state).
                 if (!cityGs3dUpdateBlocked(*cityRender)) {
+                    // OG-507: PlayerTest::Update's lock block (0x3051f0..0x305224), once per frame whatever the attack
+                    // path. The original's frame is: the event pump's presses, the list-0 walk (the fight NPCs'
+                    // NPC::Update), then PlayerTest::Update (checkForWeaponReload, the lock block, updateAnim,
+                    // CControlManager::update). Here the presses come after the walk, inside the attack path below, so
+                    // the block runs between the walk and the presses: each press still follows a lock block that saw
+                    // every death since the previous press, as in the original.
+                    playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
+                                              cityRender->payphoneLockTarget);
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, framePunchPressed,
@@ -14440,8 +14449,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         return target == cityRender->payphoneLockTarget->actor && playback.payphoneOpponentHealth == 0;
                     };
                     mission.clearKilledTarget = [&](std::string_view) {
+                        // WaitKilled's showHighlight(-1) 0x316d09 (material flags and animators only): the marker
+                        // and the lock placement go. OG-507: the lock itself (PlayerTest +0x108) stays until
+                        // PlayerTest::Update's lock block (updatePlayerLock) runs onObjectKilled and lets it go.
                         cityRender->payphoneLockMarker = nullptr;
-                        cityRender->payphoneTargetLocked = false;
                         cityRender->payphoneLockTarget = nullptr;
                     };
                     mission.actorAttack = [&](const CityActorAttack& attack) { playback.payphoneAttack = attack; };

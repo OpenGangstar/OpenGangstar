@@ -390,10 +390,12 @@ void playerGunFight()
     playback.punchLocoOpponent(opening, terrain, 0, true, false);
     std::uint64_t counted = 0;
     bool clipCounted = true;
+    bool noPayphoneLock = false;
     std::size_t traces = 0;
     for (int frame = 0; frame < 3000 && playback.playerReloads == 0; ++frame) {
         playback.attackButtonDown = true;
         const auto shots = playback.playerShots;
+        playback.updatePlayerLock(opening, noPayphoneLock); // OG-507: PlayerTest::Update's lock block
         playback.punchLocoOpponent(opening, terrain, 16, false, false);
         playback.updateLocoFight(opening, terrain, 16);
         counted += playback.playerShots - shots;
@@ -469,8 +471,8 @@ void playerGunFight()
     std::cout << "City Player gun: the Beretta drawn, fired, hit and reloaded; the unbound gun counted, punched with Fists.\n";
 }
 
-// OG-499: PlayerTest::Update 0x304ec9's lock block over a dead locked fight NPC (CityPlayback::updateLocoLock, the
-// fight scripts' attack path): PlayerTest::onObjectKilled 0x304c05's NPC branch (retailPlayerOnKilledNpc) by NPC +428 and +4 bit 7:
+// OG-499: PlayerTest::Update 0x304ec9's lock block over a dead locked fight NPC (CityPlayback::updatePlayerLock, once
+// per frame before the attack path, OG-507): PlayerTest::onObjectKilled 0x304c05's NPC branch (retailPlayerOnKilledNpc) by NPC +428 and +4 bit 7:
 // a cop (+428 3, bit 7) raises EvPlayer(22, 7) after its lrand48 kill-line draw, a civilian (+428 0, bit 7) EvPlayer 0
 // after its draw, an NPC without bit 7 (+428 5) EvPlayer 1 with no draw; then the lock goes. A live lock is kept and
 // raises nothing.
@@ -500,7 +502,11 @@ void playerLockKill()
             opening.actors.front().npcRecord->fields[0] = c.category;
             loco.melee.flags4 = c.flags4;
             playback.locoLockTarget = "Loco_00";
-            const auto step = [&] { playback.punchLocoOpponent(opening, terrain, 16, false, false); };
+            bool noPayphoneLock = false;
+            const auto step = [&] {
+                playback.updatePlayerLock(opening, noPayphoneLock); // OG-507: PlayerTest::Update's lock block
+                playback.punchLocoOpponent(opening, terrain, 16, false, false);
+            };
             step();
             require(events.empty() && playback.locoLockTarget == std::optional<std::string>{"Loco_00"} &&
                         playback.playerLockKills == 0,

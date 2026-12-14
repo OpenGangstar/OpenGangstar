@@ -263,8 +263,9 @@ The port, through the one WantedLevelManager path (`CityAiManager`, `bindCityAiM
   not exploding: addAI(vehicle, 0) 0x3069ba's CopVehicleController). Positions are the slot poses. With the level 0
   SpawnPoint spawns no cop (cop limit +8), so the rule raises the level when a cop left from an earlier level, or a
   scripted cop, stands within 30 m.
-- `CityPlayback::updateLocoLock` runs the lock block on the fight scripts' attack path (punchLocoOpponent) and calls
-  `cityPlayerOnNpcKilled` (the OG-442 onObjectKilled NPC branch) for a dead locked fight NPC.
+- `CityPlayback::updatePlayerLock` (OG-507) runs the lock block once per frame on foot, whatever the attack path, and
+  calls `cityPlayerOnNpcKilled` (the OG-442 onObjectKilled NPC branch) for a dead locked fight NPC or a dead locked
+  payphone attacker.
 
 Evidence: `city_vehicle_steering_assets` (`nativeCopsPlayerShot`: 30 m boundary in x / y / z, one rise for two
 cops, level 3 kept, only state 2 reads the units, the unbound throw), `city_items` (`playerLockKill`: EvPlayer 7 /
@@ -275,9 +276,7 @@ dead target), and `--pedestrian-hit-smoke-test` (the LocoGuard kills keep the le
 Open: CityRender's pedestrians are not lock candidates (COMBAT.md), so a gun kill of a pedestrian or a cop never
 runs onObjectKilled (in the original a locked pedestrian's death is a crime, a cop's an assault); the native cops do
 not attack on the shot (their pursuit follows the level); no pedestrian panic (CivPassiveController flee on EvNPC 9
-is unported); punchPayphoneOpponent (the attack path outside the fight scripts, where the shop-approach gun smoke
-fires) runs no lock block, so a gun kill there runs no onObjectKilled (enabling it moves cp25_2..cp28_5); the payphone
-attacker's lock has no lock block.
+is unported). OG-507 closed the payphone path's missing lock block and gave the payphone attacker's lock its block.
 
 ## Native adaptations (checked)
 

@@ -4829,8 +4829,9 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         RetailRayObject playerVehicle() override { return npc.playerVehicle(); }
         RetailRayObject lockTarget() override
         {
+            // Lock +4: the lock _SetTarget set, unless Character::die cleared it (OG-507: lockTargetDied).
             const auto& lock = npc.playback.locoLockTarget;
-            return lock ? npc.tokenOf(lock) : nullptr;
+            return lock && npc.playback.lockTargetDied != lock ? npc.tokenOf(lock) : nullptr;
         }
     } host{npc, world, bodies, shooter, attributes};
     return ray(host);
@@ -6697,9 +6698,14 @@ void MeleeNpc::npcCharacterDie(bool animate)
         // Character +264: no CityPlayback NPC follows a Character (no Character::setFollow on this path).
         void clearFollow() override {}
         bool isPlayer() override { return n.self.player; }
-        // Lock::getInstance()->target: the player's lock (CityPlayback::locoLockTarget, a fight opponent's name).
+        // Lock::getInstance()->target (Lock +4): _SetTarget (0x3012d2) sets it with PlayerTest +0x108, so it names the
+        // player's lock (CityPlayback::locoLockTarget, a fight opponent's name) until this die.
         bool lockTargetsSelf() override { return n.playback.locoLockTarget && *n.playback.locoLockTarget == n.self.name; }
-        void clearLockTarget() override { n.playback.locoLockTarget.reset(); }
+        // OG-507: Character::die 0x2f2e9c..0x2f2eae calls Lock::setTarget(NULL) 0x2fd205 only: Lock +4 and its billboard
+        // (CityRender has none, cityCameraDoubleTap). PlayerTest +0x108 (locoLockTarget) is not cleared: it stays until
+        // PlayerTest::Update's lock block (updatePlayerLock), which runs onObjectKilled for the dead target first. Lock
+        // +4's CityRender reader is LevelObject::CastRay's lock test (meleeRayWorld): lockTargetDied hides the lock there.
+        void clearLockTarget() override { n.playback.lockTargetDied = n.self.name; }
         std::int32_t currentAnimation() override { return n.self.melee->clock.animation; }
         std::uint32_t& movementFlags() override { return n.self.melee->movementFlags; }
         void setAnimation(std::int32_t id) override { meleeSetAnimation(n.self, id, 1.f, false, false, false); }
@@ -8009,11 +8015,16 @@ static std::optional<std::string> cityAcquireLocoTarget(CityPlayback& playback, 
     return playback.locoLockTarget;
 }
 
+// OG-447: the lock block's last test (0x305248..0x3052c6): the direction from the player to the target, normalised,
+// with |dot(normal, (0, 0, 1))| > cosf(0.2617994f) (more than 75 degrees off the horizontal) lets the target go.
+static bool cityLockTargetNearVertical(const CityPlayerPose& player, const std::array<float, 3>& target)
+{
+    const auto normal = retailSceneNormalizeVector(add(target, scale(player.position, -1)));
+    return std::fabs(normal[2]) > std::cos(0.2617994f);
+}
+
 // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target) over the fight Character lock
-// (locoLockTarget), run by punchLocoOpponent; returns the target kept (end: none or let go). The caller stores the lock.
-// Open (OG-499): punchPayphoneOpponent, the attack path outside the fight scripts, does not run it, although
-// PlayerTest::Update runs it every frame: enabling it there moves the cp25_2..cp28_5 matrix pins (scripts 25..28's
-// fights release dead targets sooner), outside OG-499's gun scope.
+// (locoLockTarget); returns the target kept (end: none or let go). updatePlayerLock runs it and stores the lock.
 std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::updateLocoLock(const CityOpening& opening)
 {
     auto target = locoLockTarget ? locoOpponents.find(*locoLockTarget) : locoOpponents.end();
@@ -8034,14 +8045,55 @@ std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::up
             cityPlayerOnNpcKilled(*this, actor->npcRecord->fields[0], locked.melee.flags4);
             ++playerLockKills;
         }
-        bool keep = !locked.disabled && locked.health > 0;
-        if (keep) {
-            const auto normal = retailSceneNormalizeVector(add(locked.pose.position, scale(player->position, -1)));
-            keep = !(std::fabs(normal[2]) > std::cos(0.2617994f));
-        }
+        const bool keep = !locked.disabled && locked.health > 0 && !cityLockTargetNearVertical(*player, locked.pose.position);
         if (!keep) target = locoOpponents.end();
     }
     return target;
+}
+
+// OG-507: PlayerTest::Update 0x304ec9's lock block 0x3051f0..0x305224 over the player's one target (PlayerTest +0x108,
+// read by _GetTarget: the fight Character lock, else the payphone attacker's lock), once per frame on foot whatever the
+// attack path. On foot PlayerTest::Update runs Character::checkForWeaponReload (0x30510a), the lock block, updateAnim
+// (0x30539a), then CControlManager::update (0x30541e -> 0x304fc2); the attack and lock presses reach PlayerTest from the
+// event pump before the states update (and before the list-0 walk's NPC::Update). CityRender runs the presses after
+// the walk (in the attack path), so its frame calls this between the walk and the attack path: the same cyclic order
+// (walk, lock block, presses). The driving path (Character +0xec & 0x800, 0x304f92) skips the block, as an occupied
+// car does here; the player's death bits do not (0x30501e / 0x30505e both go on to 0x304f84).
+void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
+                                    const CityCinematicPlacement* payphoneLock)
+{
+    if (!opening.payphone || !player || (vehicle && vehicle->occupied)) return;
+    if (locoLockTarget) {
+        const auto target = updateLocoLock(opening);
+        locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
+    }
+    // Lock +4 follows +0x108 again once the lock that Character::die cleared it for is gone (a dead target never stays).
+    if (lockTargetDied != locoLockTarget) lockTargetDied.reset();
+    if (locoLockTarget) return;
+    if (!payphoneTargetLocked) return;
+    // The payphone attacker as +0x108. Once ActorAttack (29) made its body, it is a Character: dead (vt+0x54, health
+    // <= 0 as for the fight Characters) gets PlayerTest::onObjectKilled 0x304c05 (0x305700) with its NPC +428 and +4,
+    // then the release; hidden (LevelObject::disable: payphoneOpponentDisabled) or near-vertical is let go. Before
+    // ActorAttack it is WaitForLock's placement (the NPC standing in the cinematic): hidden (not visible) or
+    // near-vertical is let go. With neither the NPC has left the world (its scene node hidden): let go.
+    bool keep = false;
+    if (payphonePursuer && payphoneAttack) {
+        if (payphoneOpponentHealth <= 0) {
+            const auto* actor = meleeActorNamed(opening, payphoneAttack->attacker);
+            if (!actor || !actor->npcRecord)
+                throw std::logic_error("OG-507: PlayerTest::onObjectKilled of the payphone attacker " +
+                                       payphoneAttack->attacker + " without its NPC record.");
+            cityPlayerOnNpcKilled(*this, actor->npcRecord->fields[0], payphoneMelee.flags4);
+            ++playerLockKills;
+        }
+        keep = !payphoneOpponentDisabled && payphoneOpponentHealth > 0 &&
+               !cityLockTargetNearVertical(*player, payphonePursuer->position);
+    } else if (payphoneLock) {
+        keep = payphoneLock->visible && !payphoneOpponentDisabled &&
+               !cityLockTargetNearVertical(*player, payphoneLock->position);
+    }
+    // _SetTarget(0, !isInCinematic) (0x305224..0x30523a): the camera follows through cityCameraTrackTarget.
+    if (!keep) payphoneTargetLocked = false;
 }
 
 void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
@@ -8079,18 +8131,20 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
         locoLockTarget.reset();
         return;
     }
-    auto target = updateLocoLock(opening); // OG-499: PlayerTest::Update 0x304ec9's lock block
+    // OG-507: PlayerTest::Update's lock block is not run here: the frame runs updatePlayerLock once, before the attack
+    // path (whichever it is).
     // The lock button: PlayerTest::toggleLock 0x301359. Locked: _SetTarget(0, true). Not locked: lockRequested
     // (+0x161) ^= 1 and +0x163 = 0, and +0x161 is read by no function (only _SetTarget, toggleLock, acquireTarget and
     // the ctor store it), so the button never takes a target.
     // OG-457: COnFootControlHandler::handleLockPressed 0x32e59d first zeroes combatTimestamp when a target is held
     // (resetCombatTimestamp, 0x32e5b2): the 5000 ms combat exit then comes at the next update.
     // OG-461: during a CControlManager lock onEvent 0x32ed5d drops the lock button too.
-    if (lockPressed && !controlsLocked() && target != locoOpponents.end()) {
-        target = locoOpponents.end();
+    // PlayerTest +0x108 names an object: a name that is no fight Character is no lock (as updateLocoLock's find).
+    if (locoLockTarget && !locoOpponents.count(*locoLockTarget)) locoLockTarget.reset();
+    if (lockPressed && !controlsLocked() && locoLockTarget) {
+        locoLockTarget.reset();
         attackControl.combatMs.reset();
     }
-    locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
     // The attack button: PlayerTest::attack 0x305a1d calls acquireTarget 0x3035d1 before the melee tail: with no
     // target (Character +260), getAttackableTarget(this + 4, WeaponManager::getCurrentWeapon(), NULL) becomes the lock
     // (_SetTarget(target, true): Character::goToCombatIdle at 0x3012c4; lockRequested = 1). OG-451 / OG-453: with no

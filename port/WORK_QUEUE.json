@@ -10739,9 +10739,9 @@
     },
     {
       "id": "OG-507",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender payphone fight path (scripts 25..28, punchPayphoneOpponent) runs no PlayerTest::Update lock block (0x3051f0..0x305224): a dead or disabled fight NPC stays locked, so presses never acquire a new target (unfaithful; the original runs the lock block every frame whatever the attack path). Call updateLocoLock there (and give the payphone attacker its lock block), re-pin cp25_2..cp28_5 with toggle evidence (fights shorten: script 27 669 -> 576 fight frames). Also fix MeleeNpc::npcCharacterDie resetting locoLockTarget (Character::die 0x2f2e9c..0x2f2eae only clears the Lock billboard target). OG-499 review.",
-      "notes": ""
+      "notes": "Done (BATCH175): CityPlayback::updatePlayerLock runs the PlayerTest::Update lock block (0x3051f0..0x305224: isDead -> onObjectKilled 0x304c05 then release; hidden scene node (ISceneNode vt+0x48 isVisible) / near-vertical release; _SetTarget(0, !cinematic)) once per frame from stepFrameFight before the attack path, over locoLockTarget or the payphone attacker lock; not in a car. Order walk -> lock block -> presses equals the original presses -> walk -> PlayerTest::Update cyclically (PlayerTest is not in the walked list; reviewed). npcCharacterDie keeps +0x108 (Character::die 0x2f2e9c only clears Lock+4; lockTargetDied stands in); WaitKilled no longer drops the payphone lock. Moved: cp25_2 only (stale script-26 Loco_00 lock no longer carried into script 27; LevelObject::disable 0x316f16..0x316f38 drops the lock in the original): script 27 fight frames 557 -> 618, vitals lost 108 -> 120; toggle restores b173 18/18; 3 identical runs. New matrix baseline b175. Open: disabled target while in a car / tutorial-blocked frame kept until next on-foot frame; payphone attacker branch unit-test only; health<=0 for isDead."
     },
     {
       "id": "OG-508",

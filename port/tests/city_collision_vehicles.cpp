@@ -968,7 +968,16 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     sturdy = spawn(1, *pedMan, 107, {-1000, 500, 0});
     sturdyHost = playback->pedestrianBodyUpdate(1)->host();
     const auto evBeforeKill = evNpc.size();
+    // OG-507: Character::die 0x2f2e9c..0x2f2eae clears Lock +4 (Lock::setTarget(NULL)) when it names the dying
+    // Character, not PlayerTest +0x108: a lock on it (a stand-in name: pedestrians are no lock candidates) stays until
+    // the lock block, and only Lock +4's reader (CastRay's lock test) loses it.
+    playback->locoLockTarget = "pedestrian:1";
     sturdyHost->hitByCar(1, 80, vehicle);
+    require(playback->locoLockTarget == std::optional<std::string>("pedestrian:1") &&
+                playback->lockTargetDied == std::optional<std::string>("pedestrian:1"),
+            "Character::die cleared PlayerTest +0x108 (the original clears only Lock +4) or left Lock +4 set.");
+    playback->locoLockTarget.reset();
+    playback->lockTargetDied.reset();
     require(sturdy->npc.health == 0 && sturdy->npc.melee.clock.animation == 19 &&
                 (sturdy->npc.melee.movementFlags & 0x4000u) && !(sturdy->npc.melee.movementFlags & 0x2000u) &&
                 sturdy->npc.melee.flags356 == 0x400u && playback->pedestrianDeaths == 1 &&

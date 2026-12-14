@@ -1286,6 +1286,9 @@ struct CityPlayback {
     double payphoneDefeatMs = 0;
     std::map<std::string, CityFightOpponent, std::less<>> locoOpponents;
     std::optional<std::string> locoLockTarget;
+    // OG-507: Lock +4 cleared by Character::die (Lock::setTarget(NULL), 0x2f2eae) while PlayerTest +0x108
+    // (locoLockTarget) still names that Character, until the lock block lets it go (updatePlayerLock).
+    std::optional<std::string> lockTargetDied;
     bool payphoneDisablePending = false;
     bool payphoneOpponentDisabled = false;
     bool nextMissionVehicleActive = false;
@@ -1423,7 +1426,7 @@ struct CityPlayback {
     // is let go (_SetTarget(0, true)); with none it only flips +0x161, which nothing reads, so it locks nothing. A
     // punch press is PlayerTest::attack 0x305a1d: acquireTarget 0x3035d1 first (no target: playerAttackableTarget
     // becomes the lock), then the punch. PlayerTest::Update 0x304ec9 lets a dead, hidden (disabled) or near-vertical
-    // (more than cos 15 degrees off the horizontal) target go.
+    // (more than cos 15 degrees off the horizontal) target go: updatePlayerLock, once per frame before this (OG-507).
     // OG-453: `released` is the attack button's release (COnFootControlHandler::handleAttackReleased 0x32e69d).
     // OG-457: `stickMoved` is a stick move this frame (the on-foot WASD / gamepad stick movement, EvStickMove with a
     // magnitude above 0): COnFootControlHandler::handleStickMove 0x32e615's resetStickState (unknown28[2] = 0 at
@@ -1501,10 +1504,17 @@ struct CityPlayback {
     // lock state (empty: no acquire). OG-461: the on-foot attack button outside the fight scripts: with no payphone
     // attacker the press and release still reach COnFootControlHandler (the punch swings at nothing); `stickReleased`
     // as for punchLocoOpponent.
-    // OG-499: PlayerTest::Update 0x304ec9's lock block over locoLockTarget (punchLocoOpponent): a dead target gets
+    // OG-499: PlayerTest::Update 0x304ec9's lock block over locoLockTarget: a dead target gets
     // PlayerTest::onObjectKilled 0x304c05 (cityPlayerOnNpcKilled: the kill line, EvPlayer(22) 0 / 7 / 1), then a dead,
     // hidden (disabled) or near-vertical target is let go. Returns the target kept (end: none); the caller stores it.
     std::map<std::string, CityFightOpponent, std::less<>>::iterator updateLocoLock(const CityOpening& opening);
+    // OG-507: PlayerTest::Update 0x304ec9's lock block 0x3051f0..0x305224 once per frame on foot (after the fight NPCs'
+    // list-0 walk, before the attack path's presses and updatePlayerFight's updateAnim), whatever the path: over
+    // locoLockTarget (updateLocoLock), else over the payphone attacker's lock (`payphoneTargetLocked`, the caller's):
+    // the attacker's body once ActorAttack made one (dead: onObjectKilled, then let go; hidden or near-vertical: let go),
+    // else `payphoneLock`, WaitForLock's placement (hidden or near-vertical: let go). Nothing in an occupied car.
+    void updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
+                          const CityCinematicPlacement* payphoneLock = nullptr);
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                double deltaMs, bool pressed, bool locked, bool released = false, bool stickMoved = false,
                                const std::function<bool()>& acquireLock = {}, bool stickReleased = false);

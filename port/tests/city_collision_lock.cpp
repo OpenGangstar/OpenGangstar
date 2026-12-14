@@ -364,22 +364,138 @@ void verifyPlayerLock()
         require(playback.locoLockTarget == std::optional<std::string>("Loco_01"),
                 "The punch press after a release did not take the best Loco.");
         playback.locoOpponents.at("Loco_01").health = 0;
+        // OG-507: the attack path leaves the dead lock; PlayerTest::Update's lock block (updatePlayerLock) lets it go.
+        bool noPayphoneLock = false;
+        const auto frame = [&] {
+            playback.updatePlayerLock(opening, noPayphoneLock);
+            playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        };
         playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_01") && playback.playerLockKills == 0,
+                "The attack path ran PlayerTest::Update's lock block (OG-507: updatePlayerLock runs it once a frame).");
+        playback.updatePlayerLock(opening, noPayphoneLock);
         require(!playback.locoLockTarget && playerEvents == std::vector<int32_t>{1} && playback.playerLockKills == 1,
                 "A dead target kept the lock, or PlayerTest::Update did not run onObjectKilled (EvPlayer(22, 1)) "
                 "first.");
         playback.locoLockTarget = "Loco_00";
         playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 200}; // 76 degrees above the horizontal
-        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        frame();
         require(!playback.locoLockTarget, "A near-vertical target kept the lock (|n . Z| > cos 15 degrees).");
         playback.locoLockTarget = "Loco_00";
         playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 150}; // 72 degrees: kept
-        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        frame();
         require(playback.locoLockTarget == std::optional<std::string>("Loco_00"),
                 "A target under the vertical limit lost the lock.");
+        // The driving path (Character +0xec 0x800, 0x304f92) skips the lock block: a seated player keeps it.
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 200};
+        playback.vehicle = CityVehiclePose{};
+        playback.vehicle->occupied = true;
+        playback.updatePlayerLock(opening, noPayphoneLock);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "The lock block ran in an occupied car (PlayerTest::Update's driving path skips it).");
+        playback.vehicle.reset();
+        playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 150};
         playback.locoOpponents.at("Loco_00").disabled = true; // LevelObject::disable: its scene node is hidden
-        playback.punchLocoOpponent(opening, terrain, 16, false, false);
-        require(!playback.locoLockTarget, "A hidden (disabled) target kept the lock (PlayerTest::Update).");
+        frame();
+        require(!playback.locoLockTarget && playback.playerLockKills == 1,
+                "A hidden (disabled) target kept the lock, or ran onObjectKilled (PlayerTest::Update).");
+    }();
+    // OG-507: a fight NPC that died in the list-0 walk (an ally's punch) is let go by the frame's lock block before the
+    // presses (the original: walk, PlayerTest::Update's block, then the next frame's event-pump presses), so the press
+    // of that frame acquires another target, and the lock button finds no lock to drop.
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {0, -200, 0}}});
+        std::vector<int32_t> playerEvents;
+        playback.playerEvent = [&](int32_t state) { playerEvents.push_back(state); };
+        bool noPayphoneLock = false;
+        playback.locoLockTarget = "Loco_00";
+        playback.locoOpponents.at("Loco_00").health = 0;
+        playback.updatePlayerLock(opening, noPayphoneLock);
+        playback.punchLocoOpponent(opening, terrain, 16, true, false);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_01") &&
+                    playerEvents == std::vector<int32_t>{1} && playback.playerLockKills == 1,
+                "The frame's press did not follow the lock block's release (onObjectKilled) of the dead target.");
+    }();
+    // OG-507: scripts 25..28 fight through punchPayphoneOpponent (no payphone attacker, the fight Characters as
+    // locoLockTarget). PlayerTest::Update's lock block runs there too: the dead lock goes (onObjectKilled first), so
+    // the next press's acquireTarget takes another fight Character. Before OG-507 the dead Loco stayed locked.
+    [&] {
+        const auto opening = fightOpening();
+        CityPlayback playback;
+        prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {0, -200, 0}}});
+        std::vector<int32_t> playerEvents;
+        playback.playerEvent = [&](int32_t state) { playerEvents.push_back(state); };
+        bool payphoneLocked = false;
+        const auto frame = [&](bool pressed) {
+            playback.updatePlayerLock(opening, payphoneLocked);
+            playback.punchPayphoneOpponent(opening, terrain, 16, pressed, payphoneLocked);
+        };
+        frame(true);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_00") && !payphoneLocked,
+                "The payphone path's press did not lock the best fight Character.");
+        playback.locoOpponents.at("Loco_00").health = 0;
+        playback.playerCombat.clock = {}; // the punch clip over (the idle)
+        frame(false);
+        require(!playback.locoLockTarget && playerEvents == std::vector<int32_t>{1} && playback.playerLockKills == 1,
+                "The payphone path kept a dead lock, or ran no onObjectKilled (PlayerTest::Update's lock block).");
+        frame(true);
+        require(playback.locoLockTarget == std::optional<std::string>("Loco_01"),
+                "The payphone path's press after the dead lock went took no other fight Character.");
+    }();
+    // OG-507: the payphone attacker as PlayerTest +0x108 (the caller's payphoneTargetLocked). After ActorAttack it is a
+    // Character: alive and in view it is kept; hidden (disabled) it goes without onObjectKilled; dead it gets
+    // onObjectKilled (its NPC +428 and +4: +428 6 without bit 7, EvPlayer(22, 1)) and goes. Before ActorAttack, the
+    // WaitForLock placement: kept while visible, let go hidden or near-vertical. Nothing in an occupied car.
+    [&] {
+        auto fOwner = std::make_unique<PunchFixture>(true, 0x244, std::array<float, 3>{0, -80, 0});
+        auto& f = *fOwner;
+        std::vector<int32_t> playerEvents;
+        f.fighter.playerEvent = [&](int32_t state) { playerEvents.push_back(state); };
+        f.opening.actors.front().npcRecord->fields[0] = 6;
+        bool locked = true;
+        f.fighter.updatePlayerLock(f.opening, locked);
+        require(locked && playerEvents.empty(), "The live payphone attacker lost the lock.");
+        f.fighter.payphoneOpponentDisabled = true;
+        f.fighter.updatePlayerLock(f.opening, locked);
+        require(!locked && playerEvents.empty() && f.fighter.playerLockKills == 0,
+                "The hidden payphone attacker kept the lock, or got onObjectKilled.");
+        f.fighter.payphoneOpponentDisabled = false;
+        locked = true;
+        f.fighter.payphoneOpponentHealth = 0;
+        f.fighter.vehicle = CityVehiclePose{};
+        f.fighter.vehicle->occupied = true;
+        f.fighter.updatePlayerLock(f.opening, locked);
+        require(locked && playerEvents.empty(), "The payphone attacker's lock block ran in an occupied car.");
+        f.fighter.vehicle.reset();
+        f.fighter.updatePlayerLock(f.opening, locked);
+        require(!locked && playerEvents == std::vector<int32_t>{1} && f.fighter.playerLockKills == 1,
+                "The dead payphone attacker kept the lock, or got no onObjectKilled (EvPlayer(22, 1)).");
+        f.fighter.updatePlayerLock(f.opening, locked);
+        require(playerEvents.size() == 1, "onObjectKilled ran again after the payphone attacker's lock went.");
+        // Before ActorAttack: WaitForLock's placement.
+        f.fighter.payphoneAttack.reset();
+        f.fighter.payphonePursuer.reset();
+        f.fighter.payphoneOpponentHealth = 100;
+        CityCinematicPlacement placement{};
+        placement.actor = "Loco_00";
+        placement.position = {0, -80, 0};
+        placement.visible = true;
+        locked = true;
+        f.fighter.updatePlayerLock(f.opening, locked, &placement);
+        require(locked, "The visible WaitForLock placement lost the lock.");
+        placement.position = {0, -20, 200};
+        f.fighter.updatePlayerLock(f.opening, locked, &placement);
+        require(!locked, "A near-vertical WaitForLock placement kept the lock.");
+        placement.position = {0, -80, 0};
+        placement.visible = false;
+        locked = true;
+        f.fighter.updatePlayerLock(f.opening, locked, &placement);
+        require(!locked, "A hidden WaitForLock placement kept the lock.");
+        locked = true;
+        f.fighter.updatePlayerLock(f.opening, locked);
+        require(!locked && playerEvents.size() == 1, "A payphone lock with no attacker in the world was kept.");
     }();
     // The payphone (script 17 108 WaitForLock): before ActorAttack the attacker is its cinematic placement; the punch
     // press takes it once it is visible, on screen and within twice the Fists range (OG-447 review).
