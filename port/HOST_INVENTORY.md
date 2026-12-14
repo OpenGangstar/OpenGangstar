@@ -552,12 +552,12 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | `RetailGameObjectListEntity` | retail_game_object_list.h | seam | 6 | 5 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | - | CityFightNpcObject, CityReleasedCarObject, RetailCharacter, RetailCheckpointObject, RetailItem, RetailLevelObject, RetailNpc, RetailRocketObject, RetailShopObject, RetailVehicle, RetailWeaponObject | 14 | - |
 | `RetailGs3dWorld` | world_host_gs3d.h | host | 30 | 27 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 0 | yes | CityFightNpcDespawnWorld, CityReleasedCarWorld, Impl, RetailWorldGs3d | 1 | K01 |
 | `RetailHitByCarVictim` | retail_character.h | seam | 11 | 10 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | - | CityPedestrianHitByCar, Victim | 1 | - |
-| `RetailHudControls` | retail_hud.h | seam | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlHudDrawables | 0 | - |
-| `RetailHudInput` | retail_hud.h | host | 11 | 10 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | yes | CityHudInput, RetailControlHudInput, RetailWorldHudInput | 2 | K11 |
+| `RetailHudControls` | retail_hud.h | seam | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlHudDrawables | 1 | - |
+| `RetailHudInput` | retail_hud.h | host | 11 | 10 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | yes | CityHudInput, RetailControlHudInput, RetailWorldHudInput | 3 | K11 |
 | `RetailHudModes` | world_host_hud.h | seam | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailApplicationHud, RetailWorldHud | 0 | - |
 | `RetailHudRewardSource` | retail_hud.h | host | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | RetailWorldRewardHost | 1 | K11 |
 | `RetailHudTouchReceiver` | retail_hud.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlCameraReceiver | 2 | - |
-| `RetailHudTouchScreen` | retail_hud.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlHudScreen, Screen | 2 | - |
+| `RetailHudTouchScreen` | retail_hud.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlHudScreen, Screen | 3 | - |
 | `RetailItemPickupCallees` | world_host_gs3d.h | host | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | ItemPickup | 1 | K27 |
 | `RetailItemPickupHost` | retail_level_object_kinds.h | host | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | CityRenderItemHost, RetailWorldKindsHost | 2 | K27 |
 | `RetailLevelObjectFactory` | retail_level_object.h | host | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 1 | 0 | yes | Factory, IndexCreators, RetailColladaSceneFactory | 25 | K01 |
@@ -1271,7 +1271,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:13249 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:13268 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -1568,21 +1568,21 @@ binds its WeaponManager at step 9, and feeds its `RetailWorldPlayerHud` adapter 
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailCharacterCombatHost::hitWarning` (retail_character.h:514) | routed | frame | CHudManager component168 timers[index] = 255 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 1 |  |
-| `RetailHudInput::touchInitiatedIn` (retail_hud.h:112) | routed | frame | vt+0x38 getTouchIDInitiatedInRegion | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::touchIn` (retail_hud.h:113) | routed | frame | vt+0x3c getTouchIDInRegion | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::swipeDirection` (retail_hud.h:114) | routed | frame | vt+0x50 getSwipeDirection | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::clearTouchPoint` (retail_hud.h:115) | routed | frame | `TouchScreenBase::clearTouchPoint` 0x34c3b9 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::raiseVirtualButton` (retail_hud.h:117) | routed | frame | `EventManager::raise` 0x35494d; `EvVButton::ButtonType` | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::soundFlags` (retail_hud.h:118) | routed | frame | SoundManager +0x38 | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::radioStation` (retail_hud.h:119) | routed | frame | SoundManager +0x34 | RetailControlHudInput, RetailWorldHudInput | real 2 |  |
-| `RetailHudInput::lastRadioStation` (retail_hud.h:120) | routed | frame | `SoundManager::lastRadioStation` 0x353a35 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::nextRadioStation` (retail_hud.h:121) | routed | frame | `SoundManager::nextRadioStation` 0x353a55 | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudInput::formatAmount` (retail_hud.h:124) | partial | frame | `StringManager::formatAmount` 0x34b3c5; `Cash::drawCash` 0x327a71 | 0x34b3c5 at retail_controls.cpp:349 | mixed 1; notReached 1 |  |
-| `RetailHudInput::touchIds` (retail_hud.h:127) | routed | frame | `CHudManager::update` 0x32451e | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 1 |  |
-| `RetailHudRewardSource::rewardActive` (retail_hud.h:345) | routed | frame | Reward +0x50 | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::rewardAnimation` (retail_hud.h:346) | routed | frame | Reward +0x38 | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::rewardCash` (retail_hud.h:347) | routed | frame | Reward +0x4c | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::updateReward` (retail_hud.h:348) | routed | frame | `Reward::update` 0x32addd | RetailWorldRewardHost | real 1 |  |
+| `RetailHudInput::touchInitiatedIn` (retail_hud.h:123) | routed | frame | vt+0x38 getTouchIDInitiatedInRegion | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::touchIn` (retail_hud.h:124) | routed | frame | vt+0x3c getTouchIDInRegion | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::swipeDirection` (retail_hud.h:125) | routed | frame | vt+0x50 getSwipeDirection | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 2 |  |
+| `RetailHudInput::clearTouchPoint` (retail_hud.h:126) | routed | frame | `TouchScreenBase::clearTouchPoint` 0x34c3b9 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::raiseVirtualButton` (retail_hud.h:128) | routed | frame | `EventManager::raise` 0x35494d; `EvVButton::ButtonType` | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::soundFlags` (retail_hud.h:129) | routed | frame | SoundManager +0x38 | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::radioStation` (retail_hud.h:130) | routed | frame | SoundManager +0x34 | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::lastRadioStation` (retail_hud.h:131) | routed | frame | `SoundManager::lastRadioStation` 0x353a35 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::nextRadioStation` (retail_hud.h:132) | routed | frame | `SoundManager::nextRadioStation` 0x353a55 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::formatAmount` (retail_hud.h:135) | partial | frame | `StringManager::formatAmount` 0x34b3c5; `Cash::drawCash` 0x327a71 | 0x34b3c5 at retail_controls.cpp:349 | mixed 1; notReached 1; real 1 |  |
+| `RetailHudInput::touchIds` (retail_hud.h:138) | routed | frame | `CHudManager::update` 0x32451e | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 2 |  |
+| `RetailHudRewardSource::rewardActive` (retail_hud.h:356) | routed | frame | Reward +0x50 | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::rewardAnimation` (retail_hud.h:357) | routed | frame | Reward +0x38 | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::rewardCash` (retail_hud.h:358) | routed | frame | Reward +0x4c | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::updateReward` (retail_hud.h:359) | routed | frame | `Reward::update` 0x32addd | RetailWorldRewardHost | real 1 |  |
 | `RetailPlayerHost::switchHudWeapon` (retail_player.h:101) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | CarHost, RetailWorldPlayerHost | notReached 1; real 2; recorded 1; throw 1 |  |
 | `RetailPlayerHost::hudWalking` (retail_player.h:168) | routed | frame | `CHudManager::walking` 0x323b01 | CarHost -> RetailPlayerObjectHost::hudWalking, RetailWorldPlayerHost | notReached 1; real 2; recorded 1; throw 1 |  |
 | `RetailPlayerObjectHost::hudIsNearShop` (retail_player_object.h:79) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldPlayerHost | notReached 1; real 1 |  |
@@ -2899,7 +2899,7 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailReviveHost::clearContextArmor` (retail_mission_lifecycle.h:258) | routed | frame | `PlayerTest::setContextArmor` | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::skipButtonVisible` (retail_mission_lifecycle.h:259) | routed | frame | `ScriptManager::isSkipButtonVisible` 0x33d071 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::hideSkipButton` (retail_mission_lifecycle.h:260) | routed | frame | `ScriptManager::hideSkipButton` 0x33d195 | RetailWorldReviveHost | real 1 |  |
-| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:4481 | real 1 |  |
+| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:4488 | real 1 |  |
 | `RetailReviveHost::lockSwitchWeapon` (retail_mission_lifecycle.h:262) | routed | frame | `PlayerTest::lockSwitchWeapon` 0x300e6d | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::unlockSwitchWeapon` (retail_mission_lifecycle.h:263) | routed | frame | `PlayerTest::unlockSwitchWeapon` 0x300e79 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::switchHudWeapon` (retail_mission_lifecycle.h:264) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldReviveHost | real 1 |  |
@@ -3636,10 +3636,10 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::playerAmbientSound` (retail_application.h:103) | routed | frame | `PlayerTest::getAmbientSound` 0x300e0d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::subPlayerCash` (retail_application.h:104) | routed | frame | `PlayerTest::subCash` 0x30189d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::stopVehicle` (retail_application.h:105) | routed | frame | `Vehicle::Stop` 0x309ead | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:106) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:12598 | recorded 1 |  |
+| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:106) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:12611 | recorded 1 |  |
 | `RetailApplicationWorldRows::updateCarSounds` (retail_application.h:107) | routed | frame | `Vehicle::UpdateCarSounds` 0x30822d | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:108) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:12604 | recorded 1 |  |
-| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:109) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:12605 | recorded 1 |  |
+| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:108) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:12617 | recorded 1 |  |
+| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:109) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:12618 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:110) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:220) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:221) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:279 | notReached 3; real 7 |  |

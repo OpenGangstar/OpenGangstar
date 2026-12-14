@@ -207,6 +207,12 @@ visibility and CHudManager routing.
 
 `RetailControlInput` is pure logic with no HWND, and the tests cover it.
 
+OG-503: the touch points are in 480 x 320 screen units. The HUD regions are tested where the components are drawn,
+which is `RetailHudElement::screenRegion()`: the 568-wide canvas region moved by the component's
+`retailHudScreenShift`, HUD.md "Screen mapping". The right-side buttons, bars and the throttle slide move by -88,
+HitWarning and the sniper sight by -44, and the left-side controls stay. The control targets above use the same
+regions.
+
 | Win32 input | Original input |
 | --- | --- |
 | Left mouse button | Finger, external id 1 (`Win32TouchInput::message`, unchanged): `touchBegan`/`touchMoved`/`touchEnded` in 480 x 320 coordinates. The HUD controls take it, otherwise it is a camera touch: a drag rotates and a tap targets (release point above). |

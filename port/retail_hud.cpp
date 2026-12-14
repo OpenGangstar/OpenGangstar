@@ -188,10 +188,10 @@ void RetailHudVirtualButton::update()
 {
     if (!(flags & 1u)) return;
     auto& screen = boundInput(input, "VirtualButton::update 0x32c475 (TouchScreenBase vt+0x38)");
-    const int32_t id = screen.touchInitiatedIn(touchRegion);
+    const int32_t id = screen.touchInitiatedIn(screenRegion());
     if (id != -1) processTouch(id);       // vt+0x28
     else if (isUsed()) processTouchRelease(); // vt+0x30, vt+0x2c
-    wasInRegionLastFrame = screen.touchIn(touchRegion) != -1; // vt+0x3c; `strb [+0x28]`
+    wasInRegionLastFrame = screen.touchIn(screenRegion()) != -1; // vt+0x3c; `strb [+0x28]`
 }
 
 void RetailHudVirtualButton::processTouch(int32_t)
@@ -895,6 +895,86 @@ const RetailHudComponent& retailHudComponent(uint16_t slot)
     throw std::out_of_range("Not a CHudManager component slot.");
 }
 
+// ---------------------------------------------------------------- OG-503 screen mapping
+RetailHudAnchor retailHudAnchor(uint16_t slot)
+{
+    // From huds_2.bsprite's re-placement of each component's frames (HUD.md "Screen mapping"): the right-side
+    // frames move 21..37 px left, the frames centred on the 568 canvas (HitWarning 217..355, the sniper sight
+    // 44..526) move about half of that, the left-side frames 0..16 px. Ammo paints its frame-local digits from
+    // x = 470 (Ammo::draw2d) under the weapon button; Cash, Message, Reward and Background are left.
+    switch (retailHudComponent(slot).slot) { // retailHudComponent: an unknown slot throws
+    case hudButton44:            // CAR_01_BUTTON_CAR      414..478
+    case hudButton48:            // CAR_01_BUTTON_ATTACK   480..549
+    case hudButton52:            // CAR_01_PEDAL_GAS       489..554
+    case hudButton56:            // CAR_01_PEDAL_BRAKE     412..476
+    case hudButton60:            // CAR_03_PEDAL_GAS       499..564
+    case hudEnterCar:            // BUTTON_CAR             475..539
+    case hudEnterShop:           // BUTTON_INTERACT        451..515
+    case hudAttack:              // BUTTON_ATTACK          473..542
+    case hudSlide80:             // CAR_02_THROTTLE_BG     502..548
+    case hudButton88:            // CAR_02_BUTTON_CAR      416..480
+    case hudButton92:            // CAR_02_BUTTON_ATTACK   414..483
+    case hudButton96:            // CAR_03_BUTTON_CAR      430..565
+    case hudButton100:           // CAR_03_BUTTON_ATTACK   496..565
+    case hudButton124:           // SIGHT_ATTACK           487..556
+    case hudHealth:              // BAR_LIFE*              382..561
+    case hudArmor:               // BAR_ARMOR*             382..560
+    case hudCarBar:              // BAR_CAR*               371..558
+    case hudAmmo:                // digits from x = 470
+    case hudWanted:              // STAR_0n / STAR_APPEAR  320..474
+    case hudWeaponSelector:      // FIST .. CAMERA         445..542
+    case hudWeaponSelectorExtra: // WEAPON_BG              459..558
+        return RetailHudAnchor::right;
+    case hudSniperSight: // SIGHT_SNIPER 44..526
+    case hudHitWarning:  // HIT_UP / DOWN / LEFT / RIGHT 217..355
+        return RetailHudAnchor::centre;
+    default:
+        return RetailHudAnchor::left;
+    }
+}
+
+int32_t retailHudScreenShift(RetailHudAnchor anchor, int32_t screenWidth)
+{
+    const int32_t difference = screenWidth - retailHudCanvasWidth;
+    switch (anchor) {
+    case RetailHudAnchor::left: return 0;
+    case RetailHudAnchor::centre: return difference / 2;
+    case RetailHudAnchor::right: return difference;
+    }
+    throw std::logic_error("retailHudScreenShift: not a RetailHudAnchor.");
+}
+
+int32_t retailHudScreenShift(uint16_t slot, int32_t screenWidth)
+{
+    return retailHudScreenShift(retailHudAnchor(slot), screenWidth);
+}
+
+RetailHudCommand retailHudScreenCommand(const RetailHudCommand& command, int32_t shift)
+{
+    RetailHudCommand moved = command;
+    if (!shift) return moved; // a left-anchored component (or the 568 canvas): the command bit for bit
+    switch (command.op) {
+    case RetailHudCommand::Op::paintFrame:
+        // PaintModule 0x349e15 draws under setTransform(1, s_global_transform): a screen translation is the matrix's
+        // translation column (irr::core::matrix4 M[12]); an untransformed paint moves by its x.
+        if (command.transformed) moved.transform[12] += float(shift);
+        else moved.x += shift;
+        break;
+    case RetailHudCommand::Op::drawMapImage:
+        moved.x += shift;
+        break;
+    case RetailHudCommand::Op::drawRectangle:
+        moved.rectangle[0] += shift;
+        moved.rectangle[2] += shift;
+        break;
+    case RetailHudCommand::Op::resetWorldTransform:
+    case RetailHudCommand::Op::external:
+    case RetailHudCommand::Op::setTextureTransform:
+        break;
+    }
+    return moved;
+}
+
 void retailHudBlink(int32_t element, const std::function<RetailHudElement*(uint16_t slot)>& component)
 {
     if (static_cast<uint32_t>(element) > 6)
@@ -1081,7 +1161,7 @@ void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, Retai
 {
     std::vector<int32_t> used;
     for (auto* element : elements) {
-        const auto touch = screen.touchInitiatedIn(element->touchRegion);
+        const auto touch = screen.touchInitiatedIn(element->screenRegion());
         if (touch != -1) {
             if (element->isVisible()) {
                 element->blink(false, false);
@@ -1094,7 +1174,7 @@ void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, Retai
         }
         // CHudManager::update: __aeabi_d2iz 0x3244a4 (retailD2iz) into HudElement::updateBlinkTimer 0x32884d.
         if (element->isVisible() && element->isBlinking()) element->updateBlinkTimer(retailD2iz(elapsedMs));
-        element->wasInRegionLastFrame = screen.touchIn(element->touchRegion) != -1;
+        element->wasInRegionLastFrame = screen.touchIn(element->screenRegion()) != -1;
     }
     std::sort(used.begin(), used.end());
     const auto ids = screen.touchIds();
@@ -1221,6 +1301,25 @@ void RetailHud::bindControls(RetailHudControls* value)
         throw std::logic_error("RetailHud::bindControls: CHudManager::CHudManager 0x324c85 builds AnalogStick, Wheel "
                                "and SlideControl before any IHud show; this HUD is already visible.");
     controls = value;
+    applyScreenShifts(); // OG-503: the bound control elements' regions follow the screen too
+}
+
+void RetailHud::setScreenWidth(int32_t width)
+{
+    if (width <= 0)
+        throw std::invalid_argument("RetailHud::setScreenWidth: the HUD screen width must be positive (" +
+                                    std::to_string(width) + ").");
+    presentedWidth = width;
+    applyScreenShifts();
+}
+
+void RetailHud::applyScreenShifts()
+{
+    for (const auto& component : retailHudComponents) {
+        // element(): the owned HudElements and the bound control elements; Message / Reward have none here.
+        if (RetailHudElement* owned = element(component.slot))
+            owned->screenShiftX = retailHudScreenShift(component.slot, presentedWidth);
+    }
 }
 
 void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
@@ -1439,7 +1538,15 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
 
 RetailHudDrawList RetailHud::draw(const Frame& frame, RetailSpriteGlobals& spriteGlobals) const
 {
+    std::vector<uint16_t> issuers;
+    return draw(frame, spriteGlobals, issuers);
+}
+
+RetailHudDrawList RetailHud::draw(const Frame& frame, RetailSpriteGlobals& spriteGlobals,
+                                  std::vector<uint16_t>& issuers) const
+{
     RetailHudDrawList out;
+    issuers.clear();
     // A paint under the application's s_global_transform (PaintModule 0x349e15 reads it per module, literal
     // 0x34a008). s_global_color is NULL outside the five widgets' own draw2d (retail_sprite_globals.h), which set
     // their own tint on their commands.
@@ -1475,6 +1582,7 @@ RetailHudDrawList RetailHud::draw(const Frame& frame, RetailSpriteGlobals& sprit
             throw std::logic_error("RetailHud::draw: fewer TargetMarker::draw / Wheel::draw2d paints than expected.");
         for (auto i = first; i < out.size() - owned; ++i) inherit(out[i]);
         if (owned) spriteGlobals.restoreIdentity(); // 0x32c18e / 0x32ceb6
+        issuers.resize(out.size(), slot); // OG-503: the slot of this component's commands
     }
     return out;
 }

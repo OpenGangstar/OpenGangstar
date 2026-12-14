@@ -664,9 +664,10 @@ constexpr int skipArtworkWidth = 90;
 constexpr int skipWidth = 180;
 constexpr int skipHeight = 74;
 constexpr int skipLeft = 480 - skipWidth;
-// OG-497 review: huds.bsprite's right-anchored HUD elements are authored for the right edge of a 568-wide canvas;
-// CityRender's 480-wide HUD shows them shifted left by this much (the status gauges, wanted stars, weapon button).
-constexpr int cityHudRightShift = 568 - 480;
+// OG-503: CityRender's HUD screen is 480 wide; huds.bsprite is authored for the 568-wide canvas, and each component is
+// placed by the shared screen mapping, retailHudScreenShift(slot, cityHudScreenWidth) (retail_hud.h, HUD.md "Screen
+// mapping"; OG-497 review's right-anchored 568 - 480 shift is its right anchor).
+constexpr int32_t cityHudScreenWidth = 480;
 
 // OG-138 validation instrumentation: per-frame CPU recording time, GPU render-pass time
 // (timestamp queries) and optional framebuffer dumps selected by OPENGANGSTAR_FRAME_DUMP
@@ -1047,9 +1048,10 @@ struct CityRender : CityMaterialPipelines {
     // 0, 0, AFrame flags) for animations 0 and setWeaponAnim's 15..24), and +0x9c Ammo(38)'s digit and separator frames
     // (38..58, flags 0): one full-screen PaintFrame(frame, origin, 0, flags) layer each, drawn at its command's x / y.
     // huds.bsprite places these right-anchored elements on a 568-wide canvas (WEAPON_BG (459, 0)..(558, 99)), which
-    // CityRender shows shifted left by 568 - 480, as its status gauges and wanted stars (cityHudRightShift): the
-    // button frames, painted at (0, 0), are rastered at origin -88 so their right part is not clipped off the layer;
-    // Ammo's digits (frame-local, painted at x 440..460) are rastered at origin 0 and moved by the shift at the draw.
+    // CityRender shows moved by their retailHudScreenShift (-88 on its 480-wide screen), as its status gauges and
+    // wanted stars: the button frames, painted at (0, 0), are rastered at that origin so their right part is not
+    // clipped off the layer; Ammo's digits (frame-local, painted at x 440..460) are rastered at origin 0 and moved by
+    // the shift at the draw.
     struct WeaponHudFrame {
         int32_t frame = -1, flags = 0, origin = 0;
         CityTexture texture;
@@ -2552,6 +2554,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         city.wantedMeter->show();
         // OG-264: CHudManager (Application +0x4c) and its +152 SpyGauge(sprite, 140, 141, 143, 109, 177).
         city.hud.emplace(sprite);
+        city.hud->setScreenWidth(cityHudScreenWidth); // OG-503: touch regions where the components are drawn
         city.hudInput = makeCityHudInput(city); // OG-502
         city.hud->bindInput(city.hudInput.get());
         bindCitySpyGauge(city);
@@ -2608,7 +2611,11 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                 const auto& entry = sprite.animations[size_t(animation)];
                 for (size_t i = entry.first; i < size_t(entry.first) + entry.count; ++i) {
                     const auto& record = sprite.animationFrames.at(i);
-                    addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4, -cityHudRightShift);
+                    // Animation 0 is +0xbc weaponSelectorExtra's, 15..24 +0xb8 weaponSelector's (both right-anchored).
+                    const auto slot = animation == retailHudComponent(hudWeaponSelectorExtra).args[0]
+                                          ? hudWeaponSelectorExtra : hudWeaponSelector;
+                    addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4,
+                                   retailHudScreenShift(slot, cityHudScreenWidth));
                 }
             }
             const int32_t ammoFirst = retailHudComponent(hudAmmo).args[0];
@@ -5019,15 +5026,12 @@ void cityWeaponButtonReleased(CityRender& city)
 }
 
 // OG-497: the weapon button's touch region (AnimatedButton's GetFrameFromAFrame rectangle) while it is shown, on
-// CityRender's 480-wide HUD: shifted left by cityHudRightShift as the button is drawn (review: (459, 0)..(558, 99) on
-// the 568-wide canvas is (371, 0)..(470, 99) on screen).
+// CityRender's 480-wide HUD: OG-503's screenRegion, moved by the button's retailHudScreenShift as it is drawn (review:
+// (459, 0)..(558, 99) on the 568-wide canvas is (371, 0)..(470, 99) on screen).
 std::optional<std::array<float, 4>> cityWeaponButtonRegion(const CityRender& city)
 {
     if (!cityWeaponButtonShown(city)) return std::nullopt;
-    auto region = city.hud->weaponSelectorExtra.touchRegion;
-    region[0] -= float(cityHudRightShift);
-    region[2] -= float(cityHudRightShift);
-    return region;
+    return city.hud->weaponSelectorExtra.screenRegion();
 }
 
 // OG-123/OG-147: the message172 calls Mission and Revive made (RetailMissionTextState), presented
@@ -11260,7 +11264,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         // untransformed, unclipped PaintFrame drawn as its (frame, flags) layer at (x, y); a set s_global_color is the
         // layer's tint (AnimatedButton::draw2d's 0xa0ffffff gray-out or 0xff33ffff blink).
         const bool weaponHud = cityWeaponButtonShown(city);
-        const auto drawWeaponHud = [&](const RetailHudDrawList& commands, const char* widget) {
+        const auto drawWeaponHud = [&](const RetailHudDrawList& commands, uint16_t slot, const char* widget) {
+            const auto shift = retailHudScreenShift(slot, cityHudScreenWidth); // OG-503
             for (const auto& command : commands) {
                 if (command.op == RetailHudCommand::Op::resetWorldTransform) continue; // Ammo::draw2d's identity
                 const auto found = std::find_if(city.weaponHudFrames.begin(), city.weaponHudFrames.end(), [&](const auto& f) {
@@ -11270,8 +11275,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     command.transformed || command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
                     throw std::logic_error(std::string(widget) + " issued an unexpected HUD command.");
                 auto at = screen;
-                // The layer holds the frame painted at x = origin; the canvas x is shifted by cityHudRightShift.
-                at[0][3] = static_cast<float>(command.x - cityHudRightShift - found->origin) / 240.f;
+                // The layer holds the frame painted at x = origin; the canvas x moves by the component's shift.
+                at[0][3] = static_cast<float>(command.x + shift - found->origin) / 240.f;
                 at[1][3] = static_cast<float>(command.y) / 160.f;
                 if (!command.tinted) {
                     overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
@@ -11285,10 +11290,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
         };
         if (weaponHud) {
-            RetailHudDrawList buttons;
-            city.hud->weaponSelectorExtra.draw2d(*city.hudSprite, buttons); // resetElements: +0xbc before +0xb8
-            city.hud->weaponSelector.draw2d(*city.hudSprite, buttons);
-            drawWeaponHud(buttons, "The weapon button");
+            RetailHudDrawList extra, selector;
+            city.hud->weaponSelectorExtra.draw2d(*city.hudSprite, extra); // resetElements: +0xbc before +0xb8
+            city.hud->weaponSelector.draw2d(*city.hudSprite, selector);
+            drawWeaponHud(extra, hudWeaponSelectorExtra, "The weapon button");
+            drawWeaponHud(selector, hudWeaponSelector, "The weapon button");
         }
         // HealthBar / ArmorBar (Gauge::draw2d 0x327ff9: HudElement::draw2d's visible test).
         const bool cinematicPass = cityInCinematic(city);
@@ -11310,7 +11316,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                   retailHudAmmoWeapon(city.hud->ammo.weapon,
                                                       [&]() -> RetailWeaponManager& { return manager; }),
                                   ammo);
-            drawWeaponHud(ammo, "Ammo");
+            drawWeaponHud(ammo, hudAmmo, "Ammo");
         }
         // OG-162: WantedMeter::draw2d 0x32c7fd over WantedLevelManager +8: one PaintFrame per star
         // AnimObject, each a STAR_0n frame (its wantedStars texture) or the empty blink frame.
@@ -11346,7 +11352,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
                     throw std::logic_error("SpyGauge issued an unexpected HUD command.");
                 auto at = screen;
-                at[0][3] = static_cast<float>(command.x) / 240.f;
+                // OG-503: the SpyGauge is left-anchored (retailHudScreenShift 0); the shift is applied all the same.
+                at[0][3] = static_cast<float>(command.x + retailHudScreenShift(hudSpyGauge, cityHudScreenWidth)) / 240.f;
                 overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
             }
             // OG-431: CHudManager +168 HitWarning::draw2d 0x328640 (after the +152 SpyGauge in the component order):
@@ -11356,7 +11363,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                                 [&](const auto& frame) { return frame.frame == layer.frame; });
                 if (found == city.hitWarningFrames.end())
                     throw std::logic_error("HitWarning painted a frame outside its four frames.");
-                overlay(found->texture.descriptor, screen, city.hudMessageVertex, 6, VK_NULL_HANDLE, -1, 0, layer.alpha);
+                // OG-503: HitWarning is centred on the 568 canvas (HIT_* 217..355): moved by its retailHudScreenShift (-44).
+                auto at = screen;
+                at[0][3] = static_cast<float>(retailHudScreenShift(hudHitWarning, cityHudScreenWidth)) / 240.f;
+                overlay(found->texture.descriptor, at, city.hudMessageVertex, 6, VK_NULL_HANDLE, -1, 0, layer.alpha);
             }
         }
     }
@@ -12492,9 +12502,12 @@ class ApplicationWorld {
     // CHudManager's per-frame reads (HealthBar / ArmorBar / CarBar / Ammo / MiniMap / WantedMeter / Cash), from
     // the session's owners; the MiniMap scene lives in hudMinimap* until the next call.
     RetailHud::Frame hudFrame(double elapsedMs);
-    // PaintFrame's draw2DImage calls over ./huds.bmp (ASprite::ASprite("./huds.bsprite")'s texture).
-    void paintHud(const RetailHudDrawList& commands);
+    // PaintFrame's draw2DImage calls over ./huds.bmp (ASprite::ASprite("./huds.bsprite")'s texture). OG-503: with
+    // `issuers` (the CHudManager slot of each command), each command is painted moved by its component's
+    // retailHudScreenShift onto the HUD's screen (RetailHud::screenWidth); the list itself stays in canvas units.
+    void paintHud(const RetailHudDrawList& commands, const std::vector<std::uint16_t>* issuers = nullptr);
     RetailHudDrawList hudDrawn; // lastHudDraw
+    std::vector<std::uint16_t> hudIssuers; // OG-503: the slot of each hudDrawn command
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
     struct Explosion final : RetailExplosionHost {
@@ -13110,14 +13123,17 @@ RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
     return frame;
 }
 
-void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
+void ApplicationWorld::paintHud(const RetailHudDrawList& commands, const std::vector<std::uint16_t>* issuers)
 {
+    if (issuers && issuers->size() != commands.size())
+        throw std::logic_error("ApplicationWorld::paintHud: the HUD draw list and its issuing slots differ in length.");
     // OG-337: each PaintFrame's PaintModule draw2DImage through the driver's 2D quad path, under the
     // s_global_transform RetailHud::draw recorded. OG-361: through the driver's 2D state, with tinted paints
     // (s_global_color), setTransform(ETS_WORLD, identity) (Ammo / Cash::draw2d) and Background::draw2d's
     // draw2DRectangle.
-    for (const auto& command : commands) {
+    for (std::size_t index = 0; index < commands.size(); ++index) {
         using Op = RetailHudCommand::Op;
+        const auto& command = commands[index];
         if (command.op == Op::external) {
             if (command.component != hudRetroEffect)
                 throw std::logic_error("Application::_Draw 0x2d4fe1: CHudManager component +" +
@@ -13145,7 +13161,10 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
         const Image* mapTexture = nullptr;
         if (command.op == Op::drawMapImage)
             if (const auto* texture = app.driver().textures.texture(command.texture)) mapTexture = &texture->image;
-        driver2D.execute(hudSprite, hudAtlas, command, "Application::_Draw 0x2d4fe1 (HUD)", mapTexture);
+        // OG-503: the component's canvas-to-screen shift (HUD.md "Screen mapping"); 0 on the 568 canvas.
+        const auto shift = issuers ? retailHudScreenShift((*issuers)[index], hud.screenWidth()) : 0;
+        driver2D.execute(hudSprite, hudAtlas, retailHudScreenCommand(command, shift), "Application::_Draw 0x2d4fe1 (HUD)",
+                         mapTexture);
     }
 }
 
@@ -13158,8 +13177,8 @@ void ApplicationWorld::drawOverlays(Image& frame)
         ~Scene2D() { driver.endScene2D(); }
     } scene2D{driver2D};
     driver2D.beginScene2D(frame);
-    hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals());
-    paintHud(hudDrawn);
+    hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals(), hudIssuers);
+    paintHud(hudDrawn, &hudIssuers);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
     app.stateMachine().draw2d();
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
@@ -13380,6 +13399,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     std::optional<ApplicationHud> applicationHud;
     if (application) {
         applicationHud.emplace(*assets);
+        // OG-503: the HUD is presented on the application's screen (Application::GetScreenDimensions), 480 wide:
+        // the components' touch regions follow retailHudScreenShift as their paints do (ApplicationWorld::paintHud).
+        // OPENGANGSTAR_OG503_CANVAS=1 (diagnostic only, off in every normal run) keeps the 568 canvas width, the
+        // pre-OG-503 presentation (no shift), for before / after comparisons.
+        const char* canvas = std::getenv("OPENGANGSTAR_OG503_CANVAS");
+        applicationHud->hud.setScreenWidth(canvas && std::string_view(canvas) == "1" ? retailHudCanvasWidth
+                                                                                    : application->screenDimensions()[0]);
         application->bindHud(&applicationHud->hud);
     }
     // OG-332 / OG-345: the process's one libc lrand48 stream. Every CityRender (PlayerTest, the camera shake, the
@@ -16947,8 +16973,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             auto& gauge = render->statusGauges[i];
                             for (size_t j = 0; j < source.layers.size(); ++j) {
                                 const auto& layer = source.layers[j];
-                                // The retail gauges are authored for the right edge of a 568px canvas.
-                                const auto x = layer.x - (568 - 480);
+                                // OG-503: HealthBar / ArmorBar are right-anchored on the 568 canvas (retailHudScreenShift).
+                                const auto x = layer.x + retailHudScreenShift(i == lifeGauge ? hudHealth : hudArmor,
+                                                                              cityHudScreenWidth);
                                 gauge.vertices[j] = appendOverlay(x / 240.f - 1,
                                     (x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
                                     (layer.y + int32_t(layer.image.height)) / 160.f - 1);
@@ -16956,7 +16983,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         for (size_t i = 0; i < statusHud->wantedStars.size(); ++i) {
                             const auto& layer = statusHud->wantedStars[i];
-                            const auto x = layer.x - (568 - 480);
+                            const auto x = layer.x + retailHudScreenShift(hudWanted, cityHudScreenWidth); // OG-503
                             render->wantedStarVertices[i] = appendOverlay(x / 240.f - 1,
                                 (x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
                                 (layer.y + int32_t(layer.image.height)) / 160.f - 1);
@@ -17609,7 +17636,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return host.depth() > 0 && host.currentStateName() == "Map";
                 };
                 // The pause: the HUD pause button is the MiniMap's touch region (CHudManager +0x88, VirtualButton 7).
-                const auto& region = applicationHud->hud.minimap().element.touchRegion;
+                const auto region = applicationHud->hud.minimap().element.screenRegion(); // OG-503: where it is drawn
                 const auto mapAt = tap((region[0] + region[2]) / 2, (region[1] + region[3]) / 2,
                                        "the Map state of GSInGameMenu", mapShown);
                 if (application->drawAll() || applicationHud->hud.isVisible())

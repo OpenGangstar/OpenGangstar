@@ -10715,9 +10715,9 @@
     },
     {
       "id": "OG-503",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retail session HUD: huds.bsprite is laid out on a 568-wide canvas but drawn into a 480-wide image with no shift, so the right-side HUD (life bar, weapon button, Ammo) is partly off screen; apply the CityRender cityHudRightShift rule (OG-497 review) or the original's screen mapping.",
-      "notes": ""
+      "notes": "Done (BATCH174, no pin moved) as a documented PORT-ONLY deviation: one shared HUD screen mapping (retail_hud retailHudAnchor / retailHudScreenShift / screenRegion, 39 components: right / centre / left inferred from huds vs huds_2) used by the retail session (per-issuer shift in paintHud; draw list stays in canvas units; toggle OPENGANGSTAR_OG503_CANVAS=1) and CityRender (cityHudRightShift removed; HitWarning centred); touch regions follow it. The original never shifts: device screen = sWindowWidth/1.5 x sWindowHeight/1.5 (appInit 0x2d279c/0x2d27b4; 569x320 at 854x480), huds.bsprite when sWindowWidth > 800 else huds_2 (0x3253e0). Faithful fix tracked as OG-508."
     },
     {
       "id": "OG-504",
@@ -10741,6 +10741,12 @@
       "id": "OG-507",
       "status": "TODO",
       "description": "CityRender payphone fight path (scripts 25..28, punchPayphoneOpponent) runs no PlayerTest::Update lock block (0x3051f0..0x305224): a dead or disabled fight NPC stays locked, so presses never acquire a new target (unfaithful; the original runs the lock block every frame whatever the attack path). Call updateLocoLock there (and give the payphone attacker its lock block), re-pin cp25_2..cp28_5 with toggle evidence (fights shorten: script 27 669 -> 576 fight frames). Also fix MeleeNpc::npcCharacterDie resetting locoLockTarget (Character::die 0x2f2e9c..0x2f2eae only clears the Lock billboard target). OG-499 review.",
+      "notes": ""
+    },
+    {
+      "id": "OG-508",
+      "status": "TODO",
+      "description": "Port 2D / touch screen space to the original device screen: sWindowWidth/1.5 x sWindowHeight/1.5 (appInit 0x2d2758, divides 0x2d279c/0x2d27b4; 569x320 at the default 854x480; appOnTouch 0x2d2510 scales touch by 2/3), HUD sprite chosen by sWindowWidth > 800 (huds vs huds_2, CHudManager ctor 0x3253e0), no anchor shifting; then delete the OG-503 anchor/shift/issuer code. Cross-cutting: ~20 hard-coded 480x320 sites (GetScreenDimensions vulkan.cpp, CityRender layer rasters, Win32 touch, camera ray), window aspect 3:2 -> 16:9 and projection, modelled sWindowWidth 480 -> 854 (switches cinematics_hud_2 -> cinematics_hud, drawAll sorts; 3D digests move), full re-pin with toggle evidence. OG-503 review.",
       "notes": ""
     }
   ],

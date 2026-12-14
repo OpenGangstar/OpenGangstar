@@ -91,11 +91,22 @@ public:
     virtual void processTouchRelease() {}
     void draw2d(RetailHudDrawList& out) const;                  // HudElement::draw2d 0x3288a1
 
+    // OG-503 (port only, no original field): the touch region on the port's screen, touchRegion (canvas units)
+    // moved right by screenShiftX, the element's retailHudScreenShift (RetailHud::setScreenWidth). Every
+    // touch-region test (the CHudManager routing pass, VirtualButton / AnalogStick / Wheel / SlideControl::update)
+    // reads it; on the 568-wide canvas the shift is 0 and it is touchRegion.
+    std::array<float, 4> screenRegion() const
+    {
+        return {touchRegion[0] + float(screenShiftX), touchRegion[1], touchRegion[2] + float(screenShiftX),
+                touchRegion[3]};
+    }
+
     uint32_t flags;
     std::array<float, 4> touchRegion{}; // SetElemRegion: left, top, right, bottom
     bool wasInRegionLastFrame = false;
     int32_t frame;
     int32_t blinkTimer = 0; // unknown52
+    int32_t screenShiftX = 0; // OG-503 (port only): see screenRegion
 };
 
 // VirtualButton::VirtualButton 0x32c4d1: HudElement(sprite, frame, hand) plus the touch region of
@@ -533,6 +544,40 @@ struct RetailSteeringFlags {
 RetailSteeringFlags retailHudSteeringFlags(uint32_t drivingFlags, int32_t mode);
 const char* retailHudSpritePath(int32_t windowWidth); // sWindowWidth > 800 ? huds : huds_2
 const RetailHudComponent& retailHudComponent(uint16_t slot);
+
+// ---- OG-503: the HUD screen mapping, shared by CityRender and the retail session (HUD.md "Screen mapping").
+// The original has no per-element anchoring. appInit 0x2d2758 creates the device at (sWindowWidth / 1.5,
+// sWindowHeight / 1.5) (__aeabi_ddiv by 1.5 at 0x2d279c / 0x2d27b4, d2iz; ELF default 854 x 480, so 569 x 320);
+// GetScreenDimensions 0x2d483d returns that size, every HUD PaintFrame lands 1:1 on it (s_global_transform is
+// Application::Init's (-0.375, -0.375, 0) translation) and appOnTouch 0x2d2510 scales touch points by 1 / 1.5
+// (0x2d2544 / 0x2d2558) into the same units, where the touch regions (the frames' module rectangles) are tested.
+// The layout follows the screen only through the sprite choice, CHudManager::CHudManager 0x324d0a..0x324d12:
+// sWindowWidth > 800 loads huds.bsprite (authored for a 568 x 320 canvas: splash.bsprite / interrupt.bsprite's
+// full-screen frame is 0..568 x 0..319), otherwise huds_2.bsprite (the same frames re-placed by hand for a narrower
+// screen: right-side frames 21..37 px left, left-side frames 0..16 px). Apart from that, only Background::draw2d
+// 0x327568 (the full-screen rectangle) and Cash::AlignLeft 0x327a4d / AlignRight 0x327a29 (x = width - x) read the
+// screen size, and the port gives them its own screen size.
+//
+// PORT-ONLY RECONSTRUCTION, not original behaviour. The port's HUD screen is 480 x 320 (a port deviation: the original
+// has no 480-wide device screen), narrower than either layout, and keeps huds.bsprite (OG-398). The port maps each
+// CHudManager component from the 568-wide canvas onto that screen by a port anchor, inferred from the component's
+// place on the canvas and supported by huds_2.bsprite's re-placement (which follows no single rule): a right-anchored
+// component moves by screenWidth - 568, a centred one by half of it, a left-anchored one stays. The faithful
+// presentation (the HUD on sWindowWidth / 1.5 x sWindowHeight / 1.5, every shift 0) is an open item (HUD.md
+// "OG-503: Screen mapping"). The shift applies to the component's paints and to its touch region alike (touch
+// points and paints share one coordinate space, as in the original).
+inline constexpr int32_t retailHudCanvasWidth = 568;
+enum class RetailHudAnchor : uint8_t { left, centre, right };
+// The anchor of a CHudManager component slot (RetailHudSlot); an unknown slot throws std::out_of_range.
+RetailHudAnchor retailHudAnchor(uint16_t slot);
+// The x shift from the 568-wide canvas to a screen screenWidth wide: 0, (screenWidth - 568) / 2 (truncated toward
+// zero), screenWidth - 568. screenWidth 568 gives 0 for every anchor.
+int32_t retailHudScreenShift(RetailHudAnchor anchor, int32_t screenWidth);
+int32_t retailHudScreenShift(uint16_t slot, int32_t screenWidth);
+// One HUD draw command moved right by `shift` on the screen: a paintFrame's x (its s_global_transform translation
+// when transformed, so a rotated paint moves as a whole), a drawMapImage's x and a drawRectangle's left / right.
+// resetWorldTransform, setTextureTransform and external commands are returned unchanged.
+RetailHudCommand retailHudScreenCommand(const RetailHudCommand& command, int32_t shift);
 // CHudManager::blink 0x323705 (OG-277; OG-404 moved here from RetailWorldHud::blink so the switch-off CityRender
 // HUD shares it): above 6 (unsigned) it returns; otherwise every HudElement of the element's jump-table case,
 // resolved through `component` (nullptr: the binding holds no such object, a std::logic_error before any
@@ -760,6 +805,14 @@ public:
     // s_global_color (no widget leaves it set: not modelled) and for a visible Wheel slot without bound controls
     // (its s_global_transform write is unknown).
     RetailHudDrawList draw(const Frame& frame, RetailSpriteGlobals& spriteGlobals) const;
+    // OG-503: the same pass, also recording in `issuers` the CHudManager slot of each command (index-aligned with the
+    // returned list), so that a presenter can apply retailHudScreenShift per component.
+    RetailHudDrawList draw(const Frame& frame, RetailSpriteGlobals& spriteGlobals, std::vector<uint16_t>& issuers) const;
+    // OG-503: the screen the HUD is presented on (retailHudCanvasWidth until set). Every component's HudElement,
+    // the bound control elements included (bindControls), gets screenShiftX = retailHudScreenShift(slot, width), so
+    // the touch-region tests read the regions where the components are drawn. A width of 0 or less throws.
+    void setScreenWidth(int32_t width);
+    int32_t screenWidth() const { return presentedWidth; }
     RetailHudMessage& message() { return message172; }
     const RetailHudMessage& message() const { return message172; }
     bool componentVisible(uint16_t slot) const;
@@ -822,4 +875,6 @@ private:
     RetailHudTouchReceiver* defaultReceiver = nullptr; // +0xcc
     RetailHudInput* input = nullptr;                 // bindInput (Cash::draw2d's StringManager, the routing pass)
     RetailHudRewardSource* rewardSource = nullptr;   // bindReward
+    int32_t presentedWidth = retailHudCanvasWidth;   // OG-503 setScreenWidth
+    void applyScreenShifts();                        // OG-503: every component element's screenShiftX
 };
