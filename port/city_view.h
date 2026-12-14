@@ -668,10 +668,12 @@ struct CityMeleeState {
     Weapon weapon;
     std::optional<std::string> rememberedTarget; // NPC +316 (the seated target attackTarget() remembers)
     // OG-489: Character::die 0x2f2d95's Character::showBloodPuddle 0x2f2cd9 (b_isBloodOn: the pooled puddle under the
-    // Character's scene at (0, 0, -13)) and its shadowNode->setVisible(false): recorded, CityRender draws no puddle and
-    // no NPC shadow (open item).
+    // Character's scene at (0, 0, -13)) and its shadowNode->setVisible(false). CityRender draws no NPC shadow (open item).
     bool bloodPuddle = false;
     bool shadowHidden = false;
+    // OG-490: Character +bloodPuddle, the scene showBloodPuddle grabbed from the renderer's puddle pool
+    // (CityItemDrops::showBloodPuddle); NULL until then and again after Character::removeBloodPuddle.
+    void* bloodPuddleNode = nullptr;
 };
 
 // OG-442: the NPC words of a SpawnPoint pedestrian (an NPC, s_type 5, from the SpawnPoint pool: every metatype of tag 5
@@ -699,7 +701,7 @@ struct CityPedestrianNpc {
     // CreateAllSpawnInstances and every despawn clean the pooled NPC), so a dead pedestrian lies 5 s before its 3 s fade.
     int32_t cleanTimer = -5000;
     // OG-489: NPC::Update 0x3007f4's GS3DStuff::SetMaterialType(node, 25) and SetAlpha(node, alpha, 0) of the fade
-    // (nullopt: NPC::clean's 255 and material 0). Recorded: CityRender draws the pedestrian opaque (open item).
+    // (nullopt: NPC::clean's 255 and material 0). OG-490: CityRender draws the spawn mesh with it (cityFadedSurface).
     std::optional<uint8_t> fadeAlpha;
     // CityPedestrianNpc from its metatype's actor at its spawn (throws without the actor's NPC record).
     static CityPedestrianNpc spawned(const CityActor& actor, uint8_t metatype);
@@ -709,16 +711,19 @@ struct CityPedestrianNpc {
 // CityPedestrianWalk stand-in's walk or idle.
 std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestrianNpc& npc);
 
-// OG-489: Item::drop 0x2fc851 on CityRender's path (NPC::die 0x2ff01d's weapon and cash). CityRender has no
-// GameObjectManager Item lists, Item scene pools, billboards or GS3DStuff pickable vector, so the dropped Item is this
-// record: the pickup metatype Item::drop's remap gives (retailItemDropMetatype: 8 -> 9, 16 stays), the position, the
-// +104 amount it stores when non-zero, and +4 |= 0x101 with Item::unlock (an unlocked pickup). Not drawn and not
-// picked up (VEHICLE.md "OG-489", open item).
-struct CityDroppedItem {
-    int32_t metatype = 0;       // Item::drop's argument
-    int32_t pickupMetatype = 0; // CreateGameObjectFromMetatype's metatype (the remap)
-    std::array<float, 3> position{};
-    std::optional<int16_t> amount; // +104 (nullopt: Item::Load's record amount stays)
+// OG-490: the GameObjectManager and SceneNodeManager owners NPC::die reaches on CityRender's path. The renderer binds
+// its item world (CityItemWorld, city_items.h: the GameObjectManager's Items, their scene pools, the pickable
+// proximity and the pickup, and Character::loadBloodObjects' puddle pool).
+class CityItemDrops {
+public:
+    virtual ~CityItemDrops() = default;
+    // Item::drop(int, vector3d, int) 0x2fc851: NPC::die 0x2ff01d passes the Weapon's metatype with amount 0, or 16 with
+    // the cash.
+    virtual void dropItem(int32_t metatype, const std::array<float, 3>& position, int32_t amount) = 0;
+    // Character::showBloodPuddle 0x2f2cd9's b_isBloodOn part over the Character's +bloodPuddle word (the pooled scene).
+    virtual void showBloodPuddle(void*& puddle) = 0;
+    // Character::removeBloodPuddle 0x2f172d (Character::clean 0x2f1b95) over the same word.
+    virtual void removeBloodPuddle(void*& puddle) = 0;
 };
 
 // OG-422: the active BulletTraceManager records (0 .. activeTraces - 1) of a playback's armed NPC shots.
@@ -995,8 +1000,10 @@ struct CityPlayback {
     // OG-489: AchievementManager::recordDeath 0x345ba5 of an NPC (Character::die 0x2f2d95's last call): NPC +428 and, for
     // +428 5 and 6 only, NPC::isCop 0x2fd635 (RetailAchievementState::recordNpcDeath). Empty: reached, throws.
     std::function<void(std::int32_t category, bool cop)> recordNpcDeath;
-    // OG-489: the Items NPC::die dropped on CityRender's path (CityDroppedItem), in drop order.
-    std::vector<CityDroppedItem> droppedItems;
+    // OG-490: Item::drop 0x2fc851's owner (the renderer's CityItemWorld). NULL: NPC::die's drop throws.
+    CityItemDrops* itemDrops = nullptr;
+    // OG-489 / OG-490: the probe count of the Item::drop calls NPC::die made on CityRender's path.
+    std::uint64_t droppedItemCount = 0;
     // OG-489: the probes' counts: pedestrians NPC::die reached, pedestrians a shot's Character::shooted reached, 164
     // get-ups that ended (switchCombatAnimation's setHitByCar(false)), isUnderCar damage, dead bodies DestroyBody
     // released, and fades that ended in forceDespawn.
@@ -1488,6 +1495,11 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false,
                        std::pair<const CityAnimationClip*, double> clip = {}); // OG-489: cityPedestrianClip's clip
+// OG-490: the spawn object's scene root (LevelObject +0x10) as poseCitySpawnMesh places it: SetPosition, the spawn
+// rotation with the pose's yaw, and the metatype scale; the matrix a child of that root (a Character's blood puddle)
+// multiplies its relative transformation by.
+std::array<float, 16> citySpawnRootMatrix(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
+                                          const std::array<float, 3>& rotation); // a RetailSceneMatrix
 bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, const CityPlayback& playback,
                         std::optional<double> payphoneMs = {}, std::optional<double> missionMs = {},
                         const CityMissionCinematic* missionScene = nullptr);

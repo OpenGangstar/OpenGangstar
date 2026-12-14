@@ -2,6 +2,7 @@
 #include <shellapi.h> // OG-481: ShellExecuteW (launchTwitter)
 #include "city_assets.h"
 #include "city_combat_draw.h"
+#include "city_items.h"
 #include "city_particles.h"
 #include "city_view.h"
 #include "intro_movie.h"
@@ -70,6 +71,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -739,6 +741,10 @@ struct CityRender : CityMaterialPipelines {
         // OG-431: the combat scenes borrow the animator database and the CGameFactory declared after them.
         playback.bulletTraceView = nullptr;
         combatDraw.reset();
+        // OG-490: the item world borrows the animator database and the CGameFactory too, and its host this renderer.
+        playback.itemDrops = nullptr;
+        itemWorld.reset();
+        itemHost.reset();
         auto& vk = context;
         VK_CALL(vkDeviceWaitIdle)(vk.device);
         if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
@@ -1108,6 +1114,13 @@ struct CityRender : CityMaterialPipelines {
     // bodies poseCityActors last reported.
     std::unique_ptr<CityCombatDraw> combatDraw;
     std::vector<CityArmedHand> armedHands;
+    // OG-490: the GameObjectManager Items NPC::die drops and the Character blood puddles (city_items.h), their
+    // renderer host (CityRenderItemHost), and whether this update's GS3DStuff::update ran the Item rows at its start
+    // (captureCitySpawnFrame), which its checkPickableProximity (after the object pass) then reads.
+    std::unique_ptr<RetailItemPickupHost> itemHost; // OG-490: CityRenderItemHost
+    std::map<std::int32_t, std::uint64_t> itemUnboundSeen; // recordCityUnboundWeaponPickups' last counts
+    std::unique_ptr<CityItemWorld> itemWorld;
+    bool itemRowsRan = false;
     RetailActorDrawList actorFrame; // This frame's combined lists; queued draws point into it.
     VkBuffer actorBuffer = VK_NULL_HANDLE; // Host-visible vertices then 32-bit indices.
     VkDeviceMemory actorMemory = VK_NULL_HANDLE;
@@ -2047,6 +2060,9 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     // OG-431: every surface the combat scenes can draw (each weapon's gun, second gun and flash, the impacts, a trace).
     if (city.combatDraw)
         for (const auto& surface : city.combatDraw->reservationSurfaces()) reserveMaterial(surface);
+    // OG-490: every surface the item world can draw (the dropped Items' models, the collectible glow, the puddle).
+    if (city.itemWorld)
+        for (const auto& surface : city.itemWorld->reservationSurfaces()) reserveMaterial(surface);
     if (city.sky) {
         reserveMaterial(city.skySurface);
         reserveMaterial(city.sunGlowSurface);
@@ -4206,6 +4222,101 @@ void bindCityMission(CityRender& city)
     if (!city.missionClock) city.missionClock.emplace(city.retailFrameRate);
 }
 
+// OG-490: PlayerTest::addCash 0x301389 of an Item (Item::add 0x2fca3d type 0): CHudManager::reward->setMessage(amount,
+// duration), cash += amount (CityMissionHost::addCash's saturating add; an Item's cash is no mission's reward).
+void addCityPickupCash(CityRender& city, int32_t amount, int32_t durationMs)
+{
+    if (!city.rewardHost) throw std::logic_error("PlayerTest::addCash 0x301389 of an Item before the CHudManager reward.");
+    city.reward.setMessage(*city.rewardHost, amount, durationMs);
+    city.playback.playerCash += std::min(amount, std::numeric_limits<int32_t>::max() - city.playback.playerCash);
+}
+
+// OG-490: the renderer's state CityItemWorld's rows read (city_items.h CityItemFrame), taken at each call: Item::Update's
+// camera (nullopt before CameraManager's load), the wanted level, SpawnPoint::s_outterCenterCiv of this update
+// (nullopt outside the spawn walk's frame), and the pickable test's PlayerTest reads (CityPlayback's player and car;
+// PlayerTest +240 bit 0x400 is the seated car, the only bit checkPickableProximity reads). CityRender has no
+// WeaponManager (weaponManagerBound false).
+CityItemFrame cityItemFrame(const CityRender& city)
+{
+    CityItemFrame frame;
+    if (city.cameraLoaded) frame.cameraPosition = city.camera.manager.position();
+    frame.wantedLevel = city.wanted.level();
+    if (city.spawnFrame) frame.outerCenterCivilian = city.spawnFrame->centers.outerCenter(15);
+    const bool seated = city.playback.vehicle && city.playback.vehicle->occupied;
+    frame.playerFlags240 = seated ? 0x400u : 0u;
+    frame.playerHasVehicle = seated;
+    if (city.playback.player) frame.playerPosition = city.playback.player->position;
+    if (seated) frame.playerVehiclePosition = city.playback.vehicle->position;
+    frame.weaponManagerBound = false;
+    return frame;
+}
+
+// OG-490: the weapon Item pickups CityItemWorld did not run (no WeaponManager) since the last call, into the unbound
+// counts (VEHICLE.md "OG-490", open item).
+void recordCityUnboundWeaponPickups(CityRender& city, std::map<std::int32_t, std::uint64_t>& seen)
+{
+    for (const auto& [type, count] : city.itemWorld->unboundWeaponPickups()) {
+        auto& before = seen[type];
+        if (count > before)
+            city.missionUnboundCalls["Item::pickup 0x2fcff9 of a weapon Item (type " + std::to_string(type) +
+                                     ": WeaponManager)"] += count - before;
+        before = count;
+    }
+}
+
+// OG-490: Item::pickup's callees on CityRender's path (Item::isUsable / Item::add / Item::playPickupSound).
+class CityRenderItemHost final : public RetailItemPickupHost {
+public:
+    explicit CityRenderItemHost(CityRender& owner) : city(owner) {}
+
+    std::int32_t playerGetHealth() override { return city.playback.playerHealth; }
+    std::int32_t playerGetMaxHealth() override { return CityPlayback::playerMaxHealth; }
+    std::int32_t playerHealthWord() override { return city.playback.playerHealth; }
+    std::int32_t playerMaxHealthWord() override { return CityPlayback::playerMaxHealth; }
+    void setPlayerHealthWord(std::int32_t value) override { city.playback.playerHealth = value; }
+    std::int32_t playerContextArmor() override { return city.playback.playerArmor; }
+    void setPlayerContextArmor(std::int32_t value) override { city.playback.playerArmor = value; }
+    void addCash(std::int32_t amount, std::int32_t durationMs) override { addCityPickupCash(city, amount, durationMs); }
+    void setWantedLevel(std::int32_t) override { noOwner("WantedLevelManager +8 store (Item::add of a badge)"); }
+    void processWantedLevel() override { noOwner("WantedLevelManager::_processWantedLevel 0x342e05 (a badge)"); }
+    void recordDroppedCash(std::int32_t amount) override
+    {
+        if (city.achievements) city.achievements->recordDroppedCash(amount);
+    }
+    void recordArmor(std::int32_t id) override
+    {
+        if (city.achievements) city.achievements->recordArmor(id);
+    }
+    void recordHealthPack(std::int32_t id) override
+    {
+        if (city.achievements) city.achievements->recordHealthPack(id);
+    }
+    void recordBadgesEscaped(std::int32_t) override { noOwner("AchievementManager::recordBadgesEscaped (a badge)"); }
+    RetailWeaponState* getWeaponInList(std::int32_t) override { noOwner("WeaponManager::getWeaponInList 0x3314d5"); }
+    bool weaponIsLocked(RetailWeaponState&) override { noOwner("Weapon::isLocked 0x330379"); }
+    void weaponUnlock(RetailWeaponState&) override { noOwner("Weapon::unlock 0x330835"); }
+    std::int32_t getWeaponLimitedTo() override { noOwner("WeaponManager::getWeaponLimitedTo 0x3311d1"); }
+    RetailWeaponState* getCurrentWeapon() override { noOwner("WeaponManager::getCurrentWeapon 0x3314b9"); }
+    std::int32_t weaponType(RetailWeaponState&) override { noOwner("Weapon::getWeaponType 0x330355"); }
+    std::int32_t getAmmo(std::int32_t) override { noOwner("WeaponManager::getAmmo 0x331409"); }
+    void setAmmo(std::int32_t, std::int32_t) override { noOwner("WeaponManager::setAmmo 0x33161d"); }
+    void hudSwitchWeapon(std::int32_t) override { noOwner("CHudManager::switchWeapon 0x323d19"); }
+    // SoundManager +0x8c = 1; playEx(id, ...); +0x8c = 0: RetailAudio::play (AUDIO.md).
+    void playSound(std::int32_t id) override
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.play(static_cast<unsigned>(id), false); });
+    }
+
+private:
+    // NPC::die drops only cash (16) and weapons on this path; a badge, armour or health Item is never created, and a
+    // weapon Item's pickup stops before Item::add (CityItemFrame::weaponManagerBound).
+    [[noreturn]] static void noOwner(const char* callee)
+    {
+        throw std::logic_error(std::string("OG-490: ") + callee + " has no CityRender owner.");
+    }
+    CityRender& city;
+};
+
 void explodeCityMissionVehicle(CityRender& city, std::string_view name); // OG-307, defined below
 
 // RetailMissionHooks::mission/missionHost/conditions for a Script VM site: ScriptManager's mission
@@ -5317,6 +5428,12 @@ void despawnCitySpawnSlot(CityRender& city, size_t slot, const char* caller)
         playback.postLcVehicleActive = false;
     }
     city.spawnScheduler->release(slot);
+    // OG-490: a pedestrian's NPC::OnDespawn 0x2fee69 -> NPC::clean 0x2fd869 -> Character::clean's removeBloodPuddle
+    // 0x2f172d (its puddle leaves its scene, not returned to the pool).
+    if (auto& pose = city.spawnPoses[slot]; pose && pose->npc && pose->npc->melee.bloodPuddleNode) {
+        if (!city.itemWorld) throw std::logic_error("OG-490: a pedestrian's blood puddle without the item world.");
+        city.itemWorld->removeBloodPuddle(pose->npc->melee.bloodPuddleNode);
+    }
     // OG-442: a pedestrian's NPC::OnDespawn 0x2fee69 -> ... Character::cleanPhysic 0x2f2fe1.
     city.playback.releasePedestrianBody(slot);
     city.spawnPoses[slot].reset();
@@ -5496,9 +5613,16 @@ void requireCityCinematicObjectPass(const CityRender& city, const char* frame)
 }
 
 void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
+// OG-490: the device time the item world's scene pools and OnAnimate read (CityRender's gameplay clock).
+uint32_t cityItemTimeMs(const CityRender& city)
+{
+    return static_cast<uint32_t>(city.payphoneGameplayMs.value_or(0));
+}
+
 void captureCitySpawnFrame(CityRender& city, double deltaMs, bool fightNpcs)
 {
     city.spawnFrame.reset();
+    city.itemRowsRan = false;
     city.fightNpcsAtFrameStart = false;
     city.failureStateAtFrameStart.reset();
     city.failureStateAtFrameStart = cityFailureStateOnTop(city);
@@ -5548,6 +5672,16 @@ void captureCitySpawnFrame(CityRender& city, double deltaMs, bool fightNpcs)
                                                                             : playback.player->position;
         city.spawnFrame->pedestrianPursuers = walkCitySpawns(city, city.spawnFrame->centers,
             cityPedestrianWalkElapsedMs(deltaMs), target, std::move(npcs), deltaMs, slots);
+    }
+    // OG-490: GS3DStuff::update's Item rows (the list-1 loop, then the Items' place in the list-0 walk: checkForDespawn,
+    // Item::Update, the pickable vector) in the same updates as the SpawnPoint objects'. Item::drop appends an Item to
+    // list 1 and Item::show moves it to the tail of list 0, after every SpawnPoint object and NPC added before it; no
+    // Item row reads or writes a word of those objects, so the Items run after their walk.
+    if (city.itemWorld && city.payphoneGameplayMs && !city.payphoneRevealMs && !cityFailureStateOnTop(city) &&
+        !cityGs3dUpdateBlocked(city)) {
+        city.itemWorld->updateObjects(static_cast<int32_t>(cityPedestrianWalkElapsedMs(deltaMs)), cityItemTimeMs(city),
+                                      cityItemFrame(city));
+        city.itemRowsRan = true;
     }
 }
 
@@ -5867,9 +6001,45 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     // A hit at 50 km/h or more: NPC::die, the dead release at the clip's end, the fade and its despawn.
     // (The Hummer's top speed on this road is about 54 km/h.)
     const auto releases = playback.pedestrianBodyReleases, fades = playback.pedestrianFades;
+    if (!render.itemWorld) throw std::runtime_error("Pedestrian-hit smoke: no item world.");
+    auto& items = *render.itemWorld;
+    const auto cashBefore = playback.playerCash;
+    const auto pickupsBefore = items.pickups();
+    const auto dropsBefore = playback.droppedItemCount;
     const auto second = runInto(50, 900);
     if (playback.pedestrianDeaths == deaths || !render.spawnPoses[second] || render.spawnPoses[second]->npc->health > 0)
         throw std::runtime_error("Pedestrian-hit smoke: a car hit at 50 km/h or more did not kill the pedestrian.");
+    // OG-490: NPC::die's Item::drop made a cash Item (metatype 16) in the item world. GS3DStuff::checkPickableProximity's
+    // 300 box in a car picks it up when the car is over it: at once when the body lay under the car, else the car backs
+    // over it (the hit pedestrian lies ahead of the car, which braked past it) or drives forward over it. The pickup is
+    // Item::add's PlayerTest::addCash, the sound and Item::lock's RemoveAndDestroy.
+    const auto& drop = items.lastDrop();
+    if (playback.droppedItemCount == dropsBefore || !drop || drop->itemType != 0)
+        throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian's Item::drop made no cash Item.");
+    const auto cashItem = [&]() -> RetailItem* {
+        for (const int32_t list : {0, 1})
+            for (auto* object = items.manager().lists().first(list); object; object = object->next())
+                if (auto* item = dynamic_cast<RetailItem*>(object); item && item->itemType() == 0) return item;
+        return nullptr;
+    };
+    const char* approach = items.pickups() != pickupsBefore ? "ran over it as the pedestrian died" : nullptr;
+    for (const WPARAM direction : {WPARAM('S'), WPARAM('W')}) {
+        if (approach || !cashItem()) break;
+        key(direction, true);
+        for (int frame = 0; frame < 240 && items.pickups() == pickupsBefore && cashItem(); ++frame) update(16);
+        key(direction, false);
+        brake();
+        if (items.pickups() != pickupsBefore) approach = direction == 'S' ? "backed over it" : "drove over it";
+    }
+    std::cout << "OG-490: the dead pedestrian dropped a cash Item of " << drop->amount << " at (" << drop->position[0]
+              << ", " << drop->position[1] << ", " << drop->position[2] << "); "
+              << (approach ? std::string("the car ") + approach
+                           : std::string(cashItem() ? "the car missed it" : "it despawned first"))
+              << "; cash " << cashBefore << " -> " << playback.playerCash << " (" << items.pickups() - pickupsBefore
+              << " pickups, " << items.despawns() << " Item despawns, " << items.itemCount() << " Items left).\n"
+              << std::flush;
+    if (!approach || playback.playerCash != cashBefore + drop->amount)
+        throw std::runtime_error("Pedestrian-hit smoke: the car did not pick up the dropped cash Item.");
     bool secondDespawned = false;
     for (int frame = 0; frame < 1500 && playback.pedestrianFades == fades; ++frame) {
         update(16);
@@ -5881,7 +6051,7 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     std::cout << "OG-489: a car hit at 50 km/h or more killed the pedestrian; "
               << playback.pedestrianBodyReleases - releases << " dead body released; "
               << (playback.pedestrianFades > fades ? "it faded and despawned" : secondDespawned
-                  ? "the SpawnPoint despawned it first" : "it was still fading") << "; " << playback.droppedItems.size()
+                  ? "the SpawnPoint despawned it first" : "it was still fading") << "; " << playback.droppedItemCount
               << " dropped Items.\n" << std::flush;
     if (playback.pedestrianFades == fades && !secondDespawned)
         throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian neither faded nor despawned in 24 s.");
@@ -5998,7 +6168,7 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
     std::cout << "OG-487: a car hit at 50 km/h or more killed the fight NPC " << name << " (clip "
               << o->melee.lastAnimation << " ended: " << (o->melee.clock.animation == -1 ? "yes" : "no") << "); "
               << playback.fightNpcCarHits << " fight NPC car hits, " << playback.fightNpcDeaths << " deaths, "
-              << playback.fightNpcGetUps << " get-ups; " << playback.droppedItems.size() << " dropped Items.\n"
+              << playback.fightNpcGetUps << " get-ups; " << playback.droppedItemCount << " dropped Items.\n"
               << std::flush;
     if (o->melee.clock.animation != -1)
         throw std::runtime_error("Fight-NPC-hit smoke: the dead fight NPC's car-hit clip did not end.");
@@ -7037,6 +7207,9 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     auto& playback = city.playback;
     playback = CityPlayback{};
     playback.bulletTraceView = city.combatDraw.get(); // OG-431
+    // OG-490: the reload's GameObjectManager::Clear (the Items) and the unloaded NPCs' Character::clean (their puddles).
+    if (city.itemWorld) city.itemWorld->clearLevel();
+    playback.itemDrops = city.itemWorld.get();
     city.weaponShopTriggered = false; // OG-404: the loaded level's Shop +0x68
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
@@ -9221,6 +9394,24 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             return cityRenderBulletTraces(city.playback);
         }));
     }
+    // OG-490: the item world's scenes (city_items.h): the dropped Items with their glow billboards and the Character
+    // blood puddles. A SpawnPoint pedestrian's puddle hangs from its scene root (citySpawnRootMatrix, as
+    // poseCitySpawnMesh places the spawn mesh) and fades with its body (NPC::Update's SetMaterialType / SetAlpha
+    // reach the child). A fight NPC's puddle is not placed (VEHICLE.md "OG-490", open item) and so is not drawn.
+    if (city.itemWorld) {
+        for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
+            const auto& pose = city.spawnPoses[slot];
+            if (!pose || !pose->npc || !pose->npc->melee.bloodPuddleNode) continue;
+            auto rotation = pose->rotation;
+            rotation[2] = pose->motion.yaw;
+            CityBloodPuddlePlacement placement;
+            placement.characterRoot = citySpawnRootMatrix(city.spawnMeshes[slot], pose->motion.position, rotation);
+            placement.fadeAlpha = pose->npc->fadeAlpha;
+            city.itemWorld->placeBloodPuddle(pose->npc->melee.bloodPuddleNode, placement);
+        }
+        cityAppendActorDrawList(city.actorFrame,
+                                city.itemWorld->drawList(cityItemTimeMs(city), cameraEye, cameraNode.target));
+    }
     if (!city.actorFrame.surfaces.empty()) {
         const auto& frame = city.actorFrame;
         const VkDeviceSize vertexBytes = frame.vertices.size() * sizeof(CityVertex);
@@ -9257,14 +9448,29 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                          frame.registrations.at(k).transparentList);
         }
     }
+    // OG-490: the faded copies of dead pedestrians' surfaces (queued draws point into it until flushTransparent).
+    std::deque<CitySurface> fadedSurfaces;
     if (!city.spawnPoses.empty() && city.payphoneGameplayMs && !failed) {
         const bool ambient = !postFightMs && !payphoneMs;
         for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
             // OG-332: the SpawnPoint car the player drives is the CityPlayback car, drawn in the mission scenes too.
             if (!city.spawnPoses[slot] || !(ambient || citySpawnSlotIsPlaybackCar(city, slot))) continue;
             const auto& mesh = city.spawnMeshes[slot];
+            const auto& npc = city.spawnPoses[slot]->npc;
+            std::set<const CitySurfaceNode*> alphaNodes;
             for (size_t index = mesh.firstSurface; index < mesh.firstSurface + mesh.surfaceCount; ++index) {
                 const auto& surface = city.surfaces[index];
+                if (npc && npc->fadeAlpha) {
+                    // OG-490: NPC::Update 0x3007f4's fade: GS3DStuff::SetMaterialType(node, 25) 0x2dc0a5 gives every
+                    // material of the Character's scene type 25 (a transparent pass), and SetAlpha(node, alpha, 0)
+                    // 0x2df34d writes the alpha into material 0 of each mesh node (the node's first surface).
+                    if (!surface.material) throw std::logic_error("OG-490: a pedestrian surface without its material state.");
+                    auto& faded = fadedSurfaces.emplace_back(surface);
+                    faded.materialMode = CityMaterialMode::textureVertexAlpha;
+                    if (alphaNodes.insert(surface.node.get()).second) faded.material->setAlpha(*npc->fadeAlpha, 0);
+                    queueSurface(faded, cityFragment(faded, brightness));
+                    continue;
+                }
                 queueSurface(surface, cityFragment(surface, brightness));
             }
         }
@@ -11655,6 +11861,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (!smokeTest) touch->pollGamepad(window);
             auto& playback = cityRender->playback;
             playback.bulletTraceView = cityRender->combatDraw.get(); // OG-431: the BulletTraceManager impacts
+            playback.itemDrops = cityRender->itemWorld.get();        // OG-490: Item::drop and the blood puddles
             const auto previous = playback.elapsedMs;
             const auto now = std::chrono::steady_clock::now();
             const auto delta = openingSmokeTest ? milliseconds :
@@ -11928,6 +12135,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->audio)
                     for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
                 playback.meleeSounds.clear();
+                // OG-490: GS3DStuff::checkPickableProximity 0x2deba1 (0x2e0a3c), after PlayerTest::Update and the
+                // Vehicles' steps, over the pickable vector this update's Item rows filled at its start.
+                if (cityRender->itemRowsRan && cityRender->itemWorld) {
+                    cityRender->itemRowsRan = false;
+                    cityRender->itemWorld->checkPickableProximity(cityItemFrame(*cityRender));
+                    recordCityUnboundWeaponPickups(*cityRender, cityRender->itemUnboundSeen);
+                }
             };
             const auto playDoorSounds = [&](const CityDoorSounds& doorSounds) {
                 if (cityRender->audio && (doorSounds.closed || doorSounds.opening)) {
@@ -14714,6 +14928,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::make_unique<CityRender::LevelObjectHighlights>(*render->animatorDatabase, *assets);
                     retailLoadHighlights(*assets, "./Highlights.array", render->levelObjectHighlights->pools,
                                          render->levelObjectHighlights->gameFactory, render->levelObjectHighlights->tables);
+                    // OG-490: the GameObjectManager Items NPC::die drops and Character::loadBloodObjects' puddle pool
+                    // (GS3DStuff::load step 11), over the load's CGameFactory and metatypes.gmap (city_items.h).
+                    render->itemHost = std::make_unique<CityRenderItemHost>(*render);
+                    render->itemWorld = std::make_unique<CityItemWorld>(CityItemWorld::Owners{
+                        *assets, *render->animatorDatabase, render->levelObjectHighlights->gameFactory,
+                        loadCityMetatypeCatalog(*assets), *render->itemHost, true}); // Character::b_isBloodOn (.data 1)
+                    render->playback.itemDrops = render->itemWorld.get();
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
                     render->respawnTargets = loadCityRespawnTargets(city); // OG-468: Respawn's list-2 objects
@@ -19864,7 +20085,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << render.playback.pedestrianUnderCarDamage << " under-car damages; "
                                   << render.playback.pedestrianBodyReleases << " dead bodies released; "
                                   << render.playback.pedestrianFades << " fade despawns; "
-                                  << render.playback.droppedItems.size() << " dropped Items.\n" << std::flush;
+                                  << render.playback.droppedItemCount << " dropped Items.\n" << std::flush;
+                        if (render.itemWorld)
+                            std::cout << "OG-490: " << render.itemWorld->itemCount() << " Items in the world; "
+                                      << render.itemWorld->pickups() << " pickups; " << render.itemWorld->despawns()
+                                      << " Item despawns.\n" << std::flush;
                         std::cout << "OG-487: " << render.playback.fightNpcCarHits << " car hits on a fight NPC; "
                                   << render.playback.fightNpcDeaths << " fight NPC deaths; " << render.playback.fightNpcGetUps
                                   << " fight NPC get-ups.\n" << std::flush;

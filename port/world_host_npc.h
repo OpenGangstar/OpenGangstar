@@ -110,8 +110,10 @@ bool retailCharacterUpdateAnimation(RetailCharacter &character, RetailActorAnima
 //   object->OnDespawn() (vt+0x1c); s_type (re-read) 5 or 3: SpawnPoint::releaseSpawnObject 0x306569
 //   and GameObjectManager::Remove (the list unlink); otherwise RemoveAndDestroy 0x315f05.
 // The return value (the next object) is the caller's; forceDespawn discards it.
+// OG-490: `lock` is the Lock::getInstance() 0x2fd1cd identity read and setTarget (RetailLockInstance in the session;
+// CityRender's item world passes its own, which never names an Item).
 struct RetailDespawnOwners {
-    RetailLockInstance &lock;
+    RetailLevelObjectLock &lock;
     RetailEventManager &events;
     RetailLevelObjectTables &tables;
     RetailGameObjectManagerLists &gom;

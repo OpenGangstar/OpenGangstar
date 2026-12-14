@@ -539,6 +539,8 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     world->actors.push_back(std::move(player));
     auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
     auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops; // OG-490: NPC::die's Item::drop and the puddle
+    playback->itemDrops = &drops;
     auto random48 = std::make_unique<RetailRandom48>();
     playback->random48 = random48.get();
     playback->player = CityPlayerPose{{100, 0, 0}, 0};
@@ -798,10 +800,11 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     require(evNpc.size() == evBeforeKill + 2 && evNpc[evBeforeKill] == std::pair<int32_t, int32_t>{9, 0} &&
                 evNpc[evBeforeKill + 1] == std::pair<int32_t, int32_t>{14, 0},
             "The killed pedestrian's EvNPC 9 (notifyAttacked) then 14 (NPC::die).");
-    require(playback->droppedItems.size() == 1 && playback->droppedItems[0].metatype == 16 &&
-                playback->droppedItems[0].pickupMetatype == 16 && playback->droppedItems[0].amount == int16_t(26) &&
-                playback->droppedItems[0].position == sturdy->pose.position,
-            "NPC::die did not drop the record's cash (Item::drop(16, position, 26)) and nothing else.");
+    require(drops.drops.size() == 1 && drops.drops[0].metatype == 16 && drops.drops[0].amount == 26 &&
+                drops.drops[0].position == sturdy->pose.position && playback->droppedItemCount == 1 &&
+                sturdy->npc.melee.bloodPuddleNode && drops.puddles == 1,
+            "NPC::die did not drop the record's cash (Item::drop(16, position, 26)) and nothing else, or showed no "
+            "puddle (Character::showBloodPuddle's grab).");
     require(sturdyHost->dead() && !sturdyHost->dying(), "The killed pedestrian's ContactListener isDead / isDying.");
     // The dead body: the clip to its end at speed 2 (300 ms), then -1: NPC::Update's dead release (DestroyBody at -1),
     // the fade (+420 from -5000: 5 s lying, then 3 s to alpha 0) and GS3DStuff::forceDespawn.
@@ -888,14 +891,13 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     // is created by equipWeapon(false, false) and dropped (Item::drop(8): pickup 9, no amount) at its position, then the
     // cash 50 cm further along y (64); recordDeath (+428 3: AchievementManager::recordDeath 0x345bd8 asks NPC::isCop
     // for +428 5 and 6 only).
-    playback->droppedItems.clear();
+    drops.drops.clear();
     copHost->hitByCar(1, 80, vehicle);
     require(cop->npc.health == 0 && deaths.back() == std::pair<int32_t, bool>{3, false} &&
-                playback->droppedItems.size() == 2 && playback->droppedItems[0].metatype == 8 &&
-                playback->droppedItems[0].pickupMetatype == 9 && !playback->droppedItems[0].amount &&
-                playback->droppedItems[0].position == cop->pose.position &&
-                playback->droppedItems[1].metatype == 16 && playback->droppedItems[1].amount == int16_t(64) &&
-                playback->droppedItems[1].position ==
+                drops.drops.size() == 2 && drops.drops[0].metatype == 8 &&
+                !drops.drops[0].amount && drops.drops[0].position == cop->pose.position &&
+                drops.drops[1].metatype == 16 && drops.drops[1].amount == 64 &&
+                drops.drops[1].position ==
                     std::array<float, 3>{cop->pose.position[0], cop->pose.position[1] + 50, cop->pose.position[2]} &&
                 cop->npc.melee.weapon.type == 0,
             "The killed cop did not drop its Beretta (pickup 9) and then its cash 50 cm along y.");
@@ -1068,6 +1070,8 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
                 require(actor.combatClips.count(id) == 1, "A fight actor lacks a Character::hitByCar clip.");
     auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
     auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops; // OG-490: NPC::die's Item::drop and the puddle
+    playback->itemDrops = &drops;
     auto random48 = std::make_unique<RetailRandom48>();
     playback->random48 = random48.get();
     playback->player = CityPlayerPose{{100, 0, 0}, 0};
@@ -1168,8 +1172,8 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
     guardBody->host()->hitByCar(1, 80, vehicle);
     require(guard.health == 0 && (guard.melee.movementFlags & 0x4000u) && guard.melee.clock.animation == 19 &&
                 playback->fightNpcDeaths == 1 && deaths == std::vector<std::pair<int32_t, bool>>{{5, false}} &&
-                !playback->fightAiState("Guard_00") && playback->droppedItems.size() == 1 &&
-                playback->droppedItems[0].metatype == 16 && playback->droppedItems[0].amount == int16_t(69) &&
+                !playback->fightAiState("Guard_00") && drops.drops.size() == 1 &&
+                drops.drops[0].metatype == 16 && drops.drops[0].amount == 69 &&
                 ranOver == 2 && cityCarHitClipShown(guard.health, guard.melee),
             "A fight NPC a car killed: NPC::die(false) (0x4000, recordDeath, EvNPCDeath, the cash), setHitByCar.");
     {

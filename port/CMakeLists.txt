@@ -126,6 +126,7 @@ target_link_libraries(opengangstar_assets PRIVATE ole32 shell32 uuid windowscode
 
 add_executable(gangstar-wch
     city_combat_draw.cpp
+    city_items.cpp
     city_view.cpp
     intro_movie.cpp
     main.cpp
@@ -1650,6 +1651,19 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME city_combat_draw_assets COMMAND city_combat_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+
+# OG-490: CityRender's GameObjectManager Items and Character blood puddles (city_items.h), compiled into gangstar-wch.
+if(BUILD_TESTING)
+    add_executable(city_items_test tests/city_items.cpp city_items.cpp city_combat_draw.cpp city_view.cpp)
+    target_link_libraries(city_items_test PRIVATE opengangstar_session opengangstar_assets opengangstar_physics)
+    if(MSVC)
+        target_compile_options(city_items_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME city_items_assets COMMAND city_items_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+    add_test(NAME city_items COMMAND city_items_test)
 endif()
 
 # OG-201 (HOST_INVENTORY.md K22): RetailWorldSpawnHost, the production RetailSpawnPointHost and its

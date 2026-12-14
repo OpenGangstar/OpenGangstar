@@ -126,6 +126,10 @@ class RetailItemPickupCallees {
     virtual void lock() = 0;            // Item::lock 0x2fc67d
 };
 void retailItemPickup(RetailItemPickupCallees &); // Item::pickup 0x2fcff9
+// OG-490: Item::pickup 0x2fcff9 over one canonical RetailItem: Item::unlocked, Item::isUsable, Item::add,
+// Item::playPickupSound and Item::lock are the Item's own (retail_level_object_kinds.h, OG-348). The session's
+// GS3DStuff::checkPickableProximity (RetailWorldGs3d::pickup) and CityRender's item world (city_items.h) call it.
+void retailItemPickup(RetailItem &);
 
 // ------------------------------------------------------------------ Vehicle::initializeDriver
 class RetailVehicleDriverCallees {

@@ -161,6 +161,18 @@ class RetailWorldKindsSessionBinding final : public RetailWorldKindsSession {
     std::function<RetailWorldSession &()> session;
 };
 
+// OG-490: the Item scene bodies RetailWorldKindsHost runs, shared with CityRender's item world (city_items.h):
+//   retailItemAnimate         Item::animate(true, true, true) 0x2fcb9d over the Item's sceneNode: with a first animator
+//                             and a timeline controller, setLoop(true) and jumpTo(startTime);
+//   retailItemPlaceBillboard  Item::grabSceneNode 0x2fcc2c..0x2fcca4: billboard setScale(glow getScale), setPosition
+//                             (main getPosition + glow getPosition), updateAbsolutePosition(false); a NULL glow node
+//                             throws (the original dereferences it);
+//   retailItemShowBillboard   Item::show 0x2fc586..0x2fc594: the billboard's ISceneNode setVisible(true) (its
+//                             CGameBillboardFactory state, then the scene root).
+void retailItemAnimate(RetailActorScene &main);
+void retailItemPlaceBillboard(RetailActorScene &billboard, const void *glowNode, RetailActorScene &main);
+void retailItemShowBillboard(RetailGameBillboardFactory &, RetailActorScene &billboard);
+
 struct RetailWorldKindsOwners {
     RetailWorldKindsSession &session;
     FileSystemBase &files;                  // CResFileManager (CGameBillboardFactory's scenes)

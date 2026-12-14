@@ -6,8 +6,6 @@
 // Strict stops (callees with no native owner; each throws naming the original):
 //   Vehicle::isDoorClear(bool, b2Body*) 0x30a731     checkVehicleProximity 0x2dc854 / 0x2dc938, for a
 //                                                    Vehicle inside its +928 box (K09 / K06 doors, OG-273)
-//   Item::isUsable 0x2fc495, Item::add 0x2fca3d,     Item::pickup 0x2fd008 / 0x2fd012 / 0x2fd018, for an
-//   Item::playPickupSound 0x2fcef9                   unlocked s_type 15 Item inside the pickable box (K27)
 //   Character::positionInVehicle(bool) 0x2f4a79      Vehicle::initializeDriver 0x30a8de with an NPC driver
 //                                                    (the K19 RetailNpcCombatBindingHost row; the Player's
 //                                                    is the K04 RetailPlayerHost row)
@@ -368,28 +366,29 @@ void RetailWorldGs3d::hudNotNearCar() { o.hud.notNearCar(); }
 bool RetailWorldGs3d::isInCinematic() { return o.inCinematic(); }
 
 namespace {
-// Item::pickup's callees over the canonical RetailItem (K27 RetailLevelObjectKinds).
+// Item::pickup's callees over the canonical RetailItem (K27 RetailLevelObjectKinds). OG-490: the steps are the Item's
+// own (OG-348: Item::isUsable / add / playPickupSound over its kinds host's RetailItemPickupHost).
 struct ItemPickup final : RetailItemPickupCallees {
     RetailItem &item;
     explicit ItemPickup(RetailItem &value) : item(value) {}
-    bool unlocked() override { return item.unlocked(); } // 0x2fc12d
-    bool isUsable() override {
-        throw std::logic_error("Item::isUsable 0x2fc495 (Item::pickup 0x2fd008) has no native owner (K27 Item).");
-    }
-    void add() override { throw std::logic_error("Item::add 0x2fca3d (Item::pickup 0x2fd012) has no native owner (K27 Item)."); }
-    void playPickupSound() override {
-        throw std::logic_error("Item::playPickupSound 0x2fcef9 (Item::pickup 0x2fd018) has no native owner (K27 Item).");
-    }
-    void lock() override { item.lock(); } // 0x2fc67d
+    bool unlocked() override { return item.unlocked(); }          // 0x2fc12d
+    bool isUsable() override { return item.isUsable(); }          // 0x2fc495 (Item::pickup 0x2fd008)
+    void add() override { item.add(); }                           // 0x2fca3d (0x2fd012)
+    void playPickupSound() override { item.playPickupSound(); }   // 0x2fcef9 (0x2fd018)
+    void lock() override { item.lock(); }                         // 0x2fc67d
 };
 } // namespace
+
+void retailItemPickup(RetailItem &item) {
+    ItemPickup callees(item);
+    retailItemPickup(callees);
+}
 
 void RetailWorldGs3d::pickup(RetailGs3dObject object) {
     auto *item = dynamic_cast<RetailItem *>(object);
     if (!item)
         throw std::logic_error("GS3DStuff::checkPickableProximity 0x2dece0: an s_type 15 pickable that is not an Item.");
-    ItemPickup callees(*item);
-    retailItemPickup(callees);
+    retailItemPickup(*item);
 }
 
 namespace {

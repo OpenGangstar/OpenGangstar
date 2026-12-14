@@ -576,6 +576,8 @@ void verifyArmedNpc()
         for (const auto& [id, name] : cityPedestrianClipNames) pedestrianActor->combatClips.emplace(id, meleeTestClip(id, name));
         opening.payphone->weaponMetatypes[50].object.objectFields[0] = 0x3;
         CityPlayback playback;
+        CityItemDropRecorder drops; // OG-490: NPC::die's Item::drop and the puddle
+        playback.itemDrops = &drops;
         armed(playback);
         playback.player = CityPlayerPose{{0, -1000, 0}, 0};
         playback.playerHealth = 10000;
@@ -611,7 +613,7 @@ void verifyArmedNpc()
                 if (!died)
                     require(npc->health <= 0 && (npc->melee.movementFlags & 0x2000u) && playback.pedestrianDeaths == 1 &&
                                 deaths == std::vector<std::pair<int32_t, bool>>{{0, false}} &&
-                                playback.droppedItems.size() == 1 && playback.droppedItems[0].amount == int16_t(26),
+                                drops.drops.size() == 1 && drops.drops[0].amount == 26,
                             "The shot pedestrian's NPC::Update did not die(true) (175, 0x2000, recordDeath, cash).");
                 died = true;
             }
@@ -1040,11 +1042,15 @@ void verifyFightAi()
         require(playback.fightAi && !playback.fightAiState("Loco_00"), "The +428 6 respawn kept its controller.");
         // OG-438 review: nor the renderer's impact-scene consumer (a sentinel: detachedCopy never dereferences it).
         playback.bulletTraceView = reinterpret_cast<RetailBulletTraceHost*>(&playback);
+        CityItemDropRecorder itemWorld; // OG-490 review: nor the renderer's item world
+        playback.itemDrops = &itemWorld;
         auto copy = playback.detachedCopy();
         playback.bulletTraceView = nullptr;
+        playback.itemDrops = nullptr;
         require(copy.fightAi && copy.fightAi != playback.fightAi && copy.locoOpponents.count("Loco_00"),
                 "detachedCopy shared the playback's AIManager.");
         require(!copy.bulletTraceView && !copy.bulletTraces, "detachedCopy shared the bullet traces or their view.");
+        require(!copy.itemDrops, "detachedCopy shared the renderer's item world (CityPlayback::itemDrops).");
     }();
     std::cout << "Opcode 46 aims the faction 1 / 2 NPCs (getAttackableTarget) at once; a GuardController detects, "
                  "loses and re-detects the player, answers a hit, gives up after " << waitFrames

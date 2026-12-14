@@ -68,6 +68,7 @@
 #include "retail_visibility.h"
 #include "world_host_npc_combat.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -134,6 +135,14 @@ RetailCombatObject retailGetAttackableTarget(RetailAttackableTargetWorld &, Reta
 // Item::drop 0x2fc860..0x2fc8f4: 0 -> 1, 8 / 41 -> 9, 42 / 155 -> 156, 123 -> 124, 128 -> 129, 130 -> 131;
 // any other metatype stays.
 std::int32_t retailItemDropMetatype(std::int32_t metatype);
+// OG-490: Item::drop(int, vector3d, int) 0x2fc851 over one GameObjectManager's lists: CreateGameObjectFromMetatype
+// 0x315969 of retailItemDropMetatype(metatype) (an object that is no Item throws RetailCombatError), AddGameObjectOfType
+// (s_type[+36]), vt+0x40 Item::SetPosition, +104 = amount when non-zero, +4 |= 0x101, GameObjectManager::Add(item, 1),
+// Item::unlock, vt+0x18 LevelObject::OnSpawn. The session's RetailWorldNpcCombat::dropItem and CityRender's item world
+// (city_items.h) both run it. Returns the new Item.
+class RetailItem;
+RetailItem &retailItemDrop(RetailGameObjectManagerLists &, std::int32_t metatype, const std::array<float, 3> &position,
+                           std::int32_t amount);
 // OG-363: LevelObject vt+0x5c getSkinMesh on a native object: an NPC's Character +172 (RetailNpc::skinMeshNode),
 // the Player's Character +172 (RetailPlayerObject::skinMeshNode), a Vehicle's +324 (RetailVehiclePooledScene::
 // skin), NULL for any other LevelObject kind (LevelObject::getSkinMesh 0x2f74f9). A RetailCharacter that is

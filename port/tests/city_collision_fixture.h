@@ -51,6 +51,32 @@
 #include <vector>
 
 namespace city_collision {
+// OG-490: CityPlayback::itemDrops for the fixtures without a renderer: NPC::die's Item::drop calls recorded in order, and
+// Character::showBloodPuddle / removeBloodPuddle over a distinct non-NULL word per puddle (the item world's pooled scene).
+struct CityItemDropRecorder final : CityItemDrops {
+    struct Drop {
+        int32_t metatype;
+        std::array<float, 3> position;
+        int32_t amount;
+    };
+    std::vector<Drop> drops;
+    std::array<char, 64> puddleWords{};
+    size_t puddles = 0, removedPuddles = 0;
+    void dropItem(int32_t metatype, const std::array<float, 3>& position, int32_t amount) override
+    {
+        drops.push_back({metatype, position, amount});
+    }
+    void showBloodPuddle(void*& puddle) override
+    {
+        if (!puddle) puddle = &puddleWords.at(puddles++);
+    }
+    void removeBloodPuddle(void*& puddle) override
+    {
+        if (puddle) ++removedPuddles;
+        puddle = nullptr;
+    }
+};
+
 // A CityOpening built in place on the heap (`make` returns one by value; C++17 elides the copy into the new object).
 template <typename Make> std::unique_ptr<CityOpening> heapOpening(Make&& make)
 {

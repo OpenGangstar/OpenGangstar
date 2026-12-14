@@ -1394,6 +1394,12 @@ void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& po
     }
 }
 
+std::array<float, 16> citySpawnRootMatrix(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
+                                          const std::array<float, 3>& rotation)
+{
+    return sceneMatrix(placementTransform(position, rotation, mesh.actor->scale, rotation[2]));
+}
+
 CityFrustum cityFrustum(const CityCameraMatrix& camera)
 {
     const auto plane = [&](size_t axis, float sign) {
@@ -4300,15 +4306,14 @@ public:
     // OG-489: NPC::die 0x2ff044..0x2ff050: EvNPCDeath {17, 0, npc} raised through the session's AIManager EventManager
     // (AIManager::onEvent 0x34019d's removeNpcTarget; the WantedLevelManager does not attach 17).
     void raiseNpcDeath(MeleeObject npc) override;
-    // OG-489: Item::drop(int, vector3d, int) 0x2fc851 on CityRender's path: CityDroppedItem.
+    // OG-490: Item::drop(int, vector3d, int) 0x2fc851 on CityRender's path: the renderer's item world (CityItemDrops).
     void dropItem(std::int32_t metatype, const RetailCombatPoint& position, std::int32_t amount) override
     {
-        CityDroppedItem item;
-        item.metatype = metatype;
-        item.pickupMetatype = retailItemDropMetatype(metatype); // 0x2fc860..0x2fc8f4
-        item.position = position;                                // 0x2fc8b6 vt+0x40 Item::SetPosition
-        if (amount != 0) item.amount = static_cast<std::int16_t>(amount); // 0x2fc8b8..0x2fc8be strh +104
-        playback.droppedItems.push_back(item);
+        if (!playback.itemDrops)
+            throw std::logic_error("OG-490: Item::drop 0x2fc851 (metatype " + std::to_string(metatype) +
+                                   ") with no CityRender item world bound (CityPlayback::itemDrops).");
+        playback.itemDrops->dropItem(metatype, position, amount);
+        ++playback.droppedItemCount;
     }
     bool playerUnknown417() override { meleeUnported("PlayerTest +417 (arrest)"); }
     void setPlayerUnknown424(bool) override { meleeUnported("PlayerTest +424 (arrest)"); }
@@ -6393,8 +6398,16 @@ void MeleeNpc::npcCharacterDie(bool animate)
         RetailActorHeadingPoint shadowAbsolutePosition() override { return n.self.pose->position; }
         void showBloodPuddle(const RetailActorHeadingPoint&) override
         {
-            if (n.characterGlobals.bloodOn) n.self.melee->bloodPuddle = true; // b_isBloodOn (.data 1)
-            n.self.melee->shadowHidden = true;                                 // shadowNode->setVisible(false)
+            if (n.characterGlobals.bloodOn) { // b_isBloodOn (.data 1)
+                // OG-490: the grab, SetMaterialFlag, addChild, setVisible, setLoop(false) and setPosition are the
+                // renderer's puddle pool's (CityItemDrops::showBloodPuddle).
+                if (!n.playback.itemDrops)
+                    throw std::logic_error("OG-490: Character::showBloodPuddle 0x2f2cd9 with no CityRender item world "
+                                           "bound (CityPlayback::itemDrops).");
+                n.playback.itemDrops->showBloodPuddle(n.self.melee->bloodPuddleNode);
+                n.self.melee->bloodPuddle = true;
+            }
+            n.self.melee->shadowHidden = true; // shadowNode->setVisible(false)
         }
         void removeBloodPuddle() override { meleeUnported("Character::removeBloodPuddle 0x2f172d (the player's death)"); }
         void recordDeath() override
@@ -6475,6 +6488,9 @@ CityPlayback CityPlayback::detachedCopy() const
     // cannot reach this playback's traces or CityRender's CityCombatDraw.
     copy.bulletTraces.reset();
     copy.bulletTraceView = nullptr;
+    // OG-490 review: nor the renderer's item world (CityItemDrops): a copy's NPC::die must not create Items or grab
+    // puddles in this playback's world (it throws instead, as an unbound item world does).
+    copy.itemDrops = nullptr;
     // OG-485: nor the Characters' bodies (they stay this playback's, in its vehicle world).
     copy.characterBodies.reset();
     return copy;

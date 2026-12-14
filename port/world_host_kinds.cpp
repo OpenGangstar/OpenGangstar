@@ -230,7 +230,7 @@ void RetailWorldKindsHost::setupItemSceneNode(RetailItem &item, int, RetailActor
 }
 
 // Item::animate(true, true, true) 0x2fcb9d over the Item's sceneNode (+0x10), which Item::grabSceneNode passes.
-void RetailWorldKindsHost::animateItem(RetailItem &, RetailActorScene &main) {
+void retailItemAnimate(RetailActorScene &main) {
     auto &root = main.root();
     if (!root.animatorCount())
         return; // 0x2fcbb4
@@ -240,10 +240,10 @@ void RetailWorldKindsHost::animateItem(RetailItem &, RetailActorScene &main) {
     timeline->setLoop(true);                // vt+0x40 setLoop(loop)
     timeline->jumpTo(timeline->startTime()); // vt+0xc jumpTo(controller +0x10)
 }
+void RetailWorldKindsHost::animateItem(RetailItem &, RetailActorScene &main) { retailItemAnimate(main); }
 
 // Item::grabSceneNode 0x2fcc2c..0x2fcca4.
-void RetailWorldKindsHost::placeItemBillboard(RetailItem &, RetailActorScene &billboard, const void *glowNode,
-                                              RetailActorScene &main) {
+void retailItemPlaceBillboard(RetailActorScene &billboard, const void *glowNode, RetailActorScene &main) {
     // Item +0x64 attachedNode: Item::setupSceneNode's getSceneNodeFromUID result, NULL when the badge lookup
     // failed (the original then calls through it).
     if (!glowNode)
@@ -257,12 +257,19 @@ void RetailWorldKindsHost::placeItemBillboard(RetailItem &, RetailActorScene &bi
     node.setPosition({root[0] + offset[0], root[1] + offset[1], root[2] + offset[2]}); // vt+0xb4
     node.updateAbsolutePosition(false);                                                // vt+0xd0
 }
+void RetailWorldKindsHost::placeItemBillboard(RetailItem &, RetailActorScene &billboard, const void *glowNode,
+                                              RetailActorScene &main) {
+    retailItemPlaceBillboard(billboard, glowNode, main);
+}
 
 // Item::show 0x2fc586..0x2fc594: billboard +0x64 vt+0x50, ISceneNode::setVisible 0x27305d (true).
-void RetailWorldKindsHost::showItemBillboard(RetailItem &, RetailActorScene &billboard) {
+void retailItemShowBillboard(RetailGameBillboardFactory &billboards, RetailActorScene &billboard) {
     auto &state = billboards.billboard(billboard);
     state.setVisible(true);
     billboard.root().setVisible(state.visible());
+}
+void RetailWorldKindsHost::showItemBillboard(RetailItem &, RetailActorScene &billboard) {
+    retailItemShowBillboard(billboards, billboard);
 }
 
 // ---------------------------------------------------------------- Item::pickup's steps (OG-348)

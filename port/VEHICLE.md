@@ -2845,9 +2845,10 @@ and the despawn.
 
 - **Dropped Items are records only (`CityPlayback::droppedItems`).** CityRender has no GOM Item lists, Item scene pools,
   billboards or GS3DStuff pickable vector. A dropped cash or weapon Item is neither drawn nor collectible. This is the
-  smallest faithful representation: the pickup metatype, the position and the amount.
+  smallest faithful representation: the pickup metatype, the position and the amount. (OG-490: real Items, see
+  "OG-490".)
 - **The fade alpha and the blood puddle are recorded, not drawn** (`fadeAlpha`, `CityMeleeState::bloodPuddle`). The
-  pedestrian is drawn opaque until its despawn.
+  pedestrian is drawn opaque until its despawn. (OG-490: drawn, see "OG-490".)
 - **NPC::UpdateCarPosIfUnderWheel's wheel lift is not ported.** CityRender keeps no skinned box for a Character
   (`Entry::box` is set only for a CastRay), so no wheel is lifted over a body.
 - **The under-car damage is unreachable in CityRender.** It needs one NPC::Update with more than 999 ms elapsed, because
@@ -2997,3 +2998,131 @@ pedestrian's (OG-489), over the fight NPC's words.
 - Smokes: every smoke rc 0 and identical to the base's apart from the probe line, the fight-NPC lines of the
   pedestrian-hit smoke and the frame-timing lines.
 - Matrix (15 cases): identical to orch b159 apart from the new `OG-487:` probe line (all zero counts). No pin moved.
+
+# OG-490: CityRender Item pickups, the dead-body fade and the blood puddle (completes OG-489)
+
+NPC::die's dropped Items (cash, weapons) are real Items of a CityRender item world, drawn and collected with the
+original's effects. The dead pedestrian's fade and its blood puddle are drawn through the city Vulkan pipeline. The
+OG-489 records (`CityDroppedItem`, `CityPlayback::droppedItems`) are gone.
+
+## Original (`build/reviews/OG-490/arm`)
+
+- `Item::drop(int, vector3d, int)` 0x2fc851: the drop remap 0x2fc860..0x2fc8f4 (`retailItemDropMetatype`), then
+  GameObjectManager::CreateGameObjectFromMetatype 0x2fc896, AddGameObjectOfType 0x2fc8aa, Item::SetPosition (vt+0x40,
+  0x2fc8b6), the amount (`strh +104` 0x2fc8be, only when non-zero), `+4 |= 0x101` 0x2fc8c0..0x2fc8c8,
+  GameObjectManager::Add(item, 1) 0x2fc8ce, Item::unlock 0x2fc8d4 and vt+0x18 0x2fc8de. NPC::die (`retailNpcDie`)
+  drops the weapon when Weapon::dropsOnNPCDeath (and lifts the cash drop 50 on y), then the cash Item 16 of the NPC's
+  cash amount.
+- `Item::Update` 0x2fc749: LevelObject::Update. Unlocked: the camera distance squared against 25000000 (0x2fc848). A
+  shown Item (`+4` bit 1) farther away hides (Item::hide 0x2fc519: list 1); a hidden one at that distance or nearer
+  shows (Item::show 0x2fc56d: the tail of list 0, Item::grabSceneNode 0x2fcbdd). Locked: the +0x60 timer against +0x5c,
+  then Item::unlock 0x2fc7fe. Type 3 (badge) locks when the global at 0x2fc81c has a zero +8 (0x2fc82a).
+- `Item::grabSceneNode` 0x2fcbdd: the pooled model, the collectible_glow billboard (CGameBillboardFactory pool), the
+  model's animation and the billboard placed at the model's `collectible_glow_dummy` node.
+- `GS3DStuff::update` 0x2e078d: the list-1 loop (the next object read after the call), the pickable vector cleared, the
+  list-0 walk (GS3DStuff::checkForDespawn 0x2dd0c1; a visible object's update; `+4 & 8` joins the pickables), and at its
+  end `GS3DStuff::checkPickableProximity` 0x2deba1: a 300 box in a car (`PlayerTest +240 & 0x400` and a vehicle), else
+  100, around the player; Item::pickup for each Item in the box.
+- `Item::pickup` 0x2fcff9: `if (!unlocked()) return; if (isUsable()) { add(); playPickupSound(); lock(); }`.
+  Item::isUsable 0x2fc495, Item::add 0x2fca3d (cash: PlayerTest::addCash, the "+$" message, the dropped-cash
+  achievement; health, armour; weapons through the WeaponManager), Item::playPickupSound 0x2fcef9, Item::lock 0x2fc67d
+  (`+4 |= 0x100`, dropSceneNode, GameObjectManager::RemoveAndDestroy).
+- `GS3DStuff::checkForDespawn` 0x2dd0c1: `+4 & 0x490`; 0x800 despawns at once; else the distance from the outer centre
+  (s_outterCenterCiv) against the type's limit.
+- `Character::loadBloodObjects` 0x2f18b5: SceneNodeManager::findOrCreatePool("./blood_puddle.bdae", 8, CGameFactory).
+- `Character::showBloodPuddle` 0x2f2cd9 (from Character::die 0x2f2d95 when blood is on): the grab, SetMaterialFlag 2 / 4
+  / 16, addChild under the Character's root, visible, the first timeline's setLoop(false), setPosition(0, 0, -13).
+- `Character::removeBloodPuddle` 0x2f172d (Character::clean 0x2f3039, NPC::clean 0x2fd869): hidden, removeChild; the
+  node is not returned to its pool.
+- `NPC::Update` 0x2ffe0d, the dead branch at 0x3007f4: alpha = +420 from -5000 over 3000 ms, then forceDespawn.
+  GS3DStuff::SetMaterialType 0x2dc0a5 (type 25 on every material of the root's subtree, the puddle child included) and
+  GS3DStuff::SetAlpha 0x2df34d (material 0 of each mesh node).
+
+## Port
+
+- `retailItemDrop` (`world_host_npc_combat_binding.cpp`): the one Item::drop body. The retail session's
+  RetailWorldNpcCombat::dropItem and CityRender's item world both call it.
+- `world_host_gs3d.cpp`: the K27 pickup callees (`isUsable`, `add`, `playPickupSound`) call the RetailItem methods
+  (OG-348). They were strict stops. `retailItemPickup` is Item::pickup 0x2fcff9; RetailWorldGs3d::pickup uses it.
+- `world_host_kinds.cpp`: `retailItemAnimate`, `retailItemPlaceBillboard`, `retailItemShowBillboard`, the kinds host's
+  Item scene bodies as free functions, shared by RetailWorldKindsHost and the item world.
+- `retailGameObjectDespawn` takes a RetailLevelObjectLock (the item world's lock is no RetailLockInstance).
+- `city_items.h/.cpp`: `CityItemWorld`, a mini-world over the retail code (the CityVehiclePhysics::Impl precedent):
+  RetailLevelObjectTables, a RetailScenePoolManager, a RetailGameBillboardFactory, a RetailGameObjectManager with
+  CityRender's metatype catalog, and the material renderers. Its RetailGameObjectFactory makes Items only (any other
+  kind throws). It answers RetailGs3dWorld for `retailGs3dCheckForDespawn` and `retailGs3dCheckPickableProximity` from
+  the renderer's `CityItemFrame`. Item::pickup's callees are the renderer's RetailItemPickupHost.
+  - `updateObjects`: GS3DStuff::update's list-1 loop and list-0 walk over the item lists.
+  - `checkPickableProximity`: at the end of the fight frame, after `stepFrameFight`.
+  - `drawList`: each pool's grabbed nodes. A glow runs CustomBillboardSceneNode::OnAnimate's camera-facing rotation; the
+    rest runs ISceneNode::OnAnimate. Each scene goes through retailActorSceneDrawList. A puddle is drawn only in a frame
+    where CityRender placed its Character.
+  - `showBloodPuddle` / `removeBloodPuddle` / `placeBloodPuddle`: the Character functions above. CityRender has no
+    Character root node, so the puddle's absolute matrix is the spawn mesh's root (`citySpawnRootMatrix`) times its
+    local transform. A fading NPC sets type 25 on the puddle's materials and its alpha on material 0.
+  - `clearLevel` (restoreOpeningCheckpoint): GS3DStuff::tearDown's GameObjectManager::Clear and
+    SceneNodeManager::tearDown, then the load's Character::loadBloodObjects.
+- `vulkan.cpp`: `cityItemFrame` is the renderer state the rows read, taken at each call (`CityItemFrame`). The camera
+  comes from `city.camera.manager`; the wanted level from `city.wanted`; the outer civilian centre from the spawn frame.
+  Seated in an occupied car sets `+240 0x400` and gives the vehicle position. `CityRenderItemHost` is Item::pickup's
+  RetailItemPickupHost. Cash goes to `addCityPickupCash` (the reward message and a saturating add). Health and armour go
+  to the playback. The achievements record dropped cash, armour and health packs. The sound is played with
+  `cityMissionAudio`. The item rows run after the spawn walk in `captureCitySpawnFrame`, when gameplay is live. Their
+  surfaces are reserved with the city textures.
+- The fade: a fading spawn NPC's surfaces are drawn as copies with `CityMaterialMode::textureVertexAlpha` (type 25), and
+  the first surface of each CitySurfaceNode gets the alpha (`setAlpha(alpha, 0)`).
+- `retailActorSceneDrawListWithoutLights` (`retail_actor_scene_draw.cpp`): the switch-off list with the collected 'lght'
+  nodes left out and returned to the caller (see open items).
+- `city_view.cpp`: NPC::die's dropItem and Character::die's showBloodPuddle go to `CityPlayback::itemDrops`. Both throw
+  when no item world is bound; `despawnCitySpawnSlot` removes the puddle. `CityPlayback::detachedCopy` leaves
+  `itemDrops` unbound (OG-490 review), so a copy's NPC::die cannot create Items or grab puddles in the renderer's world.
+
+## Not ported, or different (open items)
+
+- **Weapon Item pickups have no WeaponManager in CityRender.** A weapon Item (types 4..9) is drawn and updated. Its
+  pickup is counted once per Item (`unboundWeaponPickups`, copied into `missionUnboundCalls` as "Item::pickup 0x2fcff9
+  of a weapon Item (type N: WeaponManager)"), and the Item stays. Item::add's weapon branch needs the Player's
+  WeaponManager, which CityRender does not own.
+- **The blood puddle's ambient light is not registered.** blood_puddle.bdae has an "ambient-environment-light" node.
+  CLightSceneNode::OnRegisterSceneNode 0x259335 / render 0x2596e1 (the driver's dynamic light) have no city Vulkan path,
+  so retailActorSceneDrawListWithoutLights leaves the node out and counts it (`unregisteredLights`). The drawn surfaces
+  are the original's.
+- **Fight-NPC puddles are not placed or drawn.** Only SpawnPoint pedestrians have a CityRender root matrix
+  (`citySpawnRootMatrix`). A fight NPC's puddle is grabbed and removed as in the original, but it is not drawn.
+- **The NPC shadow is not drawn** (`shadowHidden` is still only recorded).
+- **The item rows run after the spawn walk, not inside the one list-0 walk.** CityRender's spawn and fight objects are
+  not in the item world's lists. One order difference remains: an Item that NPC::die drops inside the walk
+  (Character::Update's die(true), 0x2ffeac) gets its first Item::Update from the list-1 loop of the same update. The
+  original's list-1 loop has already run by then, so its first Item::Update comes one update later. A car hit's
+  NPC::die runs in the vehicle step, after the item rows, as in the original.
+- **SceneNodeManager's per-frame pool update and reclaimGarbage are not run** for the item world's pools.
+- **SetAlpha's "material 0 of each mesh node" uses the first surface of each CitySurfaceNode.**
+- **The Item clock is the gameplay clock** (`payphoneGameplayMs`).
+- **Revive and the mission failure do not clear the item world** (OG-491's code). The checkpoint restore clears it.
+
+## Evidence (`build/reviews/OG-490/logs`)
+
+- Unit tests (heap fixtures): `city_items --assets` (tests/city_items.cpp) on the real assets:
+  - Item::drop(16, p, 26): one unlocked cash Item of 26 in list 1; hidden 5001 from the camera, shown at 4000 into
+    list 0 with its model and its transparent collectible_glow surface drawn.
+  - The foot pickup: 150 away no, 99 yes (addCash(26, 3000), recordDroppedCash(26), sound 147, the Item destroyed).
+    In a car: 301 away no, 299 yes.
+  - The despawn: 2999 from the outer centre stays, 3000 goes (Item category limit 9000000).
+  - Item::drop(8): the BerettaWeapon Item (metatype 9, type 4, 12 rounds); its pickup without a WeaponManager is
+    counted once and the Item stays.
+  - clearLevel destroys every Item.
+  - The puddle: shown at (0, 0, -13); not drawn before CityRender places it; placed under a root at (500, 600, 70) it
+    is at (500, 600, 57); faded, every surface is type 25 and transparent with alpha 100 on material 0. Its
+    ambient-environment-light is counted as left out. Removed: hidden, not drawn, still held by its pool; the next
+    show grabs a second node.
+- `city_collision` (`--vehicles`, fight suites): NPC::die's drop and puddle go to `CityPlayback::itemDrops`
+  (`CityItemDropRecorder`).
+- Mutations: `scripts/mutations.py`, 20 of 20 caught (`mutations.log`, `mutations_rerun.log`: the pool-return
+  mutation was missed at first and caught after the test was strengthened).
+- `--pedestrian-hit-smoke-test` on the real assets from a fresh save: rc 0 and three identical runs. The dead
+  pedestrian dropped a cash Item of 36. The car was over the body, so the 300 box picked it up in the same update:
+  cash 5000 -> 5036. The fight NPC's cash was picked up too; its Beretta Item despawned.
+- Smokes: every smoke rc 0. Each is identical to orch s161 (or OG-487's logs for the smokes s161 does not have),
+  apart from the new `OG-490:` probe line and the pedestrian-hit smoke's OG-490 line.
+- Matrix (15 cases): identical to orch b161 apart from the new `OG-490:` probe line (all zero counts; cp33_lost prints
+  no probe lines). No pin moved.

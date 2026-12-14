@@ -91,9 +91,9 @@ bool retailCharacterUpdateAnimation(RetailCharacter &character, RetailActorAnima
 }
 
 RetailGameObjectListEntity *retailGameObjectDespawn(RetailLevelObject &object, const RetailDespawnOwners &o) {
-    auto &lock = o.lock.getInstance(); // Lock::getInstance 0x2fd1cd (constructs s_lock when NULL)
-    if (lock.targets(object))
-        o.lock.getInstance().setTarget(nullptr);
+    // Lock::getInstance 0x2fd1cd (constructs s_lock when NULL), its +4 target compare, then getInstance()->setTarget(0).
+    if (o.lock.targets(object))
+        o.lock.setTarget(nullptr);
     if (despawnCategory(o.tables.category[object.cachedMetatype()]))
         o.events.raise(RetailAiEvent(evNpcDespawn, 0, &object)); // EvNPCDespawn: target +8
     if (object.name()) {

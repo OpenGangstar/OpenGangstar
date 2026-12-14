@@ -265,6 +265,8 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
     std::map<const RetailActorSceneNode*, RetailActorSceneRenderNode*> byNode;
     std::map<std::pair<const RetailActorSceneNode*, std::size_t>, uint32_t> prepared; // (node, data): step-0 result
     std::set<const RetailActorSceneNode*> nestedNodes;
+    // OG-490: retailActorSceneDrawListWithoutLights' out list (null: a light node throws in its registration).
+    std::vector<const RetailActorSceneNode*>* leftOutLights = nullptr;
 
     explicit SwitchOffDraw(Builder& b) : builder(b), manager(&b.registry) {}
 
@@ -304,7 +306,9 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
     void collect(RetailActorSceneNode& node, std::vector<RetailActorSceneNode*>& nodes, bool nested)
     {
         const auto type = node.type();
-        if (type != retailSceneEmptyType && type != 0x796d6d64 && type != 0x6e656164 && type != 0x72676d73) {
+        if (type == retailActorLightType && leftOutLights) {
+            leftOutLights->push_back(&node);
+        } else if (type != retailSceneEmptyType && type != 0x796d6d64 && type != 0x6e656164 && type != 0x72676d73) {
             nodes.push_back(&node);
             if (nested) nestedNodes.insert(&node);
         }
@@ -751,6 +755,21 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
         throw std::invalid_argument("Actor deformation pipeline belongs to another scene.");
     Builder builder{deformation, registry, {}, &activeCameraView};
     SwitchOffDraw draw{builder};
+    draw.registerNodes(scene.root());
+    draw.render();
+    return std::move(builder.list);
+}
+
+RetailActorDrawList retailActorSceneDrawListWithoutLights(RetailActorScene& scene,
+                                                          const RetailActorDeformationPipeline* deformation,
+                                                          const RetailMaterialRendererRegistry& registry,
+                                                          std::vector<const RetailActorSceneNode*>& lights)
+{
+    if (deformation && &deformation->scene() != &scene)
+        throw std::invalid_argument("Actor deformation pipeline belongs to another scene.");
+    Builder builder{deformation, registry, {}, nullptr};
+    SwitchOffDraw draw{builder};
+    draw.leftOutLights = &lights;
     draw.registerNodes(scene.root());
     draw.render();
     return std::move(builder.list);

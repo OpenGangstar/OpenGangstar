@@ -10637,9 +10637,9 @@
     },
     {
       "id": "OG-490",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender Item pickups: dropped Items (Item::drop 0x2fc851 from NPC::die; cash and weapons) become drawn, collectible world objects as in the original (GameObjectManager Item lists, the pickup collision and its effect on the player), replacing the CityDroppedItem records; also draw the dead-body fade alpha and the blood puddle.",
-      "notes": "From the OG-489 review."
+      "notes": "From the OG-489 review. Done (BATCH162, no pin moved; gate 10 -> 7): one shared retailItemDrop (Item::drop 0x2fc851) and retailItemPickup (Item::pickup 0x2fcff9) for the retail session and CityRender; the K27 isUsable/add/playPickupSound stops call RetailItem; new city_items.* CityItemWorld (GOM, scene pools, billboard factory, despawn, checkPickableProximity 0x2deba1 300 in a car / 100 on foot); Items and glows drawn on the actor pass; blood puddle (showBloodPuddle 0x2f2cd9, (0,0,-13)) under the pedestrian root; dead-body fade type 25 alpha on material 0; CityDroppedItem records removed; reviewer fix: CityPlayback::detachedCopy drops itemDrops. Open: weapon Item pickups (no CityRender WeaponManager, counted); puddle ambient light dropped (no dynamic lights); fight-NPC puddles and NPC shadow not drawn; Item rows run after the spawn walk (first update one update early for walk deaths); item-world pools never updated/reclaimed (as the original); SetAlpha material 0 approximated by first surface; Item clock is the gameplay clock; Revive/failure do not clear the item world; despawned Item glow stays held and drawn (original draw unchecked)."
     },
     {
       "id": "OG-491",
@@ -10652,6 +10652,18 @@
       "status": "DONE",
       "description": "Checkpoint save fidelity: saveOpeningCheckpoint and the checkpoint restore write and read blocks 9..11 (the three failure-cutscene once-only flags) and the tutorial flags 6/7/18/19, as SaveGame::LoadAndApply reads them (retail_save already supports the blocks). Will change the Continue smoke output.",
       "notes": "From the OG-471 review. Done (BATCH161): the CityRender checkpoint save writes block 7 (WantedLevelManager::s_bTutoWantedLevel) and blocks 9..11 (GSFailure::s_bCutsceneDie/Busted/MissionFailed) in SampleAndSave 0x344821 order through retail_save (encodeWindowsOpeningCheckpoint over sampleRetailSave, no second writer); Continue restores them with LoadAndApply 0x34425d's rule (store 0, then 1 if value > 0; absent reads false, as after resetGame). No pin moved; one OG-492 line per Continue run. Open: blocks 6 (Checkpoint::enable never runs on CityRender), 18/19 (no sniper mode) left out, equivalent on load; block 15 root-script table; blocks 2/3/13/14 and 17 context 1 have no owner; no restore-side test catches a 9/11 swap; no smoke saves at a real post-van checkpoint with the wanted tutorial set."
+    },
+    {
+      "id": "OG-493",
+      "status": "TODO",
+      "description": "CityRender weapon Item pickups: port the minimal WeaponManager part so a dropped weapon Item is collectible with the original's effects (Item::add for weapon metatypes), replacing the counted unbound call from OG-490.",
+      "notes": ""
+    },
+    {
+      "id": "OG-494",
+      "status": "TODO",
+      "description": "CityRender NPC shadows and fight-NPC blood puddles: give fight NPCs a Character root matrix so their puddle draws, and draw the NPC shadow as the original does (OG-490 open items).",
+      "notes": ""
     }
   ],
   "orchestrator_resources": [

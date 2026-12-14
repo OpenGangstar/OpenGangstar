@@ -318,6 +318,26 @@ std::int32_t retailItemDropMetatype(std::int32_t metatype) {
     }
 }
 
+RetailItem &retailItemDrop(RetailGameObjectManagerLists &lists, std::int32_t metatype,
+                           const std::array<float, 3> &position, std::int32_t amount) {
+    const std::int32_t pickup = retailItemDropMetatype(metatype);
+    // 0x2fc896: GameObjectManager::CreateGameObjectFromMetatype 0x315969 (static_cast<Item*>).
+    auto *created = lists.createFromMetatype(pickup);
+    auto *item = dynamic_cast<RetailItem *>(created);
+    if (!item)
+        refuse("Item::drop 0x2fc851 (metatype " + std::to_string(metatype) + "): metatype " + std::to_string(pickup) +
+               " did not create an Item (the original static_cast<Item*> of another kind or NULL).");
+    lists.addGameObjectOfType(item->levelCategory());  // 0x2fc8a2..0x2fc8aa: AddGameObjectOfType(s_type[+36])
+    item->setPosition({position[0], position[1], position[2]}); // 0x2fc8b6: vt+0x40 Item::SetPosition 0x2fc299
+    if (amount != 0)                                             // 0x2fc8b8
+        item->storeAmount(static_cast<std::int16_t>(amount));   // 0x2fc8be: strh +104
+    item->storeFlags4(item->flags() | 0x101u);                   // 0x2fc8c0..0x2fc8c8: +4 |= 0x101
+    lists.add(*item, 1);                                         // 0x2fc8ce: GameObjectManager::Add 0x31502d(item, 1)
+    item->unlock();                                              // 0x2fc8d4: Item::unlock 0x2fc125
+    item->onSpawn();                                             // 0x2fc8de: vt+0x18 LevelObject::OnSpawn 0x317819
+    return *item;
+}
+
 void RetailWorldNpcCombat::dropItem(std::int32_t metatype, const RetailCombatPoint &position, std::int32_t amount) {
     // Item::drop(int, vector3d, int) 0x2fc851 (NPC::die 0x2ff10c: the Weapon's metatype with 0; 0x2ff136: 16
     // with the cash amount).
@@ -325,21 +345,7 @@ void RetailWorldNpcCombat::dropItem(std::int32_t metatype, const RetailCombatPoi
     if (!lists)
         refuse("Item::drop 0x2fc896: GameObjectManager::s_gom is NULL before load step 2 (original NULL "
                "dereference).");
-    const std::int32_t pickup = retailItemDropMetatype(metatype);
-    // 0x2fc896: GameObjectManager::CreateGameObjectFromMetatype 0x315969 (static_cast<Item*>).
-    auto *created = lists->createFromMetatype(pickup);
-    auto *item = dynamic_cast<RetailItem *>(created);
-    if (!item)
-        refuse("Item::drop 0x2fc851 (metatype " + std::to_string(metatype) + "): metatype " + std::to_string(pickup) +
-               " did not create an Item (the original static_cast<Item*> of another kind or NULL).");
-    lists->addGameObjectOfType(item->levelCategory()); // 0x2fc8a2..0x2fc8aa: AddGameObjectOfType(s_type[+36])
-    item->setPosition({position[0], position[1], position[2]}); // 0x2fc8b6: vt+0x40 Item::SetPosition 0x2fc299
-    if (amount != 0)                                             // 0x2fc8b8
-        item->storeAmount(static_cast<std::int16_t>(amount));   // 0x2fc8be: strh +104
-    item->storeFlags4(item->flags() | 0x101u);                   // 0x2fc8c0..0x2fc8c8: +4 |= 0x101
-    lists->add(*item, 1);                                        // 0x2fc8ce: GameObjectManager::Add 0x31502d(item, 1)
-    item->unlock();                                              // 0x2fc8d4: Item::unlock 0x2fc125
-    item->onSpawn();                                             // 0x2fc8de: vt+0x18 LevelObject::OnSpawn 0x317819
+    retailItemDrop(*lists, metatype, {position[0], position[1], position[2]}, amount);
 }
 
 // ---------------------------------------------------------------- the Player (NPC::_arrest 0x2fd6c1)
