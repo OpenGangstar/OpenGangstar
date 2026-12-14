@@ -3329,7 +3329,7 @@ Nothing is implemented twice.
   reachable in CityRender play (a second Beretta Item with Fists current and the Beretta unlocked: Item::addWeapon's
   switch to weapon 2), and with no weapon selector a refused attack would leave the Player with no attack at all
   until the next LimitToWeapon or Revive. The gun is not drawn either.
-- **The walking HUD's weapon button, Ammo and weapon selector are not drawn or touchable.** Their CHudManager state is
+- (OG-497: resolved on foot, see "OG-497" below.) **The walking HUD's weapon button, Ammo and weapon selector are not drawn or touchable.** Their CHudManager state is
   set: setWeaponAnim, Ammo::setWeapon and grayOut. A switch reaches CHudManager::switchWeapon only through Item::add
   and LimitToWeapon. No weapon-selector input exists.
 - **Some LimitToWeapon / release commands are still not run**: those outside the scene timelines CityRender reads.
@@ -3343,7 +3343,8 @@ Nothing is implemented twice.
 - **The player's gun drives no wanted level.** The shot's EvPlayer(22, 2) goes to the renderer's receivers as before.
   GS3DStuff's gunshot pedestrian panic is not ported.
 - The gun scene is not attached to the Player's scene graph: LevelObject +16 is still NULL, as in OG-493. CityRender
-  draws the gun from the hand node matrices instead.
+  draws the gun from the hand node matrices instead. (OG-497: +16 is now an identity whose hand parent and
+  visibility CityPlayerWeapons records; the draw is unchanged.)
 
 ## Evidence (`build/reviews/OG-496/logs`)
 
@@ -3443,3 +3444,80 @@ retail_weapon_effects.cpp's `retailApplyExplosionDamage`; the pedestrian death i
   SpawnPoint pedestrian without a body (`CityPedestrianNpc::physic` false) out instead of passing it to OG-424's
   pedestrian stop (`city_collision_test --vehicles` checks the released pedestrian is neither a world victim nor a
   query shape).
+
+# OG-497: CityRender weapon switch (the walking HUD weapon button and Ammo; completes OG-496)
+
+Since OG-496 the Player fires a picked-up Beretta, but nothing switched weapons: an empty Beretta only dry-fired and
+the Player had no attack until a LimitToWeapon or Revive. The walking HUD's weapon button now switches weapons with
+the original's rules, and the button, its weapon icon and Ammo are drawn.
+
+## Original (`build/reviews/OG-497/arm`)
+
+- `COnFootControlHandler::handleWeaponSwitched` 0x32e588 (onEvent's type-6 Released): `PlayerTest::GetPlayer`, then
+  `PlayerTest::switchWeapon(false)`.
+- `PlayerTest::switchWeapon(bool unarmed)` 0x3016b4: returns at once with +0x1f8 set (Revive's `lockSwitchWeapon`).
+  Otherwise `CHudManager::switchWeapon(0)` 0x323d18 (unarmed) or `CHudManager::switchWeapon()` 0x3238ac, then
+  `WeaponManager::getCurrentWeapon`, `Character::switchWeapon(this + 4)` 0x2f28ec, and with a target at +0x108 of
+  LevelObject::s_type 5, `NPC::notifyTargeted(true, Character)` 0x2fedac. Last, `getWeapon()->show()` (Weapon::show
+  0x3303d0).
+- `CHudManager::switchWeapon()` 0x3238ac: `WeaponManager::nextWeapon(1)` (the next unlocked weapon in list order,
+  under the weapon limit, usable from a car when seated), then the +0xb8 AnimatedButton's `setWeaponAnim(type)`,
+  `WeaponManager::swapWeapon` and +0x9c `Ammo::setWeapon`.
+- `Character::switchWeapon` 0x2f28ec: from one of the combat clips it tests (0x59, 0x32, 0x37, 0x3b, 0x49, 0x40, 0x60,
+  0x36, ...), +0xec |= 0x400000 and `goFromCombatToIdle`; that clip's end (54 / 58 / 63 / 71 / 80 / 96 -> 165) runs
+  `Character::ready` for the new weapon while bit 22 is set, and clears it.
+- `NPC::notifyTargeted` 0x2fedac: reads the current weapon first; targeted: NPC +312 = the character and
+  `EvNPC(16, isGun || isProjectile ? 3 : 4, npc)`.
+- `Weapon::show` 0x3303d0: for a gun or projectile, the +0x10 scene node's `setVisible(1)` (and +0x6c for a dual).
+
+## Port
+
+- `city_view.h/.cpp`: `CityPlayback::playerSwitchWeapon(opening, terrain, switchLocked, unarmed)` runs the ported
+  `retailPlayerSwitchWeapon` over a `RetailPlayerWeaponHost` for CityRender's Player. The CHudManager calls go through
+  two new `CityPlayerArmory` methods, `hudSwitchWeapon()` / `hudSwitchWeapon(int)`. `Character::switchWeapon` is
+  `retailCharacterSwitchWeapon` over `CityPlayerCharacter`. That class also serves `playerGoFromCombatToIdle`, whose
+  `weapon()` (PlayerTest::getWeapon: the WeaponManager's current Weapon) and `ready()` (`retailCharacterReady`) were
+  unported throws before. The target is the Player's lock (`playerCombat.target`, a fight Character while it is
+  `locoLockTarget`, or the payphone attacker). Its `notifyTargeted` sets `CityMeleeState::targetedByPlayer` (NPC +312,
+  which `MeleeNpc::npcTargetingCharacter` now returns) and raises the NPC event through `MeleeNpc::raiseNpcEvent`.
+  `playerWeaponSwitches` and `playerTargetNotifications` count them. With no Player or no WeaponManager it throws.
+  The renderer only calls it in play, after GS3DStuff::load.
+- `city_items.h/.cpp` `CityPlayerWeapons`: each gun has a scene node identity (LevelObject +16; Fists has none, as in
+  the original). `WeaponManager::setWeapon`'s addChild / removeAll on the Player's hands and the hands' and guns'
+  setVisible are recorded, so Weapon::show runs instead of throwing on a NULL node. `gunSceneShown(weapon)` reads
+  the result.
+- `world_host_hud.h/.cpp`: `retailHudAmmoWeapon` (Ammo::draw2d's Weapon / WeaponManager reads) is split out of
+  `RetailWorldHud::ammoWeapon` with no change, so CityRender's Ammo uses the same code.
+- `win32_touch.h/.cpp`: the weapon button's finger (its touch region, given each frame by the renderer), Tab and gamepad
+  RB. CONTROLS.md "Weapon button on the default Play path (OG-497)" has the bindings and rules.
+- `vulkan.cpp`:
+  - `cityWeaponButtonReleased` applies each Released after the frame's script lock sync (onEvent reads the lock from
+    the event pump). It drops the press while the button is hidden, the Player is seated, a control / cinematic /
+    blocking-tutorial lock holds or the shop menu is open, and counts each case. It also clears the button's blink.
+  - The walking HUD draw: HUD.md "CityRender weapon button and Ammo (OG-497)".
+  - The OG-493 summary gains an `OG-497:` line: switches, presses under the switch lock, presses with the button
+    hidden, seated presses, dropped presses, and NPC::notifyTargeted calls.
+  - `--pedestrian-hit-smoke-test` (after OG-496's shots): F is held until the Beretta's clip and ammunition are
+    spent, and the empty gun fires nothing for 120 frames. Tab (real input) then switches to Fists: the button shows
+    animation 15, Ammo holds Fists and the Beretta's model is hidden. F then punches (clip 144).
+
+## Not ported, or different (open items)
+
+- **The driving HUD's weapon button is not drawn and a seated press does nothing** (counted). Drive-by shooting is not
+  ported.
+- **The button's touch region is not CHudManager::update's routing.** Win32TouchInput gives a left touch begun inside
+  it to the button (VirtualButton Released on a release inside, nothing outside). The other routing rules between HUD
+  elements are not reproduced on CityRender.
+- **CityRender::hudVisible is not read for the button.** CityRender's mission cinematics do not run ScriptManager::
+  setState's CHudManager::hide / show. After Mission::start's hide (a cinematic running at its state 4), the flag
+  stays false through script 18's gameplay. The button therefore follows the status bars' gameplay HUD block, which
+  does not read it either.
+- **A dead locked fight Character is still the target.** CityRender keeps `locoLockTarget` on a dead LocoGuard
+  (PlayerTest::Update's lock release on death is not run there), so a switch after killing it notifies it (as in the
+  smoke).
+- The gun scene identity is not drawn: CityRender draws the Player's gun from the hand node matrices (OG-496). It
+  draws the current gun only, which is the one Weapon::show shows.
+
+## Evidence (`build/reviews/OG-497/logs`)
+
+See `build/reviews/OG-497/notes.md`.

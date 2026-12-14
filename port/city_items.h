@@ -213,9 +213,9 @@ class CityPlayerWeapons final : public CityPlayerArmory {
 
     RetailWeaponManager& manager();
     // CHudManager::switchWeapon(int) 0x323d19: getWeaponInList(id), setWeaponAnim(type), swapWeapon(id), Ammo::setWeapon.
-    void hudSwitchWeapon(std::int32_t id);
+    void hudSwitchWeapon(std::int32_t id) override;
     // CHudManager::switchWeapon() 0x3238ad: nextWeapon(1), setWeaponAnim(type), swapWeapon(), Ammo::setWeapon.
-    void hudSwitchWeapon();
+    void hudSwitchWeapon() override;
     // OG-496: CHudManager::limitToWeapon 0x323cdd's WeaponManager part: WeaponManager::limitToWeapon(id, -1)
     // 0x331495, then CHudManager::switchWeapon() 0x3238ad (hudSwitchWeapon()). The caller grays the +0xb8 / +0xbc
     // AnimatedButtons (id != -1).
@@ -226,6 +226,10 @@ class CityPlayerWeapons final : public CityPlayerArmory {
     RetailWeaponManager* weaponManager() override;
     uint32_t weaponMetatype(const RetailWeaponState& weapon) override;
     void bindWeaponScene(RetailWeaponHost* host) override;
+    // OG-497: whether the gun model (LevelObject +16, an identity here) of `weapon` hangs from a Player hand with the
+    // hand and the gun scene visible (WeaponManager::setWeapon 0x331821's addChild / setVisible pair, Weapon::show
+    // 0x3303d1). Fists: false (no model).
+    bool gunSceneShown(const RetailWeaponState& weapon) const;
     // The Weapon objects alive (the GameObjectManager's; both contexts' lists after init: 20).
     std::size_t weaponObjects() const;
 

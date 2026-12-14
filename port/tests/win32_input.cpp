@@ -76,6 +76,73 @@ void verifyCameraTouchReleases()
     input.stopMenuPointer();
     DestroyWindow(window);
 }
+
+// OG-497: the walking HUD's weapon button (CHudManager +0xbc, VirtualButton type 6). A left touch begun inside its
+// region (480 x 320 units) is the button's: no camera touch; its release inside is one Released, outside none (the
+// VirtualButton's Canceled). Tab and gamepad RB raise Released when they lift, outside the menus only; a hidden button
+// (no region) takes no touch.
+void verifyWeaponButton()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    Win32TouchInput input(480, 320);
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40)); // (465, 20): no region yet, a camera touch
+    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
+    require(input.takeWeaponButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
+            "A touch with the weapon button hidden was not a camera touch.");
+    input.setWeaponButtonRegion(std::array<float, 4>{459, 0, 558, 99});
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
+    require(input.weaponButtonTouched() && !input.takeCameraTouchHold(), "A touch on the weapon button was a camera hold.");
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(940, 60));
+    input.message(window, WM_LBUTTONUP, 0, at(940, 60));
+    require(input.takeWeaponButtonRelease() == 1 && input.takeCameraTouchReleases().empty() && !input.weaponButtonTouched(),
+            "The weapon button's touch released inside its region was not one Released (or was a camera touch).");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
+    input.message(window, WM_LBUTTONUP, 0, at(400, 300)); // slid off the button: Canceled
+    require(input.takeWeaponButtonRelease() == 0 && input.takeCameraTouchReleases().empty(),
+            "The weapon button's touch released outside its region raised Released or a camera touch.");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300)); // (200, 150): outside, a camera touch
+    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
+    require(input.takeWeaponButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
+            "A camera touch released on the weapon button raised Released.");
+    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0);
+    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0); // auto-repeat
+    require(input.takeWeaponButtonRelease() == 0, "Tab raised Released before it lifted.");
+    input.message(nullptr, WM_KEYUP, VK_TAB, 0);
+    require(input.takeWeaponButtonRelease() == 1 && input.takeWeaponButtonRelease() == 0,
+            "Tab's lift was not one Released.");
+    XINPUT_GAMEPAD pad{};
+    pad.wButtons = XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    input.updateGamepad(pad);
+    input.updateGamepad(pad);
+    require(input.takeWeaponButtonRelease() == 0, "RB raised Released before it lifted.");
+    pad.wButtons = 0;
+    input.updateGamepad(pad);
+    require(input.takeWeaponButtonRelease() == 1, "RB's lift was not one Released.");
+    // Menus: Tab steps the menu and raises nothing, even when the menu closes before it lifts; RB raises nothing.
+    input.startMenuPointer();
+    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0);
+    input.stopMenuPointer();
+    input.message(nullptr, WM_KEYUP, VK_TAB, 0);
+    input.startMenuPointer();
+    pad.wButtons = XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    input.updateGamepad(pad);
+    pad.wButtons = 0;
+    input.updateGamepad(pad);
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
+    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
+    require(input.takeWeaponButtonRelease() == 0, "A menu Tab, RB or click raised the weapon button's Released.");
+    input.stopMenuPointer();
+    // Focus loss drops a touch on the button and a held Tab.
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
+    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0);
+    input.message(nullptr, WM_KILLFOCUS, 0, 0);
+    input.message(nullptr, WM_KEYUP, VK_TAB, 0);
+    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
+    require(input.takeWeaponButtonRelease() == 0, "A Released survived focus loss.");
+    DestroyWindow(window);
+}
 }
 
 int main() try {
@@ -161,6 +228,7 @@ int main() try {
         require(keys.takeAndroidKeys().empty(), "Another key queued an Android key.");
     }
     verifyCameraTouchReleases();
+    verifyWeaponButton();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

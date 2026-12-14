@@ -83,6 +83,17 @@ public:
     // (COnFootControlHandler::handleAttackHeld 0x32e6f9). Never during the menu pointer.
     bool punchHeld() const { return !menuPointer && (keys['F'] || (gamepad.wButtons & XINPUT_GAMEPAD_Y)); }
     int takeRadioStep();
+    // OG-497: the HUD weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) as CityRender's
+    // finger, keyboard and gamepad reach it. setWeaponButtonRegion gives its touch region (AnimatedButton's
+    // GetFrameFromAFrame rectangle, 480 x 320 units: left, top, right, bottom) while the button is visible, nullopt
+    // while hidden. A left-button touch begun inside the region is the button's, not the camera's (CHudManager::update
+    // routes a touch an element takes away from its default receiver): its release inside the region is
+    // VirtualButton::processTouchRelease's Released (outside: Canceled, nothing). Tab and gamepad RB (right shoulder)
+    // are a finger on the button: its release is Released. takeWeaponButtonRelease takes the Released events
+    // (COnFootControlHandler::onEvent's type-6 Released: handleWeaponSwitched 0x32e589).
+    void setWeaponButtonRegion(std::optional<std::array<float, 4>> region) { weaponRegion = region; }
+    int takeWeaponButtonRelease() { return std::exchange(weaponReleases, 0); }
+    bool weaponButtonTouched() const { return weaponTouch; }
     std::array<float, 2> takeCameraDrag();
     // OG-454: the sequence of the touch the last takeCameraDrag came from (the right button's, or the right stick's
     // from when it left the dead zone); 0 for none.
@@ -124,6 +135,11 @@ private:
     bool punchPressed = false;
     bool punchReleased = false;
     int radioStep = 0;
+    std::optional<std::array<float, 4>> weaponRegion; // OG-497
+    bool weaponTouch = false;                          // the left-button touch is the weapon button's
+    bool weaponKeyHeld = false;                        // Tab went down outside the menus
+    int weaponReleases = 0;
+    bool insideWeaponRegion(Point2D<short> point) const;
     bool menuPointer = false;
     MenuNavigation navigation;
     bool cameraDragging = false;

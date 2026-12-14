@@ -46,6 +46,14 @@
 #include <utility>
 #include <vector>
 
+// Ammo::draw2d 0x325f95's reads of an Ammo +0x38 `weapon` (RetailHud::Frame::weapon): Weapon::getAmmoType 0x330359,
+// WeaponManager::getAmmo(type, -1) 0x331409 and Weapon::getClip 0x330361; nullopt for a NULL weapon. getAmmo runs only
+// for ammo types other than -1 and 6 (Ammo::draw2d stops before the reserve for those). OG-497: shared by
+// RetailWorldHud::ammoWeapon and CityRender's walking HUD Ammo.
+// `manager` gives Application +0x50 when getAmmo is reached.
+std::optional<RetailHudWeaponAmmo> retailHudAmmoWeapon(const RetailWeaponState *weapon,
+                                                       const std::function<RetailWeaponManager &()> &manager);
+
 class RetailAnalogStick;
 class RetailAudio;
 class RetailMenuManager;

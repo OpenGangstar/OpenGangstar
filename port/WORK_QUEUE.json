@@ -10679,9 +10679,9 @@
     },
     {
       "id": "OG-497",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender weapon switch input (priority: an empty gun cannot be put away today): port handleWeaponSwitched 0x32e588 / PlayerTest::switchWeapon 0x3016b4 / Character::switchWeapon with retailPlayerSwitchWeapon, the walking HUD weapon button and weapon selector drawing and touch/keyboard input, and the Ammo display.",
-      "notes": ""
+      "notes": "Done (BATCH170, no pin moved): the walking HUD weapon button (touch region 371,0..470,99 after the 568->480 cityHudRightShift; Tab / gamepad RB on lift outside menus) runs handleWeaponSwitched 0x32e588 -> PlayerTest::switchWeapon 0x3016b4 through retailPlayerSwitchWeapon / retailHudSwitchWeapon / Character::switchWeapon 0x2f28ec (CityPlayback::playerSwitchWeapon, CityPlayerCharacter adaptor), NPC::notifyTargeted 0x2fedac, Weapon::show 0x3303d0 with recorded hand scene nodes; the weapon icon and Ammo (shared retailHudAmmoWeapon) draw. Reviewer fix: the button, icon and Ammo were drawn and touchable mostly off screen (no 88 px shift). Open: driving HUD weapon button / drive-by not ported; button touch is a region test, not CHudManager::update routing; button follows the life/armor bar rule, not hudVisible (OG-502); retail session HUD lacks the shift (OG-503)."
     },
     {
       "id": "OG-498",

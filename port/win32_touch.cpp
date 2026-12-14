@@ -94,6 +94,16 @@ bool Win32TouchInput::takePunchRelease()
     return std::exchange(punchReleased, false);
 }
 
+// OG-497: AnimatedButton's touch region (HudElement +0x18..+0x24, x2 / y2 exclusive as TouchScreenBase's region test)
+// in the touch screen's own units.
+bool Win32TouchInput::insideWeaponRegion(Point2D<short> point) const
+{
+    if (!weaponRegion || point.x < 0 || point.y < 0) return false;
+    const float x = float(point.x) * 480.f / float(width), y = float(point.y) * 320.f / float(height);
+    const auto& r = *weaponRegion;
+    return x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
+}
+
 int Win32TouchInput::takeRadioStep()
 {
     const auto step = radioStep;
@@ -132,7 +142,7 @@ std::vector<CameraTouchRelease> Win32TouchInput::takeCameraTouchReleases()
 // element claimed to its default receiver's processTouch (0x3245fc) in every frame it is active.
 std::optional<CameraTouchHold> Win32TouchInput::takeCameraTouchHold()
 {
-    if (mouseSlot < 0 || menuPointer) return std::nullopt;
+    if (mouseSlot < 0 || menuPointer || weaponTouch) return std::nullopt;
     leftTouch.held = true;
     return CameraTouchHold{leftTouch.sequence, leftTouchLast.x, leftTouchLast.y,
                            std::exchange(leftTouchDisplacement, {})};
@@ -192,6 +202,8 @@ void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
     }
     const bool padBack = !androidKeys && (pressed & XINPUT_GAMEPAD_B);
     if (!menuPointer && (gamepad.wButtons & ~state.wButtons & XINPUT_GAMEPAD_Y)) punchReleased = true;
+    // OG-497: the weapon button's finger lifts with RB (Released).
+    if (!menuPointer && (gamepad.wButtons & ~state.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER)) ++weaponReleases;
     if (menuPointer) {
         if (pressed & XINPUT_GAMEPAD_DPAD_UP) --navigation.step;
         if (pressed & XINPUT_GAMEPAD_DPAD_DOWN) ++navigation.step;
@@ -254,10 +266,13 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             if (key == 'E') vehiclePressed = true;
             if (!menuPointer && key == 'Q') targetLockPressed = true;
             if (!menuPointer && key == 'F') punchPressed = true;
+            if (!menuPointer && key == VK_TAB) weaponKeyHeld = true; // OG-497: a finger on the weapon button
             if (key == VK_OEM_4) radioStep = -1;
             if (key == VK_OEM_6) radioStep = 1;
         }
         if (type == WM_KEYUP && keys[key] && !menuPointer && key == 'F') punchReleased = true;
+        // OG-497: the weapon button's Released when Tab, pressed outside the menus, lifts outside them.
+        if (type == WM_KEYUP && key == VK_TAB && std::exchange(weaponKeyHeld, false) && !menuPointer) ++weaponReleases;
         keys[key] = type == WM_KEYDOWN;
         return false;
     }
@@ -272,6 +287,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         targetLockPressed = false;
         punchPressed = false;
         punchReleased = false;
+        weaponReleases = 0;
+        weaponKeyHeld = false;
         radioStep = 0;
         cameraTaps.clear();
         cameraTouchReleases.clear();
@@ -293,6 +310,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         if (mouseSlot >= 0) {
             touchCancelled({}, mouseSlot);
             mouseSlot = -1;
+            weaponTouch = false; // OG-497: a cancelled touch raises no Released
             recordPointer({-1, -1, false, false});
             if (type != WM_CAPTURECHANGED && GetCapture() == window)
                 ReleaseCapture();
@@ -368,12 +386,22 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         touchBegan(point, mouseSlot);
         pressed = point.x >= 0 && point.x < width && point.y >= 0 && point.y < height;
         recordPointer({point.x, point.y, true, false});
+        // OG-497: a touch begun on the visible weapon button is the button's (no camera touch).
+        weaponTouch = !menuPointer && insideWeaponRegion(point);
+        if (weaponTouch) return true;
         leftTouch = {GetTickCount64(), 0, point.x, point.y, {}, ++cameraTouchCount, false};
         leftTouchFirst = leftTouchLast = point;
         leftTouchDisplacement = {};
     } else if (type == WM_LBUTTONUP) {
         touchEnded(point, mouseSlot);
         mouseSlot = -1;
+        if (std::exchange(weaponTouch, false)) {
+            // OG-497: VirtualButton::processTouchRelease 0x32c68d: Released while the touch is still in the region.
+            if (!menuPointer && valid && insideWeaponRegion(point)) ++weaponReleases;
+            recordPointer({point.x, point.y, false, false});
+            if (GetCapture() == window) ReleaseCapture();
+            return true;
+        }
         // OG-449: outside a menu, the left button's touch is the camera finger's (CHudManager's default receiver,
         // CameraManager::processTouch / processTouchRelease); the release is reported with its touch point.
         if (!menuPointer && valid) {
@@ -388,6 +416,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     } else if (mouseSlot >= 0) {
         touchMoved(point, mouseSlot);
         recordPointer({point.x, point.y, true, true});
+        if (weaponTouch) return true; // OG-497: the weapon button's touch moves no camera
         leftTouchDisplacement[0] += point.x - leftTouchLast.x;
         leftTouchDisplacement[1] += point.y - leftTouchLast.y;
         leftTouch.x = point.x;

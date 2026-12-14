@@ -42,6 +42,7 @@
 #include "retail_collada_animator.h" // OG-294
 #include "retail_vehicle.h"          // OG-294
 #include "world_host_wanted.h"        // OG-175: RetailWorldDriveWellVehicles
+#include "world_host_hud.h"           // OG-497: retailHudAmmoWeapon
 #include "retail_mission_car_marks.h" // OG-306
 #include "retail_mission_car_explosion.h" // OG-424
 #include "retail_scene_pool.h"       // OG-306
@@ -663,6 +664,9 @@ constexpr int skipArtworkWidth = 90;
 constexpr int skipWidth = 180;
 constexpr int skipHeight = 74;
 constexpr int skipLeft = 480 - skipWidth;
+// OG-497 review: huds.bsprite's right-anchored HUD elements are authored for the right edge of a 568-wide canvas;
+// CityRender's 480-wide HUD shows them shifted left by this much (the status gauges, wanted stars, weapon button).
+constexpr int cityHudRightShift = 568 - 480;
 
 // OG-138 validation instrumentation: per-frame CPU recording time, GPU render-pass time
 // (timestamp queries) and optional framebuffer dumps selected by OPENGANGSTAR_FRAME_DUMP
@@ -792,6 +796,7 @@ struct CityRender : CityMaterialPipelines {
         for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
         for (const auto& frame : spyGaugeFrames) destroyTexture(frame.texture);
         for (const auto& frame : hitWarningFrames) destroyTexture(frame.texture);
+        for (const auto& frame : weaponHudFrames) destroyTexture(frame.texture); // OG-497
         destroyTexture(failurePrompt);
         destroyTexture(cinematicBars);
         destroyTexture(cinematicSkip);
@@ -1036,6 +1041,19 @@ struct CityRender : CityMaterialPipelines {
     // OG-431: CHudManager +168 HitWarning(sprite, 116)'s four frames (116..119), full-screen PaintFrame(frame, 0, 0)
     // layers drawn with HitWarning::draw2d's s_global_color alpha.
     std::vector<HudSpriteFrame> hitWarningFrames;
+    // OG-497: the walking HUD's weapon button and Ammo on CHudManager (`hud`): +0xbc weaponSelectorExtra
+    // AnimatedButton(0, 6) and +0xb8 weaponSelector AnimatedButton(15, -1) (AnimObject::Draw's PaintFrame(AFrame frame,
+    // 0, 0, AFrame flags) for animations 0 and setWeaponAnim's 15..24), and +0x9c Ammo(38)'s digit and separator frames
+    // (38..58, flags 0): one full-screen PaintFrame(frame, origin, 0, flags) layer each, drawn at its command's x / y.
+    // huds.bsprite places these right-anchored elements on a 568-wide canvas (WEAPON_BG (459, 0)..(558, 99)), which
+    // CityRender shows shifted left by 568 - 480, as its status gauges and wanted stars (cityHudRightShift): the
+    // button frames, painted at (0, 0), are rastered at origin -88 so their right part is not clipped off the layer;
+    // Ammo's digits (frame-local, painted at x 440..460) are rastered at origin 0 and moved by the shift at the draw.
+    struct WeaponHudFrame {
+        int32_t frame = -1, flags = 0, origin = 0;
+        CityTexture texture;
+    };
+    std::vector<WeaponHudFrame> weaponHudFrames;
     // OG-147: the MISSION_END steps of huds.bsprite (Reward animation 13, one texture per AFrame)
     // and the rasterised Cash::SetCash amount of each title's reward.
     std::vector<CityTexture> missionRewardFrames;
@@ -1253,6 +1271,11 @@ struct CityRender : CityMaterialPipelines {
     bool touchScreenInputs = true;     // CameraManager::touchScreenInputs (store)
     bool hudVisible = true;            // CHudManager::isVisible (store)
     bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
+    // OG-497: the weapon button's Released events (Win32TouchInput::takeWeaponButtonRelease) by outcome: a
+    // PlayerTest::switchWeapon run, +0x1f8 set (switchWeapon returned), the button hidden (no VirtualButton to touch),
+    // seated (the driving HUD's button: open item), dropped under a CControlManager / cinematic / HUD lock.
+    uint64_t weaponButtonSwitches = 0, weaponButtonLocked = 0, weaponButtonHidden = 0, weaponButtonSeated = 0,
+             weaponButtonDropped = 0;
     bool playerDeathFailure = false;   // PlayerTest flags240 0x4000 as production detects death
     // OG-471: GSFailure::s_bCutsceneDie / Busted / MissionFailed 0x4b6dbc..0x4b6dbe of this world (cleared by the
     // New Game's resetGame; the checkpoint save carries no blocks 9..11, so a Continue starts them clear too).
@@ -2463,6 +2486,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     std::vector<RetailSpriteRasterStep> hudMessageSteps;
     std::vector<Image> spyGaugeImages; // OG-264: one per CityRender::spyGaugeFrames entry
     std::vector<Image> hitWarningImages; // OG-431: one per CityRender::hitWarningFrames entry
+    std::vector<Image> weaponHudImages;  // OG-497: one per CityRender::weaponHudFrames entry
     std::optional<Image> hudAtlas;
     {
         const std::unique_ptr<IFileStream> file(assets.openResource("huds.bsprite"));
@@ -2497,6 +2521,43 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
             paintRetailSpriteDraws(sprite, *hudAtlas, composeRetailSpriteFrame(sprite, size_t(frame)), layer);
             hitWarningImages.push_back(std::move(layer));
+        }
+        // OG-497: the weapon button's AnimObject frames (every AFrame of animations 0 and 15..24, with its flags as
+        // ASprite::PaintAFrame passes them: (AFrame[8] & 15) << 4) and Ammo's frames 38..58.
+        {
+            const auto addWeaponFrame = [&](int32_t frame, int32_t flags, int32_t origin) {
+                for (const auto& known : city.weaponHudFrames)
+                    if (known.frame == frame && known.flags == flags) {
+                        if (known.origin != origin)
+                            throw std::runtime_error("Weapon HUD frame " + std::to_string(frame) +
+                                                     " is both a button frame and an Ammo frame.");
+                        return;
+                    }
+                if (frame < 0 || size_t(frame) >= sprite.frames.size())
+                    throw std::runtime_error("Weapon HUD frame " + std::to_string(frame) + " is outside huds.bsprite.");
+                if (flags & ~0x30)
+                    throw std::runtime_error("Weapon HUD frame " + std::to_string(frame) + " has PaintFrame flags " +
+                                             std::to_string(flags) + " beyond the two flips.");
+                city.weaponHudFrames.push_back({frame, flags, origin, {}});
+                Image layer{480, 320, std::vector<uint32_t>(size_t(480) * 320)};
+                if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
+                paintRetailSpriteDraws(sprite, *hudAtlas,
+                                       composeRetailSpriteFrame(sprite, size_t(frame), origin, 0, uint8_t(flags >> 4)),
+                                       layer);
+                weaponHudImages.push_back(std::move(layer));
+            };
+            for (const int32_t animation : {retailHudComponent(hudWeaponSelectorExtra).args[0], 15, 16, 17, 18, 19, 20,
+                                            21, 22, 23, 24}) {
+                if (animation < 0 || size_t(animation) >= sprite.animations.size())
+                    throw std::runtime_error("Weapon HUD animation " + std::to_string(animation) + " is outside huds.bsprite.");
+                const auto& entry = sprite.animations[size_t(animation)];
+                for (size_t i = entry.first; i < size_t(entry.first) + entry.count; ++i) {
+                    const auto& record = sprite.animationFrames.at(i);
+                    addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4, -cityHudRightShift);
+                }
+            }
+            const int32_t ammoFirst = retailHudComponent(hudAmmo).args[0];
+            for (int32_t frame = ammoFirst; frame <= ammoFirst + 20; ++frame) addWeaponFrame(frame, 0, 0);
         }
         const auto frameNamed = [&](const std::string& name) {
             const auto found = std::find_if(sprite.frames.begin(), sprite.frames.end(),
@@ -2544,7 +2605,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              failureBarFrames[2].size() + failureBarFrames[3].size() +
                                              hasFailureRectangle +
                                              rewardFrames.size() + cashLabels + 1 +
-                                             hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + titleTextures + city.portraits.size() +
+                                             hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + weaponHudImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const auto districtTexture = [&](const CitySurface& surface) {
         if (!surface.texture.empty()) city.districtTextures.insert(surface.texture);
@@ -2609,6 +2670,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     for (size_t i = 0; i < spyGaugeImages.size(); ++i) upload(city.spyGaugeFrames.at(i).texture, spyGaugeImages[i]);
     for (size_t i = 0; i < hitWarningImages.size(); ++i)
         upload(city.hitWarningFrames.at(i).texture, hitWarningImages[i]);
+    for (size_t i = 0; i < weaponHudImages.size(); ++i) upload(city.weaponHudFrames.at(i).texture, weaponHudImages[i]);
     if (!rewardFrames.empty()) {
         city.missionRewardFrames.resize(rewardFrames.size());
         for (size_t i = 0; i < rewardFrames.size(); ++i) upload(city.missionRewardFrames[i], rewardFrames[i].image);
@@ -4460,12 +4522,17 @@ std::string cityPlayerWeaponsSummary(const CityRender& city)
     return out + "; weapon limit " + std::to_string(manager.getWeaponLimitedTo(-1)) + "\nOG-496: " +
            std::to_string(p.playerShots) + " Player shots, " + std::to_string(p.playerShotHits) + " shot hits, " +
            std::to_string(p.playerReloads) + " reloads; " + std::to_string(city.weaponLimitCalls) +
-           " CHudManager::limitToWeapon calls.\n";
+           " CHudManager::limitToWeapon calls.\nOG-497: weapon button Released: " +
+           std::to_string(city.weaponButtonSwitches) + " PlayerTest::switchWeapon, " +
+           std::to_string(city.weaponButtonLocked) + " under the switch lock, " + std::to_string(city.weaponButtonHidden) +
+           " with the button hidden, " + std::to_string(city.weaponButtonSeated) + " seated (driving HUD: open item), " +
+           std::to_string(city.weaponButtonDropped) + " dropped under a control / HUD lock; " +
+           std::to_string(p.playerTargetNotifications) + " NPC::notifyTargeted.\n";
 }
 
 // OG-493: CityPlayerWeapons' renderer callees: the PlayerTest reads WeaponManager::isWeaponUsable 0x33119d /
 // getKeepWeaponsWhenBustedCost make, CHudManager::toggleWeaponSelector 0x3236e9 and the CHudManager +0xb8
-// AnimatedButton / +0x9c Ammo (state only: CityRender does not draw the walking HUD's weapon button or ammo).
+// AnimatedButton / +0x9c Ammo (OG-497: presentCity draws the walking HUD's weapon button and Ammo).
 class CityRenderWeaponsHost final : public RetailWeaponManagerHost, public RetailWeaponHud {
 public:
     explicit CityRenderWeaponsHost(CityRender& owner) : city(owner) {}
@@ -4724,6 +4791,61 @@ void completeOpeningMission(CityRender& city, size_t mission, const CityMissionT
     city.missionHost->clearInCutscene();
 }
 
+// OG-497: whether the walking HUD's weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) is on
+// screen and touchable: CHudManager loaded, the element visible (CHudManager::toggleWeaponSelector 0x3236e9 from
+// WeaponManager::init / lockAllWeapons / Weapon::unlock: a weapon other than Fists unlocked), the Player on foot (the
+// walking HUD; the driving HUD's button is not drawn: open item) in CityRender's gameplay HUD, the one presentCity draws
+// the life and armor bars in (the payphone's gameplay started, no payphone reveal, no shop menu, no mission failure).
+// CityRender::hudVisible (CHudManager::show / hide) is not read: CityRender's status bars do not read it either, and
+// its mission cinematics do not run ScriptManager::setState's CHudManager::hide / show (0x33f246 / 0x33f3fa), so after
+// Mission::start's hide (Mission +hudWasVisible, a cinematic running at its state 4) it stays false through script 18's
+// gameplay (open item).
+bool cityWeaponButtonShown(const CityRender& city)
+{
+    const auto& p = city.playback;
+    return city.hud && city.hudSprite && city.hud->weaponSelectorExtra.isVisible() && p.player &&
+           city.opening.payphone && !(p.vehicle && p.vehicle->occupied) && city.payphoneGameplayMs &&
+           !city.payphoneRevealMs && !city.weaponShopOpen && !p.missionFailure && city.playerWeapons &&
+           city.playerWeapons->loaded();
+}
+
+// OG-497: one Released of the weapon button (Win32TouchInput: the finger, Tab or gamepad RB), as CHudManager::update
+// 0x324399's routing and COnFootControlHandler::onEvent 0x32ed5d take it: the button must be visible (VirtualButton::
+// processTouch / processTouchRelease run only while visible; the routing clears its blink, HudElement::blink(false,
+// false)), and onEvent drops it under the CControlManager lock (a script lock, the car door, a cinematic: 0x32ed5d) and
+// while GSBlockingTutorial holds the HUD (CHudManager::lock). Otherwise handleWeaponSwitched 0x32e589:
+// PlayerTest::switchWeapon(false) 0x3016b5 (CityPlayback::playerSwitchWeapon). Every outcome is counted.
+void cityWeaponButtonReleased(CityRender& city)
+{
+    auto& p = city.playback;
+    if (!cityWeaponButtonShown(city)) {
+        const bool seatedButton = city.hud && city.hud->weaponSelectorExtra.isVisible() &&
+                                  p.vehicle && p.vehicle->occupied;
+        ++(seatedButton ? city.weaponButtonSeated : city.weaponButtonHidden);
+        return;
+    }
+    if (cityInCinematic(city) || p.controlsLocked() || cityGs3dUpdateBlocked(city)) {
+        ++city.weaponButtonDropped;
+        return;
+    }
+    city.hud->weaponSelectorExtra.blink(false, false);
+    p.playerArmory = city.playerWeapons.get();
+    if (p.playerSwitchWeapon(city.opening, city.terrain, city.weaponSwitchLocked, false)) ++city.weaponButtonSwitches;
+    else ++city.weaponButtonLocked;
+}
+
+// OG-497: the weapon button's touch region (AnimatedButton's GetFrameFromAFrame rectangle) while it is shown, on
+// CityRender's 480-wide HUD: shifted left by cityHudRightShift as the button is drawn (review: (459, 0)..(558, 99) on
+// the 568-wide canvas is (371, 0)..(470, 99) on screen).
+std::optional<std::array<float, 4>> cityWeaponButtonRegion(const CityRender& city)
+{
+    if (!cityWeaponButtonShown(city)) return std::nullopt;
+    auto region = city.hud->weaponSelectorExtra.touchRegion;
+    region[0] -= float(cityHudRightShift);
+    region[2] -= float(cityHudRightShift);
+    return region;
+}
+
 // OG-123/OG-147: the message172 calls Mission and Revive made (RetailMissionTextState), presented
 // through the Message port in call order: Message::setMessage(id, duration, slot) 0x329189 for a
 // new request and Message::clearMessage(bool) 0x328e7d for a new clear. stepCityMission feeds after
@@ -4763,6 +4885,13 @@ void updateCityHud(CityRender& city, double deltaMs)
         for (const auto side : city.playback.hitWarnings) city.hud->hitWarning.hit(side);
         city.playback.hitWarnings.clear();
         city.hud->hitWarning.update(std::clamp(deltaMs, 0., 250.));
+        // OG-497: CHudManager::update's routing pass, for the weapon button's two elements (resetElements order): a
+        // visible blinking element's HudElement::updateBlinkTimer(__aeabi_d2iz(elapsed)) 0x32884d, unless locked.
+        if (!city.hud->isLocked())
+            for (auto* element : {static_cast<RetailHudElement*>(&city.hud->weaponSelectorExtra),
+                                  static_cast<RetailHudElement*>(&city.hud->weaponSelector)})
+                if (element->isVisible() && element->isBlinking())
+                    element->updateBlinkTimer(retailD2iz(std::clamp(deltaMs, 0., 250.)));
     }
     for (; city.hudMessageStepMs >= step; city.hudMessageStepMs -= step) {
         // OG-162: CHudManager::update runs WantedMeter::update(double) 0x32c851 before message172
@@ -6772,6 +6901,87 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
         throw std::runtime_error("Player-gun smoke: the empty Beretta did not reload from the ammunition.");
     std::cout << "OG-496: " << render.weaponLimitCalls << " CHudManager::limitToWeapon calls so far; weapon limit "
               << weapons.getWeaponLimitedTo(-1) << ".\n" << std::flush;
+    // OG-497: the attack button (F) is held until the Beretta's clip and ammunition are both spent (the empty gun then
+    // only dry-fires: Character::checkForWeaponReload finds no ammunition), then the weapon button (Tab, real input)
+    // switches to Fists (COnFootControlHandler::handleWeaponSwitched -> PlayerTest::switchWeapon(false) ->
+    // CHudManager::switchWeapon -> nextWeapon(1)), and a press of F punches.
+    if (!cityWeaponButtonShown(render))
+        throw std::runtime_error(std::string("Player-gun smoke: the walking HUD's weapon button is not shown with the "
+                                             "Beretta unlocked (HUD shown ") + (render.hudVisible ? "yes" : "no") +
+                                 ", button visible " +
+                                 (render.hud && render.hud->weaponSelectorExtra.isVisible() ? "yes" : "no") +
+                                 ", payphone gameplay " + (render.payphoneGameplayMs ? "yes" : "no") + ", reveal " +
+                                 (render.payphoneRevealMs ? "yes" : "no") + ").");
+    const auto emptyShots = playback.playerShots;
+    key('F', true);
+    int emptyFrames = 0;
+    for (; emptyFrames < 6000 && (gun->clip() > 0 || weapons.getAmmo(gun->ammoType()) > 0); ++emptyFrames) update(16);
+    const auto shotsWhenEmpty = playback.playerShots;
+    for (int frame = 0; frame < 120; ++frame) update(16); // held on the empty gun
+    key('F', false);
+    for (int frame = 0; frame < 30; ++frame) update(16);
+    std::cout << "OG-497: the player emptied the Beretta in " << emptyFrames << " frames (" << shotsWhenEmpty - emptyShots
+              << " more shots; clip " << gun->clip() << ", ammunition " << weapons.getAmmo(gun->ammoType()) << "; "
+              << playback.playerShots - shotsWhenEmpty << " shots in 120 held frames after).\n" << std::flush;
+    if (gun->clip() != 0 || weapons.getAmmo(gun->ammoType()) != 0 || playback.playerShots != shotsWhenEmpty)
+        throw std::runtime_error("Player-gun smoke: the held attack button did not empty the Beretta, or the empty "
+                                 "Beretta still fired.");
+    // The touch region Win32TouchInput receives (CityRender's 480 x 320 HUD units): the whole button is on screen.
+    const auto region = *cityWeaponButtonRegion(render);
+    if (region[0] < 0 || region[1] < 0 || region[2] > 480 || region[3] > 320)
+        throw std::runtime_error("Player-gun smoke: the weapon button's touch region is not on CityRender's screen.");
+    const auto switches = render.weaponButtonSwitches;
+    // The draw commands presentCity paints for the button and Ammo (frame@x,y), before and after the switch.
+    const auto weaponHudCommands = [&] {
+        RetailHudDrawList list;
+        render.hud->weaponSelectorExtra.draw2d(*render.hudSprite, list);
+        render.hud->weaponSelector.draw2d(*render.hudSprite, list);
+        auto& manager = render.playerWeapons->manager();
+        render.hud->ammo.draw2d(*render.hudSprite,
+                                retailHudAmmoWeapon(render.hud->ammo.weapon,
+                                                    [&]() -> RetailWeaponManager& { return manager; }),
+                                list);
+        std::string out;
+        for (const auto& command : list)
+            if (command.op == RetailHudCommand::Op::paintFrame)
+                out += ' ' + std::to_string(command.frame) + '@' + std::to_string(command.x) + ',' +
+                       std::to_string(command.y) + (command.tinted ? "t" : "");
+        return out;
+    };
+    std::cout << "OG-497: the weapon HUD draws (frame@x,y) with the empty Beretta:" << weaponHudCommands() << ".\n";
+    key(VK_TAB, true);
+    update(16);
+    key(VK_TAB, false);
+    for (int frame = 0; frame < 60; ++frame) update(16);
+    auto* current = weapons.getCurrentWeapon();
+    std::cout << "OG-497: the weapon button (Tab; touch region " << region[0] << ',' << region[1] << ".." << region[2]
+              << ',' << region[3] << ") ran " << render.weaponButtonSwitches - switches
+              << " PlayerTest::switchWeapon; current weapon type " << (current ? current->weaponType() : -1)
+              << ", button animation " << render.hud->weaponSelector.animation.animation << ", Ammo weapon type "
+              << (render.hud->ammo.weapon ? render.hud->ammo.weapon->weaponType() : -1) << ", Beretta model shown "
+              << (render.playerWeapons->gunSceneShown(*gun) ? "yes" : "no") << ", player clip "
+              << playback.playerCombat.clock.animation << "; " << playback.playerTargetNotifications
+              << " NPC::notifyTargeted; CityRender::hudVisible " << (render.hudVisible ? "yes" : "no") << ".\n"
+              << "OG-497: the weapon HUD draws (frame@x,y) with Fists:" << weaponHudCommands() << ".\n" << std::flush;
+    if (render.weaponButtonSwitches != switches + 1 || !current || current->weaponType() != 0 ||
+        render.hud->weaponSelector.animation.animation != 15 || render.hud->ammo.weapon != current ||
+        render.playerWeapons->gunSceneShown(*gun))
+        throw std::runtime_error("Player-gun smoke: the weapon button did not switch from the empty Beretta to Fists.");
+    const auto punchShots = playback.playerShots;
+    std::optional<int32_t> punchClip;
+    key('F', true);
+    for (int frame = 0; frame < 40; ++frame) {
+        update(16);
+        const auto clipNow = playback.playerCombat.clock.animation;
+        if (!punchClip && (clipNow == 92 || clipNow == 93 || clipNow == 94 || clipNow == 95 || clipNow == 144))
+            punchClip = clipNow;
+    }
+    key('F', false);
+    for (int frame = 0; frame < 60; ++frame) update(16);
+    std::cout << "OG-497: the attack button with Fists played punch clip " << punchClip.value_or(-1) << " ("
+              << playback.playerShots - punchShots << " shots).\n" << std::flush;
+    if (!punchClip || playback.playerShots != punchShots)
+        throw std::runtime_error("Player-gun smoke: the attack button with Fists did not punch.");
     playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     update(16);
@@ -10584,9 +10794,54 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                         i == 1 ? clip : 0);
             }
         };
+        // OG-497: the walking HUD's weapon button and Ammo (cityWeaponButtonShown): CHudManager's draw commands, each an
+        // untransformed, unclipped PaintFrame drawn as its (frame, flags) layer at (x, y); a set s_global_color is the
+        // layer's tint (AnimatedButton::draw2d's 0xa0ffffff gray-out or 0xff33ffff blink).
+        const bool weaponHud = cityWeaponButtonShown(city);
+        const auto drawWeaponHud = [&](const RetailHudDrawList& commands, const char* widget) {
+            for (const auto& command : commands) {
+                if (command.op == RetailHudCommand::Op::resetWorldTransform) continue; // Ammo::draw2d's identity
+                const auto found = std::find_if(city.weaponHudFrames.begin(), city.weaponHudFrames.end(), [&](const auto& f) {
+                    return f.frame == command.frame && f.flags == command.flags;
+                });
+                if (found == city.weaponHudFrames.end() || command.op != RetailHudCommand::Op::paintFrame ||
+                    command.transformed || command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
+                    throw std::logic_error(std::string(widget) + " issued an unexpected HUD command.");
+                auto at = screen;
+                // The layer holds the frame painted at x = origin; the canvas x is shifted by cityHudRightShift.
+                at[0][3] = static_cast<float>(command.x - cityHudRightShift - found->origin) / 240.f;
+                at[1][3] = static_cast<float>(command.y) / 160.f;
+                if (!command.tinted) {
+                    overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
+                    continue;
+                }
+                const auto argb = command.color[0];
+                const auto channel = [&](int shift) { return static_cast<float>((argb >> shift) & 0xffu) / 255.f; };
+                CityFragmentConstants fragment{{channel(16), channel(8), channel(0), -2.f}, brightness};
+                fragment.diffuseAlpha = channel(24);
+                drawOverlay(found->texture.descriptor, at, city.hudMessageVertex, 6, VK_NULL_HANDLE, fragment);
+            }
+        };
+        if (weaponHud) {
+            RetailHudDrawList buttons;
+            city.hud->weaponSelectorExtra.draw2d(*city.hudSprite, buttons); // resetElements: +0xbc before +0xb8
+            city.hud->weaponSelector.draw2d(*city.hudSprite, buttons);
+            drawWeaponHud(buttons, "The weapon button");
+        }
         drawStatusGauge(lifeGauge, city.playback.playerHealth, CityPlayback::playerMaxHealth, city.healthBlink.hideFill);
         if (city.playback.playerArmor > 0 && !(vehicle && vehicle->occupied))
             drawStatusGauge(armorGauge, city.playback.playerArmor, CityPlayback::playerMaxArmor, false);
+        if (weaponHud) {
+            // regDrawableComponents: Ammo (+0x9c) after the bars, before Cash and the WantedMeter. Ammo::draw2d 0x325f95
+            // over Ammo +0x38 (the Weapon CHudManager::switchWeapon gave it).
+            auto& manager = city.playerWeapons->manager();
+            RetailHudDrawList ammo;
+            city.hud->ammo.draw2d(*city.hudSprite,
+                                  retailHudAmmoWeapon(city.hud->ammo.weapon,
+                                                      [&]() -> RetailWeaponManager& { return manager; }),
+                                  ammo);
+            drawWeaponHud(ammo, "Ammo");
+        }
         // OG-162: WantedMeter::draw2d 0x32c7fd over WantedLevelManager +8: one PaintFrame per star
         // AnimObject, each a STAR_0n frame (its wantedStars texture) or the empty blink frame.
         if (city.wantedMeter) {
@@ -12968,6 +13223,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (cityRender->repairShop == RepairShop::confirm || cityRender->repairShop == RepairShop::repairing) {
                 const auto navigation = touch->takeMenuNavigation();
                 touch->clearMenuPointerEvents();
+                // OG-497: GSCarRepairMenu on top (the Player seated): CHudManager takes no HUD touch.
+                cityRender->weaponButtonDropped += uint64_t(touch->takeWeaponButtonRelease());
+                touch->setWeaponButtonRegion(std::nullopt);
                 if (cityRender->repairShop == RepairShop::confirm) {
                     if (navigation.back || skip) {
                         activateCarDelivery(*cityRender);
@@ -13025,6 +13283,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->takePunchPress();
                 touch->takePunchRelease();
                 touch->takeRadioStep();
+                // OG-497: GSWeaponShopMenu on top: CHudManager::lock 0x323d3d (the menu's push) takes no HUD touch.
+                cityRender->weaponButtonDropped += uint64_t(touch->takeWeaponButtonRelease());
+                touch->setWeaponButtonRegion(std::nullopt);
                 touch->takeCameraDrag();
                 touch->takeCameraTaps();
                 touch->takeCameraTouchReleases();
@@ -13094,6 +13355,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const bool punchPressed = touch->takePunchPress();
             const bool punchReleased = touch->takePunchRelease();
             const bool punchHeld = touch->punchHeld(); // OG-496
+            const int weaponReleases = touch->takeWeaponButtonRelease(); // OG-497
             const int radioStep = touch->takeRadioStep();
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
@@ -13571,6 +13833,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // script FadeOut / FadeIn lock) as the previous frame left them: onEvent 0x32ed5d reads the lock word from
             // the event pump, before this frame's states update.
             playback.syncScriptControlLock(cityInCinematic(*cityRender), cityScriptFadeRunning(*cityRender));
+            // OG-497: the weapon button's Released events from the event pump (COnFootControlHandler::onEvent 0x32ed5d,
+            // type 6: handleWeaponSwitched 0x32e589), under the lock word as this frame starts; then the button's touch
+            // region for the next pump (visible or not as this frame starts).
+            for (int i = 0; i < weaponReleases; ++i) cityWeaponButtonReleased(*cityRender);
+            touch->setWeaponButtonRegion(cityWeaponButtonRegion(*cityRender));
             const auto movement = cityRender->opening.movementMs;
             // OG-176: script 17's payphone checkpoint is followed by StopObject(Player) (99, no exit),
             // HideTutorial and the cinematic's own FadeOut, so the cinematic starts with the player
@@ -16396,6 +16663,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     touch->takeCutsceneSkip();
                     touch->takeVehiclePress();
                     touch->takeRadioStep();
+                    touch->takeWeaponButtonRelease(); // OG-497: a menu Tab is no weapon button
                     // OG-150: the menu runtime stays for the in-game MenuManager texts.
                     cityRender->menu = std::move(menu);
                     cityRender->menu->enterGame();

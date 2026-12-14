@@ -642,6 +642,9 @@ struct CityMeleeState {
     bool attackState452 = false;       // NPC +452
     int32_t downMs = 0;                // NPC +448 (isDown time)
     uint32_t flags4 = 0;               // LevelObject +4 (bit 2: NPC::applyDamage applies)
+    // OG-497: NPC +312 targetingCharacter is the Player (NPC::notifyTargeted(true, Player) 0x2fedad's store, from
+    // PlayerTest::switchWeapon; the NPC ctor clears it, nothing else does).
+    bool targetedByPlayer = false;
     // Character +260: "Player", a locoOpponents name, or none.
     std::optional<std::string> target;
     // OG-487: Character +260 when it is a car (NPC::SetTarget 0x3009d1's store of a Vehicle: ContactListener::Add's
@@ -751,6 +754,10 @@ public:
     virtual uint32_t weaponMetatype(const RetailWeaponState& weapon) = 0;
     // The Weapon.cpp callees of the player's Weapons until the next call (NULL: none bound).
     virtual void bindWeaponScene(RetailWeaponHost* host) = 0;
+    // OG-497: Application +0x4c CHudManager::switchWeapon() 0x3238ad (nextWeapon(1), setWeaponAnim, swapWeapon,
+    // Ammo::setWeapon) and switchWeapon(int) 0x323d19, as PlayerTest::switchWeapon 0x3016b5 calls them.
+    virtual void hudSwitchWeapon() = 0;
+    virtual void hudSwitchWeapon(std::int32_t id) = 0;
 };
 // OG-496: whether CityRender's player (`player`, its combatClips: cityMeleeClipNames) carries every clip Character.cpp
 // selects for a player (category 8) holding `weapon`: Character::ready 0x2f26ad, goToCombatIdle 0x2f257d, shoot
@@ -1074,6 +1081,8 @@ struct CityPlayback {
     // CityRender's player does not carry: counted by type, open item).
     std::uint64_t playerShots = 0, playerShotHits = 0, playerReloads = 0;
     std::map<int32_t, std::uint64_t> playerUnboundGunAttacks;
+    // OG-497: PlayerTest::switchWeapon runs (playerSwitchWeapon) and its NPC::notifyTargeted calls.
+    std::uint64_t playerWeaponSwitches = 0, playerTargetNotifications = 0;
     // OG-489 / OG-490: the probe count of the Item::drop calls NPC::die made on CityRender's path.
     std::uint64_t droppedItemCount = 0;
     // OG-489: the probes' counts: pedestrians NPC::die reached, pedestrians a shot's Character::shooted reached, 164
@@ -1176,6 +1185,22 @@ struct CityPlayback {
     // OG-457: Character::goFromCombatToIdle 0x2f27c9 on the player (retailCharacterGoFromCombatToIdle): +240 &=
     // 0xf3ffffff, then 89 selects 96 (combat_hand_to_idle), any other animation the idle 165.
     void playerGoFromCombatToIdle(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-497: PlayerTest::switchWeapon(unarmed) 0x3016b5 on the Player (retailPlayerSwitchWeapon), the weapon button's
+    // COnFootControlHandler::handleWeaponSwitched 0x32e589 (switchWeapon(false)):
+    // * PlayerTest +0x1f8 (`switchLocked`, Revive's lockSwitchWeapon 0x300e6d) set: return, nothing else (false);
+    // * CHudManager::switchWeapon() 0x3238ad (unarmed: switchWeapon(int)(0) 0x323d19) through playerArmory: nextWeapon(1)
+    //   (the next unlocked weapon in list order, the weapon limit, the in-car usability), the HUD button's setWeaponAnim,
+    //   WeaponManager::swapWeapon and Ammo::setWeapon;
+    // * Character::switchWeapon 0x2f28ed on the Player (retailCharacterSwitchWeapon): from one of the twenty combat
+    //   clips, +240 |= 0x400000 and goFromCombatToIdle (the combat-to-idle clip; its end's Character::ready 0x2f26ad
+    //   takes the new weapon's ready clip), else goToIdle when (+240 & 0xfe) == 0;
+    // * the Player's target (PlayerTest +0x108, Character +260: playerCombat.target) of category 5 (a fight Character):
+    //   NPC::notifyTargeted(true, Player) 0x2fedad (NPC +312 = the Player; EvNPC(16, the current weapon isGun ||
+    //   isProjectile ? 3 : 4, npc) to the AIManager controllers);
+    // * getWeapon (WeaponManager::getCurrentWeapon) then Weapon::show 0x3303d1 (the gun scene's setVisible).
+    // Needs the Player (`player`, the opening's payphone route) and a loaded playerArmory: without them it throws (the
+    // original's Player and Application +0x50 always exist; the renderer only routes the button in play).
+    bool playerSwitchWeapon(const CityOpening& opening, const CityTerrain& terrain, bool switchLocked, bool unarmed);
     // OG-453: the player's Character::punch 0x2f710d / kick 0x2f6fb9 clip in progress (90..95, 144 on the player's
     // clock, playerCombat.clock): it blocks the walk; Character::punch / kick run only from 89 or the idle 165.
     bool playerPunching() const;

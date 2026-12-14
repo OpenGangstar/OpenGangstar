@@ -516,6 +516,27 @@ layer order.
   The gameplay HUD block draws `cityHitWarningLayers` (draw2d's commands) after the SpyGauge, with
   the s_global_color alpha (the timer's low byte / 255) as the overlay's diffuse alpha.
 
+- **CityRender weapon button and Ammo (OG-497, the switch-off path).** `CityRender::hud`'s +0xbc weaponSelectorExtra
+  (AnimatedButton(0, 6), the button), +0xb8 weaponSelector (AnimatedButton(15, -1), the weapon icon that
+  `setWeaponAnim` sets: types 0..9 select animations 15, 16, 23, 18, 21, 17, 22, 19, 20, 24) and +0x9c Ammo(38) are
+  drawn on foot while CHudManager::toggleWeaponSelector 0x3236e9 shows them (a weapon other than Fists unlocked),
+  inside the gameplay HUD block (`cityWeaponButtonShown`). The load prepares every AFrame of animations 0 and
+  15..24, with its AFrame flip flags, and Ammo's frames 38..58 as full-screen 480 x 320 layers
+  (`CityRender::weaponHudFrames`). huds.bsprite authors these right-anchored elements for a 568-wide canvas
+  (WEAPON_BG (459, 0)..(558, 99), Ammo at x 440..460); CityRender shows them shifted left by 568 - 480
+  (`cityHudRightShift`), as its status gauges and wanted stars: the button frames are rastered at x -88, Ammo's
+  digits are moved at the draw. The block draws the two AnimatedButton::draw2d 0x327058 command lists before the
+  life bar (resetElements: +0xbc, then +0xb8) and Ammo::draw2d 0x325f95 after the armor bar, before the WantedMeter
+  (regDrawableComponents). Ammo reads its Weapon through `retailHudAmmoWeapon` (world_host_hud.h, shared with
+  `RetailWorldHud::ammoWeapon`). Each command must be an untransformed, unclipped PaintFrame of a prepared layer; a
+  tinted one (AnimatedButton's 0xa0ffffff gray-out under CHudManager::limitToWeapon, or the 0xff33ffff blink) is drawn
+  with the tint's colour and alpha. `updateCityHud` runs HudElement::updateBlinkTimer 0x32884d for the two elements
+  while they are visible and blinking, as CHudManager::update's routing pass does. The button's touch region
+  (GetFrameFromAFrame's first part: (459, 0)..(558, 99) in the retail sprite, (371, 0)..(470, 99) on CityRender's
+  screen after the same shift) takes the finger (CONTROLS.md "Weapon
+  button on the default Play path (OG-497)"); a press clears its blink (HudElement::blink(false, false)). The driving
+  HUD's weapon button is not drawn (open item).
+
 ## Limitations
 
 - **Only slots 2, 9 and 11 reach MenuManager.** The failure slots 4-6 and the skip button slot 3

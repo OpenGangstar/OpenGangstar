@@ -266,9 +266,9 @@ void RetailWorldHud::switchWeapon(std::int32_t id)
     retailHudSwitchWeapon(manager(), *this, id);
 }
 
-std::optional<RetailHudWeaponAmmo> RetailWorldHud::ammoWeapon() const
+std::optional<RetailHudWeaponAmmo> retailHudAmmoWeapon(const RetailWeaponState *weapon,
+                                                       const std::function<RetailWeaponManager &()> &manager)
 {
-    const RetailWeaponState *weapon = retail.ammo.weapon;
     if (!weapon) return std::nullopt;
     RetailHudWeaponAmmo out;
     out.ammoType = weapon->ammoType();
@@ -276,4 +276,9 @@ std::optional<RetailHudWeaponAmmo> RetailWorldHud::ammoWeapon() const
     out.reserve = manager().getAmmo(out.ammoType, RetailWeaponAmmo::anyContext);
     out.clip = weapon->clip();
     return out;
+}
+
+std::optional<RetailHudWeaponAmmo> RetailWorldHud::ammoWeapon() const
+{
+    return retailHudAmmoWeapon(retail.ammo.weapon, [this]() -> RetailWeaponManager & { return manager(); });
 }

@@ -601,12 +601,18 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
 
     // The Weapon game object of CityRender: its LevelObject words (+16 scene node: Weapon::Load's model is not built;
     // +4: the record's objectFields[0], LevelObject::Load) and its Weapon state.
+    // OG-497: +16 is an identity (`gunScene`) for a gun or projectile Weapon, so the scene calls the original makes on a
+    // gun's model (WeaponManager::setWeapon 0x331821's addChild under a hand and its setVisible pair, Weapon::show
+    // 0x3303d1 from PlayerTest::switchWeapon 0x3016b5) run on CityPlayerWeapons' hand / gun scene record (Impl below)
+    // instead of dereferencing NULL. CityRender still draws the current gun from the Player's hand nodes (CityArmedHand).
+    // Fists keep a NULL +16 (the original's Fists model has none: setWeapon's `primary || type == 0` test).
     struct Weapon final : RetailWeaponSelf {
         Weapon(uint32_t metatype, const CityWeaponMetatype& record, RetailWeaponHost& scene, RetailWeaponObjects& objects)
             : metatype(metatype), record(record), state(*this, scene, objects)
         {
         }
-        RetailWeaponNode sceneNode() override { return nullptr; }
+        RetailWeaponNode sceneNode() override { return record.weaponType == 0 ? nullptr : &gunScene; }
+        char gunScene = 0; // OG-497: the gun model's identity (LevelObject +16)
         std::uint32_t flags4() override { return static_cast<std::uint32_t>(record.object.objectFields[0]); }
         RetailLevelObject* levelObject() override { return nullptr; }
         uint32_t metatype; // LevelObject::GetMetatype 0x316a51 (the CreateGameObjectFromMetatype argument)
@@ -639,12 +645,17 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
     {
         weaponUnreachable("GameObjectManager::AddGameObjectOfType of a Weapon (WeaponManager::createWeapon 0x33172d)");
     }
-    // WeaponManager::clean 0x3311e9's `delete weapon` (vt+0x10): ~Weapon 0x3304f1 releases no scene here.
+    // WeaponManager::clean 0x3311e9's `delete weapon` (vt+0x10): ~Weapon 0x3304f1 releases no scene here. OG-497: its
+    // gun scene identity leaves the hand / visibility record with it (the model is deleted with the Weapon).
     void destroyWeapon(RetailWeaponState& state) override
     {
         const auto found = std::find_if(objects.begin(), objects.end(),
                                         [&](const std::unique_ptr<Weapon>& weapon) { return &weapon->state == &state; });
         if (found == objects.end()) throw std::logic_error("OG-493: WeaponManager::clean of a Weapon it does not own.");
+        if (const auto node = (*found)->sceneNode()) {
+            for (auto& [hand, children] : handChildren) children.erase(node);
+            visibleNodes.erase(node);
+        }
         objects.erase(found);
     }
 
@@ -687,18 +698,39 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
         return scene("the muzzle's getAbsolutePosition").muzzleOrigin(muzzle);
     }
     void setPhotoTaken() override { weaponUnreachable("Weapon::photo"); }
-    // WeaponManager::setWeapon 0x331821 / swapWeapon 0x3318e5 on the hand nodes: with no gun scene (+16 NULL) only a
-    // Fists setWeapon's removeAll reaches them, and nothing hangs from CityRender's hands. OG-496: Weapon::shoot's
-    // drawMuzzleFlash shows the muzzle identity CityPlayback gave the Weapon for the call.
+    // WeaponManager::setWeapon 0x331821 / swapWeapon 0x3318e5 on the hand nodes. OG-497: a gun's +16 identity (Weapon
+    // above) is recorded under its hand (ISceneNode::addChild 0x273479: a NULL child or the node itself is ignored, a
+    // child moves from its old parent; removeAll empties the hand) with the setVisible flags of the hands and gun scenes
+    // (setWeapon's pair, Weapon::show 0x3303d1). OG-496: any other node is a muzzle identity CityPlayback gave the Weapon
+    // for the call (Weapon::shoot's drawMuzzleFlash): it goes to the bound scene.
+    bool sceneOwned(RetailWeaponNode node) const
+    {
+        if (node == &rightHand || node == &leftHand) return true;
+        return std::any_of(objects.begin(), objects.end(),
+                           [&](const std::unique_ptr<Weapon>& weapon) { return node == weapon->state.self().sceneNode(); });
+    }
     void setVisible(RetailWeaponNode node, bool visible) override
     {
+        if (node && sceneOwned(node)) {
+            visibleNodes[node] = visible;
+            return;
+        }
         scene("ISceneNode::setVisible of a gun scene").setVisible(node, visible);
     }
-    void addChild(RetailWeaponNode, RetailWeaponNode) override { weaponUnreachable("ISceneNode::addChild of a gun scene"); }
+    void addChild(RetailWeaponNode parent, RetailWeaponNode child) override
+    {
+        if (parent != &rightHand && parent != &leftHand)
+            throw std::logic_error("OG-497: ISceneNode::addChild under a node that is not a Player hand.");
+        if (!child || child == parent) return; // ISceneNode::addChild's `child && child != this`
+        if (!sceneOwned(child)) throw std::logic_error("OG-497: ISceneNode::addChild of a node that is not a gun scene.");
+        for (auto& [hand, children] : handChildren) children.erase(child); // child->remove()
+        handChildren[parent].insert(child);
+    }
     void removeAll(RetailWeaponNode node) override
     {
         if (node != &rightHand && node != &leftHand)
             throw std::logic_error("OG-493: ISceneNode::removeAll of a node that is not a Player hand.");
+        handChildren[node].clear();
     }
     void remove(RetailWeaponNode) override { weaponUnreachable("ISceneNode::remove (a muzzle flash)"); }
     void updateAbsolutePosition(RetailWeaponNode, bool) override { weaponUnreachable("ISceneNode::updateAbsolutePosition"); }
@@ -733,6 +765,9 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
     std::optional<RetailAchievementState>& achievements;
     std::vector<std::unique_ptr<Weapon>> objects; // the GameObjectManager's Weapons (before `weapons`: clean reaches them)
     char playerNode = 0, rightHand = 0, leftHand = 0; // the Player's scene identities
+    // OG-497: the hands' children (ISceneNode::addChild / removeAll) and the setVisible flags of the hands and gun scenes.
+    std::map<RetailWeaponNode, std::set<RetailWeaponNode>> handChildren;
+    std::map<RetailWeaponNode, bool> visibleNodes;
     RetailWeaponAmmo ammo;
     RetailWeaponManager weapons;
     bool loaded = false;
@@ -785,3 +820,19 @@ uint32_t CityPlayerWeapons::weaponMetatype(const RetailWeaponState& weapon)
     throw std::logic_error("OG-496: LevelObject::GetMetatype of a Weapon the Player's WeaponManager does not own.");
 }
 void CityPlayerWeapons::bindWeaponScene(RetailWeaponHost* host) { d->bound = host; }
+bool CityPlayerWeapons::gunSceneShown(const RetailWeaponState& weapon) const
+{
+    for (const auto& object : d->objects) {
+        if (&object->state != &weapon) continue;
+        const auto node = object->state.self().sceneNode();
+        if (!node) return false; // Fists: no model
+        const auto visible = [&](RetailWeaponNode n) {
+            const auto found = d->visibleNodes.find(n);
+            return found != d->visibleNodes.end() && found->second;
+        };
+        for (const auto& [hand, children] : d->handChildren)
+            if (children.count(node) && visible(hand) && visible(node)) return true;
+        return false;
+    }
+    throw std::logic_error("OG-497: the gun scene of a Weapon the Player's WeaponManager does not own.");
+}

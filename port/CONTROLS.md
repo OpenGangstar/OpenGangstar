@@ -264,6 +264,36 @@ OG-454: the same closed-frame rule applies to the right button's drags and taps 
 tap whose touch began while the camera took no touch reaches nothing, and under a blocking caption no drag or tap
 reaches the camera. CAMERA.md "The camera finger (OG-454)" describes the frames.
 
+### Weapon button on the default Play path (OG-497)
+
+On foot on the default Play path (switch off, CityRender), the walking HUD's weapon button (CHudManager +0xbc,
+AnimatedButton(0, 6): VirtualButton type 6) is drawn while a weapon other than Fists is unlocked
+(CHudManager::toggleWeaponSelector 0x3236e9). Its Released is COnFootControlHandler::handleWeaponSwitched 0x32e589:
+`PlayerTest::switchWeapon(false)` 0x3016b5, which steps to the next unlocked weapon (CHudManager::switchWeapon 0x3238ad:
+`WeaponManager::nextWeapon(1)`), so repeated presses cycle Fists, the Beretta and any other unlocked weapon. An empty
+gun is switched like any other: one press from the empty Beretta gives Fists.
+
+| Input | Effect |
+| --- | --- |
+| Left click begun on the button (its touch region in 480 x 320 units: (371, 0)..(470, 99), the top right) | The button's finger, not the camera's: no drag, tap or lock. Released inside the region: one switch. Released outside it: nothing (the VirtualButton's Canceled). |
+| Tab, outside the menus | A finger on the button: one switch when Tab lifts. A Tab pressed in a menu does nothing, even if the menu closes before it lifts. |
+| Gamepad RB (right shoulder), outside the menus | The same as Tab: one switch when RB lifts. |
+
+Tab is the retail session's weapon button key as well (the table above), so the key is the same on both paths. The
+retail session's gamepad Y weapon button is not reused: on the default Play path gamepad Y is the attack button
+(F), and A / X / Y / B are taken (vehicle, lock, attack, skip). RB was free on that path.
+
+A press reaches nothing while:
+
+- the button is hidden (only Fists unlocked) or the Player is seated (counted: the driving HUD's weapon button is not
+  drawn on CityRender, an open item);
+- a CControlManager lock holds (a script lock, the car door, a cinematic) or GSBlockingTutorial holds the HUD
+  (onEvent 0x32ed5d and CHudManager::lock drop it; counted);
+- the weapon shop menu is open (CHudManager::lock: counted);
+- PlayerTest +0x1f8 is set (Revive's `lockSwitchWeapon`): `switchWeapon` returns (counted).
+
+Every outcome is counted in the `OG-497:` line CityRender prints with its OG-493 / OG-496 lines.
+
 ### Steering sign (OG-421)
 
 The table above is the `--retail-session` path. The default Play path (switch

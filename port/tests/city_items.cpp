@@ -333,6 +333,9 @@ void playerWeapons()
                 weapons.manager().getCurrentWeapon()->weaponType() == 0,
             "The reload's WeaponManager::clean and init did not give fresh Weapons.");
     require(weapons.weaponObjects() == 20, "The reload's WeaponManager::clean did not destroy the old Weapons.");
+    // OG-497: the destroyed Weapons' gun scenes left the hands with them; the fresh Beretta's hangs nowhere.
+    require(!weapons.gunSceneShown(*weapons.manager().getWeaponInList(1)),
+            "A fresh Beretta's model is shown after the reload (a destroyed gun scene stayed under a hand).");
     std::cout << "City Player weapons: init, the HUD switches, the armory and its bound scene, LimitToWeapon, the rocket "
                  "stop, Revive, reload.\n";
 }
@@ -457,6 +460,137 @@ void playerGunFight()
     require(!cityPlayerGunCarried(playerActor, *beretta), "The Player without clip 53 still carries the Beretta.");
     playback.playerArmory = nullptr;
     std::cout << "City Player gun: the Beretta drawn, fired, hit and reloaded; the unbound gun counted, punched with Fists.\n";
+}
+
+// OG-497: the weapon button's COnFootControlHandler::handleWeaponSwitched 0x32e589 -> PlayerTest::switchWeapon(false)
+// 0x3016b5 on CityPlayback's Player (playerSwitchWeapon) over the armed fight fixture: the empty Beretta in a combat
+// clip, the Player locked on the Loco. The +0x1f8 switch lock returns with nothing done; otherwise CHudManager::
+// switchWeapon() (nextWeapon(1) to Fists, the HUD button's setWeaponAnim(0), swapWeapon, Ammo::setWeapon(Fists)),
+// Character::switchWeapon 0x2f28ed (+240 bit 22 and goFromCombatToIdle, whose end runs Character::ready for Fists),
+// NPC::notifyTargeted(true, Player) on the locked Loco (NPC +312) and Weapon::show; the attack then punches. A second
+// switch reaches the Beretta again: its model hangs from the Player's hand and is shown (Weapon::show 0x3303d1).
+void playerWeaponSwitch()
+{
+    const auto terrain = city_collision::armedTestTerrain();
+    auto opening = city_collision::armedTestOpening(0);
+    opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x244, 0);
+    opening.actors.front().npcFaction = 2;
+    auto records = syntheticWeapons();
+    records[8] = opening.payphone->weaponMetatypes.at(8);
+    records[50] = opening.payphone->weaponMetatypes.at(50);
+    WeaponsHost host;
+    CityPlayerWeapons weapons(host.owners(records));
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    CityPlayback playback;
+    playback.random48 = &random;
+    playback.factions = &factions;
+    playback.cameraPosition = std::array<float, 3>{0, -900, 300};
+    playback.cameraLookAt = std::array<float, 3>{0, 0, 100};
+    playback.player = CityPlayerPose{{0, -400, 0}, 0};
+    playback.viewFrustum = std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum({{0, -900, 300}, {0, 0, 90}}));
+    // Before GS3DStuff::load step 9 (no WeaponManager): the original's NULL Application +0x50, refused.
+    bool refused = false;
+    try {
+        playback.playerSwitchWeapon(opening, terrain, false, false);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "PlayerTest::switchWeapon ran without the Player's WeaponManager.");
+    weapons.load();
+    auto& manager = weapons.manager();
+    auto* fists = manager.getWeaponInList(0);
+    auto* beretta = manager.getWeaponInList(1);
+    beretta->unlock();
+    weapons.hudSwitchWeapon(1);
+    require(weapons.gunSceneShown(*beretta) && !weapons.gunSceneShown(*fists),
+            "WeaponManager::setWeapon(1) did not hang the Beretta's model, shown, from the Player's hand.");
+    manager.setAmmo(1, 0);
+    beretta->setClip(0);
+    playback.playerArmory = &weapons;
+    playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+    auto& loco = playback.locoOpponents.at("Loco_00");
+    playback.playerHealth = 100000;
+    playback.factionsAttack(opening, terrain);
+    // The attack on the empty Beretta: the lock is taken and the Player stands in a gun clip; nothing fires.
+    playback.punchLocoOpponent(opening, terrain, 0, true, false);
+    for (int frame = 0; frame < 30; ++frame) {
+        playback.attackButtonDown = true;
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        playback.updateLocoFight(opening, terrain, 16);
+    }
+    playback.attackButtonDown = false;
+    playback.punchLocoOpponent(opening, terrain, 16, false, false, true);
+    const auto gunClip = playback.playerCombat.clock.animation;
+    std::cout << "Player weapon switch: the empty Beretta's clip " << gunClip << ", lock "
+              << playback.locoLockTarget.value_or("none") << ", " << playback.playerShots << " shots.\n";
+    require(playback.playerShots == 0 && playback.locoLockTarget == std::string("Loco_00"),
+            "The empty Beretta fired, or the attack took no lock.");
+    // PlayerTest +0x1f8 (Revive's lockSwitchWeapon) set: switchWeapon returns at once.
+    const auto anims = host.anims.size();
+    require(!playback.playerSwitchWeapon(opening, terrain, true, false) && manager.getCurrentWeapon() == beretta &&
+                host.anims.size() == anims && playback.playerWeaponSwitches == 0 && !loco.melee.targetedByPlayer,
+            "PlayerTest::switchWeapon ran under the +0x1f8 switch lock.");
+    require(playback.playerSwitchWeapon(opening, terrain, false, false), "PlayerTest::switchWeapon did not run.");
+    const auto afterSwitch = playback.playerCombat.clock.animation;
+    const auto flags = playback.playerCombat.movementFlags;
+    std::cout << "Player weapon switch: switched to type " << manager.getCurrentWeapon()->weaponType() << "; clip "
+              << gunClip << " -> " << afterSwitch << ", +240 bit 22 " << ((flags >> 22) & 1) << "; Loco_00 targeted "
+              << loco.melee.targetedByPlayer << ".\n";
+    require(manager.getCurrentWeapon() == fists && host.anims.size() == anims + 1 && host.anims.back() == 0 &&
+                host.ammoWeapons.back() == fists && playback.playerWeaponSwitches == 1,
+            "CHudManager::switchWeapon() did not reach Fists with the HUD button and Ammo set.");
+    require(!weapons.gunSceneShown(*beretta), "The Beretta's model is still shown after the switch to Fists.");
+    require(loco.melee.targetedByPlayer && playback.playerTargetNotifications == 1,
+            "NPC::notifyTargeted(true, Player) did not reach the locked Loco (NPC +312).");
+    // Character::switchWeapon 0x2f28ed from a combat clip: +240 |= 0x400000 and goFromCombatToIdle.
+    require((flags & 0x400000u) && afterSwitch != gunClip,
+            "Character::switchWeapon did not set +240 bit 22 and leave the combat clip.");
+    // The Loco's own attacks would interrupt the combat-to-idle clip with hit clips (84..86), whose ends do not run
+    // ready: the fixture disables it (script Disable) while the Player's clip plays out.
+    loco.disabled = true;
+    std::int32_t readyClip = -2;
+    std::string clips;
+    for (int frame = 0; frame < 300 && (playback.playerCombat.movementFlags & 0x400000u); ++frame) {
+        playback.punchLocoOpponent(opening, terrain, 16, false, false);
+        playback.updateLocoFight(opening, terrain, 16);
+        if (readyClip != playback.playerCombat.clock.animation)
+            clips += ' ' + std::to_string(playback.playerCombat.clock.animation);
+        readyClip = playback.playerCombat.clock.animation;
+    }
+    std::cout << "Player weapon switch: the clips after the switch:" << clips << ".\n";
+    require(!(playback.playerCombat.movementFlags & 0x400000u) && readyClip == 143,
+            "The combat-to-idle clip's end did not run Character::ready for Fists (143; +240 bit 22 cleared).");
+    // From a ready clip (143 Fists / 140 Beretta: in Character::switchWeapon's list, goFromCombatToIdle's default
+    // branch) the idle 165 is set and the new weapon's Character::ready runs at once, clearing bit 22.
+    const auto bit22 = [&] { return (playback.playerCombat.movementFlags & 0x400000u) != 0; };
+    require(playback.playerSwitchWeapon(opening, terrain, false, false) && manager.getCurrentWeapon() == beretta &&
+                playback.playerCombat.clock.animation == 140 && !bit22() && weapons.gunSceneShown(*beretta),
+            "A switch from the Fists ready clip did not ready the Beretta (140) at once with its model shown.");
+    require(playback.playerSwitchWeapon(opening, terrain, false, false) && manager.getCurrentWeapon() == fists &&
+                playback.playerCombat.clock.animation == 143 && !bit22() && !weapons.gunSceneShown(*beretta),
+            "A switch from the Beretta ready clip did not ready Fists (143) at once with the Beretta's model hidden.");
+    bool punched = false;
+    for (int frame = 0; frame < 60; ++frame) {
+        playback.punchLocoOpponent(opening, terrain, 16, frame == 5, false, frame == 6);
+        playback.updateLocoFight(opening, terrain, 16);
+        const auto clip = playback.playerCombat.clock.animation;
+        punched |= clip == 92 || clip == 93 || clip == 94 || clip == 95 || clip == 144;
+    }
+    require(punched && playback.playerShots == 0, "The attack after the switch to Fists did not punch.");
+    // The next press: nextWeapon(1) from Fists reaches the (empty) Beretta again, Weapon::show shows its model.
+    const auto beforeSecond = playback.playerCombat.clock.animation;
+    const bool secondSwitch = playback.playerSwitchWeapon(opening, terrain, false, false);
+    std::cout << "Player weapon switch: the second switch from clip " << beforeSecond << " -> "
+              << playback.playerCombat.clock.animation << ", +240 bit 22 "
+              << ((playback.playerCombat.movementFlags >> 22) & 1) << ".\n";
+    require(secondSwitch && manager.getCurrentWeapon() == beretta &&
+                host.anims.back() == 1 && weapons.gunSceneShown(*beretta),
+            "The second switch did not bring the Beretta back with its model shown.");
+    playback.playerArmory = nullptr;
+    std::cout << "City Player weapon switch: the lock, the switch to Fists, its clips and the punch, the target, the "
+                 "Beretta back.\n";
 }
 
 std::size_t transparentSurfaces(const RetailActorDrawList& list)
@@ -688,6 +822,7 @@ int main(int argc, char** argv)
         spawnRootMatrix();
         playerWeapons();
         playerGunFight();
+        playerWeaponSwitch();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "City item checks passed.\n";
         return 0;

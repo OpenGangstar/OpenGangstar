@@ -4156,7 +4156,12 @@ public:
     {
         self.melee->rememberedTarget = object ? std::optional<std::string>{need(object).name} : std::nullopt;
     }
-    MeleeObject npcTargetingCharacter() override { return nullptr; }
+    // OG-497: NPC +312, which only NPC::notifyTargeted(true, character) 0x2fedad stores (PlayerTest::switchWeapon's
+    // call on the Player's target: CityMeleeState::targetedByPlayer).
+    MeleeObject npcTargetingCharacter() override
+    {
+        return self.melee->targetedByPlayer ? meleeToken(playback.playerCombat) : nullptr;
+    }
     std::int32_t& npcAttackTime() override { return self.melee->attackTime; }
     std::int32_t& npcAttackDelay() override { return self.melee->attackDelay; }
     std::int32_t& npcAttackCount() override { return self.melee->attackCount; }
@@ -6940,30 +6945,114 @@ void CityPlayback::playerGoToCombatIdle(const CityOpening& opening, const CityTe
     retailCharacterGoToCombatIdle(self.context().characterContext()); // Fists: +240 |= 0x04000000, 89 looped
 }
 
+namespace {
+// The player's Character as Character::goFromCombatToIdle 0x2f27c9 and (OG-497) Character::switchWeapon 0x2f28ed reach
+// it: +124 (165 for the clock's -1), +236, setAnimation (the player's 165 is its clock's -1, combatSetAnimation),
+// getSpecificAnimation (context 0), goToIdle. OG-497: vt+0xd8 getWeapon is PlayerTest::getWeapon 0x301745
+// (WeaponManager::getCurrentWeapon's Weapon: read from 0x40, a projectile / sniper gun clip) and Character::ready
+// 0x2f26ad (+240 bit 22, which Character::switchWeapon sets) the ported retailCharacterReady over the same Character.
+class CityPlayerCharacter final : public RetailCharacterWeaponSwitch {
+public:
+    CityPlayerCharacter(CityPlayback& playback, MeleeNpc& npc) : playback(playback), npc(npc) {}
+    std::int32_t currentAnimation() override { return npc.combatAnimation(); }
+    std::uint32_t& flags240() override { return npc.combatFlags240(); }
+    void setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) override
+    {
+        npc.combatSetAnimation(id, speed, loop, rootMotion, directional);
+    }
+    std::int32_t specificAnimation(std::int32_t request) override { return npc.combatSpecificAnimation(request); }
+    RetailWeapon* weapon() override
+    {
+        auto* manager = playback.playerArmory ? playback.playerArmory->weaponManager() : nullptr;
+        auto* current = manager ? manager->getCurrentWeapon() : nullptr;
+        if (!current) meleeUnported("PlayerTest::getWeapon 0x301745 with no Player WeaponManager (Application +0x50)");
+        return &current->weapon();
+    }
+    void ready(float speed) override { retailCharacterReady(npc.context().characterContext(), speed); }
+    void goToIdle() override { npc.combatGoToIdle(); }
+
+private:
+    CityPlayback& playback;
+    MeleeNpc& npc;
+};
+} // namespace
+
 void CityPlayback::playerGoFromCombatToIdle(const CityOpening& opening, const CityTerrain& terrain)
 {
     if (!player || !opening.payphone) return;
     MeleeNpc self(*this, opening, terrain,
                   MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
-    // The player's Character as goFromCombatToIdle reaches it: +124 (165 for the clock's -1), +236, setAnimation
-    // (the player's 165 is its clock's -1, combatSetAnimation), getSpecificAnimation (context 0).
-    struct PlayerCharacter final : RetailCharacterWeaponSwitch {
-        MeleeNpc& npc;
-        explicit PlayerCharacter(MeleeNpc& n) : npc(n) {}
-        std::int32_t currentAnimation() override { return npc.combatAnimation(); }
-        std::uint32_t& flags240() override { return npc.combatFlags240(); }
-        void setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) override
-        {
-            npc.combatSetAnimation(id, speed, loop, rootMotion, directional);
-        }
-        std::int32_t specificAnimation(std::int32_t request) override { return npc.combatSpecificAnimation(request); }
-        // Read only from 0x40 (a gun clip) and with +240 bit 22 (Character::switchWeapon's flag): the city player
-        // holds Fists and never switches.
-        RetailWeapon* weapon() override { meleeUnported("Character::getWeapon in goFromCombatToIdle (a gun clip 0x40)"); }
-        void ready(float) override { meleeUnported("Character::ready 0x2f26ad in goFromCombatToIdle (+240 bit 22)"); }
-        void goToIdle() override { npc.combatGoToIdle(); }
-    } character{self};
+    CityPlayerCharacter character(*this, self);
     retailCharacterGoFromCombatToIdle(character);
+}
+
+bool CityPlayback::playerSwitchWeapon(const CityOpening& opening, const CityTerrain& terrain, bool switchLocked,
+                                      bool unarmed)
+{
+    if (!player || !opening.payphone)
+        throw std::logic_error("OG-497: PlayerTest::switchWeapon 0x3016b5 without the Player (PlayerTest::GetPlayer).");
+    auto* manager = playerArmory ? playerArmory->weaponManager() : nullptr;
+    if (!manager)
+        throw std::logic_error("OG-497: PlayerTest::switchWeapon 0x3016b5 before GS3DStuff::load step 9 (Application "
+                               "+0x50 WeaponManager is NULL: original NULL dereference).");
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    // PlayerTest's calls (retail_weapon_manager.h RetailPlayerWeaponHost). The target is the Player's Character +260
+    // (PlayerTest +0x108) as a token: a fight Character's CityMeleeState, passed back to category / notifyTargeted only.
+    struct CityPlayerWeaponSwitchHost final : RetailPlayerWeaponHost {
+        CityPlayback& playback;
+        MeleeNpc& self;
+        CityPlayerArmory& armory;
+        CityPlayerWeaponSwitchHost(CityPlayback& p, MeleeNpc& s, CityPlayerArmory& a) : playback(p), self(s), armory(a) {}
+        void hudSwitchWeapon() override { armory.hudSwitchWeapon(); }              // 0x3238ad
+        void hudSwitchWeapon(std::int32_t id) override { armory.hudSwitchWeapon(id); } // 0x323d19
+        void characterSwitchWeapon() override // Character::switchWeapon 0x2f28ed (this + 4)
+        {
+            CityPlayerCharacter character(playback, self);
+            retailCharacterSwitchWeapon(character);
+        }
+        CityMeleeState* targetMelee()
+        {
+            const auto& name = playback.playerCombat.target;
+            if (!name) return nullptr;
+            // A fight Character is PlayerTest +0x108 while it is the lock (locoLockTarget): PlayerTest::Update's lock
+            // block lets a dead or hidden one go (_SetTarget(0, ...) clears +0x108).
+            if (const auto found = playback.locoOpponents.find(*name); found != playback.locoOpponents.end())
+                return playback.locoLockTarget == *name ? &found->second.melee : nullptr;
+            if (playback.payphonePursuer && playback.payphoneAttack && playback.payphoneAttack->attacker == *name)
+                return &playback.payphoneMelee;
+            return nullptr; // a Character no longer in the world: no object to read
+        }
+        RetailLevelObject* target() override // PlayerTest +0x108
+        {
+            auto* melee = targetMelee();
+            return melee ? reinterpret_cast<RetailLevelObject*>(meleeToken(*melee)) : nullptr;
+        }
+        std::int32_t category(RetailLevelObject* object) override // LevelObject::s_type[+36]
+        {
+            auto* melee = targetMelee();
+            if (!melee || object != reinterpret_cast<RetailLevelObject*>(meleeToken(*melee)))
+                throw std::logic_error("OG-497: LevelObject::s_type of an object that is not the Player's target.");
+            return 5; // a fight Character is an NPC (s_type 5)
+        }
+        void notifyTargeted(RetailLevelObject* object) override // NPC::notifyTargeted(true, Player) 0x2fedad
+        {
+            auto* melee = targetMelee();
+            if (!melee || object != reinterpret_cast<RetailLevelObject*>(meleeToken(*melee)))
+                throw std::logic_error("OG-497: NPC::notifyTargeted of an object that is not the Player's target.");
+            auto* weapon = armory.weaponManager()->getCurrentWeapon(); // 0x2fedc8, read first
+            if (!weapon) throw std::logic_error("NPC::notifyTargeted(true) dereferences a NULL current weapon.");
+            melee->targetedByPlayer = true; // NPC +312 = character (0x2fee08)
+            ++playback.playerTargetNotifications;
+            self.raiseNpcEvent(weapon->isGun() || weapon->isProjectile() ? 3 : 4, meleeToken(*melee));
+        }
+    } host(*this, self, *playerArmory);
+    RetailPlayerWeaponState state;
+    state.weaponSwitchLocked = switchLocked; // PlayerTest +0x1f8
+    if (switchLocked) return false;          // 0x3016c8: return
+    retailPlayerSwitchWeapon(state, host, *manager, unarmed);
+    ++playerWeaponSwitches;
+    return true;
 }
 
 bool CityPlayback::playerGoToIdle(const CityOpening& opening, const CityTerrain& terrain)
