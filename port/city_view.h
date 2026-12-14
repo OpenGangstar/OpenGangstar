@@ -6,6 +6,7 @@
 #include "retail_animation.h"
 #include "retail_camera.h"
 #include "retail_mission.h"
+#include "retail_mission_car_explosion.h" // OG-427
 #include "retail_mission_lifecycle.h"
 #include "retail_player.h"
 
@@ -1019,6 +1020,36 @@ struct CityPlayback {
     PedestrianUpdate updatePedestrian(const CityOpening& opening, const CityTerrain& terrain, size_t slot,
                                       int32_t elapsedMs);
     std::size_t pedestrianBodyCount() const;
+    // OG-427: one shape b2World::Query 0x32f7e4 of Explosion::applyExplosionDamage 0x32f769 returned from this playback's
+    // CityRender world (PhysicAttributes::s_world), by its PhysicsBodyData owner (0x32f80a).
+    struct ExplosionShape {
+        RetailVehicle* vehicle = nullptr;  // a Vehicle of the world (CityVehicleWorld::vehicleOfOwner)
+        std::optional<size_t> pedestrian;  // a SpawnPoint pedestrian's body (its slot)
+        bool character = false;            // the player's or a fight NPC's body (the scratch query's victims)
+    };
+    // OG-427: the query over the box (metres), at most 100 shapes in query order; shapes without PhysicsBodyData or owner
+    // (the static Plane and Jump bodies) are left out, as the loop skips them. Throws std::logic_error without the
+    // terrain's world, or for an owner that is no CityRender LevelObject of the world.
+    std::vector<ExplosionShape> explosionShapes(const CityTerrain& terrain, float lowerX, float lowerY, float upperX,
+                                                float upperY) const;
+    // OG-427: NPC::notifyAttacked 0x2fed45 with a NULL source (Explosion::applyExplosionDamage's NPC::applyDamage) of the
+    // pedestrian in `slot`: no SetTarget (0x2fed4e), EvNPC {16, 9, the pedestrian} through the session's AIManager (the
+    // WantedLevelManager first, as a car hit's notifyAttacked). Throws for a slot without a body entry.
+    void pedestrianNotifyAttacked(size_t slot);
+    // OG-427: Explosion::applyExplosionDamage 0x32f769's world-body victims (retail_mission_car_explosion.h) of an
+    // explosion whose source Vehicle is `source` (NULL: a source with no Vehicle in the world), appended to `victims`:
+    // each SpawnPoint pedestrian with a live body (its NPC words from `pedestrian`: health, +4, +236, +428, and
+    // notifyAttacked = pedestrianNotifyAttacked) and each Vehicle of the terrain's world but the source
+    // (vehicleApplyDamage = its RetailVehicle::applyDamage, the position its GetPosition). `vehicleName` names a Vehicle
+    // for the stops' messages (empty: "a CityRender Vehicle"). No world: nothing.
+    void appendExplosionWorldVictims(const CityTerrain& terrain, const RetailVehicle* source,
+                                     std::vector<RetailCityExplosionVictim>& victims,
+                                     const std::function<std::string(const RetailVehicle&)>& vehicleName = {});
+    // OG-427: the world query of those victims (explosionShapes, the scratch Characters' and the source's shapes left
+    // out, each other shape matched to its victim by identity; a Vehicle or pedestrian shape without one throws). The
+    // query keeps references to this playback, `terrain` and `victims`.
+    RetailCityExplosionWorldQuery explosionWorldQuery(const CityTerrain& terrain, const RetailVehicle* source,
+                                                      const std::vector<RetailCityExplosionVictim>& victims);
     // OG-442: NPC +428 of a SpawnPoint pedestrian as an EvNPC subject (the WantedLevelManager's onEvent 0x343141 read;
     // nullopt: no pedestrian of this playback).
     std::optional<std::int32_t> pedestrianNpcCategory(const RetailLevelObject* subject) const;

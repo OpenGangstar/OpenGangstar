@@ -1161,6 +1161,169 @@ void verifyPedestrianBodies(const CityActor& retailCar)
                  "(hitByCar, the clip, down, the 164 get-up, NPC::die's drops, the dead release, the fade).\n";
 }
 
+// OG-427: Explosion::applyExplosionDamage 0x32f769 over the ambient victims of the CityRender world: b2World::Query
+// 0x32f7e4 of the real world (CityPlayback::explosionShapes: each shape's owner, the static bodies left out), the
+// world-body victims (appendExplosionWorldVictims: the SpawnPoint pedestrians with bodies and every Vehicle but the
+// source), NPC::applyDamage 0x2fed91 / notifyAttacked's EvNPC 9 through the AIManager and Vehicle::applyDamage 0x30a2e1
+// once per shape, then the killed pedestrian's NPC::Update death (NPC::die: EvNPCDeath, recordDeath, Item::drop).
+// Over the seated retail car's RetailVehicle. Fixtures on the heap.
+void verifyAmbientExplosionVictims(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+    }
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
+    auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops;
+    playback->itemDrops = &drops;
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics && playback->vehicle->occupied,
+            "The explosion fixture car has no Vehicle.");
+    RetailVehicle& source = playback->vehicle->physics->vehicle();
+    const auto at = playback->vehicle->position;
+
+    auto pedMan = std::make_unique<CityActor>();
+    pedMan->name = "PedMan";
+    pedMan->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
+    for (const auto& [id, name] : cityPedestrianClipNames) pedMan->combatClips.emplace(id, meleeTestClip(id, name));
+    struct Slot {
+        CityPlayerPose pose;
+        CityPedestrianNpc npc;
+    };
+    auto slots = std::make_unique<std::array<std::optional<Slot>, 4>>();
+    playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+        auto& s = slots->at(slot);
+        if (!s) return {};
+        return {&s->pose, &s->npc};
+    };
+    std::vector<std::pair<int32_t, bool>> deaths;
+    playback->recordNpcDeath = [&](int32_t category, bool cop) { deaths.emplace_back(category, cop); };
+    std::vector<std::pair<int32_t, int32_t>> evNpc;
+    playback->aiManager()->wanted = [&](const RetailAiEvent& event) {
+        if (event.eventId() != 16) return;
+        const auto category = playback->pedestrianNpcCategory(event.subject());
+        require(category.has_value(), "EvNPC from a subject that is no pedestrian of the playback.");
+        evNpc.emplace_back(event.value(), *category);
+    };
+    const auto spawn = [&](size_t slot, std::array<float, 3> position) {
+        auto& s = slots->at(slot).emplace(Slot{CityPlayerPose{position, 0}, CityPedestrianNpc::spawned(*pedMan, 107)});
+        s.pose.groundTriangle = terrain->groundContact(position)->triangle;
+        playback->spawnPedestrianBody(*world, *terrain, slot);
+        return &s;
+    };
+    auto* near = spawn(0, {at[0], at[1] + 250, 0});
+    auto* far = spawn(1, {at[0] + 3000, at[1], 0});
+    auto* untouchable = spawn(2, {at[0], at[1] - 300, 0});
+    untouchable->npc.melee.flags4 &= ~4u;
+    // A parked Vehicle of the same world (a SpawnPoint car: SpawnPoint::spawn's OnSpawn, CityVehicleBody::attach).
+    CityVehicleBody parked;
+    parked.attach(world->actors[0], *terrain, {at[0] + 350, at[1] + 400, 0}, 0, std::nullopt, false);
+    RetailVehicle& parkedVehicle = parked.physics->vehicle();
+
+    // The world-body victims: the three pedestrians with bodies and the parked car, not the source.
+    std::vector<RetailCityExplosionVictim> victims;
+    playback->appendExplosionWorldVictims(*terrain, &source, victims,
+                                          [&](const RetailVehicle& v) { return &v == &parkedVehicle ? "parked" : ""; });
+    require(victims.size() == 4 && victims[3].kind == RetailCityExplosionVictim::Kind::vehicle &&
+                victims[3].name == "parked" && victims[3].identity == &parkedVehicle && victims[3].worldBody,
+            "appendExplosionWorldVictims: the three pedestrians, then the parked car (the source left out).");
+    for (size_t i = 0; i < 3; ++i)
+        require(victims[i].kind == RetailCityExplosionVictim::Kind::pedestrian && victims[i].worldBody &&
+                    victims[i].identity == &slots->at(i)->npc && victims[i].health == &slots->at(i)->npc.health &&
+                    victims[i].npcCategory == 0 && victims[i].notifyAttacked,
+                "A pedestrian's world victim is not its NPC words.");
+
+    // The real query over (position -/+ 700) / 100: the player's body (a Character: the scratch's), the two near
+    // pedestrians, the source's and the parked car's shapes; the far pedestrian and the static bodies are not owners.
+    const float lx = (at[0] - 700) / 100, ly = (at[1] - 700) / 100, ux = (700 + at[0]) / 100, uy = (700 + at[1]) / 100;
+    const auto shapes = playback->explosionShapes(*terrain, lx, ly, ux, uy);
+    size_t characters = 0, sourceShapes = 0, parkedShapes = 0;
+    std::set<size_t> pedestrians;
+    for (const auto& shape : shapes) {
+        characters += shape.character;
+        sourceShapes += shape.vehicle == &source;
+        parkedShapes += shape.vehicle == &parkedVehicle;
+        if (shape.pedestrian) pedestrians.insert(*shape.pedestrian);
+    }
+    require(characters == 1 && pedestrians == std::set<size_t>{0, 2} && sourceShapes >= 1 && parkedShapes >= 1 &&
+                characters + pedestrians.size() + sourceShapes + parkedShapes == shapes.size(),
+            "explosionShapes: the player's body, pedestrians 0 and 2, the source's and the parked car's shapes.");
+    const auto worldQuery = playback->explosionWorldQuery(*terrain, &source, victims);
+    const auto indices = worldQuery(lx, ly, ux, uy);
+    require(indices.size() == 2 + parkedShapes && std::count(indices.begin(), indices.end(), size_t(3)) == long(parkedShapes),
+            "The world query: each pedestrian once, the parked car once per shape, no source and no Character.");
+
+    // The explosion (radius 700, damage 800, the source at the car's position): scratch-free here.
+    const auto amountAt = [&](const std::array<float, 3>& victim) {
+        const float dx = victim[0] - at[0], dy = victim[1] - at[1], dz = victim[2] - at[2];
+        const float factor = std::clamp((700.f - std::sqrt(dx * dx + dy * dy + dz * dz)) / 700.f, 0.f, 1.f);
+        return static_cast<int32_t>(800.f * factor);
+    };
+    const auto parkedBefore = parkedVehicle.state().health;
+    const auto parkedAmount = amountAt(victims[3].position);
+    const auto nearAmount = amountAt(victims[0].position);
+    RetailCityExplosionReceivers receivers;
+    receivers.wantedLevelManager = [](int32_t, int32_t) { throw std::logic_error("no fight NPC victim here"); };
+    receivers.stayBetween = [](std::string_view) { throw std::logic_error("no fight NPC victim here"); };
+    retailCityApplyExplosionDamage(victims, receivers, at, 700.f, 800, worldQuery);
+    require(nearAmount > 100 && near->npc.health == 100 - nearAmount,
+            "The near pedestrian: NPC::applyDamage's +0xdc -= amount, unclamped.");
+    require(untouchable->npc.health == 100 && far->npc.health == 100,
+            "A pedestrian without +4 bit 2, or out of the query, is untouched.");
+    require(evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 0}},
+            "notifyAttacked(NULL): one EvNPC 9 through the AIManager (the WantedLevelManager first).");
+    const bool parkedTakes = (parkedVehicle.flags() & 4u) != 0;
+    require(parkedVehicle.state().health ==
+                parkedBefore - (parkedTakes ? parkedAmount * static_cast<int32_t>(parkedShapes) : 0),
+            "The parked car: Vehicle::applyDamage once per shape (with its +4 bit 2).");
+    std::cout << "OG-427: parked car +4 0x" << std::hex << parkedVehicle.flags() << std::dec << ", " << parkedShapes
+              << " shapes, health " << parkedBefore << " -> " << parkedVehicle.state().health << "\n";
+
+    // The dead pedestrian's next NPC::Update: Character::Update's death test, NPC::die(true) (EvNPCDeath,
+    // recordDeath, Item::drop of the cash).
+    const auto dropsBefore = drops.drops.size();
+    playback->updatePedestrian(*world, *terrain, 0, 16);
+    require(deaths == std::vector<std::pair<int32_t, bool>>{{0, false}} && playback->pedestrianDeaths == 1 &&
+                drops.drops.size() > dropsBefore,
+            "The pedestrian the explosion killed did not die at its NPC::Update (NPC::die's recordDeath and drops).");
+    // OG-427 review: after NPC::Update's dead release (Character +0xb4 = 0, 0x30001a) the dead pedestrian has no shape in
+    // the world: no world victim and no query shape (cityExplosionVictims then leaves it out instead of stopping).
+    for (int frame = 0; frame < 400 && near->npc.physic; ++frame) playback->updatePedestrian(*world, *terrain, 0, 16);
+    require(!near->npc.physic && near->npc.health <= 0, "The dead pedestrian's body was not released.");
+    std::vector<RetailCityExplosionVictim> afterRelease;
+    playback->appendExplosionWorldVictims(*terrain, &source, afterRelease);
+    for (const auto& v : afterRelease)
+        require(v.identity != &near->npc, "A released dead pedestrian is still a world victim.");
+    for (const auto& shape : playback->explosionShapes(*terrain, lx, ly, ux, uy))
+        require(shape.pedestrian != std::optional<size_t>(0), "A released dead pedestrian still has a query shape.");
+    parked = {};
+    playback.reset();
+    std::cout << "OG-427: an explosion over the CityRender world's pedestrians and Vehicles (world query, NPC::applyDamage, "
+                 "Vehicle::applyDamage per shape, NPC::die).\n";
+}
+
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC
 // branch over MeleeNpc: NPC::SetTarget of the car, Character::hitByCar with the NPC's maximum health, NPC::applyDamage
 // and notifyAttacked, the clip, NPC::setHitByCar, NPC::die), NPC::Update's down part and 164 get-up for a fight NPC, the

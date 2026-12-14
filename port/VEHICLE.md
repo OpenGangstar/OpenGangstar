@@ -3348,3 +3348,95 @@ Nothing is implemented twice.
 ## Evidence (`build/reviews/OG-496/logs`)
 
 See `build/reviews/OG-496/notes.md`.
+# OG-427: ambient pedestrians and traffic Vehicles as car-explosion victims (completes OG-424 / OG-426)
+
+A CityRender car explosion (`CityMissionCarExplosion`: the CityPlayback car's Vehicle::explode) now reaches the SpawnPoint
+pedestrians that have a CityCharacterBody and every Vehicle of the CityRender world (traffic, parked, Cooper's car, the
+race rival) through the real CityRender PhysicAttributes::s_world, with the original's damage rules. The player and the
+fight NPCs keep OG-424 / OG-426's scratch-world victims unchanged. One body: `retailCityApplyExplosionDamage` over
+retail_weapon_effects.cpp's `retailApplyExplosionDamage`; the pedestrian death is OG-489's NPC::die; the Vehicle damage is
+`RetailVehicle::applyDamage`.
+
+## Original (`build/reviews/OG-427/arm`)
+
+- `Vehicle::explode` 0x31325a: `Explosion::applyExplosionDamage(world, pos, 700, 800, this)`.
+- `Explosion::applyExplosionDamage` 0x32f769: an AABB of (pos -/+ radius) / 100 (0x32f7a0..0x32f7d6), `b2World::Query`
+  0x32f7e4 with room for 100 shapes; per returned shape its body's user data (the LevelObject), skipped when NULL or the
+  source (0x32f80e); amount = (int)(damage * clamp((radius - |victim - source|) / radius, 0, 1)) (0x32f874..0x32f8d0,
+  sqrt over the 3D GetPosition difference); then vt+0x84 applyDamage(amount, NULL, true). There is no de-duplication:
+  a LevelObject with N shapes in the box is damaged N times (a CityRender Vehicle has 6 shapes;
+  `city_collision_test --vehicles` prints "parked car +4 0x47, 6 shapes, health 500 -> -652"). Category 5 with +236
+  0x10000 and health <= 0 takes the dead-in-vehicle branch (0x32f8fe).
+- `NPC::applyDamage` 0x2fed91: only with +4 bit 2 (0x2fed96 `lsls #0x1d`), +0xdc -= amount unclamped (0x2fed9a..0x2feda0),
+  then `NPC::notifyAttacked` 0x2fed45(source): with a NULL source no SetTarget (0x2fed56 `cmp r1, #0; beq`), then
+  `EventManager::raise` EvNPC {0x10, 9, this}.
+- `Vehicle::applyDamage` 0x30a2e1: with +4 bit 2, or with the driver (+0x2b8) the player (GetPlayer()+4), health
+  (+0x398) -= amount.
+- The pedestrian's death: its next NPC::Update runs Character::Update's death test (health <= 0 without +236 0x4000 /
+  0x2000), then NPC::die (EvNPCDeath, recordDeath, Item::drop).
+- A wrecked Vehicle's chain explosion: `Vehicle::Update` 0x313b01's dead timer, `hasNode(repairLight) && isDead()` and
+  deathTimer > 4999 (literal 0x1387 at 0x313d44), then explode().
+
+## Port
+
+- `retail_mission_car_explosion.h/.cpp`: `RetailCityExplosionVictim` gains `worldBody`, `identity`, `notifyAttacked` and
+  `vehicleApplyDamage`; `retailCityExplosionQuery` / `Preflight` / `ApplyExplosionDamage` take a
+  `RetailCityExplosionWorldQuery` (the real world's b2World::Query over the same box, returning victim indices). World
+  victims are not put in the scratch world; the query returns the scratch shapes first, then the world shapes (the
+  damage per object is independent, so the order is not observable). A pedestrian victim: +4 bit 2 test, unclamped
+  subtract, notifyAttacked (EvNPC 9 through `cityPedestrianRaise`); a Vehicle victim: its `applyDamage` once per shape.
+  Preflight stops: a world pedestrian with +236 0x10000 (the dead-in-vehicle branch); logic_error for a world victim
+  without its callbacks or a worldBody of another kind.
+- `city_vehicle_physics.h/.cpp`: `CityVehicleWorld::vehicleList()`.
+- `city_view.h/.cpp` (CityPlayback): `explosionShapes` (the world query's owners classified as a Vehicle, a pedestrian
+  slot or a Character; an unknown owner is a logic_error), `appendExplosionWorldVictims` (the pedestrians with a live body,
+  then every world Vehicle except the source), `explosionWorldQuery` (skips Character and source shapes),
+  `pedestrianNotifyAttacked`.
+- `vulkan.cpp`: `cityExplosionVictims` passes car poses with a Vehicle and pedestrians with a body to the world victims
+  (a car pose without a Vehicle and a pedestrian without a body keep OG-424's stops); `cityExplosionSource`,
+  `cityExplosionWorldQuery`; `CityMissionCarExplosion` passes the query to preflight, query and apply.
+- `--explosion-victims-smoke-test` (main.cpp, vulkan.cpp `cityExplosionVictimSmoke`): see Evidence.
+
+## Not ported, or different (open items)
+
+- **A wrecked traffic or parked car does not chain-explode.** Its health goes below 0 (Vehicle::isDead) but CityRender's
+  Vehicle host answers `hasNode(repairLight)` false, so the 5000 ms timer never fires (the pre-existing gap above: "A
+  wrecked traffic car keeps its Vehicle where it stopped"). Follow-up ticket.
+- **The pedestrian's reaction to EvNPC 9 is not ported.** The event reaches the AIManager (`cityPedestrianRaise`), but
+  CityRender's pedestrians walk with the stand-in walker, not a CivController, so a hit but living pedestrian does not
+  flee.
+- The original's single 100-shape cap is split: the scratch query and the world query each return up to 100 shapes.
+  Not reachable in the current scripts (6 shapes per Vehicle, one per pedestrian).
+- When the explode kills the seated driver, the mission fails in the next frame and the failure holds the world, so a
+  killed pedestrian's NPC::die runs only if its slot survives the retry's Revive (the smoke sees it released first). With
+  the player on foot (script 36's pickup) the death runs in the next frame's updatePedestrian (`city_collision_test`).
+
+## Evidence (`build/reviews/OG-427/logs`)
+
+- `retail_mission_car_explosion_test`: 76 checks (world query order and box, unclamped pedestrian damage, a pedestrian
+  without +4 bit 2 untouched, a Vehicle 400 x 3 for three shapes, a parked car without bit 2, a dead pedestrian, the
+  strict stops and logic errors). `city_collision_test --vehicles` `verifyAmbientExplosionVictims`: a heap fixture with a
+  seated car, three pedestrians (one without bit 2, one out of reach) and a parked car; checks the victims, the world
+  shapes, the applied damage and NPC::die at the next updatePedestrian.
+- Mutations (`scripts/mutations.py`, `logs/mutations.txt`): 10 of 10 caught.
+- `--explosion-victims-smoke-test` (three identical runs): after the Continue smoke's script 18 restore, with the player
+  seated in the Hummer (script 18's WaitCheckpointCar 105 holds the program; review: the smoke first leaves and re-enters
+  the Hummer, see below), the car's health is set to 0 with its dead timer at 4900 ms (labelled harness
+  shortcut), and a live pedestrian and a traffic car are placed 250 cm / 450 cm beside it. The timer's explode gives:
+  "pedestrian slot 29 (+4 0x2c7) health 100 -> -402; traffic slot 2 (+4 0x47) health 500 -> -1750".
+- Smokes: rc 0, identical to OG-418's logs apart from frame timing. Matrix (15 cases): see notes.md.
+
+## Review fixes (`build/reviews/OG-427/review`)
+
+- **The player leaving the Hummer during a hummerRouteScript drive stopped the game.** WaitCheckpointCar (105)'s not-in-car
+  branch disables its checkpoint, then tests `LevelObject::isEnabled` 0x31683d of it every frame; the Hummer drive site
+  (script 18's pier / weapon shop / LC drives, script 25's, the Cooper drive) bound no `checkpointEnabled`, so the next
+  frame threw "unbound host: LevelObject::isEnabled 0x0031683d [script 0 opcode 105 record 4]" (rc 1) on an ordinary exit
+  press. The site now answers the checkpoint's +4 bit 0 from the marker setActive drives (`hummerRouteMarker`), as the
+  van and car drive sites do (OG-174 / OG-261). `--explosion-victims-smoke-test` now leaves the Hummer, runs 120 frames
+  with the checkpoint disabled, and re-enters it (the checkpoint is enabled again) before the explosion.
+- **A dead pedestrian whose body NPC::Update had released was a strict stop within the blast.** Character +0xb4 is 0
+  after the dead release (0x30001a), so the original's query never returns it; `cityExplosionVictims` now leaves a
+  SpawnPoint pedestrian without a body (`CityPedestrianNpc::physic` false) out instead of passing it to OG-424's
+  pedestrian stop (`city_collision_test --vehicles` checks the released pedestrian is neither a world victim nor a
+  query shape).

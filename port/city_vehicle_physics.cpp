@@ -1164,6 +1164,12 @@ CityVehicleWorld::~CityVehicleWorld() = default;
 b2ContactListener &CityVehicleWorld::listener() { return state->contactListener; }
 b2ContactFilter &CityVehicleWorld::filter() { return state->contactFilter; }
 std::size_t CityVehicleWorld::vehicles() const { return state->cars.size(); }
+std::vector<RetailVehicle *> CityVehicleWorld::vehicleList() const {
+    std::vector<RetailVehicle *> out;
+    for (auto *c : state->cars)
+        if (c->self) out.push_back(c->self);
+    return out;
+}
 RetailVehicle *CityVehicleWorld::vehicleOf(const RetailLevelObject *object) const {
     for (auto *c : state->cars)
         if (object && c->self && static_cast<const RetailLevelObject *>(c->self) == object)

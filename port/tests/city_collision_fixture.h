@@ -478,6 +478,7 @@ void verifyLastUsedCarRelocation(const CityActor& retailCar); // OG-495
 void verifyFailureCinematicPlayerCallees(); // OG-495
 void verifyPedestrianBodies(const CityActor& retailCar); // OG-442 / OG-487
 void verifyFightNpcCarHits(const CityActor& retailCar);  // OG-487
+void verifyAmbientExplosionVictims(const CityActor& retailCar); // OG-427
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar);
 
 // city_collision_assets.cpp: the retail-data checks of the asset mode (scripts, opening, payphone, retry).

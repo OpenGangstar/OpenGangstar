@@ -10265,9 +10265,9 @@
     },
     {
       "id": "OG-427",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Ambient pedestrian and traffic vehicles as car-explosion victims: CityRender has no ambient NPC health / NPC::applyDamage or traffic vehicle damage, so a wreck in a busy street stops strictly. The 10 m vehicle margin is a conservative stand-in.",
-      "notes": "From the OG-424 review."
+      "notes": "From the OG-424 review. Done (BATCH168, no pin moved): CityRender car explosions run Explosion::applyExplosionDamage 0x32f769 (Vehicle::explode 0x31325a r 700 / 800) over the real CityRender b2World::Query as well as the scratch world: ambient SpawnPoint pedestrians (NPC::applyDamage 0x2fed91 bit 2, unclamped, notifyAttacked 0x2fed45 EvNPC 9) and every world Vehicle (Vehicle::applyDamage 0x30a2e1, once per shape: 4 hull + 2 wheel shapes as in Vehicle::CreateBody 0x30fac9 / CreateWheels 0x30d148), distance per owner; killed pedestrians die through the shared NPC::die. Reviewer fixes: the Hummer drive site binds checkpointEnabled (leaving the Hummer during script 18 drives threw unbound LevelObject::isEnabled 0x31683d at opcode 105, a normal-play crash on main); released dead pedestrians (physic false) are not victims. New --explosion-victims-smoke-test. Open: wrecked traffic/parked cars never chain-explode (hasNode(repairLight) false); no CivController flee on EvNPC 9; 100-shape cap per query; explosionShapes must learn any new owned body kind (rockets, items) or explosions throw; first E press after leaving the Hummer did not re-seat the player (second did); other WaitCheckpointCar sites not swept for checkpointEnabled."
     },
     {
       "id": "OG-428",
@@ -10693,6 +10693,18 @@
       "id": "OG-499",
       "status": "TODO",
       "description": "Player gunshots raise the wanted level and pedestrian panic as in the original (OG-496 open item).",
+      "notes": ""
+    },
+    {
+      "id": "OG-500",
+      "status": "TODO",
+      "description": "Sweep every CityRender WaitCheckpointCar / opcode 105 site for a bound checkpointEnabled (OG-427 found the Hummer drive site unbound: leaving the car threw), and investigate the lost first E press when re-entering a car after leaving it during a drive.",
+      "notes": ""
+    },
+    {
+      "id": "OG-501",
+      "status": "TODO",
+      "description": "Wrecked CityRender traffic / parked cars chain-explode after 5000 ms as Vehicle::Update 0x313b01 does (hasNode(repairLight) answered false today), and a pedestrian hit by an explosion that survives flees (CivController reaction to EvNPC 9).",
       "notes": ""
     }
   ],

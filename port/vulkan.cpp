@@ -6347,6 +6347,150 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
         throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian neither faded nor despawned in 24 s.");
 }
 
+// OG-427 (--explosion-victims-smoke-test): the player's car explodes beside a SpawnPoint pedestrian and a traffic car on
+// the real assets after the Continue smoke's restore, the player seated in it. Labelled harness shortcuts: the car's
+// health is set to 0 with its Vehicle::Update dead timer at 4900 ms (as a script's
+// damage would leave it); a live spawned pedestrian (its pose; Entry::sync moves its body) and a spawned traffic car (its
+// Vehicle teleported) are placed beside it just before the timer fires. Everything after is the game's own path:
+// CityVehiclePose::updateExplosion's explode (Vehicle::explode 0x3130a1), Explosion::applyExplosionDamage 0x32f769 over
+// the CityRender world (the pedestrian's NPC::applyDamage and EvNPC 9, the traffic car's Vehicle::applyDamage per shape).
+// The explode kills the seated driver, so the mission fails (CityRender in the explosion's own frame: VEHICLE.md
+// "OG-427" open items) and the failure holds the world; a killed pedestrian's NPC::Update death (NPC::die) then runs
+// only if its slot survives the screen touch's retry (Revive releases the SpawnPoint objects).
+void cityExplosionVictimSmoke(CityRender& render, const std::function<void(double)>& update,
+                              const std::function<void(WPARAM, bool)>& key, const std::function<void()>& tapScreen)
+{
+    auto& playback = render.playback;
+    if (!playback.vehicle || !playback.vehicle->physics)
+        throw std::runtime_error("Explosion-victims smoke: no player car with a Vehicle.");
+    auto& car = *playback.vehicle;
+    const auto speedKmh = [&] { return car.physics->vehicle().getSpeedKmh(); };
+    key('S', true);
+    for (int frame = 0; frame < 300 && speedKmh() > 1; ++frame) update(16);
+    key('S', false);
+    // The player sits in the car when it explodes (after the exit and re-entry below): script 18's WaitCheckpointCar
+    // (105) holds the program. The explosion's effects branch then kills the driver
+    // (0x3131ec: PlayerTest +0xe0 = 0) and PlayerTest::applyDamage's seated branch passes the blast to the car.
+    if (!car.occupied) throw std::runtime_error("Explosion-victims smoke: the player is not seated in the car.");
+    // OG-427 review: the player gets out of the Hummer while script 18's WaitCheckpointCar (105) waits for it: the
+    // not-in-car branch disables the checkpoint, then tests LevelObject::isEnabled 0x31683d each frame (the marker
+    // setActive drives) until the player sits in the Hummer again, which enables it again.
+    if (!render.hummerRouteScript || !render.hummerRouteMarker)
+        throw std::runtime_error("Explosion-victims smoke: script 18's pier checkpoint is not active.");
+    key('E', true);
+    update(16);
+    key('E', false);
+    for (int frame = 0; frame < 400 && car.occupied; ++frame) update(16);
+    if (car.occupied) throw std::runtime_error("Explosion-victims smoke: the exit press did not leave the Hummer.");
+    for (int frame = 0; frame < 120; ++frame) update(16);
+    if (!render.hummerRouteScript || render.hummerRouteMarker)
+        throw std::runtime_error("Explosion-victims smoke: WaitCheckpointCar kept its checkpoint with the player out.");
+    // Up to five presses 1 s apart: the first press after the exit does not seat the player (observed, not
+    // investigated here; the second does).
+    for (int presses = 0; presses < 5 && !car.occupied; ++presses) {
+        key('E', true);
+        update(16);
+        key('E', false);
+        for (int frame = 0; frame < 60 && !car.occupied; ++frame) update(16);
+    }
+    for (int frame = 0; frame < 800 && !(car.occupied && !car.doorAction && render.hummerRouteMarker); ++frame) update(16);
+    if (!car.occupied || car.doorAction || !render.hummerRouteMarker)
+        throw std::runtime_error("Explosion-victims smoke: re-entering the Hummer did not enable the checkpoint again.");
+    std::cout << "OG-427 review: left and re-entered the Hummer during script 18's WaitCheckpointCar.\n" << std::flush;
+    // A live pedestrian with its body and a civilian traffic car (its VehicleController drives it) spawned near.
+    const auto livePedestrian = [&]() -> std::optional<size_t> {
+        for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
+            const auto& pose = render.spawnPoses[slot];
+            if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
+                (pose->npc->melee.flags4 & 4u) && pose->npc->melee.clock.animation == -1 &&
+                pose->npc->melee.lastAnimation == -1)
+                return slot;
+        }
+        return std::nullopt;
+    };
+    const auto trafficCar = [&]() -> std::optional<size_t> {
+        for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
+            const auto& pose = render.spawnPoses[slot];
+            if (pose && pose->objectType != 5 && pose->aiDriven && pose->body.physics &&
+                !citySpawnSlotIsPlaybackCar(render, slot) && pose->body.physics->vehicle().state().health > 0)
+                return slot;
+        }
+        return std::nullopt;
+    };
+    std::optional<size_t> pedestrianSlot, carSlot;
+    for (int frame = 0; frame < 1200 && !((pedestrianSlot = livePedestrian()) && (carSlot = trafficCar())); ++frame)
+        update(16);
+    if (!pedestrianSlot || !carSlot)
+        throw std::runtime_error("Explosion-victims smoke: no live pedestrian and civilian traffic car spawned in 19 s.");
+    // The car dead with its dead timer near its end (the harness shortcut).
+    car.health = 0;
+    car.destroyedMs = 4900;
+    const auto beside = [&](float dx, float dy) -> std::optional<std::pair<std::array<float, 3>, size_t>> {
+        std::array<float, 3> at{car.position[0] + dx, car.position[1] + dy, car.position[2]};
+        const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+        if (!ground || ground->triangle >= render.terrain.groundNavigation.size()) return std::nullopt;
+        at[2] = ground->height;
+        return std::pair{at, ground->triangle};
+    };
+    std::optional<std::pair<std::array<float, 3>, size_t>> pedestrianAt, carAt;
+    for (const auto& offset : {std::array<float, 2>{250, 0}, {-250, 0}, {0, 250}, {0, -250}})
+        if ((pedestrianAt = beside(offset[0], offset[1]))) break;
+    for (const auto& offset : {std::array<float, 2>{0, 450}, {0, -450}, {450, 0}, {-450, 0}})
+        if ((carAt = beside(offset[0], offset[1])) &&
+            std::hypot(carAt->first[0] - pedestrianAt->first[0], carAt->first[1] - pedestrianAt->first[1]) > 300)
+            break;
+    if (!pedestrianAt || !carAt) throw std::runtime_error("Explosion-victims smoke: no ground beside the car.");
+    auto& pedestrian = *render.spawnPoses[*pedestrianSlot];
+    pedestrian.motion.position = pedestrianAt->first; // the harness shortcut (labelled above)
+    pedestrian.motion.groundTriangle = pedestrianAt->second;
+    auto& traffic = *render.spawnPoses[*carSlot];
+    auto& trafficVehicle = traffic.body.physics->vehicle();
+    traffic.body.physics->teleport(carAt->first, traffic.body.physics->frame().yawDegrees,
+                                   render.terrain.groundNavigation[carAt->second]); // the harness shortcut
+    traffic.motion.position = carAt->first;
+    const auto pedestrianHealth = pedestrian.npc->health;
+    const auto trafficHealth = trafficVehicle.state().health;
+    const auto deaths = playback.pedestrianDeaths, drops = playback.droppedItemCount;
+    const auto exploded = [&] { return render.missionCarExplosion && render.missionCarExplosion->exploded; };
+    for (int frame = 0; frame < 30 && !exploded(); ++frame) update(16);
+    if (!exploded()) throw std::runtime_error("Explosion-victims smoke: the dead car did not explode.");
+    const auto pedestrianAfter = render.spawnPoses[*pedestrianSlot] && render.spawnPoses[*pedestrianSlot]->npc
+        ? std::optional<int32_t>(render.spawnPoses[*pedestrianSlot]->npc->health) : std::nullopt;
+    const auto trafficAfter = trafficVehicle.state().health;
+    const bool trafficDead = trafficVehicle.isDead(); // read now: the retry below releases the slot (and its Vehicle)
+    std::cout << "OG-427: the car exploded at (" << car.position[0] << ", " << car.position[1] << "); pedestrian slot "
+              << *pedestrianSlot << " (+4 0x" << std::hex << pedestrian.npc->melee.flags4 << std::dec << ") health "
+              << pedestrianHealth << " -> " << (pedestrianAfter ? std::to_string(*pedestrianAfter) : "despawned")
+              << "; traffic slot " << *carSlot << " (+4 0x" << std::hex << trafficVehicle.flags() << std::dec
+              << ") health " << trafficHealth << " -> " << trafficAfter << ".\n" << std::flush;
+    if (!pedestrianAfter || *pedestrianAfter >= pedestrianHealth)
+        throw std::runtime_error("Explosion-victims smoke: the explosion did not damage the pedestrian beside the car.");
+    if ((trafficVehicle.flags() & 4u) ? trafficAfter >= trafficHealth : trafficAfter != trafficHealth)
+        throw std::runtime_error("Explosion-victims smoke: the traffic car's Vehicle::applyDamage does not match its +4.");
+    // The driver's death fails the mission: the failure cutscene and GSFailure follow (OG-491), and GSFailure holds
+    // GS3DStuff::update, so the dead pedestrian's NPC::Update (Character::Update's death test, NPC::die) runs in the
+    // world's next object pass: a cutscene frame's, or after the screen touch's retry if the slot is still held.
+    int frames = 0, taps = 0;
+    const auto held = [&] { return render.spawnPoses[*pedestrianSlot] && render.spawnPoses[*pedestrianSlot]->npc; };
+    if (*pedestrianAfter <= 0) {
+        for (; frames < 3000 && playback.pedestrianDeaths == deaths && held(); ++frames) {
+            update(16);
+            if (render.failureStateEntered && frames % 100 == 99) {
+                tapScreen();
+                ++taps;
+            }
+        }
+        if (playback.pedestrianDeaths == deaths && held())
+            throw std::runtime_error("Explosion-victims smoke: the pedestrian the explosion killed did not die.");
+    }
+    std::cout << "OG-427: after " << frames << " frames (" << taps << " screen touches, failure "
+              << (render.failureStateEntered ? "shown" : "not shown") << "): " << playback.pedestrianDeaths - deaths
+              << " pedestrian NPC::die" << (held() ? "" : " (the slot was released first)") << ", "
+              << playback.droppedItemCount - drops << " dropped Items; the traffic car is "
+              << (trafficDead ? "dead (Vehicle::isDead; its 5000 ms explosion is not CityRender's)" : "alive")
+              << ".\n" << std::flush;
+}
+
 // OG-487 (--pedestrian-hit-smoke-test, after OG-489's run): the player's car driven into a fight NPC on the real assets.
 // A labelled harness shortcut spawns the next checkpoint's LocoGuard (CityPlayback::spawnFightOpponent: its Enable,
 // AIManager::addAI) on the road ahead of the car and later moves its pose there again (Entry::sync moves its body);
@@ -7530,6 +7674,7 @@ void rewindCityMissionAttempt(CityRender& city)
 // body: Character::disable -> clean -> cleanPhysic 0x2f2fe1 destroys it), Cooper's car, the race rival and the SpawnPoint objects (type 5 a
 // pedestrian, any other a Vehicle; the slot bound as the CityPlayback car is the source). An opponent's +4 is
 // the melee AI's (CityMeleeState::flags4 with NPC::tagForKill's bit 2, as Character::punched's victim reads it).
+const RetailVehicle* cityExplosionSource(const CityRender& city);
 std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
 {
     using Victim = RetailCityExplosionVictim;
@@ -7579,7 +7724,18 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
         npc.npcCategory = actor != city.opening.actors.end() && actor->npcRecord ? actor->npcRecord->fields[0] : 0;
         victims.push_back(std::move(npc));
     }
-    const auto vehicle = [&](std::string name, const std::array<float, 3>& position) {
+    // OG-427: every Vehicle of the CityRender world (CityVehicleWorld) other than the source and every SpawnPoint
+    // pedestrian with its body are world-body victims (CityPlayback::appendExplosionWorldVictims: the world query
+    // returns their shapes, a Vehicle once per shape; a pedestrian takes NPC::applyDamage 0x2fed91, a Vehicle its
+    // Vehicle::applyDamage 0x30a2e1). A CityRender car pose without a Vehicle and a pedestrian without a body keep the
+    // OG-424 stops.
+    std::map<const RetailVehicle*, std::string> carNames;
+    const auto vehicle = [&](std::string name, const std::array<float, 3>& position,
+                             const std::shared_ptr<CityVehiclePhysics>& physics) {
+        if (physics) {
+            carNames.emplace(&physics->vehicle(), std::move(name));
+            return;
+        }
         Victim car;
         car.kind = Victim::Kind::vehicle;
         car.name = std::move(name);
@@ -7587,22 +7743,47 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
         victims.push_back(std::move(car));
     };
     if (city.locoCooper)
-        vehicle(city.cooperActor ? city.opening.actors.at(*city.cooperActor).name : "Cooper's car", city.locoCooper->position);
-    if (playback.script33Race) vehicle("the race rival", playback.script33Race->rival.position);
+        vehicle(city.cooperActor ? city.opening.actors.at(*city.cooperActor).name : "Cooper's car", city.locoCooper->position,
+                city.locoCooperBody.physics);
+    if (playback.script33Race)
+        vehicle("the race rival", playback.script33Race->rival.position, playback.script33Race->rivalBody.physics);
     for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
         const auto& pose = city.spawnPoses[slot];
         if (!pose || citySpawnSlotIsPlaybackCar(city, slot)) continue;
         if (pose->objectType == 5) {
+            if (pose->npc && playback.characterBody("pedestrian:" + std::to_string(slot))) continue; // a world victim
+            // OG-427 review: a pedestrian without Character +0xb4 (NPC::Update's dead release 0x30001a destroyed its
+            // body, or its spawn's initPhysic never ran) has no shape in the world, so b2World::Query 0x32f7e4 never
+            // returns it: no victim (the dead body lying 5 s and fading 3 s is not a stop).
+            if (pose->npc && !pose->npc->physic && city.terrain.heightmap) continue;
             Victim pedestrian;
             pedestrian.kind = Victim::Kind::pedestrian;
             pedestrian.name = "SpawnPoint pedestrian " + std::to_string(slot);
             pedestrian.position = pose->motion.position;
             victims.push_back(std::move(pedestrian));
         } else {
-            vehicle("SpawnPoint vehicle " + std::to_string(slot), pose->motion.position);
+            vehicle("SpawnPoint vehicle " + std::to_string(slot), pose->motion.position, pose->body.physics);
         }
     }
+    playback.appendExplosionWorldVictims(city.terrain, cityExplosionSource(city), victims,
+                                         [&carNames](const RetailVehicle& car) {
+                                             const auto named = carNames.find(&car);
+                                             return named != carNames.end() ? named->second : std::string();
+                                         });
     return victims;
+}
+
+// OG-427: the exploding CityPlayback car's Vehicle in the CityRender world (NULL: the car has no Vehicle yet), whose
+// shapes Explosion::applyExplosionDamage skips (0x32f80e: owner == source).
+const RetailVehicle* cityExplosionSource(const CityRender& city)
+{
+    return city.playback.vehicle && city.playback.vehicle->physics ? &city.playback.vehicle->physics->vehicle() : nullptr;
+}
+
+// OG-427: b2World::Query 0x32f7e4 in the CityRender world for cityExplosionVictims' world-body victims.
+RetailCityExplosionWorldQuery cityExplosionWorldQuery(CityRender& city, const std::vector<RetailCityExplosionVictim>& victims)
+{
+    return city.playback.explosionWorldQuery(city.terrain, cityExplosionSource(city), victims);
 }
 
 // OG-323: the callees of the car's explode with a production owner: its stage (+900 and the timeline,
@@ -7643,11 +7824,12 @@ bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
     case RetailStageExplodeCallee::applyExplosionDamage: { // OG-424
         if (!city.playback.vehicle) return false;
         const auto victims = cityExplosionVictims(city);
-        retailCityExplosionPreflight(victims, city.playback.vehicle->position, 700.0f);
+        const auto world = cityExplosionWorldQuery(city, victims); // OG-427: the ambient pedestrians and Vehicles
+        retailCityExplosionPreflight(victims, city.playback.vehicle->position, 700.0f, world);
         // OG-426: a seated player in the query reaches AchievementManager::recordDamage 0x345881, whose production
         // owner is CityRender::achievements (the seated branch's Vehicle::applyDamage is the car's own).
         if (!city.achievements)
-            for (const auto index : retailCityExplosionQuery(victims, city.playback.vehicle->position, 700.0f))
+            for (const auto index : retailCityExplosionQuery(victims, city.playback.vehicle->position, 700.0f, world))
                 if (victims[index].kind == RetailCityExplosionVictim::Kind::player && victims[index].seated) return false;
         return true;
     }
@@ -7704,7 +7886,9 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
         receivers.recordDamage = [this](std::int32_t amount) {
             city.achievements->recordDamage(amount); // AchievementManager::recordDamage 0x345881 (owns)
         };
-        retailCityApplyExplosionDamage(victims, receivers, city.playback.vehicle->position, 700.0f, 800);
+        // OG-427: the world-body victims (the pedestrians with bodies and the world's Vehicles) through the world query.
+        retailCityApplyExplosionDamage(victims, receivers, city.playback.vehicle->position, 700.0f, 800,
+                                       cityExplosionWorldQuery(city, victims));
         return;
     }
     case RetailStageExplodeCallee::raiseVehicleDestroyed:
@@ -12309,7 +12493,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
-                   bool missionStartTest = false, bool pedestrianHitTest = false)
+                   bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -15381,6 +15565,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->hummerRouteMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->hummerRouteMarker.reset();
                     };
+                    // OG-427 review: WaitCheckpointCar (105) disables the checkpoint while the player is out of the
+                    // Hummer and tests LevelObject::isEnabled 0x31683d before enabling it again: the checkpoint's +4
+                    // bit 0 is the marker setActive drives (OG-174 / OG-261, as at the van and car drive sites).
+                    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
+                        if (name != checkpoint.name) return std::nullopt;
+                        return cityRender->hummerRouteMarker.has_value();
+                    };
                     auto& script = *cityRender->hummerRouteScript;
                     RetailMissionHooks tutorials;
                     bindMissionLifecycle(*cityRender, tutorials); // OG-149: the Mission owns the conditions at this site too
@@ -17503,6 +17694,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             };
                             cityPedestrianHitSmoke(render, [&](double ms) { update(ms); }, key);
                             cityFightNpcHitSmoke(render, [&](double ms) { update(ms); }, key); // OG-487
+                        }
+                        // OG-427 (--explosion-victims-smoke-test): the Hummer explodes beside a pedestrian and a traffic
+                        // car; the run ends there (the exploded Hummer cannot finish script 18).
+                        if (explosionVictimsTest) {
+                            const auto key = [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            };
+                            const auto tapScreen = [&] {
+                                RECT client{};
+                                if (!GetClientRect(window, &client))
+                                    throw std::runtime_error("Could not locate the screen centre for the explosion smoke.");
+                                const auto position = MAKELPARAM(client.right / 2, client.bottom / 2);
+                                SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, position);
+                                SendMessageW(window, WM_LBUTTONUP, 0, position);
+                            };
+                            cityExplosionVictimSmoke(render, [&](double ms) { update(ms); }, key, tapScreen);
+                            std::cout << "Verified the car explosion's ambient victims.\n" << std::flush;
+                            return;
                         }
                         const auto ground = render.terrain.groundContact(mission.vehicleCheckpoint->position, std::nullopt, 300, 300);
                         if (!ground) throw std::runtime_error("Script 18 pier checkpoint ground is missing.");
@@ -22190,11 +22399,11 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
-                    bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest)
+                    bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
-                  quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest);
+                  quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest);
 }
 
 bool retailSessionRequested()

@@ -48,6 +48,14 @@
 // broad phase (Box2D 2.0.1's quantised AABBs) decides membership; the shape order follows the scratch
 // creation order (player, then the victims in the given order), not the original level's proxy order: the
 // victims of one explosion change only their own state, so the order is not observable here.
+//
+// OG-427: the ambient victims. A SpawnPoint pedestrian with its CityRender body (CityCharacterBody) and every Vehicle of
+// the CityRender world other than the source (the traffic, the race rival, the Cooper) are queried in that world
+// itself (RetailCityExplosionWorldQuery: the same b2World::Query box over PhysicAttributes::s_world, each Vehicle once
+// per shape); a pedestrian takes NPC::applyDamage 0x2fed91 (+4 bit 2: +0xdc -= amount, then notifyAttacked(NULL): EvNPC
+// 9; its NPC::Update's Character::Update death test then runs NPC::die), a Vehicle its Vehicle::applyDamage 0x30a2e1.
+// A car the blast leaves dead (+0x398 <= 0) is Vehicle::isDead; the explode its Vehicle::Update dead timer runs after
+// 5000 ms (0x313b01, `hasNode(repairLight) && isDead()`) is not CityRender's for a SpawnPoint car (VEHICLE.md "OG-427").
 
 #include <array>
 #include <cstddef>
@@ -68,8 +76,12 @@ struct RetailCityExplosionVictim {
     enum class Kind : std::uint8_t {
         player,     // PlayerTest (LevelObject::s_type[254] = 8)
         npc,        // a script NPC (category 5): a CityPlayback fight opponent
-        pedestrian, // an ambient SpawnPoint NPC (category 5) without a CityRender health word
-        vehicle,    // any Vehicle other than the source (category 3): no CityRender Box2D shapes
+        // an ambient SpawnPoint NPC (category 5). OG-427: with `worldBody` its body is in the CityRender world and
+        // NPC::applyDamage 0x2fed91 applies to `health`; without one it has no CityRender health word (a stop).
+        pedestrian,
+        // any Vehicle other than the source (category 3). OG-427: with `worldBody` its Box2D bodies are in the CityRender
+        // world and `vehicleApplyDamage` is its Vehicle::applyDamage 0x30a2e1; without one it has no CityRender bodies.
+        vehicle,
     };
     Kind kind = Kind::npc;
     std::string name;
@@ -88,7 +100,25 @@ struct RetailCityExplosionVictim {
     // original's unclamped store (+0xe0 / +0xdc -= amount) is then written as max(health - amount, 0): the same
     // value while it stays positive, and a dead object stays dead.
     bool zeroIsDead = false;
+    // OG-427: the victim's Box2D shapes are in the CityRender world (PhysicAttributes::s_world), so the world query
+    // (RetailCityExplosionWorldQuery) returns them, not the scratch circles; a pedestrian (its Character body) or a
+    // Vehicle (its hull, caps and collision bodies) only.
+    bool worldBody = false;
+    // OG-427: the caller's identity of a world-body victim (its world query matches shapes to victims by it).
+    const void* identity = nullptr;
+    // OG-427: a world pedestrian's NPC::notifyAttacked 0x2fed45 with a NULL source: no SetTarget (0x2fed4e), then
+    // EventManager::raise 0x35494d of EvNPC {16, 9, this} to every receiver of the application EventManager.
+    std::function<void()> notifyAttacked;
+    // OG-427: a world Vehicle's vt+0x84 Vehicle::applyDamage 0x30a2e1 with (amount, NULL, true): +4 bit 2 or a driver
+    // that is GetPlayer() + 4, then health (+0x398) -= amount, unclamped (the Vehicle's own test and store).
+    std::function<void(std::int32_t amount)> vehicleApplyDamage;
 };
+
+// OG-427: b2World::Query 0x32f7e4 of the CityRender world over the box (lower, upper, in metres), for the victims with
+// `worldBody`: one victim index per returned shape, in the world's query order (the 100-shape array, 0x32f7e4's count;
+// shapes without PhysicsBodyData or owner, the source's and the scratch victims' own bodies left out).
+using RetailCityExplosionWorldQuery =
+    std::function<std::vector<std::size_t>(float lowerX, float lowerY, float upperX, float upperY)>;
 
 // The EvNPC (16) receivers that exist on the CityRender path, and (OG-426) the callees of PlayerTest::applyDamage's
 // seated branch.
@@ -114,22 +144,33 @@ inline constexpr float retailCityExplosionVehicleReachCm = 1000.0f;
 // victims the query returns, in query order. Throws RetailScriptError "unbound host: Explosion::
 // applyExplosionDamage 0x0032f769 (...)" for a Vehicle within reach (no CityRender body). OG-426: a seated
 // player's circle is at its body's position like any other Character's.
+// OG-427: then the `worldBody` victims `world` returns (one entry per shape: a Vehicle with three bodies in the box
+// is returned, and damaged, once per shape, as the original's loop over the shape array). The scratch victims come
+// first: each victim's damage changes only its own words and raises (EvNPC 9 of an NPC victim; a Vehicle raises
+// nothing), so the order between a scratch victim and a world victim is not observable. Victims with `worldBody` and
+// no `world` throw std::logic_error.
 std::vector<std::size_t> retailCityExplosionQuery(const std::vector<RetailCityExplosionVictim>& victims,
-                                                  const std::array<float, 3>& position, float radius);
+                                                  const std::array<float, 3>& position, float radius,
+                                                  const RetailCityExplosionWorldQuery& world = {});
 
 // Every victim the query returns must have a native owner of what applyExplosionDamage does to it; otherwise
 // this throws RetailScriptError naming the victim and the original function, before anything is applied:
-//  * a pedestrian (no CityRender health word for NPC::applyDamage 0x2fed91);
+//  * a pedestrian without `worldBody` (no CityRender health word for NPC::applyDamage 0x2fed91); OG-427: a world
+//    pedestrian whose +236 has bit 0x10000 (the dead-in-vehicle branch) is a stop, one without its health word or
+//    (with +4 bit 2) its notifyAttacked a std::logic_error;
+//  * OG-427: a world Vehicle without its vehicleApplyDamage (std::logic_error);
 //  * a live NPC whose +4 has bit 2 (its EvNPC 9 reaches its own NPC controller, NPCController::onEvent
 //    0x34228d, which the CityPlayback melee AI does not keep; a dead NPC's controller is gone: AIManager::onEvent
 //    0x340741 removes it at EvNPCDeath);
 //  * an NPC whose +236 has bit 0x10000 (the dead-in-vehicle branch 0x32f8fe: +4, scene / shadow nodes, Lock).
 void retailCityExplosionPreflight(const std::vector<RetailCityExplosionVictim>& victims,
-                                  const std::array<float, 3>& position, float radius);
+                                  const std::array<float, 3>& position, float radius,
+                                  const RetailCityExplosionWorldQuery& world = {});
 
 // Explosion::applyExplosionDamage 0x32f769 (retailApplyExplosionDamage) of a source at sourcePosition over the
 // victims, after retailCityExplosionPreflight (run here first). A seated player in the query needs the
 // receivers' vehicleApplyDamage and recordDamage (std::logic_error before anything is applied otherwise).
 void retailCityApplyExplosionDamage(std::vector<RetailCityExplosionVictim>& victims,
                                     const RetailCityExplosionReceivers& receivers,
-                                    const std::array<float, 3>& sourcePosition, float radius, std::int32_t damage);
+                                    const std::array<float, 3>& sourcePosition, float radius, std::int32_t damage,
+                                    const RetailCityExplosionWorldQuery& world = {});

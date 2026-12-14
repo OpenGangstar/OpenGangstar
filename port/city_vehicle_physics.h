@@ -169,6 +169,8 @@ class CityVehicleWorld {
     void updateActive(const std::array<float, 3> &center, float halfExtentCm);
     std::size_t staticBodies() const;
     std::size_t vehicles() const; // OG-435: the CityVehiclePhysics registered in this world
+    // OG-427: the Vehicles of the CityVehiclePhysics registered in this world, in registration order.
+    std::vector<RetailVehicle *> vehicleList() const;
     // OG-487: the Vehicle of a CityVehiclePhysics registered in this world that is `object` (an address compare: a car
     // that left the world is not read), and the one whose physics owner `owner` is (a Box2D body's PhysicsBodyData
     // owner). NULL: none.

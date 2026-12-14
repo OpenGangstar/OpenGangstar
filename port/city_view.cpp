@@ -6195,6 +6195,134 @@ std::size_t CityPlayback::pedestrianBodyCount() const
     return characterBodies ? characterBodies->pedestrians.size() : 0;
 }
 
+std::vector<CityPlayback::ExplosionShape> CityPlayback::explosionShapes(const CityTerrain& terrain, float lowerX,
+                                                                        float lowerY, float upperX, float upperY) const
+{
+    if (!terrain.heightmap)
+        throw std::logic_error("OG-427: Explosion::applyExplosionDamage's b2World::Query without the terrain's "
+                               "PhysicAttributes::s_world.");
+    auto& context = *terrain.heightmap;
+    auto& world = context.vehicleWorld();
+    // The owner of each returned shape as its token (NULL: no PhysicsBodyData or no owner, skipped at 0x32f80a).
+    const auto owners = retailExplosionQueryOwners(
+        context.physicAttributesWorld(), lowerX, lowerY, upperX, upperY, [](const RetailPhysicsOwnerState& owner) {
+            return reinterpret_cast<RetailEffectObject>(const_cast<RetailPhysicsOwnerState*>(&owner));
+        });
+    const auto bodyOf = [](const CityCharacterBodies::Entry* e, const RetailPhysicsOwnerState* owner) {
+        return e && e->body && e->body->alive() && &e->body->owner() == owner;
+    };
+    std::vector<ExplosionShape> out;
+    for (const auto token : owners) {
+        if (!token) continue;
+        const auto* owner = reinterpret_cast<const RetailPhysicsOwnerState*>(token);
+        ExplosionShape shape;
+        if (auto* vehicle = world.vehicleOfOwner(*owner)) {
+            shape.vehicle = vehicle;
+            out.push_back(shape);
+            continue;
+        }
+        bool found = false;
+        if (characterBodies && characterBodies->context == terrain.heightmap) {
+            auto& bodies = *characterBodies;
+            if (bodyOf(bodies.player.get(), owner)) found = shape.character = true;
+            for (const auto& [name, e] : bodies.npcs)
+                if (!found && bodyOf(e.get(), owner)) found = shape.character = true;
+            for (const auto& [slot, e] : bodies.pedestrians)
+                if (!found && bodyOf(e.get(), owner)) {
+                    shape.pedestrian = slot;
+                    found = true;
+                }
+        }
+        if (!found)
+            throw std::logic_error("OG-427: Explosion::applyExplosionDamage 0x32f769's b2World::Query returned a shape "
+                                   "whose owner is no CityRender LevelObject of the world.");
+        out.push_back(shape);
+    }
+    return out;
+}
+
+void CityPlayback::pedestrianNotifyAttacked(size_t slot)
+{
+    if (!characterBodies) throw std::logic_error("OG-427: NPC::notifyAttacked of a pedestrian without the playback's bodies.");
+    const auto found = characterBodies->pedestrians.find(slot);
+    if (found == characterBodies->pedestrians.end())
+        throw std::logic_error("OG-427: NPC::notifyAttacked of SpawnPoint slot " + std::to_string(slot) +
+                               ", which holds no pedestrian body entry.");
+    // NPC::notifyAttacked 0x2fed45: a NULL source skips SetTarget (cmp r1, #0; beq 0x2fed5a), then EvNPC 9.
+    cityPedestrianRaise(*found->second, 9);
+}
+
+void CityPlayback::appendExplosionWorldVictims(const CityTerrain& terrain, const RetailVehicle* source,
+                                               std::vector<RetailCityExplosionVictim>& victims,
+                                               const std::function<std::string(const RetailVehicle&)>& vehicleName)
+{
+    using Victim = RetailCityExplosionVictim;
+    if (!terrain.heightmap) return;
+    // The SpawnPoint pedestrians with a live body (OG-442: NPC::init's initPhysic at the spawn, until NPC::Update's dead
+    // release or the despawn's cleanPhysic): NPC::applyDamage 0x2fed91 on the renderer's NPC words.
+    if (characterBodies && characterBodies->context == terrain.heightmap) {
+        for (const auto& [slot, e] : characterBodies->pedestrians) {
+            if (!e->body || !e->body->alive()) continue;
+            if (!pedestrian) throw std::logic_error("OG-427: a pedestrian body without the renderer's SpawnPoint slots.");
+            const auto resolved = pedestrian(slot);
+            if (!resolved.pose || !resolved.npc)
+                throw std::logic_error("OG-427: a pedestrian body in an empty SpawnPoint slot.");
+            auto& npc = *resolved.npc;
+            Victim v;
+            v.kind = Victim::Kind::pedestrian;
+            v.name = "SpawnPoint pedestrian " + std::to_string(slot);
+            v.position = resolved.pose->position; // Character vt+0x30 GetPosition (the scene node's)
+            v.worldBody = true;
+            v.identity = &npc;
+            v.health = &npc.health; // Character +0xdc, unclamped (its NPC::Update reads dead at <= 0)
+            v.flags4 = npc.melee.flags4;
+            v.flags240 = npc.melee.movementFlags;
+            v.npcCategory = cityPedestrianRecord(npc).fields[0]; // NPC +428
+            v.notifyAttacked = [this, slot = slot] { pedestrianNotifyAttacked(slot); };
+            victims.push_back(std::move(v));
+        }
+    }
+    // Every Vehicle of the world but the source: its hull, caps and collision bodies (Vehicle::CreateBody 0x30fac9).
+    for (auto* car : terrain.heightmap->vehicleWorld().vehicleList()) {
+        if (car == source) continue; // 0x32f80e: the source's own shapes
+        Victim v;
+        v.kind = Victim::Kind::vehicle;
+        v.name = vehicleName ? vehicleName(*car) : std::string();
+        if (v.name.empty()) v.name = "a CityRender Vehicle";
+        const auto position = car->getPosition(); // Vehicle vt+0x30 GetPosition (LevelObject::GetPosition 0x31684d)
+        v.position = {position[0], position[1], position[2]};
+        v.worldBody = true;
+        v.identity = car;
+        // vt+0x84 Vehicle::applyDamage 0x30a2e1 (RetailVehicle::applyDamage: +4 bit 2 or the player driving, then
+        // health -= amount; the traffic, the rival and the Cooper read their health back from their Vehicle).
+        v.vehicleApplyDamage = [car](std::int32_t amount) { car->applyDamage(amount); };
+        victims.push_back(std::move(v));
+    }
+}
+
+RetailCityExplosionWorldQuery CityPlayback::explosionWorldQuery(const CityTerrain& terrain, const RetailVehicle* source,
+                                                                const std::vector<RetailCityExplosionVictim>& victims)
+{
+    return [this, &terrain, source, &victims](float lowerX, float lowerY, float upperX, float upperY) {
+        std::vector<std::size_t> out;
+        for (const auto& shape : explosionShapes(terrain, lowerX, lowerY, upperX, upperY)) {
+            if (shape.character) continue;                         // the scratch query's Characters
+            if (shape.vehicle && shape.vehicle == source) continue; // 0x32f80e
+            // The victim's identity: the Vehicle, or the pedestrian's NPC words in its SpawnPoint slot.
+            const void* identity = shape.vehicle;
+            if (shape.pedestrian) identity = pedestrian ? pedestrian(*shape.pedestrian).npc : nullptr;
+            std::optional<std::size_t> found;
+            for (std::size_t i = 0; i < victims.size() && identity && !found; ++i)
+                if (victims[i].worldBody && victims[i].identity == identity) found = i;
+            if (!found)
+                throw std::logic_error(std::string("OG-427: Explosion::applyExplosionDamage's b2World::Query returned a ") +
+                                       (shape.pedestrian ? "pedestrian" : "Vehicle") + " shape without its victim.");
+            out.push_back(*found);
+        }
+        return out;
+    };
+}
+
 std::optional<std::int32_t> CityPlayback::pedestrianNpcCategory(const RetailLevelObject* subject) const
 {
     if (!characterBodies) return std::nullopt;

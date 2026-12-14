@@ -280,6 +280,122 @@ void strictVictims()
     require(events.wanted.size() == 1 && events.stayBetween == std::vector<std::string>{"Loco_02"},
             "the dead Loco's EvNPC only");
 }
+
+// OG-427: the ambient victims in the CityRender world (worldBody): a SpawnPoint pedestrian with its body takes
+// NPC::applyDamage 0x2fed91 (+4 bit 2: +0xdc -= amount unclamped, then notifyAttacked(NULL): EvNPC 9 through the
+// application EventManager, not the OG-424 receivers), a Vehicle its Vehicle::applyDamage 0x30a2e1 once per shape the
+// world query returns. The world query is the caller's (the CityRender b2World); here a fixed shape list.
+Victim worldPedestrian(std::string name, const Point& at, int32_t& health, uint32_t flags4, int& attacked,
+                       int32_t category = 0, uint32_t flags240 = 0)
+{
+    Victim v = npc(std::move(name), at, health, flags4, category, flags240);
+    v.kind = Victim::Kind::pedestrian;
+    v.worldBody = true;
+    v.notifyAttacked = [&attacked] { ++attacked; };
+    return v;
+}
+Victim worldVehicle(std::string name, const Point& at, std::vector<int32_t>& applied)
+{
+    Victim v = other(Victim::Kind::vehicle, std::move(name), at);
+    v.worldBody = true;
+    v.vehicleApplyDamage = [&applied](int32_t amount) { applied.push_back(amount); };
+    return v;
+}
+
+void ambientVictims()
+{
+    const Point car{0.f, 0.f, 0.f};
+    // The query order: the scratch Characters, then the world shapes as the world query returns them.
+    int32_t playerHealth = 300, man = 100, cop = 100, far = 100;
+    int manAttacked = 0, copAttacked = 0, farAttacked = 0;
+    std::vector<int32_t> traffic, parked;
+    std::vector<Victim> victims{player({0.f, 300.f, 0.f}, playerHealth),
+                                worldPedestrian("SpawnPoint pedestrian 2", {100.f, 0.f, 0.f}, man, 0x2c7, manAttacked),
+                                worldPedestrian("SpawnPoint pedestrian 5", {0.f, -200.f, 0.f}, cop, 0x2c3, copAttacked, 3),
+                                worldVehicle("SpawnPoint vehicle 7", {350.f, 0.f, 0.f}, traffic),
+                                worldVehicle("SpawnPoint vehicle 9", {650.f, 650.f, 0.f}, parked),
+                                worldPedestrian("SpawnPoint pedestrian 11", {3000.f, 0.f, 0.f}, far, 0x2c7, farAttacked)};
+    std::vector<std::array<float, 4>> boxes;
+    const std::vector<size_t> shapes{3, 1, 3, 4, 2, 3}; // the traffic car's three bodies, the parked car's one
+    const RetailCityExplosionWorldQuery world = [&](float lx, float ly, float ux, float uy) {
+        boxes.push_back({lx, ly, ux, uy});
+        return shapes;
+    };
+    const auto query = retailCityExplosionQuery(victims, car, 700.f, world);
+    require(query == std::vector<size_t>{0, 3, 1, 3, 4, 2, 3}, "the scratch player, then the world shapes in order");
+    require(boxes.size() == 1 && boxes[0] == std::array<float, 4>{-7.f, -7.f, 7.f, 7.f},
+            "the world query's box is the scratch query's (position -/+ radius) / 100");
+    Events events;
+    retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800, world);
+    require(playerHealth == 300 - amount({0.f, 300.f, 0.f}, car, 700.f, 800), "the player as before (OG-424)");
+    require(man == 100 - 685 && manAttacked == 1,
+            "PedMan (+4 0x2c7: bit 2) 100 cm away: NPC::applyDamage(685) unclamped, one notifyAttacked");
+    require(cop == 100 && copAttacked == 0, "a pedestrian whose +4 lacks bit 2: NPC::applyDamage applies and raises nothing");
+    const auto trafficAmount = amount({350.f, 0.f, 0.f}, car, 700.f, 800);
+    require(trafficAmount == 400 && traffic == std::vector<int32_t>{400, 400, 400},
+            "the traffic car's Vehicle::applyDamage once per returned shape (three bodies), amount 400 at 350 cm");
+    require(parked == std::vector<int32_t>{0}, "a Vehicle in the box past the radius: Vehicle::applyDamage(0)");
+    require(far == 100 && farAttacked == 0, "a world pedestrian the world query does not return is no victim");
+    require(events.wanted.empty() && events.stayBetween.empty(),
+            "a pedestrian's EvNPC goes through its notifyAttacked (the AIManager), not the OG-424 receivers");
+
+    // A pedestrian already dead (its body not yet released): the store and the raise still run.
+    int32_t dead = -20, deadAttacked = 0;
+    std::vector<Victim> lying{worldPedestrian("SpawnPoint pedestrian 1", {0.f, 100.f, 0.f}, dead, 0x2c7, deadAttacked)};
+    retailCityApplyExplosionDamage(lying, events.receivers(), car, 700.f, 800,
+                                   [](float, float, float, float) { return std::vector<size_t>{0}; });
+    require(dead == -20 - 685 && deadAttacked == 1, "a dead pedestrian: +0xdc -= amount again, EvNPC 9 again");
+
+    // Strictness: a world pedestrian in a vehicle stops; the bindings are logic errors; nothing is applied first.
+    int32_t riding = 100, rideAttacked = 0;
+    std::vector<Victim> inCar{player({0.f, 100.f, 0.f}, playerHealth),
+                              worldPedestrian("SpawnPoint pedestrian 4", {100.f, 0.f, 0.f}, riding, 0x2c7, rideAttacked, 0,
+                                              0x10000)};
+    const auto before = playerHealth;
+    const auto error = scriptError([&] {
+        retailCityApplyExplosionDamage(inCar, events.receivers(), car, 700.f, 800,
+                                       [](float, float, float, float) { return std::vector<size_t>{1}; });
+    });
+    require(error.find("SpawnPoint pedestrian 4: a pedestrian in a vehicle") != std::string::npos && riding == 100 &&
+                playerHealth == before && rideAttacked == 0,
+            "a world pedestrian with +236 0x10000 stops before anything is applied: " + error);
+    const auto logicError = [](const std::function<void()>& call) {
+        try {
+            call();
+        } catch (const std::logic_error&) {
+            return true;
+        }
+        return false;
+    };
+    int32_t unbound = 100;
+    int ignored = 0;
+    std::vector<Victim> noNotify{worldPedestrian("SpawnPoint pedestrian 6", {100.f, 0.f, 0.f}, unbound, 0x2c7, ignored)};
+    noNotify[0].notifyAttacked = nullptr;
+    const auto one = [](float, float, float, float) { return std::vector<size_t>{0}; };
+    require(logicError([&] { retailCityApplyExplosionDamage(noNotify, events.receivers(), car, 700.f, 800, one); }) &&
+                unbound == 100,
+            "a bit-2 world pedestrian without its notifyAttacked is a logic error");
+    std::vector<int32_t> none;
+    std::vector<Victim> noDamage{worldVehicle("SpawnPoint vehicle 3", {100.f, 0.f, 0.f}, none)};
+    noDamage[0].vehicleApplyDamage = nullptr;
+    require(logicError([&] { retailCityApplyExplosionDamage(noDamage, events.receivers(), car, 700.f, 800, one); }),
+            "a world Vehicle without its Vehicle::applyDamage is a logic error");
+    std::vector<Victim> noWorld{worldVehicle("SpawnPoint vehicle 3", {100.f, 0.f, 0.f}, none)};
+    require(logicError([&] { retailCityExplosionQuery(noWorld, car, 700.f); }),
+            "world-body victims without the world query are a logic error");
+    int32_t scratchHealth = 300;
+    std::vector<Victim> wrong{player({5000.f, 0.f, 0.f}, scratchHealth), worldVehicle("V", {100.f, 0.f, 0.f}, none)};
+    require(logicError([&] { retailCityExplosionQuery(wrong, car, 700.f, one); }) &&
+                logicError([&] {
+                    retailCityExplosionQuery(wrong, car, 700.f, [](float, float, float, float) { return std::vector<size_t>{7}; });
+                }),
+            "a world query naming a scratch victim or no victim is a logic error");
+    require(none.empty(), "nothing applied by the failed calls");
+    // A world-body victim of a scratch kind is a logic error.
+    std::vector<Victim> worldPlayer{player({0.f, 0.f, 0.f}, scratchHealth)};
+    worldPlayer[0].worldBody = true;
+    require(logicError([&] { retailCityExplosionQuery(worldPlayer, car, 700.f, one); }), "a world-body player");
+}
 } // namespace
 
 int main()
@@ -290,6 +406,7 @@ int main()
         playerVictim();
         seatedPlayer();
         strictVictims();
+        ambientVictims();
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_car_explosion: " << error.what() << '\n';
         return 1;

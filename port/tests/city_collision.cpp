@@ -24,6 +24,7 @@ int wmain(int argc, wchar_t** argv)
             verifyLastUsedCarRelocation(retailCar);
             verifyPedestrianBodies(retailCar);
             verifyFightNpcCarHits(retailCar);
+            verifyAmbientExplosionVictims(retailCar);
             verifyVehicleCameraAfterOpening(retailCar);
             std::cout << "city_collision vehicle fixtures passed\n";
             return 0;

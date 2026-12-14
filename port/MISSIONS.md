@@ -1333,6 +1333,10 @@ Now owned (vulkan.cpp `CityMissionCarExplosion`, retail_mission_car_explosion.h)
   longer a stop, see below), an ambient pedestrian in the
   box (no CityRender health word), a live NPC with +4 bit 2 (its NPCController, which the melee AI
   does not keep) and an NPC in a vehicle (the dead-in-vehicle branch).
+  OG-427: a Vehicle of the CityRender world (Cooper's car, the race rival, a SpawnPoint traffic or parked car) and a
+  SpawnPoint pedestrian with its CityCharacterBody are no longer stops: the real CityRender world's query returns their
+  shapes and they take Vehicle::applyDamage 0x30a2e1 (once per shape) and NPC::applyDamage 0x2fed91 (VEHICLE.md
+  "OG-427"). A car pose without a Vehicle and a pedestrian without a body keep the stops above.
 - EventManager::raise of EvVehicleDestroyed: its one receiver is AIManager (AIManager() attaches 17
   / 18 / 20 / 21; no other attach call site names 20), whose onEvent removes the car's
   VehicleController. CityRender runs AIManager::addAI for no CityPlayback car, so none is removed.
@@ -1466,8 +1470,9 @@ A scratch probe in cp28 (script 28's car wrecked seated) gave the same death, fa
 OG-425.
 
 Open items: CityRender keeps no PlayerTest body, so the seated body is the enter press position, not the door
-dummy plus the entry clip's root motion (within the enter press's 350 cm); the race rival, Cooper's car and
-ambient pedestrians and traffic in reach still stop strictly (OG-427 for the ambient ones); Character::die's
+dummy plus the entry clip's root motion (within the enter press's 350 cm); OG-427: the race rival, Cooper's car,
+the traffic and the SpawnPoint pedestrians with bodies are victims in the CityRender world (VEHICLE.md "OG-427"; a car
+pose without a Vehicle and a pedestrian without a body still stop strictly); Character::die's
 AchievementManager::recordDeath is not run on the CityRender death path (any death, not only this one); the
 rewind after a failure inside script 32's own cinematic (after its wait triggered) would still select script 19's
 checkpoint, and after script 36's completion (openingMissionsPaid[12]) the ladder would bring back the C3M2

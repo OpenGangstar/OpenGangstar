@@ -5,6 +5,7 @@
 #include "retail_weapon_effects.h"
 #include "retail_world_load.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -43,7 +44,8 @@ RetailEffectObject token(const Victim& victim)
 } // namespace
 
 std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& victims,
-                                                  const std::array<float, 3>& position, float radius)
+                                                  const std::array<float, 3>& position, float radius,
+                                                  const RetailCityExplosionWorldQuery& worldQuery)
 {
     // A scratch PhysicAttributes::s_world (InitWorld 0x31a951: bounds [-2000, 2000]^2 m) with each Character's
     // circle: radius 0.5 m at its position / 100 (PlayerTest(b2World*) 0x303701; RetailActorPhysics).
@@ -56,6 +58,13 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
     std::vector<std::unique_ptr<RetailPhysicsBodyData>> data;
     for (std::size_t i = 0; i < victims.size(); ++i) {
         const auto& victim = victims[i];
+        if (victim.worldBody) {
+            // OG-427: its shapes are the CityRender world's (worldQuery below), not a scratch circle.
+            if (victim.kind != Victim::Kind::pedestrian && victim.kind != Victim::Kind::vehicle)
+                throw std::logic_error("Explosion::applyExplosionDamage: a world-body victim that is no pedestrian or "
+                                       "Vehicle (" + victim.name + ").");
+            continue;
+        }
         if (victim.kind == Victim::Kind::vehicle) {
             // OG-477: a Vehicle at or beyond `radius` from the source takes amount 0 (0x32f7ee..0x32f80a: the factor
             // clamps at 0), and Vehicle::applyDamage 0x30a2e1 (vt+0x84) then stores health - 0 (0x30a2f2), whether or
@@ -82,9 +91,10 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
         body->SetUserData(data.back().get());
     }
     // 0x32f7a0..0x32f7d6: (position -/+ radius) / 100 in single precision, as retailApplyExplosionDamage.
+    const float lowerX = (position[0] - radius) / 100.0f, lowerY = (position[1] - radius) / 100.0f;
+    const float upperX = (radius + position[0]) / 100.0f, upperY = (radius + position[1]) / 100.0f;
     const auto found = retailExplosionQueryOwners(
-        world, (position[0] - radius) / 100.0f, (position[1] - radius) / 100.0f, (radius + position[0]) / 100.0f,
-        (radius + position[1]) / 100.0f, [&](const RetailPhysicsOwnerState& owner) {
+        world, lowerX, lowerY, upperX, upperY, [&](const RetailPhysicsOwnerState& owner) {
             return token(victims[static_cast<std::size_t>(&owner - owners.data())]);
         });
     std::vector<std::size_t> out;
@@ -92,19 +102,42 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
         if (!object) continue;
         out.push_back(static_cast<std::size_t>(reinterpret_cast<const Victim*>(object) - victims.data()));
     }
+    // OG-427: the world victims' shapes, one entry per shape in the CityRender world's query order (the same box).
+    const bool anyWorld = std::any_of(victims.begin(), victims.end(), [](const Victim& v) { return v.worldBody; });
+    if (!anyWorld) return out;
+    if (!worldQuery)
+        throw std::logic_error("Explosion::applyExplosionDamage: world-body victims without the CityRender world's "
+                               "b2World::Query.");
+    for (const auto index : worldQuery(lowerX, lowerY, upperX, upperY)) {
+        if (index >= victims.size() || !victims[index].worldBody)
+            throw std::logic_error("Explosion::applyExplosionDamage: the CityRender world's b2World::Query returned no "
+                                   "world-body victim.");
+        out.push_back(index);
+    }
     return out;
 }
 
-void retailCityExplosionPreflight(const std::vector<Victim>& victims, const std::array<float, 3>& position, float radius)
+void retailCityExplosionPreflight(const std::vector<Victim>& victims, const std::array<float, 3>& position, float radius,
+                                  const RetailCityExplosionWorldQuery& world)
 {
-    for (const auto index : retailCityExplosionQuery(victims, position, radius)) {
+    for (const auto index : retailCityExplosionQuery(victims, position, radius, world)) {
         const auto& victim = victims[index];
         switch (victim.kind) {
         case Victim::Kind::player:
             if (!victim.health) throw std::logic_error("Explosion victim player without PlayerTest +0xe0.");
             break;
         case Victim::Kind::pedestrian:
-            stop(victim, "an ambient pedestrian: NPC::applyDamage 0x002fed91 has no CityRender health word");
+            if (!victim.worldBody)
+                stop(victim, "an ambient pedestrian: NPC::applyDamage 0x002fed91 has no CityRender health word");
+            // OG-427: a SpawnPoint pedestrian with its body: NPC::applyDamage 0x2fed91 on its +0xdc, then (+4 bit 2)
+            // notifyAttacked's EvNPC 9 through the application EventManager (its controller is the CityRender walk
+            // stand-in, which keeps no NPCController::onEvent).
+            if (!victim.health) throw std::logic_error("Explosion victim pedestrian without its health word.");
+            if (victim.flags240 & 0x10000u)
+                stop(victim, "a pedestrian in a vehicle (+236 bit 0x10000): the dead-in-vehicle branch 0x0032f8fe");
+            if ((victim.flags4 & 4u) && !victim.notifyAttacked)
+                throw std::logic_error("Explosion victim pedestrian without its NPC::notifyAttacked.");
+            break;
         case Victim::Kind::npc:
             if (!victim.health) throw std::logic_error("Explosion victim NPC without its health word.");
             if (victim.flags240 & 0x10000u)
@@ -114,24 +147,30 @@ void retailCityExplosionPreflight(const std::vector<Victim>& victims, const std:
                              "CityPlayback melee AI does not keep");
             break;
         case Victim::Kind::vehicle:
-            throw std::logic_error("retailCityExplosionQuery returned a Vehicle.");
+            // OG-427: only a Vehicle whose bodies are in the CityRender world is returned (the world query).
+            if (!victim.worldBody) throw std::logic_error("retailCityExplosionQuery returned a Vehicle without bodies.");
+            if (!victim.vehicleApplyDamage)
+                throw std::logic_error("Explosion victim Vehicle without its Vehicle::applyDamage.");
+            break;
         }
     }
 }
 
 void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCityExplosionReceivers& receivers,
-                                    const std::array<float, 3>& sourcePosition, float radius, std::int32_t damage)
+                                    const std::array<float, 3>& sourcePosition, float radius, std::int32_t damage,
+                                    const RetailCityExplosionWorldQuery& world)
 {
-    retailCityExplosionPreflight(victims, sourcePosition, radius);
+    retailCityExplosionPreflight(victims, sourcePosition, radius, world);
     if (!receivers.wantedLevelManager || !receivers.stayBetween)
         throw std::logic_error("Explosion::applyExplosionDamage: the EvNPC receivers are not bound.");
     if (!receivers.vehicleApplyDamage || !receivers.recordDamage)
-        for (const auto index : retailCityExplosionQuery(victims, sourcePosition, radius))
+        for (const auto index : retailCityExplosionQuery(victims, sourcePosition, radius, world))
             if (victims[index].kind == Victim::Kind::player && victims[index].seated)
                 throw std::logic_error("Explosion::applyExplosionDamage: the seated player's Vehicle::applyDamage / "
                                        "AchievementManager::recordDamage are not bound.");
 
-    // The source (the exploding car) is its own token: it is never a victim (Vehicles have no scratch body).
+    // The source (the exploding car) is its own token: it is never a victim (Vehicles have no scratch body; OG-427: the
+    // world query leaves its shapes out, 0x32f80e's owner == source test).
     static const char sourceIdentity = 0;
     const auto source = reinterpret_cast<RetailEffectObject>(const_cast<char*>(&sourceIdentity));
 
@@ -140,9 +179,10 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
         const RetailCityExplosionReceivers& receivers;
         RetailEffectObject source;
         std::array<float, 3> sourcePosition;
+        const RetailCityExplosionWorldQuery& world;
         Host(std::vector<Victim>& v, const RetailCityExplosionReceivers& r, RetailEffectObject s,
-             const std::array<float, 3>& p)
-            : victims(v), receivers(r), source(s), sourcePosition(p) {}
+             const std::array<float, 3>& p, const RetailCityExplosionWorldQuery& w)
+            : victims(v), receivers(r), source(s), sourcePosition(p), world(w) {}
 
         Victim& victim(RetailEffectObject object)
         {
@@ -156,14 +196,14 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
             // retailCityExplosionQuery forms the same box from the same position and radius.
             (void)lowerX, (void)lowerY, (void)upperX, (void)upperY;
             std::vector<RetailEffectObject> out;
-            for (const auto index : retailCityExplosionQuery(victims, sourcePosition, radius))
+            for (const auto index : retailCityExplosionQuery(victims, sourcePosition, radius, world))
                 out.push_back(token(victims[index]));
             return out;
         }
         RetailEffectPoint objectPosition(RetailEffectObject object) override
         {
             if (object == source) return sourcePosition; // Vehicle vt+0x30 GetPosition
-            return victim(object).position;              // Character vt+0x30 GetPosition
+            return victim(object).position;              // Character / Vehicle vt+0x30 GetPosition
         }
         static void subtract(Victim& v, std::int32_t amount)
         {
@@ -201,13 +241,30 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
                 receivers.wantedLevelManager(9, v.npcCategory);
                 receivers.stayBetween(v.name);
                 return;
+            case Victim::Kind::pedestrian:
+                // OG-427: NPC::applyDamage 0x2fed91 on a world pedestrian: only with +4 bit 2 (0x2fed96), +0xdc -=
+                // amount unclamped (0x2fed9a..0x2feda0; a SpawnPoint NPC's health word, read as dead at <= 0 by its
+                // NPC::Update's Character::Update death test), then NPC::notifyAttacked(NULL): EvNPC {16, 9, this}.
+                if (!(v.flags4 & 4u)) return;
+                subtract(v, amount);
+                v.notifyAttacked();
+                return;
+            case Victim::Kind::vehicle:
+                // OG-427: vt+0x84 Vehicle::applyDamage 0x30a2e1 (its +4 bit 2 / driver test and the unclamped store).
+                v.vehicleApplyDamage(amount);
+                return;
             default:
                 throw std::logic_error("Explosion::applyExplosionDamage: a preflight-excluded victim was damaged.");
             }
         }
         std::int32_t objectCategory(RetailEffectObject object) override
         {
-            return victim(object).kind == Victim::Kind::player ? 8 : 5; // LevelObject::s_type[objectType]
+            // LevelObject::s_type[objectType]: PlayerTest 8, an NPC 5, a Vehicle 3 (OG-427).
+            switch (victim(object).kind) {
+            case Victim::Kind::player: return 8;
+            case Victim::Kind::vehicle: return 3;
+            default: return 5;
+            }
         }
         std::uint32_t objectFlags240(RetailEffectObject object) override { return victim(object).flags240; }
         std::int32_t objectHealth(RetailEffectObject object) override { return *victim(object).health; }
@@ -231,7 +288,7 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
                                    " outside its preflight.");
         }
         float radius = 0;
-    } host(victims, receivers, source, sourcePosition);
+    } host(victims, receivers, source, sourcePosition, world);
     host.radius = radius;
     retailApplyExplosionDamage(host, source, sourcePosition, radius, damage);
 }
