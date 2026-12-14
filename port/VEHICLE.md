@@ -2856,8 +2856,9 @@ and the despawn.
   world, are reached only by the unit test's 1000 ms update.
 - **The hit clips' root motion is not modelled.** The pose stays where the body is.
 - **A fight NPC's SetTarget(car) still throws (OG-442).** It needs a car target in MeleeState and the combat AI over it.
-  It is a car hitting a fight NPC, not a pedestrian, so it is outside this ticket.
+  It is a car hitting a fight NPC, not a pedestrian, so it is outside this ticket. (OG-487: ported, see "OG-487".)
 - **The player's own car-hit clip 19 is not in the player's combatClips** (OG-485's path, not a pedestrian's).
+  (OG-487: ported, see "OG-487".)
 - **Character::Update's death-water test** is the walk's (a pedestrian stays on walkable navigation).
 - **NPC::Update's +356 0x2000 / 0x40 / 0x80 / 0x100000 branches** need a controller, a script or a vehicle entry, and no
   SpawnPoint pedestrian has one. They throw (`logic_error`) if ever set.
@@ -2884,3 +2885,115 @@ and the despawn.
   counts). Against b156, only OG-442's documented moves differ (cp25_2, cp26_3, cp27_4, cp33, cp36). OG-489 moves no pin.
 - Smokes: every smoke rc 0 and identical to OG-442's reviewed `s_r1`, apart from the probe line and the frame-timing
   lines.
+
+# OG-487: a car hitting a fight NPC or the payphone attacker (completes OG-442 / OG-489)
+
+Before OG-487 a car (the player's or AI traffic) that hit a CityRender mission fight NPC or the payphone attacker threw
+(`meleeUnported`: a fight NPC's `SetTarget(car)`). The NPC side of the hit now runs the same ported code as a SpawnPoint
+pedestrian's (OG-489), over the fight NPC's words.
+
+## Original (`build/reviews/OG-487/arm`)
+
+- **ContactListener::Add 0x320351** characterVehicle (OG-442, retail_contacts.cpp): for an NPC, `SetTarget(car)` (vt+0xdc),
+  +196 = the car, `Character::hitByCar` 0x2f6299, and `PlayerTest::onObjectKilled` 0x304c05 when the player's car killed it.
+- **NPC::SetTarget 0x3009d1**: the cop alert (NPC::isCop 0x2fd635 over `LevelObject::GetMetatype` 0x316a51, the metatype
+  `GetMetatypeFromName` 0x315a41 gave the NPC's name) while +260 is empty, then +260 = the object (a Vehicle is a
+  LevelObject of s_type 3) and the +356 0x2800 clear.
+- **Character::hitByCar 0x2f6299** (`Character_hitByCar.txt`): `getMaxHealth` (an NPC's is NPC::Load's record +0x60,
+  0x2fdd20), damage max x 0.29999998 under 50 km/h (clip speed 1) or max (speed 2), `applyDamage(damage, car, true)`,
+  the clip by direction (jump table 0x2f62e2: 0/1 19, 2 18, 3 17, 4/5 21, 6/7 20; 8 none), NPC::die(false) at no health,
+  then `NPC::setHitByCar(true)` 0x2fef75 (+356 |= 0x400).
+- **NPC::applyDamage 0x2fed91**: only with +4 bit 2, health -= amount, then **NPC::notifyAttacked 0x2fed45**:
+  SetTarget(source), EvNPC 9.
+- **NPC::Update 0x2ffe0d**: dead (+236 0x6000) it still updates the clip and returns at the down test; +356 0x400 returns
+  before the AI part (0x300206); the down part (0x2fff04 / 0x300428) as OG-489 lists: +196 set zeroes +448, past 999 ms
+  under the car `applyDamage(max x 0.3, car)`, past 2999 ms the 164 get-up; the 164 end (switchCombatAnimation) runs
+  resetCollisions and setHitByCar(false): EvNPC 21, +356 &= ~0x400. GuardController::onEvent 21 retargets the player
+  (or the player's vehicle while riding).
+- **NPC::die 0x2ff01d** (retailNpcDie, OG-489) and **AchievementManager::recordDeath 0x345ba5** (isCop for +428 5 and 6).
+- **PlayerTest::switchAnim 0x303bb9** (`PlayerTest_switchAnim.txt`): over switchCombatAnimation's false, the jump table at
+  0x303c0c (213 words, literal 0x303f34): 17..21 go to 0x303cc0, vt+0xa0 `setAnimation(-1, 1.0f, false, false, false)`,
+  then the tail 0x303cac: PlayerTest +0xf0 (Character +236) &= ~0x200 (mask literal 0x303f40). **PlayerTest::Update**
+  0x3053f6..0x305444: at animation -1 with health, 164.
+- **Vehicle::shooted 0x308e81**: dead returns; else `Vehicle::applyDamage` 0x30a2e1; the Lock billboard byte when the lock
+  names the car. **Vehicle::isDead 0x307b71** (health +0x398 <= 0), **getMaxHealth 0x307b61**, **getHealth 0x307b69**.
+- **Vehicle::OnDespawn 0x310e75** calls **Vehicle::repair 0x30b9a4** (0x310ea4: health = getMaxHealth, 0x30ba6e..0x30ba78):
+  a pooled car that left the world is alive at its maximum health.
+- Mission scripts poll the NPC's health for 0 (no ScriptManager EvNPC listener exists in functions.tsv), so a fight NPC a
+  car killed ends its mission objective by the same test as one the player beat.
+
+## Port
+
+- `CityMeleeState::vehicleTarget` / `vehicleTargetMaxHealth`: +260 when it is a car (it replaces OG-489's
+  `CityPedestrianNpc::target`, so pedestrians and fight NPCs share it). The pointer is the car's identity, read only through
+  `CityVehicleWorld::vehicleOf` (address compare) while the car is in the world; a car that left the world is the
+  repaired pooled Vehicle (alive, health = the stored maximum).
+- `cityNpcSetTarget` (generalized from OG-489's `cityPedestrianSetTarget`) is NPC::SetTarget for every CityRender NPC;
+  `MeleeNpc::npcSetTargetCar`: the player's held car (`cityPlayerHeldVehicle`, PlayerTest::getVehicle) is the player's
+  token (as CityFightAi::toMelee maps it), any other car the car token. `CityActor::npcMetatype` is the fight NPC's
+  GetMetatype (CityMetatypeCatalog::find of its name) for isCop.
+- MeleeNpc answers a car token: category 3, Vehicle::isDead, health, LevelObject +4, position, Vehicle::getDriver,
+  Vehicle::shooted (the player's car: the CityPlayback car's applyDamage).
+- `Entry::hitByCar` for a fight NPC / the payphone attacker: max health from record fields[6]; applyDamage is
+  `meleeNpcApplyDamage` (one body for punched, shooted and hitByCar; held at 0) plus `meleeNotifyAttackedByCar`; die is
+  retailNpcDie(false); setNpcHitByCar is `cityNpcSetHitByCar`.
+- `cityNpcDownUpdate`: NPC::Update's down part, shared by pedestrians and fight NPCs (`updateMeleeNpc`).
+- `updateFightNpc`: a dead fight NPC / payphone attacker with +236 0x6000 still runs `updateMeleeNpc` (the clip to -1);
+  +356 0x400 routes to `updateMeleeNpc` before the scripted-melee / ranged models.
+- The draw shows the melee clip while `cityCarHitClipShown` (alive: +356 0x400; dead: +236 0x6000).
+- `cityMeleeClipNames` gains 17..21 (`car_hit_back01`, `car_hit_back02`, `car_hit_front`, `car_hit_left`,
+  `car_hit_right`), so the player and the fight NPCs load them. `updatePlayerReaction` ports PlayerTest::switchAnim's
+  17..21 case and PlayerTest::Update's 164.
+- CastRay (`meleeRayWorld`): an owner that is a car of the vehicle world is its Vehicle (the player's occupied car is
+  PlayerTest::getVehicle's token); bodies with removed collisions (a down fight NPC, the seated player) stay in the ray
+  world (CastRay reads every shape its segment meets; canSeeLevelObject skips the zero filter itself).
+- Probe line: `OG-487: N car hits on a fight NPC; N fight NPC deaths; N fight NPC get-ups.`
+- Smoke: `--pedestrian-hit-smoke-test` also drives the Continue smoke's Hummer into the next checkpoint's LocoGuard
+  (`cityFightNpcHitSmoke`). One labelled harness shortcut places the NPC ahead of the car; a 25 km/h hit, the get-up,
+  then a hit at 50 km/h or more that kills it.
+
+## Not ported, or different (open items)
+
+- **A car target that left the vehicle world: LevelObject::GetPosition, Vehicle::getDriver and Vehicle::shooted throw**
+  (`logic_error` / `meleeUnported`). The original's despawned pooled Vehicle keeps a position and driver the port no
+  longer has. Unreachable in CityRender: the combat AI reads a car target's position or driver only from
+  NPC::attackCurrentTarget, and GuardController::onEvent 21 retargets the player at the get-up end; a CastRay never
+  meets a car that is not in the world.
+- **The dead fight NPC's body is released at death** (OG-485's rule: never made again after the death), not at the end
+  of its clip as for a pedestrian.
+- **A fight NPC whose target is the player's car holds (npcGoToVehicle, COMBAT.md OG-415)** as before.
+  The payphone attacker (record +428 6: Enable adds no controller, so no GuardController takes its EvNPC 21) keeps
+  the car of a hit by any car but the player's held one as +260 after its 164 get-up; unarmed, NPC::attackCurrentTarget
+  then reaches goToVehicle (category 3) and the port holds it there until a punch or shot retargets it (reviewer note).
+- **The dead fight NPC stays drawn in its car-hit clip's last frame** (CityRender has no fade for fight NPCs).
+- The unit test's player-on-foot hit uses a car record with `occupied = false` (the harness's only way to hit the player
+  on foot with the fixture car).
+- **The CastRay change for bodies with removed collisions is not caught by a unit mutation.** The fixture cannot put
+  such a body in an armed NPC's line of fire with an outcome the original fixes: a down NPC's lying box is under the
+  ray, and the seated player's body stays where the seat began (the fixture moves it away). The change is required by
+  Character::shooted's own 162 flinch of a down NPC (OG-489) and stops the "CastRay: a body owner that is no CityPlayback
+  Character." throw.
+
+## Evidence (`build/reviews/OG-487/logs`)
+
+- Unit tests (heap fixtures): city_collision `--vehicles` `verifyFightNpcCarHits`:
+  - SetTarget of the player's held car names "Player"; of another car stores the Vehicle and its maximum health.
+  - A hit under 50 km/h: damage 29 (record max 100), clip 19, +356 0x400, recordRanOverPed, NPC::notifyAttacked's
+    SetTarget(car) and EvNPC 9 (GuardController 3 -> 8); 38 clip frames, down 188, the 164 get-up in 43, EvNPC 21
+    retargets "Player".
+  - A lethal hit: NPC::die(false) (0x4000, recordDeath(5, false), EvNPCDeath, the cash 69), the controller removed,
+    killedByPlayerVehicle (no line, state 1), the dead clip to -1 at speed 2.
+  - A cop-named fight NPC: the alert line at its first SetTarget, recordDeath(5, true). No +4 bit 2: no damage, no
+    notify. A ranged-model NPC: the car-hit clip runs in NPC::Update.
+  - The car driven into a fight NPC through ContactListener::Add: +196, down under the car over 16 ms frames, one
+    1000 ms update deals 29, away from the car it gets up.
+  - An armed fight NPC's Beretta shot meets the seated player's car (Vehicle::shooted: car health -40, player 300).
+  - The payphone attacker killed by a car: its clip to -1 through updateFightNpc.
+  - The player on foot: health 271, clip 19, 38 frames, then 164; the hit-by-car flag cleared.
+- Mutations: `scripts/mutations.py`, 18 of 19 caught (`mutations_final.log`; the missed one is above).
+- `--pedestrian-hit-smoke-test` on the real assets from a fresh save: rc 0 and three byte-identical runs. A 25 km/h hit
+  left LocoGuard_00 health 71 (clip 17) and it got up (AI state 8); a hit at 50 km/h or more killed it (clip 19
+  ended); probe `OG-487: 3 car hits on a fight NPC; 1 fight NPC deaths; 2 fight NPC get-ups.`
+- Smokes: every smoke rc 0 and identical to the base's apart from the probe line, the fight-NPC lines of the
+  pedestrian-hit smoke and the frame-timing lines.
+- Matrix (15 cases): identical to orch b159 apart from the new `OG-487:` probe line (all zero counts). No pin moved.

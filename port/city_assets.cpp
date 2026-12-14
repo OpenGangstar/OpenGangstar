@@ -6308,6 +6308,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     // OG-415: the payphone attacker's record words and melee clips.
                     actor.npcRecord = definition.npcRecord;
                     if (!actor.npcRecord) throw std::runtime_error("Missing retail payphone attacker NPC record.");
+                    actor.npcMetatype = city.metatypes.find(actor.name); // OG-487: LevelObject::GetMetatype
                     actor.combatClips = cityMeleeClips(library, actor.model);
                     actor.pursuitWalk = readClip(library, &actor.model, "move_walk");
                     actor.handPunches = std::array{
@@ -6429,6 +6430,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     // OG-415: the melee AI's record words and clips.
                     actor->npcRecord = fightDefinition.npcRecord;
                     if (!actor->npcRecord) throw std::runtime_error("Missing retail fight actor NPC record.");
+                    actor->npcMetatype = city.metatypes.find(actor->name); // OG-487: LevelObject::GetMetatype
                     if (actor->combatClips.empty()) actor->combatClips = cityMeleeClips(library, actor->model);
                 };
                 for (const auto& [opcode, payload] : next.postLcFightCommands) {

@@ -5840,6 +5840,126 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
         throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian neither faded nor despawned in 24 s.");
 }
 
+// OG-487 (--pedestrian-hit-smoke-test, after OG-489's run): the player's car driven into a fight NPC on the real assets.
+// A labelled harness shortcut spawns the next checkpoint's LocoGuard (CityPlayback::spawnFightOpponent: its Enable,
+// AIManager::addAI) on the road ahead of the car and later moves its pose there again (Entry::sync moves its body);
+// everything after it is the game's own path: ContactListener::Add's characterVehicle (NPC::SetTarget of the car), the
+// NPC branch of Character::hitByCar (NPC::applyDamage, NPC::notifyAttacked's EvNPC 9, the clip, NPC::setHitByCar,
+// NPC::die), NPC::Update's down part and 164 get-up (EvNPC 21), and the dead NPC's clip to -1. The harness clears the
+// fight NPCs afterwards (CityPlayback::clearFightOpponents) so the Continue smoke's script 18 goes on as before.
+void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>& update,
+                          const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+    if (!route.locoGuardPlacement) throw std::runtime_error("Fight-NPC-hit smoke: no LocoGuard placement.");
+    auto placement = *route.locoGuardPlacement;
+    const auto name = placement.actor;
+    if (!playback.vehicle || !playback.vehicle->physics || !playback.vehicle->occupied)
+        throw std::runtime_error("Fight-NPC-hit smoke: the player is not in the car.");
+    auto& car = *playback.vehicle;
+    const auto speedKmh = [&] { return car.physics->vehicle().getSpeedKmh(); };
+    const auto brake = [&] {
+        key('W', false);
+        key('S', true);
+        for (int frame = 0; frame < 300 && speedKmh() > 2; ++frame) update(16);
+        key('S', false);
+    };
+    const auto reverse = [&](int frames) {
+        brake();
+        key('S', true);
+        for (int frame = 0; frame < frames; ++frame) update(16);
+        key('S', false);
+        brake();
+    };
+    const auto opponent = [&]() -> CityFightOpponent* {
+        const auto found = playback.locoOpponents.find(name);
+        return found == playback.locoOpponents.end() ? nullptr : &found->second;
+    };
+    // One run into the fight NPC at `targetKmh` or more (spawned there the first time); returns once a hit landed.
+    const auto runInto = [&](float targetKmh, float aheadCm, bool spawn) {
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            key('W', true);
+            float best = 0;
+            for (int frame = 0; frame < 900 && speedKmh() < targetKmh; ++frame) {
+                update(16);
+                best = std::max(best, speedKmh());
+            }
+            if (speedKmh() < targetKmh) {
+                std::cout << "OG-487: the car reached " << best << " km/h of " << targetKmh << "; backing off.\n" << std::flush;
+                reverse(94);
+                continue;
+            }
+            const auto from = car.position;
+            update(16);
+            const auto to = car.position;
+            const float travel = std::hypot(to[0] - from[0], to[1] - from[1]);
+            if (travel <= 0) {
+                brake();
+                continue;
+            }
+            std::array<float, 3> ahead{to[0] + (to[0] - from[0]) / travel * aheadCm,
+                                       to[1] + (to[1] - from[1]) / travel * aheadCm, to[2]};
+            const auto ground = render.terrain.groundContact(ahead, std::nullopt, 300, 300);
+            if (!ground) {
+                brake();
+                continue;
+            }
+            ahead[2] = ground->height;
+            if (spawn && !opponent()) { // the harness shortcut (labelled above)
+                placement.position = ahead;
+                playback.spawnFightOpponent(render.opening, render.terrain, placement, false);
+            } else if (auto* o = opponent()) { // the harness shortcut (labelled above)
+                o->pose.position = ahead;
+                o->pose.groundTriangle = ground->triangle;
+            }
+            if (targetKmh < 50) key('W', false); // coast into a hit under 50 km/h
+            const auto hits = playback.fightNpcCarHits;
+            for (int frame = 0; frame < 120 && playback.fightNpcCarHits == hits; ++frame) update(16);
+            brake();
+            if (playback.fightNpcCarHits != hits) return;
+        }
+        throw std::runtime_error("Fight-NPC-hit smoke: eight runs met no fight NPC at the speed.");
+    };
+    reverse(60);
+    // A hit under 50 km/h: NPC::applyDamage of max * 0.3, the car-hit clip, down, the 164 get-up and EvNPC 21.
+    const auto deaths = playback.fightNpcDeaths, getUps = playback.fightNpcGetUps;
+    runInto(25, 500, true);
+    auto* o = opponent();
+    if (!o || playback.fightNpcDeaths != deaths || o->health <= 0)
+        throw std::runtime_error("Fight-NPC-hit smoke: the car hit under 50 km/h killed the fight NPC.");
+    const auto firstHealth = o->health;
+    const auto firstClip = o->melee.clock.animation;
+    if (!(o->melee.flags356 & 0x400u) || firstClip < 17 || firstClip > 21)
+        throw std::runtime_error("Fight-NPC-hit smoke: the hit fight NPC has no car-hit clip or +356 0x400.");
+    reverse(60); // off the NPC: NPC::isUnderCar holds the get-up while the car covers it
+    for (int frame = 0; frame < 1500 && playback.fightNpcGetUps == getUps; ++frame) update(16);
+    o = opponent();
+    std::cout << "OG-487: a car hit under 50 km/h left the fight NPC " << name << " health " << firstHealth << " (clip "
+              << firstClip << "); " << (playback.fightNpcGetUps > getUps ? "it got up" : "it was still down")
+              << "; AI state " << (playback.fightAiState(name) ? std::to_string(*playback.fightAiState(name)) : "none")
+              << ".\n" << std::flush;
+    if (playback.fightNpcGetUps == getUps || !o || (o->melee.flags356 & 0x400u))
+        throw std::runtime_error("Fight-NPC-hit smoke: the fight NPC a car hit under 50 km/h did not get up in 24 s.");
+    // A hit at 50 km/h or more: NPC::applyDamage of max (held at 0), NPC::die(false) (+236 0x4000, EvNPCDeath), and the
+    // dead NPC's car-hit clip to -1.
+    runInto(50, 900, false);
+    o = opponent();
+    if (!o || playback.fightNpcDeaths == deaths || o->health != 0 || !(o->melee.movementFlags & 0x4000u))
+        throw std::runtime_error("Fight-NPC-hit smoke: a car hit at 50 km/h or more did not kill the fight NPC.");
+    for (int frame = 0; frame < 300 && o->melee.clock.animation != -1; ++frame) update(16);
+    std::cout << "OG-487: a car hit at 50 km/h or more killed the fight NPC " << name << " (clip "
+              << o->melee.lastAnimation << " ended: " << (o->melee.clock.animation == -1 ? "yes" : "no") << "); "
+              << playback.fightNpcCarHits << " fight NPC car hits, " << playback.fightNpcDeaths << " deaths, "
+              << playback.fightNpcGetUps << " get-ups; " << playback.droppedItems.size() << " dropped Items.\n"
+              << std::flush;
+    if (o->melee.clock.animation != -1)
+        throw std::runtime_error("Fight-NPC-hit smoke: the dead fight NPC's car-hit clip did not end.");
+    playback.clearFightOpponents();
+    playback.locoLockTarget.reset();
+    update(16);
+}
+
 // OG-447: the fight harness's facing after a placeSmokePlayer beside a target (not an original path): the walk the
 // placement stands in for ends facing the target (the player's front is (sin yaw, -cos yaw)), so the target is in
 // front of the following camera, where PlayerTest::getAttackableTarget's LevelObject::isVisibleOnScreen finds it.
@@ -16247,10 +16367,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 18 did not activate its pier drive checkpoint after the entry.");
                         // OG-489 (--pedestrian-hit-smoke-test): the seated Hummer driven into SpawnPoint pedestrians while
                         // WaitCheckpointCar (105) holds the program; the drive then ends at the checkpoint as below.
-                        if (pedestrianHitTest)
-                            cityPedestrianHitSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                        if (pedestrianHitTest) {
+                            const auto key = [&](WPARAM key, bool down) {
                                 touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                            });
+                            };
+                            cityPedestrianHitSmoke(render, [&](double ms) { update(ms); }, key);
+                            cityFightNpcHitSmoke(render, [&](double ms) { update(ms); }, key); // OG-487
+                        }
                         const auto ground = render.terrain.groundContact(mission.vehicleCheckpoint->position, std::nullopt, 300, 300);
                         if (!ground) throw std::runtime_error("Script 18 pier checkpoint ground is missing.");
                         hummer.position = mission.vehicleCheckpoint->position;
@@ -19653,6 +19776,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << render.playback.pedestrianBodyReleases << " dead bodies released; "
                                   << render.playback.pedestrianFades << " fade despawns; "
                                   << render.playback.droppedItems.size() << " dropped Items.\n" << std::flush;
+                        std::cout << "OG-487: " << render.playback.fightNpcCarHits << " car hits on a fight NPC; "
+                                  << render.playback.fightNpcDeaths << " fight NPC deaths; " << render.playback.fightNpcGetUps
+                                  << " fight NPC get-ups.\n" << std::flush;
                         std::cout << "OG-477: " << render.cinematicSpawnWalks << " cinematic frames walked the SpawnPoints at "
                                   << "their start (" << render.cinematicSpawnUpdates << " SpawnPoint updates); "
                                   << render.fightFrames << " fight frames ran the fight NPCs in the frame-start walk.\n"

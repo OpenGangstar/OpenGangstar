@@ -605,7 +605,7 @@ void verifyArmedNpc()
                 continue;
             }
             if (npc->melee.clock.animation == 84 || npc->melee.clock.animation == 85) flinched = true;
-            if (npc->melee.target == std::optional<std::string>("Loco_00") && !npc->target) targeted = true;
+            if (npc->melee.target == std::optional<std::string>("Loco_00") && !npc->melee.vehicleTarget) targeted = true;
             const auto update = playback.updatePedestrian(opening, terrain, 0, 16);
             if (npc->melee.clock.animation == 175) {
                 if (!died)

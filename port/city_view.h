@@ -633,6 +633,14 @@ struct CityMeleeState {
     uint32_t flags4 = 0;               // LevelObject +4 (bit 2: NPC::applyDamage applies)
     // Character +260: "Player", a locoOpponents name, or none.
     std::optional<std::string> target;
+    // OG-487: Character +260 when it is a car (NPC::SetTarget 0x3009d1's store of a Vehicle: ContactListener::Add's
+    // characterVehicle, NPC::notifyAttacked from Character::hitByCar); NULL: none, or `target`'s Character. The pointer
+    // is the car's identity only: it is read through the vehicle world (CityVehicleWorld::vehicleOf) while the car is in
+    // it. vehicleTargetMaxHealth is the car's Vehicle maximum health at the store: a car that left the world is the
+    // original's despawned pooled Vehicle, which Vehicle::OnDespawn 0x310e75's Vehicle::repair 0x30b9a4 (0x310ea4)
+    // leaves alive with health = getMaxHealth (0x30ba6e..0x30ba78).
+    const RetailVehicle* vehicleTarget = nullptr;
+    int32_t vehicleTargetMaxHealth = 0;
     std::optional<std::array<float, 3>> searchOrigin; // NPC +360 (Enable 0x33b490 stores it for +428 == 5)
     std::array<float, 3> destination{};               // Character destination (setDestination 0x2f2105)
     int32_t destinationLimitSquared = 10000;          // Character +0x78 (setDestination's limit * limit)
@@ -680,8 +688,7 @@ struct CityPedestrianNpc {
     uint8_t metatype = 0;             // LevelObject::GetMetatype (NPC::isCop 0x2fd635: 48, 49, 111, 161, 162)
     int32_t health = 0;               // Character +0xdc (Character::init: the record's maximum health +0xd8)
     CityMeleeState melee;             // OG-489: +4 the record's objectFields[0] | 0x83 at OnSpawn; +356 and +236 0
-    // Character +260 (NPC::SetTarget 0x3009d1's store) when it is a car (NULL: none, or melee.target's Character).
-    const RetailVehicle* target = nullptr;
+    // (OG-487: Character +260 when it is a car is melee.vehicleTarget, as a fight NPC's.)
     // Character::setDestination 0x2f2105 (ContactListener::Add / Persist's retarget against an ownerless body).
     std::optional<std::array<float, 3>> destination;
     int32_t destinationLimitSquared = 0;
@@ -738,6 +745,11 @@ struct CityArmedHand {
 
 // OG-415: the clip and time a melee clock shows (its held last clip while down); no clip before its first selection.
 std::pair<const CityAnimationClip*, double> cityMeleeClip(const CityActor& actor, const CityMeleeState& melee);
+// OG-487: whether CityRender draws a fight NPC or the payphone attacker from its melee clock for a car hit, over the
+// defeat clip and the ranged model's aim: alive with NPC::setHitByCar's +356 0x400 (until the 164 get-up ends), or dead
+// after a Character::die (+236 0x2000 / 0x4000: Character::hitByCar's NPC::die(false); CityRender's other deaths run
+// none and draw the defeat clip).
+bool cityCarHitClipShown(int32_t health, const CityMeleeState& melee);
 // OG-457: the clip and time CityRender draws the player with from its Character clock (playerCombat): any clip there
 // (the punched reactions 83..86 / 162 / 164, Character::punch / kick's 90..95 / 144, the combat idle 89 and 96, its
 // way back to the idle); none at -1 (PlayerTest's own animations: the idle 165, the run) or without the clip.
@@ -925,6 +937,9 @@ struct CityPlayback {
     bool stepCharacterWorld(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
                             std::optional<std::uint64_t> before);
     std::size_t characterBodyCount() const;
+    // OG-487: the live persistent body of a Character by its body key ("Player", a fight NPC's name, "payphone:" and the
+    // payphone attacker's name; NULL: none): the tests' way to its ContactListener host.
+    CityCharacterBody* characterBody(std::string_view key);
     // OG-485: frames whose world frame stepCharacterWorld ran, and car hits ContactListener::Add's characterVehicle
     // delivered to a CityPlayback Character (the smoke probes' counts).
     std::uint64_t characterWorldSteps = 0;
@@ -987,6 +1002,10 @@ struct CityPlayback {
     // released, and fades that ended in forceDespawn.
     std::uint64_t pedestrianDeaths = 0, pedestrianShotHits = 0, pedestrianGetUps = 0, pedestrianUnderCarDamage = 0,
                   pedestrianBodyReleases = 0, pedestrianFades = 0;
+    // OG-487: car hits on a fight NPC or the payphone attacker (ContactListener::Add's characterVehicle; also in
+    // characterCarHits), the fight NPCs NPC::die reached (Character::hitByCar's die(false)), and their 164 get-ups that
+    // ended after a car hit (switchCombatAnimation's setHitByCar(false)): the probes' counts.
+    std::uint64_t fightNpcCarHits = 0, fightNpcDeaths = 0, fightNpcGetUps = 0;
     // OG-485: PlayerTest +384 (Character::hitByCar's setPlayerHitByCar; switchCombatAnimation's 164 end clears it).
     bool playerHitByCar = false;
     // OG-463: the AIManager calls of one CityPlayback (its PlayerTest answers and the fight NPCs' scope) installed for

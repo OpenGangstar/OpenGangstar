@@ -1164,6 +1164,16 @@ CityVehicleWorld::~CityVehicleWorld() = default;
 b2ContactListener &CityVehicleWorld::listener() { return state->contactListener; }
 b2ContactFilter &CityVehicleWorld::filter() { return state->contactFilter; }
 std::size_t CityVehicleWorld::vehicles() const { return state->cars.size(); }
+RetailVehicle *CityVehicleWorld::vehicleOf(const RetailLevelObject *object) const {
+    for (auto *c : state->cars)
+        if (object && c->self && static_cast<const RetailLevelObject *>(c->self) == object)
+            return c->self;
+    return nullptr;
+}
+RetailVehicle *CityVehicleWorld::vehicleOfOwner(const RetailPhysicsOwnerState &owner) const {
+    auto *c = state->find(owner);
+    return c ? c->self : nullptr;
+}
 std::uint64_t CityVehicleWorld::frames() const { return state->frames; }
 std::size_t CityVehicleWorld::characterBodies() const { return state->characters.size(); }
 

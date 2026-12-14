@@ -689,7 +689,11 @@ inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
     // OG-422: the armed NPC's one-handed gun clips (Beretta, weapon type 1, a non-cop NPC): goToCombatIdle 50,
     // ready 140, shoot 53 (type 5's 52), the reload 51 and the return to idle 54.
     {50, "combat_gun_1handed_idle"}, {51, "combat_gun_1handed_reload"}, {52, "combat_gun_1handed_shoot2"},
-    {53, "combat_gun_1handed_shoot"}, {54, "combat_gun_1handed_to_idle"}, {140, "idle_to_combat_gun_1handed"}};
+    {53, "combat_gun_1handed_shoot"}, {54, "combat_gun_1handed_to_idle"}, {140, "idle_to_combat_gun_1handed"},
+    // OG-487: Character::hitByCar 0x2f6299's clips by the impact direction (the jump table at 0x2f62e2, vt+0xa0
+    // setAnimation 0x2f62f2..0x2f644a: 0 / 1 19, 2 18, 3 17, 6 / 7 20, 4 / 5 21) for the player (PlayerTest, OG-485's car
+    // hit), the payphone attacker and the fight NPCs.
+    {17, "car_hit_back01"}, {18, "car_hit_back02"}, {19, "car_hit_front"}, {20, "car_hit_left"}, {21, "car_hit_right"}};
 // OG-489: the clips a SpawnPoint pedestrian's own NPC code selects on CityRender's path (CityActor::combatClips of a
 // tag-5 spawn metatype): Character::hitByCar 0x2f6299's 17..21, Character::shooted 0x2f6b31's 84 / 85 (162 while down),
 // Character::die 0x2f2d95's 175 (86 with +236 0x08000000), NPC::Update's 164 get-up and switchCombatAnimation's idle
@@ -740,6 +744,10 @@ struct CityActor {
     // (CityMeleeClipNames), bound to this actor's model.
     std::optional<CityNpcRecord> npcRecord;
     std::map<int32_t, CityAnimationClip> combatClips;
+    // OG-487: LevelObject::GetMetatype 0x316a51 of a placed NPC (GameObjectManager::GetMetatypeFromName 0x315a41 of its
+    // name over metatypes.gmap; -1: no metatype name prefixes it), as NPC::isCop 0x2fd635 reads it (48, 49, 111, 161,
+    // 162). The loader sets it for the payphone attacker and the fight actors.
+    int32_t npcMetatype = -1;
 };
 
 struct CityDialogue {

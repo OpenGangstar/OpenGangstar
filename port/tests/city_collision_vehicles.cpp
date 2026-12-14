@@ -580,7 +580,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     }
     const auto spawnedMan = CityPedestrianNpc::spawned(*pedMan, 107);
     require(spawnedMan.melee.flags4 == 0x2c7u && spawnedMan.health == 100 && spawnedMan.melee.flags356 == 0 &&
-                spawnedMan.target == nullptr && !spawnedMan.physic && spawnedMan.cleanTimer == -5000 &&
+                spawnedMan.melee.vehicleTarget == nullptr && !spawnedMan.physic && spawnedMan.cleanTimer == -5000 &&
                 spawnedMan.melee.clock.animation == -1 && !spawnedMan.fadeAlpha,
             "OnSpawn / NPC::init / NPC::clean: +4 | 0x83 & ~0x10, health = the record's maximum, +356 and +260 clear, "
             "+420 -5000.");
@@ -699,7 +699,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     const auto seed = random48->state();
     host->setTarget(vehicle);
     host->hitByCar(1, 30, vehicle);
-    require(man->npc.target == &vehicle && man->npc.health == 71 && man->npc.melee.clock.animation == 19 &&
+    require(man->npc.melee.vehicleTarget == &vehicle && man->npc.health == 71 && man->npc.melee.clock.animation == 19 &&
                 man->npc.melee.flags356 == 0x400u && ranOver == 1 &&
                 evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 0}} && random48->state() == seed &&
                 playback->pedestrianCarHits == 1 && playback->characterCarHits == 1 && playback->meleeSounds.empty() &&
@@ -759,7 +759,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     auto* sturdyHost = playback->pedestrianBodyUpdate(1)->host();
     sturdyHost->hitByCar(3, 30, vehicle);
     require(sturdy->npc.health == 100 && sturdy->npc.melee.clock.animation == 17 && sturdy->npc.melee.flags356 == 0x400u &&
-                sturdy->npc.target == nullptr && evNpc.size() == 2 && ranOver == 2,
+                sturdy->npc.melee.vehicleTarget == nullptr && evNpc.size() == 2 && ranOver == 2,
             "NPC::applyDamage without +4 bit 2 applied damage or notified.");
     // OG-489: a hit from behind the car's sides (direction 8: no clip) still sets +356 0x400. With no clip the
     // pedestrian never lies down, so no 164 end clears the bit: NPC::Update skips its AI part (0x300206) and it stands.
@@ -847,7 +847,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     const std::vector<int32_t> alertSound =
         alert == 2 ? std::vector<int32_t>{79} : alert == 4 ? std::vector<int32_t>{64} : alert == 0 ? std::vector<int32_t>{97}
                                                                                                 : std::vector<int32_t>{};
-    require(cop->npc.target == &vehicle && playback->meleeSounds == alertSound && random48->state() == expected->state(),
+    require(cop->npc.melee.vehicleTarget == &vehicle && playback->meleeSounds == alertSound && random48->state() == expected->state(),
             "A cop's first SetTarget did not draw its alert line.");
     copHost->setTarget(vehicle);
     require(random48->state() == expected->state(), "A cop's second SetTarget drew again.");
@@ -855,7 +855,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     // Every remainder of the alert draw: a cleared +260 draws again.
     std::set<int32_t> remainders;
     for (std::uint32_t seed = 1; seed < 200 && remainders.size() < 5; ++seed) {
-        cop->npc.target = nullptr;
+        cop->npc.melee.vehicleTarget = nullptr;
         random48->srand48(seed);
         expected->srand48(seed);
         const auto r = expected->lrand48() % 5;
@@ -937,7 +937,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     untouchable->npc.melee.flags4 &= ~4u;
     for (int frame = 0; frame < 120 && playback->pedestrianCarHits == hitsBefore; ++frame)
         playback->drive(*world, *terrain, {0, 0}, 16, false);
-    require(playback->pedestrianCarHits == hitsBefore + 1 && untouchable->npc.target == &vehicle &&
+    require(playback->pedestrianCarHits == hitsBefore + 1 && untouchable->npc.melee.vehicleTarget == &vehicle &&
                 untouchable->npc.health == 100 && untouchable->npc.melee.flags356 == 0x400u && ranOver == ranBefore + 1 &&
                 evNpc.size() == evBefore && untouchable->npc.melee.clock.animation >= 17 &&
                 untouchable->npc.melee.clock.animation <= 21,
@@ -946,7 +946,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     auto* victim = runInto(2);
     for (int frame = 0; frame < 120 && playback->pedestrianCarHits == hitsBefore + 1; ++frame)
         playback->drive(*world, *terrain, {0, 0}, 16, false);
-    require(playback->pedestrianCarHits == hitsBefore + 2 && victim->npc.target == &vehicle &&
+    require(playback->pedestrianCarHits == hitsBefore + 2 && victim->npc.melee.vehicleTarget == &vehicle &&
                 victim->npc.health == 71 && victim->npc.melee.flags356 == 0x400u && ranOver == ranBefore + 2 &&
                 evNpc.size() == evBefore + 1 && victim->npc.melee.clock.animation >= 17 &&
                 victim->npc.melee.clock.animation <= 21,
@@ -976,7 +976,7 @@ void verifyPedestrianBodies(const CityActor& retailCar)
         const auto evUnder = evNpc.size();
         playback->updatePedestrian(*world, *terrain, 2, 1000);
         require(victim->npc.health == 42 && playback->pedestrianUnderCarDamage == 1 && evNpc.size() == evUnder + 1 &&
-                    evNpc.back() == std::pair<int32_t, int32_t>{9, 0} && victim->npc.target == &vehicle,
+                    evNpc.back() == std::pair<int32_t, int32_t>{9, 0} && victim->npc.melee.vehicleTarget == &vehicle,
                 "One NPC::Update past 999 ms under the car did not apply its 29 damage (notifyAttacked).");
         // Away from the car: +196 cleared (0x30072c), the 2999 ms count, the get-up.
         victimBody->place({victim->pose.position[0] + 3000, victim->pose.position[1], 0});
@@ -990,6 +990,374 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     playback.reset();
     std::cout << "OG-442 / OG-489: pedestrian bodies (initPhysic, NPC::Update, cleanPhysic) and a car hit to its end "
                  "(hitByCar, the clip, down, the 164 get-up, NPC::die's drops, the dead release, the fade).\n";
+}
+
+// OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC
+// branch over MeleeNpc: NPC::SetTarget of the car, Character::hitByCar with the NPC's maximum health, NPC::applyDamage
+// and notifyAttacked, the clip, NPC::setHitByCar, NPC::die), NPC::Update's down part and 164 get-up for a fight NPC, the
+// dead NPC's clip to -1, and the player's own car hit (clip 19, PlayerTest::switchAnim's 17..21 case, the 164 get-up),
+// over the retail car's RetailVehicle. Fixtures on the heap.
+void verifyFightNpcCarHits(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    {
+        CityActor player{};
+        player.name = "Player";
+        player.scale = {1, 1, 1};
+        player.combatClips = meleeTestClips(); // OG-487: cityMeleeClipNames holds the car-hit clips 17..21
+        player.model = armedTestModel();
+        player.skins = {armedTestSkin()};
+        world->actors.push_back(std::move(player));
+    }
+    // A guard (NPC +428 5: GuardController, faction 2, weapon 0, maximum health 100, cash 69) and a cop-named one
+    // (GetMetatype 48 FatCop: NPC::isCop), each a fight actor (spawnFightOpponent).
+    const auto fightActor = [&](const char* name, int32_t metatype) {
+        auto& actor = world->actors.emplace_back();
+        actor.name = name;
+        actor.payphoneOnly = true;
+        actor.npcRecord = CityNpcRecord{0x244, {5, 1, 69, 1, 2, 0, 100, 1500, 500, 4000000, 0}};
+        actor.npcHealth = 100;
+        actor.npcMetatype = metatype;
+        actor.combatClips = meleeTestClips();
+        actor.model = armedTestModel(); // the skinned box NPC::_detect's ray reads
+        actor.skins = {armedTestSkin()};
+        actor.scale = {1, 1, 1};
+    };
+    fightActor("Guard_00", -1);
+    fightActor("CopGuard_00", 48);
+    fightActor("Sturdy_00", -1);
+    // The ranged model's weapon (CityActor::scriptedRangedWeapon: the Beretta), so updateFightNpc reaches that model.
+    world->actors.back().scriptedRangedWeapon = CityWeaponMetatype{"Beretta", 1, 12, 35, 40, 1, "beretta_flash.bdae",
+                                                                   false, false, 2000, 3, 1, "gun_beretta.bdae"};
+    fightActor("Attacker_00", -1);
+    world->actors.back().npcRecord->fields[0] = 6; // the payphone attacker's +428 (Loco_00's record: no controller)
+    fightActor("Runover_00", -1);
+    fightActor("Shooter_00", -1);
+    world->actors.back().npcRecord->fields[10] = 1; // NPC +392: the Beretta
+    {
+        auto& route = world->payphone.emplace();
+        route.handRangeCm = 150;
+        route.handConeDegrees = 25;
+        route.handDamage = 12;
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+        route.weaponMetatypes[8] = CityWeaponMetatype{"Beretta", 1, 12, 35, 40, 1, "beretta_flash.bdae", false, false,
+                                                      2000, 3, 1, "gun_beretta.bdae"};
+        route.weaponMetatypes[8].object.objectFields[0] = 0xb;
+        CityNode dummy{};
+        dummy.name = "flash_dummy_gun-node";
+        dummy.parent = -1;
+        dummy.translation = {25, 0, 6.5f};
+        dummy.rotation = {0, 0, 0, 1};
+        dummy.scale = {1, 1, 1};
+        route.weaponModels[8] = {dummy, true};
+    }
+    for (const auto& actor : world->actors)
+        if (actor.payphoneOnly)
+            for (const int32_t id : {17, 18, 19, 20, 21})
+                require(actor.combatClips.count(id) == 1, "A fight actor lacks a Character::hitByCar clip.");
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics && playback->vehicle->occupied,
+            "The fight-NPC fixture car has no Vehicle.");
+    RetailVehicle& vehicle = playback->vehicle->physics->vehicle();
+    int ranOver = 0;
+    playback->recordRanOverPed = [&] { ++ranOver; };
+    std::vector<std::pair<int32_t, bool>> deaths;
+    playback->recordNpcDeath = [&](int32_t category, bool cop) { deaths.emplace_back(category, cop); };
+    std::vector<int32_t> playerEvents;
+    playback->playerEvent = [&](int32_t state) { playerEvents.push_back(state); };
+    const auto place = [&](const char* name, std::array<float, 3> at, bool attacking = false) {
+        playback->spawnFightOpponent(*world, *terrain, CityCinematicPlacement{0, name, at, {0, 0, 0}, true}, attacking);
+        playback->prepareCharacterBodies(*world, *terrain);
+        auto* body = playback->characterBody(name);
+        require(body && body->host() && !body->player(), "A spawned fight NPC has no body.");
+        return body;
+    };
+    const auto step = [&](int frames) {
+        for (int frame = 0; frame < frames; ++frame) playback->updateLocoFight(*world, *terrain, 16);
+    };
+
+    // The player's held car is the player to MeleeNpc: ContactListener::Add's NPC::SetTarget of it names "Player".
+    auto* guardBody = place("Guard_00", {1000, 500, 0});
+    auto& guard = playback->locoOpponents.at("Guard_00");
+    require(playback->fightAiState("Guard_00") == std::optional<uint32_t>(3), "The guard's GuardController is not in 3.");
+    guardBody->host()->setTarget(vehicle);
+    require(guard.melee.target == std::optional<std::string>("Player") && !guard.melee.vehicleTarget,
+            "NPC::SetTarget of the player's held car did not name the player.");
+    // A car the player does not hold (PlayerTest::getVehicle NULL): +260 is the Vehicle, with its maximum health.
+    playback->playerHoldsCar = [] { return false; };
+    guardBody->host()->setTarget(vehicle);
+    require(guard.melee.vehicleTarget == &vehicle && !guard.melee.target &&
+                guard.melee.vehicleTargetMaxHealth == vehicle.getMaxHealth(),
+            "NPC::SetTarget of a car did not store the Vehicle.");
+    // Character::hitByCar under 50 km/h: getMaxHealth is the record's 100, NPC::applyDamage(29) (+4 bit 2) and
+    // NPC::notifyAttacked (SetTarget(car), EvNPC 9: the GuardController's 3 -> 8, NPC::attackTarget(car)), clip 19,
+    // NPC::setHitByCar(true) (+356 0x400, recordRanOverPed). No draw for a non-cop.
+    // (+260 back to the player first, so the car in +260 afterwards is NPC::notifyAttacked's SetTarget.)
+    guard.melee.vehicleTarget = nullptr;
+    guard.melee.vehicleTargetMaxHealth = 0;
+    guard.melee.target = "Player";
+    const auto seed = random48->state();
+    guardBody->host()->hitByCar(1, 30, vehicle);
+    require(guard.health == 71 && guard.melee.clock.animation == 19 && (guard.melee.flags356 & 0x400u) &&
+                guard.melee.vehicleTarget == &vehicle && !guard.melee.target &&
+                guard.melee.vehicleTargetMaxHealth == vehicle.getMaxHealth() && ranOver == 1 &&
+                random48->state() == seed &&
+                playback->fightNpcCarHits == 1 && playback->characterCarHits == 1 && playback->fightNpcDeaths == 0 &&
+                playback->fightAiState("Guard_00") == std::optional<uint32_t>(8) && deaths.empty() &&
+                cityCarHitClipShown(guard.health, guard.melee),
+            "The car hit on a fight NPC: damage 29, clip 19, +356 0x400, recordRanOverPed, EvNPC 9 (GuardController 8).");
+    // NPC::Update: the 19 clip (600 ms) with no AI part, then Character::switchAnimation's 17..21 (collisions removed,
+    // -1), down 2999 ms, the 164 get-up (700 ms), whose end is switchCombatAnimation's: idle, resetCollisions,
+    // setHitByCar(false) (EvNPC 21, +356 0x400 cleared).
+    {
+        int frames = 0;
+        while (guard.melee.clock.animation == 19 && frames < 100) {
+            step(1);
+            ++frames;
+        }
+        require(frames == 38 && guard.melee.clock.animation == -1 && guard.melee.lastAnimation == 19 &&
+                    guardBody->collisionsRemoved() && cityMeleeClip(world->actors[2], guard.melee).first ==
+                                                          &world->actors[2].combatClips.at(19),
+                "The fight NPC's 19 clip did not end in -1 with its collisions removed (the held clip shown).");
+        const int down = frames;
+        while (guard.melee.clock.animation == -1 && frames < 400) {
+            step(1);
+            ++frames;
+        }
+        require(frames - down == 188 && guard.melee.clock.animation == 164 && guard.health == 71,
+                "The down fight NPC did not start the 164 get-up past 2999 ms.");
+        const int getUp = frames;
+        while (guard.melee.clock.animation == 164 && frames < 600) {
+            step(1);
+            ++frames;
+        }
+        require(frames - getUp == 43 && !(guard.melee.flags356 & 0x400u) && !guardBody->collisionsRemoved() &&
+                    playback->fightNpcGetUps == 1 && !cityCarHitClipShown(guard.health, guard.melee),
+                "The fight NPC's 164 end did not reset its collisions and clear +356 0x400.");
+        // EvNPC 21: GuardController::onEvent's SetTarget(ridingTarget): PlayerTest::getVehicle is NULL here (the
+        // player holds no car), so GetPlayer(). NPC::attackCurrentTarget of the seated player (Fists:
+        // NPC::goToVehicle, which holds) runs on.
+        require(guard.melee.target == std::optional<std::string>("Player") && !guard.melee.vehicleTarget,
+                "The 164 end's EvNPC 21 did not retarget the player (GuardController 21).");
+        const auto at = guard.pose.position;
+        step(30);
+        require(guard.health == 71 && guard.pose.position == at && guard.melee.target == std::optional<std::string>("Player"),
+                "The fight NPC did not hold (NPC::goToVehicle) after its get-up.");
+    }
+    // Character::hitByCar at 50 km/h or more: the whole maximum (health held at 0), NPC::die(false) (Character::die:
+    // +236 0x4000, recordDeath (+428 5, isCop of metatype -1: false), EvNPCDeath (the controller goes), EvNPC 14, the
+    // cash drop), NPC::setHitByCar. PlayerTest::onObjectKilled is ContactListener::Add's (killedByPlayerVehicle).
+    guardBody->host()->hitByCar(1, 80, vehicle);
+    require(guard.health == 0 && (guard.melee.movementFlags & 0x4000u) && guard.melee.clock.animation == 19 &&
+                playback->fightNpcDeaths == 1 && deaths == std::vector<std::pair<int32_t, bool>>{{5, false}} &&
+                !playback->fightAiState("Guard_00") && playback->droppedItems.size() == 1 &&
+                playback->droppedItems[0].metatype == 16 && playback->droppedItems[0].amount == int16_t(69) &&
+                ranOver == 2 && cityCarHitClipShown(guard.health, guard.melee),
+            "A fight NPC a car killed: NPC::die(false) (0x4000, recordDeath, EvNPCDeath, the cash), setHitByCar.");
+    {
+        // NPC +428 5: no kill line and no draw (retailPlayerOnKilledNpc's default); +4 without 0x80: EvPlayer(22) state 1.
+        const auto before = random48->state();
+        playback->meleeSounds.clear(); // the guard's combat SFX before (NPC::triggerCombatSFX)
+        guardBody->host()->killedByPlayerVehicle();
+        require(playback->meleeSounds.empty() && playerEvents == std::vector<int32_t>{1} && random48->state() == before,
+                "PlayerTest::onObjectKilled of the killed fight NPC.");
+    }
+    // The dead NPC's NPC::Update: its clip at speed 2 (300 ms) to -1 (the held clip drawn over the defeat clip).
+    {
+        const auto defeat = guard.defeatMs;
+        int frames = 0;
+        while (guard.melee.clock.animation == 19 && frames < 100) {
+            step(1);
+            ++frames;
+        }
+        require(frames == 19 && guard.melee.clock.animation == -1 && guard.melee.lastAnimation == 19 &&
+                    guard.defeatMs > defeat && !playback->characterBody("Guard_00"),
+                "The killed fight NPC's clip did not end at speed 2 (its body released at the death).");
+        step(200);
+        require(guard.melee.clock.animation == -1 && guard.health == 0, "The dead fight NPC animated again.");
+    }
+
+    // A cop-named fight NPC: NPC::SetTarget's first target draws the alert line; recordDeath asks NPC::isCop (+428 5).
+    auto* copBody = place("CopGuard_00", {-1000, 500, 0});
+    auto& cop = playback->locoOpponents.at("CopGuard_00");
+    // (Its GuardController's state 3 entry already set GetPlayer(): +260 cleared here for a first target.)
+    require(cop.melee.target == std::optional<std::string>("Player"), "GuardController 3's SetTarget(Player).");
+    cop.melee.target.reset();
+    auto expected = std::make_unique<RetailRandom48>();
+    random48->srand48(442);
+    expected->srand48(442);
+    const auto alert = expected->lrand48() % 5;
+    playback->meleeSounds.clear();
+    copBody->host()->setTarget(vehicle);
+    const std::vector<int32_t> alertSound =
+        alert == 2 ? std::vector<int32_t>{79} : alert == 4 ? std::vector<int32_t>{64} : alert == 0 ? std::vector<int32_t>{97}
+                                                                                                : std::vector<int32_t>{};
+    require(cop.melee.vehicleTarget == &vehicle && playback->meleeSounds == alertSound &&
+                random48->state() == expected->state(),
+            "A cop-named fight NPC's first SetTarget did not draw its alert line.");
+    playback->meleeSounds.clear();
+    copBody->host()->hitByCar(3, 80, vehicle);
+    require(cop.health == 0 && cop.melee.clock.animation == 17 && deaths.back() == std::pair<int32_t, bool>{5, true},
+            "A cop-named fight NPC a car killed: clip 17, recordDeath(5, isCop).");
+    // NPC::applyDamage without +4 bit 2: no damage, no notifyAttacked; clip and setHitByCar remain.
+    playback->clearFightOpponents();
+    auto* sturdyBody = place("Sturdy_00", {1000, 500, 0});
+    auto& sturdy = playback->locoOpponents.at("Sturdy_00");
+    sturdy.melee.flags4 &= ~4u;
+    sturdy.melee.target.reset();
+    sturdyBody->host()->hitByCar(6, 30, vehicle);
+    require(sturdy.health == 100 && sturdy.melee.clock.animation == 20 && (sturdy.melee.flags356 & 0x400u) &&
+                !sturdy.melee.vehicleTarget && playback->fightAiState("Sturdy_00") == std::optional<uint32_t>(3),
+            "NPC::applyDamage without +4 bit 2 applied damage or notified.");
+    // A ranged-model fight NPC's car hit: the down part runs (NPC::Update returns before its AI part while +356 0x400).
+    sturdy.rangedTarget = "Player";
+    step(38);
+    require(sturdy.melee.clock.animation == -1 && sturdy.melee.lastAnimation == 20,
+            "A ranged-model fight NPC's car-hit clip did not run in NPC::Update.");
+    playback->clearFightOpponents();
+
+    // The whole path: the seated car driven into a fight NPC's body at 30..45 km/h (ContactListener::Add's
+    // characterVehicle through the world's contact), then NPC::Update's down part over the +196 car: moved under it, the
+    // NPC stays down, and one NPC::Update past 999 ms applies NPC::applyDamage(29) of the car (notifyAttacked).
+    {
+        float speed = 0;
+        for (int frame = 0; frame < 600 && speed < 30; ++frame) {
+            playback->drive(*world, *terrain, {0, 1}, 16, false);
+            speed = vehicle.getSpeedKmh();
+        }
+        require(speed >= 30 && speed < 45, "The fixture car did not reach 30..45 km/h.");
+        const auto from = playback->vehicle->position;
+        playback->drive(*world, *terrain, {0, 0}, 16, false);
+        const auto to = playback->vehicle->position;
+        const float travel = std::hypot(to[0] - from[0], to[1] - from[1]);
+        require(travel > 0, "The fixture car did not move.");
+        auto* runBody = place("Runover_00", {to[0] + (to[0] - from[0]) / travel * 400,
+                                             to[1] + (to[1] - from[1]) / travel * 400, 0});
+        auto& runover = playback->locoOpponents.at("Runover_00");
+        const auto hits = playback->fightNpcCarHits;
+        for (int frame = 0; frame < 120 && playback->fightNpcCarHits == hits; ++frame)
+            playback->drive(*world, *terrain, {0, 0}, 16, false);
+        require(playback->fightNpcCarHits == hits + 1 && runover.health == 71 && (runover.melee.flags356 & 0x400u) &&
+                    runover.melee.vehicleTarget == &vehicle && runover.melee.clock.animation >= 17 &&
+                    runover.melee.clock.animation <= 21 && runBody->hitByVehicle() &&
+                    runBody->lastHitVehicle() == &vehicle,
+                "The car driven into a fight NPC did not hit it through ContactListener::Add's NPC branch.");
+        for (int frame = 0; frame < 100 && runover.melee.clock.animation != -1; ++frame) step(1);
+        require(runover.melee.clock.animation == -1, "The run-over fight NPC's clip did not end.");
+        runBody->place({playback->vehicle->position[0], playback->vehicle->position[1], 0});
+        runover.pose.position = {playback->vehicle->position[0], playback->vehicle->position[1], 0};
+        for (int frame = 0; frame < 300; ++frame) {
+            step(1);
+            require(runover.melee.clock.animation == -1 && runover.health == 71 && runover.melee.downMs == 0,
+                    "Under its car the fight NPC got up or took damage over 16 ms frames.");
+        }
+        playback->updateLocoFight(*world, *terrain, 1000);
+        require(runover.health == 42 && runover.melee.vehicleTarget == &vehicle,
+                "One NPC::Update past 999 ms under the car did not apply its 29 damage (notifyAttacked).");
+        // Away from the car: +196 cleared, the 2999 ms count, the get-up.
+        runBody->place({runover.pose.position[0] + 3000, runover.pose.position[1], 0});
+        runover.pose.position[0] += 3000;
+        step(1);
+        require(!runBody->hitByVehicle(), "Away from its car the down fight NPC's +196 was not cleared.");
+        for (int frame = 0; frame < 400 && runover.melee.clock.animation == -1; ++frame) step(1);
+        require(runover.melee.clock.animation == 164, "Away from its car the fight NPC did not get up.");
+    }
+    playback->clearFightOpponents();
+
+    // An armed fight NPC attacking the seated player (ActorAttack: NPC::attackTarget(Player)): Character::shoot's LevelObject::CastRay meets the car's body in
+    // PhysicAttributes::s_world (its owner: PlayerTest::getVehicle's identity), so the hit is the player's vehicle:
+    // Vehicle::shooted (alive: Vehicle::applyDamage of the Beretta's 40 on the CityPlayback car).
+    {
+        const auto at = playback->vehicle->position;
+        const float yaw = playback->vehicle->yaw * 3.14159265f / 180.f;
+        const std::array<float, 2> front{std::sin(yaw), -std::cos(yaw)};
+        place("Shooter_00", {at[0] + front[0] * 900, at[1] + front[1] * 900, 0}, true); // ActorAttack(Player)
+        auto& shooter = playback->locoOpponents.at("Shooter_00");
+        // The seated player's body stays where the seat began (PlayerTest::UpdateSceneNode skipped while seated): the
+        // harness moves it and the pose out of the line of fire, so the ray's nearest hit is the car.
+        playback->player->position = {5000, 5000, 0};
+        playback->characterBody("Player")->place({5000, 5000, 0});
+        shooter.pose.yaw = playback->vehicle->yaw + 180;
+        const auto health = playback->vehicle->health;
+        int frames = 0;
+        for (; frames < 2000 && playback->vehicle->health == health; ++frames) step(1);
+        require(playback->vehicle->health == health - 40 && playback->playerHealth == 300,
+                "The armed guard's shot did not meet the player's car (Vehicle::shooted of the CityPlayback car).");
+    }
+    playback->clearFightOpponents();
+
+    // The payphone attacker: the same NPC branch over the payphone words; killed, NPC::Update goes on over its clip.
+    playback->payphoneAttack = CityActorAttack{"Attacker_00", "Player"};
+    playback->payphonePursuer = CityPlayerPose{{1000, -500, 0}, 0};
+    playback->payphoneOpponentHealth = 100;
+    playback->payphoneMelee.flags4 = 0x244;
+    playback->payphoneMelee.attackIssued = true;
+    playback->prepareCharacterBodies(*world, *terrain);
+    auto* attackerBody = playback->characterBody("payphone:Attacker_00");
+    require(attackerBody && attackerBody->host(), "The payphone attacker has no body.");
+    attackerBody->host()->hitByCar(2, 80, vehicle);
+    require(playback->payphoneOpponentHealth == 0 && playback->payphoneMelee.clock.animation == 18 &&
+                (playback->payphoneMelee.movementFlags & 0x4000u) && (playback->payphoneMelee.flags356 & 0x400u) &&
+                playback->fightNpcDeaths == 3,
+            "The payphone attacker a car killed: clip 18, NPC::die(false), setHitByCar.");
+    for (int frame = 0; frame < 19; ++frame)
+        playback->updateFightNpc(*world, *terrain, 16, {0, CityListZeroObject::Kind::payphoneAttacker, 0});
+    require(playback->payphoneMelee.clock.animation == -1 && playback->payphoneDefeatMs > 0 &&
+                cityCarHitClipShown(playback->payphoneOpponentHealth, playback->payphoneMelee),
+            "The killed payphone attacker's NPC::Update did not run its clip to -1.");
+    playback->payphoneAttack.reset();
+    playback->payphonePursuer.reset();
+
+    // The player's own car hit (on foot): Character::hitByCar's player branch (max / 3 x 0.29999998 = 89, clip 19,
+    // +384, the line), then PlayerTest::switchAnim's 17..21 case at the clip's end (setAnimation(-1), +236 &= ~0x200)
+    // and PlayerTest::Update's -1 get-up 164, whose end unlocks the controls and clears +384.
+    playback->vehicle->occupied = false; // the harness shortcut: the player out of the car
+    playback->prepareCharacterBodies(*world, *terrain);
+    auto* playerBody = playback->characterBody("Player");
+    require(playerBody && playerBody->host() && playerBody->player(), "The player on foot has no body.");
+    playback->playerCombat.movementFlags |= 0x200u;
+    playerBody->host()->lockPlayerControls();
+    playerBody->host()->hitByCar(0, 30, vehicle);
+    require(playback->playerHealth == 300 - 29 && playback->playerCombat.clock.animation == 19 &&
+                playback->playerHitByCar && playback->controlLockWord,
+            "The player's car hit: damage 29 (armour skipped), clip 19, +384.");
+    {
+        int frames = 0;
+        while (playback->playerCombat.clock.animation == 19 && frames < 100) {
+            playback->updateLocoFight(*world, *terrain, 16);
+            ++frames;
+        }
+        require(frames == 38 && playback->playerCombat.clock.animation == 164 &&
+                    !(playback->playerCombat.movementFlags & 0x200u),
+                "PlayerTest::switchAnim's 17..21 case and PlayerTest::Update's -1 get-up did not follow the clip.");
+        while (playback->playerCombat.clock.animation == 164 && frames < 200) {
+            playback->updateLocoFight(*world, *terrain, 16);
+            ++frames;
+        }
+        require(!playback->playerHitByCar && !playback->controlLockWord && playback->playerCombat.clock.animation != 164,
+                "The player's 164 end did not clear +384 and unlock the controls.");
+    }
+    playback.reset();
+    std::cout << "OG-487: car hits on a fight NPC, a cop-named one and the payphone attacker (SetTarget of the car, "
+                 "Character::hitByCar, NPC::die, the down part and 164 get-up, the dead clip), and the player's clip 19.\n";
 }
 
 } // namespace city_collision

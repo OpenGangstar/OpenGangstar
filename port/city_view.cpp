@@ -2957,19 +2957,24 @@ struct CityCharacterBodies {
     }
 };
 
+// OG-463: PlayerTest::getVehicle 0x301231 over one CityPlayback: the CityPlayback car's Vehicle while the renderer's
+// PlayerTest answers it (CityPlayback::playerHoldsCar; the occupancy without one). OG-487: also the car a fight NPC's
+// NPC::SetTarget of a car compares (the player's held car is the player's token to MeleeNpc).
+RetailVehicle* cityPlayerHeldVehicle(CityPlayback& playback)
+{
+    if (!playback.vehicle) return nullptr;
+    const bool holds = playback.playerHoldsCar ? playback.playerHoldsCar() : playback.vehicle->occupied;
+    return holds && playback.vehicle->physics ? &playback.vehicle->physics->vehicle() : nullptr;
+}
+
 // OG-463: PlayerTest as the session's AIManager controllers read it, over one CityPlayback: GetPlayer() names the
 // playback's player, +240 & 0x400 is the seat (the car's occupancy, as MeleeNpc's), getVehicle 0x301231 the CityPlayback
-// car's Vehicle while the renderer's PlayerTest answers it (CityPlayback::playerHoldsCar; the occupancy without one).
+// car's Vehicle while the renderer's PlayerTest answers it (cityPlayerHeldVehicle).
 struct CityPlaybackAiPlayer final : CityAiManager::Player {
     explicit CityPlaybackAiPlayer(CityPlayback& p) : playback(p) {}
     bool exists() override { return playback.player.has_value(); }
     bool seated() override { return playback.vehicle && playback.vehicle->occupied; }
-    RetailVehicle* vehicle() override
-    {
-        if (!playback.vehicle) return nullptr;
-        const bool holds = playback.playerHoldsCar ? playback.playerHoldsCar() : playback.vehicle->occupied;
-        return holds && playback.vehicle->physics ? &playback.vehicle->physics->vehicle() : nullptr;
-    }
+    RetailVehicle* vehicle() override { return cityPlayerHeldVehicle(playback); }
     CityPlayback& playback;
 };
 
@@ -3441,9 +3446,20 @@ std::optional<MeleeBody> cityCharacterMeleeBody(const CityCharacterBodies& bodie
 // OG-489: NPC::setHitByCar(true) 0x2fef75 and NPC::SetTarget 0x3009d1 of a SpawnPoint pedestrian (defined with the
 // pedestrians below).
 void cityNpcSetHitByCar(CityPlayback& p, uint32_t& flags356);
-void cityPedestrianSetTarget(CityPlayback& p, CityPedestrianNpc& npc, const RetailVehicle* car,
-                             const std::optional<std::string>& character);
+// OG-487: NPC::SetTarget 0x3009d1 over any CityRender NPC's words (a pedestrian's or a fight NPC's), `metatype` its
+// LevelObject::GetMetatype (NPC::isCop).
+void cityNpcSetTarget(CityPlayback& p, CityMeleeState& melee, std::int32_t metatype, const RetailVehicle* car,
+                      const std::optional<std::string>& character);
 CityPedestrianNpc& cityPedestrianOf(CityPlayback& p, const MeleeBody& body);
+// OG-487: NPC::Update 0x2ffe0d's down part with health (defined with the pedestrians below).
+void cityNpcDownUpdate(MeleeBody self, CityCharacterBody* body, const std::array<float, 3>& position, int32_t elapsed,
+                       int32_t maxHealth, const std::function<void(std::int32_t, RetailVehicle&)>& applyDamage);
+
+// OG-487: a car as a melee LevelObject identity (the Vehicle itself: a RetailLevelObject, as the AIManager passes it).
+MeleeObject meleeVehicleToken(const RetailVehicle* car)
+{
+    return car ? static_cast<MeleeObject>(const_cast<RetailVehicle*>(car)) : nullptr;
+}
 
 // OG-489: the SpawnPoint pedestrian of a body entry as the melee code reaches it (nullopt: its slot is empty).
 std::optional<MeleeBody> cityPedestrianMeleeBody(const CityPlayback& p, const CityCharacterBodies::Entry& e)
@@ -3805,7 +3821,66 @@ public:
         if (auto* bodies = playback.characterBodies.get())
             for (auto& [slot, e] : bodies->pedestrians)
                 if (auto b = cityPedestrianMeleeBody(playback, *e); b && object == meleeToken(*b->melee)) return b;
+        if (carObject(object) || isPlayerVehicle(object))
+            throw std::logic_error("OG-487: a Character read of a car (a category-3 Vehicle: a car target, a CastRay hit).");
         throw std::logic_error("CityPlayback melee AI: unknown LevelObject identity.");
+    }
+    // OG-487: the NPC words whose Character +260 names the car `object` is (CityMeleeState::vehicleTarget; a car token
+    // circulates only from such a store). NULL: `object` is no car target.
+    const CityMeleeState* vehicleHolder(MeleeObject object)
+    {
+        if (!object) return nullptr;
+        const auto holds = [&](const CityMeleeState& m) { return m.vehicleTarget && meleeVehicleToken(m.vehicleTarget) == object; };
+        if (holds(*self.melee)) return self.melee;
+        if (holds(playback.payphoneMelee)) return &playback.payphoneMelee;
+        for (auto& [name, opponent] : playback.locoOpponents)
+            if (holds(opponent.melee)) return &opponent.melee;
+        if (auto* bodies = playback.characterBodies.get())
+            for (auto& [slot, e] : bodies->pedestrians)
+                if (auto b = cityPedestrianMeleeBody(playback, *e); b && holds(*b->melee)) return b->melee;
+        return nullptr;
+    }
+    // OG-487: a car as MeleeNpc meets it: the Vehicle of the terrain's vehicle world that `object` is (`live`: a
+    // CastRay hit's owner, a car target still there; only addresses are compared, so a car that left the world is never
+    // read) and the NPC words whose +260 names it (`holder`: a car target, which keeps its words after the car left the
+    // world: the original's despawned pooled Vehicle). nullopt: `object` is no car.
+    struct CarObject {
+        RetailVehicle* live = nullptr;
+        const CityMeleeState* holder = nullptr;
+    };
+    std::optional<CarObject> carObject(MeleeObject object)
+    {
+        if (!object) return std::nullopt;
+        CarObject car;
+        car.holder = vehicleHolder(object);
+        if (terrain.heightmap) car.live = terrain.heightmap->vehicleWorld().vehicleOf(object);
+        if (!car.live && !car.holder) return std::nullopt;
+        return car;
+    }
+    // OG-487: the CityPlayback car as PlayerTest::getVehicle's identity (playerVehicle: the occupied car), which a
+    // CastRay hit on the player's car names (Character::shoot compares the hit with it).
+    bool isPlayerVehicle(MeleeObject object) { return object && object == playerVehicle(); }
+    // OG-487: LevelObject::GetMetatype 0x316a51 of this NPC (NPC::isCop 0x2fd635 in NPC::SetTarget and recordDeath).
+    std::int32_t npcMetatype()
+    {
+        if (self.pedestrian) return cityPedestrianOf(playback, self).metatype;
+        if (self.player) throw std::logic_error("OG-487: NPC::isCop of the Player.");
+        return self.actor->npcMetatype;
+    }
+    // OG-487: NPC::SetTarget 0x3009d1 (vt+0xdc) with a car (`car`, its Vehicle maximum health for a car that later
+    // leaves the world) or a Character (`character`), or nothing.
+    void npcSetTargetTo(const RetailVehicle* car, std::int32_t carMaxHealth, const std::optional<std::string>& character)
+    {
+        cityNpcSetTarget(playback, *self.melee, npcMetatype(), car, character);
+        self.melee->vehicleTargetMaxHealth = car ? carMaxHealth : 0;
+    }
+    // OG-487: NPC::SetTarget of the car ContactListener::Add's characterVehicle and Character::hitByCar's
+    // NPC::notifyAttacked pass. The player's held car (PlayerTest::getVehicle) is the player's token to MeleeNpc, as
+    // CityFightAi::toMelee maps the AIManager's player vehicle (MeleeNpc::objectVehicle: the car stands for its seat).
+    void npcSetTargetCar(RetailVehicle& car)
+    {
+        if (&car == cityPlayerHeldVehicle(playback)) npcSetTargetTo(nullptr, 0, std::string("Player"));
+        else npcSetTargetTo(&car, car.getMaxHealth(), std::nullopt);
     }
     MeleeBody need(MeleeObject object)
     {
@@ -3852,7 +3927,11 @@ public:
     // Character +156 is not established for a CityRender actor; it places only the blood splash (not drawn).
     float combatHeight156() override { return 0; }
     MeleeObject combatSelf() override { return meleeToken(*self.melee); }
-    MeleeObject combatTarget() override { return tokenOf(self.melee->target); }
+    MeleeObject combatTarget() override // Character +260 (OG-487: a car target's token)
+    {
+        if (self.melee->vehicleTarget) return meleeVehicleToken(self.melee->vehicleTarget);
+        return tokenOf(self.melee->target);
+    }
     std::int32_t combatCategory() override { return meleeCategory(self); }
     std::int32_t combatCategory428() override { return record().fields[0]; }
     std::int32_t combatFaction() override
@@ -3930,8 +4009,12 @@ public:
     void combatHide() override { meleeUnported("Character::hide 0x2f31bd"); }
     void combatSetNpcHitByCar(bool hit) override // NPC::setHitByCar 0x2fef75
     {
-        if (hit) meleeUnported("NPC::setHitByCar(true) 0x2fef75");
+        if (hit) { // OG-487: +356 |= 0x400, setVehicle(NULL), recordRanOverPed (cityNpcSetHitByCar)
+            cityNpcSetHitByCar(playback, self.melee->flags356);
+            return;
+        }
         if (self.melee->flags356 & 0x400u) {
+            if (!self.pedestrian && !self.player) ++playback.fightNpcGetUps; // OG-487: the probe's count
             raiseNpcEvent(21, combatSelf());
             self.melee->flags356 &= ~0x400u;
         }
@@ -3978,20 +4061,32 @@ public:
     bool& npcRun436() override { return self.melee->run436; }
     std::int32_t npcCashDrop() override { return record().fields[2]; }
     std::int32_t npcDriverBehavior() override { return record().fields[5]; }
-    void npcStoreTarget(MeleeObject object) override
+    void npcStoreTarget(MeleeObject object) override // Character +260's direct store (NPC::acquireTarget, the drops)
     {
-        self.melee->target = object ? std::optional<std::string>{need(object).name} : std::nullopt;
-    }
-    void npcSetTarget(MeleeObject object) override // NPC::SetTarget 0x3009d1 (not a cop)
-    {
-        if (self.pedestrian) {
-            // OG-489: a SpawnPoint pedestrian's (NPC::notifyAttacked of a shot): a cop's alert line, the +260 store.
-            cityPedestrianSetTarget(playback, cityPedestrianOf(playback, self), nullptr,
-                                    object ? std::optional<std::string>{need(object).name} : std::nullopt);
+        // OG-487: a car token names its car (with the maximum health a holder's store kept, or the live car's).
+        if (const auto car = carObject(object)) {
+            const auto* vehicle = car->live ? car->live : car->holder->vehicleTarget;
+            const auto maxHealth = car->holder ? car->holder->vehicleTargetMaxHealth : car->live->getMaxHealth();
+            self.melee->target.reset();
+            self.melee->vehicleTarget = vehicle;
+            self.melee->vehicleTargetMaxHealth = maxHealth;
             return;
         }
-        npcStoreTarget(object);
-        if (self.melee->flags356 & 0x2800u) meleeUnported("NPC::SetTarget 0x3009d1 with +356 & 0x2800");
+        self.melee->vehicleTarget = nullptr;
+        self.melee->vehicleTargetMaxHealth = 0;
+        self.melee->target = object ? std::optional<std::string>{need(object).name} : std::nullopt;
+    }
+    // NPC::SetTarget 0x3009d1 (vt+0xdc). OG-489: a SpawnPoint pedestrian's (NPC::notifyAttacked of a shot). OG-487: one
+    // body for the pedestrians and the fight NPCs (cityNpcSetTarget: the cop's alert line, the +260 store, the +356
+    // 0x2800 clear), a car target included (the controllers pass back the token of a car the NPC holds).
+    void npcSetTarget(MeleeObject object) override
+    {
+        if (const auto car = carObject(object)) {
+            if (car->live) npcSetTargetCar(*car->live);
+            else npcSetTargetTo(car->holder->vehicleTarget, car->holder->vehicleTargetMaxHealth, std::nullopt);
+            return;
+        }
+        npcSetTargetTo(nullptr, 0, object ? std::optional<std::string>{need(object).name} : std::nullopt);
     }
     // Deviation (COMBAT.md OG-415): NPC::goToVehicle 0x2fe169 (the hijack of a seated target) is unported; the NPC
     // holds where it is.
@@ -4063,17 +4158,36 @@ public:
     }
     void combatPlaySound(std::int32_t id) override { playback.meleeSounds.push_back(id); }
     std::uint32_t combatRealTime() override { return playback.meleeRealTimeMs; }
-    std::int32_t objectCategory(MeleeObject object) override { return meleeCategory(need(object)); }
+    // OG-487: a car (a car target, a CastRay hit, the player's occupied car) is LevelObject::s_type 3 (a Vehicle).
+    std::int32_t objectCategory(MeleeObject object) override
+    {
+        if (carObject(object) || isPlayerVehicle(object)) return 3;
+        return meleeCategory(need(object));
+    }
     RetailCombatPoint objectPosition(MeleeObject object) override
     {
+        if (const auto car = carObject(object)) { // OG-487: the car's LevelObject::GetPosition
+            if (!car->live)
+                throw std::logic_error("OG-487: LevelObject::GetPosition of a car target that left the vehicle world (the "
+                                       "original's despawned pooled Vehicle keeps a position the port no longer has).");
+            return car->live->getPosition();
+        }
         const auto b = need(object);
         if (b.player && playback.vehicle && playback.vehicle->occupied) return playback.vehicle->position;
         return b.pose->position;
     }
     std::int32_t objectAnimation(MeleeObject object) override { return objectAnimationOf(need(object)); }
-    bool objectIsDead(MeleeObject object) override { return *need(object).health <= 0; }
+    bool objectIsDead(MeleeObject object) override
+    {
+        // OG-487: a car target's Vehicle::isDead 0x307b71 (health +0x398 <= 0); a car that left the world is the
+        // despawned pooled Vehicle Vehicle::OnDespawn repaired (0x310ea4): alive.
+        if (const auto car = carObject(object)) return car->live && car->live->isDead();
+        return *need(object).health <= 0;
+    }
     std::uint32_t objectFlags4(MeleeObject object) override
     {
+        // OG-487: a car's LevelObject +4 (Character::shoot's test of a CastRay hit that is not GetPlayer()'s vehicle).
+        if (const auto car = carObject(object); car && car->live) return car->live->flags();
         const auto b = need(object);
         if (b.player) meleeUnported("LevelObject +4 of the Player");
         return b.melee->flags4 | (b.opponent && b.opponent->taggedForKill ? 4u : 0u); // NPC::tagForKill sets 4
@@ -4157,7 +4271,12 @@ public:
     void handRemoveAll(void*) override {}
     void handAddChild(void*, void*) override {}
     std::int32_t unarmedRange() override { return fists.range(); }
-    std::int32_t objectHealth(MeleeObject object) override { return *need(object).health; }
+    std::int32_t objectHealth(MeleeObject object) override
+    {
+        // OG-487: a car target's Vehicle health (+0x398); a car that left the world: Vehicle::repair's getMaxHealth.
+        if (const auto car = carObject(object)) return car->live ? car->live->getHealth() : car->holder->vehicleTargetMaxHealth;
+        return *need(object).health;
+    }
     MeleeObject objectVehicle(MeleeObject object) override
     {
         // The player's car stands for its seat; the NPC holds (npcGoToVehicle) while the player is in it.
@@ -4169,7 +4288,15 @@ public:
         if (b.player) return playback.vehicle && playback.vehicle->occupied ? 0x400u : 0u; // Character +236 bit 0x400
         return b.melee->movementFlags;
     }
-    MeleeObject vehicleDriver(MeleeObject) override { meleeUnported("Vehicle::getDriver"); }
+    // OG-487: Vehicle::getDriver of a car target (Vehicle +0x2b8, the setDriver store; NPC::attackCurrentTarget's
+    // driverless test). A car that left the world: the despawned pooled Vehicle's driver is not known to the port.
+    MeleeObject vehicleDriver(MeleeObject object) override
+    {
+        const auto car = carObject(object);
+        if (!car) meleeUnported("Vehicle::getDriver of a LevelObject that is no car");
+        if (!car->live) meleeUnported("Vehicle::getDriver of a car target that left the vehicle world");
+        return const_cast<RetailLevelObject*>(car->live->driverObject());
+    }
     // OG-489: NPC::die 0x2ff044..0x2ff050: EvNPCDeath {17, 0, npc} raised through the session's AIManager EventManager
     // (AIManager::onEvent 0x34019d's removeNpcTarget; the WantedLevelManager does not attach 17).
     void raiseNpcDeath(MeleeObject npc) override;
@@ -4217,6 +4344,26 @@ void meleeNotifyAttacked(MeleeNpc& world, MeleeBody& v, MeleeObject source)
     victim.raiseNpcEvent(9, victim.combatSelf());
 }
 
+// OG-487: NPC::notifyAttacked 0x2fed45 with a car source (Character::hitByCar's NPC::applyDamage): SetTarget(the car)
+// (MeleeNpc::npcSetTargetCar: the player's held car is the player), then EvNPC 9.
+void meleeNotifyAttackedByCar(MeleeNpc& victim, RetailVehicle& car)
+{
+    victim.npcSetTargetCar(car);
+    victim.raiseNpcEvent(9, victim.combatSelf());
+}
+
+// NPC::applyDamage 0x2fed91's damage on a fight NPC or the payphone attacker: only with LevelObject +4 bit 2 (0x2fed96;
+// a fight body tagged for kill has it), health -= amount, held at 0 (CityRender's fight NPC words: a mission's kill
+// test reads health 0). Returns whether it applied (the caller's NPC::notifyAttacked follows). OG-487: one body for
+// Character::punched's, Character::shooted's and Character::hitByCar's damage.
+bool meleeNpcApplyDamage(MeleeBody& v, std::int32_t amount)
+{
+    const auto flags4 = v.melee->flags4 | (v.opponent && v.opponent->taggedForKill ? 4u : 0u);
+    if (!(flags4 & 4u)) return false;
+    *v.health -= std::clamp(amount, 0, std::max(*v.health, 0));
+    return true;
+}
+
 // Character::punched 0x2f6c45 on a victim body (the player or a fight opponent).
 void meleePunched(MeleeNpc& world, MeleeBody victim, int32_t animation, int32_t damage, MeleeObject attacker)
 {
@@ -4239,10 +4386,7 @@ void meleePunched(MeleeNpc& world, MeleeBody victim, int32_t animation, int32_t 
                 return;
             }
             // NPC::applyDamage: only with LevelObject +4 bit 2, then notifyAttacked (SetTarget(source), EvNPC 9).
-            const auto flags4 = v.melee->flags4 | (v.opponent && v.opponent->taggedForKill ? 4u : 0u);
-            if (!(flags4 & 4u)) return;
-            *v.health -= std::clamp(amount, 0, std::max(*v.health, 0));
-            meleeNotifyAttacked(world, v, attacker);
+            if (meleeNpcApplyDamage(v, amount)) meleeNotifyAttacked(world, v, attacker);
         }
         bool isPlayer() override { return v.player; }
         std::int32_t lrand48() override { return world.combatRand48(); }
@@ -4299,10 +4443,7 @@ void meleeShooted(MeleeNpc& world, MeleeBody victim, int32_t amount, MeleeObject
                 return;
             }
             // NPC::applyDamage: only with LevelObject +4 bit 2, then notifyAttacked (SetTarget(source), EvNPC 9).
-            const auto flags4 = v.melee->flags4 | (v.opponent && v.opponent->taggedForKill ? 4u : 0u);
-            if (!(flags4 & 4u)) return;
-            *v.health -= std::clamp(amount, 0, std::max(*v.health, 0));
-            meleeNotifyAttacked(world, v, source);
+            if (meleeNpcApplyDamage(v, amount)) meleeNotifyAttacked(world, v, source);
         }
         bool isPlayer() override { return v.player; }
         bool isDown() override
@@ -4322,6 +4463,23 @@ void meleeShooted(MeleeNpc& world, MeleeBody victim, int32_t amount, MeleeObject
 
 void MeleeNpc::objectShooted(MeleeObject object, std::int32_t amount, MeleeObject source)
 {
+    // OG-487: Character::shoot's hit on a car (category 3): vt+0x9c Vehicle::shooted 0x308e81: dead (vt+0x54 isDead)
+    // returns; else vt+0x84 Vehicle::applyDamage 0x30a2e1(amount, source, false), then Lock::getInstance() +4 == this
+    // sets the billboard byte (0x308ea8..0x308eb6): CityRender's lock (locoLockTarget) names only a fight Character, so
+    // never a car. The player's occupied car is the CityPlayback car, whose Vehicle::applyDamage is
+    // CityVehiclePose::applyDamage (OG-426's seated branch).
+    if (isPlayerVehicle(object)) {
+        auto& car = *playback.vehicle;
+        if (cityVehicleIsDead(car)) return;
+        car.applyDamage(amount);
+        return;
+    }
+    if (const auto car = carObject(object)) {
+        if (!car->live) meleeUnported("Vehicle::shooted of a car target that left the vehicle world");
+        if (car->live->isDead()) return;
+        car->live->applyDamage(amount);
+        return;
+    }
     meleeShooted(*this, need(object), amount, source);
 }
 
@@ -4361,11 +4519,14 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         }
     } bodies{world, {}};
     // OG-485: the persistent bodies, each placed at a pose another owner moved (Character::SetPosition) and given its
-    // skinned box (the FindAMesh node's transformedBoundingBox the ray reads).
+    // skinned box (the FindAMesh node's transformedBoundingBox the ray reads). OG-487: a body whose collisions are
+    // removed too (a fight NPC down after a car hit, the seated player's): LevelObject::CastRay 0x3179d5 tests the shape
+    // filter only for the player's side and reads the owner's s_type of every shape with a node its segment meets, and
+    // canSeeLevelObject skips a zero filter by itself.
     std::map<MeleeObject, CityCharacterBodies::Entry*> persistent;
     if (auto* characters = playback.characterBodies.get()) {
         const auto note = [&](CityCharacterBodies::Entry* e) {
-            if (!e || !e->body || !e->body->alive() || e->body->collisionsRemoved()) return;
+            if (!e || !e->body || !e->body->alive()) return;
             const auto b = cityCharacterMeleeBody(*characters, *e);
             if (!b || !b->actor) return;
             e->sync();
@@ -4463,10 +4624,22 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         {
             for (const auto& entry : bodies.entries)
                 if (entry->identity() == &owner) return entry->object;
+            // OG-487: a car of the vehicle world (PhysicAttributes::s_world holds the cars' bodies, OG-435): its Vehicle.
+            // The player's occupied car is PlayerTest::getVehicle's identity (MeleeNpc::playerVehicle), as Character::shoot
+            // compares it.
+            if (auto* car = npc.terrain.heightmap ? npc.terrain.heightmap->vehicleWorld().vehicleOfOwner(owner) : nullptr) {
+                auto& playback = npc.playback;
+                if (playback.vehicle && playback.vehicle->physics && car == &playback.vehicle->physics->vehicle() &&
+                    npc.playerVehicle())
+                    return npc.playerVehicle();
+                return meleeVehicleToken(car);
+            }
             // OG-489: every Character body of the world is an entry (the SpawnPoint pedestrians' too).
             throw std::logic_error("CastRay: a body owner that is no CityPlayback Character.");
         }
-        RetailRayObject vehicleDriver(RetailRayObject) override { meleeUnported("CastRay Vehicle::getDriver"); }
+        // OG-487: LevelObject::canSeeLevelObject 0x317381's driver compare (0x317758) for a car `other` (a car target):
+        // Vehicle::getDriver (MeleeNpc::vehicleDriver).
+        RetailRayObject vehicleDriver(RetailRayObject object) override { return npc.vehicleDriver(token(object)); }
         RetailRayObject player() override { return npc.playerObject(); }
         RetailRayObject playerVehicle() override { return npc.playerVehicle(); }
         RetailRayObject lockTarget() override
@@ -4848,14 +5021,14 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     }
     // OG-423: NPC::Update step 6 (NPC.md): alive, NPC::_detect when +356 has 0x80 (GuardController state 3).
     if (*self.health > 0 && (melee.flags356 & 0x80u)) meleeDetect(npc);
-    // 0x2ffeb8: down with health, 164 (get up) once +448 passes 2999 ms.
-    if (isDown() && *self.health > 0) {
-        melee.downMs += elapsed;
-        if (melee.downMs > 2999) {
-            meleeSetAnimation(self, 164, 1.f, false, false, false);
-            melee.downMs = 0;
-        }
-    }
+    // 0x2fff04: down with health: 164 (get up) once +448 passes 2999 ms. OG-487: NPC::Update's down part whole
+    // (cityNpcDownUpdate, the pedestrians'): a car hit's +196 car keeps the get-up back while the NPC is under it, and
+    // its isUnderCar damage is NPC::applyDamage of the car (the +4 bit 2 test, NPC::notifyAttacked).
+    if (isDown() && *self.health > 0)
+        cityNpcDownUpdate(self, cityCharacterBodyOf(playback, self), pose.position, elapsed, npc.record().fields[6],
+                          [&](std::int32_t damage, RetailVehicle& car) {
+                              if (meleeNpcApplyDamage(self, damage)) meleeNotifyAttackedByCar(npc, car);
+                          });
     // 0x2fff0c: Character::updateAnimation, then NPC::switchAnim on the clip's last frame.
     if (melee.clock.animation != -1) {
         const float advance = float(elapsed) * melee.clock.rate;
@@ -4879,7 +5052,10 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     // OG-485: NPC::UpdateSceneNode 0x2fffce (0x30042a when down): the pose is the body's, integrated by the last world
     // frame; alive, the body's velocity was zeroed before Character::updateAnimation (0x2ffef4..0x2ffefc).
     auto* characterBody = cityNpcBodyUpdate(playback, self);
-    if (isDown()) return; // 0x2fff40
+    if (isDown()) { // 0x2fff40 / 0x300428: +196 set: +448 = 0 (OG-487: a car hit's, as a pedestrian's)
+        if (characterBody && characterBody->hitByVehicle()) melee.downMs = 0;
+        return;
+    }
     // The run / walk root motion along the front (the clip's Bip01-node speed), on the ground and short of walls.
     // OG-485: with a body, Character::updateAnimation 0x2f3489's velocity (the root displacement per second, m/s) for
     // the world frame to integrate; CityRender's ground and wall guards decide it as they decided the move.
@@ -4990,10 +5166,24 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
     }
     const auto animation = clock.animation;
     if (!retailCharacterSwitchCombatAnimation(self.context().characterContext())) {
-        if (animation != 89)
+        // PlayerTest::switchAnim's own cases (the jump table at 0x303c0c: 213 words at the 0x303f34 literal's, over
+        // switchCombatAnimation's false). OG-487: the car hits 17..21 (0x303cc0): vt+0xa0 setAnimation(-1, 1.0f, false,
+        // false, false); then, as for 89, the common tail 0x303cac: PlayerTest +0xf0 (Character +236) &= ~0x200.
+        // PlayerTest::Update's isCurrentAnimation(-1) with health then selects 164 (the get-up, 0x3053f6..0x305444).
+        switch (animation) {
+        case 17: case 18: case 19: case 20: case 21:
+            meleeSetAnimation(player, -1, 1.f, false, false, false);
+            playback.playerCombat.movementFlags &= ~0x200u;
+            if (clock.animation == -1 && playback.playerHealth > 0)
+                meleeSetAnimation(player, 164, 1.f, false, false, false);
+            return;
+        case 89:
+            playback.playerCombat.movementFlags &= ~0x200u;
+            return;
+        default:
             throw std::logic_error("CityPlayback: PlayerTest::switchAnim 0x303bb9's own case for the player's animation " +
                                    std::to_string(animation) + " is not ported.");
-        return;
+        }
     }
     switch (animation) {
     case 86: case 87: case 88: case 162: case 175:
@@ -5141,7 +5331,7 @@ void cityPedestrianApplyDamage(CityCharacterBodies::Entry& e, CityPedestrianNpc&
 {
     if (!(npc.melee.flags4 & 4u)) return;
     npc.health -= amount;
-    cityPedestrianSetTarget(*e.owner->playback, npc, &car, std::nullopt);
+    cityNpcSetTarget(*e.owner->playback, npc.melee, npc.metatype, &car, std::nullopt);
     cityPedestrianRaise(e, 9);
 }
 
@@ -5198,29 +5388,30 @@ bool cityNpcIsUnderCar(RetailVehicle* car, const std::array<float, 3>& pos)
     return !(side(c[3], c[0]) < 0.f);
 }
 
-// NPC::SetTarget 0x3009d1 (vt+0xdc) on a pedestrian: a car (`car`), a Character (`character`, a melee body's name) or
-// nothing (both empty: a cleared target).
-void cityPedestrianSetTarget(CityPlayback& p, CityPedestrianNpc& npc, const RetailVehicle* car,
-                             const std::optional<std::string>& character)
+// NPC::SetTarget 0x3009d1 (vt+0xdc) on a CityRender NPC (OG-489: a SpawnPoint pedestrian; OG-487: also a fight NPC or the
+// payphone attacker), `metatype` its LevelObject::GetMetatype: a car (`car`), a Character (`character`, a melee body's
+// name) or nothing (both empty: a cleared target).
+void cityNpcSetTarget(CityPlayback& p, CityMeleeState& melee, std::int32_t metatype, const RetailVehicle* car,
+                      const std::optional<std::string>& character)
 {
     const bool object = car || character;
     // 0x3009e4: a cop whose +236 has 0x400 with a vehicle (vt+0xbc getVehicle; a SpawnPoint pedestrian has none, Character
-    // +188 NULL) goes straight to the store; otherwise, with no target yet (+260 NULL) and a new one, the alert line
-    // (retailNpcCopAlertSound over lrand48(), 0x300a72; SoundManager +140 = 1, playEx(id, NULL, false, 1.0f, 0, true, 1.0f,
-    // NULL), +140 = 0).
-    if (retailNpcIsCopMetatype(npc.metatype) && !npc.target && !npc.melee.target && object) {
+    // +188 NULL; no CityRender fight NPC rides either) goes straight to the store; otherwise, with no target yet (+260
+    // NULL) and a new one, the alert line (retailNpcCopAlertSound over lrand48(), 0x300a72; SoundManager +140 = 1,
+    // playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL), +140 = 0).
+    if (retailNpcIsCopMetatype(metatype) && !melee.vehicleTarget && !melee.target && object) {
         if (!p.random48) throw std::logic_error("OG-442: NPC::SetTarget's lrand48 (0x300a72) without the application stream.");
         const auto sound = retailNpcCopAlertSound(static_cast<std::int32_t>(p.random48->lrand48()));
         if (sound >= 0) p.meleeSounds.push_back(sound);
     }
-    npc.target = car; // 0x300a04: +260
-    npc.melee.target = character;
-    // 0x300a0e: +356 & 0x2800 (NPC::goToVehicle's, which no SpawnPoint pedestrian reaches on CityRender's path): a NULL
-    // target clears both bits; a car (s_type 3, not GetPlayer() + 4) leaves them; the player off his car and a Character
-    // (s_type 5; no CityPlayback NPC rides) clear them.
-    if (npc.melee.flags356 & 0x2800u) {
+    melee.vehicleTarget = car; // 0x300a04: +260
+    melee.target = character;
+    // 0x300a0e: +356 & 0x2800 (NPC::goToVehicle's, which no CityRender NPC reaches: MeleeNpc::npcGoToVehicle holds): a
+    // NULL target clears both bits; a car (s_type 3, not GetPlayer() + 4) leaves them; the player off his car and a
+    // Character (s_type 5; no CityPlayback NPC rides) clear them.
+    if (melee.flags356 & 0x2800u) {
         const bool clear = !object || (character && (*character != "Player" || !(p.vehicle && p.vehicle->occupied)));
-        if (clear) npc.melee.flags356 &= 0xffffd7ffu;
+        if (clear) melee.flags356 &= 0xffffd7ffu;
     }
 }
 
@@ -5233,6 +5424,38 @@ void cityNpcSetHitByCar(CityPlayback& p, uint32_t& flags356)
         throw std::logic_error("OG-442: NPC::setHitByCar(true)'s AchievementManager::recordRanOverPed without the renderer's "
                                "AchievementManager.");
     p.recordRanOverPed();
+}
+
+// NPC::Update 0x2ffe0d's down part (0x2fff04) of a down CityRender NPC with health (OG-489: a SpawnPoint pedestrian's;
+// OG-487: also a fight NPC's or the payphone attacker's): NPC::UpdateCarPosIfUnderWheel 0x2fe785, +448 += elapsed, then
+// NPC::isUnderCar 0x2fde51 over the +196 car (`body`'s hitByVehicle / lastHitVehicle; no body: none): past 999 ms vt+0x84
+// applyDamage(int(getMaxHealth() * 0.29999998f), +196, true) (`applyDamage`) and +448 = 0; not under it and not in 164:
+// +196 = 0 and past 2999 ms setAnimation(164, 1.0f, false, false, false) (0x300760) and +448 = 0.
+void cityNpcDownUpdate(MeleeBody self, CityCharacterBody* body, const std::array<float, 3>& position, int32_t elapsed,
+                       int32_t maxHealth, const std::function<void(std::int32_t, RetailVehicle&)>& applyDamage)
+{
+    auto& melee = *self.melee;
+    const bool hit = body && body->hitByVehicle(); // +196 (isUnderCar's NULL test)
+    auto* car = hit ? body->lastHitVehicle() : nullptr;
+    // UpdateCarPosIfUnderWheel's store of the skin box's top into a wheel inside the box (Vehicle +656 + 4 i): CityRender
+    // keeps no skinned box for a Character (Entry::box), so no wheel is lifted (VEHICLE.md "OG-489").
+    melee.downMs += elapsed;
+    if (hit && cityNpcIsUnderCar(car, position)) {
+        if (melee.downMs > 999) {
+            const auto damage = static_cast<std::int32_t>(static_cast<float>(maxHealth) * 0.29999998211860657f);
+            if (!car)
+                throw std::logic_error("OG-489: NPC::Update's isUnderCar damage names a car that left the world (its "
+                                       "NPC::notifyAttacked SetTarget reads the despawned Vehicle).");
+            applyDamage(damage, *car);
+            melee.downMs = 0;
+        }
+    } else if (melee.clock.animation != 164) {
+        if (body) body->clearHitByVehicle();
+        if (melee.downMs > 2999) {
+            meleeSetAnimation(self, 164, 1.f, false, false, false);
+            melee.downMs = 0;
+        }
+    }
 }
 
 CityPedestrianNpc& cityPedestrianOf(CityPlayback& p, const MeleeBody& body)
@@ -5361,30 +5584,54 @@ void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, 
         retailCharacterHitByCar(victim, direction, amount);
         return;
     }
+    // The player (PlayerTest) or, OG-487, a fight NPC or the payphone attacker (an NPC over its CityFightOpponent or
+    // payphone words).
     struct Victim final : RetailHitByCarVictim {
+        CityCharacterBodies::Entry& e;
         CityPlayback& p;
         MeleeBody b;
-        Victim(CityPlayback& playback, MeleeBody body) : p(playback), b(std::move(body)) {}
+        RetailVehicle& car;
+        Victim(CityCharacterBodies::Entry& entry, MeleeBody body, RetailVehicle& c)
+            : e(entry), p(*entry.owner->playback), b(std::move(body)), car(c)
+        {
+        }
+        MeleeNpc npc() { return MeleeNpc(p, *e.owner->opening, *e.owner->terrain, b); }
         std::uint32_t movementFlags() override
         {
             if (b.player) return p.vehicle && p.vehicle->occupied ? 0x10000u : 0u; // +236 0x10000: seated
             return b.melee->movementFlags;
         }
         bool isPlayer() override { return b.player; }
+        // Character::getMaxHealth 0x2f146d: +0xd8. OG-487: an NPC's is NPC::Load's record +0x60 (0x2fdd20), the
+        // health its spawn gave it (CityActor::npcHealth is the same record word).
         std::int32_t maxHealth() override
         {
             if (b.player) return CityPlayback::playerMaxHealth;
-            meleeUnported("Character::getMaxHealth 0x2f146d of a CityRender NPC hit by a car (no NPC maximum health)");
+            return npc().record().fields[6];
         }
+        // vt+0x84: PlayerTest::applyDamage 0x30142d (the armour skipped with the flag) or, OG-487, NPC::applyDamage(amount,
+        // the car, true) 0x2fed91 (the flag unread there): the damage, then NPC::notifyAttacked of the car.
         void applyDamage(std::int32_t amount, bool bypass) override
         {
-            if (!b.player) meleeUnported("NPC::applyDamage 0x2fed91 from Character::hitByCar");
-            p.damagePlayer(amount, bypass); // PlayerTest::applyDamage 0x30142d: the armour skipped with the flag
+            if (b.player) {
+                p.damagePlayer(amount, bypass);
+                return;
+            }
+            if (!meleeNpcApplyDamage(b, amount)) return;
+            auto victim = npc();
+            meleeNotifyAttackedByCar(victim, car);
         }
         std::int32_t health() override { return *b.health; }
         void setAnimation(std::int32_t id, float speed) override { meleeSetAnimation(b, id, speed, false, true, false); }
-        void die() override { meleeUnported("Character::die 0x2f2d95 (a CityRender NPC killed by a car)"); }
-        void setNpcHitByCar() override { meleeUnported("NPC::setHitByCar(true) 0x2fef75"); }
+        // vt+0xa8 NPC::die(false) 0x2ff01d (OG-487: retailNpcDie, as a pedestrian's).
+        void die() override
+        {
+            if (b.player) throw std::logic_error("OG-487: Character::hitByCar's NPC::die of the player.");
+            auto victim = npc();
+            retailNpcDie(victim.context(), false);
+        }
+        // NPC::setHitByCar(true) 0x2fef75 (OG-487: cityNpcSetHitByCar, as a pedestrian's).
+        void setNpcHitByCar() override { cityNpcSetHitByCar(p, b.melee->flags356); }
         void setPlayerHitByCar() override { p.playerHitByCar = true; } // GetPlayer() +384 = 1
         void playSound(std::int32_t id) override { p.meleeSounds.push_back(id); }
         std::int32_t lrand48() override
@@ -5392,21 +5639,25 @@ void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, 
             if (!p.random48) throw std::logic_error("OG-485: Character::hitByCar's lrand48 without the application stream.");
             return static_cast<std::int32_t>(p.random48->lrand48());
         }
-    } victim{p, cityCharacterNeed(*this, "ContactListener Character::hitByCar")};
+    } victim{*this, cityCharacterNeed(*this, "ContactListener Character::hitByCar"), car};
     ++p.characterCarHits;
+    if (!player) ++p.fightNpcCarHits;
     retailCharacterHitByCar(victim, direction, amount);
 }
 
 void CityCharacterBodies::Entry::setTarget(RetailVehicle& car)
 {
+    auto& p = *owner->playback;
     if (pedestrian) {
-        cityPedestrianSetTarget(*owner->playback, cityPedestrianNeed(*this, "ContactListener NPC::SetTarget"), &car,
-                                std::nullopt);
+        auto& npc = cityPedestrianNeed(*this, "ContactListener NPC::SetTarget");
+        cityNpcSetTarget(p, npc.melee, npc.metatype, &car, std::nullopt);
         return;
     }
-    // A fight NPC's +260 (MeleeState::target) names a Character; a car target (NPC::SetTarget 0x3009d1's store of the
-    // Vehicle) and the combat AI that reads it (a category-3 target) are not ported for CityRender's fight NPCs.
-    meleeUnported("Character::SetTarget 0x2f147d of the car from ContactListener::Add (a CityRender NPC hit by a car)");
+    // OG-487: a fight NPC's or the payphone attacker's NPC::SetTarget 0x3009d1 (vt+0xdc) of the car (MeleeNpc's: the
+    // player's held car is the player).
+    if (player) throw std::logic_error("OG-487: ContactListener::Add's NPC::SetTarget of the player.");
+    MeleeNpc npc(p, *owner->opening, *owner->terrain, cityCharacterNeed(*this, "ContactListener NPC::SetTarget"));
+    npc.npcSetTargetCar(car);
 }
 
 void CityCharacterBodies::Entry::lockPlayerControls() { owner->playback->controlLock(); } // CControlManager::lock
@@ -5627,6 +5878,12 @@ std::size_t CityPlayback::characterBodyCount() const
     return (characterBodies->player ? 1u : 0u) + characterBodies->npcs.size();
 }
 
+CityCharacterBody* CityPlayback::characterBody(std::string_view key)
+{
+    auto* e = characterBodies ? characterBodies->find(std::string(key)) : nullptr;
+    return e && e->body && e->body->alive() ? e->body.get() : nullptr;
+}
+
 // ---------------------------------------------------------------- OG-442: the SpawnPoint pedestrians' bodies
 CityPedestrianNpc CityPedestrianNpc::spawned(const CityActor& actor, uint8_t metatype)
 {
@@ -5740,36 +5997,13 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
         retailNpcDie(n.context(), true);
     }
     if (npc.health > 0) {
-        // 0x2fff04: down with health: NPC::UpdateCarPosIfUnderWheel 0x2fe785, +448 += elapsed, then NPC::isUnderCar
-        // 0x2fde51 over the +196 car: past 999 ms vt+0x84 applyDamage(int(getMaxHealth() * 0.29999998f), +196, true) and
-        // +448 = 0; not under it and not in 164: +196 = 0 and past 2999 ms setAnimation(164, 1.0f, false, false, false)
-        // (0x300760) and +448 = 0.
-        if (isDown()) {
-            const bool hit = entry->body && entry->body->hitByVehicle(); // +196 (isUnderCar's NULL test)
-            auto* car = hit ? entry->body->lastHitVehicle() : nullptr;
-            // UpdateCarPosIfUnderWheel's store of the skin box's top into a wheel inside the box (Vehicle +656 + 4 i):
-            // CityRender keeps no skinned box for a Character (Entry::box), so no wheel is lifted (VEHICLE.md "OG-489").
-            melee.downMs += elapsed;
-            if (hit && cityNpcIsUnderCar(car, resolved.pose->position)) {
-                if (melee.downMs > 999) {
-                    const auto damage =
-                        static_cast<std::int32_t>(static_cast<float>(cityPedestrianRecord(npc).fields[6]) * 0.29999998211860657f);
-                    if (!car)
-                        throw std::logic_error("OG-489: NPC::Update's isUnderCar damage names a car that left the "
-                                               "world (its NPC::notifyAttacked SetTarget reads the despawned Vehicle).");
-                    cityPedestrianApplyDamage(*entry, npc, damage, *car);
-                    melee.downMs = 0;
-                    ++pedestrianUnderCarDamage;
-                }
-            } else if (melee.clock.animation != 164) {
-                if (entry->body) entry->body->clearHitByVehicle();
-                if (melee.downMs > 2999) {
-                    auto self = body;
-                    meleeSetAnimation(self, 164, 1.f, false, false, false);
-                    melee.downMs = 0;
-                }
-            }
-        }
+        // 0x2fff04: down with health (OG-487: cityNpcDownUpdate, the fight NPCs' too).
+        if (isDown())
+            cityNpcDownUpdate(body, entry->body.get(), resolved.pose->position, elapsed, cityPedestrianRecord(npc).fields[6],
+                              [&](std::int32_t damage, RetailVehicle& car) {
+                                  cityPedestrianApplyDamage(*entry, npc, damage, car);
+                                  ++pedestrianUnderCarDamage;
+                              });
     } else if (entry->body && melee.clock.animation == -1) {
         // 0x2fffe0: dead, a body and isCurrentAnimation(-1): delete the user data, DestroyBody (Character::cleanPhysic's
         // order), Character +0xb4 = 0. The entry stays: the pedestrian is the AIManager's subject until its despawn.
@@ -6170,16 +6404,15 @@ void MeleeNpc::npcCharacterDie(bool animate)
             if (!n.playback.recordNpcDeath)
                 throw std::logic_error("OG-489: AchievementManager::recordDeath without the renderer's AchievementManager.");
             const auto category = n.record().fields[0];
-            const auto isCop = [&] {
-                if (!n.self.pedestrian) meleeUnported("NPC::isCop 0x2fd635 of a CityRender fight NPC (no metatype)");
-                return retailNpcIsCopMetatype(cityPedestrianOf(n.playback, n.self).metatype);
-            };
+            // OG-487: a fight NPC's GetMetatype is its name's metatype (CityActor::npcMetatype).
+            const auto isCop = [&] { return retailNpcIsCopMetatype(n.npcMetatype()); };
             const bool cop = (category == 5 || category == 6) && isCop();
             n.playback.recordNpcDeath(category, cop);
         }
     } victim{*this};
     retailCharacterDie(victim, animate);
     if (self.pedestrian) ++playback.pedestrianDeaths;
+    else if (!self.player) ++playback.fightNpcDeaths; // OG-487
 }
 
 std::shared_ptr<CityAiManager> CityPlayback::aiManager()
@@ -6278,6 +6511,11 @@ void CityPlayback::factionsAttack(const CityOpening& opening, const CityTerrain&
         opponent.attacking = true;
         opponent.melee.attackIssued = true;
     }
+}
+
+bool cityCarHitClipShown(int32_t health, const CityMeleeState& melee)
+{
+    return health > 0 ? (melee.flags356 & 0x400u) != 0 : (melee.movementFlags & 0x6000u) != 0;
 }
 
 // The clip and time a melee clock shows (the held last clip while down); no clip before its first selection.
@@ -6717,6 +6955,16 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
         const auto& route = *opening.payphone;
         if (payphoneOpponentHealth == 0) {
             payphoneDefeatMs += std::max(0., deltaMs);
+            // OG-487: killed by a car (Character::hitByCar's NPC::die(false): +236 0x4000): NPC::Update goes on over
+            // the dead NPC (its car-hit clip to -1, as a fight NPC's below).
+            if (payphonePursuer && (payphoneMelee.movementFlags & 0x6000u)) {
+                const auto* actor = meleeActorNamed(opening, payphoneAttack->attacker);
+                if (!actor || !actor->npcRecord) throw std::logic_error("Missing the payphone attacker's NPC record.");
+                updateMeleeNpc(*this, opening, terrain,
+                               MeleeBody{&payphoneMelee, &*payphonePursuer, &payphoneOpponentHealth, actor, nullptr,
+                                         payphoneAttack->attacker, false},
+                               elapsed);
+            }
         } else {
             if (!payphonePursuer) {
                 const auto* marker = cityPayphonePlacement(route, payphoneAttack->attacker, route.cinematicDurationMs);
@@ -6747,12 +6995,23 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
         const auto entry = locoOpponents.find(actor.name);
         if (!actor.payphoneOnly || entry == locoOpponents.end() || entry->second.disabled) return;
         auto& opponent = entry->second;
+        MeleeBody body{&opponent.melee, &opponent.pose, &opponent.health, &actor, &opponent, actor.name, false};
         if (opponent.health == 0) {
             opponent.defeatMs += std::max(0., deltaMs);
+            // OG-487: a fight NPC Character::hitByCar killed (NPC::die(false): +236 0x4000; CityRender's other deaths
+            // run no Character::die and keep the defeat clip): NPC::Update goes on over the dead NPC, which plays its
+            // car-hit clip to -1 (Character::switchAnimation 0x2f6af1's 17..21) and returns at the down test.
+            if (opponent.melee.movementFlags & 0x6000u) updateMeleeNpc(*this, opening, terrain, body, elapsed);
             return;
         }
         using Side = CityFightOpponent::Side;
-        MeleeBody body{&opponent.melee, &opponent.pose, &opponent.health, &actor, &opponent, actor.name, false};
+        // OG-487: a car hit's NPC::setHitByCar(true) (+356 0x400) until the 164 get-up's end: NPC::Update returns before
+        // its AI part (0x300206), so the down and get-up part runs whichever AI model CityRender gives the NPC (the
+        // ranged model below stands in for the AI part only).
+        if (opponent.melee.flags356 & 0x400u) {
+            updateMeleeNpc(*this, opening, terrain, body, elapsed);
+            return;
+        }
         if (opponent.scriptedMelee) {
             // AttackAsGood / AttackAsBad's unarmed team member: opcode 46 0x33ac02 (factionsAttack) issued its
             // NPC::attackTarget(NULL) (OG-423: no longer issued here).
@@ -7566,6 +7825,10 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             // OG-453: the clip Character::punch / kick selected on the player's clock (its root motion ignored).
             // OG-457: any clip there: the punched reactions, 89 and 96 too (cityPlayerCombatClip).
             std::tie(clip, clipTime) = cityPlayerCombatClip(actor, playback);
+        } else if (loco && cityCarHitClipShown(loco->health, loco->melee) && cityMeleeClip(actor, loco->melee).first) {
+            // OG-487: a car hit's clip on the melee clock (Character::hitByCar's 17..21, the get-up 164, the dead NPC's
+            // last frame), over the defeat clip and the ranged model's aim.
+            std::tie(clip, clipTime) = cityMeleeClip(actor, loco->melee);
         } else if (loco && loco->health == 0 && actor.defeatAnimation) {
             const auto& defeat = *actor.defeatAnimation;
             clip = loco->defeatMs < defeat.first.durationMs ? &defeat.first : &defeat.loop;
@@ -7582,6 +7845,9 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         } else if (loco) {
             clip = &*actor.fightIdle;
             clipTime = std::fmod(loco->pose.clipTimeMs, clip->durationMs);
+        } else if (pursuer && cityCarHitClipShown(playback.payphoneOpponentHealth, playback.payphoneMelee) &&
+                   cityMeleeClip(actor, playback.payphoneMelee).first) {
+            std::tie(clip, clipTime) = cityMeleeClip(actor, playback.payphoneMelee); // OG-487
         } else if (pursuer && playback.payphoneOpponentHealth == 0 && actor.defeatAnimation) {
             const auto& defeat = *actor.defeatAnimation;
             const auto time = playback.payphoneDefeatMs;

@@ -718,6 +718,8 @@ class RetailVehicle : public RetailLevelObject,
     }
     const RetailLevelObject *driverObject() const { return driver; }
     void setHealth(std::int32_t value) { health = value; }
+    std::int32_t getHealth() const { return health; }       // OG-487: Vehicle::getHealth 0x307b69 (+0x398)
+    std::int32_t getMaxHealth() const { return maxHealth; } // OG-487: Vehicle::getMaxHealth 0x307b61
     // OG-157 Load tail owners: loadExplosion0x309045's explosionAnimator (+952,
     // the construction reference ~Vehicle drops) and explosionTimeline (+956);
     // the CarSounds (+428) that Init*Sounds initialised and the Vehicle-side
