@@ -7956,6 +7956,81 @@ CityCameraTap cityCameraTap(CityCameraWorld& world, const CityCameraScene& scene
     return {CityCameraTapAction::locked, hit};
 }
 
+void cityCameraFingerFrameStart(CityCameraFinger& finger, uint32_t touchSequence)
+{
+    if (!std::exchange(finger.open, false)) finger.closedSequence = finger.frameSequence;
+    finger.frameSequence = touchSequence;
+}
+
+void cityCameraFingerFrame(CityCameraWorld& world, CityCameraFinger& finger, const CityCameraFingerInput& input,
+                           const CityOpening& opening, const CityTerrain& terrain, CityPlayback& playback,
+                           bool& payphoneTargetLocked, const CityCinematicPlacement* payphoneLock, bool inCinematic,
+                           bool blocked, uint32_t flags240)
+{
+    // GSBlockingTutorial is a pushed GameState: StateMachine::update 0x2d6368 updates only the top state, so GSGameplay's
+    // CHudManager takes no touch under the caption; a cinematic's CameraManager takes none either (processTouch
+    // 0x332c1a / processTouchRelease return under ScriptManager::isInCinematic), and a cinematic frame's
+    // ScriptManager::update clears the touch screen (checkScreenPress 0x33f4c9 from 0x33f8fa, unless a touch began on
+    // the skip button), so a cinematic frame closes too.
+    finger.open = !inCinematic && !blocked;
+    const auto accepted = [&](uint32_t sequence) { return finger.open && sequence > finger.closedSequence; };
+    const auto scene = [&] { return CityCameraScene{opening, terrain, playback, payphoneTargetLocked}; };
+    // processTouchRelease 0x333095 and its action: a double tap on foot is _SetTarget(0, true) (the payphone lock
+    // too); a tap with a touch point runs tappedTarget (cityCameraTap).
+    const auto release = [&](uint32_t timeMs, bool tapTargets) {
+        const bool wasVehicle = world.manager.mode == 2;
+        const auto action = cityCameraRelease(world, scene(), timeMs, false, inCinematic, flags240);
+        if (action == RetailCameraReleaseAction::doubleTap && !wasVehicle) payphoneTargetLocked = false;
+        if (action != RetailCameraReleaseAction::tap || !tapTargets) return;
+        const auto tapped = cityCameraTap(world, scene(), flags240, payphoneLock);
+        if (tapped.action == CityCameraTapAction::released) payphoneTargetLocked = false;
+        if (tapped.action == CityCameraTapAction::locked)
+            payphoneTargetLocked = !playback.locoOpponents.count(*tapped.target);
+    };
+    // OG-148: the right button's drag (or the right stick) is one processTouch per frame with the frame's summed
+    // displacement; the first frame without one releases it. Its taps are a still touch and its release at the
+    // release time, with no touch point (they feed only the tap and double-tap timing).
+    if (input.drag != std::array<float, 2>{} && accepted(input.dragSequence)) {
+        cityCameraTouch(world, input.drag, input.nowMs, false, inCinematic);
+        finger.dragHeld = true;
+    } else if (finger.open && std::exchange(finger.dragHeld, false)) {
+        release(input.nowMs, false);
+    }
+    for (const auto& tap : input.taps) {
+        if (!accepted(tap.sequence)) continue;
+        cityCameraTouch(world, {}, tap.releaseMs, false, inCinematic);
+        release(tap.releaseMs, false);
+    }
+    // OG-449 / OG-454: the left button is the camera finger. A left touch a frame saw down was passed to processTouch
+    // in that frame (its point, +0x9c, and its displacement: the left drag turns the camera, FollowCamera::
+    // updateAngles 0x33321c / VehicleCamera::updateAngles 0x3350fc); its end is processTouchRelease in this frame,
+    // which decides drag (more than 499 ms, or more than 9 summed per axis), double tap or tap. A touch that began
+    // and ended between two frames is one processTouch at its down time with its displacement, then its release.
+    for (const auto& touchRelease : input.releases) {
+        if (touchRelease.sequence == finger.held) {
+            if (!finger.open) continue; // released at the next open frame (below)
+            finger.held = 0;
+            release(input.nowMs, true);
+            continue;
+        }
+        if (!accepted(touchRelease.sequence)) continue;
+        cityCameraTouch(world, {float(touchRelease.net[0]), float(touchRelease.net[1])}, touchRelease.touchMs, false,
+                        inCinematic, touchRelease.point);
+        release(touchRelease.releaseMs, true);
+    }
+    if (input.hold && accepted(input.hold->sequence)) {
+        if (finger.held && finger.held != input.hold->sequence) release(input.nowMs, true);
+        cityCameraTouch(world, {float(input.hold->displacement[0]), float(input.hold->displacement[1])}, input.nowMs,
+                        false, inCinematic, input.hold->point);
+        finger.held = input.hold->sequence;
+    } else if (finger.held && finger.open) {
+        // The touch the camera held is gone (released or dropped by a closed frame's clear): CHudManager's first frame
+        // with no touch calls processTouchRelease while +0x99 is set.
+        finger.held = 0;
+        release(input.nowMs, true);
+    }
+}
+
 std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const CityCameraScene& scene)
 {
     CityCameraHost host(const_cast<CityCameraWorld&>(world), scene);

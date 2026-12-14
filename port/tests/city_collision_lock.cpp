@@ -543,7 +543,231 @@ void verifyNoLockPunch()
                     juan.melee.clock.animation == -1,
                 "The punch with only the ally near locked or reached it.");
     }();
+    [] {
+        // OG-454: the payphone fight with no lock (punchPayphoneOpponent's `locked` false): the attacker in reach after
+        // its ActorAttack is no target (PlayerTest::attack's acquireTarget finds no list-0 fight Character), so the
+        // punch swings and neither faces, flinches, hurts nor locks it.
+        TapLockFixture f({});
+        auto& p = f.playback;
+        p.payphonePursuer = CityPlayerPose{{0, -80, 0}, 0};
+        p.payphoneAttack = CityActorAttack{"Loco_00", "Juan_00"}; // its AI names no Player: only the punch acts
+        p.payphoneMelee.flags4 = 0x244;
+        p.payphoneMelee.clock.animation = 36;
+        p.payphoneMelee.clock.loop = true;
+        p.payphoneOpponentHealth = 100;
+        p.player->yaw = 90;
+        p.punchPayphoneOpponent(f.opening, f.terrain, 0, true, false);
+        require(p.playerPunching() && !p.playerCombat.target && p.payphoneOpponentHealth == 100 &&
+                    p.payphoneMelee.clock.animation == 36 && p.player->yaw == 90 && !p.locoLockTarget,
+                "The payphone punch with no lock reached, faced or targeted the attacker in reach.");
+        // The same press with the lock lands on it (the case above differs only in the lock).
+        TapLockFixture g({});
+        auto& q = g.playback;
+        q.payphonePursuer = CityPlayerPose{{0, -80, 0}, 0};
+        q.payphoneAttack = CityActorAttack{"Loco_00", "Juan_00"};
+        q.payphoneMelee.flags4 = 0x244;
+        q.payphoneMelee.clock.animation = 36;
+        q.payphoneMelee.clock.loop = true;
+        q.payphoneOpponentHealth = 100;
+        q.player->yaw = 90;
+        q.punchPayphoneOpponent(g.opening, g.terrain, 0, true, true);
+        require(q.playerCombat.target == std::optional<std::string>("Loco_00") && q.payphoneOpponentHealth < 100 &&
+                    q.player->yaw != 90,
+                "The payphone punch with the lock did not land on the attacker.");
+    }();
     std::cout << "The player's punch with no lock swings and hits nothing.\n";
+}
+
+// OG-454: the camera finger over frames (cityCameraFingerFrameStart / cityCameraFingerFrame): every camera touch
+// carries one sequence; a touch begun before a frame whose camera took none (a caption, a menu, a cinematic) is
+// dropped, the right button's taps and drags included; the left touch is processTouch in each frame it is down (its
+// drag turns the camera) and processTouchRelease after it, which decides drag, double tap or tap.
+namespace {
+struct FingerRig {
+    TapLockFixture& f;
+    CityCameraFinger finger;
+    uint32_t touches = 0; // the touches begun so far (Win32TouchInput::cameraTouchSequence)
+    void frame(const CityCameraFingerInput& input, bool blocked = false)
+    {
+        cityCameraFingerFrameStart(finger, touches);
+        cityCameraFingerFrame(f.camera, finger, input, f.opening, f.terrain, f.playback, f.payphoneLocked, nullptr,
+                              false, blocked, 0);
+    }
+    static CityCameraFingerInput at(uint32_t nowMs)
+    {
+        CityCameraFingerInput input;
+        input.nowMs = nowMs;
+        return input;
+    }
+    static CityCameraFingerInput drag(uint32_t nowMs, std::array<float, 2> by, uint32_t sequence)
+    {
+        auto input = at(nowMs);
+        input.drag = by;
+        input.dragSequence = sequence;
+        return input;
+    }
+    static CityCameraFingerInput tap(uint32_t nowMs, uint32_t sequence)
+    {
+        auto input = at(nowMs);
+        input.taps.push_back({nowMs, sequence});
+        return input;
+    }
+    static CityCameraFingerInput hold(uint32_t nowMs, uint32_t sequence, std::array<int16_t, 2> point,
+                                      std::array<int32_t, 2> by = {})
+    {
+        auto input = at(nowMs);
+        input.hold = CityCameraFingerHold{sequence, point, by};
+        return input;
+    }
+    static CityCameraFingerInput released(uint32_t nowMs, uint32_t sequence, uint32_t touchMs,
+                                          std::array<int16_t, 2> point, std::array<int32_t, 2> net = {})
+    {
+        auto input = at(nowMs);
+        input.releases.push_back({touchMs, nowMs, point, net, sequence});
+        return input;
+    }
+};
+}
+
+void verifyCameraFinger()
+{
+    // The right drag: processTouch per frame (it turns the camera), released at the first still frame. A drag whose
+    // touch began before a caption frame is dropped, and under the caption no drag reaches the camera.
+    [] {
+        TapLockFixture f({});
+        FingerRig r{f};
+        auto& manager = f.camera.manager;
+        r.touches = 1;
+        r.frame(FingerRig::drag(1000, {30, 0}, 1));
+        require(manager.touch == 1000 && manager.dragX == 30 && manager.follow.yawRate != 0 && r.finger.dragHeld,
+                "An open frame's right drag did not reach processTouch.");
+        r.frame(FingerRig::at(1100));
+        require(manager.touch == 0 && manager.released && !r.finger.dragHeld,
+                "The still frame after a right drag did not release it (processTouchRelease: a drag).");
+        r.touches = 2;
+        r.frame(FingerRig::drag(2000, {30, 0}, 2), true);
+        require(manager.touch == 0 && !r.finger.dragHeld, "A right drag reached the camera under a caption.");
+        r.frame(FingerRig::drag(2100, {30, 0}, 2));
+        require(manager.touch == 0, "A right drag begun before a caption frame reached the camera after it.");
+        r.touches = 3;
+        r.frame(FingerRig::drag(2200, {10, 0}, 3));
+        require(manager.touch == 2200 && manager.dragX == 10, "A right drag begun after the caption was dropped.");
+    }();
+    // The right taps: one begun before a closed frame is dropped (here it would have made a double tap, which lets the
+    // tapped Loco go); a fresh one is taken.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        FingerRig r{f};
+        f.touch(f.body("Loco_00"), 10000);
+        require(f.playback.locoLockTarget == std::optional<std::string>("Loco_00"), "The fixture's tap did not lock.");
+        r.touches = 1;
+        r.frame(FingerRig::tap(20000, 1));
+        require(f.camera.manager.lastTapTime == 20000 && f.playback.locoLockTarget,
+                "An open frame's right tap did not reach processTouchRelease, or targeted (it has no point).");
+        r.touches = 2;
+        r.frame(FingerRig::at(20100), true);
+        r.frame(FingerRig::tap(20200, 2));
+        require(f.camera.manager.lastTapTime == 20000 && f.playback.locoLockTarget,
+                "A right tap begun before a caption frame reached the camera (a double tap let the Loco go).");
+        r.touches = 3;
+        r.frame(FingerRig::tap(20300, 3));
+        require(!f.playback.locoLockTarget, "A fresh right tap within 499 ms was no double tap.");
+    }();
+    // The left drag: processTouch with its point and displacement in each frame it is down (the camera turns), then
+    // processTouchRelease, a drag: nothing is locked.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        FingerRig r{f};
+        auto& manager = f.camera.manager;
+        const auto point = f.body("Loco_00");
+        r.touches = 1;
+        r.frame(FingerRig::hold(1000, 1, point));
+        require(manager.touch == 1000 && manager.touchPoint == std::array<int32_t, 2>{point[0], point[1]} &&
+                    manager.follow.yawRate == 0 && r.finger.held == 1,
+                "A held left touch did not reach processTouch with its point.");
+        r.frame(FingerRig::hold(1050, 1, point, {30, 0}));
+        require(manager.dragX == 30 && manager.follow.yawRate != 0, "The left drag did not turn the camera.");
+        r.frame(FingerRig::released(1100, 1, 1000, point, {30, 0}));
+        require(manager.touch == 0 && manager.released && !r.finger.held && !f.playback.locoLockTarget,
+                "The left drag's release was not a drag, or it locked the Loco under it.");
+    }();
+    // A still left touch over frames is a tap at its release: it locks the Loco under its point.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        FingerRig r{f};
+        const auto point = f.body("Loco_00");
+        r.touches = 1;
+        r.frame(FingerRig::hold(5000, 1, point));
+        r.frame(FingerRig::hold(5050, 1, point));
+        require(!f.playback.locoLockTarget, "A held left touch locked before its release.");
+        r.frame(FingerRig::released(5100, 1, 4990, point));
+        require(f.playback.locoLockTarget == std::optional<std::string>("Loco_00") && f.camera.manager.lastTapTime == 5100,
+                "A held still left touch was no tap at its release (tappedTarget).");
+    }();
+    // A left touch that began and ended between two frames: processTouch at its down time with its displacement, then
+    // its release; past 9 on an axis the manager calls it a drag (the camera turned), otherwise a tap.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        FingerRig r{f};
+        const auto point = f.body("Loco_00");
+        r.touches = 1;
+        r.frame(FingerRig::released(1000, 1, 990, point, {12, 0}));
+        require(f.camera.manager.released && f.camera.manager.follow.yawRate != 0 && !f.playback.locoLockTarget,
+                "A quick left drag did not reach the camera as a drag.");
+        r.touches = 2;
+        r.frame(FingerRig::released(3000, 2, 2990, point, {3, -2}));
+        require(f.playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "A quick left tap did not lock the Loco under it.");
+    }();
+    // A left touch held across a caption frame: the clear drops it, so the first open frame after is its
+    // processTouchRelease (here a tap at the stored point), and its later moves and release reach nothing.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        FingerRig r{f};
+        const auto point = f.body("Loco_00");
+        r.touches = 1;
+        r.frame(FingerRig::hold(1000, 1, point));
+        r.frame(FingerRig::hold(1050, 1, point, {40, 0}), true);
+        require(f.camera.manager.touch == 1000 && f.camera.manager.dragX == 0 && r.finger.held == 1,
+                "A held left touch reached the camera under a caption, or was released there.");
+        r.frame(FingerRig::hold(1100, 1, point, {40, 0}));
+        require(f.camera.manager.touch == 0 && f.camera.manager.dragX == 0 && !r.finger.held &&
+                    f.playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "The first open frame after the clear did not release the held touch (and only release it).");
+        r.frame(FingerRig::released(1200, 1, 1000, point));
+        require(f.camera.manager.touch == 0 && f.playback.locoLockTarget == std::optional<std::string>("Loco_00") &&
+                    f.camera.manager.lastTapTime == 1100,
+                "The cleared touch's release reached the camera.");
+    }();
+    // A held left touch released during a caption frame is released at the next open frame.
+    [] {
+        TapLockFixture f({{"Loco_00", {60, -150, 0}}});
+        FingerRig r{f};
+        const auto point = f.body("Loco_00");
+        r.touches = 1;
+        r.frame(FingerRig::hold(1000, 1, point));
+        r.frame(FingerRig::released(1050, 1, 1000, point), true);
+        require(f.camera.manager.touch == 1000 && !f.playback.locoLockTarget,
+                "A held touch's release reached the camera under a caption.");
+        r.frame(FingerRig::at(1100));
+        require(f.camera.manager.touch == 0 && f.playback.locoLockTarget == std::optional<std::string>("Loco_00"),
+                "A held touch released under a caption was not released at the next open frame.");
+    }();
+    // A double tap on foot is _SetTarget(0, true): it drops the payphone attacker's lock too.
+    [] {
+        TapLockFixture f({});
+        FingerRig r{f};
+        f.payphoneLocked = true;
+        r.touches = 1;
+        r.frame(FingerRig::tap(30000, 1));
+        r.touches = 2;
+        r.frame(FingerRig::tap(30200, 2));
+        require(f.camera.manager.lastTapTime == 30200 && !f.payphoneLocked,
+                "A double tap on foot did not drop the payphone lock.");
+    }();
+    std::cout << "The camera finger: one sequence for every camera touch, closed frames drop earlier touches (the right "
+                 "button's taps and drags too), the left touch is processTouch while down (its drag turns the camera) "
+                 "and processTouchRelease after.\n";
 }
 
 void verifyPlayerPunchSwing()

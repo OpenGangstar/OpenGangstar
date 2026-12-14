@@ -6,6 +6,7 @@
 #include <xinput.h>
 
 #include <array>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -23,16 +24,31 @@ struct MenuNavigation {
     int horizontal = 0;
 };
 
-// OG-449: one left-button touch on the camera (the finger outside the HUD) as CameraManager sees it: the
-// processTouch time (the touch's first frame), the release time, the last touch point in 480 x 320 units (the
-// point processTouch stores and tappedTarget casts its ray from) and the summed |displacement| per axis (the
-// processTouch +0xa4 / +0xa8 sums processTouchRelease tests against 9).
+// OG-449: one left-button touch on the camera (the finger outside the HUD), reported at its release: the touch's
+// down time, the release time, the last touch point in 480 x 320 units (the point processTouch stores and
+// tappedTarget casts its ray from) and, OG-454, its displacement from the first point (480 x 320 units).
+// `held`: a frame already took the touch while it was down (takeCameraTouchHold).
 struct CameraTouchRelease {
     ULONGLONG touchMs = 0;
     ULONGLONG releaseMs = 0;
     short x = 0, y = 0;
-    std::array<int, 2> travel{};
-    unsigned sequence = 0;  // counts the left touches (1 for the first)
+    std::array<int, 2> net{};
+    unsigned sequence = 0;  // OG-454: counts the camera touches of both buttons and the stick (1 for the first)
+    bool held = false;
+};
+
+// OG-454: the left-button camera touch while it is down, taken once per frame: its point in 480 x 320 units and
+// its displacement since the last take (CameraManager::processTouch's getTouchPoint / getTouchDisplacement).
+struct CameraTouchHold {
+    unsigned sequence = 0;
+    short x = 0, y = 0;
+    std::array<int, 2> displacement{};
+};
+
+// OG-454: one right-button tap (a short, still right press): its release time and its touch's sequence.
+struct CameraTap {
+    ULONGLONG releaseMs = 0;
+    unsigned sequence = 0;
 };
 
 // OG-479: one Android hardware key event (wrapper.cpp appOnKeyDown / appOnKeyUp): 4 KEYCODE_BACK, 82 KEYCODE_MENU.
@@ -65,10 +81,14 @@ public:
     bool takePunchRelease();
     int takeRadioStep();
     std::array<float, 2> takeCameraDrag();
+    // OG-454: the sequence of the touch the last takeCameraDrag came from (the right button's, or the right stick's
+    // from when it left the dead zone); 0 for none.
+    unsigned cameraDragSequence() const { return dragSequence; }
     bool takeCameraRecenter();
-    std::vector<ULONGLONG> takeCameraTaps();
+    std::vector<CameraTap> takeCameraTaps();
     std::vector<CameraTouchRelease> takeCameraTouchReleases();
-    unsigned cameraTouchSequence() const { return leftTouchCount; }  // the last left touch's `sequence` (0: none)
+    std::optional<CameraTouchHold> takeCameraTouchHold();
+    unsigned cameraTouchSequence() const { return cameraTouchCount; }  // the last camera touch's `sequence` (0: none)
     std::array<float, 2> movement(bool driving = false) const;
     void pollGamepad(HWND window);
     void updateGamepad(const XINPUT_GAMEPAD& state);
@@ -108,11 +128,16 @@ private:
     POINT cameraDragPosition{};
     ULONGLONG cameraDownMs = 0;
     std::array<float, 2> cameraTravel{};
-    std::vector<ULONGLONG> cameraTaps;
+    std::vector<CameraTap> cameraTaps;
     std::vector<CameraTouchRelease> cameraTouchReleases;
     CameraTouchRelease leftTouch;
+    Point2D<short> leftTouchFirst{};
     Point2D<short> leftTouchLast{};
-    unsigned leftTouchCount = 0;
+    std::array<int, 2> leftTouchDisplacement{};
+    unsigned cameraTouchCount = 0;
+    unsigned rightTouchSequence = 0;
+    unsigned stickTouchSequence = 0;  // 0 while the right stick is in its dead zone
+    unsigned dragSequence = 0;
     std::array<float, 2> cameraDrag{};
     bool trackingLeave = false;
     std::vector<MenuPointerEvent> pointerEvents;

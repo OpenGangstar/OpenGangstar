@@ -11,8 +11,9 @@ void require(bool condition, const char* message)
 }
 
 // OG-449: the left button's camera touch (TouchScreenWin32's finger) is reported at its release with the touch
-// point in 480 x 320 units and the summed |displacement| per axis (CameraManager::processTouch's +0xa4 / +0xa8),
-// which the caller tests against processTouchRelease's 9; a menu's pointer reports none.
+// point in 480 x 320 units; a menu's pointer reports none. OG-454: its displacement from the first point, the hold
+// a frame takes while it is down (point and displacement since the last take), and one sequence shared by the
+// left and right buttons' touches and the right stick.
 void verifyCameraTouchReleases()
 {
     const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
@@ -22,21 +23,54 @@ void verifyCameraTouchReleases()
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
     input.message(window, WM_LBUTTONUP, 0, at(204, 102));
     auto releases = input.takeCameraTouchReleases();
-    require(releases.size() == 1 && releases[0].x == 102 && releases[0].y == 51 && releases[0].travel[0] == 2 &&
-                releases[0].travel[1] == 1 && releases[0].releaseMs >= releases[0].touchMs &&
-                releases[0].sequence == 1 && input.cameraTouchSequence() == 1,
+    require(releases.size() == 1 && releases[0].x == 102 && releases[0].y == 51 && releases[0].net[0] == 2 &&
+                releases[0].net[1] == 1 && releases[0].releaseMs >= releases[0].touchMs &&
+                releases[0].sequence == 1 && input.cameraTouchSequence() == 1 && !releases[0].held,
             "A left click was not reported as one camera touch release at its 480 x 320 point.");
-    require(input.takeCameraTouchReleases().empty(), "A camera touch release was reported twice.");
-    // A drag: 30 units right, then back; the per-axis sum is 60 although the release is where it began.
+    require(input.takeCameraTouchReleases().empty() && !input.takeCameraTouchHold(),
+            "A camera touch release was reported twice, or a released touch as held.");
+    // A drag held across frames: each take reports the point and the signed displacement since the last take.
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
+    auto hold = input.takeCameraTouchHold();
+    require(hold && hold->sequence == 2 && hold->x == 100 && hold->y == 50 && hold->displacement == std::array{0, 0},
+            "A left touch down was not taken as a hold at its point.");
     input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(260, 100));
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(240, 120));
+    hold = input.takeCameraTouchHold();
+    require(hold && hold->x == 120 && hold->y == 60 && hold->displacement == std::array{20, 10},
+            "A left drag's hold did not carry its signed displacement since the last take.");
+    hold = input.takeCameraTouchHold();
+    require(hold && hold->displacement == std::array{0, 0}, "A still hold repeated the last displacement.");
     input.message(window, WM_LBUTTONUP, 0, at(200, 100));
     releases = input.takeCameraTouchReleases();
-    require(releases.size() == 1 && releases[0].travel[0] == 60 && releases[0].travel[1] == 0 && releases[0].x == 100 &&
-                releases[0].sequence == 2,
-            "A left drag did not sum its displacement per axis.");
+    require(releases.size() == 1 && releases[0].net == std::array{0, 0} && releases[0].x == 100 &&
+                releases[0].sequence == 2 && releases[0].held,
+            "A held left drag's release did not carry its displacement from the first point and its hold.");
+    // The right button's touch and its tap take the next sequence numbers; its drag reports its touch's.
+    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
+    input.message(window, WM_MOUSEMOVE, MK_RBUTTON, at(240, 100));
+    require(input.takeCameraDrag() == std::array{20.f, 0.f} && input.cameraDragSequence() == 3 &&
+                input.cameraTouchSequence() == 3,
+            "The right drag did not report its touch's sequence.");
+    input.message(window, WM_RBUTTONUP, 0, at(240, 100));
+    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
+    input.message(window, WM_RBUTTONUP, 0, at(200, 100));
+    const auto taps = input.takeCameraTaps();
+    require(taps.size() == 1 && taps[0].sequence == 4, "The right tap did not carry its touch's sequence.");
+    // The right stick out of its dead zone is one touch until it returns.
+    XINPUT_GAMEPAD pad{};
+    pad.sThumbRX = 32767;
+    input.updateGamepad(pad);
+    input.updateGamepad(pad);
+    require(input.takeCameraDrag()[0] > 0 && input.cameraDragSequence() == 5 && input.cameraTouchSequence() == 5,
+            "The right stick did not take one sequence.");
+    pad.sThumbRX = 0;
+    input.updateGamepad(pad);
+    require(input.takeCameraDrag() == std::array{0.f, 0.f} && input.cameraDragSequence() == 0,
+            "The right stick in its dead zone kept its sequence.");
     input.startMenuPointer();
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
+    require(!input.takeCameraTouchHold(), "A menu touch was taken as a camera hold.");
     input.message(window, WM_LBUTTONUP, 0, at(200, 100));
     require(input.takeCameraTouchReleases().empty(), "A menu click was reported as a camera touch.");
     input.stopMenuPointer();

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -103,8 +104,12 @@ int Win32TouchInput::takeRadioStep()
 std::array<float, 2> Win32TouchInput::takeCameraDrag()
 {
     const auto mouse = std::exchange(cameraDrag, {});
-    if (cameraDragging || mouse != std::array<float, 2>{}) return mouse;
+    if (cameraDragging || mouse != std::array<float, 2>{}) {
+        dragSequence = rightTouchSequence;
+        return mouse;
+    }
     const auto stick = normalizedStick(gamepad.sThumbRX, gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+    dragSequence = stickTouchSequence;
     return {stick[0] * width, -stick[1] * height};
 }
 
@@ -113,7 +118,7 @@ bool Win32TouchInput::takeCameraRecenter()
     return std::exchange(cameraRecenter, false);
 }
 
-std::vector<ULONGLONG> Win32TouchInput::takeCameraTaps()
+std::vector<CameraTap> Win32TouchInput::takeCameraTaps()
 {
     return std::exchange(cameraTaps, {});
 }
@@ -121,6 +126,16 @@ std::vector<ULONGLONG> Win32TouchInput::takeCameraTaps()
 std::vector<CameraTouchRelease> Win32TouchInput::takeCameraTouchReleases()
 {
     return std::exchange(cameraTouchReleases, {});
+}
+
+// OG-454: the left camera touch while it is down (outside a menu): CHudManager::update 0x324399 passes the touch no HUD
+// element claimed to its default receiver's processTouch (0x3245fc) in every frame it is active.
+std::optional<CameraTouchHold> Win32TouchInput::takeCameraTouchHold()
+{
+    if (mouseSlot < 0 || menuPointer) return std::nullopt;
+    leftTouch.held = true;
+    return CameraTouchHold{leftTouch.sequence, leftTouchLast.x, leftTouchLast.y,
+                           std::exchange(leftTouchDisplacement, {})};
 }
 
 void Win32TouchInput::startMenuPointer()
@@ -193,6 +208,11 @@ void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
         if (pressed & XINPUT_GAMEPAD_DPAD_LEFT) --radioStep;
         if (pressed & XINPUT_GAMEPAD_DPAD_RIGHT) ++radioStep;
     }
+    // OG-454: the right stick out of its dead zone is one camera touch (its own sequence) until it returns.
+    const bool stickOut = normalizedStick(state.sThumbRX, state.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) !=
+                          std::array<float, 2>{};
+    if (!stickOut) stickTouchSequence = 0;
+    else if (!stickTouchSequence) stickTouchSequence = ++cameraTouchCount;
     gamepad = state;
 }
 
@@ -286,6 +306,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         cameraDragging = true;
         cameraDownMs = GetTickCount64();
         cameraTravel = {};
+        rightTouchSequence = ++cameraTouchCount;
         SetCapture(window);
         return true;
     }
@@ -307,7 +328,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
                 const auto releasedMs = GetTickCount64();
                 // CameraManager treats short releases with at most nine pixels per axis as taps.
                 if (releasedMs - cameraDownMs < 500 && cameraTravel[0] <= 9 && cameraTravel[1] <= 9)
-                    cameraTaps.push_back(releasedMs);
+                    cameraTaps.push_back({releasedMs, rightTouchSequence});
                 cameraDragging = false;
                 if (GetCapture() == window) ReleaseCapture();
             }
@@ -347,16 +368,16 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         touchBegan(point, mouseSlot);
         pressed = point.x >= 0 && point.x < width && point.y >= 0 && point.y < height;
         recordPointer({point.x, point.y, true, false});
-        leftTouch = {GetTickCount64(), 0, point.x, point.y, {}, ++leftTouchCount};
-        leftTouchLast = point;
+        leftTouch = {GetTickCount64(), 0, point.x, point.y, {}, ++cameraTouchCount, false};
+        leftTouchFirst = leftTouchLast = point;
+        leftTouchDisplacement = {};
     } else if (type == WM_LBUTTONUP) {
         touchEnded(point, mouseSlot);
         mouseSlot = -1;
         // OG-449: outside a menu, the left button's touch is the camera finger's (CHudManager's default receiver,
         // CameraManager::processTouch / processTouchRelease); the release is reported with its touch point.
         if (!menuPointer && valid) {
-            leftTouch.travel[0] += std::abs(point.x - leftTouchLast.x);
-            leftTouch.travel[1] += std::abs(point.y - leftTouchLast.y);
+            leftTouch.net = {point.x - leftTouchFirst.x, point.y - leftTouchFirst.y};
             leftTouch.releaseMs = GetTickCount64();
             leftTouch.x = point.x;
             leftTouch.y = point.y;
@@ -367,8 +388,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     } else if (mouseSlot >= 0) {
         touchMoved(point, mouseSlot);
         recordPointer({point.x, point.y, true, true});
-        leftTouch.travel[0] += std::abs(point.x - leftTouchLast.x);
-        leftTouch.travel[1] += std::abs(point.y - leftTouchLast.y);
+        leftTouchDisplacement[0] += point.x - leftTouchLast.x;
+        leftTouchDisplacement[1] += point.y - leftTouchLast.y;
         leftTouch.x = point.x;
         leftTouch.y = point.y;
         leftTouchLast = point;

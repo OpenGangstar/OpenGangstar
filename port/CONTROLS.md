@@ -252,13 +252,17 @@ CameraManager::processTouchRelease 0x333095 handles its release, as on the devic
 | On the locked NPC again | Releases the lock: `_SetTarget(0, true)`. |
 | On nothing, while a target is held | Releases the lock. |
 | Two clicks within 499 ms | A double tap: releases the lock. |
-| Held more than 499 ms, or moved more than 9 units (480 x 320) on an axis | A drag: nothing is locked. |
+| Held more than 499 ms, or moved more than 9 units (480 x 320) on an axis | A drag: nothing is locked. OG-454: the drag turns the camera, as the right-button drag does (CameraManager::processTouch in each frame it is down). |
 | On an ally (+4 without bit 2), a dead NPC, or something off screen | Nothing. |
 | Begun while the camera takes no touch (a shop menu, a failure, a mission title, a cinematic, a blocking tutorial caption it dismisses) | Nothing: GSGameplay's CHudManager never passed it to CameraManager::processTouch. |
 
 The punch press (F, gamepad Y) still takes the best target when none is held. Q and gamepad X only release.
 In a car a click locks nothing: the original's `Lock::setTarget` has no production Lock. CAMERA.md
 "Tap targeting (OG-449)" describes the original and the binding.
+
+OG-454: the same closed-frame rule applies to the right button's drags and taps and to the right stick. A drag or
+tap whose touch began while the camera took no touch reaches nothing, and under a blocking caption no drag or tap
+reaches the camera. CAMERA.md "The camera finger (OG-454)" describes the frames.
 
 ### Steering sign (OG-421)
 

@@ -427,6 +427,7 @@ void verifyCharacterBodies(); // OG-485
 void verifyPlayerLock();
 void verifyCameraTapLock();
 void verifyNoLockPunch();
+void verifyCameraFinger(); // OG-454
 void verifyPlayerPunchSwing();
 void verifyPlayerCombatInput(); // OG-457
 void verifyPlayerControlLocks(); // OG-461

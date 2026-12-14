@@ -440,9 +440,13 @@ callers.
       `locoLockTarget` and the payphone lock and returns to follow per the
       flags240 rule.
   - The gamepad right-stick click performs the double-tap action.
-  - OG-449: the left button is the camera finger. Its release is a touch
-    at its first frame with its point, then the release (see "Tap
-    targeting (OG-449)").
+  - OG-449 / OG-454: the left button is the camera finger. It is a
+    `processTouch` with its point and displacement in each frame it is
+    down (its drag turns the camera), then the release (see "Tap
+    targeting (OG-449)" and "The camera finger (OG-454)").
+  - OG-454: every camera touch (left button, right button, right stick)
+    takes one shared sequence number. The closed-frame rule below drops the
+    right button's taps and drags too.
 - **Movement basis.** `CityPlayback::walk` takes `cityCameraMoveForward`:
   player − `CameraManager::getPosition()`, or target − player while the
   player has a target, as in `PlayerTest::move`. It moves along that forward
@@ -505,20 +509,27 @@ The original, on foot (ARM, `llvm-objdump --mcpu=arm1136jf-s`):
 
 The port, on the default Play path:
 
-- **Input.** `Win32TouchInput` reports each left-button touch outside a menu
-  when it is released (`takeCameraTouchReleases`). The report holds the down
-  and up times, the last point in 480 x 320 units, and the summed |move|
-  per axis.
-- **Drag.** A release past 9 per axis is a drag and is dropped. The left drag
-  does not turn the camera on this path; the right button does.
+- **Input.** `Win32TouchInput` reports the left-button touch outside a menu
+  in each frame it is down (`takeCameraTouchHold`: its point in 480 x 320
+  units and its displacement since the last frame), and when it is released
+  (`takeCameraTouchReleases`: the down and up times, the last point, and the
+  displacement from the first point).
+- **Frames.** `cityCameraFingerFrame` (city_view.cpp, OG-454) passes the held
+  touch to `processTouch` in each frame, with its point and displacement, so
+  the left drag turns the camera as the right one does. The release is
+  `processTouchRelease` in the next frame, and the manager classifies it as
+  drag, tap or double tap. There is no pre-filter in vulkan.cpp any more.
+- **Quick touches.** A touch that began and ended between two frames is one
+  `processTouch` at its down time with its displacement, then the release at
+  its up time. The device's CHudManager would never see such a touch
+  (TouchScreenBase::touchEnded 0x34c3c9 deactivates the slot at once). The
+  port keeps it so that a click shorter than a frame, and the harness tap,
+  still work.
 - **Closed frames.** A touch that began before a frame in which the camera took
   no touch (a shop menu, a failure, a mission title, a cinematic, or a
   GSBlockingTutorial caption, which is a pushed GameState) is dropped: GSGameplay's
-  CHudManager never passed it to `processTouch`. Each report carries a sequence
-  number for this test.
-- **Classification.** Otherwise vulkan.cpp calls `cityCameraTouch` with the
-  point at the down time, then `cityCameraRelease` at the up time. The manager
-  classifies the release as drag, tap or double tap.
+  CHudManager never passed it to `processTouch`. Each touch carries a sequence
+  number for this test (see "The camera finger (OG-454)").
 - **Tap.** `cityCameraTap` (city_view.cpp) runs the tap action:
   - The ray comes from `CityPlayback::viewFrustum` (the frustum OG-447 binds
     for `isVisibleOnScreen`).
@@ -531,6 +542,82 @@ The port, on the default Play path:
   - `cityCameraTrackTarget` then enters the lock camera.
 - **Allies.** Script 27's allies (+4 0x240) cannot be tapped, as in the
   original.
+
+### The camera finger (OG-454)
+
+The original (ARM, `llvm-objdump --mcpu=arm1136jf-s`):
+
+- **`CHudManager::update` 0x324399.** Each HUD element claims the touch that
+  began in its region (`getTouchIDInitiatedInRegion`, vt+0x38). The touch list
+  (`getTouchIDList`, vt+0x54) is then compared with the claimed list. The first
+  unclaimed touch goes to the default receiver's `processTouch(id)` (vt+0,
+  0x3245fc), in every frame. With no unclaimed touch, and while the receiver
+  is used (vt+8), it calls `processTouchRelease` (vt+4, 0x3245f6).
+- **`CameraManager::processTouch` 0x332bf1.** It returns when touch input is
+  off, in mode 4, for menu-consumed cursors, or in a cinematic. Otherwise:
+  - the first call stores the time (+4);
+  - it adds |`getTouchDisplacement`| per axis to +0xa4 / +0xa8, resetting them
+    on the first call of a drag (+0x9a);
+  - it calls `FollowCamera::updateAngles(2·dx, dy)` 0x33321c or
+    `VehicleCamera::updateAngles(dx, dy)` 0x3350fc for the current camera;
+  - it stores `getTouchPoint` at +0x9c / +0xa0 and sets +0x99 (used).
+- **The touch screen clear.** A pushed GameState stops GSGameplay's updates,
+  because StateMachine::update 0x2d6368 updates only the top state.
+  `GS3DStuff::resume` 0x2dc361 and `wakeup` 0x2dc32d, through
+  `StateMachine::popState` 0x2d63f9's resume, call `TouchScreenBase::clear`
+  0x34c399, which makes every slot inactive. `GSBlockingTutorial::ctor`
+  0x2e0cf5 and the shop, busted and fade states' constructors do the same.
+  `touchMoved` 0x34c78d returns for an inactive slot, and `getTouchIDList`
+  0x34cbc1 lists only active slots. So a touch begun before a pushed state
+  never reaches the camera again. While +0x99 is still set, the first
+  GSGameplay frame after the pop finds no touch and calls
+  `processTouchRelease`.
+- **Cinematics clear too.** `ScriptManager::update` tests `isInCinematic`
+  (0x33f586) and, in a cinematic frame, branches to 0x33f8c0: it updates the
+  skip button (+0x48) and, unless a touch began in the skip button's region
+  (`getTouchIDInitiatedInRegion`, 0x33f8f0), calls
+  `ScriptManager::checkScreenPress` (0x33f8fa). checkScreenPress 0x33f4c9
+  ends with `TouchScreenBase::clear` (0x33f502). So every cinematic frame
+  drops the touches begun so far, and a touch held into a cinematic never
+  reaches the camera again. `processTouch` and `processTouchRelease` also
+  return under `isInCinematic` (0x332c1a, 0x3330c6) without clearing +0x99,
+  so the held touch's release is the first `processTouchRelease` after the
+  cinematic. (The port's script layer models this branch in
+  retail_mission.cpp, `skipButtonTouched` / `checkScreenPress`.)
+
+The port (`CityCameraFinger`, `cityCameraFingerFrameStart`,
+`cityCameraFingerFrame`):
+
+- **Sequences.** `Win32TouchInput` numbers every camera touch with one
+  counter (`cameraTouchSequence`): the left button's touch, the right
+  button's touch, and the right stick from the moment it leaves its dead
+  zone. Each left release and hold, each right tap
+  (`CameraTap::sequence`) and the frame's drag (`cameraDragSequence`)
+  carry their touch's number.
+- **Frame start.** Each CityRender gameplay frame starts, before the shop and
+  repair early returns, by recording the last touch begun so far. If the last
+  frame was closed, every touch up to the one recorded before it is dropped.
+- **Open frames.** A frame is open only when the camera block runs outside a
+  cinematic and with no blocking caption. A cinematic frame is closed because
+  the original's cinematic frame clears the touch screen (above); the
+  touch that began on the skip button, which the original does not clear,
+  has no counterpart on this path (the cutscene skip is a key,
+  `takeCutsceneSkip`).
+- **Right button and stick.** A drag is one `processTouch` per frame. Its
+  release is the first open frame without one. A tap is a still touch and
+  its release at its time, with no point. Both are dropped when their touch
+  began before a closed frame, and a closed frame passes none.
+- **Left button.** The held touch is a `processTouch` in each open frame. Its
+  release in an open frame is `processTouchRelease`, and a tap runs
+  `cityCameraTap`. A release that comes in a closed frame waits for the next
+  open frame. A held touch that a closed frame dropped is released at the
+  first open frame, as the original's release after the clear; its later
+  moves and its release reach nothing.
+- **Approximation.** The displacement is the frame's sum of moves (480 x 320
+  units), not `getTouchDisplacement`'s last move delta, as for the right
+  button (OG-148).
+- **Tests.** `verifyCameraFinger` (tests/city_collision_lock.cpp) and
+  `verifyCameraTouchReleases` (tests/win32_input.cpp).
 
 ### Deviations eliminated
 
@@ -565,13 +652,36 @@ original code:
 ### Remaining and unbound
 
 - **Tap targeting in a car, and taps on other objects.** OG-449 binds the
-  on-foot tap (below). In a car (mode 2) the original's `Lock::setTarget(hit)`
-  has no production Lock, so a car tap targets nothing. The tap's candidates
-  are the fight Characters, the payphone attacker and the player. Vehicles,
-  ambient pedestrians and other list-0 objects are not candidates. The
-  original's non-primary pass could hit them when their +4 has bit 2.
+  on-foot tap (below). OG-454 confirmed both items are still blocked:
+  - In a car (mode 2) the original calls `Lock::setTarget(hit)` (0x3331ea).
+    CityRender has no Lock: `RetailLockInstance` exists only in the
+    `--retail-session` world session (LOCK.md "Production duplicates"), so a
+    car tap targets nothing.
+  - The tap's candidates are the fight Characters, the payphone attacker and
+    the player. The original's non-primary pass (`getClickedTarget(ray,
+    false)`, 0x33307a) takes any list-0 object with +4 bit 2, a scene node,
+    `isDead` false and a skin mesh. `LevelObject::isDead` 0x2f74f5 returns
+    true and `LevelObject::getSkinMesh` 0x2f74f9 returns NULL, so only
+    Characters and Vehicles can be hit. `Vehicle::getSkinMesh` 0x307b19
+    returns +0x144 (the skin, +324) and `Vehicle::isDead` 0x307b71 tests
+    health (+0x398) ≤ 0. All 44 vehicle metatypes carry +4 0x244 (bit 2
+    set), so on foot a tap on a car would lock it.
+  - The port has no player target that is a Vehicle. `locoLockTarget` and
+    the payphone lock name fight Characters, the lock camera tracks only
+    those, and the punch on a Vehicle target is not ported. Ambient
+    pedestrians are not list-0 NPCs yet (OG-489). `playerAttackableTarget`
+    has the same gap.
 - **Right-button taps carry no point.** A right-button tap (the camera drag
   button) still only feeds the tap and double-tap timing.
+- **Quick left touches (deviation, kept on purpose).** A left touch that
+  began and ended between two frames reaches the camera as one
+  `processTouch` and its release (see "Quick touches" above). The device
+  would never see it. Win32 can deliver a click's down and up in one message
+  batch, and the harness tap (S26) does, so dropping it would lose real
+  clicks.
+- **Displacement (approximation).** A frame's displacement is the sum of
+  its moves, not `getTouchDisplacement`'s last move delta (0x34c8c5), for
+  both buttons.
 - **FPSCamera (mode 4).** The production has no SniperControlHandler or
   CControlManager sniping, so nothing enters mode 4. The FPS host calls throw
   `std::logic_error` if reached.

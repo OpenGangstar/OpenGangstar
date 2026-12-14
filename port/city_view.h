@@ -1604,6 +1604,56 @@ struct CityCameraTap {
 };
 CityCameraTap cityCameraTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240,
                             const CityCinematicPlacement* payphoneLock);
+
+// OG-454: the default Play path's camera finger: CHudManager::update 0x324399's default receiver (CameraManager) over
+// the Windows camera inputs. Every touch (left button, right button, right stick) carries one shared sequence number.
+// CHudManager passes the touch no HUD element claimed to processTouch (0x3245fc) in each frame it is active, and
+// calls processTouchRelease (0x3245f6) in the first frame with none while CameraManager +0x99 (used) is set.
+// Closed frames: a frame in which the camera took no touch (a caption, a menu, a cinematic, a failure screen) drops
+// every touch begun before it: a pushed GameState's frames never run GSGameplay's CHudManager, and GS3DStuff::resume
+// 0x2dc361 / wakeup 0x2dc32d (and GSBlockingTutorial::ctor 0x2e0cf5) clear the touch screen (TouchScreenBase::clear
+// 0x34c399), after which the held touch's moves and its end reach nothing (touchMoved 0x34c78d returns for an
+// inactive slot, getTouchIDList 0x34cbc1 lists only active ones). A cinematic frame clears as well:
+// ScriptManager::update calls checkScreenPress 0x33f4c9 (at 0x33f8fa, unless a touch began on the skip button), which
+// ends in clear.
+struct CityCameraFinger {
+    uint32_t frameSequence = 0;   // the last touch begun when this frame started
+    uint32_t closedSequence = 0;  // touches up to this one began before a closed frame
+    bool open = false;            // this frame's camera took touches
+    bool dragHeld = false;        // a right-button / stick drag fed processTouch and is not released yet
+    uint32_t held = 0;            // the left touch fed processTouch per frame and not released yet (0: none)
+};
+struct CityCameraFingerTap {
+    uint32_t releaseMs = 0;
+    uint32_t sequence = 0;
+};
+struct CityCameraFingerHold {
+    uint32_t sequence = 0;
+    std::array<int16_t, 2> point{};          // 480 x 320 units
+    std::array<int32_t, 2> displacement{};   // since the last frame
+};
+struct CityCameraFingerRelease {
+    uint32_t touchMs = 0, releaseMs = 0;
+    std::array<int16_t, 2> point{};
+    std::array<int32_t, 2> net{};  // the release point - the first point
+    uint32_t sequence = 0;
+};
+struct CityCameraFingerInput {
+    uint32_t nowMs = 0;
+    std::array<float, 2> drag{};    // the right button's / stick's displacement this frame (480 x 320)
+    uint32_t dragSequence = 0;
+    std::vector<CityCameraFingerTap> taps;          // right-button taps
+    std::optional<CityCameraFingerHold> hold;       // the left touch, down at this frame
+    std::vector<CityCameraFingerRelease> releases;  // left touches released since the last frame
+};
+// At the start of every CityRender gameplay frame (before any early return): a frame that left `open` false closes.
+void cityCameraFingerFrameStart(CityCameraFinger& finger, uint32_t touchSequence);
+// The frame's camera touches, in the walking frame's camera block. `blocked`: a GSBlockingTutorial caption holds the
+// frame. A left tap runs cityCameraTap (`payphoneTargetLocked` follows its lock); a double tap on foot clears it.
+void cityCameraFingerFrame(CityCameraWorld& world, CityCameraFinger& finger, const CityCameraFingerInput& input,
+                           const CityOpening& opening, const CityTerrain& terrain, CityPlayback& playback,
+                           bool& payphoneTargetLocked, const CityCinematicPlacement* payphoneLock, bool inCinematic,
+                           bool blocked, uint32_t flags240);
 // PlayerTest::move's horizontal basis: player - CameraManager::getPosition(), or target - player
 // while the player has a target. Zero when degenerate.
 std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const CityCameraScene& scene);

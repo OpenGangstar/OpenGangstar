@@ -10427,9 +10427,9 @@
     },
     {
       "id": "OG-454",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Camera input follow-ups: apply the closed-frame rule (no touch begun under a caption, menu, cinematic or failure screen) to right-button camera taps and drags; a payphone no-lock punch test (surviving mutation); once the left drag turns the camera, pass its movement to the camera manager and drop the vulkan.cpp > 9 pre-filter; tap lock in a car once a production Lock exists; vehicles and other +4 bit 2 objects as second-pass tap candidates.",
-      "notes": "From the OG-449/451 review."
+      "notes": "From the OG-449/451 review. Done (BATCH157, no pin moved): one camera-touch sequence for the left button, right button and right stick; the closed-frame rule (no touch begun under a caption, menu, cinematic or failure screen; TouchScreenBase::clear 0x34c399 on GS3DStuff::resume/wakeup and ScriptManager::checkScreenPress 0x33f502 in cinematic frames) now covers right taps, right drags and the stick; the held left touch reaches CameraManager::processTouch 0x332bf1 every frame and its release processTouchRelease 0x333095, so the left drag turns the camera and the vulkan.cpp > 9 pre-filter is gone; the camera-finger logic moved into city_view (CityCameraFinger); payphone no-lock punch test. Deviations (CAMERA.md): a touch that begins and ends between two frames is kept (Win32 batches a click); displacement is the sum of the frame's moves. Open: tap lock in a car (CityRender holds no RetailLock, OG-151); Vehicles as tap candidates (Vehicle::getSkinMesh 0x307b19, isDead 0x307b71; the port cannot target a Vehicle)."
     },
     {
       "id": "OG-455",

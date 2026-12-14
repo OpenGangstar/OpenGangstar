@@ -1371,13 +1371,10 @@ struct CityRender : CityMaterialPipelines {
     bool cameraUpdating = false;     // set by the first gameplay-loop frame (GS3DStuff::update)
     double cameraElapsedMs = 0;      // the frame's elapsed time, consumed by the next update
     std::vector<CityScriptCamera> startupCameraCommands;  // the last startup frame's VM commands
-    bool cameraDragHeld = false;     // a drag touch is down (cityCameraTouch since the release)
-    // OG-449: whether the last frame's CameraManager took touches (GSGameplay's CHudManager update ran, outside a
-    // cinematic and a GSBlockingTutorial), the last left touch begun before that frame, and the last left touch
-    // (CameraTouchRelease::sequence) begun before a frame that took none: it never reached CameraManager::
-    // processTouch, so its release is none.
-    bool cameraTouchOpen = false;
-    unsigned cameraTouchFrameSequence = 0, cameraTouchClosedSequence = 0;
+    // OG-449 / OG-454: the camera finger across frames (city_view's CityCameraFinger): the drag and left touch the
+    // camera holds, whether the last frame's CameraManager took touches (GSGameplay's CHudManager update ran, outside a
+    // cinematic and a GSBlockingTutorial), and the last touch begun before a frame that took none.
+    CityCameraFinger cameraFinger;
     CityFrameProbe probe;
 };
 
@@ -7546,8 +7543,9 @@ void loadCityCamera(CityRender& city)
     city.sceneCameraTimeline = {};
     city.cameraUpdating = false;
     city.cameraElapsedMs = 0;
-    city.cameraDragHeld = false;
-    city.cameraTouchOpen = false;
+    city.cameraFinger.dragHeld = false;
+    city.cameraFinger.held = 0;
+    city.cameraFinger.open = false;
     city.startupCameraCommands.clear();
     const bool inCinematic = city.startup.has_value();
     cityCameraLoad(city.camera, cityCameraScene(city), inCinematic);
@@ -11255,11 +11253,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(camera));
             }
             const bool pressed = touch->takePress() || scriptedPress;
-            // OG-449: a left touch that began while the last frame's CameraManager took no touch (a shop menu, a
-            // failure, a mission title, a cinematic, a GSBlockingTutorial caption the press dismissed) is not a camera touch.
-            if (!std::exchange(cityRender->cameraTouchOpen, false))
-                cityRender->cameraTouchClosedSequence = cityRender->cameraTouchFrameSequence;
-            cityRender->cameraTouchFrameSequence = touch->cameraTouchSequence();
+            // OG-449 / OG-454: a camera touch (either button, the stick) that began while the last frame's CameraManager
+            // took no touch (a shop menu, a failure, a mission title, a cinematic, a GSBlockingTutorial caption the press
+            // dismissed) is not a camera touch.
+            cityCameraFingerFrameStart(cityRender->cameraFinger, touch->cameraTouchSequence());
             bool skip = touch->takeCutsceneSkip();
             const bool interact = touch->takeVehiclePress();
             using RepairShop = CityRender::RepairShop;
@@ -11326,6 +11323,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->takeCameraDrag();
                 touch->takeCameraTaps();
                 touch->takeCameraTouchReleases();
+                touch->takeCameraTouchHold();
                 touch->takeCameraRecenter();
                 presentCity(*cityRender, info.imageExtent);
                 return false;
@@ -11394,6 +11392,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
             const auto cameraTouchReleases = touch->takeCameraTouchReleases();
+            const auto cameraTouchHold = touch->takeCameraTouchHold();
             const bool recenterCamera = touch->takeCameraRecenter();
             // OG-480: the frame's Vehicle part of GS3DStuff::update, shared by the walking frames' object pass and the
             // cinematic frames' (below): PlayerTest::Update's car interaction and the Vehicle updates and physics
@@ -13438,69 +13437,50 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // release. Taps arrive as release times; each is a zero-displacement touch and
                 // its release at that time. Gamepad right-stick click performs the double-tap
                 // action. The manager decides tap/double tap/drag with the original's thresholds.
+                // OG-449 / OG-454: the left button is the camera finger (TouchScreenWin32's left mouse; the Play path
+                // has no HUD touch routing, so CHudManager's default receiver takes it): processTouch with its point
+                // and displacement in every frame it is down, processTouchRelease after it, and a tap runs
+                // tappedTarget (cityCameraTap). Every camera touch begun before a closed frame is dropped
+                // (cityCameraFingerFrame: GSBlockingTutorial is a pushed GameState, so GSGameplay's CHudManager does
+                // not see its press).
                 if (!sceneEnded) {
                     auto& world = cityRender->camera;
-                    const auto scene = cityCameraScene(*cityRender);
                     const bool cameraCinematic = cinematic || postFight;
                     const auto flags240 = cityRender->scriptPlayerCar.flags240;
-                    const auto now = static_cast<uint32_t>(GetTickCount64());
-                    // PlayerTest::_SetTarget(0, true) also drops the payphone pursuer lock.
-                    const auto clearedTarget = [&](bool wasVehicle) {
-                        if (!wasVehicle) cityRender->payphoneTargetLocked = false;
+                    const int touchWidth = touch->getRightBound() + 1, touchHeight = touch->getBottomBound() + 1;
+                    const auto touchPoint = [&](short x, short y) {
+                        return std::array<int16_t, 2>{static_cast<int16_t>(x * 480 / std::max(touchWidth, 1)),
+                                                      static_cast<int16_t>(y * 320 / std::max(touchHeight, 1))};
                     };
-                    const auto release = [&](uint32_t time) {
-                        const bool wasVehicle = world.manager.mode == 2;
-                        if (cityCameraRelease(world, scene, time, false, cameraCinematic, flags240) ==
-                            RetailCameraReleaseAction::doubleTap)
-                            clearedTarget(wasVehicle);
-                    };
-                    if (cameraDrag != std::array<float, 2>{}) {
-                        cityCameraTouch(world, cameraDrag, now, false, cameraCinematic);
-                        cityRender->cameraDragHeld = true;
-                    } else if (std::exchange(cityRender->cameraDragHeld, false)) {
-                        release(now);
-                    }
-                    for (const auto tap : cameraTaps) {
-                        cityCameraTouch(world, {}, static_cast<uint32_t>(tap), false, cameraCinematic);
-                        release(static_cast<uint32_t>(tap));
-                    }
-                    // OG-449: the left button is the camera finger (TouchScreenWin32's left mouse; the Play path has
-                    // no HUD touch routing, so CHudManager's default receiver takes it). CameraManager::processTouch
-                    // at the touch's first frame stores its point (+0x9c) and sums |displacement| per axis; the
-                    // left drag does not turn the camera on this path (the right button does), so a release past
-                    // processTouchRelease's 9 per axis is a drag release and is dropped here. Otherwise the manager
-                    // classifies it (more than 499 ms: drag; a tap within 499 ms of the last: double tap) and a tap
-                    // runs tappedTarget (cityCameraTap): the target under the point is locked, tapped again let go.
-                    // GSBlockingTutorial is a pushed GameState: GSGameplay (CHudManager) does not see its press.
-                    cityRender->cameraTouchOpen = !cameraCinematic && !cityGs3dUpdateBlocked(*cityRender);
-                    for (const auto& touchRelease : cameraTouchReleases) {
-                        if (!cityRender->cameraTouchOpen ||
-                            touchRelease.sequence <= cityRender->cameraTouchClosedSequence)
-                            continue;
-                        if (touchRelease.travel[0] > 9 || touchRelease.travel[1] > 9) continue;
-                        const int touchWidth = touch->getRightBound() + 1, touchHeight = touch->getBottomBound() + 1;
-                        const std::array<int16_t, 2> point{
-                            static_cast<int16_t>(touchRelease.x * 480 / std::max(touchWidth, 1)),
-                            static_cast<int16_t>(touchRelease.y * 320 / std::max(touchHeight, 1))};
-                        cityCameraTouch(world, {}, static_cast<uint32_t>(touchRelease.touchMs), false, cameraCinematic,
-                                        point);
-                        const bool wasVehicle = world.manager.mode == 2;
-                        const auto action = cityCameraRelease(world, scene, static_cast<uint32_t>(touchRelease.releaseMs),
-                                                              false, cameraCinematic, flags240);
-                        if (action == RetailCameraReleaseAction::doubleTap) clearedTarget(wasVehicle);
-                        if (action != RetailCameraReleaseAction::tap) continue;
-                        const auto* payphoneLock = cityRender->payphoneLockTarget && !cityRender->payphoneRevealMs
-                                                       ? cityRender->payphoneLockTarget
-                                                       : nullptr;
-                        const auto tapped = cityCameraTap(world, scene, flags240, payphoneLock);
-                        if (tapped.action == CityCameraTapAction::released) cityRender->payphoneTargetLocked = false;
-                        if (tapped.action == CityCameraTapAction::locked)
-                            cityRender->payphoneTargetLocked = !playback.locoOpponents.count(*tapped.target);
-                    }
+                    CityCameraFingerInput fingerInput;
+                    fingerInput.nowMs = static_cast<uint32_t>(GetTickCount64());
+                    fingerInput.drag = cameraDrag;
+                    fingerInput.dragSequence = touch->cameraDragSequence();
+                    for (const auto& tap : cameraTaps)
+                        fingerInput.taps.push_back({static_cast<uint32_t>(tap.releaseMs), tap.sequence});
+                    if (cameraTouchHold)
+                        fingerInput.hold = CityCameraFingerHold{cameraTouchHold->sequence,
+                                                                touchPoint(cameraTouchHold->x, cameraTouchHold->y),
+                                                                {cameraTouchHold->displacement[0] * 480 / std::max(touchWidth, 1),
+                                                                 cameraTouchHold->displacement[1] * 320 / std::max(touchHeight, 1)}};
+                    for (const auto& touchRelease : cameraTouchReleases)
+                        fingerInput.releases.push_back({static_cast<uint32_t>(touchRelease.touchMs),
+                                                        static_cast<uint32_t>(touchRelease.releaseMs),
+                                                        touchPoint(touchRelease.x, touchRelease.y),
+                                                        {touchRelease.net[0] * 480 / std::max(touchWidth, 1),
+                                                         touchRelease.net[1] * 320 / std::max(touchHeight, 1)},
+                                                        touchRelease.sequence});
+                    const auto* payphoneLock = cityRender->payphoneLockTarget && !cityRender->payphoneRevealMs
+                                                   ? cityRender->payphoneLockTarget
+                                                   : nullptr;
+                    cityCameraFingerFrame(world, cityRender->cameraFinger, fingerInput, cityRender->opening,
+                                          cityRender->terrain, playback, cityRender->payphoneTargetLocked, payphoneLock,
+                                          cameraCinematic, cityGs3dUpdateBlocked(*cityRender), flags240);
                     if (recenterCamera && !cameraCinematic && world.manager.touchScreenInputs) {
                         const bool wasVehicle = world.manager.mode == 2;
-                        cityCameraDoubleTap(world, scene, flags240);
-                        clearedTarget(wasVehicle);
+                        cityCameraDoubleTap(world, cityCameraScene(*cityRender), flags240);
+                        // PlayerTest::_SetTarget(0, true) also drops the payphone pursuer lock.
+                        if (!wasVehicle) cityRender->payphoneTargetLocked = false;
                     }
                 }
                 playDoorSounds(doorSounds);
