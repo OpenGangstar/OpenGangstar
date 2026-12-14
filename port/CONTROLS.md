@@ -291,14 +291,24 @@ retail session's gamepad Y weapon button is not reused: on the default Play path
 
 A press reaches nothing while:
 
-- the button is hidden (only Fists unlocked) or the Player is seated (counted: the driving HUD's weapon button is not
-  drawn on CityRender, an open item);
+- the button is hidden (only Fists unlocked);
 - a CControlManager lock holds (a script lock, the car door, a cinematic) or GSBlockingTutorial holds the HUD
   (onEvent 0x32ed5d and CHudManager::lock drop it; counted);
 - the weapon shop menu is open (CHudManager::lock: counted);
 - PlayerTest +0x1f8 is set (Revive's `lockSwitchWeapon`): `switchWeapon` returns (counted).
 
 Every outcome is counted in the `OG-497:` line CityRender prints with its OG-493 / OG-496 lines.
+
+**In a car (OG-506).** The driving IHud shows the same button (CDrivingHud flag bit 8, set and cleared with the walking
+one's by CHudManager::toggleWeaponSelector), at the same place, so the inputs above work while driving. The active
+handler is then CDrivingControlHandler (CControlManager::enterCar 0x32d41a): its onEvent 0x32da91 drops every button
+under CControlManager::isLocked and ScriptManager::isInCinematic, and the weapon button's Released runs
+CDrivingControlHandler::handleWeaponSwitched 0x32d911, the same `PlayerTest::switchWeapon(false)` (0x32d91a). The gun is
+not drawn while seated (the player's mesh is hidden: PlayerTest::startDriving's hideMesh 0x303b26). The press is counted
+as "in a car" in the `OG-497:` line. Not modelled: onEvent's third drop, `Race::getState() == 1` (the race countdown,
+0x32dacc): CityRender's race keeps no Race state word. The driving HUD's attack button (VirtualButton +100, frame 173,
+type 0: CDrivingControlHandler::handleAttackPressed / Held 0x32d935 / 0x32d925, Vehicle::shoot 0x310909, the drive-by)
+is neither drawn nor routed on CityRender, as no VirtualButton but the weapon button is (open item).
 
 ### Steering sign (OG-421)
 

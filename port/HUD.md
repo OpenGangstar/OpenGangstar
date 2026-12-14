@@ -534,8 +534,8 @@ layer order.
   while they are visible and blinking, as CHudManager::update's routing pass does. The button's touch region
   (GetFrameFromAFrame's first part: (459, 0)..(558, 99) in the retail sprite, (371, 0)..(470, 99) on CityRender's
   screen after the same shift) takes the finger (CONTROLS.md "Weapon
-  button on the default Play path (OG-497)"); a press clears its blink (HudElement::blink(false, false)). The driving
-  HUD's weapon button is not drawn (open item).
+  button on the default Play path (OG-497)"); a press clears its blink (HudElement::blink(false, false)). OG-506: the driving
+  IHud's button (its bit 8) is drawn and touchable the same way ("OG-506" below).
 
 ## OG-503: Screen mapping (CityRender and the retail session)
 
@@ -675,9 +675,8 @@ CHudManager show / hide / walking / driving calls follow the original:
 - **GSWeaponShopMenu** ctor 0x2e3c49 (hide at 0x2e3c6e) / dtor 0x2e3c1d (show at 0x2e3c2e) and **GSCarRepairMenu**
   ctor 0x2e1639 (hide at 0x2e1654) / dtor 0x2e1615 (show at 0x2e1626): `cityHudFrameSync` hides once when a shop menu
   opens and shows once when it closes. The weapon shop still draws its own Cash.
-- **CHudManager::walking 0x323b01 / driving 0x323b35** follow the seat each frame (`cityHudFrameSync`); the car exit
-  also calls walking (`CityPlayerCarHost::hudWalking`). The driving IHud's bit 4 (radio) reads the vehicle metatype;
-  CityRender passes none (counted in the mission unbound calls). Radio::show 0x32a661 reads CityRender's RetailAudio
+- **CHudManager::walking 0x323b01 / driving 0x323b35**: OG-506 moved them to CControlManager::enterCar / exitCar
+  ("OG-506" below); before, they followed the seat each frame. Radio::show 0x32a661 reads CityRender's RetailAudio
   through `CityHudInput`.
 - **ArmorBar::update 0x32728d** runs each frame: visible iff armor > 0 and not driving, independent of the IHud.
 - `wantedMeter` (the +164 copy CityRender draws) follows component bit 14 at every CHudManager call.
@@ -692,9 +691,104 @@ matrix (cp19, cp20, cp25_2..cp30_7, cp36 counter lines; the leave variants) and 
 diagnostic: the mission cinematics only store their state) reproduces the earlier matrix baseline in every case and
 the old cp31 pin. The opening, retail-session and frame digests do not move (the HUD does not feed them).
 
-Open items: the HUD draws under the script fades (no fade over the HUD); the driving HUD's weapon button and CarBar are
-not drawn; the walking / driving switch runs per frame from the seat, not at CControlManager::enterCar; the timeline
-cinematics' 3 -> 0 is collapsed to one frame; the skip button +0x48 is not drawn for the mission cinematics (counted).
+Open items: the HUD draws under the script fades (no fade over the HUD); the timeline cinematics' 3 -> 0 is collapsed
+to one frame; the skip button +0x48 is not drawn for the mission cinematics (counted). (The driving HUD's weapon button,
+CarBar, radio metatype and the walking / driving switch timing: OG-506 below.)
+
+## OG-506: CityRender's driving HUD
+
+**The original.**
+
+- **CControlManager::enterCar 0x32d38d** (PlayerTest::updateCarInteraction case 5, 0x304282): the active handler's
+  deactivate (vt+0x10), PlayerTest::startDriving 0x303ab9 (stores the car as Character +0xc0, hides the mesh), then
+  PlayerTest::getVehicle's Vehicle +0x158 (+344) bit 23 (0x800000, the car's radio on; Vehicle(int) sets it): set gives
+  ToggleButton +0x68 toggled (+0x40) = 1 and Radio +0x6c +0x54 &= ~1 (0x32d3ca..0x32d3d8), clear gives toggled = 0 and
+  +0x54 |= 1 (0x32d42c..0x32d43a); CHudManager::driving 0x32d3dc; MiniMap (CHudManager +0x88) +0x44 = the car
+  (0x32d3f4); with the bool, CameraManager::enterMode(2, car, 0.1, 0); the handler becomes CDrivingControlHandler (+8)
+  and is activated (0x32d41a).
+- **CControlManager::exitCar 0x32d501**: CHudManager::walking (0x32d510) first, the handler's deactivate, MiniMap +0x44
+  = the player, with the bool enterMode(0, player, 0.3, 0), then COnFootControlHandler. Its callers:
+  finishedStopDriving 0x301e38, updateCarInteraction's jump-out 0x304574, teleportTo 0x3049bc, Respawn 0x304a70 and
+  Vehicle::disable 0x311128. CHudManager::walking is also called directly by teleportTo 0x3048e8 and Vehicle::disable
+  0x31111c, and by CControlManager::exitSniping 0x32d47a. No other code calls CHudManager::driving / walking.
+- **CHudManager::driving 0x323b35 / walking 0x323b01**: wasVisible = activeHud vt+8; activeHud vt+4 hide; activeHud =
+  +0xc (driving) / +8 (walking); AnalogStick::switchMode(0 / 2); show (vt+0) only when it was visible.
+- **The driving IHud** (CDrivingHud, flags 0x19c0e198): bits 3 (buttons +60 / +64: frames 175 / 176, accelerate /
+  brake), 4 (the +128 radio button, only for the occupied car's metatype 39 / 153 / 5: SideMissionManager's delivery,
+  taxi and ambulance cars), 7 (MiniMap), 8 (weapon button and icon), 13 (Ammo), 14 (WantedMeter), 15 (Cash), 22 (buttons
+  +96 / +100: frames 174 / 173, exit car / attack), 23 (the accelerometer), 24 (ToggleButton +0x68 and Radio +0x6c), 27
+  (CarBar), 28 (HitWarning). No HealthBar (bit 12) and no ArmorBar (bit 29; ArmorBar::update hides it under the driving
+  IHud anyway). CDrivingHud::show reads PlayerTest::getVehicle and LevelObject::GetMetatype only for bit 4.
+- **CarBar::update 0x327735** (every frame, regUpdatableComponents, after ArmorBar): PlayerTest::GetPlayer, flags240 bit
+  10 (0x400), the SavePrimaryInterface getVehicle (vt+0xbc), then fillLeft = fillWidth - fillWidth * Vehicle::getHealth
+  (vt+0x50, +0x398) / getMaxHealth (vt+0x4c, +0x394) with __aeabi_idiv. **CarBar::draw2d 0x3279b5**: visible and a
+  player (the NULL-player branch dereferences NULL + 0xf0), then Gauge::draw2d: background 112, fill 113 under the clip
+  (fillLeft, 0, -1, -1), overlay 114 (BAR_CAR*, right side, 371..558).
+- **The driving weapon button.** AnimatedButton::draw2d tests only its own visibility, which CHudManager::
+  toggleWeaponSelector sets on both IHud flag words (bit 8 / 13), so it is drawn in a car as on foot. Its Released goes to
+  CDrivingControlHandler::onEvent 0x32da91 (drops under CControlManager::isLocked 0x32dab2, ScriptManager::isInCinematic
+  0x32dabe and Race::getState() == 1 0x32dacc), then handleWeaponSwitched 0x32d911: PlayerTest::switchWeapon(false), as on
+  foot. The driving attack button (+100) is handleAttackPressed / Held 0x32d935 / 0x32d925: Vehicle::shoot 0x310909 (the
+  drive-by); handleAttackReleased 0x32d8dd is empty.
+
+**The port (CityRender).**
+
+- `CityPlayerCarHost::enterCar` runs, after startDriving, `cityHudEnterCar` (city_view.h
+  `cityControlManagerEnterCarHud`): `RetailHud::setRadioToggle` from the car's Vehicle flags344 bit 23
+  (`cityVehicleRadioOn`: CityVehiclePose::physics' RetailVehicle, else the Vehicle(int) value), then
+  `cityHudDriving`. `CityPlayerCarHost::exitCar` runs `cityHudWalking` first. The Respawn and Vehicle::disable no-clips
+  branches call `cityHudWalking` where the original's exitCar / walking are.
+- `cityHudFrameSync` no longer derives the IHud from the seat when the native PlayerTest owns the car interaction (the
+  player car clips): it switches only where no PlayerTest call reaches CHudManager (`seatWithoutPlayerTest`): without
+  the clips (no native PlayerTest: the occupancy is the seat) and for a car RetailPlayerDoorFeed::frame removed under
+  the seated native PlayerTest (its carRemoved reset, which stands in for Vehicle::disable). Before, the HUD switched to
+  driving at the enter press (CityPlayback::drive seats the car at the press, before the door clips) and to walking at
+  the exit press; now it switches when the close-door clip ends (case 5) and when the exit clip ends
+  (finishedStopDriving), or at once for a jump-out, teleportTo and Respawn, as the original.
+- The radio button's metatype (`cityHudVehicleMetatype`): the CityPlayback car's actor `vehicleMetatype`
+  (GetMetatypeFromName of its Structs::Car record, OG-425), read only when CDrivingHud::show runs with bit 4. A show
+  without the vehicle word (PlayerTest::getVehicle NULL: `cmp r0, #0` / `beq` at 0x32314c..0x32314e skips the
+  metatype test, `cityPlayerHoldsVehicleWord`) shows no radio button, as the original; a car without a metatype is
+  counted in the mission unbound calls. (Review: the worker's version took a missing car for a NULL dereference and
+  counted it; the original tests it.)
+- `cityCarBarUpdate` (city_view.h) runs in `updateCityHud` after ArmorBar::update, over `CityRender::hud->carBar`: the seat
+  bit and vehicle word are the native PlayerTest's (flags240 0x400, its vehicle word), else the occupancy; health and
+  maximum are the CityPlayback car's (CityVehiclePose health / maxHealth, which its Vehicle leaves). A zero maximum is
+  counted and the fill kept (no CityRender car has one).
+- `presentCity` draws CarBar::draw2d's commands (`RetailHudBar::drawCarBar`) after the ArmorBar, before Ammo: each
+  command must be frame 112 / 113 / 114 unmoved; they are drawn as the `carGauge` layers (`loadRetailStatusHud`, frames
+  `retailStatusCarGaugeFrames`), right-anchored like the life bar (OG-503: -88), the fill clipped at fillLeft /
+  the fill width (module-local, as the HealthBar / ArmorBar layers; the asset test checks the background and fill
+  widths agree, 171).
+- `cityWeaponButtonShown` no longer requires the Player on foot: the button, its icon and Ammo draw and take presses in
+  a car. `cityWeaponButtonReleased` runs the driving handler's drops (CControlManager lock, cinematic, plus the
+  GSBlockingTutorial HUD lock the routing pass applies) and the same PlayerTest::switchWeapon(false).
+- The +128 radio button is drawn (AnimatedButton::draw2d, animations 42 / 43 rastered with the weapon button frames,
+  left-anchored) whenever it is visible.
+
+Smoke evidence: the `OG-506:` line (after `OG-502:`) counts enterCar's driving and exitCar's walking calls, the other
+PlayerTest walking calls, the frame sync's switches without a PlayerTest call, the HUD passes whose IHud is not the
+CityPlayback car's occupancy (inside the native PlayerTest's door sequence: the entry before case 5's enterCar and the
+exit before finishedStopDriving's exitCar; otherwise: the one pass between CityPlayback seating the car and the door
+feed's first step, and a cinematic that clears the occupancy while the PlayerTest is still seated), and the HUD passes
+that drew the CarBar (with its last fill left), the driving weapon button and the radio button. The `OG-497:` line counts weapon button
+presses "in a car" (was "seated (driving HUD: open item)").
+
+Open items:
+
+- Not drawn on CityRender (it draws no VirtualButton but the weapon button, on foot or in a car): the driving IHud's
+  accelerate / brake (+60 / +64), exit (+96) and attack (+100) buttons, the ToggleButton +0x68 and Radio +0x6c (bit 24).
+  The attack button's drive-by (Vehicle::shoot 0x310909) is not ported on CityRender; the radio toggle's
+  setVehicleRadioOn (Vehicle +344 bit 23) and Radio's station swipe are not routed. The radio button's press
+  (SideMissionManager) is not routed either.
+- CDrivingControlHandler::onEvent's Race::getState() == 1 drop of the weapon button (the race countdown) is not
+  modelled: CityRender's race keeps no Race state word. (Review: CityRender has no window where the original's Race is
+  in state 1 either: script 33's StartRace 102, whose Race::ready starts the 3 s countdown, is read as the race intro's
+  terminator and its countdown is not played, so the race runs from the intro's end. A weapon switch in a car during
+  the original's countdown seconds is therefore part of that missing countdown, not a separate divergence.)
+- AnalogStick::switchMode (0 / 2) stays CityRender's touch layout (Win32TouchInput::movement(occupied)), switched from
+  the occupancy, not from CHudManager::driving / walking.
+- The CarBar fill clip is module-local, as the other CityRender gauges (HUD.md "Clip rectangle in the renderer").
 
 ## Limitations
 

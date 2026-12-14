@@ -1308,14 +1308,16 @@ void verifyCityHudState()
     }
     require(refused, "A timeline cinematic started over another owner's +16 without a refusal.");
 
-    // cityHudFrameSync: the menu's ctor hide / dtor show once per change, then the active IHud from the seat.
+    // cityHudFrameSync: the menu's ctor hide / dtor show once per change, then (OG-506) the active IHud from the seat
+    // only where no PlayerTest call reaches CHudManager (`seated` set); nullopt leaves the IHud to enterCar / exitCar.
     struct Frame {
-        bool menu = false, hid = false, seated = false, driving = false;
+        bool menu = false, hid = false, driving = false;
+        std::optional<bool> seated = false;
         Calls calls;
         bool shopMenuOnTop() const { return menu; }
         bool shopMenuHidHud() const { return hid; }
         void setShopMenuHidHud(bool v) { hid = v; }
-        bool playerSeated() const { return seated; }
+        std::optional<bool> seatWithoutPlayerTest() const { return seated; }
         bool drivingHudActive() const { return driving; }
         void hudShow() { calls.push_back("show"); }
         void hudHide() { calls.push_back("hide"); }
@@ -1338,7 +1340,96 @@ void verifyCityHudState()
     cityHudFrameSync(*frame);
     cityHudFrameSync(*frame);
     require(frame->calls == Calls{"hide", "show", "driving", "walking"}, "Leaving the seat did not run walking once.");
+    // OG-506: with the native PlayerTest owning the switch (nullopt) no seat change reaches CHudManager here.
+    frame->seated.reset();
+    frame->driving = true;
+    cityHudFrameSync(*frame);
+    frame->driving = false;
+    cityHudFrameSync(*frame);
+    require(frame->calls == Calls{"hide", "show", "driving", "walking"},
+            "The frame sync switched the IHud while the native PlayerTest owned it.");
     std::cout << "  OG-502 CityRender CHudManager state: setState branches, timeline states, frame sync.\n";
+}
+
+// OG-506: CControlManager::enterCar 0x32d38d's CHudManager statements (cityControlManagerEnterCarHud: the radio toggle
+// from Vehicle +344 bit 23 at 0x32d3c8, then CHudManager::driving at 0x32d3dc) and CarBar::update 0x327735
+// (cityCarBarUpdate: GetPlayer, flags240 0x400, getVehicle, then fillLeft = w - w * health / max with C division), over
+// heap fixtures that log every call and a real RetailHudBar.
+void verifyCityDrivingHud()
+{
+    using Calls = std::vector<std::string>;
+    struct EnterCar {
+        bool radio = true;
+        Calls calls;
+        bool vehicleRadioOn() { return calls.push_back("Vehicle +344 & 0x800000"), radio; }
+        void setRadioToggle(bool t) { calls.push_back(t ? "toggled 1" : "toggled 0"); }
+        void hudDriving() { calls.push_back("CHudManager::driving"); }
+    };
+    for (const bool radio : {true, false}) {
+        auto world = std::make_unique<EnterCar>();
+        world->radio = radio;
+        cityControlManagerEnterCarHud(*world);
+        require(world->calls == Calls{"Vehicle +344 & 0x800000", radio ? "toggled 1" : "toggled 0", "CHudManager::driving"},
+                "CControlManager::enterCar's radio toggle and CHudManager::driving did not run in order.");
+    }
+
+    struct Car {
+        int32_t health = 0, maxHealth = 0;
+    };
+    struct CarBarWorld {
+        RetailHudBar* bar = nullptr;
+        bool player = true, seat = true;
+        const Car* car = nullptr;
+        int zero = 0;
+        bool playerPresent() const { return player; }
+        bool seatFlag() const { return seat; }
+        const Car* vehicle() const { return car; }
+        RetailHudBar& carBar() { return *bar; }
+        void zeroMaxHealth() { ++zero; }
+    };
+    // CarBar(sprite, 112, 113, 114): Gauge's fillWidth is the background frame's first module width (171 in huds), from a
+    // sprite whose frame 112's first part is a 171-wide module.
+    auto sprite = std::make_unique<RetailSprite>();
+    sprite->modules.push_back({0, 0, 0, 171, 9});
+    sprite->parts.push_back({0, 0, 0, 0, 0});
+    sprite->frames.resize(115, RetailSpriteFrame{0, 1, {}, {}});
+    auto bar = std::make_unique<RetailHudBar>(*sprite, 112, 113, 114);
+    require(bar->fillWidth == 171 && !bar->isVisible(), "CarBar's Gauge ctor did not take the background module width.");
+    auto car = std::make_unique<Car>(Car{1000, 1000});
+    auto world = std::make_unique<CarBarWorld>();
+    world->bar = bar.get();
+    world->car = car.get();
+    const auto update = [&](int32_t health, int32_t maxHealth) {
+        car->health = health;
+        car->maxHealth = maxHealth;
+        cityCarBarUpdate(*world);
+        return bar->fillLeft;
+    };
+    require(update(1000, 1000) == 0 && update(500, 1000) == 86 && update(1, 1000) == 171 - 171 / 1000 &&
+            update(0, 1000) == 171 && update(-10, 1000) == 171 - (171 * -10) / 1000 && update(300, 700) == 171 - 51300 / 700,
+            "CarBar::update did not store fillWidth - fillWidth * health / max (C division).");
+    bar->fillLeft = 42;
+    world->player = false;
+    require(update(0, 1000) == 42, "CarBar::update changed the fill without PlayerTest::GetPlayer.");
+    world->player = true;
+    world->seat = false;
+    require(update(0, 1000) == 42, "CarBar::update changed the fill without flags240 0x400.");
+    world->seat = true;
+    world->car = nullptr;
+    require(update(0, 1000) == 42, "CarBar::update changed the fill without a vehicle.");
+    world->car = car.get();
+    require(update(0, 0) == 42 && world->zero == 1, "CarBar::update divided by a zero maximum health uncounted.");
+    // CarBar::draw2d 0x3279b5 over the updated fill: hidden draws nothing, visible paints 112, 113 clipped, 114.
+    update(250, 1000);
+    RetailHudDrawList out;
+    bar->drawCarBar(true, false, out);
+    require(out.empty(), "A hidden CarBar drew.");
+    bar->flags |= 1;
+    bar->drawCarBar(true, false, out);
+    require(out.size() == 3 && out[0].frame == 112 && out[1].frame == 113 && out[1].clip == std::array<int32_t, 4>{171 - 171 * 250 / 1000, 0, -1, -1} &&
+                out[2].frame == 114,
+            "CarBar::draw2d did not paint the background, the clipped fill and the overlay.");
+    std::cout << "  OG-506 CityRender driving HUD: enterCar radio toggle / driving, CarBar update and draw.\n";
 }
 
 void verifyWaitStolen()

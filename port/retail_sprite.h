@@ -44,7 +44,10 @@ struct RetailHudGauge {
     std::array<Layer, 3> layers;
 };
 
-enum RetailStatusGauge { lifeGauge, armorGauge, statusGaugeCount };
+// OG-506: carGauge is CHudManager +148 CarBar(sprite, 112, 113, 114): its background, fill and overlay frames, loaded by
+// frame index (retailStatusCarGaugeFrames) as the other two by name.
+enum RetailStatusGauge { lifeGauge, armorGauge, carGauge, statusGaugeCount };
+inline constexpr std::array<size_t, 3> retailStatusCarGaugeFrames{112, 113, 114};
 inline constexpr std::string_view retailCashCharacters = "0123456789$,.";
 
 struct RetailStatusHud {

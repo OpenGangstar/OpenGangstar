@@ -429,6 +429,15 @@ void retailDoorOpening(RetailDoorContext& context)
                         [](uint32_t pixel) { return (pixel >> 24) != 0; }) &&
             retailGaugeFillLeft(171, 100, 200) == 86 && retailGaugeFillLeft(171, 200, 200) == 0 &&
             retailGaugeFillLeft(171, 0, 300) == 171, "Retail HUD gauge frames or integer fill clipping changed.");
+    // OG-506: CarBar(sprite, 112, 113, 114): CityRender divides CarBar::update's fillLeft (in the background frame's
+    // first-module width, Gauge's fillWidth) by the fill layer's width, so the two must agree; the frames sit in the
+    // right-side bars (BAR_CAR* 371..558) like the life and armor bars.
+    const auto& carBar = hud.gauges[carGauge];
+    require(carBar.layers[0].image.width == carBar.layers[1].image.width && carBar.layers[1].image.width == 171 &&
+                carBar.layers[0].x >= 371 && carBar.layers[2].x + int32_t(carBar.layers[2].image.width) <= 558 &&
+                std::any_of(carBar.layers[1].image.bgra.begin(), carBar.layers[1].image.bgra.end(),
+                            [](uint32_t pixel) { return (pixel >> 24) != 0; }),
+            "Retail CarBar gauge frames 112..114 changed.");
     for (const auto& glyph : hud.cashGlyphs)
         require(std::any_of(glyph.bgra.begin(), glyph.bgra.end(), [](uint32_t pixel) { return pixel >> 24; }),
                 "Retail cash glyph has no visible pixels.");

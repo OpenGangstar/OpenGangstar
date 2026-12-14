@@ -10733,9 +10733,9 @@
     },
     {
       "id": "OG-506",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender driving HUD: weapon button and CarBar not drawn; the radio bit gets no vehicle metatype (counted); walking/driving switch runs per frame from the seat instead of CControlManager::enterCar. OG-502 open items.",
-      "notes": ""
+      "notes": "Done (BATCH178, no pin moved; matrix differs from b177 only in OG-497/OG-502/OG-506 HUD lines): CControlManager::enterCar 0x32d38d order (radio bit Vehicle +0x158 bit 23 -> radio toggle, CHudManager::driving 0x32d3dc) via cityControlManagerEnterCarHud at CityPlayerCarHost::enterCar; exitCar 0x32d501 walking first; no-clips Respawn and Vehicle::disable (walking 0x31111c) switch to walking; CarBar::update 0x327735 (w - w*health/max, idiv) and draw2d frames 112..114 (right-anchored); weapon button and Ammo in a car with CDrivingControlHandler drops; radio button metatype (39/153/5) with the original NULL-vehicle test 0x32314c (reviewer fix). Inventory routed 1735, partial 295. Open: driving pedals / exit / attack (drive-by Vehicle::shoot 0x310909) / radio toggle / Radio / radio press not drawn or routed; Race state 1 drop unmodelled (no CityRender race countdown); analog stick mode and MiniMap +0x44 from occupancy; frame-sync stand-ins for no-door-clip cars and carRemoved."
     },
     {
       "id": "OG-507",

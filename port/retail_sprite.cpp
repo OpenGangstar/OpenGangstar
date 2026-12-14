@@ -158,11 +158,9 @@ RetailStatusHud loadRetailStatusHud(FileSystemBase& assets)
     RetailStatusHud hud;
     constexpr std::array<const char*, 6> names{
         "BAR_LIFE_BG", "BAR_LIFE", "BAR_LIFE_FT", "BAR_ARMOR_BG", "BAR_ARMOR", "BAR_ARMOR_FT"};
-    const auto loadGaugeLayer = [&](std::string_view name, RetailHudGauge::Layer& layer) {
-        const auto frame = std::find_if(sprite.frames.begin(), sprite.frames.end(),
-            [&](const RetailSpriteFrame& entry) { return entry.name == name; });
-        if (frame == sprite.frames.end()) throw std::runtime_error("Missing retail HUD gauge frame.");
-        auto draws = composeRetailSpriteFrame(sprite, frame - sprite.frames.begin());
+    const auto loadGaugeFrame = [&](size_t frame, RetailHudGauge::Layer& layer) {
+        if (frame >= sprite.frames.size()) throw std::runtime_error("Missing retail HUD gauge frame.");
+        auto draws = composeRetailSpriteFrame(sprite, frame);
         if (draws.size() != 1) throw std::runtime_error("Unexpected retail HUD gauge frame layout.");
         auto& draw = draws.front();
         const auto& module = sprite.modules.at(draw.module);
@@ -172,8 +170,17 @@ RetailStatusHud loadRetailStatusHud(FileSystemBase& assets)
         draw.x = draw.y = 0;
         paintRetailSpriteDraws(sprite, atlas, draws, layer.image);
     };
+    const auto loadGaugeLayer = [&](std::string_view name, RetailHudGauge::Layer& layer) {
+        const auto frame = std::find_if(sprite.frames.begin(), sprite.frames.end(),
+            [&](const RetailSpriteFrame& entry) { return entry.name == name; });
+        if (frame == sprite.frames.end()) throw std::runtime_error("Missing retail HUD gauge frame.");
+        loadGaugeFrame(size_t(frame - sprite.frames.begin()), layer);
+    };
     for (size_t i = 0; i < names.size(); ++i)
         loadGaugeLayer(names[i], hud.gauges[i / 3].layers[i % 3]);
+    // OG-506: CarBar(sprite, 112, 113, 114) (CHudManager ctor, retail_hud's retailHudComponents hudCarBar).
+    for (size_t i = 0; i < retailStatusCarGaugeFrames.size(); ++i)
+        loadGaugeFrame(retailStatusCarGaugeFrames[i], hud.gauges[carGauge].layers[i]);
     constexpr std::array spyNames{"SPY_GAUGE_BG", "SPY_GAUGE", "SPY_GAUGE_ICON", "SPY_GAUGE_INDICATOR"};
     for (size_t i = 0; i < spyNames.size(); ++i) loadGaugeLayer(spyNames[i], hud.spyLayers[i]);
     constexpr std::array starNames{"STAR_01", "STAR_02", "STAR_03", "STAR_04", "STAR_05"};

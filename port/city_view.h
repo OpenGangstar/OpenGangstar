@@ -1707,11 +1707,17 @@ std::vector<int32_t> cityTimelineCinematicStates(int32_t state, const void* runn
 //     0x2e1654) when CityRender's weapon shop or repair menu comes on top of GS3DStuff, and their dtors' show
 //     (GSWeaponShopMenu::dtor 0x2e3c1d / GSCarRepairMenu::dtor 0x2e1615: CHudManager::show 0x3235b1 at 0x2e3c2e /
 //     0x2e1626) when it leaves: `shopMenuOnTop` against the last frame's `shopMenuHidHud`.
-//  2. CHudManager::driving 0x323b35 (CControlManager::enterCar) / walking 0x323b01 (PlayerTest's car exit, teleportTo,
-//     Respawn): CityRender's HUD layout is the walking one exactly while the native car is not occupied (as its
-//     CityPlayerCarHost::hudWalking states), so a seat that differs from the active IHud switches it.
-// `World` provides shopMenuOnTop, shopMenuHidHud / setShopMenuHidHud, playerSeated, drivingHudActive and hudShow /
-// hudHide / hudDriving / hudWalking.
+//  2. OG-506: CHudManager::driving 0x323b35 / walking 0x323b01 run where the original calls them: CControlManager::enterCar
+//     0x32d3dc (PlayerTest::updateCarInteraction case 5, 0x304282) and CControlManager::exitCar 0x32d510
+//     (finishedStopDriving 0x301e38, the jump-out 0x304574, teleportTo 0x3049bc, Respawn 0x304a70, Vehicle::disable
+//     0x311128), and walking itself at teleportTo 0x3048e8 / Vehicle::disable 0x31111c: the native PlayerTest's host
+//     calls (vulkan.cpp CityPlayerCarHost), not this frame sync. `seatWithoutPlayerTest` gives the seat only where no
+//     PlayerTest call reaches CHudManager: without the player car clips (no native PlayerTest: the car's occupancy is
+//     the whole seat state, bindRetailScriptWorld) and for a car RetailPlayerDoorFeed removed under the seated native
+//     PlayerTest (its carRemoved reset, no original transition: a stand-in for Vehicle::disable's walking). nullopt:
+//     the native PlayerTest owns the switch, and a seat that differs from the active IHud is left to its next call.
+// `World` provides shopMenuOnTop, shopMenuHidHud / setShopMenuHidHud, seatWithoutPlayerTest, drivingHudActive and
+// hudShow / hudHide / hudDriving / hudWalking.
 template <class World>
 void cityHudFrameSync(World& world)
 {
@@ -1721,11 +1727,44 @@ void cityHudFrameSync(World& world)
         else world.hudShow();
         world.setShopMenuHidHud(menu);
     }
-    const bool seated = world.playerSeated();
-    if (seated != world.drivingHudActive()) {
-        if (seated) world.hudDriving();
+    const std::optional<bool> seated = world.seatWithoutPlayerTest();
+    if (seated && *seated != world.drivingHudActive()) {
+        if (*seated) world.hudDriving();
         else world.hudWalking();
     }
+}
+
+// OG-506: CControlManager::enterCar 0x32d38d's CHudManager statements, after its PlayerTest::startDriving (0x32d3ac):
+// the occupied Vehicle's +344 bit 23 (0x800000: the car's radio on, Vehicle(int) sets it) gives ToggleButton +0x68
+// toggled (+0x40) = 1 and Radio +0x6c +0x54 &= ~1 (0x32d3ca..0x32d3d8), else toggled = 0 and +0x54 |= 1 (0x32d42c..
+// 0x32d43a); then CHudManager::driving (0x32d3dc), whose CDrivingHud::show reads the Vehicle's metatype for its bit 4
+// (the +128 radio button for metatypes 39 / 153 / 5). The MiniMap +0x44 store (0x32d3f4) is the caller's.
+// `World` provides vehicleRadioOn, setRadioToggle and hudDriving.
+template <class World>
+void cityControlManagerEnterCarHud(World& world)
+{
+    world.setRadioToggle(world.vehicleRadioOn());
+    world.hudDriving();
+}
+
+// OG-506: CarBar::update 0x327735 (a regUpdatableComponents entry, every frame): PlayerTest::GetPlayer, its flags240
+// bit 10 (0x400, the seat: `lsls #0x15` at 0x327748) and the SavePrimaryInterface getVehicle (vt+0xbc, 0x327756); then
+// fillLeft (+0x3c) = fillWidth (+0x38) - fillWidth * Vehicle::getHealth (vt+0x50) / getMaxHealth (vt+0x4c)
+// (__aeabi_idiv 0x327784). Nothing changes without the player, the seat bit or the vehicle. A zero maximum health would
+// reach __aeabi_idiv's division by zero: `World::zeroMaxHealth` counts it and the fill is left as it is (no CityRender
+// car has one: Structs::Car +156). `World` provides playerPresent, seatFlag, vehicle (a pointer with health and
+// maxHealth, or nullptr), carBar (RetailHudBar) and zeroMaxHealth.
+template <class World>
+void cityCarBarUpdate(World& world)
+{
+    if (!world.playerPresent() || !world.seatFlag()) return;
+    const auto* vehicle = world.vehicle();
+    if (!vehicle) return;
+    if (!vehicle->maxHealth) {
+        world.zeroMaxHealth();
+        return;
+    }
+    world.carBar().updateCar(vehicle->health, vehicle->maxHealth);
 }
 
 class CityPayphonePlayback {

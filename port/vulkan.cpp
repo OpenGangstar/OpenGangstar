@@ -1285,10 +1285,22 @@ struct CityRender : CityMaterialPipelines {
     uint64_t cinematicHudShows = 0, cinematicHudHides = 0;
     uint64_t hudPasses = 0, hudHealthFrames = 0, hudStarFrames = 0, hudStarPaints = 0, hudCinematicStarPaints = 0,
              hudMinimapFrames = 0, hudCashFrames = 0, hudCinematicFrames = 0, hudCinematicHealthFrames = 0;
+    // OG-506 smoke evidence: CControlManager::enterCar / exitCar's CHudManager::driving / walking (and walking's other
+    // PlayerTest callers), the frame sync's switches where no PlayerTest call reaches CHudManager (cityHudFrameSync:
+    // without the clips, or a car the door feed removed), the HUD passes that drew the CarBar, the driving IHud's
+    // weapon button and the radio button, and CarBar::update with a zero maximum health (never expected).
+    uint64_t hudEnterCarDriving = 0, hudExitCarWalking = 0, hudPlayerTestWalking = 0, hudSeatSyncDriving = 0,
+             hudSeatSyncWalking = 0, hudCarBarFrames = 0, hudDrivingWeaponFrames = 0, hudRadioButtonFrames = 0,
+             carBarZeroMaxHealth = 0;
+    // OG-506: HUD passes whose active IHud differs from the CityPlayback car's occupancy (CityPlayback::drive seats the
+    // car at the enter press and leaves it at the exit press): with the native PlayerTest inside its door sequence
+    // (+372 != 0: the entry before case 5's enterCar, the exit before finishedStopDriving's exitCar), and otherwise.
+    uint64_t hudSeatDiffersInDoorSequence = 0, hudSeatDiffersOtherwise = 0;
     bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
     // OG-497: the weapon button's Released events (Win32TouchInput::takeWeaponButtonRelease) by outcome: a
     // PlayerTest::switchWeapon run, +0x1f8 set (switchWeapon returned), the button hidden (no VirtualButton to touch),
-    // seated (the driving HUD's button: open item), dropped under a CControlManager / cinematic / HUD lock.
+    // dropped under a CControlManager / cinematic / HUD lock. OG-506: `weaponButtonSeated` counts the Released events
+    // the driving HUD's button took (CDrivingControlHandler::onEvent 0x32da91, whatever the outcome).
     uint64_t weaponButtonSwitches = 0, weaponButtonLocked = 0, weaponButtonHidden = 0, weaponButtonSeated = 0,
              weaponButtonDropped = 0;
     bool playerDeathFailure = false;   // PlayerTest flags240 0x4000 as production detects death
@@ -2604,16 +2616,20 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                        layer);
                 weaponHudImages.push_back(std::move(layer));
             };
+            // OG-506: also the +128 radioButton AnimatedButton(42, 11)'s animations 42 and 43 (CHudManager::toggleRadioCB
+            // 0x3237bc's setAnim(43 / 42)), which the driving IHud shows for a taxi, ambulance or delivery car.
+            const int32_t radioAnimation = retailHudComponent(hudRadioButton).args[0];
             for (const int32_t animation : {retailHudComponent(hudWeaponSelectorExtra).args[0], 15, 16, 17, 18, 19, 20,
-                                            21, 22, 23, 24}) {
+                                            21, 22, 23, 24, radioAnimation, radioAnimation + 1}) {
                 if (animation < 0 || size_t(animation) >= sprite.animations.size())
                     throw std::runtime_error("Weapon HUD animation " + std::to_string(animation) + " is outside huds.bsprite.");
                 const auto& entry = sprite.animations[size_t(animation)];
                 for (size_t i = entry.first; i < size_t(entry.first) + entry.count; ++i) {
                     const auto& record = sprite.animationFrames.at(i);
-                    // Animation 0 is +0xbc weaponSelectorExtra's, 15..24 +0xb8 weaponSelector's (both right-anchored).
-                    const auto slot = animation == retailHudComponent(hudWeaponSelectorExtra).args[0]
-                                          ? hudWeaponSelectorExtra : hudWeaponSelector;
+                    // Animation 0 is +0xbc weaponSelectorExtra's, 15..24 +0xb8 weaponSelector's (both right-anchored),
+                    // 42 / 43 +128 radioButton's (left-anchored).
+                    const auto slot = animation == retailHudComponent(hudWeaponSelectorExtra).args[0] ? hudWeaponSelectorExtra
+                                      : animation >= radioAnimation ? hudRadioButton : hudWeaponSelector;
                     addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4,
                                    retailHudScreenShift(slot, cityHudScreenWidth));
                 }
@@ -3974,15 +3990,25 @@ void syncCityHudCopies(CityRender& city)
     else city.wantedMeter->hide();
 }
 
-// The occupied car's metatype for CDrivingHud::show 0x3230ad's bit 4 (the radio button +128 for metatypes 39 / 153 / 5):
-// LevelObject::GetMetatype of CityRender's car is not bound (its radio button is not drawn either), so the read is
-// counted and the button stays hidden.
+// OG-506: the occupied car's metatype for CDrivingHud::show 0x3230ad's bit 4 (the radio button +128 for metatypes 39 /
+// 153 / 5: SideMissionManager's taxi, ambulance and delivery cars): PlayerTest::GetPlayer()->getVehicle (vt+0x1c,
+// PlayerTest::getVehicle 0x301231: Character +0xc0, which PlayerTest::startDriving stored before CControlManager::enterCar
+// calls CHudManager::driving) and LevelObject::GetMetatype 0x316a51 of it: the CityPlayback car's actor
+// (city_assets: GetMetatypeFromName of its Structs::Car record name, OG-425). Read only when the driving IHud's show
+// reads it (bit 4). PlayerTest::getVehicle NULL (no vehicle word, cityPlayerHoldsVehicleWord) skips the metatype test
+// (`cmp r0, #0` / `beq` at 0x32314c..0x32314e): no radio button. A car without a metatype is counted and shows none.
+bool cityPlayerHoldsVehicleWord(const CityRender& city);
 std::optional<int32_t> cityHudVehicleMetatype(CityRender& city)
 {
-    if (city.hud->drivingActive() && (city.hud->drivingFlags() & (1u << 4)))
-        ++city.missionUnboundCalls["CDrivingHud::show 0x3230ad bit 4 (LevelObject::GetMetatype of CityRender's car: the "
-                                   "radio button +128 is not shown or drawn)"];
-    return std::nullopt;
+    if (!(city.hud->drivingFlags() & (1u << 4))) return std::nullopt;
+    if (!cityPlayerHoldsVehicleWord(city) || !city.playback.vehicle) return std::nullopt;
+    if (!city.opening.vehicleActor)
+        throw std::logic_error("OG-506: the CityPlayback car has no actor for LevelObject::GetMetatype 0x316a51.");
+    const auto& metatype = city.opening.actors.at(*city.opening.vehicleActor).vehicleMetatype;
+    if (!metatype)
+        ++city.missionUnboundCalls["CDrivingHud::show 0x3230ad bit 4 (LevelObject::GetMetatype of a car with no "
+                                   "metatype record: no radio button)"];
+    return metatype;
 }
 
 // CHudManager::show 0x3235b1: bIsInCutscene = 0 (0x3235ba..0x3235be), then the active IHud's vt+0 show
@@ -3991,7 +4017,7 @@ void cityHudShow(CityRender& city)
 {
     city.scriptInCutscene = false;
     if (!city.hud) throw std::logic_error("OG-502: CHudManager::show 0x3235b1 before CityRender loaded huds.bsprite.");
-    city.hud->show(cityHudVehicleMetatype(city));
+    city.hud->show(city.hud->drivingActive() ? cityHudVehicleMetatype(city) : std::nullopt);
     syncCityHudCopies(city);
 }
 
@@ -4007,17 +4033,42 @@ void cityHudHide(CityRender& city)
 // was visible). The AnalogStick::switchMode is CityRender's touch layout (Win32TouchInput::movement(occupied)).
 void cityHudWalking(CityRender& city)
 {
+    if (!city.hud) throw std::logic_error("OG-506: CHudManager::walking 0x323b01 before CityRender loaded huds.bsprite.");
     city.hud->walking();
     syncCityHudCopies(city);
 }
 void cityHudDriving(CityRender& city)
 {
-    const bool wasVisible = city.hud->isVisible();
-    if (wasVisible && (city.hud->drivingFlags() & (1u << 4)))
-        ++city.missionUnboundCalls["CDrivingHud::show 0x3230ad bit 4 (LevelObject::GetMetatype of CityRender's car: the "
-                                   "radio button +128 is not shown or drawn)"];
-    city.hud->driving(std::nullopt);
+    if (!city.hud) throw std::logic_error("OG-506: CHudManager::driving 0x323b35 before CityRender loaded huds.bsprite.");
+    // CDrivingHud::show runs (and reads the car's metatype) only when the HUD was visible (0x323b58).
+    city.hud->driving(city.hud->isVisible() ? cityHudVehicleMetatype(city) : std::nullopt);
     syncCityHudCopies(city);
+}
+
+// OG-506: Vehicle +344 bit 23 (0x800000) of the CityPlayback car, CControlManager::enterCar's radio read (0x32d3be..
+// 0x32d3c8): its Vehicle's flags344 (CityVehiclePose::physics, RetailVehicle), else the Vehicle(int) 0x30a955 value
+// (retailVehicleCtorFlags344) for a car whose Vehicle CityPlayback::drive has not created yet. No CityRender code
+// writes bit 23 (the driving radio toggle's setVehicleRadioOn is not routed: CityRender draws no ToggleButton).
+bool cityVehicleRadioOn(const CityRender& city)
+{
+    const auto& car = city.playback.vehicle;
+    const std::uint32_t flags = car && car->physics ? car->physics->vehicle().vehicleFlags() : retailVehicleCtorFlags344;
+    return (flags & 0x800000u) != 0;
+}
+
+// OG-506: CControlManager::enterCar 0x32d38d's CHudManager part (cityControlManagerEnterCarHud, city_view.h) on
+// CityRender::hud, after PlayerTest::startDriving.
+void cityHudEnterCar(CityRender& city)
+{
+    struct World {
+        CityRender& city;
+        bool vehicleRadioOn() const { return cityVehicleRadioOn(city); }
+        void setRadioToggle(bool toggled) { city.hud->setRadioToggle(toggled); }
+        void hudDriving() { cityHudDriving(city); }
+    } world{city};
+    if (!city.hud) throw std::logic_error("OG-506: CControlManager::enterCar 0x32d38d before CityRender loaded huds.bsprite.");
+    cityControlManagerEnterCarHud(world);
+    ++city.hudEnterCarDriving;
 }
 
 // OG-162: the WantedLevelManager callees (RetailWantedHost) over the production state. A callee
@@ -4700,7 +4751,21 @@ std::string cityHudSummary(const CityRender& city)
            std::to_string(city.hudStarPaints) + " star paints), " + std::to_string(city.hudMinimapFrames) + " MiniMap, " +
            std::to_string(city.hudCashFrames) + " Cash; " + std::to_string(city.hudCinematicFrames) +
            " in a cinematic: " + std::to_string(city.hudCinematicHealthFrames) + " HealthBar, " +
-           std::to_string(city.hudCinematicStarPaints) + " star paints.\n";
+           std::to_string(city.hudCinematicStarPaints) + " star paints.\n" +
+           // OG-506: the driving HUD (CControlManager::enterCar / exitCar's IHud switches, CarBar, the weapon button).
+           "OG-506: CControlManager::enterCar ran " + std::to_string(city.hudEnterCarDriving) +
+           " CHudManager::driving, exitCar " + std::to_string(city.hudExitCarWalking) + " CHudManager::walking (" +
+           std::to_string(city.hudPlayerTestWalking) + " more from teleportTo / Vehicle::disable); frame sync without a "
+           "PlayerTest call " + std::to_string(city.hudSeatSyncDriving) + " driving, " +
+           std::to_string(city.hudSeatSyncWalking) + " walking; IHud other than the car's occupancy in " +
+           std::to_string(city.hudSeatDiffersInDoorSequence) + " HUD passes inside the door sequence, " +
+           std::to_string(city.hudSeatDiffersOtherwise) + " otherwise; driving HUD active " +
+           (city.hud && city.hud->drivingActive() ? "yes" : "no") + "; HUD passes: " +
+           std::to_string(city.hudCarBarFrames) + " CarBar (fill left " +
+           std::to_string(city.hud ? city.hud->carBar.fillLeft : 0) + "), " +
+           std::to_string(city.hudDrivingWeaponFrames) + " driving weapon button, " +
+           std::to_string(city.hudRadioButtonFrames) + " radio button; " + std::to_string(city.carBarZeroMaxHealth) +
+           " CarBar::update with a zero maximum health.\n";
 }
 
 // OG-493: the smoke summary of the Player's WeaponManager: the weapon Item pickups, the unlocked weapons, the current
@@ -4720,7 +4785,8 @@ std::string cityPlayerWeaponsSummary(const CityRender& city)
            " CHudManager::limitToWeapon calls.\nOG-497: weapon button Released: " +
            std::to_string(city.weaponButtonSwitches) + " PlayerTest::switchWeapon, " +
            std::to_string(city.weaponButtonLocked) + " under the switch lock, " + std::to_string(city.weaponButtonHidden) +
-           " with the button hidden, " + std::to_string(city.weaponButtonSeated) + " seated (driving HUD: open item), " +
+           " with the button hidden, " + std::to_string(city.weaponButtonSeated) +
+           " in a car (CDrivingControlHandler::handleWeaponSwitched 0x32d911), " +
            std::to_string(city.weaponButtonDropped) + " dropped under a control / HUD lock; " +
            std::to_string(p.playerTargetNotifications) + " NPC::notifyTargeted.\n" + cityHudSummary(city);
 }
@@ -4987,17 +5053,18 @@ void completeOpeningMission(CityRender& city, size_t mission, const CityMissionT
 }
 
 // OG-497: whether the walking HUD's weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) is on
-// screen and touchable: CHudManager loaded and the element visible, the Player on foot (the walking HUD; the driving
-// HUD's button is not drawn: open item) with the Player's WeaponManager built. OG-502: the element's visibility is the
-// whole CHudManager rule: CHudManager::toggleWeaponSelector 0x3236e9 (WeaponManager::init / lockAllWeapons /
+// screen and touchable: CHudManager loaded and the element visible, with the Player and the Player's WeaponManager
+// built. OG-506: on foot and in a car alike (AnimatedButton::draw2d 0x327058 tests only its own visibility; the driving
+// IHud's flag bit 8 shows it as the walking one's does). OG-502: the element's visibility is the whole CHudManager
+// rule: CHudManager::toggleWeaponSelector 0x3236e9 (WeaponManager::init / lockAllWeapons /
 // Weapon::unlock: a weapon other than Fists unlocked) shows it and sets bit 8, every IHud hide (CHudManager::hide from
 // ScriptManager::setState's State1, Mission::start, GSFailure, the shop menus) hides it and the IHud show (setState's
 // State0, Mission state 4, GSFailure's press, the shop menus' dtor) shows it again from bit 8.
 bool cityWeaponButtonShown(const CityRender& city)
 {
     const auto& p = city.playback;
-    return city.hud && city.hudSprite && city.hud->weaponSelectorExtra.isVisible() && p.player &&
-           !(p.vehicle && p.vehicle->occupied) && city.playerWeapons && city.playerWeapons->loaded();
+    return city.hud && city.hudSprite && city.hud->weaponSelectorExtra.isVisible() && p.player && city.playerWeapons &&
+           city.playerWeapons->loaded();
 }
 
 // OG-497: one Released of the weapon button (Win32TouchInput: the finger, Tab or gamepad RB), as CHudManager::update
@@ -5006,15 +5073,20 @@ bool cityWeaponButtonShown(const CityRender& city)
 // false)), and onEvent drops it under the CControlManager lock (a script lock, the car door, a cinematic: 0x32ed5d) and
 // while GSBlockingTutorial holds the HUD (CHudManager::lock). Otherwise handleWeaponSwitched 0x32e589:
 // PlayerTest::switchWeapon(false) 0x3016b5 (CityPlayback::playerSwitchWeapon). Every outcome is counted.
+// OG-506: in a car the active handler is CDrivingControlHandler (CControlManager::enterCar 0x32d41a): its onEvent
+// 0x32da91 drops every button under CControlManager::isLocked (0x32dab2) and ScriptManager::isInCinematic (0x32dabe),
+// and the EvVirtualButton weapon button's Released runs CDrivingControlHandler::handleWeaponSwitched 0x32d911, the
+// same PlayerTest::switchWeapon(false) (0x32d91a). Its third drop, Race::getState() == 1 (a race's start countdown,
+// 0x32dacc), is not modelled: CityRender's race (CityRace) keeps no Race state word (open item). The driving IHud
+// stands for the active handler: CControlManager::enterCar / exitCar switch both.
 void cityWeaponButtonReleased(CityRender& city)
 {
     auto& p = city.playback;
     if (!cityWeaponButtonShown(city)) {
-        const bool seatedButton = city.hud && city.hud->weaponSelectorExtra.isVisible() &&
-                                  p.vehicle && p.vehicle->occupied;
-        ++(seatedButton ? city.weaponButtonSeated : city.weaponButtonHidden);
+        ++city.weaponButtonHidden;
         return;
     }
+    if (city.hud->drivingActive()) ++city.weaponButtonSeated;
     if (cityInCinematic(city) || p.controlsLocked() || cityGs3dUpdateBlocked(city)) {
         ++city.weaponButtonDropped;
         return;
@@ -5070,6 +5142,28 @@ void updateCityHud(CityRender& city, double deltaMs)
     if (city.hud)
         city.hud->armor.updateArmor(city.playback.player ? std::optional<int32_t>(city.playback.playerArmor) : std::nullopt,
                                     city.hud->drivingActive());
+    // OG-506: CarBar::update 0x327735, after ArmorBar's (regUpdatableComponents order), every frame (cityCarBarUpdate).
+    if (city.hud) {
+        struct World {
+            CityRender& city;
+            bool playerPresent() const { return city.playback.player.has_value(); } // PlayerTest::GetPlayer
+            bool seatFlag() const // PlayerTest flags240 & 0x400: the native PlayerTest's, else the car's occupancy
+            {
+                if (city.opening.vehicleCharacterClips) return city.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag;
+                return city.playback.vehicle && city.playback.vehicle->occupied;
+            }
+            // SavePrimaryInterface getVehicle (Character +0xbc's vehicle word, else the occupancy) and its Vehicle
+            // getHealth / getMaxHealth: the CityPlayback car (Vehicle +0x398 / +0x394, CityVehiclePose health /
+            // maxHealth as the car's Vehicle leaves them).
+            const CityVehiclePose* vehicle() const
+            {
+                return cityPlayerHoldsVehicleWord(city) && city.playback.vehicle ? &*city.playback.vehicle : nullptr;
+            }
+            RetailHudBar& carBar() { return city.hud->carBar; }
+            void zeroMaxHealth() { ++city.carBarZeroMaxHealth; }
+        } world{city};
+        cityCarBarUpdate(world);
+    }
     // OG-431: Character::shoot's CHudManager hit warnings (HitWarning::hit: timers[side] = 255), then
     // HitWarning::update(double) 0x3284e8 with the frame's elapsed time (CHudManager::update).
     if (city.hud) {
@@ -5473,15 +5567,21 @@ public:
     void unlockControls() override { playbackPlayer("CControlManager::unlock 0x0032d445"); }
     void enterCar(bool changeCamera) override
     {
-        // CControlManager::enterCar: PlayerTest::startDriving, then (OG-148) the CameraManager
-        // switch enterMode(2, vehicle, 0.1, 0).
+        // CControlManager::enterCar 0x32d38d: PlayerTest::startDriving, then (OG-506) the radio toggle from the car's
+        // +344 bit 23 and CHudManager::driving 0x32d3dc (cityHudEnterCar), the MiniMap +0x44 store (CityRender derives
+        // the MiniMap's followed object from the occupancy, OG-124), then (OG-148) the CameraManager switch
+        // enterMode(2, vehicle, 0.1, 0).
         city.scriptPlayerCar.startDriving(*this);
+        cityHudEnterCar(city);
         if (changeCamera && city.playback.vehicle)
             cityCameraEnterMode(city.camera, cityCameraScene(city), 2, CityCameraWorld::vehicle, 0.1f, 0);
     }
     void exitCar(bool restoreCamera) override
     {
-        // CControlManager::exitCar: restoreWalkingCamera = enterMode(0, player, 0.3, 0) (OG-148).
+        // CControlManager::exitCar 0x32d501: CHudManager::walking 0x32d510 first (OG-506), the handler switch, the
+        // MiniMap +0x44 store (derived, OG-124), then restoreWalkingCamera = enterMode(0, player, 0.3, 0) (OG-148).
+        cityHudWalking(city);
+        ++city.hudExitCarWalking;
         if (restoreCamera)
             cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
     }
@@ -5731,6 +5831,7 @@ public:
         if (city.playback.vehicle && city.playback.vehicle->occupied)
             throw RetailScriptError("unbound host: CHudManager::walking 0x00323b01 with the native car occupied");
         cityHudWalking(city); // OG-502: CHudManager::walking on CityRender::hud
+        ++city.hudPlayerTestWalking; // OG-506: teleportTo 0x3048e8 / Vehicle::disable 0x31111c
     }
     void setSceneRotation(const std::array<float, 4>& rotation) override
     {
@@ -7847,7 +7948,10 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
             if (city.playback.vehicle) city.playback.vehicle->occupied = false;
         }
     } else if (vehicleWord && city.playback.vehicle) {
-        // OG-466: exitCar(true)'s restoreWalkingCamera (0x304a70), then setVehicle(NULL) (0x304a7c).
+        // OG-466: exitCar(true)'s restoreWalkingCamera (0x304a70), then setVehicle(NULL) (0x304a7c). OG-506: exitCar's
+        // CHudManager::walking 0x32d510 first.
+        cityHudWalking(city);
+        ++city.hudExitCarWalking;
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
         city.playback.vehicle->occupied = false;
         // OG-495: +316 (lastUsedVehicle) = 0 (0x304a82) in the same vehicle-word branch: script 91's
@@ -8264,12 +8368,34 @@ struct CityHudFrameWorld {
     }
     bool shopMenuHidHud() const { return city.shopMenuHidHud; }
     void setShopMenuHidHud(bool value) { city.shopMenuHidHud = value; }
-    bool playerSeated() const { return city.playback.vehicle && city.playback.vehicle->occupied; }
+    // OG-506: the seat the IHud follows where no PlayerTest call reaches CHudManager (cityHudFrameSync). Without the
+    // player car clips there is no native PlayerTest: the car's occupancy is the seat (bindRetailScriptWorld's
+    // playerVehicle). With them CControlManager::enterCar / exitCar (CityPlayerCarHost) switch the IHud, except for a
+    // car RetailPlayerDoorFeed::frame removed under the native PlayerTest (its carRemoved reset: no vehicle word, +372
+    // 0, the seat bit clear, no exitCar call): the driving IHud then goes back to walking, standing in for Vehicle::
+    // disable's CHudManager::walking 0x31111c.
+    std::optional<bool> seatWithoutPlayerTest() const
+    {
+        if (!city.opening.vehicleCharacterClips) return city.playback.vehicle && city.playback.vehicle->occupied;
+        const auto& player = city.scriptPlayerCar;
+        if (city.hud->drivingActive() && !player.vehicle && player.carState == RetailPlayerCarState::none &&
+            !(player.flags240 & RetailPlayer::inVehicleFlag))
+            return false;
+        return std::nullopt;
+    }
     bool drivingHudActive() const { return city.hud->drivingActive(); }
     void hudShow() { cityHudShow(city); }
     void hudHide() { cityHudHide(city); }
-    void hudDriving() { cityHudDriving(city); }
-    void hudWalking() { cityHudWalking(city); }
+    void hudDriving()
+    {
+        cityHudDriving(city);
+        ++city.hudSeatSyncDriving;
+    }
+    void hudWalking()
+    {
+        cityHudWalking(city);
+        ++city.hudSeatSyncWalking;
+    }
 };
 void syncCityHud(CityRender& city)
 {
@@ -8433,6 +8559,12 @@ void cityVehicleDisablePlayer(CityRender& city)
     if (!city.opening.vehicleCharacterClips) {
         if (!car->occupied) return;
         car->occupied = false;
+        // OG-506: CHudManager::walking 0x31111c, then CControlManager::exitCar(true) 0x311128 (its walking 0x32d510 and
+        // restoreWalkingCamera).
+        cityHudWalking(city);
+        ++city.hudPlayerTestWalking;
+        cityHudWalking(city);
+        ++city.hudExitCarWalking;
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
         return;
     }
@@ -11479,10 +11611,23 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             city.hud->weaponSelector.draw2d(*city.hudSprite, selector);
             drawWeaponHud(extra, hudWeaponSelectorExtra, "The weapon button");
             drawWeaponHud(selector, hudWeaponSelector, "The weapon button");
+            city.hudDrivingWeaponFrames += city.hud->drivingActive(); // OG-506: the driving IHud's bit 8
+        }
+        // OG-506: the +128 radioButton (resetElements' last entry, after +0xb8): AnimatedButton::draw2d 0x327058, drawn
+        // while visible (the driving IHud's bit 4 shows it for metatypes 39 / 153 / 5, cityHudVehicleMetatype).
+        if (city.hud->radioButton.isVisible()) {
+            RetailHudDrawList radio;
+            city.hud->radioButton.draw2d(*city.hudSprite, radio);
+            drawWeaponHud(radio, hudRadioButton, "The radio button");
+            ++city.hudRadioButtonFrames;
         }
         // HealthBar / ArmorBar (Gauge::draw2d 0x327ff9: HudElement::draw2d's visible test).
         const bool cinematicPass = cityInCinematic(city);
         ++city.hudPasses;
+        if (const bool occupied = city.playback.vehicle && city.playback.vehicle->occupied;
+            occupied != city.hud->drivingActive())
+            ++(city.opening.vehicleCharacterClips && city.scriptPlayerCar.carState != RetailPlayerCarState::none
+                   ? city.hudSeatDiffersInDoorSequence : city.hudSeatDiffersOtherwise);
         city.hudCinematicFrames += cinematicPass;
         if (city.hud->componentVisible(hudHealth)) {
             drawStatusGauge(lifeGauge, city.playback.playerHealth, CityPlayback::playerMaxHealth, city.healthBlink.hideFill);
@@ -11491,6 +11636,33 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
         if (city.hud->componentVisible(hudArmor))
             drawStatusGauge(armorGauge, city.playback.playerArmor, CityPlayback::playerMaxArmor, false);
+        // OG-506: CarBar::draw2d 0x3279b5 (regDrawableComponents: after the ArmorBar, before Ammo): visible (+0xc bit 0)
+        // and PlayerTest::GetPlayer non-NULL (the NULL branch's flags240 read at 0x3279ce dereferences NULL + 0xf0), then
+        // Gauge::draw2d 0x327ff9 over CarBar::update's fillLeft: the background (112), the fill (113) under the clip
+        // (fillLeft, 0, -1, -1) unless hideFill, the overlay (114), each drawn as its carGauge layer (the clip
+        // module-local, as the HealthBar / ArmorBar layers take it: HUD.md "Clip rectangle in the renderer").
+        {
+            RetailHudDrawList bar;
+            city.hud->carBar.drawCarBar(city.playback.player.has_value(), false, bar);
+            const auto& gauge = city.statusGauges[carGauge];
+            if (!bar.empty() && gauge.fillWidth) {
+                size_t layer = 0;
+                for (const auto& command : bar) {
+                    while (layer < retailStatusCarGaugeFrames.size() &&
+                           command.frame != int32_t(retailStatusCarGaugeFrames[layer]))
+                        ++layer;
+                    if (layer == retailStatusCarGaugeFrames.size() || command.op != RetailHudCommand::Op::paintFrame ||
+                        command.x || command.y || command.flags || command.tinted || command.transformed ||
+                        command.clip[1] || command.clip[2] != -1 || command.clip[3] != -1 ||
+                        (layer != 1 && command.clip[0]))
+                        throw std::logic_error("CarBar issued an unexpected HUD command.");
+                    const float clip = layer == 1 ? static_cast<float>(command.clip[0]) / gauge.fillWidth : 0.f;
+                    if (layer == 1 && command.clip[0] >= int32_t(gauge.fillWidth)) continue; // the fill clipped away
+                    overlay(gauge.layers[layer].descriptor, screen, gauge.vertices[layer], 6, VK_NULL_HANDLE, 1, clip);
+                }
+                ++city.hudCarBarFrames;
+            }
+        }
         if (weaponHud) {
             // regDrawableComponents: Ammo (+0x9c) after the bars, before Cash and the WantedMeter. Ammo::draw2d 0x325f95
             // over Ammo +0x38 (the Weapon CHudManager::switchWeapon gave it).
@@ -17174,9 +17346,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             auto& gauge = render->statusGauges[i];
                             for (size_t j = 0; j < source.layers.size(); ++j) {
                                 const auto& layer = source.layers[j];
-                                // OG-503: HealthBar / ArmorBar are right-anchored on the 568 canvas (retailHudScreenShift).
-                                const auto x = layer.x + retailHudScreenShift(i == lifeGauge ? hudHealth : hudArmor,
-                                                                              cityHudScreenWidth);
+                                // OG-503: HealthBar / ArmorBar (OG-506: and CarBar) are right-anchored on the 568 canvas
+                                // (retailHudScreenShift).
+                                constexpr std::array<uint16_t, statusGaugeCount> gaugeSlots{hudHealth, hudArmor, hudCarBar};
+                                const auto x = layer.x + retailHudScreenShift(gaugeSlots[i], cityHudScreenWidth);
                                 gauge.vertices[j] = appendOverlay(x / 240.f - 1,
                                     (x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
                                     (layer.y + int32_t(layer.image.height)) / 160.f - 1);
