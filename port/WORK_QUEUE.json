@@ -10754,6 +10754,12 @@
       "status": "TODO",
       "description": "CityRender wrecked car chain explosion: Vehicle::Update 0x313b01 5000 ms timer never fires because the CityRender Vehicle host answers hasNode(repairLight) false. Needs repairLight / repairGlass scene nodes per CityRender car (setVisible / setColor, sound 119), Vehicle::explode effects for cars other than the playback car, CityMissionCarExplosion and cityExplosionVictims generalised from playback.vehicle, stopDriving / vehicleDestroyed / AI removal, and the wreck despawn. OG-501 open item 1.",
       "notes": ""
+    },
+    {
+      "id": "OG-510",
+      "status": "DONE",
+      "description": "Automated runs must not take the keyboard focus from the user: open the game window in the background for any --*-smoke-test run or OPENGANGSTAR_BACKGROUND_WINDOW=1.",
+      "notes": "Done (BATCH177, no pin moved; smokes and matrix b177 identical to b176): main.cpp backgroundWindowRequested; createWindow adds WS_EX_NOACTIVATE for background runs; presentImages shows such a window with SW_SHOWNOACTIVATE and SetWindowPos HWND_BOTTOM (SWP_NOACTIVATE). Port-only launcher behaviour; normal launches unchanged. Requested by the user."
     }
   ],
   "orchestrator_resources": [

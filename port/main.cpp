@@ -280,7 +280,17 @@ LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM 
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
-HWND createWindow(const Image& image, Win32TouchInput& touch)
+// Automated runs (any --*-smoke-test, or OPENGANGSTAR_BACKGROUND_WINDOW=1) open the window without activating it
+// and behind other windows, so a run never takes the keyboard focus from the user's applications. Port-only: the
+// original is an Android activity. presentImages shows the window with SW_SHOWNOACTIVATE when WS_EX_NOACTIVATE is set.
+bool backgroundWindowRequested()
+{
+    wchar_t value[8]{};
+    const DWORD length = GetEnvironmentVariableW(L"OPENGANGSTAR_BACKGROUND_WINDOW", value, 8);
+    return length == 1 && value[0] == L'1';
+}
+
+HWND createWindow(const Image& image, Win32TouchInput& touch, bool background)
 {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW windowClass{};
@@ -297,7 +307,7 @@ HWND createWindow(const Image& image, Win32TouchInput& touch)
     const auto height = std::max(1L, static_cast<LONG>(image.height * scale));
     RECT area{0, 0, width, height};
     AdjustWindowRect(&area, style, FALSE);
-    HWND window = CreateWindowExW(0, windowClass.lpszClassName, L"OpenGangstar - West Coast Hustle",
+    HWND window = CreateWindowExW(background ? WS_EX_NOACTIVATE : 0, windowClass.lpszClassName, L"OpenGangstar - West Coast Hustle",
                                  style, CW_USEDEFAULT, CW_USEDEFAULT, area.right - area.left,
                                  area.bottom - area.top, nullptr, nullptr, instance, &touch);
     if (!window)
@@ -517,7 +527,11 @@ int wmain(int argc, wchar_t** argv)
             compositePreview(image);
         }
         Win32TouchInput touch(static_cast<short>(image.width), static_cast<short>(image.height));
-        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(image, touch),
+        const bool background = backgroundWindowRequested() || smokeTest || openingSmokeTest || openingRetryTest ||
+                                lostRaceTest || continueTest || continueFallbackEmpty.has_value() || quitToMenuTest ||
+                                pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
+                                leaveCarTest;
+        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(image, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
             const auto logo = readStartupLogo(assets, image.width, image.height);

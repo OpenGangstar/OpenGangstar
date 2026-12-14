@@ -13505,7 +13505,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
                    bool leaveCarTest = false)
 {
-    ShowWindow(window, SW_SHOW);
+    // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
+    // backgroundWindowRequested).
+    if (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE) {
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    } else {
+        ShowWindow(window, SW_SHOW);
+    }
     Vulkan vk;
     openDevice(vk, window);
     const auto info = swapchainInfo(vk, window, logo != nullptr);
