@@ -93,6 +93,7 @@ int wmain(int argc, wchar_t** argv)
         verifyFightUpdateSplit();
         verifyFightNpcListZero();
         verifyCinematicNpcUpdate();
+        verifyFightNpcDespawn();
         verifyArmedNpc();
         verifyCharacterBodies();
         verifyFightAi();

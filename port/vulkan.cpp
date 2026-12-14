@@ -1351,6 +1351,8 @@ struct CityRender : CityMaterialPipelines {
     // OG-484: `releasedCarChecks`: the released car's checkForDespawn at its list-0 place; `releasedCarChecksAfterObjects`:
     // those that followed another list-0 object of the walk (a SpawnPoint object or fight NPC added before its Enable).
     unsigned releasedCarChecks = 0, releasedCarChecksAfterObjects = 0;
+    // OG-418: fight NPCs (the payphone attacker, fight opponents) their own GS3DStuff::checkForDespawn despawned.
+    unsigned fightNpcDespawns = 0;
     // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
     // (loadCityRespawnTargets, at the world load).
     std::vector<CityCinematicPlacement> respawnTargets;
@@ -5685,6 +5687,19 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
         }
         objectWalked = true;
         npcAfterSpawn = npcAfterSpawn || spawnWalked;
+        // OG-418: the fight NPC's own GS3DStuff::checkForDespawn 0x2dd0c1 (0x2e0880) ahead of its NPC::Update: a Released
+        // one goes by the original's distance from s_outterCenterCiv; a despawned one takes no Update.
+        switch (city.playback.checkFightNpcForDespawn(city.opening, centers, npc)) {
+        case CityPlayback::FightNpcDespawn::despawned:
+            ++city.fightNpcDespawns;
+            return;
+        case CityPlayback::FightNpcDespawn::noPosition:
+            ++city.missionUnboundCalls["GS3DStuff::checkForDespawn 0x2dd11c (GetPosition of a Released fight NPC CityPlayback "
+                                       "holds no pose for)"];
+            break;
+        case CityPlayback::FightNpcDespawn::kept:
+            break;
+        }
         city.playback.updateFightNpc(city.opening, city.terrain, npcDeltaMs, npc);
     };
     if (!city.spawnScheduler || !slots) {
@@ -6897,14 +6912,12 @@ void forceDespawnCityObjects(CityRender& city, int32_t type)
                                                 [&](const CityActor& entry) { return entry.payphoneOnly && entry.name == name; });
                 const CityActor* actor = found == city.opening.actors.end() ? nullptr : &*found;
                 if (cityForceDespawnKeeps(city, name) || !npcDespawns(actor, playback.payphoneDisablePending)) continue;
-                playback.payphoneDisablePending = false;
-                playback.payphoneOpponentDisabled = true;
+                playback.disableFightNpc(city.opening, npc); // OG-418: shared with checkForDespawn's despawn
             } else if (npc.kind == CityListZeroObject::Kind::fightOpponent) {
                 const auto& actor = city.opening.actors.at(npc.index);
                 auto& opponent = playback.locoOpponents.at(actor.name);
                 if (cityForceDespawnKeeps(city, actor.name) || !npcDespawns(&actor, opponent.disablePending)) continue;
-                opponent.disabled = true;
-                opponent.disablePending = false;
+                playback.disableFightNpc(city.opening, npc); // OG-418: shared with checkForDespawn's despawn
             } else {
                 throw std::logic_error("OG-495: CityPlayback::fightNpcObjects listed a SpawnPoint slot.");
             }
@@ -9927,29 +9940,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         cooperPose.reset();
         despawnCityCooper(city); // OG-495: shared with GS3DStuff::forceDespawn(3)
     }
-    if (city.playback.payphoneDisablePending && city.playback.payphonePursuer && city.playback.payphoneAttack) {
-        const auto& position = city.playback.payphonePursuer->position;
-        const auto actor = std::find_if(city.opening.actors.begin(), city.opening.actors.end(), [&](const auto& entry) {
-            return entry.payphoneOnly && entry.name == city.playback.payphoneAttack->attacker;
-        });
-        // Keep the fall visible, then use a conservative bound for the stationary body.
-        if (actor != city.opening.actors.end() && actor->defeatAnimation &&
-            city.playback.payphoneDefeatMs >= actor->defeatAnimation->first.durationMs &&
-            !cityBoundsVisible({{position[0] - 150, position[1] - 150, position[2] - 25},
-                                {position[0] + 150, position[1] + 150, position[2] + 200}}, frustum)) {
-            city.playback.payphoneDisablePending = false;
-            city.playback.payphoneOpponentDisabled = true;
-        }
-    }
-    for (auto& [name, opponent] : city.playback.locoOpponents) {
-        if (!opponent.disablePending) continue;
-        const auto& position = opponent.pose.position;
-        if (!cityBoundsVisible({{position[0] - 150, position[1] - 150, position[2] - 25},
-                                {position[0] + 150, position[1] + 150, position[2] + 200}}, frustum)) {
-            opponent.disabled = true;
-            opponent.disablePending = false;
-        }
-    }
+    // OG-418: a Released fight NPC (the payphone attacker, a fight opponent) goes through its own GS3DStuff::
+    // checkForDespawn in the frame's list-0 walk (walkCitySpawns, CityPlayback::checkFightNpcForDespawn), not here.
     const auto spawnSurfaceStart = city.spawnMeshes.empty() ? city.surfaces.size()
         : city.spawnMeshes.front().firstSurface;
     auto regularSurfaceCount = city.vehicleLights.empty() ? spawnSurfaceStart
@@ -20897,6 +20889,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << "PlayerTest::getVehicle as NULL; " << render.releasedCarChecks
                                   << " released-car checks at the car's list-0 place (" << render.releasedCarChecksAfterObjects
                                   << " after another list-0 object).\n" << std::flush;
+                        std::cout << "OG-418: " << render.fightNpcDespawns << " fight NPCs despawned by their "
+                                  << "GS3DStuff::checkForDespawn.\n" << std::flush;
                         std::cout << "OG-485: " << render.playback.characterBodyCount() << " Character bodies; "
                                   << render.playback.characterWorldSteps << " Character-only world frames; "
                                   << render.playback.characterCarHits << " car hits on a Character.\n" << std::flush;

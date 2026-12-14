@@ -10211,9 +10211,9 @@
     },
     {
       "id": "OG-418",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Fallen fight opponents are removed when they leave the camera frustum, not by GS3DStuff::checkForDespawn 0x2dd0c1 (immediate on +4 & 0x800, else 3000 cm from s_outterCenterCiv). Wire them to the ported retailGs3dCheckForDespawn for every fight.",
-      "notes": "From the OG-417 review."
+      "notes": "From the OG-417 review. Done (BATCH166; no pin moved, OG-480 list-0 walk counts cp19 29->31, cp20 18->19, cp29_6 3->4): fight NPCs (payphone attacker and opponents) run the shared retailGs3dCheckForDespawn (GS3DStuff::checkForDespawn 0x2dd0c1: +4 & 0x490 keep, cop keep +428 == 3 / +356 0x200 / < 15000 cm, +4 0x800, d^2 >= 9000000 from s_outterCenterCiv) at their place in the list-0 walk (0x2e0880) before NPC::Update; script ownership is +4 0x400 (Release 0x33b342, cleared by LevelObject::enable 0x316f55); shared cityScriptCharacterFlags4 and disableFightNpc (also forceDespawn(5)); presentCity frustum removal of Released fight NPCs removed. Open: despawn sets the disabled flag only (NPC::disable 0x2fec29 callees: Lock clear, EvNPCDespawn, weapon destroy, tagForKill, removeAI, others SetTarget(NULL) not run; existing readers skip disabled); the Cooper still uses the frustum (not s_outterCenterCar); pose-less Released payphone attacker counted and kept; melee target lookup still returns a disabled payphone attacker (pre-existing, untargeted)."
     },
     {
       "id": "OG-419",

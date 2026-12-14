@@ -576,7 +576,8 @@ inline uint32_t cityPedestrianWalkElapsedMs(double deltaMs)
 }
 // OG-480: the same pass over list 0 in Add order (`objects`, stably sorted by `added`): a SpawnPoint slot as above, a
 // fight NPC (a level object: no SpawnPoint despawn on this path, its node visible) takes its NPC::Update
-// (`updateNpc`) at its place. Returns s_vehicles in order.
+// (`updateNpc`) at its place. OG-418: `updateNpc` runs the NPC's own checkForDespawn first
+// (CityPlayback::checkFightNpcForDespawn). Returns s_vehicles in order.
 std::vector<size_t> walkCityListZero(std::vector<CityListZeroObject> objects, const CitySpawnWalkHooks& hooks,
                                      const std::function<void(const CityListZeroObject&)>& updateNpc);
 
@@ -1365,6 +1366,23 @@ struct CityPlayback {
     // clock already advanced: advanceMeleeClock).
     void fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const;
     void updateFightNpc(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, const CityListZeroObject& npc);
+    // OG-418: GS3DStuff::checkForDespawn 0x2dd0c1 (the ported retailGs3dCheckForDespawn) of one fight NPC (the payphone
+    // attacker or a fight opponent) at its list-0 place (0x2e0880), ahead of its NPC::Update (0x2e0b44). Its +4 is
+    // cityScriptCharacterFlags4 (the NPC record's word as LevelObject::enable / Character::init leave it, with Release's
+    // 0x400: disablePending / payphoneDisablePending). Every retail NPC record is 0x240 or 0x244, so only a Released
+    // fight NPC passes the +4 & 0x490 test (0x2dd0d4); a script that still holds the NPC (no Release) keeps it whatever
+    // its distance. A Released one: dead (vt+0x54, health <= 0), or alive without the cop chase keep (NPC +428 == 3 with
+    // +356 & 0x200 within 15000 cm of the player), goes once +4 & 0x800 (never set on an NPC) or its squared distance from
+    // SpawnPoint::s_outterCenterCiv (this frame's `centers`) reaches 9000000. The despawn is GameObjectManager::despawn
+    // 0x316579 of a named object: LevelObject::disable (disableFightNpc). A named NPC has no dead-body fade (NPC::Update
+    // 0x2fff34: +0x1c != NULL skips 0x3005a8), so this is the only removal of a fallen fight NPC the script released.
+    enum class FightNpcDespawn { kept, despawned, noPosition };
+    FightNpcDespawn checkFightNpcForDespawn(const CityOpening& opening, const CitySpawnCenters& centers,
+                                            const CityListZeroObject& npc);
+    // OG-418: LevelObject::disable of a fight NPC (GameObjectManager::despawn's named branch, 0x3165b0, and the script
+    // Disable): it leaves list 0 (disabled, no pending Release). Shared by checkFightNpcForDespawn and
+    // GS3DStuff::forceDespawn(5) (forceDespawnCityObjects).
+    void disableFightNpc(const CityOpening& opening, const CityListZeroObject& npc);
     void advanceMeleeClock(double deltaMs);
     void updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     // The payphone fight's attack button (`locked`: the caller's payphone lock). OG-457: `stickMoved` as for
@@ -1441,6 +1459,8 @@ std::optional<size_t> cityNearestFreeParkedCarPoint(const CitySpawnScheduler& sc
 // 0x316f55's &= ~0x400 then |= 3, Character::init 0x2f1715's &= ~0x10 (Character::enable's init of an NPC), and
 // Release's |= 0x400 (`released`, Script::executeCommand case 23 0x33b342).
 bool cityScriptCharacterForceDespawned(uint32_t recordFlags4, bool released);
+// OG-418: that +4 word itself, as GS3DStuff::checkForDespawn 0x2dd0c1 reads it (0x2dd0cc, 0x2dd10e).
+uint32_t cityScriptCharacterFlags4(uint32_t recordFlags4, bool released);
 enum class CityLastUsedCarRelocation {
     driverInMission, // Vehicle +0x2b8 set and Mission::getState() == 4 (0x33f43e..0x33f44e)
     notReleased,     // a named car without +4 & 0x400 (0x33f434..0x33f43c)

@@ -445,6 +445,7 @@ void verifyMeleeAi();
 void verifyFightUpdateSplit();
 void verifyFightNpcListZero();
 void verifyCinematicNpcUpdate();
+void verifyFightNpcDespawn(); // OG-418
 void verifyArmedNpc();
 void verifyFightAllyAndSearchRange();
 void verifyFightAi();

@@ -26,6 +26,8 @@
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
 #include "retail_world_load.h"
+#include "retail_game_object_list.h"
+#include "world_host_gs3d.h" // OG-418: GS3DStuff::checkForDespawn of the fight NPCs
 #include "world_host_npc_combat_binding.h"
 #include "world_host_npc_vehicle.h" // OG-489: Vehicle::getCollisionRect (NPC::isUnderCar)
 #include "world_host_player_attack.h"
@@ -6748,10 +6750,186 @@ void CityPlayback::playerSetNextAnimation(int32_t id)
     if (!(playerCombat.movementFlags & 0x800u)) playerCombat.clock.nextAnimation = id;
 }
 
+uint32_t cityScriptCharacterFlags4(uint32_t recordFlags4, bool released)
+{
+    return ((recordFlags4 & ~0x410u) | 3u) | (released ? 0x400u : 0u);
+}
+
 bool cityScriptCharacterForceDespawned(uint32_t recordFlags4, bool released)
 {
-    const uint32_t flags4 = ((recordFlags4 & ~0x410u) | 3u) | (released ? 0x400u : 0u);
-    return (flags4 & 0x490u) != 0; // 0x2dc3c0: tst +4, #0x490
+    return (cityScriptCharacterFlags4(recordFlags4, released) & 0x490u) != 0; // 0x2dc3c0: tst +4, #0x490
+}
+
+namespace {
+// OG-418: one fight NPC as GS3DStuff::checkForDespawn 0x2dd0c1 reads it. The walk reads it only through
+// CityFightNpcDespawnWorld; no production GameObjectManager stands behind its list calls.
+class CityFightNpcObject final : public RetailGameObjectListEntity {
+public:
+    explicit CityFightNpcObject(std::string name) : actorName(std::move(name)) {}
+    void update(int32_t) override { unreached("LevelObject::update"); }
+    const char* name() const override { return actorName.c_str(); }
+    int32_t levelCategory() override { return 5; }
+    bool isDead() override { unreached("LevelObject vt+0x54 (read through CityFightNpcDespawnWorld)"); }
+    int32_t metatype() override { unreached("LevelObject::GetMetatype 0x316a51"); }
+    void setName(std::string_view) override { unreached("LevelObject::setName"); }
+
+private:
+    std::string actorName;
+    [[noreturn]] void unreached(const char* callee) const
+    {
+        throw std::logic_error(std::string("OG-418: ") + callee + " of the fight NPC " + actorName +
+                               " outside GS3DStuff::checkForDespawn.");
+    }
+};
+
+// The words checkForDespawn reads of a fight NPC and of the player, over CityPlayback's owners.
+struct CityFightNpcDespawnView {
+    uint32_t flags4 = 0;                   // LevelObject +4 (cityScriptCharacterFlags4)
+    bool dead = false;                     // vt+0x54 Character::isDead: health <= 0
+    const std::array<float, 3>* position;  // vt+0x30 GetPosition (NULL: CityPlayback holds no pose for it)
+    int32_t state428 = 0;                  // NPC +428 (NPC::Load's record unknown72[0])
+    uint32_t flags356 = 0;                 // NPC +356
+    std::array<float, 3> player{};         // (PlayerTest + 4) vt+0x30: the seated player follows his car
+    std::array<float, 3> outerCenterCiv{}; // SpawnPoint::s_outterCenterCiv of this frame's UpdateSpawnCenters
+};
+
+class CityFightNpcDespawnWorld final : public RetailGs3dWorld {
+public:
+    CityFightNpcDespawnWorld(const CityFightNpcDespawnView& npc, CityFightNpcObject& self) : view(npc), object(self) {}
+    bool despawned = false;
+    bool positionMissing = false;
+
+    std::uint32_t flags4(RetailGs3dObject o) override { return need(o, "LevelObject +4").flags4; }
+    std::int32_t category(RetailGs3dObject o) override { need(o, "LevelObject::s_type"); return 5; }
+    bool isDead(RetailGs3dObject o) override { return need(o, "Character vt+0x54 isDead").dead; }
+    RetailGs3dPoint position(RetailGs3dObject o) override
+    {
+        const auto* p = need(o, "LevelObject vt+0x30 GetPosition").position;
+        if (!p) {
+            // Not reached by a retail script (the payphone attacker is placed before its ActorAttack); the caller
+            // counts it and keeps the NPC.
+            positionMissing = true;
+            return {0.f, 0.f, 0.f};
+        }
+        return *p;
+    }
+    std::int32_t npcState428(RetailGs3dObject o) override { return need(o, "NPC +428").state428; }
+    std::uint32_t npcFlags356(RetailGs3dObject o) override { return need(o, "NPC +356").flags356; }
+    std::int32_t vehicleKind240(RetailGs3dObject) override { notCar("Vehicle +240"); }
+    std::uint32_t vehicleFlags344(RetailGs3dObject) override { notCar("Vehicle +344"); }
+    std::int32_t vehicleRadius928(RetailGs3dObject) override { proximityOnly("Vehicle +928"); }
+    bool getPlayer() override { return true; } // the walk runs only with CityPlayback::player
+    RetailGs3dPoint playerPosition() override { return view.player; }
+    bool playerFieldIs(PlayerField, RetailGs3dObject) override { notCar("PlayerTest +368 / +312 / +316"); }
+    void setPlayerNearVehicle(RetailGs3dObject) override { proximityOnly("PlayerTest +312 store"); }
+    RetailGs3dObject playerMoveToTarget() override { proximityOnly("PlayerTest +368"); }
+    std::uint32_t playerFlags240() override { proximityOnly("PlayerTest +240"); }
+    bool playerHasVehicle() override { proximityOnly("Character::getVehicle"); }
+    RetailGs3dPoint playerVehiclePosition() override { proximityOnly("PlayerTest::getVehicle 0x301231"); }
+    RetailGs3dPoint outerCenterCivilian() override { return view.outerCenterCiv; }
+    RetailGs3dPoint outerCenterCar() override { notCar("SpawnPoint::s_outterCenterCar"); }
+    RetailGs3dObject despawn(RetailGs3dObject o) override
+    {
+        // GameObjectManager::despawn 0x316579: a named object is LevelObject::disable (0x3165b0); the walk goes on
+        // with its list successor (the caller's walk).
+        need(o, "GameObjectManager::despawn 0x316579");
+        despawned = true;
+        return nullptr;
+    }
+    std::size_t vehicleCount() override { proximityOnly("GS3DStuff vehicle vector"); }
+    RetailGs3dObject vehicle(std::size_t) override { proximityOnly("GS3DStuff vehicle vector"); }
+    std::size_t pickableCount() override { proximityOnly("GS3DStuff pickable vector"); }
+    RetailGs3dObject pickable(std::size_t) override { proximityOnly("GS3DStuff pickable vector"); }
+    bool isDoorClear(RetailGs3dObject, bool) override { proximityOnly("Vehicle::isDoorClear 0x30a731"); }
+    bool hudIsNearShop() override { proximityOnly("CHudManager::isNearShop 0x323a45"); }
+    void hudNearCar() override { proximityOnly("CHudManager::nearCar 0x323aa5"); }
+    void hudNotNearCar() override { proximityOnly("CHudManager::notNearCar 0x323a8d"); }
+    bool isInCinematic() override { proximityOnly("ScriptManager::isInCinematic 0x33d04d"); }
+    void pickup(RetailGs3dObject) override { proximityOnly("Item::pickup 0x2fcff9"); }
+
+private:
+    const CityFightNpcDespawnView& view;
+    CityFightNpcObject& object;
+
+    const CityFightNpcDespawnView& need(RetailGs3dObject o, const char* callee) const
+    {
+        if (o != &object)
+            throw std::logic_error(std::string("GS3DStuff::checkForDespawn read ") + callee + " of an object other than the "
+                                   "fight NPC " + object.name() + ".");
+        return view;
+    }
+    [[noreturn]] static void notCar(const char* callee)
+    {
+        throw std::logic_error(std::string("GS3DStuff::checkForDespawn read ") + callee + " of a fight NPC (s_type 5).");
+    }
+    [[noreturn]] static void proximityOnly(const char* callee)
+    {
+        throw std::logic_error(std::string(callee) + " is a checkVehicleProximity / checkPickableProximity read, not a "
+                               "checkForDespawn one.");
+    }
+};
+} // namespace
+
+CityPlayback::FightNpcDespawn CityPlayback::checkFightNpcForDespawn(const CityOpening& opening,
+                                                                     const CitySpawnCenters& centers,
+                                                                     const CityListZeroObject& npc)
+{
+    if (!player) throw std::logic_error("OG-418: a fight NPC's checkForDespawn without the player (PlayerTest::GetPlayer).");
+    CityFightNpcDespawnView view;
+    const CityActor* actor = nullptr;
+    std::string name;
+    if (npc.kind == CityListZeroObject::Kind::payphoneAttacker) {
+        if (!payphoneAttack) throw std::logic_error("OG-418: the payphone attacker's list-0 visit without its ActorAttack.");
+        if (payphoneOpponentDisabled) return FightNpcDespawn::kept; // disabled: no longer in list 0
+        name = payphoneAttack->attacker;
+        actor = meleeActorNamed(opening, name);
+        view.flags4 = actor && actor->npcRecord ? cityScriptCharacterFlags4(actor->npcRecord->flags4, payphoneDisablePending) : 0;
+        view.dead = payphoneOpponentHealth <= 0;
+        view.position = payphonePursuer ? &payphonePursuer->position : nullptr;
+        view.flags356 = payphoneMelee.flags356;
+    } else if (npc.kind == CityListZeroObject::Kind::fightOpponent) {
+        actor = &opening.actors.at(npc.index);
+        name = actor->name;
+        const auto found = locoOpponents.find(name);
+        if (found == locoOpponents.end())
+            throw std::logic_error("OG-418: the fight opponent " + name + " is in list 0 without its CityPlayback entry.");
+        const auto& opponent = found->second;
+        if (opponent.disabled) return FightNpcDespawn::kept; // disabled: no longer in list 0
+        view.flags4 = actor->npcRecord ? cityScriptCharacterFlags4(actor->npcRecord->flags4, opponent.disablePending) : 0;
+        view.dead = opponent.health <= 0;
+        view.position = &opponent.pose.position;
+        view.flags356 = opponent.melee.flags356;
+    } else {
+        throw std::logic_error("OG-418: CityPlayback::checkFightNpcForDespawn reached a list-0 object that is no fight NPC.");
+    }
+    // NPC::Load 0x2fe6c1 (LevelObject::Load's word, unknown72[0] at +428). Every fight NPC has its record
+    // (city_assets: "Missing retail fight actor NPC record" at load).
+    if (!actor || !actor->npcRecord)
+        throw std::logic_error("OG-418: the fight NPC " + name + " has no NPC record (LevelObject::Load's +4).");
+    view.state428 = actor->npcRecord->fields[0];
+    view.player = vehicle && vehicle->occupied ? vehicle->position : player->position;
+    view.outerCenterCiv = centers.outerCenter(5);
+    CityFightNpcObject object(name);
+    CityFightNpcDespawnWorld world(view, object);
+    retailGs3dCheckForDespawn(world, &object); // 0x2e0880
+    if (world.positionMissing) return FightNpcDespawn::noPosition;
+    if (!world.despawned) return FightNpcDespawn::kept;
+    disableFightNpc(opening, npc);
+    return FightNpcDespawn::despawned;
+}
+
+void CityPlayback::disableFightNpc(const CityOpening& opening, const CityListZeroObject& npc)
+{
+    if (npc.kind == CityListZeroObject::Kind::payphoneAttacker) {
+        payphoneDisablePending = false;
+        payphoneOpponentDisabled = true;
+    } else if (npc.kind == CityListZeroObject::Kind::fightOpponent) {
+        auto& opponent = locoOpponents.at(opening.actors.at(npc.index).name);
+        opponent.disabled = true;
+        opponent.disablePending = false;
+    } else {
+        throw std::logic_error("OG-418: CityPlayback::disableFightNpc reached a list-0 object that is no fight NPC.");
+    }
 }
 
 std::optional<size_t> cityNearestFreeParkedCarPoint(const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
@@ -6980,7 +7158,8 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
 void CityPlayback::fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const
 {
     if (!player || !opening.payphone) return;
-    if (payphoneAttack && payphoneAttack->target == "Player") {
+    // OG-418: a disabled payphone attacker (LevelObject::disable: Disable, or the despawn of its Release) left list 0.
+    if (payphoneAttack && payphoneAttack->target == "Player" && !payphoneOpponentDisabled) {
         // OG-482: at its Enable's place (payphoneEnabled), not ahead of every SpawnPoint object.
         const auto enabled = payphoneEnabled.find(payphoneAttack->attacker);
         if (enabled == payphoneEnabled.end())

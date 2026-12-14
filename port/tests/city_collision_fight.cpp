@@ -146,6 +146,182 @@ void verifyFightNpcListZero()
     require(threw, "updateFightNpc took a SpawnPoint slot.");
 }
 
+// OG-418: GS3DStuff::checkForDespawn 0x2dd0c1 of the fight NPCs (CityPlayback::checkFightNpcForDespawn, over the ported
+// retailGs3dCheckForDespawn). +4 is the record word as LevelObject::enable / Character::init leave it (&= ~0x410, |= 3)
+// with Release's 0x400 (disablePending / payphoneDisablePending): only a Released NPC (or a record with 0x80) passes the
+// +4 & 0x490 test; it goes at 9000000 cm^2 from s_outterCenterCiv, at once with +4 0x800, and an alive cop (+428 3) with
+// +356 0x200 stays within 15000 cm of the player. The despawn is LevelObject::disable (disableFightNpc).
+void verifyFightNpcDespawn()
+{
+    using Kind = CityListZeroObject::Kind;
+    using Result = CityPlayback::FightNpcDespawn;
+    auto terrain = std::make_unique<CityTerrain>(flatTerrain());
+    auto opening = std::make_unique<CityOpening>(meleeTestOpening(0));
+    const auto camera = std::make_unique<CityCameraPose>(CityCameraPose{{0, 0, 0}, {0, 100, 0}});
+    const auto playerPose = std::make_unique<CityPlayerPose>(CityPlayerPose{{0, -400, 0}, 0});
+    const auto centers = std::make_unique<CitySpawnCenters>(CitySpawnCenters::capture(*camera, *playerPose, nullptr));
+    const auto center = centers->outerCenter(5);
+    require(center == std::array<float, 3>{0, 1700, 0}, "The fixture's s_outterCenterCiv moved.");
+    require(cityScriptCharacterFlags4(0x244, false) == 0x247 && cityScriptCharacterFlags4(0x654, true) == 0x647 &&
+                cityScriptCharacterFlags4(0x2c4, false) == 0x2c7,
+            "cityScriptCharacterFlags4 is not LevelObject::enable's &= ~0x400 | 3 after Character::init's &= ~0x10, with "
+            "Release's 0x400.");
+    const std::array<float, 3> nearBody{0, 1700 + 2999, 0}, farBody{0, 1700 + 3000, 0};
+
+    // A fight opponent (Loco_00) at its list-0 place.
+    const auto opponent = [&](uint32_t record) {
+        opening->actors.front().npcRecord->flags4 = record;
+        auto playback = std::make_unique<CityPlayback>();
+        playback->player = *playerPose;
+        playback->spawnFightOpponent(*opening, *terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+        return playback;
+    };
+    const CityListZeroObject loco{1, Kind::fightOpponent, 0};
+    {
+        // Script-owned (no Release): kept at any distance, dead or alive.
+        auto playback = opponent(0x244);
+        auto& entry = playback->locoOpponents.at("Loco_00");
+        entry.pose.position = {0, 90000, 0};
+        entry.health = 0;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, loco) == Result::kept && !entry.disabled,
+                "A fallen fight NPC the script did not Release was despawned (+4 & 0x490 is 0).");
+        // Released and dead: kept inside 3000 cm of s_outterCenterCiv, despawned at it.
+        entry.disablePending = true;
+        entry.pose.position = nearBody;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, loco) == Result::kept && !entry.disabled &&
+                    entry.disablePending,
+                "A Released fallen fight NPC inside 3000 cm of s_outterCenterCiv was despawned.");
+        entry.pose.position = farBody;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned && entry.disabled &&
+                    !entry.disablePending,
+                "A Released fallen fight NPC at 3000 cm of s_outterCenterCiv was not despawned (LevelObject::disable).");
+        std::vector<CityListZeroObject> listed;
+        playback->fightNpcObjects(*opening, listed);
+        require(listed.empty(), "A despawned fight NPC stayed in list 0.");
+        // Disabled: no longer in list 0, nothing more (even with a later Release's 0x400).
+        entry.pose.position = {0, 90000, 0};
+        entry.disablePending = true;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, loco) == Result::kept && entry.disabled,
+                "A disabled fight NPC was checked again.");
+        // The distance is from s_outterCenterCiv, not from the player: a body 3000 cm behind the camera centre goes too.
+        auto behind = opponent(0x244);
+        auto& back = behind->locoOpponents.at("Loco_00");
+        back.disablePending = true;
+        back.health = 0;
+        back.pose.position = {0, 1700 - 3000, 0};
+        require(behind->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "The fight NPC's distance is not measured from s_outterCenterCiv.");
+    }
+    {
+        // Released and alive: the distance applies too (0x2dd1d6..0x2dd25a without the cop keep).
+        auto playback = opponent(0x244);
+        auto& entry = playback->locoOpponents.at("Loco_00");
+        entry.disablePending = true;
+        entry.pose.position = farBody;
+        require(entry.health > 0 && playback->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "A Released live fight NPC beyond 3000 cm was kept.");
+        // The cop keep: +428 3 with +356 0x200 within 15000 cm of the player (the seated player: his car).
+        auto cop = opponent(0x244);
+        opening->actors.front().npcRecord->fields[0] = 3; // after the Enable (no AIManager controller here)
+        auto& chaser = cop->locoOpponents.at("Loco_00");
+        chaser.disablePending = true;
+        chaser.melee.flags356 |= 0x200u;
+        chaser.pose.position = {0, -400 + 14999, 0};
+        require(cop->checkFightNpcForDespawn(*opening, *centers, loco) == Result::kept,
+                "A chasing cop within 15000 cm of the player was despawned.");
+        auto& car = cop->vehicle.emplace();
+        car.position = {0, -400 - 2000, 0};
+        car.occupied = true;
+        require(cop->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "The cop keep did not read the seated player's car position.");
+        cop->vehicle.reset();
+        chaser.disabled = false;
+        chaser.disablePending = true;
+        chaser.health = 0;
+        require(cop->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "A dead cop kept the chase keep (isDead goes straight to the distance test, 0x2dd19c).");
+        chaser.disabled = false;
+        chaser.disablePending = true;
+        chaser.health = 100;
+        chaser.melee.flags356 &= ~0x200u;
+        require(cop->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "A cop without +356 0x200 kept the chase keep.");
+        opening->actors.front().npcRecord->fields[0] = 6;
+    }
+    {
+        // +4 0x800 despawns at once (0x2dd10e); a record 0x80 passes the +4 test without Release.
+        auto immediate = opponent(0xa44);
+        auto& entry = immediate->locoOpponents.at("Loco_00");
+        entry.disablePending = true;
+        entry.pose.position = nearBody;
+        require(immediate->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "+4 0x800 did not despawn at once.");
+        auto spawned = opponent(0x2c4);
+        spawned->locoOpponents.at("Loco_00").pose.position = farBody;
+        require(spawned->checkFightNpcForDespawn(*opening, *centers, loco) == Result::despawned,
+                "A record +4 0x80 did not pass checkForDespawn's +4 test.");
+        auto kept = opponent(0x254); // 0x10: Character::init clears it
+        kept->locoOpponents.at("Loco_00").pose.position = farBody;
+        require(kept->checkFightNpcForDespawn(*opening, *centers, loco) == Result::kept,
+                "A record +4 0x10 survived Character::init into checkForDespawn's +4 test.");
+        opening->actors.front().npcRecord->flags4 = 0x244;
+    }
+    {
+        // The payphone attacker: the same test over payphonePursuer / payphoneOpponentHealth / payphoneDisablePending.
+        auto playback = std::make_unique<CityPlayback>();
+        playback->player = *playerPose;
+        playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback->payphoneEnabled["Loco_00"] = playback->nextListZeroAdd();
+        const CityListZeroObject attacker{1, Kind::payphoneAttacker, 0};
+        playback->payphoneOpponentHealth = 0;
+        playback->payphoneDisablePending = true;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::noPosition &&
+                    !playback->payphoneOpponentDisabled,
+                "A Released payphone attacker with no pose was despawned or not reported.");
+        playback->payphonePursuer = CityPlayerPose{nearBody, 0};
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::kept,
+                "A Released fallen payphone attacker inside 3000 cm was despawned.");
+        playback->payphonePursuer->position = farBody;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::despawned &&
+                    playback->payphoneOpponentDisabled && !playback->payphoneDisablePending,
+                "A Released fallen payphone attacker at 3000 cm was not disabled.");
+        std::vector<CityListZeroObject> listed;
+        playback->fightNpcObjects(*opening, listed);
+        require(listed.empty(), "A disabled payphone attacker stayed in list 0.");
+        // The cop keep over the attacker's words: alive and chasing within 15000 cm stays, dead goes.
+        opening->actors.front().npcRecord->fields[0] = 3;
+        playback->payphoneOpponentDisabled = false;
+        playback->payphoneDisablePending = true;
+        playback->payphoneMelee.flags356 |= 0x200u;
+        playback->payphoneOpponentHealth = 100;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::kept,
+                "A chasing payphone attacker (+428 3, +356 0x200) within 15000 cm was despawned.");
+        playback->payphoneOpponentHealth = 0;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::despawned,
+                "A dead payphone attacker kept the chase keep.");
+        playback->payphoneDisablePending = true;
+        playback->payphoneOpponentHealth = 100;
+        playback->payphoneMelee.flags356 &= ~0x200u;
+        playback->payphoneOpponentDisabled = false;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::despawned,
+                "A payphone attacker without +356 0x200 kept the chase keep.");
+        opening->actors.front().npcRecord->fields[0] = 6;
+        playback->payphoneOpponentHealth = 0;
+        // Not Released: kept.
+        playback->payphoneOpponentDisabled = false;
+        require(playback->checkFightNpcForDespawn(*opening, *centers, attacker) == Result::kept,
+                "A payphone attacker the script did not Release was despawned.");
+    }
+    bool threw = false;
+    try {
+        auto playback = opponent(0x244);
+        playback->checkFightNpcForDespawn(*opening, *centers, {0, Kind::spawnSlot, 0});
+    } catch (const std::logic_error&) { threw = true; }
+    require(threw, "checkFightNpcForDespawn took a SpawnPoint slot.");
+    std::cout << "OG-418: fight NPC checkForDespawn (Release's +4 0x400, s_outterCenterCiv distance, +4 0x800, the cop "
+                 "keep, LevelObject::disable).\n";
+}
+
 // OG-482: NPC::Update 0x2ffe84 in a cinematic (CityPlayback::inCinematic): an NPC without a controller (no AIManager::addAI
 // controller: +428 not 5) whose +428 is not 3 and whose +356 has the attack's 0x40 clears that 0x40 (0x300492) and raises
 // EvNPC 0xd; outside a cinematic, with +428 3 or with a controller it attacks on. NPC::_detect's +356 0x800000 follows the
