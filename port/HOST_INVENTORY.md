@@ -1880,7 +1880,7 @@ Files: `port/world_host_explosion.h`, `port/world_host_explosion.cpp` (OG-211: p
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailExplosionHost::queryOwners` (retail_weapon_effects.h:49) | routed | frame | `PhysicAttributes::s_world` | Host, RetailWorldExplosion | notReached 1; real 5; recorded 2 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |
 | `RetailExplosionHost::objectPosition` (retail_weapon_effects.h:50) | routed | frame | vt+0x30 GetPosition | Host, RetailWorldExplosion | notReached 1; real 6; recorded 1 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |
-| `RetailExplosionHost::objectApplyDamage` (retail_weapon_effects.h:51) | partial | frame | vt+0x84 applyDamage | 0x30142d at retail_mission_car_explosion.cpp:170 | notReached 1; real 5; recorded 2 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |
+| `RetailExplosionHost::objectApplyDamage` (retail_weapon_effects.h:51) | partial | frame | vt+0x84 applyDamage | 0x30142d at retail_mission_car_explosion.cpp:173 | notReached 1; real 5; recorded 2 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |
 | `RetailExplosionHost::objectCategory` (retail_weapon_effects.h:53) | routed | frame | `LevelObject::s_type` | Host, RetailWorldExplosion | notReached 1; real 7 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |
 | `RetailExplosionHost::objectFlags240` (retail_weapon_effects.h:54) | routed | frame | Character+236 | Host, RetailWorldExplosion | notReached 1; real 7 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |
 | `RetailExplosionHost::objectHealth` (retail_weapon_effects.h:55) | routed | frame | vt+0x50 getHealth | Host, RetailWorldExplosion | notReached 1; real 6; recorded 1 | prod impl: RetailWorldExplosion:real (OG-211; oracle) |

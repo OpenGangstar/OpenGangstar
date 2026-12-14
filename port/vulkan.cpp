@@ -11217,6 +11217,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (!switched && retailStateMachineTop(machine) == topBefore) drawState(); // 0x2d5168
         return false;
     };
+    // OG-488: the long blocks of the update lambda and of the smoke tests below run in named [&] lambdas, called
+    // where the blocks were: each has its own Debug stack frame instead of adding its locals to every call chain
+    // through this function.
     const auto update = [&](double milliseconds, bool scriptedPress = false) {
         if (applicationWorld) return updateWorld(milliseconds);
         applicationKeyEvents(); // OG-479: before the main menu's touches (MenuManager::update reads them)
@@ -12110,7 +12113,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->postFightCinematic.emplace();
             }
             const bool postFight = cityRender->postFightCinematic.has_value();
-            if (postFight) {
+            const auto cityPostFightPhase = [&] {
                 const auto& handoff = cityRender->opening.payphone->postFight;
                 const auto& scene = *cityRender->activeMissionCinematic;
                 playback.payphoneDefeatMs += delta;
@@ -12793,6 +12796,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         script.unlock(0, 0, 0);
                     }
                 }
+            };
+            if (postFight) {
+                cityPostFightPhase();
             }
             // OG-297: ScriptManager::update 0x33f511 sets state 0 when the bars animation is over
             // (0x33f93e..0x33f958), then runs Mission::update and its script loop (0x33f6b2..0x33f6dc): the
@@ -12837,8 +12843,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 throw std::logic_error("OG-484: a frame became a cinematic without the walking object pass before its start "
                                        "(objectPassBeforeStart).");
             // OG-468: a failure waiting for its rewind (GSFailure popped) no longer holds the object pass.
-            if (walking && (!playback.missionFailure || rewindPending) && !cinematic && (!postFight || sceneEnded) &&
-                !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
+            const auto cityWalkingPhase = [&] {
                 bool reached = playback.timeAfterCheckpointMs.has_value();
                 // OG-461: the walk is COnFootControlHandler's stick (handleStickMove 0x32e615 -> PlayerTest::move):
                 // onEvent 0x32ed5d passes it only while unknown12 is set (attackControl.stickEnabled: clear from an
@@ -12910,7 +12915,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     previousSpeed = playback.highestVehicleSpeedKmh;
                     previousDistance = playback.drivenKilometers;
                 }
-                if (cityRender->vanProtectionScript) {
+                const auto vanProtectionStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     auto& time = cityRender->vanProtectionMs;
                     time += std::clamp(delta, 0., 1000.);
@@ -12955,8 +12960,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // (script 31 command 125) teleports a seated player out of the van.
                         cityRender->pendingHummerCinematic = &route.vanHandshake;
                     }
+                };
+                if (cityRender->vanProtectionScript) {
+                    vanProtectionStep();
                 }
-                if (cityRender->script20RetreatScript && playback.player) {
+                const auto script20RetreatStep = [&] {
                     RetailTravelHooks travel;
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
@@ -12980,8 +12988,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             &cityRender->opening.payphone->postFight.nextCheckpoint->script20Closing;
                         stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
                     }
+                };
+                if (cityRender->script20RetreatScript && playback.player) {
+                    script20RetreatStep();
                 }
-                if (cityRender->postBasketballEscapeScript && playback.player) {
+                const auto postBasketballEscapeStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
                     RetailMissionHooks mission;
@@ -13005,8 +13016,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->postBasketballEscapeScript.reset();
                         cityRender->pendingHummerCinematic = &route.postBasketballBriefing;
                     }
+                };
+                if (cityRender->postBasketballEscapeScript && playback.player) {
+                    postBasketballEscapeStep();
                 }
-                if (cityRender->postLcFightScript && playback.player) {
+                const auto postLcFightStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& scene = route.postLcFightIntro;
                     RetailTravelHooks travel;
@@ -13038,8 +13052,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
                                    false, &travel, playCue, &fight);
                     if (script.state(0) == RetailScriptState::locked) cityRender->postLcFightScript.reset();
+                };
+                if (cityRender->postLcFightScript && playback.player) {
+                    postLcFightStep();
                 }
-                if (cityRender->locoGuardScript) {
+                const auto locoGuardStep = [&] {
                     RetailMissionHooks guard;
                     bindMissionLifecycle(*cityRender, guard); // OG-147: ScriptManager's mission wrappers run Mission
                     guard.actorKilled = [&](std::string_view name) {
@@ -13062,8 +13079,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->locoGuardScript.reset();
                         cityRender->locoCooperPending = true;
                     }
+                };
+                if (cityRender->locoGuardScript) {
+                    locoGuardStep();
                 }
-                if (cityRender->taggedFightScript && !cityRender->script19FightFadeMs) {
+                const auto taggedFightStep = [&] {
                     const auto getOpponent = [&](std::string_view name) -> CityFightOpponent& {
                         const auto found = playback.locoOpponents.find(name);
                         if (found == playback.locoOpponents.end())
@@ -13155,8 +13175,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             }
                         }
                     }
+                };
+                if (cityRender->taggedFightScript && !cityRender->script19FightFadeMs) {
+                    taggedFightStep();
                 }
-                if (cityRender->script36PickupScript) {
+                const auto script36PickupStep = [&] {
                     auto& juan = playback.locoOpponents.at("Juan_00");
                     const auto& scene = *cityRender->script36Debrief;
                     cityRender->script36PickupMs += delta;
@@ -13195,8 +13218,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->pendingHummerCinematic =
                             &cityRender->opening.payphone->postFight.nextCheckpoint->script36Reinforcements;
                     }
+                };
+                if (cityRender->script36PickupScript) {
+                    script36PickupStep();
                 }
-                if (cityRender->locoCooperScript && playback.player && cityRender->locoCooper) {
+                const auto locoCooperStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     auto& cooper = *cityRender->locoCooper;
                     RetailTravelHooks travel;
@@ -13261,6 +13287,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->locoCooperChasing = true;
                         }
                     }
+                };
+                if (cityRender->locoCooperScript && playback.player && cityRender->locoCooper) {
+                    locoCooperStep();
                 }
                 // OG-435: the Cooper's Vehicle leaves with the Cooper (Disable / Release: clean 0x310dcd, whose first
                 // call is AIManager::removeAI). OG-441: past the escape program its controller keeps driving it, so
@@ -13282,7 +13311,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cooper.wheelTravel += std::hypot(cooper.position[0] - before[0], cooper.position[1] - before[1]);
                     cooper.health = cooperFrame.health;
                 }
-                if (cityRender->nextMissionScript) {
+                const auto nextMissionStep = [&] {
                     const auto& next = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const bool postLc = playback.openingMissionsPaid[1];
                     const auto currentCheckpoint = [&]() -> const CityCheckpoint& {
@@ -13377,6 +13406,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             }
                         }
                     }
+                };
+                if (cityRender->nextMissionScript) {
+                    nextMissionStep();
                 }
                 if (cityRender->achievements) {
                     if (playback.longestJumpMeters > previousJump)
@@ -13511,7 +13543,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     }
                 }
-                if (cityRender->repairDriveScript || cityRender->deliveryScript || cityRender->elToroDriveScript) {
+                const auto repairDriveStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const bool delivering = cityRender->deliveryScript.has_value();
                     const bool cooperDrive = cityRender->elToroDriveScript.has_value();
@@ -13570,8 +13602,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->pendingHummerCinematic = &route.repairArrival;
                         }
                     }
+                };
+                if (cityRender->repairDriveScript || cityRender->deliveryScript || cityRender->elToroDriveScript) {
+                    repairDriveStep();
                 }
-                if (cityRender->elToroDestinationScript && playback.player) {
+                const auto elToroDestinationStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& target = *route.elToroDestination;
                     RetailTravelHooks travel;
@@ -13596,8 +13631,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         stopSeatedPlayerBefore(*cityRender, &route.elToroArrival);
                         cityRender->pendingHummerCinematic = &route.elToroArrival;
                     }
+                };
+                if (cityRender->elToroDestinationScript && playback.player) {
+                    elToroDestinationStep();
                 }
-                if (cityRender->postBasketballRouteScript && playback.player) {
+                const auto postBasketballRouteStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& target = *route.postBasketballDestination;
                     RetailTravelHooks travel;
@@ -13618,8 +13656,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->postBasketballRouteScript.reset();
                         stagePostBasketballVehicle(*cityRender);
                     }
+                };
+                if (cityRender->postBasketballRouteScript && playback.player) {
+                    postBasketballRouteStep();
                 }
-                if (cityRender->vanPoliceEscapeScript) {
+                const auto vanPoliceEscapeStep = [&] {
                     RetailTravelHooks travel;
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     RetailMissionHooks mission;
@@ -13642,8 +13683,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         stopSeatedPlayerBefore(*cityRender, &route.vanEscapeDebrief);
                         cityRender->pendingHummerCinematic = &route.vanEscapeDebrief;
                     }
+                };
+                if (cityRender->vanPoliceEscapeScript) {
+                    vanPoliceEscapeStep();
                 }
-                if (cityRender->vanPoliceWaitScript) {
+                const auto vanPoliceWaitStep = [&] {
                     auto& script = *cityRender->vanPoliceWaitScript;
                     RetailTravelHooks scriptWorld;
                     bindRetailScriptWorld(*cityRender, scriptWorld);
@@ -13656,8 +13700,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->pendingHummerCinematic =
                             &cityRender->opening.payphone->postFight.nextCheckpoint->vanPoliceReveal;
                     }
+                };
+                if (cityRender->vanPoliceWaitScript) {
+                    vanPoliceWaitStep();
                 }
-                if (cityRender->vanAcquisitionScript || cityRender->vanReentryScript || cityRender->vanHandshakeScript) {
+                const auto vanAcquisitionStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
@@ -13699,8 +13746,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->pendingHummerCinematic = &route.vanBriefing;
                         }
                     }
+                };
+                if (cityRender->vanAcquisitionScript || cityRender->vanReentryScript || cityRender->vanHandshakeScript) {
+                    vanAcquisitionStep();
                 }
-                if (cityRender->vanDriveScript) {
+                const auto vanDriveStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& checkpoint = vanDriveCheckpoint(route, cityRender->vanDriveLeg);
                     RetailTravelHooks travel;
@@ -13733,8 +13783,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         stopCityObject(*cityRender, "aVan_00");
                         cityRender->pendingHummerCinematic = arrivals.at(cityRender->vanDriveLeg);
                     }
+                };
+                if (cityRender->vanDriveScript) {
+                    vanDriveStep();
                 }
-                if (cityRender->missionCarDriveScript) {
+                const auto missionCarDriveStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const bool script20 = cityRender->missionTitleIndex == 10;
                     const bool script33 = cityRender->missionTitleIndex == 11;
@@ -13764,8 +13817,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // 20 issues no StopObject before its MoveTo(Player) teleport (20:30-33).
                         if (script33) stopCityObject(*cityRender, "aLincoln_00");
                     }
+                };
+                if (cityRender->missionCarDriveScript) {
+                    missionCarDriveStep();
                 }
-                if (cityRender->postBasketballVehicleScript) {
+                const auto postBasketballVehicleStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
                     travel.trackVehicle = [&](std::string_view name, bool tracked) {
@@ -13783,8 +13839,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->activeMissionCinematic = &route.postBasketballAmbush;
                         cityRender->postFightCinematic.emplace();
                     }
+                };
+                if (cityRender->postBasketballVehicleScript) {
+                    postBasketballVehicleStep();
                 }
-                if (cityRender->basketballRouteScript && playback.player) {
+                const auto basketballRouteStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& target = *route.basketballCheckpoint;
                     RetailTravelHooks travel;
@@ -13809,8 +13868,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         stopSeatedPlayerBefore(*cityRender, &route.basketballArrival);
                         cityRender->pendingHummerCinematic = &route.basketballArrival;
                     }
+                };
+                if (cityRender->basketballRouteScript && playback.player) {
+                    basketballRouteStep();
                 }
-                if (cityRender->postLcWalkScript) {
+                const auto postLcWalkStep = [&] {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& checkpoints = route.postLcWalkCheckpoints;
                     size_t releasedCheckpoint = 0;
@@ -13842,8 +13904,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->activeMissionCinematic = releasedCheckpoint == 1 ? &route.postLcPhone : &route.postLcFightIntro;
                         cityRender->postFightCinematic.emplace();
                     }
+                };
+                if (cityRender->postLcWalkScript) {
+                    postLcWalkStep();
                 }
-                if (cityRender->hummerRouteScript) {
+                const auto hummerRouteStep = [&] {
                     const auto& mission = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const bool cooperNextDrive = cityRender->missionTitleIndex == 4;
                     const auto& checkpoint = *(cooperNextDrive ? mission.cooperNextDriveCheckpoint :
@@ -13912,6 +13977,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 ? &mission.weaponShopCinematic : &mission.pierCinematic;
                         }
                     }
+                };
+                if (cityRender->hummerRouteScript) {
+                    hummerRouteStep();
                 }
                 if (cityRender->radio && !sceneEnded) {
                     try {
@@ -13941,6 +14009,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::cout << "Activated retail payphone checkpoint.\n" << std::flush;
                 if (!payphoneReached && playback.payphoneReached)
                     std::cout << "Reached retail checkpoint " << cityRender->opening.payphone->destination.name << ".\n" << std::flush;
+            };
+            if (walking && (!playback.missionFailure || rewindPending) && !cinematic && (!postFight || sceneEnded) &&
+                !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
+                cityWalkingPhase();
             }
             // OG-468: a frame without the object pass (a cinematic, a fade, the title) still runs the pending rewind's
             // ScriptManager::update, after the frame's other world steps above.
@@ -14154,7 +14226,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             const bool continueGame = menu->takeContinueRequest();
             bool restoredContinue = false; // OG-474: false for a New Game, and for Continue's New Game fallback
-            if (openingSmokeTest || continueGame || menu->takeNewGameRequest()) {
+            const auto menuLoadPhase = [&]() -> std::optional<bool> {
                 if (retailSession) {
                     // OG-284: Menus::MainMenu::Notify 0x2ea478's load start: MainMenu +0x68 (Continue only), then
                     // StateMachine::switchState<GSLoading> 0x2e7479 on the application StateMachine over a
@@ -14206,7 +14278,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-389: the load's one animation-library owner (CResFileManager stand-in), shared by the
                     // opening, the SpawnPoint actors / cars and Vehicle::loadExplosion's CColladaDatabase.
                     RetailColladaAnimatorDatabase animators(*assets);
-                    const auto opening = loadCityOpening(*assets, city, language, animators);
+                    // OG-488: on the heap (a 79 KiB Debug stack slot in the update lambda), same lifetime.
+                    const std::unique_ptr<const CityOpening> cityOpeningOwner(
+                        new CityOpening(loadCityOpening(*assets, city, language, animators)));
+                    const auto& opening = *cityOpeningOwner;
                     const auto size = info.imageExtent;
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
@@ -14592,6 +14667,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->menu->enterGame();
                     return false;
                 }
+                return std::nullopt;
+            };
+            if (openingSmokeTest || continueGame || menu->takeNewGameRequest()) {
+                if (const auto returned = menuLoadPhase()) return *returned;
             }
             nextMenuFrame -= milliseconds;
             if (nextMenuFrame <= 0) {
@@ -14826,7 +14905,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                              "ScriptManager::loadGame(false).\n" << std::flush;
                 return;
             }
-            if (openingSmokeTest && retailSession && sessionContinueTest && continueFallbackTest) {
+            const auto continueFallbackSmoke = [&] {
                 // OG-476: the session's Continue over a Gangstar2.sav SaveGame::LoadAndApply refuses (main.cpp's
                 // writeSessionContinueFallbackSave): empty (Size() <= 0, nothing applied) or cut inside its last block
                 // (the blocks before the cut applied). ScriptManager::loadGame 0x33ef25 then runs resetGame(false, -1)
@@ -14956,9 +15035,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 quitApplication();
                 std::cout << "Session Continue fallback smoke: ScriptManager::loadGame's resetGame(false, -1) New Game "
                              "kept what resetGame does not reset.\n" << std::flush;
+            };
+            if (openingSmokeTest && retailSession && sessionContinueTest && continueFallbackTest) {
+                continueFallbackSmoke();
                 return;
             }
-            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest)) {
+            const auto sessionStateSmoke = [&] {
                 // OG-478: Continue on the retail session, then the in-game menu through the production input path: a
                 // Win32 left-button touch on the HUD pause button (the MiniMap, VirtualButton type 7: the on-foot /
                 // driving control handler's released pause runs SoundManager::pauseAllSounds and
@@ -15509,9 +15591,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 quitApplication();
                 std::cout << "Quit-to-menu smoke: Continue, the in-game menu's quit to the main menu and Continue again "
                              "ran in one process.\n" << std::flush;
+            };
+            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest)) {
+                sessionStateSmoke();
                 return;
             }
-            if (openingSmokeTest && retailSession) {
+            const auto retailOpeningSmoke = [&] {
                 // OG-284 switch-on smoke: the opening smoke's load start (New Game: the fresh save directory has no
                 // Continue) over the application's RetailWorldSession, then Application::Update frames of 33 ms.
                 // The first stop of _Draw (drawState: OG-288's composed Application::_Draw) and of _Update
@@ -15737,14 +15822,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     minimapFrames.begin()->second.digest != expectedMinimapHud)
                     throw std::runtime_error("The retail session's HUD MiniMap frames are not update 587's pinned frame "
                                              "(18 HUD draw commands).");
+            };
+            if (openingSmokeTest && retailSession) {
+                retailOpeningSmoke();
                 return;
             }
-            if (openingSmokeTest) {
+            const auto openingSmoke = [&] {
                 if (openingRetryTest && menu->canContinue())
                     throw std::runtime_error("The opening retry smoke test starts a New Game: use a fresh save directory.");
                 if (lostRaceTest && !menu->canContinue())
                     throw std::runtime_error("The lost-race smoke test continues a script 33 checkpoint: none was found.");
-                if (menu->canContinue() && !continueFallbackTest) {
+                const auto openingContinueSmoke = [&] {
                     // OG-474 (OG-315 review finding 4): the expected values are the save codec's read of the
                     // checkpoint (the main menu's), not a second allscripts.gmap load and ScriptManager::loadGame
                     // next to the one Continue itself runs below.
@@ -19285,6 +19373,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     std::cout << "Activated Continue from the main menu and restored the saved objective through Vulkan.\n"
                               << std::flush;
+                };
+                if (menu->canContinue() && !continueFallbackTest) {
+                    openingContinueSmoke();
                     return;
                 }
                 // OG-150 / OG-398: the original main menu through RenderFX touches (MenuManager::setup's input
@@ -19412,7 +19503,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening smoke test did not lay out the first dialogue line in slot 2.");
                 std::cout << "Laid out the first dialogue line through MenuManager::setText slot 2: "
                           << cityRender->menu->textGlyphs(2) << " glyphs, with the dialogArrow widget.\n" << std::flush;
-                if (openingRetryTest) {
+                const auto openingRetrySmoke = [&] {
                     // OG-452 (--opening-retry-smoke-test): the opening's Lincoln protection failed, retried and played
                     // on to the payphone handoff, in live 16 ms frames over the default Play path's presentImages
                     // branches: the failure (ScriptManager::update's s_failure 5 / ProtectCar), GSFailure::update
@@ -19913,6 +20004,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << " frames with unknown12 clear (" << disabledIdleFrames << " after the punch clip).\n"
                                   << std::flush;
                     }
+                };
+                if (openingRetryTest) {
+                    openingRetrySmoke();
                     return;
                 }
 
@@ -20346,6 +20440,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 for (const auto& [callee, calls] : render.missionUnboundCalls) std::cout << " " << callee << " x" << calls << ";";
                 std::cout << "\n" << std::flush;
                 std::cout << "Opening smoke frame timing: " << cityFrameTimingSummary(render) << ".\n" << std::flush;
+            };
+            if (openingSmokeTest) {
+                openingSmoke();
             }
         }
         return;

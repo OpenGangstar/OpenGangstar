@@ -10357,7 +10357,7 @@
       "id": "OG-442",
       "status": "TODO",
       "description": "Pedestrians as Box2D bodies that take car hits through the NPC branch of ContactListener::Add.",
-      "notes": "From the OG-435 review. After OG-485: the body type, world and car-hit path exist (CityCharacterBody, retailCharacterHitByCar); remaining work is making SpawnPoint pedestrians (CityPedestrianWalk) bodies and porting the NPC car-hit branch."
+      "notes": "From the OG-435 review. After OG-485: the body type, world and car-hit path exist (CityCharacterBody, retailCharacterHitByCar); remaining work is making SpawnPoint pedestrians (CityPedestrianWalk) bodies and porting the NPC car-hit branch. Reviewed APPROVE-WITH-CONDITIONS (port/build/reviews/OG-442/review): must not land alone, because on the default Play path a car hit on a pedestrian or a shot meeting one throws. Completed by OG-489 (NPC::die, Character::die, Item::drop, the car-hit NPC::Update path, the CastRay pedestrian owner), which lands as one combined patch."
     },
     {
       "id": "OG-443",
@@ -10627,7 +10627,13 @@
       "id": "OG-488",
       "status": "TODO",
       "description": "Debug stack follow-ups from OG-459: split vulkan.cpp presentImages (104 KiB) and its update lambda (220 KiB), the last frames keeping the Debug opening above 512 KiB; move retailCityExplosionQuery's b2World to the heap; split loadCityOpening (3,600 lines) with a context for its command vectors and lambdas.",
-      "notes": "From OG-459 and its review."
+      "notes": "From OG-459 and its review. Part 1 done (BATCH156): vulkan.cpp presentImages' smoke blocks and its update lambda's post-fight, walking (21 script steps) and menu-load blocks moved into named [&] lambdas by a line-moving generator (port/build/reviews/OG-488/scripts/og488.sh); the menu-load CityOpening and retailCityExplosionQuery's physics scratch on the heap. Debug frames: update lambda 225,256 -> 16,392 B; presentImages 106,872 -> 15,432; retailCityExplosionQuery 104,288 -> 992. The Debug opening smoke now runs with a 176 KiB reserve (minimum between 144 and 176; was 576). Remaining: loadCityOpening (139 KiB, one 3,600-line function) and the 314 test functions over 64 KiB."
+    },
+    {
+      "id": "OG-489",
+      "status": "IN_PROGRESS",
+      "description": "Complete OG-442 for landing: NPC::die 0x2ff01d, Character::die 0x2f2d94 and Item::drop 0x2fc851 for CityRender pedestrians and fight NPCs; the car-hit NPC::Update path 0x2ffe0c..0x3009d0 (hit clip, setHitByCar(false) / EvNPC 21, AI skip, under-car path); Character::shoot on a pedestrian; a smoke that drives into pedestrians. One combined patch with OG-442.",
+      "notes": "From the OG-442 review conditions. Also: share cityNpcIsCop / the cop alert with RetailNpc; the velocity reset's +356 0x80 condition for fight NPCs."
     }
   ],
   "orchestrator_resources": [

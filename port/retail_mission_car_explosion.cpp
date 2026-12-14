@@ -47,7 +47,10 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
 {
     // A scratch PhysicAttributes::s_world (InitWorld 0x31a951: bounds [-2000, 2000]^2 m) with each Character's
     // circle: radius 0.5 m at its position / 100 (PlayerTest(b2World*) 0x303701; RetailActorPhysics).
-    RetailPhysicAttributesWorld scratch;
+    // OG-488: built on the heap (its b2World made a 102 KiB Debug stack frame), at the same point, freed at the
+    // same scope exit.
+    const std::unique_ptr<RetailPhysicAttributesWorld> scratchOwner(new RetailPhysicAttributesWorld);
+    auto& scratch = *scratchOwner;
     auto& world = scratch.world();
     std::vector<RetailPhysicsOwnerState> owners(victims.size());
     std::vector<std::unique_ptr<RetailPhysicsBodyData>> data;
