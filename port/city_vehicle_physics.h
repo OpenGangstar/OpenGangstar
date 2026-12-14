@@ -284,6 +284,10 @@ class CityCharacterBody {
     // b2Body::WakeUp at 0x2f37cc..0x2f37d6: flags &= ~0x8 (e_sleepFlag), sleepTime = 0), then +0x40 / +0x44.
     void setRootVelocity(float x, float y);
     std::array<float, 2> linearVelocity() const;
+    // OG-487: b2Body +0x48 (GetAngularVelocity / SetAngularVelocity, a member store without a wake), the word
+    // zeroNpcVelocity resets first (a contact's friction spins a circle).
+    float angularVelocity() const;
+    void setAngularVelocity(float radiansPerSecond);
     void wakeUp();
     std::array<float, 2> positionCm() const; // Character::updatePosition: body +4 / +8 x 100
     void removeCollisions();
@@ -302,6 +306,10 @@ class CityCharacterBody {
     // Character::switchCombatAnimation's 164 end (the player's hit-by-car clear) here.
     bool hitByVehicle() const;
     void clearHitByVehicle();
+    // OG-489: Character +196 as NPC::isUnderCar 0x2fde51 reads it: the Vehicle of this world whose owner the contact
+    // stored. NULL: none (hitByVehicle false), the world went, or (hitByVehicle true) the car left the world: the
+    // original's despawned pooled Vehicle, disabled (getCollisionRect leaves the caller's zeroed corners).
+    RetailVehicle* lastHitVehicle() const;
 
     struct Impl;
     Impl &impl() { return *state; }

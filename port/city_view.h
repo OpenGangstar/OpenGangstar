@@ -380,11 +380,16 @@ struct CityPlayerPose {
     bool physicInfoInit = false;
 };
 
+// OG-442: `body` (the pedestrian's CityCharacterBody, NULL: none) takes the step as Character::updateAnimation 0x2f3489's
+// root-motion velocity (the step per second, m/s; 0 for a 0 ms frame) for the world frame to integrate; the pose moves
+// only when its NPC::Update reads the body back (CityPlayback::pedestrianBodyUpdate). The ground and wall guards and
+// the arrival decide the step as without a body.
 struct CityPedestrianWalk {
     std::optional<size_t> destination, previous;
     std::optional<std::array<float, 3>> sharedEdge;
     void advance(const CityTerrain& terrain, CityPlayerPose& pose, float speed, uint32_t elapsedMs,
-                 const std::function<uint32_t()>& random, const std::array<float, 3>* target = nullptr);
+                 const std::function<uint32_t()>& random, const std::array<float, 3>* target = nullptr,
+                 CityCharacterBody* body = nullptr);
 };
 
 bool cityPoliceHasContact(const CityTerrain& terrain, const std::array<float, 3>& officer,
@@ -640,6 +645,59 @@ struct CityMeleeState {
     };
     Weapon weapon;
     std::optional<std::string> rememberedTarget; // NPC +316 (the seated target attackTarget() remembers)
+    // OG-489: Character::die 0x2f2d95's Character::showBloodPuddle 0x2f2cd9 (b_isBloodOn: the pooled puddle under the
+    // Character's scene at (0, 0, -13)) and its shadowNode->setVisible(false): recorded, CityRender draws no puddle and
+    // no NPC shadow (open item).
+    bool bloodPuddle = false;
+    bool shadowHidden = false;
+};
+
+// OG-442: the NPC words of a SpawnPoint pedestrian (an NPC, s_type 5, from the SpawnPoint pool: every metatype of tag 5
+// constructs a plain NPC, OBJECT_FACTORY_COVERAGE.md) that its body and ContactListener::Add 0x320351's car hit reach
+// (VEHICLE.md "OG-442"). SpawnPoint::spawn 0x3067d5's OnSpawn (Character::OnSpawn 0x2f2bb5: +4 |= 2, LevelObject::OnSpawn
+// 0x317819: +4 |= 0x81, then vt+0x7c NPC::init 0x2fdaad: Character::init 0x2f1715 (health = maximum health, +4 &= ~0x10,
+// +236 = 0), +356 = 0, and Character::initPhysic 0x2f4465 because +4 bit 0 is set) gives every pedestrian its body.
+// OG-489: the Character and NPC words the melee code (MeleeNpc: Character::hitByCar's clip, Character::shooted,
+// NPC::die, Character::switchAnim) reads and writes are a CityMeleeState, as a fight NPC's: LevelObject +4
+// (melee.flags4), NPC +356 (melee.flags356), Character +236 (melee.movementFlags), the Character clock (+124..),
+// Character +260 when it names a Character (melee.target) and NPC +448 (melee.downMs). See VEHICLE.md "OG-489".
+struct CityPedestrianNpc {
+    const CityActor* actor = nullptr; // its metatype's actor: NPC::Load 0x2fdcfd's record (CityActor::npcRecord)
+    uint8_t metatype = 0;             // LevelObject::GetMetatype (NPC::isCop 0x2fd635: 48, 49, 111, 161, 162)
+    int32_t health = 0;               // Character +0xdc (Character::init: the record's maximum health +0xd8)
+    CityMeleeState melee;             // OG-489: +4 the record's objectFields[0] | 0x83 at OnSpawn; +356 and +236 0
+    // Character +260 (NPC::SetTarget 0x3009d1's store) when it is a car (NULL: none, or melee.target's Character).
+    const RetailVehicle* target = nullptr;
+    // Character::setDestination 0x2f2105 (ContactListener::Add / Persist's retarget against an ownerless body).
+    std::optional<std::array<float, 3>> destination;
+    int32_t destinationLimitSquared = 0;
+    // CityPlayback::spawnPedestrianBody made its body (no vehicle world or no player at the spawn: none). OG-489: false
+    // again after NPC::Update's dead release (Character +0xb4 = 0, 0x30001a).
+    bool physic = false;
+    // OG-489: NPC +420, the dead body's fade timer: NPC::clean 0x2fd869 stores -5000 (0x2fd884; SpawnPoint's
+    // CreateAllSpawnInstances and every despawn clean the pooled NPC), so a dead pedestrian lies 5 s before its 3 s fade.
+    int32_t cleanTimer = -5000;
+    // OG-489: NPC::Update 0x3007f4's GS3DStuff::SetMaterialType(node, 25) and SetAlpha(node, alpha, 0) of the fade
+    // (nullopt: NPC::clean's 255 and material 0). Recorded: CityRender draws the pedestrian opaque (open item).
+    std::optional<uint8_t> fadeAlpha;
+    // CityPedestrianNpc from its metatype's actor at its spawn (throws without the actor's NPC record).
+    static CityPedestrianNpc spawned(const CityActor& actor, uint8_t metatype);
+};
+// OG-489: the clip CityRender draws a pedestrian with while NPC::Update's own clips hold it (a car hit's 17..21, lying
+// down, the 164 get-up, a shot's flinch or death clip; the clock's clip as cityMeleeClip shows it); {NULL, 0}: the
+// CityPedestrianWalk stand-in's walk or idle.
+std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestrianNpc& npc);
+
+// OG-489: Item::drop 0x2fc851 on CityRender's path (NPC::die 0x2ff01d's weapon and cash). CityRender has no
+// GameObjectManager Item lists, Item scene pools, billboards or GS3DStuff pickable vector, so the dropped Item is this
+// record: the pickup metatype Item::drop's remap gives (retailItemDropMetatype: 8 -> 9, 16 stays), the position, the
+// +104 amount it stores when non-zero, and +4 |= 0x101 with Item::unlock (an unlocked pickup). Not drawn and not
+// picked up (VEHICLE.md "OG-489", open item).
+struct CityDroppedItem {
+    int32_t metatype = 0;       // Item::drop's argument
+    int32_t pickupMetatype = 0; // CreateGameObjectFromMetatype's metatype (the remap)
+    std::array<float, 3> position{};
+    std::optional<int16_t> amount; // +104 (nullopt: Item::Load's record amount stays)
 };
 
 // OG-422: the active BulletTraceManager records (0 .. activeTraces - 1) of a playback's armed NPC shots.
@@ -857,6 +915,64 @@ struct CityPlayback {
     // delivered to a CityPlayback Character (the smoke probes' counts).
     std::uint64_t characterWorldSteps = 0;
     std::uint64_t characterCarHits = 0;
+    // OG-442: the SpawnPoint pedestrians' bodies (VEHICLE.md "OG-442"). The renderer owns each pedestrian's pose and NPC
+    // words (its SpawnPoint slot); `pedestrian` resolves a slot to them at each call (NULL pose: the slot is empty).
+    struct PedestrianSlot {
+        CityPlayerPose* pose = nullptr;
+        CityPedestrianNpc* npc = nullptr;
+    };
+    std::function<PedestrianSlot(size_t)> pedestrian;
+    // SpawnPoint::spawn 0x3067d5's OnSpawn -> NPC::init 0x2fdaad -> Character::initPhysic 0x2f4465 (the pose is the spawn
+    // point's after SetPosition: Character::SetPosition 0x2f2c61 places the body there). Creates the playback's bodies
+    // when the renderer has not yet (prepareCharacterBodies); no heightmap or player: no body (throws for a slot that
+    // has one).
+    void spawnPedestrianBody(const CityOpening& opening, const CityTerrain& terrain, size_t slot);
+    // GameObjectManager::despawn 0x316579 -> NPC::OnDespawn 0x2fee69 -> Character::OnDespawn 0x2f2a0c -> vt+0x80
+    // NPC::clean 0x2fd869 -> Character::clean 0x2f3039 -> cleanPhysic 0x2f2fe1 (DestroyBody), and every other release of
+    // the slot (ClearAllSpawnInstances). No body: nothing.
+    void releasePedestrianBody(size_t slot);
+    // NPC::Update 0x2ffe0d's body part for the pedestrian in `slot` (its list-0 update): the pose a placement moved is
+    // placed (Character::SetPosition), the pose is the body's (NPC::UpdateSceneNode 0x2fffce), and alive its velocities
+    // are zeroed (0x2ffef4..0x2ffefc) before the walk sets the root velocity. NULL: no body (none was made, or OG-489
+    // NPC::Update's dead release destroyed it).
+    CityCharacterBody* pedestrianBodyUpdate(size_t slot);
+    // OG-489: one NPC::Update 0x2ffe0d of the pedestrian in `slot` (its list-0 update, `elapsedMs` its elapsed time):
+    // the body part (pedestrianBodyUpdate), Character::Update 0x2f405d's death (health 0 without +236 0x2000 / 0x4000:
+    // NPC::die(true)), the down part (UpdateCarPosIfUnderWheel's isUnderCar damage, +448, the 164 get-up after 2999 ms),
+    // the dead body's DestroyBody at animation -1, Character::updateAnimation and NPC::switchAnim 0x2fd995 at a clip's
+    // end, the dead body's fade (+420) and its forceDespawn, and the down return. The CityPedestrianWalk stand-in for
+    // the pedestrian's controller walks only when this NPC::Update reaches its AI part: alive, not down, no +356 0x400
+    // (0x300206) and no clip of its own in progress (VEHICLE.md "OG-489").
+    struct PedestrianUpdate {
+        CityCharacterBody* body = nullptr; // the walk's body (pedestrianBodyUpdate; NULL without one)
+        bool walk = false;                 // the stand-in walk takes this frame
+        // GS3DStuff::forceDespawn 0x2db721 (GameObjectManager::despawn 0x316579) at the fade's end: the caller despawns
+        // the slot as checkForDespawn's despawn does, and nothing of this object runs after.
+        bool despawn = false;
+    };
+    PedestrianUpdate updatePedestrian(const CityOpening& opening, const CityTerrain& terrain, size_t slot,
+                                      int32_t elapsedMs);
+    std::size_t pedestrianBodyCount() const;
+    // OG-442: NPC +428 of a SpawnPoint pedestrian as an EvNPC subject (the WantedLevelManager's onEvent 0x343141 read;
+    // nullopt: no pedestrian of this playback).
+    std::optional<std::int32_t> pedestrianNpcCategory(const RetailLevelObject* subject) const;
+    // OG-442: car hits on a SpawnPoint pedestrian (ContactListener::Add's characterVehicle; also in characterCarHits),
+    // and the pedestrian bodies spawnPedestrianBody made (the smoke probes' counts).
+    std::uint64_t pedestrianCarHits = 0;
+    std::uint64_t pedestrianBodySpawns = 0;
+    // OG-442: AchievementManager::recordRanOverPed 0x345a49 (NPC::setHitByCar(true) 0x2fef75): the renderer binds its
+    // AchievementManager. Empty: reached, throws.
+    std::function<void()> recordRanOverPed;
+    // OG-489: AchievementManager::recordDeath 0x345ba5 of an NPC (Character::die 0x2f2d95's last call): NPC +428 and, for
+    // +428 5 and 6 only, NPC::isCop 0x2fd635 (RetailAchievementState::recordNpcDeath). Empty: reached, throws.
+    std::function<void(std::int32_t category, bool cop)> recordNpcDeath;
+    // OG-489: the Items NPC::die dropped on CityRender's path (CityDroppedItem), in drop order.
+    std::vector<CityDroppedItem> droppedItems;
+    // OG-489: the probes' counts: pedestrians NPC::die reached, pedestrians a shot's Character::shooted reached, 164
+    // get-ups that ended (switchCombatAnimation's setHitByCar(false)), isUnderCar damage, dead bodies DestroyBody
+    // released, and fades that ended in forceDespawn.
+    std::uint64_t pedestrianDeaths = 0, pedestrianShotHits = 0, pedestrianGetUps = 0, pedestrianUnderCarDamage = 0,
+                  pedestrianBodyReleases = 0, pedestrianFades = 0;
     // OG-485: PlayerTest +384 (Character::hitByCar's setPlayerHitByCar; switchCombatAnimation's 164 end clears it).
     bool playerHitByCar = false;
     // OG-463: the AIManager calls of one CityPlayback (its PlayerTest answers and the fight NPCs' scope) installed for
@@ -1337,7 +1453,8 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
                                                 const CitySpawnPool& pool, FileSystemBase& assets,
                                                 CityAnimationLibraries& libraries); // OG-389: the load's owner
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
-                       const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false);
+                       const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false,
+                       std::pair<const CityAnimationClip*, double> clip = {}); // OG-489: cityPedestrianClip's clip
 bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, const CityPlayback& playback,
                         std::optional<double> payphoneMs = {}, std::optional<double> missionMs = {},
                         const CityMissionCinematic* missionScene = nullptr);

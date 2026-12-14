@@ -1,7 +1,10 @@
 // city_collision_test (OG-448 split): vehicle lights, and the retail opening car's door sounds and camera (--vehicles).
 #include "city_collision_fixture.h"
+#include "retail_ai.h" // OG-442: RetailAiEvent
 #include "retail_vehicle.h"
 #include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
+
+#include <set>
 
 namespace city_collision {
 namespace {
@@ -510,6 +513,483 @@ void verifyVehicleCameraAfterOpening(const CityActor& retailCar)
     for (int i = 0; i < 7; ++i) cityCameraUpdate(camera, scene, 50);
     require(camera.manager.positionTransition.progress >= 1.f && camera.manager.mode == 0,
             "Vehicle exit camera transition stays active.");
+}
+
+// OG-442 / OG-487: a SpawnPoint pedestrian's body (Character::initPhysic at its spawn, cleanPhysic at its despawn), its
+// NPC::Update (the velocity reset, the read back, the walk's root velocity) and the NPC branch of ContactListener::Add's
+// car hit (NPC::SetTarget, Character::hitByCar over NPC::applyDamage / notifyAttacked / setHitByCar, PlayerTest::
+// onObjectKilled's draws), over the seated retail car's RetailVehicle. OG-489: the car hit to its end (the clip, down,
+// isUnderCar, the 164 get-up; NPC::die's drops, the dead release, the fade and despawn). Fixtures on the heap.
+void verifyPedestrianBodies(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {}; // no entry animation: the player is seated at the first frame
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics && playback->vehicle->occupied,
+            "The pedestrian fixture car has no Vehicle.");
+    RetailVehicle& vehicle = playback->vehicle->physics->vehicle();
+
+    // metatypes.gmap's PedMan (107: +4 0x244, NPC +428 0, maximum health 100, cash 26) and FatCop (48: NPC +428 3).
+    auto pedMan = std::make_unique<CityActor>();
+    pedMan->name = "PedMan";
+    pedMan->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
+    auto fatCop = std::make_unique<CityActor>();
+    fatCop->name = "FatCop";
+    fatCop->npcRecord = CityNpcRecord{0x244, {3, 1, 64, 0, 3, 0, 100, 1500, 500, 9000000, 1}};
+    // OG-489: the clips their NPC code selects (CityActor::combatClips of a spawn actor: cityPedestrianClipNames).
+    for (auto* actor : {pedMan.get(), fatCop.get()})
+        for (const auto& [id, name] : cityPedestrianClipNames) actor->combatClips.emplace(id, meleeTestClip(id, name));
+    // OG-489: the retail Weapon metatypes MeleeNpc reads (NPC::die's equipWeapon): Fists (50, +4 0x3) and the Beretta
+    // (8, +4 0xb: Weapon::dropsOnNPCDeath), metatypes.gmap.
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+        route.weaponMetatypes[8] = CityWeaponMetatype{"Beretta", 1, 12, 35, 40, 1, "beretta_flash.bdae", false, false,
+                                                      2000, 3, 1, "gun_beretta.bdae"};
+        route.weaponMetatypes[8].object.objectFields[0] = 0xb;
+    }
+    {
+        bool threw = false;
+        try {
+            CityPedestrianNpc::spawned(world->actors[1], 107);
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw, "A pedestrian without its metatype's NPC record must throw.");
+    }
+    const auto spawnedMan = CityPedestrianNpc::spawned(*pedMan, 107);
+    require(spawnedMan.melee.flags4 == 0x2c7u && spawnedMan.health == 100 && spawnedMan.melee.flags356 == 0 &&
+                spawnedMan.target == nullptr && !spawnedMan.physic && spawnedMan.cleanTimer == -5000 &&
+                spawnedMan.melee.clock.animation == -1 && !spawnedMan.fadeAlpha,
+            "OnSpawn / NPC::init / NPC::clean: +4 | 0x83 & ~0x10, health = the record's maximum, +356 and +260 clear, "
+            "+420 -5000.");
+
+    // The renderer's SpawnPoint slots (CityRender::spawnPoses): a pose and the NPC words.
+    struct Slot {
+        CityPlayerPose pose;
+        CityPedestrianNpc npc;
+    };
+    auto slots = std::make_unique<std::array<std::optional<Slot>, 4>>();
+    playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+        auto& s = slots->at(slot);
+        if (!s) return {};
+        return {&s->pose, &s->npc};
+    };
+    int ranOver = 0;
+    playback->recordRanOverPed = [&] { ++ranOver; };
+    std::vector<std::pair<int32_t, bool>> deaths; // AchievementManager::recordDeath (NPC +428, isCop)
+    playback->recordNpcDeath = [&](int32_t category, bool cop) { deaths.emplace_back(category, cop); };
+    std::vector<std::pair<int32_t, int32_t>> evNpc; // (value, NPC +428 of the subject)
+    playback->aiManager()->wanted = [&](const RetailAiEvent& event) {
+        if (event.eventId() != 16) return;
+        const auto category = playback->pedestrianNpcCategory(event.subject());
+        require(category.has_value(), "EvNPC from a subject that is no pedestrian of the playback.");
+        evNpc.emplace_back(event.value(), *category);
+    };
+    std::vector<int32_t> playerEvents;
+    playback->playerEvent = [&](int32_t state) { playerEvents.push_back(state); };
+    const auto spawn = [&](size_t slot, const CityActor& actor, uint8_t metatype, std::array<float, 3> at) {
+        auto& s = slots->at(slot).emplace(Slot{CityPlayerPose{at, 0}, CityPedestrianNpc::spawned(actor, metatype)});
+        s.pose.groundTriangle = terrain->groundContact(at)->triangle;
+        playback->spawnPedestrianBody(*world, *terrain, slot);
+        return &s;
+    };
+    // vulkan.cpp's despawn of a slot (GameObjectManager::despawn: cleanPhysic, the slot freed).
+    const auto despawn = [&](size_t slot) {
+        playback->releasePedestrianBody(slot);
+        slots->at(slot).reset();
+    };
+    const auto throws = [](const std::function<void()>& call, const char* needle) {
+        try {
+            call();
+        } catch (const std::logic_error& error) {
+            return std::string(error.what()).find(needle) != std::string::npos;
+        }
+        return false;
+    };
+
+    // Character::initPhysic at the spawn: an NPC circle (category 4, its own group, SetMassFromShapes) at the pose.
+    auto* man = spawn(0, *pedMan, 107, {1000, 500, 0});
+    require(man->npc.physic && playback->pedestrianBodyCount() == 1 && playback->pedestrianBodySpawns == 1 &&
+                playback->characterBodyCount() == 1,
+            "The pedestrian's spawn made no body (or not beside PlayerTest's).");
+    require(throws([&] { playback->spawnPedestrianBody(*world, *terrain, 0); }, "spawned again"),
+            "A second initPhysic for one slot must throw.");
+    auto* body = playback->pedestrianBodyUpdate(0);
+    require(body && !body->player() && body->categoryBits() == 4 && body->groupIndex() >= 1 &&
+                std::abs(body->mass() - 0.785398f) < 1e-5f && body->owner().levelCategory == 5,
+            "The pedestrian's body is not Character::initPhysic's NPC circle.");
+    require(std::abs(body->positionCm()[0] - 1000) < 1e-3f && std::abs(body->positionCm()[1] - 500) < 1e-3f,
+            "The pedestrian's body is not at its spawn point.");
+
+    // OG-487: NPC::Update's reset of a live NPC's body (0x2ffef4..0x2ffefc): the angular velocity (+0x48) and the
+    // linear velocity; a dead NPC's are kept.
+    body->setAngularVelocity(2.5f);
+    body->setLinearVelocity(1, -1);
+    require(body->angularVelocity() == 2.5f, "b2Body +0x48 store.");
+    body->zeroNpcVelocity();
+    require(body->angularVelocity() == 0 && body->linearVelocity() == std::array<float, 2>{0, 0},
+            "zeroNpcVelocity did not clear the angular and linear velocities.");
+    body->setAngularVelocity(-1.5f);
+    body->setLinearVelocity(0.5f, 0);
+    playback->pedestrianBodyUpdate(0);
+    require(body->angularVelocity() == 0 && body->linearVelocity() == std::array<float, 2>{0, 0},
+            "A live pedestrian's NPC::Update kept its body's angular or linear velocity.");
+    man->npc.health = 0;
+    body->setAngularVelocity(-1.5f);
+    playback->pedestrianBodyUpdate(0);
+    require(body->angularVelocity() == -1.5f, "A dead pedestrian's NPC::Update reset its body's velocities.");
+    body->setAngularVelocity(0);
+    man->npc.health = 100;
+    // An untouched live pedestrian: NPC::Update reaches its AI part (the stand-in walk), no clip of its own.
+    {
+        const auto update = playback->updatePedestrian(*world, *terrain, 0, 16);
+        require(update.body == body && update.walk && !update.despawn && !cityPedestrianClip(man->npc).first,
+                "An untouched pedestrian's NPC::Update did not hand its AI part to the walk.");
+    }
+
+    // The walk sets the body's root velocity (the step per second, m/s) and leaves the pose; the world frame moves the
+    // body and the next NPC::Update reads it back.
+    {
+        CityPedestrianWalk walk;
+        walk.destination = 1; // the other triangle's centre (-50000, 50000)
+        const auto noDraw = []() -> uint32_t { throw std::logic_error("no lrand48 with a destination"); };
+        walk.advance(*terrain, man->pose, 100, 250, noDraw, nullptr, body);
+        const auto v = body->linearVelocity();
+        const float dx = -50000.f - 1000.f, dy = 50000.f - 500.f, d = std::hypot(dx, dy);
+        require(man->pose.position == std::array<float, 3>{1000, 500, 0} && man->pose.walking &&
+                    std::abs(v[0] - dx / d) < 1e-5f && std::abs(v[1] - dy / d) < 1e-5f,
+                "The walk moved the pose instead of setting the body's 1 m/s root velocity.");
+        require(playback->stepCharacterWorld(*world, *terrain, 250, playback->characterWorldFrames(*terrain)),
+                "No world frame for the pedestrian's body.");
+        playback->pedestrianBodyUpdate(0);
+        const auto moved = std::hypot(man->pose.position[0] - 1000, man->pose.position[1] - 500);
+        require(std::abs(moved - 25) < 0.05f && body->linearVelocity() == std::array<float, 2>{0, 0},
+                "NPC::UpdateSceneNode did not read the integrated body (15 steps of 1 m/s) and reset its velocity.");
+    }
+
+    // ContactListener::Add's NPC branch: SetTarget(car) (no cop: no draw), then Character::hitByCar under 50 km/h:
+    // NPC::applyDamage(29) with notifyAttacked (SetTarget, EvNPC 9), the clip, setHitByCar(true) (+356 0x400,
+    // recordRanOverPed). Alive: no die, no onObjectKilled.
+    auto* host = body->host();
+    require(host && host->npcCategory428() == 0 && !host->npcHasPathToFollow() && host->npcFlags356() == 0 &&
+                host->health() == 100 && !host->dead() && !host->dying(),
+            "The pedestrian's ContactListener reads (NPC +428, path, +356, health).");
+    const auto seed = random48->state();
+    host->setTarget(vehicle);
+    host->hitByCar(1, 30, vehicle);
+    require(man->npc.target == &vehicle && man->npc.health == 71 && man->npc.melee.clock.animation == 19 &&
+                man->npc.melee.flags356 == 0x400u && ranOver == 1 &&
+                evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 0}} && random48->state() == seed &&
+                playback->pedestrianCarHits == 1 && playback->characterCarHits == 1 && playback->meleeSounds.empty() &&
+                playback->pedestrianDeaths == 0 && deaths.empty(),
+            "The car hit on a pedestrian: damage 29, clip 19, +356 0x400, recordRanOverPed, EvNPC 9, no draw.");
+    // Persist / Add's retarget against an ownerless body: Character::setDestination stores.
+    host->setDestination({10, 20, 0}, 100);
+    require(man->npc.destination == std::array<float, 3>{10, 20, 0} && man->npc.destinationLimitSquared == 10000 &&
+                host->destination() == std::array<float, 3>{10, 20, 0},
+            "Character::setDestination did not store the point and the squared limit.");
+
+    // OG-489: the non-lethal car hit to the end. NPC::Update 0x2ffe0d over 16 ms frames: the 19 clip (600 ms here) runs
+    // with no AI part (+356 0x400, 0x300206); at its last frame Character::switchAnim's 17..21 case removes the live
+    // Character's collisions and sets -1 (Character::isDown); down, not under its car (+196 cleared each frame),
+    // +448 counts to past 2999 ms, then the 164 get-up (700 ms); its end is switchCombatAnimation's: the context-1 idle
+    // (36), resetCollisions, setHitByCar(false) (EvNPC 21, +356 0x400 cleared). Then the walk again.
+    {
+        int frames = 0;
+        const auto step = [&] {
+            ++frames;
+            return playback->updatePedestrian(*world, *terrain, 0, 16);
+        };
+        auto update = step();
+        require(!update.walk && cityPedestrianClip(man->npc).first == &pedMan->combatClips.at(19),
+                "During the car-hit clip the pedestrian walked or showed another clip.");
+        while (man->npc.melee.clock.animation == 19 && frames < 100) update = step();
+        require(frames == 38 && man->npc.melee.clock.animation == -1 && man->npc.melee.lastAnimation == 19 &&
+                    body->collisionsRemoved() && !update.walk,
+                "The 19 clip did not end in Character::isDown (-1) with the collisions removed after 600 ms.");
+        require(cityPedestrianClip(man->npc).first == &pedMan->combatClips.at(19),
+                "The down pedestrian does not show its held car-hit clip.");
+        const int down = frames;
+        while (man->npc.melee.clock.animation == -1 && frames < 400) {
+            update = step();
+            require(!update.walk, "A down pedestrian walked.");
+        }
+        // 0x30072c: past 2999 ms (188 frames of 16 ms: 3008) setAnimation(164).
+        require(frames - down == 188 && man->npc.melee.clock.animation == 164 && man->npc.melee.downMs == 0 &&
+                    man->npc.health == 71 && (man->npc.melee.flags356 & 0x400u),
+                "The down pedestrian did not start the 164 get-up past 2999 ms.");
+        const int getUp = frames;
+        while (man->npc.melee.clock.animation == 164 && frames < 600) update = step();
+        // The 164 starts in the down branch and takes its first 16 ms in the same NPC::Update (0x300764's bl to
+        // 0x2fff0c's updateAnimation): 43 more frames reach 700 ms.
+        require(frames - getUp == 43 && man->npc.melee.clock.animation == 36 && !(man->npc.melee.flags356 & 0x400u) &&
+                    !body->collisionsRemoved() && playback->pedestrianGetUps == 1 &&
+                    evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 0}, {21, 0}},
+                "The 164 end did not select the idle, reset the collisions and raise EvNPC 21.");
+        update = step();
+        require(update.walk && !cityPedestrianClip(man->npc).first && man->npc.health == 71,
+                "After the get-up the pedestrian did not walk again.");
+    }
+
+    // NPC::applyDamage without LevelObject +4 bit 2: no damage and no notifyAttacked; the clip and setHitByCar remain.
+    auto* sturdy = spawn(1, *pedMan, 107, {-1000, 500, 0});
+    sturdy->npc.melee.flags4 &= ~4u;
+    auto* sturdyHost = playback->pedestrianBodyUpdate(1)->host();
+    sturdyHost->hitByCar(3, 30, vehicle);
+    require(sturdy->npc.health == 100 && sturdy->npc.melee.clock.animation == 17 && sturdy->npc.melee.flags356 == 0x400u &&
+                sturdy->npc.target == nullptr && evNpc.size() == 2 && ranOver == 2,
+            "NPC::applyDamage without +4 bit 2 applied damage or notified.");
+    // OG-489: a hit from behind the car's sides (direction 8: no clip) still sets +356 0x400. With no clip the
+    // pedestrian never lies down, so no 164 end clears the bit: NPC::Update skips its AI part (0x300206) and it stands.
+    {
+        auto* still = spawn(3, *pedMan, 107, {1000, -1500, 0});
+        playback->pedestrianBodyUpdate(3)->host()->hitByCar(8, 30, vehicle);
+        require(still->npc.melee.flags356 == 0x400u && still->npc.melee.clock.animation == -1 && still->npc.health == 71,
+                "Character::hitByCar from direction 8: damage and +356 0x400, no clip.");
+        for (int frame = 0; frame < 300; ++frame) {
+            const auto update = playback->updatePedestrian(*world, *terrain, 3, 16);
+            require(!update.walk && !cityPedestrianClip(still->npc).first && still->npc.melee.downMs == 0,
+                    "A pedestrian with +356 0x400 and no clip walked, lay down or showed a clip.");
+        }
+        despawn(3);
+    }
+    sturdyHost->hitByCar(1, 80, vehicle);
+    // Character::setAnimation refuses a new car-hit clip while the first one runs (selectRetailAnimation).
+    require(sturdy->npc.health == 100 && playback->pedestrianDeaths == 0 && sturdy->npc.melee.clock.animation == 17,
+            "+4 bit 2 clear: no damage, so no die.");
+    despawn(1);
+
+    // OG-489: the lethal car hit (50 km/h or more: the whole maximum). Character::hitByCar's NPC::die(false) 0x2ff01d:
+    // Character::die(false) (+236 0x4000, AchievementManager::recordDeath, the blood puddle; the clip stays), EvNPCDeath,
+    // EvNPC 14, +356 &= ~0x2df, equipWeapon(false, false) (PedMan: weapon 0, Fists: no Weapon::dropsOnNPCDeath bit), the
+    // cash Item::drop(16, position, 26); then setHitByCar(true).
+    sturdy = spawn(1, *pedMan, 107, {-1000, 500, 0});
+    sturdyHost = playback->pedestrianBodyUpdate(1)->host();
+    const auto evBeforeKill = evNpc.size();
+    sturdyHost->hitByCar(1, 80, vehicle);
+    require(sturdy->npc.health == 0 && sturdy->npc.melee.clock.animation == 19 &&
+                (sturdy->npc.melee.movementFlags & 0x4000u) && !(sturdy->npc.melee.movementFlags & 0x2000u) &&
+                sturdy->npc.melee.flags356 == 0x400u && playback->pedestrianDeaths == 1 &&
+                deaths == std::vector<std::pair<int32_t, bool>>{{0, false}} && sturdy->npc.melee.bloodPuddle &&
+                ranOver == 5,
+            "A pedestrian a car killed: NPC::die(false) (0x4000, recordDeath, the puddle), setHitByCar.");
+    require(evNpc.size() == evBeforeKill + 2 && evNpc[evBeforeKill] == std::pair<int32_t, int32_t>{9, 0} &&
+                evNpc[evBeforeKill + 1] == std::pair<int32_t, int32_t>{14, 0},
+            "The killed pedestrian's EvNPC 9 (notifyAttacked) then 14 (NPC::die).");
+    require(playback->droppedItems.size() == 1 && playback->droppedItems[0].metatype == 16 &&
+                playback->droppedItems[0].pickupMetatype == 16 && playback->droppedItems[0].amount == int16_t(26) &&
+                playback->droppedItems[0].position == sturdy->pose.position,
+            "NPC::die did not drop the record's cash (Item::drop(16, position, 26)) and nothing else.");
+    require(sturdyHost->dead() && !sturdyHost->dying(), "The killed pedestrian's ContactListener isDead / isDying.");
+    // The dead body: the clip to its end at speed 2 (300 ms), then -1: NPC::Update's dead release (DestroyBody at -1),
+    // the fade (+420 from -5000: 5 s lying, then 3 s to alpha 0) and GS3DStuff::forceDespawn.
+    {
+        int frames = 0;
+        CityPlayback::PedestrianUpdate update;
+        while (sturdy->npc.melee.clock.animation == 19 && frames < 100) {
+            update = playback->updatePedestrian(*world, *terrain, 1, 16);
+            ++frames;
+            require(!update.walk && !update.despawn, "A dying pedestrian walked or despawned.");
+        }
+        require(frames == 19 && sturdy->npc.melee.clock.animation == -1 && sturdy->npc.physic &&
+                    playback->pedestrianBodyUpdate(1) != nullptr,
+                "The killed pedestrian's clip did not end at speed 2 (300 ms).");
+        update = playback->updatePedestrian(*world, *terrain, 1, 16);
+        require(!update.body && !sturdy->npc.physic && playback->pedestrianBodyReleases == 1 &&
+                    playback->pedestrianBodyCount() == 2 && !playback->pedestrianBodyUpdate(1),
+                "The dead pedestrian's body was not released at -1 (its entry kept until the despawn).");
+        require(cityPedestrianClip(sturdy->npc).first == &pedMan->combatClips.at(19),
+                "The dead pedestrian does not show its held clip.");
+        int fadeFrames = 0;
+        while (!update.despawn && fadeFrames < 1000) {
+            update = playback->updatePedestrian(*world, *terrain, 1, 16);
+            ++fadeFrames;
+            require(!update.walk, "A dead pedestrian walked.");
+            if (sturdy->npc.cleanTimer <= 0)
+                require(!sturdy->npc.fadeAlpha, "The dead pedestrian faded before its 5 s.");
+        }
+        require(update.despawn && sturdy->npc.cleanTimer >= 3000 && sturdy->npc.cleanTimer < 3016 &&
+                    sturdy->npc.fadeAlpha == uint8_t(0) && playback->pedestrianFades == 1,
+                "The dead pedestrian did not fade to 0 over 3 s after lying 5 s, then despawn.");
+        despawn(1);
+    }
+
+    // A cop's NPC::SetTarget: the first target draws lrand48() % 5 (2: 79, 4: 64, 0: 97); a second one does not.
+    auto* cop = spawn(1, *fatCop, 48, {-1000, -500, 0});
+    auto* copHost = playback->pedestrianBodyUpdate(1)->host();
+    auto expected = std::make_unique<RetailRandom48>();
+    random48->srand48(442); // the same stream position for the expected draws
+    expected->srand48(442);
+    const auto alert = expected->lrand48() % 5;
+    copHost->setTarget(vehicle);
+    const std::vector<int32_t> alertSound =
+        alert == 2 ? std::vector<int32_t>{79} : alert == 4 ? std::vector<int32_t>{64} : alert == 0 ? std::vector<int32_t>{97}
+                                                                                                : std::vector<int32_t>{};
+    require(cop->npc.target == &vehicle && playback->meleeSounds == alertSound && random48->state() == expected->state(),
+            "A cop's first SetTarget did not draw its alert line.");
+    copHost->setTarget(vehicle);
+    require(random48->state() == expected->state(), "A cop's second SetTarget drew again.");
+    playback->meleeSounds.clear();
+    // Every remainder of the alert draw: a cleared +260 draws again.
+    std::set<int32_t> remainders;
+    for (std::uint32_t seed = 1; seed < 200 && remainders.size() < 5; ++seed) {
+        cop->npc.target = nullptr;
+        random48->srand48(seed);
+        expected->srand48(seed);
+        const auto r = expected->lrand48() % 5;
+        remainders.insert(r);
+        copHost->setTarget(vehicle);
+        const std::vector<int32_t> line = r == 2 ? std::vector<int32_t>{79} : r == 4 ? std::vector<int32_t>{64}
+                                        : r == 0 ? std::vector<int32_t>{97} : std::vector<int32_t>{};
+        require(playback->meleeSounds == line, ("NPC::SetTarget's alert line for lrand48() % 5 == " + std::to_string(r)).c_str());
+        playback->meleeSounds.clear();
+    }
+    require(remainders.size() == 5, "The seeds did not cover every alert remainder.");
+    random48->srand48(443);
+    expected->srand48(443);
+
+    // PlayerTest::onObjectKilled's NPC branch: NPC +428 3: lrand48() % 2 == 1 plays 77, EvPlayer(22) 7 (+4 0x80);
+    // +428 0: % 2 == 1 plays 93, state 0.
+    const auto copLine = expected->lrand48() % 2 == 1;
+    copHost->killedByPlayerVehicle();
+    const auto manLine = expected->lrand48() % 2 == 1;
+    host->killedByPlayerVehicle();
+    std::vector<int32_t> lines;
+    if (copLine) lines.push_back(77);
+    if (manLine) lines.push_back(93);
+    require(playback->meleeSounds == lines && playerEvents == std::vector<int32_t>{7, 0} &&
+                random48->state() == expected->state(),
+            "PlayerTest::onObjectKilled's kill lines or EvPlayer(22) states for a cop and a pedestrian.");
+    playback->meleeSounds.clear();
+
+    // OG-489: the cop killed by a car: its record weapon 1 (the Beretta, metatype 8: +4 0xb, Weapon::dropsOnNPCDeath)
+    // is created by equipWeapon(false, false) and dropped (Item::drop(8): pickup 9, no amount) at its position, then the
+    // cash 50 cm further along y (64); recordDeath (+428 3: AchievementManager::recordDeath 0x345bd8 asks NPC::isCop
+    // for +428 5 and 6 only).
+    playback->droppedItems.clear();
+    copHost->hitByCar(1, 80, vehicle);
+    require(cop->npc.health == 0 && deaths.back() == std::pair<int32_t, bool>{3, false} &&
+                playback->droppedItems.size() == 2 && playback->droppedItems[0].metatype == 8 &&
+                playback->droppedItems[0].pickupMetatype == 9 && !playback->droppedItems[0].amount &&
+                playback->droppedItems[0].position == cop->pose.position &&
+                playback->droppedItems[1].metatype == 16 && playback->droppedItems[1].amount == int16_t(64) &&
+                playback->droppedItems[1].position ==
+                    std::array<float, 3>{cop->pose.position[0], cop->pose.position[1] + 50, cop->pose.position[2]} &&
+                cop->npc.melee.weapon.type == 0,
+            "The killed cop did not drop its Beretta (pickup 9) and then its cash 50 cm along y.");
+
+    // NPC::OnDespawn's cleanPhysic: the body goes with the slot; a pedestrian whose body went before its despawn stops.
+    playback->releasePedestrianBody(0);
+    require(playback->pedestrianBodyCount() == 1, "The despawn did not release the pedestrian's body.");
+    require(throws([&] { playback->pedestrianBodyUpdate(0); }, "is gone before its despawn"),
+            "An NPC::Update of a pedestrian without its body must stop.");
+    slots->at(0).reset();
+    require(!playback->pedestrianBodyUpdate(0), "An empty slot has no body.");
+    despawn(1);
+    require(playback->pedestrianBodyCount() == 0, "The pedestrians' bodies outlived their despawns.");
+
+    // The whole path: the seated car driven into a pedestrian's body at 18..50 km/h. ContactListener::Add's
+    // characterVehicle (speed > 18, the contact's km/h > 18) reaches the NPC branch through the world's contact. The
+    // first victim has no +4 bit 2 (no damage, so no notifyAttacked): its +260 is characterVehicle's own SetTarget.
+    const auto runInto = [&](size_t slot) {
+        float speed = 0;
+        for (int frame = 0; frame < 600 && speed < 30; ++frame) {
+            playback->drive(*world, *terrain, {0, 1}, 16, false);
+            speed = vehicle.getSpeedKmh();
+        }
+        require(speed >= 30 && speed < 45, "The fixture car did not reach 30..45 km/h.");
+        const auto from = playback->vehicle->position;
+        playback->drive(*world, *terrain, {0, 0}, 16, false);
+        const auto to = playback->vehicle->position;
+        const float travel = std::hypot(to[0] - from[0], to[1] - from[1]);
+        require(travel > 0, "The fixture car did not move.");
+        const std::array<float, 3> ahead{to[0] + (to[0] - from[0]) / travel * 400,
+                                         to[1] + (to[1] - from[1]) / travel * 400, 0};
+        auto* victim = spawn(slot, *pedMan, 107, ahead);
+        return victim;
+    };
+    const auto hitsBefore = playback->pedestrianCarHits;
+    const auto ranBefore = ranOver;
+    const auto evBefore = evNpc.size();
+    auto* untouchable = runInto(2);
+    untouchable->npc.melee.flags4 &= ~4u;
+    for (int frame = 0; frame < 120 && playback->pedestrianCarHits == hitsBefore; ++frame)
+        playback->drive(*world, *terrain, {0, 0}, 16, false);
+    require(playback->pedestrianCarHits == hitsBefore + 1 && untouchable->npc.target == &vehicle &&
+                untouchable->npc.health == 100 && untouchable->npc.melee.flags356 == 0x400u && ranOver == ranBefore + 1 &&
+                evNpc.size() == evBefore && untouchable->npc.melee.clock.animation >= 17 &&
+                untouchable->npc.melee.clock.animation <= 21,
+            "The car driven into a pedestrian did not reach characterVehicle's SetTarget and Character::hitByCar.");
+    despawn(2);
+    auto* victim = runInto(2);
+    for (int frame = 0; frame < 120 && playback->pedestrianCarHits == hitsBefore + 1; ++frame)
+        playback->drive(*world, *terrain, {0, 0}, 16, false);
+    require(playback->pedestrianCarHits == hitsBefore + 2 && victim->npc.target == &vehicle &&
+                victim->npc.health == 71 && victim->npc.melee.flags356 == 0x400u && ranOver == ranBefore + 2 &&
+                evNpc.size() == evBefore + 1 && victim->npc.melee.clock.animation >= 17 &&
+                victim->npc.melee.clock.animation <= 21,
+            "The car driven into a pedestrian did not hit it through ContactListener::Add's NPC branch.");
+    // OG-489: Character +196 is the car (ContactListener::Add's characterVehicle store). Its clip to the end, then
+    // down: NPC::isUnderCar 0x2fde51 over Vehicle::getCollisionRect(corners, 50). Moved under the car, the pedestrian
+    // stays down (no get-up while under it: +448 is reset by the down return while +196 is set, 0x300428), and only a
+    // single NPC::Update past 999 ms applies the car's damage (int(100 x 0.29999998) = 29) with notifyAttacked.
+    {
+        auto* victimBody = playback->pedestrianBodyUpdate(2);
+        require(victimBody && victimBody->hitByVehicle() && victimBody->lastHitVehicle() == &vehicle,
+                "Character +196 does not name the car that hit the pedestrian.");
+        int frames = 0;
+        while (victim->npc.melee.clock.animation != -1 && frames < 100) {
+            playback->updatePedestrian(*world, *terrain, 2, 16);
+            ++frames;
+        }
+        require(victim->npc.melee.clock.animation == -1, "The run-over pedestrian's clip did not end.");
+        // The down Character's collisions are removed (Entry::sync leaves its body): the body itself is placed.
+        victimBody->place({playback->vehicle->position[0], playback->vehicle->position[1], 0});
+        for (int frame = 0; frame < 400; ++frame) {
+            const auto update = playback->updatePedestrian(*world, *terrain, 2, 16);
+            require(!update.walk && victim->npc.melee.clock.animation == -1 && victim->npc.health == 71 &&
+                        victim->npc.melee.downMs == 0,
+                    "Under its car the pedestrian got up, walked or took damage over 16 ms frames.");
+        }
+        const auto evUnder = evNpc.size();
+        playback->updatePedestrian(*world, *terrain, 2, 1000);
+        require(victim->npc.health == 42 && playback->pedestrianUnderCarDamage == 1 && evNpc.size() == evUnder + 1 &&
+                    evNpc.back() == std::pair<int32_t, int32_t>{9, 0} && victim->npc.target == &vehicle,
+                "One NPC::Update past 999 ms under the car did not apply its 29 damage (notifyAttacked).");
+        // Away from the car: +196 cleared (0x30072c), the 2999 ms count, the get-up.
+        victimBody->place({victim->pose.position[0] + 3000, victim->pose.position[1], 0});
+        playback->updatePedestrian(*world, *terrain, 2, 16);
+        require(!victimBody->hitByVehicle(), "Away from its car the down pedestrian's +196 was not cleared.");
+        for (int frame = 0; frame < 400 && victim->npc.melee.clock.animation == -1; ++frame)
+            playback->updatePedestrian(*world, *terrain, 2, 16);
+        require(victim->npc.melee.clock.animation == 164, "Away from its car the pedestrian did not get up.");
+    }
+    despawn(2);
+    playback.reset();
+    std::cout << "OG-442 / OG-489: pedestrian bodies (initPhysic, NPC::Update, cleanPhysic) and a car hit to its end "
+                 "(hitByCar, the clip, down, the 164 get-up, NPC::die's drops, the dead release, the fade).\n";
 }
 
 } // namespace city_collision

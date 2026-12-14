@@ -2640,3 +2640,247 @@ through the R_ARM_RELATIVE slots (GOT base 0x4b0048).
   cp27_4 again (cp28_5 and cp31 unchanged). The body's host interface is `CityCharacterBody::CharacterBodyHost` (it was
   `Host`, which host_inventory merged with retail_vehicle.h's `Host`): 17 `unbound` methods (K23; only the CityRender
   path implements them, none is session-reachable, the gate stays at 10).
+
+# OG-442: SpawnPoint pedestrians as Box2D bodies, and the NPC side of a car hit (with OG-487)
+
+## Original logic
+
+- `SpawnPoint::spawn` 0x3067d5 takes a pool object (`getSpawnObject`: `GameObjectManager::Add` appends it to list 0),
+  then calls vt+0x18 `OnSpawn`, `SetRotation`, `SetPosition`, `PhysicAttributes::Init`, `GetHeight`, `SetPosition` again,
+  and for s_type 5 `AIManager::addAI(npc, 0)`. Every tag-5 metatype constructs a plain `NPC` (ctor 0x2fe3c9, `NPC::Load`
+  0x2fdcfd; OBJECT_FACTORY_COVERAGE.md).
+- `NPC::Load` 0x2fdcfd: LevelObject::Load's +4 (the record's objectFields[0]), then the 11-word Structs::NPC tail: +428
+  (record +0x48), +0xd8 maximum and +0xdc current health (record +0x60, 0x2fdd20..0x2fdd2a), the faction, the cash drop,
+  the weapon type. The spawn pedestrians' metatypes are mostly +4 0x244 (bit 2: `NPC::applyDamage` applies), maximum
+  health 100, +428 0 / 1 / 2 / 3 / 6 and a cash drop (`scripts/metatypes.py` in build/reviews/OG-442).
+- `Character::OnSpawn` 0x2f2bb5: `setAnimation(-1, 1.0)`, +4 |= 2, `LevelObject::OnSpawn` 0x317819 (+4 |= 0x81), the
+  node and shadow shown, then vt+0x7c `NPC::init` 0x2fdaad. `NPC::init` runs `Character::init` 0x2f1715 (health =
+  maximum health, +4 &= ~0x10, +236 = 0) and `SetWeapon`, then **`Character::initPhysic` 0x2f4465 because +4 has bit 0
+  or 0x80 (0x2fdac2..0x2fdace)**, then zeroes +312, +196, +236, +348, +340, +344, +356 and sets +352 = -1. So every
+  SpawnPoint pedestrian has its circle body from its spawn: category 4, mask 0xffff, group = its own PhysicAttributes'
+  index + 1, `SetMassFromShapes` (OG-485's NPC body).
+- `GameObjectManager::despawn` 0x316579 (from `GS3DStuff::checkForDespawn` 0x2dd0c1): s_type 5 / 3 raise event 0x12;
+  without +0x1c, vt+0x1c `NPC::OnDespawn` 0x2fee69 -> `Character::OnDespawn` 0x2f2a0c (LevelObject::OnDespawn,
+  ResetPhysicInfo, setVehicle(0), +4 &= ~2, nodes hidden, vt+0x80 `NPC::clean` 0x2fd869: removeAI, `Character::clean` ->
+  `cleanPhysic` 0x2f2fe1, DestroyBody), then `SpawnPoint::releaseSpawnObject`.
+- `NPC::Update` 0x2ffe0d: alive, the body's angular (+0x48) and linear velocities are zeroed (0x2ffef4..0x2ffefc) before
+  `Character::updateAnimation`'s root velocity, and `NPC::UpdateSceneNode` 0x2fffce reads the body back
+  (`Character::updatePosition`). A spawn pedestrian has no path (`NPC::getPathToFollow` +300: only a script's
+  `setPathToFollow` stores one; `NPC::goToNextPoint` walks to `GetNextRandomPos` points without it).
+- The car hit (`ContactListener::Add` 0x320351's characterVehicle, OG-485), NPC side:
+  - `NPC::SetTarget` 0x3009d1 (vt+0xdc): a cop (`NPC::isCop` 0x2fd635: metatype 48, 49, 111, 161, 162) without a
+    vehicle seat whose +260 is NULL draws `lrand48() % 5` for a new target: 2 plays 79, 4 plays 64, 0 plays 97 (the
+    SoundManager +140 bracket around `playEx`); then +260 = the target; with +356 & 0x2800 a NULL target clears both bits
+    and a car target leaves them.
+  - `Character::hitByCar` 0x2f6299 calls vt+0x84 `NPC::applyDamage(amount, the car, true)` 0x2fed91: only with +4 bit 2
+    (0x2fed96), +0xdc -= amount (no clamp), then `NPC::notifyAttacked` 0x2fed45: `SetTarget(source)` and
+    `EventManager::raise(EvNPC {16, 9, the NPC})`. Then the clip (vt+0xa0 `setAnimation`), vt+0xa8 `NPC::die(false)`
+    0x2ff01d at no health, and `NPC::setHitByCar(true)` 0x2fef75 (+356 |= 0x400, vt+0xb8 `setVehicle(NULL)`,
+    `AchievementManager::recordRanOverPed` 0x345a49).
+  - `NPC::die` 0x2ff01d: `Character::die` 0x2f2d95 (follow and lock reset, the 175 / 86 death clip with +4 0x2000 /
+    0x4000, the blood puddle, `AchievementManager::recordDeath`), EvNPCDeath 17, EvNPC 19 with +356 0x200, EvNPC 14,
+    +356 &= ~0x2df, `equipWeapon(false, false)`, the weapon drop (`dropsOnNPCDeath`) and `Item::drop(16, ...)` of the cash.
+  - `PlayerTest::onObjectKilled` 0x304c05 for an NPC the player's car killed: +428 0: `lrand48() % 2 == 1` plays 93;
+    1 / 2: `% 3` 1 plays 83, 2 plays 71; 3: `% 2 == 1` plays 77; then `EvPlayer(22)` with +8 = +4 & 0x80 ? (+428 == 3 ?
+    7 : 0) : 1.
+- `Character::setDestination` 0x2f2105 (`ContactListener` Add / Persist's retarget against an ownerless body): the
+  destination and the squared limit, stores only.
+
+## Port
+
+- `loadCitySpawnActors` (city_assets.cpp) decodes each tag-5 spawn metatype's Structs::NPC record into its actor
+  (`CityActor::npcRecord`, `npcHealth`, `npcFaction`), as an opening placement's.
+- `CityPedestrianNpc` (city_view.h): a pedestrian's NPC words from its spawn (`spawned`: +4 = objectFields[0] | 0x83 &
+  ~0x10, health = the record's maximum, +356 / +236 / +260 clear), in `CityRender::SpawnPose::npc`.
+- `CityPlayback` (city_view.cpp, `CityCharacterBodies::pedestrians` by slot; no second body type, the `Entry` with
+  `pedestrian` set): `spawnPedestrianBody` at the spawn (updateCitySpawns' spawn lambda: initPhysic, after PlayerTest's
+  body), `releasePedestrianBody` at the despawn (`walkCitySpawns`' despawn hook), at the checkpoint restore's
+  ClearAllSpawnInstances and at the pursuit fixture's officer reset, `pedestrianBodyUpdate` at the start of the
+  pedestrian's list-0 update (sync, read back, the live velocity reset), and `CityPedestrianWalk::advance(..., body)`:
+  the walk's step becomes the body's root velocity (step per second, m/s) and the pose moves only at the next read back.
+  The renderer resolves a slot to its pose and words through `CityPlayback::pedestrian` (`bindCityPedestrians`).
+- The car hit's NPC branch for a pedestrian: `Entry::setTarget` (NPC::SetTarget with the cop alert draw),
+  `Entry::hitByCar` over `CityPedestrianHitByCar` (maximum health from the record, `NPC::applyDamage` with
+  `notifyAttacked`'s SetTarget and EvNPC 9 through the session's AIManager, the clip kept in the words,
+  `NPC::setHitByCar(true)` with `recordRanOverPed` bound to CityRender's AchievementManager), the ContactListener reads
+  (+428, +356, no path, health, dying / dead, front / right / position) and `setDestination`'s stores. The
+  WantedLevelManager forwarder reads a pedestrian EvNPC subject's +428 (`pedestrianNpcCategory`).
+- `PlayerTest::onObjectKilled`'s NPC branch is shared: `retailPlayerOnKilledNpc` (world_host_player_frame.cpp) over
+  (+428, +4) is what `retailPlayerOnObjectKilled` calls; `Entry::killedByPlayerVehicle` uses it for a pedestrian and a
+  fight NPC (the lines on CityPlayback's SoundManager queue, EvPlayer through `playerEvent`).
+- Probe line: `OG-442: N pedestrian bodies (M made); K car hits on a pedestrian.`
+
+## Open gaps (they stop loudly)
+
+- **`NPC::die` of a pedestrian a car killed** throws (Character::die's death clip, blood puddle and recordDeath, EvNPCDeath,
+  EvNPC 14, Item::drop of the cash and weapon are not in CityRender). The fight NPC's `Character::die` stays unported too
+  (OG-485's throw), so `onObjectKilled` is reached only by the unit tests.
+- **The pedestrian's `NPC::Update` after a car hit** throws: the hit clip, `setHitByCar(false)`'s EvNPC 21 at its end and
+  the controller's reaction to EvNPC 9 need the pedestrian AI (CityPedestrianWalk stands in for its controller).
+- **A fight NPC's `SetTarget(car)`** still throws (MeleeState::target names a Character; the combat AI over a car target
+  is not ported), which is the first callee of a car hit on a fight NPC.
+- **A shot that meets a pedestrian's body** (`meleeRayWorld`'s CastRay) throws: shooting a SpawnPoint pedestrian is not
+  ported.
+- **`Character::setDestination` on a pedestrian** is stored but CityPedestrianWalk does not read it (the stand-in walk).
+- **The camera centre (OG-487)** stays as OG-485 left it. `GS3DStuff::updateVisibility` 0x2dd7e1 reads
+  `CameraManager::getCamera()` (0x2dd82a..0x2dd83c) and keeps the collision bodies of the camera's renderable nodes
+  (DestroyBody 0x2ddada for the others): one camera-derived set for every frame, not a box around a point. The port's
+  9000 cm box (OG-425) around the advancing car, or the player in a Character-only frame, is an approximation either
+  way; moving both to the camera eye would still be a box, so it is left for a port of the renderable-node test.
+
+## Evidence
+
+- Moved values (the matrix vs b154; three identical runs, `build/reviews/OG-442/logs`), all with rc 0 and no car hit on a
+  pedestrian (`OG-442: ... 0 car hits on a pedestrian` in every case; 0 to 49 pedestrian bodies made per case):
+  - cp25_2: script 26's guard shot misses (0 vitals lost; b154 40 and a hit), script 27 288 vitals before the shop, 669
+    fight frames with 144 of 500 lost (b154 248, 558, 96), script 28 356 vitals before the shop, 244 title frames, 120 of
+    500 lost (b154 404, 243, 200), and the probe counts (AI traffic world steps 3907 / 4280, Character-only frames 1687 /
+    1227, released-car checks 3615 / 3503, 973 / 972 FadeOut frames).
+  - cp26_3: script 28 200 of 500 vitals lost (b154 172), AI traffic world steps 2055 (2054), list-0 walks 1531 (1529).
+  - cp27_4: script 28 881 fight frames with 192 of 500 lost and 6 armed shots (b154 1072, 240, 7), probe counts.
+  - cp33: AI traffic world steps 186 (b154 184). cp36: AI traffic steps 344 (334), Character-only frames 185 (88).
+  - The other ten cases are byte-identical to b154 apart from the new probe line.
+- Attribution (`scripts/instrument.py`, a diagnostic build that reads its toggles at run time):
+  `OG442_NO_PEDESTRIAN_BODIES` (no pedestrian body) reproduces b154 on 15 of 15 cases. `OG442_GHOST_PEDESTRIANS` (the
+  bodies without collisions: the walk through the body and its integration only) reproduces b154's cp25_2 and cp26_3 and
+  the script prints of cp27_4, and the OG-442 build's cp33: the scripts 26 / 27 / 28 moves come from the pedestrians'
+  bodies touching the player, the fight NPCs and the cars; cp33's AI traffic count from the body integration (the pose
+  one world frame behind the walk); cp36 moves with both.
+- Smokes: every smoke rc 0 and byte-identical to OG-485's (`build/reviews/OG-485/logs/s_new4`) apart from the new probe
+  line (the continue smoke: 20 pedestrian bodies made, 0 car hits); the opening digest 0x51cf5fe1673f877f, the retail
+  session (369 frames, 0x19f2e91478d27796 / 0x34cf3e141d84bb0e) and the retry smoke's 207 cm are unchanged.
+- Unit tests: city_collision `--vehicles` `verifyPedestrianBodies` (heap fixtures): the NPC record's spawn words, the
+  initPhysic body (category 4, own group, SetMassFromShapes, at the spawn point) and the second-spawn refusal; OG-487's
+  angular reset (`CityCharacterBody::setAngularVelocity` / `angularVelocity`, `zeroNpcVelocity`, a live pedestrian's
+  NPC::Update resets both velocities, a dead one's does not); the walk through the body (pose kept, 1 m/s root velocity,
+  15 fixed steps read back); the host calls of a car hit (damage 29, clip 19, +356 0x400, recordRanOverPed, EvNPC 9 with
+  its +428, no draw; +4 bit 2 clear: no damage; at 80 km/h the NPC::die stop; the NPC::Update stop after a hit);
+  setDestination's stores; a cop's alert draw for every remainder and no second draw; onObjectKilled's lines and
+  EvPlayer states for a cop and a pedestrian; the despawn's release and the stop for a body gone before its despawn; and
+  the seated retail car driven into two pedestrians at 30..45 km/h through the world's ContactListener::Add (the first
+  without +4 bit 2: its +260 is characterVehicle's own SetTarget). Mutations: `scripts/mutations.py`, 22 of 22 caught.
+
+# OG-489: a car hit and a shot on a SpawnPoint pedestrian to their end (completes OG-442)
+
+OG-442 stopped at NPC::die, at the NPC::Update after a car hit, and at a shot meeting a pedestrian's body. OG-489 ports
+those paths for the CityRender SpawnPoint pedestrians. After it, a car hit (lethal or not) and a shot on a pedestrian run
+to their end without throwing: the hit clip, lying down, the get-up, NPC::die's drops, the dead body's release, the fade
+and the despawn.
+
+## Original logic (ARM, `build/reviews/OG-489/arm`)
+
+- **NPC::Update 0x2ffe0d** (`NPC_Update.txt`), on CityRender's path:
+  - 0x2ffeac: Character::Update 0x2f405d. With health 0 and neither +236 0x4000 nor 0x2000, it calls vt die(true).
+  - 0x2ffee4..0x2ffefc: the velocity reset (OG-487). With +356 0x80, 0x2ffeea branches to 0x300470, which calls
+    NPC::_detect 0x2ff181 and branches back to 0x2ffeec. The reset at 0x2ffeec..0x2ffefc runs either way, so the
+    OG-442 review's 0x80 condition on it is not in the code, and nothing changed.
+  - 0x2fff04..0x2fff0a: alive and Character::isDown 0x2f1581 (-1 after a clip, or 162) jumps to 0x3002ce:
+    - NPC::UpdateCarPosIfUnderWheel 0x2fe785, then +448 += elapsed.
+    - Under the car (NPC::isUnderCar 0x2fde51 over the +196 car): past 999 ms, vt+0x84 applyDamage
+      (int(getMaxHealth() x 0.29999998f), +196, true) and +448 = 0.
+    - Not under it and not in 164 (0x30072c): +196 = 0. Past 2999 ms, setAnimation(164, 1, false, false, false) and
+      +448 = 0.
+    - Every branch returns to 0x2fff0c, so a clip set there takes its first update in the same frame.
+  - 0x2fffe0: dead, with a body, at animation -1: the body's user data is deleted, then DestroyBody and
+    Character +0xb4 = 0.
+  - 0x2fff0c: with a clip, Character::updateAnimation. At the clip's last frame, NPC::switchAnim 0x2fd995:
+    Character::switchAnim, then on 83..85 goToCombatIdle with +356 0x40 or the idle with 4, and on 96 the idle. If +4
+    bit 1 is clear, Update returns.
+  - 0x2fff34 / 0x3007f4: an unnamed NPC, dead and down, runs the fade. +420 += elapsed, then
+    alpha = int(+420 / 3000.0f x -255 + 255), clamped to 0..255. Below 255: SetMaterialType 25 and SetAlpha. At 0:
+    GS3DStuff::forceDespawn 0x2db721, which is GameObjectManager::despawn 0x316579.
+  - 0x300428: down: NPC::UpdateSceneNode. If +196 is set, +448 = 0. Then it returns before the AI part.
+  - 0x300206: +356 0x400 skips the AI branches.
+- **NPC::clean 0x2fd869** (`NPC_clean.txt`) stores +420 = -5000 (0x2fd884). A dead pedestrian lies 5 s, then fades
+  for 3 s.
+- **NPC::die 0x2ff01d** (`NPC_die.txt`, retailNpcDie):
+  - Character::die 0x2f2d95.
+  - EvNPCDeath, EvNPC 19 (with +356 0x200), EvNPC 14.
+  - +356 &= ~0x2df.
+  - equipWeapon(false, false). A Weapon whose +4 has bit 8 (Weapon::dropsOnNPCDeath; the Beretta's 0xb) is dropped by
+    Item::drop(metatype, position, 0) and removed; the position's y then += 50.
+  - Cash above 0: Item::drop(16, position, cash).
+- **Character::die 0x2f2d95** (`retailCharacterDie`, shared now with RetailCharacter::die):
+  - die(true) plays 175 (86 with +236 0x08000000) and sets 0x2000; die(false) sets 0x4000.
+  - The blood puddle (b_isBloodOn).
+  - AchievementManager::recordDeath 0x345ba5 records the +428. It asks NPC::isCop only for +428 5 and 6 (0x345bd8).
+- **Item::drop 0x2fc851** (`Item_drop.txt`): CreateGameObjectFromMetatype of the remapped metatype
+  (retailItemDropMetatype: 8 -> 9, 16 stays), SetPosition, +104 = amount when non-zero, unlock, and the GOM Item list.
+- **Character::switchCombatAnimation 0x2f5250** (`Character_switchCombatAnimation.txt`), on the 164 end of an NPC: the
+  specific idle (getSpecificAnimation(165): context 1 36, context 2 42), resetCollisions, and setHitByCar(false): EvNPC 21
+  and +356 &= ~0x400.
+- **Character::shoot** (`Character_shoot.txt`) runs CastRay. A Character owner gets shooted: applyDamage, then
+  NPC::notifyAttacked, which calls SetTarget(shooter) and raises EvNPC 9, and the 84 / 85 flinch (162 while down).
+- **Vehicle::getCollisionRect 0x30ae3d** stores the four +0x58 words of every body shape into the same corners, so the
+  last shape's corners survive. Vehicle::initPhysic creates the hull, the two caps and the sensor, and CreateShape
+  prepends, so the list ends with the hull.
+
+## Port
+
+- `CityPedestrianNpc` now carries a `CityMeleeState` (the +4, +356, +236 words, the Character clock, +448 and the
+  Character target), +260 when it is a car, +420 (`cleanTimer`, -5000) and the fade alpha. Its token is the
+  CityMeleeState's address, as a fight NPC's is. MeleeNpc resolves pedestrians by token and by name ("pedestrian:<slot>"),
+  so the ported NPC code (retailNpcDie, retailCharacterShooted, retailCharacterSwitchAnimation) runs over them.
+- `CityPlayback::updatePedestrian` is the NPC::Update of a pedestrian, in the original's order. `vulkan.cpp`'s list-0 hook
+  calls it; it despawns the slot on forceDespawn, and the stand-in walk runs only where the AI part does. The draw uses
+  `cityPedestrianClip` (the clock's clip while a clip of NPC::Update's own holds the pedestrian).
+- `CityPedestrianHitByCar::die` is retailNpcDie(false). `MeleeNpc::npcCharacterDie` is retailCharacterDie, with
+  recordDeath through `CityPlayback::recordNpcDeath` (`RetailAchievementState::recordNpcDeath`). `raiseNpcDeath` and the
+  pedestrian EvNPCs go through the session's AIManager.
+- `cityNpcIsUnderCar` (NPC::isUnderCar over the hull corners plus the 50 cm margin). `CityCharacterBody::lastHitVehicle`
+  maps +196 to the RetailVehicle. A car that leaves the world while a Character's +196 names it becomes the world's
+  `goneVehicle` owner. That stands for the original's disabled, despawned pooled Vehicle (getCollisionRect leaves the
+  zeroed corners).
+- CastRay notes the pedestrians' persistent bodies, so a shot's owner is the pedestrian (Character::shoot's shooted).
+- `NPC::SetTarget` on a pedestrian (`cityPedestrianSetTarget`) takes a car or a Character. The cop test and its alert line
+  are shared with RetailNpc (`retailNpcIsCopMetatype`, `retailNpcCopAlertSound`).
+- The spawn actors load the clips their NPC code selects (`cityPedestrianClipNames`: 17..21, 36, 42, 84..86, 162, 164,
+  165, 175).
+- Smoke: `--pedestrian-hit-smoke-test`. The Continue smoke's script 18 Hummer is driven into a live spawned pedestrian
+  while WaitCheckpointCar holds the program. One labelled harness shortcut places the pedestrian in the car's path; the
+  rest is the game's own path. The first hit is under 50 km/h and ends in the get-up. The second is at 50 km/h or more
+  and runs NPC::die, the dead release, the fade and the despawn.
+
+## Not ported, or different (open items)
+
+- **Dropped Items are records only (`CityPlayback::droppedItems`).** CityRender has no GOM Item lists, Item scene pools,
+  billboards or GS3DStuff pickable vector. A dropped cash or weapon Item is neither drawn nor collectible. This is the
+  smallest faithful representation: the pickup metatype, the position and the amount.
+- **The fade alpha and the blood puddle are recorded, not drawn** (`fadeAlpha`, `CityMeleeState::bloodPuddle`). The
+  pedestrian is drawn opaque until its despawn.
+- **NPC::UpdateCarPosIfUnderWheel's wheel lift is not ported.** CityRender keeps no skinned box for a Character
+  (`Entry::box` is set only for a CastRay), so no wheel is lifted over a body.
+- **The under-car damage is unreachable in CityRender.** It needs one NPC::Update with more than 999 ms elapsed, because
+  the down return zeroes +448 every frame while +196 is set. That is the original's own logic. CityRender's walk caps a
+  frame's elapsed time at 250 ms (`cityPedestrianWalkElapsedMs`), so the damage, and the throw for a car that left the
+  world, are reached only by the unit test's 1000 ms update.
+- **The hit clips' root motion is not modelled.** The pose stays where the body is.
+- **A fight NPC's SetTarget(car) still throws (OG-442).** It needs a car target in MeleeState and the combat AI over it.
+  It is a car hitting a fight NPC, not a pedestrian, so it is outside this ticket.
+- **The player's own car-hit clip 19 is not in the player's combatClips** (OG-485's path, not a pedestrian's).
+- **Character::Update's death-water test** is the walk's (a pedestrian stays on walkable navigation).
+- **NPC::Update's +356 0x2000 / 0x40 / 0x80 / 0x100000 branches** need a controller, a script or a vehicle entry, and no
+  SpawnPoint pedestrian has one. They throw (`logic_error`) if ever set.
+
+## Evidence (`build/reviews/OG-489/logs`)
+
+- Unit tests (heap fixtures): city_collision `--vehicles` `verifyPedestrianBodies` covers these paths:
+  - A hit under 50 km/h, run frame by frame: the 19 clip in 38 frames, then down with the collisions removed, +196
+    cleared, the 164 after 3008 ms, and the idle 36 after 43 more frames, with resetCollisions and EvNPC 21. Then the
+    walk resumes.
+  - A direction-8 hit (no clip): the pedestrian stands with +356 0x400.
+  - A lethal hit: NPC::die(false) with 0x4000, recordDeath, the puddle, EvNPC 9 then 14 and the cash drop. The clip ends
+    at speed 2, the body is released at -1, the fade starts after 5 s and the despawn comes at alpha 0.
+  - A cop killed by a car drops its Beretta (pickup 9) at its position, then its cash 50 cm along y.
+  - The car driven into a pedestrian through ContactListener::Add: +196 names the car. Under the car the pedestrian stays
+    down over 16 ms frames; one 1000 ms update deals the 29 damage; away from the car it gets up.
+  - `verifyArmedNpc`: an armed fight NPC's shots meet a pedestrian. Three Beretta hits, the flinch, SetTarget(shooter),
+    die(true) at the next NPC::Update, the release, the fade and the despawn.
+- Mutations: `scripts/mutations.py`, 29 of 29 caught (`mutations.log`, `mutations_rerun.log`).
+- `--pedestrian-hit-smoke-test` on the real assets from a fresh save: rc 0 and three identical runs. A 25 km/h hit left
+  health 71 and the pedestrian got up. A hit at 50 km/h or more killed the pedestrian: 1 dead body released, the fade
+  despawn, 1 dropped Item (the PedMan cash).
+- Matrix (15 cases): byte-identical to the OG-442 reviewed logs apart from the new `OG-489:` probe line (all zero
+  counts). Against b156, only OG-442's documented moves differ (cp25_2, cp26_3, cp27_4, cp33, cp36). OG-489 moves no pin.
+- Smokes: every smoke rc 0 and identical to OG-442's reviewed `s_r1`, apart from the probe line and the frame-timing
+  lines.

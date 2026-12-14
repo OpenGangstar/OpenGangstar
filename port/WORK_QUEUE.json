@@ -10355,9 +10355,9 @@
     },
     {
       "id": "OG-442",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Pedestrians as Box2D bodies that take car hits through the NPC branch of ContactListener::Add.",
-      "notes": "From the OG-435 review. After OG-485: the body type, world and car-hit path exist (CityCharacterBody, retailCharacterHitByCar); remaining work is making SpawnPoint pedestrians (CityPedestrianWalk) bodies and porting the NPC car-hit branch. Reviewed APPROVE-WITH-CONDITIONS (port/build/reviews/OG-442/review): must not land alone, because on the default Play path a car hit on a pedestrian or a shot meeting one throws. Completed by OG-489 (NPC::die, Character::die, Item::drop, the car-hit NPC::Update path, the CastRay pedestrian owner), which lands as one combined patch."
+      "notes": "From the OG-435 review. After OG-485: the body type, world and car-hit path exist (CityCharacterBody, retailCharacterHitByCar); remaining work is making SpawnPoint pedestrians (CityPedestrianWalk) bodies and porting the NPC car-hit branch. Reviewed APPROVE-WITH-CONDITIONS (port/build/reviews/OG-442/review): must not land alone, because on the default Play path a car hit on a pedestrian or a shot meeting one throws. Completed by OG-489 (NPC::die, Character::die, Item::drop, the car-hit NPC::Update path, the CastRay pedestrian owner), which lands as one combined patch. Done together with OG-489 (BATCH158): SpawnPoint pedestrians get a Character body at spawn (NPC::init 0x2fdaad -> initPhysic 0x2f4465 when +4 bit 0 or 0x80) and lose it at despawn (cleanPhysic 0x2f2fe1); car hits go through ContactListener::Add's NPC branch (SetTarget with the cop alert draw, hitByCar, applyDamage/notifyAttacked, setHitByCar, recordRanOverPed). Moved cp25_2/26_3/27_4 fight prints (pedestrian bodies collide), cp33/cp36 traffic and Character-only counters (body integration lag, faithful order)."
     },
     {
       "id": "OG-443",
@@ -10621,7 +10621,7 @@
       "id": "OG-487",
       "status": "TODO",
       "description": "CityRender: a car hitting a fight NPC (NPC max health, NPC::setHitByCar, Character::die, SetTarget(car), PlayerTest::onObjectKilled) instead of the OG-485 throw",
-      "notes": "Follow-up of OG-485. Today the path throws; no matrix case reaches it (probe: 0 car hits on a Character). Also: share the camera centre between car frames and Character-only frames; unit-test the NPC angular-velocity reset."
+      "notes": "Follow-up of OG-485. Today the path throws; no matrix case reaches it (probe: 0 car hits on a Character). Also: share the camera centre between car frames and Character-only frames; unit-test the NPC angular-velocity reset. After OG-489: the angular-velocity reset is unit-tested and the camera centre was investigated (updateVisibility 0x2dd7e1 rebuilds only static collision groups; unchanged). Remaining: a car hitting a fight NPC (Entry::setTarget(car), the fight-NPC victim's maxHealth/applyDamage/die) and the player's car-hit clip 19."
     },
     {
       "id": "OG-488",
@@ -10631,9 +10631,15 @@
     },
     {
       "id": "OG-489",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Complete OG-442 for landing: NPC::die 0x2ff01d, Character::die 0x2f2d94 and Item::drop 0x2fc851 for CityRender pedestrians and fight NPCs; the car-hit NPC::Update path 0x2ffe0c..0x3009d0 (hit clip, setHitByCar(false) / EvNPC 21, AI skip, under-car path); Character::shoot on a pedestrian; a smoke that drives into pedestrians. One combined patch with OG-442.",
-      "notes": "From the OG-442 review conditions. Also: share cityNpcIsCop / the cop alert with RetailNpc; the velocity reset's +356 0x80 condition for fight NPCs."
+      "notes": "From the OG-442 review conditions. Also: share cityNpcIsCop / the cop alert with RetailNpc; the velocity reset's +356 0x80 condition for fight NPCs. Done (BATCH158, combined with OG-442): NPC::Update 0x2ffe0d for pedestrians (down at +448, get-up 164 after 2999 ms with EvNPC 21, under-car 30% after 999 ms, AI skip on +356 0x400, dead-body release, 3000 ms fade and forceDespawn); NPC::die 0x2ff01d with a shared Character::die (RetailCharacterDieVictim), EvNPCDeath, Item::drop of the weapon and cash; CastRay treats a pedestrian as the owner (Character::shoot -> shooted -> notifyAttacked); cop test and alert shared with RetailNpc. New --pedestrian-hit-smoke-test: a 25 km/h hit leaves health 71 and the pedestrian gets up; a 50 km/h hit kills, releases, fades, drops 1 Item. No pin moved beyond OG-442's. Open: dropped Items are records only (not drawn, not collectible); fade alpha and blood puddle not drawn; wheel lift not ported; hit-clip root motion not modelled; a car hitting a fight NPC still throws (as on main); the player's car-hit clip 19 missing; NPC::Update +356 0x2000/0x40/0x80/0x100000 branches throw (unreachable for SpawnPoint pedestrians)."
+    },
+    {
+      "id": "OG-490",
+      "status": "TODO",
+      "description": "CityRender Item pickups: dropped Items (Item::drop 0x2fc851 from NPC::die; cash and weapons) become drawn, collectible world objects as in the original (GameObjectManager Item lists, the pickup collision and its effect on the player), replacing the CityDroppedItem records; also draw the dead-body fade alpha and the blood puddle.",
+      "notes": "From the OG-489 review."
     }
   ],
   "orchestrator_resources": [

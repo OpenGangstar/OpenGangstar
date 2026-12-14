@@ -866,6 +866,9 @@ struct CityRender : CityMaterialPipelines {
         bool aiDriven = false; // OG-469: the vehicle AI drives the car (its pose is its Vehicle's)
         // OG-480: its place in list 0 (SpawnPoint::getSpawnObject's GameObjectManager::Add 0x3067b0 at the spawn).
         std::uint64_t listZeroAdded = 0;
+        // OG-442: a pedestrian's NPC words from its spawn (CityPedestrianNpc; its body is CityPlayback's). A pose placed
+        // without a spawn (a smoke fixture's officer) has none and walks without a body.
+        std::optional<CityPedestrianNpc> npc;
     };
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
@@ -3744,6 +3747,29 @@ bool cityPlayerVehicleIsPlaybackCar(CityRender& city);
 // load, before any controller; onEvent 0x343141 reads the +8 word, and for EvNPC the subject's NPC +428), and PlayerTest::
 // getVehicle 0x301231 is the native PlayerTest's (cityPlayerVehicleIsPlaybackCar). Bound before every raise and AI
 // call, so a playback whose AIManager is new still reaches the WantedLevelManager.
+// OG-442: the SpawnPoint pedestrians as the playback's bodies read them (CityPlayback::pedestrian: a slot's pose and NPC
+// words) and NPC::setHitByCar's AchievementManager::recordRanOverPed 0x345a49.
+void bindCityPedestrians(CityRender& city)
+{
+    city.playback.pedestrian = [render = &city](size_t slot) -> CityPlayback::PedestrianSlot {
+        if (slot >= render->spawnPoses.size()) throw std::logic_error("OG-442: a SpawnPoint slot past the pool.");
+        auto& pose = render->spawnPoses[slot];
+        if (!pose || !pose->npc) return {};
+        return {&pose->motion, &*pose->npc};
+    };
+    city.playback.recordRanOverPed = [render = &city] {
+        if (!render->achievements)
+            throw std::logic_error("OG-442: AchievementManager::recordRanOverPed without CityRender's AchievementManager.");
+        render->achievements->recordRanOverPed();
+    };
+    // OG-489: Character::die's AchievementManager::recordDeath 0x345ba5 of an NPC (RetailAchievementState::recordNpcDeath).
+    city.playback.recordNpcDeath = [render = &city](int32_t category, bool cop) {
+        if (!render->achievements)
+            throw std::logic_error("OG-489: AchievementManager::recordDeath without CityRender's AchievementManager.");
+        render->achievements->recordNpcDeath(category, cop);
+    };
+}
+
 void bindCityAiManager(CityRender& city)
 {
     auto manager = city.playback.aiManager();
@@ -3751,10 +3777,13 @@ void bindCityAiManager(CityRender& city)
         switch (event.eventId()) {
         case 22: render->wanted.onEvent({retailWantedEvPlayer, event.value(), 0}); break;
         case 19: render->wanted.onEvent({retailWantedEvNpcVehicle, event.value(), 0}); break;
-        case 16:
-            render->wanted.onEvent(
-                {retailWantedEvNpc, event.value(), render->playback.aiManager()->npcCategory(event.subject())});
+        case 16: {
+            // OG-442: a SpawnPoint pedestrian's EvNPC (NPC::notifyAttacked 0x2fed45) reads its own NPC +428.
+            const auto pedestrian = render->playback.pedestrianNpcCategory(event.subject());
+            render->wanted.onEvent({retailWantedEvNpc, event.value(),
+                                    pedestrian ? *pedestrian : render->playback.aiManager()->npcCategory(event.subject())});
             break;
+        }
         default:
             throw std::logic_error("OG-463: the WantedLevelManager forwarder got event " + std::to_string(event.eventId()));
         }
@@ -3765,6 +3794,7 @@ void bindCityAiManager(CityRender& city)
     city.playback.playerCarState372 = [render = &city] {
         return render->opening.vehicleCharacterClips ? render->scriptPlayerCar.carState : 0;
     };
+    bindCityPedestrians(city);
 }
 
 // OG-463: EventManager::raise(EvPlayer {22, state}) 0x35494d through the session's AIManager EventManager: the
@@ -5270,14 +5300,37 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
             playback.postLcVehicleActive = false;
         }
         scheduler.release(slot);
+        // OG-442: a pedestrian's NPC::OnDespawn 0x2fee69 -> ... Character::cleanPhysic 0x2f2fe1.
+        city.playback.releasePedestrianBody(slot);
         pose.reset();
         if (playerCar) syncCitySpawnPlaybackCar(city); // the car binding the entry replaced comes back
         return true;
     };
     hooks.nodeVisible = [](size_t) { return true; };
     hooks.objectType = [&](size_t slot) { return city.spawnPoses[slot]->objectType; };
+    bindCityPedestrians(city);
     hooks.update = [&](size_t slot) {
         auto& pose = *city.spawnPoses[slot];
+        // OG-442: NPC::Update 0x2ffe0d's body part first (the pose is its body's; alive, the velocities zeroed), as a
+        // fight NPC's (cityNpcBodyUpdate); the walk then sets the body's root velocity. OG-489: the whole NPC::Update of
+        // a pedestrian with NPC words (CityPlayback::updatePedestrian: a car hit's clip and get-up, NPC::die, the dead
+        // body's fade); the stand-in walk only where it reaches its AI part; its forceDespawn despawns the slot here.
+        CityCharacterBody* body = nullptr;
+        if (pose.npc) {
+            const auto update = city.playback.updatePedestrian(city.opening, city.terrain, slot, static_cast<int32_t>(elapsedMs));
+            if (update.despawn) {
+                // GS3DStuff::forceDespawn 0x2db721 -> GameObjectManager::despawn 0x316579: checkForDespawn's despawn.
+                scheduler.release(slot);
+                city.playback.releasePedestrianBody(slot);
+                city.spawnPoses[slot].reset();
+                return;
+            }
+            if (!update.walk) {
+                pose.motion.walking = false;
+                return;
+            }
+            body = update.body;
+        }
         const bool contact = policeContact(slot, pose.motion.position);
         if (pose.pursuing != contact) {
             pose.walk = {};
@@ -5285,7 +5338,7 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
         }
         pose.pursuing = contact;
         pose.walk.advance(city.terrain, pose.motion, city.opening.walkSpeed, elapsedMs, walkRandom,
-                          contact ? &target : nullptr);
+                          contact ? &target : nullptr, body);
         if (policeContact(slot, pose.motion.position)) ++pursuers;
     };
     for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
@@ -5615,6 +5668,138 @@ std::array<float, 3> placeSmokePlayer(CityRender& city, std::array<float, 3> pos
     const auto& triangle = city.terrain.groundNavigation[ground->triangle];
     host.initPhysicAttributes(triangle.buffer, triangle.indexOffset, host.position());
     return position;
+}
+
+// OG-489 (--pedestrian-hit-smoke-test): the player's car driven into SpawnPoint pedestrians on the real assets after the
+// Continue smoke's restore. A labelled harness shortcut places a live spawned pedestrian (its pose; Entry::sync moves its
+// body) in the car's path; everything after it is the game's own path: ContactListener::Add's characterVehicle, the NPC
+// branch (Character::hitByCar, NPC::die), NPC::Update's clip, down, isUnderCar, get-up, dead release and fade.
+void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)>& update,
+                            const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    if (!playback.vehicle || !playback.vehicle->physics)
+        throw std::runtime_error("Pedestrian-hit smoke: no player car with a Vehicle.");
+    auto& car = *playback.vehicle;
+    if (!car.occupied) {
+        placeSmokePlayer(render, car.position);
+        key('E', true);
+        update(16);
+        key('E', false);
+    }
+    for (int frame = 0; frame < 800 && (!car.occupied || car.doorAction); ++frame) update(16);
+    if (!car.occupied || car.doorAction) throw std::runtime_error("Pedestrian-hit smoke: the player did not take the car.");
+    const auto speedKmh = [&] { return car.physics->vehicle().getSpeedKmh(); };
+    const auto livePedestrian = [&]() -> std::optional<size_t> {
+        for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
+            const auto& pose = render.spawnPoses[slot];
+            if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
+                pose->npc->melee.clock.animation == -1 && pose->npc->melee.lastAnimation == -1)
+                return slot;
+        }
+        return std::nullopt;
+    };
+    const auto brake = [&] {
+        key('W', false);
+        key('S', true);
+        for (int frame = 0; frame < 300 && speedKmh() > 2; ++frame) update(16);
+        key('S', false);
+    };
+    // One run into a pedestrian at `targetKmh` or more; returns the slot hit.
+    const auto runInto = [&](float targetKmh, float aheadCm) -> size_t {
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            std::optional<size_t> slot;
+            for (int frame = 0; frame < 600 && !(slot = livePedestrian()); ++frame) update(16);
+            if (!slot) throw std::runtime_error("Pedestrian-hit smoke: no live SpawnPoint pedestrian with a body spawned.");
+            key('W', true);
+            float best = 0;
+            for (int frame = 0; frame < 900 && speedKmh() < targetKmh; ++frame) {
+                update(16);
+                best = std::max(best, speedKmh());
+            }
+            if (speedKmh() < targetKmh) {
+                // Blocked (a wall, a car): back off for 1.5 s, then try again.
+                std::cout << "OG-489: the car reached " << best << " km/h of " << targetKmh << "; backing off.\n" << std::flush;
+                brake();
+                key('S', true);
+                for (int frame = 0; frame < 94; ++frame) update(16);
+                key('S', false);
+                brake();
+                continue;
+            }
+            const auto from = car.position;
+            update(16);
+            const auto to = car.position;
+            const float travel = std::hypot(to[0] - from[0], to[1] - from[1]);
+            auto& pose = render.spawnPoses[*slot];
+            if (!pose || !pose->npc || travel <= 0) {
+                brake();
+                continue;
+            }
+            std::array<float, 3> ahead{to[0] + (to[0] - from[0]) / travel * aheadCm,
+                                       to[1] + (to[1] - from[1]) / travel * aheadCm, to[2]};
+            const auto ground = render.terrain.groundContact(ahead, std::nullopt, 300, 300);
+            if (!ground) {
+                brake();
+                continue;
+            }
+            ahead[2] = ground->height;
+            pose->motion.position = ahead; // the harness shortcut (labelled above)
+            pose->motion.groundTriangle = ground->triangle;
+            if (targetKmh < 50) key('W', false); // coast into a hit under 50 km/h
+            const auto hits = playback.pedestrianCarHits;
+            for (int frame = 0; frame < 120 && playback.pedestrianCarHits == hits; ++frame) update(16);
+            brake();
+            if (playback.pedestrianCarHits != hits && render.spawnPoses[*slot] && render.spawnPoses[*slot]->npc &&
+                (render.spawnPoses[*slot]->npc->melee.flags356 & 0x400u))
+                return *slot;
+        }
+        throw std::runtime_error("Pedestrian-hit smoke: eight runs met no pedestrian at the speed.");
+    };
+    const auto deaths = playback.pedestrianDeaths;
+    // A hit under 50 km/h: the clip, down, the 164 get-up (or the SpawnPoint's own despawn first).
+    const auto first = runInto(25, 500);
+    if (playback.pedestrianDeaths != deaths)
+        throw std::runtime_error("Pedestrian-hit smoke: the car hit under 50 km/h killed the pedestrian.");
+    const auto& firstNpc = *render.spawnPoses[first]->npc;
+    const auto firstHealth = firstNpc.health;
+    const auto getUps = playback.pedestrianGetUps;
+    bool firstDespawned = false;
+    for (int frame = 0; frame < 1500 && playback.pedestrianGetUps == getUps; ++frame) {
+        update(16);
+        if (!render.spawnPoses[first] || !render.spawnPoses[first]->npc) {
+            firstDespawned = true;
+            break;
+        }
+    }
+    std::cout << "OG-489: a " << (firstHealth > 0 ? "non-lethal" : "lethal") << " car hit at 25 km/h or more left health "
+              << firstHealth << "; " << (playback.pedestrianGetUps > getUps ? "the pedestrian got up"
+                                         : firstDespawned ? "the SpawnPoint despawned the pedestrian first"
+                                                          : "the pedestrian was still down") << ".\n" << std::flush;
+    if (playback.pedestrianGetUps == getUps && !firstDespawned)
+        throw std::runtime_error("Pedestrian-hit smoke: the pedestrian a car hit under 50 km/h neither got up nor "
+                                 "despawned in 24 s.");
+    // A hit at 50 km/h or more: NPC::die, the dead release at the clip's end, the fade and its despawn.
+    // (The Hummer's top speed on this road is about 54 km/h.)
+    const auto releases = playback.pedestrianBodyReleases, fades = playback.pedestrianFades;
+    const auto second = runInto(50, 900);
+    if (playback.pedestrianDeaths == deaths || !render.spawnPoses[second] || render.spawnPoses[second]->npc->health > 0)
+        throw std::runtime_error("Pedestrian-hit smoke: a car hit at 50 km/h or more did not kill the pedestrian.");
+    bool secondDespawned = false;
+    for (int frame = 0; frame < 1500 && playback.pedestrianFades == fades; ++frame) {
+        update(16);
+        if (!render.spawnPoses[second]) {
+            secondDespawned = true;
+            break;
+        }
+    }
+    std::cout << "OG-489: a car hit at 50 km/h or more killed the pedestrian; "
+              << playback.pedestrianBodyReleases - releases << " dead body released; "
+              << (playback.pedestrianFades > fades ? "it faded and despawned" : secondDespawned
+                  ? "the SpawnPoint despawned it first" : "it was still fading") << "; " << playback.droppedItems.size()
+              << " dropped Items.\n" << std::flush;
+    if (playback.pedestrianFades == fades && !secondDespawned)
+        throw std::runtime_error("Pedestrian-hit smoke: the dead pedestrian neither faded nor despawned in 24 s.");
 }
 
 // OG-447: the fight harness's facing after a placeSmokePlayer beside a target (not an original path): the walk the
@@ -6613,6 +6798,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
         for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot)
             if (city.spawnPoses[slot]) {
                 city.spawnScheduler->release(slot);
+                city.playback.releasePedestrianBody(slot); // OG-442: a pedestrian's cleanPhysic
                 city.spawnPoses[slot].reset();
             }
     auto& playback = city.playback;
@@ -7241,6 +7427,13 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
                 point.objectType, point.objectType == 3 || point.objectType == 11 ? 3 : 5});
             // OG-480: SpawnPoint::getSpawnObject's GameObjectManager::Add 0x3067b0 appends it to list 0.
             spawned.listZeroAdded = city.playback.nextListZeroAdd();
+            // OG-442: a pedestrian's OnSpawn (Character::OnSpawn 0x2f2bb5 -> NPC::init 0x2fdaad): its NPC words and
+            // Character::initPhysic 0x2f4465 at the spawn point (SetPosition precedes nothing it reads here).
+            if (spawned.objectType == 5) {
+                spawned.npc = CityPedestrianNpc::spawned(*city.spawnMeshes[slot].actor, scheduler.spawnPool().metatype(slot));
+                bindCityPedestrians(city);
+                city.playback.spawnPedestrianBody(city.opening, city.terrain, slot);
+            }
             // OG-469: SpawnPoint::spawn's car part at the spawn (OnSpawn's body; traffic: setSpeed 0x3069ac and
             // AIManager::addAI(vehicle, 0) 0x3069ba, whose GetNextRandomPos draws the frame's lrand48 here, in
             // updateVisibility's SpawnPoint::Update after the frame's vehicle, script and camera updates).
@@ -8118,7 +8311,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 auto rotation = pose->rotation;
                 rotation[2] = pose->motion.yaw;
                 poseCitySpawnMesh(mesh, pose->motion.position, rotation, pose->motion.clipTimeMs,
-                                  vertices, pose->motion.walking);
+                                  vertices, pose->motion.walking,
+                                  pose->npc ? cityPedestrianClip(*pose->npc) : std::pair<const CityAnimationClip*, double>{});
                 std::memcpy(static_cast<char*>(mapped) + mesh.firstVertex * sizeof(CityVertex),
                             vertices, mesh.source.size() * sizeof(CityVertex));
             }
@@ -10864,7 +11058,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool openingSmokeTest = false, bool retailSession = false, bool openingRetryTest = false,
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
-                   bool missionStartTest = false)
+                   bool missionStartTest = false, bool pedestrianHitTest = false)
 {
     ShowWindow(window, SW_SHOW);
     Vulkan vk;
@@ -15974,6 +16168,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.hummerRouteMarker || !render.hummerRouteScript || render.hummerTutorialVisible ||
                             !hummer.occupied || !mission.vehicleCheckpoint)
                             throw std::runtime_error("Script 18 did not activate its pier drive checkpoint after the entry.");
+                        // OG-489 (--pedestrian-hit-smoke-test): the seated Hummer driven into SpawnPoint pedestrians while
+                        // WaitCheckpointCar (105) holds the program; the drive then ends at the checkpoint as below.
+                        if (pedestrianHitTest)
+                            cityPedestrianHitSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            });
                         const auto ground = render.terrain.groundContact(mission.vehicleCheckpoint->position, std::nullopt, 300, 300);
                         if (!ground) throw std::runtime_error("Script 18 pier checkpoint ground is missing.");
                         hummer.position = mission.vehicleCheckpoint->position;
@@ -17940,6 +18140,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             updateCitySpawns(render, nearby, emptyQuery, *playback.player, &van, 250);
                         if (!render.wanted.beingPursued() || render.wanted.level() != 2)
                             throw std::runtime_error("Police contact did not hold the wanted level.");
+                        render.playback.releasePedestrianBody(officer);
                         render.spawnPoses[officer].reset();
                         const CityCameraPose away{{100000, 100000, 0}, {100000, 100001, 0}};
                         for (int tick = 0; tick < 130; ++tick)
@@ -19346,6 +19547,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << "OG-485: " << render.playback.characterBodyCount() << " Character bodies; "
                                   << render.playback.characterWorldSteps << " Character-only world frames; "
                                   << render.playback.characterCarHits << " car hits on a Character.\n" << std::flush;
+                        std::cout << "OG-442: " << render.playback.pedestrianBodyCount() << " pedestrian bodies ("
+                                  << render.playback.pedestrianBodySpawns << " made); "
+                                  << render.playback.pedestrianCarHits << " car hits on a pedestrian.\n" << std::flush;
+                        std::cout << "OG-489: " << render.playback.pedestrianDeaths << " pedestrian deaths; "
+                                  << render.playback.pedestrianShotHits << " shots on a pedestrian; "
+                                  << render.playback.pedestrianGetUps << " get-ups; "
+                                  << render.playback.pedestrianUnderCarDamage << " under-car damages; "
+                                  << render.playback.pedestrianBodyReleases << " dead bodies released; "
+                                  << render.playback.pedestrianFades << " fade despawns; "
+                                  << render.playback.droppedItems.size() << " dropped Items.\n" << std::flush;
                         std::cout << "OG-477: " << render.cinematicSpawnWalks << " cinematic frames walked the SpawnPoints at "
                                   << "their start (" << render.cinematicSpawnUpdates << " SpawnPoint updates); "
                                   << render.fightFrames << " fight frames ran the fight NPCs in the frame-start walk.\n"
@@ -20459,11 +20670,11 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     Win32TouchInput& touch, ResourceFileSystem& assets, bool smokeTest, RetailLanguage language,
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
-                    bool pauseResumeTest, bool missionStartTest)
+                    bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
-                  quitToMenuTest, pauseResumeTest, missionStartTest);
+                  quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest);
 }
 
 bool retailSessionRequested()

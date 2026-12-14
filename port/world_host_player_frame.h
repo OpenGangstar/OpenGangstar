@@ -100,6 +100,11 @@ struct RetailPlayerKillOwners {
     RetailRandom48 &random;      // libc lrand48 (the application's stream)
 };
 void retailPlayerOnObjectKilled(RetailLevelObject &target, const RetailPlayerKillOwners &);
+// OG-442: its NPC branch over the NPC's words (NPC +428 `kind`, LevelObject +4 `flags4`): the kill line through
+// `playSound` (the bracketed playEx) and the returned EvPlayer(22) +8 state, for a caller without a RetailCharacter
+// (CityRender's Characters).
+std::int32_t retailPlayerOnKilledNpc(std::int32_t kind, std::uint32_t flags4,
+                                     const std::function<void(std::int32_t)> &playSound, RetailRandom48 &random);
 
 // What the part borrows. Each function resolves the current owner at the call, as the original
 // resolves its singleton; all outlive the part.

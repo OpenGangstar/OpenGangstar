@@ -21,6 +21,12 @@
 
 class RetailNpc;
 
+// OG-489: NPC::isCop 0x2fd635 over a GetMetatype (48, 49, 111, 161, 162) and NPC::SetTarget 0x3009d1's alert line of a
+// cop's first target: lrand48() % 5 (0x300a72): 2 -> 79, 4 -> 64, 0 -> 97; 1 and 3 (and any other value): none (-1).
+// One definition for RetailNpc (isCop, setTarget) and CityRender's SpawnPoint pedestrians (city_view.cpp).
+bool retailNpcIsCopMetatype(std::int32_t metatype);
+std::int32_t retailNpcCopAlertSound(std::int32_t draw);
+
 // PhysicAttributes::MATERIAL_TYPE_CLIFF (.data 5, read through GOT+0x2058 at
 // 0x2fff56): a navigation buffer id that LoadArrays rewrites (the world session's
 // runtime table, retail_physic_material_types.h). ONE application-owned instance

@@ -71,36 +71,8 @@ void retailPlayerOnObjectKilled(RetailLevelObject &target, const RetailPlayerKil
         auto *npc = dynamic_cast<RetailCharacter *>(&target);
         if (!npc)
             throw std::logic_error("PlayerTest::onObjectKilled: an s_type 5 object that is not a Character (NPC +428).");
-        const std::int32_t kind = npc->npcCategory428(); // NPC +428 (0x304c64)
-        std::int32_t sound = -1;
-        switch (kind) {
-        case 0: // 0x304d08
-            if (randomRemainder(o.random, 2) == 1)
-                sound = 93;
-            break;
-        case 1: // 0x304d8a
-        case 2: // 0x304dc8
-            switch (randomRemainder(o.random, 3)) {
-            case 1: sound = 83; break;
-            case 2: sound = 71; break;
-            default: break;
-            }
-            break;
-        case 3: // 0x304e08
-            if (randomRemainder(o.random, 2) == 1)
-                sound = 77;
-            break;
-        default:
-            break;
-        }
-        // SoundManager::getInstance(); +140 = 1; playEx(sound, NULL, false, 1.0f, 0, true, 1.0f, NULL); +140 = 0.
-        if (sound >= 0)
-            o.sound.playSound(sound, false);
-        // 0x304c80: flags4 bit 0x80, then NPC +428 (re-read) == 3.
-        if (target.flags() & 0x80u)
-            state = npc->npcCategory428() == 3 ? 7 : 0;
-        else
-            state = 1;
+        state = retailPlayerOnKilledNpc(npc->npcCategory428(), target.flags(),
+                                        [&](std::int32_t sound) { o.sound.playSound(sound, false); }, o.random);
     } else if (category == categoryVehicle) {
         // 0x304c32: flags4 bit 0x80, then Vehicle +240 == 3.
         if (target.flags() & 0x80u) {
@@ -116,6 +88,45 @@ void retailPlayerOnObjectKilled(RetailLevelObject &target, const RetailPlayerKil
     }
     // Application::GetInstance() +0x38 ->raise(EvPlayer(22) {+8 state}); the stack event's destructor.
     o.events.raise(RetailAiEvent(evPlayer, state, nullptr));
+}
+
+// OG-442: the NPC branch (s_type 5) of PlayerTest::onObjectKilled 0x304c05 over the NPC's words.
+std::int32_t retailPlayerOnKilledNpc(std::int32_t kind, std::uint32_t flags4,
+                                     const std::function<void(std::int32_t)> &playSound, RetailRandom48 &random) {
+    std::int32_t state = 0;
+    {
+        // NPC +428 (0x304c64): `kind`.
+        std::int32_t sound = -1;
+        switch (kind) {
+        case 0: // 0x304d08
+            if (randomRemainder(random, 2) == 1)
+                sound = 93;
+            break;
+        case 1: // 0x304d8a
+        case 2: // 0x304dc8
+            switch (randomRemainder(random, 3)) {
+            case 1: sound = 83; break;
+            case 2: sound = 71; break;
+            default: break;
+            }
+            break;
+        case 3: // 0x304e08
+            if (randomRemainder(random, 2) == 1)
+                sound = 77;
+            break;
+        default:
+            break;
+        }
+        // SoundManager::getInstance(); +140 = 1; playEx(sound, NULL, false, 1.0f, 0, true, 1.0f, NULL); +140 = 0.
+        if (sound >= 0)
+            playSound(sound);
+        // 0x304c80: flags4 bit 0x80, then NPC +428 (re-read) == 3.
+        if (flags4 & 0x80u)
+            state = kind == 3 ? 7 : 0;
+        else
+            state = 1;
+    }
+    return state;
 }
 
 // ------------------------------------------------------------------ RetailWorldPlayerFrame

@@ -311,6 +311,7 @@ int wmain(int argc, wchar_t** argv)
     bool quitToMenuTest = false;   // OG-476: --quit-to-menu-smoke-test (with --retail-session)
     bool pauseResumeTest = false;  // OG-478: --pause-resume-smoke-test (with --retail-session)
     bool missionStartTest = false; // OG-481: --mission-start-smoke-test (with --retail-session)
+    bool pedestrianHitTest = false; // OG-489: --pedestrian-hit-smoke-test (the City path's Continue)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -319,7 +320,8 @@ int wmain(int argc, wchar_t** argv)
         std::cerr << "Usage: gangstar-wch.exe <extracted game data folder> [--language <name>] [--save-dir <folder>] "
                      "[--texture <file>] [--smoke-test | --opening-smoke-test | --opening-retry-smoke-test | "
                      "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
-                     "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test] "
+                     "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test | "
+                     "--pedestrian-hit-smoke-test] "
                      "[--retail-session]\n";
         return 2;
     }
@@ -378,6 +380,14 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 missionStartTest = true;
+            } else if (std::wcscmp(argv[i], L"--pedestrian-hit-smoke-test") == 0) {
+                // OG-489: the Continue smoke's script 18 checkpoint (writeContinueSmokeCheckpoint, fresh --save-dir),
+                // then the player's car driven into SpawnPoint pedestrians on the real assets: a hit under 50 km/h to
+                // the get-up, one at 50 km/h or more to NPC::die, the dead body's release and fade (VEHICLE.md "OG-489").
+                smokeTest = true;
+                openingSmokeTest = true;
+                continueTest = true;
+                pedestrianHitTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -393,6 +403,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--opening-smoke-test, --opening-retry-smoke-test, --lost-race-smoke-test, "
                                          "--continue-smoke-test, --continue-fallback-smoke-test <empty|truncated>, "
                                          "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --mission-start-smoke-test, "
+                                         "--pedestrian-hit-smoke-test, "
                                          "--retail-session, or "
                                          "--texture <file>.");
             }
@@ -403,6 +414,8 @@ int wmain(int argc, wchar_t** argv)
             throw std::runtime_error("--opening-retry-smoke-test runs the City path's New Game, not --retail-session.");
         if (lostRaceTest && (retailSession || openingRetryTest))
             throw std::runtime_error("--lost-race-smoke-test runs the City path's Continue alone.");
+        if (pedestrianHitTest && retailSession)
+            throw std::runtime_error("--pedestrian-hit-smoke-test runs the City path's Continue (no --retail-session).");
         if (continueTest && (openingRetryTest || lostRaceTest))
             throw std::runtime_error("--continue-smoke-test runs Continue from its own save alone.");
         if (continueFallbackEmpty && (openingRetryTest || lostRaceTest || continueTest))
@@ -487,7 +500,7 @@ int wmain(int argc, wchar_t** argv)
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
-                           pauseResumeTest, missionStartTest);
+                           pauseResumeTest, missionStartTest, pedestrianHitTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

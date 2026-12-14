@@ -492,6 +492,9 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     // OG-485: PlayerTest::GetPlayer()'s one Box2DUserInfo owner (LevelObject::s_type category 8): the player's body
     // (CityCharacterBody) and every car's setDriver identity while the player drives it.
     RetailPhysicsOwnerState playerIdentity{8, 0, 0, 0};
+    // OG-489: Character +196 of a car that left the world (~CityVehiclePhysics): the original's pooled Vehicle stays in
+    // memory, disabled by its despawn (LevelObject::OnDespawn: +4 &= ~1), while CityRender destroys it.
+    RetailPhysicsOwnerState goneVehicle{3, 0, 0, 0};
     // OG-485: the Characters' bodies of this world in registration order.
     std::vector<CityCharacterBody::Impl *> characters;
     CityCharacterBody::Impl *characterOf(const RetailPhysicsOwnerState &owner) const {
@@ -1298,6 +1301,14 @@ void CityCharacterBody::setRootVelocity(float x, float y) {
 
 void CityCharacterBody::wakeUp() { state->requireBody("b2Body::WakeUp").WakeUp(); }
 
+float CityCharacterBody::angularVelocity() const {
+    return state->requireBody("b2Body::GetAngularVelocity").GetAngularVelocity();
+}
+
+void CityCharacterBody::setAngularVelocity(float radiansPerSecond) {
+    state->requireBody("b2Body::SetAngularVelocity").SetAngularVelocity(radiansPerSecond);
+}
+
 std::array<float, 2> CityCharacterBody::positionCm() const {
     // Character::updatePosition 0x2f42cd: body +4 x 100, +8 x 100 (0x2f42f6..0x2f4304).
     const auto &p = state->requireBody("Character::updatePosition").GetPosition();
@@ -1361,6 +1372,15 @@ std::uint16_t CityCharacterBody::categoryBits() const { return state->filter.cat
 const RetailPhysicsOwnerState &CityCharacterBody::owner() const { return *state->owner; }
 bool CityCharacterBody::hitByVehicle() const { return state->contact.lastHitVehicle != nullptr; }
 void CityCharacterBody::clearHitByVehicle() { state->contact.lastHitVehicle = nullptr; }
+RetailVehicle* CityCharacterBody::lastHitVehicle() const
+{
+    if (!state->contact.lastHitVehicle || !state->world) return nullptr;
+    if (state->contact.lastHitVehicle == &state->world->goneVehicle) return nullptr; // the gone (disabled) car
+    auto* car = state->world->find(*state->contact.lastHitVehicle);
+    if (!car || !car->self)
+        throw std::logic_error("OG-489: Character +196 names an owner that is no Vehicle of this world.");
+    return car->self;
+}
 
 std::uint32_t CityVehiclePhysics::Impl::realTime() { return contacts.impl().lastMs; }
 
@@ -1645,6 +1665,11 @@ CityVehiclePhysics::~CityVehiclePhysics() {
     if (auto &released = s.contacts.impl().vehicleReleased; released && s.car)
         released(*s.car);
     removeAi(); // Vehicle::clean 0x310dcd's first statement: AIManager::removeAI(this) 0x340671
+    // OG-489: a Character's +196 naming this car keeps naming it (the gone car: CityCharacterBody::lastHitVehicle).
+    if (s.car)
+        for (auto *c : s.contacts.impl().characters)
+            if (c->contact.lastHitVehicle == &s.car->ownerIdentity())
+                c->contact.lastHitVehicle = &s.contacts.impl().goneVehicle;
     s.car.reset(); // ~Vehicle: DestroyBody reaches ContactListener::Remove, which still resolves `self`
     auto &cars = s.contacts.impl().cars;
     cars.erase(std::remove(cars.begin(), cars.end(), &s), cars.end());

@@ -632,6 +632,27 @@ class RetailHitByCarVictim {
 };
 void retailCharacterHitByCar(RetailHitByCarVictim &, std::int32_t direction, float speed); // 0x2f6299
 
+// OG-489: Character::die(bool animate) 0x2f2d95 over its Character (RetailCharacter::die's body; CityRender's NPCs):
+// the follow target (+264) cleared; a non-player the Lock targets clears the Lock (Lock::setTarget(NULL)); animate and
+// none of 86, 162, 175, 24, 25, 17..21 current: 175 (86 with +236 0x08000000) and +236 |= 0x2000, else +236 |= 0x4000;
+// showBloodPuddle at the shadow node's absolute position; the player's removeBloodPuddle; AchievementManager::recordDeath.
+class RetailCharacterDieVictim {
+  public:
+    virtual ~RetailCharacterDieVictim() = default;
+    virtual void clearFollow() = 0;                              // +264 (and its known word) cleared
+    virtual bool isPlayer() = 0;                                 // Character::isPlayer 0x2f1999
+    virtual bool lockTargetsSelf() = 0;                          // Lock::getInstance()->target == this
+    virtual void clearLockTarget() = 0;                          // Lock::setTarget(NULL)
+    virtual std::int32_t currentAnimation() = 0;                 // Character +124 (isCurrentAnimation)
+    virtual std::uint32_t &movementFlags() = 0;                  // Character +236
+    virtual void setAnimation(std::int32_t id) = 0;              // vt+0xa0(id, 1.0f, false, false, false)
+    virtual RetailActorHeadingPoint shadowAbsolutePosition() = 0; // shadowNode vt+0xb8
+    virtual void showBloodPuddle(const RetailActorHeadingPoint &) = 0; // Character::showBloodPuddle 0x2f2cd9
+    virtual void removeBloodPuddle() = 0;                        // Character::removeBloodPuddle 0x2f172d
+    virtual void recordDeath() = 0;                              // AchievementManager::recordDeath 0x345ba5
+};
+void retailCharacterDie(RetailCharacterDieVictim &, bool animate); // 0x2f2d95
+
 // Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn on the
 // Player, tests/world_host_player_script_seat.inc, and on an NPC, tests/world_host_npc_combat_binding_seat.inc).
 // OG-326: the one definition of the seat rotation / position: the K07 Player body (RetailWorldPlayerScript::

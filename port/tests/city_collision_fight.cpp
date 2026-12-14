@@ -562,6 +562,75 @@ void verifyArmedNpc()
                     juan.melee.lastAnimation == 85,
                 "The shot NPC did not take Character::shooted's 84 / 85 reaction.");
     }();
+    [&] {
+        // OG-489: a SpawnPoint pedestrian between the armed NPC and the player takes the shots (CastRay's nearest
+        // body: its persistent body's owner). Character::shooted (applyDamage 40, NPC::notifyAttacked: SetTarget the
+        // shooter, EvNPC 9; the 84 / 85 flinch), then at 0 health its next NPC::Update's Character::Update die(true)
+        // (175, +236 0x2000; NPC::die's EvNPC 14 and cash drop), the dead release at the 175 end, the fade and the
+        // despawn. The shots then reach the player.
+        auto opening = armedTestOpening(0);
+        auto pedestrianActor = std::make_unique<CityActor>(opening.actors.front());
+        pedestrianActor->name = "PedMan";
+        pedestrianActor->payphoneOnly = false;
+        pedestrianActor->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
+        for (const auto& [id, name] : cityPedestrianClipNames) pedestrianActor->combatClips.emplace(id, meleeTestClip(id, name));
+        opening.payphone->weaponMetatypes[50].object.objectFields[0] = 0x3;
+        CityPlayback playback;
+        armed(playback);
+        playback.player = CityPlayerPose{{0, -1000, 0}, 0};
+        playback.playerHealth = 10000;
+        std::optional<CityPlayerPose> pose = CityPlayerPose{{0, -900, 0}, 0};
+        pose->groundTriangle = terrain.groundContact(pose->position)->triangle;
+        std::optional<CityPedestrianNpc> npc = CityPedestrianNpc::spawned(*pedestrianActor, 107);
+        playback.pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+            if (slot != 0 || !pose) return {};
+            return {&*pose, &*npc};
+        };
+        std::vector<std::pair<int32_t, bool>> deaths;
+        playback.recordNpcDeath = [&](int32_t category, bool cop) { deaths.emplace_back(category, cop); };
+        std::vector<int32_t> evNpc;
+        playback.aiManager()->wanted = [&](const RetailAiEvent& event) {
+            if (event.eventId() == 16 && playback.pedestrianNpcCategory(event.subject()) == std::optional<int32_t>(0))
+                evNpc.push_back(event.value());
+        };
+        playback.spawnPedestrianBody(opening, terrain, 0);
+        require(npc->physic && playback.pedestrianBodyCount() == 1, "The shot fixture's pedestrian has no body.");
+        bool flinched = false, died = false, despawned = false, targeted = false;
+        int32_t playerHitAfter = 0;
+        for (int frame = 0; frame < 4000 && !despawned; ++frame) {
+            playback.updateLocoFight(opening, terrain, 16);
+            if (!pose) {
+                if (playback.playerHealth < 10000) playerHitAfter = playback.playerHealth;
+                if (playerHitAfter) break;
+                continue;
+            }
+            if (npc->melee.clock.animation == 84 || npc->melee.clock.animation == 85) flinched = true;
+            if (npc->melee.target == std::optional<std::string>("Loco_00") && !npc->target) targeted = true;
+            const auto update = playback.updatePedestrian(opening, terrain, 0, 16);
+            if (npc->melee.clock.animation == 175) {
+                if (!died)
+                    require(npc->health <= 0 && (npc->melee.movementFlags & 0x2000u) && playback.pedestrianDeaths == 1 &&
+                                deaths == std::vector<std::pair<int32_t, bool>>{{0, false}} &&
+                                playback.droppedItems.size() == 1 && playback.droppedItems[0].amount == int16_t(26),
+                            "The shot pedestrian's NPC::Update did not die(true) (175, 0x2000, recordDeath, cash).");
+                died = true;
+            }
+            if (update.despawn) {
+                playback.releasePedestrianBody(0);
+                pose.reset();
+                npc.reset();
+                despawned = true;
+                playback.playerHealth = 10000;
+            }
+        }
+        require(playback.pedestrianShotHits == 3 && flinched && died && despawned && targeted && playback.pedestrianBodyReleases == 1 &&
+                    playback.pedestrianFades == 1,
+                "The shot pedestrian did not take three Beretta hits, flinch, target its shooter (NPC::notifyAttacked's "
+                "SetTarget), die, lose its body, fade and despawn.");
+        require(std::count(evNpc.begin(), evNpc.end(), 9) == 3 && std::count(evNpc.begin(), evNpc.end(), 14) == 1,
+                "The shot pedestrian's EvNPC 9 (notifyAttacked, each hit) and 14 (NPC::die).");
+        (void)playerHitAfter;
+    }();
     std::cout << "Armed NPC equips its gun out of Fists range, fists up close, fires per attack delay, hits through "
                  "CastRay, damages armour first.\n";
 }

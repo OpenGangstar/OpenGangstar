@@ -575,28 +575,52 @@ void RetailCharacter::initInVehicle(std::shared_ptr<RetailCharacterVehicle> valu
 }
 
 // ---------------------------------------------------------------- death / damage
-void RetailCharacter::die(bool animate) {
-    follow.reset();
-    followKnown = false;
-    if (!isPlayer() && lock().targets(*this))
-        lock().setTarget(nullptr);
-    if (animate && !isCurrentAnimation(86) && !isCurrentAnimation(162) && !isCurrentAnimation(175) &&
-        !isCurrentAnimation(24) && !isCurrentAnimation(25) && !isCurrentAnimation(17) && !isCurrentAnimation(18) &&
-        !isCurrentAnimation(19) && !isCurrentAnimation(20) && !isCurrentAnimation(21)) {
-        if (!(movement.movementFlags & 0x08000000))
-            setAnimation(175, 1.f, false, false, false);
+void retailCharacterDie(RetailCharacterDieVictim &c, bool animate) {
+    c.clearFollow();
+    if (!c.isPlayer() && c.lockTargetsSelf())
+        c.clearLockTarget();
+    const auto current = c.currentAnimation();
+    if (animate && current != 86 && current != 162 && current != 175 && current != 24 && current != 25 &&
+        current != 17 && current != 18 && current != 19 && current != 20 && current != 21) {
+        if (!(c.movementFlags() & 0x08000000))
+            c.setAnimation(175);
         else
-            setAnimation(86, 1.f, false, false, false);
-        movement.movementFlags |= 0x2000;
+            c.setAnimation(86);
+        c.movementFlags() |= 0x2000;
     } else {
-        movement.movementFlags |= 0x4000;
+        c.movementFlags() |= 0x4000;
     }
-    // shadowNode->getAbsolutePosition() (vt+0xb8): the cached absolute translation.
-    const auto &m = requireShadow().absolute();
-    owners.host.showBloodPuddle(*this, {m[12], m[13], m[14]});
-    if (isPlayer())
-        removeBloodPuddle();
-    owners.host.recordDeath(*this);
+    c.showBloodPuddle(c.shadowAbsolutePosition());
+    if (c.isPlayer())
+        c.removeBloodPuddle();
+    c.recordDeath();
+}
+
+void RetailCharacter::die(bool animate) {
+    // OG-489: the body is retailCharacterDie over this Character.
+    struct Victim final : RetailCharacterDieVictim {
+        RetailCharacter &c;
+        explicit Victim(RetailCharacter &character) : c(character) {}
+        void clearFollow() override {
+            c.follow.reset();
+            c.followKnown = false;
+        }
+        bool isPlayer() override { return c.isPlayer(); }
+        bool lockTargetsSelf() override { return c.lock().targets(c); }
+        void clearLockTarget() override { c.lock().setTarget(nullptr); }
+        std::int32_t currentAnimation() override { return c.movement.animation.animation; }
+        std::uint32_t &movementFlags() override { return c.movement.movementFlags; }
+        void setAnimation(std::int32_t id) override { c.setAnimation(id, 1.f, false, false, false); }
+        RetailActorHeadingPoint shadowAbsolutePosition() override {
+            // shadowNode->getAbsolutePosition() (vt+0xb8): the cached absolute translation.
+            const auto &m = c.requireShadow().absolute();
+            return {m[12], m[13], m[14]};
+        }
+        void showBloodPuddle(const RetailActorHeadingPoint &p) override { c.owners.host.showBloodPuddle(c, p); }
+        void removeBloodPuddle() override { c.removeBloodPuddle(); }
+        void recordDeath() override { c.owners.host.recordDeath(c); }
+    } victim{*this};
+    retailCharacterDie(victim, animate);
 }
 
 void retailCharacterShooted(RetailCharacterShootedVictim &v, std::int32_t amount, RetailLevelObject *source) {

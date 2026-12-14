@@ -27,7 +27,9 @@
 #include "retail_weapon_manager.h"
 #include "retail_world_load.h"
 #include "world_host_npc_combat_binding.h"
+#include "world_host_npc_vehicle.h" // OG-489: Vehicle::getCollisionRect (NPC::isUnderCar)
 #include "world_host_player_attack.h"
+#include "world_host_player_frame.h" // OG-442: retailPlayerOnKilledNpc
 #include "world_host_weapon.h"
 
 #include <algorithm>
@@ -1349,7 +1351,8 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
 }
 
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
-                       const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking)
+                       const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking,
+                       std::pair<const CityAnimationClip*, double> clip)
 {
     const auto& actor = *mesh.actor;
     const auto transform = placementTransform(position, rotation, actor.scale, rotation[2]);
@@ -1364,8 +1367,10 @@ void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& po
         setReflectionNormal(target[i], reflectionDirection(transform, vertex.reflectionNormal), vertex.reflectionNormal[3]);
     }
     if (!actor.fightIdle) return;
-    const auto& clip = walking ? *actor.pursuitWalk : *actor.fightIdle;
-    const auto transforms = animatedSkeleton(actor.model, clip, std::fmod(elapsedMs, clip.durationMs), walking);
+    // OG-489: NPC::Update's own clip (cityPedestrianClip) at its time, else the stand-in's walk or idle.
+    const auto transforms = clip.first ? animatedSkeleton(actor.model, *clip.first, clip.second, false)
+        : animatedSkeleton(actor.model, walking ? *actor.pursuitWalk : *actor.fightIdle,
+                           std::fmod(elapsedMs, (walking ? *actor.pursuitWalk : *actor.fightIdle).durationMs), walking);
     for (const auto& range : mesh.skins) {
         if (range.node) range.node->origin = point(transform, transforms.at(range.nodeIndex)[3]);
         poseSkinnedMesh(actor.model, actor.skins[range.skin], transforms, transform, nullptr,
@@ -2101,7 +2106,8 @@ bool cityPoliceHasContact(const CityTerrain& terrain, const Vec3& officer, const
 }
 
 void CityPedestrianWalk::advance(const CityTerrain& terrain, CityPlayerPose& pose, float speed,
-                                 uint32_t elapsedMs, const std::function<uint32_t()>& random, const Vec3* target)
+                                 uint32_t elapsedMs, const std::function<uint32_t()>& random, const Vec3* target,
+                                 CityCharacterBody* body)
 {
     if (target && std::hypot((*target)[0] - pose.position[0], (*target)[1] - pose.position[1]) < 100.f) {
         pose.clipTimeMs = (pose.walking ? 0 : pose.clipTimeMs) + elapsedMs;
@@ -2132,8 +2138,18 @@ void CityPedestrianWalk::advance(const CityTerrain& terrain, CityPlayerPose& pos
             const auto ground = terrain.groundContact(next, pose.groundTriangle);
             if (ground) next[2] = ground->height;
             if (ground && !crossesWall(terrain, pose.position, next, 28)) {
-                pose.position = next;
-                pose.groundTriangle = ground->triangle;
+                if (body) {
+                    // OG-442: the walk's root motion is the body's velocity (Character::updateAnimation 0x2f3489: the
+                    // displacement per second, m/s); the world frame integrates it and the pedestrian's next
+                    // NPC::Update reads the position (NPC::UpdateSceneNode 0x2fffce).
+                    const float seconds = elapsedMs * 0.001f;
+                    if (seconds > 0)
+                        body->setRootVelocity(step * dx / distance / seconds / 100.f,
+                                              step * dy / distance / seconds / 100.f);
+                } else {
+                    pose.position = next;
+                    pose.groundTriangle = ground->triangle;
+                }
                 pose.yaw = std::atan2(dx, -dy) / radians;
                 moved = true;
                 if (step == distance) arrive();
@@ -2871,6 +2887,8 @@ struct CityCharacterBodies {
         CityCharacterBodies* owner = nullptr;
         std::string name;
         bool player = false, payphone = false;
+        // OG-442: a SpawnPoint pedestrian (its slot; CityPlayback::pedestrian resolves its pose and NPC words).
+        std::optional<size_t> pedestrian;
         std::optional<std::array<float, 2>> synced;
         RetailPhysicsZBounds box{0, 0};
         bool updated = false; // this NPC::Update read its body (cityNpcBodyUpdate)
@@ -2909,11 +2927,17 @@ struct CityCharacterBodies {
     std::unique_ptr<Entry> player;
     std::map<std::string, std::unique_ptr<Entry>> npcs;
     std::set<std::string> released; // NPC::Update's dead release: no body again for that Character
+    // OG-442: the SpawnPoint pedestrians' bodies by slot (from their spawn's initPhysic to their despawn's cleanPhysic).
+    std::map<size_t, std::unique_ptr<Entry>> pedestrians;
     Entry* find(const std::string& key) const
     {
         if (key == "Player") return player.get();
         const auto found = npcs.find(key);
-        return found == npcs.end() ? nullptr : found->second.get();
+        if (found != npcs.end()) return found->second.get();
+        // OG-489: a SpawnPoint pedestrian's entry by its name ("pedestrian:<slot>").
+        for (const auto& [slot, e] : pedestrians)
+            if (e->name == key) return e.get();
+        return nullptr;
     }
 };
 
@@ -3380,7 +3404,8 @@ float meleeRootSpeed(const CityAnimationClip& clip)
     throw std::runtime_error("Missing retail locomotion root motion for " + clip.name);
 }
 
-// One Character the melee AI reaches: the player, the payphone attacker or a fight opponent.
+// One Character the melee AI reaches: the player, the payphone attacker or a fight opponent. OG-489: or a SpawnPoint
+// pedestrian (its slot; its name is its body's, "pedestrian:<slot>").
 struct MeleeBody {
     CityMeleeState* melee = nullptr;
     CityPlayerPose* pose = nullptr;
@@ -3389,6 +3414,7 @@ struct MeleeBody {
     CityFightOpponent* opponent = nullptr;
     std::string name;
     bool player = false;
+    std::optional<size_t> pedestrian;
 };
 
 // OG-485: NPC::Update's body part for `self`, and the Character an Entry names (defined with CityCharacterBodies
@@ -3396,6 +3422,21 @@ struct MeleeBody {
 CityCharacterBody* cityNpcBodyUpdate(CityPlayback& playback, const MeleeBody& self);
 CityCharacterBody* cityCharacterBodyOf(CityPlayback& playback, const MeleeBody& self);
 std::optional<MeleeBody> cityCharacterMeleeBody(const CityCharacterBodies& bodies, const CityCharacterBodies::Entry& e);
+// OG-489: NPC::setHitByCar(true) 0x2fef75 and NPC::SetTarget 0x3009d1 of a SpawnPoint pedestrian (defined with the
+// pedestrians below).
+void cityNpcSetHitByCar(CityPlayback& p, uint32_t& flags356);
+void cityPedestrianSetTarget(CityPlayback& p, CityPedestrianNpc& npc, const RetailVehicle* car,
+                             const std::optional<std::string>& character);
+CityPedestrianNpc& cityPedestrianOf(CityPlayback& p, const MeleeBody& body);
+
+// OG-489: the SpawnPoint pedestrian of a body entry as the melee code reaches it (nullopt: its slot is empty).
+std::optional<MeleeBody> cityPedestrianMeleeBody(const CityPlayback& p, const CityCharacterBodies::Entry& e)
+{
+    if (!e.pedestrian || !p.pedestrian) return std::nullopt;
+    const auto slot = p.pedestrian(*e.pedestrian);
+    if (!slot.pose || !slot.npc || !slot.npc->actor) return std::nullopt;
+    return MeleeBody{&slot.npc->melee, slot.pose, &slot.npc->health, slot.npc->actor, nullptr, e.name, false, e.pedestrian};
+}
 
 const CityActor* meleeActorNamed(const CityOpening& opening, std::string_view name)
 {
@@ -3454,7 +3495,14 @@ public:
     void reloadRocket() override { meleeUnported("Weapon::reloadRocket 0x330581"); }
     void* sceneNode() override { return nullptr; } // Fists has no model (equipWeapon attaches none)
     void* secondaryNode() override { return nullptr; }
-    std::uint32_t flags4() override { meleeUnported("Weapon LevelObject +4 on Fists (NPC::die drop)"); }
+    // OG-489: LevelObject +4 as LevelObject::Load 0x316fed left it: the Fists record's objectFields[0] (metatypes.gmap 50:
+    // 0x3, no Weapon::dropsOnNPCDeath bit 8).
+    std::uint32_t flags4() override
+    {
+        const auto found = route.weaponMetatypes.find(50);
+        if (found == route.weaponMetatypes.end()) throw std::runtime_error("Missing retail weapon metatype 50");
+        return static_cast<std::uint32_t>(found->second.object.objectFields[0]);
+    }
     std::int32_t metatype() override { return 50; }
 
 private:
@@ -3586,7 +3634,9 @@ public:
     void reloadRocket() override { meleeUnported("Weapon::reloadRocket 0x330581"); }
     void* sceneNode() override { return &mainGun; }
     void* secondaryNode() override { return isDouble() ? &secondGun : nullptr; }
-    std::uint32_t flags4() override { meleeUnported("Weapon LevelObject +4 of an NPC gun (NPC::die drop)"); }
+    // OG-489: LevelObject +4 as Weapon::Load's LevelObject::Load left it: the record's objectFields[0] (Beretta 8: 0xb,
+    // Weapon::dropsOnNPCDeath's bit 8 set).
+    std::uint32_t flags4() override { return static_cast<std::uint32_t>(definition().object.objectFields[0]); }
     std::int32_t metatype() override { return static_cast<std::int32_t>(owner.melee->weapon.metatype); }
 
     // OG-447: the Weapon object of these words (Fists included: metatype 50) as Weapon::Load leaves it, for the reads
@@ -3735,6 +3785,10 @@ public:
             return MeleeBody{&playback.payphoneMelee, &*playback.payphonePursuer, &playback.payphoneOpponentHealth,
                              meleeActorNamed(opening, playback.payphoneAttack->attacker), nullptr,
                              playback.payphoneAttack->attacker, false};
+        // OG-489: a SpawnPoint pedestrian with a body entry (a shot's CastRay hit, its own NPC::Update).
+        if (auto* bodies = playback.characterBodies.get())
+            for (auto& [slot, e] : bodies->pedestrians)
+                if (auto b = cityPedestrianMeleeBody(playback, *e); b && object == meleeToken(*b->melee)) return b;
         throw std::logic_error("CityPlayback melee AI: unknown LevelObject identity.");
     }
     MeleeBody need(MeleeObject object)
@@ -3751,6 +3805,10 @@ public:
             return opponent->second.disabled ? nullptr : meleeToken(opponent->second.melee);
         if (playback.payphoneAttack && playback.payphoneAttack->attacker == *name && playback.payphonePursuer)
             return meleeToken(playback.payphoneMelee);
+        if (auto* bodies = playback.characterBodies.get()) // OG-489: a SpawnPoint pedestrian
+            for (auto& [slot, e] : bodies->pedestrians)
+                if (e->name == *name)
+                    if (auto b = cityPedestrianMeleeBody(playback, *e)) return meleeToken(*b->melee);
         return nullptr;
     }
     const CityNpcRecord& record()
@@ -3910,6 +3968,12 @@ public:
     }
     void npcSetTarget(MeleeObject object) override // NPC::SetTarget 0x3009d1 (not a cop)
     {
+        if (self.pedestrian) {
+            // OG-489: a SpawnPoint pedestrian's (NPC::notifyAttacked of a shot): a cop's alert line, the +260 store.
+            cityPedestrianSetTarget(playback, cityPedestrianOf(playback, self), nullptr,
+                                    object ? std::optional<std::string>{need(object).name} : std::nullopt);
+            return;
+        }
         npcStoreTarget(object);
         if (self.melee->flags356 & 0x2800u) meleeUnported("NPC::SetTarget 0x3009d1 with +356 & 0x2800");
     }
@@ -3926,7 +3990,8 @@ public:
         const float dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2];
         return (dx * dx + dy * dy) + dz * dz > static_cast<float>(record().fields[9]);
     }
-    void npcCharacterDie(bool) override { meleeUnported("Character::die 0x2f2d95"); }
+    // OG-489: Character::die 0x2f2d95 (retailCharacterDie) over this body.
+    void npcCharacterDie(bool animate) override;
     void npcSetDestination(const RetailCombatPoint& point, std::int32_t limit) override // Character::setDestination
     {
         self.melee->destination = point;
@@ -4089,8 +4154,19 @@ public:
         return b.melee->movementFlags;
     }
     MeleeObject vehicleDriver(MeleeObject) override { meleeUnported("Vehicle::getDriver"); }
-    void raiseNpcDeath(MeleeObject) override { meleeUnported("EvNPCDeath"); }
-    void dropItem(std::int32_t, const RetailCombatPoint&, std::int32_t) override { meleeUnported("Item::drop 0x2fc851"); }
+    // OG-489: NPC::die 0x2ff044..0x2ff050: EvNPCDeath {17, 0, npc} raised through the session's AIManager EventManager
+    // (AIManager::onEvent 0x34019d's removeNpcTarget; the WantedLevelManager does not attach 17).
+    void raiseNpcDeath(MeleeObject npc) override;
+    // OG-489: Item::drop(int, vector3d, int) 0x2fc851 on CityRender's path: CityDroppedItem.
+    void dropItem(std::int32_t metatype, const RetailCombatPoint& position, std::int32_t amount) override
+    {
+        CityDroppedItem item;
+        item.metatype = metatype;
+        item.pickupMetatype = retailItemDropMetatype(metatype); // 0x2fc860..0x2fc8f4
+        item.position = position;                                // 0x2fc8b6 vt+0x40 Item::SetPosition
+        if (amount != 0) item.amount = static_cast<std::int16_t>(amount); // 0x2fc8b8..0x2fc8be strh +104
+        playback.droppedItems.push_back(item);
+    }
     bool playerUnknown417() override { meleeUnported("PlayerTest +417 (arrest)"); }
     void setPlayerUnknown424(bool) override { meleeUnported("PlayerTest +424 (arrest)"); }
     void playerClearTarget() override { meleeUnported("PlayerTest::_SetTarget 0x301261"); }
@@ -4224,6 +4300,7 @@ void meleeShooted(MeleeNpc& world, MeleeBody victim, int32_t amount, MeleeObject
         bool lockTargetsSelf() override { return false; }
         void activateLockBillboard() override {}
     } shooted{world, victim};
+    if (victim.pedestrian) ++world.playback.pedestrianShotHits; // OG-489
     retailCharacterShooted(shooted, amount, source);
 }
 
@@ -4282,6 +4359,8 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         };
         note(characters->player.get());
         for (auto& [name, e] : characters->npcs) note(e.get());
+        // OG-489: the SpawnPoint pedestrians' bodies (a shot meets them: Character::shoot's shooted / notifyAttacked).
+        for (auto& [slot, e] : characters->pedestrians) note(e.get());
     }
     const auto add = [&](MeleeObject token) {
         const auto b = npc.need(token);
@@ -4368,7 +4447,8 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         {
             for (const auto& entry : bodies.entries)
                 if (entry->identity() == &owner) return entry->object;
-            throw std::logic_error("CastRay: a body owner that is no fight Character.");
+            // OG-489: every Character body of the world is an entry (the SpawnPoint pedestrians' too).
+            throw std::logic_error("CastRay: a body owner that is no CityPlayback Character.");
         }
         RetailRayObject vehicleDriver(RetailRayObject) override { meleeUnported("CastRay Vehicle::getDriver"); }
         RetailRayObject player() override { return npc.playerObject(); }
@@ -4916,6 +4996,7 @@ std::optional<MeleeBody> cityCharacterMeleeBody(const CityCharacterBodies& bodie
 {
     auto& p = *bodies.playback;
     const auto& opening = *bodies.opening;
+    if (e.pedestrian) return cityPedestrianMeleeBody(p, e); // OG-489
     if (e.player) {
         if (!p.player) return std::nullopt;
         return MeleeBody{&p.playerCombat, &*p.player, &p.playerHealth, &openingPlayer(opening), nullptr, "Player", true};
@@ -4974,8 +5055,182 @@ CityCharacterBody* cityNpcBodyUpdate(CityPlayback& playback, const MeleeBody& se
 }
 } // namespace
 
+namespace {
+// OG-442: the pedestrian an Entry names (its renderer slot's pose and NPC words); throws when the slot is empty.
+CityPlayback::PedestrianSlot cityPedestrianSlot(const CityCharacterBodies::Entry& e)
+{
+    auto& p = *e.owner->playback;
+    if (!p.pedestrian) throw std::logic_error("OG-442: a SpawnPoint pedestrian's body without the renderer's SpawnPoint slots.");
+    return p.pedestrian(*e.pedestrian);
+}
+
+CityPedestrianNpc& cityPedestrianNeed(const CityCharacterBodies::Entry& e, const char* callee)
+{
+    const auto slot = cityPedestrianSlot(e);
+    if (!slot.pose || !slot.npc)
+        throw std::logic_error(std::string("OG-442: ") + callee + " reached the body of a SpawnPoint pedestrian whose slot " +
+                               std::to_string(*e.pedestrian) + " is empty.");
+    return *slot.npc;
+}
+
+const CityNpcRecord& cityPedestrianRecord(const CityPedestrianNpc& npc)
+{
+    if (!npc.actor || !npc.actor->npcRecord)
+        throw std::logic_error("OG-442: a SpawnPoint pedestrian without its metatype's NPC record (NPC::Load).");
+    return *npc.actor->npcRecord;
+}
+
+// The pedestrian as an AIManager EventManager subject and a melee LevelObject identity (OG-489: its CityMeleeState, as
+// a fight NPC's token; the body entry keeps it alive from the spawn to the despawn).
+RetailLevelObject* cityPedestrianToken(const CityCharacterBodies::Entry& e)
+{
+    return meleeToken(cityPedestrianNeed(e, "a pedestrian's LevelObject identity").melee);
+}
+
+// The pedestrian of a body entry as the melee code reaches it (throws when its slot is empty).
+MeleeBody cityPedestrianBody(const CityCharacterBodies::Entry& e, const char* callee)
+{
+    cityPedestrianNeed(e, callee);
+    const auto body = cityPedestrianMeleeBody(*e.owner->playback, e);
+    if (!body) throw std::logic_error(std::string("OG-489: ") + callee + " reached a SpawnPoint pedestrian without its actor.");
+    return *body;
+}
+
+// OG-489: the MeleeNpc of a pedestrian's body entry (Character::switchAnim, NPC::die, the EvNPC raises). MeleeNpc's
+// Weapon words read the retail Weapon metatypes (CityPayphoneRoute::weaponMetatypes, the load's one copy).
+MeleeNpc cityPedestrianMelee(const CityCharacterBodies::Entry& e, const MeleeBody& body)
+{
+    const auto& opening = *e.owner->opening;
+    if (!opening.payphone)
+        throw std::logic_error("OG-489: a SpawnPoint pedestrian's NPC code without the retail Weapon metatypes (the "
+                               "payphone route's).");
+    return MeleeNpc(*e.owner->playback, opening, *e.owner->terrain, body);
+}
+
+// EventManager::raise(EvNPC {16, state, the pedestrian}) 0x35494d through the session's AIManager (CityPlayback::ai): the
+// WantedLevelManager first (it reads the subject's NPC +428: the pedestrian side of the manager), then every controller
+// in attach order.
+void cityPedestrianRaise(CityCharacterBodies::Entry& e, std::int32_t state)
+{
+    auto& p = *e.owner->playback;
+    CityPlayback::AiScope scope(p, *e.owner->opening, *e.owner->terrain);
+    scope.manager().raise(RetailAiEvent(16, state, cityPedestrianToken(e)));
+}
+
+// NPC::applyDamage 0x2fed91 (vt+0x84) with a car source (Character::hitByCar, NPC::Update's isUnderCar damage): only with
+// LevelObject +4 bit 2 (0x2fed96), health -= amount (no clamp), then NPC::notifyAttacked 0x2fed45: SetTarget(source)
+// (vt+0xdc), then EvNPC 9.
+void cityPedestrianApplyDamage(CityCharacterBodies::Entry& e, CityPedestrianNpc& npc, int32_t amount,
+                               const RetailVehicle& car)
+{
+    if (!(npc.melee.flags4 & 4u)) return;
+    npc.health -= amount;
+    cityPedestrianSetTarget(*e.owner->playback, npc, &car, std::nullopt);
+    cityPedestrianRaise(e, 9);
+}
+
+// PlayerTest::onObjectKilled 0x304c05 of an NPC the player's car killed (retailPlayerOnKilledNpc): the kill line on the
+// renderer's SoundManager queue and EvPlayer(22, state) through the renderer's receivers (CityPlayback::playerEvent).
+void cityPlayerOnNpcKilled(CityPlayback& p, std::int32_t category428, std::uint32_t flags4)
+{
+    if (!p.random48) throw std::logic_error("OG-442: PlayerTest::onObjectKilled's lrand48 without the application stream.");
+    if (!p.playerEvent) throw std::logic_error("OG-442: PlayerTest::onObjectKilled's EvPlayer(22) without the renderer's receivers.");
+    const auto state = retailPlayerOnKilledNpc(category428, flags4,
+                                               [&](std::int32_t sound) { p.meleeSounds.push_back(sound); }, *p.random48);
+    p.playerEvent(state);
+}
+
+// OG-489: NPC::isUnderCar 0x2fde51 with a +196 car: the position inside Vehicle::getCollisionRect(corners, 50) 0x30ae3d
+// (each edge's cross product not below 0). A disabled car (`car` NULL: one that left CityRender's world, the original's
+// despawned pooled Vehicle) leaves the pre-zeroed corners (0x2fde70), inside which every point is.
+bool cityNpcIsUnderCar(RetailVehicle* car, const std::array<float, 3>& pos)
+{
+    std::array<RetailActorHeadingPoint, 4> c{};
+    if (car && car->enabled()) {
+        auto& vehicle = *car;
+        if (!vehicle.body())
+            throw std::logic_error("OG-489: Vehicle::getCollisionRect 0x30ae3d reads the body (+632) shape list without a "
+                                   "body (original NULL dereference).");
+        // 0x30ae5a..0x30af10 store each shape's four +0x58 words (through m_xf, x 100) into the same corners, so the
+        // last shape of m_shapeList is the one whose corners survive. Vehicle::initPhysic creates the hull, the two
+        // caps (b2CircleShape: the reads land past their fields) and the sensor, and CreateShape prepends: the list
+        // ends with the hull. retailVehicleCollisionCorners refuses the caps' reads, so the hull's corners are read
+        // alone (only when it is the last shape).
+        b2Shape* last = nullptr;
+        for (b2Shape* shape = vehicle.body()->GetShapeList(); shape; shape = shape->GetNext()) last = shape;
+        if (!last || last->GetType() != e_polygonShape || static_cast<b2PolygonShape*>(last)->GetVertexCount() < 4)
+            throw std::logic_error("OG-489: Vehicle::getCollisionRect 0x30ae3d whose last body shape is not a "
+                                   "four-vertex polygon (the corners would be another shape's words).");
+        const auto& polygon = *static_cast<const b2PolygonShape*>(last);
+        const b2XForm& xf = vehicle.body()->GetXForm();
+        const b2Vec2* v = polygon.GetVertices();
+        for (size_t i = 0; i < 4; ++i) {
+            const float x = v[i].x * xf.R.col1.x + v[i].y * xf.R.col2.x;
+            const float y = v[i].x * xf.R.col1.y + v[i].y * xf.R.col2.y + xf.position.y;
+            c[i] = {(x + xf.position.x) * 100.0f, y * 100.0f, 0.0f};
+        }
+        retailVehicleCollisionMargin(c, vehicle.getRight(), vehicle.getFront(), 50.f);
+    }
+    const auto side = [&](const RetailActorHeadingPoint& a, const RetailActorHeadingPoint& b) {
+        const float dX = pos[0] - a[0], dY = pos[1] - a[1];
+        const float eX = b[0] - a[0], eY = b[1] - a[1];
+        return dY * eX - eY * dX;
+    };
+    if (side(c[0], c[1]) < 0.f) return false;
+    if (side(c[1], c[2]) < 0.f) return false;
+    if (side(c[2], c[3]) < 0.f) return false;
+    return !(side(c[3], c[0]) < 0.f);
+}
+
+// NPC::SetTarget 0x3009d1 (vt+0xdc) on a pedestrian: a car (`car`), a Character (`character`, a melee body's name) or
+// nothing (both empty: a cleared target).
+void cityPedestrianSetTarget(CityPlayback& p, CityPedestrianNpc& npc, const RetailVehicle* car,
+                             const std::optional<std::string>& character)
+{
+    const bool object = car || character;
+    // 0x3009e4: a cop whose +236 has 0x400 with a vehicle (vt+0xbc getVehicle; a SpawnPoint pedestrian has none, Character
+    // +188 NULL) goes straight to the store; otherwise, with no target yet (+260 NULL) and a new one, the alert line
+    // (retailNpcCopAlertSound over lrand48(), 0x300a72; SoundManager +140 = 1, playEx(id, NULL, false, 1.0f, 0, true, 1.0f,
+    // NULL), +140 = 0).
+    if (retailNpcIsCopMetatype(npc.metatype) && !npc.target && !npc.melee.target && object) {
+        if (!p.random48) throw std::logic_error("OG-442: NPC::SetTarget's lrand48 (0x300a72) without the application stream.");
+        const auto sound = retailNpcCopAlertSound(static_cast<std::int32_t>(p.random48->lrand48()));
+        if (sound >= 0) p.meleeSounds.push_back(sound);
+    }
+    npc.target = car; // 0x300a04: +260
+    npc.melee.target = character;
+    // 0x300a0e: +356 & 0x2800 (NPC::goToVehicle's, which no SpawnPoint pedestrian reaches on CityRender's path): a NULL
+    // target clears both bits; a car (s_type 3, not GetPlayer() + 4) leaves them; the player off his car and a Character
+    // (s_type 5; no CityPlayback NPC rides) clear them.
+    if (npc.melee.flags356 & 0x2800u) {
+        const bool clear = !object || (character && (*character != "Player" || !(p.vehicle && p.vehicle->occupied)));
+        if (clear) npc.melee.flags356 &= 0xffffd7ffu;
+    }
+}
+
+// NPC::setHitByCar(true) 0x2fef75: +356 |= 0x400, Character::setVehicle(NULL) (vt+0xb8: a pedestrian has no vehicle and
+// a CityRender fight NPC none either), AchievementManager::recordRanOverPed 0x345a49.
+void cityNpcSetHitByCar(CityPlayback& p, uint32_t& flags356)
+{
+    flags356 |= 0x400u;
+    if (!p.recordRanOverPed)
+        throw std::logic_error("OG-442: NPC::setHitByCar(true)'s AchievementManager::recordRanOverPed without the renderer's "
+                               "AchievementManager.");
+    p.recordRanOverPed();
+}
+
+CityPedestrianNpc& cityPedestrianOf(CityPlayback& p, const MeleeBody& body)
+{
+    if (!body.pedestrian || !p.pedestrian) throw std::logic_error("OG-489: a melee body that is no SpawnPoint pedestrian.");
+    const auto slot = p.pedestrian(*body.pedestrian);
+    if (!slot.npc) throw std::logic_error("OG-489: a SpawnPoint pedestrian whose slot is empty.");
+    return *slot.npc;
+}
+} // namespace
+
 CityPlayerPose* CityCharacterBodies::Entry::pose() const
 {
+    if (pedestrian) return cityPedestrianSlot(*this).pose;
     const auto body = cityCharacterMeleeBody(*owner, *this);
     return body ? body->pose : nullptr;
 }
@@ -5008,27 +5263,88 @@ void CityCharacterBodies::Entry::readBack()
 
 std::array<float, 3> CityCharacterBodies::Entry::front()
 {
+    if (pedestrian) {
+        cityPedestrianNeed(*this, "ContactListener GetFront");
+        return meleeFront(meleeRotation(pose()->yaw));
+    }
     return meleeFront(meleeRotation(cityCharacterNeed(*this, "ContactListener GetFront").pose->yaw));
 }
 
 std::array<float, 3> CityCharacterBodies::Entry::right()
 {
+    if (pedestrian) {
+        cityPedestrianNeed(*this, "ContactListener GetRight");
+        return meleeRight(meleeRotation(pose()->yaw));
+    }
     return meleeRight(meleeRotation(cityCharacterNeed(*this, "ContactListener GetRight").pose->yaw));
 }
 
 bool CityCharacterBodies::Entry::dying()
 {
     // Character::isDying 0x2f15a1: 86 or 175.
+    if (pedestrian) {
+        const auto a = cityPedestrianNeed(*this, "ContactListener isDying").melee.clock.animation;
+        return a == 86 || a == 175;
+    }
     const auto a = cityCharacterNeed(*this, "ContactListener isDying").melee->clock.animation;
     return a == 86 || a == 175;
 }
 
-bool CityCharacterBodies::Entry::dead() { return *cityCharacterNeed(*this, "ContactListener isDead").health <= 0; }
-std::int32_t CityCharacterBodies::Entry::health() { return *cityCharacterNeed(*this, "ContactListener getHealth").health; }
+bool CityCharacterBodies::Entry::dead()
+{
+    if (pedestrian) return cityPedestrianNeed(*this, "ContactListener isDead").health <= 0;
+    return *cityCharacterNeed(*this, "ContactListener isDead").health <= 0;
+}
+std::int32_t CityCharacterBodies::Entry::health()
+{
+    if (pedestrian) return cityPedestrianNeed(*this, "ContactListener getHealth").health;
+    return *cityCharacterNeed(*this, "ContactListener getHealth").health;
+}
 
-void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, RetailVehicle&)
+namespace {
+// OG-442: Character::hitByCar 0x2f6299 on a SpawnPoint pedestrian (an NPC): its vt calls over the NPC words. OG-489: the
+// clip on the pedestrian's Character clock, NPC::die(false) 0x2ff01d.
+struct CityPedestrianHitByCar final : RetailHitByCarVictim {
+    CityCharacterBodies::Entry& e;
+    CityPedestrianNpc& npc;
+    const RetailVehicle& car;
+    MeleeBody body;
+    CityPedestrianHitByCar(CityCharacterBodies::Entry& entry, CityPedestrianNpc& n, const RetailVehicle& c)
+        : e(entry), npc(n), car(c), body(cityPedestrianBody(entry, "ContactListener Character::hitByCar"))
+    {
+    }
+    std::uint32_t movementFlags() override { return npc.melee.movementFlags; }
+    bool isPlayer() override { return false; }
+    // Character::getMaxHealth 0x2f146d: +0xd8, NPC::Load's record +0x60 (0x2fdd20).
+    std::int32_t maxHealth() override { return cityPedestrianRecord(npc).fields[6]; }
+    // vt+0x84 NPC::applyDamage(amount, the car, true) 0x2fed91 (the flag unread there).
+    void applyDamage(std::int32_t amount, bool) override { cityPedestrianApplyDamage(e, npc, amount, car); }
+    std::int32_t health() override { return npc.health; }
+    // vt+0xa0 Character::setAnimation(id, speed, false, true, false) 0x2f1d91 on the pedestrian's clock (OG-489).
+    void setAnimation(std::int32_t id, float speed) override { meleeSetAnimation(body, id, speed, false, true, false); }
+    // vt+0xa8 NPC::die(false) 0x2ff01d (OG-489: retailNpcDie).
+    void die() override
+    {
+        auto melee = cityPedestrianMelee(e, body);
+        retailNpcDie(melee.context(), false);
+    }
+    void setNpcHitByCar() override { cityNpcSetHitByCar(*e.owner->playback, npc.melee.flags356); }
+    void setPlayerHitByCar() override { throw std::logic_error("OG-442: setPlayerHitByCar on a SpawnPoint pedestrian."); }
+    void playSound(std::int32_t) override { throw std::logic_error("OG-442: the player's hit line on a SpawnPoint pedestrian."); }
+    std::int32_t lrand48() override { throw std::logic_error("OG-442: the player's hit-line lrand48 on a SpawnPoint pedestrian."); }
+};
+} // namespace
+
+void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, RetailVehicle& car)
 {
     auto& p = *owner->playback;
+    if (pedestrian) {
+        CityPedestrianHitByCar victim{*this, cityPedestrianNeed(*this, "ContactListener Character::hitByCar"), car};
+        ++p.characterCarHits;
+        ++p.pedestrianCarHits;
+        retailCharacterHitByCar(victim, direction, amount);
+        return;
+    }
     struct Victim final : RetailHitByCarVictim {
         CityPlayback& p;
         MeleeBody b;
@@ -5065,8 +5381,15 @@ void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, 
     retailCharacterHitByCar(victim, direction, amount);
 }
 
-void CityCharacterBodies::Entry::setTarget(RetailVehicle&)
+void CityCharacterBodies::Entry::setTarget(RetailVehicle& car)
 {
+    if (pedestrian) {
+        cityPedestrianSetTarget(*owner->playback, cityPedestrianNeed(*this, "ContactListener NPC::SetTarget"), &car,
+                                std::nullopt);
+        return;
+    }
+    // A fight NPC's +260 (MeleeState::target) names a Character; a car target (NPC::SetTarget 0x3009d1's store of the
+    // Vehicle) and the combat AI that reads it (a category-3 target) are not ported for CityRender's fight NPCs.
     meleeUnported("Character::SetTarget 0x2f147d of the car from ContactListener::Add (a CityRender NPC hit by a car)");
 }
 
@@ -5074,7 +5397,18 @@ void CityCharacterBodies::Entry::lockPlayerControls() { owner->playback->control
 
 void CityCharacterBodies::Entry::killedByPlayerVehicle()
 {
-    meleeUnported("PlayerTest::onObjectKilled 0x304c05 of an NPC the player's car killed");
+    // OG-442: PlayerTest::onObjectKilled 0x304c05 of an NPC the player's car killed (retailPlayerOnKilledNpc).
+    auto& p = *owner->playback;
+    if (player) throw std::logic_error("OG-442: PlayerTest::onObjectKilled of the player.");
+    if (pedestrian) {
+        auto& npc = cityPedestrianNeed(*this, "PlayerTest::onObjectKilled");
+        cityPlayerOnNpcKilled(p, cityPedestrianRecord(npc).fields[0], npc.melee.flags4);
+        return;
+    }
+    const auto b = cityCharacterNeed(*this, "PlayerTest::onObjectKilled");
+    MeleeNpc npc(p, *owner->opening, *owner->terrain, b);
+    if (!b.actor->npcRecord) throw std::logic_error("OG-442: PlayerTest::onObjectKilled of " + b.name + " without its NPC record.");
+    cityPlayerOnNpcKilled(p, npc.combatCategory428(), b.melee->flags4);
 }
 
 std::uint32_t CityCharacterBodies::Entry::playerCarState372()
@@ -5087,37 +5421,61 @@ std::uint32_t CityCharacterBodies::Entry::playerCarState372()
 
 std::int32_t CityCharacterBodies::Entry::npcCategory428()
 {
+    if (pedestrian) return cityPedestrianRecord(cityPedestrianNeed(*this, "ContactListener NPC +428")).fields[0];
     const auto b = cityCharacterNeed(*this, "ContactListener NPC +428");
     MeleeNpc npc(*owner->playback, *owner->opening, *owner->terrain, b);
     return npc.combatCategory428();
 }
 
-// NPC +300 getPathToFollow: no CityPlayback fight NPC follows a path (NULL).
+// NPC +300 getPathToFollow: no CityPlayback fight NPC follows a path (NULL). OG-442: nor does a SpawnPoint pedestrian:
+// only a script's setPathToFollow stores one, and NPC::goToNextPoint without it walks to GetNextRandomPos points.
 bool CityCharacterBodies::Entry::npcHasPathToFollow() { return false; }
 
 std::uint32_t CityCharacterBodies::Entry::npcFlags356()
 {
+    if (pedestrian) return cityPedestrianNeed(*this, "ContactListener NPC +356").melee.flags356;
     return cityCharacterNeed(*this, "ContactListener NPC +356").melee->flags356;
 }
 
 std::array<float, 3> CityCharacterBodies::Entry::position()
 {
+    if (pedestrian) {
+        cityPedestrianNeed(*this, "ContactListener GetPosition");
+        return pose()->position;
+    }
     return cityCharacterNeed(*this, "ContactListener GetPosition").pose->position;
 }
 
 std::array<float, 3> CityCharacterBodies::Entry::destination()
 {
+    if (pedestrian) {
+        auto& npc = cityPedestrianNeed(*this, "ContactListener destination");
+        if (!npc.destination)
+            throw std::logic_error("OG-442: Character +destination of a SpawnPoint pedestrian (its controller's goToLocation "
+                                   "store) is not ported.");
+        return *npc.destination;
+    }
     return cityCharacterNeed(*this, "ContactListener destination").melee->destination;
 }
 
 void CityCharacterBodies::Entry::setDestination(const std::array<float, 3>& point, std::int32_t limitCm)
 {
+    if (pedestrian) {
+        // Character::setDestination 0x2f2105: the store. **Open (OG-442)**: CityPedestrianWalk, the stand-in for the
+        // pedestrian's controller walk (goToLocation of GetNextRandomPos points), does not read it.
+        auto& npc = cityPedestrianNeed(*this, "Character::setDestination");
+        npc.destination = point;
+        npc.destinationLimitSquared = limitCm * limitCm;
+        return;
+    }
     MeleeNpc npc(*owner->playback, *owner->opening, *owner->terrain, cityCharacterNeed(*this, "Character::setDestination"));
     npc.npcSetDestination(point, limitCm);
 }
 
 void CityCharacterBodies::Entry::runToLocation(const std::array<float, 3>& point)
 {
+    if (pedestrian)
+        throw std::logic_error("OG-442: Character::runToLocation of a SpawnPoint pedestrian is not ported.");
     MeleeNpc npc(*owner->playback, *owner->opening, *owner->terrain, cityCharacterNeed(*this, "Character::runToLocation"));
     npc.npcCharacterRunToLocation(point);
 }
@@ -5251,6 +5609,242 @@ std::size_t CityPlayback::characterBodyCount() const
 {
     if (!characterBodies) return 0;
     return (characterBodies->player ? 1u : 0u) + characterBodies->npcs.size();
+}
+
+// ---------------------------------------------------------------- OG-442: the SpawnPoint pedestrians' bodies
+CityPedestrianNpc CityPedestrianNpc::spawned(const CityActor& actor, uint8_t metatype)
+{
+    if (!actor.npcRecord)
+        throw std::logic_error("OG-442: SpawnPoint pedestrian metatype " + actor.name + " without its NPC record (NPC::Load).");
+    CityPedestrianNpc npc;
+    npc.actor = &actor;
+    npc.metatype = metatype;
+    // LevelObject::Load's +4 (objectFields[0]); Character::OnSpawn 0x2f2bb5 +4 |= 2, LevelObject::OnSpawn 0x317819
+    // +4 |= 0x81, Character::init 0x2f1715 +4 &= ~0x10.
+    npc.melee.flags4 = (actor.npcRecord->flags4 | 0x83u) & ~0x10u;
+    npc.health = actor.npcRecord->fields[6]; // Character::init: +0xdc = getMaxHealth (+0xd8, NPC::Load's record +0x60)
+    return npc;
+}
+
+void CityPlayback::spawnPedestrianBody(const CityOpening& opening, const CityTerrain& terrain, size_t slot)
+{
+    if (!pedestrian) throw std::logic_error("OG-442: a SpawnPoint pedestrian's spawn without the renderer's SpawnPoint slots.");
+    const auto resolved = pedestrian(slot);
+    if (!resolved.pose || !resolved.npc) throw std::logic_error("OG-442: initPhysic of an empty SpawnPoint slot.");
+    // NPC::init's initPhysic needs LevelObject +4 bit 0 or 0x80 (0x2fdac2..0x2fdace): OnSpawn set both.
+    if (!(resolved.npc->melee.flags4 & 0x81u)) return;
+    // PlayerTest's body exists from the world load (PlayerTest(b2World*) 0x303701), before any SpawnPoint spawn.
+    prepareCharacterBodies(opening, terrain);
+    if (!characterBodies) return; // no vehicle world (no retail heightmap) or no player: no body
+    auto& bodies = *characterBodies;
+    if (bodies.pedestrians.count(slot))
+        throw std::logic_error("OG-442: SpawnPoint slot " + std::to_string(slot) + " spawned again before its despawn.");
+    auto& context = *terrain.heightmap;
+    auto& world = context.vehicleWorld();
+    auto e = std::make_unique<CityCharacterBodies::Entry>();
+    e->owner = &bodies;
+    e->name = "pedestrian:" + std::to_string(slot);
+    e->pedestrian = slot;
+    world.createStaticBodies(context.physicAttributesWorld(), terrain.staticBodies);
+    // Character::initPhysic 0x2f4465: the NPC's circle (category 4) at its position; NPC::init passes no
+    // PhysicAttributes controller of its own (the SpawnPoint's PhysicAttributes::Init 0x3200f9 is the pose's).
+    e->body = std::make_unique<CityCharacterBody>(world, context.physicAttributesWorld(), context.heightTerrain(), false,
+                                                  resolved.pose->position, nullptr);
+    e->synced = std::array<float, 2>{resolved.pose->position[0], resolved.pose->position[1]};
+    e->body->bind(e.get());
+    bodies.pedestrians.emplace(slot, std::move(e));
+    resolved.npc->physic = true;
+    ++pedestrianBodySpawns;
+}
+
+void CityPlayback::releasePedestrianBody(size_t slot)
+{
+    if (characterBodies) characterBodies->pedestrians.erase(slot);
+}
+
+CityCharacterBody* CityPlayback::pedestrianBodyUpdate(size_t slot)
+{
+    if (!characterBodies) return nullptr;
+    const auto found = characterBodies->pedestrians.find(slot);
+    if (found == characterBodies->pedestrians.end()) {
+        if (pedestrian && pedestrian(slot).npc && pedestrian(slot).npc->physic)
+            throw std::logic_error("OG-442: the NPC::Update of SpawnPoint pedestrian " + std::to_string(slot) +
+                                   ", whose body (initPhysic at its spawn) is gone before its despawn.");
+        return nullptr;
+    }
+    auto& e = *found->second;
+    if (!e.body || !e.body->alive()) return nullptr; // OG-489: NPC::Update's dead release (Character +0xb4 = 0)
+    auto& npc = cityPedestrianNeed(e, "NPC::Update");
+    e.updated = true;
+    e.sync();
+    e.readBack();
+    if (npc.health > 0) e.body->zeroNpcVelocity();
+    return e.body.get();
+}
+
+CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening& opening, const CityTerrain& terrain,
+                                                             size_t slot, int32_t elapsed)
+{
+    if (!pedestrian) throw std::logic_error("OG-489: a SpawnPoint pedestrian's NPC::Update without the renderer's slots.");
+    const auto resolved = pedestrian(slot);
+    if (!resolved.pose || !resolved.npc) throw std::logic_error("OG-489: the NPC::Update of an empty SpawnPoint slot.");
+    auto& npc = *resolved.npc;
+    auto& melee = npc.melee;
+    PedestrianUpdate result;
+    // The body part (OG-442): Character::SetPosition of a moved pose, NPC::UpdateSceneNode's read back and, alive, the
+    // velocity reset (0x2ffef4..0x2ffefc).
+    result.body = pedestrianBodyUpdate(slot);
+    CityCharacterBodies::Entry* entry = nullptr;
+    if (characterBodies)
+        if (const auto found = characterBodies->pedestrians.find(slot); found != characterBodies->pedestrians.end())
+            entry = found->second.get();
+    if (!entry) {
+        // No body (no vehicle world, or no player at the spawn): no car and no shot reaches the pedestrian, so its NPC
+        // words are still NPC::init's and NPC::Update's AI part (the stand-in walk) runs.
+        if (npc.health <= 0 || melee.flags356 || melee.clock.animation != -1 || melee.lastAnimation != -1)
+            throw std::logic_error("OG-489: a SpawnPoint pedestrian without a body whose NPC words left NPC::init's.");
+        result.walk = true;
+        return result;
+    }
+    // NPC::Update's other +356 branches (0x2000 lost target 0x2ffe34, 0x40 attack 0x2ffe80 / 0x300206, 0x80 _detect
+    // 0x2ffee4, 0x100000 tagForKill 0x30001e) need a controller, a script or a vehicle entry, none of which a SpawnPoint
+    // pedestrian has on CityRender's path (its controller is the CityPedestrianWalk stand-in).
+    if (melee.flags356 & (0x2000u | 0x40u | 0x80u | 0x100000u))
+        throw std::logic_error("OG-489: NPC::Update of a SpawnPoint pedestrian whose +356 has a controller's bits.");
+    const auto body = cityPedestrianBody(*entry, "NPC::Update");
+    // Character::isDown 0x2f1581: -1 (after a clip) or 162.
+    const auto isDown = [&] {
+        return (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
+    };
+    // Character::Update 0x2f405d (0x2ffeac): health 0 without +236 0x4000 or 0x2000: vt die(true) (NPC::die 0x2ff01d).
+    // Its PhysicAttributes death-water test (MATERIAL_TYPE_DEATH_WATER) is the walk's: a pedestrian's ground triangle
+    // stays on the walkable navigation (CityPedestrianWalk), not ported here (VEHICLE.md "OG-489").
+    if (!(melee.movementFlags & 0x4000u) && !(melee.movementFlags & 0x2000u) && npc.health <= 0) {
+        auto n = cityPedestrianMelee(*entry, body);
+        retailNpcDie(n.context(), true);
+    }
+    if (npc.health > 0) {
+        // 0x2fff04: down with health: NPC::UpdateCarPosIfUnderWheel 0x2fe785, +448 += elapsed, then NPC::isUnderCar
+        // 0x2fde51 over the +196 car: past 999 ms vt+0x84 applyDamage(int(getMaxHealth() * 0.29999998f), +196, true) and
+        // +448 = 0; not under it and not in 164: +196 = 0 and past 2999 ms setAnimation(164, 1.0f, false, false, false)
+        // (0x300760) and +448 = 0.
+        if (isDown()) {
+            const bool hit = entry->body && entry->body->hitByVehicle(); // +196 (isUnderCar's NULL test)
+            auto* car = hit ? entry->body->lastHitVehicle() : nullptr;
+            // UpdateCarPosIfUnderWheel's store of the skin box's top into a wheel inside the box (Vehicle +656 + 4 i):
+            // CityRender keeps no skinned box for a Character (Entry::box), so no wheel is lifted (VEHICLE.md "OG-489").
+            melee.downMs += elapsed;
+            if (hit && cityNpcIsUnderCar(car, resolved.pose->position)) {
+                if (melee.downMs > 999) {
+                    const auto damage =
+                        static_cast<std::int32_t>(static_cast<float>(cityPedestrianRecord(npc).fields[6]) * 0.29999998211860657f);
+                    if (!car)
+                        throw std::logic_error("OG-489: NPC::Update's isUnderCar damage names a car that left the "
+                                               "world (its NPC::notifyAttacked SetTarget reads the despawned Vehicle).");
+                    cityPedestrianApplyDamage(*entry, npc, damage, *car);
+                    melee.downMs = 0;
+                    ++pedestrianUnderCarDamage;
+                }
+            } else if (melee.clock.animation != 164) {
+                if (entry->body) entry->body->clearHitByVehicle();
+                if (melee.downMs > 2999) {
+                    auto self = body;
+                    meleeSetAnimation(self, 164, 1.f, false, false, false);
+                    melee.downMs = 0;
+                }
+            }
+        }
+    } else if (entry->body && melee.clock.animation == -1) {
+        // 0x2fffe0: dead, a body and isCurrentAnimation(-1): delete the user data, DestroyBody (Character::cleanPhysic's
+        // order), Character +0xb4 = 0. The entry stays: the pedestrian is the AIManager's subject until its despawn.
+        entry->body.reset();
+        npc.physic = false;
+        result.body = nullptr;
+        ++pedestrianBodyReleases;
+    }
+    // 0x2fff0c: a clip: Character::updateAnimation, NPC::switchAnim 0x2fd995 at its last frame (Character::switchAnim, then
+    // 83..85 with +356 0x40 goToCombatIdle or with 4 the idle, 96 the idle); +4 bit 1 clear returns (a SpawnPoint
+    // pedestrian is shown: OnSpawn's +4 |= 2).
+    if (melee.clock.animation != -1) {
+        const float advance = float(elapsed) * melee.clock.rate;
+        const bool last = retailAnimationLastFrame(melee.clock, advance);
+        melee.clock.cursor += advance;
+        if (last) {
+            auto n = cityPedestrianMelee(*entry, body);
+            const auto cc = n.context().characterContext();
+            const bool getUp = melee.clock.animation == 164;
+            retailCharacterSwitchAnimation(cc);
+            if (getUp) ++pedestrianGetUps;
+            const auto a = melee.clock.animation;
+            if (a == 83 || a == 84 || a == 85) {
+                if (melee.flags356 & 0x40u) retailCharacterGoToCombatIdle(cc);
+                else if (melee.flags356 & 4u) n.combatSetAnimation(n.combatSpecificAnimation(165), 1.f, true, false, false);
+            } else if (a == 96) {
+                n.combatSetAnimation(n.combatSpecificAnimation(165), 1.f, true, false, false);
+            }
+        }
+        if (!(melee.flags4 & 2u)) return result;
+    }
+    // 0x2fff34 / 0x3007f4: unnamed (+0x1c NULL: every pooled NPC), dead and down: +420 += elapsed, alpha =
+    // int(+420 / 3000.0f * -255.0f + 255.0f) clamped to 0..255; below 255 SetMaterialType(25) and SetAlpha(alpha), and at 0
+    // GS3DStuff::forceDespawn 0x2db721 (GameObjectManager::despawn 0x316579), then return.
+    if (npc.health <= 0 && isDown()) {
+        npc.cleanTimer += elapsed;
+        std::int32_t alpha = static_cast<std::int32_t>(static_cast<float>(npc.cleanTimer) / 3000.f * -255.f + 255.f);
+        if (alpha < 0) alpha = 0;
+        if (alpha > 255) alpha = 255;
+        if (alpha < 255) {
+            npc.fadeAlpha = static_cast<uint8_t>(alpha);
+            if (alpha == 0) {
+                ++pedestrianFades;
+                result.despawn = true;
+                return result;
+            }
+        }
+    }
+    // 0x2fff40 / 0x300428: down: NPC::UpdateSceneNode (the read back above), +196 set: +448 = 0; return (no AI part).
+    if (isDown()) {
+        if (entry->body && entry->body->hitByVehicle()) melee.downMs = 0;
+        return result;
+    }
+    // The AI part (0x300206: +356 0x400 skips it until switchCombatAnimation's 164 end clears it, EvNPC 21). The stand-in
+    // walk takes it alive, and not while a clip of NPC::Update's own is in progress (cityPedestrianClip: the controller's
+    // walk clip replaced by it).
+    result.walk = npc.health > 0 && !(melee.flags356 & 0x400u) && !cityPedestrianClip(npc).first;
+    return result;
+}
+
+std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestrianNpc& npc)
+{
+    if (!npc.actor) return {nullptr, 0};
+    const auto& melee = npc.melee;
+    const auto shown = cityMeleeClip(*npc.actor, melee);
+    if (!shown.first) return {nullptr, 0};
+    // Down (-1 after a clip, 162), dead, or hit by a car: the clock's clip (held at its end while down).
+    const bool down = (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
+    if (down || npc.health <= 0 || (melee.flags356 & 0x400u)) return shown;
+    // Alive and up: a reaction clip (a shot's flinch 84 / 85, a death clip) until its end; the idle 36 / 42 that the
+    // 164 end selects and a finished clip leave the stand-in's walk and idle.
+    switch (melee.clock.animation) {
+    case 17: case 18: case 19: case 20: case 21: case 84: case 85: case 86: case 164: case 175:
+        return shown.second < shown.first->durationMs ? shown : std::pair<const CityAnimationClip*, double>{nullptr, 0};
+    default: return {nullptr, 0};
+    }
+}
+
+std::size_t CityPlayback::pedestrianBodyCount() const
+{
+    return characterBodies ? characterBodies->pedestrians.size() : 0;
+}
+
+std::optional<std::int32_t> CityPlayback::pedestrianNpcCategory(const RetailLevelObject* subject) const
+{
+    if (!characterBodies) return std::nullopt;
+    for (const auto& [slot, e] : characterBodies->pedestrians) {
+        if (!pedestrian || !pedestrian(slot).npc) continue; // an empty slot's entry is no subject
+        if (cityPedestrianToken(*e) == subject) return cityPedestrianRecord(cityPedestrianNeed(*e, "EvNPC +428")).fields[0];
+    }
+    return std::nullopt;
 }
 
 // OG-423: the CityPlayback fight NPCs' AIManager controllers: Enable 0x33b490's AIManager::addAI(NPC*, 0) 0x340455
@@ -5511,10 +6105,65 @@ void MeleeNpc::raiseNpcEvent(std::int32_t state, MeleeObject npc)
 {
     // EventManager::raise(EvNPC(state, npc)) 0x35494d. OG-463: through the session's AIManager, so the WantedLevelManager
     // (attached first) and every EvNPC receiver get it. Without fight NPCs (no fightAi) no fight NPC raised it.
+    // OG-489: a SpawnPoint pedestrian's EvNPC (notifyAttacked's 9, NPC::die's 14, setHitByCar(false)'s 21) goes through
+    // the session's AIManager with or without fight NPCs (CityPlayback::AiScope: the WantedLevelManager reads its +428).
+    if (npc == combatSelf() ? self.pedestrian.has_value() : need(npc).pedestrian.has_value()) {
+        CityPlayback::AiScope scope(playback, opening, terrain);
+        scope.manager().raise(RetailAiEvent(16, state, npc));
+        return;
+    }
     if (!playback.fightAi) return;
     auto& ai = *playback.fightAi;
     CityFightAi::ScopeGuard guard(ai, playback, opening, terrain);
     ai.owner->raise(RetailAiEvent(16, state, npc));
+}
+
+void MeleeNpc::raiseNpcDeath(MeleeObject npc)
+{
+    CityPlayback::AiScope scope(playback, opening, terrain);
+    scope.manager().raise(RetailAiEvent(17, 0, npc));
+}
+
+void MeleeNpc::npcCharacterDie(bool animate)
+{
+    struct Victim final : RetailCharacterDieVictim {
+        MeleeNpc& n;
+        explicit Victim(MeleeNpc& npc) : n(npc) {}
+        // Character +264: no CityPlayback NPC follows a Character (no Character::setFollow on this path).
+        void clearFollow() override {}
+        bool isPlayer() override { return n.self.player; }
+        // Lock::getInstance()->target: the player's lock (CityPlayback::locoLockTarget, a fight opponent's name).
+        bool lockTargetsSelf() override { return n.playback.locoLockTarget && *n.playback.locoLockTarget == n.self.name; }
+        void clearLockTarget() override { n.playback.locoLockTarget.reset(); }
+        std::int32_t currentAnimation() override { return n.self.melee->clock.animation; }
+        std::uint32_t& movementFlags() override { return n.self.melee->movementFlags; }
+        void setAnimation(std::int32_t id) override { meleeSetAnimation(n.self, id, 1.f, false, false, false); }
+        // Character::showBloodPuddle 0x2f2cd9 parents the puddle to the Character's scene at (0, 0, -13): the shadow
+        // node's absolute position is unread (RetailWorldNpcHost::showBloodPuddle's argument).
+        RetailActorHeadingPoint shadowAbsolutePosition() override { return n.self.pose->position; }
+        void showBloodPuddle(const RetailActorHeadingPoint&) override
+        {
+            if (n.characterGlobals.bloodOn) n.self.melee->bloodPuddle = true; // b_isBloodOn (.data 1)
+            n.self.melee->shadowHidden = true;                                 // shadowNode->setVisible(false)
+        }
+        void removeBloodPuddle() override { meleeUnported("Character::removeBloodPuddle 0x2f172d (the player's death)"); }
+        void recordDeath() override
+        {
+            // AchievementManager::recordDeath 0x345ba5: an NPC's +428, and NPC::isCop for 5 and 6 only (0x345bd8).
+            if (n.self.player) meleeUnported("AchievementManager::recordDeath of the player");
+            if (!n.playback.recordNpcDeath)
+                throw std::logic_error("OG-489: AchievementManager::recordDeath without the renderer's AchievementManager.");
+            const auto category = n.record().fields[0];
+            const auto isCop = [&] {
+                if (!n.self.pedestrian) meleeUnported("NPC::isCop 0x2fd635 of a CityRender fight NPC (no metatype)");
+                return retailNpcIsCopMetatype(cityPedestrianOf(n.playback, n.self).metatype);
+            };
+            const bool cop = (category == 5 || category == 6) && isCop();
+            n.playback.recordNpcDeath(category, cop);
+        }
+    } victim{*this};
+    retailCharacterDie(victim, animate);
+    if (self.pedestrian) ++playback.pedestrianDeaths;
 }
 
 std::shared_ptr<CityAiManager> CityPlayback::aiManager()

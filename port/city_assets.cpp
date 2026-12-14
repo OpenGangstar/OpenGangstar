@@ -2225,6 +2225,24 @@ std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const C
         if (actor.skins.empty()) throw std::runtime_error("Missing ambient pedestrian skin for " + definition.model);
         actor.fightIdle = readClip(animations, &actor.model, "move_idle");
         actor.pursuitWalk = readClip(animations, &actor.model, "move_walk");
+        // OG-442: the metatype's Structs::NPC record (CreateGameObjectFromMetatype's NPC::Load 0x2fdcfd: LevelObject::Load's
+        // +4 from objectFields[0], then the eleven words: +428 (record +0x48), +0xd8 maximum and +0xdc current health
+        // (record +0x60, 0x2fdd20..0x2fdd2a), the cash drop, the weapon type), as an opening placement's NPC record.
+        if (id >= city.metatypes.records.size())
+            throw std::runtime_error("Missing retail spawn metatype record " + std::to_string(id));
+        CityDataReader record("metatypes.gmap", city.metatypes.records[id].encoded);
+        if (record.signedInteger() != 5) throw std::runtime_error("Retail spawn metatype " + definition.name + " is no NPC.");
+        CitySpawnMetatype basic{};
+        readBasicObject(record, basic);
+        CityNpcRecord npc{static_cast<uint32_t>(basic.objectFields[0])};
+        for (auto& field : npc.fields) field = record.signedInteger();
+        record.finish();
+        actor.npcRecord = npc;
+        actor.npcHealth = npc.fields[6];
+        actor.npcFaction = npc.fields[4];
+        // OG-489: the clips its NPC code selects (the car hit, the shot, the death and the get-up), bound to its model.
+        for (const auto& [clipId, clipName] : cityPedestrianClipNames)
+            actor.combatClips.emplace(clipId, readClip(animations, &actor.model, clipName));
     }
     return actors;
 }

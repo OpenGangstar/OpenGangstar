@@ -484,12 +484,23 @@ RetailNpc::Point RetailNpc::getPosition() {
     return RetailLevelObject::getPosition();
 }
 
-bool RetailNpc::isCop() {
-    switch (metatype()) {
+bool retailNpcIsCopMetatype(std::int32_t metatype) {
+    switch (metatype) {
     case 48: case 49: case 111: case 161: case 162: return true;
     default: return false;
     }
 }
+
+std::int32_t retailNpcCopAlertSound(std::int32_t draw) {
+    switch (draw % 5) {
+    case 2: return 79;
+    case 4: return 64;
+    case 0: return 97;
+    default: return -1;
+    }
+}
+
+bool RetailNpc::isCop() { return retailNpcIsCopMetatype(metatype()); }
 
 void RetailNpc::stop() {
     characterStop();
@@ -587,13 +598,7 @@ void RetailNpc::setTarget(const std::shared_ptr<RetailTargetEntity> &object) {
     auto &owners = characterWorld();
     auto riding = [](RetailCharacter &c) { return (c.flags240() & 0x400u) && c.getVehicle(); };
     if (isCop() && !riding(*this) && target().knownNull() && object) {
-        std::int32_t sound = -1;
-        switch (owners.random.lrand48() % 5) {
-        case 2: sound = 79; break;
-        case 4: sound = 64; break;
-        case 0: sound = 97; break;
-        default: break;
-        }
+        const std::int32_t sound = retailNpcCopAlertSound(static_cast<std::int32_t>(owners.random.lrand48()));
         if (sound != -1)
             owners.host.playSound(sound);
     }
