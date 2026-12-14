@@ -441,6 +441,7 @@ void verifyScriptActors();
 void verifyMissionStart();
 void verifyScriptDialogueAndWeaponHud();
 void verifyScriptDialogueMenuHooks(); // OG-491
+void verifyCityHudState();            // OG-502
 void verifyWaitStolen();
 void verifyStayBetween();
 void verifyStayWithin();

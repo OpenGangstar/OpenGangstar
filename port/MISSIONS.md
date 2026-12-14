@@ -625,7 +625,7 @@ with `RetailWorldSession::missionHost()`. Method by method:
 | setTouchScreenInputs | `CityRender::touchScreenInputs` | `RetailCameraManager::touchScreenInputs` (+0x98) | delete the CityRender flag |
 | loadIntroSprite .. drawIntroAnimation | `RetailMissionIntro` over title sprites preloaded by name (throws for others); draw records an AFrame index | the record's ASprite read at start; `AnimObject::Draw` paint commands in `takeDraws()` | the title textures come from `introSprite()`; RetailMissionIntro becomes unused |
 | soundStop / playPriorityAudio / playSound / unloadAllSounds | `city.audio`, skipped without audio, `runtime_error` printed and swallowed | K12 dependency, nothing swallowed | K12 binds RetailAudio |
-| hudVisible / hideHud / showHud | `CityRender::hudVisible` (show also clears scriptInCutscene) | K11 RetailWorldHud over RetailHud | delete hudVisible |
+| hudVisible / hideHud / showHud | OG-502: `CityRender::hud` (CHudManager isVisible / hide / show; show also clears scriptInCutscene) | K11 RetailWorldHud over RetailHud | delete hudVisible |
 | resetWantedLevel | `CityRender::wanted` (duplicate RetailWantedState) | the session's WantedLevelManager | covered by OG-219's wanted duplicate |
 | screenPressed | `std::exchange(missionScreenPressed, false)` | TouchScreenBase::isRegionPressed(whole screen) + clear, ScriptManager +0x18 | the frame's press flag goes away |
 | blockingCommandsSkipped | constant false | ScriptManager +0x14 | a skipped cutscene now ends the title fade |
@@ -2662,7 +2662,8 @@ Port:
   RetailScriptManager::update and CityRender (`CityFailureBarsWorld`: a RetailAnimObject over cinematics_hud.bsprite,
   `retailScriptManagerAnimationOver`). presentCity draws the AnimObject's frame from BARS_DOWN 0, BARS_UP 1,
   BARS_HIGHER_DOWN 7 or BARS_HIGHER_UP 8 (`CityRender::failureBars`) while +16 is in 1..6, then the portrait.
-- **ScriptManager::setState** is `setCityFailureCinematicState`: the HUD (`hudVisible`), bIsInCutscene, touch inputs,
+- **ScriptManager::setState** is `setCityFailureCinematicState` (OG-502: one `cityScriptManagerSetState` body, city_view.h,
+  shared with the mission cinematics): the HUD (`CityRender::hud`), bIsInCutscene, touch inputs,
   WantedLevelManager store / reset / lock and unlock / restore, forceDespawn(3) / (5) over the SpawnPoint slots
   (`forceDespawnCityObjects`; the CityPlayback car is kept while it is the player's), and the skip button's flag that
   Revive's hideSkipButton clears (`CityReviveHost`). CControlManager lock / unlock is

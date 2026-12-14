@@ -10709,9 +10709,9 @@
     },
     {
       "id": "OG-502",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender::hudVisible stays false after Mission::start hides the HUD, because CityRender mission cinematics never run ScriptManager::setState's CHudManager::show: the wanted-level meter (stars) is not drawn during script 18 gameplay (player-visible). Run the original show/hide faithfully and make the HUD elements follow it.",
-      "notes": ""
+      "notes": "Done (BATCH172): CityRender::hudVisible removed; every walking/driving HUD element (HealthBar, ArmorBar::update 0x32728d, wanted meter, weapon button/Ammo, Cash, MiniMap) reads the CHudManager; one ScriptManager::setState 0x33f1ed body (cityScriptManagerSetState: State0 show 0x3235b1 + unlock, State1 hide 0x323d69 + wanted store/reset/lock(0) + forceDespawn(3)/(5), State3/6 wanted restore, State4 -> State1) for failure cutscenes and a new missionCinematicState word (startup 4,5,6,0; timeline scenes 1 / 3,0; replacement 3,0,1); weapon shop / repair menus hide and show; GS3DStuff::ctor show at city load. Reviewer fix: enterFailure clears missionCinematicScene after setState(0) (0x33f5f0). Moved (forceDespawn at each mission CinematicStart, justified; toggle OPENGANGSTAR_OG502_STORE_ONLY=1 restores b171 18/18): traffic/pedestrian/fight counters in cp19, cp19_leave, cp20, cp20_leave, cp25_2..cp30_7, cp36 (6 SpawnPoint despawns); cp31 lrand48 0xc4d401eb7dca -> 0xda4bcdd6003 (Randomizer 0x06eef1fb unchanged). New matrix baseline b172."
     },
     {
       "id": "OG-503",
@@ -10723,6 +10723,18 @@
       "id": "OG-504",
       "status": "TODO",
       "description": "CityRender player sniper rifle (type 8): port COnFootControlHandler attack -> CControlManager::lock + enterSniping 0x32d299, camera mode 4, PlayerTest::snipe 0x30577d, CHudManager sniping HUD and zoom, SniperControlHandler; remove its punch guard. Also fix the OG-498 latent: a deferred goToIdle that stored 166 must not throw after a switch to a one-handed weapon. Prerequisite for reachability: whatever gives a sniper in CityRender.",
+      "notes": ""
+    },
+    {
+      "id": "OG-505",
+      "status": "TODO",
+      "description": "CityRender cinematic setState timing and remaining CHudManager callers: run setState(1)/(3) at the original CinematicStart (15) / CinematicEnd (16) commands rather than the timeline scene start/stop (up to ~1 s apart in 10 scenes); bars-up span (3 then 0 currently same frame); mission cinematic skip button not drawn; HUD drawn under script fades; model the other CHudManager show/hide callers (GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSInGameMenu::update, Vehicle::onCameraEnter, StartRace show 0x33bbb2); CityRender race StartRace wanted store/restore; failure during a timeline scene (unported). OG-502 review.",
+      "notes": ""
+    },
+    {
+      "id": "OG-506",
+      "status": "TODO",
+      "description": "CityRender driving HUD: weapon button and CarBar not drawn; the radio bit gets no vehicle metatype (counted); walking/driving switch runs per frame from the seat instead of CControlManager::enterCar. OG-502 open items.",
       "notes": ""
     }
   ],

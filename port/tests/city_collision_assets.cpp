@@ -715,13 +715,21 @@ void retailDoorOpening(RetailDoorContext& context)
     CityStartupPlayback startup(loadCityScriptProgram(assets), opening.startupScript);
     bool reachedHandoff = false, visible = false, showedBars = false;
     std::vector<std::pair<CityAudioAction, uint32_t>> playbackCues;
+    std::vector<int32_t> startupStates; // OG-502: the ScriptManager::setState calls, in order
     for (int frame = 0; frame < 2500 && !reachedHandoff; ++frame) {
         reachedHandoff = startup.advance(opening, 16, [&](const CityAudioCue& cue) {
             playbackCues.emplace_back(cue.action, cue.soundId);
         });
+        for (const auto state : startup.takeStateChanges()) startupStates.push_back(state);
         visible |= startup.brightness() == 1;
         showedBars |= startup.showsBars();
     }
+    // OG-502: script 94's CinematicStart (17: setState(4)), the bar switch's 4 -> 5 at the next update, its CinematicEnd
+    // (18: setState(6)) and the bar switch's 6 -> 0 at the next update, before the script locks.
+    std::string reported;
+    for (const auto state : startupStates) reported += ' ' + std::to_string(state);
+    require(startupStates == std::vector<int32_t>{4, 5, 6, 0} && startup.takeStateChanges().empty(),
+            ("The startup did not report ScriptManager::setState 4, 5, 6, 0 (reported" + reported + ").").c_str());
     require(reachedHandoff && visible && startup.brightness() == 0 && startup.camera() &&
             startup.camera()->durationMs == 20000 &&
             playbackCues == decltype(playbackCues){{CityAudioAction::playOnce, 4}, {CityAudioAction::stop, 4}} &&
@@ -750,11 +758,21 @@ void retailDoorOpening(RetailDoorContext& context)
     const auto collectAudio = [&](const CityAudioCue& cue) { skippedAudio.push_back(cue); };
     require(!skipped.advance(opening, 16, collectAudio, true),
             "Escape skipped before the startup cinematic entered.");
+    const auto skippedEntry = skipped.takeStateChanges();
     require(skipped.advance(opening, 16, collectAudio, true) && skipped.brightness() == 0 &&
             !skipped.showsBars() && skipped.camera() && skipped.camera()->durationMs == 0 &&
             skippedAudio.size() == 1 && skippedAudio.front().soundId == 4 &&
             skippedAudio.front().action == CityAudioAction::stop,
             "Escape did not apply retail skip rules and hand off immediately.");
+    // OG-502: the skipped CinematicEnd stores 6 and then 0 (the collapsed bar switch).
+    const auto skippedStates = skipped.takeStateChanges();
+    std::string skippedReported;
+    for (const auto state : skippedEntry) skippedReported += ' ' + std::to_string(state);
+    skippedReported += " |";
+    for (const auto state : skippedStates) skippedReported += ' ' + std::to_string(state);
+    require(skippedEntry == std::vector<int32_t>{4} && skippedStates == std::vector<int32_t>{5, 6, 0},
+            ("The skipped startup did not report ScriptManager::setState 4, then 5, 6, 0 (reported" + skippedReported +
+             ").").c_str());
     require(opening.vehicleActor.has_value(), "Opening vehicle is missing.");
     require(opening.vehicleCharacterClips.has_value(), "Player vehicle clips are missing.");
     require(opening.vehicleSeated && opening.vehicleSeated->name == "car_seated_idle_low",

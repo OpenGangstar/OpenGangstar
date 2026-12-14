@@ -1037,6 +1037,7 @@ struct CityRender : CityMaterialPipelines {
     // notes). SpyGauge::draw2d's PaintFrame frames (frame, the three backgrounds, overlay, cursor) are
     // full-screen layers drawn at their commands' x, like hudMessageFrames.
     std::optional<RetailHud> hud;
+    std::unique_ptr<RetailHudInput> hudInput; // OG-502: CityHudInput, bound to `hud` (Radio::show's SoundManager reads)
     std::vector<HudSpriteFrame> spyGaugeFrames;
     // OG-431: CHudManager +168 HitWarning(sprite, 116)'s four frames (116..119), full-screen PaintFrame(frame, 0, 0)
     // layers drawn with HitWarning::draw2d's s_global_color alpha.
@@ -1269,7 +1270,19 @@ struct CityRender : CityMaterialPipelines {
     bool missionScreenPressed = false; // ScriptManager::checkScreenPress of the current game update
     bool scriptInCutscene = false;     // ScriptManager::bIsInCutscene (store)
     bool touchScreenInputs = true;     // CameraManager::touchScreenInputs (store)
-    bool hudVisible = true;            // CHudManager::isVisible (store)
+    // OG-502: CHudManager::isVisible 0x3235d5 is CityRender::hud's (cityHudVisible); CityRender's CHudManager show / hide
+    // are cityHudShow / cityHudHide over it. ScriptManager +16 of the mission cinematics (the startup's CinematicStart ..
+    // CinematicEnd states and the timeline cinematics', cityTimelineCinematicStates; setCityScriptManagerState, the one
+    // ScriptManager::setState body with the failure cutscene scripts' failureCinematicState) and the timeline scene it
+    // was last set for. `shopMenuHidHud`: GSWeaponShopMenu / GSCarRepairMenu's ctor hid the HUD (cityHudFrameSync).
+    int32_t missionCinematicState = 0;
+    const void* missionCinematicScene = nullptr;
+    bool shopMenuHidHud = false;
+    // OG-502 smoke evidence: setState's CHudManager calls, and per HUD pass (presentCity) the frames that drew the
+    // HealthBar, the WantedMeter's stars (and their PaintFrames; those in a cinematic frame), the MiniMap and the Cash.
+    uint64_t cinematicHudShows = 0, cinematicHudHides = 0;
+    uint64_t hudPasses = 0, hudHealthFrames = 0, hudStarFrames = 0, hudStarPaints = 0, hudCinematicStarPaints = 0,
+             hudMinimapFrames = 0, hudCashFrames = 0, hudCinematicFrames = 0, hudCinematicHealthFrames = 0;
     bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
     // OG-497: the weapon button's Released events (Win32TouchInput::takeWeaponButtonRelease) by outcome: a
     // PlayerTest::switchWeapon run, +0x1f8 set (switchWeapon returned), the button hidden (no VirtualButton to touch),
@@ -1297,7 +1310,7 @@ struct CityRender : CityMaterialPipelines {
     bool failureScreenPressed = false;
     int32_t failureDialogCharacter = -1;
     bool failureDialogArrow = false;
-    bool failureSkipButtonVisible = false;
+    bool failureSkipButtonVisible = false; // OG-502: ScriptManager +0x48's visibility, whichever +16 owner showed it
     // OG-491: probes the smokes print: the scripts whose Script::finalize ran, the Dialog text ids shown, the game
     // updates spent in the failure cinematic, the save each finalize sampled (saveCityFailureCutsceneGame) and
     // whether it was written.
@@ -1976,6 +1989,46 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
     }
 }
 
+// OG-502: CityRender::hud's RetailHudInput. CHudManager::show / driving reach Radio::show 0x32a661 (the driving IHud's
+// bit 24) and its SoundManager +0x38 flags / +0x34 radio station: CityRender's RetailAudio (SoundManager; without an
+// audio device none, so the ctor's 0 / 0 are read and the read is counted). CityRender runs no VirtualButton / Radio
+// touch path and no CHudManager::update routing over this HUD, and draws its Cash itself, so the TouchScreenBase,
+// EventManager, station change and StringManager calls refuse (unreachable on CityRender).
+class CityHudInput final : public RetailHudInput {
+public:
+    explicit CityHudInput(CityRender& owner) : city(owner) {}
+    int32_t touchInitiatedIn(const std::array<float, 4>&) override { refuse("TouchScreenBase vt+0x38"); }
+    int32_t touchIn(const std::array<float, 4>&) override { refuse("TouchScreenBase vt+0x3c"); }
+    int32_t swipeDirection(int32_t) override { refuse("TouchScreenBase vt+0x50"); }
+    void clearTouchPoint(int32_t) override { refuse("TouchScreenBase::clearTouchPoint 0x34c3b9"); }
+    void raiseVirtualButton(int32_t, int32_t) override { refuse("EventManager::raise 0x35494d (EvVirtualButton)"); }
+    uint32_t soundFlags() override // SoundManager +0x38
+    {
+        if (city.audio) return city.audio->managerFlags();
+        ++city.missionUnboundCalls["Radio::show 0x32a661 (SoundManager +0x38 without CityRender's RetailAudio)"];
+        return 0;
+    }
+    int32_t radioStation() override // SoundManager +0x34
+    {
+        if (city.audio) return city.audio->radioStationIndex();
+        ++city.missionUnboundCalls["Radio::show 0x32a661 (SoundManager +0x34 without CityRender's RetailAudio)"];
+        return 0;
+    }
+    void lastRadioStation() override { refuse("SoundManager::lastRadioStation 0x353a35"); }
+    void nextRadioStation() override { refuse("SoundManager::nextRadioStation 0x353a55"); }
+    std::string formatAmount(int32_t, bool, bool) override { refuse("StringManager::formatAmount 0x34b3c5"); }
+    std::vector<int32_t> touchIds() override { refuse("TouchScreenBase vt+0x54"); }
+
+private:
+    [[noreturn]] static void refuse(const char* callee)
+    {
+        throw std::logic_error(std::string("OG-502: ") + callee + " through CityRender's CHudManager, which runs no HUD "
+                               "touch routing, Radio touch or Cash::draw2d.");
+    }
+    CityRender& city;
+};
+std::unique_ptr<RetailHudInput> makeCityHudInput(CityRender& city) { return std::make_unique<CityHudInput>(city); }
+
 // OG-264: Application::GetInstance()->GetHudManager() as the condition objects of CityPlayback::
 // missionConditions reach it: CityRender::hud. Run when the HUD is created and after every rebuild of
 // city.playback (the binding is a pointer into this CityRender). OG-443: CityPlayback::acknowledgeFailure's
@@ -2499,6 +2552,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         city.wantedMeter->show();
         // OG-264: CHudManager (Application +0x4c) and its +152 SpyGauge(sprite, 140, 141, 143, 109, 177).
         city.hud.emplace(sprite);
+        city.hudInput = makeCityHudInput(city); // OG-502
+        city.hud->bindInput(city.hudInput.get());
         bindCitySpyGauge(city);
         const auto& gauge = city.hud->spyGauge;
         for (const int32_t frame : {gauge.frame, gauge.spyFrame, gauge.driveWellFrame, gauge.driveBadFrame,
@@ -3894,6 +3949,70 @@ bool cityInCinematic(const CityRender& city)
            (city.failureCinematicState >= 1 && city.failureCinematicState <= 6);
 }
 
+// ---- OG-502: CityRender's CHudManager (Application +0x4c) is CityRender::hud (HUD.md "OG-502") ----
+// CHudManager::isVisible 0x3235d5: the active IHud's +4 (RetailHud::isVisible).
+bool cityHudVisible(const CityRender& city)
+{
+    if (!city.hud) throw std::logic_error("OG-502: CHudManager::isVisible 0x3235d5 before CityRender loaded huds.bsprite.");
+    return city.hud->isVisible();
+}
+
+// The standalone copies CityRender draws for two CHudManager components follow the component's visibility: the +164
+// WantedMeter (CityRender::wantedMeter, which CityWantedHost drives) shows and hides with RetailHud::wanted, as the
+// walking / driving IHud's bit 14 show and every IHud hide reach it (HudElement::show / hide).
+void syncCityHudCopies(CityRender& city)
+{
+    if (!city.wantedMeter) return;
+    if (city.hud->componentVisible(hudWanted)) city.wantedMeter->show();
+    else city.wantedMeter->hide();
+}
+
+// The occupied car's metatype for CDrivingHud::show 0x3230ad's bit 4 (the radio button +128 for metatypes 39 / 153 / 5):
+// LevelObject::GetMetatype of CityRender's car is not bound (its radio button is not drawn either), so the read is
+// counted and the button stays hidden.
+std::optional<int32_t> cityHudVehicleMetatype(CityRender& city)
+{
+    if (city.hud->drivingActive() && (city.hud->drivingFlags() & (1u << 4)))
+        ++city.missionUnboundCalls["CDrivingHud::show 0x3230ad bit 4 (LevelObject::GetMetatype of CityRender's car: the "
+                                   "radio button +128 is not shown or drawn)"];
+    return std::nullopt;
+}
+
+// CHudManager::show 0x3235b1: bIsInCutscene = 0 (0x3235ba..0x3235be), then the active IHud's vt+0 show
+// (CWalkingHud::show 0x3256dd / CDrivingHud::show 0x3230ad).
+void cityHudShow(CityRender& city)
+{
+    city.scriptInCutscene = false;
+    if (!city.hud) throw std::logic_error("OG-502: CHudManager::show 0x3235b1 before CityRender loaded huds.bsprite.");
+    city.hud->show(cityHudVehicleMetatype(city));
+    syncCityHudCopies(city);
+}
+
+// CHudManager::hide 0x323d69: HudElement vt+0x20 reset over resetElements, then the active IHud's vt+4 hide.
+void cityHudHide(CityRender& city)
+{
+    if (!city.hud) throw std::logic_error("OG-502: CHudManager::hide 0x323d69 before CityRender loaded huds.bsprite.");
+    city.hud->hide();
+    syncCityHudCopies(city);
+}
+
+// CHudManager::walking 0x323b01 / driving 0x323b35 (wasVisible = isVisible; hide; the new activeHud; show when it
+// was visible). The AnalogStick::switchMode is CityRender's touch layout (Win32TouchInput::movement(occupied)).
+void cityHudWalking(CityRender& city)
+{
+    city.hud->walking();
+    syncCityHudCopies(city);
+}
+void cityHudDriving(CityRender& city)
+{
+    const bool wasVisible = city.hud->isVisible();
+    if (wasVisible && (city.hud->drivingFlags() & (1u << 4)))
+        ++city.missionUnboundCalls["CDrivingHud::show 0x3230ad bit 4 (LevelObject::GetMetatype of CityRender's car: the "
+                                   "radio button +128 is not shown or drawn)"];
+    city.hud->driving(std::nullopt);
+    syncCityHudCopies(city);
+}
+
 // OG-162: the WantedLevelManager callees (RetailWantedHost) over the production state. A callee
 // without a production backend is counted in CityRender::missionUnboundCalls (WANTED.md,
 // "Production binding").
@@ -4100,6 +4219,9 @@ struct CityFailureCutsceneHost {
 // names the CityRender/CityPlayback field it reads or writes. A callee without a production
 // backend is counted in CityRender::missionUnboundCalls (MISSIONS.md, "Still unbound").
 void rewindCityMissionAttempt(CityRender& city);
+void setCityScriptManagerState(CityRender& city, int32_t& word, int32_t state); // OG-502
+bool cityOg502StoreOnly();                                                       // OG-502
+void syncCityHud(CityRender& city);                                             // OG-502
 void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed);
 void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed);
 void activatePostLcDrive(CityRender& city);
@@ -4136,14 +4258,10 @@ public:
         // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
         cityMissionAudio(city, [&](RetailAudio& audio) { audio.play(static_cast<unsigned>(sound), loop); });
     }
-    bool hudVisible() override { return city.hudVisible; }
-    void hideHud() override { city.hudVisible = false; }
-    void showHud() override
-    {
-        // CHudManager::show 0x3235b1: bIsInCutscene = false; activeHud->show().
-        city.scriptInCutscene = false;
-        city.hudVisible = true;
-    }
+    // OG-502: CHudManager::isVisible 0x3235d5 / hide 0x323d69 / show 0x3235b1 on CityRender::hud.
+    bool hudVisible() override { return cityHudVisible(city); }
+    void hideHud() override { cityHudHide(city); }
+    void showHud() override { cityHudShow(city); }
     // WantedLevelManager::resetWantedLevel 0x342f7d (OG-162): +76 and +8/+16/+20 cleared,
     // WantedMeter::resetTimer and setWantedLevel(0), _processWantedLevel, then +12 = 0.
     void resetWantedLevel() override { city.wanted.resetWantedLevel(); }
@@ -4211,9 +4329,15 @@ public:
     bool playerUnknown424() override { return false; }
     void enterFailure() override
     {
-        // ScriptManager::update's s_failure handling. setState(0), popAll(false) and the camera
-        // shake reset are the production failure acknowledgement's resets (CityPlayback and the
+        // ScriptManager::update's s_failure handling. OG-502: setState(0) 0x33f1ed (0x33f5f0) on the mission
+        // cinematics' +16 (the failure cutscene scripts' is 0: they start at GSFailure's press). popAll(false) and the
+        // camera shake reset are the production failure acknowledgement's resets (CityPlayback and the
         // route state), hideDialogArrow and the character SetAnim(-1) have no production widget.
+        setCityScriptManagerState(city, city.missionCinematicState, 0);
+        // OG-502 review: +16 is 0 now, so no timeline scene owns it; the scene the word was set for must not give
+        // CinematicEnd's 3 and the bar switch's 0 (State3's WantedLevelManager restore, State0's CHudManager::show
+        // under GSFailure) when syncCityMissionCinematicState next sees GSFailure on top.
+        city.missionCinematicScene = nullptr;
         city.mission.idle(*this);
         city.menuTexts.setId(2, -1);
         // pushState<GSFailure>: production's failure screen (CityPlayback::missionFailure, set by
@@ -4508,6 +4632,32 @@ void runCitySceneWeaponLimit(CityRender& city, const CityMissionCinematic::Weapo
     if (city.playerWeapons->manager().getWeaponLimitedTo(-1) != -1) cityHudLimitToWeapon(city, -1);
 }
 
+// OG-502 smoke probe: the PaintFrames WantedMeter::draw2d 0x32c7fd gives at wanted level 1 over CityRender's meter, as
+// presentCity calls it, without changing WantedLevelManager (no setLevel, no stat 26): non-zero exactly while the
+// CHudManager shows the meter (component bit 14).
+size_t cityWantedStarProbe(const CityRender& city)
+{
+    if (!city.wantedMeter || !city.hudSprite)
+        throw std::logic_error("OG-502: the wanted star probe ran before the WantedMeter was loaded.");
+    RetailHudDrawList stars;
+    city.wantedMeter->draw2d(*city.hudSprite, 1, stars);
+    return stars.size();
+}
+
+// OG-502: the smoke summary of CityRender's CHudManager: setState's show / hide calls, the HUD passes that drew the
+// HealthBar, the WantedMeter's stars, the MiniMap and the Cash, and the cinematic HUD passes (none may paint a star).
+std::string cityHudSummary(const CityRender& city)
+{
+    return "OG-502: ScriptManager::setState ran " + std::to_string(city.cinematicHudShows) + " CHudManager::show, " +
+           std::to_string(city.cinematicHudHides) + " CHudManager::hide; CHudManager visible " +
+           (city.hud && city.hud->isVisible() ? "yes" : "no") + "; " + std::to_string(city.hudPasses) + " HUD passes: " +
+           std::to_string(city.hudHealthFrames) + " HealthBar, " + std::to_string(city.hudStarFrames) + " wanted stars (" +
+           std::to_string(city.hudStarPaints) + " star paints), " + std::to_string(city.hudMinimapFrames) + " MiniMap, " +
+           std::to_string(city.hudCashFrames) + " Cash; " + std::to_string(city.hudCinematicFrames) +
+           " in a cinematic: " + std::to_string(city.hudCinematicHealthFrames) + " HealthBar, " +
+           std::to_string(city.hudCinematicStarPaints) + " star paints.\n";
+}
+
 // OG-493: the smoke summary of the Player's WeaponManager: the weapon Item pickups, the unlocked weapons, the current
 // weapon and the context's ammunition. OG-496: the weapon limit and the Player's shots.
 std::string cityPlayerWeaponsSummary(const CityRender& city)
@@ -4527,7 +4677,7 @@ std::string cityPlayerWeaponsSummary(const CityRender& city)
            std::to_string(city.weaponButtonLocked) + " under the switch lock, " + std::to_string(city.weaponButtonHidden) +
            " with the button hidden, " + std::to_string(city.weaponButtonSeated) + " seated (driving HUD: open item), " +
            std::to_string(city.weaponButtonDropped) + " dropped under a control / HUD lock; " +
-           std::to_string(p.playerTargetNotifications) + " NPC::notifyTargeted.\n";
+           std::to_string(p.playerTargetNotifications) + " NPC::notifyTargeted.\n" + cityHudSummary(city);
 }
 
 // OG-493: CityPlayerWeapons' renderer callees: the PlayerTest reads WeaponManager::isWeaponUsable 0x33119d /
@@ -4792,21 +4942,17 @@ void completeOpeningMission(CityRender& city, size_t mission, const CityMissionT
 }
 
 // OG-497: whether the walking HUD's weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) is on
-// screen and touchable: CHudManager loaded, the element visible (CHudManager::toggleWeaponSelector 0x3236e9 from
-// WeaponManager::init / lockAllWeapons / Weapon::unlock: a weapon other than Fists unlocked), the Player on foot (the
-// walking HUD; the driving HUD's button is not drawn: open item) in CityRender's gameplay HUD, the one presentCity draws
-// the life and armor bars in (the payphone's gameplay started, no payphone reveal, no shop menu, no mission failure).
-// CityRender::hudVisible (CHudManager::show / hide) is not read: CityRender's status bars do not read it either, and
-// its mission cinematics do not run ScriptManager::setState's CHudManager::hide / show (0x33f246 / 0x33f3fa), so after
-// Mission::start's hide (Mission +hudWasVisible, a cinematic running at its state 4) it stays false through script 18's
-// gameplay (open item).
+// screen and touchable: CHudManager loaded and the element visible, the Player on foot (the walking HUD; the driving
+// HUD's button is not drawn: open item) with the Player's WeaponManager built. OG-502: the element's visibility is the
+// whole CHudManager rule: CHudManager::toggleWeaponSelector 0x3236e9 (WeaponManager::init / lockAllWeapons /
+// Weapon::unlock: a weapon other than Fists unlocked) shows it and sets bit 8, every IHud hide (CHudManager::hide from
+// ScriptManager::setState's State1, Mission::start, GSFailure, the shop menus) hides it and the IHud show (setState's
+// State0, Mission state 4, GSFailure's press, the shop menus' dtor) shows it again from bit 8.
 bool cityWeaponButtonShown(const CityRender& city)
 {
     const auto& p = city.playback;
     return city.hud && city.hudSprite && city.hud->weaponSelectorExtra.isVisible() && p.player &&
-           city.opening.payphone && !(p.vehicle && p.vehicle->occupied) && city.payphoneGameplayMs &&
-           !city.payphoneRevealMs && !city.weaponShopOpen && !p.missionFailure && city.playerWeapons &&
-           city.playerWeapons->loaded();
+           !(p.vehicle && p.vehicle->occupied) && city.playerWeapons && city.playerWeapons->loaded();
 }
 
 // OG-497: one Released of the weapon button (Win32TouchInput: the finger, Tab or gamepad RB), as CHudManager::update
@@ -4869,16 +5015,19 @@ void feedCityHudMessage(CityRender& city)
 void updateCityHud(CityRender& city, double deltaMs)
 {
     if (!city.hudSprite) return;
+    syncCityHud(city); // OG-502
     feedCityHudMessage(city);
     const double step = 1000.0 / city.retailFrameRate;
     city.hudMessageStepMs += std::clamp(deltaMs, 0., 250.);
     std::vector<RetailHudText> texts;
-    // OG-162: CHudManager::show/hide (CityRender::hudVisible) show and hide the +164 WantedMeter
-    // with the active IHud (CWalkingHud and CDrivingHud both include it, flag bit 14).
-    if (city.wantedMeter) {
-        if (city.hudVisible) city.wantedMeter->show();
-        else city.wantedMeter->hide();
-    }
+    // OG-162: the +164 WantedMeter shows and hides with CHudManager's (OG-502: syncCityHudCopies at every
+    // CHudManager::show / hide / walking / driving; CWalkingHud and CDrivingHud both include it, flag bit 14).
+    // OG-502: ArmorBar::update 0x32728d (a regUpdatableComponents entry, every frame): the armor bar is visible while
+    // the Player's context armor is above 0 and the active IHud is not the driving one (ArmorBar::show 0x327231 is
+    // empty, so CHudManager::show / hide do not decide it; an IHud hide is undone by the next update).
+    if (city.hud)
+        city.hud->armor.updateArmor(city.playback.player ? std::optional<int32_t>(city.playback.playerArmor) : std::nullopt,
+                                    city.hud->drivingActive());
     // OG-431: Character::shoot's CHudManager hit warnings (HitWarning::hit: timers[side] = 255), then
     // HitWarning::update(double) 0x3284e8 with the frame's elapsed time (CHudManager::update).
     if (city.hud) {
@@ -5151,7 +5300,7 @@ CityMissionSnapshot snapshotCityMission(const CityRender& city)
     return {city.mission.fields(), city.scriptMissionText, city.missionIntro, city.menuTexts, city.reward,
             city.rewardAnimation, city.rewardCash, city.hudMessage, city.hudMessageRequests, city.hudMessageClears,
             city.hudMessageStepMs, city.missionClock, city.playback.playerCash, city.playback.openingMissionsPaid,
-            city.achievements, city.wanted, city.missionRewardIndex, city.hudVisible, city.touchScreenInputs,
+            city.achievements, city.wanted, city.missionRewardIndex, cityHudVisible(city), city.touchScreenInputs,
             city.scriptInCutscene};
 }
 
@@ -5174,7 +5323,11 @@ void restoreCityMission(CityRender& city, const CityMissionSnapshot& saved)
     city.achievements = saved.achievements;
     city.wanted = saved.wanted;
     city.missionRewardIndex = saved.rewardIndex;
-    city.hudVisible = saved.hudVisible;
+    // OG-502: CityRender::hud back to the saved CHudManager visibility (the fixture's Mission::start hid it).
+    if (saved.hudVisible != cityHudVisible(city)) {
+        if (saved.hudVisible) cityHudShow(city);
+        else cityHudHide(city);
+    }
     city.touchScreenInputs = saved.touchScreenInputs;
     city.scriptInCutscene = saved.inCutscene;
 }
@@ -5535,6 +5688,7 @@ public:
         // the seat by now; a walking HUD with the player still seated has no production state.
         if (city.playback.vehicle && city.playback.vehicle->occupied)
             throw RetailScriptError("unbound host: CHudManager::walking 0x00323b01 with the native car occupied");
+        cityHudWalking(city); // OG-502: CHudManager::walking on CityRender::hud
     }
     void setSceneRotation(const std::array<float, 4>& rotation) override
     {
@@ -6908,7 +7062,7 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
     // CHudManager::switchWeapon -> nextWeapon(1)), and a press of F punches.
     if (!cityWeaponButtonShown(render))
         throw std::runtime_error(std::string("Player-gun smoke: the walking HUD's weapon button is not shown with the "
-                                             "Beretta unlocked (HUD shown ") + (render.hudVisible ? "yes" : "no") +
+                                             "Beretta unlocked (HUD shown ") + (cityHudVisible(render) ? "yes" : "no") +
                                  ", button visible " +
                                  (render.hud && render.hud->weaponSelectorExtra.isVisible() ? "yes" : "no") +
                                  ", payphone gameplay " + (render.payphoneGameplayMs ? "yes" : "no") + ", reveal " +
@@ -6962,7 +7116,7 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
               << (render.hud->ammo.weapon ? render.hud->ammo.weapon->weaponType() : -1) << ", Beretta model shown "
               << (render.playerWeapons->gunSceneShown(*gun) ? "yes" : "no") << ", player clip "
               << playback.playerCombat.clock.animation << "; " << playback.playerTargetNotifications
-              << " NPC::notifyTargeted; CityRender::hudVisible " << (render.hudVisible ? "yes" : "no") << ".\n"
+              << " NPC::notifyTargeted; CHudManager::isVisible " << (cityHudVisible(render) ? "yes" : "no") << ".\n"
               << "OG-497: the weapon HUD draws (frame@x,y) with Fists:" << weaponHudCommands() << ".\n" << std::flush;
     if (render.weaponButtonSwitches != switches + 1 || !current || current->weaponType() != 0 ||
         render.hud->weaponSelector.animation.animation != 15 || render.hud->ammo.weapon != current ||
@@ -7647,19 +7801,18 @@ void relocateCityLastUsedCar(CityRender& city)
     }
 }
 
-// ScriptManager::setState 0x33f1ed as the failure cutscene scripts drive ScriptManager +16 (their CinematicStart /
-// CinematicEnd and the update's bar switch, retailScriptManagerCinematicBarsStep). An unchanged state returns at once
-// (0x33f1fa..0x33f206). State0 (0x33f3fa): CHudManager::show (bIsInCutscene = 0, the HUD shown), touch inputs on,
-// PlayerTest vt+0x98 setNextAnimation(-1, 1, false, false, false), CControlManager::unlock. State4 (0x33f234): bIsInCutscene
-// = 1 and the bars' animation word -1, then State1's statements; State1 (0x33f246): bIsInCutscene = 1, CHudManager::hide,
-// showSkipButton, _SetTarget(player, 0, false), Character::goToIdle, touch inputs off, updateUpVector(0), CControlManager::
-// lock, WantedLevelManager storeWantedLevel / resetWantedLevel / lock(0), GS3DStuff::forceDespawn(3) and (5), and the
-// PlayerTest +0x13c last-used Vehicle's relocation. State3 / State6 (0x33f3c6): hideSkipButton, (the skipped cutscene's
-// resumeBlockingCommands is RetailMissionScriptHost's), WantedLevelManager unlock / restoreWantedLevel, PlayerTest +0x179
-// = 0, bIsInCutscene = 0. Then +16 = state (0x33f214). CControlManager::lock / unlock is CityPlayback::
-// syncScriptControlLock over cityInCinematic, which reads failureCinematicState. The skip button is the flag
-// Revive::update's hideSkipButton reads (CityReviveHost), not drawn: its press (ScriptManager::update's skip button
-// update before checkScreenPress) is not run on CityRender, which is counted with showSkipButton.
+// ScriptManager::setState 0x33f1ed on CityRender (OG-502: cityScriptManagerSetState, city_view.h, the one body) for a
+// ScriptManager +16 word `word`: the failure cutscene scripts' (failureCinematicState: their CinematicStart /
+// CinematicEnd and the update's bar switch, retailScriptManagerCinematicBarsStep) and the mission cinematics'
+// (missionCinematicState: the startup's states, CityStartupPlayback::takeStateChanges, and the timeline cinematics',
+// cityTimelineCinematicStates). The original has one +16; CityRender's two owners never run a cinematic together (a
+// failure in a mission cinematic is unported: rewindCityMissionAttempt), and isInCinematic is cityInCinematic over both.
+// CControlManager::lock / unlock is CityPlayback::syncScriptControlLock over cityInCinematic, which reads
+// failureCinematicState and the mission cinematics. The skip button is the flag Revive::update's hideSkipButton reads
+// (CityReviveHost), not drawn: its press (ScriptManager::update's skip button update before checkScreenPress) is not run
+// on CityRender, which is counted with showSkipButton. The +0x2c bars AnimObject is CityRender::failureCinematicBars (the
+// mission cinematics draw their bars from their tracks). The +0x4d skipped-cutscene resume is RetailMissionScriptHost::
+// setManagerState's, before it reaches this; CityRender's timeline cinematics never skip.
 // OG-495: the PlayerTest callees on CityRender's player, whose Character words are the CityPlayback clock
 // (playerCombat: +0xec movementFlags, +124 animation, +0xf4 nextAnimation) and, with the player car clips, the native
 // PlayerTest (scriptPlayerCar: flags240, currentAnimation, nextAnimation, +0x179 unknown377):
@@ -7669,53 +7822,146 @@ void relocateCityLastUsedCar(CityRender& city)
 //     isCurrentAnimation(165) test and setAnimation(165) (CityPlayerCarHost::characterSetAnimation);
 //   CameraManager::updateUpVector(0) 0x332081: RetailCameraManager::updateUpVector (CameraManager +node up);
 //   +0x179 = 0 (0x33f3f0): scriptPlayerCar.unknown377.
+struct CityScriptManagerStateWorld {
+    CityRender& city;
+    int32_t& word;
+    bool failureOwner;
+    int32_t cinematicState() const { return word; }
+    void storeCinematicState(int32_t state) { word = state; }
+    void hudShow() // CHudManager::show 0x3235b1 (bIsInCutscene = 0 with it)
+    {
+        cityHudShow(city);
+        ++city.cinematicHudShows;
+    }
+    void hudHide() // CHudManager::hide 0x323d69
+    {
+        cityHudHide(city);
+        ++city.cinematicHudHides;
+    }
+    void setTouchScreenInputs(bool enabled) { city.touchScreenInputs = enabled; }
+    void playerSetNextAnimation(int32_t animation) // vt+0x98 setNextAnimation(-1, ...) 0x33f426
+    {
+        city.playback.playerSetNextAnimation(animation);
+        if (city.opening.vehicleCharacterClips) city.scriptPlayerCar.setNextAnimation(animation);
+    }
+    // CControlManager::lock / unlock: CityPlayback::syncScriptControlLock(cityInCinematic) each frame (above).
+    void lockControls() {}
+    void unlockControls() {}
+    void setInCutscene(bool value) { city.scriptInCutscene = value; }
+    void storeBarsAnimation(int32_t animation) { city.failureCinematicBars.animation = animation; } // a plain store
+    void showSkipButton()
+    {
+        city.failureSkipButtonVisible = true;
+        ++city.missionUnboundCalls[failureOwner
+            ? "ScriptManager::showSkipButton 0x33d1b9 (the failure cutscene's skip button is not drawn and its press is "
+              "not run on CityRender)"
+            : "ScriptManager::showSkipButton 0x33d1b9 (a mission cinematic's skip button +0x48 is not drawn and its press "
+              "is not run on CityRender)"];
+    }
+    void hideSkipButton() { city.failureSkipButtonVisible = false; } // hideSkipButton 0x33d195
+    void playerClearTarget() { cityPlayerClearTarget(city); }         // PlayerTest::_SetTarget(NULL, false) 0x301261
+    void playerGoToIdle() { cityPlayerGoToIdle(city); }               // Character::goToIdle 0x2f1cfd
+    void cameraUpdateUpVector(float value) { city.camera.manager.updateUpVector(value); } // 0x332081
+    void storeWantedLevel() { city.wanted.manager().storeWantedLevel(); }
+    void resetWantedLevel() { city.wanted.resetWantedLevel(); }
+    void lockWantedLevel(int32_t level) { city.wanted.manager().lock(level); }
+    void unlockWantedLevel() { city.wanted.manager().unlock(); }
+    void restoreWantedLevel() { city.wanted.manager().restoreWantedLevel(city.wanted.host()); }
+    void forceDespawn(int32_t type) { forceDespawnCityObjects(city, type); }
+    // 0x33f2b0..0x33f48e: PlayerTest +0x13c (lastUsedVehicle) set relocates that car beside the nearest type-11
+    // SpawnPoint. PlayerTest::Respawn clears +0x13c only with the vehicle word (0x304a5e..0x304a82, cityRespawnPlayer),
+    // so a player who left a car and then died on foot reaches this in script 91's CinematicStart (OG-495:
+    // relocateCityLastUsedCar), and a player who left one before a mission cinematic in its CinematicStart (OG-502).
+    void relocateLastUsedVehicle() { relocateCityLastUsedCar(city); }
+    void clearPlayerUnknown377() { city.scriptPlayerCar.unknown377 = false; } // PlayerTest +0x179 = 0 (0x33f3f0)
+};
+
+// OG-502 review diagnostic only: OPENGANGSTAR_OG502_STORE_ONLY=1 stores a mission cinematic's state without the
+// setState body (the pre-OG-502 behaviour of the mission cinematics), so the matrix counters it moves can be compared
+// with the earlier baseline. Off in every normal run.
+bool cityOg502StoreOnly()
+{
+    static const bool storeOnly = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG502_STORE_ONLY");
+        return value && std::string_view(value) == "1";
+    }();
+    return storeOnly;
+}
+
+void setCityScriptManagerState(CityRender& city, int32_t& word, int32_t state)
+{
+    if (cityOg502StoreOnly() && &word == &city.missionCinematicState) {
+        word = state;
+        return;
+    }
+    CityScriptManagerStateWorld world{city, word, &word == &city.failureCinematicState};
+    cityScriptManagerSetState(world, state);
+}
+
 void setCityFailureCinematicState(CityRender& city, int32_t state)
 {
-    if (state == city.failureCinematicState) return;
-    switch (state) {
-    case 0:
-        city.scriptInCutscene = false; // CHudManager::show 0x3235b1
-        city.hudVisible = true;
-        city.touchScreenInputs = true;
-        city.playback.playerSetNextAnimation(-1);         // vt+0x98 setNextAnimation(-1, ...) 0x33f426
-        if (city.opening.vehicleCharacterClips) city.scriptPlayerCar.setNextAnimation(-1);
-        break;
-    case 4:
-        city.scriptInCutscene = true;
-        city.failureCinematicBars.animation = -1; // a plain store, not SetAnim
-        [[fallthrough]];
-    case 1:
-        city.scriptInCutscene = true;
-        city.hudVisible = false;
-        city.failureSkipButtonVisible = true;
-        ++city.missionUnboundCalls["ScriptManager::showSkipButton 0x33d1b9 (the failure cutscene's skip button is not "
-                                   "drawn and its press is not run on CityRender)"];
-        cityPlayerClearTarget(city); // PlayerTest::_SetTarget(NULL, false) 0x301261
-        cityPlayerGoToIdle(city);    // Character::goToIdle 0x2f1cfd
-        city.touchScreenInputs = false;
-        city.camera.manager.updateUpVector(0.f); // CameraManager::updateUpVector(0) 0x332081
-        city.wanted.manager().storeWantedLevel();
-        city.wanted.resetWantedLevel();
-        city.wanted.manager().lock(0);
-        forceDespawnCityObjects(city, 3);
-        forceDespawnCityObjects(city, 5);
-        // 0x33f2b0..0x33f48e: PlayerTest +0x13c (lastUsedVehicle) set relocates that car beside the nearest type-11
-        // SpawnPoint. PlayerTest::Respawn clears +0x13c only with the vehicle word (0x304a5e..0x304a82,
-        // cityRespawnPlayer), so a player who left a car and then died on foot reaches this in script 91's
-        // CinematicStart (OG-495: relocateCityLastUsedCar).
-        relocateCityLastUsedCar(city);
-        break;
-    case 3:
-    case 6:
-        city.failureSkipButtonVisible = false; // hideSkipButton 0x33d195
-        city.wanted.manager().unlock();
-        city.wanted.manager().restoreWantedLevel(city.wanted.host());
-        city.scriptPlayerCar.unknown377 = false; // PlayerTest +0x179 = 0 (0x33f3f0)
-        city.scriptInCutscene = false;
-        break;
-    default: break; // State2, State5: the store only
+    setCityScriptManagerState(city, city.failureCinematicState, state);
+}
+
+// OG-502: the mission cinematics' ScriptManager +16 changes (missionCinematicState), in the original's order: the
+// startup's stores as its Script VM and bar switch made them (CityStartupPlayback::takeStateChanges, taken right after
+// each advance, before the handoff's MissionStart reads CHudManager::isVisible), then (no startup) the timeline
+// cinematics' CinematicStart / CinematicEnd (cityTimelineCinematicStates) over the scene running now: the payphone
+// cinematic, else a mission scene (postFightCinematic), none while GSFailure is on top. `startupEnded`: the startup's
+// script locked in this advance; the bar switch's State6 -> State0 (0x33f99a) then runs at the end of this update's
+// ScriptManager::update, which no startup advance reaches (CinematicEnd 18 and the startup's last commands run in one
+// update), so it is applied here (after the handoff's MissionStart, which precedes it in ScriptManager::update).
+void applyCityStartupStates(CityRender& city)
+{
+    if (!city.startup) return;
+    for (const auto state : city.startup->takeStateChanges()) setCityScriptManagerState(city, city.missionCinematicState, state);
+}
+void endCityStartupStates(CityRender& city)
+{
+    if (city.missionCinematicState == 6) setCityScriptManagerState(city, city.missionCinematicState, 0);
+    else if (city.missionCinematicState != 0)
+        throw std::logic_error("OG-502: the startup script locked with ScriptManager +16 at " +
+                               std::to_string(city.missionCinematicState) + ".");
+}
+void syncCityMissionCinematicState(CityRender& city)
+{
+    if (city.startup) return; // its states are applyCityStartupStates'
+    const void* scene = nullptr;
+    if (!cityFailureStateOnTop(city)) {
+        if (city.payphoneCinematic) scene = &*city.payphoneCinematic;
+        else if (city.postFightCinematic) scene = city.activeMissionCinematic ? static_cast<const void*>(city.activeMissionCinematic)
+                                                                            : static_cast<const void*>(&*city.postFightCinematic);
     }
-    city.failureCinematicState = state;
+    for (const auto state : cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicScene, scene))
+        setCityScriptManagerState(city, city.missionCinematicState, state);
+    city.missionCinematicScene = scene;
+}
+
+// OG-502: CityRender's own CHudManager calls each frame (cityHudFrameSync, city_view.h) and the mission cinematics' setState
+// changes, before the HUD updates and draws: the shop menus' GSWeaponShopMenu / GSCarRepairMenu hide and show, the walking /
+// driving IHud from the seat.
+struct CityHudFrameWorld {
+    CityRender& city;
+    bool shopMenuOnTop() const
+    {
+        return city.weaponShopOpen || city.repairShop == CityRender::RepairShop::confirm ||
+               city.repairShop == CityRender::RepairShop::repairing;
+    }
+    bool shopMenuHidHud() const { return city.shopMenuHidHud; }
+    void setShopMenuHidHud(bool value) { city.shopMenuHidHud = value; }
+    bool playerSeated() const { return city.playback.vehicle && city.playback.vehicle->occupied; }
+    bool drivingHudActive() const { return city.hud->drivingActive(); }
+    void hudShow() { cityHudShow(city); }
+    void hudHide() { cityHudHide(city); }
+    void hudDriving() { cityHudDriving(city); }
+    void hudWalking() { cityHudWalking(city); }
+};
+void syncCityHud(CityRender& city)
+{
+    if (!city.hud) return;
+    syncCityMissionCinematicState(city);
+    CityHudFrameWorld world{city};
+    cityHudFrameSync(world);
 }
 
 // The +0x2c cinematicBars AnimObject callees of retailScriptManagerCinematicBarsStep over ScriptManager +0x20's
@@ -9735,6 +9981,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             city.failureStateAtFrameStart.reset();
         }
     } spawnFrameEnd{city};
+    syncCityHud(city); // OG-502: the CHudManager state this frame's HUD pass reads
     configureCityFrameProbe(city);
     const auto captions = selectCityCaptions(city);
     syncCityMenuTexts(city, captions);
@@ -9829,8 +10076,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             city.firstStaticFrame = record;
     }
     const bool failed = city.playback.missionFailure.has_value();
-    const bool showMinimap = city.minimapWidth && player && !city.playback.activeDialogue && !failed &&
-        !payphoneMs && !postFightMs;
+    // OG-502: MiniMap +136 (bit 7 of both IHuds) as CHudManager's visibility leaves it (MiniMap::draw2d 0x32a0f9 draws
+    // only while visible); CityRender::retailMinimap is its standalone copy, kept shown (its draw list is the visible one).
+    const bool showMinimap = city.minimapWidth && player && city.hud && city.hud->componentVisible(hudMinimap);
     std::optional<std::array<float, 2>> minimapMarker;
     std::optional<std::array<int32_t, 2>> minimapNorth;
     std::vector<std::array<float, 2>> killTargetMarkers;
@@ -10862,7 +11110,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         drawOverlay(descriptor, screen, firstVertex, vertexCount, pipeline, fragment);
     };
     constexpr CityCameraMatrix screen{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
-    if (city.payphoneGameplayMs && !city.payphoneRevealMs && !postFightMs && !failed && !city.weaponShopOpen) {
+    // OG-502: the walking / driving IHud components CityRender draws, each as its draw2d reads its own visibility, which
+    // CHudManager show / hide / walking / driving and the components' updates leave (cityHudShow, syncCityHud): the
+    // weapon button and icon (bit 8), HealthBar (bit 12; the driving IHud has none), ArmorBar (its own update), Ammo
+    // (bit 13), the WantedMeter (bit 14), the SpyGauge (bit 25) and HitWarning::draw2d 0x328640 (no visibility test).
+    if (city.hud) {
         const auto drawStatusGauge = [&](RetailStatusGauge id, int32_t value, int32_t maximum, bool hideFill) {
             const auto& gauge = city.statusGauges[id];
             if (!gauge.fillWidth) return;
@@ -10908,8 +11160,16 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             city.hud->weaponSelector.draw2d(*city.hudSprite, buttons);
             drawWeaponHud(buttons, "The weapon button");
         }
-        drawStatusGauge(lifeGauge, city.playback.playerHealth, CityPlayback::playerMaxHealth, city.healthBlink.hideFill);
-        if (city.playback.playerArmor > 0 && !(vehicle && vehicle->occupied))
+        // HealthBar / ArmorBar (Gauge::draw2d 0x327ff9: HudElement::draw2d's visible test).
+        const bool cinematicPass = cityInCinematic(city);
+        ++city.hudPasses;
+        city.hudCinematicFrames += cinematicPass;
+        if (city.hud->componentVisible(hudHealth)) {
+            drawStatusGauge(lifeGauge, city.playback.playerHealth, CityPlayback::playerMaxHealth, city.healthBlink.hideFill);
+            ++city.hudHealthFrames;
+            city.hudCinematicHealthFrames += cinematicPass;
+        }
+        if (city.hud->componentVisible(hudArmor))
             drawStatusGauge(armorGauge, city.playback.playerArmor, CityPlayback::playerMaxArmor, false);
         if (weaponHud) {
             // regDrawableComponents: Ammo (+0x9c) after the bars, before Cash and the WantedMeter. Ammo::draw2d 0x325f95
@@ -10927,6 +11187,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (city.wantedMeter) {
             RetailHudDrawList stars;
             city.wantedMeter->draw2d(*city.hudSprite, city.wanted.level(), stars);
+            city.hudStarFrames += !stars.empty();
+            city.hudStarPaints += stars.size();
+            if (cinematicPass) city.hudCinematicStarPaints += stars.size();
             for (const auto& command : stars) {
                 if (command.op != RetailHudCommand::Op::paintFrame || command.x || command.y || command.flags)
                     throw std::logic_error("WantedMeter issued an unexpected HUD command.");
@@ -10968,6 +11231,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
     }
     if (showMinimap) {
+        ++city.hudMinimapFrames; // OG-502
         for (const size_t i : {1u, 0u})
             overlay(city.minimapTextures[i].descriptor, screen, city.minimapVertices[i], 6);
         // OG-124: MiniMap::draw2d paints MINIMAP_NORTH after MINIMAP_BG, before the markers.
@@ -11135,13 +11399,16 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         overlay(city.repairPaymentPrompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
         if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.repairQuote, city.cashLanguage), 196, 152.f);
     }
-    if (city.cashGlyphs[0].descriptor && !failed &&
-        (city.weaponShopOpen || (city.payphoneGameplayMs && !city.payphoneRevealMs && !postFightMs))) {
+    // OG-502: CHudManager +0xa0 Cash (bit 15 of both IHuds; Cash::draw2d 0x327be9 needs a Player and its visible flag),
+    // or, while the weapon shop menu is on top (its GSWeaponShopMenu hid the HUD), the shop panel's own amount.
+    if (city.cashGlyphs[0].descriptor &&
+        (city.weaponShopOpen || (player && city.hud && city.hud->componentVisible(hudCash)))) {
         if (city.displayedCash != city.playback.playerCash) {
             city.displayedCash = city.playback.playerCash;
             city.cashLabel = formatRetailCash(city.displayedCash, city.cashLanguage);
         }
         drawCash(city.cashLabel, 6, city.weaponShopOpen ? 8.f : 97.f);
+        city.hudCashFrames += !city.weaponShopOpen; // OG-502
     }
     if (city.hudSprite && !failed) {
         // OG-123: message172's Message::draw2d, registered after Cash and before Reward. Every
@@ -13800,7 +14067,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     else skip |= std::exchange(cityRender->skipArmed, false) && hit;
                 }
                 touch->clearMenuPointerEvents();
-                if (cityRender->startup->advance(opening, delta, playCue, skip)) {
+                const bool startupEnded = cityRender->startup->advance(opening, delta, playCue, skip);
+                applyCityStartupStates(*cityRender); // OG-502
+                if (startupEnded) {
                     playback.elapsedMs = opening.handoffMs;
                     // OG-471: the startup script 94's last command, UnlockScript(17) (Script::unlockScript 0x339269,
                     // setState(2, -1)), into the production script table; script 17 then runs until its closing's
@@ -13811,6 +14080,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Opening script selected a different mission title.");
                         beginMissionTitle(*cityRender);
                     }
+                    endCityStartupStates(*cityRender); // OG-502: the bar switch's State6 -> State0
                     // OG-148: the handoff frame's camera commands still reach CameraManager.
                     cityRender->startupCameraCommands = cityRender->startup->takeCameraCommands();
                     cityRender->startup.reset();
@@ -13966,6 +14236,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
                 cityRender->payphoneCinematic.reset();
+                // OG-502: the scene's CinematicEnd (setState 3, then the bar switch's 0) before the commands after it.
+                if (cityRender->hud) syncCityMissionCinematicState(*cityRender);
                 cityRender->payphoneGameplayMs = route.cinematicDurationMs;
                 if (route.gameplayFadeMs) cityRender->payphoneRevealMs = 0;
                 const CityScriptCommand lock{108, route.lockCommandPayload};
@@ -14304,6 +14576,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (finished) {
                     cityRender->postFightCinematic.reset();
                     cityRender->activeMissionCinematic = nullptr;
+                    // OG-502: the scene's CinematicEnd (setState 3: WantedLevelManager::restore, then the bar switch's
+                    // 0: CHudManager::show) runs before the script commands after it (script 31's SetWantedLevel).
+                    if (cityRender->hud) syncCityMissionCinematicState(*cityRender);
                     // OG-422: the scene's NPCWeapon commands (82, 0x33a616): NPC +392 and equipWeapon.
                     for (const auto& [name, type] : scene.npcWeapons)
                         playback.setNpcWeapon(cityRender->opening, cityRender->terrain, name, type);
@@ -16659,6 +16934,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->playerWeapons->load();
                         render->playback.playerArmory = render->playerWeapons.get(); // OG-496
                     }
+                    // OG-502: GS3DStuff::ctor 0x2dbef9's CHudManager::show (0x2dbf38, RetailGS3DStuff::ctor), after GS3DStuff::load
+                    // (step 9's WeaponManager::init cleared the weapon selector bits 8 / 13 above).
+                    cityHudShow(*render);
                     prepareCityPipeline(*render, size);
                     if (openingSmokeTest) verifyCityMaterialPixels(*render, info.imageFormat, size);
                     uploadCity(*render, geometry);
@@ -18091,6 +18369,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.hummerRouteMarker || !render.hummerRouteScript || render.hummerTutorialVisible ||
                             !hummer.occupied || !mission.vehicleCheckpoint)
                             throw std::runtime_error("Script 18 did not activate its pier drive checkpoint after the entry.");
+                        // OG-502: script 18's drive (the HUD shown again by Mission state 4 / setState(0)) draws the
+                        // wanted stars; the pier cinematic below (setState(1)'s CHudManager::hide) draws none.
+                        // (Not under the OPENGANGSTAR_OG502_STORE_ONLY review diagnostic, which runs no setState body.)
+                        const bool hudProbe = !cityOg502StoreOnly();
+                        const auto driveStars = cityWantedStarProbe(render);
+                        if (hudProbe && (!cityHudVisible(render) || driveStars == 0))
+                            throw std::runtime_error("OG-502: Script 18's drive did not show the CHudManager and its wanted stars.");
                         // OG-489 (--pedestrian-hit-smoke-test): the seated Hummer driven into SpawnPoint pedestrians while
                         // WaitCheckpointCar (105) holds the program; the drive then ends at the checkpoint as below.
                         if (pedestrianHitTest) {
@@ -18135,6 +18420,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                         if (render.activeMissionCinematic != &mission.pierCinematic || !render.postFightCinematic)
                             throw std::runtime_error("Script 18 pier checkpoint did not start the pier cinematic.");
+                        if (hudProbe && (cityHudVisible(render) || cityWantedStarProbe(render) != 0))
+                            throw std::runtime_error("OG-502: Script 18's pier cinematic did not hide the wanted stars.");
+                        if (hudProbe) std::cout << "OG-502: Script 18's drive drew " << driveStars
+                                  << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its pier cinematic "
+                                     "drew 0 with the CHudManager hidden.\n" << std::flush;
                         for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
                         if (render.postFightCinematic || !render.weaponShopDrive || !render.hummerRouteScript ||
                             !playback.vehicle || !mission.weaponShopDriveCheckpoint)
@@ -20252,9 +20542,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // 0x2e0ad2), so the player reaches the van's scenes at other frames. The diagnostic build's
                         // OG485_OLD_BODIES toggle brings both states back to the OG-484 pins; OG485_NO_NPC (PlayerTest's
                         // body only) alone gives the new pins. VEHICLE.md "OG-485". Deterministic across runs.
-                        if (randomizerState != 0x06eef1fbu || lrand48State != 0xc4d401eb7dcaull)
+                        // OG-502 re-pin of lrand48 (was 0xc4d401eb7dca): every mission cinematic now runs
+                        // ScriptManager::setState's State1 (forceDespawn(3) / (5), WantedLevelManager store / reset,
+                        // goToIdle), so the traffic and pedestrians respawn at other frames. OPENGANGSTAR_OG502_STORE_ONLY=1
+                        // (the mission cinematics' store only) brings back the OG-485 pin. HUD.md "OG-502".
+                        const uint64_t pinnedLrand48 = cityOg502StoreOnly() ? 0xc4d401eb7dcaull : 0x0da4bcdd6003ull;
+                        if (randomizerState != 0x06eef1fbu || lrand48State != pinnedLrand48)
                             throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x06eef1fb, lrand48 0xc4d401eb7dca).");
+                                                     "(Randomizer 0x06eef1fb, lrand48 0xda4bcdd6003).");
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
@@ -21396,7 +21691,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                           << ", portrait " << render.drawnFailurePortrait.value_or(-1) << ", arrow "
                                           << render.menu->dialogArrowVisible() << ", slot 2 0x" << std::hex
                                           << render.menu->menuManager().getTextId(2) << std::dec
-                                          << ", HUD " << render.hudVisible << ", controls locked "
+                                          << ", HUD " << cityHudVisible(render) << ", controls locked "
                                           << playback.scriptLockCinematic << ", revive " << render.revive.has_value() << ", forceDespawn "
                                           << render.failureCinematicDespawns << ").\n" << std::flush;
                                 for (const auto& [outcome, count] : render.failureCinematicRelocations)
@@ -21405,7 +21700,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (render.failureCutsceneDialogs != std::vector<int32_t>{0x305c} ||
                                     render.failureCinematicState != 2 || !bars || bars->first != 0 ||
                                     render.drawnFailurePortrait != std::optional<int32_t>{2} || !render.menu->dialogArrowVisible() ||
-                                    render.menu->menuManager().getTextId(2) != 0x305c || render.hudVisible ||
+                                    render.menu->menuManager().getTextId(2) != 0x305c || cityHudVisible(render) ||
                                     !playback.scriptLockCinematic || !render.revive ||
                                     render.failureCutsceneScripts->vm().state(0x5b) != RetailScriptVm::State::running)
                                     throw std::runtime_error("OG-491: script 91 did not show its Dialog 0x305c with the bars, "
@@ -21425,7 +21720,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 const auto& save = render.failureCutsceneSave;
                                 std::cout << "OG-491: the press ended script 91's Dialog; CinematicEnd and Script::finalize "
                                              "followed " << endFrames << " frame(s) later (state "
-                                          << render.failureCinematicState << ", HUD " << render.hudVisible << ", slot 2 "
+                                          << render.failureCinematicState << ", HUD " << cityHudVisible(render) << ", slot 2 "
                                           << render.menu->menuManager().getTextId(2) << ", arrow "
                                           << render.menu->dialogArrowVisible()
                                           << "); ScriptManager::saveGame sampled running script(s)";
@@ -21438,7 +21733,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                         std::optional<int32_t>{windowsPostScript33CheckpointScript} ||
                                     !windowsCheckpointFlags(*save).deathCutscene || save->cash != playback.playerCash ||
                                     render.failureCutsceneSavesWritten != 0 || render.failureCinematicState != 0 ||
-                                    !render.hudVisible || render.menu->menuManager().getTextId(2) != -1 ||
+                                    !cityHudVisible(render) || render.menu->menuManager().getTextId(2) != -1 ||
                                     render.failureDialogArrow || render.failureDialogCharacter != -1 ||
                                     render.failureCutsceneScripts->vm().state(0x5b) != RetailScriptVm::State::locked)
                                     throw std::runtime_error("OG-491: script 91's press did not end its cinematic and save "
@@ -21888,7 +22183,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         pressKey('E');
                         if (!playFrames(400, seated))
                             throw std::runtime_error(std::string(attempt) + ": the enter press did not seat the player.");
-                        if (!conditionBound() || playback.missionFailure || playback.payphoneActive || !render.hudVisible)
+                        if (!conditionBound() || playback.missionFailure || playback.payphoneActive || !cityHudVisible(render))
                             throw std::runtime_error(std::string(attempt) + ": the seated player lost the ProtectCar or "
                                                      "the HUD (CHudManager::isVisible).");
                     };
@@ -22218,11 +22513,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     reachLincoln("Opening retry smoke after the retry");
                     if (!playback.player || playback.playerHealth != CityPlayback::playerMaxHealth || render.playerDeathFailure ||
-                        !render.hudVisible || playback.missionFailureCount != 1 || render.missionTitleIndex != 0)
+                        !cityHudVisible(render) || playback.missionFailureCount != 1 || render.missionTitleIndex != 0)
                         throw std::runtime_error("Opening retry smoke: the retried opening did not respawn the player with "
                                                  "full health, show the HUD and keep one failure (health " +
                                                  std::to_string(playback.playerHealth) + ", HUD " +
-                                                 std::to_string(render.hudVisible) + ", failures " +
+                                                 std::to_string(cityHudVisible(render)) + ", failures " +
                                                  std::to_string(playback.missionFailureCount) + ", title " +
                                                  std::to_string(render.missionTitleIndex) + ").");
                     // OG-456 review: PlayerTest::startDriving 0x303ab9 stops the ambient sound (SoundManager::stop(

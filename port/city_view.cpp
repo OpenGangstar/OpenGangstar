@@ -293,6 +293,18 @@ const CityActor& openingPlayer(const CityOpening& opening)
 
 }
 
+std::vector<int32_t> cityTimelineCinematicStates(int32_t state, const void* running, const void* scene)
+{
+    std::vector<int32_t> states;
+    if (scene == running) return states;
+    if (running) states.insert(states.end(), {3, 0}); // CinematicEnd, then the bar switch's State3 -> State0
+    else if (state != 0)
+        throw std::logic_error("OG-502: a timeline cinematic starts while ScriptManager +16 is " + std::to_string(state) +
+                               " without one running.");
+    if (scene) states.push_back(1); // CinematicStart
+    return states;
+}
+
 CityStartupPlayback::CityStartupPlayback(CityScriptProgram program, uint32_t startupScript)
     : scripts(std::move(program)), startupScript(startupScript)
 {
@@ -325,13 +337,21 @@ bool CityStartupPlayback::advance(const CityOpening& opening, double deltaMs,
     const auto elapsed = static_cast<int32_t>(static_cast<int64_t>(timeMs) - before);
     using Phase = RetailCinematicPhase;
     // The retail manager advances these two phases on the next update, before running scripts.
-    if (phase == Phase::enteringStartup) phase = Phase::startup;
-    if (phase == Phase::leavingStartup) phase = Phase::gameplay;
+    // OG-502: each store is a ScriptManager::setState call (stateChanges).
+    const auto store = [&](Phase value) {
+        phase = value;
+        stateChanges.push_back(static_cast<int32_t>(value));
+    };
+    if (phase == Phase::enteringStartup) store(Phase::startup);
+    if (phase == Phase::leavingStartup) store(Phase::gameplay);
     const bool skip = skipRequested && phase == Phase::startup;
     RetailMissionHooks host{};
     host.cinematicPhase = [&] { return phase; };
     host.setCinematicPhase = [&](Phase requested, bool skipping) {
+        // A skipped CinematicEnd (18) is setState(6) and then setState(0) (retail_script_vm 0x33b43c); this playback
+        // leaves the skipped 6 at once.
         phase = skipping && requested == Phase::leavingStartup ? Phase::gameplay : requested;
+        stateChanges.push_back(static_cast<int32_t>(requested));
     };
     host.selectCamera = [&](const CityScriptCamera& command) {
         if (!command.scene) throw std::runtime_error("Unexpected default camera during retail startup.");

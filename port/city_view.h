@@ -1580,6 +1580,108 @@ CityLastUsedCarRelocation cityRelocateLastUsedCar(CityVehiclePose& car, bool nam
                                                   const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
                                                   const std::vector<CitySpawnNeighbor>& objects);
 
+// ---- OG-502: CityRender's CHudManager show / hide (HUD.md "OG-502") ----
+
+// OG-502: ScriptManager::setState 0x33f1ed, the one body CityRender runs for every change of a ScriptManager +16 word
+// (the failure cutscene scripts' and the mission cinematics': vulkan.cpp setCityScriptManagerState). The jump table
+// 0x42f270 (`cmp r2, #6; bls 0x33f228`): State0 0x33f3fa, State1 0x33f430 (the statements at 0x33f246), State2 / State5
+// 0x33f214 (the store only), State3 / State6 0x33f3c6, State4 0x33f234; a state above 6 takes the store only. Every path
+// ends in the +0x10 store (0x33f214..0x33f218); an unchanged state returns at once (0x33f1fa..0x33f206).
+//   State0: CHudManager::show 0x3235b1 (Application +0x4c; bIsInCutscene = 0, activeHud vt+0 show),
+//     CameraManager::setTouchScreenInputs(true) 0x331de5, PlayerTest vt+0x98 setNextAnimation(-1, 1, false, false,
+//     false), CControlManager::unlock (Application +0x48).
+//   State4: bIsInCutscene = 1 and the +0x2c cinematicBars AnimObject's +0x10 = -1 (a plain store, not SetAnim), then
+//     State1's statements.
+//   State1: bIsInCutscene = 1, CHudManager::hide 0x323d69, showSkipButton 0x33d1b9, PlayerTest::_SetTarget(NULL,
+//     false) 0x301261, Character::goToIdle 0x2f1cfd, CameraManager::setTouchScreenInputs(false) and updateUpVector(0)
+//     0x332081, CControlManager::lock, WantedLevelManager storeWantedLevel 0x342a5d / resetWantedLevel 0x342f7d /
+//     lock(0) 0x342a71, GS3DStuff::forceDespawn(3) and (5) 0x2dc395, then the PlayerTest +0x13c last-used Vehicle's
+//     relocation (0x33f2b0..0x33f48e).
+//   State3 / State6: hideSkipButton 0x33d195, (+0x4d set: resumeBlockingCommands 0x33d3d1 and +0x4d = 0: the Script
+//     VM host's, RetailMissionScriptHost::setManagerState, before it calls the World), WantedLevelManager unlock /
+//     restoreWantedLevel, PlayerTest +0x179 = 0, bIsInCutscene = 0.
+// `World` provides cinematicState / storeCinematicState (the owner's +16 word) and one method per callee above.
+template <class World>
+void cityScriptManagerSetState(World& world, int32_t state)
+{
+    if (state == world.cinematicState()) return;
+    switch (state) {
+    case 0:
+        world.hudShow();
+        world.setTouchScreenInputs(true);
+        world.playerSetNextAnimation(-1);
+        world.unlockControls();
+        break;
+    case 4:
+        world.setInCutscene(true);
+        world.storeBarsAnimation(-1);
+        [[fallthrough]];
+    case 1:
+        world.setInCutscene(true);
+        world.hudHide();
+        world.showSkipButton();
+        world.playerClearTarget();
+        world.playerGoToIdle();
+        world.setTouchScreenInputs(false);
+        world.cameraUpdateUpVector(0.f);
+        world.lockControls();
+        world.storeWantedLevel();
+        world.resetWantedLevel();
+        world.lockWantedLevel(0);
+        world.forceDespawn(3);
+        world.forceDespawn(5);
+        world.relocateLastUsedVehicle();
+        break;
+    case 3:
+    case 6:
+        world.hideSkipButton();
+        world.unlockWantedLevel();
+        world.restoreWantedLevel();
+        world.clearPlayerUnknown377();
+        world.setInCutscene(false);
+        break;
+    default: break;
+    }
+    world.storeCinematicState(state);
+}
+
+// OG-502: the ScriptManager +16 changes of CityRender's timeline cinematics (the payphone cinematic and the mission
+// scenes, CityPayphonePlayback: each is a script's CinematicStart (15, 0x33b614: setState(1)) .. CinematicEnd (16,
+// 0x33b3e6: setState(3)) section whose commands city_assets read into a track). `running` is the scene the word was last
+// set for (nullptr: none), `scene` the one running now (nullptr: none), `state` the word. A scene that ends gives
+// CinematicEnd's 3 and then the bar switch's 0 (ScriptManager::update 0x33f91c..0x33f9a0: State3 sets +84 and moves to
+// State0 once its animation is over): CityRender's track cinematics have no +0x2c bars AnimObject, so their end is both
+// (the bars-up span is not modelled; cityInCinematic is false from the end on). A scene that starts gives 1 (its +88
+// bars-down animation and the bar switch's State1 -> State2 are not modelled either: the track draws the bars). A scene
+// replaced by another in the same frame gives 3, 0, then 1. Nothing when the scene is unchanged.
+std::vector<int32_t> cityTimelineCinematicStates(int32_t state, const void* running, const void* scene);
+
+// OG-502: the CHudManager calls CityRender makes from its own state (vulkan.cpp syncCityHud), in this order:
+//  1. GSWeaponShopMenu::ctor 0x2e3c49 / GSCarRepairMenu::ctor 0x2e1639 hide (CHudManager::hide 0x323d69 at 0x2e3c6e /
+//     0x2e1654) when CityRender's weapon shop or repair menu comes on top of GS3DStuff, and their dtors' show
+//     (GSWeaponShopMenu::dtor 0x2e3c1d / GSCarRepairMenu::dtor 0x2e1615: CHudManager::show 0x3235b1 at 0x2e3c2e /
+//     0x2e1626) when it leaves: `shopMenuOnTop` against the last frame's `shopMenuHidHud`.
+//  2. CHudManager::driving 0x323b35 (CControlManager::enterCar) / walking 0x323b01 (PlayerTest's car exit, teleportTo,
+//     Respawn): CityRender's HUD layout is the walking one exactly while the native car is not occupied (as its
+//     CityPlayerCarHost::hudWalking states), so a seat that differs from the active IHud switches it.
+// `World` provides shopMenuOnTop, shopMenuHidHud / setShopMenuHidHud, playerSeated, drivingHudActive and hudShow /
+// hudHide / hudDriving / hudWalking.
+template <class World>
+void cityHudFrameSync(World& world)
+{
+    const bool menu = world.shopMenuOnTop();
+    if (menu != world.shopMenuHidHud()) {
+        if (menu) world.hudHide();
+        else world.hudShow();
+        world.setShopMenuHidHud(menu);
+    }
+    const bool seated = world.playerSeated();
+    if (seated != world.drivingHudActive()) {
+        if (seated) world.hudDriving();
+        else world.hudWalking();
+    }
+}
+
 class CityPayphonePlayback {
 public:
     bool advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
@@ -1611,6 +1713,11 @@ public:
     bool showsBars() const { return barsVisible; }
     bool canSkip() const { return phase == RetailCinematicPhase::startup; }
     uint32_t beginMission(uint32_t script);
+    // OG-502: the ScriptManager +16 values the startup stored since the last take, in order (each a ScriptManager::
+    // setState 0x33f1ed call the host runs through cityScriptManagerSetState): the Script VM's setCinematicPhase
+    // requests (CinematicStart / CinematicEnd: 4 and 6 for the startup; a skipped CinematicEnd requests 6 and then 0)
+    // and the bar switch's 4 -> 5 and 6 -> 0 at the next update (ScriptManager::update 0x33f91c..0x33f9a0).
+    std::vector<int32_t> takeStateChanges() { return std::exchange(stateChanges, {}); }
 
 private:
     RetailScriptExecution scripts;
@@ -1621,6 +1728,7 @@ private:
     double timeMs = 0;
     uint8_t opacity = 255;
     bool barsVisible = false;
+    std::vector<int32_t> stateChanges; // OG-502
 };
 
 CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening);

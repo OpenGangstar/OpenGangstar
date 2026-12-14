@@ -351,10 +351,10 @@ first update.
 
 | CityRender | Owner after OG-151 |
 | --- | --- |
-| `wantedMeter` (`std::optional<RetailHudWantedMeter>`, shown at load, then show/hide from `hudVisible` every frame) | `RetailHud::wanted`. The walking / driving bit 14 shows it through `RetailWorldHud::show` / `hide`. `CityWantedHost::meter()` returns `hud().wanted`. |
+| `wantedMeter` (`std::optional<RetailHudWantedMeter>`; OG-502: shown and hidden with `hud`'s component bit 14 at each CHudManager call) | `RetailHud::wanted`. The walking / driving bit 14 shows it through `RetailWorldHud::show` / `hide`. `CityWantedHost::meter()` returns `hud().wanted`. |
 | `hudMessage` (`RetailHudMessage{9, 12, 14}`), `feedCityHudMessage`, the message part of `updateCityHud` | `RetailHud::message172`. The setMessage / clearMessage feed stays; `RetailHud::update` runs Message::update in regUpdatableComponents order. |
 | `retailMinimap`, `retailMap`, `retailTargetMarker` | `RetailHud::minimap()`, `map()`, `targetMarker()` (`RetailWorldSessionOwners::minimap` is `&hud.minimap()`) |
-| `hudVisible` (`CityMissionHost::hudVisible` / `hideHud` / `showHud`) | `RetailWorldHud::isVisible` / `hide` / `show` |
+| (OG-502: `hudVisible` is deleted; `CityMissionHost::hudVisible` / `hideHud` / `showHud` call `CityRender::hud`'s `isVisible` / `hide` / `show`) | `RetailWorldHud::isVisible` / `hide` / `show` |
 | `scriptInCutscene` (cleared by `showHud`) | the `bIsInCutscene` reference `RetailWorldHud` borrows |
 | `hudSprite` | the sprite `RetailHud` is built over (`readRetailSprite("huds.bsprite")`, width > 800) |
 
@@ -362,7 +362,7 @@ first update.
 session's Player, WantedLevelManager and `RetailWorldHud::ammoWeapon`. `presentCity`'s per-component
 draws become one `RetailHud::draw`. The external slots stay the renderer's: cash, spy gauge,
 reward, RetroEffect, the radio button and the other unported components. The save state
-(`CityRender` snapshot of `hudMessage` / `hudVisible`) moves with them. Until OG-151 does this,
+(`CityRender` snapshot of `hudMessage` / the CHudManager visibility) moves with them. Until OG-151 does this,
 production draws the CityRender copies and nothing constructs `RetailWorldHud`.
 
 ## OG-141: the HUD touch components
@@ -483,8 +483,8 @@ session without an application (tests) still throws naming `StringManager::forma
   the active route objective.
 
 - **WantedMeter (OG-162).** `CityRender::wantedMeter` is the +164 `WantedMeter(huds, 1)`, built
-  with the huds sprite and shown with the walking HUD. `CityRender::hudVisible` (CHudManager
-  show/hide) shows and hides it. `WantedMeter::update` runs in the same retail HUD update loop as
+  with the huds sprite and shown with the walking HUD. OG-502: `CityRender::hud`'s CHudManager
+  show / hide / walking / driving show and hide it (`syncCityHudCopies`, component bit 14). `WantedMeter::update` runs in the same retail HUD update loop as
   Message, before it (regUpdatableComponents order), with WantedLevelManager +72. `presentCity`
   draws `WantedMeter::draw2d(level)` where the stars were drawn before. Each command must be an
   unflipped PaintFrame at (0, 0) of a STAR_01..05 frame (29..33), which is drawn as that star's
@@ -536,6 +536,57 @@ layer order.
   screen after the same shift) takes the finger (CONTROLS.md "Weapon
   button on the default Play path (OG-497)"); a press clears its blink (HudElement::blink(false, false)). The driving
   HUD's weapon button is not drawn (open item).
+
+## OG-502: CityRender's HUD show / hide follows CHudManager
+
+`CityRender::hudVisible` is deleted. Every walking / driving HUD element CityRender draws (HealthBar, ArmorBar,
+WantedMeter stars, weapon button and Ammo, Cash, MiniMap) now reads `CityRender::hud` (the full RetailHud), whose
+CHudManager show / hide / walking / driving calls follow the original:
+
+- **GS3DStuff::ctor 0x2dbef9** calls CHudManager::show 0x3235b1 (at 0x2dbf38): the city load shows the HUD.
+- **ScriptManager::setState 0x33f1ed** (jump table 0x42f270) is one body, `cityScriptManagerSetState` (city_view.h), for
+  the failure cutscene scripts (`CityRender::failureCinematicState`) and the mission cinematics
+  (`CityRender::missionCinematicState`). State0 0x33f3fa: CHudManager::show, setTouchScreenInputs(1), vt+0x98(-1),
+  CControlManager::unlock. State4 0x33f234: bIsInCutscene, bars +0x10 = -1, then State1 0x33f246: bIsInCutscene,
+  CHudManager::hide 0x323d69, showSkipButton, _SetTarget(NULL), goToIdle, setTouchScreenInputs(0), updateUpVector(0),
+  CControlManager::lock, WantedLevelManager store / reset / lock(0), forceDespawn(3) / (5), the +0x13c relocation.
+  State3 / State6 0x33f3c6: hideSkipButton, WantedLevelManager unlock / restore, +0x179 = 0, bIsInCutscene = 0.
+  State2 / State5 only store. An unchanged state returns at once (0x33f1fa..0x33f206).
+- **The two words are separate +16 copies.** The failure cutscene scripts persist from load (their presses and bars
+  must not see a mission cinematic), so each owner keeps its word; both run the same body. GSFailure's enter first
+  runs setState(0) on the mission word (0x33f5f0) and releases the timeline scene the word was set for, so no
+  CinematicEnd 3 / bar-switch 0 follows under GSFailure (OG-502 review).
+- **The startup** (CityStartupPlayback, Script VM) reports every store in order (`takeStateChanges`): script 94's
+  CinematicStart 17 (4), the bar switch's 4 -> 5, CinematicEnd 18 (6), the bar switch's 6 -> 0. A skipped
+  CinematicEnd requests 6 and then 0.
+- **The timeline cinematics** (payphone, post-fight / mission scenes) have no Script VM: `cityTimelineCinematicStates`
+  gives CinematicStart's 1 when a scene starts, CinematicEnd's 3 and the bar switch's 0 when it ends (both in the same
+  frame: no bars AnimObject runs for them), and 3, 0, 1 when one scene replaces another. The end runs at the scene's
+  end, before the commands after it (script 31's SetWantedLevel then survives WantedLevelManager::restore).
+- **Mission::start 0x3363d1 / Mission::update / Mission::end 0x336961** reach the same HUD through `CityMissionHost`.
+- **GSWeaponShopMenu** ctor 0x2e3c49 (hide at 0x2e3c6e) / dtor 0x2e3c1d (show at 0x2e3c2e) and **GSCarRepairMenu**
+  ctor 0x2e1639 (hide at 0x2e1654) / dtor 0x2e1615 (show at 0x2e1626): `cityHudFrameSync` hides once when a shop menu
+  opens and shows once when it closes. The weapon shop still draws its own Cash.
+- **CHudManager::walking 0x323b01 / driving 0x323b35** follow the seat each frame (`cityHudFrameSync`); the car exit
+  also calls walking (`CityPlayerCarHost::hudWalking`). The driving IHud's bit 4 (radio) reads the vehicle metatype;
+  CityRender passes none (counted in the mission unbound calls). Radio::show 0x32a661 reads CityRender's RetailAudio
+  through `CityHudInput`.
+- **ArmorBar::update 0x32728d** runs each frame: visible iff armor > 0 and not driving, independent of the IHud.
+- `wantedMeter` (the +164 copy CityRender draws) follows component bit 14 at every CHudManager call.
+
+Smoke evidence: the `OG-502:` summary line (after `OG-497:`) counts setState's show / hide calls, the HUD passes that
+drew the HealthBar, the stars, the MiniMap and the Cash, and the cinematic HUD passes (which paint no star).
+
+Moved pins: the full setState body now runs for every mission cinematic (forceDespawn(3) / (5), WantedLevelManager
+store / reset / lock / restore, goToIdle, the +0x13c relocation), so traffic, pedestrians and fight timing move in the
+matrix (cp19, cp20, cp25_2..cp30_7, cp36 counter lines; the leave variants) and checkpoint 31's lrand48 pin moves
+(0xc4d401eb7dca to 0xda4bcdd6003; Randomizer 0x06eef1fb unchanged). `OPENGANGSTAR_OG502_STORE_ONLY=1` (review
+diagnostic: the mission cinematics only store their state) reproduces the earlier matrix baseline in every case and
+the old cp31 pin. The opening, retail-session and frame digests do not move (the HUD does not feed them).
+
+Open items: the HUD draws under the script fades (no fade over the HUD); the driving HUD's weapon button and CarBar are
+not drawn; the walking / driving switch runs per frame from the seat, not at CControlManager::enterCar; the timeline
+cinematics' 3 -> 0 is collapsed to one frame; the skip button +0x48 is not drawn for the mission cinematics (counted).
 
 ## Limitations
 

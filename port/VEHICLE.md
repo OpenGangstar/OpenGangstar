@@ -3509,10 +3509,9 @@ the original's rules, and the button, its weapon icon and Ammo are drawn.
 - **The button's touch region is not CHudManager::update's routing.** Win32TouchInput gives a left touch begun inside
   it to the button (VirtualButton Released on a release inside, nothing outside). The other routing rules between HUD
   elements are not reproduced on CityRender.
-- **CityRender::hudVisible is not read for the button.** CityRender's mission cinematics do not run ScriptManager::
-  setState's CHudManager::hide / show. After Mission::start's hide (a cinematic running at its state 4), the flag
-  stays false through script 18's gameplay. The button therefore follows the status bars' gameplay HUD block, which
-  does not read it either.
+- **OG-502: the button follows CHudManager.** It draws while `CityRender::hud` is visible and its weaponSelectorExtra
+  component is shown (CHudManager::toggleWeaponSelector and the active IHud's show), which ScriptManager::setState's CHudManager::hide / show now drive
+  for every CityRender cinematic (HUD.md, OG-502).
 - **A dead locked fight Character is still the target.** CityRender keeps `locoLockTarget` on a dead LocoGuard
   (PlayerTest::Update's lock release on death is not run there), so a switch after killing it notifies it (as in the
   smoke).

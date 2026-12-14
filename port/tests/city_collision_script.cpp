@@ -1228,6 +1228,119 @@ void verifyScriptDialogueMenuHooks()
     }
 }
 
+// OG-502: CityRender's CHudManager show / hide (city_view.h): the one ScriptManager::setState 0x33f1ed body
+// (cityScriptManagerSetState) against its disassembly's statement order per jump-table branch, the timeline cinematics'
+// CinematicStart / CinematicEnd states (cityTimelineCinematicStates) and the per-frame CHudManager calls (cityHudFrameSync:
+// the shop menus' ctor hide / dtor show, then walking / driving from the seat). Heap fixtures that log every call.
+void verifyCityHudState()
+{
+    struct World {
+        int32_t state = 0;
+        std::vector<std::string> calls;
+        int32_t cinematicState() const { return state; }
+        void storeCinematicState(int32_t s) { state = s, calls.push_back("store " + std::to_string(s)); }
+        void hudShow() { calls.push_back("CHudManager::show"); }
+        void hudHide() { calls.push_back("CHudManager::hide"); }
+        void setTouchScreenInputs(bool on) { calls.push_back(on ? "touch on" : "touch off"); }
+        void playerSetNextAnimation(int32_t a) { calls.push_back("setNextAnimation " + std::to_string(a)); }
+        void unlockControls() { calls.push_back("CControlManager::unlock"); }
+        void lockControls() { calls.push_back("CControlManager::lock"); }
+        void setInCutscene(bool on) { calls.push_back(on ? "bIsInCutscene 1" : "bIsInCutscene 0"); }
+        void storeBarsAnimation(int32_t a) { calls.push_back("bars +0x10 " + std::to_string(a)); }
+        void showSkipButton() { calls.push_back("showSkipButton"); }
+        void hideSkipButton() { calls.push_back("hideSkipButton"); }
+        void playerClearTarget() { calls.push_back("_SetTarget"); }
+        void playerGoToIdle() { calls.push_back("goToIdle"); }
+        void cameraUpdateUpVector(float v) { calls.push_back(v == 0.f ? "updateUpVector 0" : "updateUpVector ?"); }
+        void storeWantedLevel() { calls.push_back("storeWantedLevel"); }
+        void resetWantedLevel() { calls.push_back("resetWantedLevel"); }
+        void lockWantedLevel(int32_t l) { calls.push_back("lock " + std::to_string(l)); }
+        void unlockWantedLevel() { calls.push_back("unlock"); }
+        void restoreWantedLevel() { calls.push_back("restoreWantedLevel"); }
+        void forceDespawn(int32_t t) { calls.push_back("forceDespawn " + std::to_string(t)); }
+        void relocateLastUsedVehicle() { calls.push_back("+0x13c relocation"); }
+        void clearPlayerUnknown377() { calls.push_back("+0x179 = 0"); }
+    };
+    using Calls = std::vector<std::string>;
+    const Calls state1{"bIsInCutscene 1", "CHudManager::hide", "showSkipButton", "_SetTarget", "goToIdle", "touch off",
+                       "updateUpVector 0", "CControlManager::lock", "storeWantedLevel", "resetWantedLevel", "lock 0",
+                       "forceDespawn 3", "forceDespawn 5", "+0x13c relocation"};
+    const auto run = [](int32_t from, int32_t to) {
+        auto world = std::make_unique<World>();
+        world->state = from;
+        cityScriptManagerSetState(*world, to);
+        return world->calls;
+    };
+    // 0x33f3fa: show, setTouchScreenInputs(1), vt+0x98(-1), CControlManager::unlock, then the +0x10 store.
+    require(run(3, 0) == Calls{"CHudManager::show", "touch on", "setNextAnimation -1", "CControlManager::unlock", "store 0"},
+            "setState(0) did not run 0x33f3fa's statements in order.");
+    auto expected = state1;
+    expected.push_back("store 1");
+    require(run(0, 1) == expected, "setState(1) did not run 0x33f246's statements in order.");
+    expected = Calls{"bIsInCutscene 1", "bars +0x10 -1"};
+    expected.insert(expected.end(), state1.begin(), state1.end());
+    expected.push_back("store 4");
+    require(run(0, 4) == expected, "setState(4) did not run 0x33f234 and then 0x33f246.");
+    const Calls state3{"hideSkipButton", "unlock", "restoreWantedLevel", "+0x179 = 0", "bIsInCutscene 0"};
+    for (const int32_t s : {3, 6}) {
+        auto want = state3;
+        want.push_back("store " + std::to_string(s));
+        require(run(2, s) == want, "setState(3 / 6) did not run 0x33f3c6's statements in order.");
+    }
+    for (const int32_t s : {2, 5, 7, -1})
+        require(run(1, s) == Calls{"store " + std::to_string(s)}, "setState(2 / 5 / above 6) was not the store only.");
+    for (const int32_t s : {0, 1, 3, 4, 6})
+        require(run(s, s).empty(), "An unchanged setState did not return at once (0x33f1fa..0x33f206).");
+
+    // cityTimelineCinematicStates: CinematicStart 1, CinematicEnd 3 with the bar switch's 0, both for a replaced scene.
+    int a = 0, b = 0;
+    using States = std::vector<int32_t>;
+    require(cityTimelineCinematicStates(0, nullptr, nullptr).empty() && cityTimelineCinematicStates(1, &a, &a).empty(),
+            "An unchanged timeline cinematic changed ScriptManager +16.");
+    require(cityTimelineCinematicStates(0, nullptr, &a) == States{1}, "A timeline cinematic did not start at State1.");
+    require(cityTimelineCinematicStates(2, &a, nullptr) == States{3, 0}, "A timeline cinematic did not end at 3, 0.");
+    require(cityTimelineCinematicStates(2, &a, &b) == States{3, 0, 1}, "A replaced timeline cinematic was not 3, 0, 1.");
+    bool refused = false;
+    try {
+        cityTimelineCinematicStates(5, nullptr, &a);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "A timeline cinematic started over another owner's +16 without a refusal.");
+
+    // cityHudFrameSync: the menu's ctor hide / dtor show once per change, then the active IHud from the seat.
+    struct Frame {
+        bool menu = false, hid = false, seated = false, driving = false;
+        Calls calls;
+        bool shopMenuOnTop() const { return menu; }
+        bool shopMenuHidHud() const { return hid; }
+        void setShopMenuHidHud(bool v) { hid = v; }
+        bool playerSeated() const { return seated; }
+        bool drivingHudActive() const { return driving; }
+        void hudShow() { calls.push_back("show"); }
+        void hudHide() { calls.push_back("hide"); }
+        void hudDriving() { driving = true, calls.push_back("driving"); }
+        void hudWalking() { driving = false, calls.push_back("walking"); }
+    };
+    auto frame = std::make_unique<Frame>();
+    cityHudFrameSync(*frame);
+    require(frame->calls.empty(), "An unchanged frame made a CHudManager call.");
+    frame->menu = true;
+    cityHudFrameSync(*frame);
+    cityHudFrameSync(*frame);
+    require(frame->calls == Calls{"hide"} && frame->hid, "The shop menu's ctor hide did not run once.");
+    frame->menu = false;
+    frame->seated = true;
+    cityHudFrameSync(*frame);
+    require(frame->calls == Calls{"hide", "show", "driving"} && !frame->hid,
+            "The shop menu's dtor show and the seat's CHudManager::driving did not run in order.");
+    frame->seated = false;
+    cityHudFrameSync(*frame);
+    cityHudFrameSync(*frame);
+    require(frame->calls == Calls{"hide", "show", "driving", "walking"}, "Leaving the seat did not run walking once.");
+    std::cout << "  OG-502 CityRender CHudManager state: setState branches, timeline states, frame sync.\n";
+}
+
 void verifyWaitStolen()
 {
     const CityScriptCommand wait{89, {0, 0, 0, 4, 'C', 'a', 'r', 's'}};

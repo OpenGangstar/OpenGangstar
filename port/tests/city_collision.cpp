@@ -89,6 +89,7 @@ int wmain(int argc, wchar_t** argv)
         verifyMissionStart();
         verifyScriptDialogueAndWeaponHud();
         verifyScriptDialogueMenuHooks(); // OG-491
+        verifyCityHudState();            // OG-502
         verifyWaitStolen();
         verifyMeleeAi();
         verifyFightUpdateSplit();
