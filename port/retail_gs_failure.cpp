@@ -58,19 +58,7 @@ void RetailGSFailure::update(StateMachine *sm) {
     host.endCutsceneSound();
     // 0x2e2168: unless script 17 is in state 2, start the first failure cutscene not yet seen.
     // The flag of each cutscene is read before its Player test (isDead / +424 are not reached once seen).
-    if (host.scriptState(0x11) != 2) {
-        auto &seen = host.cutscenes();
-        if (!seen.die && host.playerDead()) {
-            host.startScript(0x5b); // the death cutscene
-            seen.die = true;
-        } else if (!seen.busted && host.playerArrested()) {
-            host.startScript(0x5a); // the arrest cutscene
-            seen.busted = true;
-        } else if (!seen.missionFailed) {
-            host.startScript(0x5c); // the mission failure cutscene
-            seen.missionFailed = true;
-        }
-    }
+    retailGSFailureStartCutscene(host);
     // 0x2e21a4: a death or an arrest respawns the Player.
     if (host.playerDead() || host.playerArrested()) {
         if (host.playerArrested())

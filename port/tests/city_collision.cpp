@@ -116,6 +116,7 @@ int wmain(int argc, wchar_t** argv)
         verifyRetrySeatTest();
         verifyFailureScreenStop();
         verifyRespawnNearest();
+        verifyFailureDespawnObjects();
         verifyVehicleCamera();
         if (argc == 2) poseRetailDoor(argv[1]);
     } catch (const std::exception& error) {

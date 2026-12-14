@@ -142,6 +142,30 @@ template <class Host> void retailGSFailureEnterCutscene(Host &host) {
     }
 }
 
+// OG-471: GSFailure::update's failure cutscene start on the press (0x2e2168..0x2e22f6), after endCutscene: unless
+// findScript(17)->getState() == 2 (0x2e216c..0x2e2178), the first unseen of three once-only scripts gets
+// Script::setState(2, -1) 0x33922d (0x2e22c4..0x2e22ce) and its static byte is set (0x2e22d4): 0x5b (91) for a dead
+// player (s_bCutsceneDie 0x4b6dbc, read at 0x2e2180 before isDead vt+0x54 at 0x2e22b4), else 0x5a (90) for an arrested
+// one (s_bCutsceneBusted, 0x2e218e, before +0x1a8 at 0x2e22e0), else 0x5c (92) unconditionally (s_bCutsceneMissionFailed,
+// 0x2e219c). One body for RetailGSFailure::update and the City Play path's press (vulkan.cpp). `Host` has the
+// RetailGSFailureHost methods scriptState, cutscenes (die / busted / missionFailed), playerDead, playerArrested and
+// startScript.
+template <class Host> void retailGSFailureStartCutscene(Host &host) {
+    if (host.scriptState(0x11) == 2)
+        return;
+    auto &seen = host.cutscenes();
+    if (!seen.die && host.playerDead()) {
+        host.startScript(0x5b); // the death cutscene
+        seen.die = true;
+    } else if (!seen.busted && host.playerArrested()) {
+        host.startScript(0x5a); // the arrest cutscene
+        seen.busted = true;
+    } else if (!seen.missionFailed) {
+        host.startScript(0x5c); // the mission failure cutscene
+        seen.missionFailed = true;
+    }
+}
+
 // GSFailure (12 bytes). GSFailure() 0x2e233d: the vtable, +4 = NULL, +8 = 0.
 class RetailGSFailure final : public StateBase {
   public:

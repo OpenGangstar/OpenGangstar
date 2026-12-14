@@ -1500,6 +1500,31 @@ void verifyRespawnNearest()
     std::cout << "PlayerTest::Respawn's nearest metatype-125 object: first wins, later only strictly nearer\n";
 }
 
+// OG-471: GSFailure::update's despawn after a death's Respawn (0x2e226e..0x2e229a) walks list 0 in Add order and
+// despawns each object with LevelObject +4 bit 7 (LevelObject::OnSpawn 0x317818's 0x81): on CityRender's path the
+// SpawnPoint objects, never a script-enabled fight NPC, the payphone attacker or the released production car.
+void verifyFailureDespawnObjects()
+{
+    using Kind = CityListZeroObject::Kind;
+    require(cityFailureDespawnObjects({}).empty(), "GSFailure's despawn found an object in an empty list 0.");
+    const std::vector<CityListZeroObject> list{{7, Kind::spawnSlot, 3},       {2, Kind::fightOpponent, 0},
+                                               {5, Kind::spawnSlot, 1},       {1, Kind::payphoneAttacker, 0},
+                                               {5, Kind::spawnSlot, 4},       {9, Kind::releasedCar, 0},
+                                               {3, Kind::spawnSlot, 0}};
+    const auto despawned = cityFailureDespawnObjects(list);
+    std::vector<size_t> slots;
+    for (const auto& object : despawned) {
+        require(object.kind == Kind::spawnSlot, "GSFailure's despawn took a list-0 object without +4 bit 7.");
+        slots.push_back(object.index);
+    }
+    // Add order 3, 5, 5, 7; the two objects added at 5 keep the caller's order.
+    require(slots == std::vector<size_t>{0, 1, 4, 3}, "GSFailure's despawn did not walk list 0 in Add order.");
+    for (const auto kind : {Kind::fightOpponent, Kind::payphoneAttacker, Kind::releasedCar})
+        require(!cityListZeroObjectSpawned({0, kind, 0}), "A script-enabled list-0 object carries +4 bit 7.");
+    require(cityListZeroObjectSpawned({0, Kind::spawnSlot, 0}), "A SpawnPoint object lacks OnSpawn's +4 bit 7.");
+    std::cout << "GSFailure's despawn after Respawn: the +4 bit 7 SpawnPoint objects, in list 0's Add order\n";
+}
+
 void verifyFailureScreenStop()
 {
     for (const bool word : {true, false}) {

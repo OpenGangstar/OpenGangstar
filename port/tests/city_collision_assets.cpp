@@ -41,6 +41,55 @@ void verifyRetailRespawnTargets(const CityAssets& city)
     require(cityNearestRespawnTarget(targets, {187000, 9000, 0}) == size_t{7}, "Respawn did not pick the prison.");
     require(cityNearestRespawnTarget(targets, {0, -17000, 0}) == size_t{2}, "Respawn did not pick suburbs Respawn_00.");
     std::cout << "OG-468: PlayerTest::Respawn's eight list-2 metatype-125 targets load in GameObjectManager order\n";
+
+    // OG-471: a synthetic district (heap fixture, the retail metatypes.gmap catalogue) with metatype-125 records outside
+    // list 2, which the retail data has none of: getObjectList(2) (0x304ace) never walks a list-1 object or a SpawnPoint
+    // (GameObjectManager::Load links none), and a list-2 object of another metatype fails `cmp #0x7d` (0x304af2).
+    const auto synthetic = std::make_unique<CityAssets>();
+    synthetic->metatypes = city.metatypes;
+    std::vector<unsigned char> bytes;
+    const auto word = [](std::vector<unsigned char>& out, int32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<unsigned char>(static_cast<uint32_t>(value) >> shift));
+    };
+    const auto text = [&](std::vector<unsigned char>& out, const std::string& value) {
+        word(out, static_cast<int32_t>(value.size()));
+        out.insert(out.end(), value.begin(), value.end());
+    };
+    // A type-10 marker record: GameObjectBasic (name, objectFields, model, node, pool, position, rotation, scale), then
+    // Structs::Marker +72 / +76.
+    const auto marker = [&](int32_t type, const std::string& name, int32_t list, std::array<int32_t, 3> position) {
+        std::vector<unsigned char> record;
+        word(record, type);
+        text(record, name);
+        for (const auto field : std::array<int32_t, 4>{3, list, 400, -1}) word(record, field);
+        text(record, "");
+        text(record, "");
+        word(record, 0);
+        for (const auto coordinate : position) word(record, coordinate);
+        for (int i = 0; i < 3; ++i) word(record, 0);
+        for (int i = 0; i < 3; ++i) word(record, 100);
+        word(record, 0);
+        word(record, 0);
+        word(bytes, static_cast<int32_t>(record.size()));
+        bytes.insert(bytes.end(), record.begin(), record.end());
+    };
+    word(bytes, 4);
+    marker(10, "Respawn_List1", 1, {100, 0, 0});     // metatype 125 in list 1: nearest, never a candidate
+    marker(9, "Respawn_SpawnPoint", 2, {50, 0, 0});  // a SpawnPoint: GameObjectManager::Load returns NULL
+    marker(10, "Respawn_List2", 2, {9000, 0, 0});    // the one candidate
+    marker(10, "Checkpoint_List2", 2, {10, 0, 0});   // list 2, another metatype
+    require(city.metatypes.find("Checkpoint_List2") != 125, "The synthetic district's non-Respawn name is metatype 125.");
+    synthetic->districts.emplace_back();
+    synthetic->districts.back().objectsPath = "og471/synthetic_objects.gmap";
+    synthetic->districts.back().objects = std::move(bytes);
+    const auto listTwo = loadCityRespawnTargets(*synthetic);
+    require(listTwo.size() == 1 && listTwo[0].actor == "Respawn_List2" &&
+                listTwo[0].position == std::array<float, 3>{9000, 0, 0},
+            "PlayerTest::Respawn's teleport took a metatype-125 object outside GameObjectManager list 2, a SpawnPoint, or "
+            "a list-2 object of another metatype.");
+    require(cityNearestRespawnTarget(listTwo, {0, 0, 0}) == size_t{0}, "Respawn did not pick the list-2 object.");
+    std::cout << "OG-471: a synthetic district's list-1 Respawn, SpawnPoint and other-metatype records are no teleport "
+                 "target\n";
 }
 
 namespace {

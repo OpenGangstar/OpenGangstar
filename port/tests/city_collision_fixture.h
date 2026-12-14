@@ -455,4 +455,6 @@ void verifyRetailRespawnTargets(const CityAssets& city);
 
 // city_collision_script.cpp (OG-468): PlayerTest::Respawn's nearest metatype-125 object.
 void verifyRespawnNearest();
+// OG-471: GSFailure::update's despawn of the +4 bit 7 list-0 objects after Respawn.
+void verifyFailureDespawnObjects();
 } // namespace city_collision

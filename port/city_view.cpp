@@ -1257,6 +1257,22 @@ std::vector<size_t> walkCityListZero(std::vector<CityListZeroObject> objects, co
     return vehicles;
 }
 
+bool cityListZeroObjectSpawned(const CityListZeroObject& object)
+{
+    return object.kind == CityListZeroObject::Kind::spawnSlot; // LevelObject::OnSpawn 0x317818: +4 |= 0x81
+}
+
+std::vector<CityListZeroObject> cityFailureDespawnObjects(std::vector<CityListZeroObject> objects)
+{
+    // GameObjectList::Add 0x314b0c appends: list 0 runs in Add order (equal sequences keep the caller's order).
+    std::stable_sort(objects.begin(), objects.end(),
+                     [](const CityListZeroObject& a, const CityListZeroObject& b) { return a.added < b.added; });
+    std::vector<CityListZeroObject> despawned;
+    for (const auto& object : objects)
+        if (cityListZeroObjectSpawned(object)) despawned.push_back(object); // 0x2e2290 lsls #0x18; 0x2e2296 despawn
+    return despawned;
+}
+
 std::vector<size_t> walkCitySpawnObjects(size_t slots, const CitySpawnWalkHooks& hooks)
 {
     std::vector<CityListZeroObject> objects;

@@ -535,6 +535,20 @@ struct CityListZeroObject {
     size_t index = 0;
 };
 
+// OG-471: LevelObject +4 bit 7 (0x80) of a list-0 object on CityRender's path. Its setters in the original (every
+// `orrs` of a #0x80-bit constant into a +4 word, llvm-objdump over the whole library): LevelObject::OnSpawn 0x317818
+// (+4 |= 0x81, 0x31781a; the vt+0x18 SpawnPoint::spawn 0x3067d5 calls on every SpawnPoint object it hands out),
+// Character::switchMoveAnimation 0x2f69c4 (the unnamed car an NPC got seated in, +0x1c NULL), SideMission::stop
+// 0x346ff8 and TaxiSideMission::dropOff 0x347f66 (side-mission objects). LevelObject::enable 0x316f55 (a script Enable:
+// the fight NPCs, the payphone attacker, the released production car) stores +4 |= 3 only, and CityRender runs no side
+// mission and seats no NPC in an unnamed car, so only the SpawnPoint objects carry the bit.
+bool cityListZeroObjectSpawned(const CityListZeroObject& object);
+// OG-471: GSFailure::update's despawn after a death's PlayerTest::Respawn (0x2e226e..0x2e229a): GameObjectManager::
+// GetFirst(0) (0x2e227a), each object's next (+0xc, 0x2e228e) read before its test, `lsls #0x18` of +4 (bit 7,
+// 0x2e2290) and GameObjectManager::despawn 0x316579 (0x2e2296) of each set one. Returns the objects to despawn, in
+// list 0's Add order.
+std::vector<CityListZeroObject> cityFailureDespawnObjects(std::vector<CityListZeroObject> objects);
+
 // OG-477: GS3DStuff::update's list-0 pass (0x2e0872..0x2e089a, 0x2e0b18..0x2e0b8e) over CityRender's SpawnPoint slots,
 // in slot order. For each occupied slot: checkForDespawn 0x2dd0c1 first (`despawn` decides and releases; a despawned
 // object takes nothing more this frame); then, kept, only when its +0x10 scene node is visible (vt+0x48, 0x2e0b26): a

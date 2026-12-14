@@ -1209,6 +1209,10 @@ struct CityRender : CityMaterialPipelines {
     bool hudVisible = true;            // CHudManager::isVisible (store)
     bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
     bool playerDeathFailure = false;   // PlayerTest flags240 0x4000 as production detects death
+    // OG-471: GSFailure::s_bCutsceneDie / Busted / MissionFailed 0x4b6dbc..0x4b6dbe of this world (cleared by the
+    // New Game's resetGame; the checkpoint save carries no blocks 9..11, so a Continue starts them clear too).
+    RetailFailureCutsceneStatics failureCutscenes;
+    std::vector<int32_t> failureCutsceneStarts; // the scripts its presses selected (Script::setState(2, -1), unrun)
     // OG-455: the GSFailure that CityMissionHost::enterFailure (GSFailure::ctor's statements) entered and the
     // failure press (GSFailure::update) leaves; its beginCutscene is closed by that press's endCutscene only.
     bool failureStateEntered = false;
@@ -1263,6 +1267,9 @@ struct CityRender : CityMaterialPipelines {
     // OG-482: `sceneEndObjectPasses`: a scene's last frames whose object pass ran as a cinematic frame's before the
     // scene's end; `heldObjectPasses`: mission title (Mission states 1 / 2) and script FadeOut frames that ran it.
     unsigned sceneEndObjectPasses = 0, heldObjectPasses = 0;
+    // OG-471: the SpawnPoint objects GSFailure::update's despawn after a death's Respawn released (0x2e2296), and the
+    // SpawnPoint slots still occupied right after that loop (none: every SpawnPoint object carries +4 bit 7).
+    unsigned failureSpawnDespawns = 0, failureSpawnsLeft = 0;
     // OG-484: `startObjectPasses`: frames that became a cinematic in that frame (a scene's or the payphone's start) and
     // ran the walking frame's object pass before the start; `hiddenPlayerVehicleFrames`: object passes whose Vehicle
     // part read PlayerTest::getVehicle 0x301231 as NULL (a cinematic during the player's exit).
@@ -4059,11 +4066,12 @@ public:
     void hideSkipButton() override { unbound("ScriptManager::hideSkipButton 0x33d195"); }
     int32_t scriptState(int32_t script) override
     {
-        // findScript(id)->getState(): production has no ScriptManager script table. Scripts 90
-        // and 91 (the busted and death cutscenes GSFailure starts) and 17 are not run by
-        // production, so none is in Script::State2.
-        unbound(script == 17 ? "Script 17 state" : script == 90 ? "Script 90 state" : "Script 91 state");
-        return 0;
+        // findScript(id)->getState() 0x3390e1 (Revive::update 0x338c41 reads 17, 90 and 91). OG-471: the production
+        // script table (CityRender::routeScripts, RetailScriptStateTable): script 17 is running from the startup
+        // script 94's UnlockScript(17) to its own closing (the payphone handoff's UnlockScript(18) and Script::
+        // finalize); the failure cutscene scripts 90 / 91 never run on this path (CityFailureCutsceneStartHost), so they
+        // read Script::State0.
+        return static_cast<int32_t>(city.routeScripts.state(script));
     }
     void lockSwitchWeapon() override { city.weaponSwitchLocked = true; }
     void unlockSwitchWeapon() override { city.weaponSwitchLocked = false; }
@@ -5240,6 +5248,34 @@ bool citySpawnsRun(const CityRender& city)
 // fightNpcObjects) take their NPC::Update (CityPlayback::updateFightNpc with the frame's `npcDeltaMs`) at their place
 // among the SpawnPoint objects (each at its spawn's place); `slots` false (citySpawnsRun false) walks the NPCs alone.
 void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
+
+// GameObjectManager::despawn 0x316579 of a SpawnPoint object on CityRender's path (unnamed: OnDespawn, then
+// SpawnPoint::releaseSpawnObject and Remove; a car's OnDespawn 0x310e75 -> clean 0x310dcd removeAI, a pedestrian's
+// NPC::OnDespawn 0x2fee69): its pool slot is free again. Shared by checkForDespawn's and forceDespawn's despawns in the
+// list-0 walk and GSFailure::update's despawn after Respawn (OG-471, despawnCityFailureSpawnedObjects). The Lock target
+// clear and EvNPCDespawn of despawn's head have no CityRender receiver (no SpawnPoint object is a lock target here).
+void despawnCitySpawnSlot(CityRender& city, size_t slot, const char* caller)
+{
+    const bool playerCar = citySpawnSlotIsPlaybackCar(city, slot);
+    if (playerCar) {
+        auto& playback = city.playback;
+        if (playback.vehicle->occupied)
+            throw std::logic_error(std::string("OG-477: ") + caller + " despawned the SpawnPoint car the player is seated "
+                                   "in (the driver's death is not modelled on this path).");
+        // GameObjectManager::despawn 0x316579 -> OnDespawn 0x310ea4 repairs the car (OG-472), which a DriveWell
+        // condition holding it goes on reading.
+        if (city.driveWellVehicles && playback.vehicle->physics)
+            city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
+        playback.vehicle.reset();
+        playback.postLcVehicleActive = false;
+    }
+    city.spawnScheduler->release(slot);
+    // OG-442: a pedestrian's NPC::OnDespawn 0x2fee69 -> ... Character::cleanPhysic 0x2f2fe1.
+    city.playback.releasePedestrianBody(slot);
+    city.spawnPoses[slot].reset();
+    if (playerCar) syncCitySpawnPlaybackCar(city); // the car binding the entry replaced comes back
+}
+
 unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint32_t elapsedMs,
                         const std::array<float, 3>& target, std::vector<CityListZeroObject> npcs = {},
                         double npcDeltaMs = 0, bool slots = true)
@@ -5287,23 +5323,7 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
         const bool playerCar = citySpawnSlotIsPlaybackCar(city, slot);
         const bool dead = playerCar && cityPlaybackCarDead(city); // Vehicle vt+0x54 isDead 0x307b71 (OG-480)
         if (!centers.checkForDespawn(pose->objectType, pose->motion.position, playerCar, dead)) return false;
-        if (playerCar) {
-            auto& playback = city.playback;
-            if (playback.vehicle->occupied)
-                throw std::logic_error("OG-477: GS3DStuff::checkForDespawn 0x2dd0c1 despawned the wrecked SpawnPoint car "
-                                       "the player is seated in (the driver's death is not modelled on this path).");
-            // GameObjectManager::despawn 0x316579 -> OnDespawn 0x310ea4 repairs the car (OG-472), which a DriveWell
-            // condition holding it goes on reading.
-            if (city.driveWellVehicles && playback.vehicle->physics)
-                city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
-            playback.vehicle.reset();
-            playback.postLcVehicleActive = false;
-        }
-        scheduler.release(slot);
-        // OG-442: a pedestrian's NPC::OnDespawn 0x2fee69 -> ... Character::cleanPhysic 0x2f2fe1.
-        city.playback.releasePedestrianBody(slot);
-        pose.reset();
-        if (playerCar) syncCitySpawnPlaybackCar(city); // the car binding the entry replaced comes back
+        despawnCitySpawnSlot(city, slot, "GS3DStuff::checkForDespawn 0x2dd0c1");
         return true;
     };
     hooks.nodeVisible = [](size_t) { return true; };
@@ -5320,9 +5340,7 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
             const auto update = city.playback.updatePedestrian(city.opening, city.terrain, slot, static_cast<int32_t>(elapsedMs));
             if (update.despawn) {
                 // GS3DStuff::forceDespawn 0x2db721 -> GameObjectManager::despawn 0x316579: checkForDespawn's despawn.
-                scheduler.release(slot);
-                city.playback.releasePedestrianBody(slot);
-                city.spawnPoses[slot].reset();
+                despawnCitySpawnSlot(city, slot, "GS3DStuff::forceDespawn 0x2db721");
                 return;
             }
             if (!update.walk) {
@@ -5348,6 +5366,26 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
     walkCityListZero(std::move(npcs), hooks, updateNpc);
     if (npcAfterSpawn) ++city.listZeroNpcsAfterSpawns;
     return pursuers;
+}
+
+// OG-471: GSFailure::update's despawn after a death's PlayerTest::Respawn (0x2e226e..0x2e229a): GameObjectManager::
+// GetFirst(0) (0x2e227a), then every list-0 object, its next read first (0x2e228e), whose +4 bit 7 is set (`lsls
+// #0x18`, 0x2e2290) is GameObjectManager::despawn'd (0x316579, 0x2e2296). The bit is LevelObject::OnSpawn 0x317818's
+// (+4 |= 0x81), so the SpawnPoint objects (traffic cars, pedestrians, a bound SpawnPoint player car) go, in list 0's Add
+// order (cityFailureDespawnObjects); the script-enabled fight NPCs (LevelObject::enable 0x316f55: +4 |= 3) stay.
+void despawnCityFailureSpawnedObjects(CityRender& city)
+{
+    std::vector<CityListZeroObject> objects;
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot)
+        if (const auto& pose = city.spawnPoses[slot])
+            objects.push_back({pose->listZeroAdded, CityListZeroObject::Kind::spawnSlot, slot});
+    city.playback.fightNpcObjects(city.opening, objects);
+    for (const auto& object : cityFailureDespawnObjects(std::move(objects))) {
+        despawnCitySpawnSlot(city, object.index, "GSFailure::update 0x2e2296 (GameObjectManager::despawn)");
+        ++city.failureSpawnDespawns;
+    }
+    city.failureSpawnsLeft = static_cast<unsigned>(
+        std::count_if(city.spawnPoses.begin(), city.spawnPoses.end(), [](const auto& pose) { return pose.has_value(); }));
 }
 
 // OG-470: the start of one GS3DStuff::update on CityRender's path (presentImages, before the frame's mission step, the
@@ -6134,7 +6172,10 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
     if (const auto nearest = cityNearestRespawnTarget(city.respawnTargets, city.playback.player->position)) {
         const auto destination = cityTeleportTarget(city.respawnTargets[*nearest]);
         if (city.opening.vehicleCharacterClips) {
-            teleportCityPlayerTo(city, destination, city.scriptPlayerCinematic);
+            // OG-471: ScriptManager::isInCinematic is false at the press: ScriptManager::update's failure block ran
+            // ScriptManager::setState(0) 0x33f1ed (0x33f5f0) before pushing GSFailure, and nothing sets +0x10 while
+            // GSFailure is on top (isInCinematic 0x33d04d reads +0x10). teleportTo reads it only in its seated branch, which flags240 = 0 skips.
+            teleportCityPlayerTo(city, destination, false);
         } else {
             // Without the clips there is no native PlayerTest (flags240, +372, the animations, CHudManager::walking):
             // teleportTo's pose statements on the production host: the target's GetRotation (vt+0x34) into the scene
@@ -6149,6 +6190,31 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
     city.playback.controlUnlock();
     city.factions.init();
 }
+
+// OG-471: the callees of retailGSFailureStartCutscene (GSFailure::update 0x2e2168..0x2e22f6) on the City Play path's
+// press. findScript(17)->getState() reads the production script table (CityRender::routeScripts: script 17 runs from
+// the startup's UnlockScript(17) to its closing), so the press in the opening starts nothing, as the original's. The
+// static bytes are CityRender::failureCutscenes. Character::isDead (vt+0x54) is the death production detected
+// (playerDeathFailure); +0x1a8 has no production field (no arrest: CityMissionHost::playerUnknown424). Script::setState(2,
+// -1) of 0x5b / 0x5a / 0x5c has no CityRender ScriptManager to run the script: 91 and 90 are CinematicStart (15),
+// Dialog(0, 2, 0x305c / 0x3060) and CinematicEnd (16) (90 also Wait(0)), which need ScriptManager +16's cinematic state,
+// its letterbox and the slot-2 dialogue hosts; 92 is Wait(0), whose finalize runs ScriptManager::saveGame. The start is
+// counted as an unbound callee and the table is left alone (a running entry nobody runs would hold Revive's wait on 91
+// and 90 forever and reach rewindRunningScripts' route restart). Open (MISSIONS.md "OG-471").
+struct CityFailureCutsceneStartHost {
+    CityRender& city;
+    int32_t scriptState(int32_t id) { return static_cast<int32_t>(city.routeScripts.state(id)); }
+    RetailFailureCutsceneStatics& cutscenes() { return city.failureCutscenes; }
+    bool playerDead() { return city.playerDeathFailure; }
+    bool playerArrested() { return false; }
+    void startScript(int32_t id)
+    {
+        ++city.missionUnboundCalls[id == 0x5b ? "Script::setState(2, -1) of failure cutscene script 91 (no CityRender ScriptManager)"
+                                   : id == 0x5a ? "Script::setState(2, -1) of failure cutscene script 90 (no CityRender ScriptManager)"
+                                                : "Script::setState(2, -1) of failure cutscene script 92 (no CityRender ScriptManager)"];
+        city.failureCutsceneStarts.push_back(id);
+    }
+};
 
 // OG-466: Vehicle::disable 0x310fa9's PlayerTest statements (RetailPlayer::vehicleDisabled) for the CityPlayback car a
 // scripted mission's rewind disables (Script::rewind's vt+0x78 at 0x339afa), before the car goes. With
@@ -11936,6 +12002,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->clearMenuPointerEvents();
                 if (cityRender->startup->advance(opening, delta, playCue, skip)) {
                     playback.elapsedMs = opening.handoffMs;
+                    // OG-471: the startup script 94's last command, UnlockScript(17) (Script::unlockScript 0x339269,
+                    // setState(2, -1)), into the production script table; script 17 then runs until its closing's
+                    // UnlockScript(18) and Script::finalize (activateNextMissionCheckpoint's hand-off).
+                    handOffRouteScripts(*cityRender, {static_cast<int32_t>(opening.nextScript)});
                     if (opening.missionTitle) {
                         if (cityRender->startup->beginMission(opening.nextScript) != opening.missionTitle->id)
                             throw std::runtime_error("Opening script selected a different mission title.");
@@ -11972,6 +12042,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-460: GSFailure::update's popState (0x2e2206) changes the top state in this _Update.
                     cityRender->stateMachineTopChanged = true;
                     cityMissionAudio(*cityRender, [](RetailAudio& audio) { audio.endCutscene(); });
+                    // OG-471: then the failure cutscene start (0x2e2168..0x2e22f6), unless script 17 is in state 2.
+                    {
+                        CityFailureCutsceneStartHost cutscene{*cityRender};
+                        retailGSFailureStartCutscene(cutscene);
+                    }
                     // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
                     // ScriptManager::respawnFromBustedOrDie(unknown424) 0x33e7ed (a new Revive) unless
                     // achievement 3 is complete and 4 is not, then PlayerTest::Respawn (0x2e226a).
@@ -11982,6 +12057,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, false);
                         }
                         cityRespawnPlayer(*cityRender, respawnFromVehicle);
+                        // OG-471: then the despawn of every list-0 object with +4 bit 7 (0x2e226e..0x2e229a).
+                        despawnCityFailureSpawnedObjects(*cityRender);
                         cityRender->playerDeathFailure = false;
                     }
                     // OG-462: a living player (a lost race, a failed condition) gets no Respawn. OG-466: every press
@@ -11991,9 +12068,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // 0x2e21dc), else enterMode(0, player, 0.0f, 0) (0x2e230c). The test has no Vehicle::isDead
                     // (cityFailureCameraSeated, not Script::rewind's keep test). After a death's Respawn (flags240 = 0)
                     // it is mode 0 on the player, in the opening (whose next update's rebuild then drops the pose) and
-                    // in a scripted mission alike. Not run (open, MISSIONS.md "OG-466"): the once-only failure cutscene
-                    // scripts 0x5a / 0x5b / 0x5c (0x2e2168..0x2e22f6: no production script table) and the death
-                    // branch's GameObjectManager::despawn of +4 bit 7 objects (0x2e2290: the ambient spawns).
+                    // in a scripted mission alike. OG-471: the failure cutscene selection runs above (the selected
+                    // script's own commands stay unrun, CityFailureCutsceneStartHost) and the death branch's despawn of +4
+                    // bit 7 objects (0x2e2296) after Respawn.
                     {
                         const bool clips = cityRender->opening.vehicleCharacterClips.has_value();
                         const bool seated = cityFailureCameraSeated(playback.vehicle, clips ? &cityRender->scriptPlayerCar : nullptr);
@@ -18930,6 +19007,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("Lost-race smoke: the rewinding frame's SpawnPoint walk did not run "
                                                          "at its start.");
                             std::cout << "OG-468: the lost race's rewind ran after its frame's object pass.\n" << std::flush;
+                            // OG-471: a living player's press: GSFailure::update's cutscene start selects the mission
+                            // failure script 92 (0x5c; unrun on CityRender), and no Respawn or despawn follows.
+                            if (render.failureCutsceneStarts != std::vector<int32_t>{0x5c} || render.failureCutscenes.die ||
+                                !render.failureCutscenes.missionFailed || render.failureSpawnDespawns != 0)
+                                throw std::runtime_error("Lost race smoke: the press did not select script 92 alone, or despawned.");
+                            std::cout << "OG-471: the lost race's press selected failure cutscene script 92 (no Respawn, no "
+                                         "despawn).\n" << std::flush;
                             std::cout << "OG-462: the press left the lost race to the next ScriptManager::update, which "
                                          "rewound it " << rewindFrames << " frame(s) later: the Lincoln was disabled (the "
                                          "player not seated), the player stayed on foot at the exit with health "
@@ -19338,6 +19422,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (!entrySound || render.failureCaptionAnimation != 4 || render.failureStateEntered)
                                 throw std::runtime_error("Script 36's driver death did not enter GSFailure's cutscene with "
                                                          "priority sound 18 and END, or the press did not end it.");
+                            // OG-471: script 17 is finalized after the opening, so the press selected the death's once-only
+                            // cutscene script 91 (0x5b; unrun on CityRender, CityFailureCutsceneStartHost), then despawned every
+                            // SpawnPoint object (+4 bit 7) after Respawn.
+                            std::cout << "OG-471: script 36's death press selected failure cutscene script";
+                            for (const auto id : render.failureCutsceneStarts) std::cout << " " << id;
+                            std::cout << " and despawned " << render.failureSpawnDespawns << " SpawnPoint objects after "
+                                         "Respawn (" << render.failureSpawnsLeft << " left).\n" << std::flush;
+                            if (render.failureCutsceneStarts != std::vector<int32_t>{0x5b} || !render.failureCutscenes.die ||
+                                render.failureCutscenes.busted || render.failureCutscenes.missionFailed ||
+                                render.failureSpawnsLeft != 0 || render.routeScripts.state(17) != RetailScriptVm::State::locked)
+                                throw std::runtime_error("Script 36's death press did not select script 91 once or left a "
+                                                         "SpawnPoint object.");
                             for (int step = 0; step < 400 && (render.revive || !render.nextMissionMarker); ++step) update(100);
                             if (render.revive || !render.nextMissionMarker || render.script36PickupScript ||
                                 playback.playerHealth != CityPlayback::playerMaxHealth || playback.vehicle ||
@@ -19941,6 +20037,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << render.respawnTargets[*respawnTarget].actor << " ("
                                   << playback.player->position[0] << ", " << playback.player->position[1] << ", "
                                   << playback.player->position[2] << ").\n" << std::flush;
+                        // OG-471: script 17 runs from the startup's UnlockScript(17) to its closing, so GSFailure::update's
+                        // failure cutscene start (0x2e2168) is skipped; the despawn after Respawn (0x2e2296) found no
+                        // SpawnPoint object (none spawns before the payphone gameplay).
+                        if (render.routeScripts.state(17) != RetailScriptVm::State::running ||
+                            !render.failureCutsceneStarts.empty() || render.failureCutscenes.die ||
+                            render.failureSpawnDespawns != 0 || render.failureSpawnsLeft != 0)
+                            throw std::runtime_error("Opening retry smoke: script 17 was not running at the press, or the "
+                                                     "press started a failure cutscene script or despawned an object.");
+                        std::cout << "OG-471: script 17 was in state 2 at the press: no failure cutscene script started; "
+                                  << render.failureSpawnDespawns << " SpawnPoint objects despawned after Respawn.\n"
+                                  << std::flush;
                         // OG-462: the press is GSFailure::update's and its dtor's statements only. Respawn's health
                         // (+0xe0 = getMaxHealth, 0x304a5c) and wanted reset are done; the failed attempt is not rewound
                         // yet: the playback still has the wrecked car and the player's pose, the Mission is idle (no
@@ -20002,11 +20109,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << render.revive.has_value() << ".\n" << std::flush;
                     }
                     std::vector<std::vector<unsigned>> revivalSounds;
+                    std::vector<int32_t> reviveStates; // OG-471: Revive::update's states, in order
                     for (int step = 0; step < 400 && render.revive; ++step) {
+                        if (reviveStates.empty() || reviveStates.back() != render.revive->state)
+                            reviveStates.push_back(render.revive->state);
                         update(100);
                         revivalSounds.push_back(playingSounds());
                     }
                     if (render.revive) throw std::runtime_error("Opening retry smoke: the Revive did not finish.");
+                    {
+                        // OG-471: Revive::update 0x338c41's state 2 reads findScript(17)->getState() == 2 and takes state 4
+                        // (PlayerTest::setCash(0)), not the cash animations of state 3.
+                        std::cout << "OG-471: Revive states";
+                        for (const auto state : reviveStates) std::cout << " " << state;
+                        std::cout << "; cash " << playback.playerCash << ".\n" << std::flush;
+                        if (reviveStates.empty() || reviveStates.back() != 4 ||
+                            std::find(reviveStates.begin(), reviveStates.end(), 3) != reviveStates.end() || playback.playerCash != 0)
+                            throw std::runtime_error("Opening retry smoke: the Revive did not take state 4 under script 17.");
+                    }
                     {
                         // OG-456: the retry stops no sound. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
                         // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or

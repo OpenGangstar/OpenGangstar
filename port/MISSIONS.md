@@ -475,11 +475,13 @@ The opening smoke test prints that list. OG-149 leaves 11 entries:
 7. Revive `findScript(90)->getState()`.
 8. Revive `findScript(91)->getState()`.
 
-   For 6 to 8, production has no ScriptManager script table. Script 17 is
-   played natively (CityStartupPlayback, then CityPlayback), and scripts 90 and
-   91 (the busted and death cutscenes) are never run, so each state is
-   answered as 0. In the original, a death while script 17 is in State2 takes
-   Revive state 4 (`setCash(0)`). Production takes the penalty path.
+   OG-471: 6 to 8 are bound. They read the production script table
+   (`CityRender::routeScripts`, a `RetailScriptStateTable`). Script 17 is in it
+   from the startup script 94's UnlockScript(17) to its closing (the payphone
+   handoff's UnlockScript(18) and Script::finalize), so a death in the opening
+   takes Revive state 4 (`PlayerTest::setCash(0)`), as in the original. Scripts
+   90 and 91 (the busted and death cutscenes) never run on CityRender (section
+   "OG-471"), so they read State0.
 9. Revive busted path: `WeaponManager::getKeepWeaponsWhenBustedCost` 0x331a09.
 10. Revive busted path: `PlayerTest::isRichAsCroesus` 0x300de5.
 11. Revive busted path: `pushState<GSBustedMenu>`.
@@ -2496,3 +2498,108 @@ Deviations and open items:
   script 32's cinematic has none. Both are covered by the unit tests.
 - The opening's own stages (script 18 before the LC title, the loco guard, the post-LC drive) keep their per-stage
   restarts (OG-462). The loco guard branch now restarts the running route script.
+
+## OG-471: GSFailure's despawn after Respawn, its failure cutscene start, and script 17 in the script table
+
+Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings in `port/build/reviews/OG-471/arm/`):
+
+- **The +4 bit 7 setters.** Every `orrs` of a constant with bit 7 into a LevelObject +4 word in the library (a scan of
+  the whole disassembly, `arm/bit7_setters.txt`): LevelObject::OnSpawn 0x317818 (`+4 |= 0x81`, 0x31781a; vt+0x18, run
+  by SpawnPoint::spawn 0x3067d5 on every SpawnPoint object it hands out), Character::switchMoveAnimation 0x2f69c4 (the
+  car an NPC got seated in when the car has no name, +0x1c NULL), SideMission::stop 0x346ff8 and
+  TaxiSideMission::dropOff 0x347f66. LevelObject::OnDespawn 0x31780c clears only bit 0. LevelObject::enable 0x316f55
+  (a script Enable) stores `+4 |= 3`. So bit 7 marks a spawned object: on CityRender's path the SpawnPoint traffic
+  cars and pedestrians (and a SpawnPoint car bound as the player's car); the fight NPCs, the payphone attacker and the
+  released production car are script-enabled level objects without it, and CityRender runs no side mission and seats
+  no NPC in an unnamed car.
+- **GSFailure::update's despawn** (0x2e226e..0x2e229a), after PlayerTest::Respawn (0x2e226a) in a death's (or an
+  arrest's) branch: GameObjectManager::GetFirst(0) (0x2e227a); for each object its next (+0xc, 0x2e228e) is read first,
+  then `lsls #0x18` of +4 (0x2e2290) and GameObjectManager::despawn 0x316579 (0x2e2296) when bit 7 is set. despawn
+  clears a matching Lock target, raises EvNPCDespawn for an NPC or a Vehicle, disables a named object, and for an
+  unnamed one runs OnDespawn, then SpawnPoint::releaseSpawnObject and Remove (s_type 5 / 3) or RemoveAndDestroy.
+- **The failure cutscene start** (0x2e2168..0x2e22f6), right after SoundManager::endCutscene (0x2e2164): unless
+  findScript(17)->getState() == 2 (0x2e216c..0x2e2178), the first unseen of three static bytes selects one script for
+  Script::setState(2, -1) 0x33922d (0x2e22c4..0x2e22ce) and the byte is set (0x2e22d4): s_bCutsceneDie (0x2e2180) with
+  isDead (vt+0x54, 0x2e22b4) gives 0x5b (91); s_bCutsceneBusted (0x2e218e) with +0x1a8 (0x2e22e0) gives 0x5a (90);
+  s_bCutsceneMissionFailed (0x2e219c) gives 0x5c (92) unconditionally. Each byte is read before its player test.
+- **The scripts** (allscripts.gmap): 91 is CinematicStart (15), Dialog(0, 2, 0x305c) and CinematicEnd (16); 90 is
+  CinematicStart, Dialog(0, 2, 0x3060), CinematicEnd and Wait(0); 92 is Wait(0). Each is top level, so its
+  Script::finalize runs ScriptManager::saveGame. Revive::update 0x338c41 waits while 90 (busted) or 91 (dead) is in
+  state 2, and takes state 4 (PlayerTest::setCash(0)) while 17 is.
+- **Script 17's span.** New Game's resetGame starts script 94 (its first command is opcode 4), whose last command is
+  UnlockScript(17). Script 17's last commands are PlayScript(84) (149), 150, MissionOver (151) and UnlockScript(18)
+  (152); its end finalizes it in the same update. During PlayScript(84) at 26 and 149 script 17 waits for its child
+  (state 3).
+- **ScriptManager::isInCinematic at the press.** ScriptManager::update's failure block calls ScriptManager::setState(0)
+  0x33f1ed (0x33f5f0) before it pushes GSFailure, and isInCinematic 0x33d04d reads that +0x10. Nothing sets it while
+  GSFailure is on top, so PlayerTest::Respawn's teleportTo sees false (and reads it only in the seated branch, which
+  Respawn's flags240 = 0 skips).
+
+Port:
+
+- **The despawn after Respawn.** `cityFailureDespawnObjects` (city_view) is the loop over list 0 in Add order with
+  `cityListZeroObjectSpawned` (bit 7 is OnSpawn's: the SpawnPoint slots). `despawnCityFailureSpawnedObjects`
+  (vulkan.cpp) runs it on the press after `cityRespawnPlayer`, over the occupied SpawnPoint slots and the fight NPCs
+  (CityPlayback::fightNpcObjects), and despawns each through `despawnCitySpawnSlot`, which the list-0 walk's
+  checkForDespawn and forceDespawn despawns now share (the code was the walk's lambda). The Lock target clear and
+  EvNPCDespawn have no CityRender receiver, as in the walk.
+- **Script 17 in the production table.** The startup's handoff (script 94's UnlockScript(17)) is
+  `handOffRouteScripts(17)`, so script 17 is running in `CityRender::routeScripts` until the payphone handoff's
+  `activateNextMissionCheckpoint` finalizes it and unlocks 18. A Continue clears the table as before (LoadAndApply's
+  resetGame), so 17 is not running after it. The rewind loop now also rewinds 17 in the opening; it stays running (no
+  parent), and the opening branch does not read the rewound list. The PlayScript(84) child phases are not tracked
+  (17 stays in state 2 there; no failure source runs during those fades).
+- **Revive's script states** (`CityReviveHost::scriptState`) read the table: a death in the opening takes Revive state
+  4 (`setCash(0)`) instead of the penalty animations of state 3.
+- **The failure cutscene start** is one body, `retailGSFailureStartCutscene` (retail_gs_failure.h), for
+  RetailGSFailure::update and the City press (`CityFailureCutsceneStartHost`: the table's script 17,
+  `CityRender::failureCutscenes` for the three bytes, playerDeathFailure for isDead, no arrest). In the opening script
+  17 is running and nothing starts. After the opening the press selects 91 for a death and 92 for a living player,
+  and sets the byte.
+- **Respawn's teleport** passes false for teleportTo's cinematic flag (ScriptManager::setState(0) at 0x33f5f0).
+
+Moved outputs (each value comes only from this change; see the review folder's `logs/`):
+
+- `--opening-retry-smoke-test`: two added OG-471 lines (script 17 running at the press, no cutscene script, 0
+  SpawnPoint objects despawned: none spawns before the payphone gameplay; Revive states `4`, cash 0). The unbound
+  callee list loses `CHudManager::switchWeapon 0x3238ad x1`, `Script 17 state x1` and `Script 91 state x1`, and
+  `WeaponManager::lockAllWeapons 0x3319a1` goes from x2 to x1: Revive state 4 runs only the closing lockAllWeapons and
+  clearContextArmor. Everything else, the 207 cm walk included, is unchanged.
+- Matrix: cp36 adds one line (script 36's death press selected script 91 and despawned 5 SpawnPoint objects, 0
+  left) and cp33_lost one line (the lost race's press selected script 92, no Respawn, no despawn). No other line of
+  the 15 cases moves, cp31's Randomizer and lrand48 included: after the Respawn teleport to the marker every despawned
+  object was beyond its outer centre, and no lrand48 draw falls between the press and the next frame-start walk.
+- Evidence: a diagnostic toggle (Revive's states answered 0, no cutscene start, no despawn) restores the base retry
+  smoke and orch b158's cp36 and cp33_lost exactly (OG-471 lines aside); three identical runs of each moved case.
+
+Tests: tests/city_collision_script.cpp `verifyFailureDespawnObjects` (Add order with equal sequences, only the bit-7
+kind, the kind table); tests/city_collision_assets.cpp `verifyRetailRespawnTargets` adds a synthetic district (heap
+fixture over the retail metatypes catalogue) with a list-1 Respawn, a type-9 SpawnPoint named Respawn, a list-2
+object of another metatype and one list-2 Respawn: only the last is a target. RetailGSFailure::update's oracle test
+(retail_gs_failure) covers the shared cutscene start. Mutations: the loader without the list-2 test (OG-468's
+surviving r3) and without the SpawnPoint skip fail the fixture; the despawn without the Add-order sort or with every
+kind fail verifyFailureDespawnObjects; the cutscene start gated on state 3 instead of 2, or without the death byte's
+store, fail retail_gs_failure.
+
+Open:
+
+- **The failure cutscene scripts 90 / 91 / 92 are selected but not run.** CityRender has no ScriptManager to run
+  them: 91 and 90 need ScriptManager +16's cinematic state (CinematicStart / CinematicEnd, the letterbox) and the
+  slot-2 dialogue hosts (MenuManager::setText with its layout, getTextId, the dialog arrow, the dialog character
+  animation, checkScreenPress, the screen size and +416); 92's finalize needs ScriptManager::saveGame. The start is
+  counted as an unbound callee (`Script::setState(2, -1) of failure cutscene script 9x`) and the table is left alone:
+  a running entry nobody runs would hold Revive's wait on 90 / 91 forever and reach rewindRunningScripts' route
+  restart (which throws for an id without an entrance). In the original the first death after the opening shows the
+  death dialogue before Revive's cash animation; here Revive starts at once.
+- **The checkpoint save carries no blocks 9..11** (the cutscene bytes): saveOpeningCheckpoint writes none and
+  restoreOpeningCheckpoint restores none, so a Continue starts them clear.
+- **No smoke runs Respawn without the player car clips.** Every car the retail data binds has its clips
+  (bindCityVehiclePlayerClips), so the no-clips teleport (teleportTo's three pose statements) is reachable only with
+  other game data; a smoke would need a harness shortcut that drops CityOpening::vehicleCharacterClips, which also
+  changes the entry and exit the retry smoke runs.
+- **Which car each running script enabled is still not tracked.** rewindFailedAttempt and Vehicle::disable's player
+  branch treat the CityPlayback car of any nextMissionVehicleActive mission as the running script's action-active
+  car; each Enable site (bindMissionVehicle) would have to record the script that issued it.
+- **The opening still rebuilds its playback on retry.** The opening is a CityPlayback timeline, not a script run by
+  a VM, so there is no command-0 restart to stand on; script 17 now has a table entry, but its commands are not
+  executed from it.

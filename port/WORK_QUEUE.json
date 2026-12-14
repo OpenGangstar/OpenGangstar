@@ -10529,9 +10529,9 @@
     },
     {
       "id": "OG-471",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retry leftovers: identify the +4 bit 7 setter and port the despawn after Respawn (0x2e2290); a production script table so the failure cutscene scripts 0x5b/0x5a/0x5c can start (once-only, setState(2,-1), skipped while script 17 is in state 2; scriptState 17/90/91 unbound); pass false for the cinematic flag into Respawn's teleport; a synthetic district fixture that kills the no-list-2-test mutation; the no-clips teleport path smoke; track which car each script enabled; a rewindable opening.",
-      "notes": "From the OG-468 review."
+      "notes": "From the OG-468 review. Done (BATCH159, no pin moved): the despawn after Respawn (GSFailure::update 0x2e226e..0x2e229a, +4 bit 7 from LevelObject::OnSpawn 0x31781a) despawns list-0 SpawnPoint objects in Add order through the shared despawnCitySpawnSlot; the failure-cutscene selection (0x2e2168..0x2e22f6: none while script 17 is in state 2; death 0x5b, busted 0x5a, mission failed 0x5c, once each) is one shared retailGSFailureStartCutscene used by RetailGSFailure and the CityRender press; script 17 is tracked in routeScripts and CityReviveHost::scriptState 17/90/91 are bound; Respawn's teleport passes cinematic false; a synthetic district fixture kills OG-468's surviving mutation. Open: the selected cutscene scripts 90/91/92 are not run in CityRender (counted unbound; OG-491); the checkpoint save lacks blocks 9..11 and the tutorial flags (OG-492); no-clips teleport smoke (unreachable from retail data); per-script enabled-car tracking; a rewindable opening."
     },
     {
       "id": "OG-472",
@@ -10640,6 +10640,18 @@
       "status": "TODO",
       "description": "CityRender Item pickups: dropped Items (Item::drop 0x2fc851 from NPC::die; cash and weapons) become drawn, collectible world objects as in the original (GameObjectManager Item lists, the pickup collision and its effect on the player), replacing the CityDroppedItem records; also draw the dead-body fade alpha and the blood puddle.",
       "notes": "From the OG-489 review."
+    },
+    {
+      "id": "OG-491",
+      "status": "TODO",
+      "description": "CityRender failure cutscenes: run the scripts GSFailure selects (90 busted, 91 death, 92 mission failed: CinematicStart, Dialog slot 2, CinematicEnd, Wait), with the cinematic state and letterbox, the slot-2 dialogue hosts, Revive's wait on 90/91 and script 92's finalize (ScriptManager::saveGame); consume CityRender::failureCutsceneStarts.",
+      "notes": "From the OG-471 review. Today the selection is counted as an unbound callee and the cutscene is silently skipped (player-visible)."
+    },
+    {
+      "id": "OG-492",
+      "status": "TODO",
+      "description": "Checkpoint save fidelity: saveOpeningCheckpoint and the checkpoint restore write and read blocks 9..11 (the three failure-cutscene once-only flags) and the tutorial flags 6/7/18/19, as SaveGame::LoadAndApply reads them (retail_save already supports the blocks). Will change the Continue smoke output.",
+      "notes": "From the OG-471 review."
     }
   ],
   "orchestrator_resources": [
