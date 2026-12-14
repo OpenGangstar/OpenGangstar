@@ -85,6 +85,8 @@ RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, i
 std::vector<SaveBlock> sampleRetailSave(const RetailSavedState& state, int32_t version, int32_t resetContext);
 void writeRetailSave(const ResourceFileSystem& files, const RetailSavedState& state,
                      int32_t version, int32_t resetContext);
+// The bytes writeWindowsOpeningCheckpoint writes to OpenGangstar.sav (version 0x30500, reset context 0).
+SaveBytes encodeWindowsOpeningCheckpoint(const RetailSavedState& state);
 void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const RetailSavedState& state);
 // The Windows checkpoint (OpenGangstar.sav) as the main menu reads it (its FileStream::Exist 0x34edd9
 // answer and the achievements it restores): the save codec's state, checked by
@@ -110,6 +112,34 @@ std::optional<int32_t> windowsCheckpointHandoff(const std::vector<SaveScriptComp
 // windowsCheckpointHandoff, or a RetailSaveError naming ScriptManager::update 0x33f511 /
 // Script::execute 0x33cf55 and the restored scripts production cannot run.
 int32_t requireWindowsCheckpointHandoff(const RetailSavedState& state);
+
+// OG-492: the tutorial / cutscene statics the Windows checkpoint carries. SaveGame::SampleAndSave 0x344821 writes
+// all seven unconditionally (one BlockInt each, the static's byte): 6 at 0x344ae8, 7 at 0x344b08, 9 / 10 / 11 at
+// 0x344b78 / 0x344b8e / 0x344ba4, 18 / 19 at 0x344cb4 / 0x344ccc. The CityRender start owns four of them:
+// block 7 WantedLevelManager::s_bTutoWantedLevel 0x4baa6c (CityRender::wanted's RetailWantedLevelManager::
+// tutorialShown) and blocks 9..11 GSFailure::s_bCutsceneDie / Busted / MissionFailed 0x4b6dbc..0x4b6dbe
+// (CityRender::failureCutscenes). Blocks 6 (Checkpoint::s_bTutoCallContact 0x4b7e54, set by Checkpoint::enable
+// 0x2f7569) and 18 / 19 (CControlManager::s_cameraTutorial 0x4b9885 / s_sniperTutorial 0x4b9884, set by
+// CControlManager::enterSniping 0x32d299) have no CityRender setter and are not written (SAVES.md, OG-492).
+struct WindowsCheckpointFlags {
+    bool wantedTutorial = false;        // block 7
+    bool deathCutscene = false;         // block 9
+    bool bustedCutscene = false;        // block 10
+    bool failedMissionCutscene = false; // block 11
+    bool operator==(const WindowsCheckpointFlags& other) const
+    {
+        return wantedTutorial == other.wantedTutorial && deathCutscene == other.deathCutscene &&
+               bustedCutscene == other.bustedCutscene && failedMissionCutscene == other.failedMissionCutscene;
+    }
+    bool operator!=(const WindowsCheckpointFlags& other) const { return !(*this == other); }
+};
+// Sets the four fields, so sampleRetailSave writes blocks 7 and 9..11 in SampleAndSave's places (7 after block 4,
+// 9..11 after the stats, before block 12).
+void storeWindowsCheckpointFlags(RetailSavedState& state, const WindowsCheckpointFlags& flags);
+// What LoadAndApply 0x34425d leaves in the four statics: resetGame(true, -1) 0x33ed95 clears them (0x33ee40..
+// 0x33ee78), then each block present stores value > 0 (the shared tail 0x344520..0x344532). An absent block is
+// false.
+WindowsCheckpointFlags windowsCheckpointFlags(const RetailSavedState& state);
 
 // ---------------------------------------------------------------------------------------------
 // Original SaveGame / Persistence / Preferences (OG-127). See SAVES.md.

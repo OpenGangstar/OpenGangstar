@@ -2591,8 +2591,9 @@ Open:
   a running entry nobody runs would hold Revive's wait on 90 / 91 forever and reach rewindRunningScripts' route
   restart (which throws for an id without an entrance). In the original the first death after the opening shows the
   death dialogue before Revive's cash animation; here Revive starts at once.
-- **The checkpoint save carries no blocks 9..11** (the cutscene bytes): saveOpeningCheckpoint writes none and
-  restoreOpeningCheckpoint restores none, so a Continue starts them clear.
+- ~~**The checkpoint save carries no blocks 9..11**~~ (the cutscene bytes). Done in OG-492: saveOpeningCheckpoint
+  writes blocks 7 and 9..11 in SampleAndSave 0x344821's places and restoreOpeningCheckpoint restores them
+  (SAVES.md, "Checkpoint blocks (OG-492)"). Blocks 6, 18 and 19 stay unwritten: no CityRender setter.
 - **No smoke runs Respawn without the player car clips.** Every car the retail data binds has its clips
   (bindCityVehiclePlayerClips), so the no-clips teleport (teleportTo's three pose statements) is reachable only with
   other game data; a smoke would need a harness shortcut that drops CityOpening::vehicleCharacterClips, which also

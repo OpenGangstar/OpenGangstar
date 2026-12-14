@@ -10649,9 +10649,9 @@
     },
     {
       "id": "OG-492",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Checkpoint save fidelity: saveOpeningCheckpoint and the checkpoint restore write and read blocks 9..11 (the three failure-cutscene once-only flags) and the tutorial flags 6/7/18/19, as SaveGame::LoadAndApply reads them (retail_save already supports the blocks). Will change the Continue smoke output.",
-      "notes": "From the OG-471 review."
+      "notes": "From the OG-471 review. Done (BATCH161): the CityRender checkpoint save writes block 7 (WantedLevelManager::s_bTutoWantedLevel) and blocks 9..11 (GSFailure::s_bCutsceneDie/Busted/MissionFailed) in SampleAndSave 0x344821 order through retail_save (encodeWindowsOpeningCheckpoint over sampleRetailSave, no second writer); Continue restores them with LoadAndApply 0x34425d's rule (store 0, then 1 if value > 0; absent reads false, as after resetGame). No pin moved; one OG-492 line per Continue run. Open: blocks 6 (Checkpoint::enable never runs on CityRender), 18/19 (no sniper mode) left out, equivalent on load; block 15 root-script table; blocks 2/3/13/14 and 17 context 1 have no owner; no restore-side test catches a 9/11 swap; no smoke saves at a real post-van checkpoint with the wanted tutorial set."
     }
   ],
   "orchestrator_resources": [

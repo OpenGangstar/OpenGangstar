@@ -45,11 +45,17 @@ void writeContinueSmokeCheckpoint(ResourceFileSystem& assets, const std::filesys
     state.position = position;
     state.armor[0] = 0;
     state.completedScripts = {{windowsOpeningCheckpointScript, -1}};
+    // OG-492: the statics a checkpoint saved after a death and a lost mission carries (blocks 7, 9, 11 set and 10
+    // clear, so a swap with block 10 shows; verifyCheckpointFlags sets each block alone), which the Continue smoke
+    // checks CityRender restores.
+    const WindowsCheckpointFlags flags{true, true, false, true};
+    storeWindowsCheckpointFlags(state, flags);
     writeWindowsOpeningCheckpoint(assets, state);
     const auto menu = readWindowsOpeningCheckpoint(assets);
     const auto game = loadWindowsCheckpointGame(assets, loadCityScriptProgram(assets));
     const auto* loaded = game && game->loaded ? &game->state : nullptr;
     if (!menu || !loaded || loaded->cash != state.cash || loaded->position != state.position ||
+        windowsCheckpointFlags(*loaded) != flags || windowsCheckpointFlags(*menu) != flags ||
         loaded->armor != state.armor || loaded->completedScripts.size() != 1 ||
         loaded->completedScripts.front().script != windowsOpeningCheckpointScript ||
         requireWindowsCheckpointHandoff(*loaded) != windowsOpeningCheckpointScript)

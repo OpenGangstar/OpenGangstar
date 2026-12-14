@@ -3614,11 +3614,33 @@ CityScriptProgram payphoneLockProgram(const CityPayphoneRoute& route)
              {87, route.killedCommandPayload}, {23, route.disableCommandPayload}}};
 }
 
-void saveOpeningCheckpoint(CityRender& city, const ResourceFileSystem& assets, int32_t script,
-                           std::optional<int32_t> parallelScript = {})
+// OG-492: the four SampleAndSave statics CityRender owns (WindowsCheckpointFlags, retail_save.h): block 7
+// WantedLevelManager::s_bTutoWantedLevel (the retained RetailWantedLevelManager::tutorialShown) and blocks 9..11
+// GSFailure::s_bCutsceneDie / Busted / MissionFailed (CityRender::failureCutscenes, OG-471).
+WindowsCheckpointFlags cityCheckpointFlags(CityRender& city)
+{
+    return {city.wanted.manager().tutorialShown, city.failureCutscenes.die, city.failureCutscenes.busted,
+            city.failureCutscenes.missionFailed};
+}
+
+// What SaveGame::LoadAndApply 0x34425d leaves in those statics (resetGame's clear, then blocks 7 / 9..11).
+void restoreCityCheckpointFlags(CityRender& city, const RetailSavedState& checkpoint)
+{
+    const auto flags = windowsCheckpointFlags(checkpoint);
+    city.wanted.manager().tutorialShown = flags.wantedTutorial;
+    city.failureCutscenes.die = flags.deathCutscene;
+    city.failureCutscenes.busted = flags.bustedCutscene;
+    city.failureCutscenes.missionFailed = flags.failedMissionCutscene;
+}
+
+// The state saveOpeningCheckpoint writes (nullopt without a player). OG-492: the four statics above are written
+// as SampleAndSave writes them; blocks 2, 3, 6, 13, 14, 18, 19 and the other context's 17 stay unwritten
+// (SAVES.md, "Checkpoint blocks (OG-492)").
+std::optional<RetailSavedState> openingCheckpointState(CityRender& city, int32_t script,
+                                                       std::optional<int32_t> parallelScript = {})
 {
     const auto& playback = city.playback;
-    if (!playback.player) return;
+    if (!playback.player) return std::nullopt;
     RetailSavedState save;
     save.cash = playback.playerCash;
     save.context = 0;
@@ -3628,6 +3650,31 @@ void saveOpeningCheckpoint(CityRender& city, const ResourceFileSystem& assets, i
     save.completedScripts.push_back({script, -1});
     if (parallelScript) save.completedScripts.push_back({*parallelScript, -1});
     if (city.achievements) city.achievements->capture(save);
+    storeWindowsCheckpointFlags(save, cityCheckpointFlags(city));
+    return save;
+}
+
+// OG-492 smoke: the checkpoint saveOpeningCheckpoint would write now, as its bytes (encodeWindowsOpeningCheckpoint)
+// read back by Continue's ScriptManager::loadGame (retailCheckpointLoadGame over a ScriptManager of allscripts.gmap,
+// as loadWindowsCheckpointGame runs it), without writing a file: the four statics LoadAndApply restores.
+WindowsCheckpointFlags reloadCityCheckpointFlags(CityRender& city, ResourceFileSystem& assets, int32_t script,
+                                                 std::optional<int32_t> parallelScript = {})
+{
+    const auto state = openingCheckpointState(city, script, parallelScript);
+    if (!state) throw std::runtime_error("OG-492: no player to sample a checkpoint from.");
+    RetailScriptExecution scripts(loadCityScriptProgram(assets));
+    const auto game = retailCheckpointLoadGame(encodeWindowsOpeningCheckpoint(*state), scripts);
+    if (!game.loaded) throw std::runtime_error("OG-492: SaveGame::LoadAndApply refused the sampled checkpoint.");
+    requireWindowsCheckpointState(game.state);
+    return windowsCheckpointFlags(game.state);
+}
+
+void saveOpeningCheckpoint(CityRender& city, const ResourceFileSystem& assets, int32_t script,
+                           std::optional<int32_t> parallelScript = {})
+{
+    const auto state = openingCheckpointState(city, script, parallelScript);
+    if (!state) return;
+    const auto& save = *state;
     try {
         writeWindowsOpeningCheckpoint(assets, save);
     } catch (const std::runtime_error& error) {
@@ -7084,6 +7131,8 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     city.startup.reset();
     if (city.achievements)
         city.achievements->restore(sampleRetailSave(checkpoint, windowsOpeningCheckpointVersion, 0));
+    // OG-492: LoadAndApply cases 7 / 9 / 10 / 11 (the shared tail 0x344520..0x344532) after resetGame's clear.
+    restoreCityCheckpointFlags(city, checkpoint);
     if (postLc) {
         playback.openingMissionsPaid[1] = true;
         playback.openingMissionsPaid[2] = postLoco;
@@ -16222,6 +16271,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         !cityRender->achievements || !savedAchievements ||
                         cityRender->achievements->stat(49) != savedAchievements->stat(49))
                         throw std::runtime_error("Continue did not restore the saved player, stats, and next objective.");
+                    {
+                        // OG-492: SaveGame::LoadAndApply's blocks 7 / 9..11 reached the CityRender statics.
+                        const auto saved = windowsCheckpointFlags(*checkpoint);
+                        const auto restored = cityCheckpointFlags(*cityRender);
+                        std::cout << "OG-492: Continue restored blocks 7, 9, 10, 11: wanted tutorial "
+                                  << restored.wantedTutorial << ", death cutscene " << restored.deathCutscene
+                                  << ", busted cutscene " << restored.bustedCutscene << ", mission failed cutscene "
+                                  << restored.failedMissionCutscene << ".\n" << std::flush;
+                        if (restored != saved)
+                            throw std::runtime_error("Continue did not restore the checkpoint's tutorial / cutscene "
+                                                     "statics (blocks 7, 9..11).");
+                    }
                     const auto script = requireWindowsCheckpointHandoff(*checkpoint);
                     const bool postScript36 = script == windowsPostScript36CheckpointScript;
                     const bool postScript33 = postScript36 || script == windowsPostScript33CheckpointScript;
@@ -19135,6 +19196,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (render.failureCutsceneStarts != std::vector<int32_t>{0x5c} || render.failureCutscenes.die ||
                                 !render.failureCutscenes.missionFailed || render.failureSpawnDespawns != 0)
                                 throw std::runtime_error("Lost race smoke: the press did not select script 92 alone, or despawned.");
+                            {
+                                // OG-492: the checkpoint written now carries the mission failed byte (block 11 = 1).
+                                const auto reloaded =
+                                    reloadCityCheckpointFlags(render, *assets, windowsPostScript32CheckpointScript);
+                                std::cout << "OG-492: after the lost race a checkpoint (33) reloads through "
+                                             "ScriptManager::loadGame with wanted tutorial "
+                                          << reloaded.wantedTutorial << ", death cutscene " << reloaded.deathCutscene
+                                          << ", busted cutscene " << reloaded.bustedCutscene
+                                          << ", mission failed cutscene " << reloaded.failedMissionCutscene << ".\n"
+                                          << std::flush;
+                                if (reloaded != cityCheckpointFlags(render) || !reloaded.failedMissionCutscene)
+                                    throw std::runtime_error("The lost race's mission failed byte did not reload from its "
+                                                             "checkpoint.");
+                            }
                             std::cout << "OG-471: the lost race's press selected failure cutscene script 92 (no Respawn, no "
                                          "despawn).\n" << std::flush;
                             std::cout << "OG-462: the press left the lost race to the next ScriptManager::update, which "
@@ -19557,6 +19632,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 render.failureSpawnsLeft != 0 || render.routeScripts.state(17) != RetailScriptVm::State::locked)
                                 throw std::runtime_error("Script 36's death press did not select script 91 once or left a "
                                                          "SpawnPoint object.");
+                            {
+                                // OG-492: the checkpoint written now carries the death byte, and a Continue reads it
+                                // back (block 9 = 1; 7, 10, 11 as CityRender holds them).
+                                const auto reloaded = reloadCityCheckpointFlags(
+                                    render, *assets, windowsPostScript33CheckpointScript, windowsPostScript33ParallelScript);
+                                std::cout << "OG-492: after script 36's death a checkpoint (36 + 43) reloads through "
+                                             "ScriptManager::loadGame with wanted tutorial "
+                                          << reloaded.wantedTutorial << ", death cutscene " << reloaded.deathCutscene
+                                          << ", busted cutscene " << reloaded.bustedCutscene
+                                          << ", mission failed cutscene " << reloaded.failedMissionCutscene << ".\n"
+                                          << std::flush;
+                                if (reloaded != cityCheckpointFlags(render) || !reloaded.deathCutscene)
+                                    throw std::runtime_error("Script 36's death byte did not reload from its checkpoint.");
+                            }
                             for (int step = 0; step < 400 && (render.revive || !render.nextMissionMarker); ++step) update(100);
                             if (render.revive || !render.nextMissionMarker || render.script36PickupScript ||
                                 playback.playerHealth != CityPlayback::playerMaxHealth || playback.vehicle ||

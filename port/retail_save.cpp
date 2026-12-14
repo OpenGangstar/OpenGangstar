@@ -354,10 +354,14 @@ void writeRetailSave(const ResourceFileSystem& files, const RetailSavedState& st
     files.replaceSaveFile(retailSaveFilename, encodeRetailSave(sampleRetailSave(state, version, resetContext)));
 }
 
+SaveBytes encodeWindowsOpeningCheckpoint(const RetailSavedState& state)
+{
+    return encodeRetailSave(sampleRetailSave(state, windowsOpeningCheckpointVersion, 0));
+}
+
 void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const RetailSavedState& state)
 {
-    files.replaceSaveFile(windowsCheckpointFilename,
-                          encodeRetailSave(sampleRetailSave(state, windowsOpeningCheckpointVersion, 0)));
+    files.replaceSaveFile(windowsCheckpointFilename, encodeWindowsOpeningCheckpoint(state));
 }
 
 std::optional<SaveBytes> readWindowsCheckpointBytes(const ResourceFileSystem& files)
@@ -441,6 +445,22 @@ int32_t requireWindowsCheckpointHandoff(const RetailSavedState& state)
                           "], which no production Script VM site runs (production stages only the Windows "
                           "checkpoint handoffs 18, 19, 20, 25..33, 36 + 43 and 37 + 43; the ScriptManager "
                           "that runs every script is the world session's, which production does not compose)");
+}
+
+void storeWindowsCheckpointFlags(RetailSavedState& state, const WindowsCheckpointFlags& flags)
+{
+    // SampleAndSave 0x344821: `ldrb` of each static, then a BlockInt (0 or 1) through Persistence::WriteBlock.
+    state.wantedTutorial = flags.wantedTutorial;               // 0x344af4..0x344b08
+    state.deathCutscene = flags.deathCutscene;                 // 0x344b5c..0x344b78
+    state.bustedCutscene = flags.bustedCutscene;               // 0x344b7c..0x344b8e
+    state.failedMissionCutscene = flags.failedMissionCutscene; // 0x344b92..0x344ba4
+}
+
+WindowsCheckpointFlags windowsCheckpointFlags(const RetailSavedState& state)
+{
+    // resetGame(true, -1)'s cleared static when the block is absent; RetailSavedStateTarget::setFlag stored value > 0.
+    return {state.wantedTutorial.value_or(false), state.deathCutscene.value_or(false),
+            state.bustedCutscene.value_or(false), state.failedMissionCutscene.value_or(false)};
 }
 
 // ---------------------------------------------------------------------------------------------

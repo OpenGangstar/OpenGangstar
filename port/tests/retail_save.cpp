@@ -235,6 +235,70 @@ void verifyScriptManagerRestore()
 // refused LoadAndApply applied, then resetGame(false, -1)'s resetNumMissionStat (stats 24 / 49, achievements 0..5).
 // OG-476: WeaponManager::lockAllWeapons 0x3319a1 over the save codec's model: the active context alone, list
 // entries 1..9 locked (entry 0 stays), the active context's ammo 0; the other context keeps both.
+// OG-492: the Windows checkpoint's tutorial / cutscene statics (WindowsCheckpointFlags: blocks 7, 9, 10, 11) through
+// retail_save: each block in SampleAndSave 0x344821's place (7 after block 4 at 0x344b08, 9 / 10 / 11 after the stats
+// at 0x344b78 / 0x344b8e / 0x344ba4, before block 12 at 0x344bc6), one BlockInt of the static's byte; read back by
+// the codec (the menu's read), by Continue's ScriptManager::loadGame (retailCheckpointLoadGame) and by
+// LoadAndApply's value > 0 test (0x344526..0x344530). Blocks 6, 18 and 19 have no CityRender setter and stay unwritten.
+void verifyCheckpointFlags()
+{
+    const auto require = [](bool condition, const std::string& message) {
+        if (!condition) throw std::runtime_error("OG-492: " + message);
+    };
+    auto scripts = scriptTable(106);
+    const auto cases = std::make_unique<std::vector<WindowsCheckpointFlags>>(std::vector<WindowsCheckpointFlags>{
+        {false, false, false, false}, {true, false, false, false}, {false, true, false, false},
+        {false, false, true, false}, {false, false, false, true}, {true, true, true, true}});
+    for (const auto& flags : *cases) {
+        auto state = std::make_unique<RetailSavedState>();
+        state->cash = 250;
+        state->context = 0;
+        state->position = SavePosition{1.f, 2.f, 3.f};
+        state->armor[0] = 75;
+        state->completedScripts = {{windowsOpeningCheckpointScript, -1}};
+        state->statUpdates = {{0, 4}, {49, 2}};
+        storeWindowsCheckpointFlags(*state, flags);
+        const auto bytes = std::make_unique<SaveBytes>(encodeWindowsOpeningCheckpoint(*state));
+        const auto blocks = std::make_unique<std::vector<SaveBlock>>(decodeRetailSave(*bytes));
+        std::vector<int32_t> ids;
+        for (const auto& block : *blocks) ids.push_back(block.id);
+        require(ids == std::vector<int32_t>{-1, 0, 1, 17, 4, 7, 8, 8, 9, 10, 11, 12},
+                "the checkpoint blocks are not in SampleAndSave's order (7 after 4, 9..11 after the stats).");
+        const bool values[4] = {flags.wantedTutorial, flags.deathCutscene, flags.bustedCutscene,
+                                flags.failedMissionCutscene};
+        const int32_t flagIds[4] = {7, 9, 10, 11};
+        for (int i = 0; i < 4; ++i) {
+            const auto block = std::find_if(blocks->begin(), blocks->end(),
+                                            [&](const SaveBlock& entry) { return entry.id == flagIds[i]; });
+            require(std::get<int32_t>(block->value) == int32_t{values[i]},
+                    "block " + std::to_string(flagIds[i]) + " does not hold its static's byte.");
+            // The BlockInt bytes: id, payload size 4, the value (Persistence::WriteBlock 0x3434ed).
+            const SaveBytes expected{static_cast<uint8_t>(flagIds[i]), 0, 0, 0, 4, 0, 0, 0,
+                                     static_cast<uint8_t>(values[i]), 0, 0, 0};
+            require(std::search(bytes->begin(), bytes->end(), expected.begin(), expected.end()) != bytes->end(),
+                    "block " + std::to_string(flagIds[i]) + " is not a BlockInt.");
+        }
+        require(windowsCheckpointFlags(restoreRetailSavedState(*blocks, 0)) == flags,
+                "the codec's read did not restore the four statics.");
+        const auto game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(*bytes, *scripts));
+        require(game->loaded && windowsCheckpointFlags(game->state) == flags,
+                "Continue's ScriptManager::loadGame did not restore the four statics.");
+        require(!game->state.callContactTutorial && !game->state.cameraTutorial && !game->state.sniperTutorial,
+                "blocks 6, 18 or 19 were written without a CityRender setter.");
+        requireWindowsCheckpointState(game->state);
+    }
+    // Absent blocks leave resetGame(true, -1)'s cleared statics; a present block stores value > 0.
+    require(windowsCheckpointFlags(RetailSavedState{}) == WindowsCheckpointFlags{},
+            "an absent block did not read as resetGame's false.");
+    const auto loose = std::make_unique<std::vector<SaveBlock>>(std::vector<SaveBlock>{
+        {-1, int32_t{windowsOpeningCheckpointVersion}}, {4, SavePosition{1.f, 2.f, 3.f}}, {7, int32_t{-2}},
+        {9, int32_t{5}}, {10, int32_t{0}}, {11, int32_t{1}}, {9, int32_t{0}}, {11, int32_t{2}}});
+    const auto looseGame =
+        std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(encodeRetailSave(*loose), *scripts));
+    require(windowsCheckpointFlags(looseGame->state) == WindowsCheckpointFlags{false, false, false, true},
+            "LoadAndApply's value > 0 test or its last-block-wins store was not followed.");
+}
+
 void verifyLockAllWeaponsModel()
 {
     for (const int32_t active : {0, 1}) {
@@ -1032,6 +1096,7 @@ try {
     verifyLockAllWeaponsModel();
     verifyRestore();
     verifyScriptManagerRestore();
+    verifyCheckpointFlags();
     verifyCheckpointResetState();
     verifyAchievementState();
     verifySaveDirectory();

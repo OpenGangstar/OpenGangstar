@@ -155,7 +155,9 @@ Nothing is dropped. `RetailSavedStateTarget` is the target into
 encoder. It writes only the fields a snapshot has, and inserts a block 12
 before an armor pair so that LoadAndApply puts the armor in the right
 context. `OpenGangstar.sav` is a Windows file, so it does not have to match
-SampleAndSave's fixed layout. It uses the same block writer.
+SampleAndSave's fixed layout. It uses the same block writer, and writes the
+blocks it has in SampleAndSave's order; which blocks the checkpoint writes is
+"Checkpoint blocks (OG-492)".
 
 OG-315 / OG-183: Continue loads `OpenGangstar.sav` through
 `ScriptManager::loadGame(false)` 0x33ef25 itself (see "Continue (OG-183)"
@@ -532,6 +534,83 @@ codec read (`readWindowsOpeningCheckpoint`). The handoff test loop includes
 `RetailSavedStateTarget::resetGame` comment no longer claims the original
 reset clears the achievements.
 
+## Checkpoint blocks (OG-492)
+
+The original saves at a mission checkpoint with `ScriptManager::saveGame` 0x33e8fd (and `Mission::start` 0x3363d1):
+a `SaveGame`, then `SampleAndSave(GetDefaultFilename())` 0x344821. The Windows checkpoint writer
+(`saveOpeningCheckpoint` in vulkan.cpp, through `openingCheckpointState` and `encodeWindowsOpeningCheckpoint`,
+which is `sampleRetailSave` with version 0x30500 and reset context 0) stands for it. Every block SampleAndSave
+writes, in its order, with its `Persistence::WriteBlock` 0x3434ed call (arm/ in the OG-492 review folder; the flag
+statics resolved through the GOT, base 0x4b0048):
+
+| ID | SampleAndSave (`bl WriteBlock`) | Value | Windows checkpoint | LoadAndApply 0x34425d (jump table case) |
+|----|------|------|------|------|
+| -1 | 0x3448ca (`movs #1; rsbs` 0x3448c0) | 0x30500 | written | 0x3446fe, read only |
+| 15 | 0x344d60, loop from 0x34490a (`movs #0xf` 0x3448de); root scripts with `Script::getState` 0x3390e1 != 0 | (id, Script +0x38) | **block 0** (id, context -1) for the handoff script(s) instead | 0x3443e0 findScript, setState(2, context); block 0: 0x3446c0 setState(2, -1) |
+| 1 | 0x34493c | cash, PlayerTest +0x1a4 | written | 0x344690 setCash |
+| 3 | 0x344982 / 0x34499e, 7 types x context | getAmmo 0x331409 | not written (no WeaponManager) | 0x34464a setAmmo |
+| 2 | 0x3449d4 / 0x344a08, 10 weapons x context | getWeaponInList, isLocked, getClip, getClipSize | not written (no WeaponManager) | 0x34466e |
+| 17 | 0x344a38 (`movs #0x11` 0x344a1e), context 0 then 1 | (context, +0x1fc[context]) | context 0 only | 0x34439a current context = min(second, 200) |
+| 4 | 0x344a80 | player position | written | 0x344626 SetPosition, Respawn |
+| - | GetFirst(0) / GetFirst(1) 0x344a8c / 0x344aac, SampleObject 0x343df1 | nothing | - | - |
+| 6 | 0x344ae8 (`movs #6` 0x344acc, `ldrb` 0x344ae0) | Checkpoint::s_bTutoCallContact 0x4b7e54 | **not written** (open) | 0x3445e4 (GOT load 0x344608) |
+| 7 | 0x344b08 (`movs #7` 0x344af4, `ldrb` 0x344b04) | WantedLevelManager::s_bTutoWantedLevel 0x4baa6c | **written (OG-492)** | 0x3445bc (0x3445e0) |
+| 8 | 0x344b4a (`movs #8` 0x344b1c), every stat | (id, Stat::getValue 0x344d8d) | written (`RetailAchievementState::capture`) | 0x344534 |
+| 9 | 0x344b78 (`movs #9` 0x344b5c, `ldrb` 0x344b70) | GSFailure::s_bCutsceneDie 0x4b6dbc | **written (OG-492)** | 0x3444fa (0x34451e) |
+| 10 | 0x344b8e (`movs #0xa` 0x344b7c) | GSFailure::s_bCutsceneBusted 0x4b6dbd | **written (OG-492)** | 0x3444d2 (0x3444f6) |
+| 11 | 0x344ba4 (`movs #0xb` 0x344b92) | GSFailure::s_bCutsceneMissionFailed 0x4b6dbe | **written (OG-492)** | 0x3444aa (0x3444ce) |
+| 12 | 0x344bc6 (`movs #0xc` 0x344bb0) | PlayerTest +0x1ac | written (0) | 0x344478 switchContext |
+| 13 | 0x344be8 (`movs #0xd` 0x344bd4) | getWeaponLimitedTo(-1) 0x3311d1 | not written (no WeaponManager) | 0x344448 limitToWeapon |
+| 14 | 0x344c08 (`movs #0xe` 0x344bf2) | PlayerTest +0x17f byte | not written (no owner) | 0x344418, +0x17f = 1 (`strb` 0x344444) whatever the value |
+| 16 | 0x344c8c (`movs #0x10` 0x344c0c), each completed achievement | id | written (`capture`) | 0x3443be completeAchievement |
+| 18 | 0x344cb4 (`movs #0x12` 0x344c9c) | CControlManager::s_cameraTutorial 0x4b9885 | **not written** (open) | 0x344376 (0x344396) |
+| 19 | 0x344ccc (`movs #0x13` 0x344cb8) | CControlManager::s_sniperTutorial 0x4b9884 | **not written** (open) | 0x344316, body 0x3447a8 |
+
+The seven flag cases of LoadAndApply share one tail, 0x344520..0x344532: `strb 0` to the static (0x344524), then
+`strb 1` (0x344530) when the value is > 0. They apply only when `GSLoading::isGameLoaded`; before them
+`resetGame(true, -1)` 0x33ed95 clears all seven (0x33ee40..0x33ee78). So an absent block leaves its static false.
+
+**What OG-492 changed.** `openingCheckpointState` stores the four CityRender statics
+(`storeWindowsCheckpointFlags`, `cityCheckpointFlags`): block 7 is the retained
+`RetailWantedLevelManager::tutorialShown` (set by the ported WantedLevelManager when the level rises outside a
+cinematic, WANTED.md), and 9 / 10 / 11 are `CityRender::failureCutscenes` (set by the GSFailure press, OG-471).
+`sampleRetailSave` puts them in SampleAndSave's places: 7 after block 4, 9..11 after the stats and before block 12.
+All four are written on every checkpoint, 0 or 1, as SampleAndSave writes them. `restoreOpeningCheckpoint` (Continue)
+stores `windowsCheckpointFlags(checkpoint)` back (`restoreCityCheckpointFlags`): resetGame's false for an absent
+block, else the block's value > 0. The OG-476 fallback (LoadAndApply false) keeps a fresh CityRender's false, as
+`resetGame(false, -1)` clears the seven statics. The files stay readable by the retail format reader
+(`decodeRetailSave`, `retailLoadAndApply`): the blocks are BlockInts in the jump table.
+
+**Open (not written; the loaded state keeps resetGame's value).**
+
+- Block 6, `Checkpoint::s_bTutoCallContact`. Its only setter is `Checkpoint::enable` 0x2f7569 (tutorials enabled,
+  metatype 26, `Mission::failureCount` 0x335ca5 > 0, not in a cinematic; then the 0x307e / 0x307f tutorial push).
+  CityRender enables no checkpoint through `Checkpoint::enable` (`CityCheckpointHost` throws for its callees), so it
+  has no value for the static; after a mission failure the original's would be true at the next metatype-26 enable.
+  Writing 0 would invent it. Nothing on CityRender reads it.
+- Blocks 18 / 19, `CControlManager::s_cameraTutorial` / `s_sniperTutorial`. Their only setter is
+  `CControlManager::enterSniping` 0x32d299 with weapon type 9 / 8 current. CityRender has no WeaponManager and no
+  sniper handler (blocks 2, 3 and 13 are left out for the same reason); the port's statics
+  (`RetailControlManager::cameraTutorialShown` / `sniperTutorialShown`) belong to the world session's
+  CControlManager. Nothing on CityRender reads them.
+- Block 15. The original writes (id, Script +0x38) for every root script whose state is not 0; the checkpoint writes
+  block 0 (context -1) for the handoff script(s) alone. LoadAndApply applies both through setState(2, context). A
+  faithful block 15 needs a ScriptManager table of every root script with its context (OG-149).
+- Blocks 2, 3, 13 (no WeaponManager, OG-153), block 17 for context 1 and block 14 (no PlayerTest +0x200 / +0x17f
+  owner). Note the original's own loss: the context-1 pair is applied to the current context after the context-0
+  pair, so the original's Continue ends with the context-1 armor in context 0 (and block 14 sets +0x17f to 1). The
+  checkpoint writes the context-0 pair alone, so a Continue keeps the saved context-0 armor.
+
+Tests: `verifyCheckpointFlags` (tests/retail_save.cpp) round-trips each of the four blocks alone and together
+through `encodeWindowsOpeningCheckpoint`, the codec read and `retailCheckpointLoadGame`, checks the block order and
+the BlockInt bytes, that 6 / 18 / 19 stay unwritten, and LoadAndApply's value > 0 and last-block-wins stores. The
+Continue smoke (`--continue-smoke-test`, and `--pedestrian-hit-smoke-test`, which takes the same checkpoint) writes its
+script 18 checkpoint with blocks 7, 9 and 11 set and 10 clear, and prints and checks the four statics CityRender
+holds after Continue (`OG-492: Continue restored blocks 7, 9, 10, 11: ...`; every matrix Continue prints it too).
+The matrix's script 36 death and lost race sample the checkpoint they would write at the press and read it back
+through ScriptManager::loadGame without a file (`reloadCityCheckpointFlags`): block 9 = 1 after the death, block
+11 = 1 after the lost race.
+
 ## Mission binding
 
 `RetailMissionHost::sampleAndSave()` (Mission::start 0x3363d1,
@@ -572,9 +651,10 @@ The rest have no production owner. An answer for them would be invented:
   are 7 ammo counters per context. Production has no weapon objects to hold that state.
 - `scriptCount` and `savedScript` (block 15). Production has per-site `RetailScriptExecution`s.
   It has no ScriptManager table of root scripts with their states and contexts.
-- `flag` (blocks 6, 7, 9, 10, 11, 18 and 19). Production never runs the systems that set these
-  flags: `Checkpoint::enable`, the wanted tutorial, the GSFailure cutscenes, and the camera and
-  sniper tutorials.
+- `flag` blocks 6, 18 and 19. Production never runs the systems that set these flags:
+  `Checkpoint::enable` 0x2f7569 and `CControlManager::enterSniping` 0x32d299. Since OG-471 / OG-492
+  blocks 7 (the ported WantedLevelManager's `tutorialShown`) and 9..11 (`CityRender::failureCutscenes`)
+  have production owners, and the Windows checkpoint writes them ("Checkpoint blocks (OG-492)").
 - `contextArmor(1)` and `playerFlag383` (PlayerTest +0x17f).
 
 Writing these blocks from defaults would put a file in `Gangstar2.sav` that the original would
