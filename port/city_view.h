@@ -1086,6 +1086,9 @@ struct CityPlayback {
     // CityRender's player does not carry: counted by type, open item).
     std::uint64_t playerShots = 0, playerShotHits = 0, playerReloads = 0;
     std::map<int32_t, std::uint64_t> playerUnboundGunAttacks;
+    // OG-499: PlayerTest::Update 0x304ec9's lock block found the locked fight NPC dead and ran PlayerTest::onObjectKilled
+    // 0x304c05 on it (the probes' count).
+    std::uint64_t playerLockKills = 0;
     // OG-497: PlayerTest::switchWeapon runs (playerSwitchWeapon) and its NPC::notifyTargeted calls.
     std::uint64_t playerWeaponSwitches = 0, playerTargetNotifications = 0;
     // OG-489 / OG-490: the probe count of the Item::drop calls NPC::die made on CityRender's path.
@@ -1498,6 +1501,10 @@ struct CityPlayback {
     // lock state (empty: no acquire). OG-461: the on-foot attack button outside the fight scripts: with no payphone
     // attacker the press and release still reach COnFootControlHandler (the punch swings at nothing); `stickReleased`
     // as for punchLocoOpponent.
+    // OG-499: PlayerTest::Update 0x304ec9's lock block over locoLockTarget (punchLocoOpponent): a dead target gets
+    // PlayerTest::onObjectKilled 0x304c05 (cityPlayerOnNpcKilled: the kill line, EvPlayer(22) 0 / 7 / 1), then a dead,
+    // hidden (disabled) or near-vertical target is let go. Returns the target kept (end: none); the caller stores it.
+    std::map<std::string, CityFightOpponent, std::less<>>::iterator updateLocoLock(const CityOpening& opening);
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                double deltaMs, bool pressed, bool locked, bool released = false, bool stickMoved = false,
                                const std::function<bool()>& acquireLock = {}, bool stickReleased = false);

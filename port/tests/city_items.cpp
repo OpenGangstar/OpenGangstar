@@ -412,6 +412,11 @@ void playerGunFight()
     require(playback.playerReloads == 1 && beretta->clip() == 12 && manager.getAmmo(1) == 12,
             "Character::checkForWeaponReload did not reload the empty Beretta from the ammunition.");
     require(traces > 0 && playback.npcShots == 0, "The Player's shots played no bullet trace, or counted as NPC shots.");
+    // OG-499: the dead Loco (+428 6, +4 0x244 without bit 7) was the lock: PlayerTest::Update's lock block ran
+    // PlayerTest::onObjectKilled 0x304c05 once (no kill line for +428 6, EvPlayer(22, 1)) and let it go.
+    require(loco.health <= 0 && playback.playerLockKills == 1 && std::count(events.begin(), events.end(), 1) == 1 &&
+                !playback.locoLockTarget,
+            "The dead locked Loco did not get PlayerTest::onObjectKilled's EvPlayer(22, 1) once and lose the lock.");
     // The Beretta hangs from the Player's hand nodes (WeaponManager::setWeapon's r_h_weapon-node) on
     // its combat clip.
     {
@@ -462,6 +467,57 @@ void playerGunFight()
     require(!cityPlayerGunCarried(playerActor, *beretta), "The Player without clip 53 still carries the Beretta.");
     playback.playerArmory = nullptr;
     std::cout << "City Player gun: the Beretta drawn, fired, hit and reloaded; the unbound gun counted, punched with Fists.\n";
+}
+
+// OG-499: PlayerTest::Update 0x304ec9's lock block over a dead locked fight NPC (CityPlayback::updateLocoLock, the
+// fight scripts' attack path): PlayerTest::onObjectKilled 0x304c05's NPC branch (retailPlayerOnKilledNpc) by NPC +428 and +4 bit 7:
+// a cop (+428 3, bit 7) raises EvPlayer(22, 7) after its lrand48 kill-line draw, a civilian (+428 0, bit 7) EvPlayer 0
+// after its draw, an NPC without bit 7 (+428 5) EvPlayer 1 with no draw; then the lock goes. A live lock is kept and
+// raises nothing.
+void playerLockKill()
+{
+    const auto terrain = city_collision::armedTestTerrain();
+    struct Case {
+        std::uint32_t flags4;
+        std::int32_t category;
+        std::int32_t state;
+        int draws;
+    };
+    for (const auto& c : {Case{0x2c4, 3, 7, 1}, Case{0x2c4, 0, 0, 1}, Case{0x244, 5, 1, 0}}) {
+        {
+            auto opening = city_collision::armedTestOpening(0);
+            opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x244, 0); // +428 6: no AI walk
+            RetailRandom48 random, probe;
+            CityPlayback playback;
+            playback.random48 = &random;
+            playback.player = CityPlayerPose{{0, -400, 0}, 0};
+            std::vector<std::int32_t> events;
+            playback.playerEvent = [&](std::int32_t id) { events.push_back(id); };
+            playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+            auto& loco = playback.locoOpponents.at("Loco_00");
+            // The kill's words, set after the spawn (AIManager::addAI's controller for +428 0 / 3 walks NPC::goToNextPoint,
+            // which the fixture's melee AI does not run): onObjectKilled reads NPC +428 and LevelObject +4 there.
+            opening.actors.front().npcRecord->fields[0] = c.category;
+            loco.melee.flags4 = c.flags4;
+            playback.locoLockTarget = "Loco_00";
+            const auto step = [&] { playback.punchLocoOpponent(opening, terrain, 16, false, false); };
+            step();
+            require(events.empty() && playback.locoLockTarget == std::optional<std::string>{"Loco_00"} &&
+                        playback.playerLockKills == 0,
+                    "A live locked fight NPC got PlayerTest::onObjectKilled or lost the lock.");
+            loco.health = 0;
+            step();
+            for (int d = 0; d < c.draws; ++d) probe.lrand48();
+            require(events == std::vector<std::int32_t>{c.state} && playback.playerLockKills == 1 &&
+                        !playback.locoLockTarget && random.state() == probe.state(),
+                    "PlayerTest::onObjectKilled of a dead locked fight NPC (+428 " + std::to_string(c.category) +
+                        ") did not raise EvPlayer(22, " + std::to_string(c.state) + ") after " +
+                        std::to_string(c.draws) + " lrand48 draws and let the lock go.");
+            step();
+            require(events.size() == 1, "PlayerTest::onObjectKilled ran again after the lock went.");
+        }
+    }
+    std::cout << "City Player lock: PlayerTest::onObjectKilled of a dead locked fight NPC, EvPlayer 7 / 0 / 1.\n";
 }
 
 // OG-498: the dual guns (DoubleBeretta 2, DoubleUzi 6) and the two-handed guns (AK47 3, Shotgun 4) on CityPlayback's
@@ -1047,6 +1103,7 @@ int main(int argc, char** argv)
         spawnRootMatrix();
         playerWeapons();
         playerGunFight();
+        playerLockKill();
         playerDualAndTwoHandedGuns();
         playerWeaponSwitch();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);

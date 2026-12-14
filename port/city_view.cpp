@@ -3007,6 +3007,12 @@ struct CityPlaybackAiPlayer final : CityAiManager::Player {
     bool exists() override { return playback.player.has_value(); }
     bool seated() override { return playback.vehicle && playback.vehicle->occupied; }
     RetailVehicle* vehicle() override { return cityPlayerHeldVehicle(playback); }
+    // OG-499: the CityPlayback player pose (MeleeNpc's player position).
+    std::optional<std::array<float, 3>> position() override
+    {
+        if (!playback.player) return std::nullopt;
+        return playback.player->position;
+    }
     CityPlayback& playback;
 };
 
@@ -8003,6 +8009,41 @@ static std::optional<std::string> cityAcquireLocoTarget(CityPlayback& playback, 
     return playback.locoLockTarget;
 }
 
+// OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target) over the fight Character lock
+// (locoLockTarget), run by punchLocoOpponent; returns the target kept (end: none or let go). The caller stores the lock.
+// Open (OG-499): punchPayphoneOpponent, the attack path outside the fight scripts, does not run it, although
+// PlayerTest::Update runs it every frame: enabling it there moves the cp25_2..cp28_5 matrix pins (scripts 25..28's
+// fights release dead targets sooner), outside OG-499's gun scope.
+std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::updateLocoLock(const CityOpening& opening)
+{
+    auto target = locoLockTarget ? locoOpponents.find(*locoLockTarget) : locoOpponents.end();
+    // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target): a dead target (vt+0x54) is let go
+    // (onObjectKilled, then _SetTarget(0, ...)); so is one whose scene node is hidden (a disabled Character:
+    // LevelObject::disable's setVisible(false)); else, when the direction to it, normalised, has
+    // |dot(normal, (0, 0, 1))| > cosf(0.2617994f) (more than 75 degrees off the horizontal), _SetTarget(0, true).
+    if (target != locoOpponents.end()) {
+        const auto& locked = target->second;
+        // OG-499: a dead target first gets PlayerTest::onObjectKilled 0x304c05 (0x3056fc..0x305700, then the release at
+        // 0x305224): its NPC branch (retailPlayerOnKilledNpc: the kill line for +428 0..3, then EvPlayer(22) 0 / 7 / 1
+        // by +4 bit 7 and +428, the WantedLevelManager's crime / assault events) for a kill by the gun or the fists.
+        if (locked.health <= 0) {
+            const auto* actor = meleeActorNamed(opening, target->first);
+            if (!actor || !actor->npcRecord)
+                throw std::logic_error("OG-499: PlayerTest::onObjectKilled of the fight NPC " + target->first +
+                                       " without its NPC record.");
+            cityPlayerOnNpcKilled(*this, actor->npcRecord->fields[0], locked.melee.flags4);
+            ++playerLockKills;
+        }
+        bool keep = !locked.disabled && locked.health > 0;
+        if (keep) {
+            const auto normal = retailSceneNormalizeVector(add(locked.pose.position, scale(player->position, -1)));
+            keep = !(std::fabs(normal[2]) > std::cos(0.2617994f));
+        }
+        if (!keep) target = locoOpponents.end();
+    }
+    return target;
+}
+
 void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                          double, bool pressed, bool locked, bool released, bool stickMoved,
                                          const std::function<bool()>& acquireLock, bool stickReleased)
@@ -8038,20 +8079,7 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
         locoLockTarget.reset();
         return;
     }
-    auto target = locoLockTarget ? locoOpponents.find(*locoLockTarget) : locoOpponents.end();
-    // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target): a dead target (vt+0x54) is let go
-    // (onObjectKilled, then _SetTarget(0, ...)); so is one whose scene node is hidden (a disabled Character:
-    // LevelObject::disable's setVisible(false)); else, when the direction to it, normalised, has
-    // |dot(normal, (0, 0, 1))| > cosf(0.2617994f) (more than 75 degrees off the horizontal), _SetTarget(0, true).
-    if (target != locoOpponents.end()) {
-        const auto& locked = target->second;
-        bool keep = !locked.disabled && locked.health > 0;
-        if (keep) {
-            const auto normal = retailSceneNormalizeVector(add(locked.pose.position, scale(player->position, -1)));
-            keep = !(std::fabs(normal[2]) > std::cos(0.2617994f));
-        }
-        if (!keep) target = locoOpponents.end();
-    }
+    auto target = updateLocoLock(opening); // OG-499: PlayerTest::Update 0x304ec9's lock block
     // The lock button: PlayerTest::toggleLock 0x301359. Locked: _SetTarget(0, true). Not locked: lockRequested
     // (+0x161) ^= 1 and +0x163 = 0, and +0x161 is read by no function (only _SetTarget, toggleLock, acquireTarget and
     // the ctor store it), so the button never takes a target.

@@ -849,9 +849,10 @@ void sharedAiManager(const CityActor& car, const CityActor& cooperActor)
     events.refresh();
     for (std::int32_t g = 0; g < events.groupCount(); ++g)
         if (events.groupEventId(g) == 22)
-            require(events.receivers(g).size() == 2,
+            require(events.receivers(g).size() == 3,
                     "EvPlayer has " + std::to_string(events.receivers(g).size()) +
-                        " receivers, not the WantedLevelManager and the Cooper (a removed controller stayed attached).");
+                        " receivers, not the WantedLevelManager, the native cops (OG-499) and the Cooper (a removed "
+                        "controller stayed attached).");
     // PlayerTest::startDriving: setVehicle (getVehicle answers the car), the seat, then EvPlayer 9.
     holdsCar = true;
     rig->owner->vehicle->occupied = true;
@@ -1128,6 +1129,73 @@ std::pair<float, float> steer(const CityActor& retailCar, float carYaw, const st
 }
 }
 
+// OG-499: the native stand-in cops' CopController::onEvent 0x341381 / CopVehicleController::onEvent 0x341a3d EvPlayer
+// (22, 2) case through the session's AIManager (CityAiManager::nativeCops, on a heap manager with no world): each unit
+// whose squared distance to the player is at most 9000000 (30 m, z included) raises WantedLevelManager +8 to 1 and runs
+// _processWantedLevel 0x342e05 once (retailAiRaiseWantedLevel); a level of 1 or more is kept and not processed. Only
+// state 2 asks for the units. Unbound units with the WantedLevelManager bound throw; with no WantedLevelManager (unit
+// tests) the receiver does nothing, as the forwarder.
+void nativeCopsPlayerShot()
+{
+    auto manager = std::make_unique<CityAiManager>();
+    struct Player final : CityAiManager::Player {
+        bool exists() override { return true; }
+        bool seated() override { return false; }
+        RetailVehicle* vehicle() override { return nullptr; }
+        std::optional<std::array<float, 3>> position() override { return std::array<float, 3>{1000, 2000, 50}; }
+    } player;
+    manager->fallback = &player;
+    std::int32_t level = 0;
+    int processed = 0, asked = 0;
+    std::vector<std::int32_t> delivered;
+    std::vector<std::array<float, 3>> cops;
+    manager->wanted = [&](const RetailAiEvent& e) { delivered.push_back(e.value()); };
+    manager->wantedLevel = [&]() -> std::int32_t& { return level; };
+    manager->processWantedLevel = [&] {
+        require(level == 1, "_processWantedLevel ran before +8 took the cops' level.");
+        ++processed;
+    };
+    manager->nativeCops = [&] {
+        ++asked;
+        return cops;
+    };
+    const auto shot = [&](std::int32_t state = 2) { manager->raise(RetailAiEvent(22, state, nullptr)); };
+    shot();
+    require(level == 0 && processed == 0 && asked == 1 && delivered == std::vector<std::int32_t>{2},
+            "EvPlayer(22, 2) with no cop changed the wanted level, or missed the WantedLevelManager.");
+    cops = {{4000, 2000, 50}}; // exactly 30 m
+    for (const std::int32_t state : {0, 1, 4, 7, 9, 10, 11}) shot(state);
+    require(level == 0 && asked == 1, "An EvPlayer other than 2 ran the cops' shot rule.");
+    cops = {{4001, 2000, 50}, {1000, 2000, 3051}, {1000, -1001, 50}}; // 30.01 m in x, z and y
+    shot();
+    require(level == 0 && processed == 0, "A shot beyond 30 m of every cop raised the wanted level.");
+    cops = {{4000, 2000, 50}};
+    shot();
+    require(level == 1 && processed == 1, "A shot 30 m from a cop did not raise the wanted level to 1 once.");
+    shot();
+    require(level == 1 && processed == 1, "A second shot at level 1 ran _processWantedLevel again.");
+    level = 0;
+    cops = {{1100, 2000, 50}, {900, 2100, 50}, {9000, 2000, 50}}; // two cops in range: one rise
+    shot();
+    require(level == 1 && processed == 2, "Two cops in range did not raise the wanted level once.");
+    level = 3;
+    shot();
+    require(level == 3 && processed == 2, "A shot near a cop lowered or reprocessed wanted level 3.");
+    manager->nativeCops = nullptr;
+    shot(1); // no shot: the units are not read
+    manager->wanted = nullptr;
+    shot(); // no WantedLevelManager: nothing
+    manager->wanted = [](const RetailAiEvent&) {};
+    bool threw = false;
+    try {
+        shot();
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "EvPlayer(22, 2) without the session's native cops did not throw.");
+    std::cout << "native cops: EvPlayer(22, 2) within 30 m raises the wanted level to 1 once.\n";
+}
+
 int main(int argc, char** argv) try {
     if (argc != 3 || std::string(argv[1]) != "--assets") {
         std::cerr << "usage: city_vehicle_steering_test --assets <retail assets>\n";
@@ -1139,6 +1207,7 @@ int main(int argc, char** argv) try {
     const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     const auto& car = cityRetailVehicleActor(opening);
 
+    nativeCopsPlayerShot();
     turnAtRest(car);
     steeringCurve(car);
     accelerationAndTopSpeed(car);

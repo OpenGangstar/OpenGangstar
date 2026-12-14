@@ -785,6 +785,30 @@ struct CityAiManager::Impl final : RetailAiWorld {
         }
     };
 
+    // OG-499: the native stand-in cops' CopController / CopVehicleController EvPlayer(22, 2) case (CityAiManager::
+    // nativeCops): each unit within 30 m of the player raises the wanted level to 1 (the attackTarget / setAiSpeed of
+    // that case is the stand-in's pursuit, which follows the level).
+    struct NativeCops final : RetailEventReceiver {
+        Impl &impl;
+        explicit NativeCops(Impl &i) : impl(i) {}
+        void onEvent(const RetailEvent &event, RetailEventManager &) override {
+            const auto *e = dynamic_cast<const RetailAiEvent *>(&event);
+            if (!e)
+                throw std::logic_error("OG-499: a cop's onEvent got an event without the AI layout.");
+            if (e->eventId() != 22 || e->value() != 2)
+                return;
+            auto &owner = impl.owner;
+            if (!owner.wanted)
+                return; // no WantedLevelManager in this session (unit tests), as the forwarder
+            if (!owner.nativeCops)
+                throw std::logic_error("OG-499: EvPlayer(22, 2) without the session's native cops (CityAiManager::"
+                                       "nativeCops): CopController::onEvent 0x341381 is not bound.");
+            for (const auto &unit : owner.nativeCops())
+                if (retailCopHearsPlayerShot(impl, unit))
+                    retailAiRaiseWantedLevel(impl, 1);
+        }
+    };
+
     // EventManager::attach 0x354861 / detach 0x35488d only queue; refresh 0x3548d9 (raise's first call) applies
     // the detaches and then the attaches. A controller attached and gone again before the next raise stays in its
     // group (detach first finds nothing, then the attach adds the deleted receiver). The original deletes the
@@ -808,6 +832,7 @@ struct CityAiManager::Impl final : RetailAiWorld {
     CityAiManager &owner;
     Binding binding;
     WantedForwarder forwarder{owner};
+    NativeCops nativeCops{*this};
     Side *npcSide = nullptr;
     Side *vehicleSide = nullptr;
     Player *installed = nullptr;
@@ -820,6 +845,7 @@ struct CityAiManager::Impl final : RetailAiWorld {
         binding.attach(22, forwarder);
         binding.attach(16, forwarder);
         binding.attach(19, forwarder);
+        binding.attach(22, nativeCops); // OG-499: after the WantedLevelManager, before AIManager()'s attaches
         manager = std::make_unique<RetailAiManager>(binding, *this);
     }
     ~Impl() {
@@ -828,6 +854,7 @@ struct CityAiManager::Impl final : RetailAiWorld {
         binding.detach(22, forwarder);
         binding.detach(16, forwarder);
         binding.detach(19, forwarder);
+        binding.detach(22, nativeCops);
     }
 
     Player &needPlayer() {
@@ -853,6 +880,10 @@ struct CityAiManager::Impl final : RetailAiWorld {
                 if (auto position = npcSide->playerPosition())
                     if (object == playerLevelObject.get() || needPlayer().seated())
                         return *position;
+            // OG-499: without an NPC side (no fight), the installed Player's pose (the CityPlayback player).
+            if (object == playerLevelObject.get())
+                if (auto position = needPlayer().position())
+                    return *position;
             return object->getPosition();
         }
         if (vehicleSide && vehicleSide->vehicle(object))
@@ -865,8 +896,17 @@ struct CityAiManager::Impl final : RetailAiWorld {
     RetailAiObject playerUnknown312() override { unreachable("PlayerTest +312 (AIManager)"); }
     RetailAiObject playerUnknown368() override { unreachable("PlayerTest +368 (AIManager)"); }
     bool playerUnknown372() override { unreachable("PlayerTest +372 (AIManager)"); }
-    std::int32_t &wantedLevel() override { unreachable("WantedLevelManager +8 (CopController / CopVehicleController)"); }
-    void processWantedLevel() override { unreachable("WantedLevelManager::_processWantedLevel 0x342e05"); }
+    // OG-499: the session's WantedLevelManager (CityAiManager::wantedLevel / processWantedLevel).
+    std::int32_t &wantedLevel() override {
+        if (!owner.wantedLevel)
+            unreachable("WantedLevelManager +8 (CopController / CopVehicleController)");
+        return owner.wantedLevel();
+    }
+    void processWantedLevel() override {
+        if (!owner.processWantedLevel)
+            unreachable("WantedLevelManager::_processWantedLevel 0x342e05");
+        owner.processWantedLevel();
+    }
     std::int32_t lrand48() override {
         for (auto *side : {npcSide, vehicleSide})
             if (side)

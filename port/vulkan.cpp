@@ -4124,6 +4124,38 @@ void bindCityPedestrians(CityRender& city)
     };
 }
 
+// OG-499: the CityRender stand-in cops that hold a cop controller in the original, in list-0 order (their spawn
+// order, as their controllers attach): a SpawnPoint pedestrian with NPC words and +428 3 (SpawnPoint::spawn's
+// AIManager::addAI(npc, 0) 0x306966 gives it a CopController) that NPC::die has not reached (Character::die's +236
+// 0x2000 / 0x4000; NPC::die's EvNPCDeath then removes the controller); and a cop traffic car (group 3, Vehicle +240
+// 3: addAI(vehicle, 0) 0x3069ba gives it a CopVehicleController; OG-469 keeps it a CityAmbientDrive follower) that
+// has not exploded (Vehicle::explode's EvVehicleDestroyed removes the controller). A despawned slot has no pose
+// (EvNPCDespawn / OnDespawn's removeAI). Each unit's position is its pose's (the follower car's Vehicle is placed
+// there each frame).
+std::vector<std::array<float, 3>> cityNativeCopUnits(CityRender& city)
+{
+    std::vector<std::pair<std::uint64_t, std::array<float, 3>>> units;
+    for (auto& pose : city.spawnPoses) {
+        if (!pose) continue;
+        if (pose->objectType == 5) {
+            if (!pose->npc) continue; // a smoke fixture's pose without a spawn: no NPC, no controller
+            const auto& npc = *pose->npc;
+            if (!npc.actor || !npc.actor->npcRecord)
+                throw std::logic_error("OG-499: a SpawnPoint pedestrian without its metatype's NPC record (NPC::Load).");
+            if (npc.actor->npcRecord->fields[0] != 3 || (npc.melee.movementFlags & 0x6000u)) continue;
+            units.emplace_back(pose->listZeroAdded, pose->motion.position);
+        } else if (pose->objectType == 3 && pose->groupType == 3 && pose->body.physics) {
+            auto& vehicle = pose->body.physics->vehicle();
+            if (vehicle.kind240() != 3 || vehicle.exploding()) continue;
+            units.emplace_back(pose->listZeroAdded, pose->motion.position);
+        }
+    }
+    std::stable_sort(units.begin(), units.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::array<float, 3>> positions;
+    for (const auto& [added, position] : units) positions.push_back(position);
+    return positions;
+}
+
 void bindCityAiManager(CityRender& city)
 {
     auto manager = city.playback.aiManager();
@@ -4142,6 +4174,12 @@ void bindCityAiManager(CityRender& city)
             throw std::logic_error("OG-463: the WantedLevelManager forwarder got event " + std::to_string(event.eventId()));
         }
     };
+    // OG-499: WantedLevelManager +8 and _processWantedLevel 0x342e05 for the cop units' raiseWantedLevel.
+    manager->wantedLevel = [render = &city]() -> int32_t& { return render->wanted.manager().level; };
+    manager->processWantedLevel = [render = &city] {
+        render->wanted.manager().processWantedLevel(render->wanted.host());
+    };
+    manager->nativeCops = [render = &city] { return cityNativeCopUnits(*render); };
     city.playback.playerHoldsCar = [render = &city] { return cityPlayerVehicleIsPlaybackCar(*render); };
     // OG-485: PlayerTest +372 for ContactListener::Add's player guard: the native PlayerTest's car state (none without
     // the player car clips: no native PlayerTest, +372 stays 0).
@@ -6993,6 +7031,90 @@ void faceSmokePlayer(CityRender& city, const std::array<float, 3>& target)
 // Character::checkForWeaponReload once the clip is empty. The harness then clears the fight NPC so that script 18 goes
 // on as before. OG-498: then a second Beretta Item (a labelled harness drop at the player's feet) makes the
 // DoubleBeretta current and the held attack fires it from alternating hands until it reloads (see below).
+// OG-499 (--pedestrian-hit-smoke-test, after the DoubleBeretta's reload above): the cops' EvPlayer(22, 2) rule
+// (CopController::onEvent 0x341381, retailCopHearsPlayerShot) on the gun shots the attack button fires. The wanted
+// level is 0, so SpawnPoint spawns no cop (its cop limit is WantedLevelManager +8); a labelled harness shortcut places
+// one police officer (pool metatype 48, +428 3) as SpawnPoint::spawn would (its slot pose, OnSpawn's NPC words and
+// initPhysic body), as a cop left from an earlier wanted level stands, beside the player (off the line of fire). The
+// attack button (F, real input) is then held until one shot fires; everything after the press is the game's own
+// path: PlayerTest::shoot's EvPlayer(22, 2) through the session's AIManager reaches the WantedLevelManager, then the
+// officer's CopController rule. With the officer 40 m away the level stays 0; at 10 m it rises to 1
+// (_processWantedLevel: the meter, stat 26). The harness then removes the officer and runs
+// WantedLevelManager::resetWantedLevel 0x342f7d (labelled) so that script 18 goes on as before.
+void cityPlayerGunWantedSmoke(CityRender& render, const std::function<void(double)>& update,
+                              const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    auto& weapons = render.playerWeapons->manager();
+    auto* gun = weapons.getCurrentWeapon();
+    if (!gun || gun->clip() < 2) throw std::runtime_error("OG-499 smoke: the current gun has fewer than two rounds.");
+    if (render.wanted.level() != 0) throw std::runtime_error("OG-499 smoke: the wanted level is not 0 before the shots.");
+    const auto& pool = render.spawnScheduler->spawnPool();
+    size_t officer = 0;
+    while (officer < pool.capacity() && (pool.metatype(officer) != 48 || render.spawnPoses[officer])) ++officer;
+    if (officer == pool.capacity() || !render.spawnMeshes[officer].actor)
+        throw std::runtime_error("OG-499 smoke: no free police officer slot (metatype 48) with its actor.");
+    const auto placeOfficer = [&](float metres) { // the harness shortcut (labelled above)
+        const float yaw = playback.player->yaw * 0.017453292519943295f;
+        std::array<float, 3> at{playback.player->position[0] + std::cos(yaw) * metres * 100.f,
+                                playback.player->position[1] + std::sin(yaw) * metres * 100.f,
+                                playback.player->position[2]};
+        const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+        if (ground) at[2] = ground->height;
+        CityPlayerPose motion{at, playback.player->yaw};
+        if (ground) motion.groundTriangle = ground->triangle;
+        auto& spawned = render.spawnPoses[officer].emplace(CityRender::SpawnPose{motion, {}, 5, 5});
+        spawned.listZeroAdded = playback.nextListZeroAdd();
+        spawned.npc = CityPedestrianNpc::spawned(*render.spawnMeshes[officer].actor, 48);
+        bindCityPedestrians(render);
+        playback.spawnPedestrianBody(render.opening, render.terrain, officer);
+        return at;
+    };
+    const auto removeOfficer = [&] {
+        playback.releasePedestrianBody(officer);
+        render.spawnPoses[officer].reset();
+    };
+    const auto fireOnce = [&] {
+        const auto shots = playback.playerShots;
+        key('F', true);
+        int frames = 0;
+        for (; frames < 300 && playback.playerShots == shots; ++frames) update(16);
+        key('F', false);
+        for (int frame = 0; frame < 30; ++frame) update(16);
+        return playback.playerShots - shots;
+    };
+    const auto distance = [&](const std::array<float, 3>& at) {
+        const auto& p = playback.player->position;
+        return std::sqrt((p[0] - at[0]) * (p[0] - at[0]) + (p[1] - at[1]) * (p[1] - at[1]) +
+                         (p[2] - at[2]) * (p[2] - at[2])) / 100.f;
+    };
+    auto at = placeOfficer(40.f);
+    if (cityNativeCopUnits(render).size() != 1)
+        throw std::runtime_error("OG-499 smoke: the placed officer is not one of the native cop units (+428 3).");
+    const auto farShots = fireOnce();
+    const auto farLevel = render.wanted.level();
+    std::cout << "OG-499: " << farShots << " Beretta shots with a police officer " << distance(at)
+              << " m away: wanted level 0 -> " << farLevel << ".\n" << std::flush;
+    removeOfficer();
+    at = placeOfficer(10.f);
+    const auto stat26 = render.achievements ? render.achievements->stat(26) : -1;
+    const auto nearShots = fireOnce();
+    const auto nearLevel = render.wanted.level();
+    std::cout << "OG-499: " << nearShots << " Beretta shots with a police officer " << distance(at)
+              << " m away: wanted level 0 -> " << nearLevel << " (meter level "
+              << (render.wantedMeter ? static_cast<int>(render.wantedMeter->wantedLevel) : -1) << ", stat 26 " << stat26
+              << " -> " << (render.achievements ? render.achievements->stat(26) : -1) << ").\n" << std::flush;
+    removeOfficer();
+    render.wanted.resetWantedLevel(); // the harness shortcut (labelled above)
+    update(16);
+    if (!farShots || farLevel != 0)
+        throw std::runtime_error("OG-499 smoke: a shot with the officer beyond 30 m fired nothing or raised the wanted "
+                                 "level.");
+    if (!nearShots || nearLevel != 1)
+        throw std::runtime_error("OG-499 smoke: a shot with the officer within 30 m did not raise the wanted level to 1 "
+                                 "(CopController::onEvent's EvPlayer(22, 2) rule).");
+}
+
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
                         const std::function<void(WPARAM, bool)>& key)
 {
@@ -7216,9 +7338,17 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
         throw std::runtime_error("Player-gun smoke: the empty DoubleBeretta did not reload, or its 62 / 60 clips did "
                                  "not play.");
     if (!dualDrawn) throw std::runtime_error("Player-gun smoke: CityRender did not draw the DoubleBeretta.");
+    // OG-499: the two LocoGuard kills above leave the wanted level as it was. The shop approach attacks through
+    // punchPayphoneOpponent, which does not run PlayerTest::Update's lock block (open item, CityPlayback::updateLocoLock):
+    // its onObjectKilled would raise EvPlayer(22, 1) for a LocoGuard (+428 5 without +4 bit 7), which changes nothing.
+    std::cout << "OG-499: " << playback.playerLockKills << " PlayerTest::onObjectKilled of a dead locked fight NPC on "
+              << "this path; wanted level " << wanted << " -> " << render.wanted.level() << ".\n" << std::flush;
+    if (render.wanted.level() != wanted)
+        throw std::runtime_error("Player-gun smoke: the LocoGuard kills changed the wanted level.");
     playback.clearFightOpponents();
     playback.locoLockTarget.reset();
     update(16);
+    cityPlayerGunWantedSmoke(render, update, key);
 }
 
 // OG-449: the fight harness's camera tap (real input): a left click, pressed and released at once, at the client

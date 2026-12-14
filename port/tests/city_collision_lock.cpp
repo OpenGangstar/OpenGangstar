@@ -343,6 +343,8 @@ void verifyPlayerLock()
         const auto opening = fightOpening();
         CityPlayback playback;
         prepare(playback, opening, {{"Loco_00", {0, -100, 0}}, {"Loco_01", {0, -280, 0}}});
+        std::vector<int32_t> playerEvents; // OG-499: PlayerTest::onObjectKilled's EvPlayer(22) on a dead target
+        playback.playerEvent = [&](int32_t state) { playerEvents.push_back(state); };
         playback.punchLocoOpponent(opening, terrain, 0, false, true);
         require(!playback.locoLockTarget, "The lock button took a target (PlayerTest::toggleLock takes none).");
         playback.punchLocoOpponent(opening, terrain, 0, true, false);
@@ -363,7 +365,9 @@ void verifyPlayerLock()
                 "The punch press after a release did not take the best Loco.");
         playback.locoOpponents.at("Loco_01").health = 0;
         playback.punchLocoOpponent(opening, terrain, 16, false, false);
-        require(!playback.locoLockTarget, "A dead target kept the lock (PlayerTest::Update).");
+        require(!playback.locoLockTarget && playerEvents == std::vector<int32_t>{1} && playback.playerLockKills == 1,
+                "A dead target kept the lock, or PlayerTest::Update did not run onObjectKilled (EvPlayer(22, 1)) "
+                "first.");
         playback.locoLockTarget = "Loco_00";
         playback.locoOpponents.at("Loco_00").pose.position = {0, -50, 200}; // 76 degrees above the horizontal
         playback.punchLocoOpponent(opening, terrain, 16, false, false);

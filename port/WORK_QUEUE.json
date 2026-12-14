@@ -10691,9 +10691,9 @@
     },
     {
       "id": "OG-499",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Player gunshots raise the wanted level and pedestrian panic as in the original (OG-496 open item).",
-      "notes": ""
+      "notes": "Done (BATCH173, no pin moved): PlayerTest::shoot 0x303b6d EvPlayer(22,2); CopController::onEvent 0x341381 / CopVehicleController::onEvent 0x341a3d raise to 1 within 30 m (9000000, 0x3414c4) through shared retailCopHearsPlayerShot / retailAiRaiseWantedLevel; CityAiManager NativeCops applies it to police pedestrians (+428 3, alive) and traffic cop cars (group 3 kind 3, not exploding), matching AIManager::addAI; WantedLevelManager lock (+0x4f) undoes raises during cinematics. Lock block (PlayerTest::Update 0x3051f0..0x305224, isDead 0x2f1f1d) runs in punchLocoOpponent: dead locked fight NPC -> onObjectKilled 0x304c05. No other wanted receiver for gun shots/hits (reviewed). Open: OG-507 payphone path lock block; npcCharacterDie resets locoLockTarget where Character::die only clears the billboard (latent); pedestrians/cops not lock targets; snipe / Vehicle::shoot onObjectKilled callers unported; cops do not attack after a shot; health<=0 stands in for isDead."
     },
     {
       "id": "OG-500",
@@ -10735,6 +10735,12 @@
       "id": "OG-506",
       "status": "TODO",
       "description": "CityRender driving HUD: weapon button and CarBar not drawn; the radio bit gets no vehicle metatype (counted); walking/driving switch runs per frame from the seat instead of CControlManager::enterCar. OG-502 open items.",
+      "notes": ""
+    },
+    {
+      "id": "OG-507",
+      "status": "TODO",
+      "description": "CityRender payphone fight path (scripts 25..28, punchPayphoneOpponent) runs no PlayerTest::Update lock block (0x3051f0..0x305224): a dead or disabled fight NPC stays locked, so presses never acquire a new target (unfaithful; the original runs the lock block every frame whatever the attack path). Call updateLocoLock there (and give the payphone attacker its lock block), re-pin cp25_2..cp28_5 with toggle evidence (fights shorten: script 27 669 -> 576 fight frames). Also fix MeleeNpc::npcCharacterDie resetting locoLockTarget (Character::die 0x2f2e9c..0x2f2eae only clears the Lock billboard target). OG-499 review.",
       "notes": ""
     }
   ],

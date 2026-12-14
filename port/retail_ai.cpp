@@ -55,15 +55,7 @@ float distanceSquared(const RetailAiPoint &a, const RetailAiPoint &b)
     return x * x + y * y + z * z;
 }
 
-// Inlined raiseWantedLevel(manager, 1) of the cop units.
-void raiseWantedLevel(RetailAiWorld &world, std::int32_t level)
-{
-    auto &wanted = world.wantedLevel();
-    if (wanted < level) {
-        wanted = level;
-        world.processWantedLevel();
-    }
-}
+void raiseWantedLevel(RetailAiWorld &world, std::int32_t level) { retailAiRaiseWantedLevel(world, level); }
 
 std::uint32_t walkTransition(const RetailAiTransition &t, std::uint32_t state, std::uint32_t condition, bool &found)
 {
@@ -77,6 +69,25 @@ std::uint32_t walkTransition(const RetailAiTransition &t, std::uint32_t state, s
     return 0;
 }
 } // namespace
+
+// Inlined raiseWantedLevel(manager, 1) of the cop units (CopController::onEvent 0x34150a..0x341516,
+// CopVehicleController::onEvent 0x341cf8): +8 below the level takes it, then _processWantedLevel 0x342e05.
+void retailAiRaiseWantedLevel(RetailAiWorld &world, std::int32_t level)
+{
+    auto &wanted = world.wantedLevel();
+    if (wanted < level) {
+        wanted = level;
+        world.processWantedLevel();
+    }
+}
+
+// OG-499: the EvPlayer(22, 2) range test of CopController::onEvent 0x341381 (fcmple at 0x3414c4) and
+// CopVehicleController::onEvent 0x341a3d: |GetPlayer() position - the unit's position|^2 <= 9000000 (literal
+// 0x4b095440: 30 m), GetPlayer()->GetPosition (vt+0x30) read through the world.
+bool retailCopHearsPlayerShot(RetailAiWorld &world, const RetailAiPoint &unit)
+{
+    return distanceSquared(world.objectPosition(world.player()), unit) <= 9000000.0f;
+}
 
 namespace retail_ai {
 const RetailAiTransition civPassive{civPassiveWords, 75}, npcScripted{scriptedNpcWords, 12},
@@ -318,7 +329,7 @@ void RetailCopController::onEvent(const RetailEvent &event, RetailEventManager &
     case 22:
         switch (aiEvent(event).value()) {
         case 2:
-            if (distanceSquared(world.objectPosition(world.player()), npc.position()) <= 9000000.0f) {
+            if (retailCopHearsPlayerShot(world, npc.position())) {
                 npc.attackTarget(ridingTarget(world));
                 raiseWantedLevel(world, 1);
             }
@@ -682,7 +693,7 @@ void RetailCopVehicleController::onEvent(const RetailEvent &event, RetailEventMa
     case 22:
         switch (aiEvent(event).value()) {
         case 2:
-            if (distanceSquared(world.objectPosition(world.player()), vehicle.position()) <= 9000000.0f) {
+            if (retailCopHearsPlayerShot(world, vehicle.position())) {
                 raiseWantedLevel(world, 1);
                 if (vehicle.aiTarget()) {
                     vehicle.setAiSpeed(vehicle.unknown188());

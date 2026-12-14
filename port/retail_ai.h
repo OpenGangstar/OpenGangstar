@@ -390,6 +390,13 @@ class RetailAiNpcCore {
 void retailNpcClearOnAlert(RetailAiNpcCore &);                 // 0x2febc9
 void retailNpcAttackTarget(RetailAiNpcCore &, RetailAiObject); // 0x2fe339
 
+// The cop units' inlined raiseWantedLevel(manager, level): WantedLevelManager +8 below `level` takes it, then
+// _processWantedLevel 0x342e05 (CopController::onEvent 0x341516, CopVehicleController::onEvent 0x341cf8).
+void retailAiRaiseWantedLevel(RetailAiWorld &, std::int32_t level);
+// OG-499: the EvPlayer(22, 2) (PlayerTest::shoot 0x303b6d) range test of CopController::onEvent 0x341381 and
+// CopVehicleController::onEvent 0x341a3d: the player within 30 m of the unit (distance squared <= 9000000 cm^2).
+bool retailCopHearsPlayerShot(RetailAiWorld &, const RetailAiPoint &unit);
+
 // NPC::triggerCombatSFX0x2fe615 (static) owners.
 class RetailAiCombatNpc {
   public:

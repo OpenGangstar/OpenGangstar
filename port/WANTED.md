@@ -230,6 +230,55 @@ evaluate's +511 store through `setStopFlags`). In `retail_world_session_assets`,
 the K32 host over the application RetailHud. There `switchPlayerContext0`'s resetWantedLevel sets
 the WantedMeter +80 and +76 to 0. The load then stops at K11 `RetailPlayerHudPart::weaponHud`.
 
+### OG-499: gunshots and gun kills on CityRender
+
+The original's wanted-level producers for the player's gun (build/reviews/OG-499/arm):
+
+- `PlayerTest::shoot` 0x303b6d raises EvPlayer(22, 2) when Character::shoot fired (OG-496 already raised it).
+  `WantedLevelManager::onEvent` 0x343141 has no state-2 case: it clears +56 and runs the ladder only. The level rises
+  through the cop units: `CopController::onEvent` 0x341381 case 22 / 2 (fcmple at 0x3414c4 against literal
+  0x4b095440 = 9000000.0f) and `CopVehicleController::onEvent` 0x341a3d case 22 / 2: when |player - unit|^2 <= 9000000
+  cm^2 (30 m, z included), +8 below 1 takes 1 and `_processWantedLevel` 0x342e05 runs (0x34150a..0x341516,
+  0x341cf8). The foot cop also runs NPC::attackTarget(the player or his car).
+- A hit: `Character::shooted` 0x2f6b31 -> vt+0x84 `NPC::applyDamage` 0x2fed91 (only with +4 bit 2) ->
+  `NPC::notifyAttacked` 0x2fed45: SetTarget(shooter), EvNPC {16, 9, npc}. The WantedLevelManager returns at once for a
+  non-cop EvNPC and only runs the ladder for a cop's 9: a hit raises nothing by itself.
+- A kill: `PlayerTest::Update` 0x304ec9's lock block (0x3051f0..0x305224): with +0x162 set and a target +0x108 whose
+  vt+0x54 `Character::isDead` 0x2f1f1d holds, `PlayerTest::onObjectKilled` 0x304c05 (0x305700), then the release.
+  Its NPC branch raises EvPlayer(22) 0 (+4 bit 7, +428 != 3: crime count), 7 (bit 7, +428 3: assault, level >= 2) or
+  1 (no bit 7: nothing), after the kill line for +428 0..3. The other callers are PlayerTest::snipe 0x30595c,
+  Vehicle::shoot 0x310d68 and ContactListener::Add 0x320be0.
+- Mission scripts that silence the level do it through the manager itself (opcodes 96..98, store / reset / lock),
+  so none of these paths needs its own suppression.
+
+The port, through the one WantedLevelManager path (`CityAiManager`, `bindCityAiManager`):
+
+- `retailAiRaiseWantedLevel` and `retailCopHearsPlayerShot` (retail_ai.h) are the cop units' raise and range test,
+  shared by `RetailCopController`, `RetailCopVehicleController` and CityRender's native cops.
+- `CityAiManager` answers `RetailAiWorld::wantedLevel` / `processWantedLevel` with CityRender's `RetailWantedState`
+  (before OG-499 a cop controller there threw), and attaches a native-cops receiver for 22 after the
+  WantedLevelManager: on EvPlayer(22, 2) each unit of `cityNativeCopUnits` (vulkan.cpp) runs the rule. A unit is a
+  SpawnPoint pedestrian with NPC words, +428 3 and no Character::die bits (SpawnPoint::spawn's addAI(npc, 0)
+  0x306966 gave it a CopController; NPC::die's EvNPCDeath removes it), or a cop traffic car (group 3, Vehicle +240 3,
+  not exploding: addAI(vehicle, 0) 0x3069ba's CopVehicleController). Positions are the slot poses. With the level 0
+  SpawnPoint spawns no cop (cop limit +8), so the rule raises the level when a cop left from an earlier level, or a
+  scripted cop, stands within 30 m.
+- `CityPlayback::updateLocoLock` runs the lock block on the fight scripts' attack path (punchLocoOpponent) and calls
+  `cityPlayerOnNpcKilled` (the OG-442 onObjectKilled NPC branch) for a dead locked fight NPC.
+
+Evidence: `city_vehicle_steering_assets` (`nativeCopsPlayerShot`: 30 m boundary in x / y / z, one rise for two
+cops, level 3 kept, only state 2 reads the units, the unbound throw), `city_items` (`playerLockKill`: EvPlayer 7 /
+0 / 1 with their lrand48 draws; `playerGunFight`: the dead Loco's EvPlayer 1), `city_collision` (verifyPlayerLock's
+dead target), and `--pedestrian-hit-smoke-test` (the LocoGuard kills keep the level; with a harness-placed officer
+40 m away a shot keeps 0, at 10 m it raises 1).
+
+Open: CityRender's pedestrians are not lock candidates (COMBAT.md), so a gun kill of a pedestrian or a cop never
+runs onObjectKilled (in the original a locked pedestrian's death is a crime, a cop's an assault); the native cops do
+not attack on the shot (their pursuit follows the level); no pedestrian panic (CivPassiveController flee on EvNPC 9
+is unported); punchPayphoneOpponent (the attack path outside the fight scripts, where the shop-approach gun smoke
+fires) runs no lock block, so a gun kill there runs no onObjectKilled (enabling it moves cp25_2..cp28_5); the payphone
+attacker's lock has no lock block.
+
 ## Native adaptations (checked)
 
 - `setPursuers(count)` turns the native pursuer count into one category-3 EvNPC 18 or 19 event per

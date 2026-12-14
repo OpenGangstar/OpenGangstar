@@ -70,6 +70,9 @@ class CityAiManager {
         virtual bool exists() = 0;            // GetPlayer() names a player (the CityPlayback player pose)
         virtual bool seated() = 0;            // PlayerTest +240 & 0x400 (the seat bit)
         virtual RetailVehicle *vehicle() = 0; // PlayerTest::getVehicle 0x301231 (vt+0x1c): the car's Vehicle or NULL
+        // OG-499: PlayerTest's GetPosition (vt+0x30) as this player places it (the CityPlayback player pose); nullopt:
+        // the player LevelObject's own GetPosition.
+        virtual std::optional<std::array<float, 3>> position() { return std::nullopt; }
     };
     // The objects of one side of the manager (the NPC list's or the vehicle list's).
     class Side {
@@ -98,6 +101,18 @@ class CityAiManager {
     void raise(const RetailAiEvent &event); // EventManager::raise 0x35494d
     // The WantedLevelManager's onEvent 0x343141 (attached first for 22, 16 and 19).
     std::function<void(const RetailAiEvent &)> wanted;
+    // OG-499: WantedLevelManager +8 and _processWantedLevel 0x342e05 as the cop units read them (RetailAiWorld::
+    // wantedLevel / processWantedLevel: CopController 0x341381, CopVehicleController 0x341a3d). Unbound: the read
+    // throws (no WantedLevelManager in this session).
+    std::function<std::int32_t &()> wantedLevel;
+    std::function<void()> processWantedLevel;
+    // OG-499: the positions of the session's native stand-in cops that hold, in the original, a CopController (a
+    // SpawnPoint NPC with +428 3: SpawnPoint::spawn's AIManager::addAI(npc, 0) 0x306966, until NPC::die's EvNPCDeath
+    // or its despawn's EvNPCDespawn removes it) or a CopVehicleController (a cop traffic car: addAI(vehicle, 0)
+    // 0x3069ba), in their attach order. On EvPlayer(22, 2) each one's onEvent runs the cops' rule
+    // (retailCopHearsPlayerShot, then retailAiRaiseWantedLevel(1)); their pursuit stays the native stand-in.
+    // Unbound with `wanted` bound: an EvPlayer(22, 2) throws (std::logic_error).
+    std::function<std::vector<std::array<float, 3>>()> nativeCops;
     // NPC +428 of an EvNPC subject (the WantedLevelManager reads it), through the NPC side.
     std::int32_t npcCategory(RetailLevelObject *npc);
 

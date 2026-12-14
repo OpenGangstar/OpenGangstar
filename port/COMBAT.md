@@ -711,8 +711,15 @@ punch. Before OG-447 the player's punch flinched any body and only the damage te
 
 Deviations and open items:
 * Spawned ambient pedestrians are not candidates (they are not Characters on this path).
-* onObjectKilled (0x304c05) on a release by death is not ported: its lrand48 draw and killed-reaction sound (NPC +428
-  0 to 3; the city Locos are +428 6 and the LocoGuards +428 5, so no fight on this path draws one) and its EvPlayer(1 / 7 / 0) raise.
+* OG-499: onObjectKilled (0x304c05) on a release by death is ported (`CityPlayback::updateLocoLock`, run by
+  punchLocoOpponent): the shared `cityPlayerOnNpcKilled` (lrand48 draw and
+  kill line for NPC +428 0 to 3; the city Locos are +428 6 and the LocoGuards +428 5, so none draws), then
+  EvPlayer(22, 0 / 7 / 1) by +4 bit 7 and +428 through the session's AIManager. The release still uses health <= 0
+  as Character::isDead's (+236 0x2000 / 0x4000) proxy. The payphone attacker's own lock (the caller's
+  payphoneTargetLocked) is still released by WaitKilled's clearKilledTarget, without onObjectKilled, and
+  punchPayphoneOpponent (the attack path outside the fight scripts) runs no lock block at all (open items: running
+  updateLocoLock there moves the cp25_2..cp28_5 matrix pins, scripts 25..28's fights releasing dead targets sooner;
+  build/reviews/OG-499 notes.md, toggle 2).
 * OG-451 removed the no-lock nearest-opponent punch. (OG-453: the swing draw and sound are now modelled, with or
   without a target.)
 * PlayerTest::Update's continuous orientTowards on the locked target is not ported. The punch still faces its body.
