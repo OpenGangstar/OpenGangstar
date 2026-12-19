@@ -5,6 +5,7 @@
 #include "filesystem.h"
 #include "intro_movie.h"
 #include "menu_swf.h"
+#include "retail_device_screen.h"
 #include "startup_logo.h"
 #include "vulkan.h"
 #include "win32_touch.h"
@@ -290,7 +291,9 @@ bool backgroundWindowRequested()
     return length == 1 && value[0] == L'1';
 }
 
-HWND createWindow(const Image& image, Win32TouchInput& touch, bool background)
+// The client area is width x height, scaled down to fit 1024 x 700 (OG-508: the game's is the surface, sWindowWidth x
+// sWindowHeight, 854 x 480 at the .data default, so it is never scaled; the --texture preview's is the image).
+HWND createWindow(uint32_t clientWidth, uint32_t clientHeight, Win32TouchInput& touch, bool background)
 {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW windowClass{};
@@ -301,10 +304,10 @@ HWND createWindow(const Image& image, Win32TouchInput& touch, bool background)
     if (!RegisterClassW(&windowClass))
         throw std::runtime_error("Could not register the OpenGangstar window.");
     constexpr DWORD style = WS_CAPTION | WS_SYSMENU;
-    const double scale = std::min(double(std::clamp(image.width, 256u, 1024u)) / image.width,
-                                  700.0 / image.height);
-    const auto width = std::max(1L, static_cast<LONG>(image.width * scale));
-    const auto height = std::max(1L, static_cast<LONG>(image.height * scale));
+    const double scale = std::min(double(std::clamp(clientWidth, 256u, 1024u)) / clientWidth,
+                                  700.0 / clientHeight);
+    const auto width = std::max(1L, static_cast<LONG>(clientWidth * scale));
+    const auto height = std::max(1L, static_cast<LONG>(clientHeight * scale));
     RECT area{0, 0, width, height};
     AdjustWindowRect(&area, style, FALSE);
     HWND window = CreateWindowExW(background ? WS_EX_NOACTIVATE : 0, windowClass.lpszClassName, L"OpenGangstar - West Coast Hustle",
@@ -526,15 +529,28 @@ int wmain(int argc, wchar_t** argv)
             std::cout << "Decoded a texture (" << image.width << " x " << image.height << ").\n";
             compositePreview(image);
         }
-        Win32TouchInput touch(static_cast<short>(image.width), static_cast<short>(image.height));
+        // OG-508: the game's window is the original's surface (sWindowWidth x sWindowHeight) and its touch screen the
+        // device screen appInit 0x2d2758 derives from it (retail_device_screen.h); OPENGANGSTAR_OG508_LEGACY_480=1
+        // keeps the pre-OG-508 480 x 320 window and touch screen (the splash image's size). The --texture preview
+        // keeps the image's size.
+        const RetailDeviceScreen& screen = retailProcessDeviceScreen();
+        const bool game = texture.empty();
+        const uint32_t clientWidth = game && !screen.legacy480 ? uint32_t(screen.windowWidth) : image.width;
+        const uint32_t clientHeight = game && !screen.legacy480 ? uint32_t(screen.windowHeight) : image.height;
+        if (game && screen.legacy480 && (image.width != uint32_t(screen.width) || image.height != uint32_t(screen.height)))
+            throw std::runtime_error("OPENGANGSTAR_OG508_LEGACY_480: the splash stage is not 480 x 320.");
+        Win32TouchInput touch = game ? Win32TouchInput(screen)
+                                     : Win32TouchInput(static_cast<short>(image.width), static_cast<short>(image.height));
         const bool background = backgroundWindowRequested() || smokeTest || openingSmokeTest || openingRetryTest ||
                                 lostRaceTest || continueTest || continueFallbackEmpty.has_value() || quitToMenuTest ||
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
                                 leaveCarTest;
-        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(image, touch, background),
+        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
-            const auto logo = readStartupLogo(assets, image.width, image.height);
+            // Application::LogoDraw 0x2d4a6d on the device screen, at sWindowWidth / 3 (OG-508).
+            const auto logo = readStartupLogo(assets, uint32_t(screen.width), uint32_t(screen.height),
+                                              uint32_t(screen.windowWidth));
             const auto resourceRoot = std::filesystem::u8path(assets.getResourcesPath());
             IntroMovie movie(resourceRoot / "intro.mp4");
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,

@@ -10,14 +10,16 @@
 #include <stdexcept>
 #include <string>
 
-std::vector<SpriteRegion> startupLogoRegions(const RetailSprite& sprite, uint32_t width, uint32_t height)
+std::vector<SpriteRegion> startupLogoRegions(const RetailSprite& sprite, uint32_t width, uint32_t height,
+                                             uint32_t windowWidth)
 {
     // ASprite uses absolute table offsets and paints frame zero for the logo.
     if (sprite.frames.empty() || !sprite.frames.front().count)
         throw std::runtime_error("The startup sprite frame has invalid parts.");
     std::vector<SpriteRegion> regions;
-    // ASprite::PaintFrame(0, width / 3, 165, 0) 0x34a0f1: one PaintModule 0x349e15 draw2DImage per module.
-    for (const auto& image : retailSpritePaintFrameImages(sprite, 0, int32_t(width / 3), 165, 0, false)) {
+    // ASprite::PaintFrame(0, sWindowWidth / 3, 165, 0) 0x34a0f1: one PaintModule 0x349e15 draw2DImage per module.
+    const uint32_t surfaceWidth = windowWidth ? windowWidth : width;
+    for (const auto& image : retailSpritePaintFrameImages(sprite, 0, int32_t(surfaceWidth / 3), 165, 0, false)) {
         // A negative (sign-extended) module width / height leaves the clip rectangle short of the destination;
         // what the video driver then draws is not reproduced here.
         if (image.clip != image.dest)
@@ -40,7 +42,7 @@ std::vector<SpriteRegion> startupLogoRegions(const RetailSprite& sprite, uint32_
     return regions;
 }
 
-StartupLogo readStartupLogo(FileSystemBase& assets, uint32_t width, uint32_t height)
+StartupLogo readStartupLogo(FileSystemBase& assets, uint32_t width, uint32_t height, uint32_t windowWidth)
 {
     const char path[] = "gameloft_logo_01.bsprite";
     const std::unique_ptr<IFileStream> spriteFile(assets.openResource(path));
@@ -48,8 +50,9 @@ StartupLogo readStartupLogo(FileSystemBase& assets, uint32_t width, uint32_t hei
 
     const auto sprite = readRetailSprite(*spriteFile);
     StartupLogo logo{loadRetailSpriteAtlas(assets, path, sprite), {}, {}};
-    logo.regions = startupLogoRegions(sprite, width, height);
-    logo.images = retailSpritePaintFrameImages(sprite, 0, int32_t(width / 3), 165, 0, false);
+    logo.regions = startupLogoRegions(sprite, width, height, windowWidth);
+    const uint32_t surfaceWidth = windowWidth ? windowWidth : width; // sWindowWidth (OG-508)
+    logo.images = retailSpritePaintFrameImages(sprite, 0, int32_t(surfaceWidth / 3), 165, 0, false);
     return logo;
 }
 

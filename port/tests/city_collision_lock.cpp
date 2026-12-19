@@ -1,10 +1,13 @@
 // city_collision_test (OG-448 split): the player's lock, camera tap lock and punch.
 #include "city_collision_fixture.h"
+#include "retail_device_screen.h"
 
 namespace city_collision {
 namespace {
 // OG-449 / OG-451 fixtures: the OG-447 fight (Loco_00 / Loco_01 faction 2, +4 0x244; Juan_00 faction 1, +4 0x240)
-// seen by a camera behind the player, who stands at the origin facing -Y.
+// seen by a camera behind the player, who stands at the origin facing -Y. OG-508: on the device screen (569 x 320,
+// the camera's aspect and the touch points' units; retail_device_screen.h).
+const RetailDeviceScreen& tapScreen() { return retailProcessDeviceScreen(); }
 struct TapLockFixture {
     CityTerrain terrain = armedTestTerrain();
     RetailRandom48 random;
@@ -20,7 +23,7 @@ struct TapLockFixture {
         RetailVisibilityCamera c;
         c.position = eye;
         c.target = target;
-        c.aspect = 1.5f;
+        c.aspect = float(tapScreen().width) / float(tapScreen().height);
         return std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(c));
     }
     TapLockFixture(const std::vector<std::pair<std::string, std::array<float, 3>>>& bodies)
@@ -51,7 +54,7 @@ struct TapLockFixture {
         cityCameraLoad(camera, scene(), false);
     }
     CityCameraScene scene() { return {opening, terrain, playback, payphoneLocked}; }
-    // The 480 x 320 point a world point projects to through the frustum (CMatrix4 row-vector transform, the
+    // The device-screen point a world point projects to through the frustum (CMatrix4 row-vector transform, the
     // inverse of getRayFromScreenCoordinates' dx / dy).
     std::array<int16_t, 2> screen(std::array<float, 3> p) const
     {
@@ -59,7 +62,8 @@ struct TapLockFixture {
         const float x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
         const float y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
         const float w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
-        return {static_cast<int16_t>(std::lround(240 + 240 * x / w)), static_cast<int16_t>(std::lround(160 - 160 * y / w))};
+        const float hw = tapScreen().halfWidth(), hh = tapScreen().halfHeight();
+        return {static_cast<int16_t>(std::lround(hw + hw * x / w)), static_cast<int16_t>(std::lround(hh - hh * y / w))};
     }
     std::array<int16_t, 2> body(const std::string& name) const
     {
@@ -568,21 +572,22 @@ void verifyCameraTapLock()
     [] {
         TapLockFixture f({});
         const auto& frustum = *f.playback.viewFrustum;
-        const auto centre = retailVisibilityRayFromScreen(frustum, 240, 160, 480, 320);
+        const int sw = tapScreen().width, sh = tapScreen().height;
+        const auto centre = retailVisibilityRayFromScreen(frustum, sw / 2, sh / 2, sw, sh);
         require(centre[0] == std::array<float, 3>{0, 500, 300}, "getRayFromScreenCoordinates did not start at the camera.");
         const auto along = retailSceneNormalizeVector(
             {centre[1][0] - centre[0][0], centre[1][1] - centre[0][1], centre[1][2] - centre[0][2]});
         const auto axis = retailSceneNormalizeVector({0, -600, -210});
         require(along[0] * axis[0] + along[1] * axis[1] + along[2] * axis[2] > 0.9999f,
                 "getRayFromScreenCoordinates' screen centre is not the camera axis.");
-        for (const auto& [x, y] : {std::pair{0, 0}, std::pair{480, 0}, std::pair{100, 300}}) {
-            const auto ray = retailVisibilityRayFromScreen(frustum, x, y, 480, 320);
+        for (const auto& [x, y] : {std::pair{0, 0}, std::pair{sw, 0}, std::pair{100, 300}}) {
+            const auto ray = retailVisibilityRayFromScreen(frustum, x, y, sw, sh);
             const auto back = f.screen(ray[1]);
             require(std::abs(back[0] - x) <= 1 && std::abs(back[1] - y) <= 1,
                     "getRayFromScreenCoordinates' far point does not project back to its screen point "
                     "(farLeftUp + leftToRight * dx + upToDown * dy).");
         }
-        const auto left = retailVisibilityRayFromScreen(frustum, 0, 160, 480, 320);
+        const auto left = retailVisibilityRayFromScreen(frustum, 0, sh / 2, sw, sh);
         require(left[1][0] > 0, "getRayFromScreenCoordinates' left edge is not the camera's left (+X seen from +Y).");
     }();
     // A tap on a Loco locks it; the same tap again lets it go; a tap on the other Loco switches; a miss lets go.
@@ -643,7 +648,8 @@ void verifyCameraTapLock()
         std::tie(action, tap) = f.touch(point, 33000);
         require(tap.action == CityCameraTapAction::none && !f.playback.locoLockTarget, "A tap locked a dead Loco.");
         f.playback.locoOpponents.at("Loco_00").health = 100;
-        const auto ray = retailVisibilityRayFromScreen(*f.playback.viewFrustum, point[0], point[1], 480, 320);
+        const auto ray = retailVisibilityRayFromScreen(*f.playback.viewFrustum, point[0], point[1], tapScreen().width,
+                                                       tapScreen().height);
         require(f.playback.tappedTarget(f.opening, ray, 0) == std::optional<std::string>("Loco_00"),
                 "tappedTarget missed the Loco under the point.");
         f.playback.viewFrustum = TapLockFixture::view({0, -500, 300}, {0, -1500, 90}); // looks away from it

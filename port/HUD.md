@@ -521,23 +521,24 @@ layer order.
   `setWeaponAnim` sets: types 0..9 select animations 15, 16, 23, 18, 21, 17, 22, 19, 20, 24) and +0x9c Ammo(38) are
   drawn on foot while CHudManager::toggleWeaponSelector 0x3236e9 shows them (a weapon other than Fists unlocked),
   inside the gameplay HUD block (`cityWeaponButtonShown`). The load prepares every AFrame of animations 0 and
-  15..24, with its AFrame flip flags, and Ammo's frames 38..58 as full-screen 480 x 320 layers
-  (`CityRender::weaponHudFrames`). huds.bsprite authors these right-anchored elements for a 568-wide canvas
-  (WEAPON_BG (459, 0)..(558, 99), Ammo at x 440..460); CityRender shows them moved by their right-anchor shift, 480 -
-  568 = -88 (OG-503 "Screen mapping" below), as its status gauges and wanted stars: the button frames are rastered at
-  x -88, Ammo's digits are moved at the draw. The block draws the two AnimatedButton::draw2d 0x327058 command lists before the
+  15..24, with its AFrame flip flags, and Ammo's frames 38..58 as full-screen device-screen layers
+  (`CityRender::weaponHudFrames`). huds.bsprite authors these elements for its 568-wide canvas (WEAPON_BG (459,
+  0)..(558, 99), Ammo at x 440..460), shown 1:1 on the device screen (OG-508 "Device screen" below). The block draws the two AnimatedButton::draw2d 0x327058 command lists before the
   life bar (resetElements: +0xbc, then +0xb8) and Ammo::draw2d 0x325f95 after the armor bar, before the WantedMeter
   (regDrawableComponents). Ammo reads its Weapon through `retailHudAmmoWeapon` (world_host_hud.h, shared with
   `RetailWorldHud::ammoWeapon`). Each command must be an untransformed, unclipped PaintFrame of a prepared layer; a
   tinted one (AnimatedButton's 0xa0ffffff gray-out under CHudManager::limitToWeapon, or the 0xff33ffff blink) is drawn
   with the tint's colour and alpha. `updateCityHud` runs HudElement::updateBlinkTimer 0x32884d for the two elements
   while they are visible and blinking, as CHudManager::update's routing pass does. The button's touch region
-  (GetFrameFromAFrame's first part: (459, 0)..(558, 99) in the retail sprite, (371, 0)..(470, 99) on CityRender's
-  screen after the same shift) takes the finger (CONTROLS.md "Weapon
+  (GetFrameFromAFrame's first part: (459, 0)..(558, 99) in the retail sprite and on the device screen; (371, 0)..(470,
+  99) under OPENGANGSTAR_OG508_LEGACY_480) takes the finger (CONTROLS.md "Weapon
   button on the default Play path (OG-497)"); a press clears its blink (HudElement::blink(false, false)). OG-506: the driving
   IHud's button (its bit 8) is drawn and touchable the same way ("OG-506" below).
 
-## OG-503: Screen mapping (CityRender and the retail session)
+## OG-508: Device screen (CityRender and the retail session)
+
+OG-503 had a port-only anchor shift of huds.bsprite's 568 canvas onto a 480-wide screen. OG-508 deletes it and ports
+the original screen instead (retail_device_screen.h).
 
 **The original.** There is no per-element anchoring and no screen-width offset in CHudManager, HudElement or the
 sprite drawing. The HUD canvas is the device screen:
@@ -548,8 +549,8 @@ sprite drawing. The HUD canvas is the device screen:
   and `glViewport`s the whole surface. The ELF default is 854 x 480, so the device screen is 569 x 320.
 - `Application::GetScreenDimensions` 0x2d483d returns that driver screen size. Every HUD PaintFrame lands 1:1 on it
   (s_global_transform is Init's (-0.375, -0.375, 0) translation, OG-337).
-- `appOnTouch` 0x2d2510 multiplies each touch coordinate by 0x3fe554c985f06f69 (2 / 3) at 0x2d2544 / 0x2d2558, so
-  touch points are in the same units. The touch regions are the frames' module rectangles, so draw and touch share
+- `appOnTouch` 0x2d2510 multiplies each touch coordinate by the double 0.6666 (0x3fe554c985f06f69, not exactly 2 / 3)
+  at 0x2d2544 / 0x2d2558 and truncates it (`__aeabi_d2iz`), so touch points are in the same units. The touch regions are the frames' module rectangles, so draw and touch share
   one space.
 - The layout follows the screen only through the sprite choice: CHudManager::CHudManager 0x324d0a..0x324d12 compares
   sWindowWidth with 800 (`movs #0xc8; lsls #2`). Above 800 it loads `./huds.bsprite`, else (0x3253e0) `./huds_2.bsprite`.
@@ -568,82 +569,54 @@ sprite drawing. The HUD canvas is the device screen:
 - Only three draws read the screen size: Background::draw2d 0x327568 (the full-screen rectangle) and Cash::AlignLeft
   0x327a4d / AlignRight 0x327a29 (`x = width - x`, Revive's cash). The port gives them its own screen size.
 
-**The port.** Its HUD screen is 480 x 320. That is narrower than either layout's screen (the original would choose
-huds_2 for it, which is also wider than 480). It keeps huds.bsprite (OG-398, and CityRender since OG-123).
+**The port.** `retail_device_screen.h` is the one definition every 2D, touch, camera-ray and HUD site reads:
 
-480 x 320 is itself a port deviation. The original's device screen is sWindowWidth / 1.5 x sWindowHeight / 1.5
-(569 x 320 for the 854 x 480 default, 533 x 320 for 800 x 480), and on it huds.bsprite (568 wide) fits with no
-shifting. The original has no 480-wide HUD screen: that would need a 720 x 480 surface. The port's 480 x 320 is the
-space that every 2D layer, touch point and camera ray in the port uses. Examples are Application::GetScreenDimensions
-in vulkan.cpp, CityRender's 480 x 320 HUD layers, Win32TouchInput and win32_touch.h.
+- `retailProcessDeviceScreen()` models sWindowWidth / sWindowHeight as the .data default 854 x 480 (the port's game
+  window client area). The device screen is appInit's `d2iz(w / 1.5) x d2iz(h / 1.5)`, so 569 x 320.
+- `Application::GetScreenDimensions` (RetailApplication's screen), CityRender's mission / script hosts
+  (`screenDimensions`) and every CityRender 2D layer are on the device screen. The layers are rastered at 569 x 320
+  and the overlay vertices divide by its half size.
+- Win32TouchInput scales the client pixel onto the 854 x 480 surface, then applies appOnTouch's `d2iz(x * 0.6666)`
+  (`retailAppOnTouchCoordinate`). `clientPoint` inverts that mapping for the smokes' synthesized touches.
+- The camera ray (tappedTarget's getRayFromScreenCoordinates) uses the device screen. So do CityRender's camera aspect
+  (569 / 320; the retail session's already came from GetScreenDimensions).
+- sWindowWidth (854) drives CCustomSceneManager::drawAll's `> 800` heapsort (CityStaticBatches; the load step-4
+  compile stream of both paths, 110 batches, the OG-144 / OG-237 oracle's sorted stream), ScriptManager::setup's
+  cinematics_hud choice and CHudManager's sprite (`retailHudSpritePath`, `./huds.bsprite` above 800).
+- **Port deviation (tracked open item):** the retail session's *runtime* drawAll sort gate reads 480 (unsorted,
+  `RetailWorldSessionOwners::drawAllWindowWidth`). Sorting there runs SDefaultNodeEntry::operator< 0x29f205 /
+  STransparentNodeEntry::operator< 0x29f005, whose SMaterial::operator< 0x29ef81 compares the hash word (+0) and the
+  texture words, both computed from ITexture pointer values, on actor nodes' CMaterial SMaterials (CMaterial::get
+  0x2a2625). Those have no native word image yet (OG-390, retail_scene_manager.cpp throws rather than guess), so the
+  sorted drawAll would stop at the first actor frame (update 485). Lifting it needs an actor-material word image with
+  a texture identity order consistent with the city stream's (`retailBatchCityTextureIdentity`). CityRender's own HUD loads require the wide-screen sprites (`requireCityWideScreenSprites`).
+  Application::LogoDraw paints at sWindowWidth / 3.
+- The HUD is painted and touched 1:1: `RetailHudElement::touchRegion` is the region every test reads, and
+  `ApplicationWorld::paintHud` paints the draw list unchanged. huds.bsprite's 568 canvas fits on 569 with nothing
+  moved.
+- The window is presented at 16:9 (854 x 480 client area, scaled as before to fit the monitor). setViewPort
+  0x2c636d's `glViewport(x0, H - y1, sWindowWidth, sWindowHeight)` shows the device viewport stretched over the whole
+  surface (uniform 1.5). The port draws the device screen over the whole swapchain image the same way.
+- The menus: MenuManager::draw 0x2e4694 sets RenderFX's viewport to the driver's (569 x 320). newmenu.swf's 480 x 320
+  stage is shown stretched onto it, and the port's menu screen and pointer mapping follow that viewport.
 
-**The anchor shift below is a port-only reconstruction. It is not original behaviour.** It exists only because the
-port's screen is 480 wide. Without it, the right-side HUD (life bar, weapon button, attack and car buttons) would be
-cut off or off screen (port/build/reviews/OG-503 retail_session_hud_before.png). The anchor classes are a
-classification inferred from where each component sits on the 568 canvas. huds_2's moves support them, but they do not
-follow any single rule (see above). The faithful fix needs no shifting: present the HUD on the original's device screen,
-sWindowWidth / 1.5 x sWindowHeight / 1.5 (569 x 320 at 854 x 480), with the sprite chosen by `sWindowWidth > 800`.
-That means moving the port's whole 480 x 320 2D / touch space, the window aspect (3:2 to 16:9) and the modelled
-sWindowWidth (480 today, used for the ScriptManager cinematics_hud_2 choice). It is an open item for a separate ticket
-(OG-503 review). Once it lands, every shift here is 0 and the rule can be removed.
+Window size: the client area is the 854 x 480 surface and the window cannot be resized (WS_CAPTION | WS_SYSMENU; the
+process is not DPI-aware, so Windows scales it as a whole). Win32TouchInput scales any client area onto the surface.
+In the original, nativeInit 0x2d144c stores the display size in sWindowWidth / sWindowHeight on the first init (the
+.data 854 x 480 is only the value before it), and nativeResize 0x2d1420 stores every later surface size there too
+(the device screen keeps appInit's size). The port has no Android display: it models the .data default as the
+display, and its fixed window never resizes the surface.
 
-The shared rule is in retail_hud.h:
+`OPENGANGSTAR_OG508_LEGACY_480=1` (diagnostic only, off in every normal run) restores the earlier 480 x 320 screen
+(sWindowWidth 480, linear touch, the 3:2 window). Under it, CityRender keeps OG-503's shifts of its right-side
+components (`retailHudLegacy480Shift`, retail_hud.h: -88, HitWarning -44) and the earlier pins, the
+OPENGANGSTAR_OG502_STORE_ONLY checkpoint-31 lrand48 pin included (0xc4d401eb7dca; 0x485789a98525 on the device screen). The retail session's HUD is painted on
+the 568 canvas unshifted, the pre-OG-503 presentation, which no pin reads.
 
-- `retailHudAnchor(slot)` gives each CHudManager component a port anchor, inferred from its frames' position on the
-  568 canvas and from huds_2's re-placement:
-  - right-anchored: VirtualButtons 44..60 and 88..100, enterCar, enterShop, attack, SlideControl +80 (the
-    throttle), button +124 (SIGHT_ATTACK), HealthBar, ArmorBar, CarBar, Ammo, WantedMeter, weaponSelector and
-    weaponSelectorExtra;
-  - centred: HitWarning and the sniper sight;
-  - left-anchored: everything else (AnalogStick, Wheel, button +64, SlideControl +84, MiniMap, SpyGauge, Cash, the
-    radio, button +120, Background, the Messages, Reward).
-  - Ammo is right-anchored by port choice. The original never moves its x = 470 (see above). The port moves it with
-    WEAPON_BG to keep huds.bsprite's digits-left-of-icon arrangement. HitWarning and the sniper sight are centred
-    because on the original's 569-wide screen they sit at its centre (HIT_* 217..355, centre 286; SIGHT_SNIPER
-    44..526). The 3D view, and with it the player and the aim point, is centred on the port's 480-wide screen.
-- `retailHudScreenShift(slot, width)` gives the screen x shift: width - 568 for a right-anchored slot, half of that
-  (toward zero) for a centred one, 0 for a left one. On the 568 canvas every shift is 0. At 480: -88, -44, 0.
-- `retailHudScreenCommand(command, shift)` moves one draw command:
-  - a paintFrame's x, or its s_global_transform translation (M[12]) when transformed;
-  - a drawMapImage's x;
-  - a drawRectangle's left / right.
-- `RetailHudElement::screenShiftX` / `screenRegion()` hold the same shift for the touch region.
-  `RetailHud::setScreenWidth` sets it on every component element, and on the bound control elements (also at
-  `bindControls`). Every region test reads `screenRegion()`: the CHudManager routing pass, VirtualButton::update,
-  AnalogStick / Wheel / SlideControl::update and the keyboard / gamepad control targets.
-
-Where it is used:
-
-- **Retail session** (`--retail-session`).
-  - The application HUD's `setScreenWidth(GetScreenDimensions width)` (480) runs at creation.
-  - `ApplicationWorld::drawOverlays` takes `RetailHud::draw(frame, spriteGlobals, issuers)`. The issuers are the
-    CHudManager slot of each command. `paintHud` paints each command through `retailHudScreenCommand` with its
-    component's shift.
-  - The draw list itself (`lastHudDraw`, the update-587 HUD MiniMap pin 0x2510b75b690d3d5a) stays in canvas units,
-    so no pin moves.
-  - The pause map (MenuManager::_drawMap) is unshifted.
-  - `OPENGANGSTAR_OG503_CANVAS=1` (diagnostic only) keeps the width at 568, the earlier presentation.
-- **CityRender.** `cityHudRightShift` is gone, and `cityHudScreenWidth` = 480 feeds the same rule:
-  - HealthBar / ArmorBar layers, the wanted stars, the weapon button frames (raster origin), the icon and Ammo (draw
-    x) move by their right-anchor shift (-88, as before);
-  - the SpyGauge moves by its left shift (0);
-  - HitWarning moves by its centre shift (-44: HIT_* 217..355 become 173..311, centred on 480, where they were drawn
-    46 px right of centre before);
-  - `CityRender::hud->setScreenWidth(480)`, so the weapon button region is `screenRegion()`, (371, 0)..(470, 99) as
-    before.
-
-Evidence: `tests/retail_hud.cpp` "screen" (no assets: anchors, shifts, command moves, the routing pass reading shifted
-regions) and "screen hud" / `screenLayouts` (assets, heap fixtures: element shifts after `setScreenWidth` and
-`bindControls`, the weapon button region, the routing pass's regions, the issuers and the unchanged draw list, every
-anchor against huds_2's frame moves). Frame dumps of the retail session before and after are in
-port/build/reviews/OG-503/.
-
-Open items:
-- The original would pick huds_2.bsprite / cinematics_hud_2.bsprite for the port's screen (sWindowWidth <= 800). The
-  retail session already loads cinematics_hud_2 (`windowWidth` 480), but the CHudManager keeps huds.bsprite.
-- ScriptManager::draw's own paints (cinematics_hud skip button, Revive) are not CHudManager components and are not
-  mapped.
-- CityRender's Message, Reward, Cash and MiniMap are left-anchored and drawn unshifted without calling the rule.
+Evidence: `tests/retail_hud.cpp` "device screen" (appInit's and appOnTouch's arithmetic, the > 800 rule, the routing
+pass handing touchRegion unchanged) and "screen hud" (assets: the weapon button region (459, 0)..(558, 99), routed
+regions). `tests/win32_input.cpp` `verifyDeviceScreenTouch` covers the touch mapping and its inverse. Frame dumps are
+in port/build/reviews/OG-508/.
 
 ## OG-502: CityRender's HUD show / hide follows CHudManager
 
@@ -757,7 +730,7 @@ CarBar, radio metatype and the walking / driving switch timing: OG-506 below.)
   counted and the fill kept (no CityRender car has one).
 - `presentCity` draws CarBar::draw2d's commands (`RetailHudBar::drawCarBar`) after the ArmorBar, before Ammo: each
   command must be frame 112 / 113 / 114 unmoved; they are drawn as the `carGauge` layers (`loadRetailStatusHud`, frames
-  `retailStatusCarGaugeFrames`), right-anchored like the life bar (OG-503: -88), the fill clipped at fillLeft /
+  `retailStatusCarGaugeFrames`), at their canvas x like the life bar (OG-508), the fill clipped at fillLeft /
   the fill width (module-local, as the HealthBar / ArmorBar layers; the asset test checks the background and fill
   widths agree, 171).
 - `cityWeaponButtonShown` no longer requires the Player on foot: the button, its icon and Ammo draw and take presses in

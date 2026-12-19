@@ -1084,7 +1084,7 @@ boundary (OG-191, cluster K02)"). The Prod impl column names each method's nativ
 | `RetailBulletTraceHost::drawTriangles` (retail_weapon_effects.h:203) | partial | frame | (no comment) | no address at retail_weapon_effects.cpp:345 | mixed 1; notReached 2; real 1; recorded 1 | prod impl: BulletHost -> RetailBulletTraceDraw (recorded draw, takeBulletTraceDraws) |
 | `RetailBulletTraceSceneNode::automaticCulling` (retail_weapon_effects.h:212) | routed | frame | `ISceneNode::getAutomaticCulling` 0x272a39 | BulletSceneNode | real 2 |  |
 | `RetailBulletTraceSceneNode::setAutomaticCulling` (retail_weapon_effects.h:213) | routed | frame | `ISceneNode::setAutomaticCulling` 0x272a31 | BulletSceneNode | real 2 |  |
-| `RetailBulletTraceSceneNode::registerNodeForRendering` (retail_weapon_effects.h:216) | partial | frame | `CSceneManager::registerNodeForRendering` 0x2196fd | 0x2196fd at city_view.cpp:7242 | real 1; recorded 1 |  |
+| `RetailBulletTraceSceneNode::registerNodeForRendering` (retail_weapon_effects.h:216) | partial | frame | `CSceneManager::registerNodeForRendering` 0x2196fd | 0x2196fd at city_view.cpp:7243 | real 1; recorded 1 |  |
 <!-- END GENERATED: table K02 -->
 
 ### K03 Lock and targeting (Lock singleton, LevelObject target / highlight hosts) (13 host methods: routed 10, partial 3; open load 1, teardown 0)
@@ -1234,33 +1234,33 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerFramePart::switchCombatAnimation` (world_host_player.h:74) | routed | frame | `Character::switchCombatAnimation` 0x2f517d | RetailWorldPlayerFrame | real 1 |  |
 | `RetailPlayerAttackWorld::targets` (world_host_player_attack.h:60) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5 | RetailWorldPlayerAttack | real 1 |  |
 | `RetailPlayerAttackWorld::isDying` (world_host_player_attack.h:61) | routed | frame | `Character::isDying` 0x2f15a1 | RetailWorldPlayerAttack | recorded 1 |  |
-| `RetailPlayerAttackWorld::npcCategory428` (world_host_player_attack.h:62) | partial | frame | NPC +428 (+0x1ac) | no address at city_view.cpp:5070 | real 1 |  |
-| `RetailPlayerAttackWorld::front` (world_host_player_attack.h:63) | partial | frame | `LevelObject::GetFront` 0x31782d | 0x31782d at city_view.cpp:7792 | recorded 1 |  |
+| `RetailPlayerAttackWorld::npcCategory428` (world_host_player_attack.h:62) | partial | frame | NPC +428 (+0x1ac) | no address at city_view.cpp:5071 | real 1 |  |
+| `RetailPlayerAttackWorld::front` (world_host_player_attack.h:63) | partial | frame | `LevelObject::GetFront` 0x31782d | 0x31782d at city_view.cpp:7793 | recorded 1 |  |
 | `RetailPlayerAttackWorld::isDown` (world_host_player_attack.h:64) | routed | frame | `Character::isDown` 0x2f1581 | RetailWorldPlayerAttack | recorded 1 |  |
-| `RetailPlayerAttackWorld::photographed` (world_host_player_attack.h:65) | partial | frame | vt+0x60 photographed | no address at city_view.cpp:5077 | recorded 1 |  |
+| `RetailPlayerAttackWorld::photographed` (world_host_player_attack.h:65) | partial | frame | vt+0x60 photographed | no address at city_view.cpp:5078 | recorded 1 |  |
 | `RetailPlayerAttackWorld::isEnabled` (world_host_player_attack.h:66) | routed | frame | `LevelObject::isEnabled` 0x31683d | RetailWorldPlayerAttack | recorded 1 |  |
-| `RetailPlayerAttackWorld::canSeeLevelObject` (world_host_player_attack.h:68) | partial | frame | `LevelObject::canSeeLevelObject` 0x317381 | 0x317381 at city_view.cpp:5079 | recorded 1 |  |
-| `RetailPlayerAttackWorld::castRay` (world_host_player_attack.h:70) | partial | frame | `LevelObject::CastRay` 0x3179d5 | 0x3179d5 at city_view.cpp:5041 | recorded 1 |  |
+| `RetailPlayerAttackWorld::canSeeLevelObject` (world_host_player_attack.h:68) | partial | frame | `LevelObject::canSeeLevelObject` 0x317381 | 0x317381 at city_view.cpp:5080 | recorded 1 |  |
+| `RetailPlayerAttackWorld::castRay` (world_host_player_attack.h:70) | partial | frame | `LevelObject::CastRay` 0x3179d5 | 0x3179d5 at city_view.cpp:5042 | recorded 1 |  |
 | `RetailPlayerAttackWorld::cameraMode` (world_host_player_attack.h:73) | routed | frame | `CameraManager::getInstance` 0x332539 | RetailWorldPlayerAttack | real 1 |  |
 | `RetailPlayerAttackWorld::cameraFov` (world_host_player_attack.h:74) | routed | frame | `CameraManager::getFOV` 0x331db1 | RetailWorldPlayerAttack | recorded 1 |  |
-| `RetailPlayerAttackWorld::hudMessage` (world_host_player_attack.h:76) | partial | frame | `Message::setMessage` 0x329189 | 0x329189 at city_view.cpp:5090 | recorded 1 |  |
+| `RetailPlayerAttackWorld::hudMessage` (world_host_player_attack.h:76) | partial | frame | `Message::setMessage` 0x329189 | 0x329189 at city_view.cpp:5091 | recorded 1 |  |
 | `RetailPlayerAttackWorld::onObjectKilled` (world_host_player_attack.h:77) | routed | frame | `PlayerTest::onObjectKilled` 0x304c05 | RetailWorldPlayerAttack | recorded 1 |  |
-| `RetailPlayerAttackWorld::lockTarget` (world_host_player_attack.h:78) | partial | frame | `Lock::getInstance` 0x2fd1cd | 0x2fd1cd at city_view.cpp:5092 | real 1 |  |
-| `RetailPlayerAttackWorld::lockSetTarget` (world_host_player_attack.h:79) | partial | frame | `Lock::setTarget` 0x2fd205 | 0x2fd205 at city_view.cpp:5093 | recorded 1 |  |
+| `RetailPlayerAttackWorld::lockTarget` (world_host_player_attack.h:78) | partial | frame | `Lock::getInstance` 0x2fd1cd | 0x2fd1cd at city_view.cpp:5093 | real 1 |  |
+| `RetailPlayerAttackWorld::lockSetTarget` (world_host_player_attack.h:79) | partial | frame | `Lock::setTarget` 0x2fd205 | 0x2fd205 at city_view.cpp:5094 | recorded 1 |  |
 | `RetailPlayerAttackWorld::raisePlayerEvent` (world_host_player_attack.h:81) | routed | frame | `EventManager::raise` 0x35494d | RetailWorldPlayerAttack | recorded 1 |  |
 | `RetailPlayerAttackWorld::currentWeapon` (world_host_player_attack.h:84) | routed | frame | `Weapon::reload` 0x330bf9; `WeaponManager::getCurrentWeapon` 0x3314b9 | RetailWorldPlayerAttack | recorded 1 |  |
 | `RetailPlayerAttackWorld::ammo` (world_host_player_attack.h:85) | routed | frame | (no comment) | RetailWorldPlayerAttack | recorded 1 |  |
 | `RetailPlayerAttackWorld::ammoStore` (world_host_player_attack.h:86) | routed | frame | (no comment) | RetailWorldPlayerAttack | recorded 1 |  |
-| `RetailPlayerAttackWorld::characterWeapon` (world_host_player_attack.h:89) | partial | frame | `PlayerTest::getWeapon` 0x301745; `Vehicle::shoot` 0x310909 | 0x301745 at city_view.cpp:5098 | recorded 1 |  |
+| `RetailPlayerAttackWorld::characterWeapon` (world_host_player_attack.h:89) | partial | frame | `PlayerTest::getWeapon` 0x301745; `Vehicle::shoot` 0x310909 | 0x301745 at city_view.cpp:5099 | recorded 1 |  |
 | `RetailPlayerAttackWorld::characterAccuracy` (world_host_player_attack.h:90) | routed | frame | Character +252 (+0xfc) | RetailWorldPlayerAttack | real 1 |  |
-| `RetailPlayerAttackWorld::vehicleDriver` (world_host_player_attack.h:91) | partial | frame | Vehicle +0x2b8 (NULL stays NULL) | no address at city_view.cpp:5100 | real 1 |  |
+| `RetailPlayerAttackWorld::vehicleDriver` (world_host_player_attack.h:91) | partial | frame | Vehicle +0x2b8 (NULL stays NULL) | no address at city_view.cpp:5101 | real 1 |  |
 | `RetailPlayerAttackSelf::self` (world_host_player_attack.h:100) | routed | frame | this + 4 (the Character base as a LevelObject) | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::position` (world_host_player_attack.h:101) | routed | frame | vt+0x30 GetPosition (this + 4) | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::target` (world_host_player_attack.h:102) | routed | frame | Character +260 (PlayerTest +0x108) | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::setTarget` (world_host_player_attack.h:103) | routed | frame | `PlayerTest::_SetTarget` 0x301261 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::requestLock` (world_host_player_attack.h:104) | routed | frame | +0x161 = 1 | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::targetLocked` (world_host_player_attack.h:105) | routed | frame | +0x162 | PlayerSide | real 1 |  |
-| `RetailPlayerAttackSelf::isFacingTarget` (world_host_player_attack.h:106) | partial | frame | `PlayerTest::isFacingTarget` 0x3025cd | 0x3025cd at city_view.cpp:7750 | recorded 1 |  |
+| `RetailPlayerAttackSelf::isFacingTarget` (world_host_player_attack.h:106) | partial | frame | `PlayerTest::isFacingTarget` 0x3025cd | 0x3025cd at city_view.cpp:7751 | recorded 1 |  |
 | `RetailPlayerAttackSelf::movementFlags` (world_host_player_attack.h:107) | routed | frame | +0xf0 | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::photoTargetCount` (world_host_player_attack.h:109) | routed | frame | +0x1e4 / +0x1ec photo targets (read in place: the count is r | PlayerSide | real 1 |  |
 | `RetailPlayerAttackSelf::photoTarget` (world_host_player_attack.h:110) | routed | frame | (no comment) | PlayerSide | real 1 |  |
@@ -1271,7 +1271,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:13941 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:14013 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -1568,21 +1568,21 @@ binds its WeaponManager at step 9, and feeds its `RetailWorldPlayerHud` adapter 
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailCharacterCombatHost::hitWarning` (retail_character.h:514) | routed | frame | CHudManager component168 timers[index] = 255 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 1 |  |
-| `RetailHudInput::touchInitiatedIn` (retail_hud.h:123) | routed | frame | vt+0x38 getTouchIDInitiatedInRegion | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
-| `RetailHudInput::touchIn` (retail_hud.h:124) | routed | frame | vt+0x3c getTouchIDInRegion | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
-| `RetailHudInput::swipeDirection` (retail_hud.h:125) | routed | frame | vt+0x50 getSwipeDirection | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 2 |  |
-| `RetailHudInput::clearTouchPoint` (retail_hud.h:126) | routed | frame | `TouchScreenBase::clearTouchPoint` 0x34c3b9 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
-| `RetailHudInput::raiseVirtualButton` (retail_hud.h:128) | routed | frame | `EventManager::raise` 0x35494d; `EvVButton::ButtonType` | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
-| `RetailHudInput::soundFlags` (retail_hud.h:129) | routed | frame | SoundManager +0x38 | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
-| `RetailHudInput::radioStation` (retail_hud.h:130) | routed | frame | SoundManager +0x34 | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
-| `RetailHudInput::lastRadioStation` (retail_hud.h:131) | routed | frame | `SoundManager::lastRadioStation` 0x353a35 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
-| `RetailHudInput::nextRadioStation` (retail_hud.h:132) | routed | frame | `SoundManager::nextRadioStation` 0x353a55 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
-| `RetailHudInput::formatAmount` (retail_hud.h:135) | partial | frame | `StringManager::formatAmount` 0x34b3c5; `Cash::drawCash` 0x327a71 | 0x34b3c5 at retail_controls.cpp:349 | mixed 1; notReached 1; real 1 |  |
-| `RetailHudInput::touchIds` (retail_hud.h:138) | routed | frame | `CHudManager::update` 0x32451e | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 2 |  |
-| `RetailHudRewardSource::rewardActive` (retail_hud.h:356) | routed | frame | Reward +0x50 | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::rewardAnimation` (retail_hud.h:357) | routed | frame | Reward +0x38 | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::rewardCash` (retail_hud.h:358) | routed | frame | Reward +0x4c | RetailWorldRewardHost | real 1 |  |
-| `RetailHudRewardSource::updateReward` (retail_hud.h:359) | routed | frame | `Reward::update` 0x32addd | RetailWorldRewardHost | real 1 |  |
+| `RetailHudInput::touchInitiatedIn` (retail_hud.h:112) | routed | frame | vt+0x38 getTouchIDInitiatedInRegion | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::touchIn` (retail_hud.h:113) | routed | frame | vt+0x3c getTouchIDInRegion | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::swipeDirection` (retail_hud.h:114) | routed | frame | vt+0x50 getSwipeDirection | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 2 |  |
+| `RetailHudInput::clearTouchPoint` (retail_hud.h:115) | routed | frame | `TouchScreenBase::clearTouchPoint` 0x34c3b9 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::raiseVirtualButton` (retail_hud.h:117) | routed | frame | `EventManager::raise` 0x35494d; `EvVButton::ButtonType` | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::soundFlags` (retail_hud.h:118) | routed | frame | SoundManager +0x38 | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::radioStation` (retail_hud.h:119) | routed | frame | SoundManager +0x34 | RetailControlHudInput, RetailWorldHudInput | real 3 |  |
+| `RetailHudInput::lastRadioStation` (retail_hud.h:120) | routed | frame | `SoundManager::lastRadioStation` 0x353a35 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::nextRadioStation` (retail_hud.h:121) | routed | frame | `SoundManager::nextRadioStation` 0x353a55 | RetailControlHudInput, RetailWorldHudInput | empty 1; notReached 1; real 1 |  |
+| `RetailHudInput::formatAmount` (retail_hud.h:124) | partial | frame | `StringManager::formatAmount` 0x34b3c5; `Cash::drawCash` 0x327a71 | 0x34b3c5 at retail_controls.cpp:349 | mixed 1; notReached 1; real 1 |  |
+| `RetailHudInput::touchIds` (retail_hud.h:127) | routed | frame | `CHudManager::update` 0x32451e | RetailControlHudInput, RetailWorldHudInput | notReached 1; real 2 |  |
+| `RetailHudRewardSource::rewardActive` (retail_hud.h:345) | routed | frame | Reward +0x50 | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::rewardAnimation` (retail_hud.h:346) | routed | frame | Reward +0x38 | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::rewardCash` (retail_hud.h:347) | routed | frame | Reward +0x4c | RetailWorldRewardHost | real 1 |  |
+| `RetailHudRewardSource::updateReward` (retail_hud.h:348) | routed | frame | `Reward::update` 0x32addd | RetailWorldRewardHost | real 1 |  |
 | `RetailPlayerHost::switchHudWeapon` (retail_player.h:101) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | CarHost, RetailWorldPlayerHost | notReached 1; real 2; recorded 1; throw 1 |  |
 | `RetailPlayerHost::hudWalking` (retail_player.h:168) | routed | frame | `CHudManager::walking` 0x323b01 | CarHost -> RetailPlayerObjectHost::hudWalking, RetailWorldPlayerHost | notReached 1; real 2; recorded 1; throw 1 |  |
 | `RetailPlayerObjectHost::hudIsNearShop` (retail_player_object.h:79) | routed | frame | `CHudManager::isNearShop` 0x323a45 | RetailWorldPlayerHost | notReached 1; real 1 |  |
@@ -1855,8 +1855,8 @@ GameObjectManager::RemoveAndDestroy of it succeeds natively and in the original.
 | `RetailWeaponManagerHost::characterSceneNode` (retail_weapon_manager.h:291) | partial | frame | `WeaponManager::setPlayer` 0x331141 | 0x331141 at city_items.cpp:671 | notReached 1; real 5; throw 2 | notReached 1; real 2 |
 | `RetailPlayerWeaponHost::characterSwitchWeapon` (retail_weapon_manager.h:396) | routed | frame | `Character::switchWeapon` 0x2f28ed | RetailWorldPlayerWeaponHost | empty 1; real 2; recorded 2 | recorded 1 |
 | `RetailPlayerWeaponHost::target` (retail_weapon_manager.h:397) | partial | frame | PlayerTest+0x108 | no address at world_host_weapon.cpp:405 | real 5 | real 1 |
-| `RetailPlayerWeaponHost::category` (retail_weapon_manager.h:398) | partial | frame | `LevelObject::s_type` | no address at city_view.cpp:7459 | notReached 1; real 2; throw 2 | real 1 |
-| `RetailPlayerWeaponHost::notifyTargeted` (retail_weapon_manager.h:399) | partial | frame | `NPC::notifyTargeted` 0x2fedad | 0x2fedc8 at city_view.cpp:7466 | notReached 1; real 1; recorded 1; throw 2 | recorded 1 |
+| `RetailPlayerWeaponHost::category` (retail_weapon_manager.h:398) | partial | frame | `LevelObject::s_type` | no address at city_view.cpp:7460 | notReached 1; real 2; throw 2 | real 1 |
+| `RetailPlayerWeaponHost::notifyTargeted` (retail_weapon_manager.h:399) | partial | frame | `NPC::notifyTargeted` 0x2fedad | 0x2fedc8 at city_view.cpp:7467 | notReached 1; real 1; recorded 1; throw 2 | recorded 1 |
 | `RetailCharacterWeaponSwitch::currentAnimation` (world_host_weapon.h:98) | routed | frame | `Character::isCurrentAnimation` 0x2f156d | RetailPlayerWeaponSwitch | real 1 |  |
 | `RetailCharacterWeaponSwitch::flags240` (world_host_weapon.h:99) | routed | frame | Character +236 movementFlags | RetailPlayerWeaponSwitch | real 1 |  |
 | `RetailCharacterWeaponSwitch::setAnimation` (world_host_weapon.h:101) | routed | frame | vt+0xa0 setAnimation(id, speed, loop, rootMotion, directiona | RetailPlayerWeaponSwitch | recorded 1 |  |
@@ -2023,7 +2023,7 @@ Files: `port/world_host_npc_combat.cpp`. Depends on: K17.
 | `RetailCharacterCombatHost::objectAnimation` (retail_character.h:490) | routed | frame | Character+124 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 4 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::objectIsDead` (retail_character.h:491) | routed | frame | vt+0x54 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 4 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::objectFlags4` (retail_character.h:492) | routed | frame | LevelObject+4 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 4 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
-| `RetailCharacterCombatHost::objectFaction` (retail_character.h:493) | partial | frame | NPC+424 | no address at city_view.cpp:5028 | real 4 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
+| `RetailCharacterCombatHost::objectFaction` (retail_character.h:493) | partial | frame | NPC+424 | no address at city_view.cpp:5029 | real 4 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::objectPunched` (retail_character.h:494) | routed | frame | `Character::punched` 0x2f6c45; `Character::punched0x2f6c45` | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 1 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::objectApplyDamage` (retail_character.h:496) | routed | frame | vt+0x84 | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 1 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::objectShooted` (retail_character.h:498) | routed | frame | vt+0x9c | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 1 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
@@ -2047,7 +2047,7 @@ Files: `port/world_host_npc_combat.cpp`. Depends on: K17.
 | `RetailCharacterCombatHost::setNodeVisible` (retail_character.h:524) | routed | frame | (no comment) | RetailWorldCharacterCombat, RetailWorldNpcCombat | real 3; recorded 3 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::setNodePosition` (retail_character.h:525) | routed | frame | (no comment) | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 2 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 | `RetailCharacterCombatHost::updateNodeAbsolutePosition` (retail_character.h:526) | routed | frame | (no comment) | RetailWorldCharacterCombat, RetailWorldCharacterCombatForward | real 3; recorded 2 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
-| `RetailCharacterCombatHost::restartBloodSplashTimeline` (retail_character.h:530) | partial | frame | The first animator's getTimelineCtrl(); when present: setLoo | no address at city_view.cpp:5065 | real 3; recorded 2 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
+| `RetailCharacterCombatHost::restartBloodSplashTimeline` (retail_character.h:530) | partial | frame | The first animator's getTimelineCtrl(); when present: setLoo | no address at city_view.cpp:5066 | real 3; recorded 2 | prod impl: RetailWorldCharacterCombat:real (OG-206) |
 <!-- END GENERATED: table K18 -->
 
 ### K19 NPC combat bindings (RetailNpcCombatHost, RetailNpcCombatBindingHost) (91 host methods: routed 72, partial 19; open load 0, teardown 0)
@@ -2118,9 +2118,9 @@ Files: `port/world_host_npc_combat_binding.h`, `port/world_host_npc_combat_bindi
 | `RetailNpcCombatHost::objectHealth` (retail_npc.h:415) | routed | frame | vt+0x50 getHealth | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::objectVehicle` (retail_npc.h:416) | routed | frame | `Character::getVehicle` 0x2f1459 | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::objectMovementFlags` (retail_npc.h:417) | routed | frame | Character+236 | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
-| `RetailNpcCombatHost::vehicleDriver` (retail_npc.h:418) | partial | frame | `Vehicle::getDriver` | no address at city_view.cpp:4487 | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
+| `RetailNpcCombatHost::vehicleDriver` (retail_npc.h:418) | partial | frame | `Vehicle::getDriver` | no address at city_view.cpp:4488 | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::raiseNpcDeath` (retail_npc.h:419) | routed | frame | EvNPCDeath (17) | RetailWorldNpcCombat | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207); owner: EventManager |
-| `RetailNpcCombatHost::dropItem` (retail_npc.h:420) | partial | frame | `Item::drop` 0x2fc851; `Item::drop0x2fc851` | 0x2fc851 at city_view.cpp:4498 | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207 review: Item::drop 0x2fc851 ported; RetailItem::storeAmount +104) |
+| `RetailNpcCombatHost::dropItem` (retail_npc.h:420) | partial | frame | `Item::drop` 0x2fc851; `Item::drop0x2fc851` | 0x2fc851 at city_view.cpp:4499 | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207 review: Item::drop 0x2fc851 ported; RetailItem::storeAmount +104) |
 | `RetailNpcCombatHost::playerUnknown417` (retail_npc.h:422) | routed | frame | `NPC::_arrest` 0x2fd6c1; `NPC::_arrest0x2fd6c1` | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207); callee: `NPC::_arrest` 0x2fd6c1; `NPC::_arrest0x2fd6c1`; `PlayerTest::GetPlayer` 0x300dc9 |
 | `RetailNpcCombatHost::setPlayerUnknown424` (retail_npc.h:423) | routed | frame | (no comment) | RetailWorldNpcCombat | real 3; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
 | `RetailNpcCombatHost::playerClearTarget` (retail_npc.h:424) | routed | frame | `PlayerTest::_SetTarget` 0x301261; `PlayerTest::_SetTarget0x301261` | RetailWorldNpcCombat | real 2; recorded 1; throw 1 | prod impl: RetailWorldNpcCombat:real (OG-207) |
@@ -2273,7 +2273,7 @@ object's own D2 (an expired weak_from_this still names the same control block).
 | `RetailRaycastHost::world` (retail_raycast.h:74) | routed | frame | `PhysicAttributes::s_world` | RetailWorldLevelObjectSight | real 2 |  |
 | `RetailRaycastHost::position` (retail_raycast.h:75) | routed | frame | vt+0x30 GetPosition | RetailWorldLevelObjectSight | real 2 |  |
 | `RetailRaycastHost::category` (retail_raycast.h:76) | routed | frame | `LevelObject::s_type` | RetailWorldLevelObjectSight | real 2 |  |
-| `RetailRaycastHost::physicAttributes` (retail_raycast.h:78) | partial | frame | +0x18 PhysicAttributes: getIndex() + 1 is its controller's c | no address at city_view.cpp:4806 | mixed 1; real 1 |  |
+| `RetailRaycastHost::physicAttributes` (retail_raycast.h:78) | partial | frame | +0x18 PhysicAttributes: getIndex() + 1 is its controller's c | no address at city_view.cpp:4807 | mixed 1; real 1 |  |
 | `RetailRaycastHost::ownerIdentity` (retail_raycast.h:80) | routed | frame | `PhysicsBodyData::owner` | RetailWorldLevelObjectSight | real 2 |  |
 | `RetailRaycastHost::ownerObject` (retail_raycast.h:82) | routed | frame | `PhysicsBodyData::owner` | RetailWorldLevelObjectSight | mixed 2 |  |
 | `RetailRaycastHost::vehicleDriver` (retail_raycast.h:83) | partial | frame | Vehicle +0x2b8 (+696) getDriver | 0x317381 at world_host_ai.cpp:507 | real 2 |  |
@@ -2343,23 +2343,23 @@ world_host_contacts; retail coverage in retail_world_session_assets).
 <!-- BEGIN GENERATED: table K23 -->
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `CharacterBodyHost::front` (city_vehicle_physics.h:269) | unbound | frame | `Character::hitByCar` 0x2f6299; `PlayerTest::onObjectKilled` 0x304c05 | only the CityRender path implements it (Entry city_view.cpp:5738: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::front | real 1 |  |
-| `CharacterBodyHost::right` (city_vehicle_physics.h:270) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5747: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::right | real 1 |  |
-| `CharacterBodyHost::dying` (city_vehicle_physics.h:271) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5756: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::dying | real 1 |  |
-| `CharacterBodyHost::dead` (city_vehicle_physics.h:272) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5767: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::dead | real 1 |  |
-| `CharacterBodyHost::health` (city_vehicle_physics.h:273) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5772: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::health | real 1 |  |
-| `CharacterBodyHost::hitByCar` (city_vehicle_physics.h:274) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5812: partial there); no RetailWorldSession override; part exists: RetailWorldContactHost::hitByCar | throw 1 |  |
-| `CharacterBodyHost::setTarget` (city_vehicle_physics.h:275) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5883: partial there); no RetailWorldSession override; part exists: RetailWorldContactHost::setTarget | throw 1 |  |
-| `CharacterBodyHost::lockPlayerControls` (city_vehicle_physics.h:276) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5898: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::lockPlayerControls | throw 1 |  |
-| `CharacterBodyHost::killedByPlayerVehicle` (city_vehicle_physics.h:277) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5900: partial there); no RetailWorldSession override | throw 1 |  |
-| `CharacterBodyHost::playerCarState372` (city_vehicle_physics.h:279) | unbound | frame | `?` 0x320404 | only the CityRender path implements it (Entry city_view.cpp:5916: partial there); no RetailWorldSession override | real 1 |  |
-| `CharacterBodyHost::npcCategory428` (city_vehicle_physics.h:282) | unbound | frame | Add / Persist's NPC retarget against a body without an owner | only the CityRender path implements it (Entry city_view.cpp:5924: routed there); no RetailWorldSession override | real 1 |  |
-| `CharacterBodyHost::npcHasPathToFollow` (city_vehicle_physics.h:283) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5934: routed there); no RetailWorldSession override | real 1 |  |
-| `CharacterBodyHost::npcFlags356` (city_vehicle_physics.h:284) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5936: routed there); no RetailWorldSession override | real 1 |  |
-| `CharacterBodyHost::position` (city_vehicle_physics.h:285) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5942: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::position | real 1 |  |
-| `CharacterBodyHost::destination` (city_vehicle_physics.h:286) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5951: partial there); no RetailWorldSession override; part exists: RetailWorldContactHost::destination | real 1 |  |
-| `CharacterBodyHost::setDestination` (city_vehicle_physics.h:287) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5963: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::setDestination | empty 1 |  |
-| `CharacterBodyHost::runToLocation` (city_vehicle_physics.h:288) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5981: routed there); no RetailWorldSession override | empty 1 |  |
+| `CharacterBodyHost::front` (city_vehicle_physics.h:269) | unbound | frame | `Character::hitByCar` 0x2f6299; `PlayerTest::onObjectKilled` 0x304c05 | only the CityRender path implements it (Entry city_view.cpp:5739: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::front | real 1 |  |
+| `CharacterBodyHost::right` (city_vehicle_physics.h:270) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5748: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::right | real 1 |  |
+| `CharacterBodyHost::dying` (city_vehicle_physics.h:271) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5757: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::dying | real 1 |  |
+| `CharacterBodyHost::dead` (city_vehicle_physics.h:272) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5768: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::dead | real 1 |  |
+| `CharacterBodyHost::health` (city_vehicle_physics.h:273) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5773: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::health | real 1 |  |
+| `CharacterBodyHost::hitByCar` (city_vehicle_physics.h:274) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5813: partial there); no RetailWorldSession override; part exists: RetailWorldContactHost::hitByCar | throw 1 |  |
+| `CharacterBodyHost::setTarget` (city_vehicle_physics.h:275) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5884: partial there); no RetailWorldSession override; part exists: RetailWorldContactHost::setTarget | throw 1 |  |
+| `CharacterBodyHost::lockPlayerControls` (city_vehicle_physics.h:276) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5899: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::lockPlayerControls | throw 1 |  |
+| `CharacterBodyHost::killedByPlayerVehicle` (city_vehicle_physics.h:277) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5901: partial there); no RetailWorldSession override | throw 1 |  |
+| `CharacterBodyHost::playerCarState372` (city_vehicle_physics.h:279) | unbound | frame | `?` 0x320404 | only the CityRender path implements it (Entry city_view.cpp:5917: partial there); no RetailWorldSession override | real 1 |  |
+| `CharacterBodyHost::npcCategory428` (city_vehicle_physics.h:282) | unbound | frame | Add / Persist's NPC retarget against a body without an owner | only the CityRender path implements it (Entry city_view.cpp:5925: routed there); no RetailWorldSession override | real 1 |  |
+| `CharacterBodyHost::npcHasPathToFollow` (city_vehicle_physics.h:283) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5935: routed there); no RetailWorldSession override | real 1 |  |
+| `CharacterBodyHost::npcFlags356` (city_vehicle_physics.h:284) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5937: routed there); no RetailWorldSession override | real 1 |  |
+| `CharacterBodyHost::position` (city_vehicle_physics.h:285) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5943: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::position | real 1 |  |
+| `CharacterBodyHost::destination` (city_vehicle_physics.h:286) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5952: partial there); no RetailWorldSession override; part exists: RetailWorldContactHost::destination | real 1 |  |
+| `CharacterBodyHost::setDestination` (city_vehicle_physics.h:287) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5964: routed there); no RetailWorldSession override; part exists: RetailWorldContactHost::setDestination | empty 1 |  |
+| `CharacterBodyHost::runToLocation` (city_vehicle_physics.h:288) | unbound | frame | (no comment) | only the CityRender path implements it (Entry city_view.cpp:5982: routed there); no RetailWorldSession override | empty 1 |  |
 | `RetailContactHost::npc` (retail_contacts.h:35) | partial | frame | (no comment) | no address at city_vehicle_physics.cpp:749 | mixed 1; real 1; throw 1 | native owner: native: RetailNpc::contactState() (+296 / +356 its own fields; +428 requireCategory428, +440 pathToFollow re-read) (OG-200); prod impl: RetailWorldContactHost:real (owner -> NPC; other class throws); callee: Add 0x320351 / Persist 0x31d7a1 NPC +296 / +356 / +428 / +440; owner: NPC |
 | `RetailContactHost::vehicle` (retail_contacts.h:36) | routed | frame | (no comment) | Impl, RetailWorldContactHost | mixed 2; real 1 | native owner: native: RetailVehicle::contactState() (OG-200); prod impl: RetailWorldContactHost:real (owner -> Vehicle; other class throws); callee: Add / Remove Vehicle +784 / +792 / +344 / +696 / +924; owner: Vehicle |
 | `RetailContactHost::rocket` (retail_contacts.h:37) | partial | frame | (no comment) | no address at city_vehicle_physics.cpp:762 | mixed 1; real 1; throw 1 | native owner: native: RetailRocketObject::owner() identity (Player: playerOwner, NPC: physicsIdentity) / RetailRocket::explodedPending, re-read per call (RetailObjectViews) (OG-200); callee: Add 0x320612.. Rocket +60 / +92; owner: Rocket |
@@ -2899,7 +2899,7 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailReviveHost::clearContextArmor` (retail_mission_lifecycle.h:258) | routed | frame | `PlayerTest::setContextArmor` | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::skipButtonVisible` (retail_mission_lifecycle.h:259) | routed | frame | `ScriptManager::isSkipButtonVisible` 0x33d071 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::hideSkipButton` (retail_mission_lifecycle.h:260) | routed | frame | `ScriptManager::hideSkipButton` 0x33d195 | RetailWorldReviveHost | real 1 |  |
-| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:4554 | real 1 |  |
+| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:4584 | real 1 |  |
 | `RetailReviveHost::lockSwitchWeapon` (retail_mission_lifecycle.h:262) | routed | frame | `PlayerTest::lockSwitchWeapon` 0x300e6d | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::unlockSwitchWeapon` (retail_mission_lifecycle.h:263) | routed | frame | `PlayerTest::unlockSwitchWeapon` 0x300e79 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::switchHudWeapon` (retail_mission_lifecycle.h:264) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldReviveHost | real 1 |  |
@@ -3048,7 +3048,7 @@ RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound i
 | `RetailVehicleDisableHost::playerClearNearVehicle` (retail_vehicle.h:373) | routed | frame | PlayerTest +0x138 (+312) = NULL | RetailWorldSessionVehicleDisable | notReached 1; real 1 |  |
 | `RetailVehicleDisableHost::removeAI` (retail_vehicle.h:375) | routed | frame | `AIManager::getInstance` 0x2dbae9; `AIManager::removeAI` 0x340671 | RetailWorldSessionVehicleDisable | notReached 1; recorded 1 |  |
 | `RetailVehicleDisableHost::characterVehicle` (retail_vehicle.h:380) | routed | frame | `Vehicle::cleanTargets` 0x30a491; `Character::getVehicle` 0x2f1459 | RetailWorldSessionVehicleDisable | recorded 1; throw 1 |  |
-| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1881 | throw 1 |  |
+| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1882 | throw 1 |  |
 | `RetailScriptHostOwners::scriptPlayer` (world_host_script_facade.h:83) | routed | frame | `ScriptManager::findObject` 0x33ed19; `GS3DStuff::load` 0x2dfb15 | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::player` (world_host_script_facade.h:86) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `GS3DStuff::playerTest` | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::gameObjectLists` (world_host_script_facade.h:88) | routed | frame | `GameObjectManager::Setup` 0x315edd | RetailWorldSessionScriptHostOwners | real 2 |  |
@@ -3642,9 +3642,9 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:109) | routed | frame | `Vehicle::mobilize` 0x30a3e5 | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:110) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:220) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
-| `RetailMenuHost::timeStamp` (retail_menu.h:221) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:279 | notReached 3; real 7 |  |
+| `RetailMenuHost::timeStamp` (retail_menu.h:221) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:285 | notReached 3; real 7 |  |
 | `RetailMenuHost::touches` (retail_menu.h:222) | routed | frame | TouchScreen vt+0x54 (ids) | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::touch` (retail_menu.h:223) | partial | frame | TouchScreen vt+0x40 | 0x34c44d at menu_runtime.cpp:296 | notReached 3; real 7 |  |
+| `RetailMenuHost::touch` (retail_menu.h:223) | partial | frame | TouchScreen vt+0x40 | 0x34c44d at menu_runtime.cpp:302 | notReached 3; real 7 |  |
 | `RetailMenuHost::touchInZone` (retail_menu.h:224) | routed | frame | TouchScreen vt+0x34 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::clearTouches` (retail_menu.h:225) | routed | frame | `TouchScreenBase::clear` 0x34c399 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::updateCursor` (retail_menu.h:226) | routed | frame | `RenderFX::UpdateCursor` 0x3ef511 | Runtime | notReached 3; real 7 |  |
@@ -3658,12 +3658,12 @@ world_host_menu_assets.
 | `RetailMenuHost::tutorialCursorPressed` (retail_menu.h:234) | routed | frame | `Widgets::Tutorial` | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::optionSettingsDepth` (retail_menu.h:235) | routed | frame | getState(...)->GetDepth() | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::refreshOptionSettings` (retail_menu.h:236) | routed | frame | `Menus::OptionGameSettings::Refresh` 0x2e7989 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::playSound` (retail_menu.h:237) | partial | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at menu_runtime.cpp:357 | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::playSound` (retail_menu.h:237) | partial | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at menu_runtime.cpp:363 | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::pushState` (retail_menu.h:239) | routed | frame | MenuFX state stack MenuFX vt+0x24 | Runtime | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::switchState` (retail_menu.h:240) | routed | frame | MenuFX vt+0x28 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::popState` (retail_menu.h:241) | partial | frame | MenuFX vt+0x2c | 0x3ef375 at menu_runtime.cpp:425 | notReached 3; real 6; recorded 1 |  |
-| `RetailMenuHost::currentStateName` (retail_menu.h:242) | partial | frame | GetCurrentState()+8 | 0x3ecaa9 at menu_runtime.cpp:427 | notReached 3; real 7 |  |
-| `RetailMenuHost::refreshCurrentState` (retail_menu.h:243) | partial | frame | GetCurrentState() vt+0x30 | 0x3ecaa9 at menu_runtime.cpp:436 | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::popState` (retail_menu.h:241) | partial | frame | MenuFX vt+0x2c | 0x3ef375 at menu_runtime.cpp:431 | notReached 3; real 6; recorded 1 |  |
+| `RetailMenuHost::currentStateName` (retail_menu.h:242) | partial | frame | GetCurrentState()+8 | 0x3ecaa9 at menu_runtime.cpp:433 | notReached 3; real 7 |  |
+| `RetailMenuHost::refreshCurrentState` (retail_menu.h:243) | partial | frame | GetCurrentState() vt+0x30 | 0x3ecaa9 at menu_runtime.cpp:442 | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::findText` (retail_menu.h:245) | routed | frame | `RenderFX::Find` | Runtime | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::textVisible` (retail_menu.h:246) | routed | frame | vt+0x148 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::setTextVisible` (retail_menu.h:247) | routed | frame | vt+0x144 | Runtime | empty 2; notReached 3; real 3; recorded 2 |  |
@@ -3672,7 +3672,7 @@ world_host_menu_assets.
 | `RetailMenuHost::textY` (retail_menu.h:250) | routed | frame | get_member("_y") | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::setTextY` (retail_menu.h:251) | routed | frame | set_member("_y") | Runtime | empty 1; notReached 3; real 6 |  |
 | `RetailMenuHost::screenHeight` (retail_menu.h:252) | routed | frame | `Application::GetScreenDimensions` 0x2d483d | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::string` (retail_menu.h:253) | partial | frame | `StringManager::getString` 0x34bb5d | 0x34bb5d at menu_runtime.cpp:487 | notReached 3; real 7 |  |
+| `RetailMenuHost::string` (retail_menu.h:253) | partial | frame | `StringManager::getString` 0x34bb5d | 0x34bb5d at menu_runtime.cpp:493 | notReached 3; real 7 |  |
 | `RetailWorldKindsMenus::pushCarRentalMenu` (world_host_kinds.h:117) | routed | frame | `GSCarRentalMenu* StateMachine::pushState<GSCarRentalMenu>` 0x305d35 | ShopMenus | real 1 |  |
 | `RetailWorldKindsMenus::pushWeaponShopMenu` (world_host_kinds.h:118) | routed | frame | `GSWeaponShopMenu* StateMachine::pushState<GSWeaponShopMenu>` 0x305cd9 | ShopMenus | real 1 |  |
 | `RetailWorldKindsMenus::pushCarRepairMenu` (world_host_kinds.h:119) | routed | frame | `GSCarRepairMenu* StateMachine::pushState<GSCarRepairMenu>` 0x305cf9 | ShopMenus | real 1 |  |
@@ -5483,9 +5483,9 @@ Host methods with status `routed` (the cluster tables list them too).
 | Interface::method | Status | Production implementation | Strict stop / detail |
 | --- | --- | --- | --- |
 | `CityPlayerArmory::weaponMetatype` | partial | CityPlayerWeapons:mixed | 0x316a51 at city_items.cpp:816 |
-| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:505 |
-| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:516 |
-| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:524 |
+| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:511 |
+| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:522 |
+| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:530 |
 | `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:51 |
 | `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:66 |
 | `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:78 |
@@ -5504,17 +5504,17 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailActorMeshDriver::drawSkinMeshBuffer` | partial | ActorMeshDriver:mixed; SwitchOffDraw:mixed | 0x2b2772 at retail_actor_scene_draw.cpp:369 |
 | `RetailActorMeshDriver::deformation` | partial | ActorMeshDriver:mixed; SwitchOffDraw:mixed | no address at retail_actor_scene_draw.cpp:292 |
 | `RetailActorRegistrationHost::deformation` | partial | ActorRegistrationHost:mixed; SwitchOffDraw:mixed | no address at retail_actor_scene_draw.cpp:292 |
-| `RetailAiNpc::target` | partial | Npc:real; Npc:throw; RetailAiNpcBinding:mixed | no address at city_view.cpp:6814 |
+| `RetailAiNpc::target` | partial | Npc:real; Npc:throw; RetailAiNpcBinding:mixed | no address at city_view.cpp:6815 |
 | `RetailAiNpc::weaponType` | partial | Npc:real; RetailAiNpcBinding:mixed | 0x330355 at retail_ai.cpp:1027 |
 | `RetailAnimationPoseEvaluator::evaluate` | partial | RetailActorPose:mixed | no address at retail_actor_pose.cpp:55 |
 | `RetailApplicationKeyHost::mainMenuSetPause` | documented-noop | RetailApplicationKeyBinding:empty | RetailApplicationKeyBinding: empty body (commented) |
 | `RetailApplicationKeyHost::notifyPause` | documented-noop | RetailApplicationKeyBinding:empty | RetailApplicationKeyBinding: empty body (commented) |
 | `RetailMediaBackend::pump` | partial | WaveOutMediaBackend:mixed | no address at retail_audio.cpp:952 |
 | `RetailCharacterCombat::combatTarget` | partial | MeleeNpc:real; RetailNpcCombatBinding:mixed; Self:mixed | no address at retail_npc.cpp:1333 |
-| `RetailCharacterCombat::combatShadowSetVisible` | partial | MeleeNpc:throw; RetailNpcCombatBinding:mixed; Self:mixed | no address at city_view.cpp:4211 |
+| `RetailCharacterCombat::combatShadowSetVisible` | partial | MeleeNpc:throw; RetailNpcCombatBinding:mixed; Self:mixed | no address at city_view.cpp:4212 |
 | `RetailCharacterCombat::combatPositionInVehicle` | partial | MeleeNpc:throw; RetailNpcCombatBinding:real; Self:real | 0x2f4a79 at world_host_npc_combat_binding.cpp:511 |
-| `RetailCharacterPunchedVictim::driverBehavior` | partial | Victim:mixed | no address at city_view.cpp:4586 |
-| `RetailHitByCarVictim::setPlayerHitByCar` | partial | CityPedestrianHitByCar:throw; Victim:mixed; Victim:real | no address at city_view.cpp:5806 |
+| `RetailCharacterPunchedVictim::driverBehavior` | partial | Victim:mixed | no address at city_view.cpp:4587 |
+| `RetailHitByCarVictim::setPlayerHitByCar` | partial | CityPedestrianHitByCar:throw; Victim:mixed; Victim:real | no address at city_view.cpp:5807 |
 | `RetailControlHandler::deactivate` | partial | RetailDrivingControlHandler:mixed; RetailOnFootControlHandler:mixed; RetailSniperControlHandler:mixed | no address at retail_controls.cpp:557 |
 | `RetailGameObjectListEntity::metatype` | partial | CityFightNpcObject:notReached; CityReleasedCarObject:throw; RetailLevelObject:mixed | 0x315a41 at retail_level_object.cpp:291 |
 | `RetailGameObjectLifetime::preflightDestroy` | noop | Lifetime:empty; RetailGameObjectManager:mixed | Lifetime, RetailGameObjectManager: empty body |

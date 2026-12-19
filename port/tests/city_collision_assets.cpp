@@ -728,8 +728,8 @@ void retailDoorOpening(RetailDoorContext& context)
     require(opening.dialogue.size() >= 3 && opening.dialogue[0].portrait == 0 &&
             opening.dialogue[1].portrait == 1 && opening.dialogue[2].portrait == 0,
             "Opening captions lost their retail speaker portrait IDs.");
-    const auto pthug = rasterRetailDialoguePortrait(assets, 0);
-    const auto juan = rasterRetailDialoguePortrait(assets, 1);
+    const auto pthug = rasterRetailDialoguePortrait(assets, 0, 480, 320);
+    const auto juan = rasterRetailDialoguePortrait(assets, 1, 480, 320);
     const auto hasPixels = [](const Image& image) {
         return std::any_of(image.bgra.begin(), image.bgra.end(), [](uint32_t pixel) { return pixel >> 24; });
     };
@@ -1286,7 +1286,7 @@ void retailDoorPayphone(RetailDoorContext& context)
     require(rewardFrames.size() == 6 && rewardFrames.front().duration == 1 &&
             rewardFrames.front().image.bgra != rewardFrames.back().image.bgra,
             "Opening mission reward lost its retail animation frames.");
-    const auto rewardCash = rasterRetailMissionCash(assets, 250, RetailLanguage::english);
+    const auto rewardCash = rasterRetailMissionCash(assets, 250, RetailLanguage::english, 480, 320);
     size_t visibleCashPixels = 0;
     for (size_t i = 0; i < rewardCash.bgra.size(); ++i) {
         if (!(rewardCash.bgra[i] >> 24)) continue;
@@ -1296,7 +1296,7 @@ void retailDoorPayphone(RetailDoorContext& context)
         ++visibleCashPixels;
     }
     require(visibleCashPixels > 0 &&
-            rewardCash.bgra != rasterRetailMissionCash(assets, 250, RetailLanguage::french).bgra,
+            rewardCash.bgra != rasterRetailMissionCash(assets, 250, RetailLanguage::french, 480, 320).bgra,
             "Retail reward cash did not render its localized glyph layout.");
     const auto objectiveIn = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
     const auto objectiveOut = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE_END", 480, 320, true);

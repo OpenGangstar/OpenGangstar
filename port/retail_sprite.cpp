@@ -239,7 +239,8 @@ std::string formatRetailCash(int32_t amount, RetailLanguage language)
     return digits + " $";
 }
 
-Image rasterRetailMissionCash(FileSystemBase& assets, int32_t amount, RetailLanguage language)
+Image rasterRetailMissionCash(FileSystemBase& assets, int32_t amount, RetailLanguage language, uint32_t width,
+                              uint32_t height)
 {
     constexpr char path[] = "huds.bsprite";
     const std::unique_ptr<IFileStream> file(assets.openResource(path));
@@ -249,7 +250,9 @@ Image rasterRetailMissionCash(FileSystemBase& assets, int32_t amount, RetailLang
     // The retail Reward widget uses BIGB cash frames and a fixed left anchor.
     constexpr std::array<size_t, retailCashCharacters.size()> frames{
         84, 75, 76, 77, 78, 79, 80, 81, 82, 83, 74, 85, 85};
-    Image result{480, 320, std::vector<uint32_t>(480 * 320)};
+    if (!width || !height || uint64_t(width) * height > 4096ULL * 4096)
+        throw std::runtime_error("Unsupported mission cash render size.");
+    Image result{width, height, std::vector<uint32_t>(size_t(width) * height)};
     int32_t x = 8;
     for (const char character : formatRetailCash(amount, language)) {
         if (character == ' ') {
@@ -301,7 +304,7 @@ Image rasterRetailSpriteFrame(FileSystemBase& assets, const std::string& spriteP
     return pixels;
 }
 
-Image rasterRetailDialoguePortrait(FileSystemBase& assets, uint32_t animation)
+Image rasterRetailDialoguePortrait(FileSystemBase& assets, uint32_t animation, uint32_t width, uint32_t height)
 {
     const std::string path = "cinematics_char.bsprite";
     const std::unique_ptr<IFileStream> file(assets.openResource(path.c_str()));
@@ -310,7 +313,9 @@ Image rasterRetailDialoguePortrait(FileSystemBase& assets, uint32_t animation)
     if (animation >= sprite.animations.size() || sprite.animations[animation].count != 1)
         throw std::runtime_error("Unsupported retail dialogue portrait animation.");
     const auto atlas = loadRetailSpriteAtlas(assets, path, sprite);
-    Image image{480, 320, std::vector<uint32_t>(480 * 320)};
+    if (!width || !height || uint64_t(width) * height > 4096ULL * 4096)
+        throw std::runtime_error("Unsupported dialogue portrait render size.");
+    Image image{width, height, std::vector<uint32_t>(size_t(width) * height)};
     paintRetailSpriteDraws(sprite, atlas, composeRetailSpriteAnimationFrame(sprite, animation, 0), image);
     return image;
 }

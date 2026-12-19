@@ -1,5 +1,6 @@
 #include "city_view.h"
 #include "city_assets.h"
+#include "retail_device_screen.h"
 #include "retail_ai.h"
 #include "retail_animation.h"
 #include "retail_character.h"
@@ -10158,10 +10159,12 @@ CityCameraTap cityCameraTap(CityCameraWorld& world, const CityCameraScene& scene
     if (manager.mode == 2 || manager.target != CityCameraWorld::player) return {};
     if (!playback.viewFrustum)
         throw std::logic_error("CameraManager::tappedTarget 0x332f95: CityPlayback has no camera view frustum.");
-    // tappedTarget(this + 0x9c, ...): getRayFromScreenCoordinates(touchPoint, getCamera()) over the 480x320 device
-    // viewport. The camera position argument is unused (r2 is overwritten at 0x332fa4).
+    // tappedTarget(this + 0x9c, ...): getRayFromScreenCoordinates(touchPoint, getCamera()) over the device viewport
+    // (OG-508: the device screen, 569 x 320 at the default; retail_device_screen.h). The camera position argument is
+    // unused (r2 is overwritten at 0x332fa4).
+    const auto& screen = retailProcessDeviceScreen();
     const auto ray = retailVisibilityRayFromScreen(*playback.viewFrustum, manager.touchPoint[0], manager.touchPoint[1],
-                                                   480, 320);
+                                                   screen.width, screen.height);
     const auto hit = playback.tappedTarget(scene.opening, ray, flags240, payphoneLock);
     // PlayerTest::_GetTarget: the loco lock, else the payphone attacker's lock.
     std::optional<std::string> current;

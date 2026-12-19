@@ -1,6 +1,7 @@
 // OG-123 HUD manager tests. Every expectation in retail_hud_original.inc is a trace of the original
 // libsanangeles.so HUD code executed under unicorn (port/build/reviews/OG-123/og123_oracle.py, HUD.md).
 #include "retail_hud.h"
+#include "retail_device_screen.h"
 #include "retail_hud_test_input.h"
 #include "filesystem.h"
 #include "IFileStream.h"
@@ -569,22 +570,10 @@ void composite(const RetailSprite& sprite)
     }
 }
 
-// ---------------------------------------------------------------- OG-503 screen mapping
-// The anchor of every CHudManager component (retailHudAnchor): the right-side and centred slots below, every other
-// slot left-anchored.
-const std::vector<uint16_t> og503Right{hudButton44, hudButton48, hudButton52, hudButton56, hudButton60, hudEnterCar,
-                                       hudEnterShop, hudAttack, hudSlide80, hudButton88, hudButton92, hudButton96,
-                                       hudButton100, hudButton124, hudHealth, hudArmor, hudCarBar, hudAmmo, hudWanted,
-                                       hudWeaponSelector, hudWeaponSelectorExtra};
-const std::vector<uint16_t> og503Centre{hudSniperSight, hudHitWarning};
-
-RetailHudAnchor og503Expected(uint16_t slot)
-{
-    if (std::find(og503Right.begin(), og503Right.end(), slot) != og503Right.end()) return RetailHudAnchor::right;
-    if (std::find(og503Centre.begin(), og503Centre.end(), slot) != og503Centre.end()) return RetailHudAnchor::centre;
-    return RetailHudAnchor::left;
-}
-
+// ---------------------------------------------------------------- OG-508 device screen
+// appInit 0x2d2758's device screen (sWindowWidth / 1.5 x sWindowHeight / 1.5, d2iz), appOnTouch 0x2d2510's touch scale
+// (x 0.6666, d2iz), the sWindowWidth > 800 sprite rule (CHudManager 0x324d0a, ScriptManager::setup 0x33eafc). The
+// HUD is painted and touched 1:1 on that screen: the routing pass hands each element's touchRegion to the touch screen.
 struct RecordingScreen final : RetailHudTouchScreen {
     std::vector<std::array<float, 4>> initiated, inRegion;
     int32_t touchInitiatedIn(const std::array<float, 4>& region) override
@@ -600,100 +589,96 @@ struct RecordingScreen final : RetailHudTouchScreen {
     std::vector<int32_t> touchIds() override { return {}; }
 };
 
-void screenRule()
+void deviceScreen()
 {
-    size_t right = 0, centre = 0;
-    for (const auto& component : retailHudComponents) {
-        const auto anchor = retailHudAnchor(component.slot);
-        expectEqual(std::string("anchor of ") + component.className + " +" + std::to_string(component.slot),
-                    int(anchor), int(og503Expected(component.slot)));
-        right += anchor == RetailHudAnchor::right;
-        centre += anchor == RetailHudAnchor::centre;
-        expectEqual("shift on the canvas", retailHudScreenShift(component.slot, retailHudCanvasWidth), 0);
-        const int32_t expected480 = anchor == RetailHudAnchor::right ? -88 : anchor == RetailHudAnchor::centre ? -44 : 0;
-        expectEqual("shift at 480", retailHudScreenShift(component.slot, 480), expected480);
-        ++checks;
+    // OG-508 review: the legacy diagnostic's CityRender shifts (retailHudLegacy480Shift), 0 on the device screen.
+    for (const uint16_t slot : {hudHealth, hudArmor, hudCarBar, hudAmmo, hudWanted, hudWeaponSelector,
+                                hudWeaponSelectorExtra}) {
+        expectEqual("legacy shift, right-anchored", retailHudLegacy480Shift(slot, true), -88);
+        expectEqual("device shift, right-anchored", retailHudLegacy480Shift(slot, false), 0);
     }
-    expectEqual("right-anchored count", right, og503Right.size());
-    expectEqual("centred count", centre, og503Centre.size());
+    expectEqual("legacy shift, HitWarning", retailHudLegacy480Shift(hudHitWarning, true), -44);
+    expectEqual("device shift, HitWarning", retailHudLegacy480Shift(hudHitWarning, false), 0);
+    for (const uint16_t slot : {hudSpyGauge, hudRadioButton}) {
+        expectEqual("legacy shift, left-anchored", retailHudLegacy480Shift(slot, true), 0);
+        expectEqual("device shift, left-anchored", retailHudLegacy480Shift(slot, false), 0);
+    }
+    for (const bool legacy : {true, false}) {
+        bool refused = false;
+        try {
+            (void)retailHudLegacy480Shift(hudMinimap, legacy);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        expectEqual("legacy shift, a slot CityRender does not draw", refused, true);
+    }
+    const auto standard = std::make_unique<RetailDeviceScreen>(retailDeviceScreen(854, 480)); // heap fixture
+    expectEqual(".data sWindowWidth", retailDefaultWindowWidth, 854);
+    expectEqual(".data sWindowHeight", retailDefaultWindowHeight, 480);
+    expectEqual("device width 854", standard->width, 569);
+    expectEqual("device height 480", standard->height, 320);
+    expectEqual("window width kept", standard->windowWidth, 854);
+    expectEqual("window height kept", standard->windowHeight, 480);
+    expectEqual("not legacy", standard->legacy480, false);
+    expectEqual("half width", standard->halfWidth(), 284.5f);
+    expectEqual("half height", standard->halfHeight(), 160.f);
+    // d2iz truncates: 1280 / 1.5 = 853.33, 800 / 1.5 = 533.33, 320 / 1.5 = 213.33.
+    const auto wide = retailDeviceScreen(1280, 720);
+    expectEqual("device 1280 x 720", wide.width * 1000 + wide.height, 853 * 1000 + 480);
+    const auto narrow = retailDeviceScreen(800, 320);
+    expectEqual("device 800 x 320", narrow.width * 1000 + narrow.height, 533 * 1000 + 213);
+    // appOnTouch: 0.6666 (0x3fe554c985f06f69), not 2/3: 853 -> 568 (568.6), 3 -> 1 (1.9998, 2/3 would give 2).
+    expectEqual("touch scale literal", retailAppOnTouchScale, 0.6666);
+    expectEqual("touch 0", retailAppOnTouchCoordinate(0), 0);
+    expectEqual("touch 853", retailAppOnTouchCoordinate(853), 568);
+    expectEqual("touch 479", retailAppOnTouchCoordinate(479), 319);
+    expectEqual("touch 3", retailAppOnTouchCoordinate(3), 1);
+    expectEqual("touch 2", retailAppOnTouchCoordinate(2), 1);
+    // Every surface pixel lands on the device screen and every device column is hit (steps of 0.6666 < 1).
+    std::set<int32_t> columns;
+    for (int x = 0; x < 854; ++x) {
+        const auto column = retailAppOnTouchCoordinate(x);
+        expectEqual("touch column in screen", column >= 0 && column < standard->width, true);
+        columns.insert(column);
+    }
+    expectEqual("touch columns hit", columns.size(), size_t(569));
+    // The > 800 sprite rule.
+    expectEqual("wide 854", retailWideScreen(854), true);
+    expectEqual("wide 801", retailWideScreen(801), true);
+    expectEqual("wide 800", retailWideScreen(800), false);
+    expectEqual("huds at 854", std::string(retailHudSpritePath(854)), std::string("./huds.bsprite"));
+    expectEqual("huds at 801", std::string(retailHudSpritePath(801)), std::string("./huds.bsprite"));
+    expectEqual("huds_2 at 800", std::string(retailHudSpritePath(800)), std::string("./huds_2.bsprite"));
+    expectEqual("huds_2 at 480", std::string(retailHudSpritePath(480)), std::string("./huds_2.bsprite"));
     expectEqual("canvas width", retailHudCanvasWidth, 568);
-    // The anchor rule: difference, half the difference toward zero, nothing.
-    expectEqual("right 533", retailHudScreenShift(RetailHudAnchor::right, 533), -35);
-    expectEqual("centre 533", retailHudScreenShift(RetailHudAnchor::centre, 533), -17);
-    expectEqual("left 533", retailHudScreenShift(RetailHudAnchor::left, 533), 0);
-    expectEqual("right 640", retailHudScreenShift(RetailHudAnchor::right, 640), 72);
-    expectEqual("centre 641", retailHudScreenShift(RetailHudAnchor::centre, 641), 36);
-    bool refused = false;
-    try {
-        retailHudAnchor(37); // not a component slot
-    } catch (const std::out_of_range&) {
-        refused = true;
-    }
-    expectEqual("unknown slot refused", refused, true);
-
-    // retailHudScreenCommand: the moved coordinate per op; everything else bit for bit.
-    RetailHudCommand paint;
-    paint.frame = 4;
-    paint.x = 7;
-    paint.y = 9;
-    const auto movedPaint = retailHudScreenCommand(paint, -88);
-    auto expectedPaint = paint;
-    expectedPaint.x = -81;
-    expectEqual("untransformed paint", movedPaint == expectedPaint, true);
-    RetailHudCommand transformed = paint;
-    transformed.transformed = true;
-    transformed.transform = retailHudRotationAbout(0.5f, 40.f, 50.f);
-    const auto movedTransformed = retailHudScreenCommand(transformed, -44);
-    auto expectedTransformed = transformed;
-    expectedTransformed.transform[12] -= 44.f;
-    expectEqual("transformed paint keeps x", movedTransformed.x, 7);
-    expectEqual("transformed paint moves its translation", movedTransformed == expectedTransformed, true);
-    RetailHudCommand map;
-    map.op = RetailHudCommand::Op::drawMapImage;
-    map.x = 12;
-    map.texture = 5;
-    expectEqual("map image", retailHudScreenCommand(map, -88).x, -76);
-    RetailHudCommand rectangle;
-    rectangle.op = RetailHudCommand::Op::drawRectangle;
-    rectangle.rectangle = {0, 0, 480, 320};
-    expectEqual("rectangle", retailHudScreenCommand(rectangle, 10).rectangle == std::array<int32_t, 4>{10, 0, 490, 320},
-                true);
-    for (const auto op : {RetailHudCommand::Op::resetWorldTransform, RetailHudCommand::Op::setTextureTransform,
-                          RetailHudCommand::Op::external}) {
-        RetailHudCommand other;
-        other.op = op;
-        other.x = 3;
-        other.component = hudRetroEffect;
-        expectEqual("unmoved op", retailHudScreenCommand(other, -88) == other, true);
-    }
-    // A zero shift returns the command bit for bit (a -0.0f translation stays -0.0f).
-    RetailHudCommand negativeZero = transformed;
-    negativeZero.transform[12] = -0.0f;
-    const auto same = retailHudScreenCommand(negativeZero, 0);
-    expectEqual("zero shift sign bit", std::signbit(same.transform[12]), true);
+    // The process's screen: the .data default (or OPENGANGSTAR_OG508_LEGACY_480's 480 x 320 diagnostic).
+    const auto& process = retailProcessDeviceScreen();
+    if (process.legacy480)
+        expectEqual("legacy screen", process.width * 1000 + process.height + process.windowWidth * 1000000,
+                    480 * 1000 + 320 + 480 * 1000000);
+    else
+        expectEqual("process screen", process.width * 1000 + process.height + process.windowWidth * 1000000,
+                    569 * 1000 + 320 + 854 * 1000000);
     ++checks;
 
-    // The touch-region tests read screenRegion: the routing pass hands the shifted regions to the touch screen.
+    // The routing pass hands each element's own region to the touch screen.
     auto elements = std::make_unique<std::vector<RetailHudElement>>(); // heap fixture
     elements->emplace_back(3, false);
     elements->emplace_back(4, false);
     (*elements)[0].touchRegion = {41, 212, 110, 282};
     (*elements)[1].touchRegion = {459, 0, 558, 99};
-    (*elements)[1].screenShiftX = -88;
-    expectEqual("left region", (*elements)[0].screenRegion() == (*elements)[0].touchRegion, true);
-    expectEqual("right region", (*elements)[1].screenRegion() == std::array<float, 4>{371, 0, 470, 99}, true);
     std::vector<RetailHudElement*> pointers{&(*elements)[0], &(*elements)[1]};
     auto screen = std::make_unique<RecordingScreen>();
     retailHudRouteTouches(pointers, *screen, nullptr, 33.0);
     expectEqual("routing initiated regions", screen->initiated.size(), size_t(2));
     expectEqual("routing region 0", screen->initiated[0] == (*elements)[0].touchRegion, true);
-    expectEqual("routing region 1", screen->initiated[1] == std::array<float, 4>{371, 0, 470, 99}, true);
-    expectEqual("routing in-region 1", screen->inRegion[1] == std::array<float, 4>{371, 0, 470, 99}, true);
+    expectEqual("routing region 1", screen->initiated[1] == (*elements)[1].touchRegion, true);
+    expectEqual("routing in-region 1", screen->inRegion[1] == (*elements)[1].touchRegion, true);
     ++checks;
 }
 
 // A control binding with one element per control slot (AnalogStick / Wheel / SlideControl).
-struct Og503Controls final : RetailHudControls {
+struct Og508Controls final : RetailHudControls {
     mutable RetailHudElement stick{0, true}, wheel{115, true}, slide80{100, true}, slide84{102, true};
     RetailHudElement* controlElement(uint16_t slot) const override
     {
@@ -708,7 +693,7 @@ struct Og503Controls final : RetailHudControls {
     void draw2d(uint16_t, const RetailSprite&, RetailHudDrawList&) const override {}
 };
 
-struct Og503Input final : RetailHudInput {
+struct Og508Input final : RetailHudInput {
     std::vector<std::array<float, 4>> initiated;
     int32_t touchInitiatedIn(const std::array<float, 4>& region) override
     {
@@ -730,132 +715,23 @@ struct Og503Input final : RetailHudInput {
 void screenHud(const RetailSprite& sprite)
 {
     auto hud = std::make_unique<RetailHud>(sprite); // heap fixture
-    auto controls = std::make_unique<Og503Controls>();
-    expectEqual("default screen width", hud->screenWidth(), retailHudCanvasWidth);
-    hud->setScreenWidth(480);
-    hud->bindControls(controls.get()); // bound after the width: the binding applies it
-    for (const auto& component : retailHudComponents) {
-        const auto* element = hud->component(component.slot);
-        if (!element) continue; // Message / Reward: no HudElement here
-        expectEqual(std::string("element shift of ") + component.className + " +" + std::to_string(component.slot),
-                    element->screenShiftX, retailHudScreenShift(component.slot, 480));
-        ++checks;
-    }
-    expectEqual("throttle slide shift", controls->slide80.screenShiftX, -88);
-    expectEqual("steering slide shift", controls->slide84.screenShiftX, 0);
-    // OG-497 review's on-screen weapon button region, now the rule's.
+    // The weapon button's region is huds.bsprite's WEAPON_BG rectangle, where it is drawn on the device screen.
     expectEqual("weapon button region",
-                hud->weaponSelectorExtra.screenRegion() == std::array<float, 4>{371, 0, 470, 99}, true);
-    expectEqual("weapon button canvas region",
                 hud->weaponSelectorExtra.touchRegion == std::array<float, 4>{459, 0, 558, 99}, true);
-
-    // The routing pass (CHudManager::update) tests each resetElements region where the component is drawn.
-    auto input = std::make_unique<Og503Input>();
+    auto controls = std::make_unique<Og508Controls>();
+    hud->bindControls(controls.get());
+    auto input = std::make_unique<Og508Input>();
     hud->bindInput(input.get());
     hud->updateManager(33.0, nullptr);
     expectEqual("routed regions", input->initiated.size(), retailHudResetElements.size());
     for (size_t i = 0; i < retailHudResetElements.size(); ++i) {
         const auto* element = hud->component(retailHudResetElements[i]);
         expectEqual("routed region " + std::to_string(retailHudResetElements[i]),
-                    input->initiated[i] == element->screenRegion(), true);
+                    input->initiated[i] == element->touchRegion, true);
     }
-    ++checks;
-
-    // The draw list stays in canvas units; the issuers name each command's component in regDrawableComponents order.
-    hud->show();
-    RetailHud::Frame frame;
-    frame.weapon = RetailHudWeaponAmmo{1, 24, 12};
-    frame.wantedLevel = 2;
-    RetailSpriteGlobals plainGlobals, issuedGlobals;
-    plainGlobals.applicationInit();
-    issuedGlobals.applicationInit();
-    const auto plain = hud->draw(frame, plainGlobals);
-    std::vector<uint16_t> issuers{hudReward}; // cleared by the call
-    const auto issued = hud->draw(frame, issuedGlobals, issuers);
-    expectEqual("issued list", issued == plain, true);
-    expectEqual("issuer count", issuers.size(), issued.size());
-    size_t order = 0;
-    std::set<uint16_t> seen;
-    for (const auto slot : issuers) {
-        while (order < retailHudDrawables.size() && retailHudDrawables[order] != slot) ++order;
-        expectEqual("issuer in draw order", order < retailHudDrawables.size(), true);
-        seen.insert(slot);
-    }
-    for (const auto slot : {hudHealth, hudAmmo, hudWanted, hudWeaponSelectorExtra})
-        expectEqual("issued " + std::to_string(slot), seen.count(slot), size_t(1));
-    // Each issuer's own commands: drawn alone, the HealthBar issues exactly the commands tagged hudHealth.
-    RetailHudDrawList health;
-    hud->health.drawBar(health);
-    RetailHudDrawList tagged;
-    for (size_t i = 0; i < issued.size(); ++i)
-        if (issuers[i] == hudHealth) tagged.push_back(issued[i]);
-    expectEqual("health commands", tagged.size(), health.size());
-    for (size_t i = 0; i < health.size(); ++i) expectEqual("health command frame", tagged[i].frame, health[i].frame);
-    ++checks;
-
-    // Back to the canvas: every shift is 0 again; a non-positive width is refused and changes nothing.
-    hud->setScreenWidth(retailHudCanvasWidth);
-    expectEqual("canvas weapon region", hud->weaponSelectorExtra.screenRegion() == hud->weaponSelectorExtra.touchRegion,
-                true);
-    expectEqual("canvas slide shift", controls->slide80.screenShiftX, 0);
-    bool refused = false;
-    try {
-        hud->setScreenWidth(0);
-    } catch (const std::invalid_argument&) {
-        refused = true;
-    }
-    expectEqual("width 0 refused", refused, true);
-    expectEqual("width kept", hud->screenWidth(), retailHudCanvasWidth);
-    hud->hide();
-    hud->releaseControls();
     hud->bindInput(nullptr);
+    hud->releaseControls();
     ++checks;
-}
-
-// The anchors against huds_2.bsprite, the original's layout for narrower screens (sWindowWidth <= 800): each
-// right-anchored component's frames move at least 24 px left there, each left-anchored one's at most 16 px, and each
-// centred one's frames are centred on the 568 canvas within 4 px.
-void screenLayouts(const RetailSprite& huds, const RetailSprite& huds2)
-{
-    const auto extent = [](const RetailSprite& sprite, int32_t frame) {
-        int32_t left = INT32_MAX, right = INT32_MIN;
-        for (const auto& draw : composeRetailSpriteFrame(sprite, size_t(frame))) {
-            const auto rect = retailSpriteModuleRect(sprite.modules.at(draw.module));
-            left = std::min(left, draw.x);
-            right = std::max(right, draw.x + rect.width);
-        }
-        return std::pair<int32_t, int32_t>{left, right};
-    };
-    // Each component's own frames (the constructor's frame arguments; the weapon icons are animations 15..24's).
-    const std::vector<std::pair<uint16_t, std::vector<int32_t>>> frames{
-        {hudAnalogStick, {0, 1}}, {hudWheel, {115}}, {hudButton44, {105}}, {hudButton48, {104}}, {hudButton52, {106}},
-        {hudButton56, {107}}, {hudButton60, {175}}, {hudButton64, {176}}, {hudSlide80, {100, 101}},
-        {hudSlide84, {102, 103}}, {hudButton88, {98}}, {hudButton92, {99}}, {hudButton96, {174}}, {hudButton100, {173}},
-        {hudEnterShop, {111}}, {hudEnterCar, {2}}, {hudAttack, {3}}, {hudWeaponSelectorExtra, {4}},
-        {hudRadioButton, {148, 149, 150}}, {hudMinimap, {5}}, {hudHealth, {23, 24, 25}}, {hudArmor, {26, 27, 28}},
-        {hudCarBar, {112, 113, 114}}, {hudSpyGauge, {140, 141, 142}}, {hudWanted, {29, 30, 31, 32, 33}},
-        {hudRadioToggle, {145, 147}}, {hudRadio, {144, 146}},
-        {hudWeaponSelector, {120, 121, 122, 123, 124, 125, 126, 127, 128, 129}}, {hudHitWarning, {116, 117, 118, 119}},
-        {hudSniperSight, {130}}, {hudButton120, {133}}, {hudButton124, {132}}, {hudMessage, {64}}, {hudReward, {71}}};
-    for (const auto& [slot, list] : frames) {
-        int32_t groupLeft = INT32_MAX, groupRight = INT32_MIN;
-        for (const auto frame : list) {
-            const auto a = extent(huds, frame), b = extent(huds2, frame);
-            const auto moved = b.first - a.first;
-            const auto where = "huds_2 frame " + std::to_string(frame) + " of +" + std::to_string(slot);
-            switch (retailHudAnchor(slot)) {
-            case RetailHudAnchor::right: expectEqual(where + " moves >= 24 left", moved <= -24, true); break;
-            case RetailHudAnchor::left: expectEqual(where + " moves <= 16", moved >= -16 && moved <= 0, true); break;
-            case RetailHudAnchor::centre: break;
-            }
-            groupLeft = std::min(groupLeft, a.first);
-            groupRight = std::max(groupRight, a.second);
-        }
-        if (retailHudAnchor(slot) == RetailHudAnchor::centre)
-            expectEqual("centre of +" + std::to_string(slot), std::abs(groupLeft + groupRight - retailHudCanvasWidth) <= 8,
-                        true);
-        ++checks;
-    }
 }
 
 RetailSprite loadSprite(const std::filesystem::path& root, const char* name = "huds.bsprite")
@@ -872,7 +748,7 @@ int wmain(int argc, wchar_t** argv)
     try {
         for (const auto& [name, test] : std::vector<std::pair<const char*, void (*)()>>{
                  {"tables", managerTables}, {"show", hudShow}, {"element", hudElement}, {"update", hudUpdate},
-                 {"screen", screenRule}}) {
+                 {"device screen", deviceScreen}}) {
             try {
                 test();
             } catch (const std::exception& error) {
@@ -894,7 +770,6 @@ int wmain(int argc, wchar_t** argv)
                     throw std::runtime_error(std::string(name) + ": " + error.what());
                 }
             }
-            screenLayouts(sprite, loadSprite(assets, "huds_2.bsprite")); // OG-503
             std::cout << "Original HUD sprite-driven checks passed (" << checks << " total).\n";
         }
         return 0;

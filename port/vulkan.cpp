@@ -64,6 +64,7 @@
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "world_host_script_manager.h" // OG-491: retailScriptManagerAnimationOver (the failure cutscene's bars)
+#include "retail_device_screen.h"   // OG-508: the device screen (2D, touch, camera ray, HUD)
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -79,6 +80,7 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -663,11 +665,26 @@ struct CityVehicleEffect {
 constexpr int skipArtworkWidth = 90;
 constexpr int skipWidth = 180;
 constexpr int skipHeight = 74;
-constexpr int skipLeft = 480 - skipWidth;
-// OG-503: CityRender's HUD screen is 480 wide; huds.bsprite is authored for the 568-wide canvas, and each component is
-// placed by the shared screen mapping, retailHudScreenShift(slot, cityHudScreenWidth) (retail_hud.h, HUD.md "Screen
-// mapping"; OG-497 review's right-anchored 568 - 480 shift is its right anchor).
-constexpr int32_t cityHudScreenWidth = 480;
+// OG-508: CityRender's 2D screen is the device screen (retail_device_screen.h; 569 x 320 at the default surface):
+// every layer is rastered at its size and every overlay position and touch point is in its units, huds.bsprite's
+// 568-wide canvas placed on it 1:1. The Skip control sits at its right edge.
+const RetailDeviceScreen& cityScreen() { return retailProcessDeviceScreen(); }
+int cityScreenSkipLeft() { return cityScreen().width - skipWidth; }
+// OG-508: 0, the original never shifts a HUD component. OPENGANGSTAR_OG508_LEGACY_480=1 alone (diagnostic) restores
+// OG-503's port-only anchor shift of the 568 canvas onto the old 480-wide screen for the CityRender components that
+// read it: right-anchored -88, HitWarning (centred) -44, the left-anchored SpyGauge and radio button 0.
+int32_t cityHudLegacyShift(uint16_t slot) { return retailHudLegacy480Shift(slot, cityScreen().legacy480); }
+// OG-508: CityRender lays out huds.bsprite and cinematics_hud.bsprite, the sWindowWidth > 800 sprites (CHudManager
+// 0x324d0a, ScriptManager::setup 0x33eafc). The port's surface is the .data default 854 (or the legacy diagnostic's 480,
+// which kept them), so the narrow huds_2 / cinematics_hud_2 layouts are never selected for it.
+void requireCityWideScreenSprites()
+{
+    const auto& screen = cityScreen();
+    if (!screen.legacy480 && !retailWideScreen(screen.windowWidth))
+        throw std::logic_error("CityRender: sWindowWidth " + std::to_string(screen.windowWidth) +
+                               " selects huds_2.bsprite / cinematics_hud_2.bsprite, whose layouts CityRender does not "
+                               "port.");
+}
 
 // OG-138 validation instrumentation: per-frame CPU recording time, GPU render-pass time
 // (timestamp queries) and optional framebuffer dumps selected by OPENGANGSTAR_FRAME_DUMP
@@ -1047,11 +1064,9 @@ struct CityRender : CityMaterialPipelines {
     // AnimatedButton(0, 6) and +0xb8 weaponSelector AnimatedButton(15, -1) (AnimObject::Draw's PaintFrame(AFrame frame,
     // 0, 0, AFrame flags) for animations 0 and setWeaponAnim's 15..24), and +0x9c Ammo(38)'s digit and separator frames
     // (38..58, flags 0): one full-screen PaintFrame(frame, origin, 0, flags) layer each, drawn at its command's x / y.
-    // huds.bsprite places these right-anchored elements on a 568-wide canvas (WEAPON_BG (459, 0)..(558, 99)), which
-    // CityRender shows moved by their retailHudScreenShift (-88 on its 480-wide screen), as its status gauges and
-    // wanted stars: the button frames, painted at (0, 0), are rastered at that origin so their right part is not
-    // clipped off the layer; Ammo's digits (frame-local, painted at x 440..460) are rastered at origin 0 and moved by
-    // the shift at the draw.
+    // huds.bsprite places these elements on its 568-wide canvas (WEAPON_BG (459, 0)..(558, 99)), shown 1:1 on the
+    // device screen (OG-508); `origin` is 0 but under OPENGANGSTAR_OG508_LEGACY_480 (cityHudLegacyShift), whose button
+    // frames are rastered at the shift so their right part is not clipped off the layer.
     struct WeaponHudFrame {
         int32_t frame = -1, flags = 0, origin = 0;
         CityTexture texture;
@@ -2483,7 +2498,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                 throw std::runtime_error(std::string("cinematics_hud.bsprite animation ") + std::to_string(animation) +
                                          " is not " + name + ".");
             failureBarFrames[*CityRender::failureBarsIndex(animation)] =
-                rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", name, 480, 320);
+                rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", name, cityScreen().width,
+                                            cityScreen().height);
         }
     }
     const auto* next = city.opening.payphone && city.opening.payphone->postFight.nextCheckpoint
@@ -2511,7 +2527,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         if (!stream) throw std::runtime_error("Missing retail mission title sprite.");
         auto sprite = readRetailSprite(*stream);
         const auto& animation = sprite.animations.at(title->animation);
-        titleFrames[i] = rasterRetailSpriteAnimation(assets, title->sprite, animation.name, 568, 320);
+        // OG-508: on the device screen (the legacy diagnostic's 568 x 320 raster was squeezed onto its 480 screen).
+        titleFrames[i] = rasterRetailSpriteAnimation(assets, title->sprite, animation.name,
+                                                     cityScreen().legacy480 ? 568 : cityScreen().width,
+                                                     cityScreen().legacy480 ? 320 : cityScreen().height);
         if (titleFrames[i].empty()) throw std::runtime_error("Empty retail mission title animation.");
         // OG-147: the textures are drawn by AFrame index of Mission's intro animation, so the
         // rasterised steps must be that animation's AFrames (the first animation of its name).
@@ -2549,7 +2568,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                 if (sprite.animations.size() <= animation || sprite.animations[animation].name != names[i])
                     throw std::runtime_error(std::string("cinematics_hud.bsprite animation ") +
                                              std::to_string(animation) + " is not " + names[i] + ".");
-                failure[i] = rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", names[i], 480, 320);
+                failure[i] = rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", names[i], cityScreen().width,
+                                                         cityScreen().height);
             }
         } catch (const std::runtime_error& error) {
             failure = {};
@@ -2561,7 +2581,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     });
     std::vector<RetailSpriteRasterStep> rewardFrames;
     if (cashLabels)
-        rewardFrames = rasterRetailSpriteAnimation(assets, "huds.bsprite", "MISSION_END", 480, 320, true);
+        rewardFrames = rasterRetailSpriteAnimation(assets, "huds.bsprite", "MISSION_END", cityScreen().width,
+                                                   cityScreen().height, true);
     // OG-123: message172's frames are the OBJECTIVE steps (60..65); OBJECTIVE_END reuses them.
     std::vector<RetailSpriteRasterStep> hudMessageSteps;
     std::vector<Image> spyGaugeImages; // OG-264: one per CityRender::spyGaugeFrames entry
@@ -2569,6 +2590,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     std::vector<Image> weaponHudImages;  // OG-497: one per CityRender::weaponHudFrames entry
     std::optional<Image> hudAtlas;
     {
+        requireCityWideScreenSprites(); // OG-508: huds.bsprite is CHudManager's sprite for sWindowWidth > 800
         const std::unique_ptr<IFileStream> file(assets.openResource("huds.bsprite"));
         if (!file) throw std::runtime_error("Missing retail HUD sprite.");
         city.hudSprite = readRetailSprite(*file);
@@ -2579,7 +2601,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         city.wantedMeter->show();
         // OG-264: CHudManager (Application +0x4c) and its +152 SpyGauge(sprite, 140, 141, 143, 109, 177).
         city.hud.emplace(sprite);
-        city.hud->setScreenWidth(cityHudScreenWidth); // OG-503: touch regions where the components are drawn
         city.hudInput = makeCityHudInput(city); // OG-502
         city.hud->bindInput(city.hudInput.get());
         bindCitySpyGauge(city);
@@ -2589,8 +2610,9 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             if (frame < 0 || size_t(frame) >= sprite.frames.size())
                 throw std::runtime_error("SpyGauge frame " + std::to_string(frame) + " is outside huds.bsprite.");
             city.spyGaugeFrames.push_back({frame, {}});
-            // PaintFrame(frame, 0, 0, 0) on the 480x320 screen; draw2d's x translates the layer.
-            Image layer{480, 320, std::vector<uint32_t>(size_t(480) * 320)};
+            // PaintFrame(frame, 0, 0, 0) on the device screen (OG-508); draw2d's x translates the layer.
+            Image layer{uint32_t(cityScreen().width), uint32_t(cityScreen().height),
+                        std::vector<uint32_t>(size_t(cityScreen().width) * size_t(cityScreen().height))};
             if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
             paintRetailSpriteDraws(sprite, *hudAtlas, composeRetailSpriteFrame(sprite, size_t(frame)), layer);
             spyGaugeImages.push_back(std::move(layer));
@@ -2600,7 +2622,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             if (frame < 0 || size_t(frame) >= sprite.frames.size())
                 throw std::runtime_error("HitWarning frame " + std::to_string(frame) + " is outside huds.bsprite.");
             city.hitWarningFrames.push_back({frame, {}});
-            Image layer{480, 320, std::vector<uint32_t>(size_t(480) * 320)};
+            Image layer{uint32_t(cityScreen().width), uint32_t(cityScreen().height),
+                        std::vector<uint32_t>(size_t(cityScreen().width) * size_t(cityScreen().height))};
             if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
             paintRetailSpriteDraws(sprite, *hudAtlas, composeRetailSpriteFrame(sprite, size_t(frame)), layer);
             hitWarningImages.push_back(std::move(layer));
@@ -2622,7 +2645,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                     throw std::runtime_error("Weapon HUD frame " + std::to_string(frame) + " has PaintFrame flags " +
                                              std::to_string(flags) + " beyond the two flips.");
                 city.weaponHudFrames.push_back({frame, flags, origin, {}});
-                Image layer{480, 320, std::vector<uint32_t>(size_t(480) * 320)};
+                Image layer{uint32_t(cityScreen().width), uint32_t(cityScreen().height),
+                        std::vector<uint32_t>(size_t(cityScreen().width) * size_t(cityScreen().height))};
                 if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
                 paintRetailSpriteDraws(sprite, *hudAtlas,
                                        composeRetailSpriteFrame(sprite, size_t(frame), origin, 0, uint8_t(flags >> 4)),
@@ -2639,12 +2663,11 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                 const auto& entry = sprite.animations[size_t(animation)];
                 for (size_t i = entry.first; i < size_t(entry.first) + entry.count; ++i) {
                     const auto& record = sprite.animationFrames.at(i);
-                    // Animation 0 is +0xbc weaponSelectorExtra's, 15..24 +0xb8 weaponSelector's (both right-anchored),
-                    // 42 / 43 +128 radioButton's (left-anchored).
+                    // Animation 0 is +0xbc weaponSelectorExtra's, 15..24 +0xb8 weaponSelector's, 42 / 43 +128
+                    // radioButton's.
                     const auto slot = animation == retailHudComponent(hudWeaponSelectorExtra).args[0] ? hudWeaponSelectorExtra
                                       : animation >= radioAnimation ? hudRadioButton : hudWeaponSelector;
-                    addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4,
-                                   retailHudScreenShift(slot, cityHudScreenWidth));
+                    addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4, cityHudLegacyShift(slot));
                 }
             }
             const int32_t ammoFirst = retailHudComponent(hudAmmo).args[0];
@@ -2684,7 +2707,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                              [&](const auto& frame) { return frame.frame == step.frame; }))
                 throw std::runtime_error("OBJECTIVE_END uses a frame outside OBJECTIVE.");
         }
-        hudMessageSteps = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
+        hudMessageSteps = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", cityScreen().width,
+                                                      cityScreen().height, true);
     }
     const auto extraSets = static_cast<uint32_t>(tutorialCount +
                                              (next ? 10 + nextMission->postLcTail.blockingTutorials.size() : 0) +
@@ -2750,12 +2774,15 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     const auto dialogues = city.opening.dialogue.size();
     const RetailCaptionFont font(assets, language);
     if (!font.family()) std::cerr << "Could not load the retail caption font. Using Segoe UI.\n";
-    upload(city.menuTextLayer, Image{480, 320, std::vector<uint32_t>(size_t(480) * 320)});
+    upload(city.menuTextLayer, Image{uint32_t(cityScreen().width), uint32_t(cityScreen().height),
+                                     std::vector<uint32_t>(size_t(cityScreen().width) * size_t(cityScreen().height))});
     for (size_t i = 0; i < city.missionRewardCash.size(); ++i) {
         const auto* title = titles[i];
         if (!title) continue;
         if (title->cashReward > 0)
-            upload(city.missionRewardCash[i], rasterRetailMissionCash(assets, title->cashReward, language));
+            upload(city.missionRewardCash[i], rasterRetailMissionCash(assets, title->cashReward, language,
+                                                                    uint32_t(cityScreen().width),
+                                                                    uint32_t(cityScreen().height)));
     }
     for (size_t i = 0; i < hudMessageSteps.size(); ++i) upload(city.hudMessageFrames.at(i).texture, hudMessageSteps[i].image);
     for (size_t i = 0; i < spyGaugeImages.size(); ++i) upload(city.spyGaugeFrames.at(i).texture, spyGaugeImages[i]);
@@ -2807,7 +2834,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     if (hasBars) {
         std::optional<Image> bars;
         try {
-            bars = rasterRetailSpriteFrame(assets, "cinematics_hud.bsprite", "BARS", 480, 320);
+            bars = rasterRetailSpriteFrame(assets, "cinematics_hud.bsprite", "BARS", cityScreen().width,
+                                           cityScreen().height);
         } catch (const std::runtime_error& error) {
             std::cerr << "Could not load retail cinematic bars. " << error.what() << '\n';
         }
@@ -2827,7 +2855,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     city.captions.resize(dialogues + tutorialCount + payphoneCount + postFightCount + missionLineCount +
                          pierLineCount + shopLineCount + closingLineCount + postLcLineCount + ambushLineCount + confrontationLineCount + phoneLineCount + fightIntroLineCount + locoNextLineCount + cooperLineCount + cooperNextLineCount + cooperArrivalLineCount + cooperClosingLineCount + brawlNextLineCount + basketballLineCount + basketballClosingLineCount + postBasketballLineCount + ambush29LineCount + briefing29LineCount + repairArrivalLineCount + deliveryLineCount + elToroLineCount + elToroArrivalLineCount + elToroInterludeLineCount + elToroDepartureLineCount + elToroClosingLineCount + vanIntroLineCount + vanBriefingLineCount + vanArrivalLineCount + vanReentryLineCount + vanSecondArrivalLineCount + vanHandshakeLineCount + vanHandshakeBriefingLineCount + vanPoliceLineCount + vanEscapeLineCount + vanFourthArrivalLineCount + vanClosingLineCount + script19LineCount + script19ArrivalLineCount + script19InterludeLineCount + script19SecondDebriefLineCount + script19ClosingLineCount + script20LineCount + script20ArrivalLineCount + script20InterludeLineCount + script20RetreatLineCount + script20ClosingLineCount + script32LineCount + script33LineCount + script33ClosingLineCount + script36LineCount + script36ArrivalLineCount + script36DebriefLineCount + script36ReinforcementLineCount + script36ClosingLineCount);
     for (auto& [portrait, texture] : city.portraits)
-        upload(texture, rasterRetailDialoguePortrait(assets, portrait));
+        upload(texture, rasterRetailDialoguePortrait(assets, portrait, uint32_t(cityScreen().width),
+                                                     uint32_t(cityScreen().height)));
     if (checkpoint) {
         upload(city.captions[dialogues], rasterCaption(checkpoint->tutorial));
         upload(city.captions[dialogues + 1], rasterCaption(checkpoint->nextTutorial));
@@ -4425,11 +4454,12 @@ public:
     int32_t conditionCause(int32_t index) override { return city.missionConditionSlots.cause(index); }
     void drawCondition(int32_t index) override { city.missionConditionSlots.draw(index); }
     void deleteCondition(int32_t index) override { city.missionConditionSlots.remove(index); }
-    // Application::GetScreenDimensions: the 480x320 HUD space production draws the overlays in.
-    std::array<int32_t, 2> screenDimensions() override { return {480, 320}; }
+    // Application::GetScreenDimensions 0x2d483d: the device screen production draws the overlays in (OG-508).
+    std::array<int32_t, 2> screenDimensions() override { return {cityScreen().width, cityScreen().height}; }
     void drawRectangle(uint8_t alpha, int32_t width, int32_t height) override
     {
-        if (width != 480 || height != 320) throw std::logic_error("Mission::draw rectangle is not the screen.");
+        if (width != cityScreen().width || height != cityScreen().height)
+            throw std::logic_error("Mission::draw rectangle is not the screen.");
         city.missionDraw.rectangleAlpha = alpha;
     }
 
@@ -5112,13 +5142,17 @@ void cityWeaponButtonReleased(CityRender& city)
     else ++city.weaponButtonLocked;
 }
 
-// OG-497: the weapon button's touch region (AnimatedButton's GetFrameFromAFrame rectangle) while it is shown, on
-// CityRender's 480-wide HUD: OG-503's screenRegion, moved by the button's retailHudScreenShift as it is drawn (review:
-// (459, 0)..(558, 99) on the 568-wide canvas is (371, 0)..(470, 99) on screen).
+// OG-497: the weapon button's touch region (AnimatedButton's GetFrameFromAFrame rectangle) while it is shown, in the
+// device screen's units (OG-508: (459, 0)..(558, 99), where the button is drawn; the legacy diagnostic's 480-wide
+// screen moved it by cityHudLegacyShift to (371, 0)..(470, 99)).
 std::optional<std::array<float, 4>> cityWeaponButtonRegion(const CityRender& city)
 {
     if (!cityWeaponButtonShown(city)) return std::nullopt;
-    return city.hud->weaponSelectorExtra.screenRegion();
+    auto region = city.hud->weaponSelectorExtra.touchRegion;
+    const auto shift = static_cast<float>(cityHudLegacyShift(hudWeaponSelectorExtra));
+    region[0] += shift;
+    region[2] += shift;
+    return region;
 }
 
 // OG-123/OG-147: the message172 calls Mission and Revive made (RetailMissionTextState), presented
@@ -7158,8 +7192,12 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         victim = livePedestrian(); // one held now (an earlier one may have despawned by distance)
         if (!victim) throw std::runtime_error("Chain-explosion smoke: no live pedestrian for the second blast.");
         auto& walker = *render.spawnPoses[*victim];
-        // Between the two cars, 300 cm from the second (the first wreck is 250 cm away).
-        const auto victimAt = groundAt(direction[0] * 1250 + direction[1] * 150, direction[1] * 1250 + direction[0] * 150);
+        // Between the two cars, 300 cm from the second (the first wreck is 250 cm away). OG-508 review: measured from the
+        // second car where it is now (the first blast can push it away from where the harness placed it: on the device
+        // screen's wider spawn frustum the SpawnPoint car picked here is another one, pushed about 9 m).
+        const auto secondNow = secondVehicle.getPosition();
+        const auto victimAt = groundAt(secondNow[0] - car.position[0] - direction[0] * 300 + direction[1] * 150,
+                                       secondNow[1] - car.position[1] - direction[1] * 300 + direction[0] * 150);
         if (!victimAt) throw std::runtime_error("Chain-explosion smoke: no ground beside the second car.");
         walker.motion.position = victimAt->first; // the harness shortcut (labelled above)
         walker.motion.groundTriangle = victimAt->second;
@@ -7649,10 +7687,16 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
     if (gun->clip() != 0 || weapons.getAmmo(gun->ammoType()) != 0 || playback.playerShots != shotsWhenEmpty)
         throw std::runtime_error("Player-gun smoke: the held attack button did not empty the Beretta, or the empty "
                                  "Beretta still fired.");
-    // The touch region Win32TouchInput receives (CityRender's 480 x 320 HUD units): the whole button is on screen.
+    // The touch region Win32TouchInput receives (the device screen's units, OG-508): the whole button is on screen.
     const auto region = *cityWeaponButtonRegion(render);
-    if (region[0] < 0 || region[1] < 0 || region[2] > 480 || region[3] > 320)
+    if (region[0] < 0 || region[1] < 0 || region[2] > cityScreen().width || region[3] > cityScreen().height)
         throw std::runtime_error("Player-gun smoke: the weapon button's touch region is not on CityRender's screen.");
+    // OG-508 review: huds.bsprite's WEAPON_BG rectangle, 1:1 on the device screen ((459, 0)..(558, 99)); the legacy
+    // diagnostic's OG-503 shift put it at (371, 0)..(470, 99).
+    const std::array<float, 4> expectedRegion = cityScreen().legacy480 ? std::array<float, 4>{371, 0, 470, 99}
+                                                                       : std::array<float, 4>{459, 0, 558, 99};
+    if (region != expectedRegion)
+        throw std::runtime_error("Player-gun smoke: the weapon button's touch region is not WEAPON_BG's.");
     const auto switches = render.weaponButtonSwitches;
     // The draw commands presentCity paints for the button and Ammo (frame@x,y), before and after the switch.
     const auto weaponHudCommands = [&] {
@@ -7812,7 +7856,12 @@ bool tapSmokeTarget(CityRender& city, Win32TouchInput& touch, HWND window, const
     RECT client{};
     if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
         throw std::runtime_error("The harness tap's window has no client area.");
-    if (w <= 0 || std::fabs(x / w) > 0.9f || std::fabs(y / w) > 0.9f) return false;
+    // OG-508: the harness taps a target within the same view angle as on the earlier 480 x 320 screen (0.9 of its
+    // half-width at aspect 1.5; NDC x scales by 1.5 / aspect on the wider device screen): nearer the edge, the camera
+    // still turning toward the placement moves the target off the ray before the release is processed.
+    const float xLimit = cityScreen().legacy480 ? 0.9f
+                                                : 0.9f * 1.5f * float(cityScreen().height) / float(cityScreen().width);
+    if (w <= 0 || std::fabs(x / w) > xLimit || std::fabs(y / w) > 0.9f) return false;
     const auto at = MAKELPARAM(int(std::lround((0.5f + 0.5f * x / w) * client.right)),
                                int(std::lround((0.5f - 0.5f * y / w) * client.bottom)));
     touch.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
@@ -8686,7 +8735,7 @@ void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
     };
     hooks.dialogArrow = [&city](bool shown) { city.failureDialogArrow = shown; };
     hooks.dialogBottomLimit = [menu] { return menu().dialogBottom; };
-    hooks.screenDimensions = [] { return std::array<int32_t, 2>{480, 320}; };
+    hooks.screenDimensions = [] { return std::array<int32_t, 2>{cityScreen().width, cityScreen().height}; }; // OG-508
     hooks.dialogCharacterAnimation = [&city](int32_t animation) { city.failureDialogCharacter = animation; };
     hooks.screenPressed = [&city] { return city.failureScreenPressed; };
     const std::function<void()> saveGame = [&] {
@@ -10389,12 +10438,22 @@ void dumpMenuImage(const Image& image, const char* name)
 // startup's CamSet SceneCamera_C2M0_08 (0 ms) and SceneCamera_C2M0_07 (20000 ms) in one frame,
 // then CameraManager::update(250): 0.0125 of the way from shot 08 to shot 07 (fixture
 // `opening148`, rerun through og137_oracle.py and the frustum oracle, OG-148).
-constexpr std::array<uint32_t, 10> openingCameraBits{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
-                                                  0x4460d266, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
-constexpr uint64_t openingDrawListDigest = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
+// OG-508: those pins are the pre-OG-508 480 x 320 screen's (aspect 0x3fc00000 = 1.5, sWindowWidth 480: drawAll unsorted),
+// kept for OPENGANGSTAR_OG508_LEGACY_480. On the device screen the camera's aspect is 569 / 320 (0x3fe3999a) and
+// sWindowWidth 854 heapsorts drawAll's lists (the compile stream of the OG-144 / OG-237 sorted-stream oracle, 110
+// batches): its draw list and billboard pose are port regression pins (identical in Release and Debug) until the
+// og137 oracle is rerun for this camera (OG-508 open item).
+constexpr std::array<uint32_t, 10> openingCameraBitsLegacy480{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
+                                                           0x4460d266, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
+constexpr uint64_t openingDrawListDigestLegacy480 = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
 // OG-383: the opening billboard pose (CityStaticBatches::Frame::billboardDigest: 11 registered billboard draws).
 // A port regression pin (identical in Release and Debug), not an original-oracle value.
-constexpr uint64_t openingBillboardPoseDigest = 0x8742c517af531b05ull;
+constexpr uint64_t openingBillboardPoseDigestLegacy480 = 0x8742c517af531b05ull;
+constexpr size_t openingBillboardDrawsLegacy480 = 11;
+constexpr std::array<uint32_t, 10> openingCameraBits{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
+                                                  0x4460d266, 0x3fe3999a, 0x3f5f66f3, 0x42480000, 0x460ca000};
+constexpr uint64_t openingDrawListDigest = 0xe42c482f7a1422bfull; // 1 registration, 7 batch draws, 3498 indices
+constexpr uint64_t openingBillboardPoseDigest = 0x8b320333f8fb96faull;
 constexpr size_t openingBillboardDraws = 11;
 
 // OG-144: the SMaterial words SMaterial::operator< compares for a production surface
@@ -10441,15 +10500,19 @@ void checkOpeningStaticFrame(const CityRender& city)
     // OG-383: the billboard pose (CityStaticBatches::Frame::billboardDigest), beside the draw-list digests.
     std::cout << "Opening billboard pose: " << frame.billboardDraws << " billboard draws, digest 0x" << std::hex
               << frame.billboardDigest << std::dec << ".\n";
-    if (frame.cameraBits != openingCameraBits)
-        throw std::runtime_error("The opening camera changed; the original-oracle draw-list fixture does not apply.");
-    if (frame.drawListDigest != openingDrawListDigest)
-        throw std::runtime_error("The opening static city draw list differs from the original-oracle registration order.");
-    if (frame.billboardDraws != openingBillboardDraws || frame.billboardDigest != openingBillboardPoseDigest)
-        throw std::runtime_error("The opening billboard pose differs from its OG-383 regression pin.");
+    const bool legacy = cityScreen().legacy480; // OG-508
+    if (frame.cameraBits != (legacy ? openingCameraBitsLegacy480 : openingCameraBits))
+        throw std::runtime_error("The opening camera changed; the draw-list pin does not apply.");
+    if (frame.drawListDigest != (legacy ? openingDrawListDigestLegacy480 : openingDrawListDigest))
+        throw std::runtime_error(legacy ? "The opening static city draw list differs from the original-oracle registration order."
+                                        : "The opening static city draw list differs from its OG-508 regression pin.");
+    if (frame.billboardDraws != (legacy ? openingBillboardDrawsLegacy480 : openingBillboardDraws) ||
+        frame.billboardDigest != (legacy ? openingBillboardPoseDigestLegacy480 : openingBillboardPoseDigest))
+        throw std::runtime_error("The opening billboard pose differs from its regression pin.");
     if (!frame.registrations || !frame.draws)
         throw std::runtime_error("The opening camera registered no static city batches.");
-    std::cout << "Opening static city draw list matches the original-oracle registration order.\n";
+    std::cout << (legacy ? "Opening static city draw list matches the original-oracle registration order.\n"
+                         : "Opening static city draw list matches its OG-508 regression pin (sorted stream, device aspect).\n");
 }
 
 std::string cityFrameTimingSummary(const CityRender& city)
@@ -10765,7 +10828,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const std::array<float, 3> cameraEye = cameraNode.position;  // absolute position (no parent)
     const CityCameraPose cameraPose{cameraNode.position, cameraNode.target};
     CityBounds spawnQuery;
-    const auto aspect = float(size.width) / size.height;
+    // OG-508: CCameraSceneNode's aspect is the driver's screen size, the device screen (569 / 320), not the surface's.
+    const auto aspect = float(cityScreen().width) / float(cityScreen().height);
     const auto camera = cityCameraMatrix(cameraNode, aspect, updateSpawns ? &spawnQuery : nullptr);
     if (updateSpawns) updateCitySpawns(city, cameraPose, spawnQuery, *player, vehicle, spawnElapsedMs);
     // OG-320: GS3DStuff::update's checkForDespawn walk (0x2e0880) over the released production car: OG-473, at the
@@ -11898,7 +11962,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         // layer's tint (AnimatedButton::draw2d's 0xa0ffffff gray-out or 0xff33ffff blink).
         const bool weaponHud = cityWeaponButtonShown(city);
         const auto drawWeaponHud = [&](const RetailHudDrawList& commands, uint16_t slot, const char* widget) {
-            const auto shift = retailHudScreenShift(slot, cityHudScreenWidth); // OG-503
+            const auto shift = cityHudLegacyShift(slot); // OG-508: 0 (the legacy diagnostic's OG-503 shift)
             for (const auto& command : commands) {
                 if (command.op == RetailHudCommand::Op::resetWorldTransform) continue; // Ammo::draw2d's identity
                 const auto found = std::find_if(city.weaponHudFrames.begin(), city.weaponHudFrames.end(), [&](const auto& f) {
@@ -11908,9 +11972,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     command.transformed || command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
                     throw std::logic_error(std::string(widget) + " issued an unexpected HUD command.");
                 auto at = screen;
-                // The layer holds the frame painted at x = origin; the canvas x moves by the component's shift.
-                at[0][3] = static_cast<float>(command.x + shift - found->origin) / 240.f;
-                at[1][3] = static_cast<float>(command.y) / 160.f;
+                // The layer holds the frame painted at x = origin (0 but under the legacy diagnostic's shift).
+                at[0][3] = static_cast<float>(command.x + shift - found->origin) / cityScreen().halfWidth();
+                at[1][3] = static_cast<float>(command.y) / cityScreen().halfHeight();
                 if (!command.tinted) {
                     overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
                     continue;
@@ -12025,8 +12089,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
                     throw std::logic_error("SpyGauge issued an unexpected HUD command.");
                 auto at = screen;
-                // OG-503: the SpyGauge is left-anchored (retailHudScreenShift 0); the shift is applied all the same.
-                at[0][3] = static_cast<float>(command.x + retailHudScreenShift(hudSpyGauge, cityHudScreenWidth)) / 240.f;
+                at[0][3] = static_cast<float>(command.x + cityHudLegacyShift(hudSpyGauge)) / cityScreen().halfWidth();
                 overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
             }
             // OG-431: CHudManager +168 HitWarning::draw2d 0x328640 (after the +152 SpyGauge in the component order):
@@ -12036,9 +12099,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                                 [&](const auto& frame) { return frame.frame == layer.frame; });
                 if (found == city.hitWarningFrames.end())
                     throw std::logic_error("HitWarning painted a frame outside its four frames.");
-                // OG-503: HitWarning is centred on the 568 canvas (HIT_* 217..355): moved by its retailHudScreenShift (-44).
+                // OG-508: HIT_* (217..355) sit 1:1 on the device screen, centred on its 569 (the legacy diagnostic's
+                // OG-503 shift centred them on its 480).
                 auto at = screen;
-                at[0][3] = static_cast<float>(retailHudScreenShift(hudHitWarning, cityHudScreenWidth)) / 240.f;
+                at[0][3] = static_cast<float>(cityHudLegacyShift(hudHitWarning)) / cityScreen().halfWidth();
                 overlay(found->texture.descriptor, at, city.hudMessageVertex, 6, VK_NULL_HANDLE, -1, 0, layer.alpha);
             }
         }
@@ -12050,14 +12114,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         // OG-124: MiniMap::draw2d paints MINIMAP_NORTH after MINIMAP_BG, before the markers.
         if (minimapNorth) {
             auto northTransform = screen;
-            northTransform[0][3] = (*minimapNorth)[0] / 240.f;
-            northTransform[1][3] = (*minimapNorth)[1] / 160.f;
+            northTransform[0][3] = (*minimapNorth)[0] / cityScreen().halfWidth();
+            northTransform[1][3] = (*minimapNorth)[1] / cityScreen().halfHeight();
             overlay(city.minimapTextures[3].descriptor, northTransform, city.minimapVertices[3], 6);
         }
         const auto drawMarker = [&](const std::array<float, 2>& position, size_t step) {
             auto markerTransform = screen;
-            markerTransform[0][3] = position[0] / 240;
-            markerTransform[1][3] = position[1] / 160;
+            markerTransform[0][3] = position[0] / cityScreen().halfWidth();
+            markerTransform[1][3] = position[1] / cityScreen().halfHeight();
             overlay(city.minimapCheckpointTextures[step].descriptor, markerTransform,
                     city.minimapCheckpointVertices[step], 6);
         };
@@ -12195,14 +12259,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     }
     const auto drawCash = [&](std::string_view label, uint32_t x, float y) {
         auto glyphTransform = screen;
-        glyphTransform[1][3] = y / 160.f;
+        glyphTransform[1][3] = y / cityScreen().halfHeight();
         for (const char character : label) {
             if (character == ' ') {
                 x += 8;
                 continue;
             }
             const auto glyph = retailCashCharacters.find(character);
-            glyphTransform[0][3] = x / 240.f;
+            glyphTransform[0][3] = x / cityScreen().halfWidth();
             overlay(city.cashGlyphs[glyph].descriptor, glyphTransform, city.cashGlyphVertices[glyph], 6,
                     VK_NULL_HANDLE, 1);
             x += city.cashGlyphWidths[glyph];
@@ -13175,12 +13239,10 @@ class ApplicationWorld {
     // CHudManager's per-frame reads (HealthBar / ArmorBar / CarBar / Ammo / MiniMap / WantedMeter / Cash), from
     // the session's owners; the MiniMap scene lives in hudMinimap* until the next call.
     RetailHud::Frame hudFrame(double elapsedMs);
-    // PaintFrame's draw2DImage calls over ./huds.bmp (ASprite::ASprite("./huds.bsprite")'s texture). OG-503: with
-    // `issuers` (the CHudManager slot of each command), each command is painted moved by its component's
-    // retailHudScreenShift onto the HUD's screen (RetailHud::screenWidth); the list itself stays in canvas units.
-    void paintHud(const RetailHudDrawList& commands, const std::vector<std::uint16_t>* issuers = nullptr);
+    // PaintFrame's draw2DImage calls over the HUD sprite's texture (ASprite::ASprite(retailHudSpritePath)), 1:1 on
+    // the device screen (OG-508).
+    void paintHud(const RetailHudDrawList& commands);
     RetailHudDrawList hudDrawn; // lastHudDraw
-    std::vector<std::uint16_t> hudIssuers; // OG-503: the slot of each hudDrawn command
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
     struct Explosion final : RetailExplosionHost {
@@ -13363,10 +13425,20 @@ class ApplicationWorld {
     bool updating = false;
 };
 
+// OG-508: CHudManager::CHudManager 0x324d0a..0x324d12 / 0x3253e0's sprite by sWindowWidth (retailHudSpritePath:
+// ./huds.bsprite above 800, else ./huds_2.bsprite). OPENGANGSTAR_OG508_LEGACY_480 keeps ./huds.bsprite (OG-398).
+const char* applicationHudSpritePath()
+{
+    const auto& screen = retailProcessDeviceScreen();
+    return screen.legacy480 ? "./huds.bsprite" : retailHudSpritePath(screen.windowWidth);
+}
+
 RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
 {
-    const std::unique_ptr<IFileStream> file(files.openResource("huds.bsprite"));
-    if (!file) throw std::runtime_error("Application::Init 0x2d56a8: CHudManager's ./huds.bsprite is missing.");
+    const std::unique_ptr<IFileStream> file(files.openResource(applicationHudSpritePath()));
+    if (!file)
+        throw std::runtime_error(std::string("Application::Init 0x2d56a8: CHudManager's ") + applicationHudSpritePath() +
+                                 " is missing.");
     return readRetailSprite(*file);
 }
 
@@ -13377,7 +13449,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                                    RetailVirtualTimer& deviceTimer, bool gameContinue, RetailScenePoolTimer* deviceClock)
     : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets, deviceClock),
-      hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
+      hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, applicationHudSpritePath(), hudSprite, true)),
       hud(applicationHud.hud), random(random48),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
                              [this]() { return require("PlayerTest::GetPlayer 0x300dc9").player().get(); },
@@ -13406,15 +13478,21 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     // Menus::MainMenu::Notify 0x2ea478: +0x68 = 1 only for Continue (button 0); New Game leaves the ctor's 0.
     mainMenu.gameContinue = gameContinue;
     const auto screenSize = app.screenDimensions();
+    // OG-508: sWindowWidth (the surface width: ScriptManager::setup's cinematics_hud choice), not the device width
+    // GetScreenDimensions returns; the step-4 compile stream sorts by it. The runtime drawAll's sort gate reads 480
+    // (unsorted) until an actor node's CMaterial SMaterial has a native word image (RetailWorldSessionOwners::
+    // drawAllWindowWidth, OG-390): a port deviation and tracked open item.
+    const std::int32_t windowWidth = retailProcessDeviceScreen().windowWidth;
+    constexpr std::int32_t retailSessionDrawAllWindowWidth = 480;
     world = std::make_unique<RetailWorldSession>(RetailWorldSessionOwners{
-        files, screenSize[0], driverOptions, targetFrameRate, audio, camera, mainMenu, menu.materialRenderers(),
+        files, windowWidth, driverOptions, targetFrameRate, audio, camera, mainMenu, menu.materialRenderers(),
         applicationMaterialRenderer, menu.menuManager(), touch, hud, hudInCutscene, hudControls, randomizer, random,
         failureCutscenes, reloadSound, explosion, ai, textureFiltering, playerCombat, playerRespawn, app.driver(),
         app.orientation(),
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
         app.stateMachine(), app.loadingScreen(), deviceClock, app.drawAllWord(), &virtualTimer,
-        &app.scriptManagerTutorials(), &app.strings(), &menu.achievementManager()});
+        &app.scriptManagerTutorials(), &app.strings(), &menu.achievementManager(), retailSessionDrawAllWindowWidth});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -13426,7 +13504,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     world->bindScriptManager(scriptManager.get());
     app.bindScriptManager(scriptManager.get());
     scriptManagerDraw = std::make_unique<RetailWorldScriptManagerDraw>(RetailWorldScriptManagerDraw::Owners{
-        *world, files, screenSize[0], hudSprite, hudAtlas, [this] { return app.screenDimensions(); }, driver2D, hud});
+        *world, files, windowWidth, hudSprite, hudAtlas, [this] { return app.screenDimensions(); }, driver2D, hud});
     // MenuManager::update 0x2e4e7d's owners: the application TouchScreenBase and StateMachine::getTimeStamp 0x2d6195.
     menu.bindManagerOwners(touch, app.stateMachine());
     // OG-288: CHudManager's four control slots draw and route through their own HudElement (bound before any IHud
@@ -13796,17 +13874,14 @@ RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
     return frame;
 }
 
-void ApplicationWorld::paintHud(const RetailHudDrawList& commands, const std::vector<std::uint16_t>* issuers)
+void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
 {
-    if (issuers && issuers->size() != commands.size())
-        throw std::logic_error("ApplicationWorld::paintHud: the HUD draw list and its issuing slots differ in length.");
     // OG-337: each PaintFrame's PaintModule draw2DImage through the driver's 2D quad path, under the
     // s_global_transform RetailHud::draw recorded. OG-361: through the driver's 2D state, with tinted paints
     // (s_global_color), setTransform(ETS_WORLD, identity) (Ammo / Cash::draw2d) and Background::draw2d's
     // draw2DRectangle.
-    for (std::size_t index = 0; index < commands.size(); ++index) {
+    for (const auto& command : commands) {
         using Op = RetailHudCommand::Op;
-        const auto& command = commands[index];
         if (command.op == Op::external) {
             if (command.component != hudRetroEffect)
                 throw std::logic_error("Application::_Draw 0x2d4fe1: CHudManager component +" +
@@ -13834,10 +13909,7 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands, const std::ve
         const Image* mapTexture = nullptr;
         if (command.op == Op::drawMapImage)
             if (const auto* texture = app.driver().textures.texture(command.texture)) mapTexture = &texture->image;
-        // OG-503: the component's canvas-to-screen shift (HUD.md "Screen mapping"); 0 on the 568 canvas.
-        const auto shift = issuers ? retailHudScreenShift((*issuers)[index], hud.screenWidth()) : 0;
-        driver2D.execute(hudSprite, hudAtlas, retailHudScreenCommand(command, shift), "Application::_Draw 0x2d4fe1 (HUD)",
-                         mapTexture);
+        driver2D.execute(hudSprite, hudAtlas, command, "Application::_Draw 0x2d4fe1 (HUD)", mapTexture);
     }
 }
 
@@ -13850,8 +13922,8 @@ void ApplicationWorld::drawOverlays(Image& frame)
         ~Scene2D() { driver.endScene2D(); }
     } scene2D{driver2D};
     driver2D.beginScene2D(frame);
-    hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals(), hudIssuers);
-    paintHud(hudDrawn, &hudIssuers);
+    hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals());
+    paintHud(hudDrawn);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
     app.stateMachine().draw2d();
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
@@ -14067,9 +14139,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     if (assets && touch) deviceVirtualTimer.emplace(deviceClock);
     std::optional<RetailApplication> application;
     if (assets && touch)
+        // OG-508: Application::GetScreenDimensions 0x2d483d is the device screen appInit 0x2d2758 created
+        // (retail_device_screen.h), the touch screen's size.
         application.emplace(RetailApplicationOwners{*assets, *touch, language,
-                                                    {static_cast<std::int32_t>(image.width),
-                                                     static_cast<std::int32_t>(image.height)}});
+                                                    {std::int32_t(touch->getRightBound()) + 1,
+                                                     std::int32_t(touch->getBottomBound()) + 1}});
     // OG-398: Application::Init 0x2d56a8's CHudManager, application lifetime (Preferences::SampleAndSave reads its
     // +0x18 / +0x1c on the main menu too). The default CityRender path keeps its own HUD (CityRender::hud, OG-290).
     // While a CityRender plays, both RetailHuds live; they cannot disagree on what Preferences reads: their +0x18 /
@@ -14079,13 +14153,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     std::optional<ApplicationHud> applicationHud;
     if (application) {
         applicationHud.emplace(*assets);
-        // OG-503: the HUD is presented on the application's screen (Application::GetScreenDimensions), 480 wide:
-        // the components' touch regions follow retailHudScreenShift as their paints do (ApplicationWorld::paintHud).
-        // OPENGANGSTAR_OG503_CANVAS=1 (diagnostic only, off in every normal run) keeps the 568 canvas width, the
-        // pre-OG-503 presentation (no shift), for before / after comparisons.
-        const char* canvas = std::getenv("OPENGANGSTAR_OG503_CANVAS");
-        applicationHud->hud.setScreenWidth(canvas && std::string_view(canvas) == "1" ? retailHudCanvasWidth
-                                                                                    : application->screenDimensions()[0]);
+        // OG-508: the HUD is painted and touched 1:1 on the application's screen (the device screen); nothing shifts.
         application->bindHud(&applicationHud->hud);
     }
     // OG-332 / OG-345: the process's one libc lrand48 stream. Every CityRender (PlayerTest, the camera shake, the
@@ -14292,9 +14360,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         logoFrame = new StartupFrame([&] {
             // OG-337: LogoDraw's white clear and PaintFrame through the driver's 2D quad path under the
             // application's s_global_transform, presented 1:1.
-            const auto frame = rasterStartupLogo(*logo, canvas.width, canvas.height, application->spriteGlobals(),
-                                                 application->driver().orientation.ortho);
-            draw(frame, canvas, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
+            // OG-508: on the device screen (Application::GetScreenDimensions), shown over the whole surface.
+            const auto [screenWidth, screenHeight] = application->screenDimensions();
+            const auto frame = rasterStartupLogo(*logo, uint32_t(screenWidth), uint32_t(screenHeight),
+                                                 application->spriteGlobals(), application->driver().orientation.ortho);
+            draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
             std::cout << "Presented Gameloft startup sprite.\n" << std::flush;
         }, logoDuration);
         machine._switchState(logoFrame);
@@ -14323,13 +14393,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // bIsInCutscene is the world's word; without a world (the main menu) the cutscene the world ended is over.
             [&] { return applicationWorld && applicationWorld->inCutscene(); },
             [&](std::int16_t x, std::int16_t y, bool pressed) {
-                // The touch screen point back to the client area Win32TouchInput maps onto it (the inverse of its
-                // coordinate * bound / extent, at the point's centre).
+                // The touch screen point back to the client area Win32TouchInput maps onto it (clientPoint: the
+                // middle of the client pixels it maps onto the point).
                 RECT client{};
                 if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return;
-                const int width = touch->getRightBound() + 1, height = touch->getBottomBound() + 1;
-                const auto at = MAKELPARAM(int((x + 0.5f) * float(client.right) / float(width)),
-                                           int((y + 0.5f) * float(client.bottom) / float(height)));
+                const POINT clientAt = touch->clientPoint(x, y, client);
+                const auto at = MAKELPARAM(int(clientAt.x), int(clientAt.y));
                 touch->message(window, pressed ? WM_LBUTTONDOWN : WM_LBUTTONUP, pressed ? MK_LBUTTON : 0, at);
             }});
     }
@@ -14391,7 +14460,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 camera.fovRadians = node.fov;
                 camera.nearValue = node.nearValue;
                 camera.farValue = node.farValue;
-                camera.aspect = float(info.imageExtent.width) / info.imageExtent.height;
+                camera.aspect = float(cityScreen().width) / float(cityScreen().height); // OG-508: the device screen
                 cityRender->playback.viewFrustum =
                     std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(camera));
             }
@@ -14905,7 +14974,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto& opening = cityRender->opening;
                 for (const auto& event : touch->menuPointerEvents()) {
                     if (event.motion) continue;
-                    const bool hit = cityRender->startup->canSkip() && event.x >= skipLeft && event.x < 480 &&
+                    const bool hit = cityRender->startup->canSkip() && event.x >= cityScreenSkipLeft() &&
+                        event.x < cityScreen().width &&
                         event.y >= 0 && event.y < skipHeight;
                     if (event.down) cityRender->skipArmed = hit;
                     else skip |= std::exchange(cityRender->skipArmed, false) && hit;
@@ -16634,7 +16704,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     updateCityVehicleSuspension(actor, *playback.vehicle, cityPlaybackWheels(*cityRender), cityRender->terrain, delta);
                 }
                 // OG-148: the default touch receiver's CameraManager::processTouch/
-                // processTouchRelease. The Windows camera input (right-button drag in 480x320
+                // processTouchRelease. The Windows camera input (right-button drag in touch-screen
                 // units, or the right stick) reports one summed displacement per frame: a frame
                 // with movement is one touch event with id 0, the first still frame after it the
                 // release. Taps arrive as release times; each is a zero-displacement touch and
@@ -16651,9 +16721,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool cameraCinematic = cinematic || postFight;
                     const auto flags240 = cityRender->scriptPlayerCar.flags240;
                     const int touchWidth = touch->getRightBound() + 1, touchHeight = touch->getBottomBound() + 1;
+                    // OG-508: the touch screen is the device screen, CameraManager's units: the identity.
+                    const int screenWidth = cityScreen().width, screenHeight = cityScreen().height;
                     const auto touchPoint = [&](short x, short y) {
-                        return std::array<int16_t, 2>{static_cast<int16_t>(x * 480 / std::max(touchWidth, 1)),
-                                                      static_cast<int16_t>(y * 320 / std::max(touchHeight, 1))};
+                        return std::array<int16_t, 2>{static_cast<int16_t>(x * screenWidth / std::max(touchWidth, 1)),
+                                                      static_cast<int16_t>(y * screenHeight / std::max(touchHeight, 1))};
                     };
                     CityCameraFingerInput fingerInput;
                     fingerInput.nowMs = static_cast<uint32_t>(GetTickCount64());
@@ -16664,14 +16736,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (cameraTouchHold)
                         fingerInput.hold = CityCameraFingerHold{cameraTouchHold->sequence,
                                                                 touchPoint(cameraTouchHold->x, cameraTouchHold->y),
-                                                                {cameraTouchHold->displacement[0] * 480 / std::max(touchWidth, 1),
-                                                                 cameraTouchHold->displacement[1] * 320 / std::max(touchHeight, 1)}};
+                                                                {cameraTouchHold->displacement[0] * screenWidth / std::max(touchWidth, 1),
+                                                                 cameraTouchHold->displacement[1] * screenHeight / std::max(touchHeight, 1)}};
                     for (const auto& touchRelease : cameraTouchReleases)
                         fingerInput.releases.push_back({static_cast<uint32_t>(touchRelease.touchMs),
                                                         static_cast<uint32_t>(touchRelease.releaseMs),
                                                         touchPoint(touchRelease.x, touchRelease.y),
-                                                        {touchRelease.net[0] * 480 / std::max(touchWidth, 1),
-                                                         touchRelease.net[1] * 320 / std::max(touchHeight, 1)},
+                                                        {touchRelease.net[0] * screenWidth / std::max(touchWidth, 1),
+                                                         touchRelease.net[1] * screenHeight / std::max(touchHeight, 1)},
                                                         touchRelease.sequence});
                     const auto* payphoneLock = cityRender->payphoneLockTarget && !cityRender->payphoneRevealMs
                                                    ? cityRender->payphoneLockTarget
@@ -17588,8 +17660,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (render->startup || !opening.dialogue.empty() || opening.vehicleProtection)
                         render->cinematicBarsVertex = appendOverlay(-1, 1, -1, 1);
                     render->hudMessageVertex = appendOverlay(-1, 1, -1, 1);
-                    render->cinematicSkipVertex = appendOverlay(2.f * skipLeft / 480 - 1, 1, -1,
-                                                                2.f * skipHeight / 320 - 1);
+                    render->cinematicSkipVertex = appendOverlay(2.f * cityScreenSkipLeft() / cityScreen().width - 1, 1, -1,
+                                                                2.f * skipHeight / cityScreen().height - 1);
                     if (opening.vehicleProtection && (!opening.vehicleProtection->failureTitle.empty() ||
                                                       !opening.vehicleProtection->deathTitle.empty() ||
                                                       !opening.vehicleProtection->arrestTitle.empty()))
@@ -17618,7 +17690,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto [left, right, top, bottom] = frame.bounds;
                         constexpr float inset = 18;
                         const auto appendHud = [&](float x0, float y0, float x1, float y1) {
-                            return appendOverlay(x0 / 240 - 1, x1 / 240 - 1, y0 / 160 - 1, y1 / 160 - 1);
+                            const float w = cityScreen().halfWidth(), h = cityScreen().halfHeight(); // OG-508
+                            return appendOverlay(x0 / w - 1, x1 / w - 1, y0 / h - 1, y1 / h - 1);
                         };
                         render->minimapWidth = minimap->map.width;
                         render->minimapHeight = minimap->map.height;
@@ -17663,26 +17736,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             auto& gauge = render->statusGauges[i];
                             for (size_t j = 0; j < source.layers.size(); ++j) {
                                 const auto& layer = source.layers[j];
-                                // OG-503: HealthBar / ArmorBar (OG-506: and CarBar) are right-anchored on the 568 canvas
-                                // (retailHudScreenShift).
+                                // OG-508: HealthBar / ArmorBar / CarBar at their canvas x on the device screen (the
+                                // legacy diagnostic's OG-503 shift: cityHudLegacyShift).
                                 constexpr std::array<uint16_t, statusGaugeCount> gaugeSlots{hudHealth, hudArmor, hudCarBar};
-                                const auto x = layer.x + retailHudScreenShift(gaugeSlots[i], cityHudScreenWidth);
-                                gauge.vertices[j] = appendOverlay(x / 240.f - 1,
-                                    (x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
-                                    (layer.y + int32_t(layer.image.height)) / 160.f - 1);
+                                const auto x = layer.x + cityHudLegacyShift(gaugeSlots[i]);
+                                const float w = cityScreen().halfWidth(), h = cityScreen().halfHeight();
+                                gauge.vertices[j] = appendOverlay(x / w - 1,
+                                    (x + int32_t(layer.image.width)) / w - 1, layer.y / h - 1,
+                                    (layer.y + int32_t(layer.image.height)) / h - 1);
                             }
                         }
                         for (size_t i = 0; i < statusHud->wantedStars.size(); ++i) {
                             const auto& layer = statusHud->wantedStars[i];
-                            const auto x = layer.x + retailHudScreenShift(hudWanted, cityHudScreenWidth); // OG-503
-                            render->wantedStarVertices[i] = appendOverlay(x / 240.f - 1,
-                                (x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
-                                (layer.y + int32_t(layer.image.height)) / 160.f - 1);
+                            const auto x = layer.x + cityHudLegacyShift(hudWanted); // OG-508
+                            const float w = cityScreen().halfWidth(), h = cityScreen().halfHeight();
+                            render->wantedStarVertices[i] = appendOverlay(x / w - 1,
+                                (x + int32_t(layer.image.width)) / w - 1, layer.y / h - 1,
+                                (layer.y + int32_t(layer.image.height)) / h - 1);
                         }
                         for (size_t i = 0; i < statusHud->cashGlyphs.size(); ++i) {
                             const auto& glyph = statusHud->cashGlyphs[i];
-                            render->cashGlyphVertices[i] = appendOverlay(-1, glyph.width / 240.f - 1,
-                                                                          -1, glyph.height / 160.f - 1);
+                            render->cashGlyphVertices[i] = appendOverlay(-1, glyph.width / cityScreen().halfWidth() - 1,
+                                                                          -1, glyph.height / cityScreen().halfHeight() - 1);
                         }
                     }
                     if (opening.payphone) {
@@ -17732,7 +17807,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     // OG-138: GS3DStuff::load step 4 compileBatch and the visibility octree.
                     render->staticBatches = std::make_unique<CityStaticBatches>(city, geometry,
-                        static_cast<int32_t>(info.imageExtent.width));
+                        cityScreen().windowWidth); // OG-508: sWindowWidth (drawAll sorts above 800)
                     // OG-237: the batch materials carry loadCityPart's SetMaterialFlag 2/4/16 from
                     // retailBatchCityStream. CityStaticBatches resolves the billboard mesh surfaces
                     // from the decoded materials itself (city_view), so they receive the same
@@ -18292,9 +18367,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     RECT client{};
                     if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
                         throw std::runtime_error(std::string(smoke) + ": the window has no client area.");
-                    const int width = touch->getRightBound() + 1, height = touch->getBottomBound() + 1;
-                    const auto at = MAKELPARAM(int((x + 0.5f) * float(client.right) / float(width)),
-                                               int((y + 0.5f) * float(client.bottom) / float(height)));
+                    const POINT clientAt = touch->clientPoint(x, y, client);
+                    const auto at = MAKELPARAM(int(clientAt.x), int(clientAt.y));
                     touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
                     for (int held = 0; held < 3; ++held) step();
                     touch->message(window, WM_LBUTTONUP, 0, at);
@@ -18330,7 +18404,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return host.depth() > 0 && host.currentStateName() == "Map";
                 };
                 // The pause: the HUD pause button is the MiniMap's touch region (CHudManager +0x88, VirtualButton 7).
-                const auto region = applicationHud->hud.minimap().element.screenRegion(); // OG-503: where it is drawn
+                const auto region = applicationHud->hud.minimap().element.touchRegion;
                 const auto mapAt = tap((region[0] + region[2]) / 2, (region[1] + region[3]) / 2,
                                        "the Map state of GSInGameMenu", mapShown);
                 if (application->drawAll() || applicationHud->hud.isVisible())
@@ -18978,8 +19052,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("The retail session smoke stopped (see the recorded stops).");
                 // OG-286b: the switch-on 3D frames (SessionFrameRenderer's command digests): the first frame with the
                 // city mesh draws (update 37), the last frame and the count (updates 31 to 400 but the switch's 34).
-                constexpr uint64_t expectedSessionFrame37 = 0x19f2e91478d27796ull;
-                constexpr uint64_t expectedLastSessionFrame = 0x34cf3e141d84bb0eull;
+                // OG-508: every 3D frame below is drawn through the CameraManager camera at the device screen's aspect
+                // (569 / 320, GetScreenDimensions) where the earlier pins (OPENGANGSTAR_OG508_LEGACY_480) had 480 / 320's,
+                // from load step 4's sorted compile stream (sWindowWidth 854 > 800: 110 batches, the OG-144 / OG-237
+                // oracle's stream; the runtime drawAll stays unsorted, RetailWorldSessionOwners::drawAllWindowWidth): the
+                // wider frustum moves each digest and brings the first actor frames into view earlier.
+                const bool legacy480 = retailProcessDeviceScreen().legacy480;
+                const uint64_t expectedSessionFrame37 = legacy480 ? 0x19f2e91478d27796ull : 0x30dd29eac25ee998ull;
+                const uint64_t expectedLastSessionFrame = legacy480 ? 0x34cf3e141d84bb0eull : 0x2992523fe2c1246aull;
                 constexpr size_t expectedSessionFrames = 369;
                 std::cout << "Retail session 3D frames: " << sessionFrames << ", update 37 digest 0x" << std::hex
                           << sessionFrame37.value_or(0) << ", update "
@@ -18991,31 +19071,43 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("The retail session's switch-on 3D frames differ from the pinned digests.");
                 // OG-405: the first natural actor frame is update 481's (no actor draw in updates 401 to 480): 5 actor
                 // mesh draws, no skin draw.
-                constexpr uint64_t expectedNaturalActorFrame = 0xefc4d7260c38a8e7ull;
-                if (!naturalActorFrame || naturalActorFrame->first != 481 ||
+                const uint64_t expectedNaturalActorFrame = legacy480 ? 0xefc4d7260c38a8e7ull : 0xa7ced45b173a2f33ull;
+                const int32_t expectedNaturalActorUpdate = legacy480 ? 481 : 485; // OG-508
+                if (!naturalActorFrame || naturalActorFrame->first != expectedNaturalActorUpdate ||
                     naturalActorFrame->second.actorMeshDraws != 5 || naturalActorFrame->second.actorSkinDraws ||
                     naturalActorFrame->second.digest != expectedNaturalActorFrame)
-                    throw std::runtime_error("The retail session's first natural actor frame is not update 481's pinned "
-                                             "frame (5 actor mesh draws).");
+                    throw std::runtime_error("The retail session's first natural actor frame is not update " +
+                                             std::to_string(expectedNaturalActorUpdate) +
+                                             "'s pinned frame (5 actor mesh draws).");
                 // OG-407: the first natural actor skin frame (the SpawnPoint car's CSkinnedMeshSceneNode body enters the
                 // pan's frustum at update 665) and the Player frames after script 17's MoveTo(Marker_C2M0_P, Player) at
                 // update 685: at 685 the Player's skin and char_juan render (2 skin draws) while its shadow-mesh keeps
                 // the origin's absolute matrix and is culled; at 686 its shadow and the rest of its nodes render too
                 // (SCENE_MANAGER.md "OG-405" / "OG-407"). These natural frames draw actor mesh and skin records through
                 // the switch-on frame, which the retired OG-286c actor probe frame used to force.
-                constexpr uint64_t expectedNaturalSkinFrame = 0x94f1407db1f14e7full;
-                if (!naturalSkinFrame || naturalSkinFrame->first != 665 || naturalSkinFrame->second.actorMeshDraws != 10 ||
+                // OG-508: on the device screen's wider frustum the SpawnPoint car's body is in view at update 597, with 5
+                // actor mesh draws.
+                const uint64_t expectedNaturalSkinFrame = legacy480 ? 0x94f1407db1f14e7full : 0x664a713a30447a1eull;
+                const int32_t expectedNaturalSkinUpdate = legacy480 ? 665 : 597;
+                const size_t expectedNaturalSkinMeshDraws = legacy480 ? 10 : 5;
+                if (!naturalSkinFrame || naturalSkinFrame->first != expectedNaturalSkinUpdate ||
+                    naturalSkinFrame->second.actorMeshDraws != expectedNaturalSkinMeshDraws ||
                     naturalSkinFrame->second.actorSkinDraws != 1 ||
                     naturalSkinFrame->second.digest != expectedNaturalSkinFrame)
-                    throw std::runtime_error("The retail session's first natural actor skin frame is not update 665's "
-                                             "pinned frame (10 actor mesh draws, 1 actor skin draw).");
+                    throw std::runtime_error("The retail session's first natural actor skin frame is not update " +
+                                             std::to_string(expectedNaturalSkinUpdate) + "'s pinned frame (" +
+                                             std::to_string(expectedNaturalSkinMeshDraws) +
+                                             " actor mesh draws, 1 actor skin draw).");
                 struct PlayerFrame {
                     int32_t update;
                     size_t actorMeshDraws, actorSkinDraws;
                     uint64_t digest;
                 };
-                constexpr std::array<PlayerFrame, 2> expectedPlayerFrames{
-                    {{685, 4, 2, 0xec63681a3579b393ull}, {686, 11, 2, 0x151ca60e0b765c32ull}}};
+                const std::array<PlayerFrame, 2> expectedPlayerFrames =
+                    legacy480 ? std::array<PlayerFrame, 2>{{{685, 4, 2, 0xec63681a3579b393ull},
+                                                            {686, 11, 2, 0x151ca60e0b765c32ull}}}
+                              : std::array<PlayerFrame, 2>{{{685, 4, 2, 0xc0f92009a9480b62ull},
+                                                            {686, 11, 2, 0xdc47a110dffa6178ull}}};
                 for (const auto& expected : expectedPlayerFrames) {
                     const auto found = playerFrames.find(expected.update);
                     if (found == playerFrames.end() || found->second.actorMeshDraws != expected.actorMeshDraws ||
@@ -21397,10 +21489,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // ScriptManager::setState's State1 (forceDespawn(3) / (5), WantedLevelManager store / reset,
                         // goToIdle), so the traffic and pedestrians respawn at other frames. OPENGANGSTAR_OG502_STORE_ONLY=1
                         // (the mission cinematics' store only) brings back the OG-485 pin. HUD.md "OG-502".
-                        const uint64_t pinnedLrand48 = cityOg502StoreOnly() ? 0xc4d401eb7dcaull : 0x0da4bcdd6003ull;
-                        if (randomizerState != 0x06eef1fbu || lrand48State != pinnedLrand48)
-                            throw std::runtime_error("Checkpoint 31's random streams moved from their pinned states "
-                                                     "(Randomizer 0x06eef1fb, lrand48 0xda4bcdd6003).");
+                        // OG-508 re-pin (was Randomizer 0x06eef1fb, lrand48 0x0da4bcdd6003, which
+                        // OPENGANGSTAR_OG508_LEGACY_480=1 brings back): CityRender's camera aspect is the device screen's
+                        // (569 / 320), so the spawn frustum and the spawn centres' visibility are wider: SpawnPoint's
+                        // Randomizer rolls and the AI traffic's lrand48 draws (arrivals, horns, collisions) change.
+                        // Deterministic across runs.
+                        const bool og508Legacy = cityScreen().legacy480;
+                        const uint32_t pinnedRandomizer = og508Legacy ? 0x06eef1fbu : 0x59064b92u;
+                        // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
+                        // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
+                        // the mode's).
+                        const uint64_t pinnedLrand48 = cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
+                                                       : og508Legacy        ? 0x0da4bcdd6003ull
+                                                                            : 0xc9195f0d1548ull;
+                        if (randomizerState != pinnedRandomizer || lrand48State != pinnedLrand48) {
+                            std::ostringstream pinned;
+                            pinned << "Checkpoint 31's random streams moved from their pinned states (Randomizer 0x"
+                                   << std::hex << pinnedRandomizer << ", lrand48 0x" << pinnedLrand48 << "; now 0x" << randomizerState
+                                   << ", 0x" << lrand48State << ").";
+                            throw std::runtime_error(pinned.str());
+                        }
                     }
                     if (postVan && !postScript19) {
                         auto& render = *cityRender;
@@ -22910,8 +23018,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         RECT client{};
                         if (!GetClientRect(window, &client))
                             throw std::runtime_error("Could not locate the Skip control for the opening smoke test.");
-                        const auto position = MAKELPARAM((480 - skipArtworkWidth / 2) * client.right / 480,
-                                                         (skipHeight / 2) * client.bottom / 320);
+                        const POINT skipAt = touch->clientPoint(float(cityScreen().width - skipArtworkWidth / 2),
+                                                                float(skipHeight / 2), client);
+                        const auto position = MAKELPARAM(int(skipAt.x), int(skipAt.y));
                         SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, position);
                         SendMessageW(window, WM_LBUTTONUP, 0, position);
                         update(0);

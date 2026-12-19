@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TouchScreenBase.h"
+#include "retail_device_screen.h"
 
 #include <windows.h>
 #include <xinput.h>
@@ -25,8 +26,8 @@ struct MenuNavigation {
 };
 
 // OG-449: one left-button touch on the camera (the finger outside the HUD), reported at its release: the touch's
-// down time, the release time, the last touch point in 480 x 320 units (the point processTouch stores and
-// tappedTarget casts its ray from) and, OG-454, its displacement from the first point (480 x 320 units).
+// down time, the release time, the last touch point in touch-screen units (the device screen, OG-508: the point
+// processTouch stores and tappedTarget casts its ray from) and, OG-454, its displacement from the first point.
 // `held`: a frame already took the touch while it was down (takeCameraTouchHold).
 struct CameraTouchRelease {
     ULONGLONG touchMs = 0;
@@ -37,7 +38,7 @@ struct CameraTouchRelease {
     bool held = false;
 };
 
-// OG-454: the left-button camera touch while it is down, taken once per frame: its point in 480 x 320 units and
+// OG-454: the left-button camera touch while it is down, taken once per frame: its point in touch-screen units and
 // its displacement since the last take (CameraManager::processTouch's getTouchPoint / getTouchDisplacement).
 struct CameraTouchHold {
     unsigned sequence = 0;
@@ -65,7 +66,12 @@ struct TouchIDList {
 
 class Win32TouchInput final : public TouchScreenBase {
 public:
+    // A width x height touch screen over the client area, linearly (coordinate * bound / extent).
     Win32TouchInput(short width, short height);
+    // OG-508: the device's touch screen (screen.width x screen.height): a client coordinate is a surface pixel of the
+    // screen.windowWidth x screen.windowHeight surface (the client area scaled onto it), then appOnTouch 0x2d2510's
+    // d2iz(coordinate * 0.6666) (retailAppOnTouchCoordinate). The legacy 480 x 320 screen keeps the linear mapping.
+    explicit Win32TouchInput(const RetailDeviceScreen& screen);
 
     short getLeftBound() const override { return 0; }
     short getTopBound() const override { return 0; }
@@ -85,7 +91,7 @@ public:
     int takeRadioStep();
     // OG-497: the HUD weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) as CityRender's
     // finger, keyboard and gamepad reach it. setWeaponButtonRegion gives its touch region (AnimatedButton's
-    // GetFrameFromAFrame rectangle, 480 x 320 units: left, top, right, bottom) while the button is visible, nullopt
+    // GetFrameFromAFrame rectangle, touch-screen units: left, top, right, bottom) while the button is visible, nullopt
     // while hidden. A left-button touch begun inside the region is the button's, not the camera's (CHudManager::update
     // routes a touch an element takes away from its default receiver): its release inside the region is
     // VirtualButton::processTouchRelease's Released (outside: Canceled, nothing). Tab and gamepad RB (right shoulder)
@@ -118,6 +124,13 @@ public:
     std::vector<AndroidKeyEvent> takeAndroidKeys() { return std::exchange(androidKeyEvents, {}); }
     const std::vector<MenuPointerEvent>& menuPointerEvents() const { return pointerEvents; }
     void clearMenuPointerEvents() { pointerEvents.clear(); }
+    // One client coordinate (horizontal: x) of a client area `extent` pixels long, in touch-screen units (-1 for a
+    // negative coordinate), as message() maps it.
+    short touchCoordinate(int coordinate, bool horizontal, LONG extent) const;
+    // The client pixel a touch-screen point comes from: the smoke tests' and the Android key owners' synthesized
+    // touches. Linear: the pixel under (x + 0.5, y + 0.5); OG-508 (appOnTouch): the middle of the client pixels
+    // message() maps onto the nearest whole point. Throws when no client pixel maps onto it.
+    POINT clientPoint(float x, float y, const RECT& client) const;
 
 private:
     void recordPointer(MenuPointerEvent event);
@@ -127,6 +140,7 @@ private:
     std::vector<AndroidKeyEvent> androidKeyEvents;
     short width;
     short height;
+    short surfaceWidth = 0, surfaceHeight = 0; // OG-508: sWindowWidth / sWindowHeight (appOnTouch), 0: linear
     long mouseSlot = -1;
     bool pressed = false;
     bool cutsceneSkip = false;

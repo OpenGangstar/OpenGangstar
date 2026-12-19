@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -74,6 +75,54 @@ void verifyCameraTouchReleases()
     input.message(window, WM_LBUTTONUP, 0, at(200, 100));
     require(input.takeCameraTouchReleases().empty(), "A menu click was reported as a camera touch.");
     input.stopMenuPointer();
+    DestroyWindow(window);
+}
+
+// OG-508: the device screen's touch (appOnTouch 0x2d2510): the client pixel scaled onto the 854 x 480 surface, then
+// d2iz(surface * 0.6666) onto the 569 x 320 device screen; clientPoint inverts it for every device coordinate.
+void verifyDeviceScreenTouch()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 854, 480, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    RECT client{};
+    require(GetClientRect(window, &client) && client.right == 854 && client.bottom == 480, "Test window client area.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    auto input = std::make_unique<Win32TouchInput>(retailDeviceScreen(854, 480)); // heap fixture
+    require(input->getRightBound() == 568 && input->getBottomBound() == 319, "The device screen is not 569 x 320.");
+    const auto touchAt = [&](int x, int y) {
+        input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(x, y));
+        input->message(window, WM_LBUTTONUP, 0, at(x, y));
+        const auto releases = input->takeCameraTouchReleases();
+        require(releases.size() == 1, "A device-screen click was not one camera touch release.");
+        return std::array<int, 2>{int(releases[0].x), int(releases[0].y)};
+    };
+    require(touchAt(853, 479) == std::array{568, 319}, "The surface's last pixel is not the device's last point.");
+    require(touchAt(3, 3) == std::array{1, 1}, "appOnTouch's 0.6666 (not 2/3) does not truncate 3 to 1.");
+    require(touchAt(0, 0) == std::array{0, 0}, "The surface origin is not the device origin.");
+    for (int x = 0; x <= 568; ++x) {
+        const auto point = input->clientPoint(float(x), float(x % 320), client);
+        require(touchAt(int(point.x), int(point.y)) == std::array{x, x % 320}, "clientPoint does not invert the device touch.");
+    }
+    // A client area twice the surface: scaled onto the surface first.
+    require(input->clientPoint(568.f, 319.f, RECT{0, 0, 1708, 960}).x >= 1704, "clientPoint at twice the surface.");
+    // A client area ten times the surface (runs of about 15 client pixels per device point): clientPoint lands in the
+    // middle of each run, which maps onto the point.
+    for (int x = 0; x <= 568; ++x) {
+        const LONG extent = 8540;
+        const auto point = input->clientPoint(float(x), 0.f, RECT{0, 0, extent, 4800});
+        LONG left = 0, right = 0;
+        while (point.x - left - 1 >= 0 && input->touchCoordinate(point.x - left - 1, true, extent) == x) ++left;
+        while (point.x + right + 1 < extent && input->touchCoordinate(point.x + right + 1, true, extent) == x) ++right;
+        require(input->touchCoordinate(point.x, true, extent) == x && std::abs(left - right) <= 1,
+                "clientPoint is not the middle of its run at ten times the surface.");
+    }
+    bool refused = false;
+    try {
+        (void)Win32TouchInput(RetailDeviceScreen{0, 0, 0, 0, false});
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    require(refused, "An empty device screen was accepted.");
     DestroyWindow(window);
 }
 
@@ -229,6 +278,7 @@ int main() try {
     }
     verifyCameraTouchReleases();
     verifyWeaponButton();
+    verifyDeviceScreenTouch();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

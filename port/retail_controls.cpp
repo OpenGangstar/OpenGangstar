@@ -103,7 +103,7 @@ void RetailAnalogStick::reset()
 void RetailAnalogStick::update(double)
 {
     if (!(flags & 1u)) return;
-    const int32_t id = initiatedIn(screen, screenRegion());
+    const int32_t id = initiatedIn(screen, touchRegion);
     if (id != -1)
         processTouch(id);
     else
@@ -241,7 +241,7 @@ RetailWheel::RetailWheel(const RetailSprite& sprite, int32_t frameIndex, TouchSc
 void RetailWheel::update(double)
 {
     if (!(flags & 1u)) return;
-    const int32_t id = initiatedIn(screen, screenRegion());
+    const int32_t id = initiatedIn(screen, touchRegion);
     if (id != -1)
         processTouch(id);
     else
@@ -429,7 +429,7 @@ void RetailControlHudDrawables::draw2d(uint16_t slot, const RetailSprite& sprite
 void RetailSlideControl::update(double)
 {
     if (!(flags & 1u)) return;
-    const int32_t id = initiatedIn(screen, screenRegion());
+    const int32_t id = initiatedIn(screen, touchRegion);
     if (id != -1)
         processTouch(id);
     else
@@ -1255,8 +1255,8 @@ RetailControlTarget retailControlTarget(const RetailHudVirtualButton& button)
     target.kind = RetailControlTarget::button;
     target.buttonType = button.buttonType;
     target.visible = button.isVisible();
-    target.region = button.screenRegion();
-    target.origin = regionCenter(button.screenRegion());
+    target.region = button.touchRegion;
+    target.origin = regionCenter(button.touchRegion);
     return target;
 }
 
@@ -1265,8 +1265,8 @@ RetailControlTarget retailControlTarget(const RetailAnalogStick& stick)
     RetailControlTarget target;
     target.kind = RetailControlTarget::stick;
     target.visible = stick.isVisible();
-    target.region = stick.screenRegion();
-    target.origin = regionCenter(stick.screenRegion());
+    target.region = stick.touchRegion;
+    target.origin = regionCenter(stick.touchRegion);
     target.reach = {float(stick.stickRadius), float(stick.stickRadius)};
     return target;
 }
@@ -1276,8 +1276,8 @@ RetailControlTarget retailControlTarget(const RetailWheel& wheel)
     RetailControlTarget target;
     target.kind = RetailControlTarget::wheel;
     target.visible = wheel.isVisible();
-    target.region = wheel.screenRegion();
-    target.origin = regionCenter(wheel.screenRegion());
+    target.region = wheel.touchRegion;
+    target.origin = regionCenter(wheel.touchRegion);
     target.reach = {float(wheel.maximumDisplacement), 0};
     return target;
 }
@@ -1286,16 +1286,16 @@ RetailControlTarget retailControlTarget(const RetailSlideControl& slide)
 {
     RetailControlTarget target;
     target.visible = slide.isVisible();
-    target.region = slide.screenRegion();
+    target.region = slide.touchRegion;
     if (slide.mode == RetailSlideControl::horizontal) {
         target.kind = RetailControlTarget::slideHorizontal;
-        target.origin = regionCenter(slide.screenRegion());
+        target.origin = regionCenter(slide.touchRegion);
         target.reach = {float(std::max(slide.minimumX, slide.maximumX)), 0};
     } else {
         // Vertical slides measure from the knob centre: up to minimumY accelerates fully,
         // down to maximumY brakes fully.
         target.kind = RetailControlTarget::slideVertical;
-        target.origin = {slide.knobCenterX + float(slide.screenShiftX), slide.knobCenterY}; // OG-503: on screen
+        target.origin = {slide.knobCenterX, slide.knobCenterY};
         target.reach = {float(slide.minimumY), float(slide.maximumY)};
     }
     return target;

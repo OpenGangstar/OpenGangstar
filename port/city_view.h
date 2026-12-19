@@ -1927,7 +1927,7 @@ public:
     // OctTreeAABB(city, 20)), the step-6 visibility arrays and a scene host (CityVisibilityHost) for update().
     // The switch-off CityRender has no RetailWorldSession, so that scene is the one owner of the city's
     // scene-node state on this path (cityScene()).
-    CityStaticBatches(const CityAssets& city, CityDrawData& draw, int32_t windowWidth = 480);
+    CityStaticBatches(const CityAssets& city, CityDrawData& draw, int32_t windowWidth);
     // OG-286: fed from the world session (RetailWorldSession::city(), visibilityWorld(), batchStream(),
     // batchGrid() and octTree(): GS3DStuff::load step 4's objects). The grid is borrowed: its
     // CBatchGridSceneNode::OnRegisterSceneNode records persist in the session's object, the world's
@@ -2186,7 +2186,7 @@ struct CityCameraFingerTap {
 };
 struct CityCameraFingerHold {
     uint32_t sequence = 0;
-    std::array<int16_t, 2> point{};          // 480 x 320 units
+    std::array<int16_t, 2> point{};          // device-screen units (OG-508)
     std::array<int32_t, 2> displacement{};   // since the last frame
 };
 struct CityCameraFingerRelease {
@@ -2197,7 +2197,7 @@ struct CityCameraFingerRelease {
 };
 struct CityCameraFingerInput {
     uint32_t nowMs = 0;
-    std::array<float, 2> drag{};    // the right button's / stick's displacement this frame (480 x 320)
+    std::array<float, 2> drag{};    // the right button's / stick's displacement this frame (device-screen units)
     uint32_t dragSequence = 0;
     std::vector<CityCameraFingerTap> taps;          // right-button taps
     std::optional<CityCameraFingerHold> hold;       // the left touch, down at this frame

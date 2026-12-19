@@ -58,7 +58,9 @@ struct RetailStatusHud {
 };
 RetailStatusHud loadRetailStatusHud(FileSystemBase& assets);
 std::string formatRetailCash(int32_t amount, RetailLanguage language);
-Image rasterRetailMissionCash(FileSystemBase& assets, int32_t amount, RetailLanguage language);
+// The Reward cash on a transparent width x height screen layer (OG-508: the device screen).
+Image rasterRetailMissionCash(FileSystemBase& assets, int32_t amount, RetailLanguage language, uint32_t width,
+                              uint32_t height);
 uint32_t retailGaugeFillLeft(uint32_t width, int32_t value, int32_t maximum);
 
 struct RetailHealthBlink {
@@ -71,7 +73,8 @@ Image loadRetailSpriteAtlas(FileSystemBase& assets, const std::string& spritePat
                            bool keepBitmapAlpha = false);
 Image rasterRetailSpriteFrame(FileSystemBase& assets, const std::string& spritePath, const std::string& frameName,
                               uint32_t width, uint32_t height, int32_t x = 0, int32_t y = 0);
-Image rasterRetailDialoguePortrait(FileSystemBase& assets, uint32_t animation);
+// A dialogue portrait on a transparent width x height screen layer (OG-508: the device screen).
+Image rasterRetailDialoguePortrait(FileSystemBase& assets, uint32_t animation, uint32_t width, uint32_t height);
 struct RetailSpriteRasterStep {
     Image image;
     uint32_t duration;

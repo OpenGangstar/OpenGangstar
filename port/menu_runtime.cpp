@@ -2,6 +2,7 @@
 #include "menu_runtime_fx.h"
 #include "menu_runtime_renderfx.h"
 #include "menu_font.h"
+#include "retail_device_screen.h"
 #include "menu_raster.h"
 #include "filesystem.h"
 #include "gameswf_ext.h"
@@ -40,7 +41,12 @@ namespace {
 constexpr char menuFile[] = "newmenu.swf";
 // Application::ProcessKeyEvent type 1's posted touch: btnBack's point (20, 313).
 constexpr int backTouchX = 20, backTouchY = 313;
-constexpr int32_t screenWidth = 480, screenHeight = 320;   // Application::GetScreenDimensions
+// Application::GetScreenDimensions 0x2d483d: the device screen (OG-508, retail_device_screen.h; 569 x 320).
+// MenuManager::draw 0x2e4694 sets RenderFX::SetViewport(0, 0, viewport width, height) 0x2e470a from the driver's
+// viewport (the device screen), so newmenu.swf's 480 x 320 stage is shown stretched over it (root::display's
+// begin_display maps the frame rectangle onto the viewport), and RenderFX::UpdateCursor maps the device's touch
+// points back through the same viewport.
+const int32_t screenWidth = retailProcessDeviceScreen().width, screenHeight = retailProcessDeviceScreen().height;
 
 struct MenuFileOpener {
     MenuFileOpener(std::vector<unsigned char>& bytes, FileSystemBase& assets,
@@ -889,8 +895,20 @@ std::optional<std::pair<int, int>> MenuRuntime::centreOf(const char* name) const
     }
     if (!found) return std::nullopt;
     const auto bounds = screenBounds(*found);
-    return std::pair{static_cast<int>((bounds.m_x_min + bounds.m_x_max) / 40),
-                     static_cast<int>((bounds.m_y_min + bounds.m_y_max) / 40)};
+    // OG-508: the stage point on the display viewport (the device screen the touch points are in): the stage's
+    // frame rectangle stretched over the viewport, as root::display and RenderFX::UpdateCursor map it.
+    const auto& root = *runtime->root.get_ptr();
+    const auto& stage = root.m_def->m_frame_size;
+    const float stageWidth = stage.m_x_max - stage.m_x_min, stageHeight = stage.m_y_max - stage.m_y_min;
+    if (stageWidth <= 0 || stageHeight <= 0) throw std::logic_error("MenuRuntime::centreOf: the menu stage is empty.");
+    if (root.m_viewport_width * 20 == stageWidth && root.m_viewport_height * 20 == stageHeight && !root.m_viewport_x0 &&
+        !root.m_viewport_y0) // the viewport is the stage (OPENGANGSTAR_OG508_LEGACY_480's 480 x 320)
+        return std::pair{static_cast<int>((bounds.m_x_min + bounds.m_x_max) / 40),
+                         static_cast<int>((bounds.m_y_min + bounds.m_y_max) / 40)};
+    const float x = ((bounds.m_x_min + bounds.m_x_max) / 2 - stage.m_x_min) / stageWidth;
+    const float y = ((bounds.m_y_min + bounds.m_y_max) / 2 - stage.m_y_min) / stageHeight;
+    return std::pair{static_cast<int>(root.m_viewport_x0 + x * root.m_viewport_width),
+                     static_cast<int>(root.m_viewport_y0 + y * root.m_viewport_height)};
 }
 
 void MenuRuntime::enterGame()

@@ -10745,9 +10745,9 @@
     },
     {
       "id": "OG-508",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port 2D / touch screen space to the original device screen: sWindowWidth/1.5 x sWindowHeight/1.5 (appInit 0x2d2758, divides 0x2d279c/0x2d27b4; 569x320 at the default 854x480; appOnTouch 0x2d2510 scales touch by 2/3), HUD sprite chosen by sWindowWidth > 800 (huds vs huds_2, CHudManager ctor 0x3253e0), no anchor shifting; then delete the OG-503 anchor/shift/issuer code. Cross-cutting: ~20 hard-coded 480x320 sites (GetScreenDimensions vulkan.cpp, CityRender layer rasters, Win32 touch, camera ray), window aspect 3:2 -> 16:9 and projection, modelled sWindowWidth 480 -> 854 (switches cinematics_hud_2 -> cinematics_hud, drawAll sorts; 3D digests move), full re-pin with toggle evidence. OG-503 review.",
-      "notes": ""
+      "notes": "DONE BATCH180: one device-screen definition (retail_device_screen.h): sWindowWidth/Height 854x480, appInit d2iz(w/1.5) x d2iz(h/1.5) = 569x320, appOnTouch x0.6666 truncation, full-surface viewport stretch; >800 rule picks huds / cinematics_hud; CityRender batches sorted; LogoDraw at w/3; menus stretch the 480x320 SWF stage. OG-503 anchor/shift removed. OPENGANGSTAR_OG508_LEGACY_480=1 diagnostic restores b178 18/18. New pins: opening 0xe42c482f7a1422bf, retail frame 37 0x30dd29eac25ee998 / frame 400 0x2992523fe2c1246a, cp31 re-pinned. Retail-session runtime drawAll sort gate stays at 480 (PORT DEVIATION, OG-515). Matrix baseline b180."
     },
     {
       "id": "OG-509",
@@ -10783,6 +10783,24 @@
       "id": "OG-514",
       "status": "TODO",
       "description": "Port PlayerTest::updateCarInteraction entry test so the player cannot enter an exploded car; a CityPlayback-exploded car handed back to its slot must fade (OG-509 FU-4).",
+      "notes": ""
+    },
+    {
+      "id": "OG-515",
+      "status": "TODO",
+      "description": "Port the retail-session runtime CCustomSceneManager::drawAll sort (0x2d87a9, sWindowWidth > 800): give actor materials an SMaterial word image and actor textures an identity order consistent with retailBatchCityTextureIdentity (oracle evidence), then drop RetailWorldSessionOwners::drawAllWindowWidth and re-pin. See port/build/reviews/OG-508/review/review.md.",
+      "notes": ""
+    },
+    {
+      "id": "OG-516",
+      "status": "TODO",
+      "description": "Rerun the og137 unicorn oracle (port/build/reviews/OG-148/oracle/og137_oracle.py; unicorn 2.1.4 now installed for the user) on a native dump of the device-screen opening camera (aspect 569/320, camera word 0x3fe3999a, sorted step-4 stream); confirm or replace openingDrawListDigest 0xe42c482f7a1422bf and make it an original-oracle pin in checkOpeningStaticFrame.",
+      "notes": ""
+    },
+    {
+      "id": "OG-517",
+      "status": "TODO",
+      "description": "CLowResCitySceneManager::drawAll 0x2d809d (sWindowWidth > 800 reader at 0x2d8260..0x2d826e): low priority, unreachable in the original (ctor never called, setLowResCity empty); if ever ported, read retail_device_screen.h.",
       "notes": ""
     }
   ],

@@ -405,6 +405,6 @@ RetailBatchMaterial retailCityMeshMaterialWords(const CityMaterial&,
 std::uint32_t retailBatchCityTextureIdentity(const RetailBatchCityStream&, std::vector<std::string>& extension,
                                              const std::string& name);
 
-// windowWidth is sWindowWidth at load step 4 (the GL surface width).
-RetailBatchCityStream retailBatchCityStream(const CityAssets&, const RetailVisibilityWorld&,
-                                            std::int32_t windowWidth = 480);
+// windowWidth is sWindowWidth at load step 4 (the GL surface width; OG-508: retail_device_screen.h, 854 at the
+// default).
+RetailBatchCityStream retailBatchCityStream(const CityAssets&, const RetailVisibilityWorld&, std::int32_t windowWidth);

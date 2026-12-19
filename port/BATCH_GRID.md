@@ -457,8 +457,8 @@ regenerated construction digest and 38 frame digests.
     never written.
 
   Retail has no reflection batches.
-- **Window width.** `sWindowWidth` at load is the swapchain width (`vulkan.cpp` passes
-  `imageExtent.width`).
+- **Window width.** `sWindowWidth` at load is the modelled surface width (OG-508:
+  `retailProcessDeviceScreen().windowWidth`, 854; 480 under the OPENGANGSTAR_OG508_LEGACY_480 diagnostic).
 - **Billboards (OG-144).** For each drawable mesh node of a billboard subtree, it appends
   one surface per buffer and a vertex range with the mesh-local vertices. Drawable means
   not `emty`, because render() filters those. Retail has 801 nodes.
@@ -477,7 +477,7 @@ regenerated construction digest and 38 frame digests.
     order. A node is culled by `isCulled` (SViewFrustum::intersects with the transformed
     SMesh box); otherwise its vertices are posed into the vertex buffer and its buffers
     are queued: solid at once, transparent into the transparent list.
-- **Transparent list.** It is heapsorted only when the swapchain width is above 800 (see
+- **Transparent list.** It is heapsorted only when sWindowWidth is above 800 (see
   "drawAll list sorts"). The texture table order stands in for ITexture pointers in the
   SMaterial tie-break. Otherwise it keeps registration order.
 

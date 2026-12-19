@@ -60,7 +60,7 @@ public:
     bool hasPendingRequest() const;
     // The name of the character that has RenderFX controller 0's focus ("" without focus).
     std::string focusName() const;
-    // The screen centre (pixels) of a visible character found by name, for touch tests.
+    // The screen centre (device-screen pixels, OG-508) of a visible character found by name, for touch tests.
     std::optional<std::pair<int, int>> centreOf(const char* name) const;
 
     // GSMainMenu::dtor 0x2e2fc9: MenuManager::popAll(true); the texts stay live. Touches and keys then
@@ -78,7 +78,7 @@ public:
     bool dialogArrowVisible() const;
     bool textVisible(int32_t slot) const;
     int textGlyphs(int32_t slot) const;  // glyphs the original layout produced in the slot's field
-    // The in-game texts over a transparent 480 x 320 layer.
+    // The in-game texts over a transparent layer the size of the device screen (OG-508).
     Image drawTexts();
 
     // MenuManager's host (K42, OG-229): RetailMenuHost over this runtime and the owners

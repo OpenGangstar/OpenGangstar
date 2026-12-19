@@ -508,7 +508,7 @@ struct RetailControlTouchOp {
     enum Kind : int32_t { began = 0, moved = 1, ended = 2 };
     Kind kind;
     int32_t externalId;
-    int16_t x, y;  // 480 x 320 landscape coordinates
+    int16_t x, y;  // device-screen landscape coordinates (OG-508)
 };
 bool operator==(const RetailControlTouchOp&, const RetailControlTouchOp&);
 

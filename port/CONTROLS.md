@@ -207,15 +207,14 @@ visibility and CHudManager routing.
 
 `RetailControlInput` is pure logic with no HWND, and the tests cover it.
 
-OG-503: the touch points are in 480 x 320 screen units. The HUD regions are tested where the components are drawn,
-which is `RetailHudElement::screenRegion()`: the 568-wide canvas region moved by the component's
-`retailHudScreenShift`, HUD.md "Screen mapping". The right-side buttons, bars and the throttle slide move by -88,
-HitWarning and the sniper sight by -44, and the left-side controls stay. The control targets above use the same
-regions.
+OG-508: the touch points are in device-screen units, 569 x 320 at the 854 x 480 default (appOnTouch 0x2d2510's
+`d2iz(x * 0.6666)`, HUD.md "Device screen"). The HUD regions are tested where the components are drawn, which is
+their `RetailHudElement::touchRegion` on huds.bsprite's 568 canvas, 1:1 on that screen. The control targets above use
+the same regions.
 
 | Win32 input | Original input |
 | --- | --- |
-| Left mouse button | Finger, external id 1 (`Win32TouchInput::message`, unchanged): `touchBegan`/`touchMoved`/`touchEnded` in 480 x 320 coordinates. The HUD controls take it, otherwise it is a camera touch: a drag rotates and a tap targets (release point above). |
+| Left mouse button | Finger, external id 1 (`Win32TouchInput::message`, unchanged): `touchBegan`/`touchMoved`/`touchEnded` in device-screen coordinates (OG-508). The HUD controls take it, otherwise it is a camera touch: a drag rotates and a tap targets (release point above). |
 | Right mouse button | Finger, external id 2: a second finger, so the camera can be dragged while the stick is held. |
 | Touch and pen pointers (`WM_POINTER*`) | Finger, external id `0x100 + pointerId`, with `retailControlTouchCoordinate` (Win32TouchInput's `coordinate * bound / extent`). |
 | W A S D and arrow keys, on foot | `EvKeyboard` with key = VK code (VK equals Irrlicht `EKEY_CODE`), press and release. `movementKeys`, as in the original Win32 build. |
@@ -258,7 +257,7 @@ CameraManager::processTouchRelease 0x333095 handles its release, as on the devic
 | On the locked NPC again | Releases the lock: `_SetTarget(0, true)`. |
 | On nothing, while a target is held | Releases the lock. |
 | Two clicks within 499 ms | A double tap: releases the lock. |
-| Held more than 499 ms, or moved more than 9 units (480 x 320) on an axis | A drag: nothing is locked. OG-454: the drag turns the camera, as the right-button drag does (CameraManager::processTouch in each frame it is down). |
+| Held more than 499 ms, or moved more than 9 units (device screen) on an axis | A drag: nothing is locked. OG-454: the drag turns the camera, as the right-button drag does (CameraManager::processTouch in each frame it is down). |
 | On an ally (+4 without bit 2), a dead NPC, or something off screen | Nothing. |
 | Begun while the camera takes no touch (a shop menu, a failure, a mission title, a cinematic, a blocking tutorial caption it dismisses) | Nothing: GSGameplay's CHudManager never passed it to CameraManager::processTouch. |
 
@@ -281,7 +280,7 @@ gun is switched like any other: one press from the empty Beretta gives Fists.
 
 | Input | Effect |
 | --- | --- |
-| Left click begun on the button (its touch region in 480 x 320 units: (371, 0)..(470, 99), the top right) | The button's finger, not the camera's: no drag, tap or lock. Released inside the region: one switch. Released outside it: nothing (the VirtualButton's Canceled). |
+| Left click begun on the button (its touch region in device-screen units: (459, 0)..(558, 99), the top right; OG-508) | The button's finger, not the camera's: no drag, tap or lock. Released inside the region: one switch. Released outside it: nothing (the VirtualButton's Canceled). |
 | Tab, outside the menus | A finger on the button: one switch when Tab lifts. A Tab pressed in a menu does nothing, even if the menu closes before it lifts. |
 | Gamepad RB (right shoulder), outside the menus | The same as Tab: one switch when RB lifts. |
 

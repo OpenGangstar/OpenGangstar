@@ -6,6 +6,8 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace {
@@ -60,6 +62,57 @@ Win32TouchInput::Win32TouchInput(short width, short height) : width(width), heig
 {
 }
 
+Win32TouchInput::Win32TouchInput(const RetailDeviceScreen& screen)
+    : width(static_cast<short>(screen.width)), height(static_cast<short>(screen.height)),
+      surfaceWidth(screen.legacy480 ? short(0) : static_cast<short>(screen.windowWidth)),
+      surfaceHeight(screen.legacy480 ? short(0) : static_cast<short>(screen.windowHeight))
+{
+    if (screen.width <= 0 || screen.height <= 0 || (!screen.legacy480 && (screen.windowWidth <= 0 || screen.windowHeight <= 0)))
+        throw std::invalid_argument("Win32TouchInput: the device screen and its surface must not be empty.");
+}
+
+short Win32TouchInput::touchCoordinate(int coordinate, bool horizontal, LONG extent) const
+{
+    if (coordinate < 0) return short(-1);
+    const short bound = horizontal ? width : height;
+    const short surface = horizontal ? surfaceWidth : surfaceHeight;
+    // The legacy linear mapping, or OG-508: the client pixel scaled onto the surface (1:1 at the default client
+    // area), then appOnTouch 0x2d2510's d2iz(surface * 0.6666).
+    const LONG mapped = surface ? LONG(retailAppOnTouchCoordinate(int32_t(LONGLONG(coordinate) * surface / extent)))
+                                : LONG(coordinate * int(bound) / extent);
+    return static_cast<short>(std::clamp(mapped, LONG(std::numeric_limits<short>::min()),
+                                         LONG(std::numeric_limits<short>::max())));
+}
+
+POINT Win32TouchInput::clientPoint(float x, float y, const RECT& client) const
+{
+    if (client.right <= 0 || client.bottom <= 0)
+        throw std::runtime_error("Win32TouchInput::clientPoint: the window has no client area.");
+    if (!surfaceWidth) // the legacy linear mapping's inverse, at the point's centre
+        return {LONG((x + 0.5f) * float(client.right) / float(width)),
+                LONG((y + 0.5f) * float(client.bottom) / float(height))};
+    const auto inverse = [&](short value, bool horizontal, LONG extent) {
+        // The client pixels mapping onto `value` form one run (the mapping is monotonic); its middle.
+        const short bound = horizontal ? width : height;
+        LONG first = -1, last = -1;
+        const LONG guess = LONG(LONGLONG(value) * extent / std::max<short>(bound, 1));
+        // One touch unit spans about 1.5 surface pixels, extent / surface client pixels each: search past the run.
+        const short surface = horizontal ? surfaceWidth : surfaceHeight;
+        const LONG radius = 4 + LONG(3 * LONGLONG(extent) / surface);
+        for (LONG c = std::max(0L, guess - radius); c <= std::min<LONG>(extent - 1, guess + radius); ++c) {
+            if (touchCoordinate(c, horizontal, extent) != value) continue;
+            if (first < 0) first = c;
+            last = c;
+        }
+        if (first < 0)
+            throw std::runtime_error("Win32TouchInput::clientPoint: no client pixel maps onto touch coordinate " +
+                                     std::to_string(value) + ".");
+        return (first + last) / 2;
+    };
+    return {inverse(static_cast<short>(std::floor(x + 0.5f)), true, client.right),
+            inverse(static_cast<short>(std::floor(y + 0.5f)), false, client.bottom)};
+}
+
 bool Win32TouchInput::takePress()
 {
     const bool observed = pressed;
@@ -99,7 +152,8 @@ bool Win32TouchInput::takePunchRelease()
 bool Win32TouchInput::insideWeaponRegion(Point2D<short> point) const
 {
     if (!weaponRegion || point.x < 0 || point.y < 0) return false;
-    const float x = float(point.x) * 480.f / float(width), y = float(point.y) * 320.f / float(height);
+    // OG-508: the region and the point share the touch screen's units (the device screen).
+    const float x = float(point.x), y = float(point.y);
     const auto& r = *weaponRegion;
     return x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
 }
@@ -334,8 +388,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             RECT client{};
             if (GetClientRect(window, &client) && client.right > 0 && client.bottom > 0) {
                 const std::array movement{
-                    float(point.x - cameraDragPosition.x) * 480.f / float(client.right),
-                    float(point.y - cameraDragPosition.y) * 320.f / float(client.bottom)};
+                    float(point.x - cameraDragPosition.x) * float(width) / float(client.right),
+                    float(point.y - cameraDragPosition.y) * float(height) / float(client.bottom)};
                 for (size_t axis = 0; axis < movement.size(); ++axis) {
                     cameraDrag[axis] += movement[axis];
                     cameraTravel[axis] += std::abs(movement[axis]);
@@ -365,14 +419,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     const bool valid = GetClientRect(window, &client) && client.right > 0 && client.bottom > 0;
     if (!valid && type != WM_LBUTTONUP)
         return false;
-    const auto toTouch = [](int coordinate, short bound, LONG extent) {
-        if (coordinate < 0) return short(-1);
-        return static_cast<short>(std::clamp(coordinate * int(bound) / extent,
-                                             LONG(std::numeric_limits<short>::min()),
-                                             LONG(std::numeric_limits<short>::max())));
-    };
-    const Point2D<short> point(valid ? toTouch(GET_X_LPARAM(coordinates), width, client.right) : short(-1),
-                               valid ? toTouch(GET_Y_LPARAM(coordinates), height, client.bottom) : short(-1));
+    const Point2D<short> point(valid ? touchCoordinate(GET_X_LPARAM(coordinates), true, client.right) : short(-1),
+                               valid ? touchCoordinate(GET_Y_LPARAM(coordinates), false, client.bottom) : short(-1));
     if (menuPointer && type == WM_MOUSEMOVE && !trackingLeave) {
         TRACKMOUSEEVENT tracking{sizeof tracking, TME_LEAVE, window, 0};
         trackingLeave = TrackMouseEvent(&tracking) != FALSE;

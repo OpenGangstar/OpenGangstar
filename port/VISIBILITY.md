@@ -277,9 +277,11 @@ order:
   stays static. Feeding `query.spawns` and `created`/`destroyed` needs
   interface changes in modules that other tasks own.
 - **drawAll list sorting (OG-144).** Both heapsorts are ported (BATCH_GRID.md,
-  "drawAll list sorts"). They apply only when sWindowWidth, the swapchain width,
-  is above 800. At the 480-wide smoke-test swapchain, the solid and transparent
-  lists keep registration order.
+  "drawAll list sorts"). They apply only when sWindowWidth is above 800. OG-508:
+  sWindowWidth is the modelled surface width (retail_device_screen.h, 854), so
+  CityRender's drawAll and both paths' step-4 compile stream sort. The retail
+  session's runtime drawAll gate stays at 480 (HUD.md "OG-508: Device screen").
+  OPENGANGSTAR_OG508_LEGACY_480=1 (diagnostic) restores the unsorted 480 path.
 
 ### Removed non-original features
 

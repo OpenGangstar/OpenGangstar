@@ -490,7 +490,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // setBatchRoot 0x2dfde4 and collectAllNodes 0x2dfdf4 over the root's one Children list.
         s.boundaryHost->buildCityRoot(*s.cityScenePart, *s.visibilityHostPart);
         s.batches = std::make_unique<RetailBatchCityStream>(
-            retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth));
+            retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth)); // OG-508: sWindowWidth (sorts above 800)
         // OG-400: compileBatch's drawAll also runs both step-4 lights' OnRegisterSceneNode 0x259335 (snapshot entries)
         // on the session's scene manager, with +0x230 = (0, 0, 0) (no active camera before load step 5): their 2 pass-1
         // entries stay on +0x174 (SCENE_MANAGER.md "OG-400").
@@ -1590,7 +1590,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         // size (the CameraManager camera's aspect).
         // OG-381: the option word's CNullDriver part (the boundary's CCommonGLDriver::setOption owns the 0x80 flush),
         // getOption, the driver's material renderers and the device's TickCount (the batch grid's registration).
-        [this](std::uint32_t option, bool value) { o.driverOptions.setNullDriverOption(option, value); }, o.windowWidth,
+        [this](std::uint32_t option, bool value) { o.driverOptions.setNullDriverOption(option, value); },
+        o.drawAllWindowWidth.value_or(o.windowWidth), // OG-508: drawAll's sort gate
         o.mission.screenDimensions, &o.materialRenderers,
         [this](std::uint32_t option) { return o.driverOptions.getOption(option); },
         [this] { return virtualTimer().tickCount(); },
