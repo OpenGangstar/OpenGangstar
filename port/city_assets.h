@@ -732,6 +732,13 @@ inline constexpr CityMeleeClipName cityPedestrianClipNames[] = {
 inline constexpr CityMeleeClipName cityCopClipNames[] = {
     {55, "combat_gun_2handed_idle"}, {56, "combat_gun_2handed_reload"}, {57, "combat_gun_2handed_shoot"},
     {58, "combat_gun_2handed_to_idle"}, {141, "idle_to_combat_gun_2handed"}};
+// OG-537: a police car crew NPC's car clips (a +428 3 spawn metatype: GameObjectManager::spawnNPCInVehicle 0x316331's FatCop):
+// Character::initInVehicle 0x2f48b1's Vehicle::getSeatedAnimation 0x308f1d (isLowVehicle ? 25 : 24) and Character::
+// getOutOfVehicle 0x2f4ead's left exit, Vehicle::getLeftExitAnimation (isLowVehicle ? 15 : 13), whose end
+// (Character::switchAnimation 0x2f6af1's 13 / 15) runs Character::exitVehicle 0x2f6001. Each id is its anim_ingame clip
+// index (the load checks the name there).
+inline constexpr CityMeleeClipName cityCrewClipNames[] = {
+    {13, "car_exit_hi_left"}, {15, "car_exit_low_left"}, {24, "car_seated_idle_hi"}, {25, "car_seated_idle_low"}};
 
 struct CityActor {
     std::string name;

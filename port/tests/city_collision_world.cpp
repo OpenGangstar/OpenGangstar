@@ -397,6 +397,46 @@ void checkSpawnRules()
             pool.release(*alternate) && pool.release(*firstCop) &&
             pool.release(*secondCop) && pool.release(*thirdCop) && pool.spawnedCops() == 0,
             "Retail pool lost the reserved alternate officer or active police count.");
+    // OG-537: GameObjectManager::spawnNPCInVehicle's new FatCop (acquireNew: no pool object, s_spawnedCops unchanged), drawn
+    // in an idle FatCop slot, and its SpawnPoint::releaseSpawnObject 0x306569 (the pool holds one more FatCop;
+    // s_spawnedCops - 1 only when non-zero; nothing with all 256 pool entries taken).
+    {
+        CitySpawnPool crew({{1, car}, {2, civilian}, {3, parked}, {4, prisoner}}); // a fresh pool
+        const auto crewSlot = crew.addSlots(48, 1);
+        require(crewSlot == 11 && crew.capacity() == 12 && crew.pooled(48) == 3, "OG-537: the crew slot is not slot 11.");
+        const auto policeCar = crew.acquire(38);
+        const auto crewNpc = crew.acquireNew(48);
+        require(policeCar && crewNpc && *crewNpc == 5 && crew.spawnedCops() == 1 && crew.pooled(48) == 3,
+                "OG-537: spawnNPCInVehicle's new FatCop took a pool object or counted in s_spawnedCops.");
+        require(crew.release(*crewNpc) && crew.pooled(48) == 4 && crew.spawnedCops() == 0,
+                "OG-537: the crew's releaseSpawnObject did not join the pool and decrement s_spawnedCops.");
+        require(crew.release(*policeCar) && crew.spawnedCops() == 0 && crew.pooled(38) == 3,
+                "OG-537: releaseSpawnObject decremented a zero s_spawnedCops.");
+        std::vector<size_t> officers;
+        for (int i = 0; i < 4; ++i)
+            if (const auto officer = crew.acquire(48)) officers.push_back(*officer);
+        require(officers == std::vector<size_t>{5, 6, 7, 11} && crew.spawnedCops() == 4 && crew.pooled(48) == 0 &&
+                    !crew.acquire(48) && !crew.acquireNew(48) && crew.meshShortfalls() == 0,
+                "OG-537: the pool's fourth FatCop (the released crew) was not drawn in the crew slot.");
+        for (const auto officer : officers) require(crew.release(officer), "OG-537: an officer was not released.");
+        require(crew.spawnedCops() == 0 && crew.pooled(48) == 4, "OG-537: the officers did not return to the pool.");
+        const auto seated = crew.acquireNew(48);
+        for (int i = 0; i < 3; ++i) require(bool(crew.acquire(48)), "OG-537: a pooled FatCop was not drawn.");
+        require(seated && crew.pooled(48) == 1 && !crew.acquire(48) && crew.meshShortfalls() == 1,
+                "OG-537: a pooled FatCop without an idle slot to draw it was not counted.");
+        for (size_t slot = 5; slot < 8; ++slot) crew.release(slot);
+        crew.release(11);
+        require(crew.pooled(48) == 5 && crew.spawnedCops() == 0, "OG-537: the FatCops did not return to the pool.");
+        // The pool holds 13 objects (11 + the two released new FatCops); new objects fill its 256 entries.
+        for (int i = 0; i < 256 - 13; ++i) {
+            const auto made = crew.acquireNew(7);
+            require(made && crew.release(*made), "OG-537: a new object was not drawn and released.");
+        }
+        require(crew.pooled(7) == 1 + 256 - 13, "OG-537: released new objects did not fill the pool.");
+        const auto spare = crew.acquireNew(7);
+        require(spare && crew.release(*spare) && crew.pooled(7) == 1 + 256 - 13,
+                "OG-537: releaseSpawnObject joined a full pool (all 256 entries taken).");
+    }
     CitySpawnTimer timer(car, 0);
     std::vector<int> calls;
     unsigned draw = 0;

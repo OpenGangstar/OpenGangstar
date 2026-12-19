@@ -10879,7 +10879,7 @@
       "id": "OG-531",
       "status": "DONE",
       "description": "Cop cars: CopVehicleController pursuit (flags344 0x2000, _processAIFlags 0x312c82 -> playSiren 0x312021), crew spawn, EvNPCVehicle 18/19, build and draw the lit cop_lights pool node (OG-524 review 1).",
-      "notes": "DONE BATCH187: kind-3 SpawnPoint cars get CopVehicleController (addAI 0x340398) in the CityPlayback AIManager; _processAIFlags sight / siren (playSiren 0x312021 playEx 241 loop, stopSiren 0x308171); cop_lights +884 siren tails 0x30f266 / 0x30f1ee with CVisibility tracks; checkForDespawn cop car keep. Crew held and counted (crewHeld) pending OG-537. Deviation: cop_lights grabbed at load, not Vehicle::OnSpawn; Presented triangles 177709 -> 177901 in every matrix case. OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 restores b186 18/18."
+      "notes": "DONE BATCH187: kind-3 SpawnPoint cars get CopVehicleController (addAI 0x340398) in the CityPlayback AIManager; _processAIFlags sight / siren (playSiren 0x312021 playEx 241 loop, stopSiren 0x308171); cop_lights +884 siren tails 0x30f266 / 0x30f1ee with CVisibility tracks; checkForDespawn cop car keep. Crew held and counted (crewHeld) pending OG-537. Deviation: cop_lights grabbed at load, not Vehicle::OnSpawn; Presented triangles 177709 -> 177901 in every matrix case. OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 restores b186 18/18. Crew held stage replaced by OG-537 landed."
     },
     {
       "id": "OG-532",
@@ -10913,9 +10913,9 @@
     },
     {
       "id": "OG-537",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Cop car crew NPCs: port spawnNPCInVehicle 0x316331 (FatCop 48 seated), getOutOfVehicle 0x2f4ead (exit), exitVehicle 0x2f6000 (addAI CopController, attackTarget 0x2fe338) reusing OG-524 pedestrian AI; remove the OG-531 held crew; also the traffic driver NPC (+696) and PlayerTest +368 (playerMoveTarget) in the vehicle host.",
-      "notes": ""
+      "notes": "DONE BATCH189: crew case 19/23 spawns a FatCop (spawnNPCInVehicle 0x316331, SpawnGameObject, initInVehicle 0x2f48b1), getOutOfVehicle 0x2f4ead / exitVehicle 0x2f6001 through the OG-350 retailCharacter* bodies (CityCrewTransition), addAI(8) CopController attack; releaseSpawnObject 0x306569 pools the NPC and decrements s_spawnedCops (CitySpawnPool per-metatype counts). Crew meshes at load: Presented 177901 -> 178795; OPENGANGSTAR_OG537_NO_CREW=1 restores b188."
     },
     {
       "id": "OG-538",
@@ -10951,6 +10951,36 @@
       "id": "OG-543",
       "status": "TODO",
       "description": "Other CHudManager show / hide callers (GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSInGameMenu::update, Vehicle::onCameraEnter, StartRace show 0x33bbb2), the race wanted store / restore, a failure during a timeline scene (rewind cinematic action 0x339b4c; GSFailure resets the phase without 3 / 0), and case 16 other statements (PlayerTest +0xf0 mask, Vehicle::startDriving, unsetScriptObjectAction(0x200)) (OG-505 follow-ups 5, 6).",
+      "notes": ""
+    },
+    {
+      "id": "OG-544",
+      "status": "TODO",
+      "description": "Traffic car driver NPC (+696, NULL since OG-469): spawnNPC(-1) per car draws lrand48 and moves every pin; port with a diagnostic toggle (OG-537 review FU-1).",
+      "notes": ""
+    },
+    {
+      "id": "OG-545",
+      "status": "TODO",
+      "description": "PlayerTest +368 (playerMoveTarget) in the vehicle host (OG-537 review FU-2).",
+      "notes": ""
+    },
+    {
+      "id": "OG-546",
+      "status": "TODO",
+      "description": "Door animators on CityRender spawn cars: openDoorFromInside 0x3139f9 door words, toggleInterior, skinning, culling, setDoorAnim, sounds 122 / 113; drawn door clip (OG-537 review FU-3).",
+      "notes": ""
+    },
+    {
+      "id": "OG-547",
+      "status": "TODO",
+      "description": "Crew exit clip root motion (clips 13 / 15) not applied (OG-537 review FU-4).",
+      "notes": ""
+    },
+    {
+      "id": "OG-548",
+      "status": "TODO",
+      "description": "FatCop draw capacity: crewNoSlot / meshShortfalls past six live FatCops; crewCarGone should write the pooled Vehicle words (OG-537 review FU-5, FU-6). Low priority.",
       "notes": ""
     }
   ],

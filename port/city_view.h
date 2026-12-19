@@ -49,23 +49,42 @@ class RetailHeightController;
 using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
 using CityTriangle = std::array<std::array<float, 3>, 3>;
 
+// SpawnPoint::s_spawnPool (256 LevelObject* entries) and s_spawnedCops over CityRender's spawn slots. A slot is a drawn
+// object (its mesh); the pool holds a count of objects per metatype (CreateAllSpawnInstances' objects, then every
+// released one), so an object a slot draws need not have come from the pool (OG-537: spawnNPCInVehicle's new crew NPC).
 class CitySpawnPool {
 public:
     explicit CitySpawnPool(const std::map<uint8_t, CitySpawnGroup>& groups);
 
+    // SpawnPoint::getSpawnObject 0x30651d: an object of `metatype` from the pool (s_spawnedCops + 1 for a cop), drawn in
+    // the first idle slot of the metatype. None in the pool, or no idle slot to draw it (counted: meshShortfalls): none.
     std::optional<size_t> acquire(uint8_t metatype);
+    // OG-537: GameObjectManager::SpawnGameObject 0x315a15's new object of `metatype` (not from the pool; s_spawnedCops
+    // unchanged), drawn in the first idle slot of the metatype; none idle: none.
+    std::optional<size_t> acquireNew(uint8_t metatype);
+    // SpawnPoint::releaseSpawnObject 0x306569: the slot's object joins the pool's first empty entry (s_spawnedCops - 1,
+    // when non-zero, for a cop); with all 256 entries taken it joins nothing and s_spawnedCops stays.
     bool release(size_t slot);
+    // OG-537: `count` more slots of `metatype` (drawn objects no pool entry holds yet). Returns the first one's index.
+    size_t addSlots(uint8_t metatype, size_t count);
     int spawnedCops() const { return activeCops; }
     size_t capacity() const { return slots.size(); }
     uint8_t metatype(size_t slot) const { return slots.at(slot).metatype; }
+    unsigned pooled(uint8_t metatype) const { return pooledCounts[metatype]; }
+    uint64_t meshShortfalls() const { return shortfalls; }
 
 private:
+    static constexpr size_t poolEntries = 256; // SpawnPoint::SpawnPoolSize
     struct Slot {
         uint8_t metatype;
         bool active = false;
     };
+    std::optional<size_t> idleSlot(uint8_t metatype) const;
     std::vector<Slot> slots;
+    std::array<unsigned, 256> pooledCounts{};
+    size_t pooledTotal = 0;
     int activeCops = 0;
+    uint64_t shortfalls = 0;
 };
 
 class CitySpawnTimer {
@@ -100,6 +119,9 @@ public:
     // OG-524: SpawnPoint::getSpawnObject's pool acquisition of a free object of `metatype` outside a timer's spawn (a
     // labelled smoke harness placement, which then takes the slot's despawn as any spawn).
     std::optional<size_t> acquire(uint8_t metatype) { return pool.acquire(metatype); }
+    // OG-537: GameObjectManager::spawnNPCInVehicle's new crew NPC (CitySpawnPool::acquireNew) and the crew slots.
+    std::optional<size_t> acquireNew(uint8_t metatype) { return pool.acquireNew(metatype); }
+    size_t addSlots(uint8_t metatype, size_t count) { return pool.addSlots(metatype, count); }
     const CitySpawnPool& spawnPool() const { return pool; }
     size_t pointCount() const { return entries.size(); }
     const CitySpawnPoint& point(size_t index) const { return entries.at(index).point; }
@@ -409,6 +431,9 @@ bool cityOg524NoCopAi();
 // OG-531 review diagnostic only: OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 gives the SpawnPoint police cars (Vehicle +240 3) no
 // CopVehicleController (the OG-435 follower and the native stand-in pursuit, as before OG-531).
 bool cityOg531NoCopCarAi();
+// OG-537 review diagnostic only: OPENGANGSTAR_OG537_NO_CREW=1 appends no crew slots at the load and keeps the police car
+// crew held (CityAiManager::crewHeld), as before OG-537.
+bool cityOg537NoCrew();
 bool cityPoliceHasContact(const CityTerrain& terrain, const std::array<float, 3>& officer,
                           const std::array<float, 3>& player);
 
@@ -743,6 +768,14 @@ struct CityPedestrianNpc {
         uint16_t laneOrdinal = 1;
         bool intersectionSeen = false;
     } randomEdge;
+    // OG-537: Character +188 (vehicle) of a crew NPC GameObjectManager::spawnNPCInVehicle 0x316331 seated in a police car
+    // (Character::initInVehicle 0x2f48b1's setVehicle) until Character::exitVehicle 0x2f6001's setVehicle(0): the car's
+    // CityVehiclePhysics (a SpawnPoint car's). Empty for every pool pedestrian and for a crew NPC out of its car.
+    std::weak_ptr<CityVehiclePhysics> vehicle;
+    bool inVehicle = false;   // Character +188 non-NULL (`vehicle` is its car while that lives)
+    bool hidden = false;      // Character::hide 0x2f31bd / show 0x2f4659 (the scene node's visibility: not drawn)
+    bool word256 = false;     // Character +256 (Character::getOutOfVehicle stores 1, exitVehicle 0)
+    bool exitMark289 = false; // Character +289 (getOutOfVehicle's markExit, read by exitVehicle)
     // CityPedestrianNpc from its metatype's actor at its spawn (throws without the actor's NPC record).
     static CityPedestrianNpc spawned(const CityActor& actor, uint8_t metatype);
 };
@@ -1052,7 +1085,23 @@ struct CityPlayback {
     // state 1) and 6 one on npc_scripted (AIManager::addAI 0x340455), whose NPC is the pedestrian (CityPedestrianAi).
     // OG-524: +428 1 / 2 a CivAgressiveController and 3 a CopController (AI.md "OG-524"). No SpawnPoint metatype has +428
     // 5 (GuardController) or another value; one is refused (logic_error).
-    void addPedestrianAi(const CityOpening& opening, const CityTerrain& terrain, size_t slot);
+    // OG-537: `initial` is addAI's StateID (Character::exitVehicle 0x2f6001's addAI(npc, 8) for a +428 3 crew NPC).
+    void addPedestrianAi(const CityOpening& opening, const CityTerrain& terrain, size_t slot, uint32_t initial = 0);
+    // OG-537: the crew NPC of a police car's CopVehicleController EvNPCVehicle 23 case in `slot` (a crew slot the renderer
+    // placed, whose body spawnPedestrianBody made): GameObjectManager::spawnNPCInVehicle 0x316331's Character::
+    // initInVehicle 0x2f48b1 into `car` (hide, setVehicle, Vehicle::setDriver(this), +236 |= 0x400, removeCollisions,
+    // SetPosition(the car's), the seat rotation, the body at the left door's seat point and the seated clip). Returns the
+    // crew's AIManager NPC (CityPedestrianAi's adapter of the slot, no controller yet), whose getOutOfVehicle the
+    // controller calls next.
+    RetailAiNpc& pedestrianInitInVehicle(const CityOpening& opening, const CityTerrain& terrain, size_t slot,
+                                         const std::shared_ptr<CityVehiclePhysics>& car);
+    // OG-537: the probes' counts: spawnNPCInVehicle's crew (initInVehicle), its Character::getOutOfVehicle 0x2f4ead,
+    // Character::exitVehicle 0x2f6001 (at the exit clip's end) and exitVehicle's AIManager::addAI(npc, 8) CopController.
+    std::uint64_t crewSeated = 0, crewGetOuts = 0, crewExitVehicles = 0, crewCopControllers = 0;
+    // OG-537: getOutOfVehicle's Vehicle::openDoorFromInside on a car without door animators (open item).
+    std::uint64_t crewDoorsUnanimated = 0;
+    // OG-537: Character::exitVehicle of a crew whose car despawned during its exit clip (no car words, no door placement).
+    std::uint64_t crewCarGone = 0;
     // OG-501: the state of the controller of the pedestrian in `slot` (nullopt: it has none).
     std::optional<uint32_t> pedestrianAiState(size_t slot) const;
     // OG-524: whether the pedestrian in `slot` has an AIManager controller (AIManager::addAI kept it: +428 0..3 or 6).
@@ -2051,6 +2100,11 @@ CityMaterialMode cityVehiclePoolNodeMode(int32_t type);
 std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityAssets& city,
                                                 const CitySpawnPool& pool, FileSystemBase& assets,
                                                 CityAnimationLibraries& libraries); // OG-389: the load's owner
+// OG-537: `count` more meshes of the pool's `metatype` actor (the police car crew's FatCop: GameObjectManager::
+// spawnNPCInVehicle 0x316331's NPC, which no SpawnPoint pool slot holds), appended to `meshes` (the crew slots after the
+// pool's). Throws when no pool slot has the metatype.
+void appendCitySpawnMeshCopies(CityDrawData& draw, const CityAssets& city, const CitySpawnPool& pool,
+                               std::vector<CitySpawnMesh>& meshes, uint8_t metatype, size_t count);
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false,
                        std::pair<const CityAnimationClip*, double> clip = {}, // OG-489: cityPedestrianClip's clip

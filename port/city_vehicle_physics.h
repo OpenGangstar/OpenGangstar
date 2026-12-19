@@ -133,11 +133,13 @@ class CityAiManager {
     // CityRender object without an AI identity (Player::object312 / object368): it compares unequal to every AI object.
     RetailLevelObject *foreignObject();
     // OG-531: CopVehicleController::onEvent 0x341a3d's EvNPCVehicle 23 crew (GameObjectManager::spawnNPCInVehicle
-    // 0x316331 of a FatCop, metatype 48, then Character::getOutOfVehicle(true, false) 0x2f4ead). CityRender has no NPC
-    // Character to seat in a car and walk out of it (no SpawnPoint slot holds it; Character::exitVehicle 0x2f6000's
-    // addAI / attackTarget would follow), so the crew is held: the call returns a held crew NPC whose getOutOfVehicle
-    // is counted here (crewHeld) and whose other members throw. The controller then runs the rest of its case
-    // (clearOnAlert, +344 = 0, EvVehicleDeactivated). Open item (WANTED.md "OG-531").
+    // 0x316331 of a FatCop, metatype 48, then Character::getOutOfVehicle(true, false) 0x2f4ead). OG-537: `spawnCrew`
+    // (the renderer's crew slots, vulkan.cpp) spawns the FatCop NPC seated in the car and returns its AIManager NPC.
+    // Without it, or when it answers NULL (no idle FatCop slot, counted by the renderer; the OPENGANGSTAR_OG537_NO_CREW
+    // review diagnostic), the crew is held as before OG-537: the call returns a held crew NPC whose getOutOfVehicle is
+    // counted here (crewHeld) and whose other members throw. The controller then runs the rest of its case (clearOnAlert,
+    // +344 = 0, EvVehicleDeactivated). See WANTED.md "OG-537".
+    std::function<RetailAiNpc *(RetailVehicle &)> spawnCrew;
     std::uint64_t crewHeld() const;
 
     void setNpcSide(Side *side);     // CityFightAi (one at a time)
@@ -599,6 +601,18 @@ class CityVehiclePhysics {
         bool visible = true;
     };
     std::optional<SceneNodeWords> explosionSceneNode(const std::string &uid) const;
+    // OG-537: the Vehicle words Character::initInVehicle 0x2f48b1, positionInVehicle 0x2f4a79 and positionAtDoor read:
+    // the scene node's (+16) absolute transformation (vt+0x38 getAbsoluteTransformation, EM4CONST_COPY), the left or
+    // right door dummy's (+316 / +320, dummy_door_front_left / right-node), GetPosition, GetRight / GetFront and
+    // isLowVehicle 0x308ef1. Each node's absolute transformation is its parent chain's product of the relative ones the
+    // car's last UpdateSceneNode left (ISceneNode::updateAbsolutePosition), as the render pass leaves the cached words.
+    // Throws without the scene or the dummy (the original's NULL dereference).
+    struct SeatFrame {
+        std::array<float, 16> absolute{}, door{}; // RetailSceneMatrix
+        std::array<float, 3> position{}, right{}, front{};
+        bool low = false;
+    };
+    SeatFrame seatFrame(bool left) const;
     // The +4 word (bit 0x800: Vehicle::Update's fade end, checkForDespawn despawns at once).
     std::uint32_t flags4() const;
 

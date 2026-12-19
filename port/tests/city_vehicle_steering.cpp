@@ -1054,7 +1054,49 @@ void spawnPointCars(const CityActor& car, const CityActor& trafficActor)
 // freeze), whose 0x80 branch raises EvNPCVehicle 23 on the next frame: the crew case (spawnNPCInVehicle(48) held,
 // getOutOfVehicle counted), clearOnAlert (stopSiren), +344 = 0 and EvVehicleDeactivated (the controller goes); the
 // next siren(off) tail hides the node again.
-void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSystemBase& files)
+// OG-537: the crew NPC CityAiManager::spawnCrew returns (CityRender: a FatCop crew slot, cityCrewSpawn). Only
+// Character::getOutOfVehicle is reached in the crew case; every other member is a test failure.
+struct CrewStub final : RetailAiNpc {
+    std::vector<std::pair<bool, bool>> getOuts;
+    [[noreturn]] static void call(const char* member) {
+        throw std::logic_error(std::string("OG-537 test: the crew case reached ") + member + ".");
+    }
+    void getOutOfVehicle(bool left, bool markExit) override { getOuts.emplace_back(left, markExit); }
+    RetailAiObject object() override { call("LevelObject"); }
+    std::uint32_t& flags356() override { call("NPC +356"); }
+    std::int32_t category428() override { call("NPC +428"); }
+    std::uint32_t flags4() override { call("LevelObject +4"); }
+    std::uint32_t& movementFlags() override { call("Character +236"); }
+    RetailAiObject target() override { call("Character +260"); }
+    RetailAiPoint searchOrigin() override { call("NPC +360"); }
+    std::array<float, 4> rotation372() override { call("NPC +372"); }
+    void goToNextPoint(bool) override { call("NPC::goToNextPoint"); }
+    void wait(std::int32_t) override { call("NPC::wait"); }
+    void goToLocation(const RetailAiPoint&) override { call("NPC::goToLocation"); }
+    void runToLocation(const RetailAiPoint&) override { call("NPC::runToLocation"); }
+    void setTarget(RetailAiObject) override { call("NPC::SetTarget"); }
+    void attackTarget(RetailAiObject) override { call("NPC::attackTarget"); }
+    void goToVehicle(RetailAiObject, bool, bool, bool, bool) override { call("NPC::goToVehicle"); }
+    void clearOnAlert() override { call("NPC::clearOnAlert"); }
+    void freeze() override { call("NPC::freeze"); }
+    void flee(const RetailAiPoint&) override { call("NPC::flee"); }
+    void goToIdle() override { call("Character::goToIdle"); }
+    bool canSeeLevelObject(RetailAiObject, RetailAiPoint&) override { call("LevelObject::canSeeLevelObject"); }
+    void setRotation(const std::array<float, 4>&) override { call("LevelObject::SetRotation"); }
+    std::int32_t weaponType() override { call("Weapon::getWeaponType"); }
+    RetailAiPoint position() override { call("NPC::GetPosition"); }
+    RetailAiPoint nextRandomPos(std::int32_t, std::int32_t, const RetailAiPoint&) override { call("GetNextRandomPos"); }
+    bool isEnabled() override { call("LevelObject::isEnabled"); }
+    void enable() override { call("NPC::Enable"); }
+    void disable() override { call("NPC::Disable"); }
+    bool sceneVisible() override { call("ISceneNode::isVisible"); }
+    void show() override { call("Character::show"); }
+};
+
+// crewMode 0: spawnCrew unbound (the held crew, as OG-531); 1 (OG-537): spawnCrew bound, returning a crew NPC (the
+// crew case's spawnNPCInVehicle then getOutOfVehicle(true, false) on it; nothing held); 2 (OG-537): spawnCrew bound but
+// out of crew slots (NULL: the held crew, counted).
+void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSystemBase& files, int crewMode = 0)
 {
     auto rig = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, -8000, 0});
     RetailColladaAnimatorDatabase animators(files);
@@ -1072,6 +1114,17 @@ void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSyst
     manager->processWantedLevel = [] {};
     rig->owner->playerObjectWord = [](bool) -> RetailLevelObject* { return nullptr; };
     rig->owner->playerCarState372 = [] { return 0; };
+    CrewStub crewNpc;
+    std::vector<RetailVehicle*> crewCars;
+    std::optional<CityVehiclePhysics::SeatFrame> crewSeat;
+    CityVehicleBody* crewBody = nullptr;
+    if (crewMode)
+        manager->spawnCrew = [&](RetailVehicle& vehicle) -> RetailAiNpc* {
+            crewCars.push_back(&vehicle);
+            // What cityCrewSpawn's Character::initInVehicle reads: the car's scene, its left door dummy, its axes.
+            if (crewBody && &crewBody->physics->vehicle() == &vehicle) crewSeat = crewBody->physics->seatFrame(true);
+            return crewMode == 1 ? &crewNpc : nullptr;
+        };
     for (int frame = 0; frame < 10; ++frame) rig->frame(16, 0, 0);
     const std::array<float, 3> at{0, 2500, 0};
     const auto contact = rig->terrain.groundContact(at);
@@ -1080,6 +1133,7 @@ void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSyst
     require(police->spawn(*cop, rig->terrain, at, 0, contact->triangle, 3, *rig->owner, rig->world),
             "The police car was not given its CopVehicleController.");
     auto& v = police->physics->vehicle();
+    crewBody = police.get();
     const auto& e = police->physics->effects();
     require(v.aiTarget() == manager->playerObject() && (v.vehicleFlags() & 0x2000u) &&
                 ((v.vehicleFlags() & 0x300000u) == 0x100000u || (v.vehicleFlags() & 0x300000u) == 0x200000u) &&
@@ -1103,7 +1157,7 @@ void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSyst
             require(!e.siren.lighting && !e.sirenBackfaceCulling && e.siren.materialType == 13 && e.sirenLooping,
                     "The siren(on) tail did not give the +884 node flags 0x200 / 2 off and type 13.");
         }
-        if (crew < 0 && manager->crewHeld() == 1) {
+        if (crew < 0 && (crewMode == 1 ? !crewNpc.getOuts.empty() : manager->crewHeld() == 1)) {
             crew = frame;
             require(!police->physics->aiState() && v.vehicleFlags() == 0,
                     "The crew case did not clear +344 and remove the controller (EvVehicleDeactivated).");
@@ -1121,8 +1175,27 @@ void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSyst
             "The pursuit did not run states 8 then 4 with EvNPCVehicle 24 and 23.");
     require(crew >= 0 && hidden == crew && police->physics->sirenPlays() == 1,
             "The crew case did not run, or the +884 node was not hidden by the frame's siren(off) tail.");
+    if (crewMode) {
+        require(crewCars == std::vector<RetailVehicle*>{&v} && crewSeat,
+                "OG-537: GameObjectManager::spawnNPCInVehicle did not reach spawnCrew once with the police car.");
+        const auto& f = *crewSeat;
+        const float doorToCar = std::hypot(f.door[12] - f.position[0], f.door[13] - f.position[1]);
+        require(doorToCar > 30 && doorToCar < 300 && std::abs(f.absolute[12] - f.position[0]) < 1 &&
+                    std::abs(f.absolute[13] - f.position[1]) < 1,
+                "OG-537: the seat frame's door dummy is not beside the car (" + std::to_string(doorToCar) + " cm).");
+        // The left door is on the car's -right side (Character::positionInVehicle's seat = door + right * 118).
+        const float side = (f.door[12] - f.position[0]) * f.right[0] + (f.door[13] - f.position[1]) * f.right[1];
+        require(side < 0, "OG-537: dummy_door_front_left-node is not on the car's left.");
+        if (crewMode == 1)
+            require(crewNpc.getOuts == std::vector<std::pair<bool, bool>>{{true, false}} && manager->crewHeld() == 0,
+                    "OG-537: the crew case did not run getOutOfVehicle(true, false) on the spawned crew (none held).");
+        else
+            require(crewNpc.getOuts.empty() && manager->crewHeld() == 1,
+                    "OG-537: a NULL spawnCrew (no crew slot) did not keep the held crew.");
+    }
     std::cout << "police car: pursuit at level 2, sight / playSiren at frame " << sight << ", lit at " << lit
-              << ", states 8 4, crew at frame " << crew << " (held), hidden at " << hidden << "; "
+              << ", states 8 4, crew at frame " << crew << (crewMode == 1 ? " (spawned)" : " (held)") << ", hidden at "
+              << hidden << "; "
               << police->physics->sirenOnCalls() << " siren(on) / " << police->physics->sirenOffCalls()
               << " siren(off) calls\n";
 }
@@ -1729,6 +1802,8 @@ int main(int argc, char** argv) try {
     trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     spawnPointCars(car, cityRetailVehicleActor(opening, "aPickup_00"));
     copCarPursuit(car, cityRetailVehicleActor(opening, "aPickup_00"), files); // OG-531
+    copCarPursuit(car, cityRetailVehicleActor(opening, "aPickup_00"), files, 1); // OG-537: the crew spawned
+    copCarPursuit(car, cityRetailVehicleActor(opening, "aPickup_00"), files, 2); // OG-537: no crew slot
     copLightsDraw(files, city);                                               // OG-531
     worldCarChainExplosion(car, cityRetailVehicleActor(opening, "aPickup_00"), files);
     worldCarWreckDraw(car, cityRetailVehicleActor(opening, "aPickup_00"), files); // OG-511

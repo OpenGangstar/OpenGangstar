@@ -2297,6 +2297,16 @@ std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const C
             for (const auto& [clipId, clipName] : cityCopClipNames)
                 actor.combatClips.emplace(clipId, readClip(animations, &actor.model, clipName));
         }
+        // OG-537: a cop's car clips (cityCrewClipNames: the crew of a police car's EvNPCVehicle 23 case), by their
+        // anim_ingame index (Character::setAnimation's id), whose name the load checks.
+        if (npc.fields[0] == 3)
+            for (const auto& [clipId, clipName] : cityCrewClipNames) {
+                if (static_cast<size_t>(clipId) >= animations.clips.size() ||
+                    _stricmp(animations.clips[static_cast<size_t>(clipId)].name.c_str(), clipName) != 0)
+                    throw std::runtime_error("Retail anim_ingame clip " + std::to_string(clipId) + " is not " + clipName);
+                actor.combatClips.emplace(clipId, readClipIndexed(animations, &actor.model, static_cast<uint32_t>(clipId),
+                                                                  clipName, false));
+            }
     }
     return actors;
 }

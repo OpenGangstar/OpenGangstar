@@ -1119,9 +1119,17 @@ struct CityAiManager::Impl final : RetailAiWorld {
     // OG-531: GameObjectManager::spawnNPCInVehicle 0x316331 of CopVehicleController::onEvent's EvNPCVehicle 23 case
     // (metatype 48 FatCop, -1). CityAiManager::crewHeld: the held crew (getOutOfVehicle counted, nothing else of it
     // reachable). Only that case and metatype reach it.
-    RetailAiNpc *spawnNpcInVehicle(RetailAiVehicle &, std::int32_t metatype, std::int32_t slot) override {
+    // OG-537: the renderer's crew NPC (CityAiManager::spawnCrew) when it has one for the car.
+    RetailAiNpc *spawnNpcInVehicle(RetailAiVehicle &vehicle, std::int32_t metatype, std::int32_t slot) override {
         if (metatype != 48 || slot != -1)
             unreachable("GameObjectManager::spawnNPCInVehicle 0x316331 of a metatype other than the FatCop crew");
+        if (owner.spawnCrew) {
+            auto *bound = dynamic_cast<RetailAiVehicleBinding *>(&vehicle);
+            if (!bound)
+                throw std::logic_error("OG-537: spawnNPCInVehicle of a car the vehicle side does not bind.");
+            if (auto *crew = owner.spawnCrew(bound->vehicleObject()))
+                return crew;
+        }
         return &heldCrew;
     }
     void gomRemove(RetailAiNpc &) override { unreachable("GameObjectManager Remove (VehicleController state 11)"); }
@@ -2153,6 +2161,31 @@ std::optional<CityVehiclePhysics::SceneNodeWords> CityVehiclePhysics::explosionS
     if (!node)
         return std::nullopt;
     return SceneNodeWords{node->relative(), node->locallyVisible()};
+}
+CityVehiclePhysics::SeatFrame CityVehiclePhysics::seatFrame(bool left) const {
+    auto &v = *state->car;
+    auto *scene = v.sceneNode();
+    if (!scene)
+        throw std::logic_error("OG-537: Character::initInVehicle / positionInVehicle read a Vehicle without its scene "
+                               "node (+16; original NULL dereference).");
+    // Vehicle::Load 0x31016a's +316 / +320 = getSceneNodeFromUID("dummy_door_front_left-node" / "..._right-node") of
+    // the unpooled scene. CityRender's loadScene binds the skin, wheels and body only (the doors' +316 / +320 words stay
+    // NULL, so that the door paths which test them keep their OG-425 behaviour), so the seat reads the same node by its
+    // uid here.
+    const auto *pooledDoor = left ? v.pooledScene().leftDoor : v.pooledScene().rightDoor;
+    const auto *door = pooledDoor ? pooledDoor
+                                  : scene->root().findUid(left ? "dummy_door_front_left-node" : "dummy_door_front_right-node");
+    if (!door)
+        throw std::logic_error(std::string("OG-537: the Vehicle's door dummy +") + (left ? "316" : "320") +
+                               " is NULL (Character::positionInVehicle's getAbsolutePosition dereferences it).");
+    SeatFrame frame;
+    frame.absolute = scene->root().absolute(); // the cached words of the world's last animateRoot (OnAnimate)
+    frame.door = door->absolute();
+    frame.position = v.getPosition();
+    frame.right = v.getRight();
+    frame.front = v.getFront();
+    frame.low = v.isLowVehicle();
+    return frame;
 }
 std::uint32_t CityVehiclePhysics::flags4() const { return state->car->flags(); }
 const RetailVehicle &CityVehiclePhysics::vehicle() const { return *state->car; }

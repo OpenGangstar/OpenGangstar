@@ -343,7 +343,7 @@ Review diagnostic: `OPENGANGSTAR_OG524_NO_COP_AI=1` gives +428 1 / 2 / 3 no cont
 as before OG-524.
 
 Open (ticket text in build/reviews/OG-524/notes.md):
-- Cop cars: ported by OG-531 (below), except the crew's NPCs (OG-531's open items).
+- Cop cars: ported by OG-531 (below); their crew by OG-537.
 - The arrest: NPC::goToVehicle 0x2fe169 / Character::enterVehicle 0x2f50c8 (pulling the seated player out), NPC::_arrest
   0x2fd6c1 (needs PlayerTest +240 bit 31, set by the 164 get-up's setAnimation, which CityRender's player word never
   carries) and the busted flow (ScriptManager::update's failureFlags |= 2 from PlayerTest +424, GSFailure's busted
@@ -422,10 +422,108 @@ before OG-531 (the 18-case matrix is byte-identical to b185 with it). `OPENGANGS
 watched frames from behind the police car (the frame dump); nothing else changes.
 
 Open (ticket text in build/reviews/OG-531/notes.md):
-1. The crew's NPCs: spawnNPCInVehicle 0x316331 (a FatCop seated in the car), Character::getOutOfVehicle 0x2f4ead's exit
-   animation and Character::exitVehicle 0x2f6000's addAI (CopController) and attackTarget 0x2fe338.
-2. The traffic cars have no driver NPC (+696 NULL, OG-469's deviation): the crew case's driver disable is skipped.
-3. PlayerTest +368 (playerMoveTarget) is NULL in the vehicle host.
+1. The crew's NPCs: ported by OG-537 (below).
+2. The traffic cars have no driver NPC (+696 NULL, OG-469's deviation): the crew case's driver disable is skipped
+   (still open: OG-537's open item 1).
+3. PlayerTest +368 (playerMoveTarget) is NULL in the vehicle host (still open: OG-537's open item 2).
+
+### OG-537: the police car crew (spawnNPCInVehicle, getOutOfVehicle, exitVehicle)
+
+The original (games/gangstar-wch/src/game; ARM in build/reviews/OG-537/arm):
+
+- `GameObjectManager::spawnNPCInVehicle` 0x316331 (vehicle, 48, -1): `spawnNPC(48, -1, -1)` (a given metatype draws
+  no lrand48) -> `SpawnGameObject` 0x315a15 (a new NPC of the metatype, `GameObjectManager::Add` to list 0), `OnSpawn`
+  (+4 |= 0x81 and 2, NPC::init, Character::initPhysic), `Character::initInVehicle` 0x2f48b1 and
+  `AddGameObjectOfType` (s_type 5).
+- `Character::initInVehicle` 0x2f48b1: hide; setVehicle (+188); `Vehicle::setDriver` 0x308e49 (+696; a non-player:
+  +968 = metatype, +972 = Character +240); +236 |= 0x400; removeCollisions; SetPosition(the car's); the scene node
+  rotation quaternion(0, 0, pi / 2) * quaternion(the car's absolute transformation); the body at the left door dummy
+  + right * 118 (111 low) + front * 21 (11 low); setAnimation(Vehicle::getSeatedAnimation: low ? 25 : 24, 1).
+- `Character::getOutOfVehicle` 0x2f4ead (true, false): vehicle->showHighlight(-1); +236 |= 0x10000;
+  `Vehicle::immobilize`; +256 = 1; +236 &= ~0x400; SetPhysicInfo(the car's); show; positionInVehicle(left) (a
+  non-player: the body at the seat point); setAnimation(left ? (low ? 15 : 13) : (low ? 16 : 14), doorAnimationScale,
+  false, true); `Vehicle::openDoorFromInside`; the driver cleared when it is this.
+- The exit clip's end (`Character::switchAnimation` 13 / 15 -> `Character::exitVehicle` 0x2f6001(true)): the car's
+  +344 &= ~0x800, the driver cleared, an immobilized car mobilized (the player driving it: CControlManager::unlock);
+  +236 &= ~0x30400; setAnimation(getSpecificAnimation(165), 1, true); SetRotation(rotationFromTo((0, 0, 1), the node's
+  column 2) * GetRotation()); positionAtDoor(left) (quaternion(0, 0, pi) * quaternion(the door's absolute
+  transformation), the body at the door's x / y); resetCollisions; setVehicle(0); +256 = 0; then for s_type 5 and NPC
+  +428 3: `AIManager::removeAI` 0x3407e5 and `addAI(npc, 8)` 0x340455 (0x2f61a6..0x2f61bc): the CopController's
+  switchState(8) (SetTarget(the player or his car), +356 |= 0x180, 0x40000 at level 1, goToVehicle at the seated
+  player's first arrest, else `NPC::attackTarget` 0x2fe338). +289 (markExit) would add the controller and
+  attackTarget instead; +428 <= 2 raises EvNPC 1.
+- Its lifetime is a list-0 NPC's: NPC::Update, GS3DStuff::checkForDespawn, GameObjectManager::despawn 0x316579 ->
+  OnDespawn -> `SpawnPoint::releaseSpawnObject` 0x306569 (the NPC joins the first empty pool entry; a cop decrements
+  s_spawnedCops).
+
+The port shares the SpawnPoint pedestrian code (OG-490 / OG-501 / OG-524):
+
+- The pool (`CitySpawnPool`, SpawnPoint::s_spawnPool and s_spawnedCops): a slot is a drawn object; the pool holds a
+  count of objects per metatype. `acquire` is getSpawnObject (a pooled object, s_spawnedCops + 1 for a cop),
+  `acquireNew` SpawnGameObject's new object (no pool object, s_spawnedCops unchanged) and `release`
+  releaseSpawnObject (the object joins the pool while an entry of the 256 is free; a cop then decrements a non-zero
+  s_spawnedCops). The crew slots (`CitySpawnPool::addSlots`): one more FatCop mesh per police car pool slot after the
+  pool's (`appendCitySpawnMeshCopies`). A crew NPC is a `CityPedestrianNpc` in a FatCop `spawnPoses` slot: the pool
+  pedestrian's walk, NPC::Update (`updatePedestrian`), body (`spawnPedestrianBody`), CopController
+  (`addPedestrianAi`), draw and despawn (`despawnCitySpawnSlot`). A released crew is a pooled FatCop that a SpawnPoint
+  can spawn again (in any idle FatCop slot).
+- `CityAiManager::spawnCrew` (bound by `bindCityAiManager` to `cityCrewSpawn`) is the CityRender spawnNPCInVehicle:
+  `acquireNew(48)` (pose at the car, `nextListZeroAdd`, the NPC words, the body) and
+  `CityPlayback::pedestrianInitInVehicle` (initInVehicle; it returns the crew's AIManager NPC, kept in
+  `CityPedestrianAi::crew` until its controller exists). The NPC's `getOutOfVehicle` is
+  `cityPedestrianGetOutOfVehicle`, its exit clip's end `MeleeNpc::combatExitVehicle` -> `cityPedestrianExitVehicle`:
+  OG-350's `retailCharacterGetOutOfVehicle` / `retailCharacterExitVehicle` (retail_character_vehicle.h) over
+  `CityCrewTransition` (exitVehicle's removeAI, then `addPedestrianAi(slot, 8)`, which keeps the crew's NPC under the
+  controller).
+- `CityVehiclePhysics::seatFrame` reads the car's scene root and door dummy absolute matrices (the world's last
+  animateRoot), position, axes and isLowVehicle (`retailCharacterSeatPosition` / `retailCharacterSeatRotation`). The
+  crew clips (13 / 15 car_exit_*_left, 24 / 25 car_seated_idle_*) load for every +428 3 pedestrian actor
+  (`cityCrewClipNames`, checked by name). A hidden NPC is not drawn.
+- `--pedestrian-hit-smoke-test`'s OG-531 phase goes on after the crew case: the "OG-537: police car crew" line (seated,
+  getOutOfVehicle, exitVehicle's frame, the CopController's states, the attack branch and the player's hit).
+
+Deviations (checked):
+
+- The crew's draw data: the original's SpawnGameObject makes a new NPC whose scene node OnSpawn grabs. CityRender's
+  draw data cannot grow after the load, so each crew slot's FatCop mesh is appended at the load, after the static city
+  and the cop lights (the opening's billboard pin keeps its surface numbers). The load's "Presented ... retail opening
+  scene triangles" count grows by the crew meshes in every matrix case (build/reviews/OG-537/notes.md).
+- FatCop slots: the pool's three plus one per police car pool slot. The original makes a new NPC at every crew case
+  (and every released one stays in the pool); CityRender draws at most that many FatCops at once. A crew case with no
+  idle FatCop slot answers the held crew (`CityAiManager::crewHeld`, `CityRender::crewNoSlot`), and a pooled FatCop
+  with no idle slot to draw it is not spawned (`CitySpawnPool::meshShortfalls`); both need more FatCops alive at once
+  than the pool's three cops plus three crews.
+- `Vehicle::openDoorFromInside`: a CityRender spawn car has no door animators (its loadScene builds none; the doors are
+  drawn with the body) and setDoorAnim dereferences the animator's timeline, so none of it runs (counted:
+  `crewDoorsUnanimated`): the door's closed word, toggleInterior / enableSkinning / backface culling, the drawn door,
+  door sound 122 and, at the door clip's end, the door closing again with sound 113. The door dummy for the seat is
+  read by its uid ("dummy_door_front_left-node"): the CityRender loadScene leaves +316 / +320 NULL.
+- The exit clip's root motion is not applied (CityRender's pedestrians pose a yaw and a position only); the
+  positionAtDoor placement at its end is.
+- A car that despawns while its crew is in its exit clip (original: +188 points at the freed Vehicle): exitVehicle runs
+  without the car's words and the door placement (counted: `crewCarGone`).
+- `CityCrewTransition::copyVehiclePhysicInfo` (getOutOfVehicle's SetPhysicInfo of the car's PhysicInfo): the pose
+  keeps its CityTerrain ground triangle (the one initInVehicle took under the car), from which the seat placement
+  finds the ground; the car's heightmap triangle has no pose form.
+
+Evidence: `city_collision_test` `checkSpawnRules` (OG-537: acquireNew, the crew's release into the pool, the clamped
+s_spawnedCops, the fourth pooled FatCop drawn in the crew slot, the counted shortfall, the full pool),
+`city_collision_test --vehicles` "OG-537" (`verifyPedestrianCrew`: initInVehicle's words, the seat point and
+clip; getOutOfVehicle(true, false); the exit clip's end at the left door with the CopController in state 8; the
+despawn), `city_vehicle_steering_test` "police car" crew modes (spawnCrew reached once with the police car and its
+seat frame; getOutOfVehicle(true, false) on the returned NPC, nothing held; a NULL answer holds the crew),
+`--pedestrian-hit-smoke-test` (build/reviews/OG-537/logs, screenshots; the crew's despawn line: one more pooled
+FatCop, s_spawnedCops decremented).
+
+Review diagnostic: `OPENGANGSTAR_OG537_NO_CREW=1` appends no crew meshes and leaves spawnCrew unbound (the held crew),
+as before OG-537.
+
+Open (ticket text in build/reviews/OG-537/notes.md):
+1. The traffic cars' driver NPC (+696, NULL since OG-469): the crew case's driver disable / setDriver(NULL) is skipped.
+2. PlayerTest +368 (playerMoveTarget) in the vehicle host.
+3. (Ported in review: the crew's `SpawnPoint::releaseSpawnObject` pool join and s_spawnedCops.)
+4. Door animators on CityRender spawn cars (openDoorFromInside's door words, drawn door and sounds 122 / 113).
+5. The exit clip's root motion.
 
 ## Native adaptations (checked)
 

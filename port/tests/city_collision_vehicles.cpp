@@ -1706,6 +1706,128 @@ void verifyPedestrianCop(const CityActor& retailCar)
                  "OnDespawn's EvNPC 19) and a gang member's CivAgressiveController (EvNPC 9, attackTarget).\n";
 }
 
+// OG-537: a police car crew pedestrian (WANTED.md "OG-537") over a parked retail car of the playback's world: Character::
+// initInVehicle 0x2f48b1 (CityPlayback::pedestrianInitInVehicle: hidden, +188, the car's driver words, +236 0x400,
+// collisions removed, the seat point and the seated clip), Character::getOutOfVehicle 0x2f4ead(true, false) through the
+// returned AIManager NPC (+236 0x10000, Vehicle::immobilize, +256, the exit clip, the driver cleared; the CityRender car
+// has no door animators: counted), then the exit clip's end (Character::switchAnimation's 13 / 15 -> Character::
+// exitVehicle 0x2f6001: Vehicle::mobilize, +236 &= ~0x30400, the door placement, collisions back, +188 / +256 cleared,
+// AIManager::removeAI then addAI(npc, 8): the CopController's switchState(8)) and the despawn (its controller goes).
+// Fixtures on the heap.
+void verifyPedestrianCrew(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+    }
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000, {1, 0, 2, 3, 4, 5, 6, 7}));
+    auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops;
+    playback->itemDrops = &drops;
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics, "The crew fixture's playback car has no Vehicle.");
+    const auto at = playback->vehicle->position;
+
+    auto copMan = std::make_unique<CityActor>();
+    copMan->name = "FatCop";
+    copMan->npcRecord = CityNpcRecord{0x244, {3, 1, 26, 1, 0, 0, 100, 1500, 500, 9000000, 0}};
+    for (const auto& [id, name] : cityPedestrianClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
+    for (const auto& [id, name] : cityMeleeClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
+    for (const auto& [id, name] : cityCrewClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
+    struct Slot {
+        CityPlayerPose pose;
+        CityPedestrianNpc npc;
+    };
+    auto slots = std::make_unique<std::array<std::optional<Slot>, 1>>();
+    playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+        auto& s = slots->at(slot);
+        if (!s) return {};
+        return {&s->pose, &s->npc};
+    };
+    playback->recordNpcDeath = [](int32_t, bool) {};
+    std::int32_t level = 2;
+    playback->aiManager()->wantedLevel = [&level]() -> std::int32_t& { return level; };
+    playback->aiManager()->processWantedLevel = [] {};
+    playback->aiManager()->wanted = [](const RetailAiEvent&) {};
+    playback->aiManager()->nativeCops = [] { return std::vector<std::array<float, 3>>{}; };
+
+    // The police car: a parked Vehicle of the same world, 30 m along +y (SpawnPoint::spawn's OnSpawn).
+    auto police = std::make_unique<CityVehicleBody>();
+    police->attach(world->actors[0], *terrain, {at[0], at[1] + 3000, 0}, 0, std::nullopt, false);
+    auto& v = police->physics->vehicle();
+    const auto frame = police->physics->seatFrame(true);
+    require(!v.state().immobilized && !v.driverObject(), "The crew fixture's police car starts driverless and mobile.");
+
+    // GameObjectManager::spawnNPCInVehicle's NPC: SpawnGameObject / OnSpawn (the slot, its words, its body), then
+    // Character::initInVehicle.
+    const auto carPosition = v.getPosition();
+    auto& s = slots->at(0).emplace(Slot{CityPlayerPose{{carPosition[0], carPosition[1], 0}, 0}, CityPedestrianNpc::spawned(*copMan, 48)});
+    s.pose.groundTriangle = terrain->groundContact(s.pose.position)->triangle;
+    playback->spawnPedestrianBody(*world, *terrain, 0);
+    auto& npc = playback->pedestrianInitInVehicle(*world, *terrain, 0, police->physics);
+    auto& m = s.npc.melee;
+    const auto seat = retailCharacterSeatPosition(true, frame.low, {frame.door[12], frame.door[13], frame.door[14]},
+                                                  frame.right, frame.front);
+    require(s.npc.hidden && s.npc.inVehicle && s.npc.vehicle.lock() == police->physics && (m.movementFlags & 0x400u) &&
+                v.driverObject() && v.tuning().driverMetatype == 48 && v.tuning().driverBehavior == 0 &&
+                m.clock.animation == (frame.low ? 25 : 24) && playback->crewSeated == 1,
+            "Character::initInVehicle: hidden, +188, setDriver (+696 / +968 / +972), +236 0x400, the seated clip.");
+    require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
+            "Character::initInVehicle: the body is not at the left door's seat point.");
+    require(!playback->pedestrianHasAi(0) && playback->aiManager()->manager().npcControllers().empty(),
+            "The crew NPC has a controller before its exitVehicle.");
+
+    // CopVehicleController's crew case: getOutOfVehicle(true, false) on the returned NPC.
+    npc.getOutOfVehicle(true, false);
+    require(!s.npc.hidden && s.npc.inVehicle && (m.movementFlags & 0x10000u) && !(m.movementFlags & 0x400u) &&
+                s.npc.word256 && !s.npc.exitMark289 && v.state().immobilized && !v.driverObject() &&
+                m.clock.animation == (frame.low ? 15 : 13) && playback->crewGetOuts == 1 &&
+                playback->crewDoorsUnanimated == 1,
+            "Character::getOutOfVehicle(true, false): shown, +236 0x10000, immobilize, +256, the exit clip, no driver.");
+    require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
+            "Character::getOutOfVehicle's positionInVehicle(true): the body is not at the left door's seat point.");
+
+    // The exit clip's end: Character::exitVehicle (NPC::Update's updateAnimation -> switchAnimation 13 / 15).
+    int frames = 0;
+    for (; frames < 200 && playback->crewExitVehicles == 0; ++frames) playback->updatePedestrian(*world, *terrain, 0, 16);
+    require(playback->crewExitVehicles == 1 && !s.npc.inVehicle && !s.npc.word256 && !s.npc.vehicle.lock() &&
+                !(m.movementFlags & 0x30400u) && !v.state().immobilized && !v.driverObject(),
+            "Character::exitVehicle: mobilize, +236 &= ~0x30400, +188 / +256 cleared.");
+    const auto door = police->physics->seatFrame(true).door;
+    require(std::abs(s.pose.position[0] - door[12]) < 1 && std::abs(s.pose.position[1] - door[13]) < 1,
+            "Character::exitVehicle's positionAtDoor: the body is not at the left door dummy.");
+    require(playback->crewCopControllers == 1 && playback->pedestrianAiState(0) == 8u && (m.flags356 & 0x180u) == 0x180u,
+            "Character::exitVehicle's addAI(npc, 8): the CopController's switchState(8) (+356 0x180).");
+
+    // The despawn: its controller goes.
+    playback->releasePedestrianBody(0);
+    require(!playback->pedestrianHasAi(0), "The crew's despawn did not remove its CopController.");
+    playback.reset();
+    std::cout << "OG-537: a police car crew pedestrian (initInVehicle, getOutOfVehicle(true, false), exitVehicle after "
+              << frames << " frames at the left door, its CopController in state 8, the despawn).\n";
+}
+
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC
 // branch over MeleeNpc: NPC::SetTarget of the car, Character::hitByCar with the NPC's maximum health, NPC::applyDamage
 // and notifyAttacked, the clip, NPC::setHitByCar, NPC::die), NPC::Update's down part and 164 get-up for a fight NPC, the

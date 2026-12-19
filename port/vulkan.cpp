@@ -936,6 +936,13 @@ struct CityRender : CityMaterialPipelines {
     };
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
+    // OG-537: the crew slots after the pool's: one more FatCop (metatype 48) slot per SpawnPoint police car slot (metatype
+    // 38), CitySpawnPool::addSlots, for GameObjectManager::spawnNPCInVehicle 0x316331's crew NPC (SpawnGameObject makes a
+    // new NPC, no pool object: CitySpawnPool::acquireNew draws it in any idle FatCop slot). Its despawn's SpawnPoint::
+    // releaseSpawnObject puts it in the pool like any spawn object (the pool then holds one more FatCop). A crew stage
+    // with no idle FatCop slot keeps the held crew (counted: crewNoSlot); none under OPENGANGSTAR_OG537_NO_CREW=1 (the
+    // review diagnostic).
+    uint64_t crewNoSlot = 0;
     // OG-511: each SpawnPoint car slot's pool nodes (none for a pedestrian slot or a model without dummy_p_smoke_00-node),
     // and the Cooper's and the race rival's.
     std::vector<std::optional<CityWorldCarEffects>> spawnCarEffects;
@@ -4533,6 +4540,45 @@ void bindCityPedestrians(CityRender& city)
     };
 }
 
+// OG-537: GameObjectManager::spawnNPCInVehicle 0x316331 (vehicle, 48, -1) of a police car's CopVehicleController
+// EvNPCVehicle 23 case: spawnNPC(48, -1, -1) (a given metatype draws no lrand48) -> SpawnGameObject 0x315a15 (a new NPC,
+// GameObjectManager::Add to list 0), NPC::OnSpawn (Character::OnSpawn / NPC::init: the NPC words and Character::initPhysic's
+// body), Character::initInVehicle 0x2f48b1 into the car, then AddGameObjectOfType(s_type 5) (the crew counts in the
+// pedestrian population: updateCitySpawns' activeCounts). The new NPC is drawn in the first idle FatCop slot
+// (CitySpawnPool::acquireNew: no pool object, s_spawnedCops unchanged); none idle: NULL (the held crew, CityRender::
+// crewNoSlot, a deviation: the original always makes one). Returns the crew's AIManager NPC.
+RetailAiNpc* cityCrewSpawn(CityRender& city, RetailVehicle& vehicle)
+{
+    std::shared_ptr<CityVehiclePhysics> car;
+    for (const auto& pose : city.spawnPoses)
+        if (pose && pose->objectType == 3 && pose->body.physics && &pose->body.physics->vehicle() == &vehicle)
+            car = pose->body.physics;
+    if (!car)
+        throw std::logic_error("OG-537: GameObjectManager::spawnNPCInVehicle 0x316331 for a car that is no SpawnPoint car.");
+    const auto acquired = city.spawnScheduler->acquireNew(48);
+    if (!acquired) {
+        ++city.crewNoSlot;
+        return nullptr;
+    }
+    const auto slot = *acquired;
+    if (city.spawnPoses.at(slot))
+        throw std::logic_error("OG-537: CitySpawnPool::acquireNew gave a FatCop slot that holds an object.");
+    const auto& actor = city.spawnMeshes.at(slot).actor;
+    if (!actor) throw std::logic_error("OG-537: a crew slot without the FatCop actor.");
+    const auto position = vehicle.getPosition();
+    CityPlayerPose motion{{position[0], position[1], position[2]}, 0};
+    if (const auto ground = city.terrain.groundContact(motion.position, std::nullopt, 300, 300)) {
+        motion.position[2] = ground->height;
+        motion.groundTriangle = ground->triangle;
+    }
+    auto& spawned = city.spawnPoses[slot].emplace(CityRender::SpawnPose{motion, {0, 0, 0}, 5, 5});
+    spawned.listZeroAdded = city.playback.nextListZeroAdd(); // SpawnGameObject's GameObjectManager::Add
+    spawned.npc = CityPedestrianNpc::spawned(*actor, 48);   // NPC::OnSpawn's words
+    bindCityPedestrians(city);
+    city.playback.spawnPedestrianBody(city.opening, city.terrain, slot); // Character::initPhysic
+    return &city.playback.pedestrianInitInVehicle(city.opening, city.terrain, slot, car);
+}
+
 // OG-524: whether AIManager::addAI 0x340455 gives this SpawnPoint pedestrian a CivPassiveController (NPC +428 0 or 6).
 bool cityPedestrianCivPassive(const CityPedestrianNpc& npc)
 {
@@ -4608,6 +4654,9 @@ void bindCityAiManager(CityRender& city)
     };
     manager->nativeCops = [render = &city] { return cityNativeCopUnits(*render); };
     manager->applicationRandom48 = [render = &city] { return render->random48; }; // OG-531
+    // OG-537: the crew of a police car's EvNPCVehicle 23 case (none under the review diagnostic: the held crew).
+    if (cityOg537NoCrew()) manager->spawnCrew = nullptr;
+    else manager->spawnCrew = [render = &city](RetailVehicle& vehicle) { return cityCrewSpawn(*render, vehicle); };
 
     city.playback.playerHoldsCar = [render = &city] { return cityPlayerVehicleIsPlaybackCar(*render); };
     // OG-485: PlayerTest +372 for ContactListener::Add's player guard: the native PlayerTest's car state (none without
@@ -8926,8 +8975,13 @@ const CityActor& citySpawnCarActor(const CityRender& city, size_t slot);
 // onEvent(EvWantedLevelChanged) pursues him); the car and the wanted level go at the end. Everything between is the game's
 // path: _processAIFlags' canSeeLevelObject sight, EvNPCVehicle 18 (state 8 and the WantedLevelManager's +72), playSiren
 // and UpdatePhysic's siren(on) tail (the lit cop_lights node), the pursuit to 15 m of the standing player, EvNPCVehicle 24
-// (state 4: freeze), the next frame's 0x80 branch raising EvNPCVehicle 23 and its crew case (the held crew,
-// CityAiManager::crewHeld; clearOnAlert, +344 = 0, EvVehicleDeactivated removing the controller).
+// (state 4: freeze), the next frame's 0x80 branch raising EvNPCVehicle 23 and its crew case (clearOnAlert, +344 = 0,
+// EvVehicleDeactivated removing the controller). OG-537: the crew case's GameObjectManager::spawnNPCInVehicle 0x316331
+// (a FatCop seated in the car: Character::initInVehicle) and Character::getOutOfVehicle 0x2f4ead(true, false) (the exit
+// clip); then, watched up to 2000 frames, the exit clip's end (Character::exitVehicle 0x2f6001 at the left door, its
+// removeAI / addAI(npc, 8): the CopController's state 8 and NPC::attackTarget 0x2fe338) and the crew's attack on the
+// player (+356 0x40, the player's vitals). The crew goes with the car at the end (the harness cleanup). Under
+// OPENGANGSTAR_OG537_NO_CREW=1 the crew is held (CityAiManager::crewHeld), as before OG-537.
 void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& update)
 {
     auto& playback = render.playback;
@@ -8935,6 +8989,8 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
     const auto health = playback.playerHealth, armor = playback.playerArmor;
     auto manager = playback.aiManager();
     const auto crewBefore = manager->crewHeld();
+    const auto seatedBefore = playback.crewSeated, getOutsBefore = playback.crewGetOuts;
+    const auto exitsBefore = playback.crewExitVehicles, copControllersBefore = playback.crewCopControllers;
     const auto drawnBefore = render.copLightsDrawnFrames;
     const auto keepsBefore = render.copCarDespawnKeeps;
     render.wanted.setLevel(2); // the harness shortcut (labelled above)
@@ -9011,12 +9067,13 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
         }
         copCountMax = std::max<uint32_t>(copCountMax, static_cast<uint32_t>(render.wanted.manager().copCount));
         nearest = std::min(nearest, distance());
-        if (manager->crewHeld() > crewBefore) {
+        if (manager->crewHeld() > crewBefore || playback.crewSeated > seatedBefore) {
             crewFrame = frame;
             break;
         }
     }
     const auto& physics = *render.spawnPoses[*car]->body.physics;
+    const bool crewHeldThere = manager->crewHeld() > crewBefore;
     std::ostringstream text;
     for (const auto s : states) text << ' ' << s;
     std::cout << "OG-531: police car " << (spawned ? "from the SpawnPoint (sighted after " + std::to_string(waited) + " frames)"
@@ -9027,12 +9084,95 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
               << " siren(on) / " << physics.sirenOffCalls() << " siren(off) calls, drawn lit in "
               << render.copLightsDrawnFrames - drawnBefore << " frames; " << start << " m -> nearest " << nearest
               << " m; WantedLevelManager +72 max " << copCountMax << "; crew (EvNPCVehicle 23, spawnNPCInVehicle 48 + "
-              << "getOutOfVehicle, held) at frame " << crewFrame << "; controller after it: "
+              << "getOutOfVehicle, " << (crewHeldThere ? "held" : "spawned") << ") at frame " << crewFrame
+              << "; controller after it: "
               << (physics.aiState() ? std::to_string(*physics.aiState()) : std::string("removed")) << "; "
               << render.copCarDespawnKeeps << " police car despawn keeps so far.\n" << std::flush;
     const bool pursued = std::find(states.begin(), states.end(), 8u) != states.end();
+    // OG-537: the crew NPC (the FatCop slot spawnNPCInVehicle filled: the one still in the car, Character +188) from its
+    // seat to its attack.
+    std::optional<size_t> crew;
+    bool crewOk = cityOg537NoCrew() && crewHeldThere;
+    if (!cityOg537NoCrew() && crewFrame >= 0 && !crewHeldThere) {
+        for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+            if (render.spawnPoses[slot] && render.spawnPoses[slot]->npc && render.spawnPoses[slot]->npc->inVehicle) {
+                if (crew) throw std::runtime_error("OG-537 smoke: more than one crew NPC in a car.");
+                crew = slot;
+            }
+        if (!crew) throw std::runtime_error("OG-537 smoke: spawnNPCInVehicle filled no crew slot.");
+        auto& carVehicle = render.spawnPoses[*car]->body.physics->vehicle();
+        const auto& npc0 = *render.spawnPoses[*crew]->npc;
+        // After the EvNPCVehicle 23 frame: seated (initInVehicle) and getting out (getOutOfVehicle) in that one onEvent.
+        const bool gettingOut = npc0.inVehicle && !npc0.hidden && (npc0.melee.movementFlags & 0x10000u) &&
+                                !(npc0.melee.movementFlags & 0x400u) && npc0.word256 && carVehicle.state().immobilized &&
+                                !carVehicle.driverObject() && carVehicle.tuning().driverMetatype == 48;
+        const auto vitals = [&] { return playback.playerHealth + playback.playerArmor; };
+        const auto before = vitals();
+        const auto start = render.spawnPoses[*crew]->motion.position;
+        std::vector<uint32_t> crewStates;
+        int exitFrame = -1, attackFrame = -1, hitFrame = -1;
+        int32_t weaponType = -1;
+        float crewNearest = 1e9f;
+        for (int frame = 0; frame < 2000; ++frame) {
+            if (viewCar) {
+                const auto& c = render.spawnPoses[*crew]->motion;
+                auto node = render.camera.manager.node;
+                node.target = {c.position[0], c.position[1], c.position[2] + 100};
+                node.position = {c.position[0] + 600, c.position[1] + 600, c.position[2] + 400};
+                render.diagnosticCameraView = node;
+            }
+            update(16);
+            if (!render.spawnPoses[*crew] || !render.spawnPoses[*crew]->npc)
+                throw std::runtime_error("OG-537 smoke: the crew NPC despawned while it was watched.");
+            const auto& npc = *render.spawnPoses[*crew]->npc;
+            if (exitFrame < 0 && playback.crewExitVehicles > exitsBefore) exitFrame = frame;
+            if (const auto state = playback.pedestrianAiState(*crew);
+                state && (crewStates.empty() || crewStates.back() != *state))
+                crewStates.push_back(*state);
+            if (attackFrame < 0 && (npc.melee.flags356 & 0x40u)) attackFrame = frame;
+            weaponType = npc.melee.weapon.type;
+            const auto& p = playback.player->position;
+            const auto& c = render.spawnPoses[*crew]->motion.position;
+            crewNearest = std::min(crewNearest, std::sqrt((p[0] - c[0]) * (p[0] - c[0]) + (p[1] - c[1]) * (p[1] - c[1])) / 100.f);
+            if (vitals() < before) {
+                hitFrame = frame;
+                break;
+            }
+        }
+        const auto& npc = *render.spawnPoses[*crew]->npc;
+        std::ostringstream crewText;
+        for (const auto s : crewStates) crewText << ' ' << s;
+        const auto& c = render.spawnPoses[*crew]->motion.position;
+        std::cout << "OG-537: police car crew in slot " << *crew << " (FatCop 48): seated (initInVehicle) "
+                  << playback.crewSeated - seatedBefore << ", getOutOfVehicle " << playback.crewGetOuts - getOutsBefore
+                  << " (" << (gettingOut ? "exit clip, car immobilized, driver cleared" : "NOT getting out") << "; "
+                  << playback.crewDoorsUnanimated << " openDoorFromInside without door animators"
+                  << "), exitVehicle at frame " << exitFrame << " (" << playback.crewExitVehicles - exitsBefore
+                  << "), CopController addAI(8) " << playback.crewCopControllers - copControllersBefore << ": states"
+                  << crewText.str() << ", attack branch (+356 0x40) at frame " << attackFrame << ", weapon type "
+                  << weaponType << ", +356 0x" << std::hex << npc.melee.flags356 << std::dec << ", moved "
+                  << std::sqrt((c[0] - start[0]) * (c[0] - start[0]) + (c[1] - start[1]) * (c[1] - start[1])) / 100.f
+                  << " m, nearest " << crewNearest << " m to the player, player hit at frame " << hitFrame << ".\n"
+                  << std::flush;
+        crewOk = gettingOut && exitFrame >= 0 && playback.crewCopControllers > copControllersBefore &&
+                 !crewStates.empty() && crewStates.front() == 8u && attackFrame >= 0 && hitFrame >= 0 && !npc.inVehicle &&
+                 !npc.hidden;
+    }
     render.diagnosticCameraView.reset();
     // Cleanup: the harness shortcuts (labelled above).
+    if (crew) {
+        // OG-537: the crew's despawn (GameObjectManager::despawn's SpawnPoint::releaseSpawnObject): the new NPC joins the
+        // pool (one more pooled FatCop) and decrements s_spawnedCops when it is non-zero.
+        const auto& pool = render.spawnScheduler->spawnPool();
+        const auto pooledBefore = pool.pooled(48);
+        const auto copsBefore = pool.spawnedCops();
+        despawnCitySpawnSlot(render, *crew, "OG-537 smoke harness");
+        std::cout << "OG-537: crew despawn (releaseSpawnObject): pooled FatCops " << pooledBefore << " -> "
+                  << pool.pooled(48) << ", s_spawnedCops " << copsBefore << " -> " << pool.spawnedCops() << ".\n"
+                  << std::flush;
+        crewOk = crewOk && pool.pooled(48) == pooledBefore + 1 &&
+                 pool.spawnedCops() == (copsBefore ? copsBefore - 1 : 0);
+    }
     despawnCitySpawnSlot(render, *car, "OG-531 smoke harness");
     render.wanted.resetWantedLevel();
     playback.playerHealth = health;
@@ -9042,6 +9182,9 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
         copCountMax < 1 || crewFrame < 0 || render.copCarDespawnKeeps == keepsBefore)
         throw std::runtime_error("OG-531 smoke: the police car did not sight, pursue with siren and lights, count in "
                                  "+72, stay by checkForDespawn's cop car keep and let its crew out at wanted level 2.");
+    if (!crewOk)
+        throw std::runtime_error("OG-537 smoke: the police car crew did not spawn seated, get out, exit at the door, "
+                                 "get its CopController (state 8) and attack the player.");
 }
 
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
@@ -13587,6 +13730,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             if (!city.spawnPoses[slot] || !(ambient || citySpawnSlotIsPlaybackCar(city, slot))) continue;
             const auto& mesh = city.spawnMeshes[slot];
             const auto& npc = city.spawnPoses[slot]->npc;
+            // OG-537: Character::hide 0x2f31bd (a crew NPC seated in its car): the scene node is not drawn.
+            if (npc && npc->hidden) continue;
             // OG-509: a SpawnPoint car's own explode and fade (its Vehicle's scene words), not the CityPlayback car's.
             const auto* carBody = city.spawnPoses[slot]->body.physics.get();
             const auto* wreck = carBody && carBody->ownsExplosion() &&
@@ -19726,6 +19871,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                                               *render->copLightsScene);
                             }
                             render->spawnCopLights[slot] = appendCityCopLights(geometry, city, *render->copLightsScene);
+                        }
+                    }
+                    // OG-537: the crew slots (CitySpawnPool::addSlots): one FatCop (metatype 48) mesh per police car
+                    // pool slot (38), for GameObjectManager::spawnNPCInVehicle 0x316331's crew NPC. Deviation (WANTED.md
+                    // "OG-537"): the original's SpawnGameObject makes a new NPC (its scene node grabbed at OnSpawn);
+                    // CityRender's draw data cannot grow after the load, so the crew meshes are appended here, after
+                    // the static city's and the cop lights' surfaces (the compile's surface numbers, which the opening's
+                    // billboard pin hashes, stay as they were). This moves the load's "Presented ... retail opening
+                    // scene triangles" count. No pool FatCop, or the OG-537 diagnostic: none (the held crew).
+                    if (render->spawnScheduler && !cityOg537NoCrew()) {
+                        const auto& pool = render->spawnScheduler->spawnPool();
+                        size_t policeCars = 0;
+                        bool fatCop = false;
+                        for (size_t slot = 0; slot < pool.capacity(); ++slot) {
+                            policeCars += pool.metatype(slot) == 38;
+                            fatCop = fatCop || pool.metatype(slot) == 48;
+                        }
+                        if (fatCop && policeCars) {
+                            if (render->spawnScheduler->addSlots(48, policeCars) != render->spawnMeshes.size())
+                                throw std::logic_error("OG-537: the crew slots do not follow the pool's meshes.");
+                            appendCitySpawnMeshCopies(geometry, city, pool, render->spawnMeshes, 48, policeCars);
+                            render->spawnPoses.resize(render->spawnMeshes.size());
+                            render->spawnCopLights.resize(render->spawnMeshes.size());
+                            render->spawnCopLightTimes.resize(render->spawnMeshes.size());
                         }
                     }
                     render->districtSurfaceCount = geometry.districtSurfaceCount;

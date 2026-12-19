@@ -5,6 +5,7 @@
 #include "retail_animation.h"
 #include "retail_character.h"
 #include "retail_character_reload.h" // OG-496: Character::checkForWeaponReload
+#include "retail_character_vehicle.h" // OG-537: Character::getOutOfVehicle / exitVehicle (OG-350)
 #include "retail_actor_controller.h"
 #include "retail_actor_heading.h"
 #include "retail_npc.h"
@@ -1151,18 +1152,42 @@ CitySpawnPool::CitySpawnPool(const std::map<uint8_t, CitySpawnGroup>& groups)
         if (slots.size() + counts[metatype] > maximumSlots)
             throw std::runtime_error("Retail spawn pool exceeds 256 slots.");
         slots.insert(slots.end(), counts[metatype], Slot{static_cast<uint8_t>(metatype)});
+        pooledCounts[metatype] = counts[metatype];
     }
+    pooledTotal = slots.size();
 }
 
-std::optional<size_t> CitySpawnPool::acquire(uint8_t metatype)
+std::optional<size_t> CitySpawnPool::idleSlot(uint8_t metatype) const
 {
     const auto slot = std::find_if(slots.begin(), slots.end(), [&](const Slot& candidate) {
         return !candidate.active && candidate.metatype == metatype;
     });
     if (slot == slots.end()) return std::nullopt;
-    slot->active = true;
-    if (isCityPoliceMetatype(metatype)) ++activeCops;
     return static_cast<size_t>(slot - slots.begin());
+}
+
+std::optional<size_t> CitySpawnPool::acquire(uint8_t metatype)
+{
+    if (!pooledCounts[metatype]) return std::nullopt; // no pool entry holds one
+    const auto slot = idleSlot(metatype);
+    if (!slot) {
+        // The pool holds more objects of the metatype (released crew NPCs, OG-537) than CityRender has idle slots to
+        // draw them: the original's getSpawnObject returns one; CityRender spawns none (counted, WANTED.md "OG-537").
+        ++shortfalls;
+        return std::nullopt;
+    }
+    slots[*slot].active = true;
+    --pooledCounts[metatype];
+    --pooledTotal;
+    if (isCityPoliceMetatype(metatype)) ++activeCops; // ++s_spawnedCops
+    return slot;
+}
+
+std::optional<size_t> CitySpawnPool::acquireNew(uint8_t metatype)
+{
+    const auto slot = idleSlot(metatype);
+    if (slot) slots[*slot].active = true;
+    return slot;
 }
 
 bool CitySpawnPool::release(size_t index)
@@ -1170,8 +1195,18 @@ bool CitySpawnPool::release(size_t index)
     if (index >= slots.size() || !slots[index].active) return false;
     auto& slot = slots[index];
     slot.active = false;
-    if (isCityPoliceMetatype(slot.metatype)) --activeCops;
+    if (pooledTotal >= poolEntries) return true; // no NULL entry: the object joins nothing, s_spawnedCops stays
+    ++pooledCounts[slot.metatype];
+    ++pooledTotal;
+    if (isCityPoliceMetatype(slot.metatype) && activeCops) --activeCops; // `if (isCop && s_spawnedCops) --s_spawnedCops`
     return true;
+}
+
+size_t CitySpawnPool::addSlots(uint8_t metatype, size_t count)
+{
+    const auto first = slots.size();
+    slots.insert(slots.end(), count, Slot{metatype});
+    return first;
 }
 
 CitySpawnTimer::CitySpawnTimer(const CitySpawnGroup& group, uint32_t initialDraw)
@@ -1368,6 +1403,43 @@ bool cityTransparentSurfaceBefore(const CitySurface& first, const CitySurface& s
     return color(first) < color(second);
 }
 
+namespace {
+// One spawn object's mesh (an ambient NPC or a SpawnPoint car) appended to the draw data.
+CitySpawnMesh appendCitySpawnMesh(CityDrawData& draw, const CityAssets& city, const std::shared_ptr<const CityActor>& actor)
+{
+    const auto firstVertex = draw.vertices.size(), firstSurface = draw.surfaces.size();
+    const auto firstSkin = draw.skins.size();
+    // OG-238: an ambient NPC; NPC::grabSceneNode 0x2fd949 runs LevelObject::grabSceneNode.
+    std::vector<CitySpawnNodeRange> nodeRanges;
+    appendScene(draw, city, actor->model, identity, 0, actor.get(), 0, nullptr, nullptr, false, false, true,
+                actor->fightIdle ? nullptr : &nodeRanges);
+    if (draw.surfaces.size() == firstSurface)
+        throw std::runtime_error("Missing spawn geometry for " + actor->name);
+    CitySpawnMesh mesh{firstVertex, firstSurface,
+        draw.surfaces.size() - firstSurface, actor,
+        {draw.vertices.begin() + firstVertex, draw.vertices.end()},
+        {draw.skins.begin() + firstSkin, draw.skins.end()}};
+    draw.skins.resize(firstSkin);
+    std::set<CitySurfaceNode*> nodes;
+    for (size_t i = firstSurface; i < draw.surfaces.size(); ++i) {
+        const auto& node = draw.surfaces[i].node;
+        if (node && nodes.insert(node.get()).second) mesh.nodes.push_back({node, node->origin});
+    }
+    if (actor->fightIdle && mesh.skins.empty())
+        throw std::runtime_error("Missing ambient skin geometry for " + actor->name);
+    for (auto& skin : mesh.skins) skin.firstVertex -= static_cast<uint32_t>(firstVertex);
+    for (auto& range : nodeRanges) range.firstVertex -= firstVertex; // OG-511: a car's node ranges
+    mesh.nodeRanges = std::move(nodeRanges);
+    if (!actor->fightIdle) {
+        mesh.footprint = measureVehicleFootprint(*actor, draw.vertices, firstVertex);
+        mesh.footprint.lateralCenter *= actor->scale[0];
+        mesh.footprint.radius *= std::abs(actor->scale[0]);
+        for (auto& center : mesh.footprint.longitudinalCenters) center *= actor->scale[1];
+    }
+    return mesh;
+}
+} // namespace
+
 std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityAssets& city,
                                                 const CitySpawnPool& pool, FileSystemBase& assets,
                                                 CityAnimationLibraries& libraries)
@@ -1380,38 +1452,19 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
         const auto id = pool.metatype(slot);
         auto [entry, inserted] = actors.try_emplace(id);
         if (inserted) entry->second = std::make_shared<CityActor>(std::move(definitions.at(id)));
-        const auto& actor = entry->second;
-        const auto firstVertex = draw.vertices.size(), firstSurface = draw.surfaces.size();
-        const auto firstSkin = draw.skins.size();
-        // OG-238: an ambient NPC; NPC::grabSceneNode 0x2fd949 runs LevelObject::grabSceneNode.
-        std::vector<CitySpawnNodeRange> nodeRanges;
-        appendScene(draw, city, actor->model, identity, 0, actor.get(), 0, nullptr, nullptr, false, false, true,
-                    actor->fightIdle ? nullptr : &nodeRanges);
-        if (draw.surfaces.size() == firstSurface)
-            throw std::runtime_error("Missing spawn geometry for " + actor->name);
-        auto& mesh = meshes.emplace_back(CitySpawnMesh{firstVertex, firstSurface,
-            draw.surfaces.size() - firstSurface, actor,
-            {draw.vertices.begin() + firstVertex, draw.vertices.end()},
-            {draw.skins.begin() + firstSkin, draw.skins.end()}});
-        draw.skins.resize(firstSkin);
-        std::set<CitySurfaceNode*> nodes;
-        for (size_t i = firstSurface; i < draw.surfaces.size(); ++i) {
-            const auto& node = draw.surfaces[i].node;
-            if (node && nodes.insert(node.get()).second) mesh.nodes.push_back({node, node->origin});
-        }
-        if (actor->fightIdle && mesh.skins.empty())
-            throw std::runtime_error("Missing ambient skin geometry for " + actor->name);
-        for (auto& skin : mesh.skins) skin.firstVertex -= static_cast<uint32_t>(firstVertex);
-        for (auto& range : nodeRanges) range.firstVertex -= firstVertex; // OG-511: a car's node ranges
-        mesh.nodeRanges = std::move(nodeRanges);
-        if (!actor->fightIdle) {
-            mesh.footprint = measureVehicleFootprint(*actor, draw.vertices, firstVertex);
-            mesh.footprint.lateralCenter *= actor->scale[0];
-            mesh.footprint.radius *= std::abs(actor->scale[0]);
-            for (auto& center : mesh.footprint.longitudinalCenters) center *= actor->scale[1];
-        }
+        meshes.push_back(appendCitySpawnMesh(draw, city, entry->second));
     }
     return meshes;
+}
+
+void appendCitySpawnMeshCopies(CityDrawData& draw, const CityAssets& city, const CitySpawnPool& pool,
+                               std::vector<CitySpawnMesh>& meshes, uint8_t metatype, size_t count)
+{
+    std::shared_ptr<const CityActor> actor;
+    for (size_t slot = 0; slot < pool.capacity() && slot < meshes.size() && !actor; ++slot)
+        if (pool.metatype(slot) == metatype) actor = meshes[slot].actor;
+    if (!actor) throw std::logic_error("OG-537: no SpawnPoint pool slot of metatype " + std::to_string(metatype) + ".");
+    for (size_t i = 0; i < count; ++i) meshes.push_back(appendCitySpawnMesh(draw, city, actor));
 }
 
 void cityCollapseVertexRange(CityVertex* first, size_t count)
@@ -2404,6 +2457,15 @@ bool crossesTraffic(const CityTerrain::VehicleFootprint& footprint, const Vec3& 
     }
     return false;
 }
+}
+
+bool cityOg537NoCrew()
+{
+    static const bool off = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG537_NO_CREW");
+        return value && std::string_view(value) == "1";
+    }();
+    return off;
 }
 
 bool cityOg531NoCopCarAi()
@@ -3798,6 +3860,9 @@ CityPedestrianNpc& cityPedestrianOf(CityPlayback& p, const MeleeBody& body);
 // OG-487: NPC::Update 0x2ffe0d's down part with health (defined with the pedestrians below).
 void cityNpcDownUpdate(MeleeBody self, CityCharacterBody* body, const std::array<float, 3>& position, int32_t elapsed,
                        int32_t maxHealth, const std::function<void(std::int32_t, RetailVehicle&)>& applyDamage);
+// OG-537: Character::exitVehicle 0x2f6001 of a SpawnPoint crew pedestrian (defined with the pedestrians below).
+class MeleeNpc;
+void cityPedestrianExitVehicle(MeleeNpc& n, bool left);
 
 // OG-487: a car as a melee LevelObject identity (the Vehicle itself: a RetailLevelObject, as the AIManager passes it).
 MeleeObject meleeVehicleToken(const RetailVehicle* car)
@@ -4513,7 +4578,13 @@ public:
     void combatShadowSetVisible(bool) override { meleeUnported("Character shadow setVisible"); }
     void combatHijacked() override { meleeUnported("Character::hijacked 0x2f64b9"); }
     void combatPositionInVehicle(bool) override { meleeUnported("Character::positionInVehicle 0x2f4a79"); }
-    void combatExitVehicle(bool) override { meleeUnported("Character::exitVehicle 0x2f6001"); }
+    // OG-537: a crew pedestrian's exit clip end (Character::switchAnimation 0x2f6af1's 13 / 15); no other CityRender
+    // Character is in a car here.
+    void combatExitVehicle(bool left) override
+    {
+        if (!self.pedestrian) meleeUnported("Character::exitVehicle 0x2f6001");
+        cityPedestrianExitVehicle(*this, left);
+    }
     void combatGetInVehicle(bool) override { meleeUnported("Character::getInVehicle 0x2f390d"); }
     void combatCloseVehicleDoorFromInside(bool) override { meleeUnported("Character::closeVehicleDoorFromInside 0x2f1921"); }
     void combatThrowOutDriver(bool) override { meleeUnported("Character::throwOutDriver 0x2f4cf9"); }
@@ -6732,7 +6803,8 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
             }
         }
     }
-    result.walk = npc.health > 0 && !(melee.flags356 & 0x400u) && !cityPedestrianClip(npc).first;
+    // OG-537: a crew pedestrian in its car (Character +188) has no walk of its own until exitVehicle.
+    result.walk = npc.health > 0 && !(melee.flags356 & 0x400u) && !cityPedestrianClip(npc).first && !npc.inVehicle;
     return result;
 }
 
@@ -6742,6 +6814,9 @@ std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestr
     const auto& melee = npc.melee;
     const auto shown = cityMeleeClip(*npc.actor, melee);
     if (!shown.first) return {nullptr, 0};
+    // OG-537: a crew pedestrian seated (+236 0x400) or getting out (0x10000): the clock's car clip (the seated idle, the
+    // exit), never the stand-in's walk.
+    if (melee.movementFlags & 0x10400u) return shown;
     // Down (-1 after a clip, 162), dead, or hit by a car: the clock's clip (held at its end while down).
     const bool down = (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
     if (down || npc.health <= 0 || (melee.flags356 & 0x400u)) return shown;
@@ -7179,6 +7254,8 @@ struct CityFightAi final : CityAiManager::Side {
 // NPC::die's EvNPCDeath (AIManager::onEvent 0x340741). The calls the CivPassiveController makes on CityRender's path
 // (goToNextPoint, flee and its GetNextRandomPos / GetPosition, freeze, wait) are ported; the others (state 8's SetTarget
 // and target, which no transition of a SpawnPoint pedestrian reaches) stay unported (throw).
+// OG-537: Character::getOutOfVehicle 0x2f4ead of a crew pedestrian (defined after CityPedestrianAi).
+void cityPedestrianGetOutOfVehicle(CityCharacterBodies::Entry& e, bool left, bool markExit);
 struct CityPedestrianAi final : CityAiManager::Side {
     class Npc final : public RetailAiNpc {
     public:
@@ -7349,7 +7426,11 @@ struct CityPedestrianAi final : CityAiManager::Side {
         void disable() override { meleeUnported("NPC vt+0x78 disable (pedestrian)"); }
         bool sceneVisible() override { meleeUnported("NPC scene node isVisible (pedestrian)"); }
         void show() override { meleeUnported("Character::show 0x2f4659 (pedestrian)"); }
-        void getOutOfVehicle(bool, bool) override { meleeUnported("Character::getOutOfVehicle (pedestrian)"); }
+        // OG-537: Character::getOutOfVehicle 0x2f4ead of a crew pedestrian (CopVehicleController's EvNPCVehicle 23 case).
+        void getOutOfVehicle(bool left, bool markExit) override
+        {
+            cityPedestrianGetOutOfVehicle(entry("Character::getOutOfVehicle"), left, markExit);
+        }
 
         CityPedestrianAi& ai;
         const size_t slot;
@@ -7368,6 +7449,8 @@ struct CityPedestrianAi final : CityAiManager::Side {
     RetailAiNpc* npc(RetailAiObject object) override
     {
         for (auto& [slot, adapter] : npcs)
+            if (object && adapter->object() == object) return adapter.get();
+        for (auto& [slot, adapter] : crew) // OG-537: a seated or exiting crew NPC (no controller yet)
             if (object && adapter->object() == object) return adapter.get();
         return nullptr;
     }
@@ -7393,6 +7476,7 @@ struct CityPedestrianAi final : CityAiManager::Side {
     {
         for (auto& [slot, adapter] : npcs) owner->manager().removeAI(*adapter);
         npcs.clear();
+        crew.clear();
         owner->setPedestrianSide(nullptr);
     }
     CityPedestrianAi(const CityPedestrianAi&) = delete;
@@ -7400,6 +7484,7 @@ struct CityPedestrianAi final : CityAiManager::Side {
 
     void remove(size_t slot)
     {
+        crew.erase(slot); // OG-537: a crew NPC despawned before its exitVehicle (no controller to remove)
         const auto found = npcs.find(slot);
         if (found == npcs.end()) return;
         owner->manager().removeAI(*found->second);
@@ -7423,9 +7508,12 @@ struct CityPedestrianAi final : CityAiManager::Side {
     std::shared_ptr<CityAiManager> owner;
     std::weak_ptr<CityCharacterBodies> bodies;
     std::map<size_t, std::unique_ptr<Npc>> npcs;
+    // OG-537: the AIManager NPC of each crew pedestrian from GameObjectManager::spawnNPCInVehicle 0x316331 until
+    // Character::exitVehicle 0x2f6001's addAI(npc, 8) moves it to `npcs` (the controller's NPC is the same object).
+    std::map<size_t, std::unique_ptr<Npc>> crew;
 };
 
-void CityPlayback::addPedestrianAi(const CityOpening& opening, const CityTerrain& terrain, size_t slot)
+void CityPlayback::addPedestrianAi(const CityOpening& opening, const CityTerrain& terrain, size_t slot, uint32_t initial)
 {
     if (!pedestrian) throw std::logic_error("OG-501: a SpawnPoint pedestrian's addAI without the renderer's slots.");
     const auto resolved = pedestrian(slot);
@@ -7451,13 +7539,20 @@ void CityPlayback::addPedestrianAi(const CityOpening& opening, const CityTerrain
                                  "its body)"];
         return;
     }
+    // OG-537: a crew NPC keeps its AIManager NPC (the one spawnNPCInVehicle returned) under its controller.
+    std::unique_ptr<CityPedestrianAi::Npc> crewNpc;
+    if (const auto found = pedestrianAi->crew.find(slot); found != pedestrianAi->crew.end()) {
+        crewNpc = std::move(found->second);
+        pedestrianAi->crew.erase(found);
+    }
     pedestrianAi->remove(slot); // a respawned slot's earlier controller (its despawn removed it already)
     AiScope scope(*this, opening, terrain);
     auto& adapter = *pedestrianAi->npcs
-                         .insert_or_assign(slot, std::make_unique<CityPedestrianAi::Npc>(
-                                                     *pedestrianAi, slot, meleeToken(resolved.npc->melee), category))
+                         .insert_or_assign(slot, crewNpc ? std::move(crewNpc)
+                                                         : std::make_unique<CityPedestrianAi::Npc>(
+                                                               *pedestrianAi, slot, meleeToken(resolved.npc->melee), category))
                          .first->second;
-    scope.manager().manager().addAI(adapter, 0);
+    scope.manager().manager().addAI(adapter, initial);
 }
 
 void cityPedestrianAiRemove(CityPlayback& playback, size_t slot)
@@ -7471,6 +7566,290 @@ bool cityPedestrianControlled(const CityPlayback& playback, size_t slot)
 }
 
 bool CityPlayback::pedestrianHasAi(size_t slot) const { return cityPedestrianControlled(*this, slot); }
+
+// ---------------------------------------------------------------- OG-537: the police car crew (WANTED.md "OG-537")
+namespace {
+// Character::positionInVehicle 0x2f4a79's seat point (a non-player: collisionBody->SetXForm(x / 100, y / 100), no SetPosition):
+// the door dummy's absolute position plus GetRight * 118 (111 low; minus GetRight for the right door) and GetFront * 21
+// (11 low), retailCharacterSeatPosition's arithmetic. The pose (NPC::UpdateSceneNode's node) follows the body: its x / y,
+// and the height of the ground there.
+void cityCrewPlace(CityCharacterBodies::Entry& e, CityPlayerPose& pose, const std::array<float, 3>& point)
+{
+    if (!e.body || !e.body->alive()) throw std::logic_error("OG-537: a crew pedestrian placed without its body.");
+    std::array<float, 3> next{point[0], point[1], pose.position[2]};
+    if (const auto hit = e.owner->terrain->groundContact(next, pose.groundTriangle)) {
+        next[2] = hit->height;
+        pose.groundTriangle = hit->triangle;
+    }
+    e.body->place(next);
+    pose.position = next;
+    e.synced = std::array<float, 2>{next[0], next[1]};
+}
+void cityCrewSeat(CityCharacterBodies::Entry& e, CityPlayerPose& pose, const CityVehiclePhysics::SeatFrame& frame, bool left)
+{
+    const std::array<float, 3> door{frame.door[12], frame.door[13], frame.door[14]};
+    cityCrewPlace(e, pose, retailCharacterSeatPosition(left, frame.low, door, frame.right, frame.front));
+}
+std::shared_ptr<CityVehiclePhysics> cityCrewVehicle(CityPedestrianNpc& npc, const char* callee)
+{
+    auto car = npc.vehicle.lock();
+    if (!car)
+        throw std::logic_error(std::string("OG-537: ") + callee + " of a crew pedestrian whose car left the world while "
+                               "it was Character +188 (no despawn of a car with a seated crew is modelled).");
+    return car;
+}
+} // namespace
+
+RetailAiNpc& CityPlayback::pedestrianInitInVehicle(const CityOpening& opening, const CityTerrain& terrain, size_t slot,
+                                                   const std::shared_ptr<CityVehiclePhysics>& car)
+{
+    if (!car) throw std::logic_error("OG-537: Character::initInVehicle 0x2f48b1 without the police car.");
+    if (!pedestrian) throw std::logic_error("OG-537: a crew pedestrian without the renderer's slots.");
+    const auto resolved = pedestrian(slot);
+    if (!resolved.pose || !resolved.npc) throw std::logic_error("OG-537: Character::initInVehicle of an empty slot.");
+    if (!characterBodies || !characterBodies->pedestrians.count(slot))
+        throw std::logic_error("OG-537: Character::initInVehicle 0x2f48b1 reads the crew's collision body (Character::"
+                               "initPhysic at its OnSpawn), which is missing (original NULL dereference).");
+    auto& e = *characterBodies->pedestrians.at(slot);
+    auto& npc = *resolved.npc;
+    auto& pose = *resolved.pose;
+    auto& v = car->vehicle();
+    npc.hidden = true;     // Character::hide 0x2f31bd
+    npc.vehicle = car;     // setVehicle (vt+0xb8)
+    npc.inVehicle = true;
+    // Vehicle::setDriver 0x308e49 (+696 = this; a non-Player: +968 = GetMetatype, +972 = Character +240, the record's
+    // driver behaviour). The contact record's driver is the crew's body owner.
+    v.setDriver(meleeToken(npc.melee), const_cast<RetailPhysicsOwnerState*>(&e.body->owner()));
+    v.setDriverRecord(npc.metatype, cityPedestrianRecord(npc).fields[5]);
+    npc.melee.movementFlags |= 0x400u;
+    e.body->removeCollisions();
+    // SetPosition(vehicle->GetPosition()), then the scene node's rotation quaternion(0, 0, pi / 2) * quaternion(the car's
+    // absolute transformation) (retailCharacterSeatRotation), then the body at the left door's seat point.
+    const auto frame = car->seatFrame(true);
+    pose.position = frame.position;
+    pose.yaw = meleeYaw(retailCharacterSeatRotation(frame.absolute));
+    cityCrewSeat(e, pose, frame, true);
+    // setAnimation(Vehicle::getSeatedAnimation 0x308f1d, 1.0f, false, false, false).
+    auto n = cityPedestrianMelee(e, cityPedestrianBody(e, "Character::initInVehicle"));
+    n.combatSetAnimation(frame.low ? 25 : 24, 1.f, false, false, false);
+    ++crewSeated;
+    if (!pedestrianAi) pedestrianAi = std::make_shared<CityPedestrianAi>(aiManager());
+    if (pedestrianAi->owner != ai) throw std::logic_error("OG-537: the pedestrians' AIManager side belongs to another AIManager.");
+    pedestrianAi->bodies = characterBodies; // (as an AiScope binds them: the crew NPC reaches its body entry)
+    pedestrianAi->remove(slot);
+    auto& adapter = pedestrianAi->crew[slot];
+    adapter = std::make_unique<CityPedestrianAi::Npc>(*pedestrianAi, slot, meleeToken(npc.melee),
+                                                      cityPedestrianRecord(npc).fields[0]);
+    return *adapter;
+}
+
+namespace { // (MeleeNpc's namespace, where its declaration is)
+// OG-537: a crew pedestrian as the OG-350 Character vehicle transitions read it (retail_character_vehicle.h, checked
+// against the original under unicorn): Character::getOutOfVehicle 0x2f4ead and Character::exitVehicle 0x2f6001 run as
+// retailCharacterGetOutOfVehicle / retailCharacterExitVehicle over these rows (one implementation of their order of
+// calls and stores). `car` is the Character +188 Vehicle (NULL: +188 NULL). The rows neither body reaches for a crew NPC
+// (+289 markExit's addAI / attackTarget, the player driving the crew's car, the door, enter and hijack paths) throw.
+class CityCrewTransition final : public RetailCharacterVehicleTransition {
+public:
+    CityCrewTransition(CityCharacterBodies::Entry& e, MeleeNpc& n, std::shared_ptr<CityVehiclePhysics> car)
+        : e(e), n(n), npc(cityPedestrianNeed(e, "a Character vehicle transition")), pose(*e.pose()), car(std::move(car))
+    {
+    }
+
+    Object self() override { return meleeToken(npc.melee); }
+    std::uint32_t& flags240() override { return npc.melee.movementFlags; }
+    void setExitPending(bool value) override { npc.word256 = value; }
+    bool exitMark() override { return npc.exitMark289; }
+    void setExitMark() override { npc.exitMark289 = true; }
+    void removeCollisions() override { body().removeCollisions(); }
+    void resetCollisions() override { body().resetCollisions(); }
+    // PhysicAttributes::SetPhysicInfo(the car's PhysicInfo[0], 0): the car's selected ground triangle. CityRender's pose
+    // keeps a CityTerrain ground triangle (initInVehicle took the one under the car), from which the seat placement's
+    // groundContact (cityCrewPlace) finds the ground under the seat; the car's heightmap TriangleRef has no pose form.
+    void copyVehiclePhysicInfo() override
+    {
+        if (!pose.groundTriangle)
+            throw std::logic_error("OG-537: Character::getOutOfVehicle's SetPhysicInfo of a crew without its ground triangle.");
+    }
+    // The NPC's scene node: CityRender poses a yaw at the pose position (its absolute Z axis is +Z).
+    RetailSceneMatrix sceneAbsolute() override
+    {
+        auto m = meleeMatrix(meleeRotation(pose.yaw));
+        m[12] = pose.position[0];
+        m[13] = pose.position[1];
+        m[14] = pose.position[2];
+        return m;
+    }
+    void sceneSetRotation(const Quaternion& rotation) override { pose.yaw = meleeYaw(rotation); }
+    Quaternion getRotation() override { return meleeRotation(pose.yaw); }
+    void setRotation(const Quaternion& rotation) override { pose.yaw = meleeYaw(rotation); }
+    // b2Body::SetXForm(x / 100, y / 100, angle) of the collision body: the pose and body at that x / y on the ground
+    // under it (CityRender's character body has no angle; every caller here passes 0).
+    void setBodyXForm(float x, float y, float) override { cityCrewPlace(e, pose, {x * 100.f, y * 100.f, 0.f}); }
+    void setTargetToVehicle() override { meleeUnported("Character::hijacked's SetTarget(+188) (a crew pedestrian)"); }
+    void clearVehicle() override // vt+0xb8 setVehicle(NULL)
+    {
+        npc.vehicle.reset();
+        npc.inVehicle = false;
+    }
+    std::int32_t specificAnimation(std::int32_t id) override { return n.combatSpecificAnimation(id); }
+    std::int32_t driverBehavior() override { meleeUnported("Character::hijacked's +240 (a crew pedestrian)"); }
+    std::int32_t category(Object object) override
+    {
+        if (object != self()) meleeUnported("Character::exitVehicle's +289 target s_type (no crew has markExit)");
+        return n.combatCategory();
+    }
+    std::int32_t category428() override { return n.combatCategory428(); }
+    Object target260() override { meleeUnported("Character::exitVehicle's +289 target (no crew has markExit)"); }
+    Object vehicleDriverOf(Object) override { meleeUnported("Character::exitVehicle's +289 target driver"); }
+    // AIManager::removeAI 0x3407e5 (the crew NPC has no controller before it: nothing to remove) and addAI 0x340455: the
+    // CopController of the +428 3 crew (CityPlayback::addPedestrianAi, which keeps the crew's AIManager NPC).
+    void removeAi() override
+    {
+        if (playback().pedestrianAi)
+            if (const auto found = playback().pedestrianAi->npcs.find(slot()); found != playback().pedestrianAi->npcs.end())
+                playback().aiManager()->manager().removeAI(*found->second);
+    }
+    void addAi(std::int32_t state) override
+    {
+        playback().addPedestrianAi(*e.owner->opening, *e.owner->terrain, slot(), static_cast<uint32_t>(state));
+        ++playback().crewCopControllers;
+    }
+    void attackTarget(Object) override { meleeUnported("Character::exitVehicle's +289 attackTarget (no crew has markExit)"); }
+    void raiseNpcEvent(std::int32_t state) override { n.raiseNpcEvent(state, n.combatSelf()); }
+
+    bool setAnimation(Object character, std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) override
+    {
+        if (character != self()) meleeUnported("Character::setAnimation of another Character from a crew transition");
+        return n.combatSetAnimation(id, speed, loop, rootMotion, directional);
+    }
+    bool isPlayer(Object character) override { return character && character == n.playerObject(); }
+    Object player() override { meleeUnported("PlayerTest::GetPlayer of Character::openVehicleDoor (a crew pedestrian)"); }
+    // Character::show 0x2f4659 of a non-player NPC: +4 |= 2 and the scene node shown (not drawn while hidden); in a car
+    // (+188) SetPosition(the car's), the seat rotation and the body at the seat point of the door its +696 driver word
+    // selects (this: the left one, else the right one with GetRight negated: retailCharacterSeatPosition); then
+    // objectList Remove and GameObjectManager::Add(this, 0). The crew is the list-0 object spawnNPCInVehicle added last in
+    // this same CopVehicleController::onEvent, so the re-add keeps its place (CityRender's list-0 order is unchanged).
+    void show(Object character) override
+    {
+        if (character != self()) meleeUnported("Character::show of another Character from a crew transition");
+        npc.hidden = false;
+        if (!car) return;
+        const bool driving = car->vehicle().driverObject() == self();
+        const auto frame = car->seatFrame(driving);
+        pose.yaw = meleeYaw(retailCharacterSeatRotation(frame.absolute));
+        cityCrewSeat(e, pose, frame, driving);
+    }
+    // Character::positionInVehicle 0x2f4a79 of a non-player NPC: the right seat sets the seat rotation first (the left
+    // keeps it); the body at the side's seat point (no SetPosition: that is the Player's branch).
+    void positionInVehicle(Object character, bool left) override
+    {
+        if (character != self()) meleeUnported("Character::positionInVehicle of another Character from a crew transition");
+        const auto frame = vehicle().seatFrame(left);
+        if (!left) pose.yaw = meleeYaw(retailCharacterSeatRotation(frame.absolute));
+        cityCrewSeat(e, pose, frame, left);
+    }
+    void stopDriving(Object, std::int32_t, bool) override { meleeUnported("PlayerTest::stopDriving (a crew pedestrian)"); }
+
+    void lockControls() override { meleeUnported("CControlManager::lock (a crew pedestrian)"); }
+    void unlockControls() override
+    {
+        meleeUnported("CControlManager::unlock of Character::exitVehicle (the player driving the crew's car)");
+    }
+    std::int32_t lrand48() override { meleeUnported("Character::hijacked's lrand48 (a crew pedestrian)"); }
+    void playSound(std::int32_t) override { meleeUnported("Character::hijacked's sound (a crew pedestrian)"); }
+
+    bool hasVehicle() override { return bool(car); }
+    Object vehicleObject() override { meleeUnported("Character +188 as a LevelObject (a crew pedestrian)"); }
+    bool isDoorClosed(bool) override { meleeUnported("Vehicle::isDoorClosed 0x307e79 (a crew pedestrian)"); }
+    bool isDoorOpened(bool) override { meleeUnported("Vehicle::isDoorOpened 0x307e59 (a crew pedestrian)"); }
+    void openDoor(bool) override { meleeUnported("Vehicle::openDoor 0x313a7d (a crew pedestrian)"); }
+    // Vehicle::openDoorFromInside 0x3139f9 (the door's closed word, toggleInterior, enableSkinning, backface culling,
+    // setDoorAnim("car_exit_car") on the door animator +760 / +764 and door sound 122; the clip's end closes the door
+    // again with sound 113). A CityRender spawn car's loadScene builds no door animators (its doors are drawn with the
+    // body: OG-425), and setDoorAnim dereferences the animator's timeline, so none of it runs: counted
+    // (crewDoorsUnanimated), WANTED.md "OG-537" open item 4.
+    void openDoorFromInside(bool left) override
+    {
+        auto& v = vehicle().vehicle();
+        if (left ? v.pooledScene().leftDoorAnimator : v.pooledScene().rightDoorAnimator) v.openDoorFromInside(left);
+        else ++playback().crewDoorsUnanimated;
+    }
+    void closeDoor(bool) override { meleeUnported("Vehicle::closeDoor 0x30a58d (a crew pedestrian)"); }
+    void immobilize() override { vehicle().vehicle().immobilize(); }
+    void mobilize() override { vehicle().vehicle().mobilize(); }
+    bool immobilized() override { return vehicle().vehicle().state().immobilized; }
+    std::uint32_t& flags344() override { return vehicle().vehicle().aiFlags(); }
+    Object driver() override { return const_cast<Object>(vehicle().vehicle().driverObject()); }
+    void setDriver(Object character) override
+    {
+        if (character) meleeUnported("Vehicle::setDriver of a Character from a crew transition");
+        vehicle().vehicle().setDriver(nullptr, nullptr);
+    }
+    bool isLowVehicle() override { return vehicle().vehicle().isLowVehicle(); }
+    float entryAnimationScale() override { meleeUnported("Vehicle +308 (a crew pedestrian)"); }
+    float doorAnimationScale() override { return vehicle().vehicle().tuning().doorAnimationScale; }
+    void hideHighlight() override { vehicle().vehicle().showHighlight(-1); }
+    void stop() override { meleeUnported("Vehicle::Stop (a crew pedestrian)"); }
+    RetailSceneMatrix doorAbsolute(bool left) override { return vehicle().seatFrame(left).door; }
+
+private:
+    CityPlayback& playback() { return *e.owner->playback; }
+    size_t slot() const { return *e.pedestrian; }
+    CityCharacterBody& body()
+    {
+        if (!e.body) throw std::logic_error("OG-537: a crew pedestrian without its collision body (Character +180).");
+        return *e.body;
+    }
+    CityVehiclePhysics& vehicle()
+    {
+        if (!car) throw std::logic_error("OG-537: a Character +188 row with +188 NULL (original NULL dereference).");
+        return *car;
+    }
+    CityCharacterBodies::Entry& e;
+    MeleeNpc& n;
+    CityPedestrianNpc& npc;
+    CityPlayerPose& pose;
+    std::shared_ptr<CityVehiclePhysics> car;
+};
+} // namespace
+
+// Character::getOutOfVehicle 0x2f4ead (CopVehicleController::onEvent's (true, false)): retailCharacterGetOutOfVehicle.
+void cityPedestrianGetOutOfVehicle(CityCharacterBodies::Entry& e, bool left, bool markExit)
+{
+    auto& npc = cityPedestrianNeed(e, "Character::getOutOfVehicle");
+    auto car = npc.inVehicle ? cityCrewVehicle(npc, "Character::getOutOfVehicle") : nullptr;
+    auto n = cityPedestrianMelee(e, cityPedestrianBody(e, "Character::getOutOfVehicle"));
+    CityCrewTransition transition(e, n, car);
+    retailCharacterGetOutOfVehicle(transition, left, markExit);
+    if (car) ++e.owner->playback->crewGetOuts;
+}
+
+namespace { // (MeleeNpc's namespace, where the declaration is)
+// Character::exitVehicle 0x2f6001 (the exit clip's end): retailCharacterExitVehicle.
+void cityPedestrianExitVehicle(MeleeNpc& n, bool left)
+{
+    auto& playback = n.playback;
+    const auto slot = *n.self.pedestrian;
+    if (!playback.characterBodies || !playback.characterBodies->pedestrians.count(slot))
+        throw std::logic_error("OG-537: Character::exitVehicle of a pedestrian without its body entry.");
+    auto& e = *playback.characterBodies->pedestrians.at(slot);
+    auto& npc = cityPedestrianNeed(e, "Character::exitVehicle");
+    std::shared_ptr<CityVehiclePhysics> car = npc.inVehicle ? npc.vehicle.lock() : nullptr;
+    // The car despawned during the exit clip (GameObjectManager::despawn of a car whose crew is still getting out: the
+    // original's +188 then points at the Vehicle back in the SpawnPoint pool, whose words it still writes): CityRender's
+    // car is gone, so the crew finishes its exit as with +188 NULL, without the car's words or the door placement
+    // (counted: crewCarGone, WANTED.md "OG-537").
+    if (npc.inVehicle && !car) {
+        ++playback.crewCarGone;
+        npc.vehicle.reset();
+        npc.inVehicle = false;
+    }
+    CityCrewTransition transition(e, n, car);
+    retailCharacterExitVehicle(transition, left);
+    ++playback.crewExitVehicles;
+}
+} // namespace
 
 std::optional<uint32_t> CityPlayback::pedestrianAiState(size_t slot) const
 {
