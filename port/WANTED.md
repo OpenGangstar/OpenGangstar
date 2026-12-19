@@ -327,9 +327,8 @@ The port, through the one AIManager (`CityAiManager`'s pedestrian side, `CityPed
 - `RetailWantedState::setPursuers` delivers only the stand-in count's change, so the cops' own 18 / 19 stay in +72.
 - `CityVehiclePhysics`' UpdatePhysic siren(off) of a police car is counted (`sirenOffCalls`). Retail car_cop.bdae has
   a cop_lights-node; the original's cop_lights.bdae pool node under it is hidden from Vehicle::grabSceneNode on and
-  only siren(on) shows it, so off changes nothing drawn while the siren was never on. On (Vehicle::playSiren 0x312021,
-  called only from _processAIFlags under CopVehicleController::pursue's flags344 0x2000) stays unreachable; the lit
-  node is open item 1's. Before, a police car's first UpdatePhysic threw.
+  only siren(on) shows it, so off changes nothing drawn while the siren was never on. (OG-531: siren(on) and the lit
+  node are ported, see "OG-531".) Before, a police car's first UpdatePhysic threw.
 
 Evidence: `city_collision_vehicles` (`verifyPedestrianCop`: addAI's CopController, EvPlayer 22/2's attackTarget and
 raise, EvWantedLevelChanged's pursuit, EvNPC 9's state 8 with +356 0x40180 and the counted goToVehicle, setPursuers'
@@ -344,8 +343,7 @@ Review diagnostic: `OPENGANGSTAR_OG524_NO_COP_AI=1` gives +428 1 / 2 / 3 no cont
 as before OG-524.
 
 Open (ticket text in build/reviews/OG-524/notes.md):
-- Cop cars: `CopVehicleController` (0x340398 addAI, the pursuit with siren, spawnNPCInVehicle 0x316331, EvNPCVehicle
-  18 / 19) is not bound: the police cars keep the OG-435 follower and the stand-in `setPursuers` (VEHICLE.md OG-469).
+- Cop cars: ported by OG-531 (below), except the crew's NPCs (OG-531's open items).
 - The arrest: NPC::goToVehicle 0x2fe169 / Character::enterVehicle 0x2f50c8 (pulling the seated player out), NPC::_arrest
   0x2fd6c1 (needs PlayerTest +240 bit 31, set by the 164 get-up's setAnimation, which CityRender's player word never
   carries) and the busted flow (ScriptManager::update's failureFlags |= 2 from PlayerTest +424, GSFailure's busted
@@ -360,6 +358,75 @@ Open (ticket text in build/reviews/OG-524/notes.md):
   Mission::fail's resetWantedLevel (GSFailure's retailFailureEnterMission), whose EvWantedEscaped already took every
   cop's +356 0x200 off with its EvNPC 19 (CopController 24: clearOnAlert), so no detected cop survives it on the
   game's path.
+### OG-531: the SpawnPoint police cars' CopVehicleController (pursuit, siren and lights)
+
+The original (build/reviews/OG-531/arm):
+
+- `SpawnPoint::spawn` 0x3067d5's car part: a traffic group (3) gets setSpeed and `AIManager::addAI(vehicle, 0)`
+  0x340398; Vehicle +240 3 (the police car, Structs::Car word 72) takes the `CopVehicleController` (ctor 0x34185d:
+  the VehicleController ctor's switchState(1), one GetNextRandomPos lrand48; switchState 0x34171d; onEvent 0x341a3d),
+  whose onEvent(EvWantedLevelChanged 23) runs before the append: wanted > 0 pursues the player (or his car):
+  setAiTarget, +344 |= 0x2000 | (lrand48() & 1 ? 0x200000 : 0x100000); at 0 clearOnAlert and switchState(1).
+- `Vehicle::_processAIFlags` 0x312c82 (Vehicle::Update) with +344 0x2000 and a target: within 3000 cm
+  (dist2 < 9e6) and `LevelObject::canSeeLevelObject` 0x317381, the first sight sets 0x4000, raises EvNPCVehicle
+  {19, 18, vehicle} (the WantedLevelManager counts it into +72; the controller goes to state 8: +776 = +188, 0x1000) and
+  calls `Vehicle::playSiren` 0x312021 for a +240 3 car not driven by the player (SoundManager::playEx(241, loop),
+  +344 bit 27). Within 1500 cm of a target slower than 10: 0x40000 and EvNPCVehicle 24 (state 4: the freeze), whose
+  0x80 branch raises 23 on the next frame: the crew case (the driver disabled, `GameObjectManager::spawnNPCInVehicle`
+  0x316331 (48, -1), `Character::getOutOfVehicle` 0x2f4ead(true, false)), clearOnAlert (`Vehicle::stopSiren` 0x308171
+  clears bit 27), +344 = 0 and EvVehicleDeactivated (21: the controller goes). A lost sight raises EvNPCVehicle 19.
+- `Vehicle::UpdatePhysic`'s siren tail: bit 27 on (0x30f266) shows the +884 node (Vehicle::grabSceneNode 0x310499's
+  cop_lights.bdae pool node under the car's cop_lights-node: SetMaterialFlag(2, false) at the grab; on: flags 0x200 /
+  2 off, type 13, setVisible(true), setLoop(true), jumpTo(start), setScale(1)); off (0x30f1ee) hides it and parks its
+  timeline.
+- `GS3DStuff::checkForDespawn` 0x2dd0c1 (0x2dd264..0x2dd318) keeps a live +240 3 car with +344 0x1000 while it is
+  less than 15000 cm from GetPlayer()+4.
+
+The port, through the shared vehicle AI (CityAiManager, OG-463 / OG-469):
+
+- `CityVehicleBody::spawn` gives a kind-3 SpawnPoint car its `RetailCopVehicleController` (retail_ai.cpp, OG-441's
+  port) in the CityPlayback's AIManager; the AIManager's player takes the player's scene (`adoptPlayerScene`) so the
+  pursuit's `canSeeLevelObject` runs the shared ray (RetailRaycastHost over the vehicle world: the cars and the
+  player). `CityAiManager::lrand48` falls back to the session's stream (`applicationRandom48`) for a controller call
+  outside a world frame (the WantedLevelManager's raise of 23 / 24).
+- `CityVehiclePhysics` binds playSiren / stopSiren (SoundManager::playEx / stop / setSourcePos through RetailAudio),
+  the UpdatePhysic siren tail (`Effects::siren`, `sirenOnCalls`), and the held crew: `spawnNPCInVehicle(48, -1)`
+  answers a counted crew object whose getOutOfVehicle is counted (`crewHeld`); its other calls throw (open item 1).
+- CityRender draws the +884 node: `readCityCopLightsClip` (the AUTO_SceneAnims_Range clip plus the library's
+  CVisibility tracks), `appendCityCopLights` per police car slot, `cityVehicleSirenTime` (the looping timeline) and
+  `poseCityCopLights` under the car's cop_lights-node, queued additive with the tail's words.
+- The stand-ins: `cityNativeCopUnits` and both `policeContact` lambdas skip a police car with its controller, so
+  `setPursuers` no longer counts it (its EvNPCVehicle 18 / 19 reach +72 through the AIManager's forwarder);
+  walkCitySpawns' despawn hook ports the cop car keep (`copCarDespawnKeeps`).
+
+Deviations (checked):
+
+- The +884 grab's time: the original grabs the cop_lights pool node at `Vehicle::OnSpawn` (hasSceneNodePool &&
+  !sceneNode -> grabSceneNode) and drops it at despawn. CityRender's draw data cannot grow after the load, so
+  `appendCityCopLights` appends each police car slot's node geometry at the load (as OG-511's smoke / fire pool nodes),
+  drawn only while the slot's spawned car shows it. Nothing the original draws changes; the load's "Presented ... retail
+  opening scene triangles" count grows by 64 per police car slot (177709 -> 177901 in every matrix case).
+- `readCityCopLightsClip` adds the library's CVisibility tracks to the clip, which `readClipIndexed` cuts to the
+  transform classes for every CityRender clip (the generic posers throw on a visibility channel); only
+  `poseCityCopLights` reads it. Other pool / effect scenes with CVisibility tracks are not audited (follow-up).
+
+Evidence: `city_vehicle_steering_test` "police car" (addAI at level 2: +344 0x2000 and a side bit; sight, EvNPCVehicle
+18 and playSiren in one frame, lit by the same frame's tail with flags 0x200 / 2 off and type 13; states 8 then 4;
+24 and 23; the crew case clears +344, removes the controller and hides the node), "cop_lights" (two meshes flashing by
+their CVisibility tracks on car_cop.bdae's roof), "SpawnPoint cars" (a kind-3 car's controller, two lrand48);
+`--pedestrian-hit-smoke-test`'s "OG-531: police car" line (a SpawnPoint police car at level 2: sight, siren, the lit
+node in the presented frame, +72, the crew; build/reviews/OG-531/screenshots).
+
+Review diagnostic: `OPENGANGSTAR_OG531_NO_COP_CAR_AI=1` gives a police car the OG-435 follower and the stand-ins, as
+before OG-531 (the 18-case matrix is byte-identical to b185 with it). `OPENGANGSTAR_OG531_COP_VIEW=1` draws the smoke's
+watched frames from behind the police car (the frame dump); nothing else changes.
+
+Open (ticket text in build/reviews/OG-531/notes.md):
+1. The crew's NPCs: spawnNPCInVehicle 0x316331 (a FatCop seated in the car), Character::getOutOfVehicle 0x2f4ead's exit
+   animation and Character::exitVehicle 0x2f6000's addAI (CopController) and attackTarget 0x2fe338.
+2. The traffic cars have no driver NPC (+696 NULL, OG-469's deviation): the crew case's driver disable is skipped.
+3. PlayerTest +368 (playerMoveTarget) is NULL in the vehicle host.
+
 ## Native adaptations (checked)
 
 - `setPursuers(count)` turns the native pursuer count into one category-3 EvNPC 18 or 19 event per

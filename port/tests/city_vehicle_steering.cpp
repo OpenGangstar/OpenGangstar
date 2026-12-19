@@ -928,8 +928,10 @@ void trafficCar(const CityActor& car, const CityActor& trafficActor)
 // OG-469: SpawnPoint::spawn 0x3067d5's car part on CityRender's default path (CityVehicleBody::spawn, which
 // updateCitySpawns' spawn callback calls): OnSpawn's Vehicle at the spawn pose, then for a traffic group (3)
 // setSpeed 0x3069ac and AIManager::addAI(vehicle, 0) 0x3069ba in the CityPlayback's one AIManager (one lrand48);
-// a parked group (11, cmp #0xb at 0x3069a6) gets no AI; a kind-3 car (CopVehicleController) keeps the OG-435
-// follower. The AI car then drives itself in the world's frames (each arrival's EvNPCVehicle {19, 1} runs
+// a parked group (11, cmp #0xb at 0x3069a6) gets no AI; OG-531: a kind-3 car gets its CopVehicleController
+// (0x340398: state 1's GetNextRandomPos, then onEvent(EvWantedLevelChanged); at wanted level 1 its pursuit's side
+// lrand48. At level 0 the event's switchState(1) takes a second GetNextRandomPos from the cached edge, which the
+// flat fixture's two neighbourless triangles cannot give: the live smoke covers it). The AI car then drives itself in the world's frames (each arrival's EvNPCVehicle {19, 1} runs
 // civ_vehicle's getNextPoint: one more GetNextRandomPos lrand48), its pose is its Vehicle's, and its despawn
 // (~Vehicle: clean's removeAI) takes its controller out of the AIManager.
 // Follows a stream from the libc default seed (RetailRandom48 cannot be copied): draws since the last sync.
@@ -970,13 +972,22 @@ void spawnPointCars(const CityActor& car, const CityActor& trafficActor)
                 counter->sync(rig->random48) == 0 && rig->physics().worldAiControllers() == controllers,
             "A parked SpawnPoint car drew lrand48, follows a mover or holds a controller.");
 
-    // Cop traffic (group 3, kind 3): the OG-435 follower, no draw, no controller.
+    // OG-531: cop traffic (group 3, kind 3): its CopVehicleController (state 1) at wanted level 1, two lrand48 (the
+    // constructor's switchState(1) and the pursuit's side), +344 0x2000; the AIManager's player takes the player's scene.
+    std::int32_t level = 1;
+    rig->owner->aiManager()->wantedLevel = [&level]() -> std::int32_t& { return level; };
+    rig->owner->playerCarState372 = [] { return 0; };
     auto police = std::make_unique<CityVehicleBody>();
-    require(!police->spawn(*cop, rig->terrain, {-2400, -6000, 0}, 0, ground({-2400, -6000, 0}), 3, *rig->owner, rig->world),
-            "A cop traffic car was given the civilian vehicle AI.");
-    require(police->physics->following() && !police->physics->aiState() && counter->sync(rig->random48) == 0 &&
-                rig->physics().worldAiControllers() == controllers,
-            "A cop traffic car does not follow its mover, drew lrand48 or holds a controller.");
+    require(police->spawn(*cop, rig->terrain, {-2400, -6000, 0}, 0, ground({-2400, -6000, 0}), 3, *rig->owner, rig->world),
+            "A cop traffic car was not given its CopVehicleController.");
+    const auto copDraws = counter->sync(rig->random48);
+    require(!police->physics->following() && police->physics->aiState() == std::optional<std::uint32_t>{1} &&
+                copDraws == 2 && rig->physics().worldAiControllers() == controllers + 1 &&
+                (police->physics->vehicle().vehicleFlags() & 0x2000u) && rig->owner->aiManager()->playerHasScene(),
+            "A cop traffic car is not CopVehicleController's state 1 pursuing the player (" + std::to_string(copDraws) +
+                " lrand48).");
+    police.reset(); // ~Vehicle: clean's removeAI
+    require(rig->physics().worldAiControllers() == controllers, "The despawned cop car's controller stayed.");
 
     // Civilian traffic (group 3, kind 0): setSpeed, addAI(vehicle, 0), one lrand48.
     auto traffic = std::make_unique<CityVehicleBody>();
@@ -1000,7 +1011,6 @@ void spawnPointCars(const CityActor& car, const CityActor& trafficActor)
     require(refused, "SpawnPoint::spawn reused a car slot that holds a Vehicle.");
 
     parked.reset();
-    police.reset();
     // The world's frames drive it towards its GetNextRandomPos destination (the player's car stands still): its
     // pose is its Vehicle's, and no frame draws lrand48 before the arrival (within 500 cm: EvNPCVehicle {19, 1} ->
     // getNextPoint's next GetNextRandomPos). The flat fixture's two triangles have no neighbours, so the walk past
@@ -1031,8 +1041,168 @@ void spawnPointCars(const CityActor& car, const CityActor& trafficActor)
     require(rig->physics().worldAiControllers() == controllers &&
                 rig->owner->aiManager()->manager().vehicleControllers().size() == controllers,
             "The despawned traffic car's controller stayed in the AIManager.");
-    std::cout << "SpawnPoint cars: parked and cop traffic without AI, civilian traffic civ_vehicle 1 (one lrand48), "
+    std::cout << "SpawnPoint cars: parked without AI, cop traffic CopVehicleController 1, civilian traffic civ_vehicle 1 (one lrand48), "
               << initial << " -> " << remaining() << " cm in " << frames << " frames without a draw, controller gone at despawn\n";
+}
+
+// OG-531: a SpawnPoint police car's CopVehicleController (WANTED.md "OG-531"). At wanted level 2 addAI's
+// onEvent(EvWantedLevelChanged) pursues the on-foot player (+140 the AIManager's player, +344 0x2000 and one side bit
+// from lrand48); Vehicle::_processAIFlags 0x312c82 then sees him within 30 m (LevelObject::canSeeLevelObject over the
+// vehicle world): +344 0x4000, EvNPCVehicle 18 (the WantedLevelManager first, then state 8: +776 = +188, 0x1000),
+// Vehicle::playSiren 0x312021 (SoundManager::playEx(241, loop), bit 27) and the frame's UpdatePhysic siren(on) tail
+// (the +884 node shown, flags 0x200 / 2 off, type 13); within 15 m of the standing player EvNPCVehicle 24 (state 4:
+// freeze), whose 0x80 branch raises EvNPCVehicle 23 on the next frame: the crew case (spawnNPCInVehicle(48) held,
+// getOutOfVehicle counted), clearOnAlert (stopSiren), +344 = 0 and EvVehicleDeactivated (the controller goes); the
+// next siren(off) tail hides the node again.
+void copCarPursuit(const CityActor& car, const CityActor& trafficActor, FileSystemBase& files)
+{
+    auto rig = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, -8000, 0});
+    RetailColladaAnimatorDatabase animators(files);
+    cityBindExplosionAnimators(rig->terrain, &animators); // the pool scenes' ranges (cop_lights.bdae's for +884)
+    rig->physics().setDriving(false);
+    rig->owner->vehicle->occupied = false;
+    rig->owner->player->position = {0, 0, 0};
+    auto cop = std::make_unique<CityActor>(trafficActor);
+    cop->vehicleRecord->vehicleWords[0] = 3;
+    auto manager = rig->owner->aiManager();
+    std::int32_t level = 2;
+    std::vector<std::pair<std::int32_t, std::int32_t>> wanted;
+    manager->wanted = [&](const RetailAiEvent& e) { wanted.push_back({e.eventId(), e.value()}); };
+    manager->wantedLevel = [&level]() -> std::int32_t& { return level; };
+    manager->processWantedLevel = [] {};
+    rig->owner->playerObjectWord = [](bool) -> RetailLevelObject* { return nullptr; };
+    rig->owner->playerCarState372 = [] { return 0; };
+    for (int frame = 0; frame < 10; ++frame) rig->frame(16, 0, 0);
+    const std::array<float, 3> at{0, 2500, 0};
+    const auto contact = rig->terrain.groundContact(at);
+    require(contact.has_value(), "The flat fixture has no ground under the police car.");
+    auto police = std::make_unique<CityVehicleBody>();
+    require(police->spawn(*cop, rig->terrain, at, 0, contact->triangle, 3, *rig->owner, rig->world),
+            "The police car was not given its CopVehicleController.");
+    auto& v = police->physics->vehicle();
+    const auto& e = police->physics->effects();
+    require(v.aiTarget() == manager->playerObject() && (v.vehicleFlags() & 0x2000u) &&
+                ((v.vehicleFlags() & 0x300000u) == 0x100000u || (v.vehicleFlags() & 0x300000u) == 0x200000u) &&
+                police->physics->aiState() == std::optional<std::uint32_t>{1},
+            "addAI's onEvent(EvWantedLevelChanged) at level 2 did not pursue the player (+344 0x2000 and a side bit).");
+    require(e.hasSirenNode && !e.siren.visible && !e.siren.lighting, "The police car has no hidden +884 grab.");
+    CityPlayback::AiScope scope(*rig->owner, rig->world, rig->terrain);
+    std::vector<std::uint32_t> states;
+    int sight = -1, siren = -1, lit = -1, crew = -1, hidden = -1;
+    for (int frame = 0; frame < 1500 && hidden < 0; ++frame) {
+        manager->placePlayer({0, 0, 0});
+        rig->frame(16, 0, 0);
+        if (const auto s = police->physics->aiState(); s && (states.empty() || states.back() != *s)) states.push_back(*s);
+        if (sight < 0 && (v.vehicleFlags() & 0x4000u)) sight = frame;
+        if (siren < 0 && police->physics->sirenPlays()) {
+            siren = frame;
+            require(v.vehicleFlags() & 0x08000000u, "playSiren did not set +344 bit 27.");
+        }
+        if (lit < 0 && e.siren.visible) {
+            lit = frame;
+            require(!e.siren.lighting && !e.sirenBackfaceCulling && e.siren.materialType == 13 && e.sirenLooping,
+                    "The siren(on) tail did not give the +884 node flags 0x200 / 2 off and type 13.");
+        }
+        if (crew < 0 && manager->crewHeld() == 1) {
+            crew = frame;
+            require(!police->physics->aiState() && v.vehicleFlags() == 0,
+                    "The crew case did not clear +344 and remove the controller (EvVehicleDeactivated).");
+        }
+        if (crew >= 0 && !e.siren.visible) hidden = frame;
+    }
+    const auto count = [&](std::int32_t value) {
+        return std::count(wanted.begin(), wanted.end(), std::pair<std::int32_t, std::int32_t>{19, value});
+    };
+    require(sight >= 0 && siren == sight && lit == sight && count(18) == 1,
+            "The police car did not see the player (+344 0x4000, EvNPCVehicle 18 to the WantedLevelManager) and play its "
+            "siren, lit by the same frame's UpdatePhysic tail (sight " + std::to_string(sight) + ", siren " + std::to_string(siren) +
+                ", lit " + std::to_string(lit) + ", 18 x " + std::to_string(count(18)) + ").");
+    require(states.size() >= 2 && states[0] == 8 && states[1] == 4 && count(24) == 1 && count(23) == 1,
+            "The pursuit did not run states 8 then 4 with EvNPCVehicle 24 and 23.");
+    require(crew >= 0 && hidden == crew && police->physics->sirenPlays() == 1,
+            "The crew case did not run, or the +884 node was not hidden by the frame's siren(off) tail.");
+    std::cout << "police car: pursuit at level 2, sight / playSiren at frame " << sight << ", lit at " << lit
+              << ", states 8 4, crew at frame " << crew << " (held), hidden at " << hidden << "; "
+              << police->physics->sirenOnCalls() << " siren(on) / " << police->physics->sirenOffCalls()
+              << " siren(off) calls\n";
+}
+
+// OG-531: the +884 cop_lights node as CityRender builds and draws it: the pool scene's two mesh nodes (appendScene's
+// marker meshes, the grab's flag 2 off), each with its CVisibility track; cityVehicleSirenTime's looping timeline; and
+// poseCityCopLights under car_cop.bdae's cop_lights-node, a hidden node's range collapsed.
+void copLightsDraw(FileSystemBase& files, const CityAssets& city)
+{
+    const auto scene = loadCityScene(files, "cop_lights.bdae");
+    RetailColladaAnimatorDatabase animators(files); // CityRender's animatorDatabase (the load's one decode)
+    const auto clip = readCityCopLightsClip(animators, scene);
+    std::size_t visibilityTracks = 0;
+    for (const auto& channel : clip.channels)
+        if (channel.transform == CityAnimationTransform::visibility) ++visibilityTracks;
+    require(visibilityTracks == 2 && clip.durationMs > 0,
+            "cop_lights.bdae has not its two CVisibility tracks (" + std::to_string(visibilityTracks) + " of " +
+                std::to_string(clip.channels.size()) + ", " + std::to_string(clip.durationMs) + " ms).");
+    CityDrawData draw;
+    const auto lights = appendCityCopLights(draw, city, scene);
+    require(lights.meshes.size() == 2 && lights.surfaceCount >= 2, "cop_lights.bdae did not append its two mesh nodes.");
+    std::size_t triangles = 0;
+    for (std::size_t i = lights.firstSurface; i < lights.firstSurface + lights.surfaceCount; ++i) {
+        require(draw.surfaces[i].material && !(draw.surfaces[i].material->flags & 2u),
+                "A cop_lights surface lacks the grab's SetMaterialFlag(siren, 2, false).");
+        triangles += draw.surfaces[i].indexCount / 3;
+    }
+    // The looping timeline (on tail) and the held one (off tail), from each jumpTo.
+    CityVehiclePhysics::Effects effects;
+    effects.hasSirenNode = true;
+    effects.siren.visible = true;
+    effects.siren.timelineStartMs = 0;
+    effects.siren.timelineEndMs = static_cast<int32_t>(clip.durationMs);
+    effects.siren.jumps = 1;
+    effects.siren.timelineScale = 1;
+    effects.sirenLooping = true;
+    uint32_t jumps = 0;
+    float timeline = 0;
+    const float end = static_cast<float>(clip.durationMs);
+    auto t = cityVehicleSirenTime(effects, jumps, timeline, 20);
+    require(t && *t == 20 && jumps == 1, "The siren timeline did not start at its jump.");
+    t = cityVehicleSirenTime(effects, jumps, timeline, end);
+    require(t && std::abs(*t - 20) < 0.01f, "The looping siren timeline did not wrap past its end.");
+    effects.sirenLooping = false;
+    t = cityVehicleSirenTime(effects, jumps, timeline, end);
+    require(t && *t == end, "A timeline without setLoop(true) is not held at its end.");
+    effects.siren.visible = false;
+    require(!cityVehicleSirenTime(effects, jumps, timeline, 20), "A hidden +884 node is animated.");
+    // Posed under car_cop.bdae's cop_lights-node.
+    auto carActor = std::make_shared<CityActor>();
+    carActor->model = loadCityScene(files, "car_cop.bdae");
+    carActor->scale = {1, 1, 1};
+    require(cityCarHasCopLightsMount(carActor->model), "car_cop.bdae has no cop_lights-node.");
+    CitySpawnMesh mesh{0, 0, 0, carActor, {}, {}, {}, {}, {}};
+    const std::array<float, 3> position{1000, 2000, 30}, rotation{0, 0, 90};
+    std::array<std::size_t, 2> hiddenTimes{};
+    for (uint32_t ms = 0; ms <= clip.durationMs; ms += 10) {
+        poseCityCopLights(mesh, position, rotation, nullptr, scene, clip, lights, static_cast<float>(ms), draw.vertices.data());
+        for (std::size_t m = 0; m < lights.meshes.size(); ++m) {
+            const auto& part = lights.meshes[m];
+            const auto* first = draw.vertices.data() + part.firstVertex;
+            bool collapsed = true;
+            for (std::size_t i = 1; i < part.positions.size(); ++i)
+                if (first[i].position != first[0].position) collapsed = false;
+            if (collapsed) {
+                ++hiddenTimes[m];
+                continue; // a degenerate range draws nothing wherever it lies
+            }
+            const auto& p = first[0].position;
+            require(std::hypot(p[0] - position[0], p[1] - position[1]) < 400 && p[2] > position[2],
+                    "A cop_lights vertex is not on the car's roof (" + std::to_string(p[0]) + ", " + std::to_string(p[1]) +
+                        ", " + std::to_string(p[2]) + ").");
+        }
+    }
+    const std::size_t samples = clip.durationMs / 10 + 1;
+    require(hiddenTimes[0] > 0 && hiddenTimes[0] < samples && hiddenTimes[1] > 0 && hiddenTimes[1] < samples &&
+                hiddenTimes[0] != hiddenTimes[1],
+            "The cop_lights meshes do not flash by their CVisibility tracks.");
+    std::cout << "cop_lights: 2 meshes (" << triangles << " triangles), clip " << clip.durationMs << " ms, hidden samples " << hiddenTimes[0] << " / "
+              << hiddenTimes[1] << " of " << clip.durationMs / 10 + 1 << "\n";
 }
 
 // Holds a control for one second of 50 ms frames in a car already moving (forward, or backward when reverse)
@@ -1558,6 +1728,8 @@ int main(int argc, char** argv) try {
     sharedAiManager(car, cityRetailVehicleActor(opening, "aCooper_00"));
     trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     spawnPointCars(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    copCarPursuit(car, cityRetailVehicleActor(opening, "aPickup_00"), files); // OG-531
+    copLightsDraw(files, city);                                               // OG-531
     worldCarChainExplosion(car, cityRetailVehicleActor(opening, "aPickup_00"), files);
     worldCarWreckDraw(car, cityRetailVehicleActor(opening, "aPickup_00"), files); // OG-511
 

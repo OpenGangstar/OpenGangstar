@@ -20,6 +20,7 @@
 #include "retail_random48.h"
 #include "retail_random_position.h"
 #include "retail_randomizer.h"
+#include "retail_raycast.h"
 #include "retail_scene.h"
 #include "retail_scene_pool.h"
 #include "retail_timeline.h"
@@ -146,7 +147,9 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     const CityVehicleCallees *callees = nullptr;
     CityVehicleStatistics *statistics = nullptr;
     std::array<float, 2> deformationWords{};
-    std::uint64_t sirenOffCalls = 0; // OG-524: UpdatePhysic's siren(off) of a kind-3 car without a cop_lights node
+    std::uint64_t sirenOffCalls = 0; // OG-524: UpdatePhysic's siren(off) tail of a kind-3 car
+    std::uint64_t sirenOnCalls = 0;  // OG-531: UpdatePhysic's siren(on) tail (0x30f266)
+    std::uint64_t sirenPlays = 0;    // OG-531: Vehicle::playSiren's SoundManager::playEx(241, loop) calls
     std::uint32_t collisionCount = 0;
     RetailVehiclePoint shadowPosition{};
     RetailSceneQuaternion shadowRotation{0, 0, 0, 1};
@@ -230,18 +233,17 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
     void selectLights(RetailVehicle &, std::int32_t) override { unreachable("Vehicle selectLights (no light mounts)"); }
     void lightsOff(RetailVehicle &) override { unreachable("Vehicle lightsOff (no light mounts)"); }
-    // UpdatePhysic 0x30f1ee / 0x30f266 (+240 == 3): off (flags344 bit 27 clear) hides +884, the cop_lights.bdae pool
-    // node Vehicle::grabSceneNode 0x310499 grabs and hangs under the model's cop_lights-node (retail car_cop.bdae has
-    // one), and stops its timeline. grabSceneNode already hides that node (setVisible(false)) and only the on branch
-    // shows it and starts its timeline, so while the siren was never on the off call changes nothing the original
-    // draws. OG-524: a CityRender Vehicle has no pooled scene (no light mounts, above), so the node is not built here;
-    // the off call is counted per car (sirenOffCalls). On (bit 27: Vehicle::playSiren 0x312021, whose only caller is
-    // _processAIFlags' pursuit sight test under flags344 0x2000, set only by CopVehicleController::pursue, which no
-    // CityRender car runs: VEHICLE.md OG-469) stays unreachable; drawing the lit node belongs to that ticket.
-    void siren(RetailVehicle &, bool on) override {
-        if (on) unreachable("Vehicle siren lights on (cop_lights pool node)");
-        ++sirenOffCalls;
-    }
+    // UpdatePhysic's siren tail of a kind-3 car (+240 == 3, 0x30f1d8): +884 is the cop_lights.bdae pool node Vehicle::
+    // grabSceneNode 0x310499 grabs (with the smoke and fire nodes, so every model with the smoke dummy has one; every
+    // retail car model has it) and hangs under the model's cop_lights-node (retail car_cop.bdae has one). OG-531:
+    // its words (Effects::siren), which the renderer draws.
+    //  - off 0x30f1ee (flags344 bit 27 clear): vt+0x50 setVisible(false); the first animator's timeline setLoop(false),
+    //    jumpTo(+0x10 start), setScale(0);
+    //  - on 0x30f266 (bit 27: Vehicle::playSiren 0x312021): vt+0x4c getVisibility; only a hidden node (0x30f650):
+    //    SetMaterialFlag(0x200, false), SetMaterialFlag(2, false), SetMaterialType(13), setVisible(true), timeline
+    //    setLoop(true), jumpTo(start), setScale(1).
+    // The world session's host is RetailWorldVehiclePhysics::siren (world_host_vehicle_physics.cpp).
+    void siren(RetailVehicle &, bool on) override;
     void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
         // Vehicle::Load's loadUnpooledScene block (0x31016a..0x310394): +324 skin, +676..+688 wheels, +692 exterior.
         auto &root = scene.root();
@@ -259,6 +261,10 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
             effects.glass.lighting = false;
             effects.glass.materialType = 25;
             effects.light.materialType = 13;
+            // OG-531: the +884 cop_lights grab of the same block: SetMaterialFlag(siren, 2, false), setVisible(siren,
+            // false) (its timeline's setLoop is not called there; the siren tail's off call stops it).
+            effects.hasSirenNode = true;
+            effects.siren.lighting = false;
         }
     }
     void finishLoadScene(RetailVehicle &, RetailActorScene &) override {
@@ -385,12 +391,15 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
     std::int32_t playSound(std::int32_t id, bool loop, bool) override {
         if (id == 119) ++effects.fireSounds; // OG-509: Vehicle::Update's dead branch (0x313ccc)
+        if (id == 241) ++sirenPlays;         // OG-531: Vehicle::playSiren 0x312021
         if (auto *audio = callees ? callees->audio : nullptr) {
             audio->setUnknown140(true);
             audio->play(static_cast<unsigned>(id), loop);
             audio->setUnknown140(false);
         }
-        return 0;
+        // OG-531: SoundManager::playEx 0x352b69 returns 1 whether or not flag 2 let it play (RetailWorldSound::
+        // playBracketed): playSiren stores it in +0x180 and sets flags344 bit 27 for it (>= 0).
+        return 1;
     }
     void stopSound(std::int32_t id) override {
         if (auto *audio = callees ? callees->audio : nullptr)
@@ -495,15 +504,21 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
             unreachable("ISceneNode::setRotation of a Vehicle node other than the shadow");
         shadowRotation = q;
     }
-    void stopSoundChannel(std::int32_t, std::int32_t, std::int32_t) override { unreachable("SoundManager::stop(channel)"); }
-    void setSoundSourcePosition(std::int32_t, std::int32_t, const RetailVehiclePoint &) override {
-        unreachable("SoundManager::setSourcePos 0x35294d");
+    // OG-531: Vehicle::stopSiren 0x308171's SoundManager::stop(241, +0x180, 1000) 0x353375 (flag 2, nativeStopSoundBig;
+    // channel and fade are not read on Android) and _processAIFlags' setSourcePos(241, +0x180, position) 0x35294d (the
+    // CSound slot's vt+0x18, an Android `bx lr`), as RetailWorldSound's.
+    void stopSoundChannel(std::int32_t id, std::int32_t, std::int32_t) override {
+        if (auto *audio = callees ? callees->audio : nullptr)
+            audio->stop(static_cast<unsigned>(id));
     }
-    // _processAIFlags' sight test runs only with flags344 0x2000 (a CopVehicleController pursuit); no CityRender AI car
-    // sets it (OG-441: race 0xc00 | 0x10000000, chase 0x401800 | 0x100000 / 0x200000, traffic 0xc00).
-    bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &, RetailVehiclePoint &) override {
-        unreachable("LevelObject::canSeeLevelObject 0x317381 (flags344 0x2000)");
+    void setSoundSourcePosition(std::int32_t id, std::int32_t channel, const RetailVehiclePoint &position) override {
+        if (auto *audio = callees ? callees->audio : nullptr)
+            audio->setSourcePos(id, channel, position);
     }
+    // OG-531: LevelObject::canSeeLevelObject 0x317381 of _processAIFlags' pursuit (flags344 0x2000: CopVehicleController::
+    // pursue) toward the AI target (+140: the AIManager's player LevelObject or the player's car), over this world's
+    // bodies (CityVehicleWorld::Impl::sight).
+    bool canSeeLevelObject(RetailVehicle &v, RetailLevelObject &target, RetailVehiclePoint &point) override;
     // OG-441: the AI target's vt+0x58 GetSpeed: Vehicle::GetSpeed 0x307ba5 for the player's car, the LevelObject base
     // 0x2f1431 (0.0f, the slot Character keeps) for the player on foot.
     float objectSpeed(RetailLevelObject &target) override { return target.getSpeed(); }
@@ -514,8 +529,10 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
                                    "the application Randomizer.");
         return randomizer->rand();
     }
-    const RetailLevelObject *playerUnknown312() override { unreachable("PlayerTest +312"); }
-    bool playerUnknown372() override { unreachable("PlayerTest +372"); }
+    // OG-531: PlayerTest +312 / +372 (Vehicle::isDrivenByPlayer, playSiren's guard) through the session's AIManager
+    // (CityAiManager::Player::object312 / carState372). +368 stays playerMoveTarget's (above).
+    const RetailLevelObject *playerUnknown312() override;
+    bool playerUnknown372() override;
     RetailTrailManager &trailManager() override { return trails; }
     void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool) override { unreachable("ITimelineController::setLoop"); }
     void addPooledChild(RetailVehicle &, RetailActorSceneNode &, RetailActorScene &) override {
@@ -621,6 +638,8 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     // timelines (their constructAnimator's CTimelineController range; none: the database has no animation of them).
     RetailColladaAnimatorDatabase *explosionAnimators = nullptr;
     std::optional<RetailVehicleTimeline> smokeTimeline, fireTimeline;
+    // OG-531: the cop_lights.bdae pool root's first animator timeline range (Vehicle +884, the siren tail's timeline).
+    std::optional<RetailVehicleTimeline> copLightsTimeline;
     // OG-485: PlayerTest::GetPlayer()'s one Box2DUserInfo owner (LevelObject::s_type category 8): the player's body
     // (CityCharacterBody) and every car's setDriver identity while the player drives it.
     RetailPhysicsOwnerState playerIdentity{8, 0, 0, 0};
@@ -969,12 +988,56 @@ struct CityAiManager::Impl final : RetailAiWorld {
     Side *pedestrianSide = nullptr; // OG-501
     Side *vehicleSide = nullptr;
     Player *installed = nullptr;
+    // OG-531: CityAiManager::foreignObject (no side knows it; it is never a controller's subject or target).
+    std::shared_ptr<CityPlayerLevelObject> foreign;
+    // OG-531: the held crew of CopVehicleController's EvNPCVehicle 23 case (CityAiManager::crewHeld).
+    struct HeldCrew final : RetailAiNpc {
+        std::uint64_t exits = 0;
+        [[noreturn]] static void heldCrewCall(const char *member) {
+            throw std::logic_error(std::string("OG-531: ") + member + " of the held cop crew (GameObjectManager::"
+                                   "spawnNPCInVehicle 0x316331 has no CityRender NPC; WANTED.md \"OG-531\").");
+        }
+        // Character::getOutOfVehicle(true, false) 0x2f4ead: counted (the crew stays held: no Character to walk out).
+        void getOutOfVehicle(bool, bool) override { ++exits; }
+        RetailAiObject object() override { heldCrewCall("LevelObject"); }
+        std::uint32_t &flags356() override { heldCrewCall("NPC +356"); }
+        std::int32_t category428() override { heldCrewCall("NPC +428"); }
+        std::uint32_t flags4() override { heldCrewCall("LevelObject +4"); }
+        std::uint32_t &movementFlags() override { heldCrewCall("Character +236"); }
+        RetailAiObject target() override { heldCrewCall("Character +260"); }
+        RetailAiPoint searchOrigin() override { heldCrewCall("NPC +360"); }
+        std::array<float, 4> rotation372() override { heldCrewCall("NPC +372"); }
+        void goToNextPoint(bool) override { heldCrewCall("NPC::goToNextPoint"); }
+        void wait(std::int32_t) override { heldCrewCall("NPC::wait"); }
+        void goToLocation(const RetailAiPoint &) override { heldCrewCall("NPC::goToLocation"); }
+        void runToLocation(const RetailAiPoint &) override { heldCrewCall("NPC::runToLocation"); }
+        void setTarget(RetailAiObject) override { heldCrewCall("NPC::SetTarget"); }
+        void attackTarget(RetailAiObject) override { heldCrewCall("NPC::attackTarget"); }
+        void goToVehicle(RetailAiObject, bool, bool, bool, bool) override { heldCrewCall("NPC::goToVehicle"); }
+        void clearOnAlert() override { heldCrewCall("NPC::clearOnAlert"); }
+        void freeze() override { heldCrewCall("NPC::freeze"); }
+        void flee(const RetailAiPoint &) override { heldCrewCall("NPC::flee"); }
+        void goToIdle() override { heldCrewCall("Character::goToIdle"); }
+        bool canSeeLevelObject(RetailAiObject, RetailAiPoint &) override { heldCrewCall("LevelObject::canSeeLevelObject"); }
+        void setRotation(const std::array<float, 4> &) override { heldCrewCall("LevelObject::SetRotation"); }
+        std::int32_t weaponType() override { heldCrewCall("Weapon::getWeaponType"); }
+        RetailAiPoint position() override { heldCrewCall("NPC::GetPosition"); }
+        RetailAiPoint nextRandomPos(std::int32_t, std::int32_t, const RetailAiPoint &) override {
+            heldCrewCall("PhysicAttributes::GetNextRandomPos");
+        }
+        bool isEnabled() override { heldCrewCall("LevelObject::isEnabled"); }
+        void enable() override { heldCrewCall("NPC::Enable"); }
+        void disable() override { heldCrewCall("NPC::Disable"); }
+        bool sceneVisible() override { heldCrewCall("ISceneNode::isVisible"); }
+        void show() override { heldCrewCall("Character::show"); }
+    } heldCrew;
     // Declared last: AIManager() 0x340129 attaches 17, 18, 20 and 21 after the WantedLevelManager's attaches.
     std::unique_ptr<RetailAiManager> manager;
 
     explicit Impl(CityAiManager &o) : owner(o) {
         tables.setup();
         playerLevelObject = std::make_shared<CityPlayerLevelObject>(level);
+        foreign = std::make_shared<CityPlayerLevelObject>(level);
         binding.attach(22, forwarder);
         binding.attach(16, forwarder);
         binding.attach(19, forwarder);
@@ -1027,9 +1090,11 @@ struct CityAiManager::Impl final : RetailAiWorld {
                     return *position;
         throw std::logic_error("OG-463: GetPosition of an AI object no side of the AIManager knows.");
     }
-    RetailAiObject playerUnknown312() override { unreachable("PlayerTest +312 (AIManager)"); }
-    RetailAiObject playerUnknown368() override { unreachable("PlayerTest +368 (AIManager)"); }
-    bool playerUnknown372() override { unreachable("PlayerTest +372 (AIManager)"); }
+    // OG-531: PlayerTest +312 / +368 / +372 (CopVehicleController::onEvent 0x341a3d's EvNPCVehicle 23 guard) through the
+    // installed Player.
+    RetailAiObject playerUnknown312() override { return needPlayer().object312(); }
+    RetailAiObject playerUnknown368() override { return needPlayer().object368(); }
+    bool playerUnknown372() override { return needPlayer().carState372(); }
     // OG-499: the session's WantedLevelManager (CityAiManager::wantedLevel / processWantedLevel).
     std::int32_t &wantedLevel() override {
         if (!owner.wantedLevel)
@@ -1046,10 +1111,18 @@ struct CityAiManager::Impl final : RetailAiWorld {
             if (side)
                 if (auto *random = side->random48())
                     return static_cast<std::int32_t>(random->lrand48());
+        if (owner.applicationRandom48)
+            if (auto *random = owner.applicationRandom48())
+                return static_cast<std::int32_t>(random->lrand48());
         throw std::logic_error("OG-463: an AIManager controller drew lrand48 without the application lrand48 stream.");
     }
-    RetailAiNpc *spawnNpcInVehicle(RetailAiVehicle &, std::int32_t, std::int32_t) override {
-        unreachable("GameObjectManager::spawnNPCInVehicle 0x316331 (CopVehicleController)");
+    // OG-531: GameObjectManager::spawnNPCInVehicle 0x316331 of CopVehicleController::onEvent's EvNPCVehicle 23 case
+    // (metatype 48 FatCop, -1). CityAiManager::crewHeld: the held crew (getOutOfVehicle counted, nothing else of it
+    // reachable). Only that case and metatype reach it.
+    RetailAiNpc *spawnNpcInVehicle(RetailAiVehicle &, std::int32_t metatype, std::int32_t slot) override {
+        if (metatype != 48 || slot != -1)
+            unreachable("GameObjectManager::spawnNPCInVehicle 0x316331 of a metatype other than the FatCop crew");
+        return &heldCrew;
     }
     void gomRemove(RetailAiNpc &) override { unreachable("GameObjectManager Remove (VehicleController state 11)"); }
     void gomAdd(RetailAiNpc &, std::int32_t) override { unreachable("GameObjectManager::Add 0x31502d"); }
@@ -1105,6 +1178,11 @@ CityAiManager::PlayerScope::PlayerScope(CityAiManager &a, Player &player) : ai(a
 }
 CityAiManager::PlayerScope::~PlayerScope() { ai.state->installed = saved; }
 RetailLevelObject *CityAiManager::playerObject() { return state->playerLevelObject.get(); }
+RetailLevelObject *CityAiManager::foreignObject() { return state->foreign.get(); }
+std::uint64_t CityAiManager::crewHeld() const { return state->heldCrew.exits; }
+RetailLevelObject *CityAiManager::Player::object312() { unreachable("PlayerTest +312 (no CityRender player word)"); }
+RetailLevelObject *CityAiManager::Player::object368() { unreachable("PlayerTest +368 (no CityRender player word)"); }
+bool CityAiManager::Player::carState372() { unreachable("PlayerTest +372 (no CityRender car state)"); }
 RetailLevelObject *CityAiManager::playerVehicleObject() { return state->playerVehicle(); }
 void CityAiManager::adoptPlayerScene(const CityActor &player) {
     if (state->playerScene)
@@ -1274,6 +1352,11 @@ RetailRandom48 *CityVehicleWorld::Impl::currentRandom48() {
     for (auto *c : cars)
         if (c->callees && c->callees->random48)
             return c->callees->random48;
+    // OG-531: a controller call outside a world frame and a spawn (the WantedLevelManager's EvWantedLevelChanged /
+    // EvWantedEscaped raise reaching a police car's CopVehicleController: pursue's lrand48, switchState(1)'s
+    // GetNextRandomPos): the session's application stream (CityAiManager::applicationRandom48).
+    if (boundAi && boundAi->applicationRandom48)
+        return boundAi->applicationRandom48();
     return nullptr;
 }
 
@@ -1316,6 +1399,126 @@ std::optional<RetailVehicleTimeline> CityVehiclePhysics::Impl::timeline(RetailVe
         effect.timelineEndMs = range->end;
     }
     return range;
+}
+
+void CityVehiclePhysics::Impl::siren(RetailVehicle &, bool on) {
+    if (!effects.hasSirenNode)
+        throw std::logic_error("OG-531: UpdatePhysic's siren tail of a car without +884 (no smoke dummy: the "
+                               "original dereferences NULL).");
+    auto &node = effects.siren;
+    const auto timeline = contacts.impl().copLightsTimeline; // the pool root's first animator (none: NULL)
+    if (on) {
+        ++sirenOnCalls;
+        if (node.visible)
+            return;
+        effects.sirenBackfaceCulling = false; // SetMaterialFlag(0x200 EMF_BACK_FACE_CULLING, false)
+        node.lighting = false;                // SetMaterialFlag(2 EMF_LIGHTING, false)
+        node.materialType = 13;               // SetMaterialType(13)
+        node.visible = true;
+        if (timeline) {
+            effects.sirenLooping = true;
+            node.timelineStartMs = timeline->start;
+            node.timelineEndMs = timeline->end;
+            node.timelineMs = timeline->start;
+            ++node.jumps;
+            node.timelineScale = 1.0f;
+        }
+        return;
+    }
+    ++sirenOffCalls;
+    node.visible = false;
+    if (timeline) {
+        effects.sirenLooping = false;
+        node.timelineStartMs = timeline->start;
+        node.timelineEndMs = timeline->end;
+        node.timelineMs = timeline->start;
+        ++node.jumps;
+        node.timelineScale = 0.0f;
+    }
+}
+const RetailLevelObject *CityVehiclePhysics::Impl::playerUnknown312() {
+    return contacts.impl().vehicleAi().manager.context().world.playerUnknown312();
+}
+
+bool CityVehiclePhysics::Impl::playerUnknown372() {
+    return contacts.impl().vehicleAi().manager.context().world.playerUnknown372();
+}
+
+// OG-531: LevelObject::canSeeLevelObject 0x317381 (retailLevelObjectCanSeeLevelObject) of this car toward its AI target
+// over PhysicAttributes::s_world (the world's static bodies, cars and Characters). The objects the test can name: this
+// car (its own PhysicAttributes), the world's other cars (category 3, their Box2DUserInfo owner; Vehicle::getDriver: the
+// player for the car he drives, else NULL: CityRender's traffic cars carry no driver NPC) and the AIManager's player
+// LevelObject (PlayerTest, category 8: the world's player identity). Any other object stops.
+bool CityVehiclePhysics::Impl::canSeeLevelObject(RetailVehicle &v, RetailLevelObject &target, RetailVehiclePoint &point) {
+    auto &w = contacts.impl();
+    auto &ai = w.vehicleAi().manager.context().world;
+    struct Host final : RetailRaycastHost {
+        CityVehiclePhysics::Impl &self;
+        RetailVehicle &own;
+        CityVehicleWorld::Impl &w;
+        RetailAiWorld &ai;
+        Host(CityVehiclePhysics::Impl &s, RetailVehicle &v, CityVehicleWorld::Impl &world, RetailAiWorld &a)
+            : self(s), own(v), w(world), ai(a) {}
+        RetailVehicle *car(RetailRayObject object) const {
+            for (auto *c : w.cars)
+                if (c->self && static_cast<const void *>(static_cast<const RetailLevelObject *>(c->self)) == object)
+                    return c->self;
+            return nullptr;
+        }
+        bool isPlayer(RetailRayObject object) {
+            return object && object == static_cast<const void *>(ai.player());
+        }
+        [[noreturn]] static void unboundRaycastCall(const char *callee) {
+            throw std::logic_error(std::string("OG-531: LevelObject::canSeeLevelObject 0x317381 ") + callee +
+                                   " of an object that is no CityRender car or player.");
+        }
+        b2World &world() override { return self.world; }
+        RetailHeightPoint position(RetailRayObject object) override {
+            if (auto *c = car(object))
+                return c->getPosition();
+            if (isPlayer(object))
+                return const_cast<RetailLevelObject *>(static_cast<const RetailLevelObject *>(object))->getPosition();
+            unboundRaycastCall("GetPosition");
+        }
+        std::int32_t category(RetailRayObject object) override {
+            if (car(object))
+                return 3;
+            if (isPlayer(object))
+                return 8;
+            unboundRaycastCall("LevelObject::s_type");
+        }
+        RetailHeightController &physicAttributes(RetailRayObject object) override {
+            if (object != static_cast<const void *>(static_cast<const RetailLevelObject *>(&own)))
+                unboundRaycastCall("PhysicAttributes (not the seeing car)");
+            auto *attributes = own.physicAttributesObject();
+            if (!attributes)
+                throw std::logic_error("OG-531: canSeeLevelObject reads PhysicAttributes +24 (NULL in the original crashes).");
+            return self.attributes.heightController(*attributes);
+        }
+        const RetailPhysicsOwnerState *ownerIdentity(RetailRayObject object) override {
+            if (!object)
+                return nullptr;
+            if (auto *c = car(object))
+                return &c->ownerIdentity();
+            if (isPlayer(object))
+                return &w.playerIdentity;
+            unboundRaycastCall("Box2DUserInfo owner");
+        }
+        RetailRayObject ownerObject(const RetailPhysicsOwnerState &) override { unboundRaycastCall("owner object"); }
+        RetailRayObject vehicleDriver(RetailRayObject object) override {
+            // Vehicle::getDriver (+696): the player for the car he drives (PlayerTest::getVehicle with the seat bit).
+            if (!car(object))
+                unboundRaycastCall("Vehicle::getDriver");
+            if ((ai.playerFlags240() & 0x400u) && static_cast<const void *>(ai.playerVehicle()) == object)
+                return ai.player();
+            return nullptr;
+        }
+        RetailRayObject player() override { return ai.player(); }
+        RetailRayObject playerVehicle() override { return ai.playerVehicle(); }
+        RetailRayObject lockTarget() override { unboundRaycastCall("Lock target"); }
+    } host{*this, v, w, ai};
+    return retailLevelObjectCanSeeLevelObject(host, static_cast<const RetailLevelObject *>(&v),
+                                              static_cast<const RetailLevelObject *>(&target), point);
 }
 
 void CityVehiclePhysics::Impl::startExplosionAnimation(RetailVehicle &v) {
@@ -1383,6 +1586,7 @@ void CityVehicleWorld::setExplosionAnimators(RetailColladaAnimatorDatabase *data
     s.explosionAnimators = database;
     s.smokeTimeline.reset();
     s.fireTimeline.reset();
+    s.copLightsTimeline.reset();
     if (!database)
         return;
     // The pool roots' constructScene(true) animator (VEHICLE.md OG-246): its timeline range.
@@ -1394,6 +1598,9 @@ void CityVehicleWorld::setExplosionAnimators(RetailColladaAnimatorDatabase *data
     };
     s.smokeTimeline = range("./p_smoke_00.bdae");
     s.fireTimeline = range("./p_fire_00.bdae");
+    // OG-531: SceneNodeManager::findOrCreatePool("cop_lights.bdae", 8) (Vehicle::grabSceneNode 0x310499) ->
+    // constructScene(name, factory)'s CResFileManager::load of that name.
+    s.copLightsTimeline = range("cop_lights.bdae");
 }
 
 CityVehicleWorld::CityVehicleWorld() : state(std::make_unique<Impl>()) {}
@@ -2152,6 +2359,12 @@ void CityVehiclePhysics::placePlayer(const std::array<float, 3> &position) {
     state->contacts.impl().aiManager().placePlayer(position);
 }
 
+void CityVehiclePhysics::adoptPlayerScene(const CityActor &player, const std::array<float, 3> &position) {
+    auto &manager = state->contacts.impl().aiManager();
+    manager.adoptPlayerScene(player);
+    manager.placePlayer(position);
+}
+
 void CityVehiclePhysics::spawnTraffic(RetailRandom48 &random) {
     auto &s = *state;
     auto &world = s.contacts.impl();
@@ -2184,6 +2397,8 @@ void CityVehiclePhysics::removeAi() {
 std::size_t CityVehiclePhysics::worldAiControllers() const { return state->contacts.aiControllers(); }
 std::uint64_t CityVehiclePhysics::worldFrames() const { return state->contacts.impl().frames; }
 std::uint64_t CityVehiclePhysics::sirenOffCalls() const { return state->sirenOffCalls; }
+std::uint64_t CityVehiclePhysics::sirenOnCalls() const { return state->sirenOnCalls; }
+std::uint64_t CityVehiclePhysics::sirenPlays() const { return state->sirenPlays; }
 
 std::optional<std::uint32_t> CityVehiclePhysics::aiState() const {
     const auto &s = *state;

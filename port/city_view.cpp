@@ -1493,6 +1493,122 @@ std::optional<CityParticleFrame> citySpawnSmokeFrame(const CitySpawnMesh& mesh, 
     return CityParticleFrame{frame[3], {frame[0], frame[1], frame[2]}};
 }
 
+CityAnimationClip readCityCopLightsClip(CityAnimationLibraries& libraries, const CityScene& scene)
+{
+    auto clip = readCityParticleClip(libraries, scene);
+    if (!clip.source) throw std::runtime_error("OG-531: cop_lights.bdae's clip has no source range.");
+    for (const auto& track : libraries.require(scene.path)->tracks) {
+        if (track.transform != CityAnimationTransform::visibility) continue;
+        const auto node = std::find_if(scene.nodes.begin(), scene.nodes.end(),
+                                       [&](const CityNode& entry) { return entry.name == track.target; });
+        if (node == scene.nodes.end())
+            throw std::runtime_error("OG-531: cop_lights.bdae's visibility track " + track.target + " names no node.");
+        clip.channels.push_back(CityAnimationChannel{static_cast<size_t>(node - scene.nodes.begin()), track.transform,
+                                                     track.keys, track.target, clip.source->startMs,
+                                                     track.interpolationSelector});
+    }
+    return clip;
+}
+
+CityCopLights appendCityCopLights(CityDrawData& draw, const CityAssets& city, const CityScene& scene)
+{
+    CityCopLights lights;
+    lights.firstSurface = draw.surfaces.size();
+    appendScene(draw, city, scene, identity, 0, nullptr, 0, nullptr, &lights.meshes);
+    lights.surfaceCount = draw.surfaces.size() - lights.firstSurface;
+    if (!lights.surfaceCount || lights.meshes.empty())
+        throw std::runtime_error("OG-531: the cop_lights pool scene " + scene.path + " has no mesh.");
+    for (size_t i = lights.firstSurface; i < draw.surfaces.size(); ++i) {
+        auto& material = draw.surfaces[i].material;
+        if (!material) throw std::logic_error("OG-531: a cop_lights surface without its material state.");
+        cityVehicleEffectChildFlags(*material, CityVehicleEffectChild::siren, {}); // grabSceneNode's 0x31069a
+    }
+    return lights;
+}
+
+bool cityCarHasCopLightsMount(const CityScene& model)
+{
+    return std::any_of(model.nodes.begin(), model.nodes.end(),
+                       [](const CityNode& node) { return node.name == "cop_lights-node"; });
+}
+
+std::optional<float> cityVehicleSirenTime(const CityVehiclePhysics::Effects& effects, uint32_t& jumps, float& timelineMs,
+                                          float ms)
+{
+    const auto& words = effects.siren;
+    if (!effects.hasSirenNode || !words.visible) return std::nullopt;
+    if (words.jumps != jumps) {
+        jumps = words.jumps;
+        timelineMs = static_cast<float>(words.timelineMs);
+    }
+    const auto start = static_cast<float>(words.timelineStartMs), end = static_cast<float>(words.timelineEndMs);
+    timelineMs += ms * words.timelineScale;
+    if (timelineMs > end) {
+        const float span = end - start;
+        timelineMs = effects.sirenLooping ? start + (span != 0.f ? std::fmod(timelineMs - end, span) : 0.f) : end;
+    }
+    return timelineMs - start;
+}
+
+void poseCityCopLights(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
+                       const std::array<float, 3>& rotation, const CitySpawnCarScene* car, const CityScene& scene,
+                       const CityAnimationClip& clip, const CityCopLights& lights, float timeMs, CityVertex* vertices)
+{
+    const auto& model = mesh.actor->model;
+    const auto marker = std::find_if(model.nodes.begin(), model.nodes.end(),
+                                     [](const CityNode& node) { return node.name == "cop_lights-node"; });
+    if (marker == model.nodes.end()) throw std::logic_error("OG-531: cop_lights posed on a car without cop_lights-node.");
+    const auto index = static_cast<size_t>(marker - model.nodes.begin());
+    const auto anchor = car ? citySpawnCarNodes(model, *car).live.at(index) : restSkeleton(model).at(index);
+    const auto world = compose(placementTransform(position, rotation, mesh.actor->scale, rotation[2]), anchor);
+    const double time = std::max(0.f, timeMs);
+    std::vector<Transform> transforms;
+    std::vector<bool> visible;
+    transforms.reserve(scene.nodes.size());
+    visible.reserve(scene.nodes.size());
+    for (size_t i = 0; i < scene.nodes.size(); ++i) {
+        const auto& node = scene.nodes[i];
+        CityNode pose{};
+        pose.translation = node.translation;
+        pose.rotation = node.rotation;
+        pose.scale = node.scale;
+        bool rotationSampled = false, shown = true;
+        for (const auto& channel : clip.channels) {
+            if (channel.node != i) continue;
+            if (channel.transform == CityAnimationTransform::visibility) {
+                // CVisibility as RetailColladaAnimator::applyAt applies it: key k, visible while its value is >= 1.
+                if (channel.keys.empty()) throw std::runtime_error("OG-531: an empty cop_lights visibility track.");
+                const double at = double(channel.clipStartMs) + std::clamp(time, 0., double(clip.durationMs));
+                shown = channel.keys[retailAnimationKeyIndex(channel.keys, at)].value[0] >= 1.0f;
+                continue;
+            }
+            rotationSampled = applyAnimationChannel(pose, channel, time, clip.durationMs) || rotationSampled;
+        }
+        const bool parentShown = node.parent < 0 || visible.at(node.parent);
+        const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : world;
+        transforms.push_back(compose(parent, sampledNodeTransform(pose, rotationSampled)));
+        visible.push_back(parentShown && shown);
+    }
+    for (const auto& part : lights.meshes) {
+        auto* first = vertices + part.firstVertex;
+        if (!visible.at(part.node)) {
+            cityCollapseVertexRange(first, part.positions.size());
+            continue;
+        }
+        const auto& transform = transforms.at(part.node);
+        if (part.renderNode) part.renderNode->origin = transform[3];
+        const auto normals = normalTransform(transform);
+        for (size_t i = 0; i < part.positions.size(); ++i) {
+            auto& vertex = first[i];
+            vertex.position = point(transform, part.positions[i]);
+            if (!part.normals.empty()) {
+                vertex.normal = direction(normals, part.normals[i]);
+                setReflectionNormal(vertex, direction(transform, part.normals[i]), vertex.reflectionNormal[3]);
+            }
+        }
+    }
+}
+
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking,
                        std::pair<const CityAnimationClip*, double> clip, const CitySpawnCarScene* car)
@@ -2274,6 +2390,15 @@ bool crossesTraffic(const CityTerrain::VehicleFootprint& footprint, const Vec3& 
     }
     return false;
 }
+}
+
+bool cityOg531NoCopCarAi()
+{
+    static const bool off = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG531_NO_COP_CAR_AI");
+        return value && std::string_view(value) == "1";
+    }();
+    return off;
 }
 
 bool cityOg524NoCopAi()
@@ -3164,6 +3289,22 @@ struct CityPlaybackAiPlayer final : CityAiManager::Player {
         if (!playback.player) return std::nullopt;
         return playback.player->position;
     }
+    // OG-531: PlayerTest +312 / +368 / +372 (the native PlayerTest's words: CityPlayback::playerObjectWord /
+    // playerCarState372).
+    RetailLevelObject* object312() override { return word(false, "PlayerTest +312"); }
+    RetailLevelObject* object368() override { return word(true, "PlayerTest +368"); }
+    bool carState372() override
+    {
+        if (!playback.playerCarState372)
+            throw std::logic_error("OG-531: PlayerTest +372 read by the AIManager without the native PlayerTest.");
+        return playback.playerCarState372() != 0;
+    }
+    RetailLevelObject* word(bool moveToTarget, const char* callee)
+    {
+        if (!playback.playerObjectWord)
+            throw std::logic_error(std::string("OG-531: ") + callee + " read by the AIManager without the native PlayerTest.");
+        return playback.playerObjectWord(moveToTarget);
+    }
     CityPlayback& playback;
 };
 
@@ -3358,10 +3499,9 @@ bool CityVehicleBody::spawn(const CityActor& actor, const CityTerrain& terrain, 
     if (groupType != 3)
         throw std::logic_error("OG-469: SpawnPoint::spawn of a car in group " + std::to_string(groupType) +
                                " (only the car groups 3 and 11 spawn Vehicles).");
-    if (physics->vehicle().kind240() == 3) {
-        // Deviation (VEHICLE.md OG-469, open): addAI would make a CopVehicleController (0x340398), whose callees
-        // (WantedLevelManager, spawnNPCInVehicle, canSeeLevelObject) this AIManager does not bind. Cop traffic keeps
-        // the OG-435 follower.
+    const bool cop = physics->vehicle().kind240() == 3;
+    if (cop && cityOg531NoCopCarAi()) {
+        // The OG-531 review diagnostic: the OG-435 follower (the native stand-in pursuit), as before OG-531.
         physics->setFollowing(true);
         return false;
     }
@@ -3370,7 +3510,10 @@ bool CityVehicleBody::spawn(const CityActor& actor, const CityTerrain& terrain, 
                                "application stream.");
     playback.bindAiWorld(terrain); // OG-463: the session's AIManager
     CityPlayback::AiScope scope(playback, opening, terrain);
-    physics->spawnTraffic(*playback.random48); // setSpeed 0x3069ac, addAI(vehicle, 0) 0x3069ba
+    // OG-531: a CopVehicleController's pursuit targets GetPlayer() + 4 (or his car); the AIManager's player LevelObject
+    // takes the player's scene node and pose (updateCitySpawns places it every frame).
+    if (cop && playback.player) physics->adoptPlayerScene(openingPlayer(opening), playback.player->position);
+    physics->spawnTraffic(*playback.random48); // setSpeed 0x3069ac, addAI(vehicle, 0) 0x3069ba (kind 3: 0x340398)
     return true;
 }
 

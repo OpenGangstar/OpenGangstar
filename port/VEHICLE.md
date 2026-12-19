@@ -1714,7 +1714,8 @@ lrand48 / Randomizer draws of one frame, in the original's order (per stream: lr
   - within U the port draws the cars first, the original in GameObjectManager list-1 order (cp28_5: 5 frames with
     a car arrival and a fight draw; cp33: 2 frames with a car arrival and a pedestrian arrival).
   The pedestrians' own addAI(npc, 0) controllers (0x306966) are not ported (CityPedestrianWalk stands in).
-- Cop traffic (kind 3) keeps the OG-435 follower (CopVehicleController's callees unbound); see OG-441 above.
+- Cop traffic (kind 3): OG-531 gives it its CopVehicleController (WANTED.md "OG-531"); before, it kept the OG-435
+  follower (`OPENGANGSTAR_OG531_NO_COP_CAR_AI=1` restores that).
 - Frames that take another presentImages branch (cinematic scenes, the mission title, failure screens) step no
   CityRender world, as before for every CityRender car; the original keeps updating GS3DStuff in its state.
 - A wrecked traffic car keeps its Vehicle where it stopped (no 5000 ms explosion: `hasNode(repairLight)` is false).
@@ -1723,8 +1724,8 @@ lrand48 / Randomizer draws of one frame, in the original's order (per stream: lr
 
 ## Evidence (OG-469)
 
-- `city_vehicle_steering_test --assets` "SpawnPoint cars": a parked car (group 11) and a kind-3 traffic car get no
-  controller and draw nothing (the cop follows its mover); a civilian traffic car draws one lrand48, is civ_vehicle
+- `city_vehicle_steering_test --assets` "SpawnPoint cars": a parked car (group 11) gets no controller and draws
+  nothing; a kind-3 traffic car (OG-531) gets its CopVehicleController (two lrand48); a civilian traffic car draws one lrand48, is civ_vehicle
   state 1 in the CityPlayback's AIManager with setSpeed's +776 and 0xc00, is not a follower, drives towards its
   GetNextRandomPos destination with no draw before arriving and with its pose its Vehicle's, and its despawn removes
   its controller; a second spawn into the slot throws.

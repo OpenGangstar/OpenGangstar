@@ -74,6 +74,13 @@ class CityAiManager {
         // OG-499: PlayerTest's GetPosition (vt+0x30) as this player places it (the CityPlayback player pose); nullopt:
         // the player LevelObject's own GetPosition.
         virtual std::optional<std::array<float, 3>> position() { return std::nullopt; }
+        // OG-531: PlayerTest +312 (nearVehicle), +368 (moveToTarget) and +372 (the car state word != 0), as
+        // CopVehicleController::onEvent 0x341a3d's EvNPCVehicle 23 case and Vehicle::isDrivenByPlayer (playSiren's guard
+        // in _processAIFlags 0x312c82) read them. An object word the AI sides hold no LevelObject for answers
+        // CityAiManager::foreignObject (it equals no AI object, as the original's other pointer). Unbound: throws.
+        virtual RetailLevelObject *object312();
+        virtual RetailLevelObject *object368();
+        virtual bool carState372();
     };
     // The objects of one side of the manager (the NPC list's or the vehicle list's).
     class Side {
@@ -112,10 +119,26 @@ class CityAiManager {
     // or its despawn's EvNPCDespawn removes it) or a CopVehicleController (a cop traffic car: addAI(vehicle, 0)
     // 0x3069ba), in their attach order. On EvPlayer(22, 2) each one's onEvent runs the cops' rule
     // (retailCopHearsPlayerShot, then retailAiRaiseWantedLevel(1)); their pursuit stays the native stand-in.
-    // Unbound with `wanted` bound: an EvPlayer(22, 2) throws (std::logic_error).
+    // Unbound with `wanted` bound: an EvPlayer(22, 2) throws (std::logic_error). OG-524 / OG-531: a cop with its own
+    // controller (a SpawnPoint officer's CopController, a cop traffic car's CopVehicleController) is not listed: its
+    // onEvent hears the shot itself.
     std::function<std::vector<std::array<float, 3>>()> nativeCops;
+    // OG-531: libc lrand48's one application stream for a controller draw outside every side's scope (a police car's
+    // CopVehicleController::onEvent 0x341a3d's pursue lrand48 in WantedLevelManager::_processWantedLevel's EvWantedLevelChanged raise,
+    // outside a world frame). Asked after the sides; empty or NULL: the draw throws.
+    std::function<RetailRandom48 *()> applicationRandom48;
     // NPC +428 of an EvNPC subject (the WantedLevelManager reads it), through the NPC side.
     std::int32_t npcCategory(RetailLevelObject *npc);
+    // OG-531: a LevelObject no side of the manager knows, standing for a PlayerTest +312 / +368 object word that names a
+    // CityRender object without an AI identity (Player::object312 / object368): it compares unequal to every AI object.
+    RetailLevelObject *foreignObject();
+    // OG-531: CopVehicleController::onEvent 0x341a3d's EvNPCVehicle 23 crew (GameObjectManager::spawnNPCInVehicle
+    // 0x316331 of a FatCop, metatype 48, then Character::getOutOfVehicle(true, false) 0x2f4ead). CityRender has no NPC
+    // Character to seat in a car and walk out of it (no SpawnPoint slot holds it; Character::exitVehicle 0x2f6000's
+    // addAI / attackTarget would follow), so the crew is held: the call returns a held crew NPC whose getOutOfVehicle
+    // is counted here (crewHeld) and whose other members throw. The controller then runs the rest of its case
+    // (clearOnAlert, +344 = 0, EvVehicleDeactivated). Open item (WANTED.md "OG-531").
+    std::uint64_t crewHeld() const;
 
     void setNpcSide(Side *side);     // CityFightAi (one at a time)
     // OG-501: the SpawnPoint pedestrians' side (CityPedestrianAi, one at a time): the NPCs of their controllers
@@ -489,6 +512,9 @@ class CityVehiclePhysics {
     void chasePlayer(RetailRandom48 &random, const CityActor &player, const std::array<float, 3> &playerPosition);
     // CityVehicleWorld::setPlayerPosition of this car's world (the on-foot target's pose for the next world frame).
     void placePlayer(const std::array<float, 3> &position);
+    // OG-531: GetPlayer() + 4 with its scene node (CityAiManager::adoptPlayerScene) at `position`, as chasePlayer's: the
+    // on-foot target of a CopVehicleController pursuit (_processAIFlags reads its GetPosition and its scene node).
+    void adoptPlayerScene(const CityActor &player, const std::array<float, 3> &position);
     // SpawnPoint::spawn 0x3067d5's traffic part (group 3, after PhysicAttributes::Init): Vehicle::setSpeed 0x30bccd
     // (+776 = lanes * maxSpeed / 5 and the bodies' velocity along the front), then AIManager::addAI(vehicle, 0).
     void spawnTraffic(RetailRandom48 &random); // the application lrand48 stream addAI's GetNextRandomPos draws
@@ -501,8 +527,12 @@ class CityVehiclePhysics {
     // input: the car does not drive) in a frame no CityPlayback car stepped it, as GS3DStuff::update steps every
     // Vehicle whether or not the player has one.
     std::uint64_t worldFrames() const;
-    // OG-524: UpdatePhysic's siren(off) calls of this kind-3 (police) car, whose hidden cop_lights node is not built.
+    // OG-524 / OG-531: UpdatePhysic's siren tail calls of this kind-3 (police) car (0x30f1ee off, 0x30f266 on; every
+    // UpdatePhysic step of a kind-3 car takes one of them).
     std::uint64_t sirenOffCalls() const;
+    std::uint64_t sirenOnCalls() const;
+    // OG-531: Vehicle::playSiren 0x312021 calls (SoundManager::playEx(241, loop) of the siren) of this car.
+    std::uint64_t sirenPlays() const;
     // The CityVehiclePose deformation words the collisions of the last advance raised (Vehicle::collision's
     // repairVisualState branch 0x3134c0: front target 0 when the impact faces the front, else rear 1).
     std::array<float, 2> deformation() const;
@@ -540,6 +570,15 @@ class CityVehiclePhysics {
     struct Effects {
         EffectNode glass, light;           // repairGlass (p_smoke_00) / repairLight (p_fire_00); none: no smoke dummy
         bool hasEffectNodes = false;       // the model's dummy_p_smoke_00-node (grabSceneNode +816 / +896 exist)
+        // OG-531: +884, the cop_lights.bdae pool node Vehicle::grabSceneNode 0x310499 grabs with the smoke and fire nodes
+        // (SetMaterialFlag(siren, 2, false), setVisible(false)) and hangs under the model's cop_lights-node; UpdatePhysic's
+        // siren tail of a kind-3 car writes its words (on 0x30f266: SetMaterialFlag 0x200 / 2 false, SetMaterialType 13,
+        // setVisible(true), timeline setLoop(true) / jumpTo(start) / setScale(1), only while it is hidden; off 0x30f1ee:
+        // setVisible(false), setLoop(false), jumpTo(start), setScale(0)). It exists with the smoke dummy (hasSirenNode).
+        EffectNode siren;
+        bool hasSirenNode = false;
+        bool sirenBackfaceCulling = true;  // SetMaterialFlag(siren, 0x200 EMF_BACK_FACE_CULLING, false) of the on tail
+        bool sirenLooping = false;         // ITimelineController::setLoop of the on (true) / off (false) tail
         bool sceneLighting = true;         // SetMaterialFlag(scene, 2, false) of explode's effects (0x3130ec)
         std::optional<std::uint32_t> sceneColor, interiorColor; // GS3DStuff::SetColor (explode: 0xff231919)
         std::int32_t sceneMaterialType = 0; // Update's fade: SetMaterialType(scene, 25)

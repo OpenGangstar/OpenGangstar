@@ -406,6 +406,9 @@ struct CityPedestrianWalk {
 // OG-524 review diagnostic only: OPENGANGSTAR_OG524_NO_COP_AI=1 gives the SpawnPoint pedestrians with NPC +428 1 / 2 / 3 no
 // AIManager controller and leaves EvWantedLevelChanged / EvWantedEscaped unbound (counted), as before OG-524.
 bool cityOg524NoCopAi();
+// OG-531 review diagnostic only: OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 gives the SpawnPoint police cars (Vehicle +240 3) no
+// CopVehicleController (the OG-435 follower and the native stand-in pursuit, as before OG-531).
+bool cityOg531NoCopCarAi();
 bool cityPoliceHasContact(const CityTerrain& terrain, const std::array<float, 3>& officer,
                           const std::array<float, 3>& player);
 
@@ -887,9 +890,10 @@ struct CityVehicleBody {
     // OG-469: SpawnPoint::spawn 0x3067d5's car part. OnSpawn (attach: Vehicle::init -> CreateBody at the spawn pose,
     // PhysicAttributes::Init on its ground triangle); a parked group (11, cmp #0xb at 0x3069a6) stops there. A traffic
     // group (3) then gets Vehicle::setSpeed 0x3069ac and AIManager::addAI(vehicle, 0) 0x3069ba (spawnTraffic, one
-    // GetNextRandomPos lrand48 from playback.random48, inside the playback's AiScope), except a car of kind 3
-    // (+240, CopVehicleController): cop traffic keeps the OG-435 follower (VEHICLE.md OG-469, open). Returns true when
-    // the vehicle AI drives the car (its pose is then the Vehicle's: moverFrame answers false).
+    // GetNextRandomPos lrand48 from playback.random48, inside the playback's AiScope). OG-531: a car of kind 3 (+240)
+    // gets its CopVehicleController there (AIManager::addAI 0x340398); its pursuit's on-foot target is the AIManager's
+    // player LevelObject (adoptPlayerScene at the player's pose). Returns true when the vehicle AI drives the car (its
+    // pose is then the Vehicle's: moverFrame answers false).
     bool spawn(const CityActor& actor, const CityTerrain& terrain, const std::array<float, 3>& position, float yaw,
                std::optional<size_t> groundTriangle, int32_t groupType, CityPlayback& playback, const CityOpening& opening);
 };
@@ -996,6 +1000,11 @@ struct CityPlayback {
     // OG-485: PlayerTest +372 (the car-interaction state) as ContactListener::Add's player guard reads it (0x320404):
     // the renderer binds the native PlayerTest's. Empty: reached by a contact, throws.
     std::function<int32_t()> playerCarState372;
+    // OG-531: PlayerTest +312 (nearVehicle, false) / +368 (moveToTarget, true) as the AIManager reads them
+    // (CityAiManager::Player::object312 / object368): NULL for the empty word, the CityPlayback car's Vehicle for the
+    // word naming it, CityAiManager::foreignObject for an object the AI holds no LevelObject for. The renderer binds the
+    // native PlayerTest's words. Empty: reached, throws.
+    std::function<RetailLevelObject*(bool moveToTarget)> playerObjectWord;
     // OG-485: the Characters' persistent Box2D bodies in the vehicle world of the terrain's heightmap (VEHICLE.md
     // "OG-485"): PlayerTest's (PlayerTest(b2World*) 0x303701) and each fight NPC's and the payphone attacker's from its
     // Enable (Character::initPhysic 0x2f4465) until its disable or NPC::Update's dead release. A Character's position is
@@ -1986,6 +1995,35 @@ std::optional<CitySpawnCarScene> citySpawnCarScene(const CitySpawnMesh& mesh, co
 std::optional<CityParticleFrame> citySpawnSmokeFrame(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                                                      const std::array<float, 3>& rotation,
                                                      const CitySpawnCarScene* car = nullptr);
+// OG-531: Vehicle +884, the cop_lights.bdae pool node Vehicle::grabSceneNode 0x310499 grabs for a car model with the smoke
+// dummy and hangs under its cop_lights-node, for one SpawnPoint car slot whose model has that node (retail car_cop.bdae):
+// its mesh nodes (appendScene's marker meshes of the pool scene under an identity root) and their surfaces, with the
+// grab's SetMaterialFlag(siren, 2, false) (cityVehicleEffectChildFlags, siren).
+struct CityCopLights {
+    size_t firstSurface = 0, surfaceCount = 0;
+    std::vector<CityCheckpointMesh> meshes;
+};
+CityCopLights appendCityCopLights(CityDrawData& draw, const CityAssets& city, const CityScene& scene);
+// OG-531: cop_lights.bdae's AUTO_SceneAnims_Range clip (readCityParticleClip) plus its library's CVisibility tracks
+// (SChannel property 3: the clip cuts transform classes only; CSceneNodeAnimator binds every library track of the
+// pool scene by target, so the timeline's absolute time also drives each mesh node's visibility). A track naming no
+// node of the scene stops the load.
+CityAnimationClip readCityCopLightsClip(CityAnimationLibraries& libraries, const CityScene& scene);
+// Whether a car model has the cop_lights-node mount (RetailVehicle's pooled.sirenMount: root.findUid("cop_lights-node")).
+bool cityCarHasCopLightsMount(const CityScene& model);
+// OG-531: the +884 node's timeline in one frame of `ms`, from UpdatePhysic's siren tail words (CityVehiclePhysics::
+// Effects::siren / sirenLooping): none while the node is hidden (ISceneNode::OnAnimate / OnRegisterSceneNode skip it);
+// otherwise restarted at each new jumpTo (`jumps`), advanced at the setScale scale and, while setLoop(true), wrapped from
+// the end back to the start as CTimelineController::update does (RetailTimeline::update: start + fmod(excess, span));
+// held at the end otherwise. Returns the time from the timeline's start (the AUTO_SceneAnims_Range clip time).
+std::optional<float> cityVehicleSirenTime(const CityVehiclePhysics::Effects& effects, uint32_t& jumps, float& timelineMs,
+                                          float ms);
+// OG-531: the +884 node posed under the drawn SpawnPoint car's cop_lights-node at clip time `timeMs`: each pool node's
+// transform tracks, and its CVisibility track (key k as applyAt reads it: visible while the key value is >= 1); a hidden
+// node's mesh draws nothing (its vertex range collapsed).
+void poseCityCopLights(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
+                       const std::array<float, 3>& rotation, const CitySpawnCarScene* car, const CityScene& scene,
+                       const CityAnimationClip& clip, const CityCopLights& lights, float timeMs, CityVertex* vertices);
 // OG-511 (OG-294's collapse, shared): a hidden node's vertices drawn as nothing (every position the range's first).
 void cityCollapseVertexRange(CityVertex* first, size_t count);
 // OG-511: a world car's p_smoke_00 / p_fire_00 pool node in one frame of `ms`, from the words its Vehicle::Update and

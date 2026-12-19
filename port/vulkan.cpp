@@ -922,9 +922,9 @@ struct CityRender : CityMaterialPipelines {
         CityAmbientDrive drive;
         bool pursuing = false;
         // OG-435: a car's Vehicle (SpawnPoint::spawn's OnSpawn: Vehicle::init 0x30fedd -> CreateBody 0x30fac9).
-        // OG-469: created at the spawn (CityVehicleBody::spawn). Civilian traffic (group 3) is driven by its
-        // VehicleController (SpawnPoint::spawn's setSpeed / addAI(vehicle, 0)); cop traffic (kind 3) still follows
-        // CityAmbientDrive; parked (group 11) is the Vehicle alone. Despawn (OnDespawn 0x310e75 -> clean 0x310dcd:
+        // OG-469: created at the spawn (CityVehicleBody::spawn). Traffic (group 3) is driven by its VehicleController
+        // (SpawnPoint::spawn's setSpeed / addAI(vehicle, 0); OG-531: a police car's CopVehicleController; under the
+        // OG-531 diagnostic it follows CityAmbientDrive); parked (group 11) is the Vehicle alone. Despawn (OnDespawn 0x310e75 -> clean 0x310dcd:
         // removeAI first) destroys it with the slot.
         CityVehicleBody body;
         bool aiDriven = false; // OG-469: the vehicle AI drives the car (its pose is its Vehicle's)
@@ -939,6 +939,23 @@ struct CityRender : CityMaterialPipelines {
     // OG-511: each SpawnPoint car slot's pool nodes (none for a pedestrian slot or a model without dummy_p_smoke_00-node),
     // and the Cooper's and the race rival's.
     std::vector<std::optional<CityWorldCarEffects>> spawnCarEffects;
+    // OG-531: each SpawnPoint car slot's +884 cop_lights pool node (a model with the smoke dummy and cop_lights-node: retail
+    // car_cop), the pool scene and its AUTO_SceneAnims_Range clip, and each slot's siren timeline (cityVehicleSirenTime;
+    // `time` none: hidden this frame).
+    std::vector<std::optional<CityCopLights>> spawnCopLights;
+    std::optional<CityScene> copLightsScene;
+    std::optional<CityAnimationClip> copLightsClip;
+    struct CopLightsTimeline {
+        std::weak_ptr<CityVehiclePhysics> vehicle;
+        uint32_t jumps = 0;
+        float timelineMs = 0;
+        std::optional<float> time;
+    };
+    std::vector<CopLightsTimeline> spawnCopLightTimes;
+    // OG-531: frames a SpawnPoint police car's +884 node was drawn lit (the smoke's evidence).
+    uint64_t copLightsDrawnFrames = 0;
+    // OG-531: GS3DStuff::checkForDespawn's cop car keep (+240 3, +344 0x1000, within 15000 cm) kept a police car.
+    unsigned copCarDespawnKeeps = 0;
     // OG-511 diagnostic (--explosion-victims-smoke-test with OPENGANGSTAR_OG511_WRECK_VIEW=1 only): the frame is drawn
     // from this camera instead of the CameraManager's, for frame dumps of a wreck the game camera does not see. The
     // game (spawns, culling of the static batches, transparent order, combat) keeps the CameraManager's camera.
@@ -2155,8 +2172,21 @@ void stepCityWorldCarEffects(CityWorldCarEffects& car, const std::shared_ptr<Cit
 }
 
 // OG-511: every world car's pool nodes in one frame (SpawnPoint cars by slot, the Cooper's, the race rival's).
+// OG-531: and each SpawnPoint police car's +884 cop_lights node timeline (the scene's OnAnimate after GS3DStuff::update).
 void updateCityWorldCarEffects(CityRender& city, float ms)
 {
+    for (size_t slot = 0; slot < city.spawnCopLightTimes.size(); ++slot) {
+        auto& timeline = city.spawnCopLightTimes[slot];
+        timeline.time.reset();
+        if (!city.spawnCopLights[slot] || slot >= city.spawnPoses.size()) continue;
+        const auto& pose = city.spawnPoses[slot];
+        const std::shared_ptr<CityVehiclePhysics> body = pose && pose->objectType == 3 ? pose->body.physics : nullptr;
+        if (timeline.vehicle.expired() || timeline.vehicle.lock() != body) {
+            timeline = {};
+            timeline.vehicle = body;
+        }
+        if (body) timeline.time = cityVehicleSirenTime(body->effects(), timeline.jumps, timeline.timelineMs, ms);
+    }
     for (size_t slot = 0; slot < city.spawnCarEffects.size(); ++slot) {
         auto& car = city.spawnCarEffects[slot];
         if (!car || slot >= city.spawnPoses.size()) continue;
@@ -4399,8 +4429,8 @@ public:
     // (CityAiManager) attaches a WantedLevelManager forwarder for 22 / 16 / 19 in its own constructor, so these
     // attaches stay counted as unbound. OG-524: _processWantedLevel 0x342e05's / update 0x342fc9's raise of
     // EvWantedLevelChanged (23) / EvWantedEscaped (24) goes through that same EventManager (Application +0x38): the
-    // SpawnPoint cops' CopControllers attach 23 and 24 (CopController() 0x341305; the CityRender cop cars have no
-    // CopVehicleController, VEHICLE.md OG-469). The stand-in cop cars still read +8 directly (updateCitySpawns).
+    // SpawnPoint cops' CopControllers attach 23 and 24 (CopController() 0x341305) and, OG-531, the police cars'
+    // CopVehicleControllers (CopVehicleController() 0x34185d's attaches).
     void raise(int32_t eventId) override
     {
         if (cityOg524NoCopAi()) // the review diagnostic: unbound, as before OG-524
@@ -4539,6 +4569,9 @@ std::vector<std::array<float, 3>> cityNativeCopUnits(CityRender& city)
             // OG-509: +421 (explode's 0x3132b2 store, kept until repair): postExplosion clears +900 at the timeline's
             // end, while the controller stays removed.
             if (vehicle.kind240() != 3 || vehicle.exploding() || vehicle.state().explosionFlag) continue;
+            // OG-531: a cop car with its CopVehicleController (CityVehicleBody::spawn) hears the shot itself (its
+            // onEvent's EvPlayer(22, 2) case); only a follower (the OG-531 diagnostic) stands in here.
+            if (pose->aiDriven) continue;
             units.emplace_back(pose->listZeroAdded, pose->motion.position);
         }
     }
@@ -4547,6 +4580,8 @@ std::vector<std::array<float, 3>> cityNativeCopUnits(CityRender& city)
     for (const auto& [added, position] : units) positions.push_back(position);
     return positions;
 }
+
+const std::string& cityPlayerObjectName(const CityRender& city, RetailPlayerObjectWord word, const char* callee);
 
 void bindCityAiManager(CityRender& city)
 {
@@ -4572,11 +4607,35 @@ void bindCityAiManager(CityRender& city)
         render->wanted.manager().processWantedLevel(render->wanted.host());
     };
     manager->nativeCops = [render = &city] { return cityNativeCopUnits(*render); };
+    manager->applicationRandom48 = [render = &city] { return render->random48; }; // OG-531
+
     city.playback.playerHoldsCar = [render = &city] { return cityPlayerVehicleIsPlaybackCar(*render); };
     // OG-485: PlayerTest +372 for ContactListener::Add's player guard: the native PlayerTest's car state (none without
     // the player car clips: no native PlayerTest, +372 stays 0).
     city.playback.playerCarState372 = [render = &city] {
         return render->opening.vehicleCharacterClips ? render->scriptPlayerCar.carState : 0;
+    };
+    // OG-531: PlayerTest +312 / +368 as the AIManager reads them (CopVehicleController::onEvent's EvNPCVehicle 23 guard,
+    // Vehicle::isDrivenByPlayer). The native PlayerTest's words name opening actors (cityPlayerObjectWord): the
+    // CityPlayback car's actor is its Vehicle; an actor without a Car record (no Vehicle) is an object no AI side holds
+    // (CityAiManager::foreignObject, unequal to every AI car); another car actor's Vehicle is not the AIManager's: stops.
+    city.playback.playerObjectWord = [render = &city](bool moveToTarget) -> RetailLevelObject* {
+        auto& c = *render;
+        const auto word = moveToTarget ? c.scriptPlayer.moveToTarget : c.scriptPlayer.nearVehicle;
+        if (!word) return nullptr;
+        const char* callee = moveToTarget ? "PlayerTest +368" : "PlayerTest +312";
+        const auto& name = cityPlayerObjectName(c, word, callee);
+        if (c.opening.vehicleActor && c.opening.actors.at(*c.opening.vehicleActor).name == name) {
+            if (!c.playback.vehicle || !c.playback.vehicle->physics)
+                throw RetailScriptError(std::string("unbound host: ") + callee + " names the CityPlayback car " + name +
+                                        " without its Vehicle");
+            return &c.playback.vehicle->physics->vehicle();
+        }
+        for (const auto& actor : c.opening.actors)
+            if (actor.name == name && actor.vehicleRecord)
+                throw RetailScriptError(std::string("unbound host: ") + callee + " names the car " + name +
+                                        " whose Vehicle the AIManager does not hold");
+        return c.playback.aiManager()->foreignObject();
     };
     bindCityPedestrians(city);
 }
@@ -6807,6 +6866,16 @@ CityVehiclePhysics* cityAiTrafficVehicle(CityRender& city)
     return nullptr;
 }
 
+// OG-531: whether SpawnPoint slot `slot` holds a police car (Vehicle +240 3) that SpawnPoint::spawn gave its
+// CopVehicleController (CityVehicleBody::spawn). It stays so after the controller goes (its crew case's
+// EvVehicleDeactivated, the explosion's EvVehicleDestroyed): the native stand-in pursuit never takes it.
+bool citySpawnCarHasCopAi(const CityRender& city, size_t slot)
+{
+    const auto& pose = city.spawnPoses[slot];
+    return pose && pose->objectType == 3 && pose->aiDriven && pose->body.physics &&
+           pose->body.physics->vehicle().kind240() == 3;
+}
+
 // OG-469: the vehicle world's frame count before CityPlayback::drive (none without an AI traffic car).
 std::optional<std::uint64_t> cityAiTrafficWorldFrames(CityRender& city)
 {
@@ -6972,7 +7041,8 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
     // through this stand-in contact.
     const auto policeContact = [&](size_t slot, const auto& origin) {
         return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
-            !city.playback.pedestrianHasAi(slot) && cityPoliceHasContact(city.terrain, origin, target);
+            !city.playback.pedestrianHasAi(slot) && !citySpawnCarHasCopAi(city, slot) &&
+            cityPoliceHasContact(city.terrain, origin, target);
     };
     unsigned pursuers = 0;
     CitySpawnWalkHooks hooks;
@@ -7000,6 +7070,20 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
             if (static_cast<float>(std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz))) < 15000.f) {
                 ++city.copDespawnKeeps;
                 return false;
+            }
+        }
+        // OG-531: the same function's cop car keep (0x2dd1a2..0x2dd1d4, then the shared distance test): a live s_type-3
+        // object (vt+0x54 Vehicle::isDead 0x307b71: health <= 0) with +240 3 and +344 0x1000 (lsls #0x13: the pursuit's
+        // speed bit, CopVehicleController state 8 / 22) within 15000 cm of GetPlayer()+4's GetPosition stays.
+        if (pose->objectType == 3 && pose->body.physics) {
+            auto& vehicle = pose->body.physics->vehicle();
+            if (vehicle.kind240() == 3 && vehicle.state().health > 0 && (vehicle.aiFlags() & 0x1000u)) {
+                const auto p = vehicle.getPosition();
+                const float dx = target[0] - p[0], dy = target[1] - p[1], dz = target[2] - p[2];
+                if (static_cast<float>(std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz))) < 15000.f) {
+                    ++city.copCarDespawnKeeps;
+                    return false;
+                }
             }
         }
         if (!centers.checkForDespawn(pose->objectType, pose->motion.position, playerCar, dead, flags4)) return false;
@@ -8798,13 +8882,17 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
             cops.push_back(slot);
     std::ostringstream after;
     bool calm = true;
-    uint64_t sirenOff = 0;
-    unsigned copCars = 0;
-    for (const auto& pose : render.spawnPoses)
+    uint64_t sirenOff = 0, sirenOn = 0;
+    unsigned copCars = 0, copCarAi = 0;
+    for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
+        const auto& pose = render.spawnPoses[slot];
         if (pose && pose->objectType == 3 && pose->body.physics && pose->body.physics->vehicle().kind240() == 3) {
             ++copCars;
+            if (citySpawnCarHasCopAi(render, slot)) ++copCarAi;
             sirenOff += pose->body.physics->sirenOffCalls();
+            sirenOn += pose->body.physics->sirenOnCalls();
         }
+    }
     for (const auto slot : cops) {
         const auto state = playback.pedestrianAiState(slot);
         const auto flags = render.spawnPoses[slot]->npc->melee.flags356;
@@ -8816,8 +8904,9 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
               << "; +72 " << render.wanted.manager().copCount << "; " << playback.pedestrianDetects << " pedestrian "
               << "_detect calls, " << playback.pedestrianAttackTargets << " NPC::attackTarget(obj), "
               << playback.pedestrianAttackFrames << " attack-branch frames, " << render.copDespawnKeeps
-              << " cop despawn keeps so far; " << copCars << " SpawnPoint police cars with " << sirenOff
-              << " UpdatePhysic siren(off) calls (its hidden cop_lights node is not built).\n" << std::flush;
+              << " cop despawn keeps so far; " << copCars << " SpawnPoint police cars (" << copCarAi
+              << " with a CopVehicleController, OG-531) with " << sirenOff << " UpdatePhysic siren(off) / " << sirenOn
+              << " siren(on) calls.\n" << std::flush;
     for (const auto& [callee, count] : playback.pedestrianUnboundCalls)
         std::cout << "OG-524: unbound on this path: " << callee << " x" << count << ".\n" << std::flush;
     for (const auto slot : cops) despawnCitySpawnSlot(render, slot, "OG-524 smoke harness"); // labelled above
@@ -8825,6 +8914,134 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
     playback.playerArmor = armor;
     update(16);
     if (!calm) throw std::runtime_error("OG-524 smoke: EvWantedEscaped did not return every CopController to state 1.");
+}
+
+const CityActor& citySpawnCarActor(const CityRender& city, size_t slot);
+
+// OG-531: the --pedestrian-hit-smoke-test police car segment (WANTED.md "OG-531"), after the OG-524 cops. Harness
+// shortcuts (labelled): SetWantedLevel 2 (opcode 96, as OG-524's phase B) and the player's vitals restored at the end;
+// when no SpawnPoint police car's CopVehicleController has the player in sight (Vehicle +344 0x4000) within the wait, one
+// police car object (metatype 38) is spawned 25 m in front of him through SpawnPoint::spawn's car part
+// (CityVehicleBody::spawn: OnSpawn, setSpeed, AIManager::addAI(vehicle, 0) -> CopVehicleController, whose
+// onEvent(EvWantedLevelChanged) pursues him); the car and the wanted level go at the end. Everything between is the game's
+// path: _processAIFlags' canSeeLevelObject sight, EvNPCVehicle 18 (state 8 and the WantedLevelManager's +72), playSiren
+// and UpdatePhysic's siren(on) tail (the lit cop_lights node), the pursuit to 15 m of the standing player, EvNPCVehicle 24
+// (state 4: freeze), the next frame's 0x80 branch raising EvNPCVehicle 23 and its crew case (the held crew,
+// CityAiManager::crewHeld; clearOnAlert, +344 = 0, EvVehicleDeactivated removing the controller).
+void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& update)
+{
+    auto& playback = render.playback;
+    if (!playback.player) throw std::runtime_error("OG-531 smoke: no player.");
+    const auto health = playback.playerHealth, armor = playback.playerArmor;
+    auto manager = playback.aiManager();
+    const auto crewBefore = manager->crewHeld();
+    const auto drawnBefore = render.copLightsDrawnFrames;
+    const auto keepsBefore = render.copCarDespawnKeeps;
+    render.wanted.setLevel(2); // the harness shortcut (labelled above)
+    const auto sighted = [&]() -> std::optional<size_t> {
+        for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+            if (citySpawnCarHasCopAi(render, slot) && (render.spawnPoses[slot]->body.physics->vehicle().aiFlags() & 0x4000u))
+                return slot;
+        return std::nullopt;
+    };
+    std::optional<size_t> car;
+    int waited = 0;
+    for (; waited < 600 && !car && render.wanted.level() == 2; ++waited) {
+        update(16);
+        car = sighted();
+    }
+    const bool spawned = car.has_value();
+    if (!car) {
+        if (render.wanted.level() != 2) render.wanted.setLevel(2); // the harness shortcut (labelled above)
+        const auto slot = render.spawnScheduler->acquire(38); // SpawnPoint::getSpawnObject(38)'s pool acquisition
+        if (!slot || render.spawnPoses[*slot] || !render.spawnMeshes[*slot].actor)
+            throw std::runtime_error("OG-531 smoke: no free police car object (metatype 38) with its actor.");
+        const float yaw = playback.player->yaw * 0.017453292519943295f;
+        std::array<float, 3> at{playback.player->position[0] + std::sin(yaw) * 2500.f,
+                                playback.player->position[1] - std::cos(yaw) * 2500.f, playback.player->position[2]};
+        const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+        if (!ground) throw std::runtime_error("OG-531 smoke: no ground 25 m in front of the player.");
+        at[2] = ground->height;
+        CityPlayerPose motion{at, std::fmod(playback.player->yaw + 180.f, 360.f)}; // facing the player
+        motion.groundTriangle = ground->triangle;
+        auto& pose = render.spawnPoses[*slot].emplace(CityRender::SpawnPose{motion, {0, 0, motion.yaw}, 3, 3});
+        pose.listZeroAdded = playback.nextListZeroAdd();
+        bindCityAiManager(render);
+        playback.random48 = render.random48;
+        pose.aiDriven = pose.body.spawn(citySpawnCarActor(render, *slot), render.terrain, motion.position, motion.yaw,
+                                        motion.groundTriangle, 3, playback, render.opening);
+        if (!citySpawnCarHasCopAi(render, *slot))
+            throw std::runtime_error("OG-531 smoke: the harness police car got no CopVehicleController.");
+        car = *slot;
+    }
+    const auto distance = [&] {
+        const auto& p = playback.player->position;
+        const auto& c = render.spawnPoses[*car]->motion.position;
+        return std::sqrt((p[0] - c[0]) * (p[0] - c[0]) + (p[1] - c[1]) * (p[1] - c[1])) / 100.f;
+    };
+    std::vector<uint32_t> states;
+    int sightFrame = -1, sirenFrame = -1, litFrame = -1, crewFrame = -1;
+    uint32_t litPresent = 0, copCountMax = 0;
+    const float start = distance();
+    float nearest = start;
+    // OG-531 diagnostic (OPENGANGSTAR_OG531_COP_VIEW=1 only, for frame dumps of the lit car the game camera may not see):
+    // the frame is drawn from 8 m behind the car, 5 m up, towards it (CityRender::diagnosticCameraView). The game
+    // (spawns, culling of the static batches, transparent order, the AI) keeps the CameraManager's camera.
+    const char* copView = std::getenv("OPENGANGSTAR_OG531_COP_VIEW");
+    const bool viewCar = copView && std::string(copView) == "1";
+    for (int frame = 0; frame < 2000; ++frame) {
+        if (viewCar) {
+            const auto& c = render.spawnPoses[*car]->motion;
+            const float yaw = c.yaw * 0.017453292519943295f;
+            auto node = render.camera.manager.node;
+            node.target = {c.position[0], c.position[1], c.position[2] + 100};
+            node.position = {c.position[0] - std::sin(yaw) * 800, c.position[1] + std::cos(yaw) * 800, c.position[2] + 500};
+            render.diagnosticCameraView = node;
+        }
+        update(16);
+        if (!render.spawnPoses[*car] || !render.spawnPoses[*car]->body.physics)
+            throw std::runtime_error("OG-531 smoke: the police car despawned while it was watched.");
+        const auto& physics = *render.spawnPoses[*car]->body.physics;
+        if (const auto state = physics.aiState(); state && (states.empty() || states.back() != *state)) states.push_back(*state);
+        if (sightFrame < 0 && (const_cast<CityVehiclePhysics&>(physics).vehicle().aiFlags() & 0x4000u)) sightFrame = frame;
+        if (sirenFrame < 0 && physics.sirenPlays()) sirenFrame = frame;
+        if (litFrame < 0 && physics.effects().siren.visible) {
+            litFrame = frame;
+            litPresent = render.probe.presented;
+        }
+        copCountMax = std::max<uint32_t>(copCountMax, static_cast<uint32_t>(render.wanted.manager().copCount));
+        nearest = std::min(nearest, distance());
+        if (manager->crewHeld() > crewBefore) {
+            crewFrame = frame;
+            break;
+        }
+    }
+    const auto& physics = *render.spawnPoses[*car]->body.physics;
+    std::ostringstream text;
+    for (const auto s : states) text << ' ' << s;
+    std::cout << "OG-531: police car " << (spawned ? "from the SpawnPoint (sighted after " + std::to_string(waited) + " frames)"
+                                               : "spawned by the harness 25 m in front of the player")
+              << " at wanted level 2: CopVehicleController states" << text.str() << "; sight (+344 0x4000) at frame "
+              << sightFrame << ", playSiren at frame " << sirenFrame << " (" << physics.sirenPlays() << " calls), lit "
+              << "cop_lights at frame " << litFrame << " (present " << litPresent << "), " << physics.sirenOnCalls()
+              << " siren(on) / " << physics.sirenOffCalls() << " siren(off) calls, drawn lit in "
+              << render.copLightsDrawnFrames - drawnBefore << " frames; " << start << " m -> nearest " << nearest
+              << " m; WantedLevelManager +72 max " << copCountMax << "; crew (EvNPCVehicle 23, spawnNPCInVehicle 48 + "
+              << "getOutOfVehicle, held) at frame " << crewFrame << "; controller after it: "
+              << (physics.aiState() ? std::to_string(*physics.aiState()) : std::string("removed")) << "; "
+              << render.copCarDespawnKeeps << " police car despawn keeps so far.\n" << std::flush;
+    const bool pursued = std::find(states.begin(), states.end(), 8u) != states.end();
+    render.diagnosticCameraView.reset();
+    // Cleanup: the harness shortcuts (labelled above).
+    despawnCitySpawnSlot(render, *car, "OG-531 smoke harness");
+    render.wanted.resetWantedLevel();
+    playback.playerHealth = health;
+    playback.playerArmor = armor;
+    update(16);
+    if (sightFrame < 0 || !pursued || sirenFrame < 0 || litFrame < 0 || render.copLightsDrawnFrames == drawnBefore ||
+        copCountMax < 1 || crewFrame < 0 || render.copCarDespawnKeeps == keepsBefore)
+        throw std::runtime_error("OG-531 smoke: the police car did not sight, pursue with siren and lights, count in "
+                                 "+72, stay by checkForDespawn's cop car keep and let its crew out at wanted level 2.");
 }
 
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
@@ -9070,6 +9287,8 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
     cityPlayerGunWantedSmoke(render, update, key);
     // OG-524: the cops' response (not under the review diagnostic OPENGANGSTAR_OG524_NO_COP_AI=1, which gives them none).
     if (!cityOg524NoCopAi()) cityCopResponseSmoke(render, update, key);
+    // OG-531: a police car's CopVehicleController (not under the review diagnostic OPENGANGSTAR_OG531_NO_COP_CAR_AI=1).
+    if (!cityOg531NoCopCarAi()) cityCopCarSmoke(render, update);
 }
 
 // OG-504 review diagnostic only: OPENGANGSTAR_OG504_NO_SNIPER_SMOKE=1 skips the --pedestrian-hit-smoke-test sniper
@@ -11601,9 +11820,12 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     // (0x31d026) on the application's one lrand48 stream.
     const auto random = [] { return static_cast<uint32_t>(retailApplicationRandomizer().rand()); };
     // OG-524: a police pedestrian with its CopController is not a stand-in pursuer (walkCitySpawns).
+    // OG-531: nor is a police car with its CopVehicleController (its _processAIFlags pursuit raises EvNPCVehicle 18 /
+    // 19, which the WantedLevelManager counts).
     const auto policeContact = [&](size_t slot, const auto& origin) {
         return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
-            !city.playback.pedestrianHasAi(slot) && cityPoliceHasContact(city.terrain, origin, position);
+            !city.playback.pedestrianHasAi(slot) && !citySpawnCarHasCopAi(city, slot) &&
+            cityPoliceHasContact(city.terrain, origin, position);
     };
     // OG-477: the pedestrians walked (and were counted) in the frame's list-0 walk (walkCitySpawns).
     unsigned pursuers = pedestrianPursuers;
@@ -11684,6 +11906,14 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
             if (policeContact(slot, origin)) ++pursuers;
             return true;
         });
+    // OG-531: GetPlayer() + 4's pose for the next world frame, as a CopVehicleController's pursuit reads it
+    // (_processAIFlags' GetPosition of its on-foot target and canSeeLevelObject).
+    if (city.playback.player)
+        for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot)
+            if (citySpawnCarHasCopAi(city, slot)) {
+                city.spawnPoses[slot]->body.physics->placePlayer(city.playback.player->position);
+                break;
+            }
     // OG-162: the native cops' EvNPC 16 (category 3) 18/19 events reach onEvent (setPursuers), then
     // WantedLevelManager::update once per GS3DStuff frame: presentCity calls this after
     // CameraManager::update (stepCityCamera) and before updateVisibility, the GS3DStuff order.
@@ -12583,6 +12813,16 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                   carScene ? &*carScene : nullptr);
                 std::memcpy(static_cast<char*>(mapped) + mesh.firstVertex * sizeof(CityVertex),
                             vertices, mesh.source.size() * sizeof(CityVertex));
+                // OG-531: the car's lit +884 cop_lights node under its cop_lights-node (hidden: not drawn, not posed).
+                if (slot < city.spawnCopLights.size() && city.spawnCopLights[slot] && city.spawnCopLightTimes[slot].time) {
+                    const auto& lights = *city.spawnCopLights[slot];
+                    poseCityCopLights(mesh, pose->motion.position, rotation, carScene ? &*carScene : nullptr,
+                                      *city.copLightsScene, *city.copLightsClip, lights,
+                                      *city.spawnCopLightTimes[slot].time, city.vertices.data());
+                    for (const auto& part : lights.meshes)
+                        std::memcpy(static_cast<char*>(mapped) + part.firstVertex * sizeof(CityVertex),
+                                    city.vertices.data() + part.firstVertex, part.positions.size() * sizeof(CityVertex));
+                }
             }
         }
         // OG-160: getRenderData over the driver ETS_VIEW matrix (the CameraManager node's lookAt,
@@ -13345,6 +13585,25 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     continue;
                 }
                 queueSurface(surface, cityFragment(surface, brightness));
+            }
+            // OG-531: the car's +884 cop_lights node while UpdatePhysic's siren(on) tail shows it, with that tail's
+            // SetMaterialFlag(0x200 / 2, false) and SetMaterialType(13) (CityVehiclePhysics::Effects::siren).
+            if (carBody && slot < city.spawnCopLights.size() && city.spawnCopLights[slot] &&
+                city.spawnCopLightTimes[slot].time) {
+                const auto& words = carBody->effects();
+                if (words.siren.materialType != static_cast<int32_t>(CityMaterialMode::additive))
+                    throw std::logic_error("OG-531: a lit cop_lights node with a material type other than the siren tail's 13.");
+                const auto& lights = *city.spawnCopLights[slot];
+                for (size_t index = lights.firstSurface; index < lights.firstSurface + lights.surfaceCount; ++index) {
+                    const auto& surface = city.surfaces[index];
+                    if (!surface.indexCount) continue;
+                    auto& drawn = fadedSurfaces.emplace_back(surface);
+                    drawn.material->setFlag(0x200, words.sirenBackfaceCulling);
+                    drawn.material->setFlag(2, words.siren.lighting);
+                    drawn.materialMode = CityMaterialMode::additive;
+                    queueSurface(drawn, cityFragment(drawn, brightness));
+                }
+                ++city.copLightsDrawnFrames;
             }
         }
     }
@@ -19401,6 +19660,37 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             auto& material = geometry.surfaces.at(i).material;
                             if (!material) throw std::runtime_error("Billboard surface without its resolved material state.");
                             retailLoadCityPartMaterialFlags(*material);
+                        }
+                    }
+                    // OG-531: the draw data of Vehicle::grabSceneNode 0x310499's +884 cop_lights node for every police
+                    // car slot (a model with the smoke dummy, whose grab block takes it, and the cop_lights-node it
+                    // hangs under; SceneNodeManager's "cop_lights.bdae" pool of 8 grows on demand, so a grab never
+                    // fails). Deviation (WANTED.md "OG-531"): the original grabs at Vehicle::OnSpawn (hasSceneNodePool
+                    // && !sceneNode -> grabSceneNode) and drops at despawn; CityRender's draw data cannot grow after
+                    // the load, so each slot's node geometry is appended here, as OG-511's smoke / fire pool nodes are
+                    // (prepareCityWorldCarEffects), and is drawn only while the slot's spawned car shows it. This moves
+                    // the load's "Presented ... retail opening scene triangles" count (+64 per police car slot). Its
+                    // surfaces follow the static city's (the compile's surface numbers, which the opening's billboard
+                    // pin hashes, stay as they were), before prepareCityTextures loads the textures of every surface.
+                    // The OG-531 diagnostic (no CopVehicleController: the siren is never on) appends none, as before.
+                    render->spawnCopLights.assign(render->spawnMeshes.size(), std::nullopt);
+                    render->spawnCopLightTimes.assign(render->spawnMeshes.size(), {});
+                    if (!cityOg531NoCopCarAi()) {
+                        const auto copCar = [](const CityActor& actor) {
+                            return !actor.fightIdle && cityCarHasCopLightsMount(actor.model) &&
+                                   std::any_of(actor.model.nodes.begin(), actor.model.nodes.end(), [](const CityNode& node) {
+                                       return node.name == "dummy_p_smoke_00-node";
+                                   });
+                        };
+                        for (size_t slot = 0; slot < render->spawnMeshes.size(); ++slot) {
+                            const auto& actor = render->spawnMeshes[slot].actor;
+                            if (!actor || !copCar(*actor)) continue;
+                            if (!render->copLightsScene) {
+                                render->copLightsScene = loadCityScene(*assets, "cop_lights.bdae");
+                                render->copLightsClip = readCityCopLightsClip(*render->animatorDatabase,
+                                                                              *render->copLightsScene);
+                            }
+                            render->spawnCopLights[slot] = appendCityCopLights(geometry, city, *render->copLightsScene);
                         }
                     }
                     render->districtSurfaceCount = geometry.districtSurfaceCount;
