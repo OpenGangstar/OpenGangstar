@@ -341,7 +341,7 @@ first update.
 
 - **radioButton +128 draw.** It keeps its AnimatedButton state (`toggleRadio`), but its draw stays `external`. It is a `regUpdatableComponents` entry, and `AnimatedButton::update` 0x327034 is unported: it is `VirtualButton::update` 0x32c474 (touch screen vt+0x38 / +0x3c, processTouch / processTouchRelease) followed by `AnimObject::UpdateFrame`.
 - **RetroEffect draw2d 0x32abe8.** This is MenuManager widget visibility, video driver material draws and `lrand48`. It stays `external`. Only RetroEffect's HudElement part is ported.
-- **The sniper and camera IHud objects.** `CHudManager::sniping` 0x323abd is not modelled. `RetailHud`'s active IHud is the walking or the driving one, so `showCash` never reaches CDrivingHud::showCash on a sniper HUD as the original can.
+- **The sniper and camera IHud objects.** `RetailHud::sniping` models `CHudManager::sniping` 0x323abd (OG-277). OG-504: CityRender switches to the sniper IHud and draws its sight (+0x70) and buttons (+0x78, +0x7c) on the device screen; see VEHICLE.md "OG-504". The camera IHud (weapon 9) is not drawn: CityRender never makes the camera current.
 - **AnalogStick / SlideControl `reset`** (CHudManager::hide over resetElements) stay with their owners. They are not RetailHud components. (OG-141 ports `Radio::show` into RetailHud.)
 - **The WeaponManager.** `switchWeapon` and `ammoWeapon` throw until `bindWeaponManager`. The session builds the WeaponManager at step 9; the original builds it in Application::Init. The test drives `switchWeapon` through its two `RetailWeaponHud` calls. `retailHudSwitchWeapon`'s WeaponManager part is OG-153's (`tests/retail_weapon_manager.cpp`).
 

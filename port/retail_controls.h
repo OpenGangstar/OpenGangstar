@@ -327,6 +327,39 @@ public:
 
 class RetailControlManager;
 
+// OG-504: the CControlManager side of sniping, which CControlManager::enterSniping 0x32d299, exitSniping 0x32d45d,
+// the SniperControlHandler (0x32f0d5..0x32f421) and CControlManager::update 0x32d72d's sniper exit (0x32d748..0x32d76a)
+// use: the lock word (+0x14) and lock / unlock, combatTimestamp (+0x18) and enterCombat, the active handler (+0) and its
+// switch between the sniper (+0xc) and on-foot (+4) handlers. Those statements have this one implementation; its owners
+// are RetailControlManager (the world session's CControlManager) and the CityRender player (city_view.cpp
+// CitySnipingControls, over CityPlayback's COnFootControlHandler / CControlManager words, CityPlayback::AttackControl).
+class RetailSnipingControls {
+public:
+    virtual ~RetailSnipingControls() = default;
+    virtual RetailControlHost& snipingHost() = 0;     // the callees outside CControlManager (`host`)
+    virtual RetailEventManager& snipingEvents() = 0;  // Application +0x38 EventManager (the handlers' attach / detach)
+    virtual void lock() = 0;                          // CControlManager::lock 0x32d1bd
+    virtual void unlock() = 0;                        // CControlManager::unlock 0x32d445
+    virtual bool isLocked() const = 0;                // CControlManager::isLocked 0x32d1e9 (+0x14)
+    virtual void enterCombat() = 0;                   // CControlManager::enterCombat 0x32d4cd
+    virtual void setCombatTimestamp(uint32_t now) = 0; // +0x18 = now
+    virtual bool snipingActive() const = 0;           // +0 == +0xc (the sniper handler is the active one)
+    // `activeHandler->deactivate(); activeHandler = sniper (+0xc) / on foot (+4); activeHandler->activate();`
+    virtual void switchToSniper() = 0;
+    virtual void switchToOnFoot() = 0;
+    // CControlManager::enterSniping 0x32d299: CHudManager::sniping, Character::goToCombatIdle, enterMode(4, player,
+    // 0.3, 0) when changeCamera, the switch to the sniper handler, then the sniper / camera tutorial (weapon 8 / 9).
+    void enterSniping(bool changeCamera);
+    // CControlManager::exitSniping 0x32d45d: only with the sniper handler active: lock, CHudManager::walking,
+    // Character::goFromCombatToIdle, enterMode(0, player, 0.3, 0) when restoreCamera, the switch to the on-foot
+    // handler, unlock.
+    void exitSniping(bool restoreCamera);
+    // CControlManager::update 0x32d72d after its cinematic return (0x32d742): with the sniper handler active, the
+    // Player's death bits (+240 0x4000 / 0x2000), getHealth <= 0 or Character::isDown end the sniping
+    // (exitSniping(!isInCinematic)).
+    void updateSniping();
+};
+
 // IControlHandler: an IEventReceiver with activate/deactivate/releaseKeyboardKeys.
 class RetailControlHandler : public RetailEventReceiver {
 public:
@@ -388,7 +421,8 @@ private:
 
 class RetailSniperControlHandler final : public RetailControlHandler {
 public:
-    explicit RetailSniperControlHandler(RetailControlManager& manager);  // 0x32f1e5
+    // OG-504: over the CControlManager side of sniping (RetailControlManager or the CityRender player's).
+    explicit RetailSniperControlHandler(RetailSnipingControls& manager);  // 0x32f1e5
     ~RetailSniperControlHandler() override { deactivate(); }              // 0x32f5a9
     void init() { attackState = 0; }                                      // 0x32f0d5
     void onEvent(const RetailEvent& event, RetailEventManager&) override; // 0x32f391
@@ -405,10 +439,10 @@ private:
     void handleAttackReleased();     // 0x32f18d
     void handleAttackHeld();         // 0x32f0f9
     void handleAttackPressed();      // 0x32f159
-    RetailControlManager& manager;
+    RetailSnipingControls& manager;
 };
 
-class RetailControlManager {
+class RetailControlManager final : public RetailSnipingControls {
 public:
     // CControlManager::CControlManager 0x32d235: the three handlers, then init().
     RetailControlManager(RetailControlHost& host, RetailEventManager& events);
@@ -417,13 +451,12 @@ public:
     RetailControlManager& operator=(const RetailControlManager&) = delete;
 
     void init();                          // 0x32d201
-    void lock();                          // 0x32d1bd
-    void unlock();                        // 0x32d445
-    bool isLocked() const { return locked; }  // 0x32d1e9
-    void enterCombat();                   // 0x32d4cd
+    void lock() override;                 // 0x32d1bd
+    void unlock() override;               // 0x32d445
+    bool isLocked() const override { return locked; }  // 0x32d1e9
+    void enterCombat() override;          // 0x32d4cd
     void exitCombat();                    // 0x32d1ed
-    void enterSniping(bool changeCamera); // 0x32d299
-    void exitSniping(bool restoreCamera); // 0x32d45d
+    // enterSniping 0x32d299 / exitSniping 0x32d45d: RetailSnipingControls' (OG-504: the one implementation).
     void enterCar(bool changeCamera);     // 0x32d38d
     void exitCar(bool restoreCamera);     // 0x32d501
     void update();                        // 0x32d72d
@@ -448,9 +481,16 @@ public:
     static bool sniperTutorialShown;      // s_sniperTutorial
     static bool cameraTutorialShown;      // s_cameraTutorial
 
+    // ---- RetailSnipingControls (OG-504)
+    RetailControlHost& snipingHost() override { return host; }
+    RetailEventManager& snipingEvents() override { return events; }
+    void setCombatTimestamp(uint32_t now) override { combatTimestamp = now; }
+    bool snipingActive() const override { return activeHandler == sniperHandler.get(); }
+    void switchToSniper() override;
+    void switchToOnFoot() override;
+
 private:
     friend class RetailOnFootControlHandler;
-    friend class RetailSniperControlHandler;
     RetailControlHandler* activeHandler = nullptr;  // +0
     std::unique_ptr<RetailOnFootControlHandler> onFootHandler;
     std::unique_ptr<RetailDrivingControlHandler> drivingHandler;

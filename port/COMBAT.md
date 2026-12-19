@@ -865,8 +865,8 @@ Checked in the ARM build (`llvm-objdump --mcpu=arm1136jf-s`, listings in port/bu
   | PlayerTest::updateCarInteraction | 0x3041a2 | the car door action |
   | PlayerTest::stopDriving | 0x3047c6 | the car door action (the exit) |
   | ContactListener::Add | 0x320c64 | a car hitting the player (characterVehicle, `&actor == playerOwner`): unreachable, the player has no Box2D body in CityRender's world (city_vehicle_physics' ContactListener host refuses `hitByCar` / `lockPlayerControls`, OG-464's file) |
-  | CControlManager::exitSniping | 0x32d470 | only with the sniper handler active (weapon 8 / 9): the city player has Fists only; exitSniping unlocks itself (0x32d4a4) |
-  | COnFootControlHandler::onEvent | 0x32eeca | the attack press with weapon 8 / 9 (enterSniping): Fists only, unreachable |
+  | CControlManager::exitSniping | 0x32d470 | only with the sniper handler active (weapon 8 / 9); exitSniping unlocks itself (0x32d4a4). OG-504: ported (`RetailSnipingControls`, VEHICLE.md "OG-504") |
+  | COnFootControlHandler::onEvent | 0x32eeca | the attack press with weapon 8 / 9 (enterSniping). OG-504: ported (`cityPlayerEnterSniping`, VEHICLE.md "OG-504") |
   | Script::executeCommand FadeOut 42 | 0x33ae90 (each step), 0x33c9ac (start) | ported: `cityScriptFadeRunning` |
   | Script::executeCommand FadeIn 41 | 0x33aeea (each step), 0x33c9f2 (start) | ported: `cityScriptFadeRunning` |
   | ScriptManager::setState | 0x33f288 (a cinematic starts) | ported: `cityInCinematic` |

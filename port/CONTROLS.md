@@ -41,7 +41,7 @@ fields it writes are host setters.
 | CControlManager::init / lock / unlock / isLocked | 0x32d201 / 0x32d1bd / 0x32d445 / 0x32d1e9 | same names |
 | CControlManager::update | 0x32d72d | `update` |
 | CControlManager::enterCar / exitCar | 0x32d38d / 0x32d501 | same names |
-| CControlManager::enterSniping / exitSniping | 0x32d299 / 0x32d45d | same names, with `s_sniperTutorial` / `s_cameraTutorial` |
+| CControlManager::enterSniping / exitSniping | 0x32d299 / 0x32d45d | same names, with `s_sniperTutorial` / `s_cameraTutorial`; OG-504: in `RetailSnipingControls`, shared with CityRender's `CitySniperState` |
 | CControlManager::enterCombat / exitCombat | 0x32d4cd / 0x32d1ed | same names |
 | COnFootControlHandler::onEvent / onKeyboardEvent | 0x32ed5d / 0x32e835 | `RetailOnFootControlHandler` |
 | COnFootControlHandler handle* (9), activate, deactivate, releaseKeyboardKeys, init | 0x32e589..0x32e7fd | same |

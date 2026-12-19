@@ -10721,9 +10721,9 @@
     },
     {
       "id": "OG-504",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender player sniper rifle (type 8): port COnFootControlHandler attack -> CControlManager::lock + enterSniping 0x32d299, camera mode 4, PlayerTest::snipe 0x30577d, CHudManager sniping HUD and zoom, SniperControlHandler; remove its punch guard. Also fix the OG-498 latent: a deferred goToIdle that stored 166 must not throw after a switch to a one-handed weapon. Prerequisite for reachability: whatever gives a sniper in CityRender.",
-      "notes": ""
+      "notes": "DONE BATCH183: shared RetailSnipingControls (enterSniping 0x32d299 / exitSniping 0x32d45d / update 0x32d72d) for the world session and CityRender; FPSCamera, SniperControlHandler, PlayerTest::snipe, sniper HUD and tutorial on the device screen; switchAnim common tail 0x303cac; double-gun second gun and per-gun muzzle flash throws fixed. Matrix b183 = b180, no pin moved."
     },
     {
       "id": "OG-505",
@@ -10813,6 +10813,24 @@
       "id": "OG-519",
       "status": "TODO",
       "description": "CityPlayback car smoke / fire from its Vehicle words: replace damageEffect looping particles with the shared stepCityVehicleEffect (duplicate implementation of Vehicle::Update 0x313b01 damage branch). Pins move: diagnostic toggle and three identical runs per moved case (OG-511 review follow-up).",
+      "notes": ""
+    },
+    {
+      "id": "OG-521",
+      "status": "TODO",
+      "description": "Port the RPG (weapon 7) for CityRender: PlayerTest::attack 0x305a1d projectile branch, Character::shoot 0x2f55d1, Weapon::shootProjectile / reloadRocket, Rocket (metatype 126) Load / launch / Update / explode through the CityRender explosion path; clips 65, 66, 67, 69, 70, 72 and 169 / 192 / 206. Script sources 40 / 60 / 41. See port/build/reviews/OG-504/review/review.md.",
+      "notes": ""
+    },
+    {
+      "id": "OG-522",
+      "status": "TODO",
+      "description": "CityRender tutorials through the in-game Menus::Tutorial (widget 0x17; Notify 0x2ea33d sound 210, Show 0x2ea435 sound 213) instead of raster captions dismissed by any tap; the menu consumes the tap (OG-504 review).",
+      "notes": ""
+    },
+    {
+      "id": "OG-523",
+      "status": "TODO",
+      "description": "Check RetailFpsCamera::update rotation sign against FPSCamera::update (W +1 lowers the sight in the port; limits +30 / -55) (OG-504 review).",
       "notes": ""
     }
   ],

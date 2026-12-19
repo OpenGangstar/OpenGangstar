@@ -897,7 +897,8 @@ int32_t retailHudLegacy480Shift(uint16_t slot, bool legacy480)
         return legacy480 ? legacyScreenWidth - retailHudCanvasWidth : 0;
     case hudHitWarning:
         return legacy480 ? (legacyScreenWidth - retailHudCanvasWidth) / 2 : 0;
-    case hudSpyGauge: case hudRadioButton:
+    // OG-504: the sniper IHud's sight and buttons, first drawn on the device screen (no pre-OG-508 position to keep).
+    case hudSpyGauge: case hudRadioButton: case hudSniperSight: case hudButton120: case hudButton124:
         return 0;
     default:
         throw std::logic_error("retailHudLegacy480Shift: CityRender draws no CHudManager component +" +

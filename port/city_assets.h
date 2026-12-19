@@ -705,6 +705,12 @@ inline constexpr CityMeleeClipName cityMeleeClipNames[] = {
     {73, "combat_gun_rifle_low_idle"}, {75, "combat_gun_rifle_low_reload2"}, {76, "combat_gun_rifle_low_reload"},
     {77, "combat_gun_rifle_low_shoot2"}, {78, "combat_gun_rifle_low_shoot"}, {80, "combat_gun_rifle_low_to_idle"},
     {146, "idle_to_combat_rifle_low"}, {166, "move_idle_armed2handed"}, {189, "move_run_armed2handed"},
+    // OG-504: the sniper's (weapon type 8, the rifle high pose): Character::goToCombatIdle 0x2f2581's 64 (the
+    // CControlManager::enterSniping pose), setReloadAnimation's 68, Character::goFromCombatToIdle 0x2f27c9's 71
+    // (exitSniping) and Character::ready 0x2f26ad's 145 (anim_ingame's ids: 67 is the RPG's
+    // combat_gun_rifle_hi_reload2, 68 the sniper's combat_gun_rifle_hi_reload).
+    {64, "combat_gun_rifle_hi_idle"}, {68, "combat_gun_rifle_hi_reload"}, {71, "combat_gun_rifle_hi_to_idle"},
+    {145, "idle_to_combat_rifle_hi"},
     // OG-487: Character::hitByCar 0x2f6299's clips by the impact direction (the jump table at 0x2f62e2, vt+0xa0
     // setAnimation 0x2f62f2..0x2f644a: 0 / 1 19, 2 18, 3 17, 6 / 7 20, 4 / 5 21) for the player (PlayerTest, OG-485's car
     // hit), the payphone attacker and the fight NPCs.

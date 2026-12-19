@@ -87,7 +87,29 @@ public:
     bool takePunchRelease();
     // OG-496: the attack button is down (F held, gamepad Y held): VirtualButton's EvVirtualButton Held frames
     // (COnFootControlHandler::handleAttackHeld 0x32e6f9). Never during the menu pointer.
-    bool punchHeld() const { return !menuPointer && (keys['F'] || (gamepad.wButtons & XINPUT_GAMEPAD_Y)); }
+    bool punchHeld() const
+    {
+        return !menuPointer && (keys['F'] || (gamepad.wButtons & XINPUT_GAMEPAD_Y) || sniperAttackTouch);
+    }
+    // OG-504: the sniper HUD's VirtualButtons (CSniperHud: +0x7c hudButton124, type 0 attack; +0x78 hudButton120,
+    // type 10 exit sight) while CHudManager::sniping's IHud shows them: setSniperButtonRegions gives their touch regions
+    // (VirtualButton's frame rectangle, touch-screen units) or nullopt. A left-button touch begun inside the attack
+    // region is the attack button's (its press is takePunchPress, its lift takePunchRelease, punchHeld while down: the
+    // F key's); one begun inside the exit region raises, lifted inside it, one exit sight Released
+    // (takeExitSightRelease). The X key and gamepad LB are a finger on the exit button. Neither touch is the camera's.
+    // takeSniperKeys: the SniperControlHandler keyboard keys pressed (Q, E, W, A, S, D and the arrows, Windows key
+    // repeat included: EvKeyboard presses), queued only while the sniper regions are set.
+    void setSniperButtonRegions(std::optional<std::array<float, 4>> attack, std::optional<std::array<float, 4>> exit)
+    {
+        sniperAttackRegion = attack;
+        sniperExitRegion = exit;
+        if (!attack && !exit) sniperKeys.clear();
+    }
+    int takeExitSightRelease() { return std::exchange(exitSightReleases, 0); }
+    std::vector<int> takeSniperKeys() { return std::exchange(sniperKeys, {}); }
+    // OG-504: FPSCamera::updateTouchInputs' TouchScreenBase list: the active touches' current points, in id order
+    // (getTouchIDList, getTouchPoint), outside the sniper buttons' touches and the menus.
+    std::vector<Point2D<short>> fpsTouchPoints();
     int takeRadioStep();
     // OG-497: the HUD weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) as CityRender's
     // finger, keyboard and gamepad reach it. setWeaponButtonRegion gives its touch region (AnimatedButton's
@@ -154,6 +176,11 @@ private:
     bool weaponKeyHeld = false;                        // Tab went down outside the menus
     int weaponReleases = 0;
     bool insideWeaponRegion(Point2D<short> point) const;
+    std::optional<std::array<float, 4>> sniperAttackRegion, sniperExitRegion; // OG-504
+    bool sniperAttackTouch = false, sniperExitTouch = false, exitKeyHeld = false;
+    int exitSightReleases = 0;
+    std::vector<int> sniperKeys;
+    static bool insideRegion(const std::optional<std::array<float, 4>>& region, Point2D<short> point);
     bool menuPointer = false;
     MenuNavigation navigation;
     bool cameraDragging = false;

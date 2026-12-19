@@ -945,16 +945,16 @@ void RetailDrivingControlHandler::onEvent(const RetailEvent& event, RetailEventM
 }
 
 // ================================================================ SniperControlHandler
-RetailSniperControlHandler::RetailSniperControlHandler(RetailControlManager& owner) : manager(owner) { init(); }
+RetailSniperControlHandler::RetailSniperControlHandler(RetailSnipingControls& owner) : manager(owner) { init(); }
 
 void RetailSniperControlHandler::activate()
 {
-    for (const int32_t id : {7, 8, 13, 0}) manager.events.attach(id, this);
+    for (const int32_t id : {7, 8, 13, 0}) manager.snipingEvents().attach(id, this);
 }
 
 void RetailSniperControlHandler::deactivate()
 {
-    for (const int32_t id : {7, 8, 13, 0}) manager.events.detach(id, this);
+    for (const int32_t id : {7, 8, 13, 0}) manager.snipingEvents().detach(id, this);
 }
 
 void RetailSniperControlHandler::handleExitSightReleased() { manager.exitSniping(true); }
@@ -962,21 +962,21 @@ void RetailSniperControlHandler::handleExitSightReleased() { manager.exitSniping
 void RetailSniperControlHandler::handleAttackReleased()
 {
     attackState = 0;
-    manager.combatTimestamp = manager.host.realTime();
+    manager.setCombatTimestamp(manager.snipingHost().realTime());
 }
 
 void RetailSniperControlHandler::handleAttackHeld()
 {
     attackState = 2;
-    manager.combatTimestamp = manager.host.realTime();
-    manager.host.attack(false);
+    manager.setCombatTimestamp(manager.snipingHost().realTime());
+    manager.snipingHost().attack(false);
 }
 
 void RetailSniperControlHandler::handleAttackPressed()
 {
     attackState = 1;
-    manager.combatTimestamp = manager.host.realTime();
-    manager.host.attack(false);
+    manager.setCombatTimestamp(manager.snipingHost().realTime());
+    manager.snipingHost().attack(false);
     manager.enterCombat();
 }
 
@@ -1006,7 +1006,7 @@ void RetailSniperControlHandler::onEvent(const RetailEvent& event, RetailEventMa
 
 void RetailSniperControlHandler::onKeyboardEvent(const RetailKeyboardEvent& keyboard)
 {
-    auto& host = manager.host;
+    auto& host = manager.snipingHost();
     const int32_t key = keyboard.key;
     if (keyboard.pressed) {
         switch (key) {
@@ -1096,17 +1096,31 @@ void RetailControlManager::enterCombat()
     host.setPlayerCombatMode(true);
 }
 
-void RetailControlManager::exitSniping(bool restoreCamera)
+// OG-504: CControlManager::exitSniping 0x32d45d (RetailSnipingControls, the one implementation).
+void RetailSnipingControls::exitSniping(bool restoreCamera)
 {
-    if (activeHandler != sniperHandler.get()) return;
+    if (!snipingActive()) return;
+    auto& host = snipingHost();
     lock();
     host.hudWalking();
     host.goFromCombatToIdle();
     if (restoreCamera) host.cameraEnterMode(0, RetailControlCameraTarget::player, 0.3f, 0);
+    switchToOnFoot();
+    unlock();
+}
+
+void RetailControlManager::switchToSniper()
+{
+    activeHandler->deactivate();
+    activeHandler = sniperHandler.get();
+    activeHandler->activate();
+}
+
+void RetailControlManager::switchToOnFoot()
+{
     activeHandler->deactivate();
     activeHandler = onFootHandler.get();
     activeHandler->activate();
-    unlock();
 }
 
 void RetailControlManager::exitCar(bool restoreCamera)
@@ -1137,23 +1151,24 @@ void RetailControlManager::enterCar(bool changeCamera)
     activeHandler->activate();
 }
 
-void RetailControlManager::enterSniping(bool changeCamera)
+// OG-504: CControlManager::enterSniping 0x32d299 (RetailSnipingControls, the one implementation). The tutorial flags are
+// CControlManager's statics (RetailControlManager::sniperTutorialShown / cameraTutorialShown) whoever owns the call.
+void RetailSnipingControls::enterSniping(bool changeCamera)
 {
+    auto& host = snipingHost();
     host.hudSniping();
     host.goToCombatIdle();
     if (changeCamera) host.cameraEnterMode(4, RetailControlCameraTarget::player, 0.3f, 0);
-    activeHandler->deactivate();
-    activeHandler = sniperHandler.get();
-    activeHandler->activate();
+    switchToSniper();
     if (!host.tutorialsEnabled()) return;
     bool* shown;
     int32_t tutorialId;
     const int32_t weapon = host.currentWeaponType();
     if (weapon == 8) {
-        shown = &sniperTutorialShown;
+        shown = &RetailControlManager::sniperTutorialShown;
         tutorialId = 12422;
     } else if (weapon == 9) {
-        shown = &cameraTutorialShown;
+        shown = &RetailControlManager::cameraTutorialShown;
         tutorialId = 12424;
     } else {
         return;
@@ -1166,14 +1181,20 @@ void RetailControlManager::enterSniping(bool changeCamera)
     }
 }
 
+// OG-504: CControlManager::update 0x32d72d's sniper exit (RetailSnipingControls, the one implementation).
+void RetailSnipingControls::updateSniping()
+{
+    if (!snipingActive()) return;
+    auto& host = snipingHost();
+    const uint32_t flags = host.playerFlags240();
+    if ((flags & 0x4000u) || (flags & 0x2000u) || host.playerHealth() <= 0 || host.playerIsDown())
+        exitSniping(!host.inCinematic());
+}
+
 void RetailControlManager::update()
 {
     if (host.inCinematic()) return;
-    if (activeHandler == sniperHandler.get()) {
-        const uint32_t flags = host.playerFlags240();
-        if ((flags & 0x4000u) || (flags & 0x2000u) || host.playerHealth() <= 0 || host.playerIsDown())
-            exitSniping(!host.inCinematic());
-    }
+    updateSniping();
     const uint32_t now = host.realTime();
     if (activeHandler != onFootHandler.get()) return;
     if (!host.playerTargetLocked() && host.playerCombatMode() && now >= combatTimestamp + 5000u) {

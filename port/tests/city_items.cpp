@@ -34,6 +34,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -348,8 +349,8 @@ void playerWeapons()
 // reach PlayerTest::attack 0x305a1d's gun tail (retailPlayerAttackArmed), PlayerTest::shoot 0x303b6d (Character::shoot
 // 0x2f55d1 over the WeaponManager's Weapon: Weapon::isReady, the 140 / 53 / 50 clips, LevelObject::CastRay,
 // Weapon::shoot's round, Character::shooted on the NPC, EvPlayer(22, 2)) and Character::checkForWeaponReload 0x2f207d;
-// poseCityActors draws the Beretta from the Player's hand nodes. A gun whose clips CityRender does not bind (OG-498: the
-// synthetic sniper, weapon 8) refuses the attack and is counted.
+// poseCityActors draws the Beretta from the Player's hand nodes. A gun whose clips CityRender does not bind (OG-504: the
+// Beretta without its shoot clip 53; the sniper now snipes, playerSniper) refuses the attack and is counted.
 void playerGunFight()
 {
     const auto terrain = city_collision::armedTestTerrain();
@@ -432,11 +433,11 @@ void playerGunFight()
                     std::abs(hands[0].rightHand[14] - 120) < 1e-3f,
                 "poseCityActors did not draw the Player's current Beretta from its hand weapon node.");
     }
-    // The synthetic weapon 8 (the sniper, OG-498: no sniper mode) is not carried: PlayerTest::attack's gun tail is not
-    // run (counted, nothing fires); OG-496 review: the press is the Fists attack instead (Character::punch's clip), so
-    // the player is never left without an attack, and no gun is drawn.
-    manager.getWeaponInList(8)->unlock();
-    weapons.hudSwitchWeapon(8);
+    // A gun the Player has no clips for (OG-504: the Beretta without its shoot clip 53; before OG-504 the sniper) is not
+    // carried: PlayerTest::attack's gun tail is not run (counted, nothing fires); OG-496 review: the press is the Fists
+    // attack instead (Character::punch's clip), so the player is never left without an attack, and no gun is drawn.
+    const auto shootClip = opening.actors[1].combatClips.at(53);
+    opening.actors[1].combatClips.erase(53);
     const auto shots = playback.playerShots;
     bool punched = false, fistsRelease = false;
     for (int frame = 0; frame < 120; ++frame) {
@@ -448,8 +449,8 @@ void playerGunFight()
             fistsRelease = playback.attackControl.releaseMs.has_value() && !playback.attackControl.gunReleaseMs;
     }
     require(fistsRelease, "The attack input took its gun branches for a gun CityRender's player cannot fire.");
-    require(playback.playerShots == shots && playback.playerUnboundGunAttacks.count(8) &&
-                playback.playerUnboundGunAttacks.at(8) >= 1,
+    require(playback.playerShots == shots && playback.playerUnboundGunAttacks.count(1) &&
+                playback.playerUnboundGunAttacks.at(1) >= 1,
             "An attack with a gun CityRender has no clips for fired or was not counted.");
     require(punched, "An attack with a gun CityRender has no clips for did not fall back to the Fists punch.");
     {
@@ -461,6 +462,7 @@ void playerGunFight()
                        nullptr, &hands);
         require(hands.empty(), "poseCityActors drew a gun CityRender's Player cannot use.");
     }
+    opening.actors[1].combatClips.emplace(53, shootClip);
     // cityPlayerGunCarried: the Beretta (type 1) needs Character.cpp's 140 / 50 / 53 / 51 / 54 on the Player; without
     // the shoot clip 53 (52 is type 5's) it is not carried.
     auto& playerActor = opening.actors[1];
@@ -747,6 +749,196 @@ void playerDualAndTwoHandedGuns()
                 "The Player without the dual shoot clip 62 still carries the DoubleBeretta.");
     }
     std::cout << "City Player dual / two-handed guns: fired, alternated, reloaded, drawn; the two-handed idle and run.\n";
+}
+
+// OG-504: the sniper on CityPlayback's Player over the armed fight fixture, its renderer callees recorded
+// (CityPlayback::snipingHooks: a CameraManager that runs FPSCamera::enter / exit at the mode switches). The attack press
+// with the Sniper current is COnFootControlHandler::onEvent's sniper branch: CControlManager::lock and enterSniping
+// 0x32d299 (CHudManager::sniping, Character::goToCombatIdle 64, CameraManager::enterMode(4, player, 0.3, 0), the
+// SniperControlHandler, the tutorial 12422 / 12423 pushed once); FPSCamera::enter hides the Player (+0xf0 0x800) and
+// unlocks; the handler's keys zoom (Q: FPSCamera::zoom(50), fov 49), aim (W: incVerticalAngle(1)) and turn (A: SetRotation
+// by -1 degree); its attack button snipes (PlayerTest::snipe 0x30577d: the ray from position + 75 along the camera's
+// look, Character::shooted, onObjectKilled's EvPlayer(22, 1) for the dead Loco, EvPlayer(22, 2), one round, Weapon::
+// snipe's trace); the exit sight button leaves (exitSniping(true): CHudManager::walking, goFromCombatToIdle (its 71
+// refused by Character::setAnimation 0x2f1d91 under hideMesh's 0x800, so the player keeps 64),
+// enterMode(0) -> FPSCamera::exit -> exitSniping(false), showMesh). The on-foot stick and car button are refused while
+// the SniperControlHandler is active. A sniper exit also follows the player's death (CControlManager::update).
+void playerSniper()
+{
+    const auto terrain = city_collision::armedTestTerrain();
+    auto opening = city_collision::armedTestOpening(0);
+    opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x244, 0); // +428 6, +4 without bit 7
+    auto& route = *opening.payphone;
+    // metatypes.gmap's Sniper (130): ammunition 5, clip 5, damage 200, range 10000 (the fixture's flash dummy model).
+    const CityWeaponMetatype sniperRecord{"Sniper", 5, 5, 35, 200, 1, "beretta_flash.bdae", false, true, 10000, 1, 8,
+                                          "gun_sniper.bdae"};
+    route.weaponMetatypes[130] = sniperRecord;
+    route.weaponModels[130] = route.weaponModels.at(8);
+    auto records = syntheticWeapons();
+    records[130] = sniperRecord;
+    records[8] = route.weaponMetatypes.at(8);
+    records[50] = route.weaponMetatypes.at(50);
+    WeaponsHost host;
+    CityPlayerWeapons weapons(host.owners(records));
+    weapons.load();
+    auto& manager = weapons.manager();
+    auto* sniper = manager.getWeaponInList(8);
+    sniper->unlock();
+    weapons.hudSwitchWeapon(8);
+    manager.setAmmo(5, 10);
+    RetailRandom48 random;
+    RetailFactions factions;
+    factions.init();
+    CityPlayback playback;
+    playback.random48 = &random;
+    playback.factions = &factions;
+    playback.player = CityPlayerPose{{0, -400, 0}, 0};
+    playback.cameraPosition = std::array<float, 3>{0, -400, 75};
+    playback.cameraLookAt = std::array<float, 3>{0, 0, 75};
+    playback.viewFrustum = std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum({{0, -900, 300}, {0, 0, 90}}));
+    playback.playerArmory = &weapons;
+    playback.playerHealth = 100000;
+    std::vector<std::int32_t> events;
+    playback.playerEvent = [&](std::int32_t id) { events.push_back(id); };
+    playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+    auto& loco = playback.locoOpponents.at("Loco_00");
+    // The renderer's callees, recorded.
+    int cameraMode = 0, hudSniping = 0, hudWalking = 0, tutorials = 0;
+    std::vector<std::int32_t> zooms, tutorialIds;
+    std::vector<float> angles;
+    auto& hooks = playback.snipingHooks;
+    hooks.inCinematic = [] { return false; };
+    hooks.tutorialsEnabled = [] { return true; };
+    hooks.hudSniping = [&] { ++hudSniping; };
+    hooks.hudWalking = [&] { ++hudWalking; };
+    hooks.cameraEnterMode = [&](std::int32_t mode, float seconds, std::int32_t flags) {
+        require(seconds == 0.3f && flags == 0, "CameraManager::enterMode not called with (0.3, 0).");
+        const int previous = std::exchange(cameraMode, mode);
+        if (previous == 4 && mode != 4) playback.fpsExit(opening, terrain); // the current camera's exit
+    };
+    hooks.cameraMode = [&] { return cameraMode; };
+    hooks.fpsZoom = [&](std::int32_t fov) { zooms.push_back(fov); };
+    hooks.fpsIncVerticalAngle = [&](float delta) { angles.push_back(delta); };
+    hooks.setTutorialIds = [&](std::int32_t text, std::int32_t title) { tutorialIds = {text, title}; };
+    hooks.menuDepth = [] { return 0; };
+    hooks.popAllMenus = [](bool) { throw std::logic_error("MenuManager::popAll with an empty menu stack."); };
+    hooks.pushTutorial = [&] { ++tutorials; };
+    hooks.clearPlayerTarget = [] {};
+    const auto clock = [&](int frames) {
+        for (int frame = 0; frame < frames; ++frame) playback.advanceMeleeClock(16);
+    };
+    clock(120); // Weapon::isReady's 1000 / 1 ms since the last shot
+    // The press: enterSniping.
+    playback.punchLocoOpponent(opening, terrain, 16, true, false);
+    require(playback.sniperHandlerActive() && playback.snipingEnters == 1 && playback.controlsLocked() &&
+                cameraMode == 4 && hudSniping == 1 && playback.playerCombat.clock.animation == 64 && tutorials == 1 &&
+                tutorialIds == std::vector<std::int32_t>{12422, 12423} && playback.sniperTutorials == 1,
+            "The attack press with the Sniper did not lock and enter sniper mode (enterSniping 0x32d299).");
+    // A locked frame: the SniperControlHandler drops its events (onEvent's isLocked).
+    CityPlayback::SniperInput locked;
+    locked.keys = {'Q'};
+    playback.stepSniping(opening, terrain, locked);
+    require(zooms.empty(), "The SniperControlHandler took a key under the CControlManager lock.");
+    // FPSCamera::enter at the end of the transition.
+    playback.fpsEnter(opening, terrain);
+    require(!playback.controlsLocked() && playback.playerMeshHidden() && hudSniping == 2 && playback.fpsEnters == 1 &&
+                !playback.playerStickAccepted() && !playback.carButtonAccepted(),
+            "FPSCamera::enter did not hide the Player and unlock, or the on-foot stick / car button stayed accepted.");
+    const float yaw = playback.player->yaw;
+    CityPlayback::SniperInput keys;
+    keys.keys = {'Q', 'W', 'A'};
+    playback.stepSniping(opening, terrain, keys);
+    require(zooms == std::vector<std::int32_t>{50} && playback.sniperFov() == 49 && angles == std::vector<float>{1.f} &&
+                std::abs(playback.player->yaw - (yaw - 1.f)) < 1e-3f,
+            "The SniperControlHandler's Q / W / A did not zoom, aim and turn (FPSCamera::zoom(50), incVerticalAngle(1), "
+            "SetRotation by -1 degree).");
+    // Fire.
+    const auto clip = sniper->clip();
+    const auto health = loco.health;
+    CityPlayback::SniperInput fire;
+    fire.attackPressed = true;
+    playback.stepSniping(opening, terrain, fire);
+    const auto traces = cityBulletTraces(playback).size();
+    std::cout << "Player Sniper: " << playback.playerSnipes << " snipes, " << playback.playerSnipeHits << " hits; Loco_00 "
+              << health << " -> " << loco.health << "; clip " << clip << " -> " << sniper->clip() << "; events";
+    for (const auto id : events) std::cout << ' ' << id;
+    std::cout << "; " << traces << " traces.\n";
+    require(playback.playerSnipes == 1 && playback.playerSnipeHits == 1 && sniper->clip() == clip - 1 && traces == 1,
+            "The SniperControlHandler's attack did not snipe once with one round and one trace (PlayerTest::snipe).");
+    require(loco.health <= 0 && events == std::vector<std::int32_t>{1, 2},
+            "The sniped Loco was not killed with onObjectKilled's EvPlayer(22, 1) and the snipe's EvPlayer(22, 2).");
+    require(playback.attackControl.combatMode, "handleAttackPressed did not enter combat (CControlManager::enterCombat).");
+    CityPlayback::SniperInput release;
+    release.attackReleased = true;
+    playback.stepSniping(opening, terrain, release);
+    require(playback.playerSnipes == 1, "The attack release sniped.");
+    // Exit.
+    CityPlayback::SniperInput exit;
+    exit.exitSightReleases = 1;
+    playback.stepSniping(opening, terrain, exit);
+    require(!playback.sniperHandlerActive() && playback.snipingExits == 1 && playback.fpsExits == 1 && cameraMode == 0 &&
+                !playback.playerMeshHidden() && !playback.controlsLocked() && hudWalking == 2 &&
+                playback.playerCombat.clock.animation == 64 && playback.playerStickAccepted() &&
+                playback.carButtonAccepted(),
+            "The exit sight button did not leave sniper mode (exitSniping(true) -> enterMode(0) -> FPSCamera::exit -> "
+            "exitSniping(false)).");
+    // Again, then the player dies: CControlManager::update's exit (the tutorial is not pushed twice).
+    clock(120);
+    playback.punchLocoOpponent(opening, terrain, 16, true, false);
+    playback.fpsEnter(opening, terrain);
+    require(playback.sniperHandlerActive() && tutorials == 1, "The second enterSniping did not enter, or pushed the "
+                                                               "tutorial again.");
+    playback.playerHealth = 0;
+    playback.stepSniping(opening, terrain, {});
+    require(!playback.sniperHandlerActive() && playback.snipingExits == 2 && cameraMode == 0 && !playback.playerMeshHidden(),
+            "The player's death did not end sniper mode (CControlManager::update's health test).");
+    // The weapon button from the Sniper to a double gun: PlayerTest::switchWeapon's Weapon::show 0x3303d1 shows its
+    // second gun (Weapon +0x6c; it threw "Weapon::show of a double weapon without its second gun" before OG-504).
+    playback.playerHealth = 100000;
+    route.weaponMetatypes[41] = records.at(41); // the synthetic double (type 2)
+    route.weaponModels[41] = route.weaponModels.at(8);
+    auto* dual = manager.getWeaponInList(2);
+    dual->unlock();
+    for (int press = 0; press < 12 && manager.getCurrentWeapon() != dual; ++press)
+        playback.playerSwitchWeapon(opening, terrain, false, false);
+    require(manager.getCurrentWeapon() == dual && weapons.gunSceneShown(*dual),
+            "The weapon button did not switch from the Sniper to the double gun with its model shown.");
+    playback.playerArmory = nullptr;
+    std::cout << "City Player sniper: entered, zoomed, aimed, turned, sniped, exited; the death exit; the switch to a double.\n";
+}
+
+// OG-504 (the OG-498 latent): PlayerTest::switchAnim 0x303bb9's jump table at the last frame of a player clip that
+// switchCombatAnimation does not take: a word of the common tail 0x303cac (166, the two-handed idle a deferred
+// Character::goToIdle stored before a switch to a one-handed gun; 189; an id above 0xd4) clears +0xf0 0x200 and returns;
+// only the table's own cases (22: the car exits) are refused as unported.
+void playerSwitchAnimTail()
+{
+    const auto terrain = city_collision::armedTestTerrain();
+    const auto opening = city_collision::armedTestOpening(0);
+    const auto lastFrame = [&](std::int32_t animation) {
+        CityPlayback playback;
+        playback.player = CityPlayerPose{{0, -400, 0}, 0};
+        auto& clock = playback.playerCombat.clock;
+        clock.animation = animation;
+        clock.startMs = 0;
+        clock.endMs = 100;
+        clock.rate = 1;
+        clock.loop = false;
+        playback.playerCombat.movementFlags = 0x200u;
+        playback.updatePlayerFight(opening, terrain, 200);
+        return playback.playerCombat.movementFlags;
+    };
+    for (const std::int32_t animation : {166, 189, 165, 300})
+        require(lastFrame(animation) == 0, "PlayerTest::switchAnim's common tail did not clear +0xf0 0x200 for animation " +
+                                               std::to_string(animation) + ".");
+    bool refused = false;
+    try {
+        lastFrame(22);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "PlayerTest::switchAnim's own case 22 was not refused as unported.");
+    std::cout << "City Player switchAnim: the common tail for 166 / 189 / 165 / 300, case 22 refused.\n";
 }
 
 // OG-497: the weapon button's COnFootControlHandler::handleWeaponSwitched 0x32e589 -> PlayerTest::switchWeapon(false)
@@ -1111,6 +1303,8 @@ int main(int argc, char** argv)
         playerGunFight();
         playerLockKill();
         playerDualAndTwoHandedGuns();
+        playerSniper(); // OG-504
+        playerSwitchAnimTail(); // OG-504
         playerWeaponSwitch();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "City item checks passed.\n";

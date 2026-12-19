@@ -3322,8 +3322,8 @@ Nothing is implemented twice.
 
 ## Not ported, or different (open items)
 
-- (OG-498: resolved for the duals 2 / 6 and the two-handed 3 / 4, see "OG-498" below; the sniper 8 and the projectile
-  7 remain.) **Guns whose clips CityRender does not bind are not fired: the Player punches instead.** Duals (2 / 6: 59..63),
+- (OG-498: resolved for the duals 2 / 6 and the two-handed 3 / 4, see "OG-498" below; OG-504: the sniper 8, see
+  "OG-504" below; the projectile 7 remains.) **Guns whose clips CityRender does not bind are not fired: the Player punches instead.** Duals (2 / 6: 59..63),
   two-handed (3 / 4: 73..80), the sniper (8) and the projectile (7) need anim_ingame clips CityRender's Player does
   not carry (`cityMeleeClipNames`). With one of them current, PlayerTest::attack's gun tail is not run and the attack
   is counted ("PlayerTest::attack 0x305a1d with weapon type N", `missionUnboundCalls`). OG-496 review: the attack,
@@ -3580,7 +3580,7 @@ OG-496 review guard (counted, Fists).
 
 ## Not ported, or different (open items)
 
-- **The sniper (8) is not used: the Player punches instead (counted).** Its attack press is CControlManager::enterSniping
+- (OG-504: resolved, see "OG-504" below.) **The sniper (8) is not used: the Player punches instead (counted).** Its attack press is CControlManager::enterSniping
   (sniper camera mode 4, CHudManager::sniping's sniper HUD, SniperControlHandler, the zoom), none of which CityRender
   has; PlayerTest::snipe needs that camera. With the sniper current CityRender also gives getSpecificAnimation's
   unarmed idle / run where the original gives 166 / 189, and draws no gun. Not reachable today: no CityRender script
@@ -4005,3 +4005,102 @@ Verdict APPROVE-WITH-FIXES (`build/reviews/OG-511/review/review.md`).
 - Follow-ups (ticket text in the review): the Cooper's and the race rival's meshes do not draw the explode animator's node
   tracks; the CityPlayback car's smoke / fire state (`CityVehiclePose::damageEffect`, a looping instance per node) is a
   second implementation of `Vehicle::Update`'s damage branch beside the RetailVehicle words.
+
+# OG-504: CityRender sniper mode (the Sniper, completes OG-498)
+
+With the Sniper (weapon 8) current, the attack button no longer punches: it enters sniper mode as the original does.
+The camera switches to the first-person FPSCamera (mode 4), the sniper HUD replaces the walking HUD, and the sniper
+tutorial shows once. Touch, mouse and keys aim, zoom and turn. The sight's attack button snipes and the exit sight button
+leaves. The world session's `RetailControlManager` and CityRender's `CitySniperState` share one implementation of
+CControlManager's sniper part (`RetailSnipingControls`, retail_controls.h).
+
+## Original (`build/reviews/OG-504/arm`)
+
+- `COnFootControlHandler::onEvent` 0x32ed5d: an attack press with weapon type 8 or 9 calls `CControlManager::lock` and
+  `enterSniping`. It does not call PlayerTest::attack.
+- `CControlManager::enterSniping` 0x32d299: CHudManager::sniping 0x323abd, Character::goToCombatIdle (64),
+  `CameraManager::enterMode(4, player, 0.3, 0)`, the SniperControlHandler becomes the active handler. The tutorial
+  12422 / 12423 (0x3086 / 0x3087) is pushed once (static `s_sniperTutorial`, Application tutorials on; a menu stack that
+  is not empty is popped first with popAll).
+- `CControlManager::exitSniping(bool)` 0x32d45d: lock, CHudManager::walking, Character::goFromCombatToIdle, optionally
+  `CameraManager::enterMode(0)` (the current FPSCamera's exit, which calls exitSniping(false) again), back to the on-foot
+  handler, unlock.
+- `CControlManager::update` 0x32d72d: returns in a cinematic. With the sniper handler active it leaves sniper mode on
+  PlayerTest +240 0x4000 / 0x2000, health <= 0 or isDown (`exitSniping(!inCinematic)`).
+- `FPSCamera::enter` 0x333f71: CHudManager::sniping, `_SetTarget(0, false)`, PlayerTest::hideMesh (+0xf0 |= 0x800),
+  CControlManager::unlock. `FPSCamera::exit` 0x3340c1: exitSniping(false), showMesh, setFOV(50).
+- `PlayerTest::Update` 0x304f92: with the mesh hidden it skips the reload check, the lock block, updateAnim and the floor.
+- `SniperControlHandler` 0x32f391 / 0x32f201 / 0x32f0e9..0x32f18d: the attack button (+0x7c) presses / holds / releases
+  call handleAttackPressed (CControlManager::enterCombat, PlayerTest::attack), the exit sight button (+0x78) release
+  calls exitSniping(true), the keys zoom (FPSCamera::zoom), aim (incVerticalAngle) and turn (SetRotation).
+- `PlayerTest::snipe` 0x30577d: the ray from position + 75 z along the camera's look (range from the Weapon),
+  castRay(detailed), blood splash, Weapon::snipe (one round, the bullet trace), objectShooted, the target's health,
+  onObjectKilled, the reload, raisePlayerEvent(2).
+- `PlayerTest::switchAnim` 0x303bb9: jump table 0x303c0c (`cmp #0xd4; bhi 0x303cac`). Own cases are 1, 2, 3, 4, 7..23,
+  26, 28, 30..33, 54, 58, 63, 96, 190, 193, 198, 204, 207 and 212. Every other id goes to the common tail 0x303cac
+  (+0xf0 &= ~0x200).
+- `Menus::Tutorial::Notify` 0x2ea33d: pop(true) on the widget's action 1, sound 210. `Tutorial::Show` 0x2ea435: sound 213.
+
+## Port
+
+- `retail_controls.h/.cpp`: `RetailSnipingControls` holds enterSniping / exitSniping / updateSniping.
+  `RetailControlManager` (world session) and `CitySniperState` (city_view.cpp) derive from it.
+  `RetailSniperControlHandler` takes a `RetailSnipingControls&`.
+- `city_view.cpp`: `cityPlayerAttackInput`'s press with weapon type 8 / 9 calls `cityPlayerEnterSniping` (lock +
+  enterSniping). With the sniper handler active, the attack input goes to `updateSniping` only. `CityPlayback::stepSniping`
+  raises the handler's keyboard and VirtualButton events. `fpsEnter` / `fpsExit` are FPSCamera::enter / exit's Player part
+  (bound to CityCameraHost). `cityPlayerSniperAttack` runs PlayerTest::attack's sniper branch through the shared
+  `retailPlayerAttack` / `retailPlayerSnipe`, with MeleePlayerAttack's castRay(detailed), blood splash, onObjectKilled,
+  raisePlayerEvent, currentWeapon and targets rows bound. The camera photo (type 9) throws, naming PlayerTest::photo.
+  The hidden mesh (+0xf0 0x800) skips PlayerTest::Update's reload, lock, animation and floor. It also hides the Player's
+  surfaces and gun. The on-foot stick and the car button are refused while the sniper handler is active.
+- The Player carries clips 64 / 68 / 71 / 145 for the Sniper (`cityMeleeClipNames`; anim_ingame's 68 is
+  combat_gun_rifle_hi_reload and 67, the RPG's, is ..._reload2). `cityPlayerGunCarried` accepts the Sniper with them.
+- The OG-498 latent: `updatePlayerReaction`'s last-frame switchAnim throws only for the jump table's own cases. Every
+  other id (166 from a deferred goToIdle before a switch to a one-handed gun, 189, ids above 0xd4) takes the common tail.
+- `vulkan.cpp`: `bindCitySniping` binds the hooks each frame. CHudManager::sniping / walking go to RetailHud.
+  CameraManager::enterMode, FPSCamera zoom / vertical angle and the camera mode go to the CityRender camera manager. The
+  tutorial is pushed with sound 213. The sniper IHud's sight (component +0x70, CSniperHud::show 0x325b24) and buttons (+0x78 exit, +0x7c
+  attack) are drawn on the device screen (`retail_device_screen.h`, 569 x 320; no new 480 / 320 constant). The weapon button is
+  dropped while the sniper handler is active. The shop entry is not taken.
+- `win32_touch.cpp`: the sniper buttons' touch regions (`setSniperButtonRegions`). A left touch that begins in the attack
+  region is the attack press, and its release the attack release. A release inside the exit region is the exit. X (with
+  the exit region set) or gamepad LB is the exit. Q / E / W / A / S / D / arrows (repeats included) go to the handler's
+  onKeyboardEvent. `fpsTouchPoints` gives FPSCamera::processTouch its touch points (none during a menu or a button touch).
+- `city_items.cpp`: a double gun's Weapon gets a second gun identity (Weapon +0x6c). PlayerTest::switchWeapon's
+  Weapon::show of a double (the weapon button to the DoubleBeretta) threw "Weapon::show of a double weapon without its
+  second gun" before (pre-existing since OG-497, reached by the smoke's switch back).
+- `city_view.cpp`: `CityMeleeState::Weapon::muzzleMetatype`. The Player's hand shows only its current gun's flash. A
+  Beretta flash time no longer reaches the Sniper, which has no flash, and so no longer throws in CityCombatDraw.
+
+## Reachability
+
+- Weapon 8 comes from scripts 46, 51, 65 and 66 (Item 130 -> 131: addWeapon(8), addAmmo(5)), from script 42's
+  GiveWeapon(8) (79) and LimitToWeapon(8) (80, CHudManager::limitToWeapon 0x323cdd -> switchWeapon), from script 61's
+  LimitToWeapon(8), and from the retail session's weapon shop (`{2500, 0x000800a3, 0x3043, "sniper", 1}`). CityRender
+  plays none of these scripts (42 is unlocked by 41, 61 by 59), and its shop sells only health / vest. In CityRender play
+  the Sniper is reached only through the smoke's labelled harness shortcut. The world session's RetailControlManager
+  already ran sniper mode.
+- Weapon 9 (the camera) has no Item and no GiveWeapon. Only LimitToWeapon(9) makes it current: script 1 (mission 31,
+  unlocked by script 45) and script 73 (mission 61, unlocked by 72), the photograph missions. CityRender plays neither.
+  Were one reached, CityRender would throw, not snipe: at MenuManager::setTutorialIds (the camera tutorial 12424 is not
+  bound) or at the attack, naming PlayerTest::photo. (OG-504 review: allscripts.gmap commands 79 / 80 decoded,
+  `build/reviews/OG-504/review/scripts/script_weapons.py`.)
+
+## Not ported, or different (open items)
+
+- The tutorial is dismissed by any tap (Menus::Tutorial::Notify's action 1 is its widget's OK; CityRender has no
+  Tutorial menu widget). Documented deviation.
+- PlayerTest::isDown is `animation == 162` for CityRender's Player (-1 is CityRender's idle, not down).
+- The exit key mapping (X, gamepad LB) is the port's. The device has only the touch buttons.
+- **The RPG (7) still punches.** Follow-up ticket text: "Port the RPG (weapon type 7) for CityRender's Player.
+  PlayerTest::attack 0x305a1d's projectile branch reaches Character::shoot 0x2f55d1 -> Weapon::shootProjectile, which
+  needs Weapon::reloadRocket's Rocket (GameObjectManager::CreateGameObjectFromMetatype(126), Rocket::Load / launch /
+  Update / explode: the projectile LevelObject, its trail and its explosion through the CityRender explosion path).
+  Item 123 -> 124 pickup currently stops at the Rocket (OG-493). Scripts 40 and 60 give it by GiveWeapon(7) /
+  LimitToWeapon(7) (CityRender plays neither); script 41's Abuelita_00 holds it (NPCWeapon). Bind clips 65, 66, 67
+  (combat_gun_rifle_hi_reload2), 69, 70, 72 and getSpecificAnimation's 169 / 192 / 206. Coordinate with the vehicle effect / explosion owner (OG-511)."
+
+## Evidence (`build/reviews/OG-504/logs`)
+
+See `build/reviews/OG-504/notes.md`.

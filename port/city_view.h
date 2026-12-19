@@ -36,6 +36,7 @@ struct CityAnimationClip;
 struct CityHeightmapContext;
 struct CityCharacterBodies;
 struct CityBulletTraces; // OG-422
+struct CitySniperState;  // OG-504: the CityRender player's SniperControlHandler (city_view.cpp)
 class RetailBulletTraceHost;      // OG-431
 class RetailWeaponManager;        // OG-496
 class RetailWeaponState;          // OG-496
@@ -681,6 +682,9 @@ struct CityMeleeState {
         // A new Weapon's flash is hidden (Weapon::loadWeaponFlash 0x3305c9's setVisible(false)). CityRender's flash
         // scene hides itself at its timeline's end (WepaonAnimCallback 0x3302fd, city_combat_draw.h).
         std::array<std::optional<uint32_t>, 2> muzzleShownMs{};
+        // OG-504: the metatype of the gun whose flash muzzleShownMs is (each Weapon owns its flash: the Player's gun after
+        // a switch, e.g. the Sniper, which has no flash, never shows the previous gun's).
+        std::optional<uint32_t> muzzleMetatype;
     };
     Weapon weapon;
     std::optional<std::string> rememberedTarget; // NPC +316 (the seated target attackTarget() remembers)
@@ -1135,6 +1139,67 @@ struct CityPlayback {
     // CityRender's player does not carry: counted by type, open item).
     std::uint64_t playerShots = 0, playerShotHits = 0, playerReloads = 0;
     std::map<int32_t, std::uint64_t> playerUnboundGunAttacks;
+    // OG-504: the probes' counts of sniping: CControlManager::enterSniping / exitSniping calls, PlayerTest::snipe
+    // 0x30577d shots (and those whose CastRay hit a category-5 Character), FPSCamera::enter / exit (the hideMesh /
+    // showMesh pair) and the sniper / camera tutorial pushes.
+    std::uint64_t snipingEnters = 0, snipingExits = 0, playerSnipes = 0, playerSnipeHits = 0;
+    std::uint64_t fpsEnters = 0, fpsExits = 0, sniperTutorials = 0;
+    // OG-504: the CControlManager side of sniping on the CityRender player (CControlManager.cpp, SniperControlHandler.cpp
+    // through RetailSnipingControls / RetailSniperControlHandler, the world session's code). The renderer binds the
+    // callees outside the playback each frame (CHudManager, CameraManager / FPSCamera, ScriptManager, MenuManager); an
+    // unbound one throws naming the original when reached.
+    struct SnipingHooks {
+        std::function<bool()> inCinematic;                       // ScriptManager::isInCinematic 0x33d04d
+        std::function<bool()> tutorialsEnabled;                  // ScriptManager +78
+        std::function<void()> hudSniping;                        // CHudManager::sniping 0x323abd
+        std::function<void()> hudWalking;                        // CHudManager::walking 0x323b01
+        // CameraManager::enterMode(mode, PlayerTest::GetPlayer(), seconds, flags) 0x3322bd (the Player only).
+        std::function<void(int32_t mode, float seconds, int32_t flags)> cameraEnterMode;
+        std::function<int32_t()> cameraMode;                     // CameraManager::getInstance +0x10
+        std::function<void(int32_t fov)> fpsZoom;                // FPSCamera::zoom(int) 0x333f59
+        std::function<void(float)> fpsIncVerticalAngle;          // FPSCamera::incVerticalAngle 0x333db9
+        // MenuManager::setTutorialIds, getDepth, popAll(bool), push("Tutorial", true) (the Tutorial caption).
+        std::function<void(int32_t text, int32_t title)> setTutorialIds;
+        std::function<int32_t()> menuDepth;
+        std::function<void(bool)> popAllMenus;
+        std::function<void()> pushTutorial;
+        // FPSCamera::enter 0x333f71's PlayerTest::_SetTarget(NULL, false) part the playback does not own (the
+        // payphone attacker's lock, CityRender::payphoneTargetLocked).
+        std::function<void()> clearPlayerTarget;
+    };
+    SnipingHooks snipingHooks;
+    std::shared_ptr<CitySniperState> sniper; // made at the first sniping call; copies of this playback share it
+    // OG-504: CControlManager +0 == +0xc: the SniperControlHandler is the active handler (from enterSniping's switch
+    // to exitSniping's). While it is, COnFootControlHandler gets no event: no walk, attack, lock, car or weapon button.
+    bool sniperHandlerActive() const;
+    // OG-504: the file-static `fov` of SniperControlHandler.cpp (never reset by the original; a rebuilt playback
+    // starts it at 50 again).
+    int32_t sniperFov() const;
+    // OG-504: the attack button while the SniperControlHandler is active, as CityRender's inputs reach it: the
+    // attack VirtualButton (+0x7c, type 0: F, gamepad Y, a touch begun on it) pressed / held / released, the exit
+    // sight VirtualButton (+0x78, type 10: Esc, a touch released on it) released, and the keyboard keys
+    // SniperControlHandler::onKeyboardEvent 0x32f201 reads (EvKeyboard presses: Q / E zoom, W / S / arrows the
+    // vertical angle, A / D / arrows the Player's rotation; F is the attack button above).
+    struct SniperInput {
+        bool attackPressed = false, attackHeld = false, attackReleased = false;
+        int exitSightReleases = 0;
+        std::vector<int32_t> keys;
+    };
+    // OG-504: one frame of the SniperControlHandler (its onEvent for the frame's events) and CControlManager::update
+    // 0x32d72d's sniper part (updateSniping: the death bits, the health, Character::isDown end it), unless the update
+    // is skipped (controlUpdateSkipped: a cinematic). Only while sniperHandlerActive.
+    void stepSniping(const CityOpening& opening, const CityTerrain& terrain, const SniperInput& input);
+    // OG-504: FPSCamera::enter 0x333f71 / exit 0x3340c1 on the Player (CityCameraHost's fpsEnter / fpsExit rows).
+    void fpsEnter(const CityOpening& opening, const CityTerrain& terrain);
+    void fpsExit(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-504: FPSCamera::scroll's and SniperControlHandler's PlayerTest::SetRotation(GetRotation() * quaternion(0, 0,
+    // angle)): the Player's yaw.
+    void rotatePlayer(const CityOpening& opening, float angleRadians);
+    // OG-504: PlayerTest::Update 0x304ec9 takes its 0x304f92 branch (Character +0xec & 0x800: PlayerTest::hideMesh,
+    // FPSCamera::enter's), which skips the on-foot part (the weapon reload, the lock block, updateAnim, the floor).
+    bool playerMeshHidden() const { return (playerCombat.movementFlags & 0x800u) != 0; }
+    // OG-504: Character::checkForWeaponReload 0x2f207d on the Player (the on-foot part of PlayerTest::Update).
+    void checkPlayerWeaponReload(const CityOpening& opening, const CityTerrain& terrain);
     // OG-499: PlayerTest::Update 0x304ec9's lock block found the locked fight NPC dead and ran PlayerTest::onObjectKilled
     // 0x304c05 on it (the probes' count).
     std::uint64_t playerLockKills = 0;
@@ -2138,6 +2203,10 @@ struct CityCameraWorld {
     // SoundManager::setListenerPos arguments of the last update (no production 3D listener).
     std::array<float, 3> listenerPosition{}, listenerLookAt{}, listenerUp{0, 0, 1};
     uint32_t vehicleCameraEnters = 0;  // Vehicle::onCameraEnter calls (radio start, see CAMERA.md)
+    // OG-504: FPSCamera::updateTouchInputs 0x334389's inputs (the sniper's aim and pinch zoom): MenuManager::
+    // consumedCursors and TouchScreenBase::getTouchIDList / getTouchPoint, in device-screen (569x320) points.
+    std::function<bool()> menuConsumedCursors;
+    std::function<std::vector<RetailCameraTouchPoint>()> touchPoints;
     uint32_t updates = 0;              // CameraManager::update calls since load
 };
 

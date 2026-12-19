@@ -824,6 +824,7 @@ struct CityRender : CityMaterialPipelines {
         destroyTexture(repairPaymentPrompt);
         destroyTexture(basketballTutorial);
         destroyTexture(weaponShopTutorial);
+        destroyTexture(sniperTutorial); // OG-504
         for (const auto& texture : postLcTailTutorialCaptions) destroyTexture(texture);
         for (const auto& texture : weaponShopInventory) destroyTexture(texture);
         for (const auto& texture : weaponShopConfirmation) destroyTexture(texture);
@@ -1043,6 +1044,14 @@ struct CityRender : CityMaterialPipelines {
     std::vector<CityTexture> postLcTailTutorialCaptions;
     std::optional<double> hummerArrivalFadeMs;
     CityTexture weaponShopTutorial;
+    // OG-504: CControlManager::enterSniping 0x32d299's tutorial (setTutorialIds(0x3086, 0x3087), push("Tutorial",
+    // true)): the Tutorial state's caption (string 12423 over 12422) while shown; Menus::Tutorial::Notify 0x2ea33d's
+    // pop(true) on a tap dismisses it (sniperTutorialPops).
+    bool sniperTutorialVisible = false;
+    CityTexture sniperTutorial;
+    uint64_t sniperTutorialPops = 0;
+    uint64_t sniperHudFrames = 0;      // frames the sniper IHud's sight was drawn
+    uint64_t sniperWeaponDropped = 0;  // weapon button Released events the SniperControlHandler dropped
     std::array<CityTexture, 2> weaponShopInventory;
     std::array<CityTexture, 2> weaponShopConfirmation;
     CityTexture weaponShopInsufficientCash;
@@ -2843,6 +2852,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             }
             const int32_t ammoFirst = retailHudComponent(hudAmmo).args[0];
             for (int32_t frame = ammoFirst; frame <= ammoFirst + 20; ++frame) addWeaponFrame(frame, 0, 0);
+            // OG-504: the sniper IHud's HudElement(130) sight and VirtualButtons 133 (+0x78, exit sight) and 132 (+0x7c,
+            // attack): HudElement::draw2d's PaintFrame(frame, 0, 0, 0).
+            for (const uint16_t slot : {hudSniperSight, hudButton120, hudButton124})
+                addWeaponFrame(city.hud->component(slot)->frame, 0, cityHudLegacyShift(slot));
         }
         const auto frameNamed = [&](const std::string& name) {
             const auto found = std::find_if(sprite.frames.begin(), sprite.frames.end(),
@@ -2890,7 +2903,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              failureBarFrames[0].size() + failureBarFrames[1].size() +
                                              failureBarFrames[2].size() + failureBarFrames[3].size() +
                                              hasFailureRectangle +
-                                             rewardFrames.size() + cashLabels + 1 +
+                                             rewardFrames.size() + cashLabels + 1 + 1 /* OG-504: the sniper tutorial */ +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + weaponHudImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const auto districtTexture = [&](const CitySurface& surface) {
@@ -3023,6 +3036,11 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             std::copy_n(label.bgra.data() + row * label.width, label.width, image.bgra.data() + row * image.width);
         upload(city.cinematicSkip, image);
     }
+    // OG-504: the sniper tutorial (MenuManager::setTutorialIds(0x3086, 0x3087): title 12423, text 12422).
+    if (const char* title = textPack ? textStrings.getString(0x3087) : nullptr)
+        if (const char* text = textStrings.getString(0x3086))
+            upload(city.sniperTutorial, rasterCaption({0, 0, {}, std::string(title) + "\n" + text}, false, 432, 68,
+                                                      font.family()));
     city.captions.resize(dialogues + tutorialCount + payphoneCount + postFightCount + missionLineCount +
                          pierLineCount + shopLineCount + closingLineCount + postLcLineCount + ambushLineCount + confrontationLineCount + phoneLineCount + fightIntroLineCount + locoNextLineCount + cooperLineCount + cooperNextLineCount + cooperArrivalLineCount + cooperClosingLineCount + brawlNextLineCount + basketballLineCount + basketballClosingLineCount + postBasketballLineCount + ambush29LineCount + briefing29LineCount + repairArrivalLineCount + deliveryLineCount + elToroLineCount + elToroArrivalLineCount + elToroInterludeLineCount + elToroDepartureLineCount + elToroClosingLineCount + vanIntroLineCount + vanBriefingLineCount + vanArrivalLineCount + vanReentryLineCount + vanSecondArrivalLineCount + vanHandshakeLineCount + vanHandshakeBriefingLineCount + vanPoliceLineCount + vanEscapeLineCount + vanFourthArrivalLineCount + vanClosingLineCount + script19LineCount + script19ArrivalLineCount + script19InterludeLineCount + script19SecondDebriefLineCount + script19ClosingLineCount + script20LineCount + script20ArrivalLineCount + script20InterludeLineCount + script20RetreatLineCount + script20ClosingLineCount + script32LineCount + script33LineCount + script33ClosingLineCount + script36LineCount + script36ArrivalLineCount + script36DebriefLineCount + script36ReinforcementLineCount + script36ClosingLineCount);
     for (auto& [portrait, texture] : city.portraits)
@@ -4900,15 +4918,15 @@ void recordCityUnboundWeaponPickups(CityRender& city, std::map<std::int32_t, std
 }
 
 // OG-496: PlayerTest::attack presses / holds refused for a current gun whose clips CityRender's player does not carry
-// (cityPlayerGunCarried: OG-498: the one-handed, dual and two-handed guns are carried; the sniper 8 needs sniper mode
-// and the projectile 7 a Rocket) since the last call, into the unbound counts (VEHICLE.md "OG-498", open item).
+// (cityPlayerGunCarried: OG-498: the one-handed, dual and two-handed guns are carried; OG-504: the sniper 8 snipes in
+// sniper mode; the projectile 7 needs a Rocket) since the last call, into the unbound counts (VEHICLE.md "OG-498").
 void recordCityUnboundGunAttacks(CityRender& city)
 {
     for (const auto& [type, count] : city.playback.playerUnboundGunAttacks) {
         auto& before = city.unboundGunAttackSeen[type];
         if (count > before)
             city.missionUnboundCalls["PlayerTest::attack 0x305a1d with weapon type " + std::to_string(type) +
-                                     ": CityRender's player carries no clips for it (no sniper mode, no Rocket)"] +=
+                                     ": CityRender's player carries no clips for it (or no Rocket)"] +=
                 count - before;
         before = count;
     }
@@ -5208,7 +5226,8 @@ int32_t cityScriptMenuDepth(CityRender& city)
         throw std::logic_error("unbound host: MenuManager::getDepth 0x002e465d: the in-game MenuFX stack holds " +
                                std::to_string(fx) + " state(s) beside the Tutorial caption (MenuManager::popTo "
                                "0x002e6419 / popAll 0x002e6461 over them are not modelled at the Script VM sites)");
-    return city.basketballTutorialVisible || city.weaponShopTutorialVisible || city.repairTutorialVisible ? 1 : 0;
+    return city.basketballTutorialVisible || city.weaponShopTutorialVisible || city.repairTutorialVisible ||
+                   city.sniperTutorialVisible ? 1 : 0;
 }
 
 // The tutorial hooks of a Script VM site over that stack. `shown` is the caption the site's ShowTutorial
@@ -5221,6 +5240,7 @@ void bindCityScriptTutorialMenu(CityRender& city, RetailMissionHooks& hooks, boo
         city.basketballTutorialVisible = false;
         city.weaponShopTutorialVisible = false;
         city.repairTutorialVisible = false;
+        city.sniperTutorialVisible = false; // OG-504
     };
 }
 
@@ -5303,6 +5323,13 @@ void cityWeaponButtonReleased(CityRender& city)
         return;
     }
     if (city.hud->drivingActive()) ++city.weaponButtonSeated;
+    // OG-504: with the SniperControlHandler active (CControlManager::enterSniping) onEvent 0x32f391 takes only the
+    // attack and exit sight buttons: the weapon button's Released reaches no handler.
+    if (p.sniperHandlerActive()) {
+        ++city.sniperWeaponDropped;
+        ++city.weaponButtonDropped;
+        return;
+    }
     if (cityInCinematic(city) || p.controlsLocked() || cityGs3dUpdateBlocked(city)) {
         ++city.weaponButtonDropped;
         return;
@@ -5475,6 +5502,8 @@ CityCaptionSelection selectCityCaptions(const CityRender& city)
         return selected;
     }
     if (caption) selected.caption = caption;
+    else if (city.sniperTutorialVisible && city.sniperTutorial.descriptor) // OG-504
+        selected.tutorial = &city.sniperTutorial;
     else if (city.weaponShopTutorialVisible && city.weaponShopTutorial.descriptor)
         selected.tutorial = &city.weaponShopTutorial;
     else if (!next) {
@@ -5721,6 +5750,91 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
 // playback has no presentation for (the jump-out / thrown-out exits, a driver Character, the HUD
 // weapon switch) throws naming the original.
 CityCameraScene cityCameraScene(CityRender& city);
+
+// OG-504: CHudManager::sniping 0x323abd on CityRender::hud: the active IHud becomes the sniper one (the camera one for
+// weapon type 9), PlayerTest::GetPlayer()->getWeapon()->getWeaponType() read after the hide.
+void cityHudSniping(CityRender& city)
+{
+    if (!city.hud) throw std::logic_error("OG-504: CHudManager::sniping 0x323abd before CityRender loaded huds.bsprite.");
+    city.hud->sniping([&] {
+        if (!city.playerWeapons || !city.playerWeapons->loaded() || !city.playerWeapons->manager().getCurrentWeapon())
+            throw std::logic_error("OG-504: CHudManager::sniping's getWeapon without the Player's WeaponManager.");
+        return city.playerWeapons->manager().getCurrentWeapon()->weaponType();
+    });
+    syncCityHudCopies(city);
+}
+
+// OG-504: the sniper IHud's VirtualButtons' touch regions (+0x7c attack, +0x78 exit sight) while the sniper IHud is the
+// active one and each is visible (CHudManager::update routes a touch only to a visible element), device-screen units.
+std::array<std::optional<std::array<float, 4>>, 2> citySniperButtonRegions(const CityRender& city)
+{
+    std::array<std::optional<std::array<float, 4>>, 2> regions;
+    if (!city.hud || city.hud->activeHud() != RetailHud::ActiveHud::sniper) return regions;
+    const auto region = [&](uint16_t slot) -> std::optional<std::array<float, 4>> {
+        const auto* button = city.hud->component(slot);
+        if (!button || !button->isVisible()) return std::nullopt;
+        auto r = button->touchRegion;
+        const auto shift = static_cast<float>(cityHudLegacyShift(slot));
+        r[0] += shift;
+        r[2] += shift;
+        return r;
+    };
+    regions[0] = region(hudButton124);
+    regions[1] = region(hudButton120);
+    return regions;
+}
+
+// OG-504: the callees of CControlManager's sniping part and of FPSCamera that live outside CityPlayback, on this
+// CityRender (CityPlayback::snipingHooks; CityCameraWorld::menuConsumedCursors / touchPoints).
+// `tutorialsEnabled`: ScriptManager +0x4e, the application's word (RetailApplication::scriptManagerTutorials).
+void bindCitySniping(CityRender& city, Win32TouchInput* touch, std::function<bool()> tutorialsEnabled)
+{
+    auto& hooks = city.playback.snipingHooks;
+    CityRender* const render = &city;
+    hooks.inCinematic = [render] { return cityInCinematic(*render); };
+    hooks.tutorialsEnabled = std::move(tutorialsEnabled);
+    hooks.hudSniping = [render] { cityHudSniping(*render); };
+    hooks.hudWalking = [render] { cityHudWalking(*render); };
+    hooks.cameraEnterMode = [render](int mode, float seconds, int flags) {
+        if (!render->cameraLoaded)
+            throw std::logic_error("OG-504: CameraManager::enterMode 0x3322bd before GS3DStuff::load's camera steps.");
+        cityCameraEnterMode(render->camera, cityCameraScene(*render), mode, CityCameraWorld::player, seconds, flags);
+    };
+    hooks.cameraMode = [render] { return render->camera.manager.mode; };
+    hooks.fpsZoom = [render](int fov) { RetailFpsCamera::zoom(render->camera.manager.node, fov); };
+    hooks.fpsIncVerticalAngle = [render](float delta) { render->camera.manager.fps.incVerticalAngle(delta); };
+    hooks.setTutorialIds = [](int text, int title) {
+        if (text != 0x3086 || title != 0x3087)
+            throw std::logic_error("OG-504: MenuManager::setTutorialIds of a tutorial other than the sniper's.");
+    };
+    hooks.menuDepth = [render] { return cityScriptMenuDepth(*render); };
+    hooks.popAllMenus = [render](bool) { // MenuManager::popAll 0x2e6461 over the one Tutorial state
+        render->basketballTutorialVisible = false;
+        render->weaponShopTutorialVisible = false;
+        render->repairTutorialVisible = false;
+        render->sniperTutorialVisible = false;
+    };
+    hooks.pushTutorial = [render] { // Menus::Tutorial::Show 0x2ea435: MenuState::Show, SoundManager::playEx(213)
+        render->sniperTutorialVisible = true;
+        if (render->audio) {
+            try {
+                render->audio->play(213, false);
+            } catch (const std::runtime_error& error) {
+                std::cerr << error.what() << '\n';
+            }
+        }
+    };
+    hooks.clearPlayerTarget = [render] { render->payphoneTargetLocked = false; };
+    city.camera.menuConsumedCursors = [render] {
+        return render->menu && render->menu->menuManager().consumedCursorCount != 0;
+    };
+    city.camera.touchPoints = [touch] {
+        std::vector<RetailCameraTouchPoint> points;
+        if (!touch) throw std::logic_error("OG-504: FPSCamera::updateTouchInputs without the touch screen.");
+        for (const auto& point : touch->fpsTouchPoints()) points.push_back({point.x, point.y});
+        return points;
+    };
+}
 
 // OG-255: the object word of an opening actor name (interned; never the empty word).
 RetailPlayerObjectWord cityPlayerObjectWord(CityRender& city, std::string_view name)
@@ -8129,6 +8243,208 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
     cityPlayerGunWantedSmoke(render, update, key);
 }
 
+// OG-504 review diagnostic only: OPENGANGSTAR_OG504_NO_SNIPER_SMOKE=1 skips the --pedestrian-hit-smoke-test sniper
+// segment (cityPlayerSniperSmoke), so the run can be compared with the pre-OG-504 logs. Off in every normal run.
+bool cityOg504NoSniperSmoke()
+{
+    static const bool skip = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG504_NO_SNIPER_SMOKE");
+        return value && std::string_view(value) == "1";
+    }();
+    return skip;
+}
+
+// OG-504 (--pedestrian-hit-smoke-test, after OG-499's cop shots): the sniper. No CityRender script or shop gives it
+// (scripts 42 / 46 / 51 / 61 / 65 / 66 and the retail session's weapon shop do), so a labelled harness shortcut drops
+// the sniper Item (Item::drop of the Sniper's metatype 130 -> the pickup 131, Item type 9, 10 rounds) at the player's feet and
+// spawns the LocoGuard 6 m in front of the player, turning the player toward it (faceSmokePlayer). Everything after is
+// real input through the game's own path: GS3DStuff::checkPickableProximity -> Item::add (addWeapon(8): the Sniper is
+// current, CHudManager::switchWeapon), the attack button (F) -> COnFootControlHandler::onEvent's sniper branch ->
+// CControlManager::lock + enterSniping 0x32d299 (CHudManager::sniping, Character::goToCombatIdle 64,
+// CameraManager::enterMode(4), the SniperControlHandler, the sniper tutorial) -> FPSCamera::enter at the end of the
+// transition (hideMesh, CControlManager::unlock); a tap dismisses the tutorial (Menus::Tutorial::Notify); W raises the
+// aim (FPSCamera::incVerticalAngle) until the sight is level, Q zooms in (FPSCamera::zoom), a touch on the sniper IHud's
+// attack button fires (SniperControlHandler::handleAttackPressed -> PlayerTest::attack -> PlayerTest::snipe 0x30577d:
+// LevelObject::CastRay(.., true), Character::shooted, onObjectKilled, Weapon::snipe's trace), and a touch on its exit
+// sight button leaves (CControlManager::exitSniping(true) -> CameraManager::enterMode(0) -> FPSCamera::exit ->
+// exitSniping(false), showMesh). The weapon button (Tab) then switches back to the DoubleBeretta, the harness clears
+// the fight NPC, and script 18 goes on as before.
+void cityPlayerSniperSmoke(CityRender& render, const std::function<void(double)>& update,
+                           const std::function<void(WPARAM, bool)>& key,
+                           const std::function<void(float, float, bool)>& touchAt)
+{
+    auto& playback = render.playback;
+    const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+    auto& weapons = render.playerWeapons->manager();
+    if (!render.itemWorld || !route.locoGuardPlacement) throw std::runtime_error("OG-504 smoke: no Item world or LocoGuard.");
+    auto* before = weapons.getCurrentWeapon();
+    const int32_t typeBefore = before ? before->weaponType() : -1;
+    const auto pickups = render.itemWorld->weaponPickups();
+    render.itemWorld->dropItem(130, playback.player->position, 10); // the harness shortcut (labelled above)
+    for (int frame = 0; frame < 120 && render.itemWorld->weaponPickups() == pickups; ++frame) update(16);
+    auto* sniper = weapons.getCurrentWeapon();
+    std::cout << "OG-504: the sniper Item: " << render.itemWorld->weaponPickups() - pickups << " picked up; weapon 8 "
+              << (weapons.getWeaponInList(8)->isLocked() ? "locked" : "unlocked") << "; current weapon type "
+              << typeBefore << " -> " << (sniper ? sniper->weaponType() : -1) << "; clip "
+              << (sniper ? sniper->clip() : -1) << ", ammunition " << (sniper ? weapons.getAmmo(sniper->ammoType()) : -1)
+              << ".\n" << std::flush;
+    if (!sniper || sniper->weaponType() != 8)
+        throw std::runtime_error("OG-504 smoke: the sniper Item did not make the Sniper current (Item::addWeapon(8)).");
+    auto placement = *route.locoGuardPlacement;
+    {
+        const float yaw = playback.player->yaw * 0.017453292519943295f;
+        std::array<float, 3> front{playback.player->position[0] + std::sin(yaw) * 600.f,
+                                   playback.player->position[1] - std::cos(yaw) * 600.f, playback.player->position[2]};
+        if (const auto ground = render.terrain.groundContact(front, std::nullopt, 300, 300)) front[2] = ground->height;
+        placement.position = front;
+        playback.clearFightOpponents();
+        playback.spawnFightOpponent(render.opening, render.terrain, placement, false); // the harness shortcut (above)
+        faceSmokePlayer(render, front);
+    }
+    for (int frame = 0; frame < 10; ++frame) update(16);
+    const auto opponentHealth = [&] {
+        const auto found = playback.locoOpponents.find(placement.actor);
+        return found == playback.locoOpponents.end() ? -1 : found->second.health;
+    };
+    const auto& manager = render.camera.manager;
+    // Enter: the attack button (F) with the Sniper current.
+    const auto enters = playback.snipingEnters, fpsEnters = playback.fpsEnters;
+    key('F', true);
+    update(16);
+    key('F', false);
+    const bool lockedAtEnter = playback.controlsLocked();
+    const int modeAtEnter = manager.mode;
+    for (int frame = 0; frame < 60 && playback.fpsEnters == fpsEnters; ++frame) update(16);
+    const auto regions = citySniperButtonRegions(render);
+    std::cout << "OG-504: the attack button with the Sniper: " << playback.snipingEnters - enters
+              << " CControlManager::enterSniping (locked " << (lockedAtEnter ? "yes" : "no") << ", camera mode "
+              << modeAtEnter << "), " << playback.fpsEnters - fpsEnters << " FPSCamera::enter; locked "
+              << (playback.controlsLocked() ? "yes" : "no") << ", player hidden "
+              << (playback.playerMeshHidden() ? "yes" : "no") << ", player clip " << playback.playerCombat.clock.animation
+              << ", HUD sniper " << (render.hud->activeHud() == RetailHud::ActiveHud::sniper ? "yes" : "no")
+              << ", tutorial " << (render.sniperTutorialVisible ? "shown" : "not shown") << " (" << playback.sniperTutorials
+              << " pushed); attack region " << (regions[0] ? std::to_string((*regions[0])[0]) + ',' +
+                                                 std::to_string((*regions[0])[1]) + ".." + std::to_string((*regions[0])[2]) +
+                                                 ',' + std::to_string((*regions[0])[3]) : std::string("none"))
+              << ", exit region " << (regions[1] ? std::to_string((*regions[1])[0]) + ',' +
+                                      std::to_string((*regions[1])[1]) + ".." + std::to_string((*regions[1])[2]) + ',' +
+                                      std::to_string((*regions[1])[3]) : std::string("none"))
+              << ".\n" << std::flush;
+    if (playback.snipingEnters != enters + 1 || !lockedAtEnter || modeAtEnter != 4 || playback.fpsEnters != fpsEnters + 1 ||
+        playback.controlsLocked() || !playback.playerMeshHidden() || !playback.sniperHandlerActive() ||
+        render.hud->activeHud() != RetailHud::ActiveHud::sniper || !regions[0] || !regions[1])
+        throw std::runtime_error("OG-504 smoke: the attack button did not enter sniper mode (enterSniping, FPSCamera::enter, "
+                                 "the sniper IHud).");
+    for (const auto& region : regions)
+        if ((*region)[0] < 0 || (*region)[1] < 0 || (*region)[2] > cityScreen().width || (*region)[3] > cityScreen().height)
+            throw std::runtime_error("OG-504 smoke: a sniper button's touch region is not on the device screen.");
+    // The tutorial: a tap away from the buttons (Menus::Tutorial::Notify's pop).
+    if (render.sniperTutorialVisible) {
+        touchAt(float(cityScreen().width) * 0.5f, float(cityScreen().height) * 0.5f, true);
+        update(16);
+        touchAt(float(cityScreen().width) * 0.5f, float(cityScreen().height) * 0.5f, false);
+        update(16);
+        std::cout << "OG-504: the tap left the sniper tutorial " << (render.sniperTutorialVisible ? "shown" : "dismissed")
+                  << " (" << render.sniperTutorialPops << " pops).\n" << std::flush;
+        if (render.sniperTutorialVisible) throw std::runtime_error("OG-504 smoke: the tap did not dismiss the tutorial.");
+    }
+    // Aim: W (FPSCamera::incVerticalAngle(1)) until the sight is level (S if W lowers it).
+    const auto pitch = [&] {
+        const auto& at = manager.position();
+        const auto& look = manager.lookAt();
+        return look[2] - at[2];
+    };
+    const float pitchBefore = pitch();
+    const float angleBefore = manager.fps.verticalAngle;
+    key('W', true);
+    update(16);
+    key('W', false);
+    const WPARAM raise = pitch() < pitchBefore ? 'S' : 'W';
+    int aimPresses = 1;
+    for (; aimPresses < 60 && pitch() < 0.f; ++aimPresses) {
+        key(raise, true);
+        update(16);
+        key(raise, false);
+    }
+    std::cout << "OG-504: " << aimPresses << " aim key presses (" << char(raise) << "): vertical angle " << angleBefore
+              << " -> " << manager.fps.verticalAngle << ", sight pitch " << pitchBefore << " -> " << pitch() << ".\n"
+              << std::flush;
+    if (manager.fps.verticalAngle == angleBefore || pitch() < 0.f)
+        throw std::runtime_error("OG-504 smoke: the aim keys did not level the sniper sight.");
+    // Zoom: Q (FPSCamera::zoom(fov--)) ten times.
+    const float fovBefore = manager.node.fov * 57.29577951308232f;
+    const auto handlerFov = playback.sniperFov();
+    for (int press = 0; press < 10; ++press) {
+        key('Q', true);
+        update(16);
+        key('Q', false);
+    }
+    const float fovAfter = manager.node.fov * 57.29577951308232f;
+    std::cout << "OG-504: ten zoom presses (Q): FOV " << fovBefore << " -> " << fovAfter << " degrees (handler "
+              << handlerFov << " -> " << playback.sniperFov() << ").\n" << std::flush;
+    if (!(fovAfter < fovBefore) || playback.sniperFov() != handlerFov - 10)
+        throw std::runtime_error("OG-504 smoke: the zoom keys did not zoom the FPSCamera.");
+    // Fire: a touch on the attack button.
+    const auto health = opponentHealth();
+    const auto snipes = playback.playerSnipes, hits = playback.playerSnipeHits;
+    const auto clip = sniper->clip(), ammo = weapons.getAmmo(sniper->ammoType());
+    const auto& attack = *regions[0];
+    const float ax = (attack[0] + attack[2]) * 0.5f, ay = (attack[1] + attack[3]) * 0.5f;
+    touchAt(ax, ay, true);
+    size_t traces = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        update(16);
+        traces = std::max(traces, cityBulletTraces(playback).size());
+    }
+    touchAt(ax, ay, false);
+    for (int frame = 0; frame < 30; ++frame) {
+        update(16);
+        traces = std::max(traces, cityBulletTraces(playback).size());
+    }
+    std::cout << "OG-504: the sniper IHud's attack button: " << playback.playerSnipes - snipes << " PlayerTest::snipe, "
+              << playback.playerSnipeHits - hits << " hits; the " << placement.actor << " health " << health << " -> "
+              << opponentHealth() << "; clip " << clip << " -> " << sniper->clip() << ", ammunition " << ammo << " -> "
+              << weapons.getAmmo(sniper->ammoType()) << "; at most " << traces << " bullet traces; wanted level "
+              << render.wanted.level() << ".\n" << std::flush;
+    if (playback.playerSnipes == snipes || !traces || sniper->clip() >= clip)
+        throw std::runtime_error("OG-504 smoke: the attack button fired no sniper shot.");
+    if (playback.playerSnipeHits == hits || opponentHealth() >= health)
+        throw std::runtime_error("OG-504 smoke: the sniper shot did not hit the fight NPC.");
+    // Exit: a touch on the exit sight button.
+    const auto exits = playback.snipingExits, fpsExits = playback.fpsExits;
+    const auto& exit = *regions[1];
+    const float ex = (exit[0] + exit[2]) * 0.5f, ey = (exit[1] + exit[3]) * 0.5f;
+    touchAt(ex, ey, true);
+    update(16);
+    touchAt(ex, ey, false);
+    for (int frame = 0; frame < 30; ++frame) update(16);
+    std::cout << "OG-504: the exit sight button: " << playback.snipingExits - exits << " CControlManager::exitSniping, "
+              << playback.fpsExits - fpsExits << " FPSCamera::exit; camera mode " << manager.mode << ", FOV "
+              << manager.node.fov * 57.29577951308232f << ", player hidden " << (playback.playerMeshHidden() ? "yes" : "no")
+              << ", HUD walking " << (render.hud->activeHud() == RetailHud::ActiveHud::walking ? "yes" : "no")
+              << ", locked " << (playback.controlsLocked() ? "yes" : "no") << ", player clip "
+              << playback.playerCombat.clock.animation << ".\n" << std::flush;
+    if (playback.snipingExits != exits + 1 || playback.fpsExits != fpsExits + 1 || playback.sniperHandlerActive() ||
+        playback.playerMeshHidden() || manager.mode == 4 || playback.controlsLocked() ||
+        render.hud->activeHud() != RetailHud::ActiveHud::walking)
+        throw std::runtime_error("OG-504 smoke: the exit sight button did not leave sniper mode.");
+    // Back to the weapon held before (the weapon button, Tab).
+    for (int press = 0; press < 12 && weapons.getCurrentWeapon() &&
+                        weapons.getCurrentWeapon()->weaponType() != typeBefore; ++press) {
+        key(VK_TAB, true);
+        update(16);
+        key(VK_TAB, false);
+        for (int frame = 0; frame < 10; ++frame) update(16);
+    }
+    std::cout << "OG-504: the weapon button switched back to weapon type "
+              << (weapons.getCurrentWeapon() ? weapons.getCurrentWeapon()->weaponType() : -1) << ".\n" << std::flush;
+    if (!weapons.getCurrentWeapon() || weapons.getCurrentWeapon()->weaponType() != typeBefore)
+        throw std::runtime_error("OG-504 smoke: the weapon button did not switch back from the Sniper.");
+    playback.clearFightOpponents();
+    playback.locoLockTarget.reset();
+    update(16);
+}
+
 // OG-449: the fight harness's camera tap (real input): a left click, pressed and released at once, at the client
 // pixel `target` projects to through the camera frustum the next frame's tap ray uses (CityPlayback::viewFrustum,
 // the CMatrix4 row-vector transform: the inverse of getRayFromScreenCoordinates' dx / dy). A target outside the
@@ -9007,6 +9323,7 @@ void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
         city.basketballTutorialVisible = false;
         city.weaponShopTutorialVisible = false;
         city.repairTutorialVisible = false;
+        city.sniperTutorialVisible = false; // OG-504
     };
     const auto menu = [&city]() -> RetailMenuManager& {
         if (!city.menu)
@@ -12304,6 +12621,19 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 drawOverlay(found->texture.descriptor, at, city.hudMessageVertex, 6, VK_NULL_HANDLE, fragment);
             }
         };
+        // OG-504: the sniper IHud (CHudManager::sniping): its HudElement(130) sight (regDrawableComponents: before the
+        // other components) and its VirtualButtons 133 (exit sight) and 132 (attack), HudElement::draw2d 0x3289b1 each.
+        if (city.hud->activeHud() == RetailHud::ActiveHud::sniper) {
+            RetailHudDrawList sight;
+            city.hud->component(hudSniperSight)->draw2d(sight);
+            drawWeaponHud(sight, hudSniperSight, "The sniper sight");
+            city.sniperHudFrames += !sight.empty();
+            for (const uint16_t slot : {hudButton120, hudButton124}) {
+                RetailHudDrawList button;
+                city.hud->component(slot)->draw2d(button);
+                drawWeaponHud(button, slot, "A sniper button");
+            }
+        }
         if (weaponHud) {
             RetailHudDrawList extra, selector;
             city.hud->weaponSelectorExtra.draw2d(*city.hudSprite, extra); // resetElements: +0xbc before +0xb8
@@ -14926,6 +15256,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const bool punchReleased = touch->takePunchRelease();
             const bool punchHeld = touch->punchHeld(); // OG-496
             const int weaponReleases = touch->takeWeaponButtonRelease(); // OG-497
+            // OG-504: the sniper IHud's exit sight Released events and the SniperControlHandler keyboard keys.
+            const int exitSightReleases = touch->takeExitSightRelease();
+            const auto sniperKeys = touch->takeSniperKeys();
+            bindCitySniping(*cityRender, touch, [&] {
+                if (!application)
+                    throw std::logic_error("OG-504: ScriptManager +0x4e (enterSniping's tutorial test) without the "
+                                           "application.");
+                return application->scriptManagerTutorials().tutorialsEnabled();
+            });
             const int radioStep = touch->takeRadioStep();
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
@@ -15014,7 +15353,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto [stickMoved, stickReleased] = cityStickEvents(stickActive, stickHeld, cityRender->stickWasHeld);
                 // OG-470 review: no PlayerTest::Update or NPC::Update (the melee and the fight AI) while
                 // GSBlockingTutorial held this frame (StateMachine::update 0x2d6368 updates only the top state).
-                if (!cityGs3dUpdateBlocked(*cityRender)) {
+                // OG-504: with the SniperControlHandler active (CControlManager::enterSniping) PlayerTest::Update runs its
+                // on-foot part until FPSCamera::enter's hideMesh (then the hidden-mesh branch 0x304f92: no reload, lock
+                // block or updateAnim; updatePlayerLock / updatePlayerFight test it), then CControlManager::update
+                // (the sniper exit test, then the return); the events reach the SniperControlHandler, not
+                // COnFootControlHandler (CityPlayback::stepSniping).
+                if (!cityGs3dUpdateBlocked(*cityRender) && playback.sniperHandlerActive()) {
+                    playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
+                                              cityRender->payphoneLockTarget);
+                    playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
+                    playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
+                    CityPlayback::SniperInput sniperInput;
+                    sniperInput.attackPressed = framePunchPressed;
+                    sniperInput.attackHeld = playback.attackButtonDown;
+                    sniperInput.attackReleased = framePunchReleased;
+                    sniperInput.exitSightReleases = eventsReach ? exitSightReleases : 0;
+                    if (eventsReach) sniperInput.keys.assign(sniperKeys.begin(), sniperKeys.end());
+                    playback.stepSniping(cityRender->opening, cityRender->terrain, sniperInput);
+                    if (playback.payphoneAttack || !playback.locoOpponents.empty()) {
+                        ++cityRender->fightFrames;
+                        if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
+                    }
+                } else if (!cityGs3dUpdateBlocked(*cityRender)) {
                     // OG-507: PlayerTest::Update's lock block (0x3051f0..0x305224), once per frame whatever the attack
                     // path. The original's frame is: the event pump's presses, the list-0 walk (the fight NPCs'
                     // NPC::Update), then PlayerTest::Update (checkForWeaponReload, the lock block, updateAnim,
@@ -15146,7 +15506,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
                 // OG-404: Shop::trigger(true) 0x305e29 pushes GSWeaponShopMenu from this PlayerTest::Update; the port's
                 // menu frames hold the whole frame loop, which would freeze the cinematic this frame starts.
-                if (!startScriptedArrival && interact && cityRender->weaponShopUnlocked &&
+                if (!startScriptedArrival && interact && cityRender->weaponShopUnlocked && !playback.sniperHandlerActive() &&
                     playback.canEnterShop(*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker))
                     throw RetailScriptError(std::string("unbound host: Shop::trigger 0x00305e29 (the weapon shop press in "
                                                         "the frame of ") + start + ")");
@@ -15420,6 +15780,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // region for the next pump (visible or not as this frame starts).
             for (int i = 0; i < weaponReleases; ++i) cityWeaponButtonReleased(*cityRender);
             touch->setWeaponButtonRegion(cityWeaponButtonRegion(*cityRender));
+            // OG-504: Menus::Tutorial::Notify 0x2ea33d: a tap on the shown sniper tutorial pops it (MenuManager::pop(true),
+            // SoundManager::playEx(210)). Deviation: the tap is any press (the Tutorial menu's widget is not laid out).
+            if (pressed && cityRender->sniperTutorialVisible) {
+                cityRender->sniperTutorialVisible = false;
+                ++cityRender->sniperTutorialPops;
+                if (cityRender->audio) {
+                    try {
+                        cityRender->audio->play(210, false);
+                    } catch (const std::runtime_error& error) {
+                        std::cerr << error.what() << '\n';
+                    }
+                }
+            }
+            // OG-504: the sniper IHud's attack / exit sight buttons' regions for the next pump.
+            {
+                const auto sniperRegions = citySniperButtonRegions(*cityRender);
+                touch->setSniperButtonRegions(sniperRegions[0], sniperRegions[1]);
+            }
             const auto movement = cityRender->opening.movementMs;
             // OG-176: script 17's payphone checkpoint is followed by StopObject(Player) (99, no exit),
             // HideTutorial and the cinematic's own FadeOut, so the cinematic starts with the player
@@ -16447,8 +16825,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto* shopEntrance = cityRender->weaponShopUnlocked
                     ? &*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker
                     : nullptr;
+                // OG-504: the shop press is COnFootControlHandler's (handleEnterCarPressed: closestShop->trigger), which
+                // no event reaches with the SniperControlHandler active.
                 const bool enterShop = !sceneEnded && !scriptedArrival && interact && shopEntrance &&
-                    playback.canEnterShop(*shopEntrance);
+                    !playback.sniperHandlerActive() && playback.canEnterShop(*shopEntrance);
                 if (enterShop) {
                     // OG-404: Shop::trigger(true) 0x305e29 of the unlocked weapon shop: Shop +0x68 and
                     // pushState<GSWeaponShopMenu>. Script 18's WaitCheckpoint (146) reads +0x68 this frame.
@@ -19722,10 +20102,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 18 did not activate the weapon shop approach checkpoint.");
                         // OG-496 (--pedestrian-hit-smoke-test): on foot at the shop approach with the Beretta the car
                         // picked up (the shop scenes' LimitToWeapon / release kept it), the player fires it.
-                        if (pedestrianHitTest)
-                            cityPlayerGunSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                        if (pedestrianHitTest) {
+                            const auto smokeKey = [&](WPARAM key, bool down) {
                                 touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                            });
+                            };
+                            cityPlayerGunSmoke(render, [&](double ms) { update(ms); }, smokeKey);
+                            // OG-504: the sniper (OPENGANGSTAR_OG504_NO_SNIPER_SMOKE=1 skips it: the review diagnostic).
+                            if (!cityOg504NoSniperSmoke())
+                                cityPlayerSniperSmoke(render, [&](double ms) { update(ms); }, smokeKey,
+                                                      [&](float x, float y, bool down) {
+                                    RECT client{};
+                                    GetClientRect(window, &client);
+                                    const POINT at = touch->clientPoint(x, y, client);
+                                    touch->message(window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0,
+                                                   MAKELPARAM(at.x, at.y));
+                                });
+                        }
                         // OG-404 review fixture: a stale Shop +0x68 before the approach. The entrance's first
                         // WaitCheckpoint run (146) is Shop::trigger(false), which must clear it before the same
                         // frame's Shop::triggered read, or the entrance would pass without a press.

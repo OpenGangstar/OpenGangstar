@@ -613,6 +613,9 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
         }
         RetailWeaponNode sceneNode() override { return record.weaponType == 0 ? nullptr : &gunScene; }
         char gunScene = 0; // OG-497: the gun model's identity (LevelObject +16)
+        // OG-504: a double gun's second gun identity (Weapon::Load 0x330665's constructScene, Weapon +0x6c),
+        // which Weapon::show / hide 0x3303d1 (PlayerTest::switchWeapon's show) and setWeapon's left hand take.
+        char secondGun = 0;
         std::uint32_t flags4() override { return static_cast<std::uint32_t>(record.object.objectFields[0]); }
         RetailLevelObject* levelObject() override { return nullptr; }
         uint32_t metatype; // LevelObject::GetMetatype 0x316a51 (the CreateGameObjectFromMetatype argument)
@@ -633,6 +636,7 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
         RetailWeaponObjects& owner = *this;
         auto weapon = std::make_unique<Weapon>(found->first, found->second, scene, owner);
         weapon->state.loadScalars(found->second);
+        if (weapon->state.isDouble()) weapon->state.nodes().second = &weapon->secondGun; // OG-504
         auto* state = &weapon->state;
         objects.push_back(std::move(weapon));
         return state;
@@ -707,7 +711,9 @@ class CityPlayerWeapons::Impl final : private RetailWeaponHost,
     {
         if (node == &rightHand || node == &leftHand) return true;
         return std::any_of(objects.begin(), objects.end(),
-                           [&](const std::unique_ptr<Weapon>& weapon) { return node == weapon->state.self().sceneNode(); });
+                           [&](const std::unique_ptr<Weapon>& weapon) {
+                               return node == weapon->state.self().sceneNode() || node == &weapon->secondGun;
+                           });
     }
     void setVisible(RetailWeaponNode node, bool visible) override
     {

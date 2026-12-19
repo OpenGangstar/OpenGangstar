@@ -10,6 +10,7 @@
 #include "retail_npc.h"
 #include "retail_batch_grid.h"
 #include "retail_billboard.h"
+#include "retail_controls.h" // OG-504: RetailSnipingControls, RetailSniperControlHandler
 #include "retail_events.h"
 #include "retail_factions.h"
 #include "retail_fog.h"
@@ -1879,6 +1880,8 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
     const auto* vehicle = playback.vehicle ? &*playback.vehicle : nullptr;
     const bool doorMoving = vehicle && vehicle->doorAction.has_value();
     if (surface.vehicleInterior) return doorMoving && !playback.nextMissionVehicleActive;
+    // OG-504: PlayerTest::hideMesh 0x300d85 on foot (FPSCamera::enter): the Player's scene node setVisible(false).
+    if (surface.player && playback.playerMeshHidden() && !(vehicle && vehicle->occupied)) return false;
     return !surface.player || !vehicle || !vehicle->occupied || doorMoving || opening.vehicleSeated.has_value();
 }
 
@@ -3440,7 +3443,8 @@ void CityPlayback::updatePlayerFloor(const CityTerrain& terrain)
     // Init (physicInfoInit false) the PhysicInfo does not describe the pose: the floor is not queried and
     // those placements' own ground snap (CityTerrain::groundContact) stands. walk() moves a pose Init
     // seeded without rebuilding it, so the next frame's GetHeight follows the walked position.
-    if (!player || !player->physicInfoInit || (vehicle && vehicle->occupied)) return;
+    // OG-504: FPSCamera::enter's hideMesh sets bit 0x800 on foot too (sniping): the same hidden-mesh branch.
+    if (!player || !player->physicInfoInit || (vehicle && vehicle->occupied) || playerMeshHidden()) return;
     if (!playerPhysicAttributes || playerPhysicAttributes->context != terrain.heightmap)
         throw std::logic_error("PlayerTest::Update 0x3053bc: the pose PhysicAttributes::Init seeded has no PhysicAttributes "
                                "on this terrain's heightmap");
@@ -3985,6 +3989,7 @@ private:
         // OG-431: the flash node's visibility, which CityRender's flash scene takes (city_combat_draw.h).
         owner.melee->weapon.muzzleShownMs[node == &secondMuzzle ? 1 : 0] =
             visible ? std::optional<uint32_t>(playback.meleeRealTimeMs) : std::nullopt;
+        if (visible) owner.melee->weapon.muzzleMetatype = weaponMetatype(); // OG-504
     }
     void addChild(RetailWeaponNode, RetailWeaponNode) override { meleeUnported("ISceneNode::addChild (Weapon)"); }
     void removeAll(RetailWeaponNode) override { meleeUnported("ISceneNode::removeAll (Weapon)"); }
@@ -4034,6 +4039,11 @@ bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weap
     // OG-498: a two-handed weapon's idle and run (getSpecificAnimation 0x2f1a31: 165 -> 166, 188 -> 189), which
     // PlayerTest's own idle and run select with it, and which Character::ready 0x2f26ad tests the idle against.
     if (weapon.isTwoHanded() && (!has(166) || !has(189))) return false;
+    // OG-504: the sniper (8) is no Character::shoot gun: PlayerTest::attack 0x305a1d snipes in sniper mode
+    // (CControlManager::enterSniping). Its clips are Character::goToCombatIdle 0x2f2581's 64 (enterSniping), the
+    // Character::goFromCombatToIdle 0x2f27c9 return from it 71 (exitSniping), Character::ready 0x2f26ad's 145 and
+    // setReloadAnimation's 68 (Character::checkForWeaponReload 0x2f207d on foot).
+    if (weapon.weaponType() == 8) return has(64) && has(68) && has(71) && has(145);
     std::array<int32_t, 5> clips{};
     switch (weapon.weaponType()) {
     case 1: clips = {140, 50, 53, 51, 54}; break;
@@ -4042,8 +4052,7 @@ bool cityPlayerGunCarried(const CityActor& player, const RetailWeaponState& weap
     case 6: clips = {142, 59, 61, 60, 63}; break;
     case 3: clips = {146, 73, 78, 76, 80}; break;
     case 4: clips = {146, 73, 77, 75, 80}; break;
-    // 8: PlayerTest::attack's snipe (0x305b58) in sniper mode (CControlManager::enterSniping, open item), not
-    // Character::shoot; 7 (Weapon::isProjectile) and 9 are no gun.
+    // 7 (Weapon::isProjectile) and 9 (the camera) are no gun.
     default: return false;
     }
     return std::all_of(clips.begin(), clips.end(), has);
@@ -4527,7 +4536,14 @@ public:
     }
     void objectShooted(MeleeObject object, std::int32_t amount, MeleeObject source) override;
     bool castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
-                 RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object) override;
+                 RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object) override
+    {
+        return castRay(shooter, start, direction, point, normal, object, false);
+    }
+    // OG-504: LevelObject::CastRay 0x3179d5 with its `detailed` argument (PlayerTest::snipe 0x30577d passes true;
+    // Character::shoot's and canSeeLevelObject's rays pass false).
+    bool castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
+                 RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object, bool detailed);
     bool canSee(MeleeObject self, MeleeObject other, RetailCombatPoint& point);
     MeleeObject playerObject() override { return playback.player ? meleeToken(playback.playerCombat) : nullptr; }
     // OG-422: PlayerTest::getVehicle 0x301231: the occupied CityPlayback car (no LevelObject of its own here: an
@@ -4974,11 +4990,11 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
 }
 
 bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, const RetailCombatPoint& direction,
-                       RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object)
+                       RetailCombatPoint& point, RetailCombatPoint& normal, MeleeObject& object, bool detailed)
 {
     return meleeRayWorld(*this, shooter, [&](RetailRaycastHost& host) {
         RetailRayObject hit = nullptr;
-        const bool clear = retailLevelObjectCastRay(host, shooter, start, direction, point, normal, hit, false);
+        const bool clear = retailLevelObjectCastRay(host, shooter, start, direction, point, normal, hit, detailed);
         object = reinterpret_cast<MeleeObject>(const_cast<void*>(hit));
         return clear;
     });
@@ -5487,6 +5503,16 @@ void meleeAttackTarget(CityPlayback& playback, const CityOpening& opening, const
 // Then PlayerTest::Update 0x304ec9 (0x3053f6..0x305444, after updateAnim): isCurrentAnimation(-1) with health
 // selects 164 (the get-up). On this clock -1 also stands for PlayerTest's idle 165, so only a clip switchCombatAnimation
 // cleared is the original's -1.
+// OG-504: whether PlayerTest::switchAnim 0x303bb9's jump table (0x303c0c, indices 0..0xd4) sends `animation` to a case of
+// its own rather than to the common tail 0x303cac (build/reviews/OG-504/scripts/jumptable.py decodes the 213 words).
+bool cityPlayerSwitchAnimOwnCase(int32_t animation)
+{
+    static constexpr std::array<int32_t, 37> ownCases{1,  2,  3,  4,  7,  8,  9,  10, 11,  12,  13,  14,  15,
+                                                      16, 17, 18, 19, 20, 21, 22, 23, 26,  28,  30,  31,  32,
+                                                      33, 54, 58, 63, 96, 190, 193, 198, 204, 207, 212};
+    return std::find(ownCases.begin(), ownCases.end(), animation) != ownCases.end();
+}
+
 void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
                           int32_t elapsed)
 {
@@ -5517,14 +5543,18 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
             if (clock.animation == -1 && playback.playerHealth > 0)
                 meleeSetAnimation(player, 164, 1.f, false, false, false);
             return;
-        // OG-496: the combat idles 50 / 55 / 59 / 64 / 73 (the gun loops goToCombatIdle selects) take the same tail as 89
-        // (the jump table's words for them are 0x303cac's).
-        case 89: case 50: case 55: case 59: case 64: case 73:
+        // OG-504 (the OG-498 latent): every animation whose jump table word is the common tail's 0x303cac, and every
+        // animation above 0xd4 (`cmp r3, #0xd4; bhi 0x303cac` at 0x303c0c), takes that tail alone: the combat idles 50 /
+        // 55 / 59 / 64 / 73 / 89 (OG-496), and the idles and runs a deferred Character::goToIdle stored (OG-498: 166 /
+        // 189 after a switch away from the two-handed gun, which getSpecificAnimation no longer maps to PlayerTest's
+        // own idle). Only the table's other words (build/reviews/OG-504/logs/switchAnim_jumptable_full.txt) are cases
+        // of their own; switchCombatAnimation takes 54, 58, 63 and 96 first, 17..21 are above.
+        default:
+            if (cityPlayerSwitchAnimOwnCase(animation))
+                throw std::logic_error("CityPlayback: PlayerTest::switchAnim 0x303bb9's own case for the player's "
+                                       "animation " + std::to_string(animation) + " is not ported.");
             playback.playerCombat.movementFlags &= ~0x200u;
             return;
-        default:
-            throw std::logic_error("CityPlayback: PlayerTest::switchAnim 0x303bb9's own case for the player's animation " +
-                                   std::to_string(animation) + " is not ported.");
         }
     }
     switch (animation) {
@@ -7386,7 +7416,8 @@ bool CityPlayback::playerReactionLocked() const
 
 bool CityPlayback::playerStickAccepted() const
 {
-    return attackControl.stickEnabled && !controlsLocked() && !playerReactionLocked();
+    // OG-504: and only with COnFootControlHandler active (the SniperControlHandler's stick handlers are empty).
+    return attackControl.stickEnabled && !controlsLocked() && !playerReactionLocked() && !sniperHandlerActive();
 }
 
 CityStickEvents cityStickEvents(bool active, bool held, bool& wasHeld)
@@ -7405,7 +7436,8 @@ bool CityPlayback::controlsLocked() const
 
 bool CityPlayback::carButtonAccepted() const
 {
-    return !controlsLocked();
+    // OG-504: SniperControlHandler::onEvent 0x32f391 takes only the attack and exit sight buttons.
+    return !controlsLocked() && !sniperHandlerActive();
 }
 
 void CityPlayback::beginDoorAction(size_t side, bool exiting)
@@ -7427,7 +7459,8 @@ void CityPlayback::controlLock()
 
 void CityPlayback::controlUnlock()
 {
-    if (!(vehicle && vehicle->occupied)) attackControl.stickEnabled = true;
+    // OG-504: `[r0] == [r0 + 4]`: not with the SniperControlHandler active either (FPSCamera::enter's unlock).
+    if (!(vehicle && vehicle->occupied) && !sniperHandlerActive()) attackControl.stickEnabled = true;
     controlLockWord = false;
 }
 
@@ -7896,7 +7929,12 @@ public:
     {
         return retailCharacterIsTargetInRange(context(), range, cone); // Character::isTargetInRange 0x2f3d41
     }
-    void showBloodSplash(const RetailCombatPoint&) override { meleeUnported("Character::showBloodSplash (attack)"); }
+    // OG-504: PlayerTest::snipe 0x30577d's Character::showBloodSplash 0x2f30d5 on the Player at the hit point (the
+    // splash position is recorded, not drawn, as for the NPCs' shots).
+    void showBloodSplash(const RetailCombatPoint& point) override
+    {
+        retailCharacterShowBloodSplash(context(), point);
+    }
     void goToIdle() override { npc.combatGoToIdle(); } // Character::goToIdle 0x2f1cfd
     // OG-496: PlayerTest::shoot 0x303b6d: Character::shoot(this + 4) 0x2f55d1 (retailCharacterShoot over the player's
     // gun); when it fired, EventManager::raise(EvPlayer(22, 2)) on Application +0x38 (0x303b98: the renderer's
@@ -7913,7 +7951,9 @@ public:
     }
 
     // ---- RetailPlayerAttackWorld
-    RetailAttackableTargetWorld& targets() override { meleeUnported("GameObjectManager list 0 (the player's attack)"); }
+    // OG-504: PlayerTest::snipe 0x30577d reads only the hit's vt+0x50 getHealth (MeleeNpc::objectHealth: a Character's
+    // health, a car's Vehicle health) through this view; the list walk is getAttackableTarget's (off this path).
+    RetailAttackableTargetWorld& targets() override { return targetHealth; }
     bool isDying(RetailCombatObject) override { meleeUnported("Character::isDying (the player's attack)"); }
     std::int32_t npcCategory428(RetailCombatObject) override { meleeUnported("NPC +428 (the player's attack)"); }
     RetailCombatPoint front(RetailCombatObject) override { meleeUnported("GetFront (the player's attack)"); }
@@ -7928,28 +7968,111 @@ public:
     {
         meleeUnported("LevelObject::canSeeLevelObject (the player's attack)");
     }
-    bool castRay(RetailCombatObject, const RetailCombatPoint&, const RetailCombatPoint&, RetailCombatPoint&,
-                 RetailCombatPoint&, RetailCombatObject&, bool) override
+    // OG-504: PlayerTest::snipe's LevelObject::CastRay(start, direction, point, normal, object, true) 0x3179d5 on the
+    // Player (MeleeNpc's per-ray world, the `detailed` mesh test for a non-pedestrian owner's node).
+    bool castRay(RetailCombatObject self, const RetailCombatPoint& start, const RetailCombatPoint& direction,
+                 RetailCombatPoint& point, RetailCombatPoint& normal, RetailCombatObject& object, bool detailed) override
     {
-        meleeUnported("LevelObject::CastRay (the player's attack)");
+        MeleeObject hit = nullptr;
+        const bool clear = npc.castRay(static_cast<MeleeObject>(self), start, direction, point, normal, hit, detailed);
+        object = hit;
+        return clear;
     }
-    std::int32_t cameraMode() override { meleeUnported("CameraManager +0x10 (the player's attack)"); }
+    // OG-504: CameraManager +0x10, the renderer's camera (CityPlayback::snipingHooks.cameraMode).
+    std::int32_t cameraMode() override
+    {
+        const auto& hook = npc.playback.snipingHooks.cameraMode;
+        if (!hook) meleeUnported("CameraManager +0x10 (PlayerTest::attack 0x305a1d's sniper test) without the renderer's camera");
+        return hook();
+    }
     std::int32_t cameraFov() override { meleeUnported("CameraManager::getFOV (the player's attack)"); }
     void hudMessage(std::int32_t, std::int32_t, std::int32_t) override { meleeUnported("Message::setMessage (attack)"); }
-    void onObjectKilled(RetailCombatObject) override { meleeUnported("PlayerTest::onObjectKilled (the player's attack)"); }
+    // OG-504: PlayerTest::onObjectKilled 0x304c05 of a Character or car PlayerTest::snipe killed: the NPC branch
+    // (retailPlayerOnKilledNpc over NPC +428 and LevelObject +4: cityPlayerOnNpcKilled) or the Vehicle branch (EvPlayer(22)
+    // with flags4 & 0x80 ? (Vehicle +240 == 3 ? 7 : 0) : 1, as retailPlayerOnObjectKilled), through the renderer's
+    // receivers (CityPlayback::playerEvent).
+    void onObjectKilled(RetailCombatObject target) override
+    {
+        auto& playback = npc.playback;
+        const auto object = static_cast<MeleeObject>(target);
+        if (const auto car = npc.carObject(object)) {
+            if (!car->live)
+                throw std::logic_error("OG-504: PlayerTest::onObjectKilled of a car that left the vehicle world.");
+            if (!playback.playerEvent)
+                throw std::logic_error("OG-504: PlayerTest::onObjectKilled's EvPlayer(22) without the renderer's receivers.");
+            const auto flags = car->live->flags();
+            playback.playerEvent(flags & 0x80u ? (car->live->kind240() == 3 ? 7 : 0) : 1);
+            return;
+        }
+        const auto b = npc.need(object);
+        if (b.player) throw std::logic_error("OG-504: PlayerTest::onObjectKilled of the Player.");
+        if (b.pedestrian) {
+            const auto& pedestrian = cityPedestrianOf(playback, b);
+            cityPlayerOnNpcKilled(playback, cityPedestrianRecord(pedestrian).fields[0], b.melee->flags4);
+            return;
+        }
+        if (!b.actor->npcRecord)
+            throw std::logic_error("OG-504: PlayerTest::onObjectKilled of " + b.name + " without its NPC record.");
+        cityPlayerOnNpcKilled(playback, b.actor->npcRecord->fields[0], b.melee->flags4);
+    }
     RetailCombatObject lockTarget() override { meleeUnported("Lock::getInstance ->target (the player's attack)"); }
     void lockSetTarget(RetailCombatObject) override { meleeUnported("Lock::setTarget (the player's attack)"); }
-    void raisePlayerEvent(std::int32_t) override { meleeUnported("EvPlayer (the player's attack)"); }
-    RetailWeaponState* currentWeapon() override { meleeUnported("WeaponManager::getCurrentWeapon (the player's attack)"); }
-    std::int32_t ammo(std::int32_t) override { meleeUnported("WeaponManager::getAmmo (the player's attack)"); }
-    RetailWeaponAmmo& ammoStore() override { meleeUnported("the WeaponManager ammo store (the player's attack)"); }
+    // OG-504: PlayerTest::snipe's EventManager::raise(EvPlayer(22, 2)) 0x3058de (the renderer's receivers).
+    void raisePlayerEvent(std::int32_t code) override
+    {
+        if (!npc.playback.playerEvent)
+            throw std::logic_error("OG-504: PlayerTest::snipe's EvPlayer(22, 2) without the renderer's receivers.");
+        npc.playback.playerEvent(code);
+    }
+    // OG-504: WeaponManager::getCurrentWeapon 0x3314b9 (Application +0x50): the Player's sniper, bound for the call
+    // (MeleeGun::withPlayerWeapon: its Weapon.cpp callees); getAmmo(type, -1) 0x331409 and the reserve store of the
+    // same WeaponManager.
+    RetailWeaponState* currentWeapon() override
+    {
+        if (!weapon) meleeUnported("WeaponManager::getCurrentWeapon (the player's attack) without the bound sniper");
+        return weapon;
+    }
+    std::int32_t ammo(std::int32_t type) override { return ammoStore().getAmmo(type); }
+    RetailWeaponAmmo& ammoStore() override
+    {
+        auto* manager = npc.playback.playerArmory ? npc.playback.playerArmory->weaponManager() : nullptr;
+        if (!manager) meleeUnported("the WeaponManager ammo store (Application +0x50 is NULL)");
+        return manager->ammunitionStore();
+    }
     RetailWeaponState* characterWeapon(RetailCombatObject) override { meleeUnported("getWeapon (the player's attack)"); }
     std::int32_t characterAccuracy(RetailCombatObject) override { meleeUnported("Character +252 (the player's attack)"); }
     RetailCombatObject vehicleDriver(RetailCombatObject) override { meleeUnported("Vehicle +0x2b8 (the player's attack)"); }
 
+    RetailWeaponState* weapon = nullptr; // OG-504: the bound current Weapon (snipe)
+
 private:
     MeleeNpc& npc;
     std::function<bool()> locked;
+    // OG-504: the hit's getHealth for PlayerTest::snipe (targets().health); the other rows are getAttackableTarget's.
+    struct TargetHealth final : RetailAttackableTargetWorld {
+        MeleeNpc& npc;
+        explicit TargetHealth(MeleeNpc& n) : npc(n) {}
+        RetailCombatObject firstObject() override { meleeUnported("GameObjectManager::GetFirst (PlayerTest::snipe)"); }
+        RetailCombatObject nextObject(RetailCombatObject) override { meleeUnported("LevelObject +12 (PlayerTest::snipe)"); }
+        std::int32_t category(RetailCombatObject) override { meleeUnported("s_type (PlayerTest::snipe's target view)"); }
+        std::uint32_t flags4(RetailCombatObject) override { meleeUnported("LevelObject +4 (PlayerTest::snipe's target view)"); }
+        bool isDead(RetailCombatObject) override { meleeUnported("vt+0x54 (PlayerTest::snipe's target view)"); }
+        // PlayerTest::snipe reads it only after Character::shooted (a hit on a Character or a car): counted as a hit.
+        std::int32_t health(RetailCombatObject object) override
+        {
+            ++npc.playback.playerSnipeHits;
+            return npc.objectHealth(static_cast<MeleeObject>(object));
+        }
+        RetailCombatPoint position(RetailCombatObject) override { meleeUnported("vt+0x30 (PlayerTest::snipe's target view)"); }
+        std::optional<std::int32_t> faction(RetailCombatObject) override { meleeUnported("NPC +424 (PlayerTest::snipe)"); }
+        std::uint32_t flags356(RetailCombatObject) override { meleeUnported("NPC +356 (PlayerTest::snipe)"); }
+        RetailCombatObject target260(RetailCombatObject) override { meleeUnported("Character +260 (PlayerTest::snipe)"); }
+        std::int32_t weaponRange(RetailCombatObject) override { meleeUnported("getRange (PlayerTest::snipe)"); }
+        std::int32_t weaponType(RetailCombatObject) override { meleeUnported("getWeaponType (PlayerTest::snipe)"); }
+        RetailCombatObject player() override { meleeUnported("PlayerTest::GetPlayer (PlayerTest::snipe's target view)"); }
+        const RetailFactions& factions() override { meleeUnported("Factions::s_factions (PlayerTest::snipe)"); }
+        bool isVisibleOnScreen(RetailCombatObject) override { meleeUnported("isVisibleOnScreen (PlayerTest::snipe)"); }
+    } targetHealth{npc};
 };
 } // namespace
 
@@ -8078,7 +8201,7 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
     // OG-415: GS3DStuff hands each update its whole-millisecond elapsed time; the AI's real time advances with it.
     const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
     meleeRealTimeMs += static_cast<uint32_t>(elapsed);
-    updatePlayerReaction(*this, opening, terrain, elapsed);
+    if (!playerMeshHidden()) updatePlayerReaction(*this, opening, terrain, elapsed); // OG-504: updateAnim's branch
     updateFightNpcs(opening, terrain, deltaMs, false);
     animateCityBulletTraces(*this);
 }
@@ -8088,7 +8211,9 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
 void CityPlayback::updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs)
 {
     if (!player || !opening.payphone) return;
-    updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
+    // OG-504: updateAnim (0x30539a) is on the on-foot branch only, not on the hidden-mesh one (sniping).
+    if (!playerMeshHidden())
+        updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
     animateCityBulletTraces(*this);
 }
 
@@ -8318,18 +8443,27 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
 // gun whose clips the player does not carry (cityPlayerGunCarried; OG-498: the sniper and the projectile) is counted
 // (playerUnboundGunAttacks, open item) and the attack is the Fists one.
 static int32_t cityPlayerWeaponType(const CityPlayback& playback);
+static bool cityPlayerSniperAttack(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
+                                   bool first); // OG-504
 static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, bool first,
                              const std::function<std::optional<std::string>()>& acquire,
                              const std::function<bool()>& targetLocked = {})
 {
+    // OG-504: the sniper / camera branch comes first (0x305a3e..0x305a4e: no acquireTarget): SniperControlHandler's
+    // attack, or COnFootControlHandler's held button with the sniper current outside sniper mode (CameraManager +0x10
+    // != 4: no shot).
+    if (const auto type = cityPlayerWeaponType(playback); type == 8 || type == 9) {
+        cityPlayerSniperAttack(playback, opening, terrain, first);
+        return;
+    }
     MeleeBody body{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening), nullptr,
                    "Player", true};
     MeleeNpc npc(playback, opening, terrain, body);
     MeleeGun weapon(playback, *opening.payphone, body);
     auto* gun = weapon.playerWeapon();
     // OG-496 review: a current gun CityRender's player carries no clips for is counted, and the attack is the Fists
-    // one (the pre-OG-496 path), so the player is never left with no attack. OG-498: only the sniper (8: no sniper
-    // mode) and the projectile (7: no Rocket) are left.
+    // one (the pre-OG-496 path), so the player is never left with no attack. OG-498: only the projectile (7: no Rocket)
+    // is left (OG-504: the sniper snipes above).
     if (const auto type = cityPlayerWeaponType(playback); type != 0 && !gun) ++playback.playerUnboundGunAttacks[type];
     const auto target = acquire();
     playback.playerCombat.target = target; // Character +260
@@ -8346,6 +8480,297 @@ static void cityPlayerAttack(CityPlayback& playback, const CityOpening& opening,
         return retailPlayerAttackMelee({npc, attack, attack}, fists, first);
     });
 }
+
+// ---------------------------------------------------------------- OG-504: sniping
+// PlayerTest::attack 0x305a1d's sniper / camera branch (weapon type 8 / 9, before acquireTarget): Weapon::isReady(false)
+// 0x330a49, CameraManager +0x10 == 4, then PlayerTest::snipe 0x30577d (8) or PlayerTest::photo 0x303079 (9): the shared
+// retailPlayerAttack over the Player's Character (MeleeNpc) and the sniper the Player's WeaponManager holds, bound with
+// its Weapon.cpp callees for the call (MeleeGun::withPlayerWeapon: Weapon::snipe's bullet trace and shoot sound,
+// Weapon::reload's store and sound). PlayerTest::snipe's rows are MeleePlayerAttack's (CastRay(.., true), the blood
+// splash, Character::shooted, getHealth, onObjectKilled, getAmmo / reload, EvPlayer(22, 2)).
+static bool cityPlayerSniperAttack(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
+                                   bool first)
+{
+    MeleeBody body{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening), nullptr,
+                   "Player", true};
+    MeleeNpc npc(playback, opening, terrain, body);
+    if (cityPlayerWeaponType(playback) == 9)
+        throw std::logic_error("OG-504: PlayerTest::photo 0x303079 (the camera, weapon type 9): no Item gives it, and "
+                               "only scripts 1 / 73's LimitToWeapon(9), which CityRender does not play, make it current "
+                               "(VEHICLE.md OG-504).");
+    if (!npc.playerGun())
+        throw std::logic_error("OG-504: PlayerTest::attack's sniper branch without the sniper's clips on the Player "
+                               "(cityPlayerGunCarried).");
+    MeleePlayerAttack attack(npc);
+    bool shot = false;
+    npc.gun.withPlayerWeapon([&](RetailWeaponState& state) {
+        attack.weapon = &state;
+        shot = retailPlayerAttack({npc, attack, attack}, first);
+    });
+    if (shot) ++playback.playerSnipes; // PlayerTest::snipe returned 1
+    return shot;
+}
+
+// The CControlManager side of sniping on the CityRender player (RetailSnipingControls) and the SniperControlHandler
+// (RetailSniperControlHandler: the world session's code, attached to its own EventManager here). CControlManager's lock
+// word is CityPlayback's (controlLock / controlUnlock / controlsLocked), combatTimestamp and enterCombat are
+// AttackControl's (combatMs, combatMode), the on-foot handler is cityPlayerAttackInput (inactive while `active`).
+// `bind` sets the call's playback, opening and terrain; the callees outside the playback are its snipingHooks.
+struct CitySniperState final : RetailSnipingControls {
+    CitySniperState() : handler(*this) {}
+
+    struct Binding {
+        CitySniperState& state;
+        Binding(CitySniperState& s, CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
+            : state(s)
+        {
+            if (state.playback) throw std::logic_error("OG-504: a nested CitySniperState binding.");
+            state.playback = &playback;
+            state.opening = &opening;
+            state.terrain = &terrain;
+        }
+        ~Binding() { state.playback = nullptr; }
+    };
+
+    // ---- RetailSnipingControls
+    RetailControlHost& snipingHost() override { return host; }
+    RetailEventManager& snipingEvents() override { return events; }
+    void lock() override { p().controlLock(); }       // CControlManager::lock 0x32d1bd
+    void unlock() override { p().controlUnlock(); }   // CControlManager::unlock 0x32d445
+    bool isLocked() const override { return p().controlsLocked(); }
+    // CControlManager::enterCombat 0x32d4cd: combatTimestamp = now when it is 5000 ms old; PlayerTest +0x164 = 1.
+    void enterCombat() override
+    {
+        auto& control = p().attackControl;
+        const auto now = p().meleeRealTimeMs;
+        if (!control.combatMs || now >= *control.combatMs + 5000u) control.combatMs = now;
+        control.combatMode = true;
+    }
+    void setCombatTimestamp(uint32_t now) override { p().attackControl.combatMs = now; }
+    bool snipingActive() const override { return active; }
+    void switchToSniper() override
+    {
+        // The on-foot handler's deactivate (COnFootControlHandler::deactivate 0x32e7fd: its four attachments) is
+        // cityPlayerAttackInput's gate; the sniper handler attaches to 7, 8, 13 and 0.
+        if (!active) ++p().snipingEnters;
+        handler.activate();
+        active = true;
+    }
+    void switchToOnFoot() override
+    {
+        if (active) ++p().snipingExits;
+        handler.deactivate();
+        active = false;
+    }
+
+    CityPlayback& p() const
+    {
+        if (!playback) throw std::logic_error("OG-504: the CityRender sniping state used outside a binding.");
+        return *playback;
+    }
+    // The callees of the control code outside CControlManager (RetailControlHost) on the CityRender player. The rows
+    // the sniping code reaches are bound; the others belong to the on-foot and driving handlers, which CityRender
+    // models elsewhere (cityPlayerAttackInput, CityPlayback::drive), and throw naming the original.
+    struct Host final : RetailControlHost {
+        CitySniperState& s;
+        explicit Host(CitySniperState& state) : s(state) {}
+        template <class F> static auto need(const F& hook, const char* what)
+        {
+            if (!hook) throw std::logic_error(std::string("OG-504: unbound sniping hook: ") + what + ".");
+            return hook;
+        }
+        [[noreturn]] static void unbound(const char* what)
+        {
+            throw std::logic_error(std::string("OG-504: unbound CityRender control host (sniping): ") + what + ".");
+        }
+        CityPlayback::SnipingHooks& hooks() { return s.p().snipingHooks; }
+
+        bool inCinematic() override { return need(hooks().inCinematic, "ScriptManager::isInCinematic 0x33d04d")(); }
+        bool raceStarting() override { unbound("Race::getState (the on-foot handler)"); }
+        bool tutorialsEnabled() override { return need(hooks().tutorialsEnabled, "ScriptManager +78")(); }
+        void skipCutscene() override { unbound("ScriptManager::skipCutscene (the on-foot handler's locked button)"); }
+        uint32_t realTime() override { return s.p().meleeRealTimeMs; }
+        bool playerExists() override { return s.p().player.has_value(); }
+        uint32_t playerFlags240() override { return s.p().playerCombat.movementFlags; } // MeleeNpc::combatFlags240
+        int32_t playerHealth() override { return s.p().playerHealth; }
+        // Character::isDown 0x2f1581: +124 is -1 or 162. On the player's clock -1 also stands for PlayerTest's idle 165
+        // (updatePlayerReaction); the original's -1 (a clip switchCombatAnimation cleared) is followed in the same
+        // PlayerTest::Update by the get-up 164 while alive, and the dead player's exit is the health test before this
+        // one. So only 162 is read here.
+        bool playerIsDown() override { return s.p().playerCombat.clock.animation == 162; }
+        bool playerTargetLocked() override { unbound("PlayerTest +0x162 (the on-foot handler)"); }
+        bool playerCombatMode() override { return s.p().attackControl.combatMode; }
+        void setPlayerCombatMode(bool value) override { s.p().attackControl.combatMode = value; }
+        int32_t playerWeaponType() override { return cityPlayerWeaponType(s.p()); }
+        int32_t currentWeaponType() override { return cityPlayerWeaponType(s.p()); }
+        RetailControlObject playerVehicle() override { unbound("SavePrimaryInterface::getVehicle (the driving handler)"); }
+        void goFromCombatToIdle() override { s.p().playerGoFromCombatToIdle(*s.opening, *s.terrain); }
+        void goToCombatIdle() override { s.p().playerGoToCombatIdle(*s.opening, *s.terrain); }
+        void startDriving() override { unbound("PlayerTest::startDriving"); }
+        void setMovementKey(int32_t, bool) override { unbound("PlayerTest movement keys (the on-foot handler)"); }
+        void stopMoving(bool) override { unbound("PlayerTest::stopMoving (the on-foot handler)"); }
+        void resumeAttacking() override { unbound("PlayerTest::resumeAttacking (the on-foot handler)"); }
+        void move(float, float) override { unbound("PlayerTest::move (the on-foot handler)"); }
+        // SniperControlHandler's PlayerTest::attack(false) 0x305a1d (handleAttackPressed / handleAttackHeld).
+        void attack(bool first) override { cityPlayerSniperAttack(s.p(), *s.opening, *s.terrain, first); }
+        void toggleLock() override { unbound("PlayerTest::toggleLock (the on-foot handler)"); }
+        void initDriving(bool) override { unbound("PlayerTest::initDriving"); }
+        void switchWeapon(bool) override { unbound("PlayerTest::switchWeapon (the on-foot handler)"); }
+        bool hasClosestShop() override { unbound("PlayerTest closestShop (the on-foot handler)"); }
+        void triggerClosestShop() override { unbound("Shop::trigger (the on-foot handler)"); }
+        void stopDriving(int32_t, bool) override { unbound("PlayerTest::stopDriving"); }
+        void exitVehicleToSidewalk(RetailControlObject) override { unbound("the no-door exit (the driving handler)"); }
+        void rotatePlayer(float angle) override { s.p().rotatePlayer(*s.opening, angle); }
+        void hudWalking() override { need(hooks().hudWalking, "CHudManager::walking 0x323b01")(); }
+        void hudDriving() override { unbound("CHudManager::driving (the driving handler)"); }
+        void hudSniping() override { need(hooks().hudSniping, "CHudManager::sniping 0x323abd")(); }
+        void minimapFollow(RetailControlCameraTarget) override { unbound("MiniMap::setFollowedObject"); }
+        void setRadioToggle(bool) override { unbound("ToggleButton (the driving handler)"); }
+        bool radioToggleToggled() override { unbound("ToggleButton (the driving handler)"); }
+        bool vehicleRadioOn(RetailControlObject) override { unbound("Vehicle +344 (the driving handler)"); }
+        void setVehicleRadioOn(RetailControlObject, bool) override { unbound("Vehicle +344 (the driving handler)"); }
+        void vehicleAccelerate(RetailControlObject, float) override { unbound("Vehicle::accelerate"); }
+        void vehicleBrake(RetailControlObject, float) override { unbound("Vehicle::brake"); }
+        void vehicleTurn(RetailControlObject, bool, float) override { unbound("Vehicle::turn"); }
+        void vehicleShoot(RetailControlObject) override { unbound("Vehicle::shoot"); }
+        void setVehicleControl(RetailControlObject, int32_t, float) override { unbound("Vehicle +984"); }
+        bool vehicleExitBlocked(RetailControlObject) override { unbound("Vehicle +510"); }
+        bool vehicleCanExit(RetailControlObject, bool) override { unbound("Vehicle::canGoToPoint"); }
+        void cameraEnterMode(int32_t mode, RetailControlCameraTarget target, float transition, int32_t flags) override
+        {
+            if (target != RetailControlCameraTarget::player)
+                unbound("CameraManager::enterMode with a target other than PlayerTest::GetPlayer()");
+            need(hooks().cameraEnterMode, "CameraManager::enterMode 0x3322bd")(mode, transition, flags);
+        }
+        void cameraUpdateUpVector(float) override { unbound("CameraManager::updateUpVector (the driving handler)"); }
+        void fpsZoom(int32_t fov) override { need(hooks().fpsZoom, "FPSCamera::zoom(int) 0x333f59")(fov); }
+        void fpsIncVerticalAngle(float delta) override
+        {
+            need(hooks().fpsIncVerticalAngle, "FPSCamera::incVerticalAngle 0x333db9")(delta);
+        }
+        int32_t orientation() override { unbound("GS3DStuff::s_orientation (the driving handler)"); }
+        void pauseAllSounds() override { unbound("SoundManager::pauseAll (the on-foot handler's pause button)"); }
+        void pushInGameMenu() override { unbound("StateMachine::pushState<GSInGameMenu> (the on-foot handler)"); }
+        void playRadio(int32_t) override { unbound("the radio (the driving handler)"); }
+        void stopRadio() override { unbound("the radio (the driving handler)"); }
+        void nextRadioStation() override { unbound("the radio (the driving handler)"); }
+        void setTutorialIds(int32_t text, int32_t title) override
+        {
+            need(hooks().setTutorialIds, "MenuManager::setTutorialIds 0x2e3e8d")(text, title);
+        }
+        int32_t menuDepth() override { return need(hooks().menuDepth, "MenuManager::getDepth 0x2e465d")(); }
+        void popAllMenus(bool value) override { need(hooks().popAllMenus, "MenuManager::popAll 0x2e6461")(value); }
+        void pushMenu(const char* name, bool) override
+        {
+            if (std::string_view(name) != "Tutorial") unbound("MenuManager::push of a state other than Tutorial");
+            need(hooks().pushTutorial, "MenuManager::push(\"Tutorial\", true) 0x2e64bd")();
+            ++s.p().sniperTutorials;
+        }
+        // SniperControlHandler::onKeyboardEvent's development keys ('1'..'4'): CityRender raises no such key event
+        // (CityPlayback::SniperInput's keys are Q, E, W, A, S, D and the arrows).
+        void debugKey(RetailControlHandlerKind, int32_t key, bool) override
+        {
+            throw std::logic_error("OG-504: SniperControlHandler development key " + std::to_string(key) +
+                                   " reached the CityRender player.");
+        }
+    };
+
+    CityPlayback* playback = nullptr;
+    const CityOpening* opening = nullptr;
+    const CityTerrain* terrain = nullptr;
+    RetailEventManager events;  // the SniperControlHandler's EventManager (Application +0x38's sniping part)
+    RetailSniperControlHandler handler;
+    Host host{*this};
+    bool active = false;        // CControlManager +0 == +0xc
+};
+
+namespace {
+CitySniperState& citySniper(CityPlayback& playback)
+{
+    if (!playback.sniper) playback.sniper = std::make_shared<CitySniperState>();
+    return *playback.sniper;
+}
+} // namespace
+
+bool CityPlayback::sniperHandlerActive() const { return sniper && sniper->active; }
+
+int32_t CityPlayback::sniperFov() const { return sniper ? sniper->handler.fov : 50; }
+
+// COnFootControlHandler::onEvent 0x32ed5d's attack press with WeaponManager::getCurrentWeapon's type 8 or 9
+// (0x32eef8..): CControlManager::lock 0x32d1bd, then CControlManager::enterSniping(true) 0x32d299 (the shared
+// RetailSnipingControls::enterSniping: CHudManager::sniping, Character::goToCombatIdle (64), CameraManager::enterMode(4,
+// player, 0.3, 0), the switch to the SniperControlHandler, the sniper tutorial). FPSCamera::enter unlocks at the end of
+// the 0.3 s transition.
+static void cityPlayerEnterSniping(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
+{
+    auto& sniper = citySniper(playback);
+    CitySniperState::Binding binding(sniper, playback, opening, terrain);
+    sniper.lock();
+    sniper.enterSniping(true);
+}
+
+void CityPlayback::stepSniping(const CityOpening& opening, const CityTerrain& terrain, const SniperInput& input)
+{
+    if (!sniperHandlerActive()) throw std::logic_error("OG-504: CityPlayback::stepSniping without the SniperControlHandler.");
+    auto& state = *sniper;
+    CitySniperState::Binding binding(state, *this, opening, terrain);
+    // The frame's events in the event pump's order: the keyboard (EvKeyboard presses: Application::OnEvent), then the
+    // HUD's VirtualButtons (CHudManager::update: +0x78 before +0x7c, regUpdatableComponents order).
+    for (const auto key : input.keys) state.events.raise(RetailKeyboardEvent(uint32_t(key), key, true));
+    for (int i = 0; i < input.exitSightReleases; ++i)
+        state.events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::released, RetailButtonType::exitSight));
+    if (input.attackPressed)
+        state.events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::pressed, RetailButtonType::attack));
+    else if (input.attackHeld)
+        state.events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::held, RetailButtonType::attack));
+    if (input.attackReleased)
+        state.events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::released, RetailButtonType::attack));
+    // CControlManager::update 0x32d72d (PlayerTest::Update): returns at once in a cinematic; else the sniper exit.
+    if (!controlUpdateSkipped) state.updateSniping();
+}
+
+// FPSCamera::enter 0x333f71 (CameraManager::updateTransition's currentEnter at the end of enterMode(4)'s transition):
+// CHudManager::sniping, PlayerTest::_SetTarget(NULL, false), PlayerTest::hideMesh 0x300d85 (+0xf0 |= 0x800, the scene
+// node's setVisible(false): the Player and its gun are not drawn, citySurfaceVisible / poseCityActors), then
+// CControlManager::unlock.
+void CityPlayback::fpsEnter(const CityOpening&, const CityTerrain&)
+{
+    if (!snipingHooks.hudSniping) throw std::logic_error("OG-504: FPSCamera::enter's CHudManager::sniping is unbound.");
+    snipingHooks.hudSniping();
+    locoLockTarget.reset(); // _SetTarget(NULL, false): PlayerTest +0x108
+    if (!snipingHooks.clearPlayerTarget)
+        throw std::logic_error("OG-504: FPSCamera::enter's PlayerTest::_SetTarget(NULL, false) is unbound.");
+    snipingHooks.clearPlayerTarget();
+    playerCombat.movementFlags |= 0x800u; // PlayerTest::hideMesh
+    controlUnlock();
+    ++fpsEnters;
+}
+
+// FPSCamera::exit 0x3340c1 (CameraManager::enterMode's currentExit): CControlManager::exitSniping(false), then
+// PlayerTest::showMesh 0x301595 (+0xf0 &= ~0x800, setVisible(true)); CameraManager::setFOV(50) is the camera's.
+void CityPlayback::fpsExit(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (sniper) {
+        auto& state = *sniper;
+        if (state.playback) {
+            state.exitSniping(false); // reached from the bound exitSniping(true)'s CameraManager::enterMode
+        } else {
+            CitySniperState::Binding binding(state, *this, opening, terrain);
+            state.exitSniping(false);
+        }
+    }
+    playerCombat.movementFlags &= ~0x800u; // PlayerTest::showMesh
+    ++fpsExits;
+}
+
+// FPSCamera::scroll 0x333e41 / SniperControlHandler A / D: PlayerTest::SetRotation(GetRotation() * quaternion().set(0, 0,
+// angle)). The Player's placement is CityPlayerPose::yaw about Z (placementTransform's Rz), so the product is yaw + angle.
+void CityPlayback::rotatePlayer(const CityOpening&, float angleRadians)
+{
+    if (!player) throw std::logic_error("OG-504: PlayerTest::SetRotation without the Player (PlayerTest::GetPlayer NULL).");
+    player->yaw += angleRadians / radians;
+}
+
 
 // OG-453: the on-foot attack button with Fists, COnFootControlHandler / CControlManager (CityPlayback::AttackControl):
 // * a release, handleAttackReleased 0x32e69d: unknown44 && unknown28[3] == 1 clears both; unknown28[2] = now;
@@ -8405,9 +8830,13 @@ static bool cityPlayerCarriedGun(const CityPlayback& playback, const CityOpening
     return weapon && weapon->weaponType() != 0 && cityPlayerGunCarried(openingPlayer(opening), *weapon);
 }
 
-static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& opening, bool pressed, bool released,
-                                  bool stickMoved, bool stickReleased, const std::function<bool()>& targetLocked,
-                                  const std::function<void(bool, bool)>& attack,
+// OG-504: an attack press with WeaponManager::getCurrentWeapon's type 8 or 9 is not handleAttackPressed: onEvent 0x32ed5d
+// locks the CControlManager and enters sniper mode (cityPlayerEnterSniping); from then on the SniperControlHandler is the
+// active handler and CControlManager::update returns after its sniper part (0x32d76e..0x32d776), so the rest of this
+// update does not run (CityPlayback::stepSniping takes the frames).
+static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
+                                  bool pressed, bool released, bool stickMoved, bool stickReleased,
+                                  const std::function<bool()>& targetLocked, const std::function<void(bool, bool)>& attack,
                                   const std::function<void()>& combatToIdle)
 {
     auto& control = playback.attackControl;
@@ -8461,11 +8890,20 @@ static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& ope
         if (stickMoved && control.stickEnabled) control.releaseMs.reset();
         if (stickReleased && control.stickEnabled) stickRelease(); // EvStickReleased: handleStickReleased(false)
         if (released) release();
-        if (pressed) press(false);
+        if (const auto type = cityPlayerWeaponType(playback); pressed && (type == 8 || type == 9))
+            cityPlayerEnterSniping(playback, opening, terrain); // OG-504
+        else if (pressed) press(false);
         else if (playback.attackButtonDown) held();
     }
     // OG-480 review: CControlManager::update 0x32d72d returns at 0x32d742 in a cinematic (controlUpdateSkipped).
     if (playback.controlUpdateSkipped) return;
+    // OG-504: the sniper exit test, then the return with the SniperControlHandler active.
+    if (playback.sniperHandlerActive()) {
+        auto& sniper = *playback.sniper;
+        CitySniperState::Binding binding(sniper, playback, opening, terrain);
+        sniper.updateSniping();
+        return;
+    }
     if (control.combatMode && (!control.combatMs || now >= *control.combatMs + 5000u) && !targetLocked()) {
         control.combatMode = false;
         combatToIdle();
@@ -8497,6 +8935,10 @@ static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& ope
 // store, Weapon::playReloadSound) and the reload clip (setReloadAnimation: type 1 / 5 -> 51, looped).
 static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain)
 {
+    // OG-504: Character::checkForWeaponReload (0x30510a) is on the on-foot branch only: not with PlayerTest +0xf0 0x800
+    // (FPSCamera::enter's hideMesh while sniping; the sniper's empty clip reloads at the next snipe, PlayerTest::snipe's
+    // Weapon::reload).
+    if (playback.playerMeshHidden()) return;
     MeleeBody body{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening), nullptr,
                    "Player", true};
     MeleeNpc npc(playback, opening, terrain, body);
@@ -8521,6 +8963,12 @@ static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpenin
         checkRetailCharacterWeaponReload(host, ammo, state);
         if (before <= 0 && state.clip() > 0) ++playback.playerReloads;
     });
+}
+
+// OG-504: the on-foot weapon reload as its own call (the sniping frames' PlayerTest::Update before FPSCamera::enter).
+void CityPlayback::checkPlayerWeaponReload(const CityOpening& opening, const CityTerrain& terrain)
+{
+    cityPlayerCheckWeaponReload(*this, opening, terrain);
 }
 
 // OG-461: PlayerTest::attack 0x305a1d's acquireTarget 0x3035d1 with no target (Character +260): the first fight
@@ -8585,7 +9033,8 @@ std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::up
 void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
                                     const CityCinematicPlacement* payphoneLock)
 {
-    if (!opening.payphone || !player || (vehicle && vehicle->occupied)) return;
+    // OG-504: the hidden-mesh branch (0x304f92) is also the sniping one (FPSCamera::enter's hideMesh).
+    if (!opening.payphone || !player || (vehicle && vehicle->occupied) || playerMeshHidden()) return;
     if (locoLockTarget) {
         const auto target = updateLocoLock(opening);
         locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
@@ -8630,7 +9079,7 @@ void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityT
     // and plays its sound with no target (0x2f71b4).
     bool lock = locked;
     const auto targetLocked = [&] { return lock || (locoLockTarget && locoOpponents.count(*locoLockTarget)); };
-    cityPlayerAttackInput(*this, opening, pressed, released, stickMoved, stickReleased, targetLocked,
+    cityPlayerAttackInput(*this, opening, terrain, pressed, released, stickMoved, stickReleased, targetLocked,
                           [&](bool first, bool buffered) {
         // OG-457: the update's buffered press is one more PlayerTest::attack, whose acquireTarget 0x3035d1 runs again
         // with no lock (the caller took the lock for the presses it saw: acquirePayphoneLock).
@@ -8673,7 +9122,7 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
     // (_SetTarget(target, true): Character::goToCombatIdle at 0x3012c4; lockRequested = 1). OG-451 / OG-453: with no
     // lock the punch still swings (its clip, lrand48 draw and swing sound) and lands on nothing (0x2f71b4).
     const auto targetLocked = [&] { return locoLockTarget.has_value(); };
-    cityPlayerAttackInput(*this, opening, pressed, released, stickMoved, stickReleased, targetLocked, [&](bool first, bool) {
+    cityPlayerAttackInput(*this, opening, terrain, pressed, released, stickMoved, stickReleased, targetLocked, [&](bool first, bool) {
         cityPlayerAttack(*this, opening, terrain, first, [&] { return cityAcquireLocoTarget(*this, opening, terrain); },
                          targetLocked);
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
@@ -9315,8 +9764,9 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         // nodes, WeaponManager::getRHWeaponNode / getLHWeaponNode: r_h_weapon-node / l_h_weapon-node), its muzzle flash
         // shown by Weapon::shoot (the player's CityMeleeState::Weapon::muzzleShownMs, MeleeGun).
         std::optional<uint32_t> playerGunMetatype;
+        // OG-504: none while hideMesh hides the Player's node (sniping: the gun hangs from that node's skeleton).
         if (player && playback.playerHealth > 0 && !(playback.vehicle && playback.vehicle->occupied) &&
-            playback.playerArmory)
+            !playback.playerMeshHidden() && playback.playerArmory)
             if (auto* manager = playback.playerArmory->weaponManager())
                 if (auto* current = manager->getCurrentWeapon();
                     current && current->weaponType() != 0 && cityPlayerGunCarried(actor, *current)) // OG-496 review
@@ -9333,7 +9783,9 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             hand.metatype = playerGunMetatype ? *playerGunMetatype : armed->weapon.metatype;
             hand.rightHand = sceneMatrix(compose(world, transforms.at(*right)));
             hand.leftHand = sceneMatrix(compose(world, transforms.at(*left)));
-            hand.muzzleShownMs = armed->weapon.muzzleShownMs;
+            // OG-504: the Player's current gun shows only its own flash (a switched-to gun's starts hidden).
+            if (!playerGunMetatype || armed->weapon.muzzleMetatype == playerGunMetatype)
+                hand.muzzleShownMs = armed->weapon.muzzleShownMs;
             armedHands->push_back(std::move(hand));
         }
         const auto* vehicle = opening.vehicleActor == range.actor ? &*playback.vehicle : nullptr;
@@ -10022,13 +10474,31 @@ public:
         requireVehicle(object);
         ++world.vehicleCameraEnters;
     }
-    // FPSCamera (mode 4) belongs to SniperControlHandler, which the production does not have;
-    // nothing enters mode 4, so these are never reached.
-    void fpsEnter(RetailCameraObject) override { unboundFps("FPSCamera::enter"); }
-    void fpsExit(RetailCameraObject) override { unboundFps("FPSCamera::exit"); }
-    bool menuConsumedCursors() override { unboundFps("MenuManager::consumedCursors (FPSCamera)"); }
-    std::vector<RetailCameraTouchPoint> touchPoints() override { unboundFps("FPSCamera::updateTouchInputs"); }
-    void rotatePlayer(float) override { unboundFps("FPSCamera::scroll"); }
+    // OG-504: FPSCamera (mode 4), entered by CControlManager::enterSniping 0x32d299 (the player's sniper). Its owner
+    // is the player (enterSniping passes PlayerTest::GetPlayer() + 4).
+    void fpsEnter(RetailCameraObject object) override
+    {
+        requirePlayer(object, "FPSCamera::enter 0x333f71");
+        scene.playback.fpsEnter(scene.opening, scene.terrain);
+    }
+    void fpsExit(RetailCameraObject object) override
+    {
+        requirePlayer(object, "FPSCamera::exit 0x3340c1");
+        scene.playback.fpsExit(scene.opening, scene.terrain);
+    }
+    // MenuManager::consumedCursors 0x2e45a5 and FPSCamera::updateTouchInputs' TouchScreenBase list: the renderer's
+    // (CityCameraWorld::menuConsumedCursors / touchPoints, the OG-508 device screen's 569x320 points).
+    bool menuConsumedCursors() override
+    {
+        if (!world.menuConsumedCursors) unboundFps("MenuManager::consumedCursors (FPSCamera::updateTouchInputs)");
+        return world.menuConsumedCursors();
+    }
+    std::vector<RetailCameraTouchPoint> touchPoints() override
+    {
+        if (!world.touchPoints) unboundFps("TouchScreenBase::getTouchIDList (FPSCamera::updateTouchInputs)");
+        return world.touchPoints();
+    }
+    void rotatePlayer(float angle) override { scene.playback.rotatePlayer(scene.opening, angle); } // FPSCamera::scroll
     void setListener(const RetailCameraVector& at, const RetailCameraVector& lookAt,
                      const RetailCameraVector& up) override
     {
