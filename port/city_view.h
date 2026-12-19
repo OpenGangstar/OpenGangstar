@@ -97,6 +97,9 @@ public:
                  int copLimit, bool alternateCopContext, const std::function<uint32_t()>& random,
                  const Spawn& spawn);
     bool release(size_t slot) { return pool.release(slot); }
+    // OG-524: SpawnPoint::getSpawnObject's pool acquisition of a free object of `metatype` outside a timer's spawn (a
+    // labelled smoke harness placement, which then takes the slot's despawn as any spawn).
+    std::optional<size_t> acquire(uint8_t metatype) { return pool.acquire(metatype); }
     const CitySpawnPool& spawnPool() const { return pool; }
     size_t pointCount() const { return entries.size(); }
     const CitySpawnPoint& point(size_t index) const { return entries.at(index).point; }
@@ -400,6 +403,9 @@ struct CityPedestrianWalk {
                  CityCharacterBody* body = nullptr);
 };
 
+// OG-524 review diagnostic only: OPENGANGSTAR_OG524_NO_COP_AI=1 gives the SpawnPoint pedestrians with NPC +428 1 / 2 / 3 no
+// AIManager controller and leaves EvWantedLevelChanged / EvWantedEscaped unbound (counted), as before OG-524.
+bool cityOg524NoCopAi();
 bool cityPoliceHasContact(const CityTerrain& terrain, const std::array<float, 3>& officer,
                           const std::array<float, 3>& player);
 
@@ -1035,11 +1041,13 @@ struct CityPlayback {
     // OG-501: SpawnPoint::spawn 0x3067d5's AIManager::getInstance()->addAI(npc, 0) (0x306966) for the s_type-5 object it
     // spawned in `slot`, after its OnSpawn (spawnPedestrianBody). NPC +428 0 gets a CivPassiveController (civ_passive,
     // state 1) and 6 one on npc_scripted (AIManager::addAI 0x340455), whose NPC is the pedestrian (CityPedestrianAi).
-    // Not ported (open items, VEHICLE.md "OG-501"): +428 1 / 2 (CivAgressiveController: attackTarget), 3 (the
-    // CopController: the OG-499 native cops stand in) and 5 (GuardController); those pedestrians keep no controller.
+    // OG-524: +428 1 / 2 a CivAgressiveController and 3 a CopController (AI.md "OG-524"). No SpawnPoint metatype has +428
+    // 5 (GuardController) or another value; one is refused (logic_error).
     void addPedestrianAi(const CityOpening& opening, const CityTerrain& terrain, size_t slot);
     // OG-501: the state of the controller of the pedestrian in `slot` (nullopt: it has none).
     std::optional<uint32_t> pedestrianAiState(size_t slot) const;
+    // OG-524: whether the pedestrian in `slot` has an AIManager controller (AIManager::addAI kept it: +428 0..3 or 6).
+    bool pedestrianHasAi(size_t slot) const;
     // NPC::Update 0x2ffe0d's body part for the pedestrian in `slot` (its list-0 update): the pose a placement moved is
     // placed (Character::SetPosition), the pose is the body's (NPC::UpdateSceneNode 0x2fffce), and alive its velocities
     // are zeroed (0x2ffef4..0x2ffefc) before the walk sets the root velocity. NULL: no body (none was made, or OG-489
@@ -1217,6 +1225,13 @@ struct CityPlayback {
     // alive, the arrivals of their run (NPC::Update's movement branch: EvNPC 1), and ContactListener's reissued
     // Character::runToLocation of a fleeing pedestrian (its retarget against an ownerless body).
     std::uint64_t pedestrianRandomPositions = 0, pedestrianFlees = 0, pedestrianFleeArrivals = 0, pedestrianRunReissues = 0;
+    // OG-524: the probes' counts of the SpawnPoint pedestrians' attacking controllers (CopController,
+    // CivAgressiveController): NPC::attackTarget(LevelObject*) calls, NPC::Update attack-branch frames (NPC::attackTarget()
+    // 0x2ff5d1), _detect calls, the wait branch's EvNPC 5 and the movement branch's arrivals of a run their controller
+    // issued (CopController state 10); and their callees not ported on CityRender's path (counted by name, never silent).
+    std::uint64_t pedestrianAttackTargets = 0, pedestrianAttackFrames = 0, pedestrianDetects = 0, pedestrianWaitEnds = 0,
+                  pedestrianRunArrivals = 0;
+    std::map<std::string, std::uint64_t> pedestrianUnboundCalls;
     // OG-487: car hits on a fight NPC or the payphone attacker (ContactListener::Add's characterVehicle; also in
     // characterCarHits), the fight NPCs NPC::die reached (Character::hitByCar's die(false)), and their 164 get-ups that
     // ended after a car hit (switchCombatAnimation's setHitByCar(false)): the probes' counts.

@@ -2276,6 +2276,15 @@ bool crossesTraffic(const CityTerrain::VehicleFootprint& footprint, const Vec3& 
 }
 }
 
+bool cityOg524NoCopAi()
+{
+    static const bool off = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG524_NO_COP_AI");
+        return value && std::string_view(value) == "1";
+    }();
+    return off;
+}
+
 bool cityPoliceHasContact(const CityTerrain& terrain, const Vec3& officer, const Vec3& player)
 {
     const auto delta = add(player, scale(officer, -1));
@@ -5271,6 +5280,11 @@ public:
         if (playback.payphonePursuer && playback.payphoneAttack) objects.emplace_back(playback.payphoneMelee);
         for (auto& [name, opponent] : playback.locoOpponents)
             if (!opponent.disabled) objects.emplace_back(opponent.melee);
+        // OG-524: the SpawnPoint pedestrians are s_type-5 objects too (an attacking cop's or gang member's +356 0x40 takes
+        // the +452 store; the loop's order changes nothing).
+        if (auto* bodies = playback.characterBodies.get())
+            for (auto& [slot, e] : bodies->pedestrians)
+                if (auto b = cityPedestrianMeleeBody(playback, *e)) objects.emplace_back(*b->melee);
         std::vector<RetailAiCombatNpc*> result;
         for (auto& object : objects) result.push_back(&object);
         return result;
@@ -6348,9 +6362,20 @@ void CityPlayback::spawnPedestrianBody(const CityOpening& opening, const CityTer
 }
 
 void cityPedestrianAiRemove(CityPlayback& playback, size_t slot); // OG-501 (after CityPedestrianAi)
+bool cityPedestrianControlled(const CityPlayback& playback, size_t slot); // OG-524 (after CityPedestrianAi)
 
 void CityPlayback::releasePedestrianBody(size_t slot)
 {
+    // OG-524: NPC::OnDespawn 0x2fee69 (0x2fee96..0x2fef3e): with +356 0x200 (NPC::_detect's target in sight) it raises EvNPC
+    // {16, 19, the NPC} through the application EventManager (the WantedLevelManager takes a cop's 19 off +72, its
+    // controller sees the loss) and clears 0x200, before Character::OnDespawn's clean (the removeAI below). Only an
+    // attacking controller's _detect sets 0x200 on a pedestrian.
+    if (characterBodies)
+        if (const auto found = characterBodies->pedestrians.find(slot); found != characterBodies->pedestrians.end())
+            if (auto* npc = pedestrian ? pedestrian(slot).npc : nullptr; npc && (npc->melee.flags356 & 0x200u)) {
+                cityPedestrianRaise(*found->second, 19);
+                npc->melee.flags356 &= ~0x200u;
+            }
     cityPedestrianAiRemove(*this, slot); // OG-501: NPC::OnDespawn's EvNPCDespawn / NPC::clean's removeAI first
     if (characterBodies) characterBodies->pedestrians.erase(slot);
 }
@@ -6399,10 +6424,12 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
         result.walk = true;
         return result;
     }
-    // NPC::Update's other +356 branches (0x2000 lost target 0x2ffe34, 0x40 attack 0x2ffe80 / 0x300206, 0x80 _detect
-    // 0x2ffee4, 0x100000 tagForKill 0x30001e) need a controller, a script or a vehicle entry, none of which a SpawnPoint
-    // pedestrian has on CityRender's path (its controller is the CityPedestrianWalk stand-in).
-    if (melee.flags356 & (0x2000u | 0x40u | 0x80u | 0x100000u))
+    // NPC::Update's other +356 branches (0x2000 lost target 0x2ffe34, 0x100000 tagForKill 0x30001e) need a script or a
+    // vehicle entry, which no SpawnPoint pedestrian has on CityRender's path. OG-524: 0x40 (the attack branch, 0x2ffe80 /
+    // 0x300206) and 0x80 (_detect, 0x2ffee4) come from an AIManager controller (CopController, CivAgressiveController:
+    // NPC::attackTarget(LevelObject*), SetTarget's callers); a pedestrian without one never has them.
+    const bool controlled = cityPedestrianControlled(*this, slot);
+    if ((melee.flags356 & (0x2000u | 0x100000u)) || (!controlled && (melee.flags356 & (0x40u | 0x80u))))
         throw std::logic_error("OG-489: NPC::Update of a SpawnPoint pedestrian whose +356 has a controller's bits.");
     const auto body = cityPedestrianBody(*entry, "NPC::Update");
     // Character::isDown 0x2f1581: -1 (after a clip) or 162.
@@ -6415,6 +6442,14 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
     if (!(melee.movementFlags & 0x4000u) && !(melee.movementFlags & 0x2000u) && npc.health <= 0) {
         auto n = cityPedestrianMelee(*entry, body);
         retailNpcDie(n.context(), true);
+    }
+    // OG-524: NPC::Update step 6 (0x2ffee4, NPC.md; updateMeleeNpc's order): alive, NPC::_detect 0x2ff181 when +356 has 0x80
+    // (CopController's EvWantedLevelChanged / state 8 and its EvNPC 5 pursue): its target in sight within NPC +388 raises
+    // EvNPC 18 (+356 |= 0x200; the WantedLevelManager counts a cop's 18 / 19 into +72), a lost one EvNPC 19.
+    if (npc.health > 0 && (melee.flags356 & 0x80u)) {
+        auto n = cityPedestrianMelee(*entry, body);
+        meleeDetect(n);
+        ++pedestrianDetects;
     }
     if (npc.health > 0) {
         // 0x2fff04: down with health (OG-487: cityNpcDownUpdate, the fight NPCs' too).
@@ -6481,16 +6516,53 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
     // walk takes it alive, and not while a clip of NPC::Update's own is in progress (cityPedestrianClip: the controller's
     // walk clip replaced by it).
     if (npc.health > 0) {
+        // OG-524: the attack branch's test (0x300206..0x30021e, updateMeleeNpc's): +356 0x40 without 0x800 / 0x2000 and
+        // Character +236 without 0x30000. Its NPC::attackTarget() 0x2ff5d1 runs its own run to the target (runToTarget:
+        // +236 mode 4) and takes precedence over the movement branch.
+        const bool attack =
+            (melee.flags356 & 0x840u) == 0x40u && !(melee.movementFlags & 0x30000u) && !(melee.flags356 & 0x2000u);
         // OG-501: a run of the pedestrian's own: its controller's NPC::flee 0x2fea79 (CivPassiveController::switchState(5))
         // ran Character::runToLocation 0x2f3fa5 (+236 mode 4, the run clip). Character::updateAnimation's root motion
         // (cityNpcRootMotion), then, without +356 0x400, the movement branch (cityNpcMovementBranch: flee's +356 2 until
         // the arrival; flee's 0x400000 skips NPC::Stop, so the run clip and its root motion go on after the EvNPC 1).
-        if ((melee.movementFlags & 0xffu) == 4u) {
+        // OG-524: likewise the attack branch of a controller's NPC::attackTarget (the run, combat idle and attack clips:
+        // the walk / run clip moves the pose, updateMeleeNpc's pose.walking) and CopController state 10's
+        // NPC::runToLocation (its arrival: NPC::Stop, EvNPC 1, state 2).
+        if ((melee.movementFlags & 0xffu) == 4u || (controlled && attack)) {
             auto n = cityPedestrianMelee(*entry, body);
-            resolved.pose->walking = melee.clock.animation == n.combatSpecificAnimation(188);
+            const auto run = n.combatSpecificAnimation(188);
+            resolved.pose->walking = melee.clock.animation == run ||
+                                     (attack && melee.clock.animation == n.combatSpecificAnimation(202));
             cityNpcRootMotion(n, body, terrain, entry->body.get(), elapsed);
-            if (!(melee.flags356 & 0x400u) && (melee.flags356 & 3u) && cityNpcMovementBranch(n, body))
-                ++pedestrianFleeArrivals;
+            if (!(melee.flags356 & 0x400u)) {
+                if (attack) {
+                    // 0x300210..0x300226: NPC::triggerCombatSFX(record +12) unless +452, then NPC::attackTarget() 0x2ff5d1.
+                    if (!melee.attackState452) {
+                        RetailAiGlobals globals{combatSfxTimer};
+                        MeleeSfxHost sfx(n);
+                        retailNpcTriggerCombatSFX(globals, sfx, cityPedestrianRecord(npc).fields[3]);
+                        combatSfxTimer = globals.combatSfxTimer;
+                    }
+                    retailNpcAttackCurrentTarget(n.context());
+                    ++pedestrianAttackFrames;
+                } else if ((melee.flags356 & 3u) && cityNpcMovementBranch(n, body)) {
+                    if (controlled && !(melee.flags356 & 4u)) ++pedestrianRunArrivals;
+                    else ++pedestrianFleeArrivals;
+                }
+            }
+        } else if (controlled && !(melee.flags356 & 0x400u) && !attack && !(melee.flags356 & 3u) &&
+                   (melee.flags356 & 8u)) {
+            // OG-524: the wait branch (0x30022a, updateMeleeNpc's): NPC::wait 0x2fd735's 8 (CopController state 2): the
+            // body's velocity zeroed (0x30023c), +352 += elapsed, and once +352 / 1000 exceeds the +348 seconds, EvNPC 5
+            // (0x300280; CopController 2 -> 1) and +356 &= ~8.
+            auto n = cityPedestrianMelee(*entry, body);
+            if (entry->body) entry->body->setLinearVelocity(0.0f, 0.0f);
+            melee.waitElapsed += elapsed;
+            if (melee.waitElapsed / 1000 > melee.waitDuration) {
+                n.raiseNpcEvent(5, n.combatSelf());
+                melee.flags356 &= ~8u;
+                ++pedestrianWaitEnds;
+            }
         }
         // 0x30029a (after the AI part, or directly with +356 0x400): +356 & 4 (NPC::flee's) with the current clip
         // getSpecificAnimation(165) (a shot's flinch end during the flee selects it, NPC::switchAnim 0x2fd995):
@@ -6519,6 +6591,10 @@ std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestr
     // OG-501: a run of its own (NPC::flee's Character::runToLocation: +236 mode 4) until its goToNextPoint: the clock's clip
     // (the run, or a reaction clip or the idle during it), not the stand-in's walk.
     if ((melee.movementFlags & 0xffu) == 4u) return shown;
+    // OG-524: an attacking controller's NPC::Update branches (the attack branch's +356 0x40, CopController state 10's run
+    // +356 1 / 2 and state 2's wait +356 8): the clock's clip (combat idle, punches, the gun's ready / shoot / idle, NPC::wait's
+    // idle), not the stand-in's walk.
+    if (melee.flags356 & (0x40u | 8u | 3u)) return shown;
     // Alive and up: a reaction clip (a shot's flinch 84 / 85, a death clip) until its end; the idle 36 / 42 that the
     // 164 end selects and a finished clip leave the stand-in's walk and idle.
     switch (melee.clock.animation) {
@@ -6669,6 +6745,21 @@ std::optional<std::int32_t> CityPlayback::pedestrianNpcCategory(const RetailLeve
         if (cityPedestrianToken(*e) == subject) return cityPedestrianRecord(cityPedestrianNeed(*e, "EvNPC +428")).fields[0];
     }
     return std::nullopt;
+}
+
+// The MeleeNpc token of an AIManager object: the player's object or his car is the player's token (NULL without a
+// player), and back (CityFightAi, OG-524's CityPedestrianAi).
+static MeleeObject cityAiToMelee(CityAiManager& owner, CityPlayback& playback, RetailAiObject object)
+{
+    if (!object) return object;
+    if (object == owner.playerObject() || object == owner.playerVehicleObject())
+        return playback.player ? meleeToken(playback.playerCombat) : nullptr;
+    return object;
+}
+static RetailAiObject cityAiFromMelee(CityAiManager& owner, CityPlayback& playback, MeleeObject object)
+{
+    if (object && object == meleeToken(playback.playerCombat)) return owner.playerObject();
+    return object;
 }
 
 // OG-423: the CityPlayback fight NPCs' AIManager controllers: Enable 0x33b490's AIManager::addAI(NPC*, 0) 0x340455
@@ -6856,15 +6947,11 @@ struct CityFightAi final : CityAiManager::Side {
     // The MeleeNpc token of an AIManager object: the player's object or his car is the player's token.
     MeleeObject toMelee(RetailAiObject object)
     {
-        if (!object || !scope) return object;
-        if (object == owner->playerObject() || object == owner->playerVehicleObject())
-            return scope->playback->player ? meleeToken(scope->playback->playerCombat) : nullptr;
-        return object;
+        return scope ? cityAiToMelee(*owner, *scope->playback, object) : object;
     }
     RetailAiObject fromMelee(MeleeObject object)
     {
-        if (object && scope && object == meleeToken(scope->playback->playerCombat)) return owner->playerObject();
-        return object;
+        return scope ? cityAiFromMelee(*owner, *scope->playback, object) : object;
     }
 
     // OG-463: NPC::disable 0x2fec29 calls AIManager::removeAI(NPC*) (0x2fec50) for an enabled NPC: a disabled fight NPC
@@ -6966,9 +7053,12 @@ struct CityPedestrianAi final : CityAiManager::Side {
         std::int32_t category428() override { return category; }
         std::uint32_t flags4() override { return words("LevelObject +4").melee.flags4; }
         std::uint32_t& movementFlags() override { return words("Character +236").melee.movementFlags; }
-        // Character +260 and SetTarget: only CivPassiveController state 8 (EvPlayer 9 / 10), which no transition of a
-        // SpawnPoint pedestrian reaches (state 6 has no incoming row).
-        RetailAiObject target() override { meleeUnported("Character +260 of a SpawnPoint pedestrian's controller"); }
+        // Character +260 (OG-524: a CopController's or CivAgressiveController's target; the player's melee token is the
+        // AIManager's player object, as CityFightAi::fromMelee maps it).
+        RetailAiObject target() override
+        {
+            return with("Character +260", [&](MeleeNpc& n) { return ai.fromMelee(n.playback, n.combatTarget()); });
+        }
         RetailAiPoint searchOrigin() override { meleeUnported("NPC +360 of a SpawnPoint pedestrian"); }
         std::array<float, 4> rotation372() override { meleeUnported("NPC +372 of a SpawnPoint pedestrian"); }
         // A pedestrian without a body entry still has NPC::init's words (CityPlayback::updatePedestrian refuses any other),
@@ -6983,12 +7073,45 @@ struct CityPedestrianAi final : CityAiManager::Side {
         {
             with("NPC::wait", [&](MeleeNpc& n) { n.npcWait(duration); });
         }
+        // CopController::switchState(6) is its only AI caller, and no cop row leads to state 6.
         void goToLocation(const RetailAiPoint&) override { meleeUnported("NPC::goToLocation 0x2fd479 (pedestrian)"); }
-        void runToLocation(const RetailAiPoint&) override { meleeUnported("NPC::runToLocation 0x2fd789 (pedestrian)"); }
-        void setTarget(RetailAiObject) override { meleeUnported("NPC::SetTarget 0x3009d1 (pedestrian controller)"); }
-        void attackTarget(RetailAiObject) override { meleeUnported("NPC::attackTarget 0x2fe339 (pedestrian)"); }
-        void goToVehicle(RetailAiObject, bool, bool, bool, bool) override { meleeUnported("NPC::goToVehicle (pedestrian)"); }
-        void clearOnAlert() override { meleeUnported("NPC::clearOnAlert 0x2febc9 (pedestrian)"); }
+        // OG-524: CopController::switchState(10) 0x341139 (to the lost target's place): NPC::runToLocation 0x2fd789, as a
+        // fight NPC's (MeleeNpc::combatRunToLocation: +356 2, Character::setDestination(100), Character::runToLocation).
+        void runToLocation(const RetailAiPoint& point) override
+        {
+            with("NPC::runToLocation", [&](MeleeNpc& n) { n.combatRunToLocation(point); });
+        }
+        // OG-524: NPC::SetTarget 0x3009d1 (vt+0xdc) of a CopController / CivAgressiveController (MeleeNpc::npcSetTarget:
+        // cityNpcSetTarget, the cop's alert line included).
+        void setTarget(RetailAiObject object) override
+        {
+            with("NPC::SetTarget", [&](MeleeNpc& n) { n.npcSetTarget(ai.toMelee(n.playback, object)); });
+        }
+        // OG-524: NPC::attackTarget(LevelObject*) 0x2fe339 (retailNpcAttackTarget): equipWeapon(false, false), the target,
+        // +356 |= 0x40 (NPC::Update's attack branch then runs NPC::attackTarget() 0x2ff5d1, CityPlayback::updatePedestrian).
+        void attackTarget(RetailAiObject object) override
+        {
+            with("NPC::attackTarget", [&](MeleeNpc& n) { retailNpcAttackTarget(n, ai.toMelee(n.playback, object)); });
+            ++entry("NPC::attackTarget").owner->playback->pedestrianAttackTargets;
+        }
+        // OG-524: CopController::switchState(8) / onEvent(EvPlayer 9) 0x341139 / 0x341381: the arrest attempt on the
+        // seated player's car (NPC::goToVehicle 0x2fe169 with run, force and flag: the run to the car door, then
+        // NPC::Update's Character::enterVehicle 0x2f50c8 at the arrival, which pulls the player out). Not ported: the
+        // same deviation as MeleeNpc::npcGoToVehicle (COMBAT.md OG-415), the NPC holds where it is. Counted, never
+        // silent (CityPlayback::pedestrianUnboundCalls, printed by the smoke); open item (AI.md "OG-524").
+        void goToVehicle(RetailAiObject vehicle, bool left, bool run, bool force, bool flag) override
+        {
+            with("NPC::goToVehicle",
+                 [&](MeleeNpc& n) { n.npcGoToVehicle(ai.toMelee(n.playback, vehicle), left, run, force, flag); });
+            ++entry("NPC::goToVehicle").owner->playback->pedestrianUnboundCalls
+                  ["NPC::goToVehicle 0x2fe169 (CopController arrest of the seated player)"];
+        }
+        // OG-524: NPC::clearOnAlert 0x2febc9 (retailNpcClearOnAlert: SetTarget(NULL), EvNPC 19 when +356 has 0x200, then
+        // +356 &= ~0x12380): CopController's EvPlayer 10 / 11 and EvWantedEscaped / EvWantedLevelChanged at level 0.
+        void clearOnAlert() override
+        {
+            with("NPC::clearOnAlert", [](MeleeNpc& n) { retailNpcClearOnAlert(n); });
+        }
         // CivPassiveController::switchState(4) (EvNPC 3: NPC::notifyTargeted 0x2fedad with a gun, which
         // no CityRender pedestrian gets: the player's lock takes only fight NPCs; EvNPC 2 has no sender in the library).
         void freeze() override
@@ -7010,9 +7133,12 @@ struct CityPedestrianAi final : CityAiManager::Side {
             ++e.owner->playback->pedestrianFlees;
         }
         void goToIdle() override { with("Character::goToIdle", [](MeleeNpc& n) { n.combatGoToIdle(); }); }
-        bool canSeeLevelObject(RetailAiObject, RetailAiPoint&) override
+        // OG-524: LevelObject::canSeeLevelObject 0x317381 (MeleeNpc::canSee).
+        bool canSeeLevelObject(RetailAiObject object, RetailAiPoint& point) override
         {
-            meleeUnported("LevelObject::canSeeLevelObject 0x317381 (pedestrian)");
+            if (!object) throw std::logic_error("OG-524: LevelObject::canSeeLevelObject 0x317381 of a NULL object.");
+            return with("LevelObject::canSeeLevelObject",
+                        [&](MeleeNpc& n) { return n.canSee(n.combatSelf(), ai.toMelee(n.playback, object), point); });
         }
         void setRotation(const std::array<float, 4>&) override { meleeUnported("NPC vt+0x48 SetRotation (pedestrian)"); }
         std::int32_t weaponType() override { return with("NPC weapon", [](MeleeNpc& n) { return n.weapon().weaponType(); }); }
@@ -7073,6 +7199,13 @@ struct CityPedestrianAi final : CityAiManager::Side {
         const RetailAiObject token;
         const std::int32_t category;
     };
+
+    // OG-524: the MeleeNpc token of an AIManager object and back (cityAiToMelee / cityAiFromMelee, as CityFightAi's).
+    MeleeObject toMelee(CityPlayback& playback, RetailAiObject object) { return cityAiToMelee(*owner, playback, object); }
+    RetailAiObject fromMelee(CityPlayback& playback, MeleeObject object)
+    {
+        return cityAiFromMelee(*owner, playback, object);
+    }
 
     // ---- CityAiManager::Side
     RetailAiNpc* npc(RetailAiObject object) override
@@ -7141,12 +7274,26 @@ void CityPlayback::addPedestrianAi(const CityOpening& opening, const CityTerrain
     const auto resolved = pedestrian(slot);
     if (!resolved.pose || !resolved.npc) throw std::logic_error("OG-501: AIManager::addAI of an empty SpawnPoint slot.");
     const auto category = cityPedestrianRecord(*resolved.npc).fields[0];
-    // AIManager::addAI 0x340455's switch on NPC +428: 0 and 6 a CivPassiveController (ported); 1 / 2
-    // CivAgressiveController, 3 CopController, 5 GuardController (open items: no controller here, as before OG-501).
-    if (category != 0 && category != 6) return;
+    // AIManager::addAI 0x340455's switch on NPC +428: 0 and 6 a CivPassiveController (OG-501); OG-524: 1 / 2 a
+    // CivAgressiveController, 3 a CopController (state 1, then onEvent(EvWantedLevelChanged) before the append). No
+    // SpawnPoint metatype has +428 5 (GuardController) or another value (metatypes.gmap: 0 PedMan..., 1 GangGirlA/B and
+    // MammaA/B, 2 the gang men, 3 FatCop, 6 the prisoners and the Warden); one would be refused here.
+    if (category != 0 && category != 1 && category != 2 && category != 3 && category != 6)
+        throw std::logic_error("OG-524: AIManager::addAI of a SpawnPoint pedestrian with NPC +428 " + std::to_string(category) +
+                               " (no SpawnPoint metatype has it; its controller is not bound for pedestrians).");
+    if (category != 0 && category != 6 && cityOg524NoCopAi()) return; // the review diagnostic (city_view.h)
     if (!pedestrianAi) pedestrianAi = std::make_shared<CityPedestrianAi>(aiManager());
     if (pedestrianAi->owner != ai)
         throw std::logic_error("OG-501: the pedestrians' AIManager side belongs to another AIManager.");
+    // OG-524: an attacking controller (CivAgressive, Cop) drives its NPC's combat words through its body entry (the
+    // pedestrian's MeleeNpc). A pedestrian spawned without a body (no vehicle world or no player at its spawn: no car, shot
+    // or explosion reaches it either) cannot run them: it keeps no controller, counted (never silent).
+    if (category != 0 && category != 6 &&
+        (!characterBodies || !characterBodies->pedestrians.count(slot))) {
+        ++pedestrianUnboundCalls["AIManager::addAI 0x340455 (an attacking controller of a SpawnPoint pedestrian without "
+                                 "its body)"];
+        return;
+    }
     pedestrianAi->remove(slot); // a respawned slot's earlier controller (its despawn removed it already)
     AiScope scope(*this, opening, terrain);
     auto& adapter = *pedestrianAi->npcs
@@ -7160,6 +7307,13 @@ void cityPedestrianAiRemove(CityPlayback& playback, size_t slot)
 {
     if (playback.pedestrianAi) playback.pedestrianAi->remove(slot);
 }
+
+bool cityPedestrianControlled(const CityPlayback& playback, size_t slot)
+{
+    return playback.pedestrianAi && playback.pedestrianAi->npcs.count(slot) != 0;
+}
+
+bool CityPlayback::pedestrianHasAi(size_t slot) const { return cityPedestrianControlled(*this, slot); }
 
 std::optional<uint32_t> CityPlayback::pedestrianAiState(size_t slot) const
 {

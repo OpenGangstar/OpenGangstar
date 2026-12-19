@@ -2282,6 +2282,15 @@ std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const C
         // OG-489: the clips its NPC code selects (the car hit, the shot, the death and the get-up), bound to its model.
         for (const auto& [clipId, clipName] : cityPedestrianClipNames)
             actor.combatClips.emplace(clipId, readClip(animations, &actor.model, clipName));
+        // OG-524: a pedestrian whose AIManager::addAI 0x340455 controller attacks (+428 1 / 2 CivAgressiveController,
+        // 3 CopController) runs NPC::attackTarget() 0x2ff5d1's fists and gun clips, as a fight NPC (cityMeleeClipNames),
+        // and a cop's Beretta its own (cityCopClipNames: Character::goToCombatIdle 0x2f2581 / ready 0x2f26ad for +428 3).
+        if (npc.fields[0] == 1 || npc.fields[0] == 2 || npc.fields[0] == 3) {
+            for (const auto& [clipId, clipName] : cityMeleeClipNames)
+                actor.combatClips.emplace(clipId, readClip(animations, &actor.model, clipName));
+            for (const auto& [clipId, clipName] : cityCopClipNames)
+                actor.combatClips.emplace(clipId, readClip(animations, &actor.model, clipName));
+        }
     }
     return actors;
 }

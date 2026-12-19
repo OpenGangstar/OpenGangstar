@@ -501,6 +501,8 @@ class CityVehiclePhysics {
     // input: the car does not drive) in a frame no CityPlayback car stepped it, as GS3DStuff::update steps every
     // Vehicle whether or not the player has one.
     std::uint64_t worldFrames() const;
+    // OG-524: UpdatePhysic's siren(off) calls of this kind-3 (police) car, whose hidden cop_lights node is not built.
+    std::uint64_t sirenOffCalls() const;
     // The CityVehiclePose deformation words the collisions of the last advance raised (Vehicle::collision's
     // repairVisualState branch 0x3134c0: front target 0 when the impact faces the front, else rear 1).
     std::array<float, 2> deformation() const;

@@ -3,6 +3,7 @@
 #include "retail_ai.h" // OG-442: RetailAiEvent
 #include "retail_vehicle.h"
 #include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
+#include "retail_wanted_test_host.h" // OG-524
 
 #include <set>
 
@@ -1415,6 +1416,10 @@ void verifyPedestrianFlee(const CityActor& retailCar)
         require(category.has_value(), "EvNPC from a subject that is no pedestrian of the playback.");
         evNpc.emplace_back(event.value(), *category);
     };
+    // OG-524: the +428 3 pedestrian's CopController reads WantedLevelManager +8 (level 0 here: no pursuit).
+    int32_t wantedLevel = 0;
+    playback->aiManager()->wantedLevel = [&]() -> int32_t& { return wantedLevel; };
+    playback->aiManager()->processWantedLevel = [] { throw std::logic_error("no wanted level change here"); };
     const auto spawn = [&](size_t slot, const CityActor& actor, std::array<float, 3> position) {
         auto& s = slots->at(slot).emplace(Slot{CityPlayerPose{position, 0}, CityPedestrianNpc::spawned(actor, 107)});
         s.pose.groundTriangle = terrain->groundContact(position)->triangle;
@@ -1426,9 +1431,10 @@ void verifyPedestrianFlee(const CityActor& retailCar)
     auto* survivor = spawn(1, *pedMan, {at[0], at[1] + 650, 0});
     auto* cop = spawn(2, *copMan, {at[0] + 3000, at[1], 0});
     // The constructor's goToNextPoint (state 1) of a pedestrian that never ran leaves NPC::init's words.
+    // OG-524: the +428 3 one gets its CopController (AIManager::addAI's category 3), state 1 too.
     require(playback->pedestrianAiState(0) == 1u && playback->pedestrianAiState(1) == 1u &&
-                !playback->pedestrianAiState(2) && playback->aiManager()->manager().npcControllers().size() == 2,
-            "addAI: a CivPassiveController in state 1 for each +428 0 pedestrian, none for the +428 3 one.");
+                playback->pedestrianAiState(2) == 1u && playback->aiManager()->manager().npcControllers().size() == 3,
+            "addAI: a CivPassiveController in state 1 for each +428 0 pedestrian, a CopController for the +428 3 one.");
     require(survivor->npc.melee.flags356 == 0 && survivor->npc.melee.movementFlags == 0 && cop->npc.melee.flags356 == 0,
             "The CivPassiveController's first goToNextPoint changed NPC::init's words.");
     // OG-444's detachedCopy keeps working with pedestrian controllers (they stay this playback's).
@@ -1521,13 +1527,183 @@ void verifyPedestrianFlee(const CityActor& retailCar)
 
     // The despawn: NPC::OnDespawn's EvNPCDespawn / NPC::clean's removeAI.
     playback->releasePedestrianBody(1);
-    require(!playback->pedestrianAiState(1) && playback->aiManager()->manager().npcControllers().empty(),
+    require(!playback->pedestrianAiState(1) && playback->aiManager()->manager().npcControllers().size() == 1,
             "The despawn did not remove the pedestrian's controller.");
     playback->releasePedestrianBody(0);
+    // OG-524: NPC::OnDespawn 0x2fee69 of a cop with +356 0x200 (_detect's target in sight, harness-set): EvNPC {16, 19,
+    // the cop} (the WantedLevelManager's +72 decrement) and 0x200 cleared, then removeAI.
+    evNpc.clear();
+    cop->npc.melee.flags356 |= 0x200u;
     playback->releasePedestrianBody(2);
+    require(evNpc == std::vector<std::pair<int32_t, int32_t>>{{19, 3}} && !(cop->npc.melee.flags356 & 0x200u) &&
+                !playback->pedestrianAiState(2) && playback->aiManager()->manager().npcControllers().empty(),
+            "NPC::OnDespawn of a detected cop: EvNPC 19 once, +356 0x200 cleared, its CopController removed.");
     playback.reset();
     std::cout << "OG-501: a SpawnPoint pedestrian's CivPassiveController and its flee (addAI, EvNPC 9, NPC::flee, "
                  "GetNextRandomPos, the run, the arrival, goToNextPoint, EvNPCDeath, removeAI).\n";
+}
+
+// OG-524: a SpawnPoint police pedestrian (+428 3) with its CopController (AIManager::addAI 0x340455 category 3) next to
+// the player seated in his car: the EvPlayer(22, 2) shot within 30 m (NPC::attackTarget of the player's car, the raise
+// to wanted level 1 with _processWantedLevel), EvWantedLevelChanged's pursuit, EvNPC 9's state 1 -> 8 (setTarget, +356 |=
+// 0x180, 0x40000 at level <= 1 and, the player seated, NPC::goToVehicle's arrest attempt, counted unbound), the stand-in
+// pursuers' setPursuers delta beside a cop's own 18, a gang member's CivAgressiveController (EvNPC 9: state 8, attackTarget)
+// and, at the despawn, NPC::OnDespawn's EvNPC 19. Fixtures on the heap.
+void verifyPedestrianCop(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+    }
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000, {1, 0, 2, 3, 4, 5, 6, 7}));
+    auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops;
+    playback->itemDrops = &drops;
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics && playback->vehicle->occupied,
+            "The cop fixture car has no Vehicle.");
+    const auto at = playback->vehicle->position;
+
+    auto copMan = std::make_unique<CityActor>();
+    copMan->name = "FatCop";
+    copMan->npcRecord = CityNpcRecord{0x244, {3, 1, 26, 1, 0, 0, 100, 1500, 500, 9000000, 0}};
+    for (const auto& [id, name] : cityPedestrianClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
+    for (const auto& [id, name] : cityMeleeClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
+    struct Slot {
+        CityPlayerPose pose;
+        CityPedestrianNpc npc;
+    };
+    auto slots = std::make_unique<std::array<std::optional<Slot>, 2>>();
+    playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+        auto& s = slots->at(slot);
+        if (!s) return {};
+        return {&s->pose, &s->npc};
+    };
+    playback->recordNpcDeath = [](int32_t, bool) {};
+    // The session's WantedLevelManager as the CityAiManager forwards to it: EvNPC 18 / 19 of a +428 3 NPC move +72.
+    RetailWantedTestHost wantedHost;
+    RetailWantedState wanted;
+    wanted.bindHost(&wantedHost);
+    std::vector<std::pair<int32_t, int32_t>> evNpc;
+    playback->aiManager()->wanted = [&](const RetailAiEvent& event) {
+        if (event.eventId() != 16) return;
+        const auto category = playback->pedestrianNpcCategory(event.subject());
+        require(category.has_value(), "EvNPC from a subject that is no pedestrian of the playback.");
+        evNpc.emplace_back(event.value(), *category);
+        if (*category == 3 && (event.value() == 18 || event.value() == 19))
+            wanted.manager().onEvent({retailWantedEvNpc, event.value(), 3}, wanted.host());
+    };
+    int processed = 0;
+    playback->aiManager()->wantedLevel = [&]() -> int32_t& { return wanted.manager().level; };
+    playback->aiManager()->processWantedLevel = [&] { ++processed; };
+    // The native stand-in units: a cop with its CopController is none of them (cityNativeCopUnits), the cop cars are.
+    playback->aiManager()->nativeCops = [] { return std::vector<std::array<float, 3>>{}; };
+    // 15 m off the car along +x, facing it (the city front is (sin yaw, -cos yaw): yaw 270 faces -x).
+    auto& s = slots->at(0).emplace(Slot{CityPlayerPose{{at[0] + 1500, at[1], 0}, 270}, CityPedestrianNpc::spawned(*copMan, 48)});
+    s.pose.groundTriangle = terrain->groundContact(s.pose.position)->triangle;
+    playback->spawnPedestrianBody(*world, *terrain, 0);
+    playback->addPedestrianAi(*world, *terrain, 0);
+    auto& m = s.npc.melee;
+    require(playback->pedestrianAiState(0) == 1u && playback->pedestrianHasAi(0) && m.flags356 == 0,
+            "addAI: the +428 3 pedestrian's CopController in state 1 (no wanted level: no pursuit).");
+
+    // WantedLevelManager +8 = 1 (harness: opcode 96 SetWantedLevel's store), then its EvWantedLevelChanged (23): pursue
+    // (setTarget(player), +356 |= 0x80; no 0x100 below level 3).
+    wanted.manager().level = 1;
+    {
+        CityPlayback::AiScope scope(*playback, *world, *terrain); // the session's EventManager (CityWantedHost::raise)
+        scope.manager().raise(RetailAiEvent(23, 0, nullptr));
+    }
+    require((m.flags356 & 0x1c0u) == 0x80u, "CopController's EvWantedLevelChanged did not pursue (+356 0x80, no 0x100).");
+    // NPC::notifyAttacked's EvNPC 9 (harness: CityPlayback::pedestrianNotifyAttacked; NPC::_detect's EvNPC 18 takes the
+    // same 1 -> 8 row and needs the retail skinned bodies of its ray world: the --pedestrian-hit-smoke-test covers it):
+    // state 8 at level 1 with the player seated: setTarget, +356 0x180 and 0x40000 (Fists), then the arrest attempt
+    // goToVehicle (counted: NPC::goToVehicle is not ported), no attackTarget.
+    playback->pedestrianNotifyAttacked(0);
+    require(evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 3}} && playback->pedestrianAiState(0) == 8u &&
+                wanted.manager().copCount == 0,
+            "EvNPC 9: CopController state 1 -> 8 (no +72: only 18 / 19 count).");
+    require((m.flags356 & 0x40180u) == 0x40180u && !(m.flags356 & 0x40u) && playback->pedestrianAttackTargets == 0 &&
+                playback->pedestrianUnboundCalls.count("NPC::goToVehicle 0x2fe169 (CopController arrest of the seated "
+                                                       "player)") == 1,
+            "CopController state 8: +356 0x40180 and the counted NPC::goToVehicle arrest attempt.");
+    // EvPlayer(22, 2) within 30 m: NPC::attackTarget(the player's car); the raise to 1 is no change (no
+    // _processWantedLevel). Review (OG-524): the cop's Character +260 cleared first (harness) so that the stored target is
+    // attackTarget's own object (the seated player's car, the player's token), not NPC::acquireTarget's fallback
+    // (getAttackableTarget: NULL for this faction-0 cop).
+    m.target.reset();
+    playback->raisePlayerEvent(*world, *terrain, 2);
+    require(wanted.manager().level == 1 && processed == 0 && (m.flags356 & 0x40u) && playback->pedestrianAttackTargets == 1,
+            "CopController's EvPlayer(22, 2): attackTarget, the level kept.");
+    require(m.target == std::optional<std::string>("Player"),
+            "CopController's EvPlayer(22, 2): NPC::attackTarget did not store its object (the player) in +260.");
+    // From level 0 the same shot raises it: +8 = 1 and _processWantedLevel once.
+    wanted.manager().level = 0;
+    playback->raisePlayerEvent(*world, *terrain, 2);
+    require(wanted.manager().level == 1 && processed == 1 && playback->pedestrianAttackTargets == 2,
+            "CopController's EvPlayer(22, 2) at level 0: the raise to 1 with _processWantedLevel.");
+
+    // The stand-in pursuers' count (the cop cars) moves +72 by its own change only: a cop's own EvNPC 18 (harness: the
+    // WantedLevelManager's onEvent, as the CityAiManager forwards it) stays counted.
+    wanted.manager().onEvent({retailWantedEvNpc, 18, 3}, wanted.host());
+    wanted.setPursuers(2);
+    require(wanted.manager().copCount == 3, "setPursuers(2) beside a cop's own EvNPC 18.");
+    wanted.setPursuers(0);
+    require(wanted.manager().copCount == 1, "setPursuers(0) removed a cop's own EvNPC 18.");
+
+    // A gang member (+428 2; Fists: the fixture route has only that weapon metatype): AIManager::addAI's CivAgressiveController (state 1); NPC::notifyAttacked's
+    // EvNPC 9 takes it 1 -> 8, whose switchState runs NPC::attackTarget(NPC +260): none here, so NPC::acquireTarget's
+    // GameObjectManager::getAttackableTarget (the Player), +356 |= 0x40.
+    auto gang = std::make_unique<CityActor>(*copMan);
+    gang->name = "GangMafiaA";
+    gang->npcRecord->fields[0] = 2;
+    auto& g = slots->at(1).emplace(Slot{CityPlayerPose{{at[0], at[1] + 2500, 0}, 0}, CityPedestrianNpc::spawned(*gang, 57)});
+    g.pose.groundTriangle = terrain->groundContact(g.pose.position)->triangle;
+    playback->spawnPedestrianBody(*world, *terrain, 1);
+    playback->addPedestrianAi(*world, *terrain, 1);
+    require(playback->pedestrianAiState(1) == 1u, "addAI: the +428 2 pedestrian's CivAgressiveController in state 1.");
+    evNpc.clear();
+    const auto attacks = playback->pedestrianAttackTargets;
+    playback->pedestrianNotifyAttacked(1);
+    require(evNpc == std::vector<std::pair<int32_t, int32_t>>{{9, 2}} && playback->pedestrianAiState(1) == 8u &&
+                (g.npc.melee.flags356 & 0x40u) && playback->pedestrianAttackTargets == attacks + 1,
+            "CivAgressiveController's EvNPC 9: state 1 -> 8 and NPC::attackTarget.");
+    playback->releasePedestrianBody(1);
+    require(!playback->pedestrianHasAi(1), "The gang member's despawn did not remove its controller.");
+
+    // NPC::OnDespawn with +356 0x200 (_detect's sight, harness-set): EvNPC 19 (+72 back to 0), 0x200 cleared, then
+    // removeAI.
+    evNpc.clear();
+    m.flags356 |= 0x200u;
+    playback->releasePedestrianBody(0);
+    require(evNpc == std::vector<std::pair<int32_t, int32_t>>{{19, 3}} && wanted.manager().copCount == 0 &&
+                !(m.flags356 & 0x200u) && !playback->pedestrianHasAi(0),
+            "NPC::OnDespawn of the detected cop: EvNPC 19 and its CopController removed.");
+    playback.reset();
+    std::cout << "OG-524: a SpawnPoint cop's CopController (addAI, EvPlayer 22/2, attackTarget, the wanted raise, "
+                 "EvWantedLevelChanged's pursuit, EvNPC 9's state 8, goToVehicle counted, setPursuers' delta, "
+                 "OnDespawn's EvNPC 19) and a gang member's CivAgressiveController (EvNPC 9, attackTarget).\n";
 }
 
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC

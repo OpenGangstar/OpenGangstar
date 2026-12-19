@@ -413,3 +413,13 @@ CityRender's race rival (script 33, `Race::addOpponent`: RaceDriving) and the Co
 `CityVehicleWorld::Impl::Ai` (city_vehicle_physics.cpp): the vehicle half of AIManager for one CityRender vehicle
 world, with its own `RetailEventManager`. CityFightAi (OG-415 / OG-423) keeps the NPC half; the original has one
 AIManager for both (deviation). The bound callees, deviations and evidence are in VEHICLE.md "OG-441".
+
+## SpawnPoint cops and gang members (OG-524)
+
+`CityPlayback::addPedestrianAi` now gives the SpawnPoint pedestrians with NPC +428 1 / 2 / 3 their
+`RetailCivAgressiveController` (1 and 2) and `RetailCopController` (3) (AIManager::addAI
+0x340455) on the session's one AIManager, beside OG-501's CivPassiveControllers. The controllers reach their NPC
+through `CityPedestrianAi` (SetTarget, attackTarget, runToLocation, clearOnAlert, canSeeLevelObject; goToVehicle
+counted), and `CityPlayback::updatePedestrian` runs NPC::Update's _detect, attack branch, run arrival and wait end
+for them. EvWantedLevelChanged / EvWantedEscaped reach the cops through `CityWantedHost::raise`. Original addresses,
+the port, evidence and the open items (CopVehicleController, the arrest and busted flow): WANTED.md "OG-524".

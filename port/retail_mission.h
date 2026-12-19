@@ -180,7 +180,9 @@ public:
     // Script opcode 96 SetWantedLevel: clamp 0..5, store +8, _processWantedLevel.
     void setLevel(int32_t value);
     // The native world's pursuing-cop count, delivered as the EvNPC (16, category 3) state 18
-    // (arrived) and 19 (removed) events the original cops raise, one per cop.
+    // (arrived) and 19 (removed) events the original cops raise, one per cop. OG-524: only the stand-in
+    // cops' (the cop cars): the count moves +72 by its own change since the last call, so the 18 / 19 that
+    // the AIManager cops raise themselves (a SpawnPoint cop's NPC::_detect) stay counted.
     void setPursuers(unsigned count);
     // WantedLevelManager::update; true when the decay dropped the level.
     bool update(double deltaMs);
@@ -205,6 +207,7 @@ public:
 private:
     RetailWantedLevelManager manager_;
     RetailWantedHost* external = nullptr;
+    unsigned standInPursuers_ = 0; // OG-524: the count the last setPursuers delivered
 };
 
 // Values supplied by the native world, never a view of an original ARM object.

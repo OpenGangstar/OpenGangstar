@@ -1496,6 +1496,8 @@ struct CityRender : CityMaterialPipelines {
     unsigned releasedCarChecks = 0, releasedCarChecksAfterObjects = 0;
     // OG-418: fight NPCs (the payphone attacker, fight opponents) their own GS3DStuff::checkForDespawn despawned.
     unsigned fightNpcDespawns = 0;
+    // OG-524: SpawnPoint cops GS3DStuff::checkForDespawn's cop keep (+428 3, +356 0x200, within 15000 cm) kept.
+    unsigned copDespawnKeeps = 0;
     // OG-468: PlayerTest::Respawn's teleport candidates, the metatype-125 objects of GameObjectManager list 2
     // (loadCityRespawnTargets, at the world load).
     std::vector<CityCinematicPlacement> respawnTargets;
@@ -4393,15 +4395,19 @@ class CityWantedHost final : public RetailWantedHost {
 public:
     explicit CityWantedHost(CityRender& owner) : city(owner) {}
 
-    // EventManager::raise 0x35494d / attach 0x354a01 / detach: these WantedLevelManager callees have no
-    // production backend. OG-463: the session's AIManager EventManager (CityAiManager) attaches a
-    // WantedLevelManager forwarder for 22 / 16 / 19 in its own constructor, so these attaches stay counted
-    // as unbound. Nothing receives EvWantedLevelChanged/EvWantedEscaped (no Cop controller); the native cops
-    // read WantedLevelManager +8 (city.wanted.level()) directly in updateCitySpawns.
+    // EventManager::raise 0x35494d / attach 0x354a01 / detach. OG-463: the session's AIManager EventManager
+    // (CityAiManager) attaches a WantedLevelManager forwarder for 22 / 16 / 19 in its own constructor, so these
+    // attaches stay counted as unbound. OG-524: _processWantedLevel 0x342e05's / update 0x342fc9's raise of
+    // EvWantedLevelChanged (23) / EvWantedEscaped (24) goes through that same EventManager (Application +0x38): the
+    // SpawnPoint cops' CopControllers attach 23 and 24 (CopController() 0x341305; the CityRender cop cars have no
+    // CopVehicleController, VEHICLE.md OG-469). The stand-in cop cars still read +8 directly (updateCitySpawns).
     void raise(int32_t eventId) override
     {
-        unbound(eventId == retailWantedEvLevelChanged ? "EventManager::raise 0x35494d (EvWantedLevelChanged 23)"
-                                                      : "EventManager::raise 0x35494d (EvWantedEscaped 24)");
+        if (cityOg524NoCopAi()) // the review diagnostic: unbound, as before OG-524
+            return unbound(eventId == retailWantedEvLevelChanged ? "EventManager::raise 0x35494d (EvWantedLevelChanged 23)"
+                                                                 : "EventManager::raise 0x35494d (EvWantedEscaped 24)");
+        CityPlayback::AiScope scope(city.playback, city.opening, city.terrain);
+        scope.manager().raise(RetailAiEvent(eventId, 0, nullptr));
     }
     void attach(int32_t) override { unbound("EventManager::attach 0x354a01 (WantedLevelManager 22/16/19)"); }
     void detach(int32_t) override { unbound("EventManager::detach (WantedLevelManager 22/16/19)"); }
@@ -4497,6 +4503,13 @@ void bindCityPedestrians(CityRender& city)
     };
 }
 
+// OG-524: whether AIManager::addAI 0x340455 gives this SpawnPoint pedestrian a CivPassiveController (NPC +428 0 or 6).
+bool cityPedestrianCivPassive(const CityPedestrianNpc& npc)
+{
+    const auto category = npc.actor && npc.actor->npcRecord ? npc.actor->npcRecord->fields[0] : -1;
+    return category == 0 || category == 6;
+}
+
 // OG-499: the CityRender stand-in cops that hold a cop controller in the original, in list-0 order (their spawn
 // order, as their controllers attach): a SpawnPoint pedestrian with NPC words and +428 3 (SpawnPoint::spawn's
 // AIManager::addAI(npc, 0) 0x306966 gives it a CopController) that NPC::die has not reached (Character::die's +236
@@ -4516,6 +4529,10 @@ std::vector<std::array<float, 3>> cityNativeCopUnits(CityRender& city)
             if (!npc.actor || !npc.actor->npcRecord)
                 throw std::logic_error("OG-499: a SpawnPoint pedestrian without its metatype's NPC record (NPC::Load).");
             if (npc.actor->npcRecord->fields[0] != 3 || (npc.melee.movementFlags & 0x6000u)) continue;
+            // OG-524: a cop with its CopController (CityPlayback::addPedestrianAi) hears the shot itself (its onEvent's
+            // EvPlayer(22, 2) case, retail_ai.cpp); only a cop without one (a smoke fixture's, or one spawned without its
+            // body) stands in here.
+            if (city.playback.pedestrianHasAi(static_cast<size_t>(&pose - city.spawnPoses.data()))) continue;
             units.emplace_back(pose->listZeroAdded, pose->motion.position);
         } else if (pose->objectType == 3 && pose->groupType == 3 && pose->body.physics) {
             auto& vehicle = pose->body.physics->vehicle();
@@ -6951,9 +6968,11 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
                                    "lrand48 stream is bound to CityRender::random48.");
         return static_cast<uint32_t>(city.random48->lrand48());
     };
+    // OG-524: a police pedestrian with its CopController pursues through it (_detect's EvNPC 18 / 19 count it), not
+    // through this stand-in contact.
     const auto policeContact = [&](size_t slot, const auto& origin) {
         return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
-            cityPoliceHasContact(city.terrain, origin, target);
+            !city.playback.pedestrianHasAi(slot) && cityPoliceHasContact(city.terrain, origin, target);
     };
     unsigned pursuers = 0;
     CitySpawnWalkHooks hooks;
@@ -6969,6 +6988,20 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
         const bool dead = playerCar && cityPlaybackCarDead(city); // Vehicle vt+0x54 isDead 0x307b71 (OG-480)
         // OG-509: a car's LevelObject +4 (Vehicle::Update's fade after its explosion sets 0x800).
         const auto flags4 = pose->objectType == 3 && pose->body.physics ? pose->body.physics->flags4() : 0u;
+        // OG-524: GS3DStuff::checkForDespawn 0x2dd0c1's cop keep (0x2dd1d6..0x2dd262): a live s_type-5 object (vt+0x54
+        // isDead false) with NPC +428 3 and +356 0x200 (NPC::_detect's target in sight) stays while the distance from
+        // GetPlayer()+4's GetPosition (the player, or his car while seated) is below 15000 cm (literal 0x2dd338,
+        // sqrt of the 3D squared distance, fcmplt); otherwise the common despawn test.
+        if (pose->objectType == 5 && pose->npc && pose->npc->actor && pose->npc->actor->npcRecord &&
+            pose->npc->actor->npcRecord->fields[0] == 3 && (pose->npc->melee.flags356 & 0x200u) &&
+            !(pose->npc->melee.movementFlags & 0x6000u)) {
+            const auto& p = pose->motion.position;
+            const float dx = target[0] - p[0], dy = target[1] - p[1], dz = target[2] - p[2];
+            if (static_cast<float>(std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz))) < 15000.f) {
+                ++city.copDespawnKeeps;
+                return false;
+            }
+        }
         if (!centers.checkForDespawn(pose->objectType, pose->motion.position, playerCar, dead, flags4)) return false;
         despawnCitySpawnSlot(city, slot, "GS3DStuff::checkForDespawn 0x2dd0c1");
         return true;
@@ -7413,7 +7446,10 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     const auto livePedestrian = [&]() -> std::optional<size_t> {
         for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
             const auto& pose = render.spawnPoses[slot];
-            if (controlledOnly && playback.pedestrianAiState(slot) != 1u) continue;
+            // OG-524: a CivPassiveController's (+428 0 / 6; +428 1 / 2 / 3 hold other controllers now).
+            if (controlledOnly && (playback.pedestrianAiState(slot) != 1u || !pose || !pose->npc ||
+                                   !cityPedestrianCivPassive(*pose->npc)))
+                continue;
             if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
                 pose->npc->melee.clock.animation == -1 && pose->npc->melee.lastAnimation == -1)
                 return slot;
@@ -8007,7 +8043,10 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
             const auto& pose = render.spawnPoses[slot];
             if (slot == other) continue;
             // OG-501: the second one (`other` is the first) holds a CivPassiveController in state 1.
-            if (other && playback.pedestrianAiState(slot) != 1u) continue;
+            // OG-524: a CivPassiveController's (+428 0 / 6; +428 1 / 2 / 3 hold other controllers now).
+            if (other && (playback.pedestrianAiState(slot) != 1u || !pose || !pose->npc ||
+                          !cityPedestrianCivPassive(*pose->npc)))
+                continue;
             if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
                 (pose->npc->melee.flags4 & 4u) && pose->npc->melee.clock.animation == -1 &&
                 pose->npc->melee.lastAnimation == -1)
@@ -8538,6 +8577,8 @@ void cityPlayerGunWantedSmoke(CityRender& render, const std::function<void(doubl
         spawned.npc = CityPedestrianNpc::spawned(*render.spawnMeshes[officer].actor, 48);
         bindCityPedestrians(render);
         playback.spawnPedestrianBody(render.opening, render.terrain, officer);
+        // OG-524: SpawnPoint::spawn's AIManager::addAI(npc, 0) 0x306966 after OnSpawn: the officer's CopController.
+        playback.addPedestrianAi(render.opening, render.terrain, officer);
         return at;
     };
     const auto removeOfficer = [&] {
@@ -8559,8 +8600,12 @@ void cityPlayerGunWantedSmoke(CityRender& render, const std::function<void(doubl
                          (p[2] - at[2]) * (p[2] - at[2])) / 100.f;
     };
     auto at = placeOfficer(40.f);
-    if (cityNativeCopUnits(render).size() != 1)
-        throw std::runtime_error("OG-499 smoke: the placed officer is not one of the native cop units (+428 3).");
+    // OG-524: the officer is an AIManager CopController (state 1), no native stand-in unit (under the review diagnostic
+    // OPENGANGSTAR_OG524_NO_COP_AI=1 the native unit, as before).
+    if (cityOg524NoCopAi() ? cityNativeCopUnits(render).size() != 1
+                           : playback.pedestrianAiState(officer) != std::optional<uint32_t>(1) ||
+                                 !cityNativeCopUnits(render).empty())
+        throw std::runtime_error("OG-499 smoke: the placed officer has no CopController in state 1 (AIManager::addAI).");
     const auto farShots = fireOnce();
     const auto farLevel = render.wanted.level();
     std::cout << "OG-499: " << farShots << " Beretta shots with a police officer " << distance(at)
@@ -8583,6 +8628,203 @@ void cityPlayerGunWantedSmoke(CityRender& render, const std::function<void(doubl
     if (!nearShots || nearLevel != 1)
         throw std::runtime_error("OG-499 smoke: a shot with the officer within 30 m did not raise the wanted level to 1 "
                                  "(CopController::onEvent's EvPlayer(22, 2) rule).");
+}
+
+// OG-524 (--pedestrian-hit-smoke-test, after OG-499's cop shots, on foot at script 18's weapon shop approach): the
+// SpawnPoint cops' AIManager CopControllers (AI.md "OG-524"). Labelled harness shortcuts: the officer of phase A placed as
+// OG-499's (SpawnPoint::spawn's slot pose, OnSpawn's NPC words and body, then its AIManager::addAI(npc, 0)), the level 2
+// of phase B stored through opcode 96 SetWantedLevel (the script 31 police reveal's path), and the cleanup (the
+// WantedLevelManager reset, every cop despawned, the player's health and armour restored) so that script 18 goes on as
+// before. Everything else is the game's own path:
+//  A. one gun shot (F, real input) with the officer 15 m beside the player: PlayerTest::shoot's EvPlayer(22, 2) reaches
+//     the officer's CopController (NPC::attackTarget(player), raiseWantedLevel(1)); _processWantedLevel's
+//     EvWantedLevelChanged reaches it (pursue: +356 0x80); NPC::_detect raises EvNPC 18 (state 1 -> 8, the
+//     WantedLevelManager counts the cop into +72); state 8 at level 1 forces Fists (+356 0x40000): NPC::attackTarget()
+//     runs to the player and punches him (Character::punch -> punched -> PlayerTest::applyDamage).
+//  B. (phase A's officer despawned and the player's vitals restored, labelled) at level 2 the SpawnPoint spawns police
+//     officers itself (the cop limit is +8): the first one with its CopController
+//     (addAI's onEvent(EvWantedLevelChanged): pursue) detects the player, enters state 8 without 0x40000 and shoots him
+//     with its Beretta (Character::shoot, LevelObject::CastRay, Character::shooted). No officer spawned in 3000 frames,
+//     or the level decayed first (WantedLevelManager::update's escape timer): level 2 again and a second harness officer
+//     (labelled) stands in for it.
+//  The reset's EvWantedEscaped then returns every CopController to state 1 (clearOnAlert, goToNextPoint).
+void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>& update,
+                          const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    if (render.wanted.level() != 0) throw std::runtime_error("OG-524 smoke: the wanted level is not 0 before the cops.");
+    if (!playback.player) throw std::runtime_error("OG-524 smoke: no player.");
+    const auto health = playback.playerHealth, armor = playback.playerArmor;
+    const auto& pool = render.spawnScheduler->spawnPool();
+    const auto freeOfficerSlot = [&] { // SpawnPoint::getSpawnObject(48)'s pool acquisition
+        const auto slot = render.spawnScheduler->acquire(48);
+        if (!slot || render.spawnPoses[*slot] || !render.spawnMeshes[*slot].actor)
+            throw std::runtime_error("OG-524 smoke: no free police officer object (metatype 48) with its actor.");
+        return *slot;
+    };
+    // The harness shortcut (labelled above): the officer `metres` from the player at `bearing` degrees from his facing,
+    // turned to face him.
+    const auto placeOfficer = [&](float metres, float bearing) {
+        const auto slot = freeOfficerSlot();
+        const float yaw = (playback.player->yaw + bearing) * 0.017453292519943295f;
+        std::array<float, 3> at{playback.player->position[0] + std::cos(yaw) * metres * 100.f,
+                                playback.player->position[1] + std::sin(yaw) * metres * 100.f,
+                                playback.player->position[2]};
+        const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+        if (ground) at[2] = ground->height;
+        // The city front is (sin yaw, -cos yaw): facing the player is the bearing's yaw - 90 degrees.
+        CityPlayerPose motion{at, std::fmod(playback.player->yaw + bearing + 270.f, 360.f)};
+        if (ground) motion.groundTriangle = ground->triangle;
+        auto& spawned = render.spawnPoses[slot].emplace(CityRender::SpawnPose{motion, {}, 5, 5});
+        spawned.listZeroAdded = playback.nextListZeroAdd();
+        spawned.npc = CityPedestrianNpc::spawned(*render.spawnMeshes[slot].actor, 48);
+        bindCityPedestrians(render);
+        playback.spawnPedestrianBody(render.opening, render.terrain, slot);
+        playback.addPedestrianAi(render.opening, render.terrain, slot);
+        return slot;
+    };
+    const auto distance = [&](size_t slot) {
+        const auto& p = playback.player->position;
+        const auto& c = render.spawnPoses[slot]->motion.position;
+        return std::sqrt((p[0] - c[0]) * (p[0] - c[0]) + (p[1] - c[1]) * (p[1] - c[1])) / 100.f;
+    };
+    const auto vitals = [&] { return playback.playerHealth + playback.playerArmor; };
+    struct Watch {
+        std::vector<uint32_t> states;
+        int detectFrame = -1, attackFrame = -1, damageFrame = -1;
+        float startDistance = 0, minDistance = 1e9f;
+        uint32_t flags356 = 0;
+        int32_t weaponType = -1;
+    };
+    // Up to `frames` frames, until the player loses vitals (the cop's hit): the controller's states, the frame of its
+    // first _detect sight (+356 0x200) and attack branch (+356 0x40), its nearest distance and its weapon.
+    const auto watch = [&](size_t slot, int frames) {
+        Watch w;
+        w.startDistance = distance(slot);
+        const auto before = vitals();
+        for (int frame = 0; frame < frames; ++frame) {
+            update(16);
+            if (!render.spawnPoses[slot] || !render.spawnPoses[slot]->npc)
+                throw std::runtime_error("OG-524 smoke: the cop despawned while it was watched.");
+            const auto& melee = render.spawnPoses[slot]->npc->melee;
+            if (const auto state = playback.pedestrianAiState(slot); state && (w.states.empty() || w.states.back() != *state))
+                w.states.push_back(*state);
+            if (w.detectFrame < 0 && (melee.flags356 & 0x200u)) w.detectFrame = frame;
+            if (w.attackFrame < 0 && (melee.flags356 & 0x40u)) w.attackFrame = frame;
+            w.minDistance = std::min(w.minDistance, distance(slot));
+            w.flags356 = melee.flags356;
+            w.weaponType = melee.weapon.type;
+            if (vitals() < before) {
+                w.damageFrame = frame;
+                break;
+            }
+        }
+        return w;
+    };
+    const auto describe = [&](const Watch& w) {
+        std::ostringstream text;
+        text << "states";
+        for (const auto s : w.states) text << ' ' << s;
+        text << ", sight (+356 0x200) at frame " << w.detectFrame << ", attack branch at frame " << w.attackFrame
+             << ", " << w.startDistance << " m -> nearest " << w.minDistance << " m, +356 0x" << std::hex << w.flags356
+             << std::dec << ", weapon type " << w.weaponType << ", player hit at frame " << w.damageFrame;
+        return text.str();
+    };
+
+    // Phase A: level 1 (the cop's own raise on the shot).
+    const auto first = placeOfficer(15.f, 180.f);
+    const auto shots = playback.playerShots;
+    key('F', true);
+    for (int frame = 0; frame < 300 && playback.playerShots == shots; ++frame) update(16);
+    key('F', false);
+    const auto levelA = render.wanted.level();
+    const auto copsBefore = render.wanted.manager().copCount;
+    const auto punchVitals = vitals();
+    const auto a = watch(first, 1500);
+    std::cout << "OG-524: phase A: " << playback.playerShots - shots << " shot with a police officer 15 m beside the "
+              << "player: wanted level 0 -> " << levelA << "; its CopController " << describe(a) << "; WantedLevelManager "
+              << "+72 " << copsBefore << " -> " << render.wanted.manager().copCount << "; player health + armour "
+              << punchVitals << " -> " << vitals() << ".\n" << std::flush;
+    if (levelA != 1 || std::find(a.states.begin(), a.states.end(), 8u) == a.states.end() || a.detectFrame < 0 ||
+        a.attackFrame < 0 || !(a.flags356 & 0x40000u) || a.weaponType != 0 || a.damageFrame < 0 ||
+        render.wanted.manager().copCount < 1)
+        throw std::runtime_error("OG-524 smoke: phase A's cop did not detect, pursue with Fists (state 8, +356 0x40000) "
+                                 "and hit the player at wanted level 1.");
+
+    // Phase B: level 2; the SpawnPoint's own cops. Phase A's officer goes first and the player's vitals come back (the
+    // cleanup's harness shortcuts, labelled above), so that only the new cop attacks him.
+    despawnCitySpawnSlot(render, first, "OG-524 smoke harness");
+    playback.playerHealth = health;
+    playback.playerArmor = armor;
+    render.wanted.setLevel(2); // the harness shortcut (labelled above): opcode 96 SetWantedLevel
+    std::optional<size_t> second;
+    int spawnFrames = 0;
+    for (; spawnFrames < 3000 && !second && render.wanted.level() == 2; ++spawnFrames) {
+        update(16);
+        for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+            if (slot != first && render.spawnPoses[slot] && render.spawnPoses[slot]->objectType == 5 &&
+                isCityPoliceMetatype(pool.metatype(slot)) && playback.pedestrianHasAi(slot) && render.spawnPoses[slot]->npc &&
+                render.spawnPoses[slot]->npc->actor->npcRecord->fields[0] == 3) {
+                second = slot;
+                break;
+            }
+    }
+    const bool spawned = second.has_value();
+    const auto decayedTo = render.wanted.level();
+    if (!second) {
+        // The harness stand-in (labelled above), at level 2 again when it decayed meanwhile (no cop had the player in
+        // sight: WantedLevelManager::update's escape timer).
+        if (decayedTo != 2) render.wanted.setLevel(2);
+        second = placeOfficer(15.f, 180.f);
+    }
+    const auto npcShots = playback.npcShots;
+    const auto b = watch(*second, 2000);
+    std::cout << "OG-524: phase B: wanted level " << render.wanted.level() << ", "
+              << (spawned ? "a SpawnPoint police officer spawned after " + std::to_string(spawnFrames) + " frames"
+                          : "no SpawnPoint officer in " + std::to_string(spawnFrames) + " frames (level then " +
+                                std::to_string(decayedTo) + "): a harness officer")
+              << "; its CopController " << describe(b) << "; " << playback.npcShots - npcShots << " NPC shots; player "
+              << "health + armour " << vitals() << ".\n" << std::flush;
+    if (std::find(b.states.begin(), b.states.end(), 8u) == b.states.end() || b.weaponType != 1 ||
+        (b.flags356 & 0x40000u) || playback.npcShots == npcShots)
+        throw std::runtime_error("OG-524 smoke: phase B's cop did not pursue and shoot with its Beretta at wanted level 2.");
+
+    // Cleanup: the reset's EvWantedEscaped (CopController 24: clearOnAlert, state 1), then the harness shortcuts.
+    render.wanted.resetWantedLevel(); // the harness shortcut (labelled above)
+    std::vector<size_t> cops;
+    for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+        if (render.spawnPoses[slot] && render.spawnPoses[slot]->objectType == 5 && render.spawnPoses[slot]->npc &&
+            render.spawnPoses[slot]->npc->actor->npcRecord->fields[0] == 3)
+            cops.push_back(slot);
+    std::ostringstream after;
+    bool calm = true;
+    uint64_t sirenOff = 0;
+    unsigned copCars = 0;
+    for (const auto& pose : render.spawnPoses)
+        if (pose && pose->objectType == 3 && pose->body.physics && pose->body.physics->vehicle().kind240() == 3) {
+            ++copCars;
+            sirenOff += pose->body.physics->sirenOffCalls();
+        }
+    for (const auto slot : cops) {
+        const auto state = playback.pedestrianAiState(slot);
+        const auto flags = render.spawnPoses[slot]->npc->melee.flags356;
+        after << ' ' << slot << ':' << (state ? std::to_string(*state) : std::string("-")) << "/0x" << std::hex << flags
+              << std::dec;
+        if (state && (*state != 1 || (flags & 0x380u))) calm = false;
+    }
+    std::cout << "OG-524: WantedLevelManager::resetWantedLevel: the cops' state / +356 after EvWantedEscaped:" << after.str()
+              << "; +72 " << render.wanted.manager().copCount << "; " << playback.pedestrianDetects << " pedestrian "
+              << "_detect calls, " << playback.pedestrianAttackTargets << " NPC::attackTarget(obj), "
+              << playback.pedestrianAttackFrames << " attack-branch frames, " << render.copDespawnKeeps
+              << " cop despawn keeps so far; " << copCars << " SpawnPoint police cars with " << sirenOff
+              << " UpdatePhysic siren(off) calls (its hidden cop_lights node is not built).\n" << std::flush;
+    for (const auto& [callee, count] : playback.pedestrianUnboundCalls)
+        std::cout << "OG-524: unbound on this path: " << callee << " x" << count << ".\n" << std::flush;
+    for (const auto slot : cops) despawnCitySpawnSlot(render, slot, "OG-524 smoke harness"); // labelled above
+    playback.playerHealth = health; // labelled above
+    playback.playerArmor = armor;
+    update(16);
+    if (!calm) throw std::runtime_error("OG-524 smoke: EvWantedEscaped did not return every CopController to state 1.");
 }
 
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
@@ -8826,6 +9068,8 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
     playback.locoLockTarget.reset();
     update(16);
     cityPlayerGunWantedSmoke(render, update, key);
+    // OG-524: the cops' response (not under the review diagnostic OPENGANGSTAR_OG524_NO_COP_AI=1, which gives them none).
+    if (!cityOg524NoCopAi()) cityCopResponseSmoke(render, update, key);
 }
 
 // OG-504 review diagnostic only: OPENGANGSTAR_OG504_NO_SNIPER_SMOKE=1 skips the --pedestrian-hit-smoke-test sniper
@@ -11356,9 +11600,10 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     // application's one Randomizer); the walk's neighbour choice is PhysicAttributes::GetNextRandomPos's lrand48
     // (0x31d026) on the application's one lrand48 stream.
     const auto random = [] { return static_cast<uint32_t>(retailApplicationRandomizer().rand()); };
+    // OG-524: a police pedestrian with its CopController is not a stand-in pursuer (walkCitySpawns).
     const auto policeContact = [&](size_t slot, const auto& origin) {
         return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
-            cityPoliceHasContact(city.terrain, origin, position);
+            !city.playback.pedestrianHasAi(slot) && cityPoliceHasContact(city.terrain, origin, position);
     };
     // OG-477: the pedestrians walked (and were counted) in the frame's list-0 walk (walkCitySpawns).
     unsigned pursuers = pedestrianPursuers;

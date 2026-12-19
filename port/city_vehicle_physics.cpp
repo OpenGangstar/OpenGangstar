@@ -146,6 +146,7 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     const CityVehicleCallees *callees = nullptr;
     CityVehicleStatistics *statistics = nullptr;
     std::array<float, 2> deformationWords{};
+    std::uint64_t sirenOffCalls = 0; // OG-524: UpdatePhysic's siren(off) of a kind-3 car without a cop_lights node
     std::uint32_t collisionCount = 0;
     RetailVehiclePoint shadowPosition{};
     RetailSceneQuaternion shadowRotation{0, 0, 0, 1};
@@ -229,7 +230,18 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
     void selectLights(RetailVehicle &, std::int32_t) override { unreachable("Vehicle selectLights (no light mounts)"); }
     void lightsOff(RetailVehicle &) override { unreachable("Vehicle lightsOff (no light mounts)"); }
-    void siren(RetailVehicle &, bool) override { unreachable("Vehicle siren lights (cop_lights pool node)"); }
+    // UpdatePhysic 0x30f1ee / 0x30f266 (+240 == 3): off (flags344 bit 27 clear) hides +884, the cop_lights.bdae pool
+    // node Vehicle::grabSceneNode 0x310499 grabs and hangs under the model's cop_lights-node (retail car_cop.bdae has
+    // one), and stops its timeline. grabSceneNode already hides that node (setVisible(false)) and only the on branch
+    // shows it and starts its timeline, so while the siren was never on the off call changes nothing the original
+    // draws. OG-524: a CityRender Vehicle has no pooled scene (no light mounts, above), so the node is not built here;
+    // the off call is counted per car (sirenOffCalls). On (bit 27: Vehicle::playSiren 0x312021, whose only caller is
+    // _processAIFlags' pursuit sight test under flags344 0x2000, set only by CopVehicleController::pursue, which no
+    // CityRender car runs: VEHICLE.md OG-469) stays unreachable; drawing the lit node belongs to that ticket.
+    void siren(RetailVehicle &, bool on) override {
+        if (on) unreachable("Vehicle siren lights on (cop_lights pool node)");
+        ++sirenOffCalls;
+    }
     void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
         // Vehicle::Load's loadUnpooledScene block (0x31016a..0x310394): +324 skin, +676..+688 wheels, +692 exterior.
         auto &root = scene.root();
@@ -2171,6 +2183,7 @@ void CityVehiclePhysics::removeAi() {
 
 std::size_t CityVehiclePhysics::worldAiControllers() const { return state->contacts.aiControllers(); }
 std::uint64_t CityVehiclePhysics::worldFrames() const { return state->contacts.impl().frames; }
+std::uint64_t CityVehiclePhysics::sirenOffCalls() const { return state->sirenOffCalls; }
 
 std::optional<std::uint32_t> CityVehiclePhysics::aiState() const {
     const auto &s = *state;

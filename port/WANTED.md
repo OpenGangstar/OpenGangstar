@@ -275,20 +275,102 @@ dead target), and `--pedestrian-hit-smoke-test` (the LocoGuard kills keep the le
 
 Open: CityRender's pedestrians are not lock candidates (COMBAT.md), so a gun kill of a pedestrian or a cop never
 runs onObjectKilled (in the original a locked pedestrian's death is a crime, a cop's an assault); the native cops do
-not attack on the shot (their pursuit follows the level); no pedestrian panic (CivPassiveController flee on EvNPC 9
+not attack on the shot (their pursuit follows the level; OG-524: the SpawnPoint foot cops have their CopControllers); no pedestrian panic (CivPassiveController flee on EvNPC 9
 is unported). OG-507 closed the payphone path's missing lock block and gave the payphone attacker's lock its block.
 
+### OG-524: the SpawnPoint cops' CopControllers (police response)
+
+The original's police response to a wanted level (build/reviews/OG-524/arm):
+
+- `SpawnPoint::spawn` 0x3067d5 swaps a spawn for a cop while `s_spawnedCops` < WantedLevelManager +8 (a pedestrian
+  group: FatCop 48, or Warden 161 with the player context 1; a car group: the police car 38), then
+  `AIManager::addAI(npc, 0)` 0x340455 gives the NPC its controller by NPC +428: 0 / 6 CivPassive (OG-501), 1
+  and 2 CivAgressive, 3 Cop (whose onEvent(EvWantedLevelChanged) runs before the append), 5 Guard.
+- `CopController` (ctor 0x341305, switchState 0x341139, onEvent 0x341381; table words in the ctor) attaches 23
+  (EvWantedLevelChanged) and 24 (EvWantedEscaped). 23 with +8 > 0 pursues: setTarget(player), +356 |= 0x80, and 0x100
+  from level 3. 22 / 2 within 30 m: NPC::attackTarget(the player or his car) and the raise to 1 (OG-499). 24 and 23 at
+  level 0: clearOnAlert, switchState(1, 19).
+- `NPC::_detect` 0x2ff181 (NPC::Update, +356 0x80): the target within NPC +388 (FatCop 9000000 = 30 m) and in sight
+  (in the front cone unless +356 0x100) raises EvNPC {16, 18, npc} once (+356 |= 0x200). The WantedLevelManager counts
+  a +428 3 NPC's 18 / 19 into +72 (no decay while +72 > 0). Lost sight: EvNPC 19, +356 &= ~0x240.
+- CopController 1 / 0 on EvNPC 18 (also 6, 7, 9, 8, 2, 3, 21) -> state 8: setTarget(player), +356 |= 0x180, |=
+  0x40000 at level <= 1 (Fists: NPC::equipWeapon), then NPC::goToVehicle 0x2fe169 (the arrest attempt) when the
+  player is seated and no arrest was tried, else NPC::attackTarget(). State 8 -> 10 on 19 (runToLocation(player)),
+  10 -> 2 on 1 (wait 5 s), 2 -> 1 on 5; 8 / 10 / 2 -> 8 on 18.
+- `GS3DStuff::checkForDespawn` 0x2dd0c1 (0x2dd1d6..0x2dd262) keeps a live type-5 object with +428 3 and +356 0x200
+  while it is less than 15000 cm (literal 0x2dd338) from GetPlayer()+4's position.
+- `NPC::OnDespawn` 0x2fee69: with +356 0x200, EvNPC {16, 19, npc} and +356 &= ~0x200, then Character::OnDespawn (its
+  clean: AIManager::removeAI).
+- `CivAgressiveController` 0x3408a9 (+428 1 and 2): EvNPC 9 / 21 -> 8 (NPC::attackTarget(NPC +260), or
+  getAttackableTarget's), 8 -> 6 (attackTarget(player)), 6 / 7 -> 2 (wait 2 s), 2 -> 1 on 5.
+
+The port, through the one AIManager (`CityAiManager`'s pedestrian side, `CityPedestrianAi`, city_view.cpp):
+
+- `CityPlayback::addPedestrianAi` gives +428 1 / 2 / 3 their ported controllers (`RetailCivAgressiveController`
+  for 1 and 2, `RetailCopController` for 3; retail_ai.cpp's `RetailAiManager::addAI`, original-verified by OG-113) besides OG-501's 0
+  / 6. No SpawnPoint metatype has +428 5 (GuardController; OG-524's metatypes.gmap dump): it throws. A pedestrian
+  spawned without its body gets no attacking controller, counted in `pedestrianUnboundCalls`.
+- The pedestrian NPC adapter binds the controller calls the cops and gang members make: NPC::SetTarget
+  (`npcSetTarget`), NPC::attackTarget(obj) (`retailNpcAttackTarget`), runToLocation, clearOnAlert
+  (`retailNpcClearOnAlert`), canSeeLevelObject (the NPC shot ray world) and target(); the player's car maps to the
+  Player as for the fight NPCs. NPC::goToVehicle runs `npcGoToVehicle` (the NPC holds, COMBAT.md OG-415) and is counted.
+- `CityPlayback::updatePedestrian` runs NPC::Update's parts for a controlled pedestrian: `_detect` (`meleeDetect`)
+  with +356 0x80, the attack branch with +356 0x40 (NPC::attackTarget() 0x2ff5d1: the run to the target, the punch or
+  Character::shoot over the shared fight code, the combat SFX), the run arrival (EvNPC 1) and the wait end (EvNPC 5).
+  The cops load the Beretta clips (55..58, 141) and the melee clips (city_assets.cpp).
+- `CityWantedHost::raise` delivers EvWantedLevelChanged / EvWantedEscaped through the session's AIManager (before:
+  counted unbound).
+- `cityNativeCopUnits` and both `policeContact` stand-ins skip a pedestrian with a controller: the stand-in pursuit
+  and the OG-499 native units now cover the cop cars (and controller-less cops) only.
+- `walkCitySpawns`' despawn hook ports checkForDespawn's cop keep (`CityRender::copDespawnKeeps`);
+  `CityPlayback::releasePedestrianBody` ports OnDespawn's EvNPC 19.
+- `RetailWantedState::setPursuers` delivers only the stand-in count's change, so the cops' own 18 / 19 stay in +72.
+- `CityVehiclePhysics`' UpdatePhysic siren(off) of a police car is counted (`sirenOffCalls`). Retail car_cop.bdae has
+  a cop_lights-node; the original's cop_lights.bdae pool node under it is hidden from Vehicle::grabSceneNode on and
+  only siren(on) shows it, so off changes nothing drawn while the siren was never on. On (Vehicle::playSiren 0x312021,
+  called only from _processAIFlags under CopVehicleController::pursue's flags344 0x2000) stays unreachable; the lit
+  node is open item 1's. Before, a police car's first UpdatePhysic threw.
+
+Evidence: `city_collision_vehicles` (`verifyPedestrianCop`: addAI's CopController, EvPlayer 22/2's attackTarget and
+raise, EvWantedLevelChanged's pursuit, EvNPC 9's state 8 with +356 0x40180 and the counted goToVehicle, setPursuers'
+delta, OnDespawn's EvNPC 19, a gang member's CivAgressiveController; the OG-501 flee test's cop now has its controller;
+six mutations, all killed after review: build/reviews/OG-524/logs/mutations.log and review/; the review's +260 check
+kills M5), `city_collision_assets` (every retail SpawnPoint NPC's +428 is 0, 1, 2, 3 or 6, and 3 only for the police
+metatype) and `--pedestrian-hit-smoke-test`'s OG-524 lines
+(a shot beside an officer: level 1, _detect, state 8 with Fists, the run and the punch; at level 2 an officer shoots the
+player with its Beretta; EvWantedEscaped returns every cop to state 1).
+
+Review diagnostic: `OPENGANGSTAR_OG524_NO_COP_AI=1` gives +428 1 / 2 / 3 no controller and leaves 23 / 24 unbound,
+as before OG-524.
+
+Open (ticket text in build/reviews/OG-524/notes.md):
+- Cop cars: `CopVehicleController` (0x340398 addAI, the pursuit with siren, spawnNPCInVehicle 0x316331, EvNPCVehicle
+  18 / 19) is not bound: the police cars keep the OG-435 follower and the stand-in `setPursuers` (VEHICLE.md OG-469).
+- The arrest: NPC::goToVehicle 0x2fe169 / Character::enterVehicle 0x2f50c8 (pulling the seated player out), NPC::_arrest
+  0x2fd6c1 (needs PlayerTest +240 bit 31, set by the 164 get-up's setAnimation, which CityRender's player word never
+  carries) and the busted flow (ScriptManager::update's failureFlags |= 2 from PlayerTest +424, GSFailure's busted
+  caption, PlayerTest::Revive(busted), GSBustedMenu with keepWeaponsCost / richAsCroesus) are not ported.
+- The CivAgressiveController (+428 1: the gang girls and mammas; 2: the gang men) runs, but only its EvNPC 9 -> 8 path is
+  evidenced (city_collision); GuardController has no SpawnPoint NPC.
+- `MeleeNpc::attackableTarget` (GameObjectManager::getAttackableTarget 0x3160d9, NPC::acquireTarget's fallback when
+  NPC +260 is NULL) walks the fight NPCs and the Player only (COMBAT.md OG-423), not the SpawnPoint pedestrians that
+  are now combatants: a CivAgressiveController's attackTarget(NULL) cannot pick a pedestrian as the original's list 0
+  walk can.
+- The native retry reset (`wanted = {}`, OG-162) also zeroes +72, which the original never resets. It runs after
+  Mission::fail's resetWantedLevel (GSFailure's retailFailureEnterMission), whose EvWantedEscaped already took every
+  cop's +356 0x200 off with its EvNPC 19 (CopController 24: clearOnAlert), so no detected cop survives it on the
+  game's path.
 ## Native adaptations (checked)
 
 - `setPursuers(count)` turns the native pursuer count into one category-3 EvNPC 18 or 19 event per
-  cop, in the order the count moves.
+  cop, in the order the count moves. OG-524: only its change since the last call (the AIManager cops raise their own).
 - `update()` returns true when the level dropped. The original returns void.
 - `draw2d` throws for a level above 5. The original indexes past the five stars there.
 
 ## Limitations
 
-- The pursuit still uses `setPursuers`, because the native cops raise no EvNPC/EvNPCVehicle
-  events of their own.
+- The cop cars' pursuit still uses `setPursuers`, because they have no CopVehicleController (OG-524: the
+  SpawnPoint foot cops raise their own EvNPC 18 / 19).
 - Script VM executions that pass no `RetailMissionHooks` (the travel-only sites) still have no
   WantedLevelManager. A wanted read there is the existing unbound error.
 - A `RetailWantedState` with no bound host throws on its first callee (OG-219 removed `NativeHost`).

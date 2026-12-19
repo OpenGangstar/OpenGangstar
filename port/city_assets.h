@@ -726,6 +726,12 @@ inline constexpr CityMeleeClipName cityPedestrianClipNames[] = {
     {84, "combat_hand_flinch_01"}, {85, "combat_hand_flinch_02"}, {86, "combat_hand_flinch_03_to_hurt"},
     {162, "move_hurt_flinch"}, {164, "move_hurt_to_idle"}, {165, "move_idle"}, {175, "move_idle_to_dead"},
     {188, "move_run"}};
+// OG-524: a cop's (NPC +428 3) Beretta clips: Character::goToCombatIdle 0x2f2581's 55 and Character::ready 0x2f26ad's 141
+// for weapon type 1 and category 5 with +428 3, Character::shoot 0x2f55d1's 57 from 55, switchCombatAnimation's
+// shootThen(55) at 57's end, the reload 56 and the return to idle 58 (anim_ingame clip ids).
+inline constexpr CityMeleeClipName cityCopClipNames[] = {
+    {55, "combat_gun_2handed_idle"}, {56, "combat_gun_2handed_reload"}, {57, "combat_gun_2handed_shoot"},
+    {58, "combat_gun_2handed_to_idle"}, {141, "idle_to_combat_gun_2handed"}};
 
 struct CityActor {
     std::string name;

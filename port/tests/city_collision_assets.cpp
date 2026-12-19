@@ -241,6 +241,22 @@ void retailDoorSpawns(RetailDoorContext& context)
     }
     require(animatedSlots > 0, "The retail spawn pool has no animated character slots.");
     {
+        // OG-524 review: CityPlayback::addPedestrianAi refuses an NPC +428 other than 0..3 and 6 (AIManager::addAI
+        // 0x340455's GuardController 5 is not bound for pedestrians): no retail SpawnPoint NPC metatype has one.
+        std::set<int32_t> categories;
+        for (size_t slot = 0; slot < ambientMeshes.size(); ++slot)
+            if (const auto& actor = ambientMeshes[slot].actor; actor && actor->npcRecord) {
+                const auto category = actor->npcRecord->fields[0];
+                require(category == 0 || category == 1 || category == 2 || category == 3 || category == 6,
+                        "A retail SpawnPoint NPC metatype has an NPC +428 addPedestrianAi refuses.");
+                // FatCop (48) is the one +428 3 (the police Warden 161 is +428 6: CivPassiveController).
+                require((category == 3) == (retailPool.metatype(slot) == 48),
+                        "A retail SpawnPoint NPC's +428 3 is not FatCop's (48).");
+                categories.insert(category);
+            }
+        require(categories == std::set<int32_t>{0, 1, 2, 3, 6}, "The retail SpawnPoint NPC +428 values changed.");
+    }
+    {
         // OG-332: every SpawnPoint car metatype as the player's car: Vehicle::Load's Structs::Car fields over the
         // spawn model and the player's car clips (Vehicle::isLowVehicle over Car text +108).
         std::map<uint8_t, const CityActor*> spawnActors;

@@ -10835,9 +10835,9 @@
     },
     {
       "id": "OG-524",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender police response: with a wanted level, cops on foot and in cars pursue, aim and shoot / arrest the player as the original WantedLevelManager / NativeCops / cop controllers do; aggressive pedestrians and guards react to attacks (no reaction today).",
-      "notes": ""
+      "notes": "DONE BATCH185 (first slice): AIManager::addAI 0x340455 gives SpawnPoint +428 3 cops RetailCopController and +428 1/2 gang members RetailCivAgressiveController through CityPedestrianAi; NPC::_detect / attackTarget / Update ported; EvWantedLevelChanged / EvWantedEscaped delivered; checkForDespawn cop keep; siren(off) counted (cop_lights pool node hidden until on). goToVehicle held (OG-415). Matrix b185 = b184, no pin moved."
     },
     {
       "id": "OG-525",
@@ -10873,6 +10873,30 @@
       "id": "OG-530",
       "status": "TODO",
       "description": "Fold the weapon (OG-497) and sniper (OG-504) buttons into the CityRender HUD routing pass (OG-525 review E).",
+      "notes": ""
+    },
+    {
+      "id": "OG-531",
+      "status": "TODO",
+      "description": "Cop cars: CopVehicleController pursuit (flags344 0x2000, _processAIFlags 0x312c82 -> playSiren 0x312021), crew spawn, EvNPCVehicle 18/19, build and draw the lit cop_lights pool node (OG-524 review 1).",
+      "notes": ""
+    },
+    {
+      "id": "OG-532",
+      "status": "TODO",
+      "description": "Arrest and busted flow: NPC goToVehicle / enterVehicle hijack (replaces OG-415 hold), NPC::_arrest 0x2fd6c1 (player +240 bit 31), GSFailure busted, Revive(busted), GSBustedMenu (OG-524 review 2).",
+      "notes": ""
+    },
+    {
+      "id": "OG-533",
+      "status": "TODO",
+      "description": "Guards and remaining CivAgressiveController paths (22 / 9 / 10 cases, 8-6-2-1 cycle) with smoke coverage (OG-524 review 3).",
+      "notes": ""
+    },
+    {
+      "id": "OG-534",
+      "status": "TODO",
+      "description": "Put SpawnPoint pedestrians into the getAttackableTarget list-0 walk (MeleeNpc::attackableTarget; COMBAT.md OG-423) (OG-524 review 4).",
       "notes": ""
     }
   ],

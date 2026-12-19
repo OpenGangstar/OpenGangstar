@@ -40,11 +40,13 @@ void RetailWantedState::setLevel(int32_t value)
 
 void RetailWantedState::setPursuers(unsigned count)
 {
-    // EvNPC (16) from a category-3 NPC: state 18 arrived, 19 removed (WantedLevelManager::onEvent).
-    while (manager_.copCount < 0 || static_cast<unsigned>(manager_.copCount) < count)
-        manager_.onEvent({retailWantedEvNpc, 18, 3}, host());
-    while (static_cast<unsigned>(manager_.copCount) > count)
-        manager_.onEvent({retailWantedEvNpc, 19, 3}, host());
+    // EvNPC (16) from a category-3 NPC: state 18 arrived, 19 removed (WantedLevelManager::onEvent). OG-524: +72 also
+    // counts the 18 / 19 the AIManager cops raise themselves, so only this count's change since the last call is
+    // delivered (with no such cop, +72 is the count, as before).
+    const int64_t target = int64_t(manager_.copCount) - int64_t(standInPursuers_) + int64_t(count);
+    while (int64_t(manager_.copCount) < target) manager_.onEvent({retailWantedEvNpc, 18, 3}, host());
+    while (int64_t(manager_.copCount) > target) manager_.onEvent({retailWantedEvNpc, 19, 3}, host());
+    standInPursuers_ = count;
 }
 
 bool RetailWantedState::update(double deltaMs)
