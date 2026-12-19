@@ -39,6 +39,7 @@
 #include "retail_mission_car_explosion.h"
 #include "retail_random48.h"
 #include "retail_randomizer.h"
+#include "retail_scene.h"
 #include "retail_vehicle.h"
 #include "win32_touch.h"
 
@@ -1332,6 +1333,197 @@ void worldCarChainExplosion(const CityActor& car, const CityActor& otherActor, F
               << " ms later, C -" << cStart - vc.state().health << ", A faded to +4 0x800 at " << ms << " ms\n";
 }
 
+// OG-511: a world car's wreck as CityRender draws it. Heap fixture: one aPickup_00 Vehicle (it owns its explosion, its
+// model has dummy_p_smoke_00-node) 8000 cm from the seated car, driven through its damage levels by setHealth, then its
+// own dead timer and explode; the animator database of the retail data. Checks the pool node words Vehicle::Update and
+// explode write (RetailVehicle::update, CityVehiclePhysics::Effects), the renderer's node timeline
+// (cityVehiclePoolNodeTime) and material type (cityVehiclePoolNodeMode), the Vehicle scene the explode animator moves
+// (explosionSceneNode, citySpawnCarScene) and the drawn SpawnPoint mesh it reaches (poseCitySpawnMesh: moved nodes,
+// hidden wheels, the CVisibility flags), and the smoke dummy anchor (citySpawnSmokeFrame).
+void worldCarWreckDraw(const CityActor& car, const CityActor& otherActor, FileSystemBase& files)
+{
+    const auto rigOwner = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, -8000, 0});
+    auto& rig = *rigOwner;
+    RetailColladaAnimatorDatabase animators(files);
+    cityBindExplosionAnimators(rig.terrain, &animators);
+    const auto a = std::make_unique<OtherCar>(otherActor, rig.terrain, std::array<float, 3>{0, 0, 0}, 90.f, false);
+    auto& body = *a->body.physics;
+    auto& va = a->vehicle();
+    body.releaseName(); // a SpawnPoint car
+    const auto& e = body.effects();
+    int drawn = 0;
+    rig.callees.drawExplosion = [&](const std::array<float, 3>&, const std::array<float, 3>&) { ++drawn; };
+    rig.callees.explosionPreflight = [](RetailVehicle&, const std::array<float, 3>&, float) {};
+    rig.callees.applyExplosionDamage = [](RetailVehicle&, const std::array<float, 3>&, float, int32_t) {};
+    const auto maxHealth = va.tuning().maxHealth;
+
+    // A healthy car: the grab's words (both hidden, smoke flag 2 off / type 25, fire type 13) and timelineStart (jump to
+    // the start, scale 0) each frame; the ranges are the pool scenes' (0..3333 smoke, 0..1000 fire).
+    rig.frame(20, 0, 0);
+    require(e.hasEffectNodes && !e.glass.visible && !e.light.visible && !e.glass.lighting && e.light.lighting &&
+                e.glass.materialType == 25 && e.light.materialType == 13,
+            "A healthy car's pool nodes do not carry Vehicle::grabSceneNode's words.");
+    require(e.glass.jumps > 0 && e.glass.timelineMs == 0 && e.glass.timelineScale == 0 && e.light.timelineMs == 0 &&
+                e.glass.timelineStartMs == 0 && e.glass.timelineEndMs == 3333 && e.light.timelineEndMs == 1000,
+            "A healthy car's nodes are not at their timelines' start (scale 0) or the ranges are not the pool scenes'.");
+    uint32_t jumps[2]{};
+    float time[2]{};
+    require(!cityVehiclePoolNodeTime(e.glass, jumps[0], time[0], 20) && !cityVehiclePoolNodeTime(e.light, jumps[1], time[1], 20),
+            "An invisible pool node is animated or drawn.");
+    require(!body.explosionSceneNode("root-node"), "A car with no explosion animation answers its scene nodes.");
+
+    // Below 30 % health (0x313d0c..: ratio < 0.3 and > 0): the smoke alone, visible, flag 2 off, at its middle (1666).
+    body.setHealth(maxHealth / 5);
+    rig.frame(20, 0, 0);
+    require(e.glass.visible && !e.glass.lighting && e.glass.timelineMs == 1666 && e.glass.timelineScale == 1 &&
+                !e.light.visible,
+            "A car below 30 % health does not show its smoke alone at the middle of its timeline.");
+    auto smokeTime = cityVehiclePoolNodeTime(e.glass, jumps[0], time[0], 20);
+    require(smokeTime && *smokeTime == 1686, "The smoke node's timeline is not its jump plus a frame at scale 1.");
+    smokeTime = cityVehiclePoolNodeTime(e.glass, jumps[0], time[0], 20); // no new jump: it runs on
+    require(smokeTime && *smokeTime == 1706, "The smoke node's timeline did not run on without a jump.");
+    for (int i = 0; i < 200; ++i) smokeTime = cityVehiclePoolNodeTime(e.glass, jumps[0], time[0], 20);
+    require(smokeTime && *smokeTime == 3333, "The one-shot smoke timeline is not held at its end.");
+    rig.frame(20, 0, 0);
+    smokeTime = cityVehiclePoolNodeTime(e.glass, jumps[0], time[0], 20);
+    require(smokeTime && *smokeTime == 1686, "A new jumpTo did not restart the smoke node's timeline there.");
+
+    // Healthy again: timelineStart only; setVisible is not called, so the smoke stays visible at 0 with scale 0 (its
+    // BirthRate track is 0 there: no new particle).
+    body.setHealth(maxHealth);
+    rig.frame(20, 0, 0);
+    smokeTime = cityVehiclePoolNodeTime(e.glass, jumps[0], time[0], 20);
+    require(e.glass.visible && smokeTime && *smokeTime == 0 && e.glass.timelineScale == 0,
+            "A repaired car's smoke is not held at its timeline start.");
+
+    // Dead: the fire (flag 2 on, middle 500) and the smoke (middle 1666), both visible.
+    body.setHealth(0);
+    va.setDeathTimer(4900);
+    rig.frame(20, 0, 0);
+    require(e.light.visible && e.light.lighting && e.light.timelineMs == 500 && e.glass.visible &&
+                e.glass.timelineMs == 1666 && !va.state().explosionFlag,
+            "The dead branch did not show the fire (flag 2 on) and the smoke at their timelines' middle.");
+    const auto fireTime = cityVehiclePoolNodeTime(e.light, jumps[1], time[1], 20);
+    require(fireTime && *fireTime == 520, "The fire node's timeline is not its jump plus a frame.");
+    require(cityVehiclePoolNodeMode(e.light.materialType) == CityMaterialMode::additive &&
+                cityVehiclePoolNodeMode(e.glass.materialType) == CityMaterialMode::textureVertexAlpha,
+            "The pool nodes' material types are not the grab's 13 (fire) and 25 (smoke).");
+    bool rejected = false;
+    try {
+        (void)cityVehiclePoolNodeMode(0);
+    } catch (const std::logic_error&) {
+        rejected = true;
+    }
+    require(rejected, "A pool node material type other than 13 / 25 was accepted.");
+
+    // explode: SetMaterialFlag(scene, 2, false) recurses into both pool nodes; the dead branch then sets the fire's
+    // flag again in the same frame (0x313c78). The +952 animator now runs on the scene.
+    int ms = 20;
+    for (; ms < 400 && !va.state().explosionFlag; ms += 20) rig.frame(20, 0, 0);
+    require(va.state().explosionFlag && drawn == 1 && e.explosionAnimation && !e.sceneLighting && !e.glass.lighting &&
+                e.light.lighting,
+            "explode's SetMaterialFlag(scene, 2, false) did not reach the pool nodes, or the dead branch did not set the "
+            "fire's flag again.");
+    require(!body.explosionSceneNode("no_such-node"), "A node the scene does not have was answered.");
+
+    // The animator's tracks on the Vehicle scene, and through citySpawnCarScene on the drawn mesh.
+    const auto& model = otherActor.model;
+    const auto index = [&](const std::string& name) {
+        const auto found = std::find_if(model.nodes.begin(), model.nodes.end(),
+                                        [&](const CityNode& node) { return node.name == name; });
+        require(found != model.nodes.end(), "The pickup model has no " + name + ".");
+        return static_cast<size_t>(found - model.nodes.begin());
+    };
+    const auto wheel = index("wheel_front_left-node"), root = index("root-node"), dummy = index("dummy_p_smoke_00-node");
+    for (int i = 0; i < 30; ++i, ms += 20) rig.frame(20, 0, 0); // 600 ms into the animation
+    const auto wheelWords = body.explosionSceneNode("wheel_front_left-node");
+    const auto authoredWheel = retailSceneRelative(model.nodes[wheel]);
+    require(wheelWords && std::hypot(wheelWords->relative[12] - authoredWheel[12], wheelWords->relative[13] - authoredWheel[13],
+                                     wheelWords->relative[14] - authoredWheel[14]) > 10,
+            "The explode animator did not move the wheel node of the Vehicle scene.");
+    CitySpawnMesh mesh{};
+    mesh.actor = std::make_shared<const CityActor>(otherActor);
+    // One two-vertex range per model node at its authored model-space origin (and 10 cm above it).
+    const auto rest = [&] {
+        std::vector<std::array<float, 16>> m(model.nodes.size());
+        for (size_t i = 0; i < model.nodes.size(); ++i) {
+            const auto local = retailSceneRelative(model.nodes[i]);
+            m[i] = model.nodes[i].parent < 0 ? local : retailSceneMultiply(m[static_cast<size_t>(model.nodes[i].parent)], local);
+        }
+        return m;
+    }();
+    for (size_t i = 0; i < model.nodes.size(); ++i) {
+        for (const float up : {0.f, 10.f}) {
+            CityVertex vertex{};
+            vertex.position = {rest[i][12], rest[i][13], rest[i][14] + up};
+            vertex.normal = {0, 0, 1};
+            mesh.source.push_back(vertex);
+        }
+        mesh.nodeRanges.push_back({i, 2 * i, 2});
+    }
+    const std::array<float, 3> at{1000, 2000, 50}, rotation{0, 0, 30};
+    std::vector<CityVertex> authored(mesh.source.size()), posed(mesh.source.size());
+    poseCitySpawnMesh(mesh, at, rotation, 0, authored.data());
+    const auto scene = citySpawnCarScene(mesh, body);
+    require(scene && scene->relative.size() == model.nodes.size() && scene->relative[wheel] && !scene->wheelsHidden,
+            "citySpawnCarScene did not take the running animator's scene.");
+    poseCitySpawnMesh(mesh, at, rotation, 0, posed.data(), false, {}, &*scene);
+    const auto distance = [](const CityVertex& l, const CityVertex& r) {
+        return std::hypot(l.position[0] - r.position[0], l.position[1] - r.position[1], l.position[2] - r.position[2]);
+    };
+    require(distance(posed[2 * wheel], authored[2 * wheel]) > 10 && distance(posed[2 * dummy], authored[2 * dummy]) < 0.01f,
+            "The explode animator did not move the drawn wheel, or moved the smoke dummy (no track).");
+    // The authored scene over the mesh is the authored mesh; the root-node's track moves every node under it.
+    CitySpawnCarScene still;
+    still.relative.assign(model.nodes.size(), std::nullopt);
+    still.visible.assign(model.nodes.size(), true);
+    poseCitySpawnMesh(mesh, at, rotation, 0, posed.data(), false, {}, &still);
+    float worst = 0;
+    for (size_t i = 0; i < posed.size(); ++i) worst = std::max(worst, distance(posed[i], authored[i]));
+    require(worst < 0.01f, "The authored Vehicle scene does not draw the authored mesh.");
+    auto lifted = still;
+    lifted.relative[root] = retailSceneRelative(model.nodes[root]);
+    (*lifted.relative[root])[14] += 100;
+    poseCitySpawnMesh(mesh, at, rotation, 0, posed.data(), false, {}, &lifted);
+    const auto rise = [&](size_t node) { return posed[2 * node].position[2] - authored[2 * node].position[2]; };
+    require(std::abs(rise(wheel) - 100 * otherActor.scale[2]) < 0.05f && std::abs(rise(root) - 100 * otherActor.scale[2]) < 0.05f &&
+                std::abs(rise(dummy)) < 0.01f,
+            "The root-node's relative did not move the nodes under it (and only those).");
+    auto hidden = still;
+    hidden.visible[index("wheel_front_left-node1")] = false;
+    poseCitySpawnMesh(mesh, at, rotation, 0, posed.data(), false, {}, &hidden);
+    const auto collapsed = [&](size_t node) { return posed[2 * node].position == posed[2 * node + 1].position; };
+    require(collapsed(index("wheel_front_left-node1")) && collapsed(index("wheel_front_left-node1_PIVOT")) &&
+                !collapsed(wheel) && !collapsed(index("wheel_back_left-node1_PIVOT")),
+            "A CVisibility-hidden node (and only its subtree) is drawn.");
+    const auto anchor = citySpawnSmokeFrame(mesh, at, rotation);
+    require(anchor && std::hypot(anchor->origin[0] - authored[2 * dummy].position[0],
+                                 anchor->origin[1] - authored[2 * dummy].position[1],
+                                 anchor->origin[2] - authored[2 * dummy].position[2]) < 0.01f,
+            "The pool nodes' anchor is not dummy_p_smoke_00-node on the posed car.");
+
+    // postExplosion's hideWheels: the four wheel nodes' meshes drawn as nothing; then the finished branch's
+    // timelineStart (no emission) and the fade's SetMaterialType(scene, 25) recursion (the fire node too).
+    for (; ms < 4000 && !va.state().explosionFinished; ms += 20) rig.frame(20, 0, 0);
+    require(va.state().explosionFinished && e.wheelsHidden, "postExplosion did not hide the wheels.");
+    const auto wrecked = citySpawnCarScene(mesh, body);
+    require(wrecked && wrecked->wheelsHidden, "citySpawnCarScene did not take hideWheels.");
+    poseCitySpawnMesh(mesh, at, rotation, 0, posed.data(), false, {}, &*wrecked);
+    for (const auto* name : {"wheel_front_left-node", "wheel_front_right-node", "wheel_back_left-node",
+                             "wheel_back_right-node", "wheel_back_right-node1_PIVOT"})
+        require(collapsed(index(name)), std::string("The hidden wheels draw ") + name + ".");
+    require(!collapsed(root) && !collapsed(index("car_body-node")), "hideWheels hid a node that is not a wheel.");
+    rig.frame(20, 0, 0);
+    require(e.glass.timelineMs == 0 && e.glass.timelineScale == 0 && e.light.timelineMs == 0 && e.light.visible,
+            "The finished wreck's nodes are not held at their timelines' start.");
+    for (int i = 0; i < 20; ++i) rig.frame(20, 0, 0);
+    require(e.sceneMaterialType == 25 && e.glass.materialType == 25 && e.light.materialType == 25 && e.sceneAlpha &&
+                *e.sceneAlpha < 255,
+            "The fade's SetMaterialType(scene, 25) did not reach the pool nodes.");
+    std::cout << "world car wreck draw: smoke below 30 %, fire and smoke dead, the animator on the drawn mesh (wheel "
+              << distance(posed[2 * wheel], authored[2 * wheel]) << " cm), wheels hidden, fade type 25\n";
+}
+
 int main(int argc, char** argv) try {
     if (argc != 3 || std::string(argv[1]) != "--assets") {
         std::cerr << "usage: city_vehicle_steering_test --assets <retail assets>\n";
@@ -1367,6 +1559,7 @@ int main(int argc, char** argv) try {
     trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     spawnPointCars(car, cityRetailVehicleActor(opening, "aPickup_00"));
     worldCarChainExplosion(car, cityRetailVehicleActor(opening, "aPickup_00"), files);
+    worldCarWreckDraw(car, cityRetailVehicleActor(opening, "aPickup_00"), files); // OG-511
 
     const auto key = [](WPARAM code, WPARAM throttle = 'W') {
         return [code, throttle](Win32TouchInput& input) {

@@ -291,7 +291,14 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
     void setMaterialType(RetailVehicle &, RetailVehicleNode node, std::int32_t type) override {
         if (node == RetailVehicleNode::scene) {
-            effects.sceneMaterialType = type; // Vehicle::Update's fade (0x313b4c)
+            effects.sceneMaterialType = type; // Vehicle::Update's fade (0x3149e6)
+            // OG-511: GS3DStuff::SetMaterialType 0x2dc0a5 recurses through getChildren (0x2dc0b6..0x2dc0d2) and sets
+            // every node with a material (vt+0x98 getMaterialCount): the pool nodes too, which Vehicle::grabSceneNode
+            // added under the smoke dummy (+820 addChild, vt+0x6c, 0x3107c0 / 0x3107ce). The particle node's vt+0x98 is
+            // collada::CParticleSystemSceneNode::getMaterialCount 0x2a7c05 (vtable 0x49da40, vptr +0x1c): the +0x18c
+            // count of the materials prepareMaterial pushed (one, these scenes' bound material); render 0x2ab22c draws
+            // with getMaterial(0) and nothing prepares it again, so the fade's type 25 is the fire node's drawn type.
+            if (effects.hasEffectNodes) effects.glass.materialType = effects.light.materialType = type;
             return;
         }
         effectNode(node, "GS3DStuff::SetMaterialType").materialType = type;
@@ -299,7 +306,10 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     void setMaterialFlag(RetailVehicle &, RetailVehicleNode node, std::int32_t flag, bool value) override {
         if (flag != 2) unreachable("GS3DStuff::SetMaterialFlag of a flag other than EMF_LIGHTING (2)");
         if (node == RetailVehicleNode::scene) {
-            effects.sceneLighting = value; // explode's 0x3130d8
+            effects.sceneLighting = value; // explode's 0x3130ec
+            // OG-511: GS3DStuff::SetMaterialFlag 0x2dc0ed recurses as SetMaterialType does (0x2dc102..0x2dc120): the
+            // pool nodes take the flag too (the dead branch sets the fire node's again right after explode, 0x313c78).
+            if (effects.hasEffectNodes) effects.glass.lighting = effects.light.lighting = value;
             return;
         }
         effectNode(node, "GS3DStuff::SetMaterialFlag").lighting = value;
@@ -1286,9 +1296,14 @@ std::shared_ptr<RetailActorSceneAnimator> CityVehiclePhysics::Impl::constructAni
 }
 
 std::optional<RetailVehicleTimeline> CityVehiclePhysics::Impl::timeline(RetailVehicle &, RetailVehicleNode node) {
-    (void)effectNode(node, "(*getAnimators().begin())->getTimelineCtrl() of a Vehicle node");
+    auto &effect = effectNode(node, "(*getAnimators().begin())->getTimelineCtrl() of a Vehicle node");
     auto &part = contacts.impl();
-    return node == RetailVehicleNode::repairGlass ? part.smokeTimeline : part.fireTimeline;
+    const auto &range = node == RetailVehicleNode::repairGlass ? part.smokeTimeline : part.fireTimeline;
+    if (range) { // OG-511: the range the renderer runs the node's timeline in
+        effect.timelineStartMs = range->start;
+        effect.timelineEndMs = range->end;
+    }
+    return range;
 }
 
 void CityVehiclePhysics::Impl::startExplosionAnimation(RetailVehicle &v) {
@@ -1907,6 +1922,19 @@ void CityVehiclePhysics::setOwnsExplosion(bool value) { state->ownsExplosion = v
 bool CityVehiclePhysics::ownsExplosion() const { return state->ownsExplosion; }
 void CityVehiclePhysics::releaseName() { state->car->releaseName(); }
 const CityVehiclePhysics::Effects &CityVehiclePhysics::effects() const { return state->effects; }
+
+std::optional<CityVehiclePhysics::SceneNodeWords> CityVehiclePhysics::explosionSceneNode(const std::string &uid) const {
+    auto &s = *state;
+    if (!s.effects.explosionAnimation || !s.car)
+        return std::nullopt;
+    auto *scene = s.car->sceneNode();
+    if (!scene)
+        throw std::logic_error("OG-511: a Vehicle whose explosion animation runs without its scene node (+16).");
+    auto *node = scene->root().findUid(uid);
+    if (!node)
+        return std::nullopt;
+    return SceneNodeWords{node->relative(), node->locallyVisible()};
+}
 std::uint32_t CityVehiclePhysics::flags4() const { return state->car->flags(); }
 const RetailVehicle &CityVehiclePhysics::vehicle() const { return *state->car; }
 std::array<float, 2> CityVehiclePhysics::deformation() const { return state->deformationWords; }

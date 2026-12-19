@@ -709,7 +709,8 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                  const Transform& root, uint32_t startMs, const CityActor* actor = nullptr,
                  size_t actorIndex = 0, CityVehicleGeometry* vehicle = nullptr,
                  std::vector<CityCheckpointMesh>* markerMeshes = nullptr,
-                 bool district = false, bool staticCollision = false, bool levelObject = false)
+                 bool district = false, bool staticCollision = false, bool levelObject = false,
+                 std::vector<CitySpawnNodeRange>* nodeRanges = nullptr)
 {
     std::vector<Transform> transforms;
     transforms.reserve(scene.nodes.size());
@@ -870,6 +871,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
             }
         }
         const auto count = draw.vertices.size() - firstNodeVertex;
+        if (nodeRanges && count) nodeRanges->push_back({nodeIndex, firstNodeVertex, count}); // OG-511
         const bool frontWheel = node.name.compare(0, 12, "wheel_front_") == 0;
         const bool backWheel = node.name.compare(0, 11, "wheel_back_") == 0;
         if (vehicle && count && (frontWheel || backWheel)) {
@@ -1367,7 +1369,9 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
         const auto firstVertex = draw.vertices.size(), firstSurface = draw.surfaces.size();
         const auto firstSkin = draw.skins.size();
         // OG-238: an ambient NPC; NPC::grabSceneNode 0x2fd949 runs LevelObject::grabSceneNode.
-        appendScene(draw, city, actor->model, identity, 0, actor.get(), 0, nullptr, nullptr, false, false, true);
+        std::vector<CitySpawnNodeRange> nodeRanges;
+        appendScene(draw, city, actor->model, identity, 0, actor.get(), 0, nullptr, nullptr, false, false, true,
+                    actor->fightIdle ? nullptr : &nodeRanges);
         if (draw.surfaces.size() == firstSurface)
             throw std::runtime_error("Missing spawn geometry for " + actor->name);
         auto& mesh = meshes.emplace_back(CitySpawnMesh{firstVertex, firstSurface,
@@ -1383,6 +1387,8 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
         if (actor->fightIdle && mesh.skins.empty())
             throw std::runtime_error("Missing ambient skin geometry for " + actor->name);
         for (auto& skin : mesh.skins) skin.firstVertex -= static_cast<uint32_t>(firstVertex);
+        for (auto& range : nodeRanges) range.firstVertex -= firstVertex; // OG-511: a car's node ranges
+        mesh.nodeRanges = std::move(nodeRanges);
         if (!actor->fightIdle) {
             mesh.footprint = measureVehicleFootprint(*actor, draw.vertices, firstVertex);
             mesh.footprint.lateralCenter *= actor->scale[0];
@@ -1393,9 +1399,102 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
     return meshes;
 }
 
+void cityCollapseVertexRange(CityVertex* first, size_t count)
+{
+    for (size_t i = 1; i < count; ++i) first[i].position = first[0].position;
+}
+
+std::optional<float> cityVehiclePoolNodeTime(const CityVehiclePhysics::EffectNode& words, uint32_t& jumps,
+                                             float& timelineMs, float ms)
+{
+    if (!words.visible) return std::nullopt;
+    if (words.jumps != jumps) {
+        jumps = words.jumps;
+        timelineMs = static_cast<float>(words.timelineMs);
+    }
+    timelineMs = std::clamp(timelineMs + ms * words.timelineScale, static_cast<float>(words.timelineStartMs),
+                            static_cast<float>(words.timelineEndMs));
+    return timelineMs - static_cast<float>(words.timelineStartMs);
+}
+
+CityMaterialMode cityVehiclePoolNodeMode(int32_t type)
+{
+    const auto mode = static_cast<CityMaterialMode>(type);
+    if (mode != CityMaterialMode::additive && mode != CityMaterialMode::textureVertexAlpha)
+        throw std::logic_error("OG-511: a Vehicle pool node with a material type other than 13 or 25 (its grab's).");
+    return cityParticleMaterialMode(mode);
+}
+
+namespace {
+
+// OG-511: the car model's four wheel nodes (Vehicle::Load's +676..+688: the bindSceneNodes UIDs) whose meshes
+// Vehicle::hideWheels hides.
+bool citySpawnWheelNode(const CityNode& node)
+{
+    return node.name == "wheel_front_left-node" || node.name == "wheel_front_right-node" ||
+           node.name == "wheel_back_left-node" || node.name == "wheel_back_right-node";
+}
+
+// OG-511: each model node's model-space matrix in the car's Vehicle scene (the animator's relative where it wrote one,
+// else the authored one, composed down from the scene root as updateAbsolutePosition does), and whether it is hidden
+// (its own flag or an ancestor's off; under a wheel node once the wheels are hidden).
+struct CitySpawnCarNodes {
+    std::vector<Transform> live;
+    std::vector<bool> hidden;
+};
+
+CitySpawnCarNodes citySpawnCarNodes(const CityScene& model, const CitySpawnCarScene& car)
+{
+    if (car.relative.size() != model.nodes.size() || car.visible.size() != model.nodes.size())
+        throw std::logic_error("OG-511: a SpawnPoint car scene that does not match its model's nodes.");
+    CitySpawnCarNodes nodes;
+    nodes.live.reserve(model.nodes.size());
+    nodes.hidden.reserve(model.nodes.size());
+    for (size_t i = 0; i < model.nodes.size(); ++i) {
+        const auto& node = model.nodes[i];
+        const auto local = car.relative[i] ? affine(*car.relative[i]) : nodeTransform(node);
+        nodes.live.push_back(compose(node.parent < 0 ? identity : nodes.live.at(node.parent), local));
+        const bool parentHidden = node.parent >= 0 && nodes.hidden.at(node.parent);
+        nodes.hidden.push_back(parentHidden || !car.visible[i] || (car.wheelsHidden && citySpawnWheelNode(node)));
+    }
+    return nodes;
+}
+
+} // namespace
+
+std::optional<CitySpawnCarScene> citySpawnCarScene(const CitySpawnMesh& mesh, const CityVehiclePhysics& body)
+{
+    const auto& effects = body.effects();
+    if (!effects.explosionAnimation && !effects.wheelsHidden) return std::nullopt;
+    const auto& model = mesh.actor->model;
+    CitySpawnCarScene car;
+    car.relative.reserve(model.nodes.size());
+    car.visible.reserve(model.nodes.size());
+    for (const auto& node : model.nodes) {
+        const auto words = body.explosionSceneNode(node.name);
+        car.relative.push_back(words ? std::optional<std::array<float, 16>>(words->relative) : std::nullopt);
+        car.visible.push_back(!words || words->visible);
+    }
+    car.wheelsHidden = effects.wheelsHidden;
+    return car;
+}
+
+std::optional<CityParticleFrame> citySpawnSmokeFrame(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
+                                                     const std::array<float, 3>& rotation, const CitySpawnCarScene* car)
+{
+    const auto& model = mesh.actor->model;
+    const auto marker = std::find_if(model.nodes.begin(), model.nodes.end(),
+                                     [](const CityNode& node) { return node.name == "dummy_p_smoke_00-node"; });
+    if (marker == model.nodes.end()) return std::nullopt;
+    const auto index = static_cast<size_t>(marker - model.nodes.begin());
+    const auto anchor = car ? citySpawnCarNodes(model, *car).live.at(index) : restSkeleton(model).at(index);
+    const auto frame = compose(placementTransform(position, rotation, mesh.actor->scale, rotation[2]), anchor);
+    return CityParticleFrame{frame[3], {frame[0], frame[1], frame[2]}};
+}
+
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking,
-                       std::pair<const CityAnimationClip*, double> clip)
+                       std::pair<const CityAnimationClip*, double> clip, const CitySpawnCarScene* car)
 {
     const auto& actor = *mesh.actor;
     const auto transform = placementTransform(position, rotation, actor.scale, rotation[2]);
@@ -1408,6 +1507,33 @@ void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& po
         target[i].position = point(transform, vertex.position);
         target[i].normal = direction(normals, vertex.normal);
         setReflectionNormal(target[i], reflectionDirection(transform, vertex.reflectionNormal), vertex.reflectionNormal[3]);
+    }
+    if (car) {
+        // OG-511: the car's Vehicle scene. A rigid node's vertices move by its live matrix over its authored one (the
+        // mesh's vertices are model space: appendScene's identity root), the skins re-skin over the live joints, and a
+        // hidden node's vertices draw nothing.
+        if (actor.fightIdle) throw std::logic_error("OG-511: a Vehicle scene over a pedestrian's mesh.");
+        const auto nodes = citySpawnCarNodes(actor.model, *car);
+        const auto rest = restSkeleton(actor.model);
+        for (const auto& range : mesh.nodeRanges) {
+            const auto inverse = inverseTransform(rest.at(range.node));
+            if (!inverse) throw std::runtime_error("OG-511: a SpawnPoint car node without an inverse transform.");
+            const auto moved = compose(transform, compose(nodes.live.at(range.node), *inverse));
+            const auto movedNormals = normalTransform(moved);
+            for (size_t i = range.firstVertex; i < range.firstVertex + range.vertexCount; ++i) {
+                const auto& vertex = mesh.source.at(i);
+                target[i].position = point(moved, vertex.position);
+                target[i].normal = direction(movedNormals, vertex.normal);
+                setReflectionNormal(target[i], reflectionDirection(moved, vertex.reflectionNormal), vertex.reflectionNormal[3]);
+            }
+        }
+        for (const auto& range : mesh.skins) {
+            if (range.node) range.node->origin = point(transform, nodes.live.at(range.nodeIndex)[3]);
+            poseSkinnedMesh(actor.model, actor.skins[range.skin], nodes.live, transform, nullptr, target + range.firstVertex);
+        }
+        for (const auto& range : mesh.nodeRanges)
+            if (nodes.hidden.at(range.node)) cityCollapseVertexRange(target + range.firstVertex, range.vertexCount);
+        return;
     }
     if (!actor.fightIdle) return;
     // OG-489: NPC::Update's own clip (cityPedestrianClip) at its time, else the stand-in's walk or idle.

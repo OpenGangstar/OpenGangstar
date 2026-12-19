@@ -10763,15 +10763,15 @@
     },
     {
       "id": "OG-511",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender world wrecks: draw each wreck's own p_fire/p_smoke particles, apply the explode animator to the drawn SpawnPoint actor mesh, keep wheel ranges so postExplosion hideWheels is drawn (OG-509 FU-1; see port/build/reviews/OG-509/review/review.md).",
-      "notes": ""
+      "notes": "DONE BATCH182 (OG-511 + OG-512): per-car p_smoke_00 / p_fire_00 pool nodes (grabSceneNode 0x310499) stepped by the shared stepCityVehicleEffect for SpawnPoint cars, Cooper and rival; SetMaterialType / SetMaterialFlag recursion reaches them (fade type 25 darkens the fire, original look per review); SpawnPoint mesh posed from the Vehicle scene so the explode animator and hideWheels draw; burst node p_explosion_00 loaded with the world. Matrix b182 = b180, no pin moved."
     },
     {
       "id": "OG-512",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Load the explosion burst node (drawExplosion 0x32f6dd global node) with the world, not with the CityPlayback car effects, so world-car blasts draw without that car (OG-509 FU-2).",
-      "notes": ""
+      "notes": "DONE BATCH182 (OG-511 + OG-512): per-car p_smoke_00 / p_fire_00 pool nodes (grabSceneNode 0x310499) stepped by the shared stepCityVehicleEffect for SpawnPoint cars, Cooper and rival; SetMaterialType / SetMaterialFlag recursion reaches them (fade type 25 darkens the fire, original look per review); SpawnPoint mesh posed from the Vehicle scene so the explode animator and hideWheels draw; burst node p_explosion_00 loaded with the world. Matrix b182 = b180, no pin moved."
     },
     {
       "id": "OG-513",
@@ -10801,6 +10801,18 @@
       "id": "OG-517",
       "status": "TODO",
       "description": "CLowResCitySceneManager::drawAll 0x2d809d (sWindowWidth > 800 reader at 0x2d8260..0x2d826e): low priority, unreachable in the original (ctor never called, setLowResCity empty); if ever ported, read retail_device_screen.h.",
+      "notes": ""
+    },
+    {
+      "id": "OG-518",
+      "status": "TODO",
+      "description": "Cooper / race rival wrecks draw the explode animator: per-node ranges in the opening actor geometry reusing citySpawnCarNodes, plus a harness that wrecks either car (OG-511 review follow-up; port/build/reviews/OG-511/review/review.md).",
+      "notes": ""
+    },
+    {
+      "id": "OG-519",
+      "status": "TODO",
+      "description": "CityPlayback car smoke / fire from its Vehicle words: replace damageEffect looping particles with the shared stepCityVehicleEffect (duplicate implementation of Vehicle::Update 0x313b01 damage branch). Pins move: diagnostic toggle and three identical runs per moved case (OG-511 review follow-up).",
       "notes": ""
     }
   ],

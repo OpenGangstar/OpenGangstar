@@ -3801,15 +3801,15 @@ The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion
 
 ## Not ported, or different (open items)
 
-- **The wreck's fire / smoke particles are not drawn.** The repairGlass / repairLight words (visible, flag 2, the timeline
+- (Resolved by OG-511.) **The wreck's fire / smoke particles are not drawn.** The repairGlass / repairLight words (visible, flag 2, the timeline
   jump and scale) are recorded per car but CityRender draws the p_smoke_00 / p_fire_00 particle systems only for the
   CityPlayback car (`vehicleEffects`, one instance each); a world wreck shows its burned colour and the explosion burst
   only.
-- **hideWheels is recorded, not drawn**: appendCitySpawnMeshes keeps no wheel ranges for a SpawnPoint car, so its wheels
+- (Resolved by OG-511.) **hideWheels is recorded, not drawn**: appendCitySpawnMeshes keeps no wheel ranges for a SpawnPoint car, so its wheels
   stay drawn after postExplosion.
-- **The anim_car_explode animator runs on the Vehicle's own scene** (the world car's unpooled scene graph); the CityRender
+- (Resolved by OG-511 for SpawnPoint cars.) **The anim_car_explode animator runs on the Vehicle's own scene** (the world car's unpooled scene graph); the CityRender
   car mesh is drawn from its SpawnPoint actor, so the animator's node / material tracks do not reach the drawn mesh.
-- The explosion burst (`vehicleEffects[2]`) is drawn only while the CityPlayback car exists and its effects are loaded
+- (Resolved by OG-512.) The explosion burst (`vehicleEffects[2]`) is drawn only while the CityPlayback car exists and its effects are loaded
   (updateVehicleEffects); without them drawExplosion still moves the node and shakes the camera.
 - (OG-509 review: resolved, see "OG-509 review".) Inherited preflight stops (shared with the CityPlayback car's
   explosion, `retailCityExplosionPreflight`): a live fight NPC with +4 bit 2 in the blast (EvNPC 9 to its NPCController),
@@ -3874,3 +3874,134 @@ The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion
   5 s in a running world. The other smokes are identical to a diagnostic build (setOwnsExplosion forced false, the
   pre-OG-509 behaviour) and to OG-506's logs, except `--pedestrian-hit-smoke-test`, whose differences from OG-506's logs
   (OG-501's lines and counters) are already in the diagnostic build's run (identical to this one).
+
+# OG-511 / OG-512: a CityRender world car's wreck as drawn (fire / smoke, the explode animator, hideWheels, the burst)
+
+Since OG-509 every CityRender world car (SpawnPoint traffic or parked, the Cooper, the race rival) runs its own
+`Vehicle::Update` dead timer and `Vehicle::explode`, but only the words were recorded. Now they are drawn, through the one
+particle step the CityPlayback car's effects use (`stepCityVehicleEffect`) and the SpawnPoint car mesh.
+
+## Original (`build/reviews/OG-511/arm`)
+
+- `Vehicle::grabSceneNode` 0x310499: `SceneNodeManager::findOrCreatePool` / `grab` 0x322388 (a pool that grows on demand:
+  constructScene when empty) for p_smoke_00 (+816) and p_fire_00 (+896) under the model's `dummy_p_smoke_00-node`, then
+  `SetMaterialFlag(smoke, 2, false)`, `SetMaterialType(smoke, 25)`, `SetMaterialType(fire, 13)`, both invisible, their
+  timelines not looping. Every car whose model has the dummy gets its own two nodes.
+- `Vehicle::Update` 0x313b01 (the words OG-509 already ported in `RetailVehicle::update`): dead (`hasNode(repairLight)`
+  and isDead) -> fire setVisible(true), `SetMaterialFlag(fire, 2, true)` 0x313c78, jumpTo((start + end) * 0.5), setScale 1,
+  sound 119; smoke setVisible(true), middle. Health ratio in (0, 0.3) -> smoke flag 2 off, visible, middle. Otherwise
+  jumpTo(start), setScale 0 on both (setVisible is not called: a car repaired above 30 % keeps a visible smoke node, held at
+  its start, where the BirthRate track is 0). The finished branch (+901): jumpTo(start) on both. The dead branch runs every
+  frame, so a burning car's nodes sit at their timelines' middle plus one frame.
+- `GS3DStuff::SetMaterialType` 0x2dc0a4 / `SetMaterialFlag` 0x2dc0ec recurse through getChildren and set every node whose
+  vt+0x98 getMaterialCount is non-zero; `collada::CParticleSystemSceneNode::getMaterialCount` 0x2a7c04 answers +0x18c, the
+  count of the materials prepareMaterial pushed (1: the scenes' one bound material).
+  So explode's `SetMaterialFlag(scene, 2, false)` reaches both pool nodes (the dead branch sets the fire's again the same
+  frame) and the fade's `SetMaterialType(scene, 25)` turns the fire node (13) into 25.
+- `GS3DStuff::SetColor` 0x2ded04 / `SetAlpha` 0x2df34c act only on node types 'daem' 0x6d656164 / 'daes' 0x73656164 and
+  stop there; the particle node's getType 0x2a6254 is 'daep' 0x70656164. The burned colour 0xff231919 and the fade's alpha
+  do not reach the particles.
+- `GS3DStuff::SetVisibility` 0x2dc038: setVisible (vt+0x50) on every node with materials, recursing into all children.
+  `Vehicle::hideWheels` 0x3090b0 calls it with false on +0x2a4..+0x2b0, the four wheel nodes (`wheel_*-node`), so their
+  whole mesh subtrees are hidden. `postExplosion` 0x30a2ad: +900 = 0, +901 = 1, immobilize, hideWheels.
+- `Vehicle::explode` 0x3130a1 adds the +952 anim_car_explode animator to the car's own scene (0x31312a); in the original
+  that scene is the drawn car. Its 18 bindings: position / rotation on root-node, the four wheel nodes and the front doors,
+  CVisibility on `wheel_*-node1`.
+- `Explosion::loadExplosion` 0x32f668: one global p_explosion_00 node (constructScene, flag 2 off, flag 0x10 on, type 13,
+  invisible, added to the scene manager's root), built at the first `drawExplosion` 0x32f6dd and kept: it belongs to the
+  world, not to any car.
+
+## Port
+
+- `city_vehicle_physics.h/.cpp`: `SetMaterialType` / `SetMaterialFlag(2)` on the scene now also write the two pool nodes'
+  words (the recursion); `EffectNode::timelineStartMs / timelineEndMs` (the node's first-animator range, from `timeline`);
+  `explosionSceneNode(uid)`: a node of the Vehicle's own scene (relative matrix and visibility) while the explode animator
+  runs or after it (none before; a running animator without the +16 scene: logic_error).
+- `city_view.h/.cpp`: `CitySpawnMesh::nodeRanges` (each model node's rigid vertex range, from appendScene, cars only);
+  `citySpawnCarScene` (the Vehicle scene's node words over the model's nodes, plus hideWheels); `poseCitySpawnMesh(...,
+  car)` poses a car from that scene: a rigid node by its live matrix over its authored one, the skins (car_body, interior)
+  re-skinned over the live joints, a hidden node (CVisibility, a hidden parent, or a `wheel_*-node` after hideWheels)
+  collapsed (`cityCollapseVertexRange`, OG-294's collapse, shared with the CityPlayback car's wheels);
+  `citySpawnSmokeFrame` (the pool nodes' anchor, `dummy_p_smoke_00-node` on the posed car); `cityVehiclePoolNodeTime`
+  (an invisible node: none; else the timeline restarted at each new jumpTo, advanced at the setScale scale, held at the
+  ends) and `cityVehiclePoolNodeMode` (13 or 25 only, else logic_error).
+- `vulkan.cpp`: `prepareCityWorldCarEffects` gives every car SpawnPoint slot with the dummy, the Cooper and the race rival
+  their own p_smoke_00 / p_fire_00 instances (the pool templates' scene, clip, texture and surface; their own simulation
+  and vertex range, appended after every other range of the load); `stepCityVehicleEffect` is the one particle step (the
+  CityPlayback car's three nodes, the burst, and every world car's nodes); `updateCityWorldCarEffects` steps each world
+  car's nodes from its Vehicle's words; presentCity draws them with the CityPlayback car's effects, the spawn pose pass
+  poses a car with its Vehicle scene, and the Cooper's and rival's wheels collapse after hideWheels.
+- OG-512: `prepareVehicleEffects` loads the three pool scenes with the world, with or without the opening's CityPlayback
+  car, and `updateVehicleEffects` steps the burst (and the world cars' nodes) when the CityPlayback car's effects are not
+  running (no car, or the next mission's car not yet active).
+- `OPENGANGSTAR_OG511_LEGACY=1`: the diagnostic toggle (the pre-OG-511 drawing: no world car pool nodes, the spawn cars
+  posed as before, the burst only with the CityPlayback car).
+- `OPENGANGSTAR_OG511_WRECK_VIEW=1` (`--explosion-victims-smoke-test` only): the OG-509 segment's frames are drawn from a
+  camera 900 cm back from the wrecks (the game camera looks at a wall there); only the drawn view (the frame's matrix and
+  the particles' billboard view) changes, for frame dumps.
+
+## Not ported, or different (open items)
+
+- The CityPlayback car keeps its own CityVehiclePose::damageEffect particles (one looping instance per node, not the
+  RetailVehicle words) and does not draw the explode animator; the Cooper's and the rival's meshes (poseCityVehicle) draw
+  the hidden wheels but not the animator's node tracks.
+- The pool nodes' lighting (flag 2) is recorded only: the city renderer models no EMF_LIGHTING for any material.
+- From the fade's first frame (after postExplosion) the fire node is type 25 (the recursion), and its particles draw as
+  dark screen-aligned quads around the flame (`screenshots/crop_1788.png`; none before, `crop_1752.png`). The review
+  ("OG-511 review" below) confirmed this is the original's renderer state; no device capture compares the pixels.
+
+## Evidence (`build/reviews/OG-511/logs`)
+
+- `city_vehicle_steering_test --assets` `worldCarWreckDraw` (heap fixture: one aPickup_00 Vehicle 8000 cm from the seated
+  car, the retail animator database): the grab's words (both hidden, 25 / 13) and timelineStart (ranges 0..3333 and
+  0..1000); below 30 % health the smoke alone at 1666 (the renderer's time: 1686, 1706, held at 3333, restarted at the next
+  jumpTo); repaired, the smoke stays visible at 0 with scale 0; dead, the fire (flag 2 on, 500) and the smoke; explode's
+  flag 2 recursion; the animator moving the Vehicle scene's wheel node and, through citySpawnCarScene /
+  poseCitySpawnMesh, the drawn wheel (202 cm) but not the smoke dummy; the authored scene drawing the authored mesh; the
+  root-node's relative moving exactly the nodes under it; a CVisibility-hidden node collapsing with its subtree only;
+  citySpawnSmokeFrame on the dummy; postExplosion's hideWheels collapsing the four wheel subtrees and nothing else; the
+  finished branch's timelineStart; the fade's type 25 on both pool nodes. A material type other than 13 / 25 throws.
+- Mutations (`scripts/mutations.py`, `logs/mutations.log`): 17 of 18 caught (13 / 14 by the heap fixture, 4 / 4 by the
+  smoke); the missed one (the scene's flag 2 not reaching the pool nodes) is not observable at a frame's end: the smoke
+  node's flag is already off (the grab) and the dead branch sets the fire's again in explode's frame.
+- `--explosion-victims-smoke-test` (three identical runs): the OG-509 segment now prints the first wreck in its
+  explosion's frame, 640 ms into its animation (5 smoke / 4 fire particles, root-node moved, the drawn mesh up to 336 cm
+  from its authored pose), after postExplosion (wheels hidden, 4 of 7 node ranges collapsed), the second car burning
+  before its own explosion (7 / 5 particles), and the OG-512 burst (30 particles 672 ms after the blast). Every other line
+  of every smoke is unchanged (frame timing lines aside).
+- Frame dumps (`screenshots/`, OPENGANGSTAR_OG511_WRECK_VIEW=1): the ambulance wreck before, during the explosion
+  animation (burned, wheels flying, fire) and after postExplosion (smoke and fire, no wheels).
+- Matrix (18 cases): byte-identical to the orchestrator's b180 (out and err) with OG-511 on, and with
+  OPENGANGSTAR_OG511_LEGACY=1: no matrix case draws a damaged world car with a visible pool node, an exploding world car,
+  or a world explosion without the CityPlayback car's effects, so no pin moved.
+
+## OG-511 review
+
+Verdict APPROVE-WITH-FIXES (`build/reviews/OG-511/review/review.md`).
+
+- **The fade's type 25 on the fire node is the original's.** `Vehicle::Update`'s fade calls `GS3DStuff::SetMaterialType`
+  (+16 scene, 25) at 0x3149e6 (SetAlpha 0x3149f4). `Vehicle::grabSceneNode` adds both pool nodes to the smoke dummy (+820,
+  the bind slot +0x40) with addChild (vt+0x6c) at 0x3107c0 / 0x3107ce, so they are in the +16 subtree, and the recursion
+  visits every child whatever a node's count (0x2dc0b4 only skips the set). In the `collada::CParticleSystemSceneNode`
+  vtable (0x49da40; the vptr is +0x1c, after the vbase offset 0x1b0, offset-to-top and typeinfo) vt+0x94 is getMaterial
+  0x2a7c0d and vt+0x98 getMaterialCount 0x2a7c05 (+0x18c: the used count of the +0x184 material array prepareMaterial
+  0x2ac8f5 fills from the bind_materials, 1 here); `ISceneNode::setMaterialType` 0x2729b8 writes SMaterial+4 and dirty |= 1.
+  The material is the node's own root library material (each pool instance is its own constructScene: no other car's node
+  changes). `render` 0x2ab179 binds getMaterial(0) through the driver's setMaterial (vt+0x44, 0x2ab22c..0x2ab236) at every
+  draw and prepareMaterial runs only at construction, so renderer 25 (TRANSPARENT_TEXTURE_VERTEX_ALPHA 0x2cbf29:
+  SRC_ALPHA / ONE_MINUS_SRC_ALPHA, MODULATE; `MATERIAL_RENDERERS.md`, the city pipeline 25 of the material proof) draws
+  fire.tga, made for the additive type 13, as the dark quads. SetAlpha 0x2df34c does not reach a 'daep' node, so they do
+  not fade with the car.
+- **hideWheels and the animator's CVisibility.** `GS3DStuff::SetVisibility` 0x2dc038 calls setVisible only on nodes with
+  materials: in the wheel subtrees, the `wheel_*-node1_PIVOT` meshes. The explode animator's CVisibility tracks are on
+  `wheel_*-node1` (no geometry) and hold visible at the timeline's end (heap fixture, aPickup_00), so they never show a
+  PIVOT mesh hideWheels hid: the port's subtree collapse draws the same.
+- **The surviving mutation** (the scene's flag 2 not reaching the pool nodes): explode's SetMaterialFlag(+16, 2, false)
+  0x3130ec runs inside the dead branch, which sets the fire's flag again at 0x313c78 in the same Update; the smoke's is off
+  since the grab. No CityRender caller explodes a world car outside its Update, and the city renderer draws no
+  EMF_LIGHTING, so the word has no observable at a frame's end and no drawn effect: no test added.
+- Comment fixes: explode's SetMaterialFlag is 0x3130ec (was 0x3130d8, the colour bytes), its SetColor calls 0x3130f6 /
+  0x313108, the fade's SetMaterialType 0x3149e6 (was 0x313b4c, a timeline branch).
+- Follow-ups (ticket text in the review): the Cooper's and the race rival's meshes do not draw the explode animator's node
+  tracks; the CityPlayback car's smoke / fire state (`CityVehiclePose::damageEffect`, a looping instance per node) is a
+  second implementation of `Vehicle::Update`'s damage branch beside the RetailVehicle words.

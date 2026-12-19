@@ -80,6 +80,7 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -662,6 +663,31 @@ struct CityVehicleEffect {
     CitySurface surface{};
 };
 
+// OG-511: Vehicle::grabSceneNode 0x310499's two pool nodes of one CityRender world car that owns its explosion (a
+// SpawnPoint car, the Cooper's, the race rival's): p_smoke_00 at +816 (repairGlass) and p_fire_00 at +896 (repairLight),
+// each an instance of the pool scene CityRender::vehicleEffects[0] / [1] holds (CGameFactory pools of 5 that grow on
+// demand, so every car has its own). `vehicle`: whose nodes they are (a new Vehicle grabs fresh ones); `jumps` /
+// `timelineMs`: the node timeline the renderer runs from the car's last ITimelineController::jumpTo.
+struct CityWorldCarEffects {
+    std::array<CityVehicleEffect, 2> nodes;
+    std::weak_ptr<CityVehiclePhysics> vehicle;
+    std::array<uint32_t, 2> jumps{};
+    std::array<float, 2> timelineMs{};
+};
+
+// OG-511 review diagnostic only: OPENGANGSTAR_OG511_LEGACY=1 draws no world car wreck effect (no pool node instances,
+// no Vehicle scene over a SpawnPoint car's mesh, no hidden wheels on a world car) and loads and steps the explosion burst
+// only with the CityPlayback car's effects (the pre-OG-511 / OG-512 behaviour), so the matrix pins can be compared with
+// the earlier baseline. Off in every normal run.
+bool cityOg511Legacy()
+{
+    static const bool legacy = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG511_LEGACY");
+        return value && std::string_view(value) == "1";
+    }();
+    return legacy;
+}
+
 constexpr int skipArtworkWidth = 90;
 constexpr int skipWidth = 180;
 constexpr int skipHeight = 74;
@@ -908,6 +934,14 @@ struct CityRender : CityMaterialPipelines {
     };
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
+    // OG-511: each SpawnPoint car slot's pool nodes (none for a pedestrian slot or a model without dummy_p_smoke_00-node),
+    // and the Cooper's and the race rival's.
+    std::vector<std::optional<CityWorldCarEffects>> spawnCarEffects;
+    // OG-511 diagnostic (--explosion-victims-smoke-test with OPENGANGSTAR_OG511_WRECK_VIEW=1 only): the frame is drawn
+    // from this camera instead of the CameraManager's, for frame dumps of a wreck the game camera does not see. The
+    // game (spawns, culling of the static batches, transparent order, combat) keeps the CameraManager's camera.
+    std::optional<RetailCameraNode> diagnosticCameraView;
+    std::optional<CityWorldCarEffects> cooperCarEffects, rivalCarEffects;
     std::vector<std::optional<SpawnPose>> spawnPoses;
     // OG-470: this gameplay update's SpawnPoint::UpdateSpawnCenters inputs (CitySpawnCenters, captured at its start by
     // captureCitySpawnFrame, cleared at the end of presentCity). `despawned`: this frame's list-0 walk ran at its start
@@ -1844,7 +1878,9 @@ void resetVehicleEffect(CityVehicleEffect& effect)
 
 void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawData& draw)
 {
-    if (!city.opening.vehicleActor) return;
+    // OG-512: the pools (SceneNodeManager::findOrCreatePool, every Vehicle's grabSceneNode) and Explosion::loadExplosion's
+    // one node (GS3DStuff::load) belong to the world load, not to the CityPlayback car.
+    if (!city.opening.vehicleActor && cityOg511Legacy()) return;
     // OG-393: the original's resource names (.rodata 0x41f6dc / 0x41f6f0, SceneNodeManager::findOrCreatePool;
     // 0x4271cc, Explosion::loadExplosion), which also key the effect libraries in the load's owner.
     constexpr std::array<const char*, 3> paths{"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae"};
@@ -1904,6 +1940,52 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
         effect.scene = std::move(scene);
         effect.simulation.emplace(cityParticleSystem(effect.scene));
     }
+}
+
+// OG-511: the pool nodes of every CityRender world car that can own its explosion, each with its own vertex range after
+// every other range of the load (appended last, so no earlier range moves): Vehicle::grabSceneNode 0x310499 grabs them
+// for a model with dummy_p_smoke_00-node, from pools that grow on demand (a grab never fails), so each SpawnPoint car slot
+// (its model fixed by the pool) and the Cooper's and the race rival's car get theirs here.
+void prepareCityWorldCarEffects(CityRender& city, CityDrawData& draw, std::optional<size_t> cooperActor,
+                                std::optional<size_t> rivalActor)
+{
+    city.spawnCarEffects.assign(city.spawnMeshes.size(), std::nullopt);
+    if (cityOg511Legacy()) return;
+    const auto& smoke = city.vehicleEffects[0];
+    const auto& fire = city.vehicleEffects[1];
+    if (smoke.texture.empty() || fire.texture.empty()) {
+        // prepareVehicleEffects reported the unreadable pool scene; the wrecks then draw without their particles.
+        std::cerr << "OG-511: the world cars' p_smoke_00 / p_fire_00 pool scenes are not loaded.\n";
+        return;
+    }
+    const auto hasDummy = [](const CityActor& actor) {
+        return std::any_of(actor.model.nodes.begin(), actor.model.nodes.end(),
+                           [](const CityNode& node) { return node.name == "dummy_p_smoke_00-node"; });
+    };
+    const auto grab = [&] {
+        CityWorldCarEffects car;
+        for (size_t i = 0; i < car.nodes.size(); ++i) {
+            const auto& pool = city.vehicleEffects[i];
+            auto& node = car.nodes[i];
+            node.scene = pool.scene;
+            node.clip = pool.clip;
+            node.node = pool.node;
+            node.texture = pool.texture;
+            node.surface = pool.surface;
+            node.surface.node = std::make_shared<CitySurfaceNode>();
+            node.firstVertex = static_cast<uint32_t>(draw.vertices.size());
+            node.surface.firstIndex = node.firstVertex; // Nonindexed particle vertex range.
+            draw.vertices.resize(draw.vertices.size() + size_t(node.scene.particleEmitters.front().maxParticles) * 6);
+            node.simulation.emplace(cityParticleSystem(node.scene));
+        }
+        return car;
+    };
+    for (size_t slot = 0; slot < city.spawnMeshes.size(); ++slot) {
+        const auto& actor = *city.spawnMeshes[slot].actor;
+        if (!actor.fightIdle && hasDummy(actor)) city.spawnCarEffects[slot] = grab();
+    }
+    if (cooperActor && hasDummy(city.opening.actors.at(*cooperActor))) city.cooperCarEffects = grab();
+    if (rivalActor && hasDummy(city.opening.actors.at(*rivalActor))) city.rivalCarEffects = grab();
 }
 
 // OG-132: GS3DStuff::load steps 4, 7 and 8. sunNode is the city's "sun_dummy-node" (its
@@ -1988,9 +2070,109 @@ void updateCitySky(CityRender& city, const CityCameraPose& pose)
             citySkyVertex(glow.billboard.vertices()[i], glow.billboard.vertices()[i].position);
 }
 
-void updateVehicleEffects(CityRender& city, double deltaMs)
+// OG-511: one frame of a vehicle particle node, the one step of the CityPlayback car's effects, the explosion burst and
+// every world car's pool nodes: the node's timeline at `animation` ms (the emitter node's own track and, when `emit`, the
+// BirthRate track there), under `root`; then collada::CParticleSystemSceneNode::OnAnimate 0x2a7189 on the node's clock.
+void stepCityVehicleEffect(CityVehicleEffect& effect, float animation, bool emit, const CityParticleFrame& root, float ms)
 {
-    if (!city.playback.vehicle) return;
+    const auto frame = cityParticleFrame(effect.scene, effect.node, effect.clip, animation, root);
+    effect.surface.node->origin = frame.origin;
+    effect.world = cityParticleWorld(frame);
+    // The original track takes integer ms (CAnimationTrack::applyValue(int, ...), OG-160).
+    effect.simulation->settings.birthRate =
+        emit ? cityParticleBirthRate(effect.scene.particleEmitters.front(), static_cast<int32_t>(animation)) : 0.f;
+    // collada::CParticleSystemSceneNode::OnAnimate 0x2a7189: update((float)timeMs / 1000).
+    effect.clockMs += ms;
+    effect.simulation->worldMatrix = &effect.world;
+    effect.simulation->onAnimate(static_cast<uint32_t>(effect.clockMs));
+    effect.particles = cityParticles(*effect.simulation);
+}
+
+// OG-511: one world car's pool nodes in one frame, from the words its Vehicle::Update (0x313b01's damage and dead branches,
+// RetailVehicle::update) and explode wrote (CityVehiclePhysics::Effects): a node is drawn and animated only while
+// setVisible left it visible (ISceneNode::OnAnimate and OnRegisterSceneNode skip an invisible node); its timeline starts
+// at each jumpTo and runs at the setScale scale (the scene's OnAnimate after GS3DStuff::update, CTimelineController::update
+// holding a one-shot at its ends), and its BirthRate track at that time decides the emission (0 at the start, where
+// timelineStart leaves a healthy car's nodes; 7.5 / 6 at the middle, where the damage and dead branches hold them). The
+// grab's and the fade's SetMaterialType (25 smoke, 13 fire, 25 both once fading) select the node's material type.
+// `anchor`: dummy_p_smoke_00-node on the drawn car, the nodes' parent (none: the car is not drawn).
+void stepCityWorldCarEffects(CityWorldCarEffects& car, const std::shared_ptr<CityVehiclePhysics>& body,
+                             const std::optional<CityParticleFrame>& anchor, float ms)
+{
+    if (car.vehicle.expired() || car.vehicle.lock() != body) {
+        for (auto& node : car.nodes) resetVehicleEffect(node);
+        car.vehicle = body;
+        car.jumps = {};
+        car.timelineMs = {};
+    }
+    const bool owned = body && body->ownsExplosion() && body->effects().hasEffectNodes;
+    for (size_t i = 0; i < car.nodes.size(); ++i) {
+        auto& effect = car.nodes[i];
+        const auto* words = owned ? (i ? &body->effects().light : &body->effects().glass) : nullptr;
+        const auto time = words && anchor ? cityVehiclePoolNodeTime(*words, car.jumps[i], car.timelineMs[i], ms)
+                                          : std::nullopt;
+        if (!time) {
+            effect.particles.clear();
+            continue;
+        }
+        effect.surface.materialMode = cityVehiclePoolNodeMode(words->materialType);
+        stepCityVehicleEffect(effect, *time, true, *anchor, ms);
+    }
+}
+
+// OG-511: every world car's pool nodes in one frame (SpawnPoint cars by slot, the Cooper's, the race rival's).
+void updateCityWorldCarEffects(CityRender& city, float ms)
+{
+    for (size_t slot = 0; slot < city.spawnCarEffects.size(); ++slot) {
+        auto& car = city.spawnCarEffects[slot];
+        if (!car || slot >= city.spawnPoses.size()) continue;
+        const auto& pose = city.spawnPoses[slot];
+        std::shared_ptr<CityVehiclePhysics> body = pose && pose->objectType == 3 ? pose->body.physics : nullptr;
+        std::optional<CityParticleFrame> anchor;
+        if (body) {
+            const auto& mesh = city.spawnMeshes.at(slot);
+            const auto scene = citySpawnCarScene(mesh, *body);
+            auto rotation = pose->rotation;
+            rotation[2] = pose->motion.yaw;
+            anchor = citySpawnSmokeFrame(mesh, pose->motion.position, rotation, scene ? &*scene : nullptr);
+        }
+        stepCityWorldCarEffects(*car, body, anchor, ms);
+    }
+    if (city.cooperCarEffects) {
+        const auto& body = city.locoCooperBody.physics;
+        const auto anchor = body && city.locoCooper && city.cooperActor
+            ? cityVehicleSmokeFrame(city.opening.actors.at(*city.cooperActor), *city.locoCooper) : std::nullopt;
+        stepCityWorldCarEffects(*city.cooperCarEffects, body, anchor, ms);
+    }
+    if (city.rivalCarEffects) {
+        const auto* race = city.playback.script33Race ? &*city.playback.script33Race : nullptr;
+        const auto body = race ? race->rivalBody.physics : nullptr;
+        const auto anchor = body && city.raceRivalActor
+            ? cityVehicleSmokeFrame(city.opening.actors.at(*city.raceRivalActor), race->rival) : std::nullopt;
+        stepCityWorldCarEffects(*city.rivalCarEffects, body, anchor, ms);
+    }
+}
+
+// The CityPlayback car's smoke / fire / explosion (`playbackEffects`: its effects run in this frame), the explosion burst
+// and (OG-511) every world car's pool nodes.
+void updateVehicleEffects(CityRender& city, double deltaMs, bool playbackEffects = true)
+{
+    const auto ms = static_cast<float>(std::clamp(deltaMs, 0., 50.));
+    if (cityOg511Legacy() && !playbackEffects) return;
+    if (!playbackEffects || !city.playback.vehicle) {
+        if (cityOg511Legacy()) return;
+        // OG-512: a world car's drawExplosion burst without the CityPlayback car's effects (no car, or the next mission's
+        // car not yet active): the one node at its position, as with them.
+        auto& burst = city.vehicleEffects[2];
+        if (city.worldExplosionBurst && !burst.texture.empty()) {
+            burst.elapsedMs += ms;
+            const auto duration = static_cast<float>(burst.clip.durationMs);
+            const auto animation = std::min(burst.elapsedMs, duration);
+            stepCityVehicleEffect(burst, animation, animation < duration, CityParticleFrame{*city.worldExplosionBurst}, ms);
+        }
+        updateCityWorldCarEffects(city, ms);
+        return;
+    }
     const auto& vehicle = *city.playback.vehicle;
     const auto& actor = city.opening.actors[*city.opening.vehicleActor];
     const auto damage = vehicle.damageEffect();
@@ -2004,7 +2186,6 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
     const std::array active{anchor.has_value() && damage != CityVehiclePose::DamageEffect::none,
                             anchor.has_value() && damage == CityVehiclePose::DamageEffect::fire,
                             vehicle.exploded || city.worldExplosionBurst.has_value()};
-    const auto ms = static_cast<float>(std::clamp(deltaMs, 0., 50.));
     for (size_t i = 0; i < active.size(); ++i) {
         auto& effect = city.vehicleEffects[i];
         if (effect.texture.empty()) continue;
@@ -2015,20 +2196,10 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
         const auto animation = std::min(effect.elapsedMs, duration);
         const bool emit = active[i] && (!burst || animation < duration);
         const CityParticleFrame vehicleRoot{burst && city.worldExplosionBurst ? *city.worldExplosionBurst : vehicle.position};
-        const auto frame = cityParticleFrame(effect.scene, effect.node, effect.clip, animation,
-                                             burst ? vehicleRoot : anchor.value_or(vehicleRoot));
-        effect.surface.node->origin = frame.origin;
-        effect.world = cityParticleWorld(frame);
-        // The original track takes integer ms (CAnimationTrack::applyValue(int, ...), OG-160).
-        effect.simulation->settings.birthRate =
-            emit ? cityParticleBirthRate(effect.scene.particleEmitters.front(), static_cast<int32_t>(animation)) : 0.f;
-        // collada::CParticleSystemSceneNode::OnAnimate 0x2a7189: update((float)timeMs / 1000).
-        effect.clockMs += ms;
-        effect.simulation->worldMatrix = &effect.world;
-        effect.simulation->onAnimate(static_cast<uint32_t>(effect.clockMs));
-        effect.particles = cityParticles(*effect.simulation);
+        stepCityVehicleEffect(effect, animation, emit, burst ? vehicleRoot : anchor.value_or(vehicleRoot), ms);
         if (!active[i]) effect.elapsedMs = 0;
     }
+    if (!cityOg511Legacy()) updateCityWorldCarEffects(city, ms);
 }
 
 // OG-502: CityRender::hud's RetailHudInput. CHudManager::show / driving reach Radio::show 0x32a661 (the driving IHud's
@@ -7011,6 +7182,62 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
               << " frames later.\n" << std::flush;
 }
 
+// OG-511: a SpawnPoint car's wreck as presentCity last drew it: its pool nodes' words and particles, the explode
+// animator's root-node, how far the drawn mesh is from its authored pose, and its hidden node ranges.
+struct CitySpawnWreckDraw {
+    std::string line;
+    float movedCm = 0;
+    size_t hiddenRanges = 0;
+};
+
+CitySpawnWreckDraw citySpawnWreckReport(CityRender& render, size_t slot, const char* when)
+{
+    const auto& pose = render.spawnPoses.at(slot);
+    const auto& car = render.spawnCarEffects.at(slot);
+    if (!pose || !pose->body.physics || !car)
+        throw std::runtime_error("OG-511 smoke: the SpawnPoint car slot has no Vehicle or no pool nodes.");
+    const auto& body = *pose->body.physics;
+    const auto& effects = body.effects();
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(1) << "OG-511: SpawnPoint car " << slot << " " << when << " (presented frame "
+         << render.probe.presented << "):";
+    for (size_t i = 0; i < car->nodes.size(); ++i) {
+        const auto& words = i ? effects.light : effects.glass;
+        const auto& node = car->nodes[i];
+        line << (i ? " p_fire_00" : " p_smoke_00") << " visible " << words.visible << " lighting " << words.lighting
+             << " type " << words.materialType << " timeline " << car->timelineMs[i] << " of " << words.timelineEndMs
+             << " (scale " << words.timelineScale << ", " << words.jumps << " jumps) birth rate "
+             << node.simulation->settings.birthRate << ", " << node.particles.size() << " particles;";
+    }
+    const auto& mesh = render.spawnMeshes.at(slot);
+    auto rotation = pose->rotation;
+    rotation[2] = pose->motion.yaw;
+    std::vector<CityVertex> authored(mesh.source.size());
+    poseCitySpawnMesh(mesh, pose->motion.position, rotation, 0, authored.data());
+    float moved = 0;
+    for (size_t i = 0; i < authored.size(); ++i) {
+        const auto& drawn = render.vertices.at(mesh.firstVertex + i).position;
+        moved = std::max(moved, std::hypot(drawn[0] - authored[i].position[0], drawn[1] - authored[i].position[1],
+                                           drawn[2] - authored[i].position[2]));
+    }
+    size_t hidden = 0, wheels = 0;
+    for (const auto& range : mesh.nodeRanges) {
+        const auto* first = render.vertices.data() + mesh.firstVertex + range.firstVertex;
+        const bool collapsed = range.vertexCount > 1 && std::all_of(first, first + range.vertexCount,
+            [&](const CityVertex& vertex) { return vertex.position == first->position; });
+        hidden += collapsed ? 1 : 0;
+        const auto& name = mesh.actor->model.nodes.at(range.node).name;
+        wheels += name.compare(0, 6, "wheel_") == 0 ? 1 : 0;
+    }
+    const auto root = body.explosionSceneNode("root-node");
+    line << " animator " << (effects.explosionAnimation ? "on" : "off") << ", root-node ";
+    if (root) line << "at (" << root->relative[12] << ", " << root->relative[13] << ", " << root->relative[14] << ")";
+    else line << "-";
+    line << ", drawn mesh up to " << moved << " cm from its authored pose; wheels hidden " << effects.wheelsHidden
+         << ", hidden node ranges " << hidden << " of " << mesh.nodeRanges.size() << " (" << wheels << " wheel ranges).";
+    return {line.str(), moved, hidden};
+}
+
 // OG-427 (--explosion-victims-smoke-test): the player's car explodes beside a SpawnPoint pedestrian and a traffic car on
 // the real assets after the Continue smoke's restore, the player seated in it. Labelled harness shortcuts: the car's
 // health is set to 0 with its Vehicle::Update dead timer at 4900 ms (as a script's
@@ -7163,6 +7390,17 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         firstBody->setHealth(0); // the harness shortcut (a dead car)
         firstVehicle.setDeathTimer(4900);
         const auto secondHealth = secondVehicle.state().health;
+        // OG-511 diagnostic: frame dumps of the wrecks from 900 cm back towards the Hummer, 500 cm up (the game camera
+        // looks at the wall between). Only the drawn view changes (CityRender::diagnosticCameraView).
+        if (const char* view = std::getenv("OPENGANGSTAR_OG511_WRECK_VIEW"); view && std::string(view) == "1") {
+            auto node = render.camera.manager.node;
+            const auto& target = firstAt->first;
+            node.target = {target[0] + direction[0] * 200, target[1] + direction[1] * 200, target[2] + 80};
+            node.position = {target[0] - direction[0] * 900, target[1] - direction[1] * 900, target[2] + 500};
+            render.diagnosticCameraView = node;
+            std::cout << "OG-511 diagnostic: the frame is drawn from (" << node.position[0] << ", " << node.position[1]
+                      << ", " << node.position[2] << ") towards the wrecks.\n" << std::flush;
+        }
         // AchievementManager::recordDestroyedVehicle 0x345ae5's incrementStat(12, 1) (the frame drains the playback's count).
         if (!render.achievements) throw std::runtime_error("Chain-explosion smoke: no AchievementManager.");
         const auto destroyedVehicles = [&] { return render.achievements->stat(12); };
@@ -7180,6 +7418,17 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
                   << secondVehicle.state().health << ".\n" << std::flush;
         if (!burst || !secondVehicle.isDead() || destroyedVehicles() != destroyed + 1)
             throw std::runtime_error("Chain-explosion smoke: the explosion did not draw, record, or wreck the second car.");
+        // OG-511: the first wreck as drawn in its explosion's frame (its dead branch made both nodes visible at their
+        // timelines' middle 7 frames before; at 7.5 / 6 particles a second neither has emitted yet).
+        // (OPENGANGSTAR_OG511_LEGACY=1 draws no world car pool nodes: these reports and checks are left out.)
+        const bool reportWrecks = !cityOg511Legacy();
+        if (reportWrecks) {
+            std::cout << citySpawnWreckReport(render, *first, "in its explosion's frame").line << '\n' << std::flush;
+            const auto& words = firstBody->effects();
+            if (!words.light.visible || !words.glass.visible || !words.explosionAnimation)
+                throw std::runtime_error("OG-511 smoke: the exploding wreck's pool nodes are hidden or it runs no animator.");
+        }
+        bool midReported = !reportWrecks, finishedReported = !reportWrecks, burningReported = !reportWrecks;
         if (!car.occupied || car.health <= 0)
             throw std::runtime_error("Chain-explosion smoke: the blast reached the player's car.");
         // The second car's own timer; a live pedestrian placed beside it just before the timer fires.
@@ -7188,7 +7437,44 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         for (; chainFrames < 400 && secondVehicle.state().deathTimer < 4800 && !secondVehicle.state().explosionFlag;
              ++chainFrames) {
             update(16);
+            // OG-511: the first wreck while its explosion animation runs and once it finished (postExplosion), while its
+            // slot still holds it; the second wreck burning (its own dead branch) a second after the first blast.
+            const bool firstHeld = render.spawnPoses[*first] && render.spawnPoses[*first]->body.physics == firstBody;
+            if (firstHeld && !midReported && chainFrames == 40) {
+                midReported = true;
+                const auto drawn = citySpawnWreckReport(render, *first, "640 ms into its explosion animation");
+                std::cout << drawn.line << '\n' << std::flush;
+                const auto& nodes = render.spawnCarEffects.at(*first)->nodes;
+                if (nodes[0].particles.empty() || nodes[1].particles.empty())
+                    throw std::runtime_error("OG-511 smoke: the exploding wreck draws no fire / smoke.");
+                if (drawn.movedCm < 10)
+                    throw std::runtime_error("OG-511 smoke: the explode animator did not reach the drawn wreck.");
+                // OG-512: the drawExplosion burst node (p_explosion_00, loaded with the world) at the blast.
+                const auto& burstNode = render.vehicleEffects[2];
+                std::cout << "OG-512: the drawExplosion burst node " << (burstNode.texture.empty() ? "not loaded" : "loaded")
+                          << ", " << burstNode.particles.size() << " particles " << burstNode.elapsedMs
+                          << " ms after the blast.\n" << std::flush;
+                if (burstNode.particles.empty())
+                    throw std::runtime_error("OG-512 smoke: the world car's explosion burst draws no particles.");
+            }
+            if (firstHeld && !finishedReported && firstVehicle.state().explosionFinished) {
+                finishedReported = true;
+                const auto drawn = citySpawnWreckReport(render, *first, "after postExplosion");
+                std::cout << drawn.line << '\n' << std::flush;
+                if (!firstBody->effects().wheelsHidden || drawn.hiddenRanges < 4)
+                    throw std::runtime_error("OG-511 smoke: postExplosion did not hide the drawn wreck's wheels.");
+            }
+            if (!burningReported && chainFrames == 60 && render.spawnPoses[*second]) {
+                burningReported = true;
+                std::cout << citySpawnWreckReport(render, *second, "burning, 960 ms after the first blast").line << '\n'
+                          << std::flush;
+                const auto& nodes = render.spawnCarEffects.at(*second)->nodes;
+                if (nodes[0].particles.empty() || nodes[1].particles.empty())
+                    throw std::runtime_error("OG-511 smoke: the burning wreck draws no fire / smoke.");
+            }
         }
+        if (!midReported || !finishedReported || !burningReported)
+            throw std::runtime_error("OG-511 smoke: a wreck state was not reached while its slot held it.");
         victim = livePedestrian(); // one held now (an earlier one may have despawned by distance)
         if (!victim) throw std::runtime_error("Chain-explosion smoke: no live pedestrian for the second blast.");
         auto& walker = *render.spawnPoses[*victim];
@@ -7228,6 +7514,7 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
                   << ", alpha " << (firstBody->effects().sceneAlpha ? std::to_string(*firstBody->effects().sceneAlpha) : "-")
                   << ", +4 0x" << std::hex << firstBody->flags4() << std::dec
                   << (released() ? ", despawned " : ", still held ") << fadeFrames << " frames later.\n" << std::flush;
+        render.diagnosticCameraView.reset();
         if (!released())
             throw std::runtime_error("Chain-explosion smoke: the faded wreck was not despawned (+4 0x800).");
     }
@@ -9159,7 +9446,7 @@ void cityWorldCarDrawExplosion(CityRender& city, const std::array<float, 3>& pos
 }
 
 // OG-509: a world car's material as its Vehicle's scene words leave it: Vehicle::explode's SetMaterialFlag(scene, 2,
-// false) 0x3130d8 and SetColor(scene / interior, 0xff231919, 0) 0x3130ea / 0x3130fa (the CityPlayback car's wreck).
+// false) 0x3130ec and SetColor(scene / interior, 0xff231919, 0) 0x3130f6 / 0x313108 (the CityPlayback car's wreck).
 RetailMaterialState cityWorldCarWreckMaterial(const RetailMaterialState& material, const CityVehiclePhysics::Effects& effects)
 {
     auto wreck = material;
@@ -10834,7 +11121,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     CityBounds spawnQuery;
     // OG-508: CCameraSceneNode's aspect is the driver's screen size, the device screen (569 / 320), not the surface's.
     const auto aspect = float(cityScreen().width) / float(cityScreen().height);
-    const auto camera = cityCameraMatrix(cameraNode, aspect, updateSpawns ? &spawnQuery : nullptr);
+    auto camera = cityCameraMatrix(cameraNode, aspect, updateSpawns ? &spawnQuery : nullptr);
+    if (city.diagnosticCameraView) camera = cityCameraMatrix(*city.diagnosticCameraView, aspect); // OG-511 diagnostic
     if (updateSpawns) updateCitySpawns(city, cameraPose, spawnQuery, *player, vehicle, spawnElapsedMs);
     // OG-320: GS3DStuff::update's checkForDespawn walk (0x2e0880) over the released production car: OG-473, at the
     // frame's start (captureCitySpawnFrame).
@@ -10983,8 +11271,21 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                    updateNextMissionMarker && footMarkerIndex == 30, updateScript33Drive, raceWaypoint != nullptr,
                                    showRaceUnlocks && !script36Completed, showRaceUnlocks,
                                    updateNextMissionMarker && footMarkerIndex == 35, showRaceUnlocks && script36Completed};
-    const bool particlesVisible = std::any_of(city.vehicleEffects.begin(), city.vehicleEffects.end(),
-        [](const CityVehicleEffect& effect) { return !effect.particles.empty(); });
+    // OG-511: the vehicle particle nodes drawn this frame: the CityPlayback car's effects and the burst, then each drawn
+    // world car's pool nodes (a SpawnPoint car's while the spawn pass below draws the ambient cars; the Cooper's while its
+    // car is posed; the race rival's during the race).
+    std::vector<CityVehicleEffect*> drawnEffects;
+    for (auto& effect : city.vehicleEffects) drawnEffects.push_back(&effect);
+    const auto drawWorldCar = [&](std::optional<CityWorldCarEffects>& car) {
+        if (car) for (auto& node : car->nodes) drawnEffects.push_back(&node);
+    };
+    if (!city.spawnPoses.empty() && city.payphoneGameplayMs && !failed && !postFightMs && !payphoneMs)
+        for (size_t slot = 0; slot < city.spawnCarEffects.size(); ++slot)
+            if (!citySpawnSlotIsPlaybackCar(city, slot)) drawWorldCar(city.spawnCarEffects[slot]);
+    if (cooperPose) drawWorldCar(city.cooperCarEffects);
+    if (race) drawWorldCar(city.rivalCarEffects);
+    const bool particlesVisible = std::any_of(drawnEffects.begin(), drawnEffects.end(),
+        [](const CityVehicleEffect* effect) { return !effect->particles.empty(); });
     if (updateSpawns || !city.skins.empty() || updateVehicle || city.restoreVehicleGeometry || updateWalkMarker ||
         updateRouteMarker || updateVehicleMarker || updateNextMissionMarker || updateHummerMarker || updateShopMarker ||
         updateLcMarker || updatePostLcDriveMarker || updateCooperNextMarker || updateBasketballMarker || updatePostBasketballMarker || updateRepairDriveMarker || updateRepairShopMarker || updateDeliveryMarker || updateElToroDestination || updateElToroDrive || updateVanDrive || updateMissionCarDrive || updateScript19Return || walkMarker || cooperPose || race || showRaceUnlocks || showMinimap || particlesVisible || lights) {
@@ -10994,10 +11295,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             // OG-294: Vehicle::hideWheels 0x3090b0 (postExplosion) sets the four wheel nodes invisible; the
             // production car's wheels are its posed wheel vertex ranges, collapsed so they draw nothing.
             if (const auto* exploded = cityMissionCarExplosion(city); exploded && exploded->wheelsHidden)
-                for (const auto& wheel : city.wheels) {
-                    auto* first = city.vertices.data() + city.vehicleFirstVertex + wheel.firstVertex;
-                    for (size_t i = 1; i < wheel.vertexCount; ++i) first[i].position = first[0].position;
-                }
+                for (const auto& wheel : city.wheels)
+                    cityCollapseVertexRange(city.vertices.data() + city.vehicleFirstVertex + wheel.firstVertex,
+                                            wheel.vertexCount);
         }
         poseCityActors(city.opening, city.skins, city.playback, city.vertices.data(),
                        actorSceneMs, actorMissionMs, actorScene, &city.terrain,
@@ -11127,9 +11427,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 auto* vertices = city.vertices.data() + mesh.firstVertex;
                 auto rotation = pose->rotation;
                 rotation[2] = pose->motion.yaw;
+                // OG-511: a car's Vehicle scene (explode's animator, its CVisibility tracks and hideWheels) over its mesh.
+                const auto carScene = !cityOg511Legacy() && !pose->npc && pose->body.physics
+                    ? citySpawnCarScene(mesh, *pose->body.physics) : std::nullopt;
                 poseCitySpawnMesh(mesh, pose->motion.position, rotation, pose->motion.clipTimeMs,
                                   vertices, pose->motion.walking,
-                                  pose->npc ? cityPedestrianClip(*pose->npc) : std::pair<const CityAnimationClip*, double>{});
+                                  pose->npc ? cityPedestrianClip(*pose->npc) : std::pair<const CityAnimationClip*, double>{},
+                                  carScene ? &*carScene : nullptr);
                 std::memcpy(static_cast<char*>(mapped) + mesh.firstVertex * sizeof(CityVertex),
                             vertices, mesh.source.size() * sizeof(CityVertex));
             }
@@ -11137,16 +11441,19 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         // OG-160: getRenderData over the driver ETS_VIEW matrix (the CameraManager node's lookAt,
         // OnRegisterSceneNode 0x256fbd) and the node material's SMaterial+0x54 color.
         std::optional<std::array<float, 16>> particleView;
-        for (const auto& effect : city.vehicleEffects) {
+        for (const auto* drawn : drawnEffects) {
+            const auto& effect = *drawn;
             if (effect.particles.empty()) continue;
             if (!particleView) {
+                // (OG-511 diagnostic: the drawn camera's view, as the frame's matrix.)
+                const auto& viewNode = city.diagnosticCameraView ? *city.diagnosticCameraView : cameraNode;
                 RetailVisibilityCamera retailCamera;
-                retailCamera.position = cameraNode.position;
-                retailCamera.target = cameraNode.target;
-                retailCamera.up = cameraNode.up;
-                retailCamera.fovRadians = cameraNode.fov;
-                retailCamera.nearValue = cameraNode.nearValue;
-                retailCamera.farValue = cameraNode.farValue;
+                retailCamera.position = viewNode.position;
+                retailCamera.target = viewNode.target;
+                retailCamera.up = viewNode.up;
+                retailCamera.fovRadians = viewNode.fov;
+                retailCamera.nearValue = viewNode.nearValue;
+                retailCamera.farValue = viewNode.farValue;
                 retailCamera.aspect = aspect;
                 particleView = retailVisibilityFrustum(retailCamera).view;
             }
@@ -11176,6 +11483,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             const auto offsets = cityVehicleWheelOffsets(actor, *cooperPose, geometry.wheels, city.terrain);
             poseCityVehicle(actor, *cooperPose, city.cooperVertices, geometry.wheels,
                             geometry.vehicleMorphs, vertices, offsets, geometry.nodes);
+            // OG-511: the Cooper's own postExplosion (Vehicle::hideWheels 0x3090b0) over its wheel ranges.
+            if (const auto* body = city.locoCooperBody.physics.get(); body && body->effects().wheelsHidden && !cityOg511Legacy())
+                for (const auto& wheel : geometry.wheels) cityCollapseVertexRange(vertices + wheel.firstVertex, wheel.vertexCount);
             std::memcpy(static_cast<char*>(mapped) + geometry.vehicleFirstVertex * sizeof(CityVertex),
                         vertices, city.cooperVertices.size() * sizeof(CityVertex));
         }
@@ -11186,6 +11496,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             const auto offsets = cityVehicleWheelOffsets(actor, race->rival, geometry.wheels, city.terrain);
             poseCityVehicle(actor, race->rival, city.raceRivalVertices, geometry.wheels,
                             geometry.vehicleMorphs, vertices, offsets, geometry.nodes);
+            // OG-511: the race rival's own postExplosion (Vehicle::hideWheels 0x3090b0) over its wheel ranges.
+            if (const auto* body = race->rivalBody.physics.get(); body && body->effects().wheelsHidden && !cityOg511Legacy())
+                for (const auto& wheel : geometry.wheels) cityCollapseVertexRange(vertices + wheel.firstVertex, wheel.vertexCount);
             std::memcpy(static_cast<char*>(mapped) + geometry.vehicleFirstVertex * sizeof(CityVertex),
                         vertices, city.raceRivalVertices.size() * sizeof(CityVertex));
         }
@@ -11860,7 +12173,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             for (size_t index = mesh.firstSurface; index < mesh.firstSurface + mesh.surfaceCount; ++index) {
                 const auto& surface = city.surfaces[index];
                 if (wreck) {
-                    // Vehicle::explode's flag 2 / burned colour; Vehicle::Update 0x313b4c..0x313b56's fade of an unnamed
+                    // Vehicle::explode's flag 2 / burned colour; Vehicle::Update 0x3149e6..0x3149f4's fade of an unnamed
                     // car: SetMaterialType(scene, 25) (every material a transparent pass) and SetAlpha(scene, alpha, 0)
                     // (material 0 of each mesh node), as the pedestrians' fade.
                     if (!surface.material) throw std::logic_error("OG-509: a SpawnPoint car surface without its material state.");
@@ -11903,7 +12216,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
         }
     }
-    for (auto& effect : city.vehicleEffects) {
+    for (auto* drawn : drawnEffects) {
+        auto& effect = *drawn;
         const auto count = static_cast<uint32_t>(effect.particles.size());
         if (!count) continue;
         effect.surface.indexCount = count * 6;
@@ -17378,7 +17692,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }))
                     playback.script33Race.reset();
             }
-            if (!playback.nextMissionVehicleActive) updateVehicleEffects(*cityRender, delta);
+            updateVehicleEffects(*cityRender, delta, !playback.nextMissionVehicleActive); // OG-511: world cars every frame
             if (cityRender->audio && cityRender->opening.vehicleActor) {
                 const auto& actor = cityRender->opening.actors.at(*cityRender->opening.vehicleActor);
                 const auto& car = playback.vehicle;
@@ -17866,6 +18180,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityHudShow(*render);
                     prepareCityPipeline(*render, size);
                     if (openingSmokeTest) verifyCityMaterialPixels(*render, info.imageFormat, size);
+                    // OG-511: the world cars' pool nodes, after every other vertex range of the load.
+                    prepareCityWorldCarEffects(*render, geometry, geometry.cooperActor, geometry.raceRivalActor);
                     uploadCity(*render, geometry);
                     render->vehicleFirstVertex = geometry.vehicleFirstVertex;
                     const auto firstVehicleVertex = geometry.vertices.begin() + geometry.vehicleFirstVertex;

@@ -531,11 +531,14 @@ class CityVehiclePhysics {
         std::int32_t timelineMs = 0;    // ITimelineController::jumpTo (vt+0xc)
         float timelineScale = 0;        // ITimelineController::setScale (vt+0x48)
         std::uint32_t jumps = 0;        // jumpTo calls (each one restarts the node's animation there)
+        // OG-511: the controller's range (getStartTime / getEndTime) Vehicle::Update read before its jump: the node's
+        // timeline runs from the jump at timelineScale and holds at these ends (a one-shot: loop off at the grab).
+        std::int32_t timelineStartMs = 0, timelineEndMs = 0;
     };
     struct Effects {
         EffectNode glass, light;           // repairGlass (p_smoke_00) / repairLight (p_fire_00); none: no smoke dummy
         bool hasEffectNodes = false;       // the model's dummy_p_smoke_00-node (grabSceneNode +816 / +896 exist)
-        bool sceneLighting = true;         // SetMaterialFlag(scene, 2, false) of explode's effects (0x3130d8)
+        bool sceneLighting = true;         // SetMaterialFlag(scene, 2, false) of explode's effects (0x3130ec)
         std::optional<std::uint32_t> sceneColor, interiorColor; // GS3DStuff::SetColor (explode: 0xff231919)
         std::int32_t sceneMaterialType = 0; // Update's fade: SetMaterialType(scene, 25)
         std::optional<std::uint8_t> sceneAlpha; // Update's fade: GS3DStuff::SetAlpha(scene, alpha, 0)
@@ -545,6 +548,16 @@ class CityVehiclePhysics {
         std::uint32_t fireSounds = 0;      // SoundManager::playEx(119, loop) calls (the dead branch's fire sound)
     };
     const Effects &effects() const;
+    // OG-511: the Vehicle scene's node `uid` (the car model's node of that name, under the scene root +16) while explode's
+    // +952 animator runs on that scene (Effects::explosionAnimation): its relative transformation
+    // (getRelativeTransformation 0x2738b1: the animator's position / rotation tracks), and its own visible flag (the
+    // CVisibility tracks; Vehicle::hideWheels 0x3090b0's GS3DStuff::SetVisibility 0x2dc038 reaches the wheel mesh nodes
+    // through the renderer's wheel ranges instead). None while no explosion animation runs or the scene has no such node.
+    struct SceneNodeWords {
+        std::array<float, 16> relative{}; // a RetailSceneMatrix
+        bool visible = true;
+    };
+    std::optional<SceneNodeWords> explosionSceneNode(const std::string &uid) const;
     // The +4 word (bit 0x800: Vehicle::Update's fade end, checkForDespawn despawns at once).
     std::uint32_t flags4() const;
 

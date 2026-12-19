@@ -1876,6 +1876,11 @@ uint32_t cityAppendDrawnTriangles(std::vector<uint32_t>& out, const std::vector<
     }
     return static_cast<uint32_t>(out.size() - first);
 }
+// OG-511: the vertices one node of a SpawnPoint car's actor model gives its mesh (appendScene's per-node geometry,
+// before its children's): `node` indexes actor.model.nodes, `firstVertex` is relative to the mesh.
+struct CitySpawnNodeRange {
+    size_t node, firstVertex, vertexCount;
+};
 struct CitySpawnMesh {
     size_t firstVertex, firstSurface, surfaceCount;
     std::shared_ptr<const CityActor> actor;
@@ -1883,13 +1888,43 @@ struct CitySpawnMesh {
     std::vector<CitySkinRange> skins;
     CityTerrain::VehicleFootprint footprint;
     std::vector<CityNodePlacement> nodes;
+    std::vector<CitySpawnNodeRange> nodeRanges; // OG-511: a car's (empty for a pedestrian)
 };
+// OG-511: a SpawnPoint car's Vehicle scene over its drawn mesh (CityVehiclePhysics::explosionSceneNode), per node of the
+// actor model: the relative transformation explode's +952 animator (added to the scene at 0x31312a) left (none: the
+// authored one) and the node's own visible flag (the animator's CVisibility tracks); `wheelsHidden`: Vehicle::hideWheels
+// 0x3090b0 (postExplosion), GS3DStuff::SetVisibility 0x2dc038 of the four wheel nodes, which recurses into their meshes.
+struct CitySpawnCarScene {
+    std::vector<std::optional<std::array<float, 16>>> relative;
+    std::vector<bool> visible;
+    bool wheelsHidden = false;
+};
+// None while the car's explosion animation does not run and its wheels are shown (the authored mesh is drawn).
+std::optional<CitySpawnCarScene> citySpawnCarScene(const CitySpawnMesh& mesh, const CityVehiclePhysics& body);
+// OG-511: Vehicle::grabSceneNode 0x310499's anchor of the p_smoke_00 / p_fire_00 pool nodes (dummy_p_smoke_00-node, their
+// parent: RetailVehicle attaches both there) on the posed SpawnPoint car; none for a model without the dummy.
+std::optional<CityParticleFrame> citySpawnSmokeFrame(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
+                                                     const std::array<float, 3>& rotation,
+                                                     const CitySpawnCarScene* car = nullptr);
+// OG-511 (OG-294's collapse, shared): a hidden node's vertices drawn as nothing (every position the range's first).
+void cityCollapseVertexRange(CityVertex* first, size_t count);
+// OG-511: a world car's p_smoke_00 / p_fire_00 pool node in one frame of `ms`, from the words its Vehicle::Update and
+// explode wrote (CityVehiclePhysics::EffectNode). An invisible node is neither animated nor drawn (ISceneNode::OnAnimate
+// and OnRegisterSceneNode test isVisible): none. Otherwise its timeline: restarted at each new jumpTo (`jumps`, the
+// count the renderer saw), advanced by the scene's OnAnimate after GS3DStuff::update at the setScale scale
+// (CTimelineController::update, held at the ends of the one-shot), returned clip-relative (`timelineMs` keeps it).
+std::optional<float> cityVehiclePoolNodeTime(const CityVehiclePhysics::EffectNode& words, uint32_t& jumps,
+                                             float& timelineMs, float ms);
+// OG-511: the node's material type as drawn: Vehicle::grabSceneNode's SetMaterialType (25 the smoke, 13 the fire) or the
+// fade's (25, GS3DStuff::SetMaterialType's recursion). No other type is ever written (std::logic_error).
+CityMaterialMode cityVehiclePoolNodeMode(int32_t type);
 std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityAssets& city,
                                                 const CitySpawnPool& pool, FileSystemBase& assets,
                                                 CityAnimationLibraries& libraries); // OG-389: the load's owner
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false,
-                       std::pair<const CityAnimationClip*, double> clip = {}); // OG-489: cityPedestrianClip's clip
+                       std::pair<const CityAnimationClip*, double> clip = {}, // OG-489: cityPedestrianClip's clip
+                       const CitySpawnCarScene* car = nullptr);              // OG-511: a car's Vehicle scene
 // OG-490: the spawn object's scene root (LevelObject +0x10) as poseCitySpawnMesh places it: SetPosition, the spawn
 // rotation with the pose's yaw, and the metatype scale; the matrix a child of that root (a Character's blood puddle)
 // multiplies its relative transformation by.
