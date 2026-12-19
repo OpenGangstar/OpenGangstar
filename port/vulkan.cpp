@@ -1358,9 +1358,9 @@ struct CityRender : CityMaterialPipelines {
     // are cityHudShow / cityHudHide over it. ScriptManager +16 of the mission cinematics (the startup's CinematicStart ..
     // CinematicEnd states and the timeline cinematics', cityTimelineCinematicStates; setCityScriptManagerState, the one
     // ScriptManager::setState body with the failure cutscene scripts' failureCinematicState) and the timeline scene it
-    // was last set for. `shopMenuHidHud`: GSWeaponShopMenu / GSCarRepairMenu's ctor hid the HUD (cityHudFrameSync).
+    // was last set for, with whether its CinematicStart / CinematicEnd ran (OG-505). `shopMenuHidHud`: GSWeaponShopMenu / GSCarRepairMenu's ctor hid the HUD (cityHudFrameSync).
     int32_t missionCinematicState = 0;
-    const void* missionCinematicScene = nullptr;
+    CityTimelineCinematicPhase missionCinematicPhase;
     bool shopMenuHidHud = false;
     // OG-502 smoke evidence: setState's CHudManager calls, and per HUD pass (presentCity) the frames that drew the
     // HealthBar, the WantedMeter's stars (and their PaintFrames; those in a cinematic frame), the MiniMap and the Cash.
@@ -4827,7 +4827,7 @@ public:
         // OG-502 review: +16 is 0 now, so no timeline scene owns it; the scene the word was set for must not give
         // CinematicEnd's 3 and the bar switch's 0 (State3's WantedLevelManager restore, State0's CHudManager::show
         // under GSFailure) when syncCityMissionCinematicState next sees GSFailure on top.
-        city.missionCinematicScene = nullptr;
+        city.missionCinematicPhase = {};
         city.mission.idle(*this);
         city.menuTexts.setId(2, -1);
         // pushState<GSFailure>: production's failure screen (CityPlayback::missionFailure, set by
@@ -10168,6 +10168,18 @@ bool cityOg502StoreOnly()
     return storeOnly;
 }
 
+// OG-505 review diagnostic only: OPENGANGSTAR_OG505_SCENE_BOUNDS=1 runs a timeline cinematic's setState(1) at the scene
+// start and its 3 / 0 as it leaves (OG-502's timing) instead of at its CinematicStart / CinematicEnd times, so the
+// matrix lines this moves can be compared with the earlier baseline. Off in every normal run.
+bool cityOg505SceneBounds()
+{
+    static const bool bounds = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG505_SCENE_BOUNDS");
+        return value && std::string_view(value) == "1";
+    }();
+    return bounds;
+}
+
 void setCityScriptManagerState(CityRender& city, int32_t& word, int32_t state)
 {
     if (cityOg502StoreOnly() && &word == &city.missionCinematicState) {
@@ -10207,14 +10219,37 @@ void syncCityMissionCinematicState(CityRender& city)
 {
     if (city.startup) return; // its states are applyCityStartupStates'
     const void* scene = nullptr;
+    // OG-505: the scene time and its CinematicStart (15) / CinematicEnd (16) times (city_assets, after the path and
+    // stop wait binds).
+    double elapsedMs = 0;
+    std::optional<uint32_t> startMs, endMs;
     if (!cityFailureStateOnTop(city)) {
-        if (city.payphoneCinematic) scene = &*city.payphoneCinematic;
-        else if (city.postFightCinematic) scene = city.activeMissionCinematic ? static_cast<const void*>(city.activeMissionCinematic)
-                                                                            : static_cast<const void*>(&*city.postFightCinematic);
+        if (city.payphoneCinematic) {
+            scene = &*city.payphoneCinematic;
+            elapsedMs = city.payphoneCinematic->elapsedMs();
+            startMs = city.opening.payphone->cinematicStartMs;
+            endMs = city.opening.payphone->cinematicEndMs;
+        } else if (city.postFightCinematic) {
+            const CityMissionCinematic& played = city.activeMissionCinematic ? *city.activeMissionCinematic
+                                                                             : city.opening.payphone->postFight;
+            scene = city.activeMissionCinematic ? static_cast<const void*>(city.activeMissionCinematic)
+                                                : static_cast<const void*>(&*city.postFightCinematic);
+            elapsedMs = city.postFightCinematic->elapsedMs();
+            if (!played.cinematicStart)
+                throw std::logic_error("OG-505: a CityRender timeline cinematic has no CinematicStart (15).");
+            startMs = played.cinematicStart->timeMs;
+            if (played.cinematicEnd) endMs = played.cinematicEnd->timeMs;
+        }
     }
-    for (const auto state : cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicScene, scene))
+    // A scene whose 16 is its last command ends its section as it leaves (cityTimelineCinematicStates).
+    // OPENGANGSTAR_OG505_SCENE_BOUNDS=1 (review diagnostic only) restores the OG-502 timing: 1 at the scene start, 3 and 0
+    // as it leaves.
+    const bool bounds = cityOg505SceneBounds();
+    const bool startReached = scene && (bounds || elapsedMs >= *startMs);
+    const bool endReached = scene && !bounds && endMs && elapsedMs >= *endMs;
+    for (const auto state :
+         cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicPhase, scene, startReached, endReached))
         setCityScriptManagerState(city, city.missionCinematicState, state);
-    city.missionCinematicScene = scene;
 }
 
 // OG-502: CityRender's own CHudManager calls each frame (cityHudFrameSync, city_view.h) and the mission cinematics' setState
@@ -21245,12 +21280,72 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                         if (render.activeMissionCinematic != &mission.pierCinematic || !render.postFightCinematic)
                             throw std::runtime_error("Script 18 pier checkpoint did not start the pier cinematic.");
-                        if (hudProbe && (cityHudVisible(render) || cityWantedStarProbe(render) != 0))
-                            throw std::runtime_error("OG-502: Script 18's pier cinematic did not hide the wanted stars.");
-                        if (hudProbe) std::cout << "OG-502: Script 18's drive drew " << driveStars
-                                  << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its pier cinematic "
-                                     "drew 0 with the CHudManager hidden.\n" << std::flush;
-                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                        // OG-505: the pier scene's Waits before its CinematicStart run with the HUD shown; setState(1)
+                        // hides it (and the stars) in the update whose scene time reaches the 15. Checked inside the
+                        // scene's own frame loop, so the frames and presses are unchanged.
+                        // OPENGANGSTAR_OG505_SCENE_BOUNDS=1 (review diagnostic): OG-502's probe, at the scene start.
+                        const bool sceneBounds = cityOg505SceneBounds();
+                        if (sceneBounds && hudProbe) {
+                            if (cityHudVisible(render) || cityWantedStarProbe(render) != 0)
+                                throw std::runtime_error("OG-502: Script 18's pier cinematic did not hide the wanted stars.");
+                            std::cout << "OG-502: Script 18's drive drew " << driveStars
+                                      << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its pier "
+                                         "cinematic drew 0 with the CHudManager hidden.\n" << std::flush;
+                        }
+                        const bool pierProbe = hudProbe && !sceneBounds;
+                        const auto pierStartMs = mission.pierCinematic.cinematicStart->timeMs;
+                        const auto shownAtMs = render.postFightCinematic->elapsedMs();
+                        if (pierProbe && (shownAtMs >= pierStartMs || !cityHudVisible(render) ||
+                                          render.missionCinematicState != 0))
+                            throw std::runtime_error("OG-505: Script 18's pier cinematic hid the HUD before its "
+                                                     "CinematicStart.");
+                        std::optional<double> hiddenAtMs, endedAtMs;
+                        const auto pierEndMs = mission.pierCinematic.cinematicEnd->timeMs;
+                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) {
+                            update(16, step % 20 == 0);
+                            if (!pierProbe || !render.postFightCinematic ||
+                                render.activeMissionCinematic != &mission.pierCinematic)
+                                continue;
+                            if (hiddenAtMs) {
+                                // OG-505: CinematicEnd (16) before the scene's last commands: 3 and the bar switch's 0
+                                // in the update reaching it, the HUD shown again while the scene still runs.
+                                const auto elapsed = render.postFightCinematic->elapsedMs();
+                                if (!endedAtMs && (render.missionCinematicState == 0) != (elapsed >= pierEndMs))
+                                    throw std::runtime_error("OG-505: Script 18's pier cinematic did not run its "
+                                                             "CinematicEnd at its time.");
+                                if (!endedAtMs && elapsed >= pierEndMs) {
+                                    if (!cityHudVisible(render))
+                                        throw std::runtime_error("OG-505: Script 18's pier CinematicEnd did not show the HUD.");
+                                    endedAtMs = elapsed;
+                                    std::cout << "OG-505: Script 18's pier CinematicEnd (16) at " << pierEndMs
+                                              << " ms ran setState(3) and the bar switch's 0 in the update reaching scene "
+                                                 "time " << elapsed << " ms (scene end " << mission.pierCinematic.durationMs
+                                              << " ms; presented frame " << render.probe.presented << ").\n" << std::flush;
+                                }
+                                continue;
+                            }
+                            const auto elapsed = render.postFightCinematic->elapsedMs();
+                            if (elapsed < pierStartMs) {
+                                if (!cityHudVisible(render) || render.missionCinematicState != 0)
+                                    throw std::runtime_error("OG-505: Script 18's pier cinematic hid the HUD before its "
+                                                             "CinematicStart.");
+                                continue;
+                            }
+                            if (cityHudVisible(render) || render.missionCinematicState != 1 ||
+                                cityWantedStarProbe(render) != 0)
+                                throw std::runtime_error("OG-502: Script 18's pier cinematic did not hide the wanted stars.");
+                            hiddenAtMs = elapsed;
+                            std::cout << "OG-502: Script 18's drive drew " << driveStars
+                                      << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its pier "
+                                         "cinematic drew 0 with the CHudManager hidden.\n"
+                                      << "OG-505: Script 18's pier cinematic kept the HUD shown at scene time " << shownAtMs
+                                      << " ms; its CinematicStart (15) at " << pierStartMs
+                                      << " ms ran setState(1) in the update reaching scene time " << elapsed
+                                      << " ms (presented frame " << render.probe.presented << ").\n" << std::flush;
+                        }
+                        if (pierProbe && (!hiddenAtMs || !endedAtMs))
+                            throw std::runtime_error("OG-505: Script 18's pier cinematic ended before its CinematicStart "
+                                                     "or CinematicEnd.");
                         if (render.postFightCinematic || !render.weaponShopDrive || !render.hummerRouteScript ||
                             !playback.vehicle || !mission.weaponShopDriveCheckpoint)
                             throw std::runtime_error("Script 18 pier cinematic did not hand off to the weapon shop drive.");

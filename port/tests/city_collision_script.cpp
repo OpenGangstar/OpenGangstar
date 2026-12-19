@@ -1292,21 +1292,63 @@ void verifyCityHudState()
     for (const int32_t s : {0, 1, 3, 4, 6})
         require(run(s, s).empty(), "An unchanged setState did not return at once (0x33f1fa..0x33f206).");
 
-    // cityTimelineCinematicStates: CinematicStart 1, CinematicEnd 3 with the bar switch's 0, both for a replaced scene.
+    // cityTimelineCinematicStates (OG-505): CinematicStart's 1 when the scene time reaches its 15, CinematicEnd's 3 with
+    // the bar switch's 0 when it reaches its 16; a scene that leaves between them gives 3, 0 as it leaves; a replacing
+    // scene gives 1 only once its own 15 is reached.
     int a = 0, b = 0;
     using States = std::vector<int32_t>;
-    require(cityTimelineCinematicStates(0, nullptr, nullptr).empty() && cityTimelineCinematicStates(1, &a, &a).empty(),
-            "An unchanged timeline cinematic changed ScriptManager +16.");
-    require(cityTimelineCinematicStates(0, nullptr, &a) == States{1}, "A timeline cinematic did not start at State1.");
-    require(cityTimelineCinematicStates(2, &a, nullptr) == States{3, 0}, "A timeline cinematic did not end at 3, 0.");
-    require(cityTimelineCinematicStates(2, &a, &b) == States{3, 0, 1}, "A replaced timeline cinematic was not 3, 0, 1.");
+    using Phase = CityTimelineCinematicPhase;
+    {
+        Phase phase;
+        require(cityTimelineCinematicStates(0, phase, nullptr, false, false).empty() && !phase.scene,
+                "No timeline cinematic changed ScriptManager +16.");
+        // The scene runs its Waits before the 15 (weaponShop: 500 ms): +16 stays 0.
+        require(cityTimelineCinematicStates(0, phase, &a, false, false).empty() && phase.scene == &a && !phase.started,
+                "A timeline cinematic set ScriptManager +16 before its CinematicStart.");
+        require(cityTimelineCinematicStates(0, phase, &a, true, false) == States{1} && phase.started,
+                "A timeline cinematic did not reach State1 at its CinematicStart.");
+        require(cityTimelineCinematicStates(2, phase, &a, true, false).empty(),
+                "A timeline cinematic between its 15 and 16 changed ScriptManager +16.");
+        // Its 16 comes before the scene's stop (script36Arrival: 800 ms earlier): 3, then 0, once.
+        require(cityTimelineCinematicStates(2, phase, &a, true, true) == States{3, 0} && phase.ended,
+                "A timeline cinematic did not give 3, 0 at its CinematicEnd.");
+        require(cityTimelineCinematicStates(0, phase, &a, true, true).empty(),
+                "A timeline cinematic repeated its CinematicEnd.");
+        require(cityTimelineCinematicStates(0, phase, nullptr, false, false).empty() && !phase.scene,
+                "A timeline cinematic that had run its CinematicEnd changed +16 as it left.");
+    }
+    {
+        Phase phase;
+        require(cityTimelineCinematicStates(0, phase, &a, true, true) == States{1, 3, 0},
+                "A timeline cinematic that reached its 15 and 16 in one frame was not 1, 3, 0.");
+    }
+    {
+        Phase phase;
+        cityTimelineCinematicStates(0, phase, &a, true, false);
+        require(cityTimelineCinematicStates(2, phase, nullptr, false, false) == States{3, 0},
+                "A timeline cinematic that left before its CinematicEnd ran did not end at 3, 0.");
+        cityTimelineCinematicStates(0, phase, &a, true, false);
+        require(cityTimelineCinematicStates(2, phase, &b, false, false) == States{3, 0} && phase.scene == &b &&
+                    !phase.started,
+                "A replacing timeline cinematic before its own 15 was not 3, 0.");
+        require(cityTimelineCinematicStates(0, phase, &b, true, false) == States{1},
+                "A replacing timeline cinematic did not reach State1 at its own 15.");
+        require(cityTimelineCinematicStates(2, phase, &a, true, false) == States{3, 0, 1},
+                "A replaced timeline cinematic was not 3, 0, 1.");
+    }
     bool refused = false;
     try {
-        cityTimelineCinematicStates(5, nullptr, &a);
+        Phase phase;
+        cityTimelineCinematicStates(5, phase, &a, true, false);
     } catch (const std::logic_error&) {
         refused = true;
     }
     require(refused, "A timeline cinematic started over another owner's +16 without a refusal.");
+    {
+        Phase phase;
+        require(cityTimelineCinematicStates(5, phase, &a, false, false).empty(),
+                "A timeline cinematic before its 15 refused another owner's +16.");
+    }
 
     // cityHudFrameSync: the menu's ctor hide / dtor show once per change, then (OG-506) the active IHud from the seat
     // only where no PlayerTest call reaches CHudManager (`seated` set); nullopt leaves the IHud to enterCar / exitCar.

@@ -1805,16 +1805,28 @@ void cityScriptManagerSetState(World& world, int32_t state)
     world.storeCinematicState(state);
 }
 
-// OG-502: the ScriptManager +16 changes of CityRender's timeline cinematics (the payphone cinematic and the mission
-// scenes, CityPayphonePlayback: each is a script's CinematicStart (15, 0x33b614: setState(1)) .. CinematicEnd (16,
-// 0x33b3e6: setState(3)) section whose commands city_assets read into a track). `running` is the scene the word was last
-// set for (nullptr: none), `scene` the one running now (nullptr: none), `state` the word. A scene that ends gives
-// CinematicEnd's 3 and then the bar switch's 0 (ScriptManager::update 0x33f91c..0x33f9a0: State3 sets +84 and moves to
-// State0 once its animation is over): CityRender's track cinematics have no +0x2c bars AnimObject, so their end is both
-// (the bars-up span is not modelled; cityInCinematic is false from the end on). A scene that starts gives 1 (its +88
-// bars-down animation and the bar switch's State1 -> State2 are not modelled either: the track draws the bars). A scene
-// replaced by another in the same frame gives 3, 0, then 1. Nothing when the scene is unchanged.
-std::vector<int32_t> cityTimelineCinematicStates(int32_t state, const void* running, const void* scene);
+// OG-502 / OG-505: the ScriptManager +16 changes of CityRender's timeline cinematics (the payphone cinematic and the
+// mission scenes, CityPayphonePlayback: each is a script's CinematicStart (15, 0x33b614: setState(1) at 0x33bd84) ..
+// CinematicEnd (16, 0x33b3e6: setState(3) at 0x33c16c) section whose commands city_assets read into a track, with the
+// two commands' scene times: CityMissionCinematic::cinematicStart / cinematicEnd, CityPayphoneRoute::cinematicStartMs /
+// cinematicEndMs). `phase` is the scene the word was last set for (nullptr: none) and whether its 15 / 16 ran; `scene`
+// is the one running now (nullptr: none); `startReached` / `endReached` say whether its time has reached its 15 / 16;
+// `state` is the word. The 15 gives 1 (its +88 bars-down animation and the bar switch's State1 -> State2,
+// 0x33f91c..0x33f936, are not modelled: the track draws the bars; the original's CinematicStart then blocks until
+// State2, 0x33bd94 -> 0x33b62c, so the commands after the 15 wait for the bars-down span, which the tracks do not
+// hold). The 16 gives CinematicEnd's 3 and then the bar switch's 0 (ScriptManager::update
+// 0x33f91c..0x33f9a0: State3 sets +84 and moves to State0 once its animation is over): CityRender's track cinematics
+// have no +0x2c bars AnimObject, so the two run in one frame (the bars-up span is not modelled; the original's
+// CinematicEnd blocks until State0, so the commands after the 16 still come after the 0). A scene that leaves after its
+// 15 and before its 16 ran (a 16 that is the scene's last command ends the scene in the frame it is reached; a scene
+// replaced by another) gives 3 and 0 as it leaves; a replacing scene that has reached its 15 then gives 1. Nothing
+// while nothing changes. A 15 while the word is not 0 (another owner's cinematic) throws std::logic_error.
+struct CityTimelineCinematicPhase {
+    const void* scene = nullptr;
+    bool started = false, ended = false;
+};
+std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCinematicPhase& phase, const void* scene,
+                                                 bool startReached, bool endReached);
 
 // OG-502: the CHudManager calls CityRender makes from its own state (vulkan.cpp syncCityHud), in this order:
 //  1. GSWeaponShopMenu::ctor 0x2e3c49 / GSCarRepairMenu::ctor 0x2e1639 hide (CHudManager::hide 0x323d69 at 0x2e3c6e /

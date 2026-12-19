@@ -341,6 +341,9 @@ static void bindCityPathWaits(CityMissionCinematic& scene)
         const auto waitIndex = static_cast<size_t>(&wait - scene.pathWaits.data());
         for (auto& limit : scene.weaponLimits)
             if (limit.pathWaits > waitIndex) limit.timeMs += extra;
+        // OG-505: the CinematicStart / CinematicEnd read after this wait.
+        for (auto* marker : {&scene.cinematicStart, &scene.cinematicEnd})
+            if (*marker && (*marker)->pathWaits > waitIndex) (*marker)->timeMs += extra;
         for (size_t i = wait.motions; i < scene.motions.size(); ++i) scene.motions[i].travel.startMs += extra;
         for (size_t i = wait.fades; i < scene.fades.size(); ++i) scene.fades[i].startMs += extra;
         for (size_t i = wait.audio; i < scene.audio.size(); ++i) scene.audio[i].timeMs += extra;
@@ -427,6 +430,9 @@ static void bindCityStopWaits(CityMissionCinematic& scene,
         const auto waitIndex = static_cast<size_t>(&wait - scene.stopWaits.data());
         for (auto& limit : scene.weaponLimits)
             if (limit.stopWaits > waitIndex) limit.timeMs += extra;
+        // OG-505: the CinematicStart / CinematicEnd read after this wait.
+        for (auto* marker : {&scene.cinematicStart, &scene.cinematicEnd})
+            if (*marker && (*marker)->stopWaits > waitIndex) (*marker)->timeMs += extra;
         for (auto& camera : scene.cameras) shift(camera.startMs, after.cameras);
         for (auto& fade : scene.fades) shift(fade.startMs, after.fades);
         for (auto& line : scene.dialogue) shift(line.startMs, after.dialogue);
@@ -3671,6 +3677,17 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 drives ? drives->size() : 0, scene.fades.size(), scene.audio.size(), scene.deferredDisables.size(),
                 scene.blockingTutorials.size()};
             const auto animationsBefore = animations ? animations->size() : 0;
+            // OG-505: CinematicStart (15) / CinematicEnd (16) at this scene time, at any depth (a PlayScript child
+            // holds the 16 of several scenes). A scene the port plays as one timeline cinematic holds at most one
+            // section (OG-502 review); a second would need its own setState(1) / (3) pair.
+            // A stop command 15 starts the next scene, not this one.
+            if (opcode == 16 || (opcode == 15 && (depth || postFightTail || stopOpcode != 15))) {
+                auto& marker = opcode == 15 ? scene.cinematicStart : scene.cinematicEnd;
+                if (marker)
+                    throw std::runtime_error("unported: a second Cinematic" + std::string(opcode == 15 ? "Start" : "End") +
+                                             " in one retail timeline cinematic.");
+                marker = CityMissionCinematic::CinematicCommand{time, scene.pathWaits.size(), scene.stopWaits.size()};
+            }
             if (opcode == 1) {
                 const auto script = command.integer();
                 command.finish();
@@ -3870,13 +3887,22 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     std::map<std::string, int32_t, std::less<>> payphoneNpcWeapons; // OG-422: script 17's 82 NPCWeapon
     std::vector<uint8_t> fightKilledPayload;
     std::vector<uint8_t> fightDisablePayload;
+    std::optional<uint32_t> payphoneCinematicStartMs, payphoneCinematicEndMs; // OG-505
     const auto readPayphoneCinematic = [&](CityDataReader& stream, uint32_t remaining) {
         uint32_t cinematicMs = 0;
         std::string previousShot;
         for (uint32_t i = 0; i < remaining; ++i) {
             auto command = stream.record();
             const auto opcode = command.integer();
+            if (opcode == 15) { // OG-505: CinematicStart 0x33b614 at this payphone cinematic time.
+                if (payphoneCinematicStartMs)
+                    throw std::runtime_error("unported: a second CinematicStart in the retail payphone cinematic.");
+                payphoneCinematicStartMs = cinematicMs;
+            }
             if (opcode == 16) { // Leave the mission cinematic.
+                if (!payphoneCinematicStartMs)
+                    throw std::runtime_error("unported: the retail payphone cinematic leaves before its CinematicStart.");
+                payphoneCinematicEndMs = cinematicMs;
                 command.finish();
                 bool followCamera = false;
                 for (++i; i < remaining; ++i) {
@@ -4318,6 +4344,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             if (!fightObjective)
                 throw std::runtime_error("Invalid retail payphone fight objective text ID.");
             opening.payphone->gameplayObjective = fightObjective;
+            if (!payphoneCinematicStartMs || !payphoneCinematicEndMs)
+                throw std::runtime_error("Missing retail payphone CinematicStart / CinematicEnd.");
+            opening.payphone->cinematicStartMs = *payphoneCinematicStartMs; // OG-505
+            opening.payphone->cinematicEndMs = *payphoneCinematicEndMs;
             opening.payphone->gameplayTutorial = {0, 0, label(fightTutorial->title), label(fightTutorial->text)};
             opening.payphone->blinkCommandPayload = std::move(fightBlinkPayload);
             opening.payphone->lockCommandPayload = std::move(fightLockPayload);
@@ -4483,6 +4513,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 startScene.finish();
                 previousCinematicShot.clear();
                 auto& closing = route.lcClosingCinematic;
+                closing.cinematicStart = CityMissionCinematic::CinematicCommand{}; // OG-505: the 15 just before the scene's first command
                 closing.fades.push_back({0, 0, false});
                 readCinematic(readCinematic, next, nextLength, 0, closing, lcClosingMoves,
                               lcClosingDialogue, lcClosingPlacements, &lcClosingAnimations,
@@ -4972,6 +5003,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 std::vector<NamedMove> briefingMoves;
                 std::vector<std::pair<uint32_t, CityScriptActorPlacement>> briefingPlacements;
                 route.postBasketballBriefing.fades.push_back({0, 0, false});
+                // OG-505: the 15 comes before the FadeOut the port plays before this scene (postBasketballBriefingFadeMs):
+                // State1 at the scene start is that fade late.
+                route.postBasketballBriefing.cinematicStart = CityMissionCinematic::CinematicCommand{};
                 readCinematic(readCinematic, postBasketball, postBasketballLength, 0, route.postBasketballBriefing,
                               briefingMoves, postBasketballBriefingDialogue, briefingPlacements,
                               nullptr, nullptr, nullptr, 16);
@@ -4988,6 +5022,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     readScriptObject(repairArrivalExit) != "Player")
                     throw std::runtime_error("Invalid retail repair drive or arrival.");
                 repairArrivalStart.finish();
+                route.repairArrival.cinematicStart = CityMissionCinematic::CinematicCommand{}; // OG-505: the 15 before the scene's StopObject
                 const auto repairObjectiveId = readMissionObjective(repairObjective);
                 if (!sheetString(repairObjectiveId, 4))
                     throw std::runtime_error("Invalid retail repair drive objective.");
@@ -5445,6 +5480,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("Missing retail van escape debrief.");
                 enter.finish();
                 endDebrief.finish();
+                // OG-505: 15 at the scene start; the 16 after the Dialog is the scene's last command (as it leaves).
+                route.vanEscapeDebrief.cinematicStart = CityMissionCinematic::CinematicCommand{};
                 const auto line = readDialogueCommand(debrief);
                 route.vanEscapeDebrief.dialogue = resolveDialogue({
                     {0, static_cast<uint32_t>(std::max(0, line.durationMs)), line.textId, line.speaker}});
@@ -5643,6 +5680,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("Missing Script 19 second fight dialogue.");
                 secondBegin.finish();
                 secondEnd.finish();
+                // OG-505: 15 at the scene start; the 16 after the Dialog is the scene's last command (as it leaves).
+                route.script19SecondDebrief.cinematicStart = CityMissionCinematic::CinematicCommand{};
                 const auto secondLine = readDialogueCommand(secondDialogue);
                 route.script19SecondDebrief.dialogue = resolveDialogue({
                     {0, static_cast<uint32_t>(std::max(0, secondLine.durationMs)), secondLine.textId, secondLine.speaker}});
@@ -5683,6 +5722,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 route.script19UnlockedScript = unlockAfterScript19.integer();
                 unlockAfterScript19.finish();
                 closingExit.finish();
+                // OG-505: the 16 after the UnlockScript, at the MissionOver's time (before the reveal fade).
+                route.script19Closing.cinematicEnd = CityMissionCinematic::CinematicCommand{
+                    route.script19MissionOverMs, route.script19Closing.pathWaits.size(), route.script19Closing.stopWaits.size()};
                 const auto closingFollow = readCameraCommand(closingCamera, 13);
                 route.script19Closing.followCameraMs = route.script19MissionOverMs;
                 route.script19Closing.followCameraTransitionMs = static_cast<uint32_t>(std::max(0, closingFollow.transitionMs));
@@ -5769,6 +5811,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     readScriptObject(interludeExit) != "Player")
                     throw std::runtime_error("Invalid Script 20 second encounter entrance.");
                 transition.finish();
+                route.script20Interlude.cinematicStart = CityMissionCinematic::CinematicCommand{}; // OG-505: the 15 before the scene's StopObject
                 previousCinematicShot.clear();
                 nextMissionObjectiveId.reset();
                 readCinematic(readCinematic, nextScript, script20Count, 0, route.script20Interlude,
@@ -5796,6 +5839,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 auto retreatTransition = nextScript.record();
                 if (retreatTransition.integer() != 15) throw std::runtime_error("Missing Script 20 retreat cinematic.");
                 retreatTransition.finish();
+                route.script20Retreat.cinematicStart = CityMissionCinematic::CinematicCommand{}; // OG-505: the 15 just before the scene's first command
                 previousCinematicShot.clear();
                 nextMissionObjectiveId.reset();
                 readCinematic(readCinematic, nextScript, script20Count, 0, route.script20Retreat,
@@ -5827,6 +5871,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("Invalid Script 20 closing sequence.");
                 closingTransition.finish();
                 closingEnd.finish();
+                // OG-505: 15 at the scene start; the 16 after the Dialog is the scene's last command (as it leaves).
+                route.script20Closing.cinematicStart = CityMissionCinematic::CinematicCommand{};
                 const auto closingDialogue = readDialogueCommand(closingLine);
                 route.script20Closing.dialogue = resolveDialogue({
                     {0, static_cast<uint32_t>(std::max(0, closingDialogue.durationMs)), closingDialogue.textId, closingDialogue.speaker}});

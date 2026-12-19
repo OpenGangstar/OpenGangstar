@@ -696,6 +696,44 @@ void testRetail(const char* root)
                 "a path does not leave each waypoint at the arrival radius");
     }
     std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
+    // OG-505: every scene CityRender plays as a timeline cinematic holds its CinematicStart (15) and, unless the 16 is
+    // the scene's last command, its CinematicEnd (16), at the scene times the original runs them (after the Waits /
+    // fades before the 15, before the commands after the 16). postLcTail (pure gameplay) and vanProtectionApproach
+    // (placements and motions only) are not played as timeline cinematics.
+    size_t delayedStarts = 0, earlyEnds = 0;
+    for (const auto& [name, member] : routeScenes()) {
+        const auto& scene = route.*member;
+        const std::string sceneName = name;
+        if (sceneName == "postLcTail" || sceneName == "vanProtectionApproach") {
+            require(!scene.cinematicStart && !scene.cinematicEnd, sceneName + " holds a CinematicStart / CinematicEnd");
+            continue;
+        }
+        require(scene.cinematicStart.has_value(), sceneName + " has no CinematicStart");
+        require(scene.cinematicStart->timeMs <= scene.durationMs &&
+                    (!scene.cinematicEnd || (scene.cinematicStart->timeMs <= scene.cinematicEnd->timeMs &&
+                                             scene.cinematicEnd->timeMs <= scene.durationMs)),
+                sceneName + " has its CinematicStart / CinematicEnd outside the scene");
+        delayedStarts += scene.cinematicStart->timeMs > 0;
+        earlyEnds += scene.cinematicEnd && scene.cinematicEnd->timeMs < scene.durationMs;
+    }
+    using Times = std::array<uint32_t, 3>;
+    const auto times = [](const CityMissionCinematic& scene) {
+        return Times{scene.cinematicStart ? scene.cinematicStart->timeMs : UINT32_MAX,
+                     scene.cinematicEnd ? scene.cinematicEnd->timeMs : UINT32_MAX, scene.durationMs};
+    };
+    require(times(route.weaponShopCinematic) == Times{1000, 3000, 3250} &&
+                times(route.postBasketballAmbush) == Times{1600, 10897, 11547} &&
+                times(route.script36Arrival) == Times{1000, 14466, 15766} &&
+                times(route.script36Closing) == Times{400, 5400, 7400} &&
+                times(route.script19Closing) == Times{0, 3400, 3900} &&
+                times(route.vanEscapeDebrief) == Times{0, UINT32_MAX, 0} &&
+                times(opening.payphone->postFight) == Times{1500, 8725, 8975},
+            "OG-505 scene CinematicStart / CinematicEnd times changed");
+    require(opening.payphone->cinematicStartMs == 500 && opening.payphone->cinematicEndMs == 15900 &&
+                opening.payphone->cinematicDurationMs == 16779,
+            "OG-505 payphone CinematicStart / CinematicEnd times changed");
+    require(delayedStarts == 18 && earlyEnds == 43, "OG-505 scene count with a delayed 15 / an early 16 changed: " +
+                                                        std::to_string(delayedStarts) + " / " + std::to_string(earlyEnds));
 }
 } // namespace
 

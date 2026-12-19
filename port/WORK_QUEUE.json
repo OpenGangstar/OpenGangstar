@@ -10727,9 +10727,9 @@
     },
     {
       "id": "OG-505",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender cinematic setState timing and remaining CHudManager callers: run setState(1)/(3) at the original CinematicStart (15) / CinematicEnd (16) commands rather than the timeline scene start/stop (up to ~1 s apart in 10 scenes); bars-up span (3 then 0 currently same frame); mission cinematic skip button not drawn; HUD drawn under script fades; model the other CHudManager show/hide callers (GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSInGameMenu::update, Vehicle::onCameraEnter, StartRace show 0x33bbb2); CityRender race StartRace wanted store/restore; failure during a timeline scene (unported). OG-502 review.",
-      "notes": ""
+      "notes": "DONE BATCH188 (slice): timeline cinematics run CHudManager setState(1) at CinematicStart 15 (0x33b614, 0x33bd84) and setState(3) then 0 at CinematicEnd 16 (0x33b3e6, 0x33c16c) at their scene times (CityMissionCinematic::cinematicStart / cinematicEnd, payphone 500 / 15900 ms). Matrix moved in 16 cases (HUD counts, State1/State3 population counters, three Script 28 vitals lines via the shared lrand48 stream); OPENGANGSTAR_OG505_SCENE_BOUNDS=1 restores b187. Rest split into OG-539..OG-543."
     },
     {
       "id": "OG-506",
@@ -10921,6 +10921,36 @@
       "id": "OG-538",
       "status": "TODO",
       "description": "Audit pool / effect / highlight scenes for CVisibility / CFloat tracks that readClipIndexed drops (OG-531 extended only cop_lights); fix at the root if more scenes need them.",
+      "notes": ""
+    },
+    {
+      "id": "OG-539",
+      "status": "TODO",
+      "description": "Mission cinematic bars spans: CinematicStart 15 blocks until +16 == 2 (bars-down +0x58, 0x33bd94 -> 0x33b62c, switch 0x33f91c..0x33f936) and CinematicEnd 16 until +16 == 0 (bars-up, 0x33b3f4, 0x33f93e..0x33f958). Needs the +0x2c bars AnimObject with +84 / +88 from Dialog and a timeline delay after each 15 / 16 (OG-505 follow-up 1).",
+      "notes": ""
+    },
+    {
+      "id": "OG-540",
+      "status": "TODO",
+      "description": "postBasketballBriefing: the original 15 precedes the pre-scene FadeOut the port plays, so State1 runs that fade late (OG-505 follow-up 2).",
+      "notes": ""
+    },
+    {
+      "id": "OG-541",
+      "status": "TODO",
+      "description": "Mission cinematic skip button +0x48: draw it and run its press (ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195; overlaps OG-355); enables the blockingCommandsSkipped branches (setState 2 at 15, setState 0 at 0x33cb04) (OG-505 follow-up 3).",
+      "notes": ""
+    },
+    {
+      "id": "OG-542",
+      "status": "TODO",
+      "description": "HUD drawn over script fades instead of faded with them (OG-505 follow-up 4).",
+      "notes": ""
+    },
+    {
+      "id": "OG-543",
+      "status": "TODO",
+      "description": "Other CHudManager show / hide callers (GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSInGameMenu::update, Vehicle::onCameraEnter, StartRace show 0x33bbb2), the race wanted store / restore, a failure during a timeline scene (rewind cinematic action 0x339b4c; GSFailure resets the phase without 3 / 0), and case 16 other statements (PlayerTest +0xf0 mask, Vehicle::startDriving, unsetScriptObjectAction(0x200)) (OG-505 follow-ups 5, 6).",
       "notes": ""
     }
   ],

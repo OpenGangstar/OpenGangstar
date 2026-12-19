@@ -667,8 +667,46 @@ diagnostic: the mission cinematics only store their state) reproduces the earlie
 the old cp31 pin. The opening, retail-session and frame digests do not move (the HUD does not feed them).
 
 Open items: the HUD draws under the script fades (no fade over the HUD); the timeline cinematics' 3 -> 0 is collapsed
-to one frame; the skip button +0x48 is not drawn for the mission cinematics (counted). (The driving HUD's weapon button,
+to one frame (OG-505 moved the 1 / 3 to the 15 / 16 times, below); the skip button +0x48 is not drawn for the mission cinematics (counted). (The driving HUD's weapon button,
 CarBar, radio metatype and the walking / driving switch timing: OG-506 below.)
+
+## OG-505: timeline cinematics run setState at their CinematicStart / CinematicEnd
+
+**The original.** Script::executeCommand case 15 CinematicStart (0x33b614): when ScriptManager::isInCinematic 0x33d04c
+is false, MenuManager::popTo and then ScriptManager::setState(1) at 0x33bd84 (`movs r1, #1` at 0x33c100; 2 when
+areBlockingCommandsSkipped), then (0x33bd94 -> 0x33b62c) the command blocks until +16 is 2 (the bar switch's
+State1 -> State2 once the +88 bars-down animation is over, ScriptManager::update 0x33f91c..0x33f936); when it is
+true the command only blocks until +16 is 2. Case 16 CinematicEnd (0x33b3e6): setState(3) at 0x33c16c when +16 is 2
+(then setState(0) at 0x33cb04 when blocking commands are skipped), then it blocks until +16 is 0 (0x33b3f4; the bar
+switch's State3 -> State0 once the +84 bars-up animation is over, 0x33f93e..0x33f958). So the HUD hide, the wanted
+store / reset / lock, forceDespawn(3) / (5) and the other State1 statements run when the script reaches its 15, not when the commands before it (Waits, FadeOuts) start; State3's
+restore and State0's CHudManager::show run when it reaches its 16, before the commands after it.
+
+**The port.** city_assets records each timeline scene's 15 and 16 scene times (`CityMissionCinematic::cinematicStart` /
+`cinematicEnd`, at any PlayScript depth; `bindCityPathWaits` / `bindCityStopWaits` delay them like a weapon limit;
+`CityPayphoneRoute::cinematicStartMs` / `cinematicEndMs` for script 17). The hand-read scenes whose 15 is read just
+before their first command (lcClosing, postBasketballBriefing, repairArrival, vanEscapeDebrief, script19SecondDebrief,
+script20Interlude / Retreat / Closing) start at time 0; scenes whose 16 is their last command (vanEscapeDebrief,
+script19SecondDebrief, script20Closing) end their section as they leave. `cityTimelineCinematicStates` (city_view.h)
+keeps a `CityTimelineCinematicPhase` (the scene, whether its 15 / 16 ran) and gives 1 in the update whose scene time
+reaches the 15, 3 and 0 in the update reaching the 16 (the bars-up span is still not modelled), 3 and 0 when a scene
+leaves between them, and 1 for a replacing scene only at its own 15. `syncCityMissionCinematicState` (vulkan.cpp)
+feeds it the scene time. 18 scenes have Waits before their 15 (weaponShop 1000 ms, postBasketballAmbush 1600, script36Arrival
+1000, payphone 500, postFight 1500, ...), 43 have commands after their 16 (script36Closing 2000 ms, script36Arrival 1300,
+...): city_cinematic_entrance_test pins them.
+
+`OPENGANGSTAR_OG505_SCENE_BOUNDS=1` (review diagnostic) restores OG-502's timing (1 at the scene start, 3 / 0 as it
+leaves). Smoke evidence: the `OG-505:` lines of the continue / pedestrian-hit smokes (script 18's pier cinematic keeps
+the HUD shown until its 15 at 400 ms, hides it in the update reaching 400 ms, and shows it again at its 16 at 10050 ms,
+before the scene end at 10300 ms).
+
+Open items (OG-505 ticket text): the bars-down span (1 -> 2 after the +88 animation; the commands after the 15 wait for
+it, and CityRender's tracks run them at their read times) and the bars-up span (3 -> 0 after the +84 animation; the
+commands after the 16 wait for it); the postBasketballBriefing 15 runs before its pre-scene FadeOut in the original;
+the mission cinematics' skip button +0x48 (draw and press, ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton
+0x33d195, OG-355); the HUD under script fades; GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu,
+GSInGameMenu::update, Vehicle::onCameraEnter, StartRace 0x33bbb2 show / hide; the race's wanted store / restore;
+failure during a timeline scene.
 
 ## OG-506: CityRender's driving HUD
 

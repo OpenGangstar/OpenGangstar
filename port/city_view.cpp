@@ -296,15 +296,29 @@ const CityActor& openingPlayer(const CityOpening& opening)
 
 }
 
-std::vector<int32_t> cityTimelineCinematicStates(int32_t state, const void* running, const void* scene)
+std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCinematicPhase& phase, const void* scene,
+                                                 bool startReached, bool endReached)
 {
     std::vector<int32_t> states;
-    if (scene == running) return states;
-    if (running) states.insert(states.end(), {3, 0}); // CinematicEnd, then the bar switch's State3 -> State0
-    else if (state != 0)
-        throw std::logic_error("OG-502: a timeline cinematic starts while ScriptManager +16 is " + std::to_string(state) +
-                               " without one running.");
-    if (scene) states.push_back(1); // CinematicStart
+    if (scene != phase.scene) {
+        // A scene that left before its CinematicEnd ran (its 16 is the scene's last command, which ends the scene in
+        // the same frame, or another scene replaced it): CinematicEnd's 3, then the bar switch's State3 -> State0.
+        if (phase.started && !phase.ended) states.insert(states.end(), {3, 0});
+        phase = {scene, false, false};
+    }
+    if (!scene) return states;
+    if (!phase.started && startReached) {
+        const int32_t current = states.empty() ? state : states.back();
+        if (current != 0)
+            throw std::logic_error("OG-502: a timeline cinematic starts while ScriptManager +16 is " +
+                                   std::to_string(current) + " without one running.");
+        states.push_back(1); // CinematicStart
+        phase.started = true;
+    }
+    if (phase.started && !phase.ended && endReached) {
+        states.insert(states.end(), {3, 0}); // CinematicEnd, then the bar switch's State3 -> State0
+        phase.ended = true;
+    }
     return states;
 }
 

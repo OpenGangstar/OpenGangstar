@@ -896,6 +896,16 @@ struct CityMissionCinematic {
         bool atEnd = false;
     };
     std::vector<WeaponLimit> weaponLimits;
+    // OG-505: the scene's CinematicStart (15, Script::executeCommand 0x33b614: MenuManager::popTo, then
+    // ScriptManager::setState(1) at 0x33bd84; 2 when blocking commands are skipped) and CinematicEnd (16, 0x33b3e6:
+    // setState(3) at 0x33c16c when +16 is 2) at their scene time, wherever the scene reads them (a child script's
+    // PlayScript included). pathWaits / stopWaits count the waits read before each (bindCityPathWaits /
+    // bindCityStopWaits delay it as they delay a weapon limit). Unset: the scene's commands hold no such command.
+    struct CinematicCommand {
+        uint32_t timeMs = 0;
+        size_t pathWaits = 0, stopWaits = 0;
+    };
+    std::optional<CinematicCommand> cinematicStart, cinematicEnd;
     std::map<std::string, std::vector<CityActorAnimation>> actorAnimations;
     struct Motion {
         CityCinematicWalk travel;
@@ -1311,6 +1321,9 @@ struct CityPayphoneRoute {
     // NPC::equipWeapon(false, false) on the payphone attacker.
     std::map<std::string, int32_t, std::less<>> npcWeapons;
     CityPostFightScene postFight;
+    // OG-505: script 17's CinematicStart (15, 0x33b614) and CinematicEnd (16, 0x33b3e6: the cinematic's leave) at
+    // payphone cinematic time (set at load; the payphone cinematic reads exactly one of each).
+    uint32_t cinematicStartMs = 0, cinematicEndMs = 0;
 };
 
 struct CityHighlight {
