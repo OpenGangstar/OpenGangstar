@@ -281,14 +281,23 @@ LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM 
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
-// Automated runs (any --*-smoke-test, or OPENGANGSTAR_BACKGROUND_WINDOW=1) open the window without activating it
-// and behind other windows, so a run never takes the keyboard focus from the user's applications. Port-only: the
-// original is an Android activity. presentImages shows the window with SW_SHOWNOACTIVATE when WS_EX_NOACTIVATE is set.
+// Automated runs open the window without activating it and behind other windows, so a run never takes the keyboard
+// focus from the user's applications. A run is automated when it passes any --*-smoke-test, sets
+// OPENGANGSTAR_BACKGROUND_WINDOW=1 or OPENGANGSTAR_FRAME_DUMP, or writes its standard output or error to a disk file
+// (a log). OPENGANGSTAR_BACKGROUND_WINDOW=0 forces a normal foreground window. Port-only: the original is an Android
+// activity. presentImages shows the window with SW_SHOWNOACTIVATE when WS_EX_NOACTIVATE is set.
 bool backgroundWindowRequested()
 {
     wchar_t value[8]{};
     const DWORD length = GetEnvironmentVariableW(L"OPENGANGSTAR_BACKGROUND_WINDOW", value, 8);
-    return length == 1 && value[0] == L'1';
+    if (length == 1 && value[0] == L'0') return false;
+    if (length == 1 && value[0] == L'1') return true;
+    if (GetEnvironmentVariableW(L"OPENGANGSTAR_FRAME_DUMP", nullptr, 0) != 0) return true;
+    for (const DWORD handle : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+        const HANDLE stream = GetStdHandle(handle);
+        if (stream && stream != INVALID_HANDLE_VALUE && GetFileType(stream) == FILE_TYPE_DISK) return true;
+    }
+    return false;
 }
 
 // The client area is width x height, scaled down to fit 1024 x 700 (OG-508: the game's is the surface, sWindowWidth x
