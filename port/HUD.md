@@ -708,6 +708,71 @@ the mission cinematics' skip button +0x48 (draw and press, ScriptManager::skipCu
 GSInGameMenu::update, Vehicle::onCameraEnter, StartRace 0x33bbb2 show / hide; the race's wanted store / restore;
 failure during a timeline scene.
 
+## OG-539: the mission cinematics' bars span
+
+**The original.** CinematicStart (15, Script::executeCommand 0x33b614) runs setState(1) at 0x33bd84 (setState(2) when the
+blocking commands are skipped, none when already in a cinematic: 0x33b622) and then (0x33bd94 -> 0x33b62c) returns 0,
+so Script::execute stops there, until ScriptManager +16 is 2; CinematicEnd (16, 0x33b3e6) runs setState(3) at 0x33c16c
+(only from State2; setState(0) at once when skipped, 0x33cafe..0x33cb04) and returns 0 until +16 is 0 (0x33b3f4). ScriptManager::update 0x33f511's bar
+switch (after the paused return at 0x33f51e, before Mission::update and the Script::execute loop at 0x33f6b2) sets the
++0x2c cinematicBars AnimObject to +88 in State1 and stores State2 once IsAnimOver (0x33f91c..0x33f936), sets +84 in
+State3 and stores State0 once it is over (0x33f93e..0x33f958), re-selects +88 in State2 when another bar animation is
+set (0x33f7ba), and Updates the AnimObject while it is not over (0x33f5b0). +84 / +88 (ctor 0x33cfb9: 1 / 0) are the
+Dialog command's (0x33ad44): every new line stores 0 / 1, or 7 / 8 (BARS_HIGHER_DOWN / UP) when the screen height less
+the line's setText layout is below MenuManager +0x1a0, and the line's end stores 0 / 1. ScriptManager::draw 0x33fe70
+draws the AnimObject while isInCinematic. cinematics_hud.bsprite's BARS_DOWN / BARS_UP / BARS_HIGHER_DOWN / UP (0, 1, 7,
+8) are one AFrame of 3 ticks each: with AnimObject::Update's frameStep 0.5, IsAnimOver 0x349444 (which looks one step
+ahead) holds after 5 AnimObject::Updates, so the switch stores State2 / State0 in its 6th pass after the update whose
+script ran the 15 / 16 (that update's switch ran before its script loop), and the blocked script goes on in that same
+pass's script loop: each span is 6 retail updates (100 ms at GameLoop FramePerSecond 60). The camera moves, walks,
+animations and sounds that earlier commands started (opcodes 12 / 13 / 6 / 25 / 26 / 60 start them and return 1) are
+updated by GS3DStuff::update 0x2e078c outside the script, so they run on during a span; only the script's own time (its
+Wait 57 timers, decremented in executeCommand) is held.
+
+**The port.** One AnimObject, `CityRender::cinematicBarsObject` (OG-491's, renamed), over the same sprite, for both +16
+owners. `stepCityMissionCinematicBars` (vulkan.cpp) runs `retailScriptManagerCinematicBarsStep` (the one bar switch)
+at every retail update of `stepCityMission` while a timeline cinematic with its blocks owns `missionCinematicState` in
+State1..State3 (`cityMissionBarsOwner`), with `CityRender::missionBarsAnimations` (+84 / +88) set by
+`syncCityMenuTexts` from the timeline's Dialog line (`MenuRuntime::setText` now passes the layout height);
+`beginCityFailureCinematicUpdate` (the failure cutscene scripts' switch) yields that update. The timeline's 15 / 16 are
+`CityTimelineBlock`s (`cityTimelineBlocks`: a scene's `cinematicStart` / `cinematicEnd`, a 16 at the scene's end when
+it has none recorded; script 17's `cinematicStartMs` / `EndMs`): `CityPlayback::advance` holds the clock at the block
+(just below its time when reached from earlier, so the commands at its time wait) until `cityTimelineBlockReleased`
+(+16 2 for the 15, 0 for the 16), then the commands after it run from the block's time with the frame time left after
+the retail update whose switch released it (`CityRender::missionBarsReleaseLeftMs`, `CityTimelineRelease`).
+`syncCityMissionCinematicState` reads the blocks reached, and `cityTimelineCinematicStates` gives 3 alone at
+the 16. The bars are drawn from the AnimObject (OG-491's failureBars frames, rasterized at the OG-508 device screen)
+while the mission +16 is in a cinematic, in place of the static BARS frame. A GSFailure that drops the section (no scene
+owns +16) releases the block.
+
+`OPENGANGSTAR_OG539_NO_BARS_SPAN=1` (review diagnostic; also with `OPENGANGSTAR_OG505_SCENE_BOUNDS=1`) runs without the
+blocks, the mission bar switch and the AnimObject bars (3 and 0 at the 16, the static BARS frame), as before OG-539.
+Smoke evidence: the `OG-539:` lines of the continue / pedestrian-hit smokes (script 18's pier: the 15 at 400 ms holds
+the scene at 399.99999999999994 ms in State1 for 6 retail updates, State2 at the BARS_DOWN end, then the commands after
+it from 400 ms; the 16 at 10050 ms holds it in State3 for 6 updates, State0 shows the HUD, then the scene goes on to its
+end at 10300 ms). The opening-smoke matrix fixtures that read a scene's first Dialog or its end in one frame wait for
+the spans (scripts 19 and 31); checkpoint 31's random-stream pin moved (the scenes end later; Randomizer 0x30291fdf,
+lrand48 0xa4637cce1d6e); the pedestrian-hit smoke's 50 km/h fight-NPC run places the NPC 500 cm ahead (was 900: the
+moved Continue timing put it behind a wall), and its pedestrian runs take another live pedestrian when the SpawnPoint
+despawned the one picked before the run up (the span moved the despawn into the run). OG-539 review: OG-537's crew
+segment then failed with the span (19 rounds into the ground and passing cars before a first hit at frame 2583): drift
+of the world and the shared random streams, not the span (no cinematic state differs at the cop phases; without the
+span the crew misses too once the world is moved by a few idle frames or the harness car is used at once, and with
+the span it hits after 3 rounds from the harness car). Each armed-NPC phase of the smoke (OG-524, OG-531 / OG-537,
+OG-504) now starts with `cityHitSmokePhaseSetup` (labelled: every SpawnPoint object despawned, wanted level reset,
+player vitals restored, lrand48 / Randomizer reseeded), and the smoke passes with and without the span.
+
+Deviations / open items (OG-539 ticket text): the bar switch runs in `stepCityMission` before the frame's timeline
+advance, so a block reached in a frame starts its span at the next frame's first retail update (the 15 / 16 itself runs
+in that frame's sync, after its retail updates): a span is 6 retail updates plus the rest of the reaching frame (at
+16 ms frames one frame). The timeline keeps no read order among entries of one scene time, so
+entries read before a 15 at its own time wait with those after it (the 15s of scripts 17..36 come before the Dialogs at
+their time and the 16s after them, which the blocks keep); tracks started before a block (camera moves, walks, actor
+animations, audio) are timeline-timed, so they pause for the hold instead of running on with their own world time as the original's GS3DStuff-updated objects
+do (confirmed by the OG-539 review; a follow-up); the
+startup's 4 -> 5 -> 6 -> 0 bars stay CityStartupPlayback's; the mission cinematics' skip button +0x48 and
+checkScreenPress (OG-541).
+
 ## OG-506: CityRender's driving HUD
 
 **The original.**

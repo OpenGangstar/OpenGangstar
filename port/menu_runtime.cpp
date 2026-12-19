@@ -947,10 +947,10 @@ void MenuRuntime::enterMainMenu()
     runtime->menuManager.push("MainMenu", true);
 }
 
-void MenuRuntime::setText(const RetailHudText& text)
+void MenuRuntime::setText(const RetailHudText& text, int32_t* height)
 {
-    if (text.byId) runtime->menuManager.setText(text.slot, text.id, nullptr);
-    else runtime->menuManager.setText(text.slot, text.text ? text.text->c_str() : nullptr, nullptr);
+    if (text.byId) runtime->menuManager.setText(text.slot, text.id, height);
+    else runtime->menuManager.setText(text.slot, text.text ? text.text->c_str() : nullptr, height);
 }
 
 void MenuRuntime::setDialogArrow(bool visible)

@@ -948,12 +948,34 @@ struct CityRace {
     bool finished = false;
 };
 
+// OG-539: a blocking cinematic command of a timeline cinematic's script section, at its scene time. CinematicStart (15,
+// Script::executeCommand 0x33b614) runs setState(1) at 0x33bd84 and then (0x33bd94 -> 0x33b62c) returns 0 until
+// ScriptManager +16 is 2, which ScriptManager::update's bar switch stores (setState(2) at 0x33f936) once the +0x2c
+// AnimObject's +88 bars-down animation is over (0x33f91c..0x33f932); CinematicEnd (16, 0x33b3e6) runs setState(3) at
+// 0x33c16c and then returns 0 until +16 is 0 (0x33b3f4), which the bar switch stores (0x33f958) once the +84 bars-up
+// animation is over (0x33f93e..0x33f954). So the script's next commands wait for the span: the timeline's clock is held
+// at the command until the block is released (cityTimelineBlockReleased). `afterDialogue`: the block comes after the
+// dialogue lines at its own time (a 16 directly after a Dialog), not before them (a 15 before the scene's first Dialog).
+// In scripts 17..36 no Dialog shares a 15's time before it and none shares a 16's time after it.
+struct CityTimelineBlock {
+    uint32_t timeMs = 0;
+    bool afterDialogue = false;
+};
+
+// OG-539: a timeline block's release (CityTimelineBlock): nullopt while +16 holds it; once released, the frame time left
+// after the retail update whose bar switch released it (the commands after the block run from there).
+using CityTimelineRelease = std::function<std::optional<double>(size_t)>;
+
 struct CityPlayback {
     double elapsedMs = 0;
     std::optional<CityRace> script33Race;
     size_t nextDialogue = 0;
     std::optional<size_t> activeDialogue;
     std::vector<double> dialogueHoldMs;
+    // OG-539: the timeline's blocking cinematic commands (CityTimelineBlock): the next one not reached yet, and the one
+    // the clock is held at until it is released.
+    size_t nextBlock = 0;
+    std::optional<size_t> heldBlock;
     std::optional<CityPlayerPose> player;
     std::optional<double> timeAfterCheckpointMs;
     std::optional<CityVehiclePose> vehicle;
@@ -1534,6 +1556,15 @@ struct CityPlayback {
                              bool playerSeatedInCar);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);
     void advance(const std::vector<CityDialogue>& dialogue, uint32_t durationMs, double deltaMs, bool pressed);
+    // OG-539: the timeline advance with the scene's blocking cinematic commands (CityTimelineBlock). The clock stops at
+    // the earliest block it reaches (a 15 before the dialogue lines at its time, a 16 after them) and stays there while
+    // `released(index)` is nullopt; once released the commands after the block run from the block's time with the
+    // frame time left after the retail update whose bar switch released it (`released`'s value), as Script::execute
+    // runs them in the update the command returns 1. A block reached from an earlier clock is held just below its
+    // time, so the entries at its own time come after it; a block whose time the clock already stood at (the scene's
+    // start, or after a Dialog hold at the same time) holds at its time.
+    void advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
+                 uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released);
     // `forward`: PlayerTest::move's horizontal basis, player - CameraManager::getPosition()
     // (or target - player with a target); cityCameraMoveForward supplies it.
     void walk(const CityOpening& opening, const CityTerrain& terrain,
@@ -1870,12 +1901,21 @@ void cityScriptManagerSetState(World& world, int32_t state)
 // 15 and before its 16 ran (a 16 that is the scene's last command ends the scene in the frame it is reached; a scene
 // replaced by another) gives 3 and 0 as it leaves; a replacing scene that has reached its 15 then gives 1. Nothing
 // while nothing changes. A 15 while the word is not 0 (another owner's cinematic) throws std::logic_error.
+// OG-539 (`barsSpan`): CityRender's mission cinematics have the +0x2c bars AnimObject and its bar switch
+// (stepCityCinematicBars, vulkan.cpp: retailScriptManagerCinematicBarsStep over CityRender::cinematicBarsObject with
+// CityRender::missionBarsAnimations' +84 / +88), and their timelines hold at the 15 / 16 until the switch releases them
+// (CityTimelineBlock). Then the 15 gives 1 and the 16 gives 3 alone: the bar switch stores the State2 and the State0
+// once the +88 / +84 animation is over, `startReached` / `endReached` are the timeline's blocks reached
+// (CityPayphonePlayback::blockReached) and the scene does not leave while a block holds it. A scene that leaves (is
+// replaced) between them still gives 3 and 0 at once (no retail scene does: cityTimelineBlocks gives every played scene
+// its 16). Without `barsSpan` (OPENGANGSTAR_OG539_NO_BARS_SPAN=1, the review diagnostic) the 16 gives 3 and 0 together,
+// as before OG-539.
 struct CityTimelineCinematicPhase {
     const void* scene = nullptr;
     bool started = false, ended = false;
 };
 std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCinematicPhase& phase, const void* scene,
-                                                 bool startReached, bool endReached);
+                                                 bool startReached, bool endReached, bool barsSpan = false);
 
 // OG-502: the CHudManager calls CityRender makes from its own state (vulkan.cpp syncCityHud), in this order:
 //  1. GSWeaponShopMenu::ctor 0x2e3c49 / GSCarRepairMenu::ctor 0x2e1639 hide (CHudManager::hide 0x323d69 at 0x2e3c6e /
@@ -1942,21 +1982,49 @@ void cityCarBarUpdate(World& world)
     world.carBar().updateCar(vehicle->health, vehicle->maxHealth);
 }
 
+// OG-539: the blocking cinematic commands of a timeline cinematic, in order: its CinematicStart (15) and CinematicEnd (16)
+// (city_assets' CityMissionCinematic::cinematicStart / cinematicEnd, CityPayphoneRoute::cinematicStartMs / EndMs). A scene
+// with a 15 and no recorded 16 (vanEscapeDebrief, script19SecondDebrief, script20Closing: the 16 directly follows the
+// scene's last command, its Dialog) gets its 16 at the scene's end. Index 0 is the 15, index 1 the 16.
+std::vector<CityTimelineBlock> cityTimelineBlocks(const CityMissionCinematic& scene);
+std::vector<CityTimelineBlock> cityTimelineBlocks(const CityPayphoneRoute& route);
+// OG-539: whether ScriptManager +16 (`state`) releases block `index` of cityTimelineBlocks: the 15 waits for State2 (the
+// bar switch's State1 -> State2), the 16 for State0 (State3 -> State0).
+bool cityTimelineBlockReleased(int32_t state, size_t index);
+
 class CityPayphonePlayback {
 public:
     bool advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
                  const std::function<void(const CityAudioCue&)>& audio);
     bool advance(const CityMissionCinematic& scene, double deltaMs, bool pressed,
                  const std::function<void(const CityAudioCue&)>& audio);
+    // OG-539: the same with the scene's blocking cinematic commands (cityTimelineBlocks); `released` answers from
+    // cityTimelineBlockReleased about the ScriptManager +16 the scene's 15 / 16 set (CityTimelineRelease). The scene is
+    // not finished while a block holds it.
+    bool advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
+                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released);
+    bool advance(const CityMissionCinematic& scene, double deltaMs, bool pressed,
+                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released);
     double elapsedMs() const { return timeline.elapsedMs; }
     std::optional<size_t> activeDialogue() const { return timeline.activeDialogue; }
+    // OG-539: whether the clock has reached block `index` (held there or released past it), and the held one.
+    bool blockReached(size_t index) const { return timeline.nextBlock > index; }
+    std::optional<size_t> heldBlock() const { return timeline.heldBlock; }
+    // OG-539: whether this playback runs with its blocks (the overloads with `released`, and one not advanced yet: the
+    // frame that starts a scene presents it before its first advance); the smoke fixtures' playbacks advanced without
+    // them keep the elapsed-time 15 / 16 and no bar switch.
+    bool usesBlocks() const { return withBlocks.value_or(true); }
 
 private:
     bool advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityAudioCue>& cues,
                  uint32_t durationMs, double deltaMs, bool pressed,
                  const std::function<void(const CityAudioCue&)>& audio);
+    bool advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityAudioCue>& cues,
+                 const std::vector<CityTimelineBlock>& blocks, uint32_t durationMs, double deltaMs, bool pressed,
+                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released);
     CityPlayback timeline;
     size_t nextAudio = 0;
+    std::optional<bool> withBlocks; // chosen by the first advance
 };
 
 class CityStartupPlayback {

@@ -93,6 +93,7 @@ int wmain(int argc, wchar_t** argv)
         verifyScriptDialogueAndWeaponHud();
         verifyScriptDialogueMenuHooks(); // OG-491
         verifyCityHudState();            // OG-502
+        verifyCityTimelineBars();        // OG-539
         verifyCityDrivingHud();          // OG-506
         verifyWaitStolen();
         verifyMeleeAi();

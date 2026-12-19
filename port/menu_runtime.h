@@ -70,8 +70,9 @@ public:
     // 0x2ebc36): SaveGame::LoadAndApply with the game unloaded (the menu achievements and the Continue answer), then
     // MenuManager::push("MainMenu", true). Throws unless enterGame ran and the world's bindings have ended.
     void enterMainMenu();
-    // MenuManager::setText(eText, int, int*) 0x2e564d / setText(eText, const char*, int*) 0x2e51fd.
-    void setText(const RetailHudText& text);
+    // MenuManager::setText(eText, int, int*) 0x2e564d / setText(eText, const char*, int*) 0x2e51fd. OG-539: `height`
+    // is their int* (the Dialog command's layout, 0x33ad44).
+    void setText(const RetailHudText& text, int32_t* height = nullptr);
     // MenuManager::showDialogArrow 0x2e41cd / hideDialogArrow 0x2e41a9: both are
     // RenderFX::SetVisible("dialogArrow", visible) on the newmenu.swf widget.
     void setDialogArrow(bool visible);

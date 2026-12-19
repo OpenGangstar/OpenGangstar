@@ -297,8 +297,41 @@ const CityActor& openingPlayer(const CityOpening& opening)
 
 }
 
+std::vector<CityTimelineBlock> cityTimelineBlocks(const CityMissionCinematic& scene)
+{
+    std::vector<CityTimelineBlock> blocks;
+    if (!scene.cinematicStart) {
+        if (scene.cinematicEnd)
+            throw std::logic_error("OG-539: a timeline cinematic holds a CinematicEnd (16) without its CinematicStart (15).");
+        return blocks;
+    }
+    blocks.push_back({scene.cinematicStart->timeMs, false});
+    blocks.push_back({scene.cinematicEnd ? scene.cinematicEnd->timeMs : scene.durationMs, true});
+    if (blocks[1].timeMs < blocks[0].timeMs || blocks[1].timeMs > scene.durationMs)
+        throw std::logic_error("OG-539: a timeline cinematic's CinematicEnd (16) precedes its CinematicStart (15) or "
+                               "follows its end.");
+    return blocks;
+}
+
+std::vector<CityTimelineBlock> cityTimelineBlocks(const CityPayphoneRoute& route)
+{
+    if (route.cinematicEndMs < route.cinematicStartMs || route.cinematicEndMs > route.cinematicDurationMs)
+        throw std::logic_error("OG-539: script 17's payphone CinematicEnd (16) precedes its CinematicStart (15) or "
+                               "follows its end.");
+    return {{route.cinematicStartMs, false}, {route.cinematicEndMs, true}};
+}
+
+bool cityTimelineBlockReleased(int32_t state, size_t index)
+{
+    switch (index) {
+    case 0: return state == 2; // CinematicStart 0x33b62c: +16 == 2
+    case 1: return state == 0; // CinematicEnd 0x33b3f4: +16 == 0
+    default: throw std::logic_error("OG-539: a timeline cinematic block other than its CinematicStart / CinematicEnd.");
+    }
+}
+
 std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCinematicPhase& phase, const void* scene,
-                                                 bool startReached, bool endReached)
+                                                 bool startReached, bool endReached, bool barsSpan)
 {
     std::vector<int32_t> states;
     if (scene != phase.scene) {
@@ -317,7 +350,10 @@ std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCine
         phase.started = true;
     }
     if (phase.started && !phase.ended && endReached) {
-        states.insert(states.end(), {3, 0}); // CinematicEnd, then the bar switch's State3 -> State0
+        // CinematicEnd; OG-539: the bar switch's State3 -> State0 follows once the +84 animation is over
+        // (stepCityCinematicBars), or at once without the bars span.
+        if (barsSpan) states.push_back(3);
+        else states.insert(states.end(), {3, 0});
         phase.ended = true;
     }
     return states;
@@ -10082,10 +10118,92 @@ void CityPlayback::advance(const std::vector<CityDialogue>& dialogue, uint32_t d
     }
 }
 
+void CityPlayback::advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
+                           uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released)
+{
+    if (heldBlock) {
+        // Script::execute asks the blocking command again each update: it returns 0 until ScriptManager +16 changes.
+        const auto left = released(*heldBlock);
+        if (!left) return;
+        // The commands after it run in the update whose bar switch released it: the clock stands at the block's time
+        // and goes on with the frame time left after that update.
+        elapsedMs = blocks[*heldBlock].timeMs;
+        heldBlock.reset();
+        deltaMs = std::clamp(*left, 0., std::max(0., deltaMs));
+    }
+    if (activeDialogue) {
+        const auto index = *activeDialogue;
+        auto& held = dialogueHoldMs[index];
+        const auto duration = dialogue[index].durationMs;
+        held += deltaMs;
+        if ((!duration && !pressed) || (duration && held < duration)) return;
+        activeDialogue.reset();
+        deltaMs = duration ? held - duration : 0;
+        if (duration) held = duration;
+    }
+    const double before = elapsedMs;
+    elapsedMs = std::min<double>(durationMs, elapsedMs + deltaMs);
+    if (nextBlock < blocks.size()) {
+        const auto& block = blocks[nextBlock];
+        // A dialogue line at the block's own time runs first when the block follows it (a 16 after a Dialog), and is
+        // not started before a block that precedes it (a 15).
+        const bool dialogueFirst = nextDialogue < dialogue.size() && elapsedMs >= dialogue[nextDialogue].startMs &&
+                                   (dialogue[nextDialogue].startMs < block.timeMs ||
+                                    (dialogue[nextDialogue].startMs == block.timeMs && block.afterDialogue));
+        if (!dialogueFirst && elapsedMs >= block.timeMs) {
+            // Reached from an earlier clock: held just below its time, so the commands at its time wait for the
+            // release (the timeline keeps no read order among entries of one time: those read before the block at its
+            // time wait too); already at its time: held there (its entries ran).
+            elapsedMs = before < block.timeMs ? std::nextafter(static_cast<double>(block.timeMs), 0.0)
+                                              : static_cast<double>(block.timeMs);
+            heldBlock = nextBlock++;
+            return;
+        }
+    }
+    if (nextDialogue < dialogue.size() && elapsedMs >= dialogue[nextDialogue].startMs) {
+        const auto start = dialogue[nextDialogue].startMs;
+        dialogueHoldMs.push_back(elapsedMs - start);
+        activeDialogue = nextDialogue++;
+        elapsedMs = start;
+    }
+}
+
 bool CityPayphonePlayback::advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
                                    const std::function<void(const CityAudioCue&)>& audio)
 {
     return advance(route.cinematicDialogue, route.cinematicAudio, route.cinematicDurationMs, deltaMs, pressed, audio);
+}
+
+bool CityPayphonePlayback::advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
+                                   const std::function<void(const CityAudioCue&)>& audio,
+                                   const CityTimelineRelease& released)
+{
+    return advance(route.cinematicDialogue, route.cinematicAudio, cityTimelineBlocks(route), route.cinematicDurationMs,
+                   deltaMs, pressed, audio, released);
+}
+
+bool CityPayphonePlayback::advance(const CityMissionCinematic& scene, double deltaMs, bool pressed,
+                                   const std::function<void(const CityAudioCue&)>& audio,
+                                   const CityTimelineRelease& released)
+{
+    return advance(scene.dialogue, scene.audio, cityTimelineBlocks(scene), scene.durationMs, deltaMs, pressed, audio,
+                   released);
+}
+
+bool CityPayphonePlayback::advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityAudioCue>& cues,
+                                   const std::vector<CityTimelineBlock>& blocks, uint32_t durationMs, double deltaMs,
+                                   bool pressed, const std::function<void(const CityAudioCue&)>& audio,
+                                   const CityTimelineRelease& released)
+{
+    // A playback first advanced without its blocks (the opening smoke's fixture scenes) keeps going without them.
+    if (!withBlocks) withBlocks = true;
+    if (!*withBlocks) return advance(dialogue, cues, durationMs, deltaMs, pressed, audio);
+    timeline.advance(dialogue, blocks, durationMs, deltaMs, pressed, released);
+    while (nextAudio < cues.size() && cues[nextAudio].timeMs <= elapsedMs()) {
+        const auto& cue = cues[nextAudio++];
+        if (audio) audio(cue);
+    }
+    return elapsedMs() >= durationMs && !activeDialogue() && !heldBlock();
 }
 
 bool CityPayphonePlayback::advance(const CityMissionCinematic& scene, double deltaMs, bool pressed,
@@ -10098,6 +10216,8 @@ bool CityPayphonePlayback::advance(const std::vector<CityDialogue>& dialogue, co
                                    uint32_t durationMs, double deltaMs, bool pressed,
                                    const std::function<void(const CityAudioCue&)>& audio)
 {
+    if (!withBlocks) withBlocks = false;
+    if (*withBlocks) throw std::logic_error("OG-539: a timeline cinematic advanced with its blocks went on without them.");
     timeline.advance(dialogue, durationMs, deltaMs, pressed);
     while (nextAudio < cues.size() && cues[nextAudio].timeMs <= elapsedMs()) {
         const auto& cue = cues[nextAudio++];

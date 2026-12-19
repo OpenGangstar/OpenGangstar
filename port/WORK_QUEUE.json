@@ -710,7 +710,7 @@
       },
       "findings": [
         "Original b2_version at0x4b6068 independently verified as{2,0,1}; source compatibility still under investigation.",
-        "Recovered InitWorld config:AABB±2000m,zero gravity,allowSleep true,positionCorrection true,continuousPhysics false,custom contact listener/filter.",
+        "Recovered InitWorld config:AABB\u00b12000m,zero gravity,allowSleep true,positionCorrection true,continuousPhysics false,custom contact listener/filter.",
         "Official Google Code2.0.1 archive verified:866019bytes,SHA1 27a1a0bd08c81bbf661fa008645ee5c538bb2767,SHA256 62857048aa089b558561074154430883cee491eedd71247f75f488cba859e21f; historical zlib-style license.",
         "Native alignment adaptations required:4-byte allocation prefix and unaligned stack storage cannot be reused on x64.",
         "SolveTOI comparison difference resolved by original-finline-limit=40; retail maxProxies1024/maxPairs8192 verified. All36World methods match sizes/non-relocation bytes except alignment-padding candidates; whole-engine exact parity not claimed."
@@ -8124,7 +8124,7 @@
     },
     {
       "id": "OG-259",
-      "description": "Reconcile and integrate OG-216 (K29 ScriptManager) + OG-218 (K31) on current main: K29 owns setup objects (+0x1c/+0x20/+0x24 sprites, +0x28..+0x38 AnimObjects, +0x48 skip button) — OG-218 replaces RetailWorldScriptManagerSetupUnported with an adapter over K29 (skipButton(), introAnimationObject(), &sprites().intro, characterAnimation()) and fixes its VirtualButton comment (frame 1, type 0x12). K31 owns +0x40 Revive slot (writer respawnFromBustedOrDie 0x33e7ed, deleteRevive frees AnimObjects/Cash) — K29 drops revive/setRevive/currentRevive, updateRevive forwards to K31, K29 Revive test moves to K31. Record RetailWorldMissionManagerHost / RetailMissionManager::update duplicate rows as consolidation target.",
+      "description": "Reconcile and integrate OG-216 (K29 ScriptManager) + OG-218 (K31) on current main: K29 owns setup objects (+0x1c/+0x20/+0x24 sprites, +0x28..+0x38 AnimObjects, +0x48 skip button) \u2014 OG-218 replaces RetailWorldScriptManagerSetupUnported with an adapter over K29 (skipButton(), introAnimationObject(), &sprites().intro, characterAnimation()) and fixes its VirtualButton comment (frame 1, type 0x12). K31 owns +0x40 Revive slot (writer respawnFromBustedOrDie 0x33e7ed, deleteRevive frees AnimObjects/Cash) \u2014 K29 drops revive/setRevive/currentRevive, updateRevive forwards to K31, K29 Revive test moves to K31. Record RetailWorldMissionManagerHost / RetailMissionManager::update duplicate rows as consolidation target.",
       "resources": [
         "port/world_host_script_manager*",
         "port/world_host_mission_flow*",
@@ -8218,7 +8218,7 @@
     },
     {
       "id": "OG-264",
-      "description": "OG-242 review follow-ups. F1: production SpyGauge owner in vulkan.cpp — own one gauge (preferably the application RetailHud) in CityRender, call playback.missionConditions.bindSpyGauge after every playback rebuild / save restore, replace the draw at ~6218, delete spyGauge/spyLayers/spyVertices/spyWidth (~593, 734-750, 1855, 1962-1964, 8906), switch reads at ~4514/5743/8604 and script-25 checks ~9280-9301 to the gauge visible flag, then remove RetailHudSpyGauge::percentage and the presentation-only branch. Speculative-copy hazard (~10461/10510/10769): copies must not move the live gauge — add a const wouldFail-style query or bindSpyGauge(nullptr) on copies + no DriveWell slots in copies. F2: world_session.cpp conditionList.bindSpyGauge(&o.hud) + test. F3: dead store tests/world_host_spy_gauge.cpp:455. F4: StayBetween EventManager attach/detach + highlight, ProtectCar useDriveBadBG.",
+      "description": "OG-242 review follow-ups. F1: production SpyGauge owner in vulkan.cpp \u2014 own one gauge (preferably the application RetailHud) in CityRender, call playback.missionConditions.bindSpyGauge after every playback rebuild / save restore, replace the draw at ~6218, delete spyGauge/spyLayers/spyVertices/spyWidth (~593, 734-750, 1855, 1962-1964, 8906), switch reads at ~4514/5743/8604 and script-25 checks ~9280-9301 to the gauge visible flag, then remove RetailHudSpyGauge::percentage and the presentation-only branch. Speculative-copy hazard (~10461/10510/10769): copies must not move the live gauge \u2014 add a const wouldFail-style query or bindSpyGauge(nullptr) on copies + no DriveWell slots in copies. F2: world_session.cpp conditionList.bindSpyGauge(&o.hud) + test. F3: dead store tests/world_host_spy_gauge.cpp:455. F4: StayBetween EventManager attach/detach + highlight, ProtectCar useDriveBadBG.",
       "resources": [
         "port/vulkan.cpp (spy gauge)",
         "port/retail_mission.*",
@@ -8853,7 +8853,7 @@
     {
       "id": "OG-299",
       "status": "DONE",
-      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour",
+      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist \u2014 implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour",
       "note": "final base c277e08; HOST_INVENTORY hunk: drop and regenerate (OG-287 landed); remaining documented-noop RetailGSFailureHost::bindVideoDriver"
     },
     {
@@ -9070,7 +9070,7 @@
     },
     {
       "id": "OG-310",
-      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence. Also: RetailStayWithin::evaluate has max(0, ...) clamps — check against its original and fix like BeQuick/PhotographQuickly.",
+      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence. Also: RetailStayWithin::evaluate has max(0, ...) clamps \u2014 check against its original and fix like BeQuick/PhotographQuickly.",
       "resources": [
         "port/retail_mission.cpp (formatRetailMissionTimer, RetailStayWithin)"
       ],
@@ -10098,7 +10098,7 @@
     {
       "id": "OG-399",
       "status": "DONE",
-      "description": "Retail-session draw stop after OG-396 (update 37): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on city billboard mesh node 598 (renderable entry 1) — per-buffer registration needs a native RetailSceneRenderNode for city (non-actor) mesh nodes. Share the actor path (retailActorOnRegisterSceneNode) rather than a second mesh registration model. After OG-396.",
+      "description": "Retail-session draw stop after OG-396 (update 37): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on city billboard mesh node 598 (renderable entry 1) \u2014 per-buffer registration needs a native RetailSceneRenderNode for city (non-actor) mesh nodes. Share the actor path (retailActorOnRegisterSceneNode) rather than a second mesh registration model. After OG-396.",
       "notes": "Landed BATCH85: one CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (retailColladaMeshOnRegisterSceneNode) and one onMaterialChanged 0x2a2dd9 shared by actor and city mesh nodes; emty meshes routed; city mesh material words from the compile block (retailCityMeshMaterialWords); +0x120=2 per loadCityPart SetCulling 0x2df28c. Retail-session draw stop now CColladaMeshSceneNode::render 0x2a2f5d on city mesh node 492 (update 37). Open: shared CMaterial not modelled; texture identity numbering past compile table is a model."
     },
     {
@@ -10925,9 +10925,9 @@
     },
     {
       "id": "OG-539",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Mission cinematic bars spans: CinematicStart 15 blocks until +16 == 2 (bars-down +0x58, 0x33bd94 -> 0x33b62c, switch 0x33f91c..0x33f936) and CinematicEnd 16 until +16 == 0 (bars-up, 0x33b3f4, 0x33f93e..0x33f958). Needs the +0x2c bars AnimObject with +84 / +88 from Dialog and a timeline delay after each 15 / 16 (OG-505 follow-up 1).",
-      "notes": ""
+      "notes": " Landed BATCH190: ScriptManager cinematic bars spans (15 holds to +16==2, 16 holds to +16==0, switch before Mission::update), toggle OPENGANGSTAR_OG539_NO_BARS_SPAN; reviewer added labelled harness cityHitSmokePhaseSetup for pedestrian-hit cop phases (world drift, not a span bug); matrix b190."
     },
     {
       "id": "OG-540",
@@ -10982,6 +10982,30 @@
       "status": "TODO",
       "description": "FatCop draw capacity: crewNoSlot / meshShortfalls past six live FatCops; crewCarGone should write the pooled Vehicle words (OG-537 review FU-5, FU-6). Low priority.",
       "notes": ""
+    },
+    {
+      "id": "OG-549",
+      "status": "TODO",
+      "description": "Mission timeline tracks (camera/actor actions started by commands 12/13/6/25/26/60) keep running during a cinematic bars span as GS3DStuff::update 0x2e078c does; only Wait-57 script time is held. Needs a world clock across track consumers and shifting later entries.",
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+    },
+    {
+      "id": "OG-550",
+      "status": "TODO",
+      "description": "Per-command order at one scene time in CityPlayback timelines, and optionally a per-retail-tick timeline advance (needs matrix re-baseline).",
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+    },
+    {
+      "id": "OG-551",
+      "status": "TODO",
+      "description": "Share the ScriptManager cinematic bar switch with CityStartupPlayback 4->5->6->0 startup bars.",
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+    },
+    {
+      "id": "OG-552",
+      "status": "TODO",
+      "description": "Pedestrian-hit smoke: keep the parked mission car out of the OG-531/537 cop phases line of fire (labelled move or Vehicle::repair 0x30b9a5) so stray crew rounds cannot fail the protect-car condition.",
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
     }
   ],
   "orchestrator_resources": [

@@ -712,6 +712,8 @@ void requireCityWideScreenSprites()
                                "port.");
 }
 
+bool cityMissionBarsSpan(); // OG-539 (defined with the OG-505 diagnostic)
+
 // OG-138 validation instrumentation: per-frame CPU recording time, GPU render-pass time
 // (timestamp queries) and optional framebuffer dumps selected by OPENGANGSTAR_FRAME_DUMP
 // ("<directory>|<presentCity index>,<index>..."). None of it changes what is drawn.
@@ -1431,7 +1433,26 @@ struct CityRender : CityMaterialPipelines {
     // cinematicCharacterAnimation's animation (Dialog's portrait), the dialog arrow and the skip button's visibility.
     int32_t failureCinematicState = 0;
     std::optional<RetailSprite> cinematicsHudSprite;
-    RetailAnimObject failureCinematicBars;
+    // OG-539: the one +0x2c AnimObject, whichever +16 owner (the failure cutscene scripts or the mission cinematics)
+    // runs the bar switch (stepCityCinematicBars), and ScriptManager +84 / +88 (the bars-up / bars-down animations,
+    // ctor 0x33cfb9: 1 / 0) as the mission cinematics' Dialog lines set them (syncCityMenuTexts: Dialog 0x33ad44's
+    // 0 / 1, or 7 / 8 when the line's layout leaves less than MenuManager +0x1a0 below it; 0 / 1 again when it clears).
+    // The failure cutscene scripts' +84 / +88 are their Script VM's (ManagerState::unknown84 / unknown88).
+    RetailAnimObject cinematicBarsObject;
+    struct MissionBarsAnimations {
+        int32_t unknown84 = 1, unknown88 = 0;
+    } missionBarsAnimations;
+    // OG-539: a timeline cinematic with its blocks (CityPayphonePlayback::usesBlocks) owns missionCinematicState
+    // (syncCityMissionCinematicState); its bar switch runs then.
+    bool missionBarsSpanActive = false;
+    // OG-539 smoke evidence: the mission bar switch's State1 -> State2 / State3 -> State0 stores, the retail updates it
+    // ran in State1 / State3, and the mission Dialog lines that chose the higher bars (7 / 8).
+    uint64_t missionBarsDown = 0, missionBarsUp = 0, missionBarsState1Updates = 0, missionBarsState3Updates = 0,
+             missionBarsHigher = 0;
+    // OG-539: the frame time left after the retail update of this frame's stepCityMission whose bar switch stored the
+    // State2 / State0 (the updates after it, and the time not yet given to an update): a released block's commands run
+    // with it (CityTimelineRelease). 0 when no update of this frame released one.
+    double missionBarsReleaseLeftMs = 0;
     bool failureScreenPressed = false;
     int32_t failureDialogCharacter = -1;
     bool failureDialogArrow = false;
@@ -2769,8 +2790,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     std::array<std::vector<RetailSpriteRasterStep>, 3> failure; // OG-456: END, FAILED, BUSTED (CityRender::failureCaptions)
     // OG-491: ScriptManager +0x20 cinematics_hud.bsprite (the failure cutscene's bar AnimObject times over it) and the
     // frames of its four bar animations (CityRender::failureBars).
+    // OG-539: the mission cinematics' bar switch runs the same AnimObject over the same sprite: they are loaded for every
+    // CityRender with a timeline cinematic (CityRender::opening.payphone's scenes) too.
     std::array<std::vector<RetailSpriteRasterStep>, 4> failureBarFrames;
-    if (city.failureCutsceneScripts) {
+    if (city.failureCutsceneScripts || (city.opening.payphone && cityMissionBarsSpan())) {
         const std::unique_ptr<IFileStream> stream(assets.openResource("cinematics_hud.bsprite"));
         if (!stream) throw std::runtime_error("Missing retail sprite cinematics_hud.bsprite");
         city.cinematicsHudSprite = readRetailSprite(*stream);
@@ -4762,6 +4785,7 @@ bool cityOg502StoreOnly();                                                      
 void syncCityHud(CityRender& city);                                             // OG-502
 void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed);
 void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed);
+void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed); // OG-539
 void activatePostLcDrive(CityRender& city);
 void activateNextMissionVehicle(CityRender& city);
 
@@ -6185,7 +6209,19 @@ void syncCityMenuTexts(CityRender& city, const CityCaptionSelection& captions)
         if (i == 3 && !city.menuSlots[3] && !reasonSet) continue;
         if (city.menuSlots[i] && *city.menuSlots[i] == requests[i]) continue;
         city.menuSlots[i] = requests[i];
-        city.menu->setText(requests[i]);
+        // OG-539: a timeline Dialog line is the Dialog command 0x33ad44's setText(2, id, &layout); then +88 / +84 are
+        // 0 / 1, or 7 / 8 (the higher bars) when the screen height less the layout is below MenuManager +0x1a0, and the
+        // line's clear (Dialog's end) stores 0 / 1. The failure cutscene's Dialog sets its own VM's (retail_script_vm).
+        int32_t layout = -1;
+        const bool timelineDialog = i == 0 && captions.dialogue;
+        city.menu->setText(requests[i], timelineDialog ? &layout : nullptr);
+        if (i == 0) {
+            city.missionBarsAnimations = {};
+            if (timelineDialog && cityScreen().height - layout < city.menu->menuManager().dialogBottom) {
+                city.missionBarsAnimations = {8, 7};
+                ++city.missionBarsHigher;
+            }
+        }
         changed = true;
     }
     // The Dialog command 0x33ad44 calls MenuManager::showDialogArrow 0x2e41cd with every new line
@@ -6280,9 +6316,15 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
     bindCityMission(city);
     city.missionScreenPressed = pressed;
     bool titleEnded = false;
+    city.missionBarsReleaseLeftMs = 0;
+    std::optional<double> releaseLeft;
     for (const auto elapsed : city.missionClock->advance(deltaMs)) {
         const bool intro = city.mission.getState() == 2;
+        if (releaseLeft) *releaseLeft += elapsed;
         beginCityFailureCinematicUpdate(city, elapsed); // OG-491: ScriptManager::update's head, before the failure test
+        const auto releases = city.missionBarsDown + city.missionBarsUp;
+        stepCityMissionCinematicBars(city, elapsed);     // OG-539: the same head for a mission cinematic's section
+        if (city.missionBarsDown + city.missionBarsUp != releases) releaseLeft = 0.;
         city.missionManager.update(city.mission, *city.missionHost, *city.missionManagerHost, elapsed);
         // OG-462: the rewound opening script's MissionStart (ScriptManager::missionStart 0x33e8e9) runs in the script
         // loop after the rewinding update's Mission::update, so Mission::start's first Mission::update is the next one.
@@ -6291,6 +6333,7 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
         titleEnded |= intro && city.mission.getState() != 2;
     }
     city.missionScreenPressed = false;
+    if (releaseLeft) city.missionBarsReleaseLeftMs = std::min(deltaMs, *releaseLeft + city.missionClock->pendingMs());
     return titleEnded;
 }
 
@@ -7634,6 +7677,10 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
             update(16);
             const auto to = car.position;
             const float travel = std::hypot(to[0] - from[0], to[1] - from[1]);
+            // OG-539: the SpawnPoint may have despawned the pedestrian picked before the run up (a mission bars span
+            // shifts the frames); another live one takes its place instead of a stop at the run's end.
+            if (!render.spawnPoses[*slot] || !render.spawnPoses[*slot]->npc)
+                if (const auto other = livePedestrian()) slot = other;
             auto& pose = render.spawnPoses[*slot];
             if (!pose || !pose->npc || travel <= 0) {
                 brake();
@@ -8628,7 +8675,9 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
     const auto weaponPickups = render.itemWorld->weaponPickups();
     const auto rounds = weapons.getAmmo(0);
     const bool berettaLocked = weapons.getWeaponInList(1)->isLocked();
-    runInto(50, 900, false);
+    // OG-539: 500 cm ahead (was 900): the scripts' bars spans moved the Continue world's timing, and from the run's
+    // start a wall 20 m down the road left a 900 cm placement behind it once the car reached 50 km/h.
+    runInto(50, 500, false);
     o = opponent();
     if (!o || playback.fightNpcDeaths == deaths || o->health != 0 || !(o->melee.movementFlags & 0x4000u))
         throw std::runtime_error("Fight-NPC-hit smoke: a car hit at 50 km/h or more did not kill the fight NPC.");
@@ -8781,6 +8830,36 @@ void cityPlayerGunWantedSmoke(CityRender& render, const std::function<void(doubl
 //     or the level decayed first (WantedLevelManager::update's escape timer): level 2 again and a second harness officer
 //     (labelled) stands in for it.
 //  The reset's EvWantedEscaped then returns every CopController to state 1 (clearOnAlert, goToNextPoint).
+// OG-539 review: the start of each --pedestrian-hit-smoke-test phase whose checks hang on what an armed NPC hits: OG-524's
+// officers, OG-531 / OG-537's police car and its crew, OG-504's sniper LocoGuard. Character::shoot 0x2f55d1's aim noise
+// draws the shared lrand48 and its ray stops at whatever stands between the shooter and the player (traffic cars, the
+// ground), and the SpawnPoints / AI traffic draw both random streams, so these phases used to depend on everything the
+// run did before them (a mission cinematic's bars span moves every later frame: OG-537's crew then fired 19 rounds into
+// the ground and passing cars before its first hit). Labelled harness shortcuts, so that each phase starts from a state
+// of its own: every SpawnPoint object is despawned (GameObjectManager::despawn's path, despawnCitySpawnSlot; the
+// playback car stays), the WantedLevelManager is reset, the player's health and armour are set to `health` / `armor`,
+// and the application's lrand48 (srand48(`seed`)) and Randomizer (reset to its seed word) streams are reseeded. Nothing
+// a phase then checks is set by the harness: the cops, the car and its crew still have to detect, pursue and hit the
+// player on the game's own path.
+void cityHitSmokePhaseSetup(CityRender& render, int32_t health, int32_t armor, uint32_t seed, const char* phase)
+{
+    unsigned despawned = 0;
+    for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+        if (render.spawnPoses[slot] && !citySpawnSlotIsPlaybackCar(render, slot)) {
+            despawnCitySpawnSlot(render, slot, "OG-539 review smoke phase setup");
+            ++despawned;
+        }
+    render.wanted.resetWantedLevel();
+    render.playback.playerHealth = health;
+    render.playback.playerArmor = armor;
+    if (!render.random48) throw std::logic_error("OG-539 review: the smoke phase setup has no application lrand48.");
+    render.random48->srand48(seed);
+    retailApplicationRandomizer().reset();
+    std::cout << "OG-539 review: " << phase << " phase setup (harness): " << despawned << " SpawnPoint object(s) "
+              << "despawned, wanted level reset, player health + armour " << health + armor << ", lrand48 srand48("
+              << seed << "), Randomizer reset.\n" << std::flush;
+}
+
 void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>& update,
                           const std::function<void(WPARAM, bool)>& key)
 {
@@ -8788,6 +8867,7 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
     if (render.wanted.level() != 0) throw std::runtime_error("OG-524 smoke: the wanted level is not 0 before the cops.");
     if (!playback.player) throw std::runtime_error("OG-524 smoke: no player.");
     const auto health = playback.playerHealth, armor = playback.playerArmor;
+    cityHitSmokePhaseSetup(render, health, armor, 524, "OG-524"); // OG-539 review (labelled above)
     const auto& pool = render.spawnScheduler->spawnPool();
     const auto freeOfficerSlot = [&] { // SpawnPoint::getSpawnObject(48)'s pool acquisition
         const auto slot = render.spawnScheduler->acquire(48);
@@ -8987,6 +9067,7 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
     auto& playback = render.playback;
     if (!playback.player) throw std::runtime_error("OG-531 smoke: no player.");
     const auto health = playback.playerHealth, armor = playback.playerArmor;
+    cityHitSmokePhaseSetup(render, health, armor, 531, "OG-531"); // OG-539 review (labelled above cityCopResponseSmoke)
     auto manager = playback.aiManager();
     const auto crewBefore = manager->crewHeld();
     const auto seatedBefore = playback.crewSeated, getOutsBefore = playback.crewGetOuts;
@@ -9465,6 +9546,8 @@ void cityPlayerSniperSmoke(CityRender& render, const std::function<void(double)>
                            const std::function<void(float, float, bool)>& touchAt)
 {
     auto& playback = render.playback;
+    // OG-539 review (labelled above cityCopResponseSmoke).
+    cityHitSmokePhaseSetup(render, playback.playerHealth, playback.playerArmor, 504, "OG-504");
     const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
     auto& weapons = render.playerWeapons->manager();
     if (!render.itemWorld || !route.locoGuardPlacement) throw std::runtime_error("OG-504 smoke: no Item world or LocoGuard.");
@@ -10233,7 +10316,7 @@ void relocateCityLastUsedCar(CityRender& city)
 // CControlManager::lock / unlock is CityPlayback::syncScriptControlLock over cityInCinematic, which reads
 // failureCinematicState and the mission cinematics. The skip button is the flag Revive::update's hideSkipButton reads
 // (CityReviveHost), not drawn: its press (ScriptManager::update's skip button update before checkScreenPress) is not run
-// on CityRender, which is counted with showSkipButton. The +0x2c bars AnimObject is CityRender::failureCinematicBars (the
+// on CityRender, which is counted with showSkipButton. The +0x2c bars AnimObject is CityRender::cinematicBarsObject (the
 // mission cinematics draw their bars from their tracks). The +0x4d skipped-cutscene resume is RetailMissionScriptHost::
 // setManagerState's, before it reaches this; CityRender's timeline cinematics never skip.
 // OG-495: the PlayerTest callees on CityRender's player, whose Character words are the CityPlayback clock
@@ -10271,7 +10354,7 @@ struct CityScriptManagerStateWorld {
     void lockControls() {}
     void unlockControls() {}
     void setInCutscene(bool value) { city.scriptInCutscene = value; }
-    void storeBarsAnimation(int32_t animation) { city.failureCinematicBars.animation = animation; } // a plain store
+    void storeBarsAnimation(int32_t animation) { city.cinematicBarsObject.animation = animation; } // a plain store
     void showSkipButton()
     {
         city.failureSkipButtonVisible = true;
@@ -10323,6 +10406,20 @@ bool cityOg505SceneBounds()
     return bounds;
 }
 
+// OG-539 review diagnostic only: OPENGANGSTAR_OG539_NO_BARS_SPAN=1 runs the mission cinematics without the bars span (no
+// mission bar switch, no timeline block: the 16 gives 3 and 0 in one update, and the static BARS frame stands for the
+// +0x2c AnimObject), as before OG-539, so the matrix lines this moves can be compared with the earlier baseline. Off in
+// every normal run. OPENGANGSTAR_OG505_SCENE_BOUNDS=1 also runs without it (its timing has no blocks).
+bool cityOg539NoBarsSpan()
+{
+    static const bool noSpan = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG539_NO_BARS_SPAN");
+        return value && std::string_view(value) == "1";
+    }();
+    return noSpan;
+}
+bool cityMissionBarsSpan() { return !cityOg539NoBarsSpan() && !cityOg505SceneBounds(); }
+
 void setCityScriptManagerState(CityRender& city, int32_t& word, int32_t state)
 {
     if (cityOg502StoreOnly() && &word == &city.missionCinematicState) {
@@ -10366,8 +10463,10 @@ void syncCityMissionCinematicState(CityRender& city)
     // stop wait binds).
     double elapsedMs = 0;
     std::optional<uint32_t> startMs, endMs;
+    const CityPayphonePlayback* playing = nullptr; // OG-539: the timeline whose blocks say whether the 15 / 16 ran
     if (!cityFailureStateOnTop(city)) {
         if (city.payphoneCinematic) {
+            playing = &*city.payphoneCinematic;
             scene = &*city.payphoneCinematic;
             elapsedMs = city.payphoneCinematic->elapsedMs();
             startMs = city.opening.payphone->cinematicStartMs;
@@ -10377,6 +10476,7 @@ void syncCityMissionCinematicState(CityRender& city)
                                                                              : city.opening.payphone->postFight;
             scene = city.activeMissionCinematic ? static_cast<const void*>(city.activeMissionCinematic)
                                                 : static_cast<const void*>(&*city.postFightCinematic);
+            playing = &*city.postFightCinematic;
             elapsedMs = city.postFightCinematic->elapsedMs();
             if (!played.cinematicStart)
                 throw std::logic_error("OG-505: a CityRender timeline cinematic has no CinematicStart (15).");
@@ -10388,10 +10488,16 @@ void syncCityMissionCinematicState(CityRender& city)
     // OPENGANGSTAR_OG505_SCENE_BOUNDS=1 (review diagnostic only) restores the OG-502 timing: 1 at the scene start, 3 and 0
     // as it leaves.
     const bool bounds = cityOg505SceneBounds();
-    const bool startReached = scene && (bounds || elapsedMs >= *startMs);
-    const bool endReached = scene && !bounds && endMs && elapsedMs >= *endMs;
-    for (const auto state :
-         cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicPhase, scene, startReached, endReached))
+    // OG-539: with the bars span the timeline holds at its 15 / 16 (CityTimelineBlock), just below their times: they ran
+    // once the timeline reached its block (the 16 of a scene without one recorded is at its end, cityTimelineBlocks).
+    const bool span = cityMissionBarsSpan() && playing && playing->usesBlocks();
+    city.missionBarsSpanActive = span && scene;
+    if (span && scene && !city.cinematicsHudSprite)
+        throw std::logic_error("OG-539: a timeline cinematic runs without ScriptManager +0x20 cinematics_hud.bsprite.");
+    const bool startReached = scene && (bounds || (span ? playing->blockReached(0) : elapsedMs >= *startMs));
+    const bool endReached = scene && !bounds && (span ? playing->blockReached(1) : endMs && elapsedMs >= *endMs);
+    for (const auto state : cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicPhase, scene,
+                                                        startReached, endReached, span))
         setCityScriptManagerState(city, city.missionCinematicState, state);
 }
 
@@ -10447,43 +10553,83 @@ void syncCityHud(CityRender& city)
 // The +0x2c cinematicBars AnimObject callees of retailScriptManagerCinematicBarsStep over ScriptManager +0x20's
 // cinematics_hud.bsprite (CityRender::cinematicsHudSprite): SetAnim(int, 0) 0x349401, its +0x10 word, IsAnimOver
 // 0x349445 (retailScriptManagerAnimationOver, with its -1 record read) and Update 0x349639.
+// OG-539: `word` is the ScriptManager +16 owner running the bar switch: the failure cutscene scripts'
+// (failureCinematicState) or the mission cinematics' (missionCinematicState); setManagerState is that word's setState.
 struct CityFailureBarsWorld {
     CityRender& city;
+    int32_t& word;
     const RetailSprite& sprite() const
     {
         if (!city.cinematicsHudSprite)
             throw std::logic_error("OG-491: ScriptManager +0x20 cinematics_hud.bsprite was not loaded.");
         return *city.cinematicsHudSprite;
     }
-    int32_t cinematicState() { return city.failureCinematicState; }
-    void setManagerState(int32_t state) { setCityFailureCinematicState(city, state); }
+    int32_t cinematicState() { return word; }
+    void setManagerState(int32_t state)
+    {
+        // OG-539 smoke evidence: the mission bar switch's State2 / State0 stores.
+        if (&word == &city.missionCinematicState) {
+            if (word == 1 && state == 2) ++city.missionBarsDown;
+            if (word == 3 && state == 0) ++city.missionBarsUp;
+        }
+        setCityScriptManagerState(city, word, state);
+    }
     void setBarsAnimation(int32_t animation)
     {
-        city.failureCinematicBars.setAnim(animation);
-        city.failureCinematicBars.frameLimit = 0;
+        city.cinematicBarsObject.setAnim(animation);
+        city.cinematicBarsObject.frameLimit = 0;
     }
-    int32_t barsAnimation() { return city.failureCinematicBars.animation; }
+    int32_t barsAnimation() { return city.cinematicBarsObject.animation; }
     bool barsAnimationOver()
     {
-        return retailScriptManagerAnimationOver(city.failureCinematicBars, sprite(), "ScriptManager +0x2c cinematicBars");
+        return retailScriptManagerAnimationOver(city.cinematicBarsObject, sprite(), "ScriptManager +0x2c cinematicBars");
     }
-    void updateBars(int32_t) { city.failureCinematicBars.update(sprite()); }
+    void updateBars(int32_t) { city.cinematicBarsObject.update(sprite()); }
 };
 
 // The head of ScriptManager::update 0x33f511 for the failure cutscene scripts, before the failure test: in a cinematic
 // (isInCinematic 0x33d04d) setInCutscene and checkScreenPress 0x33f4c9 (+24 = the whole-screen press, then
 // TouchScreenBase::clear: this update's later checks read no press), then the bar switch (0x33f91c..0x33f9a0).
+// OG-539: whether the mission cinematics' +16 runs this update's bar switch (stepCityMissionCinematicBars).
+bool cityMissionBarsOwner(const CityRender& city)
+{
+    return city.missionBarsSpanActive && !city.startup && city.failureCinematicState == 0 &&
+           city.missionCinematicState >= 1 && city.missionCinematicState <= 3;
+}
+
 void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed)
 {
     if (!city.failureCutsceneScripts || city.missionManager.isPaused()) return; // 0x33f51e: a paused update returns
+    if (cityMissionBarsOwner(city)) return; // OG-539: stepCityMissionCinematicBars runs this update's bar switch
     if (city.failureCinematicState >= 1 && city.failureCinematicState <= 6) {
         city.scriptInCutscene = true;
         city.failureScreenPressed = std::exchange(city.missionScreenPressed, false);
         ++city.failureCinematicUpdates;
     }
     const auto& fields = city.failureCutsceneScripts->vm().manager();
-    CityFailureBarsWorld world{city};
+    CityFailureBarsWorld world{city, city.failureCinematicState};
     retailScriptManagerCinematicBarsStep(world, fields.unknown84, fields.unknown88, elapsed);
+}
+
+// OG-539: the head of ScriptManager::update 0x33f511 for the mission cinematics' +16 (missionCinematicState) while a
+// timeline cinematic's section runs (State1..State3; the startup's 4 -> 5 and 6 -> 0 are CityStartupPlayback's): in a
+// cinematic setInCutscene (0x33f8c0), then the bar switch over the one +0x2c AnimObject with the mission's +84 / +88
+// (CityRender::missionBarsAnimations). The failure cutscene scripts own the update while their +16 is set or no
+// mission section runs (beginCityFailureCinematicUpdate); the two never run a cinematic together. The skip button's
+// update and checkScreenPress of a mission cinematic are not run here (OG-541). Runs at every retail update of
+// stepCityMission, before the frame's timeline advance (the script commands of the same update).
+void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed)
+{
+    // Outside a section (State0 after its State3 -> State0, or no timeline cinematic) the switch stores nothing and the
+    // bars-up animation is over, so its update is skipped; the failure cutscene scripts own it then.
+    if (city.missionManager.isPaused() || !cityMissionBarsOwner(city)) return; // 0x33f51e: a paused update returns
+    auto& word = city.missionCinematicState;
+    city.scriptInCutscene = true;
+    if (word == 1) ++city.missionBarsState1Updates;
+    if (word == 3) ++city.missionBarsState3Updates;
+    CityFailureBarsWorld world{city, word};
+    retailScriptManagerCinematicBarsStep(world, city.missionBarsAnimations.unknown84,
+                                         city.missionBarsAnimations.unknown88, elapsed);
 }
 
 // ScriptManager::saveGame 0x33e8fc (SaveGame ctor, GetDefaultFilename, SampleAndSave 0x344821) from Script::finalize
@@ -14143,15 +14289,22 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             *postFightMs >= missionScene->cameras.front().startMs &&
             (!missionScene->followCameraMs ||
              *postFightMs < double(*missionScene->followCameraMs) + missionScene->followCameraTransitionMs);
-        if ((dialogueLine || (payphoneMs && *payphoneMs >= 500) || postFightBars ||
+        // OG-539: a timeline cinematic with its bars span draws the +0x2c AnimObject below while its +16 is in a
+        // cinematic, not the static BARS frame.
+        const bool missionBars = city.missionBarsSpanActive && city.failureCinematicState == 0 &&
+                                 city.missionCinematicState >= 1 && city.missionCinematicState <= 6;
+        if (!city.missionBarsSpanActive &&
+            (dialogueLine || (payphoneMs && *payphoneMs >= 500) || postFightBars ||
              (city.startup && city.startup->showsBars())) &&
             city.cinematicBars.descriptor)
             overlay(city.cinematicBars.descriptor, screen, city.cinematicBarsVertex, 6);
         // OG-491: ScriptManager::draw's cinematicBars AnimObject::Draw while the failure cutscene's +16 is in a cinematic
         // (isInCinematic), then the +0x38 cinematicCharacterAnimation (the Dialog portrait). The Dialog line is MenuManager
-        // slot 2 and its arrow (syncCityMenuTexts), drawn with the Texts layer.
-        if (city.failureCinematicState >= 1 && city.failureCinematicState <= 6) {
-            const auto& bars = city.failureCinematicBars;
+        // slot 2 and its arrow (syncCityMenuTexts), drawn with the Texts layer. OG-539: the same AnimObject::Draw
+        // (ScriptManager::draw 0x33fe70's isInCinematic test) for the mission cinematics' +16; their portraits stay
+        // the timeline's (dialogueLine, below).
+        if ((city.failureCinematicState >= 1 && city.failureCinematicState <= 6) || missionBars) {
+            const auto& bars = city.cinematicBarsObject;
             if (const auto index = CityRender::failureBarsIndex(bars.animation)) {
                 const auto& animation = city.failureBars[*index];
                 if (!animation.textures.empty()) {
@@ -14160,12 +14313,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     const auto drawn = std::min<size_t>(frame - animation.frameEnds.begin(), animation.textures.size() - 1);
                     overlay(animation.textures[drawn].descriptor, screen, city.cinematicBarsVertex, 6);
                     city.drawnFailureBars = std::pair<int32_t, size_t>{bars.animation, drawn};
+                } else if (missionBars) {
+                    throw std::logic_error("OG-539: the mission cinematic's bar frames were not loaded.");
                 }
             } else if (bars.animation != -1) {
                 throw std::logic_error("OG-491: the failure cutscene selected cinematics_hud.bsprite animation " +
                                        std::to_string(bars.animation) + ", which is no bar animation.");
             }
-            if (city.failureDialogCharacter >= 0) {
+            if (!missionBars && city.failureDialogCharacter >= 0) {
                 const auto found = city.portraits.find(city.failureDialogCharacter);
                 if (found == city.portraits.end())
                     throw std::logic_error("OG-491: the failure cutscene's Dialog portrait was not loaded.");
@@ -17124,8 +17279,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             const bool cinematic = cityRender->payphoneCinematic.has_value();
             const auto payphoneBefore = cinematic ? cityRender->payphoneCinematic->elapsedMs() : 0.;
-            const bool payphoneFinished = cinematic && cityRender->payphoneCinematic->advance(
-                *cityRender->opening.payphone, delta, pressed, playCue);
+            // OG-539: the payphone section's CinematicStart / CinematicEnd hold the timeline until the bar switch releases
+            // them (CityTimelineBlock); OPENGANGSTAR_OG539_NO_BARS_SPAN=1 / OG505_SCENE_BOUNDS=1: no blocks.
+            // A GSFailure that dropped the section (enterFailure's setState(0) and phase reset; under it no scene owns
+            // +16) releases it too: the original's failure rewinds the blocked script (rewindRunningScripts 0x33ec05).
+            // The commands after it go on with the frame time left after the releasing update.
+            const auto timelineBlockReleased = [&](size_t block) -> std::optional<double> {
+                if (!cityRender->missionCinematicPhase.scene) return 0.;
+                if (!cityTimelineBlockReleased(cityRender->missionCinematicState, block)) return std::nullopt;
+                return cityRender->missionBarsReleaseLeftMs;
+            };
+            const bool payphoneFinished = cinematic && (cityMissionBarsSpan()
+                ? cityRender->payphoneCinematic->advance(*cityRender->opening.payphone, delta, pressed, playCue,
+                                                         timelineBlockReleased)
+                : cityRender->payphoneCinematic->advance(*cityRender->opening.payphone, delta, pressed, playCue));
             if (cinematic) {
                 const auto elapsed = cityRender->payphoneCinematic->elapsedMs();
                 cityRender->payphoneTeleports.frame(&*cityRender->opening.payphone, elapsed);
@@ -17391,7 +17558,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.payphoneDefeatMs += delta;
                 auto& cinematicPlayback = *cityRender->postFightCinematic;
                 const auto before = cinematicPlayback.elapsedMs();
-                const bool finished = cinematicPlayback.advance(scene, delta, pressed, playCue);
+                // OG-539: the scene's CinematicStart / CinematicEnd hold its timeline until the bar switch releases them.
+                const bool finished = cityMissionBarsSpan()
+                    ? cinematicPlayback.advance(scene, delta, pressed, playCue, timelineBlockReleased)
+                    : cinematicPlayback.advance(scene, delta, pressed, playCue);
                 cityRender->missionCommands.frame(&scene, cinematicPlayback.elapsedMs());
                 // OG-496: the scene's LimitToWeapon / release commands at their time, once per run; those after the
                 // scene's last command in its command run, as it ends.
@@ -21468,53 +21638,188 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                           render.missionCinematicState != 0))
                             throw std::runtime_error("OG-505: Script 18's pier cinematic hid the HUD before its "
                                                      "CinematicStart.");
-                        std::optional<double> hiddenAtMs, endedAtMs;
-                        const auto pierEndMs = mission.pierCinematic.cinematicEnd->timeMs;
-                        for (int step = 0; step < 12000 && render.postFightCinematic; ++step) {
-                            update(16, step % 20 == 0);
-                            if (!pierProbe || !render.postFightCinematic ||
-                                render.activeMissionCinematic != &mission.pierCinematic)
-                                continue;
-                            if (hiddenAtMs) {
-                                // OG-505: CinematicEnd (16) before the scene's last commands: 3 and the bar switch's 0
-                                // in the update reaching it, the HUD shown again while the scene still runs.
-                                const auto elapsed = render.postFightCinematic->elapsedMs();
-                                if (!endedAtMs && (render.missionCinematicState == 0) != (elapsed >= pierEndMs))
-                                    throw std::runtime_error("OG-505: Script 18's pier cinematic did not run its "
-                                                             "CinematicEnd at its time.");
-                                if (!endedAtMs && elapsed >= pierEndMs) {
-                                    if (!cityHudVisible(render))
-                                        throw std::runtime_error("OG-505: Script 18's pier CinematicEnd did not show the HUD.");
-                                    endedAtMs = elapsed;
-                                    std::cout << "OG-505: Script 18's pier CinematicEnd (16) at " << pierEndMs
-                                              << " ms ran setState(3) and the bar switch's 0 in the update reaching scene "
-                                                 "time " << elapsed << " ms (scene end " << mission.pierCinematic.durationMs
-                                              << " ms; presented frame " << render.probe.presented << ").\n" << std::flush;
+                        // OG-539: with the bars span the 15 holds the scene's clock just below its time while the bar
+                        // switch runs the +88 bars-down animation; State1 -> State2 at its end releases the commands
+                        // after it (the first Dialog), and the 16 holds it again until the +84 bars-up animation's end
+                        // stores State0. OPENGANGSTAR_OG539_NO_BARS_SPAN=1 (review diagnostic): OG-505's probe.
+                        if (pierProbe && cityMissionBarsSpan()) {
+                            const auto pierEndMs = mission.pierCinematic.cinematicEnd->timeMs;
+                            const auto& pierDialogue = mission.pierCinematic.dialogue;
+                            const auto firstDialogMs = pierDialogue.empty() ? 0u : pierDialogue.front().startMs;
+                            // phase: 0 before the 15, 1 held in State1, 2 the section (State2), 3 held in State3, 4 after
+                            int phase = 0;
+                            double heldMs = 0;
+                            uint32_t heldFrames = 0, phaseFrame = 0;
+                            uint64_t updatesAtHold = 0, downAtHold = 0, upAtHold = 0;
+                            for (int step = 0; step < 12000 && render.postFightCinematic; ++step) {
+                                update(16, step % 20 == 0);
+                                if (!render.postFightCinematic || render.activeMissionCinematic != &mission.pierCinematic)
+                                    continue;
+                                const auto& cinematic = *render.postFightCinematic;
+                                const auto elapsed = cinematic.elapsedMs();
+                                const auto state = render.missionCinematicState;
+                                if (phase == 0) {
+                                    if (state == 0) {
+                                        if (!cityHudVisible(render) || elapsed >= pierStartMs)
+                                            throw std::runtime_error("OG-539: Script 18's pier cinematic passed its "
+                                                                     "CinematicStart without setState(1).");
+                                        continue;
+                                    }
+                                    if (state != 1 || cityHudVisible(render) || cityWantedStarProbe(render) != 0 ||
+                                        cinematic.heldBlock() != 0u || elapsed >= pierStartMs)
+                                        throw std::runtime_error("OG-539: Script 18's pier CinematicStart did not hold the "
+                                                                 "scene in State1 with the bars-down animation.");
+                                    std::cout << "OG-502: Script 18's drive drew " << driveStars
+                                              << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its "
+                                                 "pier cinematic drew 0 with the CHudManager hidden.\n"
+                                              << "OG-539: Script 18's pier cinematic kept the HUD shown at scene time "
+                                              << shownAtMs << " ms; its CinematicStart (15) at " << pierStartMs
+                                              << " ms ran setState(1) and held the scene at "
+                                              << std::setprecision(17) << elapsed << std::setprecision(6)
+                                              << " ms (presented frame " << render.probe.presented << ").\n" << std::flush;
+                                    phase = 1;
+                                    heldMs = elapsed;
+                                    heldFrames = 0;
+                                    phaseFrame = render.probe.presented;
+                                    updatesAtHold = render.missionBarsState1Updates;
+                                    downAtHold = render.missionBarsDown;
+                                    continue;
                                 }
-                                continue;
+                                if (phase == 1) {
+                                    if (state == 1) {
+                                        // The commands after the 15 wait: the clock stays, the first Dialog is not up.
+                                        if (elapsed != heldMs || cinematic.activeDialogue() || cityHudVisible(render) ||
+                                            (render.missionBarsState1Updates > updatesAtHold &&
+                                             render.cinematicBarsObject.animation !=
+                                                 render.missionBarsAnimations.unknown88))
+                                            throw std::runtime_error("OG-539: Script 18's pier scene ran past its "
+                                                                     "CinematicStart in State1 or its bar switch did "
+                                                                     "not select the +88 bars-down animation.");
+                                        ++heldFrames;
+                                        continue;
+                                    }
+                                    const auto updates = render.missionBarsState1Updates - updatesAtHold;
+                                    if (state != 2 || render.missionBarsDown != downAtHold + 1 || elapsed < pierStartMs ||
+                                        cinematic.heldBlock() || !render.cinematicBarsObject.isAnimOver(*render.cinematicsHudSprite))
+                                        throw std::runtime_error("OG-539: Script 18's pier bars-down animation did not "
+                                                                 "release the CinematicStart with State2.");
+                                    std::cout << "OG-539: the pier bar switch ran " << updates
+                                              << " retail update(s) of " << 1000.0 / render.retailFrameRate
+                                              << " ms in State1 (+88 animation "
+                                              << render.cinematicBarsObject.animation << ", duration "
+                                              << retailSpriteAnimationDuration(*render.cinematicsHudSprite,
+                                                                               render.cinematicBarsObject.animation)
+                                              << ") and stored State2 at its end; the commands after the 15 waited "
+                                              << heldFrames << " frame(s) at scene time " << heldMs
+                                              << " ms (frames " << phaseFrame << ".." << render.probe.presented
+                                              << ") and ran from scene time " << elapsed << " ms (first Dialog at "
+                                              << firstDialogMs << " ms" << (cinematic.activeDialogue() ? ", shown" : "")
+                                              << ").\n" << std::flush;
+                                    phase = 2;
+                                    continue;
+                                }
+                                if (phase == 2) {
+                                    if (state == 2) {
+                                        if (elapsed >= pierEndMs || cityHudVisible(render))
+                                            throw std::runtime_error("OG-539: Script 18's pier scene passed its "
+                                                                     "CinematicEnd in State2.");
+                                        continue;
+                                    }
+                                    if (state != 3 || cinematic.heldBlock() != 1u || elapsed >= pierEndMs ||
+                                        cityHudVisible(render))
+                                        throw std::runtime_error("OG-539: Script 18's pier CinematicEnd did not hold the "
+                                                                 "scene in State3 with the bars-up animation.");
+                                    std::cout << "OG-539: Script 18's pier CinematicEnd (16) at " << pierEndMs
+                                              << " ms ran setState(3) and held the scene at "
+                                              << std::setprecision(17) << elapsed << std::setprecision(6)
+                                              << " ms (presented frame " << render.probe.presented << ").\n" << std::flush;
+                                    phase = 3;
+                                    heldMs = elapsed;
+                                    heldFrames = 0;
+                                    phaseFrame = render.probe.presented;
+                                    updatesAtHold = render.missionBarsState3Updates;
+                                    upAtHold = render.missionBarsUp;
+                                    continue;
+                                }
+                                if (phase == 3) {
+                                    if (state == 3) {
+                                        if (elapsed != heldMs || cityHudVisible(render) ||
+                                            (render.missionBarsState3Updates > updatesAtHold &&
+                                             render.cinematicBarsObject.animation !=
+                                                 render.missionBarsAnimations.unknown84))
+                                            throw std::runtime_error("OG-539: Script 18's pier scene ran past its "
+                                                                     "CinematicEnd in State3 or its bar switch did not "
+                                                                     "select the +84 bars-up animation.");
+                                        ++heldFrames;
+                                        continue;
+                                    }
+                                    const auto updates = render.missionBarsState3Updates - updatesAtHold;
+                                    if (state != 0 || render.missionBarsUp != upAtHold + 1 || elapsed < pierEndMs ||
+                                        cinematic.heldBlock() || !cityHudVisible(render))
+                                        throw std::runtime_error("OG-539: Script 18's pier bars-up animation did not "
+                                                                 "release the CinematicEnd with State0.");
+                                    std::cout << "OG-539: the pier bar switch ran " << updates
+                                              << " retail update(s) in State3 (+84 animation "
+                                              << render.cinematicBarsObject.animation << ") and stored State0 at its end "
+                                                 "(CHudManager shown); the commands after the 16 waited "
+                                              << heldFrames << " frame(s) at scene time " << heldMs << " ms (frames "
+                                              << phaseFrame << ".." << render.probe.presented << ") and ran from scene time "
+                                              << elapsed << " ms (scene end " << mission.pierCinematic.durationMs
+                                              << " ms).\n" << std::flush;
+                                    phase = 4;
+                                }
                             }
-                            const auto elapsed = render.postFightCinematic->elapsedMs();
-                            if (elapsed < pierStartMs) {
-                                if (!cityHudVisible(render) || render.missionCinematicState != 0)
-                                    throw std::runtime_error("OG-505: Script 18's pier cinematic hid the HUD before its "
-                                                             "CinematicStart.");
-                                continue;
+                            if (phase != 4)
+                                throw std::runtime_error("OG-539: Script 18's pier cinematic ended before its bars span.");
+                        } else {
+                            std::optional<double> hiddenAtMs, endedAtMs;
+                            const auto pierEndMs = mission.pierCinematic.cinematicEnd->timeMs;
+                            for (int step = 0; step < 12000 && render.postFightCinematic; ++step) {
+                                update(16, step % 20 == 0);
+                                if (!pierProbe || !render.postFightCinematic ||
+                                    render.activeMissionCinematic != &mission.pierCinematic)
+                                    continue;
+                                if (hiddenAtMs) {
+                                    // OG-505: CinematicEnd (16) before the scene's last commands: 3 and the bar switch's 0
+                                    // in the update reaching it, the HUD shown again while the scene still runs.
+                                    const auto elapsed = render.postFightCinematic->elapsedMs();
+                                    if (!endedAtMs && (render.missionCinematicState == 0) != (elapsed >= pierEndMs))
+                                        throw std::runtime_error("OG-505: Script 18's pier cinematic did not run its "
+                                                                 "CinematicEnd at its time.");
+                                    if (!endedAtMs && elapsed >= pierEndMs) {
+                                        if (!cityHudVisible(render))
+                                            throw std::runtime_error("OG-505: Script 18's pier CinematicEnd did not show the HUD.");
+                                        endedAtMs = elapsed;
+                                        std::cout << "OG-505: Script 18's pier CinematicEnd (16) at " << pierEndMs
+                                                  << " ms ran setState(3) and the bar switch's 0 in the update reaching scene "
+                                                     "time " << elapsed << " ms (scene end " << mission.pierCinematic.durationMs
+                                                  << " ms; presented frame " << render.probe.presented << ").\n" << std::flush;
+                                    }
+                                    continue;
+                                }
+                                const auto elapsed = render.postFightCinematic->elapsedMs();
+                                if (elapsed < pierStartMs) {
+                                    if (!cityHudVisible(render) || render.missionCinematicState != 0)
+                                        throw std::runtime_error("OG-505: Script 18's pier cinematic hid the HUD before its "
+                                                                 "CinematicStart.");
+                                    continue;
+                                }
+                                if (cityHudVisible(render) || render.missionCinematicState != 1 ||
+                                    cityWantedStarProbe(render) != 0)
+                                    throw std::runtime_error("OG-502: Script 18's pier cinematic did not hide the wanted stars.");
+                                hiddenAtMs = elapsed;
+                                std::cout << "OG-502: Script 18's drive drew " << driveStars
+                                          << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its pier "
+                                             "cinematic drew 0 with the CHudManager hidden.\n"
+                                          << "OG-505: Script 18's pier cinematic kept the HUD shown at scene time " << shownAtMs
+                                          << " ms; its CinematicStart (15) at " << pierStartMs
+                                          << " ms ran setState(1) in the update reaching scene time " << elapsed
+                                          << " ms (presented frame " << render.probe.presented << ").\n" << std::flush;
                             }
-                            if (cityHudVisible(render) || render.missionCinematicState != 1 ||
-                                cityWantedStarProbe(render) != 0)
-                                throw std::runtime_error("OG-502: Script 18's pier cinematic did not hide the wanted stars.");
-                            hiddenAtMs = elapsed;
-                            std::cout << "OG-502: Script 18's drive drew " << driveStars
-                                      << " wanted star PaintFrame(s) at level 1 with the CHudManager visible; its pier "
-                                         "cinematic drew 0 with the CHudManager hidden.\n"
-                                      << "OG-505: Script 18's pier cinematic kept the HUD shown at scene time " << shownAtMs
-                                      << " ms; its CinematicStart (15) at " << pierStartMs
-                                      << " ms ran setState(1) in the update reaching scene time " << elapsed
-                                      << " ms (presented frame " << render.probe.presented << ").\n" << std::flush;
+                            if (pierProbe && (!hiddenAtMs || !endedAtMs))
+                                throw std::runtime_error("OG-505: Script 18's pier cinematic ended before its CinematicStart "
+                                                         "or CinematicEnd.");
                         }
-                        if (pierProbe && (!hiddenAtMs || !endedAtMs))
-                            throw std::runtime_error("OG-505: Script 18's pier cinematic ended before its CinematicStart "
-                                                     "or CinematicEnd.");
                         if (render.postFightCinematic || !render.weaponShopDrive || !render.hummerRouteScript ||
                             !playback.vehicle || !mission.weaponShopDriveCheckpoint)
                             throw std::runtime_error("Script 18 pier cinematic did not hand off to the weapon shop drive.");
@@ -23502,11 +23807,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !van.occupied || van.speed != 0)
                             throw std::runtime_error("Script 31 did not queue the debrief with the van stopped.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
+                        // OG-539: the debrief's CinematicStart at its time 0 holds it until the bars-down animation's
+                        // end (6 retail updates); its Dialog follows.
+                        for (int step = 0; step < 30 && render.postFightCinematic &&
+                                           render.postFightCinematic->heldBlock() == 0u; ++step)
+                            update(16);
                         if (!render.postFightCinematic || render.activeMissionCinematic != &route.vanEscapeDebrief ||
                             !render.postFightCinematic->activeDialogue() || !van.occupied ||
                             !render.missionCaptionBases.count(&route.vanEscapeDebrief))
                             throw std::runtime_error("Script 31 did not present the post-pursuit dialogue in the van.");
                         update(16, true);
+                        // OG-539: its CinematicEnd after the Dialog holds it until the bars-up animation's end.
+                        for (int step = 0; step < 30 && render.postFightCinematic &&
+                                           render.postFightCinematic->heldBlock() == 1u; ++step)
+                            update(16);
                         update(0);
                         // Seated, WaitCheckpointCar (196) shows the fourth checkpoint and tracks the van.
                         if (!render.vanDriveScript || !render.vanDriveMarker || !playback.nextMissionVehicleAcquired ||
@@ -23578,6 +23892,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.missionCaptionBases.count(&route.vanClosing))
                             throw std::runtime_error("The van closing did not start with the player seated.");
                         update(250);
+                        // OG-539: the closing's CinematicStart at its time 0 holds it for the bars-down animation (6
+                        // retail updates), so its Dialog at 250 ms comes that much later.
+                        for (int step = 0; step < 30 && cityMissionBarsSpan() && render.postFightCinematic &&
+                                           !render.postFightCinematic->activeDialogue(); ++step)
+                            update(16);
                         if (!render.postFightCinematic->activeDialogue())
                             throw std::runtime_error("The van closing did not show its retail dialogue.");
                         for (int step = 0; step < 24 && render.postFightCinematic; ++step) update(100, true);
@@ -23652,12 +23971,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // (569 / 320), so the spawn frustum and the spawn centres' visibility are wider: SpawnPoint's
                         // Randomizer rolls and the AI traffic's lrand48 draws (arrivals, horns, collisions) change.
                         // Deterministic across runs.
+                        // OG-539 re-pin (was Randomizer 0x59064b92, lrand48 0xc9195f0d1548, which
+                        // OPENGANGSTAR_OG539_NO_BARS_SPAN=1 brings back): the mission cinematics' CinematicStart /
+                        // CinematicEnd hold their timelines for the bars spans (6 retail updates each), so the scenes
+                        // end later and the spawns and the AI traffic around them draw at other frames. The legacy-480
+                        // and store-only diagnostics keep their pins with OPENGANGSTAR_OG539_NO_BARS_SPAN=1.
+                        // Deterministic across runs.
                         const bool og508Legacy = cityScreen().legacy480;
-                        const uint32_t pinnedRandomizer = og508Legacy ? 0x06eef1fbu : 0x59064b92u;
+                        const bool og539Span = cityMissionBarsSpan() && !og508Legacy && !cityOg502StoreOnly();
+                        const uint32_t pinnedRandomizer = og539Span ? 0x30291fdfu : og508Legacy ? 0x06eef1fbu : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
+                        const uint64_t pinnedLrand48 = og539Span ? 0xa4637cce1d6eull
+                                                       : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
                                                        : og508Legacy        ? 0x0da4bcdd6003ull
                                                                             : 0xc9195f0d1548ull;
                         if (randomizerState != pinnedRandomizer || lrand48State != pinnedLrand48) {
@@ -23809,11 +24136,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.pendingHummerCinematic != &route.script19SecondDebrief || render.script19FightObjectiveActive)
                             throw std::runtime_error("Script 19 did not queue the second fight debrief.");
                         update(0);
+                        // OG-539: the debrief's CinematicStart at its time 0 holds it until the bars-down animation's
+                        // end (6 retail updates); its Dialog follows.
+                        for (int step = 0; step < 30 && render.postFightCinematic &&
+                                           render.postFightCinematic->heldBlock() == 0u; ++step)
+                            update(16);
                         if (!render.postFightCinematic || render.activeMissionCinematic != &route.script19SecondDebrief ||
                             !render.postFightCinematic->activeDialogue() ||
                             !render.missionCaptionBases.count(&route.script19SecondDebrief))
                             throw std::runtime_error("Script 19 did not present the second fight dialogue.");
                         update(16, true);
+                        // OG-539: its CinematicEnd after the Dialog holds it until the bars-up animation's end.
+                        for (int step = 0; step < 30 && render.postFightCinematic &&
+                                           render.postFightCinematic->heldBlock() == 1u; ++step)
+                            update(16);
                         if (render.postFightCinematic || !render.taggedFightScript ||
                             playback.locoOpponents.size() != 4 || playback.locoOpponents.count("Loco_04"))
                             throw std::runtime_error("Script 19 second debrief did not stage four fresh guards.");

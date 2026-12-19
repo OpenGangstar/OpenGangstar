@@ -1393,6 +1393,194 @@ void verifyCityHudState()
     std::cout << "  OG-502 CityRender CHudManager state: setState branches, timeline states, frame sync.\n";
 }
 
+// OG-539: the timeline cinematics' bars span. CityPlayback's blocks (CityTimelineBlock) hold the clock at a CinematicStart
+// (15) / CinematicEnd (16) until ScriptManager +16 releases them (cityTimelineBlockReleased: 2 / 0), as Script::execute
+// asks the blocking command again each update (0x33b62c / 0x33b3f4); cityTimelineBlocks gives a scene's 15 / 16 (a 16 at
+// the end when none was recorded); cityTimelineCinematicStates with the span gives 3 alone at the 16 (the bar switch
+// gives 0). A heap fixture runs them with retailScriptManagerCinematicBarsStep over an AnimObject of the
+// cinematics_hud.bsprite bar animations' length (1 aframe of 3 ticks, frameStep 0.5: IsAnimOver 0x349444 after 6
+// updates), at GameLoop FramePerSecond 60 in 16 ms frames.
+void verifyCityTimelineBars()
+{
+    using Blocks = std::vector<CityTimelineBlock>;
+    const auto never = [](size_t) -> std::optional<double> { return std::nullopt; };
+    const auto always = [](size_t) -> std::optional<double> { return 0.; };
+    {
+        // A 15 at 400 ms before a Dialog at 400 ms, a 16 at 1000 ms after a Dialog at 1000 ms.
+        const std::vector<CityDialogue> lines{{400, 0, "", "a"}, {1000, 0, "", "b"}};
+        const Blocks blocks{{400, false}, {1000, true}};
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        for (int frame = 0; frame < 30 && !p.heldBlock; ++frame) p.advance(lines, blocks, 1500, 16, false, never);
+        require(p.heldBlock == 0u && p.elapsedMs < 400 && p.elapsedMs > 399.99 && !p.activeDialogue && p.nextBlock == 1,
+                "The timeline did not hold just below its CinematicStart before the Dialog at its time.");
+        const auto held = p.elapsedMs;
+        for (int frame = 0; frame < 10; ++frame) p.advance(lines, blocks, 1500, 16, true, never);
+        require(p.elapsedMs == held && p.heldBlock == 0u && !p.activeDialogue,
+                "The timeline ran past its CinematicStart while +16 was not 2.");
+        p.advance(lines, blocks, 1500, 16, false, always);
+        require(!p.heldBlock && p.elapsedMs == 400 && p.activeDialogue == 0u,
+                "The CinematicStart's release did not run the Dialog at its time in the same update with no time spent.");
+        p.advance(lines, blocks, 1500, 16, true, never); // the press clears it, no time spent
+        require(!p.activeDialogue && p.elapsedMs == 400, "The Dialog press spent time.");
+        for (int frame = 0; frame < 60 && !p.activeDialogue; ++frame) p.advance(lines, blocks, 1500, 16, false, never);
+        require(p.activeDialogue == 1u && p.elapsedMs == 1000 && !p.heldBlock,
+                "The Dialog before the CinematicEnd at its time did not run first.");
+        p.advance(lines, blocks, 1500, 16, true, never);
+        require(p.heldBlock == 1u && p.elapsedMs == 1000 && !p.activeDialogue,
+                "The CinematicEnd after a Dialog at its time did not hold at its time.");
+        p.advance(lines, blocks, 1500, 16, false, never);
+        require(p.elapsedMs == 1000 && p.heldBlock == 1u, "The timeline ran past its CinematicEnd while +16 was not 0.");
+        p.advance(lines, blocks, 1500, 100, false, [](size_t) -> std::optional<double> { return 30.; });
+        require(!p.heldBlock && p.elapsedMs == 1030,
+                "The CinematicEnd's release did not go on with the frame time left after the releasing update.");
+        p.advance(lines, blocks, 1500, 100, false, never);
+        require(p.elapsedMs == 1130, "The timeline did not go on after its CinematicEnd.");
+    }
+    {
+        // A 15 at the scene's start holds at 0; the release order is by index (0: State2, 1: State0).
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        const Blocks blocks{{0, false}, {500, true}};
+        p.advance({}, blocks, 500, 16, false, never);
+        require(p.heldBlock == 0u && p.elapsedMs == 0, "A CinematicStart at time 0 was not held at 0.");
+        require(cityTimelineBlockReleased(2, 0) && !cityTimelineBlockReleased(1, 0) && !cityTimelineBlockReleased(0, 0) &&
+                    cityTimelineBlockReleased(0, 1) && !cityTimelineBlockReleased(3, 1) &&
+                    !cityTimelineBlockReleased(2, 1),
+                "cityTimelineBlockReleased did not wait for State2 / State0.");
+        bool refused = false;
+        try {
+            cityTimelineBlockReleased(0, 2);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused, "A third timeline block was not refused.");
+    }
+    {
+        // cityTimelineBlocks: none without a 15; a 15 without a recorded 16 ends at the scene's end; a 16 alone throws.
+        CityMissionCinematic scene;
+        scene.durationMs = 3000;
+        require(cityTimelineBlocks(scene).empty(), "A scene without a CinematicStart had blocks.");
+        scene.cinematicStart = CityMissionCinematic::CinematicCommand{200};
+        auto blocks = cityTimelineBlocks(scene);
+        require(blocks.size() == 2 && blocks[0].timeMs == 200 && !blocks[0].afterDialogue && blocks[1].timeMs == 3000 &&
+                    blocks[1].afterDialogue,
+                "A scene without a recorded CinematicEnd did not end its span at its end.");
+        scene.cinematicEnd = CityMissionCinematic::CinematicCommand{2500};
+        blocks = cityTimelineBlocks(scene);
+        require(blocks[1].timeMs == 2500, "A scene's CinematicEnd was not its block.");
+        scene.cinematicStart.reset();
+        bool refused = false;
+        try {
+            cityTimelineBlocks(scene);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused, "A CinematicEnd without a CinematicStart was not refused.");
+    }
+    {
+        // CityPayphonePlayback: a playback not advanced yet counts as one with its blocks (the scene's first frame
+        // presents it before its first advance); one first advanced without them (the smoke fixtures) goes on without
+        // them, and one advanced with them refuses to go on without.
+        CityMissionCinematic scene;
+        scene.durationMs = 1000;
+        scene.cinematicStart = CityMissionCinematic::CinematicCommand{0};
+        const auto audio = [](const CityAudioCue&) {};
+        auto fresh = std::make_unique<CityPayphonePlayback>();
+        require(fresh->usesBlocks() && !fresh->blockReached(0), "A fresh playback did not count as one with its blocks.");
+        fresh->advance(scene, 16, false, audio, never);
+        require(fresh->usesBlocks() && fresh->heldBlock() == 0u && fresh->elapsedMs() == 0,
+                "A CinematicStart at time 0 did not hold the scene.");
+        bool refused = false;
+        try {
+            fresh->advance(scene, 16, false, audio);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused, "A playback with its blocks went on without them.");
+        auto fixture = std::make_unique<CityPayphonePlayback>();
+        fixture->advance(scene, 16, false, audio);
+        fixture->advance(scene, 16, false, audio, never);
+        require(!fixture->usesBlocks() && !fixture->heldBlock() && fixture->elapsedMs() == 32,
+                "A fixture playback advanced without its blocks took them up.");
+    }
+    {
+        // With the span the 16 gives 3 alone; without it 3, 0 (the OPENGANGSTAR_OG539_NO_BARS_SPAN diagnostic).
+        int a = 0;
+        CityTimelineCinematicPhase phase;
+        require(cityTimelineCinematicStates(0, phase, &a, true, false, true) == std::vector<int32_t>{1},
+                "The span's CinematicStart was not 1.");
+        require(cityTimelineCinematicStates(2, phase, &a, true, true, true) == std::vector<int32_t>{3},
+                "The span's CinematicEnd was not 3 alone.");
+        require(cityTimelineCinematicStates(3, phase, &a, true, true, true).empty(),
+                "The span's CinematicEnd repeated or stored the bar switch's 0.");
+        CityTimelineCinematicPhase plain;
+        cityTimelineCinematicStates(0, plain, &a, true, false, false);
+        require(cityTimelineCinematicStates(2, plain, &a, true, true, false) == std::vector<int32_t>({3, 0}),
+                "Without the span the CinematicEnd was not 3, 0.");
+    }
+    {
+        // The frame loop: 16 ms frames; ScriptManager::update's bar switch at each 16.7 ms retail update before the
+        // frame's timeline advance, the states after it.
+        struct World {
+            int32_t state = 0, animation = -1;
+            float frame = 0;
+            std::vector<int32_t> stores;
+            int32_t cinematicState() { return state; }
+            void setManagerState(int32_t s) { state = s, stores.push_back(s); }
+            void setBarsAnimation(int32_t a)
+            {
+                if (a != animation) animation = a, frame = 0; // AnimObject::SetAnim restarts on a new id
+            }
+            int32_t barsAnimation() { return animation; }
+            bool barsAnimationOver() { return frame + 0.5f >= 3; } // IsAnimOver: duration 3, frameStep 0.5, speed 1
+            void updateBars(int32_t) { frame += 0.5f; }
+        };
+        auto owned = std::make_unique<World>();
+        auto& world = *owned;
+        const std::vector<CityDialogue> lines{{400, 1000, "", "a"}};
+        const Blocks blocks{{400, false}, {1600, true}};
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        CityTimelineCinematicPhase phase;
+        int scene = 0;
+        double retailMs = 0;
+        int updates = 0, state1Updates = 0, state3Updates = 0;
+        std::optional<double> releasedStart, releasedEnd;
+        for (int frame = 0; frame < 400; ++frame) {
+            retailMs += 16;
+            while (retailMs >= 1000. / 60) {
+                retailMs -= 1000. / 60;
+                ++updates;
+                if (world.state >= 1 && world.state <= 3) {
+                    if (world.state == 1) ++state1Updates;
+                    if (world.state == 3) ++state3Updates;
+                    retailScriptManagerCinematicBarsStep(world, 1, 0, 16);
+                }
+            }
+            const bool startHeld = p.heldBlock == 0u, endHeld = p.heldBlock == 1u;
+            p.advance(lines, blocks, 2000, 16, false, [&](size_t index) -> std::optional<double> {
+                if (!cityTimelineBlockReleased(world.state, index)) return std::nullopt;
+                return 0.;
+            });
+            if (startHeld && !p.heldBlock) releasedStart = p.elapsedMs;
+            if (endHeld && !p.heldBlock) releasedEnd = p.elapsedMs;
+            for (const auto s :
+                 cityTimelineCinematicStates(world.state, phase, &scene, p.nextBlock > 0, p.nextBlock > 1, true))
+                world.setManagerState(s);
+            if (p.elapsedMs >= 2000) break;
+        }
+        require(world.stores == std::vector<int32_t>({1, 2, 3, 0}),
+                "The span did not run 1, 2 (bars down), 3, 0 (bars up).");
+        require(state1Updates == 6 && state3Updates == 6,
+                "The bar switch did not run 6 retail updates in State1 and in State3 (IsAnimOver at duration 3).");
+        require(releasedStart == 400. && releasedEnd == 1600.,
+                "The commands after the 15 / 16 did not run from their time once released.");
+        require(world.animation == 1, "The bars did not end on the +84 bars-up animation.");
+    }
+    std::cout << "  OG-539 timeline cinematic bars span: blocks held until State2 / State0, 6 retail updates each.\n";
+}
+
 // OG-506: CControlManager::enterCar 0x32d38d's CHudManager statements (cityControlManagerEnterCarHud: the radio toggle
 // from Vehicle +344 bit 23 at 0x32d3c8, then CHudManager::driving at 0x32d3dc) and CarBar::update 0x327735
 // (cityCarBarUpdate: GetPlayer, flags240 0x400, getVehicle, then fillLeft = w - w * health / max with C division), over
